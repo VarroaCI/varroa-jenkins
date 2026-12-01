@@ -222,9 +222,10 @@ func TestFinalizeStaleLogsNeverLowersFinalizedTrue(t *testing.T) {
 	}
 }
 
-// TestFinalizeStaleLogsUsesHeartbeatForARunningRun asserts a RUNNING run
-// whose heartbeat is 20 minutes old is finalized by the heartbeat-only
-// Liveness this change ships, while a fresh heartbeat is left alone.
+// TestFinalizeStaleLogsUsesHeartbeatForARunningRun asserts the sweep
+// finalizes a RUNNING run when Liveness answers gone. The
+// HeartbeatLiveness double answers gone for a 20-minute-old heartbeat,
+// and the sweep leaves a run with a fresh heartbeat alone.
 func TestFinalizeStaleLogsUsesHeartbeatForARunningRun(t *testing.T) {
 	t.Parallel()
 

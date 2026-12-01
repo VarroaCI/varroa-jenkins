@@ -8,6 +8,32 @@ import (
 	"time"
 )
 
+// heartbeatGoneAfter is the heartbeat age at which HeartbeatLiveness
+// reports a run's owning cell gone.
+const heartbeatGoneAfter = 15 * time.Minute
+
+// HeartbeatLiveness is a test double of Liveness that reads no
+// tenant_placements row. A finalize sweep test passes it when the test
+// needs a gone answer from heartbeat age alone. The cell is gone when
+// HeartbeatReceivedAt is older than heartbeatGoneAfter, or when it is
+// nil and StartedAt is older than heartbeatGoneAfter. It compares with
+// time.Now.
+type HeartbeatLiveness struct{}
+
+// CellGone reports whether run's owning cell is gone, by heartbeat age
+// alone.
+func (HeartbeatLiveness) CellGone(_ context.Context, run RunLiveness) (bool, error) {
+	cutoff := time.Now().Add(-heartbeatGoneAfter)
+
+	if run.HeartbeatReceivedAt != nil {
+		return run.HeartbeatReceivedAt.Before(cutoff), nil
+	}
+	if run.StartedAt != nil {
+		return run.StartedAt.Before(cutoff), nil
+	}
+	return false, nil
+}
+
 // seedTenantPlacementLiveness inserts one tenant_placements row on
 // testCluster/testTenant with the cell-liveness signal columns a
 // PlacementLiveness test needs. It leaves the seed columns
@@ -34,7 +60,7 @@ func seedTenantPlacementLiveness(t *testing.T, db *sql.DB, cellInstance string,
 
 // TestPlacementLivenessDeadInstanceGone asserts CellGone answers true for
 // a run whose owning instance appears in dead_instances with a
-// last_seen_at past the moved window, task 9.1b's first acceptance test.
+// last_seen_at past the moved window.
 func TestPlacementLivenessDeadInstanceGone(t *testing.T) {
 	t.Parallel()
 
@@ -59,7 +85,7 @@ func TestPlacementLivenessDeadInstanceGone(t *testing.T) {
 
 // TestPlacementLivenessChangedInstanceAloneAnswersNotGone asserts CellGone
 // answers false for a run whose instance changed but was never confirmed
-// dead, task 9.1b's second acceptance test.
+// dead.
 func TestPlacementLivenessChangedInstanceAloneAnswersNotGone(t *testing.T) {
 	t.Parallel()
 
@@ -80,11 +106,10 @@ func TestPlacementLivenessChangedInstanceAloneAnswersNotGone(t *testing.T) {
 	}
 }
 
-// TestFinalizeStaleLogsSeesPlacementLivenessAnswer asserts C1's
-// log-finalization sweep, driven by the placement-aware Liveness, closes
-// a RUNNING run whose placement row reports its owning cell instance
-// dead — the same answer the interrupted-run sweep would reach, task
-// 9.1b's third acceptance test.
+// TestFinalizeStaleLogsSeesPlacementLivenessAnswer asserts the
+// log-finalization sweep, driven by PlacementLiveness, closes a RUNNING
+// run whose placement row reports its owning cell instance dead. The
+// interrupted-run sweep reaches the same answer.
 func TestFinalizeStaleLogsSeesPlacementLivenessAnswer(t *testing.T) {
 	t.Parallel()
 
@@ -117,8 +142,8 @@ func TestFinalizeStaleLogsSeesPlacementLivenessAnswer(t *testing.T) {
 	}
 }
 
-// TestPlacementLivenessReadsTheReceiveStamp asserts the one production
-// Liveness implementation judges a run by the recorder's receive stamp,
+// TestPlacementLivenessReadsTheReceiveStamp asserts the Liveness the
+// recorder wires judges a run by the recorder's receive stamp,
 // not by the pod's own occurred_at. The run's pod reports a heartbeat one
 // minute old, and the recorder received nothing for 17 minutes.
 func TestPlacementLivenessReadsTheReceiveStamp(t *testing.T) {
