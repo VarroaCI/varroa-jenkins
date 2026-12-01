@@ -6,13 +6,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go"
+
 	mitev1 "github.com/varroaci/varroa-jenkins/internal/mite/proto/mitev1"
 )
 
 // senderKinds lists each kind of a COMPLETED group that carries only the
 // sender's facts, with the event content that makes the group carry it.
-// The recorder merges each of these kinds with no owner check, except
-// run.stage and run.changes on a cell run.
+// The recorder checks the owner of run.stage and run.changes on every run,
+// and of the other kinds only on a cell run.
 var senderKinds = []struct {
 	kind string
 	add  func(evt *mitev1.BuildEvent)
@@ -64,9 +66,10 @@ func queuedKinds(t *testing.T, h *BusHandler) []string {
 
 // TestOnBuildEventCompletedFromANonOwnerWithholdsEachSenderKind proves
 // that a COMPLETED event publishes no envelope of a sender kind when its
-// ledger answer names another cell instance as the owner. The recorder
-// checks no owner for most of these kinds, so each would replace or merge
-// the owner's record. The run.completed envelope still goes out, so the recorder
+// ledger answer names another cell instance as the owner. On a run of a
+// controller with no cell role, the recorder checks no owner for most of
+// these kinds, so each would replace or merge the owner's record. The
+// run.completed envelope still goes out, so the recorder
 // records the foreign completion. The owner's event of the same content
 // publishes the kind, so the event really carries it.
 func TestOnBuildEventCompletedFromANonOwnerWithholdsEachSenderKind(t *testing.T) {
@@ -245,6 +248,42 @@ func TestOnBuildEventCompletedKeepsTheSenderKindsWithoutAnotherOwner(t *testing.
 			}
 			assertQueuedSenderSummary(t, h)
 		})
+	}
+}
+
+// TestOnBuildEventCompletedFromAStaleCellInALedgerOutageKeepsTheWholeGroup
+// proves the gateway half of a stale cell's COMPLETED event in a ledger
+// outage. The stale cell streamed its chunks through this gateway, so its
+// match is cached. A takeover then moved the run to cell1 with no grant
+// through this gateway. The ledger read of the event times out, so the
+// gateway cannot tell the stale cell from the owner. It keeps the whole
+// group, sets no finalize deadline, and stamps every envelope with the
+// sender's own instance. The recorder tests that instance on each fact of
+// a cell run (TestCompletionFactsOfAStaleCellInALedgerOutageAreDropped in
+// internal/recordstore).
+func TestOnBuildEventCompletedFromAStaleCellInALedgerOutageKeepsTheWholeGroup(t *testing.T) {
+	owner := newFakeOwnerRequester()
+	runID := newTestRunID()
+	owner.setAnswer(runID, ownerAnswer())
+	owner.err = nats.ErrTimeout
+	h, _ := newCompletedOwnerTestHandler(t, owner, &recordingSender{})
+	h.logFinalizeWait = time.Hour
+	h.ownerCache.observeGrant(runID, "core", "ns1", "cell2", "inst2")
+
+	if err := h.OnBuildEvent("cell2", "ns1", 0, fullCompletedBuildEvent(runID)); err != nil {
+		t.Fatalf("OnBuildEvent: %v", err)
+	}
+	if got := queuedKinds(t, h); fmt.Sprint(got) != fmt.Sprint(fullCompletedGroup) {
+		t.Fatalf("group = %v, want the whole group %v", got, fullCompletedGroup)
+	}
+	for _, env := range queuedEnvelopes(t, h) {
+		if env.CellInstance != "inst2" {
+			t.Fatalf("%s cell_instance = %q, want the sender's own inst2", env.Kind, env.CellInstance)
+		}
+	}
+	assertQueuedSenderSummary(t, h)
+	if runTerminal(h, runID) {
+		t.Fatal("the stale cell's completion set a finalize deadline with no ledger answer")
 	}
 }
 

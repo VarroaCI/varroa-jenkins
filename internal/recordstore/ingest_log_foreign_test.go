@@ -50,7 +50,10 @@ func applyEnvelopes(t *testing.T, g *Ingester, envs ...IngestEnvelope) {
 // summary of a cell instance that does not own the run as it merges the
 // owner's. The rank and finalized rules do not bound that summary, so
 // the gateway withholds a non-owner's summary and sends only its own
-// log facts (BusHandler.withholdSenderFacts).
+// log facts (BusHandler.withholdSenderFacts). The run has no cell role,
+// so it takes no completion owner test. On a cell run, dispatchKind
+// reduces such a summary to the gateway's facts
+// (TestCompletionFactsOfAStaleCellInALedgerOutageAreDropped).
 func TestApplyRunLogHoldsNoOwnerCheck(t *testing.T) {
 	t.Parallel()
 	result := "SUCCESS"

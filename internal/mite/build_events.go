@@ -1007,12 +1007,13 @@ func (h *BusHandler) gatewayLogFacts(runID string) (map[string]interface{}, bool
 // keeps no run.log envelope when the gateway holds no fact. The function
 // drops every other kind, also a kind that the group adds later.
 //
-// The recorder merges run.tests, run.quality, run.artifacts, and run.log
-// with no owner check. It checks the owner of run.stage and run.changes
-// only on a cell run. A payload of such a kind from this sender describes
-// a build that the owner does not run. That payload replaces the owner's
-// stages, tests, quality reports, and artifact rows. The sender's chunk
-// count and loss flags also change the owner's log summary.
+// A payload of such a kind from this sender describes a build that the
+// owner does not run. The recorder checks the owner of run.stage and
+// run.changes on every run. It checks run.tests, run.quality,
+// run.artifacts, and the sender's part of run.log only on a cell run. On
+// a run of a controller with no cell role, such a payload replaces the
+// owner's tests, quality reports, and artifact rows, and the sender's
+// chunk count and loss flags change the owner's log summary.
 func (h *BusHandler) withholdSenderFacts(runID string, kps []kindPayload) []kindPayload {
 	facts, ok := h.gatewayLogFacts(runID)
 	out := kps[:0]
@@ -1685,7 +1686,10 @@ func (h *BusHandler) OnStreamBuildEvent(name, ns, cellInstance string, connToken
 // announces that pod. A failed
 // request keeps the whole group too: its stages, tests, quality reports,
 // artifacts, and log summary can be the owner's only record of the
-// build, and an answer that names no other owner must not drop them.
+// build, and an answer that names no other owner must not drop them. The
+// recorder tests the sender of each fact in the write's own transaction.
+// On a cell run, a stale cell's group in a ledger outage therefore writes
+// only its foreign completion and the gateway's log facts.
 //
 // A failed request, a check in the owner lookup pause, and a check whose
 // two reads a change to the entry overtook set no deadline, also on a

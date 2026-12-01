@@ -127,6 +127,23 @@ var logReasonRanks = []struct {
 // token, and a later complete log clears it.
 const logReasonLossRank = 2
 
+// logReasonPluginRank is the rank of a reason that only the plugin's own
+// log summary carries. No gateway marker sends such a reason, so a run.log
+// from a sender that does not own a cell run drops it
+// (gatewayLogFactsOnly).
+const logReasonPluginRank = 3
+
+// logReasonRank answers the rank of reason in logReasonRanks. An empty or
+// unknown reason answers 0, as logReasonRankSQL does.
+func logReasonRank(reason string) int {
+	for _, r := range logReasonRanks {
+		if r.token == reason {
+			return r.rank
+		}
+	}
+	return 0
+}
+
 // logReasonLossKeptSQL matches a stored log summary that reports
 // incomplete true with a reason of logReasonLossRank or higher.
 var logReasonLossKeptSQL = `(runs.payload->'log_summary'->>'incomplete' = 'true' AND ` +
