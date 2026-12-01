@@ -7,16 +7,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// heartbeatGoneAfter is the age a run's heartbeat_received_at, or its
-// started_at when no heartbeat ever arrived, must reach before
-// HeartbeatLiveness reports the owning cell gone. It matches the
-// heartbeat rule of the run-ledger ingest kind.
-const heartbeatGoneAfter = 15 * time.Minute
-
 // RunLiveness carries the fields a Liveness implementation needs to
-// judge whether a run's owning cell is still alive. Tenant and
-// CellInstance feed the placement-aware implementation below; the
-// heartbeat-only implementation ignores them.
+// judge whether a run's owning cell is still alive. Cluster and Tenant
+// name the tenant_placements row, and CellInstance names the run's
+// owning instance in that row.
 //
 // HeartbeatReceivedAt is the recorder's own receive time, never the
 // pod's occurred_at. Each implementation compares it with the
@@ -25,8 +19,7 @@ const heartbeatGoneAfter = 15 * time.Minute
 //
 // Status is the run's stored status. GenerationZero is true when the claim
 // granted the run's intent under placement generation 0, so a controller
-// with no cell role owns the run. The placement-aware implementation reads
-// both, and the heartbeat-only implementation ignores them.
+// with no cell role owns the run. runLivenessReading reads both.
 type RunLiveness struct {
 	RunID               string
 	Cluster             string
@@ -40,48 +33,18 @@ type RunLiveness struct {
 	StartedAt           *time.Time
 }
 
-// Liveness answers whether the cell that owns a run is gone. This
-// package ships the heartbeat-only HeartbeatLiveness, because C1 applies
-// before the tenant_placements table exists. C6 supplies a
-// placement-aware implementation that needs no migration from this
-// change.
+// Liveness answers whether the cell that owns a run is gone. The
+// log-finalization sweep calls it for a run whose status is not
+// terminal. PlacementLiveness is the implementation the recorder wires.
 type Liveness interface {
 	CellGone(ctx context.Context, run RunLiveness) (bool, error)
 }
 
-// HeartbeatLiveness is the heartbeat-only Liveness this change ships.
-// The cell is gone when HeartbeatReceivedAt is older than
-// heartbeatGoneAfter, or when it is null and StartedAt is older than
-// heartbeatGoneAfter.
-type HeartbeatLiveness struct {
-	// Now returns the reference time. A nil Now defaults to time.Now, so
-	// a test can pin it to a fixed instant.
-	Now func() time.Time
-}
-
-// CellGone reports whether run's owning cell is gone, by heartbeat age
-// alone.
-func (h HeartbeatLiveness) CellGone(_ context.Context, run RunLiveness) (bool, error) {
-	now := time.Now
-	if h.Now != nil {
-		now = h.Now
-	}
-	cutoff := now().Add(-heartbeatGoneAfter)
-
-	if run.HeartbeatReceivedAt != nil {
-		return run.HeartbeatReceivedAt.Before(cutoff), nil
-	}
-	if run.StartedAt != nil {
-		return run.StartedAt.Before(cutoff), nil
-	}
-	return false, nil
-}
-
-// PlacementLiveness is the placement-aware Liveness the interrupted-runs
-// capability supplies. It reads varroa.tenant_placements and applies
-// runLivenessReading, the same reading the interrupted-run sweep uses, so
-// the log-finalization sweep and the interrupted-run sweep never
-// disagree about whether a cell is gone.
+// PlacementLiveness is the Liveness the recorder wires. It reads
+// varroa.tenant_placements and applies runLivenessReading, the same
+// reading the interrupted-run sweep uses, so the log-finalization sweep
+// and the interrupted-run sweep never disagree about whether a cell is
+// gone.
 type PlacementLiveness struct {
 	pool *pgxpool.Pool
 	// grace is the confirmed-gone grace the confirmed reading applies.
@@ -124,8 +87,8 @@ func (p *PlacementLiveness) CellGone(ctx context.Context, run RunLiveness) (bool
 	if err != nil {
 		return false, err
 	}
-	// Any reading but livenessAlive answers gone, so this seam keeps the
-	// behavior it had before the reading carried its own name.
+	// Every reading but livenessAlive answers gone. The finalize sweep
+	// writes no interrupted reason, so the seam needs no reading name.
 	return runLivenessReading(t, *anchor, run.CellInstance, run.Status, run.GenerationZero, row, exists,
 		p.grace) != livenessAlive, nil
 }
