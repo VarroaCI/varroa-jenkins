@@ -17,11 +17,13 @@ import java.util.List;
  * item. The claimer thread in {@link VarroaClaimQueue} later sets the
  * origin, the intent key, the revision, and the granted flag.
  *
- * <p>The granted flag is transient, so Jenkins never writes it to
- * {@code queue.xml}. The queue saves that file up to a minute after an item
- * enters or leaves, so the build of a saved item can start before a hard
- * stop. A queue item that Jenkins loads from disk therefore holds no grant,
- * and it claims again.
+ * <p>The granted flag, the granted number, and the number conflict are
+ * transient, so Jenkins never writes them to {@code queue.xml}. The queue
+ * saves that file up to a minute after an item enters or leaves, so the
+ * build of a saved item can start before a hard stop. A queue item that
+ * Jenkins loads from disk therefore holds no grant and no number, and it
+ * claims again. The job's counter and the ledger's stored number stay on
+ * disk, so the apply of the next grant finds a conflict that still holds.
  *
  * <p>{@code actor} carries the calling identity the claim reports to the
  * ledger (D5). {@link VarroaRunTriggerAction} stamps a caller-supplied
@@ -53,8 +55,8 @@ public class VarroaIntentAction extends InvisibleAction implements Queue.QueueAc
     private volatile String forgeRevision = "";
     private transient volatile boolean granted;
     private volatile String actor = "";
-    private volatile long grantedNumber;
-    private volatile long numberConflict;
+    private transient volatile long grantedNumber;
+    private transient volatile long numberConflict;
     private transient volatile boolean applyPending;
     private transient int markFailures;
     private transient volatile long claimNotBeforeMillis;
@@ -160,7 +162,7 @@ public class VarroaIntentAction extends InvisibleAction implements Queue.QueueAc
         this.granted = granted;
     }
 
-    /** Returns the build number the grant applied, or zero before a grant applied. */
+    /** Returns the build number the grant applied in this process, or zero before a grant applied. */
     public long getGrantedNumber() {
         return grantedNumber;
     }
@@ -264,12 +266,15 @@ public class VarroaIntentAction extends InvisibleAction implements Queue.QueueAc
     }
 
     /**
-     * Clears the grant when XStream restores this action. A stored file can
-     * still hold the granted element, because XStream reads a transient
-     * field that the file names. A restored action must claim again.
+     * Clears the grant, the granted number, and the number conflict when
+     * XStream restores this action. A stored file can still name one of
+     * these elements, because XStream reads a transient field that the file
+     * names. A restored action must claim again with no claim state.
      */
     private Object readResolve() {
         granted = false;
+        grantedNumber = 0;
+        numberConflict = 0;
         return this;
     }
 }

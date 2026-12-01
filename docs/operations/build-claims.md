@@ -143,6 +143,9 @@ run, and the other run gets a fresh number on its next claim.
 claims again with `number_conflict=<grant>`. The ledger then grants a fresh number, and the old
 number stays burned.
 
+A Jenkins restart clears the recorded conflict. The restored item claims without
+`number_conflict`, and a conflict that still holds logs `NUMBER_CONFLICT` again.
+
 ## Symptoms of a recorder outage
 
 During a recorder outage, every claim reads empty, `code` `UNAVAILABLE`. With no recorder
