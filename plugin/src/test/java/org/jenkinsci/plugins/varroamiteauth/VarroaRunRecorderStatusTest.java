@@ -15,19 +15,16 @@ import org.jenkinsci.plugins.workflow.actions.WarningAction;
 import org.jenkinsci.plugins.workflow.graph.BlockStartNode;
 import org.jenkinsci.plugins.workflow.graph.FlowNode;
 import org.jenkinsci.plugins.workflow.pipelinegraphanalysis.GenericStatus;
+import org.jenkinsci.plugins.workflow.steps.FlowInterruptedException;
 import org.junit.Test;
 
 /**
  * Tests for {@link VarroaRunRecorder}'s D2 block classification, the
- * action-based status derivation table, and the {@code
- * computeChunkStatus2} refinement mapping — plain JUnit with Mockito
- * doubles for {@code FlowNode}, no JenkinsRule.
+ * action-based status derivation table, and the {@code GenericStatus}
+ * mapping — plain JUnit with Mockito doubles for {@code FlowNode}, no
+ * JenkinsRule.
  */
 public class VarroaRunRecorderStatusTest {
-
-    /** Matched by simple class name only (D2), not by the real workflow-cps type. */
-    static class FlowInterruptedException extends RuntimeException {
-    }
 
     private static BlockStartNode labelledStart(String id, boolean parallel) {
         BlockStartNode start = mock(BlockStartNode.class);
@@ -117,13 +114,61 @@ public class VarroaRunRecorderStatusTest {
     // --- Status derivation table (5.10) ---
 
     @Test
-    public void anInterruptedErrorReportsAborted() {
+    public void aUserAbortReportsAborted() {
+        assertEquals("ABORTED", statusOfInterrupt(Result.ABORTED));
+    }
+
+    @Test
+    public void anInterruptTakesItsOwnResult() {
+        assertEquals("FAILURE", statusOfInterrupt(Result.FAILURE));
+        assertEquals("UNSTABLE", statusOfInterrupt(Result.UNSTABLE));
+        assertEquals("SUCCESS", statusOfInterrupt(Result.SUCCESS));
+    }
+
+    @Test
+    public void aNotBuiltInterruptReportsAbortedBecauseTheStageRan() {
+        assertEquals("ABORTED", statusOfInterrupt(Result.NOT_BUILT));
+    }
+
+    @Test
+    public void anInterruptOnTheStartNodeCountsWhenTheEndNodeHasNoError() {
         FlowNode start = mock(FlowNode.class);
         FlowNode end = mock(FlowNode.class);
-        ErrorAction error = new ErrorAction(new FlowInterruptedException());
-        when(end.getAction(ErrorAction.class)).thenReturn(error);
+        when(start.getAction(ErrorAction.class)).thenReturn(new ErrorAction(interrupt(Result.UNSTABLE)));
 
-        assertEquals("ABORTED", VarroaRunRecorder.deriveActionStatus(start, end, List.of(start, end)));
+        assertEquals("UNSTABLE", VarroaRunRecorder.deriveActionStatus(start, end, List.of(start, end)));
+    }
+
+    @Test
+    public void anInterruptOutranksAWarning() {
+        FlowNode start = mock(FlowNode.class);
+        FlowNode end = mock(FlowNode.class);
+        when(end.getAction(ErrorAction.class)).thenReturn(new ErrorAction(interrupt(Result.ABORTED)));
+        FlowNode inner = mock(FlowNode.class);
+        when(inner.getAction(WarningAction.class)).thenReturn(new WarningAction(Result.FAILURE));
+
+        assertEquals("ABORTED", VarroaRunRecorder.deriveActionStatus(start, end, List.of(start, inner, end)));
+    }
+
+    @Test
+    public void aSkippedStageKeepsNotExecutedOverARethrownInterrupt() {
+        FlowNode start = mock(FlowNode.class);
+        FlowNode end = mock(FlowNode.class);
+        when(start.getAction(TagsAction.class)).thenReturn(stageStatusTag("SKIPPED_FOR_FAILURE"));
+        when(end.getAction(ErrorAction.class)).thenReturn(new ErrorAction(interrupt(Result.NOT_BUILT)));
+
+        assertEquals("NOT_EXECUTED", VarroaRunRecorder.deriveActionStatus(start, end, List.of(start, end)));
+    }
+
+    private static FlowInterruptedException interrupt(Result result) {
+        return new FlowInterruptedException(result, true);
+    }
+
+    private static String statusOfInterrupt(Result result) {
+        FlowNode start = mock(FlowNode.class);
+        FlowNode end = mock(FlowNode.class);
+        when(end.getAction(ErrorAction.class)).thenReturn(new ErrorAction(interrupt(result)));
+        return VarroaRunRecorder.deriveActionStatus(start, end, List.of(start, end));
     }
 
     @Test
@@ -288,7 +333,7 @@ public class VarroaRunRecorderStatusTest {
         assertFalse("the walk must not cross the block's own start", nodes.contains(beforeBlock));
     }
 
-    // --- computeChunkStatus2 refinement mapping ---
+    // --- GenericStatus mapping ---
 
     @Test
     public void genericStatusMapsOntoTheStageStatusTable() {
