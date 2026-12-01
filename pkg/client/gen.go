@@ -2492,10 +2492,10 @@ type ComponentsSchemasConflictItem struct {
 	Message string `json:"message"`
 }
 
-// ComponentsSchemasConflictResponse SSA field-conflict error body returned on 409 Conflict during a PATCH.
+// ComponentsSchemasConflictResponse The 409 body of a controller patch. conflicts is present when another field manager owns a field of the patch. Send the patch again with `?force=true` to take those fields. A body without conflicts means that the write stopped on a Kubernetes conflict. Read the controller, then send the patch again.
 type ComponentsSchemasConflictResponse struct {
 	// Conflicts List of conflicting fields.
-	Conflicts []ComponentsSchemasConflictItem `json:"conflicts"`
+	Conflicts *[]ComponentsSchemasConflictItem `json:"conflicts,omitempty"`
 
 	// Error Human-readable conflict error message.
 	Error string `json:"error"`
@@ -2511,6 +2511,14 @@ type ComponentsSchemasControllerAttention struct {
 
 // ComponentsSchemasControllerAttentionKind defines model for ComponentsSchemasControllerAttention.Kind.
 type ComponentsSchemasControllerAttentionKind string
+
+// ComponentsSchemasControllerCheckFailure The refusal of a controller create, preflight, or patch. checks is present when the preflight of the target operator failed. It lists each check of that preflight, and at least one check has the status fail.
+type ComponentsSchemasControllerCheckFailure struct {
+	Checks *[]ComponentsSchemasCheck `json:"checks,omitempty"`
+
+	// Error Human-readable error message.
+	Error string `json:"error"`
+}
 
 // ComponentsSchemasControllerClass A ControllerClass CRD (cluster-scoped). Layers cluster-level defaults between ProvisioningDefaults and each Controller via spec.className.
 type ComponentsSchemasControllerClass struct {
@@ -6445,6 +6453,9 @@ type ComponentsResponsesBadGateway = ComponentsSchemasError
 
 // ComponentsResponsesBadRequest defines model for components_responses_BadRequest.
 type ComponentsResponsesBadRequest = ComponentsSchemasError
+
+// ComponentsResponsesClusterReadFailed defines model for components_responses_ClusterReadFailed.
+type ComponentsResponsesClusterReadFailed = ComponentsSchemasError
 
 // ComponentsResponsesClusterUnreachable defines model for components_responses_ClusterUnreachable.
 type ComponentsResponsesClusterUnreachable = ComponentsSchemasError
@@ -23926,17 +23937,14 @@ type CreateControllerResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	JSON201      *ComponentsSchemasControllerDetail
-	JSON400      *struct {
-		Checks *[]ComponentsSchemasCheck `json:"checks,omitempty"`
-		Error  *string                   `json:"error,omitempty"`
-	}
-	JSON401 *ComponentsResponsesUnauthorized
-	JSON403 *ComponentsResponsesForbidden
-	JSON404 *ComponentsResponsesNotFound
-	JSON409 *ComponentsResponsesConflict
-	JSON500 *ComponentsResponsesInternal
-	JSON502 *ComponentsResponsesClusterUnreachable
-	JSON503 *ComponentsResponsesOperatorUnavailable
+	JSON400      *ComponentsSchemasControllerCheckFailure
+	JSON401      *ComponentsResponsesUnauthorized
+	JSON403      *ComponentsResponsesForbidden
+	JSON404      *ComponentsResponsesNotFound
+	JSON409      *ComponentsSchemasControllerCheckFailure
+	JSON500      *ComponentsResponsesInternal
+	JSON502      *ComponentsResponsesClusterUnreachable
+	JSON503      *ComponentsResponsesOperatorUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -23961,10 +23969,11 @@ type PreflightControllerResponse struct {
 	JSON200      *struct {
 		Checks []ComponentsSchemasCheck `json:"checks"`
 	}
-	JSON400 *ComponentsResponsesBadRequest
+	JSON400 *ComponentsSchemasControllerCheckFailure
 	JSON401 *ComponentsResponsesUnauthorized
 	JSON403 *ComponentsResponsesForbidden
 	JSON404 *ComponentsResponsesNotFound
+	JSON409 *ComponentsSchemasControllerCheckFailure
 	JSON500 *ComponentsResponsesInternal
 	JSON502 *ComponentsResponsesClusterUnreachable
 	JSON503 *ComponentsResponsesOperatorUnavailable
@@ -23993,6 +24002,8 @@ type RenderControllerResponse struct {
 	JSON400      *ComponentsResponsesBadRequest
 	JSON401      *ComponentsResponsesUnauthorized
 	JSON403      *ComponentsResponsesForbidden
+	JSON404      *ComponentsResponsesNotFound
+	JSON500      *ComponentsResponsesInternal
 }
 
 // Status returns HTTPResponse.Status
@@ -24049,7 +24060,7 @@ type GetControllerResponse struct {
 	JSON403      *ComponentsResponsesForbidden
 	JSON404      *ComponentsResponsesNotFound
 	JSON500      *ComponentsResponsesInternal
-	JSON502      *ComponentsResponsesClusterUnreachable
+	JSON502      *ComponentsResponsesClusterReadFailed
 	JSON503      *ComponentsResponsesOperatorUnavailable
 }
 
@@ -24073,17 +24084,14 @@ type PatchControllerResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	JSON200      *ComponentsSchemasControllerDetail
-	JSON400      *struct {
-		Checks *[]ComponentsSchemasCheck `json:"checks,omitempty"`
-		Error  *string                   `json:"error,omitempty"`
-	}
-	JSON401 *ComponentsResponsesUnauthorized
-	JSON403 *ComponentsResponsesForbidden
-	JSON404 *ComponentsResponsesNotFound
-	JSON409 *ComponentsSchemasConflictResponse
-	JSON500 *ComponentsResponsesInternal
-	JSON502 *ComponentsResponsesClusterUnreachable
-	JSON503 *ComponentsResponsesOperatorUnavailable
+	JSON400      *ComponentsSchemasControllerCheckFailure
+	JSON401      *ComponentsResponsesUnauthorized
+	JSON403      *ComponentsResponsesForbidden
+	JSON404      *ComponentsResponsesNotFound
+	JSON409      *ComponentsSchemasConflictResponse
+	JSON500      *ComponentsResponsesInternal
+	JSON502      *ComponentsResponsesClusterUnreachable
+	JSON503      *ComponentsResponsesOperatorUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -24112,6 +24120,7 @@ type ApproveControllerResponse struct {
 	JSON400 *ComponentsResponsesBadRequest
 	JSON401 *ComponentsResponsesUnauthorized
 	JSON403 *ComponentsResponsesForbidden
+	JSON404 *ComponentsResponsesNotFound
 	JSON409 *ComponentsResponsesApproveConflict
 	JSON500 *ComponentsResponsesInternal
 	JSON502 *ComponentsResponsesClusterUnreachable
@@ -24144,6 +24153,7 @@ type ApproveControllerDeletionResponse struct {
 	JSON400 *ComponentsResponsesBadRequest
 	JSON401 *ComponentsResponsesUnauthorized
 	JSON403 *ComponentsResponsesForbidden
+	JSON404 *ComponentsResponsesNotFound
 	JSON409 *ComponentsResponsesConflict
 	JSON500 *ComponentsResponsesInternal
 	JSON502 *ComponentsResponsesClusterUnreachable
@@ -24175,6 +24185,7 @@ type BreakGlassControllerResponse struct {
 	JSON403      *ComponentsResponsesForbidden
 	JSON404      *ComponentsResponsesNotFound
 	JSON409      *ComponentsResponsesConflict
+	JSON500      *ComponentsResponsesInternal
 	JSON503      *ComponentsResponsesServiceUnavailable
 }
 
@@ -24290,6 +24301,7 @@ type GetControllerLogsResponse struct {
 	JSON401 *ComponentsResponsesUnauthorized
 	JSON403 *ComponentsResponsesForbidden
 	JSON404 *ComponentsResponsesNotFound
+	JSON500 *ComponentsResponsesInternal
 	JSON501 *struct {
 		Error *string `json:"error,omitempty"`
 	}
@@ -24318,6 +24330,7 @@ type GetControllerPluginsResponse struct {
 	JSON401      *ComponentsResponsesUnauthorized
 	JSON403      *ComponentsResponsesForbidden
 	JSON404      *ComponentsResponsesNotFound
+	JSON501      *ComponentsSchemasError
 }
 
 // Status returns HTTPResponse.Status
@@ -24344,6 +24357,7 @@ type PreviewControllerResponse struct {
 	JSON401      *ComponentsResponsesUnauthorized
 	JSON403      *ComponentsResponsesForbidden
 	JSON404      *ComponentsResponsesNotFound
+	JSON500      *ComponentsResponsesInternal
 	JSON501      *struct {
 		Error *string `json:"error,omitempty"`
 	}
@@ -24494,7 +24508,7 @@ type GetControllerYamlResponse struct {
 	JSON403      *ComponentsResponsesForbidden
 	JSON404      *ComponentsResponsesNotFound
 	JSON500      *ComponentsResponsesInternal
-	JSON502      *ComponentsResponsesClusterUnreachable
+	JSON502      *ComponentsResponsesClusterReadFailed
 	JSON503      *ComponentsResponsesOperatorUnavailable
 }
 
@@ -25060,6 +25074,7 @@ type ListControllersResponse struct {
 		Items    []ComponentsSchemasControllerSummary   `json:"items"`
 	}
 	JSON401 *ComponentsResponsesUnauthorized
+	JSON404 *ComponentsResponsesNotFound
 }
 
 // Status returns HTTPResponse.Status
@@ -33160,10 +33175,7 @@ func ParseCreateControllerResponse(rsp *http.Response) (*CreateControllerRespons
 		response.JSON201 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
-		var dest struct {
-			Checks *[]ComponentsSchemasCheck `json:"checks,omitempty"`
-			Error  *string                   `json:"error,omitempty"`
-		}
+		var dest ComponentsSchemasControllerCheckFailure
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -33191,7 +33203,7 @@ func ParseCreateControllerResponse(rsp *http.Response) (*CreateControllerRespons
 		response.JSON404 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
-		var dest ComponentsResponsesConflict
+		var dest ComponentsSchemasControllerCheckFailure
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -33247,7 +33259,7 @@ func ParsePreflightControllerResponse(rsp *http.Response) (*PreflightControllerR
 		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
-		var dest ComponentsResponsesBadRequest
+		var dest ComponentsSchemasControllerCheckFailure
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -33273,6 +33285,13 @@ func ParsePreflightControllerResponse(rsp *http.Response) (*PreflightControllerR
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest ComponentsSchemasControllerCheckFailure
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
 		var dest ComponentsResponsesInternal
@@ -33334,6 +33353,20 @@ func ParseRenderControllerResponse(rsp *http.Response) (*RenderControllerRespons
 			return nil, err
 		}
 		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest ComponentsResponsesNotFound
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest ComponentsResponsesInternal
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "yaml") && rsp.StatusCode == 200:
 		var dest string
@@ -33467,7 +33500,7 @@ func ParseGetControllerResponse(rsp *http.Response) (*GetControllerResponse, err
 		response.JSON500 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
-		var dest ComponentsResponsesClusterUnreachable
+		var dest ComponentsResponsesClusterReadFailed
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -33507,10 +33540,7 @@ func ParsePatchControllerResponse(rsp *http.Response) (*PatchControllerResponse,
 		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
-		var dest struct {
-			Checks *[]ComponentsSchemasCheck `json:"checks,omitempty"`
-			Error  *string                   `json:"error,omitempty"`
-		}
+		var dest ComponentsSchemasControllerCheckFailure
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -33615,6 +33645,13 @@ func ParseApproveControllerResponse(rsp *http.Response) (*ApproveControllerRespo
 		}
 		response.JSON403 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest ComponentsResponsesNotFound
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
 		var dest ComponentsResponsesApproveConflict
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -33692,6 +33729,13 @@ func ParseApproveControllerDeletionResponse(rsp *http.Response) (*ApproveControl
 			return nil, err
 		}
 		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest ComponentsResponsesNotFound
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
 		var dest ComponentsResponsesConflict
@@ -33781,6 +33825,13 @@ func ParseBreakGlassControllerResponse(rsp *http.Response) (*BreakGlassControlle
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest ComponentsResponsesInternal
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest ComponentsResponsesServiceUnavailable
@@ -34039,6 +34090,13 @@ func ParseGetControllerLogsResponse(rsp *http.Response) (*GetControllerLogsRespo
 		}
 		response.JSON404 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest ComponentsResponsesInternal
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 501:
 		var dest struct {
 			Error *string `json:"error,omitempty"`
@@ -34098,6 +34156,13 @@ func ParseGetControllerPluginsResponse(rsp *http.Response) (*GetControllerPlugin
 		}
 		response.JSON404 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 501:
+		var dest ComponentsSchemasError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON501 = &dest
+
 	}
 
 	return response, nil
@@ -34151,6 +34216,13 @@ func ParsePreviewControllerResponse(rsp *http.Response) (*PreviewControllerRespo
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest ComponentsResponsesInternal
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 501:
 		var dest struct {
@@ -34496,7 +34568,7 @@ func ParseGetControllerYamlResponse(rsp *http.Response) (*GetControllerYamlRespo
 		response.JSON500 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
-		var dest ComponentsResponsesClusterUnreachable
+		var dest ComponentsResponsesClusterReadFailed
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -35569,6 +35641,13 @@ func ParseListControllersResponse(rsp *http.Response) (*ListControllersResponse,
 			return nil, err
 		}
 		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest ComponentsResponsesNotFound
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	}
 

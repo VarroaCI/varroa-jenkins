@@ -75,6 +75,17 @@ ClusterUnreachable:
       schema:
         $ref: './schemas.yaml#/Error'
 
+ClusterReadFailed:
+  description: >
+    A read of a member cluster failed. The operator of that cluster did not
+    answer in time (`cluster <name> unreachable`), or it answered the read
+    with an error (`cluster unreachable or errored`). A read changes nothing,
+    so you can send it again.
+  content:
+    application/json:
+      schema:
+        $ref: './schemas.yaml#/Error'
+
 OperatorUnavailable:
   description: >
     No operator of the target cluster received the request (code

@@ -117,6 +117,7 @@ func TestPreviewController_TransientLookupErrorFailsClosed(t *testing.T) {
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 500 on transient lookup error, got %d: %s", w.Code, w.Body.String())
 	}
+	assertSpecStatus(t, w, http.MethodPost, controllerPath("preview"))
 }
 
 func TestPreviewController_MalformedOverlay(t *testing.T) {

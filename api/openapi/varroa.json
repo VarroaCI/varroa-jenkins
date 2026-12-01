@@ -234,6 +234,16 @@
         },
         "description": "Bad request — invalid body, missing required fields, or validation failure."
       },
+      "components_responses_ClusterReadFailed": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/components_schemas_Error"
+            }
+          }
+        },
+        "description": "A read of a member cluster failed. The operator of that cluster did not answer in time (`cluster \u003cname\u003e unreachable`), or it answered the read with an error (`cluster unreachable or errored`). A read changes nothing, so you can send it again.\n"
+      },
       "components_responses_ClusterUnreachable": {
         "content": {
           "application/json": {
@@ -10453,7 +10463,7 @@
       },
       "components_schemas_ConflictResponse": {
         "additionalProperties": false,
-        "description": "SSA field-conflict error body returned on 409 Conflict during a PATCH.",
+        "description": "The 409 body of a controller patch. conflicts is present when another field manager owns a field of the patch. Send the patch again with `?force=true` to take those fields. A body without conflicts means that the write stopped on a Kubernetes conflict. Read the controller, then send the patch again.\n",
         "properties": {
           "conflicts": {
             "description": "List of conflicting fields.",
@@ -10468,8 +10478,7 @@
           }
         },
         "required": [
-          "error",
-          "conflicts"
+          "error"
         ],
         "type": "object"
       },
@@ -10501,6 +10510,26 @@
         },
         "required": [
           "kind"
+        ],
+        "type": "object"
+      },
+      "components_schemas_ControllerCheckFailure": {
+        "additionalProperties": false,
+        "description": "The refusal of a controller create, preflight, or patch. checks is present when the preflight of the target operator failed. It lists each check of that preflight, and at least one check has the status fail.\n",
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/components_schemas_Check"
+            },
+            "type": "array"
+          },
+          "error": {
+            "description": "Human-readable error message.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
         ],
         "type": "object"
       },
@@ -23160,23 +23189,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "checks": {
-                      "items": {
-                        "$ref": "#/components/schemas/components_schemas_Check"
-                      },
-                      "type": "array"
-                    },
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
+                  "$ref": "#/components/schemas/components_schemas_ControllerCheckFailure"
                 }
               }
             },
-            "description": "Validation failure — may include checks."
+            "description": "Validation failure. checks is present when a preflight check failed."
           },
           "401": {
             "$ref": "#/components/responses/components_responses_Unauthorized"
@@ -23188,7 +23205,14 @@
             "$ref": "#/components/responses/components_responses_NotFound"
           },
           "409": {
-            "$ref": "#/components/responses/components_responses_Conflict"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/components_schemas_ControllerCheckFailure"
+                }
+              }
+            },
+            "description": "The cluster is draining or drained, a controller with this name exists, or the inline bundle exists with another spec. checks is present when the preflight name check failed.\n"
           },
           "500": {
             "$ref": "#/components/responses/components_responses_Internal"
@@ -23251,7 +23275,14 @@
             "description": "Preflight check results."
           },
           "400": {
-            "$ref": "#/components/responses/components_responses_BadRequest"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/components_schemas_ControllerCheckFailure"
+                }
+              }
+            },
+            "description": "Validation failure. checks is present when a preflight check failed."
           },
           "401": {
             "$ref": "#/components/responses/components_responses_Unauthorized"
@@ -23261,6 +23292,16 @@
           },
           "404": {
             "$ref": "#/components/responses/components_responses_NotFound"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/components_schemas_ControllerCheckFailure"
+                }
+              }
+            },
+            "description": "The cluster is draining or drained, or a controller with this name exists. checks is present when the preflight name check failed.\n"
           },
           "500": {
             "$ref": "#/components/responses/components_responses_Internal"
@@ -23318,6 +23359,12 @@
           },
           "403": {
             "$ref": "#/components/responses/components_responses_Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/components_responses_NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/components_responses_Internal"
           }
         },
         "summary": "Renders a controller CR draft as raw YAML.",
@@ -23421,7 +23468,7 @@
             "$ref": "#/components/responses/components_responses_Internal"
           },
           "502": {
-            "$ref": "#/components/responses/components_responses_ClusterUnreachable"
+            "$ref": "#/components/responses/components_responses_ClusterReadFailed"
           },
           "503": {
             "$ref": "#/components/responses/components_responses_OperatorUnavailable"
@@ -23473,23 +23520,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "checks": {
-                      "items": {
-                        "$ref": "#/components/schemas/components_schemas_Check"
-                      },
-                      "type": "array"
-                    },
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
+                  "$ref": "#/components/schemas/components_schemas_ControllerCheckFailure"
                 }
               }
             },
-            "description": "Validation failure — may include checks."
+            "description": "Validation failure. checks is present when a preflight check failed."
           },
           "401": {
             "$ref": "#/components/responses/components_responses_Unauthorized"
@@ -23508,7 +23543,7 @@
                 }
               }
             },
-            "description": "SSA field-ownership conflict — retry with `?force=true` to override."
+            "description": "A write conflict. conflicts is present when another field manager owns a field of the patch.\n"
           },
           "500": {
             "$ref": "#/components/responses/components_responses_Internal"
@@ -23613,6 +23648,9 @@
           "403": {
             "$ref": "#/components/responses/components_responses_Forbidden"
           },
+          "404": {
+            "$ref": "#/components/responses/components_responses_NotFound"
+          },
           "409": {
             "$ref": "#/components/responses/components_responses_ApproveConflict"
           },
@@ -23698,6 +23736,9 @@
           "403": {
             "$ref": "#/components/responses/components_responses_Forbidden"
           },
+          "404": {
+            "$ref": "#/components/responses/components_responses_NotFound"
+          },
           "409": {
             "$ref": "#/components/responses/components_responses_Conflict"
           },
@@ -23767,6 +23808,9 @@
           },
           "409": {
             "$ref": "#/components/responses/components_responses_Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/components_responses_Internal"
           },
           "503": {
             "$ref": "#/components/responses/components_responses_ServiceUnavailable"
@@ -24063,6 +24107,9 @@
           "404": {
             "$ref": "#/components/responses/components_responses_NotFound"
           },
+          "500": {
+            "$ref": "#/components/responses/components_responses_Internal"
+          },
           "501": {
             "content": {
               "application/json": {
@@ -24163,6 +24210,16 @@
           },
           "404": {
             "$ref": "#/components/responses/components_responses_NotFound"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/components_schemas_Error"
+                }
+              }
+            },
+            "description": "Not available for remote clusters. The BFF of the local cluster holds the plugin inventory."
           }
         },
         "summary": "Returns the full classified plugin inventory for a controller.",
@@ -24218,6 +24275,9 @@
           },
           "404": {
             "$ref": "#/components/responses/components_responses_NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/components_responses_Internal"
           },
           "501": {
             "content": {
@@ -24522,7 +24582,7 @@
             "$ref": "#/components/responses/components_responses_Internal"
           },
           "502": {
-            "$ref": "#/components/responses/components_responses_ClusterUnreachable"
+            "$ref": "#/components/responses/components_responses_ClusterReadFailed"
           },
           "503": {
             "$ref": "#/components/responses/components_responses_OperatorUnavailable"
@@ -25428,6 +25488,7 @@
     },
     "/api/v1/controllers": {
       "get": {
+        "description": "A `cluster` filter that names no known cluster answers 404.",
         "operationId": "listControllers",
         "parameters": [
           {
@@ -25469,6 +25530,9 @@
           },
           "401": {
             "$ref": "#/components/responses/components_responses_Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/components_responses_NotFound"
           }
         },
         "summary": "Lists controllers across clusters, optionally filtered by namespace/cluster.",

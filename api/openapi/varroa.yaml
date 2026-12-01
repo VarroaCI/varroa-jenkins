@@ -180,6 +180,13 @@ components:
             $ref: '#/components/schemas/components_schemas_Error'
       description: Bad request — invalid body, missing required fields, or validation
         failure.
+    components_responses_ClusterReadFailed:
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/components_schemas_Error'
+      description: |
+        A read of a member cluster failed. The operator of that cluster did not answer in time (`cluster <name> unreachable`), or it answered the read with an error (`cluster unreachable or errored`). A read changes nothing, so you can send it again.
     components_responses_ClusterUnreachable:
       content:
         application/json:
@@ -7869,8 +7876,8 @@ components:
       type: object
     components_schemas_ConflictResponse:
       additionalProperties: false
-      description: SSA field-conflict error body returned on 409 Conflict during a
-        PATCH.
+      description: |
+        The 409 body of a controller patch. conflicts is present when another field manager owns a field of the patch. Send the patch again with `?force=true` to take those fields. A body without conflicts means that the write stopped on a Kubernetes conflict. Read the controller, then send the patch again.
       properties:
         conflicts:
           description: List of conflicting fields.
@@ -7882,7 +7889,6 @@ components:
           type: string
       required:
       - error
-      - conflicts
       type: object
     components_schemas_ControllerAttention:
       additionalProperties: false
@@ -7908,6 +7914,21 @@ components:
           type: string
       required:
       - kind
+      type: object
+    components_schemas_ControllerCheckFailure:
+      additionalProperties: false
+      description: |
+        The refusal of a controller create, preflight, or patch. checks is present when the preflight of the target operator failed. It lists each check of that preflight, and at least one check has the status fail.
+      properties:
+        checks:
+          items:
+            $ref: '#/components/schemas/components_schemas_Check'
+          type: array
+        error:
+          description: Human-readable error message.
+          type: string
+      required:
+      - error
       type: object
     components_schemas_ControllerClass:
       additionalProperties: true
@@ -17156,16 +17177,9 @@ paths:
           content:
             application/json:
               schema:
-                additionalProperties: false
-                properties:
-                  checks:
-                    items:
-                      $ref: '#/components/schemas/components_schemas_Check'
-                    type: array
-                  error:
-                    type: string
-                type: object
-          description: Validation failure — may include checks.
+                $ref: '#/components/schemas/components_schemas_ControllerCheckFailure'
+          description: Validation failure. checks is present when a preflight check
+            failed.
         "401":
           $ref: '#/components/responses/components_responses_Unauthorized'
         "403":
@@ -17173,7 +17187,12 @@ paths:
         "404":
           $ref: '#/components/responses/components_responses_NotFound'
         "409":
-          $ref: '#/components/responses/components_responses_Conflict'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/components_schemas_ControllerCheckFailure'
+          description: |
+            The cluster is draining or drained, a controller with this name exists, or the inline bundle exists with another spec. checks is present when the preflight name check failed.
         "500":
           $ref: '#/components/responses/components_responses_Internal'
         "502":
@@ -17240,7 +17259,7 @@ paths:
         "500":
           $ref: '#/components/responses/components_responses_Internal'
         "502":
-          $ref: '#/components/responses/components_responses_ClusterUnreachable'
+          $ref: '#/components/responses/components_responses_ClusterReadFailed'
         "503":
           $ref: '#/components/responses/components_responses_OperatorUnavailable'
       summary: Gets a single controller's details.
@@ -17270,16 +17289,9 @@ paths:
           content:
             application/json:
               schema:
-                additionalProperties: false
-                properties:
-                  checks:
-                    items:
-                      $ref: '#/components/schemas/components_schemas_Check'
-                    type: array
-                  error:
-                    type: string
-                type: object
-          description: Validation failure — may include checks.
+                $ref: '#/components/schemas/components_schemas_ControllerCheckFailure'
+          description: Validation failure. checks is present when a preflight check
+            failed.
         "401":
           $ref: '#/components/responses/components_responses_Unauthorized'
         "403":
@@ -17291,8 +17303,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/components_schemas_ConflictResponse'
-          description: SSA field-ownership conflict — retry with `?force=true` to
-            override.
+          description: |
+            A write conflict. conflicts is present when another field manager owns a field of the patch.
         "500":
           $ref: '#/components/responses/components_responses_Internal'
         "502":
@@ -17366,6 +17378,8 @@ paths:
           $ref: '#/components/responses/components_responses_Unauthorized'
         "403":
           $ref: '#/components/responses/components_responses_Forbidden'
+        "404":
+          $ref: '#/components/responses/components_responses_NotFound'
         "409":
           $ref: '#/components/responses/components_responses_ApproveConflict'
         "500":
@@ -17418,6 +17432,8 @@ paths:
           $ref: '#/components/responses/components_responses_Unauthorized'
         "403":
           $ref: '#/components/responses/components_responses_Forbidden'
+        "404":
+          $ref: '#/components/responses/components_responses_NotFound'
         "409":
           $ref: '#/components/responses/components_responses_Conflict'
         "500":
@@ -17461,6 +17477,8 @@ paths:
           $ref: '#/components/responses/components_responses_NotFound'
         "409":
           $ref: '#/components/responses/components_responses_Conflict'
+        "500":
+          $ref: '#/components/responses/components_responses_Internal'
         "503":
           $ref: '#/components/responses/components_responses_ServiceUnavailable'
       summary: Grants a short-lived, per-caller Jenkins token for a headless controller's
@@ -17647,6 +17665,8 @@ paths:
           $ref: '#/components/responses/components_responses_Forbidden'
         "404":
           $ref: '#/components/responses/components_responses_NotFound'
+        "500":
+          $ref: '#/components/responses/components_responses_Internal'
         "501":
           content:
             application/json:
@@ -17707,6 +17727,13 @@ paths:
           $ref: '#/components/responses/components_responses_Forbidden'
         "404":
           $ref: '#/components/responses/components_responses_NotFound'
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/components_schemas_Error'
+          description: Not available for remote clusters. The BFF of the local cluster
+            holds the plugin inventory.
       summary: Returns the full classified plugin inventory for a controller.
       tags:
       - controllers
@@ -17739,6 +17766,8 @@ paths:
           $ref: '#/components/responses/components_responses_Forbidden'
         "404":
           $ref: '#/components/responses/components_responses_NotFound'
+        "500":
+          $ref: '#/components/responses/components_responses_Internal'
         "501":
           content:
             application/json:
@@ -17924,7 +17953,7 @@ paths:
         "500":
           $ref: '#/components/responses/components_responses_Internal'
         "502":
-          $ref: '#/components/responses/components_responses_ClusterUnreachable'
+          $ref: '#/components/responses/components_responses_ClusterReadFailed'
         "503":
           $ref: '#/components/responses/components_responses_OperatorUnavailable'
       summary: Returns the controller CRD rendered as raw YAML (N4).
@@ -17958,13 +17987,25 @@ paths:
                 type: object
           description: Preflight check results.
         "400":
-          $ref: '#/components/responses/components_responses_BadRequest'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/components_schemas_ControllerCheckFailure'
+          description: Validation failure. checks is present when a preflight check
+            failed.
         "401":
           $ref: '#/components/responses/components_responses_Unauthorized'
         "403":
           $ref: '#/components/responses/components_responses_Forbidden'
         "404":
           $ref: '#/components/responses/components_responses_NotFound'
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/components_schemas_ControllerCheckFailure'
+          description: |
+            The cluster is draining or drained, or a controller with this name exists. checks is present when the preflight name check failed.
         "500":
           $ref: '#/components/responses/components_responses_Internal'
         "502":
@@ -17999,6 +18040,10 @@ paths:
           $ref: '#/components/responses/components_responses_Unauthorized'
         "403":
           $ref: '#/components/responses/components_responses_Forbidden'
+        "404":
+          $ref: '#/components/responses/components_responses_NotFound'
+        "500":
+          $ref: '#/components/responses/components_responses_Internal'
       summary: Renders a controller CR draft as raw YAML.
       tags:
       - controllers
@@ -18578,6 +18623,7 @@ paths:
       - provisioning
   /api/v1/controllers:
     get:
+      description: A `cluster` filter that names no known cluster answers 404.
       operationId: listControllers
       parameters:
       - $ref: '#/components/parameters/components_parameters_namespace'
@@ -18604,6 +18650,8 @@ paths:
           description: Controller summary list with per-cluster fan-out status.
         "401":
           $ref: '#/components/responses/components_responses_Unauthorized'
+        "404":
+          $ref: '#/components/responses/components_responses_NotFound'
       summary: Lists controllers across clusters, optionally filtered by namespace/cluster.
       tags:
       - controllers

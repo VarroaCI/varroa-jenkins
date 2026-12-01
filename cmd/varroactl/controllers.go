@@ -545,16 +545,22 @@ func runCreateController(cmd *cobra.Command, args []string) error {
 		_, _ = fmt.Fprintf(os.Stdout, "controller created successfully\n")
 		return nil
 
-	case resp.HTTPResponse.StatusCode == 400:
-		if resp.JSON400 != nil && resp.JSON400.Checks != nil && len(*resp.JSON400.Checks) > 0 {
-			renderChecksTable(*resp.JSON400.Checks)
+	case resp.HTTPResponse.StatusCode == 400 || resp.HTTPResponse.StatusCode == 409:
+		// A failed preflight answers 400, or 409 when the name check failed.
+		// Both bodies can carry the checks.
+		refusal := resp.JSON400
+		if resp.HTTPResponse.StatusCode == 409 {
+			refusal = resp.JSON409
+		}
+		if refusal != nil && refusal.Checks != nil && len(*refusal.Checks) > 0 {
+			renderChecksTable(*refusal.Checks)
 			return fmt.Errorf("preflight failed")
 		}
-		msg := "bad request"
-		if resp.JSON400 != nil && resp.JSON400.Error != nil {
-			msg = *resp.JSON400.Error
+		msg := "request refused"
+		if refusal != nil && refusal.Error != "" {
+			msg = refusal.Error
 		}
-		return fmt.Errorf("error from server (400): %s", msg)
+		return fmt.Errorf("error from server (%d): %s", resp.HTTPResponse.StatusCode, msg)
 
 	case resp.HTTPResponse.StatusCode >= 400:
 		msg := string(resp.Body)
