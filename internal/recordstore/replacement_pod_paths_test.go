@@ -4,10 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // seedReplacedPodDead lists replacedPod in the dead_instances of the test
@@ -170,6 +172,136 @@ func TestReplacementPodCompletionReleasesTheFleetLock(t *testing.T) {
 	}
 }
 
+// waitForLockWaiters polls pg_stat_activity until want sessions of the
+// test database wait on a lock, or until done closes. Each test owns its
+// database, so no session of another test counts. ctx stops a hang only:
+// the wait that the poll looks for starts within milliseconds.
+func waitForLockWaiters(ctx context.Context, t *testing.T, db *sql.DB, want int, done <-chan struct{}) {
+	t.Helper()
+	for {
+		var n int
+		if err := db.QueryRowContext(ctx, `
+			SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'
+		`).Scan(&n); err != nil {
+			t.Fatalf("read pg_stat_activity: %v", err)
+		}
+		if n >= want {
+			return
+		}
+		select {
+		case <-done:
+			return
+		case <-ctx.Done():
+			t.Fatalf("wait for %d lock waiters: %v", want, ctx.Err())
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+// isDeadlock reports whether err carries SQLSTATE 40P01, the code that
+// Postgres answers when it breaks a lock cycle.
+func isDeadlock(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "40P01"
+}
+
+// TestReplacementPodCompletionDoesNotDeadlockALockAcquire proves the lock
+// order of the completion takeover. The run waits on a fleet lock, and the
+// lock step on the replacement pod polls the acquire while the pod's
+// run.completed arrives. The acquire takes the run's advisory lock first
+// and then locks the run's lock row. The owner arm of the completion takes
+// the same advisory lock, so the takeover before it must lock no lock row
+// (moveReplacementPodLocks). A held runs row stops the completion after
+// its takeover and before its owner arm, while the acquire runs. Postgres
+// breaks a lock cycle itself with SQLSTATE 40P01, so the test needs no
+// timer to find one.
+func TestReplacementPodCompletionDoesNotDeadlockALockAcquire(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+	runID, intentKey := seedReplacedControllerRun(t, pool, db, 0)
+	now := time.Now().UTC()
+	holderRunID := newTestUUIDv7String()
+	insertLockRowForTenant(t, db, fleetLockStateMachineTestName, holderRunID, testTenant, testJobPath,
+		FleetLockStateHeld, now.Add(-10*time.Minute), now.Add(5*time.Minute))
+	insertLockRowForTenant(t, db, fleetLockStateMachineTestName, runID.String(), testTenant, testJobPath,
+		FleetLockStateWaiting, now.Add(-5*time.Minute), now.Add(5*time.Minute))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	blocker, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin the blocking transaction: %v", err)
+	}
+	defer func() { _ = blocker.Rollback(context.Background()) }()
+	if _, err := blocker.Exec(ctx, `SELECT 1 FROM varroa.runs WHERE run_id = $1 FOR UPDATE`, runID); err != nil {
+		t.Fatalf("lock the runs row: %v", err)
+	}
+
+	env := newTestEnvelope(t, runID, intentKey, KindRunCompleted, RunCompletedPayload{Result: strPtr("SUCCESS")})
+	env.Cell, env.CellInstance = "cell-a", replacementPod
+	var completed ApplyResult
+	var completeErr error
+	completeDone := make(chan struct{})
+	go func() {
+		defer close(completeDone)
+		completed, completeErr = NewIngester(pool, nil, nil).Apply(ctx, env)
+	}()
+	waitForLockWaiters(ctx, t, db, 1, completeDone)
+	select {
+	case <-completeDone:
+		t.Fatalf("the completion ended before the runs row lock released: %+v, %v", completed, completeErr)
+	default:
+	}
+
+	var acquired fleetLockAcquireOutcome
+	var acquireErr error
+	acquireDone := make(chan struct{})
+	go func() {
+		defer close(acquireDone)
+		acquired, acquireErr = acquireFleetLock(ctx, pool, nil, nil, fleetLockAcquireParams{
+			Name: fleetLockStateMachineTestName, OwnerTenant: "acme", RunID: runID.String(),
+			Cluster: testCluster, Tenant: testTenant, JobPath: testJobPath,
+			CellInstance: replacementPod, Lease: 5 * time.Minute,
+		})
+	}()
+	// The acquire ends, or it waits on a lock row that the completion holds.
+	waitForLockWaiters(ctx, t, db, 2, acquireDone)
+	if err := blocker.Rollback(ctx); err != nil {
+		t.Fatalf("release the runs row: %v", err)
+	}
+	for _, done := range []chan struct{}{completeDone, acquireDone} {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			t.Fatalf("the completion and the acquire did not end: %v", ctx.Err())
+		}
+	}
+
+	if isDeadlock(completeErr) || isDeadlock(acquireErr) {
+		t.Fatalf("Postgres broke a deadlock: completion error %v, acquire error %v", completeErr, acquireErr)
+	}
+	if completeErr != nil || acquireErr != nil {
+		t.Fatalf("completion error %v, acquire error %v, want no error", completeErr, acquireErr)
+	}
+	if !completed.AdoptedOwner || !completed.CompletedOwner || len(completed.ReleasedFleetLocks) != 1 {
+		t.Fatalf("completion = %+v, want a takeover, an owner completion, and one released lock", completed)
+	}
+	if acquired.state != FleetLockStateWaiting {
+		t.Fatalf("acquire state = %q, want %q behind the holder", acquired.state, FleetLockStateWaiting)
+	}
+	var runRows, holderRows int
+	if err := db.QueryRow(`
+		SELECT count(*) FILTER (WHERE run_id = $1), count(*) FILTER (WHERE run_id = $2) FROM varroa.fleet_locks
+	`, runID.String(), holderRunID).Scan(&runRows, &holderRows); err != nil {
+		t.Fatalf("count lock rows: %v", err)
+	}
+	if runRows != 0 || holderRows != 1 {
+		t.Fatalf("lock rows of the run = %d, of the holder = %d, want 0 and 1", runRows, holderRows)
+	}
+}
+
 // seedControllerMarkedIntent inserts one GRANTED intent that the claim
 // granted to replacedPod on cell-a under generation, with build number 6
 // and a start mark at markedAt. No runs row stands behind it.
@@ -287,12 +419,14 @@ func TestRefireFiresTheUnstartedIntentOfAReplacedControllerPod(t *testing.T) {
 	}
 }
 
-// TestReleaseGoneInstanceAgentsLeavesAControllerWithNoCellRole records the
-// idle agent rule for a controller with no cell role. The release names
-// the tenant's agent namespace, and the operator announces none for such a
-// controller. A confirmed-gone replaced pod therefore publishes no
-// release_instance_agents action.
-func TestReleaseGoneInstanceAgentsLeavesAControllerWithNoCellRole(t *testing.T) {
+// TestReleaseGoneInstanceAgentsSkipsAPlacementWithNoAgentNamespace records
+// the idle agent rule for a controller with no cell role. The release reads
+// the agent namespace of the placement row and never its generation. The
+// operator announces no agent namespace for a controller with no cell role
+// (TestAnnounceSingleTenantPlacement_RequestFields), so the release
+// publishes no release_instance_agents action for a confirmed-gone
+// replaced pod. A cell row with no agent namespace takes the same path.
+func TestReleaseGoneInstanceAgentsSkipsAPlacementWithNoAgentNamespace(t *testing.T) {
 	t.Parallel()
 
 	pool, db := setupLedgerPool(t)
