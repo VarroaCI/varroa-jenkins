@@ -1457,6 +1457,11 @@ type ComponentsSchemasBreakGlassTarget struct {
 	Service   string `json:"service"`
 }
 
+// ComponentsSchemasBroodBadRequest The 400 body of a brood operation create or preview. An Error body means that the BFF refuses the body, the tenancy, or the cluster targeting before it sends a bus request. A BroodCreateFailure body means that no cluster succeeded and that the first operator reply has the code invalid.
+type ComponentsSchemasBroodBadRequest struct {
+	union json.RawMessage
+}
+
 // ComponentsSchemasBroodCreateFailure Error body when zero clusters succeed on create or preview. The row codes set the status. A row with no code holds no operator reply that the BFF can read, and one such row makes the status 502. Otherwise the first operator reply sets the status: not_found 404, conflict 409, invalid 400, and any other code 500. When each row has the code operator_unavailable, the status is 503.
 type ComponentsSchemasBroodCreateFailure struct {
 	Clusters []ComponentsSchemasBroodRunClusterStatus `json:"clusters"`
@@ -7538,6 +7543,68 @@ func (a ComponentsSchemasProfileCandidate) MarshalJSON() ([]byte, error) {
 		}
 	}
 	return json.Marshal(object)
+}
+
+// AsComponentsSchemasError returns the union data inside the ComponentsSchemasBroodBadRequest as a ComponentsSchemasError
+func (t ComponentsSchemasBroodBadRequest) AsComponentsSchemasError() (ComponentsSchemasError, error) {
+	var body ComponentsSchemasError
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromComponentsSchemasError overwrites any union data inside the ComponentsSchemasBroodBadRequest as the provided ComponentsSchemasError
+func (t *ComponentsSchemasBroodBadRequest) FromComponentsSchemasError(v ComponentsSchemasError) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeComponentsSchemasError performs a merge with any union data inside the ComponentsSchemasBroodBadRequest, using the provided ComponentsSchemasError
+func (t *ComponentsSchemasBroodBadRequest) MergeComponentsSchemasError(v ComponentsSchemasError) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsComponentsSchemasBroodCreateFailure returns the union data inside the ComponentsSchemasBroodBadRequest as a ComponentsSchemasBroodCreateFailure
+func (t ComponentsSchemasBroodBadRequest) AsComponentsSchemasBroodCreateFailure() (ComponentsSchemasBroodCreateFailure, error) {
+	var body ComponentsSchemasBroodCreateFailure
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromComponentsSchemasBroodCreateFailure overwrites any union data inside the ComponentsSchemasBroodBadRequest as the provided ComponentsSchemasBroodCreateFailure
+func (t *ComponentsSchemasBroodBadRequest) FromComponentsSchemasBroodCreateFailure(v ComponentsSchemasBroodCreateFailure) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeComponentsSchemasBroodCreateFailure performs a merge with any union data inside the ComponentsSchemasBroodBadRequest, using the provided ComponentsSchemasBroodCreateFailure
+func (t *ComponentsSchemasBroodBadRequest) MergeComponentsSchemasBroodCreateFailure(v ComponentsSchemasBroodCreateFailure) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t ComponentsSchemasBroodBadRequest) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	return b, err
+}
+
+func (t *ComponentsSchemasBroodBadRequest) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	return err
 }
 
 // AsComponentsSchemasError returns the union data inside the ComponentsSchemasBroodUnavailable as a ComponentsSchemasError
@@ -22843,10 +22910,12 @@ type CreateBroodOperationResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	JSON201      *ComponentsSchemasBroodRun
-	JSON400      *ComponentsResponsesBadRequest
+	JSON400      *ComponentsSchemasBroodBadRequest
 	JSON401      *ComponentsResponsesUnauthorized
 	JSON403      *ComponentsResponsesForbidden
+	JSON404      *ComponentsSchemasBroodCreateFailure
 	JSON409      *ComponentsSchemasBroodCreateFailure
+	JSON500      *ComponentsSchemasBroodCreateFailure
 	JSON502      *ComponentsSchemasBroodCreateFailure
 	JSON503      *ComponentsSchemasBroodUnavailable
 }
@@ -22871,9 +22940,12 @@ type PreviewBroodOperationResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	JSON200      *ComponentsSchemasBroodPreviewResponse
-	JSON400      *ComponentsResponsesBadRequest
+	JSON400      *ComponentsSchemasBroodBadRequest
 	JSON401      *ComponentsResponsesUnauthorized
 	JSON403      *ComponentsResponsesForbidden
+	JSON404      *ComponentsSchemasBroodCreateFailure
+	JSON409      *ComponentsSchemasBroodCreateFailure
+	JSON500      *ComponentsSchemasBroodCreateFailure
 	JSON502      *ComponentsSchemasBroodCreateFailure
 	JSON503      *ComponentsSchemasBroodUnavailable
 }
@@ -23862,6 +23934,9 @@ type CreateControllerResponse struct {
 	JSON403 *ComponentsResponsesForbidden
 	JSON404 *ComponentsResponsesNotFound
 	JSON409 *ComponentsResponsesConflict
+	JSON500 *ComponentsResponsesInternal
+	JSON502 *ComponentsResponsesClusterUnreachable
+	JSON503 *ComponentsResponsesOperatorUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -23890,6 +23965,9 @@ type PreflightControllerResponse struct {
 	JSON401 *ComponentsResponsesUnauthorized
 	JSON403 *ComponentsResponsesForbidden
 	JSON404 *ComponentsResponsesNotFound
+	JSON500 *ComponentsResponsesInternal
+	JSON502 *ComponentsResponsesClusterUnreachable
+	JSON503 *ComponentsResponsesOperatorUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -23942,6 +24020,9 @@ type DeleteControllerResponse struct {
 	JSON401 *ComponentsResponsesUnauthorized
 	JSON403 *ComponentsResponsesForbidden
 	JSON404 *ComponentsResponsesNotFound
+	JSON500 *ComponentsResponsesInternal
+	JSON502 *ComponentsResponsesClusterUnreachable
+	JSON503 *ComponentsResponsesOperatorUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -23967,6 +24048,9 @@ type GetControllerResponse struct {
 	JSON401      *ComponentsResponsesUnauthorized
 	JSON403      *ComponentsResponsesForbidden
 	JSON404      *ComponentsResponsesNotFound
+	JSON500      *ComponentsResponsesInternal
+	JSON502      *ComponentsResponsesClusterUnreachable
+	JSON503      *ComponentsResponsesOperatorUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -23997,6 +24081,9 @@ type PatchControllerResponse struct {
 	JSON403 *ComponentsResponsesForbidden
 	JSON404 *ComponentsResponsesNotFound
 	JSON409 *ComponentsSchemasConflictResponse
+	JSON500 *ComponentsResponsesInternal
+	JSON502 *ComponentsResponsesClusterUnreachable
+	JSON503 *ComponentsResponsesOperatorUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -24026,6 +24113,9 @@ type ApproveControllerResponse struct {
 	JSON401 *ComponentsResponsesUnauthorized
 	JSON403 *ComponentsResponsesForbidden
 	JSON409 *ComponentsResponsesApproveConflict
+	JSON500 *ComponentsResponsesInternal
+	JSON502 *ComponentsResponsesClusterUnreachable
+	JSON503 *ComponentsResponsesOperatorUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -24055,6 +24145,9 @@ type ApproveControllerDeletionResponse struct {
 	JSON401 *ComponentsResponsesUnauthorized
 	JSON403 *ComponentsResponsesForbidden
 	JSON409 *ComponentsResponsesConflict
+	JSON500 *ComponentsResponsesInternal
+	JSON502 *ComponentsResponsesClusterUnreachable
+	JSON503 *ComponentsResponsesOperatorUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -24139,6 +24232,9 @@ type HibernateControllerResponse struct {
 	JSON403 *ComponentsResponsesForbidden
 	JSON404 *ComponentsResponsesNotFound
 	JSON409 *ComponentsResponsesConflict
+	JSON500 *ComponentsResponsesInternal
+	JSON502 *ComponentsResponsesClusterUnreachable
+	JSON503 *ComponentsResponsesOperatorUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -24278,6 +24374,9 @@ type ReconcileControllerResponse struct {
 	JSON401 *ComponentsResponsesUnauthorized
 	JSON403 *ComponentsResponsesForbidden
 	JSON404 *ComponentsResponsesNotFound
+	JSON500 *ComponentsResponsesInternal
+	JSON502 *ComponentsResponsesClusterUnreachable
+	JSON503 *ComponentsResponsesOperatorUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -24305,6 +24404,9 @@ type ReprovisionControllerResponse struct {
 	JSON401 *ComponentsResponsesUnauthorized
 	JSON403 *ComponentsResponsesForbidden
 	JSON404 *ComponentsResponsesNotFound
+	JSON500 *ComponentsResponsesInternal
+	JSON502 *ComponentsResponsesClusterUnreachable
+	JSON503 *ComponentsResponsesOperatorUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -24332,6 +24434,9 @@ type RestartControllerResponse struct {
 	JSON401 *ComponentsResponsesUnauthorized
 	JSON403 *ComponentsResponsesForbidden
 	JSON404 *ComponentsResponsesNotFound
+	JSON500 *ComponentsResponsesInternal
+	JSON502 *ComponentsResponsesClusterUnreachable
+	JSON503 *ComponentsResponsesOperatorUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -24360,6 +24465,9 @@ type WakeControllerResponse struct {
 	JSON403 *ComponentsResponsesForbidden
 	JSON404 *ComponentsResponsesNotFound
 	JSON409 *ComponentsResponsesConflict
+	JSON500 *ComponentsResponsesInternal
+	JSON502 *ComponentsResponsesClusterUnreachable
+	JSON503 *ComponentsResponsesOperatorUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -24385,6 +24493,9 @@ type GetControllerYamlResponse struct {
 	JSON401      *ComponentsResponsesUnauthorized
 	JSON403      *ComponentsResponsesForbidden
 	JSON404      *ComponentsResponsesNotFound
+	JSON500      *ComponentsResponsesInternal
+	JSON502      *ComponentsResponsesClusterUnreachable
+	JSON503      *ComponentsResponsesOperatorUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -25711,6 +25822,8 @@ type GetTenantAgentResponse struct {
 	JSON200      *ComponentsSchemasTenantAgent
 	JSON401      *ComponentsResponsesUnauthorized
 	JSON404      *ComponentsResponsesNotFound
+	JSON500      *ComponentsResponsesInternal
+	JSON503      *ComponentsResponsesServiceUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -31137,7 +31250,7 @@ func ParseCreateBroodOperationResponse(rsp *http.Response) (*CreateBroodOperatio
 		response.JSON201 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
-		var dest ComponentsResponsesBadRequest
+		var dest ComponentsSchemasBroodBadRequest
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -31157,12 +31270,26 @@ func ParseCreateBroodOperationResponse(rsp *http.Response) (*CreateBroodOperatio
 		}
 		response.JSON403 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest ComponentsSchemasBroodCreateFailure
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
 		var dest ComponentsSchemasBroodCreateFailure
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest ComponentsSchemasBroodCreateFailure
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
 		var dest ComponentsSchemasBroodCreateFailure
@@ -31205,7 +31332,7 @@ func ParsePreviewBroodOperationResponse(rsp *http.Response) (*PreviewBroodOperat
 		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
-		var dest ComponentsResponsesBadRequest
+		var dest ComponentsSchemasBroodBadRequest
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -31224,6 +31351,27 @@ func ParsePreviewBroodOperationResponse(rsp *http.Response) (*PreviewBroodOperat
 			return nil, err
 		}
 		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest ComponentsSchemasBroodCreateFailure
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest ComponentsSchemasBroodCreateFailure
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest ComponentsSchemasBroodCreateFailure
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
 		var dest ComponentsSchemasBroodCreateFailure
@@ -33049,6 +33197,27 @@ func ParseCreateControllerResponse(rsp *http.Response) (*CreateControllerRespons
 		}
 		response.JSON409 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest ComponentsResponsesInternal
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest ComponentsResponsesClusterUnreachable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesOperatorUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
 	}
 
 	return response, nil
@@ -33104,6 +33273,27 @@ func ParsePreflightControllerResponse(rsp *http.Response) (*PreflightControllerR
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest ComponentsResponsesInternal
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest ComponentsResponsesClusterUnreachable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesOperatorUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 
@@ -33201,6 +33391,27 @@ func ParseDeleteControllerResponse(rsp *http.Response) (*DeleteControllerRespons
 		}
 		response.JSON404 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest ComponentsResponsesInternal
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest ComponentsResponsesClusterUnreachable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesOperatorUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
 	}
 
 	return response, nil
@@ -33247,6 +33458,27 @@ func ParseGetControllerResponse(rsp *http.Response) (*GetControllerResponse, err
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest ComponentsResponsesInternal
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest ComponentsResponsesClusterUnreachable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesOperatorUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 
@@ -33312,6 +33544,27 @@ func ParsePatchControllerResponse(rsp *http.Response) (*PatchControllerResponse,
 		}
 		response.JSON409 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest ComponentsResponsesInternal
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest ComponentsResponsesClusterUnreachable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesOperatorUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
 	}
 
 	return response, nil
@@ -33369,6 +33622,27 @@ func ParseApproveControllerResponse(rsp *http.Response) (*ApproveControllerRespo
 		}
 		response.JSON409 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest ComponentsResponsesInternal
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest ComponentsResponsesClusterUnreachable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesOperatorUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
 	}
 
 	return response, nil
@@ -33425,6 +33699,27 @@ func ParseApproveControllerDeletionResponse(rsp *http.Response) (*ApproveControl
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest ComponentsResponsesInternal
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest ComponentsResponsesClusterUnreachable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesOperatorUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 
@@ -33605,6 +33900,27 @@ func ParseHibernateControllerResponse(rsp *http.Response) (*HibernateControllerR
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest ComponentsResponsesInternal
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest ComponentsResponsesClusterUnreachable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesOperatorUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 
@@ -33894,6 +34210,27 @@ func ParseReconcileControllerResponse(rsp *http.Response) (*ReconcileControllerR
 		}
 		response.JSON404 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest ComponentsResponsesInternal
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest ComponentsResponsesClusterUnreachable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesOperatorUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
 	}
 
 	return response, nil
@@ -33943,6 +34280,27 @@ func ParseReprovisionControllerResponse(rsp *http.Response) (*ReprovisionControl
 		}
 		response.JSON404 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest ComponentsResponsesInternal
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest ComponentsResponsesClusterUnreachable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesOperatorUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
 	}
 
 	return response, nil
@@ -33991,6 +34349,27 @@ func ParseRestartControllerResponse(rsp *http.Response) (*RestartControllerRespo
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest ComponentsResponsesInternal
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest ComponentsResponsesClusterUnreachable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesOperatorUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 
@@ -34048,6 +34427,27 @@ func ParseWakeControllerResponse(rsp *http.Response) (*WakeControllerResponse, e
 		}
 		response.JSON409 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest ComponentsResponsesInternal
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest ComponentsResponsesClusterUnreachable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesOperatorUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
 	}
 
 	return response, nil
@@ -34087,6 +34487,27 @@ func ParseGetControllerYamlResponse(rsp *http.Response) (*GetControllerYamlRespo
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest ComponentsResponsesInternal
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest ComponentsResponsesClusterUnreachable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesOperatorUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "yaml") && rsp.StatusCode == 200:
 		var dest string
@@ -36570,6 +36991,20 @@ func ParseGetTenantAgentResponse(rsp *http.Response) (*GetTenantAgentResponse, e
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest ComponentsResponsesInternal
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 

@@ -871,11 +871,15 @@ func TestContract(t *testing.T) {
 			if !c.SkipSpecValidation {
 				// Replace the consumed body.
 				resp.Body = io.NopCloser(bytes.NewReader(body))
+				// IncludeResponseStatus fails a status that the operation
+				// does not declare. Without it, the validator accepts that
+				// status and checks no body.
 				respValidationInput := &openapi3filter.ResponseValidationInput{
 					RequestValidationInput: reqValidationInput,
 					Status:                 resp.StatusCode,
 					Header:                 resp.Header,
 					Body:                   resp.Body,
+					Options:                &openapi3filter.Options{IncludeResponseStatus: true},
 				}
 				if err := openapi3filter.ValidateResponse(context.Background(), respValidationInput); err != nil {
 					t.Fatalf("response validation: %v (status %d)", err, resp.StatusCode)

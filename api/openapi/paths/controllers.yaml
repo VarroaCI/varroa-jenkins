@@ -71,6 +71,12 @@
         $ref: '../components/responses.yaml#/NotFound'
       "409":
         $ref: '../components/responses.yaml#/Conflict'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "502":
+        $ref: '../components/responses.yaml#/ClusterUnreachable'
+      "503":
+        $ref: '../components/responses.yaml#/OperatorUnavailable'
 
 /api/v1/clusters/{cluster}/controllers/{ns}/preflight:
   post:
@@ -108,6 +114,12 @@
         $ref: '../components/responses.yaml#/Forbidden'
       "404":
         $ref: '../components/responses.yaml#/NotFound'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "502":
+        $ref: '../components/responses.yaml#/ClusterUnreachable'
+      "503":
+        $ref: '../components/responses.yaml#/OperatorUnavailable'
 
 /api/v1/clusters/{cluster}/controllers/{ns}/render:
   post:
@@ -159,6 +171,12 @@
         $ref: '../components/responses.yaml#/Forbidden'
       "404":
         $ref: '../components/responses.yaml#/NotFound'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "502":
+        $ref: '../components/responses.yaml#/ClusterUnreachable'
+      "503":
+        $ref: '../components/responses.yaml#/OperatorUnavailable'
   patch:
     operationId: patchController
     tags: [controllers]
@@ -207,6 +225,12 @@
           application/json:
             schema:
               $ref: '../components/schemas.yaml#/ConflictResponse'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "502":
+        $ref: '../components/responses.yaml#/ClusterUnreachable'
+      "503":
+        $ref: '../components/responses.yaml#/OperatorUnavailable'
   delete:
     operationId: deleteController
     tags: [controllers]
@@ -233,6 +257,12 @@
         $ref: '../components/responses.yaml#/Forbidden'
       "404":
         $ref: '../components/responses.yaml#/NotFound'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "502":
+        $ref: '../components/responses.yaml#/ClusterUnreachable'
+      "503":
+        $ref: '../components/responses.yaml#/OperatorUnavailable'
 
 /api/v1/clusters/{cluster}/controllers/{ns}/{name}/yaml:
   get:
@@ -260,6 +290,12 @@
         $ref: '../components/responses.yaml#/Forbidden'
       "404":
         $ref: '../components/responses.yaml#/NotFound'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "502":
+        $ref: '../components/responses.yaml#/ClusterUnreachable'
+      "503":
+        $ref: '../components/responses.yaml#/OperatorUnavailable'
 
 /api/v1/clusters/{cluster}/controllers/{ns}/{name}/reconcile:
   post:
@@ -288,6 +324,12 @@
         $ref: '../components/responses.yaml#/Forbidden'
       "404":
         $ref: '../components/responses.yaml#/NotFound'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "502":
+        $ref: '../components/responses.yaml#/ClusterUnreachable'
+      "503":
+        $ref: '../components/responses.yaml#/OperatorUnavailable'
 
 /api/v1/clusters/{cluster}/controllers/{ns}/{name}/hibernate:
   post:
@@ -321,6 +363,12 @@
         $ref: '../components/responses.yaml#/NotFound'
       "409":
         $ref: '../components/responses.yaml#/Conflict'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "502":
+        $ref: '../components/responses.yaml#/ClusterUnreachable'
+      "503":
+        $ref: '../components/responses.yaml#/OperatorUnavailable'
 
 /api/v1/clusters/{cluster}/controllers/{ns}/{name}/wake:
   post:
@@ -354,6 +402,12 @@
         $ref: '../components/responses.yaml#/NotFound'
       "409":
         $ref: '../components/responses.yaml#/Conflict'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "502":
+        $ref: '../components/responses.yaml#/ClusterUnreachable'
+      "503":
+        $ref: '../components/responses.yaml#/OperatorUnavailable'
 
 /api/v1/clusters/{cluster}/controllers/{ns}/{name}/approve:
   post:
@@ -403,6 +457,12 @@
         $ref: '../components/responses.yaml#/Forbidden'
       "409":
         $ref: '../components/responses.yaml#/ApproveConflict'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "502":
+        $ref: '../components/responses.yaml#/ClusterUnreachable'
+      "503":
+        $ref: '../components/responses.yaml#/OperatorUnavailable'
 
 /api/v1/clusters/{cluster}/controllers/{ns}/{name}/approve-deletion:
   post:
@@ -446,6 +506,12 @@
         $ref: '../components/responses.yaml#/Forbidden'
       "409":
         $ref: '../components/responses.yaml#/Conflict'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "502":
+        $ref: '../components/responses.yaml#/ClusterUnreachable'
+      "503":
+        $ref: '../components/responses.yaml#/OperatorUnavailable'
 
 /api/v1/clusters/{cluster}/controllers/{ns}/{name}/break-glass:
   post:
@@ -512,6 +578,12 @@
         $ref: '../components/responses.yaml#/Forbidden'
       "404":
         $ref: '../components/responses.yaml#/NotFound'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "502":
+        $ref: '../components/responses.yaml#/ClusterUnreachable'
+      "503":
+        $ref: '../components/responses.yaml#/OperatorUnavailable'
 
 /api/v1/clusters/{cluster}/controllers/{ns}/{name}/restart:
   post:
@@ -543,6 +615,12 @@
         $ref: '../components/responses.yaml#/Forbidden'
       "404":
         $ref: '../components/responses.yaml#/NotFound'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "502":
+        $ref: '../components/responses.yaml#/ClusterUnreachable'
+      "503":
+        $ref: '../components/responses.yaml#/OperatorUnavailable'
 
 /api/v1/clusters/{cluster}/controllers/{ns}/{name}/preview:
   post:

@@ -7810,6 +7810,17 @@
         ],
         "type": "object"
       },
+      "components_schemas_BroodBadRequest": {
+        "description": "The 400 body of a brood operation create or preview. An Error body means that the BFF refuses the body, the tenancy, or the cluster targeting before it sends a bus request. A BroodCreateFailure body means that no cluster succeeded and that the first operator reply has the code invalid.\n",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/components_schemas_Error"
+          },
+          {
+            "$ref": "#/components/schemas/components_schemas_BroodCreateFailure"
+          }
+        ]
+      },
       "components_schemas_BroodCreateFailure": {
         "description": "Error body when zero clusters succeed on create or preview. The row codes set the status. A row with no code holds no operator reply that the BFF can read, and one such row makes the status 502. Otherwise the first operator reply sets the status: not_found 404, conflict 409, invalid 400, and any other code 500. When each row has the code operator_unavailable, the status is 503.\n",
         "properties": {
@@ -21163,13 +21174,30 @@
             "description": "Brood operation created (at least one cluster succeeded)."
           },
           "400": {
-            "$ref": "#/components/responses/components_responses_BadRequest"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/components_schemas_BroodBadRequest"
+                }
+              }
+            },
+            "description": "The BFF refuses the request before it sends a bus request (an Error body). Or no cluster succeeded, and the first operator reply is invalid (a BroodCreateFailure body)."
           },
           "401": {
             "$ref": "#/components/responses/components_responses_Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/components_responses_Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/components_schemas_BroodCreateFailure"
+                }
+              }
+            },
+            "description": "No cluster succeeded, and the first operator reply is not_found. Each other row holds an operator reply or the code operator_unavailable."
           },
           "409": {
             "content": {
@@ -21180,6 +21208,16 @@
               }
             },
             "description": "No cluster succeeded, and the first operator reply is conflict. Each other row holds an operator reply or the code operator_unavailable."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/components_schemas_BroodCreateFailure"
+                }
+              }
+            },
+            "description": "No cluster succeeded, and the first operator reply has a code other than not_found, conflict, or invalid. Each other row holds an operator reply or the code operator_unavailable."
           },
           "502": {
             "content": {
@@ -21234,13 +21272,50 @@
             "description": "Preview result with per-cluster target tables."
           },
           "400": {
-            "$ref": "#/components/responses/components_responses_BadRequest"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/components_schemas_BroodBadRequest"
+                }
+              }
+            },
+            "description": "The BFF refuses the request before it sends a bus request (an Error body). Or no cluster succeeded, and the first operator reply is invalid (a BroodCreateFailure body)."
           },
           "401": {
             "$ref": "#/components/responses/components_responses_Unauthorized"
           },
           "403": {
             "$ref": "#/components/responses/components_responses_Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/components_schemas_BroodCreateFailure"
+                }
+              }
+            },
+            "description": "No cluster succeeded, and the first operator reply is not_found. Each other row holds an operator reply or the code operator_unavailable."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/components_schemas_BroodCreateFailure"
+                }
+              }
+            },
+            "description": "No cluster succeeded, and the first operator reply is conflict. Each other row holds an operator reply or the code operator_unavailable."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/components_schemas_BroodCreateFailure"
+                }
+              }
+            },
+            "description": "No cluster succeeded, and the first operator reply has a code other than not_found, conflict, or invalid. Each other row holds an operator reply or the code operator_unavailable."
           },
           "502": {
             "content": {
@@ -23114,6 +23189,15 @@
           },
           "409": {
             "$ref": "#/components/responses/components_responses_Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/components_responses_Internal"
+          },
+          "502": {
+            "$ref": "#/components/responses/components_responses_ClusterUnreachable"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_OperatorUnavailable"
           }
         },
         "summary": "Creates a new controller in the given namespace on the specified cluster.",
@@ -23177,6 +23261,15 @@
           },
           "404": {
             "$ref": "#/components/responses/components_responses_NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/components_responses_Internal"
+          },
+          "502": {
+            "$ref": "#/components/responses/components_responses_ClusterUnreachable"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_OperatorUnavailable"
           }
         },
         "summary": "Runs preflight validation checks for a controller draft.",
@@ -23275,6 +23368,15 @@
           },
           "404": {
             "$ref": "#/components/responses/components_responses_NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/components_responses_Internal"
+          },
+          "502": {
+            "$ref": "#/components/responses/components_responses_ClusterUnreachable"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_OperatorUnavailable"
           }
         },
         "summary": "Deletes a controller (async CR deletion).",
@@ -23314,6 +23416,15 @@
           },
           "404": {
             "$ref": "#/components/responses/components_responses_NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/components_responses_Internal"
+          },
+          "502": {
+            "$ref": "#/components/responses/components_responses_ClusterUnreachable"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_OperatorUnavailable"
           }
         },
         "summary": "Gets a single controller's details.",
@@ -23398,6 +23509,15 @@
               }
             },
             "description": "SSA field-ownership conflict — retry with `?force=true` to override."
+          },
+          "500": {
+            "$ref": "#/components/responses/components_responses_Internal"
+          },
+          "502": {
+            "$ref": "#/components/responses/components_responses_ClusterUnreachable"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_OperatorUnavailable"
           }
         },
         "summary": "Patches a controller's spec (only `spec` key allowed, N5).",
@@ -23495,6 +23615,15 @@
           },
           "409": {
             "$ref": "#/components/responses/components_responses_ApproveConflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/components_responses_Internal"
+          },
+          "502": {
+            "$ref": "#/components/responses/components_responses_ClusterUnreachable"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_OperatorUnavailable"
           }
         },
         "summary": "Approves a pending restart, reload, or plugin-roll action.",
@@ -23571,6 +23700,15 @@
           },
           "409": {
             "$ref": "#/components/responses/components_responses_Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/components_responses_Internal"
+          },
+          "502": {
+            "$ref": "#/components/responses/components_responses_ClusterUnreachable"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_OperatorUnavailable"
           }
         },
         "summary": "Approves a pending item deletion.",
@@ -23787,6 +23925,15 @@
           },
           "409": {
             "$ref": "#/components/responses/components_responses_Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/components_responses_Internal"
+          },
+          "502": {
+            "$ref": "#/components/responses/components_responses_ClusterUnreachable"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_OperatorUnavailable"
           }
         },
         "summary": "Hibernates a controller, scaling it down and parking it.",
@@ -24137,6 +24284,15 @@
           },
           "404": {
             "$ref": "#/components/responses/components_responses_NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/components_responses_Internal"
+          },
+          "502": {
+            "$ref": "#/components/responses/components_responses_ClusterUnreachable"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_OperatorUnavailable"
           }
         },
         "summary": "Triggers a reconciliation for the controller.",
@@ -24187,6 +24343,15 @@
           },
           "404": {
             "$ref": "#/components/responses/components_responses_NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/components_responses_Internal"
+          },
+          "502": {
+            "$ref": "#/components/responses/components_responses_ClusterUnreachable"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_OperatorUnavailable"
           }
         },
         "summary": "Triggers a full desired-state re-push to the mite.",
@@ -24238,6 +24403,15 @@
           },
           "404": {
             "$ref": "#/components/responses/components_responses_NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/components_responses_Internal"
+          },
+          "502": {
+            "$ref": "#/components/responses/components_responses_ClusterUnreachable"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_OperatorUnavailable"
           }
         },
         "summary": "Restarts the controller by deleting its pod.",
@@ -24292,6 +24466,15 @@
           },
           "409": {
             "$ref": "#/components/responses/components_responses_Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/components_responses_Internal"
+          },
+          "502": {
+            "$ref": "#/components/responses/components_responses_ClusterUnreachable"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_OperatorUnavailable"
           }
         },
         "summary": "Wakes a hibernated controller, clearing its hibernation and re-provisioning it.",
@@ -24334,6 +24517,15 @@
           },
           "404": {
             "$ref": "#/components/responses/components_responses_NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/components_responses_Internal"
+          },
+          "502": {
+            "$ref": "#/components/responses/components_responses_ClusterUnreachable"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_OperatorUnavailable"
           }
         },
         "summary": "Returns the controller CRD rendered as raw YAML (N4).",
@@ -26897,6 +27089,12 @@
           },
           "404": {
             "$ref": "#/components/responses/components_responses_NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/components_responses_Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_ServiceUnavailable"
           }
         },
         "summary": "Returns the accepted Tenant agent of a pipelines tenant.",
