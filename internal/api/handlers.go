@@ -1656,8 +1656,6 @@ func (s *Server) handleReconcile(w http.ResponseWriter, r *http.Request, cluster
 		s.writeJSONError(w, http.StatusForbidden, "forbidden")
 		return
 	}
-	// TriggerReconcile and WakeController share one implementation (both
-	// enqueue an immediate reconcile); one bus round-trip is enough.
 	if err := s.deps.Reconciler.TriggerReconcile(r.Context(), cluster, name, namespace); err != nil {
 		s.deps.Logger.Warn("trigger reconcile failed", "cluster", cluster, "controller", namespace+"/"+name, "error", err)
 		s.writeActionError(w, cluster, err)

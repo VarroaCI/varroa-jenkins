@@ -20,8 +20,7 @@ import (
 )
 
 // fakeActionReconciler is a ReconcilerAPI fake for the controller action
-// handlers. Each action returns its configured error; WakeController is a
-// no-op.
+// handlers. Each action returns its configured error.
 type fakeActionReconciler struct {
 	hibernateErr   error
 	wakeErr        error
@@ -38,7 +37,6 @@ type fakeActionReconciler struct {
 func (f *fakeActionReconciler) TriggerReconcile(_ context.Context, _, _, _ string) error {
 	return f.reconcileErr
 }
-func (f *fakeActionReconciler) WakeController(_ context.Context, _, _, _ string) error { return nil }
 func (f *fakeActionReconciler) Reprovision(_ context.Context, _, _, _ string) error {
 	return f.reprovisionErr
 }

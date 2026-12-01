@@ -97,7 +97,9 @@ func TestServeCommandResponders_HeldPreviewDoesNotBlockSecond(t *testing.T) {
 // run more than one request at a time. A row may move to a concurrent
 // limit only after its handler is known to be safe for concurrent calls.
 // It also pins that the operator serves no bundles.validate subject: the
-// BFF sends every compose on bundles.preview.
+// BFF sends every compose on bundles.preview. It also pins that the operator
+// serves no nudge subject: the wake action and the in-process reconcile
+// triggers do that work.
 func TestCommandResponders_OnlyComposeRowsAreConcurrent(t *testing.T) {
 	r := &operatorCommandRunner{cluster: "core", logger: slog.Default()}
 	// concurrent maps each concurrent row to its limit and its subject.
@@ -113,7 +115,7 @@ func TestCommandResponders_OnlyComposeRowsAreConcurrent(t *testing.T) {
 		if seen[cr.subject] {
 			t.Errorf("subject %s is served twice", cr.subject)
 		}
-		if cr.subject == bus.OperatorBundlesSubject("core", "validate") {
+		if cr.subject == bus.OperatorBundlesSubject("core", "validate") || cr.subject == "operator.core.nudge" {
 			t.Errorf("subject %s is served but has no sender", cr.subject)
 		}
 		seen[cr.subject] = true
