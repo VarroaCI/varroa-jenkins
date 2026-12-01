@@ -36,9 +36,10 @@ import org.jvnet.hudson.test.TestExtension;
 
 /**
  * Proves on a real second boot over the same Jenkins home that a queue
- * item restored from disk claims again before it runs. The first session
- * gets a grant and a start mark for one item, and it holds the item in the
- * queue with zero executors. The second session loads that item from
+ * item restored from disk claims again before it runs, with no grant and
+ * no number from the first boot. The first session gets a grant, or a
+ * number conflict, for one item, and it holds the item in the queue with
+ * zero executors. The second session loads that item from
  * {@code queue.xml}.
  */
 public class VarroaRestoredGrantRestartTest {
@@ -118,6 +119,10 @@ public class VarroaRestoredGrantRestartTest {
 
     private static String duplicate(String runId) {
         return "{\"decision\":\"duplicate\",\"run_id\":\"" + runId + "\"}";
+    }
+
+    private static String notReady(String runId) {
+        return "{\"decision\":\"vetoed\",\"run_id\":\"" + runId + "\",\"reason_code\":\"NOT_READY\"}";
     }
 
     /**
@@ -284,6 +289,77 @@ public class VarroaRestoredGrantRestartTest {
             assertTrue(claim, claim.contains("\"intent_key\":\"" + intentKey[0] + "\""));
             assertTrue(claim, claim.contains("\"jenkins_next_build_number\":1"));
             assertEquals("the restored item marks its start again", marksBefore + 1, marks.size());
+            uninstallGate(dispatcher);
+        });
+    }
+
+    /**
+     * A grant below the job's counter leaves a queued item with a number
+     * conflict, and Jenkins stops before a later grant applies. The next
+     * boot restores the item with no conflict and no granted number, also
+     * when the queue file names the conflict. The first claim names no
+     * conflict. The job's counter is on disk, so the apply finds the
+     * conflict again, and the item builds once under the fresh number.
+     */
+    @Test
+    public void aRestoredItemSavedWithANumberConflictClaimsWithoutItAndBuildsOnce() throws Throwable {
+        String runId = Uuid7.next();
+        responder = body -> body.contains("\"number_conflict\"") ? notReady(runId) : grant(runId, 3);
+        sessions.then(j -> {
+            DuplicateRegistry.get().resetForTesting();
+            ClaimRegistry.get().resetForTesting();
+            VarroaClaimDispatcher dispatcher = installGate();
+            j.jenkins.setNumExecutors(0);
+            FreeStyleProject project = j.createFreeStyleProject(JOB);
+            project.updateNextBuildNumber(5);
+            VarroaIntentAction action = new VarroaIntentAction(runId, "", null, System.currentTimeMillis());
+            assertTrue(Queue.getInstance().schedule2(project, 0, action).isAccepted());
+            await(() -> claims.stream().anyMatch(c -> c.contains("\"number_conflict\":3")),
+                    "a claim that names the conflict");
+            assertEquals(3, action.getNumberConflict());
+            assertFalse(action.isGranted());
+            uninstallGate(dispatcher);
+        });
+
+        Path queueFile = sessions.getHome().toPath().resolve("queue.xml");
+        String saved = Files.readString(queueFile, StandardCharsets.UTF_8);
+        String runIdElement = "<runId>" + runId + "</runId>";
+        assertTrue(saved, saved.contains(runIdElement));
+        assertFalse("the queue file holds no number conflict", saved.contains("<numberConflict>"));
+        // A file from an older plugin names the conflict. Add the element, so the next boot reads it.
+        Files.writeString(queueFile, saved.replace(runIdElement, runIdElement + "<numberConflict>3</numberConflict>"),
+                StandardCharsets.UTF_8);
+
+        int claimsBefore = claims.size();
+        responder = body -> body.contains("\"start_mark\":true") || body.contains("\"number_conflict\":3")
+                ? grant(runId, 5)
+                : grant(runId, 3);
+
+        sessions.then(j -> {
+            DuplicateRegistry.get().resetForTesting();
+            ClaimRegistry.get().resetForTesting();
+            VarroaIntentAction restored = restoredAction(runId);
+            assertFalse("a restored item holds no grant", restored.isGranted());
+            assertEquals("a restored item holds no number conflict", 0, restored.getNumberConflict());
+            assertEquals("a restored item holds no granted number", 0, restored.getGrantedNumber());
+            assertEquals("no executor runs before the gate is on", 0, j.jenkins.getNumExecutors());
+            FreeStyleProject project = j.jenkins.getItemByFullName(JOB, FreeStyleProject.class);
+            assertEquals("the job's counter is on disk", 5, project.getNextBuildNumber());
+
+            VarroaClaimDispatcher dispatcher = installGate();
+            j.jenkins.setNumExecutors(1);
+            await(() -> project.getBuildByNumber(5) != null, "build 5");
+            j.waitUntilNoActivity();
+
+            FreeStyleBuild built = project.getBuildByNumber(5);
+            assertEquals(runId, built.getAction(VarroaIntentAction.class).getRunId());
+            assertEquals(5, built.getAction(VarroaIntentAction.class).getGrantedNumber());
+            assertEquals("the run builds once", 1, project.getBuilds().size());
+            String first = claims.get(claimsBefore);
+            assertFalse("the first claim after the restore names no conflict", first.contains("number_conflict"));
+            assertTrue(first, first.contains("\"jenkins_next_build_number\":5"));
+            assertTrue("the apply finds the conflict again, and the next claim names it",
+                    claims.stream().skip(claimsBefore).anyMatch(c -> c.contains("\"number_conflict\":3")));
             uninstallGate(dispatcher);
         });
     }
