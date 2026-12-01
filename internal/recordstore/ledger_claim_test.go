@@ -242,6 +242,76 @@ func TestUnallocatedSchemeIsVetoedInvalidKey(t *testing.T) {
 	assertIntentRowCount(t, db, req.IntentKey, 0)
 }
 
+// TestClaimWithoutNamespaceIsVetoedInvalidKey asserts a claim that names
+// no namespace is vetoed with INVALID_KEY and writes nothing: no new
+// intent, and no owner move of a stored intent. A move from another
+// instance and a transfer at a higher generation each keep the stored
+// namespace, cell, instance, number, and watermark.
+func TestClaimWithoutNamespaceIsVetoedInvalidKey(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		// seed grants a first claim for the key before the refused one.
+		seed bool
+		// refused derives the refused claim from the seed claim.
+		refused func(seed ClaimRequest) ClaimRequest
+	}{
+		{
+			name: "a new key",
+			refused: func(seed ClaimRequest) ClaimRequest {
+				return seed
+			},
+		},
+		{
+			name: "a repeat from another instance",
+			seed: true,
+			refused: func(seed ClaimRequest) ClaimRequest {
+				seed.Cell = "cell-b"
+				seed.CellInstance = "pod-b"
+				return seed
+			},
+		},
+		{
+			name: "a transfer at a higher generation",
+			seed: true,
+			refused: func(seed ClaimRequest) ClaimRequest {
+				seed.RunID = newTestUUIDv7String()
+				seed.PlacementGeneration = 2
+				seed.Cell = "cell-b"
+				seed.CellInstance = "pod-b"
+				return seed
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pool, db := setupLedgerPool(t)
+			ledger := NewLedger(pool, nil)
+
+			req := newTestClaimRequest("manual:x-no-namespace", 1)
+			var before startedRunSnapshot
+			if tc.seed {
+				mustGrant(t, ledger, req)
+				before = snapshotStartedRun(t, db, req.IntentKey, req.RunID)
+			}
+
+			refused := tc.refused(req)
+			refused.Namespace = ""
+			resp := ledger.Claim(context.Background(), refused)
+			if resp.Decision != DecisionVetoed || resp.ReasonCode != ReasonInvalidKey {
+				t.Fatalf("want vetoed/INVALID_KEY, got %+v", resp)
+			}
+
+			if !tc.seed {
+				assertIntentRowCount(t, db, req.IntentKey, 0)
+				return
+			}
+			assertStartedRunUnchanged(t, db, req.IntentKey, req.RunID, before)
+		})
+	}
+}
+
 // TestRepeatSameRunIDGrantedOneRow: row 1 of the decision table — the
 // repeat of a key with the same run_id answers granted and leaves one
 // row.

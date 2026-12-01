@@ -110,3 +110,25 @@ func TestResumeTargetForRunNoPlacementRow(t *testing.T) {
 		t.Fatal("want not-ok for a tenant with no placement row")
 	}
 }
+
+// TestResumeTargetForRunEmptyNamespaceRefused asserts a home member that
+// names no namespace answers no target, even when its cell, instance, and
+// seed pass every other test. The move writes the namespace with the
+// cell, and an empty namespace names no controller.
+func TestResumeTargetForRunEmptyNamespaceRefused(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+	if _, err := db.Exec(`
+		INSERT INTO varroa.tenant_placements (cluster, tenant, namespace, cell, generation, cell_instance, rehydrated_instance)
+		VALUES ($1, $2, '', 'cell-b', 1, 'pod-live', 'pod-live')
+	`, testCluster, testTenant); err != nil {
+		t.Fatalf("seed tenant placement: %v", err)
+	}
+
+	run := meshCandidate{cluster: testCluster, tenant: testTenant, cellInstance: "pod-dead"}
+	member, refusal := withResumeTargetRefusal(t, pool, run)
+	if refusal != resumeRefusalNoTarget {
+		t.Fatalf("refusal = %q, want %q (member %+v)", refusal, resumeRefusalNoTarget, member)
+	}
+}

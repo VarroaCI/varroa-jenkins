@@ -36,8 +36,10 @@ const (
 // slot therefore resolves to slot 0, exactly as it did before slots
 // existed.
 //
-// Four tests must hold. The home member must name a live instance,
-// because a cell with no pod can resume nothing. That instance must
+// Four tests must hold. The home member must name a cell, a namespace,
+// and a live instance. A cell with no pod can resume nothing, and the
+// move writes the cell and the namespace as one pair, so an empty
+// namespace would name no controller. That instance must
 // differ from the run's stored owner, because the dead instance is
 // never its own target. The reported seed must equal the live instance,
 // which is the field the claim fence reads: a resume that landed before
@@ -62,7 +64,7 @@ func resumeTargetForRun(ctx context.Context, tx pgx.Tx, run meshCandidate) (resu
 	}
 
 	home := memberForJob(row, run.jobPath)
-	if home.Cell == "" || home.Instance == "" {
+	if home.Cell == "" || home.Namespace == "" || home.Instance == "" {
 		return resumeMember{}, resumeRefusalNoTarget, nil
 	}
 	// The failure test runs before the owner test, and only because of

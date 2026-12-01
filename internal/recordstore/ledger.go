@@ -195,7 +195,8 @@ func (l *Ledger) startConcurrencyCancel(req ClaimRequest, createdAt time.Time) {
 }
 
 // Claim answers one varroa.ledger.claim request. It parses the intent
-// key and the run id, opens the claim's transaction, checks the Fence
+// key and the run id, refuses a claim that names no namespace with
+// INVALID_KEY, opens the claim's transaction, checks the Fence
 // inside it, then runs the grant in the same transaction. Checking the
 // fence inside the transaction, not before it opens, closes the race
 // the epic review found: a Fence.Check reading the placement row before
@@ -213,6 +214,14 @@ func (l *Ledger) Claim(ctx context.Context, req ClaimRequest) ClaimResponse {
 	}
 	if req.StartMark {
 		return l.MarkStart(ctx, req, runID)
+	}
+	// Every claim write stores the namespace with the cell, and an empty
+	// namespace names no controller. The refusal is permanent, so the
+	// plugin cancels the item and no retry loop holds it. A start mark
+	// writes no namespace, so it is not refused.
+	if req.Namespace == "" {
+		return ClaimResponse{Decision: DecisionVetoed, ReasonCode: ReasonInvalidKey,
+			Message: "the claim request names no namespace"}
 	}
 
 	resp, needRead := l.claimAttempt(ctx, req, runID, createdAt, nil)
@@ -526,6 +535,7 @@ func reanswerSameRun(ctx context.Context, tx pgx.Tx, req ClaimRequest, row store
 		// The move stamps the claiming incarnation, because the claiming
 		// instance runs the build. The run then belongs to that incarnation.
 		// The namespace moves with the cell, so the pair names one controller.
+		// Claim refuses an empty namespace, so this write never stores one.
 		var cluster string
 		if err := tx.QueryRow(ctx, `
 			UPDATE varroa.run_intents
@@ -589,6 +599,7 @@ func transferIntent(ctx context.Context, tx pgx.Tx, req ClaimRequest, newRunID u
 		return ClaimResponse{}, "", err
 	}
 	// The namespace moves with the cell, so the pair names one controller.
+	// Claim refuses an empty namespace, so this write never stores one.
 	var cluster string
 	if err := tx.QueryRow(ctx, `
 		UPDATE varroa.run_intents

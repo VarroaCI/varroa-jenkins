@@ -82,7 +82,7 @@ A missing `decision` key counts as empty. The mite omits the key from every fail
 
 | Reason | Cause | Claimer action |
 |---|---|---|
-| `INVALID_KEY` | the key or the request does not parse | cancel |
+| `INVALID_KEY` | the key or the request does not parse, or the request names no namespace | cancel |
 | `FENCED` | the cell holds no member of the tenant | cancel |
 | `CROSS_TENANT` | the trigger names a job of another tenant | cancel |
 | `NOT_READY` | the placement is missing or behind, or another pod holds the grant | retry at most every 10 s |
