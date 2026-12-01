@@ -3,6 +3,7 @@ package mite
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -277,17 +278,65 @@ func logLines(buf *bytes.Buffer) []string {
 	return strings.Split(text, "\n")
 }
 
+// pickyPublisher is a fakePublisher that refuses each JetStream publish
+// of a run in refuse, as a bus that refuses one marker and takes the
+// others. tried holds the run id of each publish attempt, in order. A
+// test calls resendOwedMarkers on its own goroutine, so tried needs no
+// lock.
+type pickyPublisher struct {
+	*fakePublisher
+	refuse map[string]bool
+	tried  []string
+}
+
+func (p *pickyPublisher) PublishJetStream(subject string, data []byte) (*nats.PubAck, error) {
+	var env ingestEnvelope
+	_ = json.Unmarshal(data, &env)
+	p.tried = append(p.tried, env.RunID)
+	if p.refuse[env.RunID] {
+		return nil, errors.New("publish refused")
+	}
+	return p.fakePublisher.PublishJetStream(subject, data)
+}
+
+// newPickyPublisher returns a pickyPublisher that refuses each run in
+// refuse.
+func newPickyPublisher(refuse ...string) *pickyPublisher {
+	p := &pickyPublisher{fakePublisher: &fakePublisher{}, refuse: make(map[string]bool, len(refuse))}
+	for _, id := range refuse {
+		p.refuse[id] = true
+	}
+	return p
+}
+
+// summaryLine returns the one summary line of a resend pass in buf. It
+// fails the test when buf holds no such line or more than one.
+func summaryLine(t *testing.T, buf *bytes.Buffer) string {
+	t.Helper()
+	var summaries []string
+	for _, line := range logLines(buf) {
+		if strings.Contains(line, "a resend pass of the owed finalized markers ended") {
+			summaries = append(summaries, line)
+		}
+	}
+	if len(summaries) != 1 {
+		t.Fatalf("got %d summary lines, want 1:\n%s", len(summaries), buf.String())
+	}
+	return summaries[0]
+}
+
 // TestOwedMarkerResendPassBound proves that one resend pass sends at
 // most logMarkerResendPassMax owed markers, the marker tried longest ago
-// first, and keeps the rest for the next pass. Each publish takes 100 ms
-// on the step clock, as on a slow bus. The idle sweep round runs after
-// the pass on the same goroutine, so the pass time is the time that the
-// round waits.
+// first, and keeps the rest for the next pass. Each publish takes half
+// of its share of logMarkerResendPassTime on the step clock, so the count
+// bound ends the pass before the time bound. The idle sweep round runs
+// after the pass on the same goroutine, so the pass time is the time that
+// the round waits.
 func TestOwedMarkerResendPassBound(t *testing.T) {
 	h, clock, _ := newIdleSweepTestHandler(t, newFakeOwnerRequester(), &recordingSender{}, newTestLogStore(t))
 	var logs bytes.Buffer
 	h.Logger = bufferLogger(&logs)
-	const cost = 100 * time.Millisecond
+	const cost = logMarkerResendPassTime / (2 * logMarkerResendPassMax)
 	pub := &slowPublisher{fakePublisher: &fakePublisher{}, clock: clock, cost: cost}
 	h.publisher = pub
 
@@ -319,6 +368,184 @@ func TestOwedMarkerResendPassBound(t *testing.T) {
 	if len(sent) != 2*logMarkerResendPassMax || sent[logMarkerResendPassMax] != ids[logMarkerResendPassMax] {
 		t.Fatalf("two passes made %d publishes, want %d, and the second pass starts at %s",
 			len(sent), 2*logMarkerResendPassMax, ids[logMarkerResendPassMax])
+	}
+}
+
+// TestOwedMarkerResendPassTimeBound proves that a resend pass starts no
+// publish after logMarkerResendPassTime. Each publish takes 5 s on the
+// step clock, the JetStream ack wait of the bus connection, as on a bus
+// that takes each publish at the end of that wait. The pass sends 6 of
+// 20 markers in 30 s, and the idle sweep round after it keeps the rest
+// of its interval. The next pass starts at the oldest marker that the
+// first pass kept.
+func TestOwedMarkerResendPassTimeBound(t *testing.T) {
+	h, clock, _ := newIdleSweepTestHandler(t, newFakeOwnerRequester(), &recordingSender{}, newTestLogStore(t))
+	var logs bytes.Buffer
+	h.Logger = bufferLogger(&logs)
+	const cost = 5 * time.Second
+	pub := &slowPublisher{fakePublisher: &fakePublisher{}, clock: clock, cost: cost}
+	h.publisher = pub
+
+	const owed = 20
+	ids := markerRunIDs("run", owed)
+	oweMarkers(h, clock, ids, time.Millisecond)
+	want := int((logMarkerResendPassTime + cost - 1) / cost)
+
+	start := clock.Now()
+	h.resendOwedMarkers(context.Background())
+	held := clock.Now().Sub(start)
+	sent := publishedRunIDs(pub.fakePublisher)
+	if len(sent) != want || held > logMarkerResendPassTime+cost {
+		t.Fatalf("a pass on a bus that takes 5 s for each publish made %d publishes in %v, want %d in at most %v",
+			len(sent), held, want, logMarkerResendPassTime+cost)
+	}
+	if held >= logIdleSweepInterval {
+		t.Fatalf("the pass held the idle sweep for %v, want less than the round interval %v", held, logIdleSweepInterval)
+	}
+	for i, id := range sent {
+		if id != ids[i] {
+			t.Fatalf("publish %d sent %s, want %s: the pass sends the marker tried longest ago first", i, id, ids[i])
+		}
+	}
+	if n := owedMarkerCount(h); n != owed-want {
+		t.Fatalf("owed markers after the pass = %d, want %d", n, owed-want)
+	}
+	line := summaryLine(t, &logs)
+	if !strings.Contains(line, fmt.Sprintf("sent=%d failed=0 dropped_by_age=0 owed=%d", want, owed-want)) ||
+		!strings.Contains(line, "ended=time") || !strings.Contains(line, "level=WARN") {
+		t.Fatalf("the summary of a pass that reached its time bound is %q, want a warning with ended=time", line)
+	}
+
+	clock.advance(logIdleSweepInterval)
+	h.resendOwedMarkers(context.Background())
+	sent = publishedRunIDs(pub.fakePublisher)
+	if len(sent) != 2*want || sent[want] != ids[want] {
+		t.Fatalf("two passes made %d publishes, want %d, and the second pass starts at %s", len(sent), 2*want, ids[want])
+	}
+}
+
+// TestOwedMarkerResendSkipsAFailedMarker proves that a failed publish
+// does not end a resend pass. The pass keeps each refused marker and
+// sends each marker after it. A publish that succeeds starts the count of
+// failures in a row again, so three failures that are not in a row do
+// not end the pass.
+func TestOwedMarkerResendSkipsAFailedMarker(t *testing.T) {
+	h, clock, _ := newIdleSweepTestHandler(t, newFakeOwnerRequester(), &recordingSender{}, newTestLogStore(t))
+	var logs bytes.Buffer
+	h.Logger = bufferLogger(&logs)
+	pub := newPickyPublisher("run-a", "run-c", "run-d")
+	h.publisher = pub
+
+	ids := []string{"run-a", "run-b", "run-c", "run-d", "run-e", "run-f"}
+	oweMarkers(h, clock, ids, time.Millisecond)
+	h.resendOwedMarkers(context.Background())
+	if strings.Join(pub.tried, ",") != strings.Join(ids, ",") {
+		t.Fatalf("the pass tried %v, want each owed marker once in owe order %v", pub.tried, ids)
+	}
+	if got := strings.Join(publishedRunIDs(pub.fakePublisher), ","); got != "run-b,run-e,run-f" {
+		t.Fatalf("the pass sent %s, want run-b,run-e,run-f", got)
+	}
+	if n := owedMarkerCount(h); n != 3 {
+		t.Fatalf("owed markers after the pass = %d, want the 3 refused markers", n)
+	}
+	line := summaryLine(t, &logs)
+	if !strings.Contains(line, "sent=3 failed=3 dropped_by_age=0 owed=3") || !strings.Contains(line, "ended=all") ||
+		!strings.Contains(line, "level=WARN") {
+		t.Fatalf("the summary of a pass with 3 refused markers is %q, want a warning with ended=all", line)
+	}
+}
+
+// TestOwedMarkerResendEndsAfterThreeFailuresInARow proves that
+// logMarkerResendFailuresMax failed publishes in a row end a resend pass,
+// as in a bus outage. Each failed publish takes the 5 s JetStream ack
+// wait on the step clock, so the pass holds the idle sweep for three such
+// waits. The next pass on a bus that takes each publish sends first the
+// markers that the failed pass did not reach, and the tried markers last.
+func TestOwedMarkerResendEndsAfterThreeFailuresInARow(t *testing.T) {
+	h, clock, _ := newIdleSweepTestHandler(t, newFakeOwnerRequester(), &recordingSender{}, newTestLogStore(t))
+	var logs bytes.Buffer
+	h.Logger = bufferLogger(&logs)
+	const cost = 5 * time.Second
+	down := downPublisher()
+	pub := &slowPublisher{fakePublisher: down, clock: clock, cost: cost}
+	h.publisher = pub
+
+	const owed = 10
+	ids := markerRunIDs("run", owed)
+	oweMarkers(h, clock, ids, time.Millisecond)
+	start := clock.Now()
+	h.resendOwedMarkers(context.Background())
+	held := clock.Now().Sub(start)
+	if calls := syncPublishCalls(down); calls != logMarkerResendFailuresMax || held != logMarkerResendFailuresMax*cost {
+		t.Fatalf("a pass in an outage made %d publish attempts in %v, want %d in %v",
+			calls, held, logMarkerResendFailuresMax, logMarkerResendFailuresMax*cost)
+	}
+	if n := owedMarkerCount(h); n != owed {
+		t.Fatalf("owed markers after the outage pass = %d, want %d", n, owed)
+	}
+	line := summaryLine(t, &logs)
+	if !strings.Contains(line, fmt.Sprintf("sent=0 failed=%d dropped_by_age=0 owed=%d", logMarkerResendFailuresMax, owed)) ||
+		!strings.Contains(line, "ended=failures") {
+		t.Fatalf("the summary of the outage pass is %q, want ended=failures", line)
+	}
+
+	clock.advance(logIdleSweepInterval)
+	bringPublisherUp(down)
+	pub.cost = 0
+	h.resendOwedMarkers(context.Background())
+	want := append(append([]string(nil), ids[logMarkerResendFailuresMax:]...), ids[:logMarkerResendFailuresMax]...)
+	if got := publishedRunIDs(down); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("the pass after the outage sent %v, want %v: the tried markers go last", got, want)
+	}
+	if n := owedMarkerCount(h); n != 0 {
+		t.Fatalf("owed markers after the outage = %d, want 0", n)
+	}
+}
+
+// TestOwedMarkerResendFailingMarkersDoNotStarveAGoodOne proves that
+// markers whose publish always fails do not keep a good marker past its
+// age bound. 29 such markers are owed before the good marker. Each pass
+// ends after logMarkerResendFailuresMax of them, and each tried marker
+// goes behind the markers that the pass did not reach. The good marker
+// therefore goes out in pass 10, after each refused marker is tried
+// once. With an end at the first failure, it reached its age bound first.
+func TestOwedMarkerResendFailingMarkersDoNotStarveAGoodOne(t *testing.T) {
+	h, clock, _ := newIdleSweepTestHandler(t, newFakeOwnerRequester(), &recordingSender{}, newTestLogStore(t))
+	var logs bytes.Buffer
+	h.Logger = bufferLogger(&logs)
+	const refused = 29
+	bad := markerRunIDs("bad", refused)
+	pub := newPickyPublisher(bad...)
+	h.publisher = pub
+
+	const good = "good"
+	oweMarkers(h, clock, bad, time.Millisecond)
+	oweMarkers(h, clock, []string{good}, time.Millisecond)
+	passes := 0
+	for finalizedPublishes(pub.fakePublisher, good) == 0 && owedMarkerCount(h) > 0 && passes < refused+1 {
+		clock.advance(logIdleSweepInterval)
+		h.resendOwedMarkers(context.Background())
+		passes++
+	}
+	want := (refused + logMarkerResendFailuresMax) / logMarkerResendFailuresMax
+	if got := finalizedPublishes(pub.fakePublisher, good); got != 1 || passes != want {
+		t.Fatalf("the good marker went out %d times after %d passes, want once in pass %d", got, passes, want)
+	}
+	if took := time.Duration(passes) * logIdleSweepInterval; took >= logMarkerResendAge {
+		t.Fatalf("the good marker went out after %v, want less than the age bound %v", took, logMarkerResendAge)
+	}
+	tries := make(map[string]int, refused)
+	for _, id := range pub.tried {
+		if id == good {
+			break
+		}
+		tries[id]++
+	}
+	for _, id := range bad {
+		if tries[id] != 1 {
+			t.Fatalf("marker %s was tried %d times before the good marker, want once: a tried marker goes behind the others",
+				id, tries[id])
+		}
 	}
 }
 
@@ -392,8 +619,9 @@ func TestOwedMarkerBoundsSendAFullSetBeforeTheAgeBound(t *testing.T) {
 }
 
 // TestOwedMarkerResendPassWritesOneSummaryLine proves that a pass writes
-// one log line that counts the markers it sent, the failed publish, and
+// one log line that counts the markers it sent, the failed publishes, and
 // the markers it dropped by age. A pass with no owed marker writes none.
+// Each failed publish writes its own warning.
 func TestOwedMarkerResendPassWritesOneSummaryLine(t *testing.T) {
 	h, clock, pub := newIdleSweepTestHandler(t, newFakeOwnerRequester(), &recordingSender{}, newTestLogStore(t))
 	var logs bytes.Buffer
@@ -439,8 +667,8 @@ func TestOwedMarkerResendPassWritesOneSummaryLine(t *testing.T) {
 			summaries = append(summaries, line)
 		}
 	}
-	if len(lines) != 2 || len(summaries) != 1 || !strings.Contains(summaries[0], "level=WARN") ||
-		!strings.Contains(summaries[0], "sent=0 failed=1 dropped_by_age=0 owed=2") {
-		t.Fatalf("a failed pass wrote %d lines, want the publish failure and one warning summary:\n%s", len(lines), logs.String())
+	if len(lines) != 3 || len(summaries) != 1 || !strings.Contains(summaries[0], "level=WARN") ||
+		!strings.Contains(summaries[0], "sent=0 failed=2 dropped_by_age=0 owed=2") {
+		t.Fatalf("a failed pass wrote %d lines, want two publish failures and one warning summary:\n%s", len(lines), logs.String())
 	}
 }

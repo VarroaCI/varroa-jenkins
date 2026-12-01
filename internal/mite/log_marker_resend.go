@@ -21,13 +21,43 @@ const (
 	// from the stored index.
 	logMarkersOwedMax = 10000
 
-	// logMarkerResendPassMax bounds the publishes of one resend pass. The
-	// idle sweep round runs after the pass on the same goroutine, so the
-	// bound also limits how long a slow bus holds the round. A full owed
-	// set takes logMarkersOwedMax/logMarkerResendPassMax passes (20
-	// minutes), which is less than logMarkerResendAge. A bus that takes
-	// each publish therefore gets each owed marker before its age bound.
+	// logMarkerResendPassMax bounds the publishes of one resend pass. A
+	// full owed set takes logMarkersOwedMax/logMarkerResendPassMax passes
+	// (20 minutes), which is less than logMarkerResendAge. If no publish
+	// fails, a bus that takes each publish inside logMarkerResendPassTime /
+	// logMarkerResendPassMax (60 ms) gets each owed marker before its age
+	// bound.
 	logMarkerResendPassMax = 500
+
+	// logMarkerResendPassTime bounds the time of one resend pass on
+	// h.logClock. The pass starts no publish after it, so a pass ends
+	// inside this bound plus one publish wait: the JetStream ack wait of
+	// the bus connection, 5 s. The idle sweep round runs after the pass on
+	// the same goroutine, so the round keeps the rest of its interval.
+	logMarkerResendPassTime = 30 * time.Second
+
+	// logMarkerResendFailuresMax is the number of failed publishes in a
+	// row that ends a resend pass. A bus outage fails each publish, and
+	// each failure can hold the pass for one publish wait. One failed
+	// publish does not end the pass, so a marker whose publish keeps
+	// failing does not stop the markers after it.
+	logMarkerResendFailuresMax = 3
+)
+
+// resendPassEnd names why a resend pass ended. The summary line of the
+// pass carries it as "ended".
+type resendPassEnd string
+
+const (
+	// resendPassEndAll: the pass tried each marker that it took.
+	resendPassEndAll resendPassEnd = "all"
+	// resendPassEndTime: the pass reached logMarkerResendPassTime.
+	resendPassEndTime resendPassEnd = "time"
+	// resendPassEndFailures: logMarkerResendFailuresMax publishes in a row
+	// failed.
+	resendPassEndFailures resendPassEnd = "failures"
+	// resendPassEndStopped: the context of the idle sweep ended.
+	resendPassEndStopped resendPassEnd = "stopped"
 )
 
 // owedFinalizedMarker is a finalized marker that did not reach the bus
@@ -90,18 +120,32 @@ func (h *BusHandler) oweFinalizedMarker(ns, name, runID, jobPath string) {
 // resendOwedMarkers runs one resend pass. It drops each owed marker
 // older than logMarkerResendAge with no publish. It then sends at most
 // logMarkerResendPassMax owed markers again, the marker tried longest ago
-// first, and keeps the others for the next pass. The first failed
-// publish ends the pass: the bus is most likely still down, and each
-// failure can hold the pass for one publish wait. The pass stamps lastTry
-// before each publish, so a marker that keeps failing goes behind each
-// marker that the pass did not reach. It holds no lock while it
-// publishes. It writes one summary line, and no line for each marker.
+// first, and keeps the others for the next pass. A failed publish keeps
+// its marker, and the pass goes on to the next marker.
+// logMarkerResendFailuresMax failures in a row end the pass: the bus is
+// most likely down, and each failure can hold the pass for one publish
+// wait. The pass starts no publish after logMarkerResendPassTime.
+//
+// The pass stamps lastTry with its start time before each publish, so
+// each marker that it tried goes behind each marker that it did not
+// reach. A tried marker is tried again only after each marker that was
+// owed at the start of its pass is tried or dropped. A marker that
+// always fails therefore costs one publish wait in each turn of the owed
+// set, and only failures in a row end a pass. The pass holds no lock
+// while it publishes. It writes one summary line, and no line for each
+// marker that it sends or drops.
 func (h *BusHandler) resendOwedMarkers(ctx context.Context) {
 	now := h.logClock()
 	items, dropped := h.owedMarkersForPass(now)
-	sent, failed := 0, 0
+	sent, failed, inARow := 0, 0, 0
+	ended := resendPassEndAll
 	for _, it := range items {
 		if ctx.Err() != nil {
+			ended = resendPassEndStopped
+			break
+		}
+		if h.logClock().Sub(now) >= logMarkerResendPassTime {
+			ended = resendPassEndTime
 			break
 		}
 		h.logMarkerMu.Lock()
@@ -111,14 +155,19 @@ func (h *BusHandler) resendOwedMarkers(ctx context.Context) {
 		h.logMarkerMu.Unlock()
 		if !h.publishRunLogBestEffort(it.m.ns, it.m.name, it.runID, it.m.jobPath, map[string]interface{}{"finalized": true}) {
 			failed++
-			break
+			if inARow++; inARow >= logMarkerResendFailuresMax {
+				ended = resendPassEndFailures
+				break
+			}
+			continue
 		}
+		inARow = 0
 		h.logMarkerMu.Lock()
 		delete(h.logMarkersOwed, it.runID)
 		h.logMarkerMu.Unlock()
 		sent++
 	}
-	h.logResendPass(sent, failed, dropped)
+	h.logResendPass(sent, failed, dropped, ended)
 }
 
 // owedMarkersForPass deletes each owed marker older than
@@ -152,11 +201,13 @@ func (h *BusHandler) owedMarkersForPass(now time.Time) ([]owedResend, int) {
 }
 
 // logResendPass writes the summary line of one resend pass, with the
-// owed markers left after it. A pass that dropped no marker and tried
-// none writes no line. A failed publish or a dropped marker makes the
-// line a warning: the recorder's sweep finalizes each dropped run from
-// the stored index.
-func (h *BusHandler) logResendPass(sent, failed, dropped int) {
+// owed markers left after it and the cause of its end. A pass that
+// dropped no marker and tried none writes no line. A failed publish, a
+// dropped marker, or the end at the time bound makes the line a warning:
+// the recorder's sweep finalizes each dropped run from the stored index,
+// and a pass that ends at the time bound leaves markers that a healthy
+// bus takes in one pass.
+func (h *BusHandler) logResendPass(sent, failed, dropped int, ended resendPassEnd) {
 	if sent+failed+dropped == 0 {
 		return
 	}
@@ -164,9 +215,10 @@ func (h *BusHandler) logResendPass(sent, failed, dropped int) {
 	owed := len(h.logMarkersOwed)
 	h.logMarkerMu.Unlock()
 	write := h.log().Info
-	if failed > 0 || dropped > 0 {
+	if failed > 0 || dropped > 0 || ended == resendPassEndTime {
 		write = h.log().Warn
 	}
 	write("a resend pass of the owed finalized markers ended",
-		"sent", sent, "failed", failed, "dropped_by_age", dropped, "owed", owed, "max", logMarkerResendPassMax)
+		"sent", sent, "failed", failed, "dropped_by_age", dropped, "owed", owed, "max", logMarkerResendPassMax,
+		"ended", string(ended))
 }
