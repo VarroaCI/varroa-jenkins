@@ -27,6 +27,7 @@ import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
 import org.jenkinsci.plugins.workflow.flow.FlowExecutionListener;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
 import org.jenkinsci.plugins.workflow.job.WorkflowRun;
+import org.jenkinsci.plugins.workflow.job.properties.DisableConcurrentBuildsJobProperty;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
@@ -721,6 +722,105 @@ public class VarroaRunRecorderTest {
         assertEquals("FAILURE", findStageByBranch(rebuilt, "inner-caught").getStatus());
         assertEquals("SUCCESS", findStageByBranch(rebuilt, "inner-ok").getStatus());
         assertEveryStageAgreesOnBothPaths(events);
+    }
+
+    // --- A stage that an interrupt ends reports one status on both paths ---
+
+    @Test
+    public void aStageThatABuildStepEndsTakesTheDownstreamResultOnBothPaths() throws Exception {
+        j.jenkins.createProject(WorkflowJob.class, "down-fail")
+                .setDefinition(new CpsFlowDefinition("error('down failed')", true));
+        j.jenkins.createProject(WorkflowJob.class, "down-unstable")
+                .setDefinition(new CpsFlowDefinition("unstable('down flaky')", true));
+        WorkflowJob job = j.jenkins.createProject(WorkflowJob.class, "build-step-stages");
+        job.setDefinition(new CpsFlowDefinition(
+                "try { stage('fails') { build job: 'down-fail' } } catch (e) { echo 'caught one' }\n"
+                        + "try { stage('unstable') { build job: 'down-unstable' } } catch (e) { echo 'caught two' }\n",
+                true));
+
+        WorkflowRun run = job.scheduleBuild2(0, grantedAction("")).get();
+        j.assertLogContains("caught two", run);
+
+        List<BuildEvent> events = BuildEventSink.get().drain(200).events;
+        assertStatusOnBothPaths(events, "fails", "FAILURE");
+        assertStatusOnBothPaths(events, "unstable", "UNSTABLE");
+        assertErrorOnBothPaths(events, "fails", "down-fail #1 completed with status FAILURE");
+        assertErrorOnBothPaths(events, "unstable", "down-unstable #1 completed with status UNSTABLE");
+        assertEveryStageAgreesOnBothPaths(events);
+    }
+
+    @Test
+    public void aStageThatANewerBuildAbortsReportsAbortedOnBothPaths() throws Exception {
+        WorkflowJob job = j.jenkins.createProject(WorkflowJob.class, "abort-previous");
+        DisableConcurrentBuildsJobProperty property = new DisableConcurrentBuildsJobProperty();
+        property.setAbortPrevious(true);
+        job.addProperty(property);
+        job.setDefinition(new CpsFlowDefinition(
+                "stage('wait') { if (currentBuild.number == 1) { sleep 60 } }\n"
+                        + "stage('after') { echo 'after' }\n",
+                true));
+
+        List<BuildEvent> events = eventsOfSupersededBuild(job);
+        assertStatusOnBothPaths(events, "wait", "ABORTED");
+        assertErrorOnBothPaths(events, "wait", "Superseded by #2");
+        assertNull("a later stage of the aborted build never opens",
+                findStageByName(byPhase(events, BuildEvent.PHASE_COMPLETED).get(0).getStages(), "after"));
+        assertEveryStageAgreesOnBothPaths(events);
+    }
+
+    @Test
+    public void aStageThatANewerBuildStopsAtAMilestoneReportsAbortedOnBothPaths() throws Exception {
+        WorkflowJob job = j.jenkins.createProject(WorkflowJob.class, "milestone");
+        job.setDefinition(new CpsFlowDefinition("pipeline {\n  agent none\n  stages {\n"
+                + "    stage('wait') { steps {\n"
+                + "      milestone(1)\n"
+                + "      script { if (currentBuild.number == 1) { sleep 60 } } } }\n"
+                + "    stage('pass') { steps { milestone(2) } }\n  }\n}\n", true));
+
+        List<BuildEvent> events = eventsOfSupersededBuild(job);
+        assertStatusOnBothPaths(events, "wait", "ABORTED");
+        assertErrorOnBothPaths(events, "wait", "Superseded by milestone#2");
+        assertNotExecutedOnBothPaths(events, "pass");
+        assertEveryStageAgreesOnBothPaths(events);
+    }
+
+    /**
+     * Runs build 1 of {@code job} until it sleeps, then runs build 2 to its
+     * end, which stops build 1 with the result {@code NOT_BUILT}. Answers the
+     * events of build 1.
+     */
+    private List<BuildEvent> eventsOfSupersededBuild(WorkflowJob job) throws Exception {
+        WorkflowRun first = job.scheduleBuild2(0, grantedAction("")).waitForStart();
+        j.waitForMessage("Sleeping for", first);
+        j.assertBuildStatusSuccess(job.scheduleBuild2(0, grantedAction("")));
+        j.assertBuildStatus(hudson.model.Result.NOT_BUILT, j.waitForCompletion(first));
+
+        List<BuildEvent> firstEvents = new ArrayList<>();
+        for (BuildEvent e : BuildEventSink.get().drain(200).events) {
+            if (e.getBuildNumber() == 1) {
+                firstEvents.add(e);
+            }
+        }
+        return firstEvents;
+    }
+
+    /**
+     * Asserts that the last live {@code STAGE} event and the completion
+     * rebuild both carry {@code expected} as the error of the stage {@code name}.
+     */
+    private static void assertErrorOnBothPaths(List<BuildEvent> events, String name, String expected) {
+        BuildStage live = null;
+        for (BuildEvent e : byPhase(events, BuildEvent.PHASE_STAGE)) {
+            BuildStage s = findStageByName(e.getStages(), name);
+            if (s != null) {
+                live = s;
+            }
+        }
+        assertNotNull("a live STAGE event carries the stage " + name, live);
+        assertTrue("the live error of " + name + " is " + live.getError(), live.getError().contains(expected));
+        BuildStage rebuilt = findStageByName(byPhase(events, BuildEvent.PHASE_COMPLETED).get(0).getStages(), name);
+        assertNotNull("the completion rebuild carries the stage " + name, rebuilt);
+        assertEquals("the rebuilt error of " + name, live.getError(), rebuilt.getError());
     }
 
     /**

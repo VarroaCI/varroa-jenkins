@@ -73,7 +73,7 @@ import org.jenkinsci.plugins.workflow.job.WorkflowJob;
 import org.jenkinsci.plugins.workflow.job.WorkflowRun;
 import org.jenkinsci.plugins.workflow.multibranch.BranchJobProperty;
 import org.jenkinsci.plugins.workflow.pipelinegraphanalysis.GenericStatus;
-import org.jenkinsci.plugins.workflow.pipelinegraphanalysis.StatusAndTiming;
+import org.jenkinsci.plugins.workflow.steps.FlowInterruptedException;
 import org.jenkinsci.plugins.workflow.steps.StepDescriptor;
 
 import org.jenkinsci.plugins.varroamiteauth.template.VarroaTemplateValuesAction;
@@ -2542,23 +2542,22 @@ public final class VarroaRunRecorder {
 
     /**
      * Derives a stage status from node actions (D2), checked in order: a
-     * stage that did not run, an interrupted-typed error, any other error,
-     * the worst warning result anywhere in the block, else success.
+     * stage that did not run, the error of the block, the worst warning
+     * result anywhere in the block, else success. The block end and the
+     * completion rebuild both call it, so the two paths report one status.
      * The not-run test comes first, because declarative throws the earlier
-     * error again inside each stage that it skips for a failure. This runs
-     * at a block end, when the run may still be in progress and a
-     * chunk-status call could report an in-progress value for a stage that
-     * already ended.
+     * error again inside each stage that it skips for a failure. It asks
+     * for no chunk status: that call can report an in-progress value for a
+     * stage that already ended, and it reads a {@code NOT_BUILT} interrupt
+     * as not executed.
      */
     static String deriveActionStatus(FlowNode start, FlowNode end, List<FlowNode> blockNodes) {
         if (didNotRun(start, end)) {
             return BuildStage.STATUS_NOT_EXECUTED;
         }
-        if (isInterrupted(start) || isInterrupted(end)) {
-            return "ABORTED";
-        }
-        if (hasError(start) || hasError(end)) {
-            return "FAILURE";
+        ErrorAction error = errorOf(start, end);
+        if (error != null) {
+            return errorStatus(error.getError());
         }
         Result warning = worstWarning(blockNodes);
         if (warning != null) {
@@ -2568,12 +2567,29 @@ public final class VarroaRunRecorder {
     }
 
     /**
+     * Answers the status of a stage whose block ends with {@code error}. An
+     * interrupt carries its own result: a {@code build} step gives the
+     * result of the downstream build, and a user abort or a {@code timeout}
+     * gives {@code ABORTED}. A milestone and {@code abortPrevious} stop an
+     * older build with {@code NOT_BUILT}, but the stage ran, so it reads
+     * {@code ABORTED}. Any other error reads {@code FAILURE}.
+     */
+    static String errorStatus(Throwable error) {
+        if (!(error instanceof FlowInterruptedException)) {
+            return "FAILURE";
+        }
+        Result result = ((FlowInterruptedException) error).getResult();
+        if (result == Result.SUCCESS || result == Result.UNSTABLE || result == Result.FAILURE) {
+            return result.toString();
+        }
+        return "ABORTED";
+    }
+
+    /**
      * Answers the worst result of the warning actions in a block, or null
      * when the block holds none. {@code catchError} writes its {@code
      * stageResult} in such an action, and {@code warnError} and {@code
-     * unstable} write {@code UNSTABLE}. The completion rebuild reads the
-     * same worst result through {@code computeChunkStatus2}, so the live
-     * status and the rebuilt status agree.
+     * unstable} write {@code UNSTABLE}.
      */
     static Result worstWarning(List<FlowNode> blockNodes) {
         Result worst = null;
@@ -2621,23 +2637,21 @@ public final class VarroaRunRecorder {
         return errorMessage(start, end);
     }
 
-    private static boolean hasError(FlowNode node) {
-        return node.getAction(ErrorAction.class) != null;
-    }
-
-    private static boolean isInterrupted(FlowNode node) {
-        ErrorAction error = (ErrorAction) node.getAction(ErrorAction.class);
-        if (error == null || error.getError() == null) {
-            return false;
-        }
-        return "FlowInterruptedException".equals(error.getError().getClass().getSimpleName());
-    }
-
-    private static String errorMessage(FlowNode start, FlowNode end) {
+    /**
+     * Answers the error of a stage block: the action on its end node, else
+     * the action on its start node, else null. The status and the error
+     * text read the same action.
+     */
+    private static ErrorAction errorOf(FlowNode start, FlowNode end) {
         ErrorAction error = (ErrorAction) end.getAction(ErrorAction.class);
         if (error == null) {
             error = (ErrorAction) start.getAction(ErrorAction.class);
         }
+        return error;
+    }
+
+    private static String errorMessage(FlowNode start, FlowNode end) {
+        ErrorAction error = errorOf(start, end);
         return error != null ? error.getDisplayName() : "";
     }
 
@@ -2646,10 +2660,10 @@ public final class VarroaRunRecorder {
     /**
      * Rebuilds the whole stage list from the finished {@code
      * FlowExecution}, so a run that lost a live {@code STAGE} event still
-     * produces a complete DAG. Refines each stage's status with {@code
-     * computeChunkStatus2} using the real surrounding nodes, keeping the
-     * action-derived status when the refined value is still in progress,
-     * and for a stage that did not run.
+     * produces a complete DAG. Each stage takes its status from {@link
+     * #deriveActionStatus}, the derivation of the block end, so both paths
+     * report one status. Only the rebuild sees the {@link
+     * NotExecutedNodeAction} that a restart adds after a block ends.
      * A run that is not a {@code WorkflowRun}, or whose execution is
      * unavailable, carries an empty {@code stages} list.
      */
@@ -2658,23 +2672,13 @@ public final class VarroaRunRecorder {
         if (!(run instanceof WorkflowRun)) {
             return List.of();
         }
-        WorkflowRun wfRun = (WorkflowRun) run;
-        FlowExecution execution = wfRun.getExecution();
+        FlowExecution execution = ((WorkflowRun) run).getExecution();
         if (execution == null) {
             return List.of();
         }
 
-        Map<String, FlowNode> firstChildOf = new HashMap<>();
-        List<FlowNode> all = new ArrayList<>();
-        for (FlowNode node : new FlowGraphWalker(execution)) {
-            all.add(node);
-            for (FlowNode parent : node.getParents()) {
-                firstChildOf.putIfAbsent(parent.getId(), node);
-            }
-        }
-
         List<BuildStage> stages = new ArrayList<>();
-        for (FlowNode node : all) {
+        for (FlowNode node : new FlowGraphWalker(execution)) {
             if (!(node instanceof BlockStartNode) || !hasLabel(node)) {
                 continue;
             }
@@ -2685,16 +2689,7 @@ public final class VarroaRunRecorder {
                 // already carried it, and a terminal record is not owed.
                 continue;
             }
-            List<FlowNode> blockNodes = nodesInBlock(start, end);
-            String actionStatus = deriveActionStatus(start, end, blockNodes);
-            FlowNode before = start.getParents().isEmpty() ? null : start.getParents().get(0);
-            FlowNode after = firstChildOf.get(end.getId());
-            // The chunk status reads the error that declarative throws again
-            // inside a stage that it skips for a failure, so a stage that did
-            // not run keeps its action-derived status.
-            String status = BuildStage.STATUS_NOT_EXECUTED.equals(actionStatus)
-                    ? actionStatus
-                    : refineStatus(wfRun, before, start, end, after, actionStatus);
+            String status = deriveActionStatus(start, end, nodesInBlock(start, end));
             String error = stageError(status, start, end);
             long startedAt = TimingAction.getStartTime(start);
             long endedAt = TimingAction.getStartTime(end);
@@ -2709,17 +2704,6 @@ public final class VarroaRunRecorder {
             stages.add(stage);
         }
         return stages;
-    }
-
-    private static String refineStatus(WorkflowRun run, FlowNode before, FlowNode first, FlowNode last,
-            FlowNode after, String actionStatus) {
-        try {
-            GenericStatus generic = StatusAndTiming.computeChunkStatus2(run, before, first, last, after);
-            return mapGenericStatus(generic, actionStatus);
-        } catch (Exception e) {
-            LOGGER.log(Level.FINE, "VarroaRunRecorder: computeChunkStatus2 failed; keeping the action-derived status", e);
-            return actionStatus;
-        }
     }
 
     static String mapGenericStatus(GenericStatus generic, String fallback) {

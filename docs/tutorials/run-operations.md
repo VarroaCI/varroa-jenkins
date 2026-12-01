@@ -74,6 +74,18 @@ its `stageResult` value, which is `SUCCESS` by default. `warnError` and `unstabl
 A stage with more than one such result reads the worst one. The stage shows the same status while
 the build runs and after it ends. It carries no error text.
 
+A stage that an interrupt stops reads the result of the interrupt:
+
+- A `build` step gives `FAILURE` when the downstream build fails, and `UNSTABLE` when that build is
+  unstable.
+- A user abort and a `timeout` give `ABORTED`.
+- A newer build stops an older build when it passes a `milestone`, or when the job sets
+  `disableConcurrentBuilds(abortPrevious: true)`. The stopped stage reads `ABORTED`, not
+  `NOT_EXECUTED`, because it ran.
+
+The stage carries the cause as its error text, for example `Superseded by #5`. It shows the same
+status while the build runs and after it ends.
+
 The card uses the whole log for the log tail when no stage reports `FAILURE`. It uses the whole
 log too when the stored log index names no stage. An aborted run and a run with no stages take this
 fallback.

@@ -179,6 +179,15 @@
             <scope>test</scope>
         </dependency>
 
+        <!-- The `milestone` step, test scope only: a test proves that a stage
+             which a newer build stops at a milestone reads ABORTED. No
+             main-scope class names the step. The BOM manages the version. -->
+        <dependency>
+            <groupId>org.jenkins-ci.plugins</groupId>
+            <artifactId>pipeline-milestone-step</artifactId>
+            <scope>test</scope>
+        </dependency>
+
         <!-- Declarative Pipeline, test scope only (task 10.1): proves the
              `triggers { varroaUpstream(...) }` section binds
              VarroaUpstreamTrigger through its @Symbol, the same path a real
