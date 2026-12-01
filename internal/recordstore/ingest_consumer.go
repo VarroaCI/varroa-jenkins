@@ -137,7 +137,7 @@ func handleIngestMessage(ctx context.Context, ingester *Ingester, metrics *Inges
 		if result.ForeignSender {
 			// A stale cell can replay thousands of buffered events, so
 			// this line stays at debug level, like a dropped heartbeat.
-			logger.Debug("running-build event from a cell instance that does not own the run acknowledged without a write",
+			logger.Debug("build event from a cell instance that does not own the run acknowledged without a write",
 				"runID", env.RunID, "kind", env.Kind, "instance", env.CellInstance)
 		}
 		if result.Truncated {

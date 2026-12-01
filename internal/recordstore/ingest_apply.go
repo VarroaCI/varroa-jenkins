@@ -148,7 +148,10 @@ type ApplyResult struct {
 
 	// ForeignSender is true when a run.stage, run.changes, run.source, or
 	// run.input envelope came from a cell instance that does not own the
-	// run (senderOwnsRun). The recorder wrote nothing. The caller
+	// run (senderOwnsRun). It is also true when a run.tests, run.quality,
+	// or run.artifacts envelope, or a run.log envelope with no gateway
+	// fact, came from such an instance on a cell run
+	// (senderOwnsCompletion). The recorder wrote nothing. The caller
 	// acknowledges the message, logs it, and publishes nothing.
 	ForeignSender bool
 
@@ -570,7 +573,8 @@ type dispatchResult struct {
 	refusedInput bool
 
 	// foreignSender is true when senderOwnsRun refused a running-build
-	// fact, so dispatch wrote nothing.
+	// fact, or senderOwnsCompletion refused a completion fact, so dispatch
+	// wrote nothing.
 	foreignSender bool
 
 	// adoptedOwner is true when adoptReplacementPod moved the run to the
@@ -650,12 +654,23 @@ func (g *Ingester) dispatch(ctx context.Context, tx pgx.Tx, intent *intentRow, e
 }
 
 // dispatchKind runs the write for env.Kind against tx. A running-build
-// fact from a sender that does not own the run writes nothing.
-// dispatchKind then answers foreignSender and no error, so the consumer
-// acknowledges the message and never retries it.
+// fact from a sender that does not own the run writes nothing. A
+// completion fact from such a sender writes nothing on a cell run, and
+// its run.log keeps only the gateway's facts. dispatchKind then answers
+// foreignSender and no error, so the consumer acknowledges the message
+// and never retries it.
 func (g *Ingester) dispatchKind(ctx context.Context, tx pgx.Tx, intent *intentRow, env IngestEnvelope, nullBuildNumber bool) (dispatchResult, error) {
 	if runningFactKind(env.Kind) {
 		owns, err := senderOwnsRun(ctx, tx, intent, env)
+		if err != nil {
+			return dispatchResult{}, err
+		}
+		if !owns {
+			return dispatchResult{foreignSender: true}, nil
+		}
+	}
+	if completionFactKind(env.Kind) {
+		owns, err := senderOwnsCompletion(ctx, tx, intent, env)
 		if err != nil {
 			return dispatchResult{}, err
 		}
@@ -723,7 +738,14 @@ func (g *Ingester) dispatchKind(ctx context.Context, tx pgx.Tx, intent *intentRo
 	case KindRunChanges:
 		return dispatchResult{}, applyRunChanges(ctx, tx, intent, env)
 	case KindRunLog:
-		return dispatchResult{}, applyRunLog(ctx, tx, intent, env)
+		owned, ok, err := ownedRunLog(ctx, tx, intent, env)
+		if err != nil {
+			return dispatchResult{}, err
+		}
+		if !ok {
+			return dispatchResult{foreignSender: true}, nil
+		}
+		return dispatchResult{}, applyRunLog(ctx, tx, intent, owned)
 	case KindRunHeartbeat:
 		return dispatchResult{}, applyRunHeartbeat(ctx, tx, intent, env, g.logger)
 	case KindRunSource:
