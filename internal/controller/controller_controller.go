@@ -2116,19 +2116,20 @@ func (r *Reconciler) WakeControllerAction(ctx context.Context, namespace, name s
 	return nil
 }
 
-// Hibernate is the ReconcilerAPI entry point for the authenticated hibernate
-// action. The operator always acts on its own cluster, so the cluster argument
-// is ignored — it exists to satisfy the interface shared with the BFF's
-// NATSReconcilerProxy.
+// Hibernate parks the controller on the cluster of this operator. The cluster
+// argument is ignored, because an operator acts only on its own cluster. It
+// returns ErrControllerStopped for a Stopped controller. The bus responder calls
+// HibernateController directly, not this method.
 func (r *Reconciler) Hibernate(ctx context.Context, cluster, namespace, name string) error {
 	_ = cluster
 	return r.HibernateController(ctx, namespace, name)
 }
 
-// Wake is the ReconcilerAPI entry point for the authenticated wake action.
-// The operator always acts on its own cluster, so the cluster argument is
-// ignored — it exists to satisfy the interface shared with the BFF's
-// NATSReconcilerProxy.
+// Wake clears the hibernation of the controller on the cluster of this operator
+// and asks the owning replica to reconcile it. The cluster argument is ignored,
+// because an operator acts only on its own cluster. It returns
+// ErrControllerStopped for a Stopped controller. The bus responder calls
+// WakeControllerAction directly, not this method.
 func (r *Reconciler) Wake(ctx context.Context, cluster, namespace, name string) error {
 	_ = cluster
 	return r.WakeControllerAction(ctx, namespace, name)
