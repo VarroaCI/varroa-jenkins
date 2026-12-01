@@ -4,6 +4,7 @@
     operationId: listControllers
     tags: [controllers]
     summary: Lists controllers across clusters, optionally filtered by namespace/cluster.
+    description: A `cluster` filter that names no known cluster answers 404.
     parameters:
       - $ref: '../components/parameters.yaml#/namespace'
       - $ref: '../components/parameters.yaml#/clusterQuery'
@@ -27,6 +28,8 @@
               additionalProperties: false
       "401":
         $ref: '../components/responses.yaml#/Unauthorized'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
 
 /api/v1/clusters/{cluster}/controllers/{ns}:
   post:
@@ -50,19 +53,11 @@
             schema:
               $ref: '../components/schemas.yaml#/ControllerDetail'
       "400":
-        description: Validation failure — may include checks.
+        description: Validation failure. checks is present when a preflight check failed.
         content:
           application/json:
             schema:
-              type: object
-              properties:
-                error:
-                  type: string
-                checks:
-                  type: array
-                  items:
-                    $ref: '../components/schemas.yaml#/Check'
-              additionalProperties: false
+              $ref: '../components/schemas.yaml#/ControllerCheckFailure'
       "401":
         $ref: '../components/responses.yaml#/Unauthorized'
       "403":
@@ -70,7 +65,14 @@
       "404":
         $ref: '../components/responses.yaml#/NotFound'
       "409":
-        $ref: '../components/responses.yaml#/Conflict'
+        description: >
+          The cluster is draining or drained, a controller with this name
+          exists, or the inline bundle exists with another spec. checks is
+          present when the preflight name check failed.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/ControllerCheckFailure'
       "500":
         $ref: '../components/responses.yaml#/Internal'
       "502":
@@ -107,13 +109,25 @@
                     $ref: '../components/schemas.yaml#/Check'
               additionalProperties: false
       "400":
-        $ref: '../components/responses.yaml#/BadRequest'
+        description: Validation failure. checks is present when a preflight check failed.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/ControllerCheckFailure'
       "401":
         $ref: '../components/responses.yaml#/Unauthorized'
       "403":
         $ref: '../components/responses.yaml#/Forbidden'
       "404":
         $ref: '../components/responses.yaml#/NotFound'
+      "409":
+        description: >
+          The cluster is draining or drained, or a controller with this name
+          exists. checks is present when the preflight name check failed.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/ControllerCheckFailure'
       "500":
         $ref: '../components/responses.yaml#/Internal'
       "502":
@@ -148,6 +162,10 @@
         $ref: '../components/responses.yaml#/Unauthorized'
       "403":
         $ref: '../components/responses.yaml#/Forbidden'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
 
 /api/v1/clusters/{cluster}/controllers/{ns}/{name}:
   get:
@@ -174,7 +192,7 @@
       "500":
         $ref: '../components/responses.yaml#/Internal'
       "502":
-        $ref: '../components/responses.yaml#/ClusterUnreachable'
+        $ref: '../components/responses.yaml#/ClusterReadFailed'
       "503":
         $ref: '../components/responses.yaml#/OperatorUnavailable'
   patch:
@@ -200,19 +218,11 @@
             schema:
               $ref: '../components/schemas.yaml#/ControllerDetail'
       "400":
-        description: Validation failure — may include checks.
+        description: Validation failure. checks is present when a preflight check failed.
         content:
           application/json:
             schema:
-              type: object
-              properties:
-                error:
-                  type: string
-                checks:
-                  type: array
-                  items:
-                    $ref: '../components/schemas.yaml#/Check'
-              additionalProperties: false
+              $ref: '../components/schemas.yaml#/ControllerCheckFailure'
       "401":
         $ref: '../components/responses.yaml#/Unauthorized'
       "403":
@@ -220,7 +230,9 @@
       "404":
         $ref: '../components/responses.yaml#/NotFound'
       "409":
-        description: SSA field-ownership conflict — retry with `?force=true` to override.
+        description: >
+          A write conflict. conflicts is present when another field manager
+          owns a field of the patch.
         content:
           application/json:
             schema:
@@ -293,7 +305,7 @@
       "500":
         $ref: '../components/responses.yaml#/Internal'
       "502":
-        $ref: '../components/responses.yaml#/ClusterUnreachable'
+        $ref: '../components/responses.yaml#/ClusterReadFailed'
       "503":
         $ref: '../components/responses.yaml#/OperatorUnavailable'
 
@@ -455,6 +467,8 @@
         $ref: '../components/responses.yaml#/Unauthorized'
       "403":
         $ref: '../components/responses.yaml#/Forbidden'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
       "409":
         $ref: '../components/responses.yaml#/ApproveConflict'
       "500":
@@ -504,6 +518,8 @@
         $ref: '../components/responses.yaml#/Unauthorized'
       "403":
         $ref: '../components/responses.yaml#/Forbidden'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
       "409":
         $ref: '../components/responses.yaml#/Conflict'
       "500":
@@ -548,6 +564,8 @@
         $ref: '../components/responses.yaml#/NotFound'
       "409":
         $ref: '../components/responses.yaml#/Conflict'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
       "503":
         $ref: '../components/responses.yaml#/ServiceUnavailable'
 
@@ -653,6 +671,8 @@
         $ref: '../components/responses.yaml#/Forbidden'
       "404":
         $ref: '../components/responses.yaml#/NotFound'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
       "501":
         description: Not available for remote clusters.
         content:
@@ -716,6 +736,8 @@
         $ref: '../components/responses.yaml#/Forbidden'
       "404":
         $ref: '../components/responses.yaml#/NotFound'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
       "501":
         description: Not available for remote clusters.
         content:
@@ -833,6 +855,12 @@
         $ref: '../components/responses.yaml#/Forbidden'
       "404":
         $ref: '../components/responses.yaml#/NotFound'
+      "501":
+        description: Not available for remote clusters. The BFF of the local cluster holds the plugin inventory.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
 
 /api/v1/clusters/{cluster}/controllers/{ns}/{name}/jenkins-link:
   get:

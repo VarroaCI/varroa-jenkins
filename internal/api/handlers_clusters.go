@@ -239,13 +239,11 @@ func clusterOperatorNamespace(clusters []ClusterInfo, cluster, local, localNS st
 
 // dispatchControllers dispatches cluster-scoped controller paths.
 // segments does NOT include the cluster name or the "controllers" segment.
+// The controller list is GET /controllers?cluster=, so the bare collection
+// path answers 404.
 func (s *Server) dispatchControllers(w http.ResponseWriter, r *http.Request, cluster string, segments []string) {
 	if len(segments) == 0 {
-		if r.Method != http.MethodGet {
-			s.writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
-			return
-		}
-		s.handleControllersFiltered(w, r, cluster)
+		http.NotFound(w, r)
 		return
 	}
 

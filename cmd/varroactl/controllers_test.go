@@ -383,6 +383,44 @@ func TestController_CreatePreflight400(t *testing.T) {
 	}
 }
 
+// A 409 carries the checks when the preflight name check failed, and only
+// the error text for any other conflict.
+func TestController_CreateConflict409(t *testing.T) {
+	cases := []struct {
+		name string
+		body map[string]any
+		want string
+	}{
+		{"name check", map[string]any{
+			"error":  "preflight failed",
+			"checks": []map[string]any{{"id": "name", "status": "fail", "message": "controller new-ctrl exists"}},
+		}, "preflight failed"},
+		{"draining cluster", map[string]any{"error": "cluster member-b is draining"}, "error from server (409): cluster member-b is draining"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			testSetup(t)
+			data, _ := yaml.Marshal(map[string]any{"metadata": map[string]any{"name": "new-ctrl"}})
+			f := filepath.Join(t.TempDir(), "cr.yaml")
+			os.WriteFile(f, data, 0644)
+
+			srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusConflict)
+				json.NewEncoder(w).Encode(tc.body)
+			})
+			defer srv.Close()
+
+			root := newRootCmd()
+			root.SetArgs([]string{"create", "controller", "-f", f, "-n", "test-ns"})
+			err := root.Execute()
+			if err == nil || err.Error() != tc.want {
+				t.Fatalf("error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
 // ---------------------------------------------------------------------------
 // delete controller
 // ---------------------------------------------------------------------------

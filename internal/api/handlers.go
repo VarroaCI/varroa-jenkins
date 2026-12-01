@@ -944,9 +944,8 @@ func (s *Server) HandleControllers(w http.ResponseWriter, r *http.Request) {
 	s.handleControllersFiltered(w, r, r.URL.Query().Get("cluster"))
 }
 
-// handleControllersFiltered lists controllers, optionally restricted to one
-// cluster. The path-scoped /clusters/{cluster}/controllers route passes its
-// cluster segment here, overriding any ?cluster= query parameter.
+// handleControllersFiltered lists controllers, optionally restricted to the
+// one cluster that clusterFilter names.
 func (s *Server) handleControllersFiltered(w http.ResponseWriter, r *http.Request, clusterFilter string) {
 	if r.Method != http.MethodGet {
 		s.writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")

@@ -1273,8 +1273,13 @@ PodOverrides:
 
 ConflictResponse:
   type: object
-  description: SSA field-conflict error body returned on 409 Conflict during a PATCH.
-  required: [error, conflicts]
+  description: >
+    The 409 body of a controller patch. conflicts is present when another
+    field manager owns a field of the patch. Send the patch again with
+    `?force=true` to take those fields. A body without conflicts means that
+    the write stopped on a Kubernetes conflict. Read the controller, then
+    send the patch again.
+  required: [error]
   properties:
     error:
       type: string
@@ -1998,6 +2003,23 @@ Check:
       enum: [pass, warn, fail]
     message:
       type: string
+  additionalProperties: false
+
+ControllerCheckFailure:
+  type: object
+  description: >
+    The refusal of a controller create, preflight, or patch. checks is
+    present when the preflight of the target operator failed. It lists each
+    check of that preflight, and at least one check has the status fail.
+  required: [error]
+  properties:
+    error:
+      type: string
+      description: Human-readable error message.
+    checks:
+      type: array
+      items:
+        $ref: '#/Check'
   additionalProperties: false
 
 PreviewRequest:

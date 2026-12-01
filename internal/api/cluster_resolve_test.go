@@ -110,7 +110,6 @@ func TestClusterRoutes_NoBroodRefusesTheCall(t *testing.T) {
 		{http.MethodGet, "/api/v1/controllers", ""},
 		{http.MethodGet, "/api/v1/controllers?cluster=core", ""},
 		{http.MethodGet, "/api/v1/fleet/plugins", ""},
-		{http.MethodGet, "/api/v1/clusters/core/controllers", ""},
 		{http.MethodGet, "/api/v1/clusters/core/controllers/ns/ctrl", ""},
 		{http.MethodGet, "/api/v1/clusters/core/controllers/ns/ctrl/yaml", ""},
 		{http.MethodDelete, "/api/v1/clusters/core/controllers/ns/ctrl", ""},
@@ -149,23 +148,43 @@ func TestClusterRoutes_NoBroodRefusesTheCall(t *testing.T) {
 }
 
 // An unknown cluster answers 404 with the cluster name, before any brood call.
+// spec names the OpenAPI path of the route, whose operation must declare the
+// 404 and its body. An empty spec skips that check.
 func TestClusterRoutes_UnknownClusterRefusesTheCall(t *testing.T) {
-	routes := []struct{ method, path, body string }{
-		{http.MethodGet, "/api/v1/controllers?cluster=nowhere", ""},
-		{http.MethodGet, "/api/v1/fleet/plugins?cluster=nowhere", ""},
-		{http.MethodGet, "/api/v1/clusters/nowhere/controllers", ""},
-		{http.MethodGet, "/api/v1/clusters/nowhere/controllers/ns/ctrl", ""},
-		{http.MethodDelete, "/api/v1/clusters/nowhere/controllers/ns/ctrl", ""},
-		{http.MethodPatch, "/api/v1/clusters/nowhere/controllers/ns/ctrl", `{"spec":{"version":"2.555"}}`},
-		{http.MethodPost, "/api/v1/clusters/nowhere/controllers/ns/ctrl/restart", ""},
-		{http.MethodGet, "/api/v1/clusters/nowhere/namespaces/deployable", ""},
-		{http.MethodGet, "/api/v1/cells/usage?cluster=nowhere", ""},
-		{http.MethodGet, "/api/v1/cells/ns/ctrl/usage?cluster=nowhere", ""},
-		{http.MethodGet, "/api/v1/cells/ns/ctrl/grants?cluster=nowhere", ""},
-		{http.MethodGet, "/api/v1/cellpools?cluster=nowhere", ""},
-		{http.MethodGet, "/api/v1/cellpools/p?cluster=nowhere", ""},
-		{http.MethodPatch, "/api/v1/cellpools/p?cluster=nowhere", `{"spec":{"warm":1}}`},
-		{http.MethodGet, "/api/v1/brood-operations?cluster=nowhere", ""},
+	const ctrl = "/api/v1/clusters/nowhere/controllers/ns/ctrl"
+	routes := []struct{ method, path, body, spec string }{
+		{http.MethodGet, "/api/v1/controllers?cluster=nowhere", "", "/api/v1/controllers"},
+		{http.MethodGet, "/api/v1/fleet/plugins?cluster=nowhere", "", "/api/v1/fleet/plugins"},
+		{http.MethodPost, "/api/v1/clusters/nowhere/controllers/ns", `{"metadata":{"name":"new"}}`, "/api/v1/clusters/{cluster}/controllers/{ns}"},
+		{http.MethodPost, "/api/v1/clusters/nowhere/controllers/ns/preflight", `{"metadata":{"name":"new"}}`, "/api/v1/clusters/{cluster}/controllers/{ns}/preflight"},
+		{http.MethodPost, "/api/v1/clusters/nowhere/controllers/ns/render", `{"metadata":{"name":"new"}}`, "/api/v1/clusters/{cluster}/controllers/{ns}/render"},
+		{http.MethodGet, ctrl, "", controllerPath("")},
+		{http.MethodDelete, ctrl, "", controllerPath("")},
+		{http.MethodPatch, ctrl, `{"spec":{"version":"2.555"}}`, controllerPath("")},
+		{http.MethodGet, ctrl + "/yaml", "", controllerPath("yaml")},
+		{http.MethodPost, ctrl + "/reconcile", "", controllerPath("reconcile")},
+		{http.MethodPost, ctrl + "/hibernate", "", controllerPath("hibernate")},
+		{http.MethodPost, ctrl + "/wake", "", controllerPath("wake")},
+		{http.MethodPost, ctrl + "/approve", `{"action":"restart"}`, controllerPath("approve")},
+		{http.MethodPost, ctrl + "/approve-deletion", `{"path":"jobs/a"}`, controllerPath("approve-deletion")},
+		{http.MethodPost, ctrl + "/break-glass", `{"reason":"incident"}`, controllerPath("break-glass")},
+		{http.MethodPost, ctrl + "/reprovision", "", controllerPath("reprovision")},
+		{http.MethodPost, ctrl + "/restart", "", controllerPath("restart")},
+		{http.MethodPost, ctrl + "/preview", `{}`, controllerPath("preview")},
+		{http.MethodGet, ctrl + "/logs", "", controllerPath("logs")},
+		{http.MethodGet, ctrl + "/events", "", controllerPath("events")},
+		{http.MethodGet, ctrl + "/mite/stream", "", controllerPath("mite/stream")},
+		{http.MethodGet, ctrl + "/diff", "", controllerPath("diff")},
+		{http.MethodGet, ctrl + "/plugins", "", controllerPath("plugins")},
+		{http.MethodGet, ctrl + "/jenkins-link?path=job/a", "", controllerPath("jenkins-link")},
+		{http.MethodGet, "/api/v1/clusters/nowhere/namespaces/deployable", "", "/api/v1/clusters/{cluster}/namespaces/deployable"},
+		{http.MethodGet, "/api/v1/cells/usage?cluster=nowhere", "", "/api/v1/cells/usage"},
+		{http.MethodGet, "/api/v1/cells/ns/ctrl/usage?cluster=nowhere", "", "/api/v1/cells/{namespace}/{name}/usage"},
+		{http.MethodGet, "/api/v1/cells/ns/ctrl/grants?cluster=nowhere", "", "/api/v1/cells/{namespace}/{name}/grants"},
+		{http.MethodGet, "/api/v1/cellpools?cluster=nowhere", "", "/api/v1/cellpools"},
+		{http.MethodGet, "/api/v1/cellpools/p?cluster=nowhere", "", "/api/v1/cellpools/{name}"},
+		{http.MethodPatch, "/api/v1/cellpools/p?cluster=nowhere", `{"spec":{"warm":1}}`, "/api/v1/cellpools/{name}"},
+		{http.MethodGet, "/api/v1/brood-operations?cluster=nowhere", "", ""},
 	}
 	for _, rt := range routes {
 		t.Run(rt.method+" "+rt.path, func(t *testing.T) {
@@ -174,6 +193,28 @@ func TestClusterRoutes_UnknownClusterRefusesTheCall(t *testing.T) {
 			deps.Brood = brood
 			w := serveClusterRoute(deps, rt.method, rt.path, rt.body)
 			assertRefusal(t, w, http.StatusNotFound, "unknown cluster: nowhere", store, sink)
+			if len(brood.calls) != 0 {
+				t.Errorf("brood calls = %v, want none", brood.calls)
+			}
+			if rt.spec != "" {
+				assertSpecStatus(t, w, rt.method, rt.spec)
+			}
+		})
+	}
+}
+
+// The controller list is GET /controllers?cluster=. The collection path
+// under a cluster serves no list and answers 404 for each method.
+func TestClusterRoutes_ControllerCollectionIsNotServed(t *testing.T) {
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		t.Run(method, func(t *testing.T) {
+			deps, store, _ := clusterRouteDeps(t)
+			brood := newStoreBrood(store)
+			deps.Brood = brood
+			w := serveClusterRoute(deps, method, "/api/v1/clusters/core/controllers", "")
+			if w.Code != http.StatusNotFound {
+				t.Fatalf("status = %d, want 404: %s", w.Code, w.Body.String())
+			}
 			if len(brood.calls) != 0 {
 				t.Errorf("brood calls = %v, want none", brood.calls)
 			}
