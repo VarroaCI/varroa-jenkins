@@ -19,6 +19,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	"github.com/varroaci/varroa-jenkins/internal/bus"
+	"github.com/varroaci/varroa-jenkins/internal/controller"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 )
 
@@ -66,9 +67,10 @@ func assertUnreachable(t *testing.T, w *httptest.ResponseRecorder, cluster strin
 	}
 }
 
-// assertSpec503 asserts that the body of w matches the 503 schema that the
-// embedded spec declares for the operation.
-func assertSpec503(t *testing.T, w *httptest.ResponseRecorder, method, path string) {
+// assertSpecStatus asserts that the embedded spec declares the status of w
+// for the operation, and that the body of w matches the schema of that
+// response.
+func assertSpecStatus(t *testing.T, w *httptest.ResponseRecorder, method, path string) {
 	t.Helper()
 	doc, err := (&openapi3.Loader{IsExternalRefsAllowed: false}).LoadFromData(openapi.SpecJSON)
 	if err != nil {
@@ -78,16 +80,16 @@ func assertSpec503(t *testing.T, w *httptest.ResponseRecorder, method, path stri
 	if item == nil || item.GetOperation(method) == nil {
 		t.Fatalf("spec has no %s %s", method, path)
 	}
-	resp := item.GetOperation(method).Responses.Status(http.StatusServiceUnavailable)
+	resp := item.GetOperation(method).Responses.Status(w.Code)
 	if resp == nil || resp.Value == nil {
-		t.Fatalf("%s %s declares no 503 response", method, path)
+		t.Fatalf("%s %s declares no %d response", method, path, w.Code)
 	}
 	var body any
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode %q: %v", w.Body.String(), err)
 	}
 	if err := resp.Value.Content.Get("application/json").Schema.Value.VisitJSON(body); err != nil {
-		t.Errorf("%s %s 503 body %s does not match the spec: %v", method, path, w.Body.String(), err)
+		t.Errorf("%s %s %d body %s does not match the spec: %v", method, path, w.Code, w.Body.String(), err)
 	}
 }
 
@@ -199,6 +201,7 @@ func TestBroodHandlers_MixedFailureStatus(t *testing.T) {
 	conflict := broodReply{code: bus.CodeConflict, err: "already exists"}
 	internal := broodReply{code: bus.CodeInternal, err: "create: dial tcp 10.0.0.1:443: connect: host unreachable"}
 	invalid := broodReply{code: bus.CodeInvalid, err: "invalid spec"}
+	notFound := broodReply{code: bus.CodeNotFound, err: "namespace not found"}
 	unreadable := broodReply{err: "invalid response"}
 	cases := []struct {
 		name        string
@@ -213,6 +216,7 @@ func TestBroodHandlers_MixedFailureStatus(t *testing.T) {
 		{name: "no operator and an internal reply", noOperator: []string{"core"}, replies: map[string]broodReply{"member-b": internal}, want: http.StatusInternalServerError},
 		{name: "an internal reply that names an unreachable host", replies: map[string]broodReply{"core": internal, "member-b": invalid}, want: http.StatusInternalServerError},
 		{name: "two replies answer the first", replies: map[string]broodReply{"core": invalid, "member-b": conflict}, want: http.StatusBadRequest},
+		{name: "no operator and a not_found reply", noOperator: []string{"core"}, replies: map[string]broodReply{"member-b": notFound}, want: http.StatusNotFound},
 		{name: "no operator and a timeout", noOperator: []string{"core"}, unreachable: []string{"member-b"}, want: http.StatusBadGateway},
 		{name: "a timeout and a reply", unreachable: []string{"core"}, replies: map[string]broodReply{"member-b": conflict}, want: http.StatusBadGateway},
 		{name: "no operator and an unreadable reply", noOperator: []string{"core"}, replies: map[string]broodReply{"member-b": unreadable}, want: http.StatusBadGateway},
@@ -242,6 +246,7 @@ func TestBroodHandlers_MixedFailureStatus(t *testing.T) {
 				if rows := broodClusterRows(t, w); len(rows) != 2 {
 					t.Errorf("rows = %+v, want two", rows)
 				}
+				assertSpecStatus(t, w, http.MethodPost, "/api/v1"+path)
 			})
 		}
 	}
@@ -265,6 +270,16 @@ func TestWriteBroodError_NoOperatorIs503(t *testing.T) {
 	w = httptest.NewRecorder()
 	writeBroodError(w, &ErrClusterUnreachable{Cluster: "core", Err: nats.ErrTimeout})
 	assertUnreachable(t, w, "core")
+}
+
+// controllerPath is the spec path of a controller route. sub names the route
+// below the controller, or is empty for the controller itself.
+func controllerPath(sub string) string {
+	p := "/api/v1/clusters/{cluster}/controllers/{ns}/{name}"
+	if sub != "" {
+		p += "/" + sub
+	}
+	return p
 }
 
 // getErrBrood answers every controller read with err.
@@ -298,14 +313,138 @@ func TestControllerDetailAndYAML_NoOperatorIs503(t *testing.T) {
 			w := httptest.NewRecorder()
 			srv.handleControllerDetail(w, reqCtxRequest(http.MethodGet, "/", ""), "member-b", "ns1", "c1")
 			tc.assert(t, w, "member-b")
+			assertSpecStatus(t, w, http.MethodGet, controllerPath(""))
 			w = httptest.NewRecorder()
 			srv.handleControllerYAML(w, reqCtxRequest(http.MethodGet, "/", ""), "member-b", "ns1", "c1")
 			tc.assert(t, w, "member-b")
+			assertSpecStatus(t, w, http.MethodGet, controllerPath("yaml"))
+		})
+	}
+}
+
+// TestControllerDetailAndYAML_ReplyFailuresMatchSpec pins the answer of a
+// member controller read when the operator replies with an error or the
+// reply is unreadable.
+func TestControllerDetailAndYAML_ReplyFailuresMatchSpec(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		err          error
+		detail, yaml int
+	}{
+		{"operator error reply", &BroodError{Code: bus.CodeInternal, Msg: "read failed"}, http.StatusBadGateway, http.StatusBadGateway},
+		{"unreadable reply", errors.New("get decode: unexpected end of JSON input"), http.StatusInternalServerError, http.StatusNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := NewServer(&Dependencies{
+				Authorizer: adminTestAuthorizer(),
+				Store:      crdstore.NewFake(),
+				Brood:      &getErrBrood{Brood: newFakeBrood(newFakeResourceClient()), err: tc.err},
+				Logger:     slog.Default(),
+			})
+			w := httptest.NewRecorder()
+			srv.handleControllerDetail(w, reqCtxRequest(http.MethodGet, "/", ""), "member-b", "ns1", "c1")
+			if w.Code != tc.detail {
+				t.Fatalf("detail status = %d, want %d: %s", w.Code, tc.detail, w.Body.String())
+			}
+			assertSpecStatus(t, w, http.MethodGet, controllerPath(""))
+			w = httptest.NewRecorder()
+			srv.handleControllerYAML(w, reqCtxRequest(http.MethodGet, "/", ""), "member-b", "ns1", "c1")
+			if w.Code != tc.yaml {
+				t.Fatalf("yaml status = %d, want %d: %s", w.Code, tc.yaml, w.Body.String())
+			}
+			assertSpecStatus(t, w, http.MethodGet, controllerPath("yaml"))
+		})
+	}
+}
+
+// writeErrBrood answers every controller write and preflight with err.
+type writeErrBrood struct {
+	Brood
+	err error
+}
+
+func (b *writeErrBrood) LocalCluster() string { return "core" }
+
+func (b *writeErrBrood) Create(context.Context, string, ControllersCreateArgs) (*v1alpha1.Controller, []bus.Check, error) {
+	return nil, nil, b.err
+}
+
+func (b *writeErrBrood) Preflight(context.Context, string, ControllersCreateArgs) ([]bus.Check, error) {
+	return nil, b.err
+}
+
+func (b *writeErrBrood) Update(context.Context, string, string, string, json.RawMessage, string, bool) (*v1alpha1.Controller, []bus.Check, []bus.UnappliedRemoval, error) {
+	return nil, nil, nil, b.err
+}
+
+func (b *writeErrBrood) Delete(context.Context, string, string, string) error { return b.err }
+
+func (b *writeErrBrood) DeletePod(context.Context, string, string, string) error { return b.err }
+
+// TestControllerBroodWrites_RelayAnswersMatchSpec pins the answer of each
+// controller write and preflight that the BFF sends to an operator, when the
+// operator does not reply or replies with an internal error.
+func TestControllerBroodWrites_RelayAnswersMatchSpec(t *testing.T) {
+	const nsPath = "/api/v1/clusters/{cluster}/controllers/{ns}"
+	createBody := `{"apiVersion":"varroa.dev/v1alpha1","kind":"Controller","metadata":{"name":"c1"},"spec":{}}`
+	for _, tc := range []struct {
+		name   string
+		err    error
+		want   int
+		assert func(*testing.T, *httptest.ResponseRecorder, string)
+	}{
+		{"no responder", &ErrClusterUnreachable{Cluster: "member-b", Err: nats.ErrNoResponders}, http.StatusServiceUnavailable, assertNoOperator},
+		{"timeout", &ErrClusterUnreachable{Cluster: "member-b", Err: nats.ErrTimeout}, http.StatusBadGateway, assertUnreachable},
+		{"internal reply", &BroodError{Code: bus.CodeInternal, Msg: "apply failed"}, http.StatusInternalServerError, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := NewServer(&Dependencies{
+				Authorizer: adminTestAuthorizer(),
+				Store:      crdstore.NewFake(),
+				Brood:      &writeErrBrood{Brood: newFakeBrood(newFakeResourceClient()), err: tc.err},
+				Logger:     slog.Default(),
+			})
+			for _, c := range []struct {
+				method, path string
+				call         func(http.ResponseWriter)
+			}{
+				{http.MethodPost, nsPath, func(w http.ResponseWriter) {
+					srv.handleCreateController(w, reqCtxRequest(http.MethodPost, "/", createBody), "member-b", "ns1")
+				}},
+				{http.MethodPost, nsPath + "/preflight", func(w http.ResponseWriter) {
+					srv.handlePreflightController(w, reqCtxRequest(http.MethodPost, "/", createBody), "member-b", "ns1")
+				}},
+				{http.MethodPatch, controllerPath(""), func(w http.ResponseWriter) {
+					srv.handleUpdateController(w, reqCtxRequest(http.MethodPatch, "/", `{"spec":{"version":"2.555"}}`), "member-b", "ns1", "c1")
+				}},
+				{http.MethodDelete, controllerPath(""), func(w http.ResponseWriter) {
+					srv.handleDeleteController(w, reqCtxRequest(http.MethodDelete, "/", ""), "member-b", "ns1", "c1")
+				}},
+				{http.MethodPost, controllerPath("restart"), func(w http.ResponseWriter) {
+					srv.handleRestartController(w, reqCtxRequest(http.MethodPost, "/", ""), "member-b", "ns1", "c1")
+				}},
+			} {
+				w := httptest.NewRecorder()
+				c.call(w)
+				if w.Code != tc.want {
+					t.Fatalf("%s %s: status = %d, want %d: %s", c.method, c.path, w.Code, tc.want, w.Body.String())
+				}
+				if tc.assert != nil {
+					tc.assert(t, w, "member-b")
+				}
+				assertSpecStatus(t, w, c.method, c.path)
+			}
 		})
 	}
 }
 
 func TestControllerActions_NoOperatorIs503(t *testing.T) {
+	assertInternal := func(t *testing.T, w *httptest.ResponseRecorder, _ string) {
+		t.Helper()
+		if w.Code != http.StatusInternalServerError {
+			t.Fatalf("status = %d, want 500: %s", w.Code, w.Body.String())
+		}
+	}
 	for _, tc := range []struct {
 		name   string
 		err    error
@@ -313,6 +452,7 @@ func TestControllerActions_NoOperatorIs503(t *testing.T) {
 	}{
 		{"no responder", fmt.Errorf("hibernate relay: %w", nats.ErrNoResponders), assertNoOperator},
 		{"timeout", fmt.Errorf("hibernate relay: %w", nats.ErrTimeout), assertUnreachable},
+		{"operator internal refusal", &controller.ActionError{Code: bus.CodeInternal, Msg: "patch status: boom"}, assertInternal},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, _ := newActionTestServer()
@@ -320,17 +460,21 @@ func TestControllerActions_NoOperatorIs503(t *testing.T) {
 			for _, action := range []string{"hibernate", "wake"} {
 				w := postAction(t, srv, managerClaims, "/clusters/core/controllers/team-a/ci/"+action)
 				tc.assert(t, w, "core")
+				assertSpecStatus(t, w, http.MethodPost, controllerPath(action))
 			}
 
 			approve, _ := approveTestServer(tc.err)
-			tc.assert(t, postApprove(t, approve, `{"action":"restart"}`), "core")
+			w := postApprove(t, approve, `{"action":"restart"}`)
+			tc.assert(t, w, "core")
+			assertSpecStatus(t, w, http.MethodPost, controllerPath("approve"))
 
 			approve.deps.Reconciler = &fakeActionReconciler{deletionErr: tc.err}
 			req := httptest.NewRequest(http.MethodPost, "/controllers/ns/ctrl/approve-deletion", strings.NewReader(`{"path":"jobs/a"}`))
 			req = req.WithContext(contextWithClaims(req.Context(), publishClaims))
-			w := httptest.NewRecorder()
+			w = httptest.NewRecorder()
 			approve.handleApproveDeletion(w, req, "core", "ns", "ctrl")
 			tc.assert(t, w, "core")
+			assertSpecStatus(t, w, http.MethodPost, controllerPath("approve-deletion"))
 		})
 	}
 }
@@ -365,6 +509,7 @@ func TestReconcileAndReprovision_NoReplyMapsThroughClusterRequestFailure(t *test
 				r := withClaims(httptest.NewRequest(http.MethodPost, "/clusters/member-b/controllers/ns/ctrl/"+action, nil))
 				handle(w, r, "member-b", "ns", "ctrl")
 				tc.assert(t, w, "member-b")
+				assertSpecStatus(t, w, http.MethodPost, controllerPath(action))
 			}
 			if len(sink.events) != 0 {
 				t.Errorf("events = %+v, want none", sink.events)
@@ -378,7 +523,7 @@ func TestCellGrants_MemberNoOperatorIs503(t *testing.T) {
 	rec := doCellRequest(t, srv.handleCellGrants, "/cells/ns-a/cell-a/grants?cluster=member-c",
 		map[string]string{"namespace": "ns-a", "name": "cell-a"}, cellOperatorClaims)
 	assertNoOperator(t, rec, "member-c")
-	assertSpec503(t, rec, http.MethodGet, "/api/v1/cells/{namespace}/{name}/grants")
+	assertSpecStatus(t, rec, http.MethodGet, "/api/v1/cells/{namespace}/{name}/grants")
 }
 
 func TestLintJenkinsfile_MemberNoOperatorIs503(t *testing.T) {
@@ -400,7 +545,7 @@ func TestCellPools_NoOperatorMemberIs503(t *testing.T) {
 		w := httptest.NewRecorder()
 		srv.HandleCellPoolDispatch(w, req)
 		assertNoOperator(t, w, "member-c")
-		assertSpec503(t, w, method, "/api/v1/cellpools/{name}")
+		assertSpecStatus(t, w, method, "/api/v1/cellpools/{name}")
 	}
 }
 
@@ -495,7 +640,7 @@ func TestBroodHandlers_NoOperatorOnEveryFailedClusterIs503(t *testing.T) {
 			if resp.Code != codeOperatorUnavailable || len(resp.Clusters) != 2 {
 				t.Fatalf("body = %s, want the operator_unavailable code and two rows", w.Body.String())
 			}
-			assertSpec503(t, w, http.MethodPost, "/api/v1"+path)
+			assertSpecStatus(t, w, http.MethodPost, "/api/v1"+path)
 			for _, row := range resp.Clusters {
 				if row.Code != codeOperatorUnavailable {
 					t.Errorf("row %s code = %q, want %q", row.Cluster, row.Code, codeOperatorUnavailable)
@@ -518,7 +663,7 @@ func TestBroodHandlers_NoOperatorOnEveryFailedClusterIs503(t *testing.T) {
 			if w.Code != http.StatusServiceUnavailable {
 				t.Fatalf("no store: status = %d, want 503: %s", w.Code, w.Body.String())
 			}
-			assertSpec503(t, w, http.MethodPost, "/api/v1"+path)
+			assertSpecStatus(t, w, http.MethodPost, "/api/v1"+path)
 		})
 	}
 }

@@ -3915,6 +3915,16 @@ BroodUnavailable:
     - $ref: '#/Error'
     - $ref: '#/BroodCreateFailure'
 
+BroodBadRequest:
+  description: >
+    The 400 body of a brood operation create or preview. An Error body means
+    that the BFF refuses the body, the tenancy, or the cluster targeting
+    before it sends a bus request. A BroodCreateFailure body means that no
+    cluster succeeded and that the first operator reply has the code invalid.
+  oneOf:
+    - $ref: '#/Error'
+    - $ref: '#/BroodCreateFailure'
+
 BroodPreviewResponse:
   type: object
   description: Per-cluster preview result with targets.

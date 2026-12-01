@@ -26,6 +26,10 @@
         $ref: '../components/responses.yaml#/Unauthorized'
       "404":
         $ref: '../components/responses.yaml#/NotFound'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'
 
 /api/v1/pipelines/{tenant}/agent/sessions:
   get:

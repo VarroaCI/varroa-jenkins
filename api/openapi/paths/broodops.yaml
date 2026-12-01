@@ -26,16 +26,41 @@
             schema:
               $ref: '../components/schemas.yaml#/BroodRun'
       "400":
-        $ref: '../components/responses.yaml#/BadRequest'
+        description: >-
+          The BFF refuses the request before it sends a bus request (an
+          Error body). Or no cluster succeeded, and the first operator reply
+          is invalid (a BroodCreateFailure body).
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/BroodBadRequest'
       "401":
         $ref: '../components/responses.yaml#/Unauthorized'
       "403":
         $ref: '../components/responses.yaml#/Forbidden'
+      "404":
+        description: >-
+          No cluster succeeded, and the first operator reply is not_found.
+          Each other row holds an operator reply or the code
+          operator_unavailable.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/BroodCreateFailure'
       "409":
         description: >-
           No cluster succeeded, and the first operator reply is conflict.
           Each other row holds an operator reply or the code
           operator_unavailable.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/BroodCreateFailure'
+      "500":
+        description: >-
+          No cluster succeeded, and the first operator reply has a code other
+          than not_found, conflict, or invalid. Each other row holds an
+          operator reply or the code operator_unavailable.
         content:
           application/json:
             schema:
@@ -127,11 +152,45 @@
             schema:
               $ref: '../components/schemas.yaml#/BroodPreviewResponse'
       "400":
-        $ref: '../components/responses.yaml#/BadRequest'
+        description: >-
+          The BFF refuses the request before it sends a bus request (an
+          Error body). Or no cluster succeeded, and the first operator reply
+          is invalid (a BroodCreateFailure body).
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/BroodBadRequest'
       "401":
         $ref: '../components/responses.yaml#/Unauthorized'
       "403":
         $ref: '../components/responses.yaml#/Forbidden'
+      "404":
+        description: >-
+          No cluster succeeded, and the first operator reply is not_found.
+          Each other row holds an operator reply or the code
+          operator_unavailable.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/BroodCreateFailure'
+      "409":
+        description: >-
+          No cluster succeeded, and the first operator reply is conflict.
+          Each other row holds an operator reply or the code
+          operator_unavailable.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/BroodCreateFailure'
+      "500":
+        description: >-
+          No cluster succeeded, and the first operator reply has a code other
+          than not_found, conflict, or invalid. Each other row holds an
+          operator reply or the code operator_unavailable.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/BroodCreateFailure'
       "502":
         description: >-
           No cluster succeeded, and a row holds no operator reply that the BFF
