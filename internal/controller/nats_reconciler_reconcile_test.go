@@ -17,15 +17,12 @@ type proxyReconcileCall struct {
 	call    func(context.Context) error
 }
 
-// proxyReconcileCalls lists the three ReconcileRequest actions of p against
+// proxyReconcileCalls lists the two ReconcileRequest actions of p against
 // the controller ns/ctl on the core cluster.
 func proxyReconcileCalls(p *NATSReconcilerProxy) map[string]proxyReconcileCall {
 	return map[string]proxyReconcileCall{
 		"reconcile": {bus.OperatorReconcileSubject("core"), func(ctx context.Context) error {
 			return p.TriggerReconcile(ctx, "core", "ctl", "ns")
-		}},
-		"nudge": {bus.OperatorNudgeSubject("core"), func(ctx context.Context) error {
-			return p.WakeController(ctx, "core", "ns", "ctl")
 		}},
 		"reprovision": {bus.OperatorReprovisionSubject("core"), func(ctx context.Context) error {
 			return p.Reprovision(ctx, "core", "ns", "ctl")

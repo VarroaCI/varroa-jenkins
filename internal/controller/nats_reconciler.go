@@ -35,12 +35,6 @@ func (p *NATSReconcilerProxy) TriggerReconcile(ctx context.Context, cluster, nam
 	return p.requestReconcile(ctx, "reconcile", bus.OperatorReconcileSubject(cluster), namespace, name)
 }
 
-// WakeController relays a per-controller goroutine wake-up to the operator
-// of cluster and waits for its reply.
-func (p *NATSReconcilerProxy) WakeController(ctx context.Context, cluster, namespace, name string) error {
-	return p.requestReconcile(ctx, "nudge", bus.OperatorNudgeSubject(cluster), namespace, name)
-}
-
 // Reprovision relays a force-reprovision (desired-state re-push) to the
 // operator of cluster and waits for its reply.
 func (p *NATSReconcilerProxy) Reprovision(ctx context.Context, cluster, namespace, name string) error {

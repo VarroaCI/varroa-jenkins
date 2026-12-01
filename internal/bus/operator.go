@@ -19,20 +19,10 @@ func OperatorReconcileSubject(cluster string) string {
 	return "operator." + cluster + ".reconcile"
 }
 
-// OperatorNudgeSubject returns the subject for waking a per-controller
-// reconcile goroutine for immediate reconciliation. It does not touch
-// hibernation: against a parked controller it is a no-op.
-// Format: operator.<cluster>.nudge
-// Request body: ReconcileRequest, Response body: ReconcileResponse.
-func OperatorNudgeSubject(cluster string) string {
-	return "operator." + cluster + ".nudge"
-}
-
 // OperatorWakeSubject returns the subject for the authenticated wake action,
 // which clears a controller's hibernation via the status compare-and-swap
-// helper and re-provisions it. Distinct from OperatorNudgeSubject: a nudge
-// against a hibernated controller is a no-op, so the two must not share a
-// subject.
+// helper and re-provisions it. The handler must clear the hibernation. A
+// reconcile alone leaves a hibernated controller parked.
 // Format: operator.<cluster>.wake
 // Request body: WakeRequest, Response body: WakeResponse.
 func OperatorWakeSubject(cluster string) string {
@@ -108,18 +98,17 @@ type ClusterDrainCancelResponse struct {
 	Code  string `json:"code,omitempty"`
 }
 
-// ReconcileRequest is the payload for operator.<cluster>.reconcile,
-// operator.<cluster>.reprovision, and operator.<cluster>.nudge.
+// ReconcileRequest is the payload for operator.<cluster>.reconcile and
+// operator.<cluster>.reprovision.
 type ReconcileRequest struct {
 	Name      string `json:"name"`
 	Namespace string `json:"namespace"`
 }
 
-// ReconcileResponse is the reply for operator.<cluster>.reconcile,
-// operator.<cluster>.reprovision, and operator.<cluster>.nudge. An empty
-// Error field indicates success. Code is "not_found" when the controller
-// does not exist and "internal" when the operator could not record the
-// request.
+// ReconcileResponse is the reply for operator.<cluster>.reconcile and
+// operator.<cluster>.reprovision. An empty Error field indicates success.
+// Code is "not_found" when the controller does not exist and "internal" when
+// the operator could not record the request.
 type ReconcileResponse struct {
 	Error string `json:"error,omitempty"`
 	Code  string `json:"code,omitempty"`

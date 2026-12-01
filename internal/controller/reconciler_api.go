@@ -13,10 +13,6 @@ type ReconcilerAPI interface {
 	// *ActionError: code "not_found" for a missing controller.
 	TriggerReconcile(ctx context.Context, cluster, name, namespace string) error
 
-	// WakeController asks the operator of cluster to signal the
-	// per-controller goroutine to reconcile immediately.
-	WakeController(ctx context.Context, cluster, namespace, name string) error
-
 	// Reprovision asks the operator of cluster to make the next reconcile
 	// re-push the full desired state to the mite, bypassing the convergence
 	// short-circuit. A nil error means that the operator stamped the

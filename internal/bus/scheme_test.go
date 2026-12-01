@@ -16,7 +16,6 @@ func TestBusScheme(t *testing.T) {
 		{"activity global", ActivityGlobal("core"), "activity.core._global"},
 		{"activity wildcard", ActivityWildcard, "activity.>"},
 		{"op reconcile", OperatorReconcileSubject("core"), "operator.core.reconcile"},
-		{"op nudge", OperatorNudgeSubject("core"), "operator.core.nudge"},
 		{"op wake", OperatorWakeSubject("core"), "operator.core.wake"},
 		{"op hibernate", OperatorHibernateSubject("core"), "operator.core.hibernate"},
 		{"op approverestart", OperatorApproveSubject("core"), "operator.core.approverestart"},

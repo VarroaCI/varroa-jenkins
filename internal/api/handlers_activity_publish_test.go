@@ -43,7 +43,6 @@ var publishClaims = &auth.Claims{Subject: "admin", Email: "admin@example.com"}
 type fakeReconcilerAPI struct{}
 
 func (fakeReconcilerAPI) TriggerReconcile(_ context.Context, _, _, _ string) error { return nil }
-func (fakeReconcilerAPI) WakeController(_ context.Context, _, _, _ string) error   { return nil }
 func (fakeReconcilerAPI) Reprovision(_ context.Context, _, _, _ string) error      { return nil }
 func (fakeReconcilerAPI) ApproveRestart(_ context.Context, _, _, _, _, _ string) error {
 	return nil

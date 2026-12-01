@@ -2026,8 +2026,9 @@ func (r *Reconciler) enqueueReconcileBlocking(key string) {
 	}
 }
 
-// WakeController sends a non-blocking wake-up to a per-controller goroutine
-// by namespace and name. This is the exported version used by API handlers.
+// WakeController asks the owning replica to reconcile the controller
+// namespace/name now. It does not touch hibernation. Only in-process
+// operator callers use it.
 func (r *Reconciler) WakeController(cluster, namespace, name string) {
 	_ = cluster // operator always acts on its own cluster
 	r.wakeController(namespace + "/" + name)

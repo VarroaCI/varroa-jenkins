@@ -237,7 +237,6 @@ func (g *guardConfigBrood) GetProvisioningDefaults(_ context.Context, _, _ strin
 type guardReconciler struct{}
 
 func (g *guardReconciler) TriggerReconcile(_ context.Context, _, _, _ string) error { return nil }
-func (g *guardReconciler) WakeController(_ context.Context, _, _, _ string) error   { return nil }
 func (g *guardReconciler) Reprovision(_ context.Context, _, _, _ string) error      { return nil }
 
 func (g *guardReconciler) ApproveRestart(_ context.Context, _, _, _, _, _ string) error { return nil }

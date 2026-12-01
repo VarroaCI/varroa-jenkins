@@ -1418,7 +1418,7 @@ func main() {
 }
 
 // operatorCommandRunner subscribes to NATS request-reply subjects for BFF
-// commands (reconcile, nudge, wake, hibernate) and controller
+// commands (reconcile, reprovision, wake, hibernate) and controller
 // CRUD operations.
 // It implements manager.LeaderElectionRunnable so only the elected leader
 // processes requests; non-leaders leave the queue group, letting NATS route
@@ -1870,29 +1870,10 @@ func serveCommandResponders(conn *bus.Conn, queue string, responders []commandRe
 // above serialResponder only after you make sure that its handler is safe
 // for concurrent calls.
 func (r *operatorCommandRunner) commandResponders(ctx context.Context) []commandResponder {
-	// reconcileAction wraps a fire-and-forget reconciler call in the shared
-	// ReconcileRequest decode/response envelope.
-	reconcileAction := func(name string, act func(req bus.ReconcileRequest)) func([]byte) []byte {
-		return func(data []byte) []byte {
-			var req bus.ReconcileRequest
-			if err := json.Unmarshal(data, &req); err != nil {
-				r.logger.Warn(name+" request decode failed", "error", err)
-				resp, _ := json.Marshal(bus.ReconcileResponse{Error: err.Error()})
-				return resp
-			}
-			act(req)
-			resp, _ := json.Marshal(bus.ReconcileResponse{})
-			return resp
-		}
-	}
-
 	responders := []commandResponder{
 		{"reconcile", bus.OperatorReconcileSubject(r.cluster), func(data []byte) []byte {
 			return handleReconcileRequest(ctx, r.logger, "reconcile", r.reconciler.ReconcileAction, data)
 		}, serialResponder},
-		{"nudge", bus.OperatorNudgeSubject(r.cluster), reconcileAction("nudge", func(req bus.ReconcileRequest) {
-			r.reconciler.WakeController(r.cluster, req.Namespace, req.Name)
-		}), serialResponder},
 		{"hibernate", bus.OperatorHibernateSubject(r.cluster), func(data []byte) []byte {
 			return handleHibernate(ctx, r.logger, r.reconciler, data)
 		}, serialResponder},
