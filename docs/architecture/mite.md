@@ -34,6 +34,8 @@ Registration fails closed if the bootstrap token, certificate authority, or cont
 
 The mite sends a heartbeat every 15 seconds. A broken stream reconnects with exponential backoff capped at two minutes. Gateway replicas need no sticky routing.
 
+Each gateway replica gives a new mite stream an epoch from its node clock. A new stream claims the presence record of the mite when it connects. An older stream with a larger epoch takes the record back on its next timer tick. Synchronize the node clocks with NTP. A large clock difference can let an old stream keep the record until that stream ends.
+
 When one message to the mite makes no progress for 60 seconds, the gateway ends the stream. The mite then connects again.
 
 Each desired-state command has a deadline. The default is 20 minutes. Set `ProvisioningDefaults.spec.commandDeadlineSec` to change it.

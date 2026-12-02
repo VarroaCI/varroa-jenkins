@@ -201,8 +201,9 @@ func TestPresenceGuardReplacesAnOlderRecord(t *testing.T) {
 
 // TestPresenceMisorderedEpochsRecover covers clock skew between replicas.
 // The clock of replica A leads, so its old stream holds a larger epoch than
-// the newer stream on B. A's record wins while A's stream lives. When it
-// ends, A deletes its own record, and B's next heartbeat writes B's record.
+// the newer stream on B. A's record wins while A's stream lives, and B's
+// timer stops at A's record. When it ends, A deletes its own record, and B's
+// next heartbeat writes B's record.
 func TestPresenceMisorderedEpochsRecover(t *testing.T) {
 	a, b, kv := presenceReplicas(t, bus.PresenceTTL)
 	tokA := a.OnConnect("ctl", "ns", "v1", time.Now().Add(time.Hour), noSend)
@@ -223,6 +224,9 @@ func TestPresenceMisorderedEpochsRecover(t *testing.T) {
 	b.OnHeartbeat("ctl", "ns", &mitev1.Heartbeat{Version: "v1"})
 	if p, _, _ := readPresenceRecord(t, kv, "ctl"); p.Epoch != skewed {
 		t.Fatalf("record epoch = %d, want A's skewed %d while A's stream lives", p.Epoch, skewed)
+	}
+	if _, ok := b.refreshPresence("ctl", "ns", tokB, 0, time.Hour, recvLoop); ok {
+		t.Fatal("B's timer kept running at the record of A's newer epoch")
 	}
 
 	a.OnDisconnect("ctl", "ns", skewed)
