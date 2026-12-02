@@ -77,6 +77,18 @@ func (c *captureSend) subject(i int) string {
 	return c.subjects[i]
 }
 
+// kinds returns the kind of each published notification, in publish
+// order.
+func (c *captureSend) kinds() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	kinds := make([]string, 0, len(c.payloads))
+	for _, p := range c.payloads {
+		kinds = append(kinds, p.Kind)
+	}
+	return kinds
+}
+
 // entryCount returns how many runs the notifier still holds.
 func entryCount(n *RunNotifier) int {
 	n.mu.Lock()
