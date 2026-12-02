@@ -55,10 +55,15 @@ func controllerSenderSQL(intent, sender, cluster, namespace, cell string) string
 // so the sender's events can arrive first. The test holds the conditions
 // of controllerSenderSQL, and the placement row of the controller still
 // names the intent's owner or no pod. The row must not list the sender as
-// a dead instance, so a late event of a replaced pod never waits.
+// a dead instance, so a late event of a listed replaced pod never waits.
 //
 // The placement row stays the only proof of the takeover. This test
 // moves nothing: it only lets an event wait for that proof.
+//
+// The test cannot tell an earlier pod from the new pod. After a takeover
+// the row names the intent's owner, so a late event of an earlier pod
+// that dead_instances does not list also waits. After the wait it takes
+// the rule of any other sender.
 func awaitingAnnounceSQL(intent, sender, cluster, namespace, cell string) string {
 	return `(` + controllerSenderSQL(intent, sender, cluster, namespace, cell) + `
 		AND EXISTS (SELECT 1 FROM varroa.tenant_placements p

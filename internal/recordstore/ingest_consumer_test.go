@@ -206,6 +206,38 @@ func TestIngestConsumerDispositionTable(t *testing.T) {
 	})
 }
 
+// TestIngestConsumerKeepsTheDefaultAckPendingBound pins the pending bound
+// of the recorder consumer. The consumer sets no MaxAckPending, so the
+// server default of 1000 applies to every waiting envelope. MaxDeliver
+// stays -1, so no envelope leaves the stream without an ack.
+func TestIngestConsumerKeepsTheDefaultAckPendingBound(t *testing.T) {
+	t.Parallel()
+
+	s := startIngestTestServer(t)
+	conn, err := bus.Connect(s.ClientURL())
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(conn.Close)
+	if err := EnsureBuildsStream(conn, 1); err != nil {
+		t.Fatalf("ensure stream: %v", err)
+	}
+	if err := EnsureIngestConsumer(conn, bus.BuildsStreamName); err != nil {
+		t.Fatalf("ensure consumer: %v", err)
+	}
+
+	info, err := conn.ConsumerInfo(bus.BuildsStreamName, RecorderConsumerName)
+	if err != nil {
+		t.Fatalf("consumer info: %v", err)
+	}
+	if info.Config.MaxAckPending != 1000 {
+		t.Fatalf("MaxAckPending = %d, want the server default 1000", info.Config.MaxAckPending)
+	}
+	if info.Config.MaxDeliver != -1 {
+		t.Fatalf("MaxDeliver = %d, want -1", info.Config.MaxDeliver)
+	}
+}
+
 // TestIngestConsumerUnknownKindAndSchemaVersion asserts an unknown kind
 // and a below-minimum schema version are acknowledged, and an
 // above-maximum schema version is retried.
