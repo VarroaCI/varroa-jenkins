@@ -125,6 +125,7 @@ type RunDetail struct {
 	Upstream          *RunLink                 `json:"upstream,omitempty"`
 	Downstream        *RunLinkPage             `json:"downstream,omitempty"`
 	Waiting           *RunWaitJSON             `json:"waiting,omitempty"`
+	Dismissal         *RunDismissal            `json:"dismissal,omitempty"`
 }
 
 // convertJSON re-shapes in into a T by round-tripping through JSON. Every

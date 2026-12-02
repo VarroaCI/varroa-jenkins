@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, CircleHelp, CircleX, PackageX, Unplug } from "lucide-react";
-import { abortRunInput, getUpdateCenterStatus, proceedRunInput, rerunRun } from "../../api/client";
+import { abortRunInput, dismissRunFailure, getUpdateCenterStatus, proceedRunInput, rerunRun } from "../../api/client";
 import { useToast } from "../../components/Toast";
 import { StatusPill } from "../../components/StatusPill";
 import { runHref } from "../../components/runs/runRowText";
@@ -98,12 +98,21 @@ export function AttentionPanel({ canPipelines, canControllers, isAdmin }: Attent
     },
     onError: () => toast("Re-run failed"),
   });
+  const dismiss = useMutation({
+    mutationFn: (runId: string) => dismissRunFailure(runId),
+    onSuccess: () => {
+      toast("Failure dismissed");
+      invalidate();
+    },
+    onError: () => toast("Dismiss failed"),
+  });
 
   // A run is busy while one of its requests is in flight, and its buttons stay disabled.
   const busy = new Set<string>();
   if (proceed.isPending && proceed.variables) busy.add(proceed.variables.runId);
   if (abort.isPending && abort.variables) busy.add(abort.variables.runId);
   if (rerun.isPending && rerun.variables) busy.add(rerun.variables);
+  if (dismiss.isPending && dismiss.variables) busy.add(dismiss.variables);
 
   if (items.length === 0) return null;
 
@@ -128,6 +137,7 @@ export function AttentionPanel({ canPipelines, canControllers, isAdmin }: Attent
               onProceed={(runId, inputId) => proceed.mutate({ runId, inputId })}
               onAbort={(runId, inputId) => abort.mutate({ runId, inputId })}
               onRerun={(runId) => rerun.mutate(runId)}
+              onDismiss={(runId) => dismiss.mutate(runId)}
             />
           </li>
         ))}
@@ -158,9 +168,10 @@ interface AttentionRowProps {
   onProceed: (runId: string, inputId: string) => void;
   onAbort: (runId: string, inputId: string) => void;
   onRerun: (runId: string) => void;
+  onDismiss: (runId: string) => void;
 }
 
-function AttentionRow({ item, now, busy, onProceed, onAbort, onRerun }: AttentionRowProps) {
+function AttentionRow({ item, now, busy, onProceed, onAbort, onRerun, onDismiss }: AttentionRowProps) {
   switch (item.kind) {
     case "input": {
       const { run, input, inputCount } = item.waiting;
@@ -196,6 +207,17 @@ function AttentionRow({ item, now, busy, onProceed, onAbort, onRerun }: Attentio
           {run.canWrite && (
             <button type="button" className={styles.btnGhost} disabled={inFlight} onClick={() => onRerun(run.runId)}>
               Run again
+            </button>
+          )}
+          {run.canWrite && (
+            <button
+              type="button"
+              className={styles.btnGhost}
+              disabled={inFlight}
+              title="Hide this failure for every reader until the job fails again"
+              onClick={() => onDismiss(run.runId)}
+            >
+              Dismiss
             </button>
           )}
         </Row>

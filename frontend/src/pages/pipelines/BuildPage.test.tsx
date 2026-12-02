@@ -1284,6 +1284,17 @@ describe("BuildPage — run summary and failure digest", () => {
     await screen.findByText(/Build #42/);
 
     expect(screen.queryByText("Summary")).toBeNull();
+    expect(screen.queryByText("Dismissed")).toBeNull();
+  });
+
+  it("renders the dismissed line when the record carries a dismissal", async () => {
+    mockGetRun.mockResolvedValue(
+      baseRun({ result: "FAILURE", dismissal: { actor: "alice", at: "2026-12-01T09:00:00Z" } }),
+    );
+    renderPage();
+
+    expect(await screen.findByText(/alice dismissed this failure from Needs attention/)).toBeInTheDocument();
+    expect(screen.getByText("Dismissed")).toBeInTheDocument();
   });
 
   it("renders every part of a full digest", async () => {

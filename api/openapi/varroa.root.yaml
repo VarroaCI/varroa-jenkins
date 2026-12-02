@@ -420,6 +420,8 @@ paths:
     $ref: './paths/runs.yaml#/~1api~1v1~1runs~1{run}~1script'
   /api/v1/runs/{run}/replay:
     $ref: './paths/runs.yaml#/~1api~1v1~1runs~1{run}~1replay'
+  /api/v1/runs/{run}/dismiss:
+    $ref: './paths/runs.yaml#/~1api~1v1~1runs~1{run}~1dismiss'
   /api/v1/runs/{run}/restart:
     $ref: './paths/runs.yaml#/~1api~1v1~1runs~1{run}~1restart'
   /api/v1/runs/{run}/notes:

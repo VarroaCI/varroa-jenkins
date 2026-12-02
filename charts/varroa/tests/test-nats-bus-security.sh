@@ -545,6 +545,24 @@ else
   check "no identity outside the BFF and the recorder holds varroa.recordstore.notes.post" 0
 fi
 
+# Run dismiss: the BFF requests varroa.recordstore.runs.dismiss only when the
+# record store is enabled, and the recorder answers it. No other identity
+# holds the subject.
+grep -q 'varroa.recordstore.runs.dismiss' <<<"$bff_rs_block"
+check "bff (recordStore enabled) publishes varroa.recordstore.runs.dismiss" $?
+grep -q 'varroa.recordstore.runs.dismiss' <<<"$recorder_block"
+check "recorder subscribes varroa.recordstore.runs.dismiss" $?
+if grep -q 'varroa.recordstore.runs.dismiss' <<<"$bff_block"; then
+  check "bff (recordStore disabled) does NOT hold varroa.recordstore.runs.dismiss" 1
+else
+  check "bff (recordStore disabled) does NOT hold varroa.recordstore.runs.dismiss" 0
+fi
+if grep -q 'varroa.recordstore.runs.dismiss' <<<"$bff_block$operator_rs_block$gateway_rs_block"; then
+  check "no identity outside the BFF and the recorder holds varroa.recordstore.runs.dismiss" 1
+else
+  check "no identity outside the BFF and the recorder holds varroa.recordstore.runs.dismiss" 0
+fi
+
 # 20. Bus health probe: every identity that opens a bus Conn publishes the
 # JetStream account status request. A missing grant shows as a permission
 # violation on every probe tick.

@@ -3756,6 +3756,8 @@ components:
                 The name of the innermost stage whose status is FAILURE, in stage-start order. A stage or a parallel branch that holds a failed stage is never the answer. A parallel branch shows its branch name. Absent when no stage failed.
               type: string
           type: object
+        dismissal:
+          $ref: '#/components/schemas/components_schemas_RunDismissal'
         downstream:
           $ref: '#/components/schemas/components_schemas_RunLinkPage'
         durationMs:
@@ -11923,6 +11925,8 @@ components:
                 The name of the innermost stage whose status is FAILURE, in stage-start order. A stage or a parallel branch that holds a failed stage is never the answer. A parallel branch shows its branch name. Absent when no stage failed.
               type: string
           type: object
+        dismissal:
+          $ref: '#/components/schemas/components_schemas_RunDismissal'
         downstream:
           $ref: '#/components/schemas/components_schemas_RunLinkPage'
         durationMs:
@@ -12152,6 +12156,32 @@ components:
       - blobKey
       - sizeBytes
       - caseCount
+      type: object
+    components_schemas_RunDismissState:
+      additionalProperties: false
+      description: POST and DELETE /runs/{run}/dismiss. dismissal is absent when the
+        run holds no record.
+      properties:
+        dismissal:
+          $ref: '#/components/schemas/components_schemas_RunDismissal'
+        runId:
+          type: string
+      required:
+      - runId
+      type: object
+    components_schemas_RunDismissal:
+      additionalProperties: false
+      description: The person who dismissed the failure of a run from the Needs attention
+        list, and when. Absent from a run that no person dismissed.
+      properties:
+        actor:
+          type: string
+        at:
+          format: date-time
+          type: string
+      required:
+      - actor
+      - at
       type: object
     components_schemas_RunInput:
       additionalProperties: false
@@ -20863,6 +20893,69 @@ paths:
         "503":
           $ref: '#/components/responses/components_responses_ServiceUnavailable'
       summary: Lists one run's SCM changes.
+      tags:
+      - Pipelines
+  /api/v1/runs/{run}/dismiss:
+    delete:
+      description: |
+        The recorder clears the dismiss record of the run. A run that holds no record changes nothing. The caller needs the write check on the run's job.
+      operationId: restoreRunFailure
+      parameters:
+      - $ref: '#/components/parameters/components_parameters_run'
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/components_schemas_RunDismissState'
+          description: The run holds no dismiss record.
+        "401":
+          $ref: '#/components/responses/components_responses_Unauthorized'
+        "403":
+          $ref: '#/components/responses/components_responses_Forbidden'
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/components_schemas_Error'
+          description: The run does not exist, or the caller may not read it.
+        "503":
+          $ref: '#/components/responses/components_responses_ServiceUnavailable'
+      summary: Restores a dismissed failure to the Needs attention list.
+      tags:
+      - Pipelines
+    post:
+      description: |
+        The recorder stores the caller and the time on the run. The overview then leaves out the run's job until a newer run of the job fails, and the failed count of the attention strip leaves out the run. A run that holds a record keeps it, so a repeat changes nothing. The caller needs the write check on the run's job.
+      operationId: dismissRunFailure
+      parameters:
+      - $ref: '#/components/parameters/components_parameters_run'
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/components_schemas_RunDismissState'
+          description: The run holds the dismiss record.
+        "401":
+          $ref: '#/components/responses/components_responses_Unauthorized'
+        "403":
+          $ref: '#/components/responses/components_responses_Forbidden'
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/components_schemas_Error'
+          description: The run does not exist, or the caller may not read it.
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/components_schemas_Error'
+          description: The run did not fail. Only a FAILURE run can be dismissed.
+        "503":
+          $ref: '#/components/responses/components_responses_ServiceUnavailable'
+      summary: Dismisses the failure of a run from the Needs attention list.
       tags:
       - Pipelines
   /api/v1/runs/{run}/downstream:

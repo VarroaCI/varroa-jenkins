@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   proceedRunInput: vi.fn(),
   abortRunInput: vi.fn(),
   rerunRun: vi.fn(),
+  dismissRunFailure: vi.fn(),
   getUpdateCenterStatus: vi.fn(),
 }));
 vi.mock("../../api/client", async (importOriginal) => ({
@@ -68,6 +69,7 @@ describe("AttentionPanel", () => {
     mocks.proceedRunInput.mockResolvedValue({ state: "requested" });
     mocks.abortRunInput.mockResolvedValue({ state: "requested" });
     mocks.rerunRun.mockResolvedValue({ runId: "run-212", intentKey: "k", state: "requested" });
+    mocks.dismissRunFailure.mockResolvedValue({ runId: "run-212", dismissal: { actor: "alice", at: "2026-12-01T09:00:00Z" } });
     setOverview(overview());
   });
 
@@ -126,6 +128,28 @@ describe("AttentionPanel", () => {
     renderPanel();
     expect(await screen.findByRole("link", { name: "Open log" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Run again" })).toBeNull();
+  });
+
+  it("Dismiss posts the dismiss route for the failed run and reads the overview again", async () => {
+    setOverview(overview({ failingJobs: [failingJob()] }));
+    renderPanel();
+    await userEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(mocks.dismissRunFailure).toHaveBeenCalledWith("run-212"));
+    await waitFor(() => expect(mocks.getPipelinesOverview).toHaveBeenCalledTimes(2));
+  });
+
+  it("hides Dismiss without write", async () => {
+    setOverview(overview({ failingJobs: [failingJob({}, { canWrite: false })] }));
+    renderPanel();
+    expect(await screen.findByRole("link", { name: "Open log" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+  });
+
+  it("shows no Dismiss on a waiting run", async () => {
+    setOverview(overview({ waitingInputs: [waitingInput()] }));
+    renderPanel();
+    expect(await screen.findByRole("button", { name: "Abort" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
   });
 
   it("Open log links the build page", async () => {

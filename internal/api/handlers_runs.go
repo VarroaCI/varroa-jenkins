@@ -156,6 +156,9 @@ type runDetailJSON struct {
 	// Waiting names the concurrency cap that holds a queued run. It is
 	// absent when no live wait row exists.
 	Waiting *RunWaitJSON `json:"waiting,omitempty"`
+	// Dismissal names the person who dismissed the failure from the Needs
+	// attention list. It is absent when no person did.
+	Dismissal *RunDismissal `json:"dismissal,omitempty"`
 }
 
 // runCommandRefusalJSON is the response shape of a stored refusal notice.
@@ -524,6 +527,7 @@ func buildRunDetail(run recordstore.Run, stages []recordstore.Stage, retryRunID,
 	if run.RestartStage != nil {
 		d.RestartStage = *run.RestartStage
 	}
+	d.Dismissal = runDismissalOf(run)
 	if len(run.Params) > 0 {
 		var params map[string]string
 		if json.Unmarshal(run.Params, &params) == nil {

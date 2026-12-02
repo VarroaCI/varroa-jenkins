@@ -54,7 +54,9 @@ type FailingJobsPage struct {
 }
 
 // FailingJobs answers the jobs of the scopes whose newest counted build run
-// is a FAILURE created at or after q.Since, newest failure first. It runs three
+// is a FAILURE created at or after q.Since, newest failure first. A job whose
+// newest counted failure a person dismissed is left out, so a newer failed
+// run of the job lists the job again. It runs three
 // statements in one read-only transaction: the candidate jobs, the failed runs,
 // and the FAILURE stages of those runs. It issues none for an empty scope list.
 func (r *pgReader) FailingJobs(ctx context.Context, q FailingJobsQuery) (FailingJobsPage, error) {
@@ -115,6 +117,8 @@ func (r *pgReader) FailingJobs(ctx context.Context, q FailingJobsQuery) (Failing
 		ORDER BY r.created_at DESC, r.run_id DESC LIMIT 1
 	) p ON true
 	WHERE n.result = 'FAILURE' AND n.created_at >= $2
+		AND NOT EXISTS (SELECT 1 FROM varroa.runs d
+			WHERE d.run_id = n.run_id AND d.created_at = n.created_at AND d.dismissed_at IS NOT NULL)
 	ORDER BY n.created_at DESC, n.run_id DESC LIMIT $3`,
 		string(scopes), q.Since, limit+1)
 	if err != nil {

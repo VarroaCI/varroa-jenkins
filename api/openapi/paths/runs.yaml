@@ -387,6 +387,74 @@
       "503":
         $ref: '../components/responses.yaml#/ServiceUnavailable'
 
+/api/v1/runs/{run}/dismiss:
+  post:
+    operationId: dismissRunFailure
+    tags: [Pipelines]
+    summary: Dismisses the failure of a run from the Needs attention list.
+    description: >
+      The recorder stores the caller and the time on the run. The
+      overview then leaves out the run's job until a newer run of the job
+      fails, and the failed count of the attention strip leaves out the
+      run. A run that holds a record keeps it, so a repeat changes
+      nothing. The caller needs the write check on the run's job.
+    parameters:
+      - $ref: '../components/parameters.yaml#/run'
+    responses:
+      "200":
+        description: The run holds the dismiss record.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/RunDismissState'
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "403":
+        $ref: '../components/responses.yaml#/Forbidden'
+      "404":
+        description: The run does not exist, or the caller may not read it.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
+      "409":
+        description: The run did not fail. Only a FAILURE run can be dismissed.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'
+  delete:
+    operationId: restoreRunFailure
+    tags: [Pipelines]
+    summary: Restores a dismissed failure to the Needs attention list.
+    description: >
+      The recorder clears the dismiss record of the run. A run that holds
+      no record changes nothing. The caller needs the write check on the
+      run's job.
+    parameters:
+      - $ref: '../components/parameters.yaml#/run'
+    responses:
+      "200":
+        description: The run holds no dismiss record.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/RunDismissState'
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "403":
+        $ref: '../components/responses.yaml#/Forbidden'
+      "404":
+        description: The run does not exist, or the caller may not read it.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'
+
 /api/v1/runs/{run}/restart:
   get:
     operationId: getRunRestart

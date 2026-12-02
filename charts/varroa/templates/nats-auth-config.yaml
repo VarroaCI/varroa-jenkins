@@ -244,6 +244,9 @@ stringData:
               "varroa.recordstore.fleetlock.release"
               // Run notes: ask the recorder to write a run note.
               "varroa.recordstore.notes.post"
+              // Run dismiss: ask the recorder to dismiss or restore a
+              // failed run.
+              "varroa.recordstore.runs.dismiss"
 {{- end }}
             ]
             subscribe: [
@@ -363,6 +366,8 @@ stringData:
               "varroa.recordstore.fleetlock.release"
               // Run notes: answer the BFF's note post.
               "varroa.recordstore.notes.post"
+              // Run dismiss: answer the BFF's dismiss request.
+              "varroa.recordstore.runs.dismiss"
 {{- if .Values.agentRunner.enabled }}
               // Tenant agent: queue a signed webhook delivery for a session.
               "varroa.recordstore.webhook.enqueue"

@@ -59,6 +59,11 @@ type Run struct {
 	UpstreamTenant *string
 	UpstreamJob    *string
 	UpstreamNumber *int64
+	// DismissedBy and DismissedAt name the person who dismissed this failed
+	// run from the Needs attention list, and when. Both are nil for a run
+	// that no person dismissed.
+	DismissedBy *string
+	DismissedAt *time.Time
 }
 
 // DownstreamRunQuery pages the runs that one upstream run started. Limit

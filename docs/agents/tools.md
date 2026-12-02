@@ -87,17 +87,20 @@ it is not wired, `search` still returns the first four.
 The result also carries `clusters`, one read status for each cluster with `name`, `ok`, and `error`.
 A cluster with `ok: false` returned incomplete results.
 
-The MCP server also exposes sixteen pipeline tools: `run_pipeline`, `list_runs`, `get_pipelines_overview`,
+The MCP server also exposes eighteen pipeline tools: `run_pipeline`, `list_runs`, `get_pipelines_overview`,
 `get_run`, `get_run_log`, `list_job_branches`, `get_job_health`, `list_fleet_locks`, `release_fleet_lock`,
-`proceed_run_input`, `abort_run_input`, `replay_run`, `restart_run`, `scan_multibranch`, `get_tenant_cell`, and `lint_jenkinsfile`. They operate on the
+`proceed_run_input`, `abort_run_input`, `dismiss_run_failure`, `restore_run_failure`, `replay_run`, `restart_run`, `scan_multibranch`, `get_tenant_cell`, and `lint_jenkinsfile`. They operate on the
 build record store. With `tenant`, a `job` argument takes the full path, `<tenant>/<job>`, or the path below the tenant folder. For a tenant with a folder, both forms name the same job. The `lint_jenkinsfile` tool takes `tenant` and `jenkinsfile` and lints the Jenkinsfile on the tenant's cell. It checks declarative pipelines only, so a scripted Jenkinsfile answers one error that says so. It returns `valid` and the `errors` list, and it writes nothing. The propose-pipeline session calls it before it opens a pull request. It contacts the tenant's cell and does not read the build record store. The `scan_multibranch` tool starts a scan of a multibranch job or an organization folder and returns
 a `scanId` and the state `requested`. A job that is neither answers an error. Read the result with `list_job_branches`, in `lastScan`. A scan creates the jobs of new heads and starts no build. The `run_pipeline` tool starts a build and returns a
 `runId`, an `intentKey`, and the state `requested`. A refused trigger ends the run with status `COMPLETED`
 and result `TRIGGER_FAILED`; `get_run` shows the `triggerReasonCode` and `triggerError`.
 The `list_runs` tool takes `limit` with the same default of 50 and the same
-maximum of 200 as `list_activity`. Without `tenant`, the `list_runs` tool lists the runs of every tenant you can read, newest first. It takes `job`, `branch`, `result`, `actor`, `trigger`, and `since` as filters. With `tenant`, it lists the runs of one job and needs `job`. Each run is a fleet row in both modes. A fleet row carries `tenantFolder`, the tenant's Jenkins folder prefix of `jobPath`. A fleet row also carries `changeSummary`, the subject of the run's newest commit, when the run records one. The `get_pipelines_overview` tool takes no argument. It answers the 24-hour counters, the hourly run counts, and the attention counts. It also answers the runs that wait for input, the failing jobs, the running runs, and the next cron run. It answers the tenant rail of every tenant you can read. Its `passRate` divides the passed runs by the counted runs. An INTERRUPTED or NOT_BUILT run is not counted. The `get_run` tool returns one run's
+maximum of 200 as `list_activity`. Without `tenant`, the `list_runs` tool lists the runs of every tenant you can read, newest first. It takes `job`, `branch`, `result`, `actor`, `trigger`, and `since` as filters. With `tenant`, it lists the runs of one job and needs `job`. Each run is a fleet row in both modes. A fleet row carries `tenantFolder`, the tenant's Jenkins folder prefix of `jobPath`. A fleet row also carries `changeSummary`, the subject of the run's newest commit, when the run records one. The `get_pipelines_overview` tool takes no argument. It answers the 24-hour counters, the hourly run counts, and the attention counts. It also answers the runs that wait for input, the failing jobs, the running runs, and the next cron run. The failing jobs and the failed counts leave out a dismissed failure. It answers the tenant rail of every tenant you can read. Its `passRate` divides the passed runs by the counted runs. An INTERRUPTED or NOT_BUILT run is not counted. The `get_run` tool returns one run's
 detail, with the run's `upstream` link and the first page of its `downstream` links. It also carries
-`quality`, the run's coverage and warnings summaries. The `get_run_log` tool returns a bounded tail of the run's console
+`quality`, the run's coverage and warnings summaries, and `dismissal` when a person dismissed the failure. The
+`dismiss_run_failure` tool takes `run` and hides that failed run's job from **Needs attention** for every reader,
+until a newer run of the job fails. The `restore_run_failure` tool takes `run` and shows the job again. Both need
+write access to the job. The `get_run_log` tool returns a bounded tail of the run's console
 log, never a stream; `tailLines` defaults to 100 and clamps between 1 and
 500. An agent that needs live output calls `get_run_log` again. The
 `list_fleet_locks` tool takes `tenant` and answers the locks that tenant's
