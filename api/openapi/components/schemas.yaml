@@ -6227,6 +6227,33 @@ RunDetail:
       $ref: '#/RunLinkPage'
     waiting:
       $ref: '#/RunWait'
+    dismissal:
+      $ref: '#/RunDismissal'
+  additionalProperties: false
+
+RunDismissal:
+  type: object
+  description: >-
+    The person who dismissed the failure of a run from the Needs attention
+    list, and when. Absent from a run that no person dismissed.
+  required: [actor, at]
+  properties:
+    actor:
+      type: string
+    at:
+      type: string
+      format: date-time
+  additionalProperties: false
+
+RunDismissState:
+  type: object
+  description: POST and DELETE /runs/{run}/dismiss. dismissal is absent when the run holds no record.
+  required: [runId]
+  properties:
+    runId:
+      type: string
+    dismissal:
+      $ref: '#/RunDismissal'
   additionalProperties: false
 
 RunWait:

@@ -75,6 +75,7 @@ import type {
   RunActionResponse,
   CancelRunResponse,
   RunDetail,
+  RunDismissState,
   RunArtifactListResponse,
   RunTestListResponse,
   RunRestart,
@@ -1477,6 +1478,16 @@ export function cancelRun(runId: string): Promise<CancelRunResponse> {
  */
 export function rerunRun(runId: string): Promise<RunActionResponse> {
   return bffFetchJSON<RunActionResponse>(`${runBase(runId)}/rerun`, { method: "POST" });
+}
+
+/** Dismisses a failed run from the Needs attention list of every reader. */
+export function dismissRunFailure(runId: string): Promise<RunDismissState> {
+  return bffFetchJSON<RunDismissState>(`${runBase(runId)}/dismiss`, { method: "POST" });
+}
+
+/** Undoes the dismiss of a failed run, so its job shows in Needs attention again. */
+export function restoreRunFailure(runId: string): Promise<RunDismissState> {
+  return bffFetchJSON<RunDismissState>(`${runBase(runId)}/dismiss`, { method: "DELETE" });
 }
 
 /** Reads the script a finished run ran, and whether the run replays. */

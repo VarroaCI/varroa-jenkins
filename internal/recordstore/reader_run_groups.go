@@ -36,7 +36,7 @@ type RunGroup struct {
 
 // RunGroupsPage is one page of RunGroups. Held counts the runs that the read
 // left out because each one is the held run of its job: the newest counted run
-// of the job, when that run failed. More is true when the read found more
+// of the job, when that run failed and no person dismissed it. More is true when the read found more
 // groups than the limit.
 type RunGroupsPage struct {
 	Groups []RunGroup
@@ -47,7 +47,9 @@ type RunGroupsPage struct {
 // runGroupsWindowCTE is the shared relation of the run-groups statements. It
 // needs $1 for the scopes JSON, $2 for Since, and $3 for Now. The held CTE
 // names the newest counted run of each job created before Now, when that run
-// failed. The kept CTE drops the held runs.
+// failed and no person dismissed it. The attention list shows exactly that
+// run, so a dismissed run joins its group again. The kept CTE drops the held
+// runs.
 const runGroupsWindowCTE = scopesRelation + `,
 	win AS (
 		SELECT r.run_id, r.cluster, r.tenant, r.job_path, r.created_at, r.result
@@ -59,7 +61,8 @@ const runGroupsWindowCTE = scopesRelation + `,
 	jobs AS (SELECT DISTINCT cluster, tenant, job_path FROM win),
 	held AS (
 		SELECT n.run_id FROM jobs j CROSS JOIN LATERAL (` + newestCountedRunBeforeSQL + `) n
-		WHERE n.result = 'FAILURE'
+		WHERE n.result = 'FAILURE' AND NOT EXISTS (SELECT 1 FROM varroa.runs d
+			WHERE d.run_id = n.run_id AND d.created_at = n.created_at AND d.dismissed_at IS NOT NULL)
 	),
 	kept AS (SELECT * FROM win WHERE run_id NOT IN (SELECT run_id FROM held))`
 

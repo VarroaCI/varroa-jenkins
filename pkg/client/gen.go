@@ -4794,6 +4794,9 @@ type ComponentsSchemasRunDetail struct {
 		Stage *string `json:"stage,omitempty"`
 	} `json:"digest,omitempty"`
 
+	// Dismissal The person who dismissed the failure of a run from the Needs attention list, and when. Absent from a run that no person dismissed.
+	Dismissal *ComponentsSchemasRunDismissal `json:"dismissal,omitempty"`
+
 	// Downstream One page of the runs a run started, newest first.
 	Downstream *ComponentsSchemasRunLinkPage `json:"downstream,omitempty"`
 	DurationMs *int64                        `json:"durationMs,omitempty"`
@@ -4926,6 +4929,19 @@ type ComponentsSchemasRunDetailTestReport struct {
 
 	// SizeBytes The length of the report file in bytes.
 	SizeBytes int64 `json:"sizeBytes"`
+}
+
+// ComponentsSchemasRunDismissState POST and DELETE /runs/{run}/dismiss. dismissal is absent when the run holds no record.
+type ComponentsSchemasRunDismissState struct {
+	// Dismissal The person who dismissed the failure of a run from the Needs attention list, and when. Absent from a run that no person dismissed.
+	Dismissal *ComponentsSchemasRunDismissal `json:"dismissal,omitempty"`
+	RunId     string                         `json:"runId"`
+}
+
+// ComponentsSchemasRunDismissal The person who dismissed the failure of a run from the Needs attention list, and when. Absent from a run that no person dismissed.
+type ComponentsSchemasRunDismissal struct {
+	Actor string    `json:"actor"`
+	At    time.Time `json:"at"`
 }
 
 // ComponentsSchemasRunInput One input step a run waits on, read from the run's stored inputs column.
@@ -8377,6 +8393,12 @@ type ClientInterface interface {
 	// ListRunChanges request
 	ListRunChanges(ctx context.Context, run ComponentsParametersRun, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// RestoreRunFailure request
+	RestoreRunFailure(ctx context.Context, run ComponentsParametersRun, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DismissRunFailure request
+	DismissRunFailure(ctx context.Context, run ComponentsParametersRun, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListRunDownstream request
 	ListRunDownstream(ctx context.Context, run ComponentsParametersRun, params *ListRunDownstreamParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -11214,6 +11236,30 @@ func (c *Client) CancelRun(ctx context.Context, run ComponentsParametersRun, req
 
 func (c *Client) ListRunChanges(ctx context.Context, run ComponentsParametersRun, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListRunChangesRequest(c.Server, run)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) RestoreRunFailure(ctx context.Context, run ComponentsParametersRun, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRestoreRunFailureRequest(c.Server, run)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) DismissRunFailure(ctx context.Context, run ComponentsParametersRun, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDismissRunFailureRequest(c.Server, run)
 	if err != nil {
 		return nil, err
 	}
@@ -20168,6 +20214,74 @@ func NewListRunChangesRequest(server string, run ComponentsParametersRun) (*http
 	return req, nil
 }
 
+// NewRestoreRunFailureRequest generates requests for RestoreRunFailure
+func NewRestoreRunFailureRequest(server string, run ComponentsParametersRun) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "run", runtime.ParamLocationPath, run)
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/runs/%s/dismiss", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("DELETE", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewDismissRunFailureRequest generates requests for DismissRunFailure
+func NewDismissRunFailureRequest(server string, run ComponentsParametersRun) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "run", runtime.ParamLocationPath, run)
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/runs/%s/dismiss", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewListRunDownstreamRequest generates requests for ListRunDownstream
 func NewListRunDownstreamRequest(server string, run ComponentsParametersRun, params *ListRunDownstreamParams) (*http.Request, error) {
 	var err error
@@ -22213,6 +22327,12 @@ type ClientWithResponsesInterface interface {
 
 	// ListRunChangesWithResponse request
 	ListRunChangesWithResponse(ctx context.Context, run ComponentsParametersRun, reqEditors ...RequestEditorFn) (*ListRunChangesResponse, error)
+
+	// RestoreRunFailureWithResponse request
+	RestoreRunFailureWithResponse(ctx context.Context, run ComponentsParametersRun, reqEditors ...RequestEditorFn) (*RestoreRunFailureResponse, error)
+
+	// DismissRunFailureWithResponse request
+	DismissRunFailureWithResponse(ctx context.Context, run ComponentsParametersRun, reqEditors ...RequestEditorFn) (*DismissRunFailureResponse, error)
 
 	// ListRunDownstreamWithResponse request
 	ListRunDownstreamWithResponse(ctx context.Context, run ComponentsParametersRun, params *ListRunDownstreamParams, reqEditors ...RequestEditorFn) (*ListRunDownstreamResponse, error)
@@ -26815,6 +26935,59 @@ func (r ListRunChangesResponse) StatusCode() int {
 	return 0
 }
 
+type RestoreRunFailureResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *ComponentsSchemasRunDismissState
+	JSON401      *ComponentsResponsesUnauthorized
+	JSON403      *ComponentsResponsesForbidden
+	JSON404      *ComponentsSchemasError
+	JSON503      *ComponentsResponsesServiceUnavailable
+}
+
+// Status returns HTTPResponse.Status
+func (r RestoreRunFailureResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RestoreRunFailureResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type DismissRunFailureResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *ComponentsSchemasRunDismissState
+	JSON401      *ComponentsResponsesUnauthorized
+	JSON403      *ComponentsResponsesForbidden
+	JSON404      *ComponentsSchemasError
+	JSON409      *ComponentsSchemasError
+	JSON503      *ComponentsResponsesServiceUnavailable
+}
+
+// Status returns HTTPResponse.Status
+func (r DismissRunFailureResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DismissRunFailureResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 type ListRunDownstreamResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -29697,6 +29870,24 @@ func (c *ClientWithResponses) ListRunChangesWithResponse(ctx context.Context, ru
 		return nil, err
 	}
 	return ParseListRunChangesResponse(rsp)
+}
+
+// RestoreRunFailureWithResponse request returning *RestoreRunFailureResponse
+func (c *ClientWithResponses) RestoreRunFailureWithResponse(ctx context.Context, run ComponentsParametersRun, reqEditors ...RequestEditorFn) (*RestoreRunFailureResponse, error) {
+	rsp, err := c.RestoreRunFailure(ctx, run, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRestoreRunFailureResponse(rsp)
+}
+
+// DismissRunFailureWithResponse request returning *DismissRunFailureResponse
+func (c *ClientWithResponses) DismissRunFailureWithResponse(ctx context.Context, run ComponentsParametersRun, reqEditors ...RequestEditorFn) (*DismissRunFailureResponse, error) {
+	rsp, err := c.DismissRunFailure(ctx, run, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDismissRunFailureResponse(rsp)
 }
 
 // ListRunDownstreamWithResponse request returning *ListRunDownstreamResponse
@@ -38968,6 +39159,121 @@ func ParseListRunChangesResponse(rsp *http.Response) (*ListRunChangesResponse, e
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRestoreRunFailureResponse parses an HTTP response from a RestoreRunFailureWithResponse call
+func ParseRestoreRunFailureResponse(rsp *http.Response) (*RestoreRunFailureResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RestoreRunFailureResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ComponentsSchemasRunDismissState
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest ComponentsResponsesUnauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest ComponentsResponsesForbidden
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest ComponentsSchemasError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDismissRunFailureResponse parses an HTTP response from a DismissRunFailureWithResponse call
+func ParseDismissRunFailureResponse(rsp *http.Response) (*DismissRunFailureResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DismissRunFailureResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ComponentsSchemasRunDismissState
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest ComponentsResponsesUnauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest ComponentsResponsesForbidden
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest ComponentsSchemasError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest ComponentsSchemasError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest ComponentsResponsesServiceUnavailable

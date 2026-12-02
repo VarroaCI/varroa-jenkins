@@ -261,6 +261,7 @@ func startACLTestServer(t *testing.T) *server.Server {
 						// Fleet lock force release request to the recorder.
 						"varroa.recordstore.fleetlock.release",
 						"varroa.recordstore.notes.post",
+						"varroa.recordstore.runs.dismiss",
 					},
 					[]string{
 						"events.brood.>",
@@ -296,6 +297,7 @@ func startACLTestServer(t *testing.T) *server.Server {
 						"varroa.ledger.claim",
 						"varroa.recordstore.fleetlock.release",
 						"varroa.recordstore.notes.post",
+						"varroa.recordstore.runs.dismiss",
 						"_INBOX_recorder.>",
 					},
 				),
@@ -578,6 +580,29 @@ func TestACLIntegration(t *testing.T) {
 		resp, err := bf.Request(RunNotePostSubject, []byte("{}"), 3*time.Second)
 		if err != nil {
 			t.Fatalf("bff run note post request: %v", err)
+		}
+		if string(resp.Data) != "recorder-reply" {
+			t.Fatalf("expected 'recorder-reply', got %q", string(resp.Data))
+		}
+	})
+
+	// -----------------------------------------------------------------------
+	// ALLOW: the BFF's run dismiss request reaches the recorder, and the reply
+	// reaches the BFF's inbox
+	// -----------------------------------------------------------------------
+	t.Run("bff_recorder_run_dismiss", func(t *testing.T) {
+		sub, err := rec.SubscribeRequest(RunDismissSubject, "recorder", func([]byte) []byte {
+			return []byte("recorder-reply")
+		})
+		if err != nil {
+			t.Fatalf("recorder SubscribeRequest for run dismiss: %v", err)
+		}
+		defer func() { _ = sub.Unsubscribe() }()
+		rec.NATSConn().Flush()
+
+		resp, err := bf.Request(RunDismissSubject, []byte("{}"), 3*time.Second)
+		if err != nil {
+			t.Fatalf("bff run dismiss request: %v", err)
 		}
 		if string(resp.Data) != "recorder-reply" {
 			t.Fatalf("expected 'recorder-reply', got %q", string(resp.Data))

@@ -55,6 +55,7 @@ func registerPipelinesTools(mcpServer *server.MCPServer, deps *api.Dependencies)
 	registerReleaseFleetLockTool(mcpServer, deps)
 	registerProceedRunInputTool(mcpServer, deps)
 	registerAbortRunInputTool(mcpServer, deps)
+	registerRunFailureTools(mcpServer, deps)
 	registerReplayRunTool(mcpServer, deps)
 	registerScanMultibranchTool(mcpServer, deps)
 	registerRestartRunTool(mcpServer, deps)
@@ -370,6 +371,49 @@ func registerAbortRunInputTool(mcpServer *server.MCPServer, deps *api.Dependenci
 	})
 }
 
+// registerRunFailureTools registers dismiss_run_failure and
+// restore_run_failure. Both call the service of the dismiss route pair, so
+// they need the same tenant write check. Each one writes one activity event
+// when it changes the record.
+func registerRunFailureTools(mcpServer *server.MCPServer, deps *api.Dependencies) {
+	dismissTool := mcp.NewTool("dismiss_run_failure",
+		mcp.WithDescription("Dismiss a failed run from the Needs attention list of every reader. "+
+			"The record names you and the time. The job shows again when a newer run of the job fails. "+
+			"Only a FAILURE run can be dismissed. A run that is already dismissed keeps the first record."),
+		mcp.WithString("run", mcp.Required(), mcp.Description("Run identifier of the failed run")),
+	)
+	addTool(mcpServer, kindUpdatePartial, dismissTool, runFailureHandler(deps, false))
+	restoreTool := mcp.NewTool("restore_run_failure",
+		mcp.WithDescription("Undo the dismiss of a failed run, so the job shows again in the Needs attention list. "+
+			"A run with no dismiss record changes nothing."),
+		mcp.WithString("run", mcp.Required(), mcp.Description("Run identifier of the dismissed run")),
+	)
+	addTool(mcpServer, kindDelete, restoreTool, runFailureHandler(deps, true))
+}
+
+// runFailureHandler answers one call of dismiss_run_failure, or of
+// restore_run_failure when restore is set.
+func runFailureHandler(deps *api.Dependencies, restore bool) server.ToolHandlerFunc {
+	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		claims, toolErr := requirePipelineCaller(ctx, deps)
+		if toolErr != nil {
+			return toolErr, nil
+		}
+		run := strArg(getArgs(req), "run")
+		if run == "" {
+			return mcp.NewToolResultError("run is required"), nil
+		}
+		state, ev, serr := api.NewServer(deps).DismissRunFailure(ctx, claims, run, restore)
+		if serr != nil {
+			return mcp.NewToolResultError(serr.Error()), nil
+		}
+		if ev != nil {
+			emitActivity(ctx, deps, claims, *ev)
+		}
+		return resultJSON(state)
+	}
+}
+
 func registerListRunsTool(mcpServer *server.MCPServer, deps *api.Dependencies) {
 	listRunsTool := mcp.NewTool("list_runs",
 		mcp.WithDescription("List runs, newest first. Without tenant, list the runs of every tenant you can read, "+
@@ -467,7 +511,8 @@ func registerGetPipelinesOverviewTool(mcpServer *server.MCPServer, deps *api.Dep
 	overviewTool := mcp.NewTool("get_pipelines_overview",
 		mcp.WithDescription("Read the pipelines home: the 24-hour counters, the hourly run counts, the attention counts, "+
 			"the runs that wait for input, the failing jobs, the running runs, the next cron run, and the tenant rail "+
-			"of every tenant you can read. Takes no argument."),
+			"of every tenant you can read. The failing jobs and the failed counts leave out a dismissed failure. "+
+			"Takes no argument."),
 	)
 	addTool(mcpServer, kindRead, overviewTool, func(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		claims, toolErr := requirePipelineCaller(ctx, deps)
@@ -487,7 +532,7 @@ func registerGetPipelinesOverviewTool(mcpServer *server.MCPServer, deps *api.Dep
 
 func registerGetRunTool(mcpServer *server.MCPServer, deps *api.Dependencies) {
 	getRunTool := mcp.NewTool("get_run",
-		mcp.WithDescription("Get one run's detail: status, timing, params, the repository URL, the trigger source, test counts, stages, the newest refused cancel or input answer, the upstream run that started it (upstream), and the first page of runs it started (downstream). A refused trigger reads result TRIGGER_FAILED with triggerReasonCode and triggerError. An INTERRUPTED run names interruptedReason. A cell-rolled run can also name interruptedDetail, the reason word of the operator pod delete that removed its pod, such as MiteUnreachable or JenkinsBootFailed. A run you may not read appears as its tenant alone. It carries quality, the coverage and warnings summaries of the run, with a delta against the previous run of the same job and report, when the run recorded one. coverageDropped and warningsDropped count the reports Varroa did not keep."),
+		mcp.WithDescription("Get one run's detail: status, timing, params, the repository URL, the trigger source, test counts, stages, the newest refused cancel or input answer, the upstream run that started it (upstream), and the first page of runs it started (downstream). A refused trigger reads result TRIGGER_FAILED with triggerReasonCode and triggerError. An INTERRUPTED run names interruptedReason. A cell-rolled run can also name interruptedDetail, the reason word of the operator pod delete that removed its pod, such as MiteUnreachable or JenkinsBootFailed. A run you may not read appears as its tenant alone. It carries quality, the coverage and warnings summaries of the run, with a delta against the previous run of the same job and report, when the run recorded one. coverageDropped and warningsDropped count the reports Varroa did not keep. A failure that a person dismissed from Needs attention carries dismissal, with the actor and the time."),
 		mcp.WithString("run", mcp.Required(), mcp.Description("Run id (UUIDv7)")),
 		withUIView("get_run"),
 	)

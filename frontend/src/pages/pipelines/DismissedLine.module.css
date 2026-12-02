@@ -1,0 +1,14 @@
+/* The dismissed line sits under the build summary and matches its row. */
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 14px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.label {
+  font-weight: 600;
+  color: var(--text);
+}

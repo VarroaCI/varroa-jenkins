@@ -107,6 +107,8 @@ var expectedColumns = map[string][]columnSpec{
 		{"upstream_number", "bigint", true},
 		{"restart_of", "uuid", true},
 		{"restart_stage", "text", true},
+		{"dismissed_by", "text", true},
+		{"dismissed_at", "timestamp with time zone", true},
 	},
 	"run_stages": {
 		{"run_id", "uuid", false},

@@ -1,7 +1,8 @@
 # Operate a Run
 
-Hold a fleet lock across tenants, read why a build failed, and attach a summary line to a run.
-Answer a paused input, replay a build with an edited script, and call a job on another tenant.
+Hold a fleet lock across tenants, read why a build failed, dismiss a known failure, and attach a
+summary line to a run. Answer a paused input, replay a build with an edited script, and call a job
+on another tenant.
 
 ## Prerequisite
 
@@ -94,6 +95,21 @@ The card carries no log tail when the server cannot read the log. The **Log** ta
 the store holds.
 
 A run with none of the parts carries no card.
+
+## Dismiss a known failure
+
+A failing job stays in the **Needs attention** panel of the Overview until a later run of the job
+passes. To clear a failure that you know, select **Dismiss** on its row. The control shows only
+when you can write the job.
+
+The dismiss applies to every reader. It names the failed run that the row shows. When a newer run
+of the job fails, the job shows again. The failed count of the attention strip leaves out the
+dismissed run too. The run feed and the job page still list the run.
+
+The build page of the dismissed run names the person and the time. Select **Undo** to show the job
+again. Each dismiss and each undo writes one activity event: `pipeline.failure_dismissed` or
+`pipeline.failure_restored`. An agent calls `dismiss_run_failure` and `restore_run_failure` with the
+run identifier.
 
 ## Attach a summary line
 

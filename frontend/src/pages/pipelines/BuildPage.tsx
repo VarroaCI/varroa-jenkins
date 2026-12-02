@@ -58,6 +58,7 @@ import { RestartDrawer } from "./RestartDrawer";
 import { RunLinksCard } from "./RunLinksCard";
 import { QualityCard } from "./QualityCard";
 import { NotesCard } from "./NotesCard";
+import { DismissedLine } from "./DismissedLine";
 import { useAssistant } from "../../components/assistant/AssistantProvider";
 import { TargetApprovalsCard } from "../../components/assistant/TargetApprovalsCard";
 import { useOptionalAuth } from "../../context/AuthContext";
@@ -771,6 +772,9 @@ export default function BuildPage() {
             <span className={styles.ranWithLabel}>Summary</span>
             <span>{run.summary}</span>
           </div>
+        )}
+        {run.dismissal && (
+          <DismissedLine runId={run.runId} dismissal={run.dismissal} canWrite={canWrite} onRestored={refetch} />
         )}
         {canWrite && (
           <div className={styles.actions}>

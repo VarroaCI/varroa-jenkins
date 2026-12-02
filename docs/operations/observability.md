@@ -51,9 +51,11 @@ The controller **Diagnostics** tab and `varroactl logs <namespace>/<name> --foll
 
 The **Needs attention** panel lists the items that need a person, in this order: runs that wait for approval, failing jobs, clusters that stopped reporting, controllers that need a look, and the update center. The panel shows eight rows. **Show all** lists the rest. The panel is hidden when no item needs attention.
 
+A person who can write a job can dismiss its failed run. The job then leaves the panel for every reader until a newer run of the job fails. The routes are `POST` and `DELETE /api/v1/runs/{run}/dismiss`, and the MCP tools are `dismiss_run_failure` and `restore_run_failure`. The failed count of the attention strip leaves out a dismissed run. The totals and the hourly bars keep it.
+
 The **Jenkins** row in **Last 24 hours** counts the controllers, cells included. Its bar shows the phase of each controller. Every value is a reported fact.
 
-**Earlier today** lists runs and events since local midnight. Runs of one job fold into one row. A job's newest failed run appears in the attention panel instead. Routine events and the run requests that MCP tools write stay on the Activity page.
+**Earlier today** lists runs and events since local midnight. Runs of one job fold into one row. A job's newest failed run appears in the attention panel instead, unless a person dismissed it. Routine events and the run requests that MCP tools write stay on the Activity page.
 
 A trigger that starts no build has no run row. The feed shows its activity event instead: `command.failed`, or a `build.claim_*` event. To see it, a reader needs read access to the cell controller.
 

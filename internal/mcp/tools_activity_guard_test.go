@@ -51,12 +51,23 @@ func (guardRecordReader) JobInventory(_ context.Context, _, _ string) (recordsto
 // a RUNNING run.
 const guardReplayRunID = "replay-source"
 
+// guardFailedRunID names the one run the guard answers as a FAILURE run,
+// which dismiss_run_failure needs.
+const guardFailedRunID = "failed-run"
+
 // GetRun answers one RUNNING run for any identifier. The tenant matches
 // the guard resolver's fixed reference, and the build number is the one
 // an input answers. guardReplayRunID answers a completed run whose record
 // names one build.xml, which guardBlobStore serves.
 func (guardRecordReader) GetRun(_ context.Context, runID string) (recordstore.Run, []recordstore.Stage, error) {
 	buildNumber := int64(7)
+	if runID == guardFailedRunID {
+		failure := "FAILURE"
+		return recordstore.Run{
+			RunID: runID, Cluster: "core", Namespace: "team-a", Cell: "obj",
+			Tenant: "team-a/obj", JobPath: "build", Status: "COMPLETED", Result: &failure, BuildNumber: &buildNumber,
+		}, nil, nil
+	}
 	if runID == guardReplayRunID {
 		return recordstore.Run{
 			RunID: runID, Cluster: "core", Namespace: "team-a", Cell: "obj",
@@ -286,6 +297,7 @@ func guardEmitDeps(t *testing.T, sink activity.EventSink) *api.Dependencies {
 		ForgeRelay:      guardForge{},
 		WebhookEnqueuer: guardWebhooks{},
 		RunNotePoster:   guardNotePoster{},
+		RunDismisser:    guardRunDismisser{},
 		CoreCluster:     "core",
 	}
 }
@@ -356,6 +368,13 @@ type guardNotePoster struct{}
 
 func (guardNotePoster) PostRunNote(context.Context, recordstore.RunNotePostRequest) (recordstore.RunNotePostResponse, error) {
 	return recordstore.RunNotePostResponse{Created: true, Note: &recordstore.RunNote{}}, nil
+}
+
+// guardRunDismisser answers every dismiss and restore as a change.
+type guardRunDismisser struct{}
+
+func (guardRunDismisser) DismissRun(context.Context, recordstore.RunDismissRequest) (recordstore.RunDismissResponse, error) {
+	return recordstore.RunDismissResponse{Changed: true}, nil
 }
 
 // seedGuardObjects seeds the target object for every store-based update tool,
@@ -477,13 +496,15 @@ func guardArgsFor(name string) map[string]interface{} {
 		// ProfileCandidates (cluster-scoped, direct store)
 		"promote_version_candidate": {"name": obj},
 		// Pipelines (record store + tenant resolver + mite transport)
-		"run_pipeline":       {"tenant": "team-a", "job": "build"},
-		"proceed_run_input":  {"run": obj, "input": "in-1"},
-		"abort_run_input":    {"run": obj, "input": "in-1"},
-		"replay_run":         {"run": guardReplayRunID, "script": "echo 'edited'"},
-		"scan_multibranch":   {"tenant": "team-a", "job": "build"},
-		"restart_run":        {"run": guardReplayRunID, "stage": "deploy"},
-		"release_fleet_lock": {"name": "team-a/obj/deploy", "runId": obj, "reason": "the old pod is gone"},
+		"run_pipeline":        {"tenant": "team-a", "job": "build"},
+		"proceed_run_input":   {"run": obj, "input": "in-1"},
+		"abort_run_input":     {"run": obj, "input": "in-1"},
+		"replay_run":          {"run": guardReplayRunID, "script": "echo 'edited'"},
+		"scan_multibranch":    {"tenant": "team-a", "job": "build"},
+		"restart_run":         {"run": guardReplayRunID, "stage": "deploy"},
+		"release_fleet_lock":  {"name": "team-a/obj/deploy", "runId": obj, "reason": "the old pod is gone"},
+		"dismiss_run_failure": {"run": guardFailedRunID},
+		"restore_run_failure": {"run": obj},
 		// CellPools (cluster-scoped, direct store)
 		"update_cell_pool": {"name": obj, "warm": 2},
 		// Tenant agent writes (the fakes in guardEmitDeps answer them)

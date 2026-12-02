@@ -414,6 +414,7 @@ const BACKEND_EMITTED_TYPES = [
   "pipeline.run_requested", "pipeline.run_replay_requested", "pipeline.run_restart_requested",
   "pipeline.proposal.opened",
   "pipeline.run_input_proceeded", "pipeline.run_input_aborted",
+  "pipeline.failure_dismissed", "pipeline.failure_restored",
   "pluginConflict.detected", "pluginPinConflict.detected",
   "updatecenter.plugin.uploaded",
   "upgrade.candidate.created", "upgrade.candidate.promoted", "upgrade.candidate.superseded",

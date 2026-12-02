@@ -122,6 +122,11 @@ type Dependencies struct {
 	// the record store or the bus is off, so the note write answers 503.
 	RunNotePoster RunNotePoster
 
+	// RunDismisser asks the recorder to dismiss or restore a failed run.
+	// Nil when the record store or the bus is off, so the dismiss answers
+	// 503.
+	RunDismisser RunDismisser
+
 	// TenantAgents is the cached view of the TenantAgent, Tenant, and CatalogSource
 	// objects. Nil turns the Tenant agent tools off.
 	TenantAgents TenantAgentSource

@@ -38,7 +38,8 @@ type RecentResult struct {
 }
 
 // ScopeOverview holds the counts of one scope. Recent is newest first and
-// holds at most RecentResultsSize entries.
+// holds at most RecentResultsSize entries. Failed24h leaves out a failed run
+// that a person dismissed. The totals and the hourly counts keep it.
 type ScopeOverview struct {
 	Cluster, Tenant                           string
 	Runs24h, Failed24h, Running, WaitingInput int64
@@ -172,7 +173,8 @@ func (r *pgReader) RunsOverview(ctx context.Context, q RunsOverviewQuery) (RunsO
 	countsSQL := `WITH ` + scopesRelation + `, ` + overviewScopedCTE + `
 	SELECT runs.cluster, runs.tenant,
 		count(*) FILTER (WHERE runs.created_at >= $3 AND runs.created_at < $4),
-		count(*) FILTER (WHERE runs.created_at >= $3 AND runs.created_at < $4 AND runs.result = 'FAILURE'),
+		count(*) FILTER (WHERE runs.created_at >= $3 AND runs.created_at < $4 AND runs.result = 'FAILURE'
+			AND runs.dismissed_at IS NULL),
 		count(*) FILTER (WHERE runs.status = 'RUNNING'),
 		count(*) FILTER (WHERE runs.status = 'RUNNING' AND ` + waitingInputSQL + `)
 	FROM scoped runs

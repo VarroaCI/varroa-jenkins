@@ -2190,10 +2190,24 @@ export interface RunStage {
   error?: string;
 }
 
+/** The person who dismissed a failed run from Needs attention, and when. */
+export interface RunDismissal {
+  actor: string;
+  at: string;
+}
+
+/** POST and DELETE /runs/{run}/dismiss. dismissal is absent when the run holds no record. */
+export interface RunDismissState {
+  runId: string;
+  dismissal?: RunDismissal;
+}
+
 /** GET /runs/{run}. */
 export interface RunDetail {
   /** The concurrency cap that holds this queued run. */
   waiting?: RunWait;
+  /** The person who dismissed the failure from Needs attention. Absent when no person did. */
+  dismissal?: RunDismissal;
   runId: string;
   jobPath: string;
   /** The tenant's Jenkins folder prefix (for example "payments"). Empty for
