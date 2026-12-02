@@ -213,7 +213,7 @@ func TestPublishFinalizedEndsWithItsContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	h.publishFinalized(ctx, "ns1", "cell1", newTestRunID(), "tenant-a/build")
+	h.publishFinalized(ctx, "ns1", "cell1", newTestRunID(), "tenant-a/build", false)
 
 	if calls := syncPublishCalls(pub); calls != 1 {
 		t.Fatalf("publish calls = %d, want 1: an ended context stops the retry", calls)

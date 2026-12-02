@@ -70,6 +70,36 @@ func TestBuildLogManifestMissingInteriorChunk(t *testing.T) {
 	}
 }
 
+// TestBuildLogManifestReportsAStoredGatewayGap asserts that an index entry
+// with gap true makes the manifest incomplete with the reason gateway-gap.
+// A moved writer's lost lines leave no hole, and the summary reports the
+// log complete. A reason in the summary stays.
+func TestBuildLogManifestReportsAStoredGatewayGap(t *testing.T) {
+	runID := newTestRunID()
+	store := newManifestTestStore(t)
+	appendLogPart(t, store, runID, 0, "a0 ")
+	appendLogPart(t, store, runID, 1, "b1 ")
+	appendIndexEntry(t, store, runID, LogIndexEntry{Seq: 0, Offset: 0, Len: 3})
+	appendIndexEntry(t, store, runID, LogIndexEntry{Seq: 1, Offset: 3, Len: 3, Final: true, Gap: true})
+
+	m, err := BuildLogManifest(context.Background(), store, runID, &StoredLogSummary{ChunkCount: 2, Finalized: true})
+	if err != nil {
+		t.Fatalf("build manifest: %v", err)
+	}
+	if len(m.MissingSeq) != 0 || !m.Incomplete || m.IncompleteReason != logReasonGatewayGap {
+		t.Fatalf("manifest = %+v, want no missing sequence and incomplete with %q", m, logReasonGatewayGap)
+	}
+
+	m, err = BuildLogManifest(context.Background(), store, runID,
+		&StoredLogSummary{ChunkCount: 2, Finalized: true, Incomplete: true, IncompleteReason: "plugin-drop"})
+	if err != nil {
+		t.Fatalf("build manifest: %v", err)
+	}
+	if !m.Incomplete || m.IncompleteReason != "plugin-drop" {
+		t.Fatalf("manifest = %+v, want the summary's reason plugin-drop", m)
+	}
+}
+
 // TestBuildLogManifestMissingTerminalRun asserts a hole at the very end
 // (the run stopped short of its declared chunk count) reports every
 // trailing sequence as missing.

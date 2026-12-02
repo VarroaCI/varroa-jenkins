@@ -145,7 +145,7 @@ func TestOwedFinalizedMarkerAgeBound(t *testing.T) {
 	pub := downPublisher()
 	h.publisher = pub
 
-	h.oweFinalizedMarker("ns1", "cell1", runID, "tenant-a/build")
+	h.oweFinalizedMarker("ns1", "cell1", runID, "tenant-a/build", false)
 	clock.advance(logMarkerResendAge - time.Second)
 	h.resendOwedMarkers(context.Background())
 	if n := owedMarkerCount(h); n != 1 {
@@ -176,8 +176,8 @@ func TestOwedFinalizedMarkerCountBound(t *testing.T) {
 	h.logMarkerMu.Unlock()
 
 	runID := newTestRunID()
-	h.oweFinalizedMarker("ns1", "cell1", runID, "tenant-a/build")
-	h.oweFinalizedMarker("ns1", "cell1", "run-0", "tenant-a/build")
+	h.oweFinalizedMarker("ns1", "cell1", runID, "tenant-a/build", false)
+	h.oweFinalizedMarker("ns1", "cell1", "run-0", "tenant-a/build", false)
 	if n := owedMarkerCount(h); n != logMarkersOwedMax {
 		t.Fatalf("owed markers = %d, want the bound %d", n, logMarkersOwedMax)
 	}
@@ -240,7 +240,7 @@ func (p *slowPublisher) PublishJetStream(subject string, data []byte) (*nats.Pub
 // apart on clock.
 func oweMarkers(h *BusHandler, clock *stepClock, ids []string, step time.Duration) {
 	for _, id := range ids {
-		h.oweFinalizedMarker("ns1", "cell1", id, "tenant-a/build")
+		h.oweFinalizedMarker("ns1", "cell1", id, "tenant-a/build", false)
 		clock.advance(step)
 	}
 }

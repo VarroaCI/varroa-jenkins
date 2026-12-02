@@ -214,6 +214,47 @@ func TestComputeRunLogManifest_ByteLessFinalChunkIsCovered(t *testing.T) {
 	}
 }
 
+// TestComputeRunLogManifest_StoredGatewayGapIsIncomplete proves that an
+// index entry with gap true makes the log incomplete. A moved writer's
+// lost lines leave no hole, and the summary can report the log complete.
+// The index line is read from the store, so the wire name is checked too.
+func TestComputeRunLogManifest_StoredGatewayGapIsIncomplete(t *testing.T) {
+	store := newRunLogTestStore(t)
+	runID := "run-stored-gateway-gap"
+	opts := blob.ObjectOptions{ObjectClass: "log", ContentType: "text/plain; charset=utf-8", CreatedAt: time.Now()}
+	for seq, data := range []string{"a0\n", "b1\n", ""} {
+		if err := store.Append(context.Background(), blob.LogKey(runID), int64(seq), []byte(data), opts); err != nil {
+			t.Fatalf("append part %d: %v", seq, err)
+		}
+	}
+	indexOpts := blob.ObjectOptions{ObjectClass: "log", ContentType: "application/x-ndjson", CreatedAt: time.Now()}
+	for seq, line := range []string{
+		`{"seq":0,"offset":0,"len":3}`,
+		`{"seq":1,"offset":3,"len":3,"gap":true}`,
+		`{"seq":2,"offset":6,"len":0,"final":true,"gap":true}`,
+	} {
+		if err := store.Append(context.Background(), blob.LogIndexKey(runID), int64(seq), []byte(line+"\n"), indexOpts); err != nil {
+			t.Fatalf("append index part %d: %v", seq, err)
+		}
+	}
+	entries, maxSeq, err := readRunLogIndex(context.Background(), store, blob.LogIndexKey(runID))
+	if err != nil {
+		t.Fatalf("read index: %v", err)
+	}
+	summary := runLogSummaryFields{ChunkCount: 3, Finalized: true}
+
+	manifest := computeRunLogManifest(6, entries, maxSeq, nil, &summary)
+	if len(manifest.MissingSeq) != 0 || manifest.Complete {
+		t.Fatalf("manifest = %+v, want no missing sequence and the log incomplete", manifest)
+	}
+
+	entries[1] = runLogIndexEntry{Seq: 1, Offset: 3, Len: 3}
+	entries[2] = runLogIndexEntry{Seq: 2, Offset: 6, Len: 0, Final: true}
+	if manifest := computeRunLogManifest(6, entries, maxSeq, nil, &summary); !manifest.Complete {
+		t.Fatalf("manifest = %+v, want an index with no gap field complete", manifest)
+	}
+}
+
 // TestComputeRunLogManifest_UnattributedPartsAreServed proves that each
 // log part above the highest index entry is its own served sequence. A
 // gateway crash inside its index flush leaves several such parts, and

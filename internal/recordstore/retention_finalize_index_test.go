@@ -41,13 +41,25 @@ func stageStaleRun(t *testing.T, pool *pgxpool.Pool, db *sql.DB, intentKey strin
 // gateway writes an unbroken log. final marks the last index line final.
 func writeIndexedLog(t *testing.T, store blob.Store, runID uuid.UUID, n int64, final bool) {
 	t.Helper()
+	writeIndexedLogWithGap(t, store, runID, n, final, n)
+}
+
+// writeIndexedLogWithGap is writeIndexedLog with gap true on each index
+// line at or above gapFrom, as the gateway writes the lines after it
+// loses lines of a moved writer.
+func writeIndexedLogWithGap(t *testing.T, store blob.Store, runID uuid.UUID, n int64, final bool, gapFrom int64) {
+	t.Helper()
 	var offset int64
 	for seq := int64(0); seq < n; seq++ {
 		data := []byte(fmt.Sprintf("line %d\n", seq))
 		appendLogPart(t, store, runID.String(), seq, data)
-		line, err := json.Marshal(map[string]any{
+		fields := map[string]any{
 			"seq": seq, "offset": offset, "len": len(data), "final": final && seq == n-1,
-		})
+		}
+		if seq >= gapFrom {
+			fields["gap"] = true
+		}
+		line, err := json.Marshal(fields)
 		if err != nil {
 			t.Fatalf("marshal index line: %v", err)
 		}
@@ -303,6 +315,98 @@ func TestFinalizeStaleLogsMarksALogWithNoFinalEntry(t *testing.T) {
 	}
 }
 
+// TestFinalizeStaleLogsWritesAStoredGatewayGap asserts that an index entry
+// with gap true gives the gateway-gap mark, with or without a final entry.
+// A moved writer's lost lines leave no hole, so the final entry alone
+// would read as a whole log. A reason of the same or a higher rank stays,
+// and a late marker with no gap changes nothing.
+func TestFinalizeStaleLogsWritesAStoredGatewayGap(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name       string
+		logPayload map[string]any
+		final      bool
+		want       string
+	}{
+		{
+			name:       "a final entry and a gap",
+			logPayload: map[string]any{"finalized": false},
+			final:      true,
+			want:       `finalized=true incomplete=true reason="gateway-gap" chunk_count=3`,
+		},
+		{
+			name:       "a gap with no final entry",
+			logPayload: map[string]any{"finalized": false},
+			want:       `finalized=true incomplete=true reason="gateway-gap" chunk_count=absent`,
+		},
+		{
+			name:       "a gap replaces a generic reason",
+			logPayload: map[string]any{"incomplete": true, "incomplete_reason": "finalize-deadline"},
+			final:      true,
+			want:       `finalized=true incomplete=true reason="gateway-gap" chunk_count=3`,
+		},
+		{
+			name:       "a plugin reason stays",
+			logPayload: map[string]any{"incomplete": true, "incomplete_reason": "plugin-drop", "chunk_count": 3},
+			final:      true,
+			want:       `finalized=true incomplete=true reason="plugin-drop" chunk_count=3`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			pool, db := setupLedgerPool(t)
+			store := blob.NewPGBlobStore(pool)
+			const intentKey = "manual:finalize-gap-1"
+			runID := stageStaleRun(t, pool, db, intentKey, tc.logPayload)
+			writeIndexedLogWithGap(t, store, runID, 3, tc.final, 1)
+
+			n, err := finalizeStaleLogs(context.Background(), pool, HeartbeatLiveness{}, store, time.Minute, time.Now().UTC())
+			if err != nil || n != 1 {
+				t.Fatalf("finalizeStaleLogs: n=%d err=%v, want 1 run finalized", n, err)
+			}
+			if got := readLogSummaryFields(t, db, runID); got.String() != tc.want {
+				t.Fatalf("after the sweep: %s, want %s", got, tc.want)
+			}
+
+			marker := newTestEnvelope(t, runID, intentKey, KindRunLog, map[string]any{"finalized": true})
+			if _, err := NewIngester(pool, nil, nil).Apply(context.Background(), marker); err != nil {
+				t.Fatalf("apply late marker: %v", err)
+			}
+			if got := readLogSummaryFields(t, db, runID); got.String() != tc.want {
+				t.Fatalf("after a late marker: %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestFinalizeStaleLogsReadsNoFinalizedSummary pins the bound of the sweep.
+// A summary that reports finalized true is no candidate, so the sweep reads
+// no index for it and applies no stored gap to it. A read of every
+// finalized run in each round would have no bound. The interrupted mark
+// and the computed manifest apply such a gap.
+func TestFinalizeStaleLogsReadsNoFinalizedSummary(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+	store := blob.NewPGBlobStore(pool)
+	runID := stageStaleRun(t, pool, db, "manual:finalize-gap-finalized-1", map[string]any{"finalized": true})
+	writeIndexedLogWithGap(t, store, runID, 3, true, 1)
+
+	reader := &failingIndexReader{store: store, failKey: "no-such-key"}
+	n, err := finalizeStaleLogs(context.Background(), pool, HeartbeatLiveness{}, reader, time.Minute, time.Now().UTC())
+	if err != nil || n != 0 {
+		t.Fatalf("finalizeStaleLogs: n=%d err=%v, want no run changed", n, err)
+	}
+	if reader.reads != 0 {
+		t.Fatalf("index reads = %d, want 0", reader.reads)
+	}
+	if got := readLogSummaryFields(t, db, runID); !got.isFinalizedClean() {
+		t.Fatalf("%s, want the finalized summary unchanged", got)
+	}
+}
+
 // TestFinalizeStaleLogsLeavesARunOnAnIndexReadError asserts a failed
 // index read leaves that run's log summary untouched for the round, never
 // marked not-finalized, and stores its failed-read time, while the round
@@ -389,7 +493,7 @@ func TestFinalizeLogSummaryKeepsAStoredChunkCount(t *testing.T) {
 
 	pool, db := setupLedgerPool(t)
 	runID := stageStaleRun(t, pool, db, "manual:finalize-keep-count-1", map[string]any{"finalized": false, "chunk_count": 5})
-	changed, err := finalizeLogSummary(context.Background(), pool, runID.String(), nil, time.Now().UTC().Add(-time.Minute), 3)
+	changed, err := finalizeLogSummary(context.Background(), pool, runID.String(), nil, time.Now().UTC().Add(-time.Minute), storedLogFacts{finalChunks: 3})
 	if err != nil || !changed {
 		t.Fatalf("finalizeLogSummary: changed=%v err=%v, want the row changed", changed, err)
 	}

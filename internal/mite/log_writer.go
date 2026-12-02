@@ -244,6 +244,13 @@ func (st *runLogState) hasHeartbeatWorkLocked() bool {
 	return len(st.queue) > 0 || (!st.finalDurable && !st.rejectedForever)
 }
 
+// gatewayGapLocked reports whether the run is marked gateway-gap. Each
+// index entry that the run flushes while it holds the mark carries gap
+// true. The caller must hold st.mu.
+func (st *runLogState) gatewayGapLocked() bool {
+	return st.incomplete && st.incompleteReason == logReasonGatewayGap
+}
+
 // SetLogStore wires the blob store the log writer appends to, the
 // gateway-wide pending-bytes budget, the finalize-wait duration the
 // writer heartbeat and the abandon deadline both read, and the run-owner
@@ -893,16 +900,31 @@ func (h *BusHandler) publishRunLogBestEffort(ns, name, runID, jobPath string, pa
 	return true
 }
 
+// finalizedMarker answers the payload of the finalized marker. gap is
+// true when the run holds the gateway-gap mark that its final index
+// entry stores. The marker then also carries incomplete true with that
+// reason, so the gap gets the retry and the resend of the marker.
+func finalizedMarker(gap bool) map[string]interface{} {
+	p := map[string]interface{}{"finalized": true}
+	if gap {
+		p["incomplete"] = true
+		p["incomplete_reason"] = logReasonGatewayGap
+	}
+	return p
+}
+
 // publishFinalized publishes the run.log envelope that sets finalized
-// true. A failed publish is sent again with the append backoff until it
-// succeeds, ctx ends, Close runs, or finalizedPublishWait passes. It
-// answers whether the marker went out. The recorder's merge never lowers
-// a stored finalized true, so a repeat of the marker changes nothing.
-func (h *BusHandler) publishFinalized(ctx context.Context, ns, name, runID, jobPath string) bool {
+// true, and the gap mark when gap is true (finalizedMarker). A failed
+// publish is sent again with the append backoff until it succeeds, ctx
+// ends, Close runs, or finalizedPublishWait passes. It answers whether
+// the marker went out. The recorder's merge never lowers a stored
+// finalized true and keeps a stored gateway-gap, so a repeat of the
+// marker changes nothing.
+func (h *BusHandler) publishFinalized(ctx context.Context, ns, name, runID, jobPath string, gap bool) bool {
 	ctx, cancel := context.WithTimeout(ctx, h.finalizedPublishWait())
 	defer cancel()
 	delay := logAppendBackoffFloor
-	for !h.publishRunLogBestEffort(ns, name, runID, jobPath, map[string]interface{}{"finalized": true}) {
+	for !h.publishRunLogBestEffort(ns, name, runID, jobPath, finalizedMarker(gap)) {
 		select {
 		case <-ctx.Done():
 			h.log().Warn("run.log publish of the finalized marker failed, the retry ended", "run_id", runID, "error", ctx.Err())
@@ -938,16 +960,24 @@ func (h *BusHandler) finalizedPublishWait() time.Duration {
 // holds the chunk in the pending budget past finalizedPublishWait. It
 // answers false only when Close ran first. The caller then sends no ack:
 // the mite keeps the chunk and sends it again to the next gateway, whose
-// restart recovery publishes the marker.
-func (h *BusHandler) finalizedBeforeAck(ctx context.Context, ns, name, runID, jobPath string) bool {
-	if h.publishFinalized(ctx, ns, name, runID, jobPath) {
+// restart recovery publishes the marker. gap is the run's gateway-gap
+// mark (finalizedMarker).
+func (h *BusHandler) finalizedBeforeAck(ctx context.Context, ns, name, runID, jobPath string, gap bool) bool {
+	if h.publishFinalized(ctx, ns, name, runID, jobPath, gap) {
 		return true
 	}
 	if h.logStopping() {
 		return false
 	}
-	h.oweFinalizedMarker(ns, name, runID, jobPath)
+	h.oweFinalizedMarker(ns, name, runID, jobPath, gap)
 	return true
+}
+
+// runGatewayGap reports whether st holds the gateway-gap mark.
+func runGatewayGap(st *runLogState) bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.gatewayGapLocked()
 }
 
 // runIncompleteness returns the gateway's own incompleteness knowledge
@@ -1133,8 +1163,9 @@ func (h *BusHandler) appendChunk(ctx context.Context, runID, ns, name string, st
 		st.mu.Unlock()
 		// The gateway that wrote the final entry can stop before its
 		// marker reaches the bus. The marker states only what the store
-		// holds, so it goes out before this chunk's ack.
-		if recoveredFinal && !h.finalizedBeforeAck(ctx, ns, name, runID, st.jobPath) {
+		// holds, so it goes out before this chunk's ack. Recovery read
+		// the gap mark from the index too.
+		if recoveredFinal && !h.finalizedBeforeAck(ctx, ns, name, runID, st.jobPath, runGatewayGap(st)) {
 			return appendDone
 		}
 	}
@@ -1221,8 +1252,9 @@ func (h *BusHandler) appendChunk(ctx context.Context, runID, ns, name string, st
 	if finalWritten {
 		// The marker goes out before the STORED ack. A gateway that stops
 		// before the marker leaves the final chunk with the mite, and
-		// restart recovery of its next send publishes the marker.
-		markerOut := h.finalizedBeforeAck(ctx, ns, name, runID, st.jobPath)
+		// restart recovery of its next send publishes the marker. The
+		// final entry carries the run's gap mark, and so does the marker.
+		markerOut := h.finalizedBeforeAck(ctx, ns, name, runID, st.jobPath, runGatewayGap(st))
 		// The build has ended: clear any live tail lease. No control
 		// message is pushed — there is nothing left to tail.
 		h.clearTailLeaseOnFinal(chunk.RunId)
@@ -1303,6 +1335,9 @@ func (h *BusHandler) checkOldWriterPart(ctx context.Context, runID, ns, name str
 // retry of an index write takes it, so a store fault that starts after
 // the part write still ends when the ledger names the run terminal or
 // names another owner.
+//
+// Each entry carries gap true while the run holds the gateway-gap mark,
+// so the index stores the loss that a moved writer leaves with no hole.
 func (h *BusHandler) flushContiguousLogIndex(ctx context.Context, ns, name, instance, runID string, st *runLogState, createdAt time.Time, recheck func() writeResult) (finalWritten bool, outcome appendOutcome) {
 	for {
 		st.mu.Lock()
@@ -1310,19 +1345,14 @@ func (h *BusHandler) flushContiguousLogIndex(ctx context.Context, ns, name, inst
 		e, ok := st.pendingEntries[next]
 		if ok {
 			e.Offset = st.offset
+			e.Gap = st.gatewayGapLocked()
 		}
 		st.mu.Unlock()
 		if !ok {
 			return finalWritten, appendDone
 		}
 
-		line, err := json.Marshal(e)
-		if err != nil {
-			h.log().Error("marshal log index entry failed", "run_id", runID, "seq", e.Seq, "error", err)
-			return finalWritten, appendAbandon
-		}
-		line = append(line, '\n')
-		res := h.writeIndexEntry(ctx, runID, ns, name, instance, st, e.Seq, line, indexOptions(createdAt, e.Writer), recheck)
+		res := h.writeIndexEntry(ctx, runID, ns, name, instance, st, e, indexOptions(createdAt, e.Writer), recheck)
 		if res == writeConflict {
 			// The slot holds another writer's entry. A sender that no
 			// longer owns the run lost the slot to the writer that does:
@@ -1405,14 +1435,39 @@ func isReservationOf(stamp blob.Stamp, seq int64, writer string) bool {
 	return stamp.Writer == writer && stamp.Digest == blob.Digest(reservationLine(seq, writer))
 }
 
-// writeIndexEntry writes the index line at seq. When the slot holds a
-// reservation, the line replaces it through a conditional Overwrite: at
+// indexEntryLines answers the index line of e, and the line of the same
+// entry with the other gap value.
+func indexEntryLines(e LogIndexEntry) (line, other []byte, err error) {
+	if line, err = json.Marshal(e); err != nil {
+		return nil, nil, err
+	}
+	e.Gap = !e.Gap
+	if other, err = json.Marshal(e); err != nil {
+		return nil, nil, err
+	}
+	return append(line, '\n'), append(other, '\n'), nil
+}
+
+// writeIndexEntry writes the index line of e at e.Seq. When the slot holds
+// a reservation, the line replaces it through a conditional Overwrite: at
 // once for the line's own writer, and after an owner read for another
 // writer's reservation, which a writer that lost the run can leave above
 // the owner's entries. writeConflict means the slot holds an index entry,
 // and writeRefused means the sender no longer owns the run. Every retry
 // takes recheck.
-func (h *BusHandler) writeIndexEntry(ctx context.Context, runID, ns, name, instance string, st *runLogState, seq int64, line []byte, opts blob.ObjectOptions, recheck func() writeResult) writeResult {
+//
+// Two gateway replicas of one writer can write the same entry, and only
+// the replica that marked the gap knows it. A slot that holds the same
+// entry with the other gap value is this entry: the write is done, and
+// st takes a stored gap (keepStoredGap). Such a slot must not count as a
+// conflict, because a conflict abandons the run.
+func (h *BusHandler) writeIndexEntry(ctx context.Context, runID, ns, name, instance string, st *runLogState, e LogIndexEntry, opts blob.ObjectOptions, recheck func() writeResult) writeResult {
+	line, other, err := indexEntryLines(e)
+	if err != nil {
+		h.log().Error("marshal log index entry failed", "run_id", runID, "seq", e.Seq, "error", err)
+		return writeDeadline
+	}
+	seq := e.Seq
 	key := blob.LogIndexKey(runID)
 	r := h.retryWrite(ctx, runID, st, key, seq, onRetry(recheck), func(c context.Context) error {
 		return h.logStore.Append(c, key, seq, line, opts)
@@ -1424,6 +1479,9 @@ func (h *BusHandler) writeIndexEntry(ctx context.Context, runID, ns, name, insta
 	if res != writeDone {
 		return res
 	}
+	if keepStoredGap(st, stamp, found, other, opts.Writer, !e.Gap) {
+		return writeDone
+	}
 	if !found || stamp.Digest != blob.Digest(reservationLine(seq, stamp.Writer)) {
 		return writeConflict
 	}
@@ -1432,7 +1490,7 @@ func (h *BusHandler) writeIndexEntry(ctx context.Context, runID, ns, name, insta
 			return r
 		}
 	}
-	return h.retryWrite(ctx, runID, st, key, seq, onRetry(recheck), func(c context.Context) error {
+	r = h.retryWrite(ctx, runID, st, key, seq, onRetry(recheck), func(c context.Context) error {
 		err := h.logStore.Overwrite(c, key, seq, line, stamp, opts)
 		if errors.Is(err, blob.ErrChunkConflict) {
 			// A retry after a write that committed with a lost answer
@@ -1441,6 +1499,36 @@ func (h *BusHandler) writeIndexEntry(ctx context.Context, runID, ns, name, insta
 		}
 		return err
 	})
+	if r != writeConflict {
+		return r
+	}
+	// Another replica of the writer can replace the same reservation
+	// first, with the other gap value.
+	stamp, found, res = h.readPartStamp(ctx, runID, st, key, seq, recheck)
+	if res != writeDone {
+		return res
+	}
+	if keepStoredGap(st, stamp, found, other, opts.Writer, !e.Gap) {
+		return writeDone
+	}
+	return writeConflict
+}
+
+// keepStoredGap reports whether the part that stamp describes holds other,
+// the caller's index line with the other gap value, from the caller's own
+// writer. otherGap is the gap value of other. When it is true, st takes
+// the gateway-gap mark, because the index now stores it.
+func keepStoredGap(st *runLogState, stamp blob.Stamp, found bool, other []byte, writer string, otherGap bool) bool {
+	if !found || stamp.Writer != writer || stamp.Digest != blob.Digest(other) {
+		return false
+	}
+	if otherGap {
+		st.mu.Lock()
+		st.incomplete = true
+		st.incompleteReason = logReasonGatewayGap
+		st.mu.Unlock()
+	}
+	return true
 }
 
 // reserveIndexSlot reserves index slot ackSeq+1 for writer, before
@@ -2131,6 +2219,9 @@ func jitteredDelay(d time.Duration) time.Duration {
 // finalize deadline, and that deadline would mark the whole log
 // finalize-deadline. The recorder's finalizeStaleLogs sweep reads the
 // same entry when no marker reaches the record.
+//
+// An entry that carries gap true restores the gateway-gap mark in the
+// same way.
 func (h *BusHandler) recoverRunState(ctx context.Context, runID string, st *runLogState) error {
 	entries, maxSeq, finalSeen, err := readLogIndex(ctx, h.logStore, blob.LogIndexKey(runID))
 	if err != nil {
@@ -2233,6 +2324,13 @@ func (h *BusHandler) recoverRunState(ctx context.Context, runID string, st *runL
 	if st.writer == "" {
 		st.writer = writer
 		st.adoptedThrough = adoptedThrough
+	}
+	// The mark only grows. An entry that carries gap true holds it for a
+	// restarted gateway, so the next entries, the marker, and a COMPLETED
+	// event report it again.
+	if indexHoldsGap(entries) {
+		st.incomplete = true
+		st.incompleteReason = logReasonGatewayGap
 	}
 	st.mu.Unlock()
 	return nil

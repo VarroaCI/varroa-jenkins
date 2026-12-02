@@ -44,6 +44,10 @@ type runLogIndexEntry struct {
 	// Reserved marks a reservation line, which names no bytes. Every
 	// reader skips it.
 	Reserved bool `json:"reserved,omitempty"`
+	// Gap marks an entry that the gateway wrote after it lost lines of a
+	// moved writer. Such a loss leaves no hole in the index. An entry with
+	// no field records no gap.
+	Gap bool `json:"gap,omitempty"`
 }
 
 // readRunLogObject reads the console object of runID and returns the
@@ -207,7 +211,8 @@ func readRunLogUnattributed(ctx context.Context, store blob.Store, runID string,
 // no summary at all is always incomplete — its declared count is not yet
 // known from anywhere but the index, so it cannot be trusted complete.
 // unattributed holds the sequences readRunLogUnattributed answers; each
-// one is served data, never a missing sequence.
+// one is served data, never a missing sequence. An entry that carries gap
+// true makes the log incomplete too, whatever the summary says.
 func computeRunLogManifest(bytesRead int64, entries map[int64]runLogIndexEntry, maxSeq int64, unattributed map[int64]bool, summary *runLogSummaryFields) runLogManifest {
 	var declaredCount int64
 	if summary != nil {
@@ -231,6 +236,12 @@ func computeRunLogManifest(bytesRead int64, entries map[int64]runLogIndexEntry, 
 	}
 
 	incomplete := len(missing) > 0
+	for _, e := range entries {
+		if e.Gap {
+			incomplete = true
+			break
+		}
+	}
 	var droppedBytes int64
 	if summary != nil {
 		droppedBytes = summary.DroppedBytes

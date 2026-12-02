@@ -313,10 +313,13 @@ func TestMarkInterruptedSummaryDecodesAsAPIExpects(t *testing.T) {
 
 // TestMarkInterruptedLogSummaryFollowsTheStoredIndex asserts the log summary
 // that a mark writes. A summary that reports finalized true keeps every
-// field, and the mark reads no index for it. Otherwise a final entry in the
-// stored index finalizes the log with its chunk count and no incomplete
-// mark. No final entry, no index, and a failed read keep the incomplete
-// mark: not-finalized for a stored summary, no-summary for none.
+// field except a stored gap. Otherwise a final entry in the stored index
+// finalizes the log with its chunk count and no incomplete mark. No final
+// entry, no index, and a failed read keep the incomplete mark:
+// not-finalized for a stored summary, no-summary for none. An entry with
+// gap true adds the gateway-gap mark under the rank rule, also to a
+// finalized summary. A finalized summary that already records a loss of
+// rank 2 or 3 costs no index read.
 func TestMarkInterruptedLogSummaryFollowsTheStoredIndex(t *testing.T) {
 	t.Parallel()
 
@@ -337,6 +340,8 @@ func TestMarkInterruptedLogSummaryFollowsTheStoredIndex(t *testing.T) {
 		// chunks is the number of indexed log parts. 0 writes no index.
 		chunks int64
 		final  bool
+		// gap sets gap true on each index entry from sequence 1 upward.
+		gap bool
 		// failRead makes every index read fail.
 		failRead  bool
 		want      string
@@ -347,13 +352,13 @@ func TestMarkInterruptedLogSummaryFollowsTheStoredIndex(t *testing.T) {
 			logPayload: map[string]any{"finalized": true},
 			chunks:     3, final: true,
 			want:      "finalized=true incomplete=absent reason=absent chunk_count=absent",
-			wantReads: 0,
+			wantReads: 1,
 		},
 		{
 			name:       "a finalized complete summary keeps incomplete false",
 			logPayload: map[string]any{"finalized": true, "incomplete": false, "chunk_count": 3},
 			want:       "finalized=true incomplete=false reason=absent chunk_count=3",
-			wantReads:  0,
+			wantReads:  1,
 		},
 		{
 			name:       "a final entry finalizes an open summary",
@@ -394,6 +399,54 @@ func TestMarkInterruptedLogSummaryFollowsTheStoredIndex(t *testing.T) {
 			chunks: 2, final: true, failRead: true,
 			want: noSummary, wantReads: 1,
 		},
+		{
+			name:       "a final entry with a stored gap marks gateway-gap",
+			logPayload: map[string]any{"finalized": false},
+			chunks:     3, final: true, gap: true,
+			want:      `finalized=true incomplete=true reason="gateway-gap" chunk_count=3`,
+			wantReads: 1,
+		},
+		{
+			name:       "a stored gap with no final entry marks gateway-gap",
+			logPayload: map[string]any{"finalized": false},
+			chunks:     2, gap: true,
+			want:      `finalized=true incomplete=true reason="gateway-gap" chunk_count=absent`,
+			wantReads: 1,
+		},
+		{
+			name:   "a stored gap of a run with no summary marks gateway-gap",
+			chunks: 2, gap: true,
+			want:      `finalized=true incomplete=true reason="gateway-gap" chunk_count=absent`,
+			wantReads: 1,
+		},
+		{
+			name:       "a stored gap keeps a plugin reason",
+			logPayload: map[string]any{"incomplete": true, "incomplete_reason": "plugin-drop"},
+			chunks:     3, final: true, gap: true,
+			want:      `finalized=true incomplete=true reason="plugin-drop" chunk_count=3`,
+			wantReads: 1,
+		},
+		{
+			name:       "a stored gap reaches a finalized summary",
+			logPayload: map[string]any{"finalized": true, "incomplete": false, "chunk_count": 3},
+			chunks:     3, final: true, gap: true,
+			want:      `finalized=true incomplete=true reason="gateway-gap" chunk_count=3`,
+			wantReads: 1,
+		},
+		{
+			name:       "a finalized summary with a loss reads no index",
+			logPayload: map[string]any{"finalized": true, "incomplete": true, "incomplete_reason": "rejected"},
+			chunks:     3, final: true, gap: true,
+			want:      `finalized=true incomplete=true reason="rejected" chunk_count=absent`,
+			wantReads: 0,
+		},
+		{
+			name:       "a finalized summary with a generic reason takes a stored gap",
+			logPayload: map[string]any{"finalized": true, "incomplete": true, "incomplete_reason": "finalize-deadline"},
+			chunks:     3, final: true, gap: true,
+			want:      `finalized=true incomplete=true reason="gateway-gap" chunk_count=absent`,
+			wantReads: 1,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -406,7 +459,11 @@ func TestMarkInterruptedLogSummaryFollowsTheStoredIndex(t *testing.T) {
 				}
 			}
 			if tc.chunks > 0 {
-				writeIndexedLog(t, store, runID, tc.chunks, tc.final)
+				gapFrom := tc.chunks
+				if tc.gap {
+					gapFrom = 1
+				}
+				writeIndexedLogWithGap(t, store, runID, tc.chunks, tc.final, gapFrom)
 			}
 			reader := &failingIndexReader{store: store, failKey: "no-such-key"}
 			if tc.failRead {
@@ -439,7 +496,7 @@ func TestMarkInterruptedKeepsALogFinalizedAfterTheCandidateRead(t *testing.T) {
 	intentKey := "manual:" + newTestUUIDv7String()
 	runID := startRunForFinalize(t, pool, intentKey)
 	c := fetchRunningCandidate(t, pool, runID)
-	if c.logFinalized {
+	if c.logLossFinalized {
 		t.Fatal("candidate reports the log finalized before the marker")
 	}
 

@@ -32,6 +32,21 @@ type LogIndexEntry struct {
 	// writer holds before it empties or replaces any log part. A
 	// reservation names no bytes, and every reader skips it.
 	Reserved bool `json:"reserved,omitempty"`
+	// Gap marks an entry that the gateway wrote after it marked the run
+	// gateway-gap. A moved writer's lost lines leave no hole in the index,
+	// so this field is the stored record of that loss. An entry with no
+	// field records no gap.
+	Gap bool `json:"gap,omitempty"`
+}
+
+// indexHoldsGap reports whether an entry of entries carries gap true.
+func indexHoldsGap(entries map[int64]LogIndexEntry) bool {
+	for _, e := range entries {
+		if e.Gap {
+			return true
+		}
+	}
+	return false
 }
 
 // indexWriter answers the writer of the highest entry at or below seq
@@ -94,6 +109,9 @@ type StoredLogSummary struct {
 // manifest then derives it from the index's own highest sequence, counts
 // each unattributed part as one more chunk, and always reports
 // incomplete true with the reason no-summary.
+//
+// An index entry that carries gap true reports incomplete true. The
+// reason is gateway-gap when no other reason is known.
 func BuildLogManifest(ctx context.Context, store blob.Store, runID string, summary *StoredLogSummary) (LogManifest, error) {
 	entries, maxSeq, finalSeen, err := readLogIndex(ctx, store, blob.LogIndexKey(runID))
 	if err != nil {
@@ -167,6 +185,14 @@ func BuildLogManifest(ctx context.Context, store blob.Store, runID string, summa
 	} else {
 		incomplete = true
 		incompleteReason = "no-summary"
+	}
+	// A gap of a moved writer leaves no hole, so only the index entry
+	// records it.
+	if indexHoldsGap(entries) {
+		incomplete = true
+		if incompleteReason == "" {
+			incompleteReason = logReasonGatewayGap
+		}
 	}
 
 	var truncatedAt *int64

@@ -101,6 +101,11 @@ const heartbeatLostLogSummarySQL = `CASE WHEN runs.payload->'log_summary'->>'inc
 // it finalizes a log that never produced its final chunk.
 const logReasonNotFinalized = "not-finalized"
 
+// logReasonGatewayGap is the incomplete_reason of a sequence or a log
+// part that the gateway can never fill. The recorder writes it when an
+// entry of the stored log index carries gap true.
+const logReasonGatewayGap = "gateway-gap"
+
 // logReasonRanks is the single precedence table for a log summary's
 // incomplete_reason. A higher rank names a more precise cause. A plugin
 // token outranks a gateway token, and a gateway token outranks a generic
@@ -114,7 +119,7 @@ var logReasonRanks = []struct {
 	{"terminal-response", 3},
 	{"jenkins-restart", 3},
 	{"rejected", 2},
-	{"gateway-gap", 2},
+	{logReasonGatewayGap, 2},
 	{"finalize-deadline", 1},
 	{logReasonNotFinalized, 1},
 	{"no-summary", 1},
@@ -146,8 +151,14 @@ func logReasonRank(reason string) int {
 
 // logReasonLossKeptSQL matches a stored log summary that reports
 // incomplete true with a reason of logReasonLossRank or higher.
-var logReasonLossKeptSQL = `(runs.payload->'log_summary'->>'incomplete' = 'true' AND ` +
-	logReasonRankSQL(`runs.payload->'log_summary'->>'incomplete_reason'`) + ` >= ` + strconv.Itoa(logReasonLossRank) + `)`
+var logReasonLossKeptSQL = logReasonLossKeptOn("runs.payload")
+
+// logReasonLossKeptOn is logReasonLossKeptSQL for the payload column
+// expression payload, so a query that aliases the runs table can use it.
+func logReasonLossKeptOn(payload string) string {
+	return `(` + payload + `->'log_summary'->>'incomplete' = 'true' AND ` +
+		logReasonRankSQL(payload+`->'log_summary'->>'incomplete_reason'`) + ` >= ` + strconv.Itoa(logReasonLossRank) + `)`
+}
 
 // logReasonRankSQL returns a SQL expression that answers the rank of the
 // reason expr. An absent, empty, or unknown reason answers 0.
