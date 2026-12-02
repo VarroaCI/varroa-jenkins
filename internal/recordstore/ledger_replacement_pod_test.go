@@ -204,6 +204,53 @@ func TestReplacementPodClaimMovesTheFleetLock(t *testing.T) {
 	}
 }
 
+// TestReplacementPodClaimPublishesNoLockNotification proves that the
+// claim move of a marked run publishes no notification. The lock move
+// changes only the cell_instance of the lock row, and no reader shows
+// that column. The claim changes no runs row and no wait row, so the
+// ledger has nothing to publish. A new run that the cap then holds
+// publishes its wait notification through the same notifier, so the
+// capture is live.
+func TestReplacementPodClaimPublishesNoLockNotification(t *testing.T) {
+	t.Parallel()
+
+	m := seedMarkedControllerRun(t, 0)
+	runID := uuid.MustParse(m.grant.RunID)
+	seedReplacedPodLock(t, m.db, runID, time.Now().UTC())
+
+	notifier, sent, _ := newCaptureNotifier(t)
+	defer notifier.Close()
+	m.ledger.SetRunNotifier(notifier)
+
+	if resp := m.ledger.Claim(context.Background(), m.fromReplacementPod()); resp.Decision != DecisionGranted {
+		t.Fatalf("replacement pod claim = %+v, want granted", resp)
+	}
+	if kinds := sent.kinds(); len(kinds) != 0 {
+		t.Fatalf("published kinds = %v, want none: the lock move publishes no lock notification", kinds)
+	}
+	assertLockHeldBy(t, m.db, runID, replacementPod)
+
+	policy, err := json.Marshal(capTenantLimitOne)
+	if err != nil {
+		t.Fatalf("marshal policy: %v", err)
+	}
+	if _, err := m.db.Exec(`UPDATE varroa.tenant_placements SET policy = $3::jsonb WHERE cluster = $1 AND tenant = $2`,
+		testCluster, testTenant, string(policy)); err != nil {
+		t.Fatalf("set the cap policy: %v", err)
+	}
+	other := newTestClaimRequest("manual:"+newTestUUIDv7String(), 0)
+	other.CellInstance = replacementPod
+	if resp := m.ledger.Claim(context.Background(), other); resp.Decision != DecisionVetoed || resp.ReasonCode != ReasonCapped {
+		t.Fatalf("new run = %+v, want vetoed CAPPED", resp)
+	}
+	if kinds := sent.kinds(); len(kinds) != 1 || kinds[0] != "wait" {
+		t.Fatalf("published kinds = %v, want [wait]: the notifier must reach the capture", kinds)
+	}
+	if got := sent.payload(0); got.RunID != other.RunID || got.State != WaitStateWaiting {
+		t.Fatalf("wait notification = %+v, want run %s waiting", got, other.RunID)
+	}
+}
+
 // TestReplacementPodClaimKeepsTheCapSlot proves that a concurrency cap
 // counts the run once. The run keeps its slot on the same cell, so the
 // claim of the replacement pod passes the cap at once and writes no wait

@@ -146,6 +146,52 @@ func TestReplacementPodTakeOverMovesTheFleetLock(t *testing.T) {
 	}
 }
 
+// assertLockHeldBy fails the test unless the one fleet lock row of runID
+// is held and names holder as its cell instance.
+func assertLockHeldBy(t *testing.T, db *sql.DB, runID uuid.UUID, holder string) {
+	t.Helper()
+	var state, instance string
+	if err := db.QueryRow(`SELECT state, cell_instance FROM varroa.fleet_locks WHERE run_id = $1`,
+		runID.String()).Scan(&state, &instance); err != nil {
+		t.Fatalf("read the fleet lock: %v", err)
+	}
+	if state != FleetLockStateHeld || instance != holder {
+		t.Fatalf("lock state = %q, cell_instance = %q, want held on %q", state, instance, holder)
+	}
+}
+
+// TestReplacementPodTakeOverPublishesNoLockNotification proves that the
+// lock move of the ingest takeover publishes no lock notification. The
+// move changes only the cell_instance of the lock row, and no reader
+// shows that column. The heartbeat that moves the run publishes its own
+// run notification through the same notifier, so the capture is live.
+func TestReplacementPodTakeOverPublishesNoLockNotification(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+	runID, intentKey := seedReplacedControllerRun(t, pool, db, 0)
+	seedReplacedPodLock(t, db, runID, time.Now().UTC())
+
+	notifier, sent, _ := newCaptureNotifier(t)
+	defer notifier.Close()
+	g := NewIngester(pool, nil, nil)
+	g.SetRunNotifier(notifier)
+
+	res := applyFromPod(t, g, runID, intentKey, KindRunHeartbeat, "cell-a", replacementPod,
+		map[string]any{"seq": 1})
+	if !res.AdoptedOwner {
+		t.Fatal("AdoptedOwner = false, want true")
+	}
+
+	if kinds := sent.kinds(); len(kinds) != 1 || kinds[0] != "run" {
+		t.Fatalf("published kinds = %v, want [run]: the lock move publishes no lock notification", kinds)
+	}
+	if got := sent.payload(0); got.RunID != runID.String() {
+		t.Fatalf("run notification names run %q, want %q", got.RunID, runID)
+	}
+	assertLockHeldBy(t, db, runID, replacementPod)
+}
+
 // TestReplacementPodCompletionReleasesTheFleetLock proves the completion
 // arm of the lock move. A run.completed of the replacement pod moves no
 // lock row: its owner write deletes every lock row of the run in the same
