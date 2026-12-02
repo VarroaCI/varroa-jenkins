@@ -73,6 +73,9 @@ type owedFinalizedMarker struct {
 	// oldest value first, so a marker owed later never goes ahead of a
 	// marker that a pass tried before it.
 	lastTry time.Time
+	// gap is true when the marker also carries the gateway-gap mark
+	// (finalizedMarker).
+	gap bool
 }
 
 // owedResend is one owed marker that a resend pass sends.
@@ -95,17 +98,21 @@ func (h *BusHandler) logStopping() bool {
 // reach the bus before the final STORED ack. A gateway restart loses the
 // record. The mite already released the final chunk, so the recorder's
 // finalizeStaleLogs sweep then finalizes the run from the stored final
-// index entry.
-func (h *BusHandler) oweFinalizedMarker(ns, name, runID, jobPath string) {
+// index entry. gap is the run's gateway-gap mark. A known marker keeps
+// a gap that it already holds.
+func (h *BusHandler) oweFinalizedMarker(ns, name, runID, jobPath string, gap bool) {
 	now := h.logClock()
 	h.logMarkerMu.Lock()
 	if h.logMarkersOwed == nil {
 		h.logMarkersOwed = make(map[string]*owedFinalizedMarker)
 	}
-	_, known := h.logMarkersOwed[runID]
+	m, known := h.logMarkersOwed[runID]
+	if known && gap {
+		m.gap = true
+	}
 	full := !known && len(h.logMarkersOwed) >= logMarkersOwedMax
 	if !known && !full {
-		h.logMarkersOwed[runID] = &owedFinalizedMarker{ns: ns, name: name, jobPath: jobPath, since: now, lastTry: now}
+		h.logMarkersOwed[runID] = &owedFinalizedMarker{ns: ns, name: name, jobPath: jobPath, since: now, lastTry: now, gap: gap}
 	}
 	h.logMarkerMu.Unlock()
 	if full {
@@ -153,7 +160,7 @@ func (h *BusHandler) resendOwedMarkers(ctx context.Context) {
 			m.lastTry = now
 		}
 		h.logMarkerMu.Unlock()
-		if !h.publishRunLogBestEffort(it.m.ns, it.m.name, it.runID, it.m.jobPath, map[string]interface{}{"finalized": true}) {
+		if !h.publishRunLogBestEffort(it.m.ns, it.m.name, it.runID, it.m.jobPath, finalizedMarker(it.m.gap)) {
 			failed++
 			if inARow++; inARow >= logMarkerResendFailuresMax {
 				ended = resendPassEndFailures

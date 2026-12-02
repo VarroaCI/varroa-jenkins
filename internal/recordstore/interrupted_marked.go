@@ -211,7 +211,7 @@ func endMarkedLostIntent(ctx context.Context, pool *pgxpool.Pool, c markedLostIn
 // opens (readMarkLogFinal). A nil logs reads no index.
 func endMarkedLostIntentAndPublish(ctx context.Context, pool *pgxpool.Pool, activityPub *activity.Publisher, logs LogRangeReader,
 	c markedLostIntent, reason string, markedBy, now time.Time, dashboardURL string) (bool, error) {
-	finalChunks := readMarkLogFinal(ctx, logs, c.candidate(), slog.Default())
+	facts := readMarkLogFinal(ctx, logs, c.candidate(), slog.Default())
 
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -260,7 +260,7 @@ func endMarkedLostIntentAndPublish(ctx context.Context, pool *pgxpool.Pool, acti
 	}
 
 	var out activityOutbox
-	changed, err := markInterruptedTx(ctx, tx, c.candidate(), reason, now, dashboardURL, finalChunks, &out)
+	changed, err := markInterruptedTx(ctx, tx, c.candidate(), reason, now, dashboardURL, facts, &out)
 	if err != nil || !changed {
 		return false, err
 	}

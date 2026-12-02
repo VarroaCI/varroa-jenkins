@@ -383,7 +383,7 @@ func TestFinalizeStaleLogsSkipsWhenHeartbeatRacesTheUpdate(t *testing.T) {
 		t.Fatalf("apply fresh run.log: %v", err)
 	}
 
-	changed, err := finalizeLogSummary(context.Background(), pool, candidate.runID, candidate.writerHeartbeatRaw, cutoff, 0)
+	changed, err := finalizeLogSummary(context.Background(), pool, candidate.runID, candidate.writerHeartbeatRaw, cutoff, storedLogFacts{})
 	if err != nil {
 		t.Fatalf("finalizeLogSummary: %v", err)
 	}
@@ -505,7 +505,7 @@ func TestFinalizeStaleLogsProtectsFallbackAnchorFromRace(t *testing.T) {
 		t.Fatalf("apply concurrent run.heartbeat: %v", err)
 	}
 
-	changed, err := finalizeLogSummary(context.Background(), pool, candidate.runID, candidate.writerHeartbeatRaw, cutoff, 0)
+	changed, err := finalizeLogSummary(context.Background(), pool, candidate.runID, candidate.writerHeartbeatRaw, cutoff, storedLogFacts{})
 	if err != nil {
 		t.Fatalf("finalizeLogSummary: %v", err)
 	}

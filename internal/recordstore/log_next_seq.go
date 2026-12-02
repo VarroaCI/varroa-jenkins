@@ -35,6 +35,9 @@ type storedLogIndexEntry struct {
 	Final bool `json:"final,omitempty"`
 	// Reserved marks a reservation line, which names no bytes.
 	Reserved bool `json:"reserved,omitempty"`
+	// Gap marks an entry that the gateway wrote after it marked the run
+	// gateway-gap. An entry with no field records no gap.
+	Gap bool `json:"gap,omitempty"`
 }
 
 // errLogIndexMalformed marks a stored log index that does not parse: a

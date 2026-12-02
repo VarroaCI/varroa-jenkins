@@ -100,10 +100,12 @@ type runInterruptCandidate struct {
 	// placement generation zero, so a controller with no cell role owns
 	// the run. A run with no intent answers false.
 	generationZero bool
-	// logFinalized is true when the candidate read found the run's log
-	// summary finalized. Such a run needs no index read before its mark.
-	// The marking write tests the stored field again.
-	logFinalized bool
+	// logLossFinalized is true when the candidate read found the run's log
+	// summary finalized, with incomplete true and a reason of
+	// logReasonLossRank or higher. A stored gap can change no field of
+	// such a summary, so its mark reads no index. A loss of that rank is
+	// never lowered, so the field stays true at write time.
+	logLossFinalized bool
 }
 
 // livenessBaseline is the moved and silent tests' anchor: the recorder's
@@ -299,7 +301,7 @@ func scanCandidates(rows pgx.Rows) ([]runInterruptCandidate, error) {
 		)
 		if err := rows.Scan(&c.runID, &c.createdAt, &c.cluster, &c.namespace, &c.cell, &c.tenant, &c.jobPath,
 			&c.status, &c.buildNumber, &actor, &c.params, &c.heartbeatReceivedAt, &c.acceptedAt, &owningInstance,
-			&meshRaw, &c.scmRevision, &c.scmURL, &c.generationZero, &c.logFinalized); err != nil {
+			&meshRaw, &c.scmRevision, &c.scmURL, &c.generationZero, &c.logLossFinalized); err != nil {
 			return nil, fmt.Errorf("scan interrupt candidate: %w", err)
 		}
 		c.mesh = decodeMeshRecord(meshRaw)
@@ -318,7 +320,7 @@ func scanCandidates(rows pgx.Rows) ([]runInterruptCandidate, error) {
 // ledger's cell_instance when an intent exists, else the accepted
 // trigger's own accepted_instance payload value: a QUEUED run can hold
 // no intent yet.
-const candidatesQuery = `
+var candidatesQuery = `
 	SELECT r.run_id, r.created_at, r.cluster, r.namespace, r.cell, r.tenant, r.job_path,
 	       r.status, r.build_number, r.actor, r.params, r.heartbeat_received_at,
 	       (r.payload->>'accepted_at')::timestamptz,
@@ -327,7 +329,7 @@ const candidatesQuery = `
 	       COALESCE(r.scm_revision, ''),
 	       COALESCE(NULLIF(r.payload->'run.source'->>'scm_url', ''), r.payload->'run.started'->'payload'->>'scm_url', ''),
 	       COALESCE(ri.placement_generation = 0, false),
-	       COALESCE(r.payload->'log_summary'->>'finalized' = 'true', false)
+	       COALESCE(r.payload->'log_summary'->>'finalized' = 'true' AND ` + logReasonLossKeptOn("r.payload") + `, false)
 	FROM varroa.runs r
 	LEFT JOIN varroa.run_intents ri ON ri.run_id = r.run_id
 	WHERE r.status IN ('QUEUED', 'RUNNING')`
@@ -400,7 +402,7 @@ func markInterrupted(ctx context.Context, pool *pgxpool.Pool, run runInterruptCa
 // opens (readMarkLogFinal). A nil logs reads no index.
 func markInterruptedAndPublish(ctx context.Context, pool *pgxpool.Pool, activityPub *activity.Publisher, logs LogRangeReader,
 	run runInterruptCandidate, reason string, now time.Time, dashboardURL string) (bool, error) {
-	finalChunks := readMarkLogFinal(ctx, logs, run, slog.Default())
+	facts := readMarkLogFinal(ctx, logs, run, slog.Default())
 
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -409,7 +411,7 @@ func markInterruptedAndPublish(ctx context.Context, pool *pgxpool.Pool, activity
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var out activityOutbox
-	changed, err := markInterruptedTx(ctx, tx, run, reason, now, dashboardURL, finalChunks, &out)
+	changed, err := markInterruptedTx(ctx, tx, run, reason, now, dashboardURL, facts, &out)
 	if err != nil || !changed {
 		return false, err
 	}
@@ -441,15 +443,20 @@ func markInterruptedAndPublish(ctx context.Context, pool *pgxpool.Pool, activity
 // Every mark finalizes the run's log summary, because the run's cell sends
 // no more chunks. The stored field log_summary.finalized decides first, at
 // write time. A summary that reports it true keeps every field: its writer
-// already stored what it knows about the log. Otherwise finalChunks
-// decides. It is the chunk count that the final entry of the stored log
-// index proves (readMarkLogFinal), or 0. Above 0, the write sets finalized
-// true and chunk_count with no incomplete mark, as the log-finalization
-// sweep does (logFinalEntryMarkSQL). At 0, an existing summary gets the
-// not-finalized mark (logNotFinalizedMarkSQL), and a run with no summary
-// gets the reason no-summary.
+// already stored what it knows about the log. Otherwise facts decides. It
+// holds what the stored log index proves (readMarkLogFinal). Its
+// finalChunks is the chunk count that the final entry proves, or 0. Above
+// 0, the write sets finalized true and chunk_count with no incomplete mark,
+// as the log-finalization sweep does (logFinalEntryMarkSQL). At 0, an
+// existing summary gets the not-finalized mark (logNotFinalizedMarkSQL),
+// and a run with no summary gets the reason no-summary. When facts.gap is
+// true, the write then merges the gateway-gap mark of the sweep
+// (logGatewayGapMarkSQL) into every one of these summaries, a finalized one
+// too. A moved writer can store gap entries above a final entry after a
+// marker finalized the summary, and the one publish of that gap can be
+// lost.
 func markInterruptedTx(ctx context.Context, tx pgx.Tx, run runInterruptCandidate, reason string, now time.Time,
-	dashboardURL string, finalChunks int64, out *activityOutbox) (bool, error) {
+	dashboardURL string, facts storedLogFacts, out *activityOutbox) (bool, error) {
 	detail := ""
 	if reason == ReasonCellRolled {
 		var err error
@@ -468,7 +475,7 @@ func markInterruptedTx(ctx context.Context, tx pgx.Tx, run runInterruptCandidate
 		               || CASE WHEN $6::text = '' THEN '{}'::jsonb
 		                       ELSE jsonb_build_object('interrupted_detail', $6::text) END)
 		        || jsonb_build_object('log_summary',
-		             CASE
+		             (CASE
 		                 WHEN payload->'log_summary'->>'finalized' = 'true'
 		                 THEN payload->'log_summary'
 		                 WHEN $7::bigint > 0
@@ -476,7 +483,7 @@ func markInterruptedTx(ctx context.Context, tx pgx.Tx, run runInterruptCandidate
 		                 WHEN payload->'log_summary' IS NOT NULL
 		                 THEN payload->'log_summary' || `+logNotFinalizedMarkSQL+`
 		                 ELSE '{"finalized": true, "incomplete": true, "incomplete_reason": "no-summary"}'::jsonb
-		             END)
+		             END) || `+logGatewayGapMarkSQL("$8")+`)
 		WHERE run_id = $1 AND status = $4
 		  AND (
 		    jsonb_typeof(payload->'mesh'->'resume') IS DISTINCT FROM 'object'
@@ -490,7 +497,7 @@ func markInterruptedTx(ctx context.Context, tx pgx.Tx, run runInterruptCandidate
 		  AND ($3::text <> '`+ReasonHeartbeatLost+`'
 		       OR heartbeat_received_at IS NULL
 		       OR heartbeat_received_at <= $5)
-	`, run.runID, now, reason, run.status, now.Add(-liveOwnerSilentWindow), detail, finalChunks)
+	`, run.runID, now, reason, run.status, now.Add(-liveOwnerSilentWindow), detail, facts.finalChunks, facts.gap)
 	if err != nil {
 		return false, fmt.Errorf("mark run interrupted: %w", err)
 	}
@@ -541,27 +548,29 @@ func markInterruptedTx(ctx context.Context, tx pgx.Tx, run runInterruptCandidate
 const markLogIndexReadTimeout = 2 * time.Second
 
 // readMarkLogFinal reads the stored log index of a run that a mark is about
-// to end, and answers the chunk count that its final entry proves
-// (storedLogFinal), or 0. It runs before the marking transaction opens, so
-// no blob read holds a transaction open. It reads nothing and answers 0 for
-// a nil logs, and for a candidate whose log summary the candidate read found
-// finalized: the marking write keeps such a summary. A read that fails or
-// runs longer than markLogIndexReadTimeout answers 0 and logs one warning.
-// The mark then writes its incomplete mark, so the read never stops the
-// mark.
-func readMarkLogFinal(ctx context.Context, logs LogRangeReader, run runInterruptCandidate, logger *slog.Logger) int64 {
-	if logs == nil || run.logFinalized {
-		return 0
+// to end, and answers what it proves (storedLogFinal): the chunk count of
+// its final entry, and its gap. It runs before the marking transaction
+// opens, so no blob read holds a transaction open. It also reads the index
+// of a candidate whose summary is finalized, because a stored gap applies
+// to such a summary. It reads nothing and answers no fact for a nil logs,
+// and for a candidate whose finalized summary already records a loss
+// (runInterruptCandidate.logLossFinalized). A read that fails or runs
+// longer than markLogIndexReadTimeout answers no fact and logs one
+// warning. The mark then writes its incomplete mark to a summary that is
+// not finalized, so the read never stops the mark.
+func readMarkLogFinal(ctx context.Context, logs LogRangeReader, run runInterruptCandidate, logger *slog.Logger) storedLogFacts {
+	if logs == nil || run.logLossFinalized {
+		return storedLogFacts{}
 	}
 	readCtx, cancel := context.WithTimeout(ctx, markLogIndexReadTimeout)
 	defer cancel()
-	finalChunks, _, err := storedLogFinal(readCtx, logs, run.runID.String())
+	facts, _, err := storedLogFinal(readCtx, logs, run.runID.String())
 	if err != nil {
 		logger.Warn("interrupted mark: the stored log index read failed; the mark writes the incomplete log mark",
 			"run_id", run.runID, "error", err)
-		return 0
+		return storedLogFacts{}
 	}
-	return finalChunks
+	return facts
 }
 
 // interruptedActivityMessage renders the build.interrupted activity

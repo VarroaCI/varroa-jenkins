@@ -103,9 +103,17 @@ The record keeps the most precise reason: a plugin token, then `rejected` or `ga
 the last three tokens. Inside one rank, the first reason stays. A complete log clears only those
 three.
 
+A moved build can lose lines of a lost cell and leave no hole in the log. The gateway then
+writes `gap` true on each later entry of the stored log index, and its finalized marker reports
+`gateway-gap`. A gap that the gateway finds after the final chunk gets an entry only when a
+later chunk lands above the final chunk. One message reports that gap to the record, because the
+marker already went out. The log stream reads the gap from the index. An interrupted mark reads it
+too, but the sweep never reads a finalized log.
+
 The recorder's sweep reads the stored log index of each ended run that the gateway did not
 finalize. When the index holds the final chunk, the sweep finalizes the log and adds no reason.
-When the blob store does not answer, the sweep marks no run and tries again in the next round.
+An entry with `gap` true adds `gateway-gap`. When the blob store does not answer, the sweep marks
+no run and tries again in the next round.
 When the store answers but the index of one run cannot be read, the sweep tries that run again in
 each round. It marks the run `not-finalized` only when a read still fails 24 hours after the first
 failure. The sweep keeps the time of the first failure across a pause in its reads. After a pause of
@@ -113,11 +121,13 @@ failure. The sweep keeps the time of the first failure across a pause in its rea
 read them gets the same 24 hours.
 
 An interrupted mark finalizes the log of the run it ends, because the lost cell sends no more
-chunks. A log that the gateway already finalized keeps its state, with no reason. For any other
-log, the recorder reads the stored log index before the mark. When the index holds the final chunk,
+chunks. A log that the gateway already finalized keeps its state, with no reason, unless an entry
+of the stored log index has `gap` true. That entry adds `gateway-gap`. For any other log, the
+recorder reads the stored log index before the mark. When the index holds the final chunk,
 the mark finalizes the log and adds no reason. Otherwise the mark adds `not-finalized`, or
-`no-summary` when the run record holds no log summary. A read that fails or takes longer than two
-seconds gets the same reason, and the mark still ends the run.
+`no-summary` when the run record holds no log summary. An entry with `gap` true adds
+`gateway-gap`, as in the sweep. A read that fails or takes longer than two seconds gets
+`not-finalized` or `no-summary`, and the mark still ends the run.
 
 ## Agent-namespace egress
 

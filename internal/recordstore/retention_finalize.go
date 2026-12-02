@@ -106,7 +106,9 @@ const finalizeProbeRunID = "00000000-0000-0000-0000-000000000000"
 // through logs. When the index holds the final entry, it sets finalized
 // true with no incomplete mark, as the gateway's own marker does.
 // Otherwise it sets finalized true and incomplete true with reason
-// "not-finalized" unless the summary already holds a reason. It creates
+// "not-finalized" unless the summary already holds a reason. When an
+// entry carries gap true, it also writes the gateway-gap mark, as the
+// marker of such a run does. It creates
 // the summary when absent. It never lowers a finalized that is already
 // true, and it skips a run whose Liveness call errors. It returns how
 // many runs the guarded update actually changed, so a concurrent write
@@ -212,7 +214,7 @@ func finalizeCandidateLog(ctx context.Context, db maintDB, logs LogRangeReader, 
 		return false, true, nil
 	}
 
-	finalChunks, found, readErr := storedLogFinal(ctx, logs, c.runID)
+	facts, found, readErr := storedLogFinal(ctx, logs, c.runID)
 	switch {
 	case readErr == nil:
 		if found && !deferred {
@@ -226,9 +228,9 @@ func finalizeCandidateLog(ctx context.Context, db maintDB, logs LogRangeReader, 
 	case now.Sub(time.UnixMilli(*c.indexReadFailedUnixMs)) < finalizeIndexGiveUpAge:
 		return false, false, nil
 	default:
-		finalChunks = 0
+		facts = storedLogFacts{}
 	}
-	changed, err = finalizeLogSummary(ctx, db, c.runID, c.writerHeartbeatRaw, cutoff, finalChunks)
+	changed, err = finalizeLogSummary(ctx, db, c.runID, c.writerHeartbeatRaw, cutoff, facts)
 	return changed, false, err
 }
 
@@ -259,39 +261,51 @@ func blobTierAnswers(ctx context.Context, logs LogRangeReader) bool {
 	return true
 }
 
-// storedLogFinal reads the stored log index of runID. finalChunks is one
-// above the sequence of the highest entry with final true, and 0 when no
-// entry carries it. found reports whether an index is stored at all. The
+// storedLogFacts is what the stored log index of a run proves to the
+// log-finalization sweep and to the interrupted-run marking.
+type storedLogFacts struct {
+	// finalChunks is one above the sequence of the highest entry with
+	// final true, and 0 when no entry carries it.
+	finalChunks int64
+	// gap is true when an entry carries gap true. The gateway lost lines
+	// of a moved writer before it wrote that entry, and such a loss
+	// leaves no hole in the index.
+	gap bool
+}
+
+// storedLogFinal reads the stored log index of runID and answers its
+// storedLogFacts. found reports whether an index is stored at all. The
 // gateway writes a final entry only after every lower entry, and its own
 // restart recovery reads that entry as a finished log. An index that
-// does not parse holds no final entry that a reader can use. A nil logs
-// holds no index. It reads no dropped count, because only the plugin
-// reports plugin-drop.
-func storedLogFinal(ctx context.Context, logs LogRangeReader, runID string) (finalChunks int64, found bool, err error) {
+// does not parse holds no fact that a reader can use. A nil logs holds
+// no index. It reads no dropped count, because only the plugin reports
+// plugin-drop.
+func storedLogFinal(ctx context.Context, logs LogRangeReader, runID string) (facts storedLogFacts, found bool, err error) {
 	if logs == nil {
-		return 0, false, nil
+		return storedLogFacts{}, false, nil
 	}
 	r, err := logs.NewRangeReader(ctx, blob.LogIndexKey(runID), 0, -1)
 	if errors.Is(err, blob.ErrObjectNotFound) {
-		return 0, false, nil
+		return storedLogFacts{}, false, nil
 	}
 	if err != nil {
-		return 0, false, fmt.Errorf("read log index: %w", err)
+		return storedLogFacts{}, false, fmt.Errorf("read log index: %w", err)
 	}
 	defer func() { _ = r.Close() }()
 	entries, err := parseStoredLogIndex(r)
 	if errors.Is(err, errLogIndexMalformed) {
-		return 0, true, nil
+		return storedLogFacts{}, true, nil
 	}
 	if err != nil {
-		return 0, false, err
+		return storedLogFacts{}, false, err
 	}
 	for _, e := range entries {
-		if e.Final && e.Seq+1 > finalChunks {
-			finalChunks = e.Seq + 1
+		if e.Final && e.Seq+1 > facts.finalChunks {
+			facts.finalChunks = e.Seq + 1
 		}
+		facts.gap = facts.gap || e.Gap
 	}
-	return finalChunks, true, nil
+	return facts, true, nil
 }
 
 // selectFinalizeCandidates reads up to retentionBatchSize runs whose log
@@ -419,16 +433,31 @@ func logFinalEntryMarkSQL(chunkCount string) string {
 				         THEN jsonb_build_object('chunk_count', ` + chunkCount + `::bigint) ELSE '{}'::jsonb END)`
 }
 
+// logGatewayGapMarkSQL returns the jsonb that a writer merges after its
+// finalize mark. gap names the SQL parameter that holds storedLogFacts.gap.
+// When it is true, the merge sets incomplete true and writes the reason
+// gateway-gap only when the summary holds no reason of the same or a
+// higher rank. When it is false, the merge adds nothing. The
+// log-finalization sweep and the interrupted-run marking both use it.
+func logGatewayGapMarkSQL(gap string) string {
+	return `(CASE WHEN ` + gap + `::boolean
+				     THEN '{"incomplete": true, "incomplete_reason": "` + logReasonGatewayGap + `"}'::jsonb
+				          || ` + logReasonKeepSQL(`payload->'log_summary'->>'incomplete_reason'`, `'`+logReasonGatewayGap+`'`) + `
+				     ELSE '{}'::jsonb END)`
+}
+
 // finalizeLogSummary creates runs.payload.log_summary when absent, then
-// sets finalized true. When finalChunks is above 0, the stored index
-// holds the final entry, so it adds no incomplete mark, as the gateway's
-// own marker does. It also writes chunk_count as finalChunks when the
-// summary holds no chunk_count, so a log manifest checks each chunk that
-// the index names. Otherwise it also sets incomplete true. It writes the
-// reason "not-finalized" only when the summary holds no reason, because a
-// stored reason names a more precise cause or arrived first in the same
-// rank. It removes indexReadFailedKey in the same write. It reports
-// whether the guarded update actually changed the row.
+// sets finalized true. When facts.finalChunks is above 0, the stored
+// index holds the final entry, so it adds no incomplete mark of its own,
+// as the gateway's own marker does. It also writes chunk_count as
+// facts.finalChunks when the summary holds no chunk_count, so a log
+// manifest checks each chunk that the index names. Otherwise it also sets
+// incomplete true. It writes the reason "not-finalized" only when the
+// summary holds no reason, because a stored reason names a more precise
+// cause or arrived first in the same rank. When facts.gap is true, it
+// then merges the gateway-gap mark (logGatewayGapMarkSQL), with or
+// without a final entry. It removes indexReadFailedKey in the same
+// write. It reports whether the guarded update actually changed the row.
 //
 // The WHERE guard repeats the monotonic finalized check at write time,
 // so a concurrent writer that finalized the run between the select and
@@ -442,13 +471,16 @@ func logFinalEntryMarkSQL(chunkCount string) string {
 // the row, even though the writer heartbeat guard alone would not catch
 // that change.
 func finalizeLogSummary(ctx context.Context, db maintDB, runID string, writerHeartbeatRaw *string, cutoff time.Time,
-	finalChunks int64) (bool, error) {
+	facts storedLogFacts) (bool, error) {
 	args := []any{runID, writerHeartbeatRaw, cutoff}
 	mark := logNotFinalizedMarkSQL
-	if finalChunks > 0 {
-		args = append(args, finalChunks)
-		mark = logFinalEntryMarkSQL("$4")
+	if facts.finalChunks > 0 {
+		args = append(args, facts.finalChunks)
+		mark = logFinalEntryMarkSQL(fmt.Sprintf("$%d", len(args)))
 	}
+	args = append(args, facts.gap)
+	mark += `
+				|| ` + logGatewayGapMarkSQL(fmt.Sprintf("$%d", len(args)))
 	tag, err := db.Exec(ctx, `
 		UPDATE varroa.runs
 		SET payload = (COALESCE(payload, '{}'::jsonb) - '`+indexReadFailedKey+`') || jsonb_build_object(
