@@ -127,6 +127,7 @@ controller's current pod. The first heartbeat, stage, or completion from the new
 The move also gives the run's fleet locks to the new pod. The gateway accepts the new pod's log and
 completion facts at once. Before that announcement, the gateway and the recorder hold the new pod's
 log and completion for at most one minute. An event from the replaced pod changes nothing after the move.
+The announcement can come later, for example after an operator outage. The build record can then lack part of the log, the stages, the tests, and the artifacts.
 
 A pod read of the replaced pod does not end such a build. Only `no-heartbeat`, after fifteen
 minutes with no live pod, and `heartbeat-lost` end it. The same read does not finalize its log.

@@ -301,6 +301,31 @@ func TestOnStreamBuildEventCompletedFromAnUnannouncedPodKeepsItsFacts(t *testing
 	}
 }
 
+// TestOnStreamBuildEventCompletedAfterTheAnnounceWaitIsWithheld pins the
+// bound of the gateway wait. A COMPLETED event that arrives after
+// ownerAnnounceWait has passed gets a mismatch, so the group keeps only
+// the completion. The recorder clock is separate and does not reach here.
+func TestOnStreamBuildEventCompletedAfterTheAnnounceWaitIsWithheld(t *testing.T) {
+	h, _, ledger := newReplacementPodHandler(t)
+	ledger.announcePod("inst-old")
+	runID := newTestRunID()
+
+	h.ownerCache.mu.Lock()
+	h.ownerCache.announceWaits[runID] = time.Now().Add(-2 * ownerAnnounceWait)
+	h.ownerCache.mu.Unlock()
+
+	if err := h.OnStreamBuildEvent("cell2", "ns1", "inst-new", 0, fullCompletedBuildEvent(runID)); err != nil {
+		t.Fatalf("OnStreamBuildEvent: %v", err)
+	}
+
+	if got := queuedKinds(t, h); fmt.Sprint(got) != fmt.Sprint([]string{kindRunCompleted}) {
+		t.Fatalf("group = %v, want only %s after the wait", got, kindRunCompleted)
+	}
+	if _, exists := h.lookupRunState(runID); exists {
+		t.Fatal("expected no run state after the wait: the sender is not the owner")
+	}
+}
+
 // TestOwnerAnnounceWaitClock proves the clock of the wait. The first
 // not-ready answer of a run starts it. An answer inside ownerAnnounceWait
 // waits, and an answer past it does not. A clock past ownerAnnounceRetain

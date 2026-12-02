@@ -1691,6 +1691,11 @@ func (h *BusHandler) OnStreamBuildEvent(name, ns, cellInstance string, connToken
 // On a cell run, a stale cell's group in a ledger outage therefore writes
 // only its foreign completion and the gateway's log facts.
 //
+// Past ownerAnnounceWait, a not-ready answer counts as a mismatch, and
+// the group loses its sender facts. The recorder counts its own wait
+// from the first delivery of each envelope. An announce inside that wait
+// then gives an owner completion with none of those facts.
+//
 // A failed request, a check in the owner lookup pause, and a check whose
 // two reads a change to the entry overtook set no deadline, also on a
 // cached match. Such a match can name a stale cell. Its deadline would

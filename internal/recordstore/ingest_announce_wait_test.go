@@ -202,6 +202,49 @@ func TestEventsThatDoNotWaitForTheAnnounce(t *testing.T) {
 	})
 }
 
+// TestAnUnlistedEarlierPodWaitsThenTakesTheForeignRule pins the limit of
+// awaitingAnnounceSQL. The placement row names the new pod and lists no
+// dead instance, so a late event of the earlier pod waits like a new pod
+// event. After the wait the earlier pod takes the foreign rule.
+func TestAnUnlistedEarlierPodWaitsThenTakesTheForeignRule(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+	runID, intentKey := seedReplacedControllerRun(t, pool, db, 0)
+	g := NewIngester(pool, nil, nil)
+	applyFromPod(t, g, runID, intentKey, KindRunHeartbeat, "cell-a", replacementPod, map[string]any{"seq": 1})
+	if owner := intentOwnerOf(t, db, runID); owner != replacementPod {
+		t.Fatalf("intent owner = %q, want %q", owner, replacementPod)
+	}
+
+	_, err := applyDeliveryFromPod(t, g, runID, intentKey, KindRunCompleted, replacedPod,
+		RunCompletedPayload{Result: strPtr("FAILURE")})
+	if !errors.Is(err, ErrAwaitingAnnounce) {
+		t.Fatalf("late completion before the wait ends: err %v, want ErrAwaitingAnnounce", err)
+	}
+	if s := readReplacementRunState(t, db, runID); s.status != StatusRunning || s.foreignCompletion {
+		t.Fatalf("run = %+v, want RUNNING with no foreign completion yet", s)
+	}
+
+	// The 13th delivery is past the wait, so the gate of announceWaitOpen is off.
+	env := newTestEnvelope(t, runID, intentKey, KindRunCompleted, RunCompletedPayload{Result: strPtr("FAILURE")})
+	env.Cell = "cell-a"
+	env.CellInstance = replacedPod
+	res, err := g.ApplyDelivery(context.Background(), env, announceWaitOpen(testDeliveryMsg(13)))
+	if err != nil {
+		t.Fatalf("13th delivery: %v, want a foreign completion with no wait", err)
+	}
+	if res.CompletedOwner {
+		t.Fatalf("result = %+v, want a foreign completion", res)
+	}
+	if s := readReplacementRunState(t, db, runID); s.status != StatusRunning || !s.foreignCompletion || s.ownerCompletion {
+		t.Fatalf("run = %+v, want RUNNING with a foreign completion and no owner completion", s)
+	}
+	if owner := intentOwnerOf(t, db, runID); owner != replacementPod {
+		t.Fatalf("intent owner = %q, want %q", owner, replacementPod)
+	}
+}
+
 // testDeliveryMsg returns a bound JetStream message whose metadata names
 // delivered as its delivery count.
 func testDeliveryMsg(delivered uint64) *nats.Msg {

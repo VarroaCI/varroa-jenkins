@@ -31,6 +31,11 @@ const (
 // consumer on stream, with explicit acknowledgement, AckWait 30s, and
 // MaxDeliver -1. Every replica calls this with the same durable name,
 // which is JetStream's queue-group equivalent for pull consumers.
+//
+// It sets no MaxAckPending, so the server default of 1000 applies. A
+// message that waits after NakWithDelay holds one of these slots. At the
+// bound the server delivers no new message to any replica, so the events
+// of every tenant wait in the stream until a slot frees.
 func EnsureIngestConsumer(conn *bus.Conn, stream string) error {
 	return conn.EnsureConsumer(stream, RecorderConsumerName, &nats.ConsumerConfig{
 		Durable:    RecorderConsumerName,
