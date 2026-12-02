@@ -646,8 +646,11 @@ type presenceCAS interface {
 // this connection that the bus accepted, or zero. A record of a newer epoch
 // answers presenceNewer and stays in place. A missing or deleted key is
 // created again. After a conflict, the record is read again at most
-// presenceCASReads times, so one call costs at most five bus operations. On
-// the healthy path the first Update succeeds, at the cost of one Put.
+// presenceCASReads times, so one call makes at most five KV calls. A create
+// on a deleted key sends three JetStream requests, so one call sends at most
+// nine. No KV call takes a context, and each request waits at most the
+// nats.go default of 5 s. On the healthy path the first Update succeeds, at
+// the cost of one Put.
 func casPresence(store presenceCAS, kvKey string, data []byte, ep int64, lastRev uint64) (uint64, presenceOutcome, error) {
 	if lastRev > 0 {
 		rev, err := store.Update(kvKey, data, lastRev)
