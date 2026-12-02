@@ -2116,25 +2116,6 @@ func (r *Reconciler) WakeControllerAction(ctx context.Context, namespace, name s
 	return nil
 }
 
-// Hibernate parks the controller on the cluster of this operator. The cluster
-// argument is ignored, because an operator acts only on its own cluster. It
-// returns ErrControllerStopped for a Stopped controller. The bus responder calls
-// HibernateController directly, not this method.
-func (r *Reconciler) Hibernate(ctx context.Context, cluster, namespace, name string) error {
-	_ = cluster
-	return r.HibernateController(ctx, namespace, name)
-}
-
-// Wake clears the hibernation of the controller on the cluster of this operator
-// and asks the owning replica to reconcile it. The cluster argument is ignored,
-// because an operator acts only on its own cluster. It returns
-// ErrControllerStopped for a Stopped controller. The bus responder calls
-// WakeControllerAction directly, not this method.
-func (r *Reconciler) Wake(ctx context.Context, cluster, namespace, name string) error {
-	_ = cluster
-	return r.WakeControllerAction(ctx, namespace, name)
-}
-
 // Reprovision forces the next reconcile of the controller to re-push the full
 // desired state to the mite, bypassing the convergence short-circuit. It always
 // stamps the force-reprovision annotation (the annotation update IS the wake);
