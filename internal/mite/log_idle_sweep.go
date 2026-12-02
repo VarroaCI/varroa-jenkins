@@ -297,8 +297,8 @@ func (h *BusHandler) dropRunStateLocked(runID string, st *runLogState) {
 // log is not finished gets a rejected tombstone, so each later chunk gets
 // REJECTED{finalize-deadline}, the answer that the owner lookup gives
 // once the deadline passed. A later COMPLETED event creates no state.
-// The tombstone keeps the state's own incompleteness, which this
-// gateway already published when it set it.
+// The tombstone keeps the state's own incompleteness. This gateway
+// published it when it set it, or read it from the stored index.
 //
 // Each sequence held pending above a hole gets REJECTED{finalize-
 // deadline}, so its writer releases its copy. The sweep publishes

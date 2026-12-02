@@ -1303,13 +1303,12 @@ func (h *BusHandler) checkOldWriterPart(ctx context.Context, runID, ns, name str
 	newGap := !st.incomplete || st.incompleteReason != logReasonGatewayGap
 	st.incomplete = true
 	st.incompleteReason = logReasonGatewayGap
+	final := st.finalDurable
 	st.mu.Unlock()
 	if newGap {
 		h.log().Warn("moved writer sent a chunk on a part of the old writer, its lines are lost",
 			"run_id", runID, "seq", chunk.Seq)
-		h.publishRunLogBestEffort(ns, name, runID, st.jobPath, map[string]interface{}{
-			"incomplete": true, "incomplete_reason": logReasonGatewayGap,
-		})
+		h.publishGatewayGap(ns, name, runID, st.jobPath, final)
 	}
 	return appendDone, true
 }
@@ -1775,6 +1774,7 @@ func (h *BusHandler) adoptWriter(ctx context.Context, runID, ns, name string, st
 	st.writer = writer
 	st.adoptedThrough = st.ackSeq
 	st.ns, st.name = ns, name
+	final := st.finalDurable
 	if dropped > 0 || blanked > 0 {
 		st.incomplete = true
 		st.incompleteReason = logReasonGatewayGap
@@ -1784,9 +1784,7 @@ func (h *BusHandler) adoptWriter(ctx context.Context, runID, ns, name string, st
 	if dropped > 0 || blanked > 0 {
 		h.log().Warn("run moved to another cell, dropping the old cell's log parts above a hole",
 			"run_id", runID, "writer", writer, "dropped", dropped, "blanked", blanked)
-		h.publishRunLogBestEffort(ns, name, runID, st.jobPath, map[string]interface{}{
-			"incomplete": true, "incomplete_reason": logReasonGatewayGap,
-		})
+		h.publishGatewayGap(ns, name, runID, st.jobPath, final)
 	}
 	return true, appendDone
 }
@@ -2057,16 +2055,32 @@ func (h *BusHandler) replaceStalePart(ctx context.Context, runID, ns, name strin
 }
 
 // markGatewayGap marks the run gateway-gap, logs msg, and publishes the
-// incomplete marker.
+// gap mark (publishGatewayGap).
 func (h *BusHandler) markGatewayGap(ns, name, runID string, st *runLogState, msg string, seq int64) {
 	st.mu.Lock()
 	st.incomplete = true
 	st.incompleteReason = logReasonGatewayGap
+	final := st.finalDurable
 	st.mu.Unlock()
 	h.log().Warn(msg, "run_id", runID, "seq", seq)
-	h.publishRunLogBestEffort(ns, name, runID, st.jobPath, map[string]interface{}{
+	h.publishGatewayGap(ns, name, runID, st.jobPath, final)
+}
+
+// publishGatewayGap publishes the gateway-gap mark of runID once.
+// finalDurable is true when the run's final index entry was durable at
+// the mark. The finalized marker of such a run already went out, and no
+// later entry need come, so a failed publish owes the finalized marker
+// with the gap (oweFinalizedMarker). The idle sweep's resend pass sends
+// it. A run with no durable final entry owes nothing: its later entries
+// store the gap, and its finalized marker carries it. The call makes one
+// bus publish and no store call.
+func (h *BusHandler) publishGatewayGap(ns, name, runID, jobPath string, finalDurable bool) {
+	if h.publishRunLogBestEffort(ns, name, runID, jobPath, map[string]interface{}{
 		"incomplete": true, "incomplete_reason": logReasonGatewayGap,
-	})
+	}) || !finalDurable {
+		return
+	}
+	h.oweFinalizedMarker(ns, name, runID, jobPath, true)
 }
 
 // confirmOwner reads the run's owner from the ledger again, past the
@@ -2412,7 +2426,9 @@ func (h *BusHandler) abandonRun(runID string, st *runLogState) {
 	// A mark from an owner read does not show that this replica wrote the
 	// log, and a state that queued no chunk does not show it either. Only
 	// the store knows whether another replica finished it, so the run keeps
-	// the incompleteness this gateway already published.
+	// the incompleteness that it holds. This gateway published a mark that
+	// it set itself. A gap that keepStoredGap or recoverRunState set comes
+	// from the stored index, and the recorder reads it there.
 	quiet := st.ownerReadTerminal || !st.chunkQueued
 	if !quiet {
 		st.incomplete = true

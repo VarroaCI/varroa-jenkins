@@ -672,3 +672,54 @@ func TestOwedMarkerResendPassWritesOneSummaryLine(t *testing.T) {
 		t.Fatalf("a failed pass wrote %d lines, want two publish failures and one warning summary:\n%s", len(lines), logs.String())
 	}
 }
+
+// gainGapPublisher runs hook once, during the first publish of a finalized
+// marker, before that publish goes out. It lets a test change the owed
+// marker while a resend pass publishes it.
+type gainGapPublisher struct {
+	*fakePublisher
+	hook func()
+}
+
+func (g *gainGapPublisher) PublishJetStream(subject string, data []byte) (*nats.PubAck, error) {
+	var env ingestEnvelope
+	_ = json.Unmarshal(data, &env)
+	if v, _ := env.Payload["finalized"].(bool); v && g.hook != nil {
+		hook := g.hook
+		g.hook = nil
+		hook()
+	}
+	return g.fakePublisher.PublishJetStream(subject, data)
+}
+
+// TestOwedMarkerThatGainsAGapDuringItsPublishStaysOwed pins that a marker
+// which gains its gap while a resend pass publishes it stays owed. The
+// pass sent the marker without the gap, so the next pass must send it
+// with the gap.
+func TestOwedMarkerThatGainsAGapDuringItsPublishStaysOwed(t *testing.T) {
+	h, _, pub := newIdleSweepTestHandler(t, newFakeOwnerRequester(), &recordingSender{}, newTestLogStore(t))
+	runID := newTestRunID()
+	gp := &gainGapPublisher{fakePublisher: pub}
+	h.publisher = gp
+	gp.hook = func() {
+		h.oweFinalizedMarker("ns1", "cell1", runID, "tenant-a/build", true)
+	}
+
+	h.oweFinalizedMarker("ns1", "cell1", runID, "tenant-a/build", false)
+	h.resendOwedMarkers(context.Background())
+	if n := owedMarkerCount(h); n != 1 {
+		t.Fatalf("owed markers after the first pass = %d, want 1: the marker gained its gap", n)
+	}
+	if pub.publishedCount() != 1 {
+		t.Fatalf("published %d envelopes in the first pass, want 1", pub.publishedCount())
+	}
+	if got := pub.envelopeAt(0).Payload; len(got) != 1 || got["finalized"] != true {
+		t.Fatalf("first pass sent %v, want only finalized true: the gap came during the publish", got)
+	}
+
+	h.resendOwedMarkers(context.Background())
+	if n := owedMarkerCount(h); n != 0 {
+		t.Fatalf("owed markers after the second pass = %d, want 0", n)
+	}
+	assertMarkerCarriesTheGap(t, lastFinalizedMarker(t, pub, runID))
+}

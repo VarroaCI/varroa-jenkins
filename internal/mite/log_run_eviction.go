@@ -415,8 +415,9 @@ func (h *BusHandler) tombstoneAwaitsCompare(runID string) bool {
 }
 
 // markTombstoneGap marks a finalized run's tombstone gateway-gap and
-// publishes the incomplete marker, once per run. A tombstone that is
-// already gateway-gap, or that expired, publishes nothing.
+// publishes the gap once per run (publishGatewayGap). A refused publish
+// is owed, because the tombstone's final entry is durable. A tombstone
+// that is already gateway-gap, or that expired, publishes nothing.
 func (h *BusHandler) markTombstoneGap(c movedWriterCompare) {
 	h.logMu.Lock()
 	t, ok := h.tombstonesLocked().get(c.runID, time.Now())
@@ -431,7 +432,5 @@ func (h *BusHandler) markTombstoneGap(c movedWriterCompare) {
 	}
 	h.log().Warn("moved writer sent a chunk on a part of the old writer, its lines are lost",
 		"run_id", c.runID, "controller", c.ns+"/"+c.name, "seq", c.seq)
-	h.publishRunLogBestEffort(c.ns, c.name, c.runID, c.jobPath, map[string]interface{}{
-		"incomplete": true, "incomplete_reason": logReasonGatewayGap,
-	})
+	h.publishGatewayGap(c.ns, c.name, c.runID, c.jobPath, t.finalDurable)
 }

@@ -61,8 +61,9 @@ const (
 )
 
 // owedFinalizedMarker is a finalized marker that did not reach the bus
-// before the final STORED ack. The final index entry is durable, so the
-// marker repeats a fact that the store holds.
+// before the final STORED ack, or it carries a gap that the gateway
+// marked after the final entry (publishGatewayGap). The final index entry
+// is durable, so the marker repeats a fact that the store holds.
 type owedFinalizedMarker struct {
 	ns, name, jobPath string
 	// since is when the marker became owed, on h.logClock.
@@ -99,7 +100,9 @@ func (h *BusHandler) logStopping() bool {
 // record. The mite already released the final chunk, so the recorder's
 // finalizeStaleLogs sweep then finalizes the run from the stored final
 // index entry. gap is the run's gateway-gap mark. A known marker keeps
-// a gap that it already holds.
+// a gap that it already holds. A gap owed after the final entry is lost
+// on a gateway restart too, and the recorder's sweep does not restore it:
+// the summary is finalized, and no index entry stores the gap.
 func (h *BusHandler) oweFinalizedMarker(ns, name, runID, jobPath string, gap bool) {
 	now := h.logClock()
 	h.logMarkerMu.Lock()
@@ -120,8 +123,8 @@ func (h *BusHandler) oweFinalizedMarker(ns, name, runID, jobPath string, gap boo
 			"run_id", runID, "controller", ns+"/"+name, "max", logMarkersOwedMax)
 		return
 	}
-	h.log().Warn("the finalized marker did not reach the bus before the final ack, the idle sweep sends it again",
-		"run_id", runID, "controller", ns+"/"+name)
+	h.log().Warn("a finalized marker did not reach the bus, the idle sweep sends it again",
+		"run_id", runID, "controller", ns+"/"+name, "gap", gap)
 }
 
 // resendOwedMarkers runs one resend pass. It drops each owed marker
@@ -140,7 +143,8 @@ func (h *BusHandler) oweFinalizedMarker(ns, name, runID, jobPath string, gap boo
 // always fails therefore costs one publish wait in each turn of the owed
 // set, and only failures in a row end a pass. The pass holds no lock
 // while it publishes. It writes one summary line, and no line for each
-// marker that it sends or drops.
+// marker that it sends or drops. A marker that gains its gap while its
+// publish runs stays owed, and the next pass sends it with the gap.
 func (h *BusHandler) resendOwedMarkers(ctx context.Context) {
 	now := h.logClock()
 	items, dropped := h.owedMarkersForPass(now)
@@ -170,6 +174,13 @@ func (h *BusHandler) resendOwedMarkers(ctx context.Context) {
 		}
 		inARow = 0
 		h.logMarkerMu.Lock()
+		if m, ok := h.logMarkersOwed[it.runID]; ok && m.gap && !it.m.gap {
+			// The marker gained its gap while the publish ran. The
+			// publish carried no gap, so the marker stays owed.
+			h.logMarkerMu.Unlock()
+			sent++
+			continue
+		}
 		delete(h.logMarkersOwed, it.runID)
 		h.logMarkerMu.Unlock()
 		sent++

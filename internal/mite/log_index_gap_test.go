@@ -2,12 +2,50 @@ package mite
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"sync"
 	"testing"
+
+	"github.com/nats-io/nats.go"
 
 	mitev1 "github.com/varroaci/varroa-jenkins/internal/mite/proto/mitev1"
 	"github.com/varroaci/varroa-jenkins/internal/recordstore/blob"
 )
+
+// gapRefusingPublisher refuses every publish of a gateway-gap mark while
+// it is not allowed, as during a bus outage that spares the other
+// publishes. Each other publish goes to the embedded fakePublisher.
+type gapRefusingPublisher struct {
+	*fakePublisher
+	gateMu  sync.Mutex
+	allowed bool
+}
+
+func newGapRefusingPublisher() *gapRefusingPublisher {
+	return &gapRefusingPublisher{fakePublisher: &fakePublisher{}}
+}
+
+// PublishJetStream refuses the gap mark until allow runs.
+func (g *gapRefusingPublisher) PublishJetStream(subject string, data []byte) (*nats.PubAck, error) {
+	var env ingestEnvelope
+	_ = json.Unmarshal(data, &env)
+	g.gateMu.Lock()
+	refuse := !g.allowed && env.Payload["incomplete_reason"] == logReasonGatewayGap
+	g.gateMu.Unlock()
+	if refuse {
+		return nil, errors.New("publish refused")
+	}
+	return g.fakePublisher.PublishJetStream(subject, data)
+}
+
+// allow ends the refusal of the gap mark.
+func (g *gapRefusingPublisher) allow() {
+	g.gateMu.Lock()
+	g.allowed = true
+	g.gateMu.Unlock()
+}
 
 // sendInst2FinalChunk sends the empty final chunk seq of runID from the
 // moved writer ns1/cell1/inst2 and waits for its ack.
@@ -148,8 +186,8 @@ func TestRestartRecoveryRestoresAStoredGatewayGap(t *testing.T) {
 // state for a finished log publishes the finalized marker at recovery,
 // before it adopts the moved writer. The moved writer's chunk 0 then lands
 // on a part of the old writer and marks the gap, and its chunk above the
-// final entry stores gap true. Only the one gap publish carries the gap to
-// the record, so the recorder's readers of the index must apply it to a
+// final entry stores gap true. The gap publish carries the gap to the
+// record, and a refused publish is owed, so the recorder's readers of the index must apply it to a
 // finalized summary too. The store holds the part write of chunk 0 until
 // chunk 2 is queued, so the state is not evicted between the two chunks.
 func TestMovedWriterAboveAFinishedLogStoresAGapAfterTheMarker(t *testing.T) {
@@ -269,5 +307,148 @@ func TestOwedFinalizedMarkerKeepsTheGap(t *testing.T) {
 	assertMarkerCarriesTheGap(t, lastFinalizedMarker(t, pub, gapRun))
 	if got := lastFinalizedMarker(t, pub, plainRun); len(got) != 1 {
 		t.Fatalf("marker payload = %v, want only finalized true", got)
+	}
+}
+
+// TestTombstoneGapThatTheBusRefusesIsOwed pins the owed gap of a tombstone.
+// The compare of a moved repeat marks the gap on a finished run, and the
+// refused publish is owed with the finalized marker. The resend pass sends
+// that marker once the bus takes the gap.
+func TestTombstoneGapThatTheBusRefusesIsOwed(t *testing.T) {
+	owner := newFakeOwnerRequester()
+	runID := newTestRunID()
+	owner.setAnswer(runID, ownerAnswer())
+	sender := &recordingSender{}
+	h, _, _ := newIdleSweepTestHandler(t, owner, sender, newTestLogStore(t))
+	gp := newGapRefusingPublisher()
+	h.publisher = gp
+	storeFinalizedRun(t, h, sender, runID)
+
+	moveOwnerToInst2(h, owner, runID)
+	before := len(sender.logAcks())
+	sendMovedRepeat(h, runID, "b0 ")
+	waitForLogAcks(t, sender, before+1)
+	waitForCompareIdle(t, h)
+
+	assertRunGatewayGap(t, h, runID)
+	if n := gatewayGapPublishes(gp.fakePublisher); n != 0 {
+		t.Fatalf("gap publishes on the bus = %d, want 0 while refused", n)
+	}
+	if n := owedMarkerCount(h); n != 1 {
+		t.Fatalf("owed markers = %d, want 1", n)
+	}
+	h.resendOwedMarkers(context.Background())
+	if n := owedMarkerCount(h); n != 1 {
+		t.Fatalf("owed markers after a refused resend = %d, want 1", n)
+	}
+	gp.allow()
+	h.resendOwedMarkers(context.Background())
+	if n := owedMarkerCount(h); n != 0 {
+		t.Fatalf("owed markers after the resend = %d, want 0", n)
+	}
+	assertMarkerCarriesTheGap(t, lastFinalizedMarker(t, gp.fakePublisher, runID))
+}
+
+// TestRecoveredFinalEntryGapThatTheBusRefusesIsOwed pins the owed gap of a
+// recovered run. Recovery publishes the finalized marker with no gap. A
+// moved writer then marks a gap that the refused bus does not take, and
+// the gateway owes the marker with the gap.
+func TestRecoveredFinalEntryGapThatTheBusRefusesIsOwed(t *testing.T) {
+	owner := newFakeOwnerRequester()
+	runID := newTestRunID()
+	owner.setAnswer(runID, ownerAnswer())
+	store := newTestLogStore(t)
+	storeLogWithNoMarker(t, owner, store, runID, true)
+
+	owner.setAnswer(runID, ownerLookupResponse{Found: true, Cluster: "core", Namespace: "ns1", Cell: "cell1", Instance: "inst2"})
+	sender := &recordingSender{}
+	h, _, _ := newIdleSweepTestHandler(t, owner, sender, store)
+	gp := newGapRefusingPublisher()
+	h.publisher = gp
+	h.OnLogChunk("cell1", "ns1", &mitev1.LogChunk{
+		RunId: runID, Seq: 0, Data: []byte("b0 "), CellInstance: "inst2", JobPath: "tenant-a/build",
+	})
+	if got := waitForLogAcks(t, sender, 1)[0]; got.Status != logAckStatusStored || got.AckSeq != 1 {
+		t.Fatalf("chunk 0: expected STORED ack_seq=1, got %+v", got)
+	}
+	waitForCompareIdle(t, h)
+
+	if got := lastFinalizedMarker(t, gp.fakePublisher, runID); len(got) != 1 {
+		t.Fatalf("marker payload = %v, want only finalized true: recovery found no gap", got)
+	}
+	if got := gapEntries(t, store, runID); len(got) != 0 {
+		t.Fatalf("entries with gap = %v, want none: the gap is above no entry", got)
+	}
+	if n := owedMarkerCount(h); n != 1 {
+		t.Fatalf("owed markers = %d, want 1", n)
+	}
+	gp.allow()
+	h.resendOwedMarkers(context.Background())
+	if n := owedMarkerCount(h); n != 0 {
+		t.Fatalf("owed markers after the resend = %d, want 0", n)
+	}
+	assertMarkerCarriesTheGap(t, lastFinalizedMarker(t, gp.fakePublisher, runID))
+}
+
+// TestGapBeforeTheFinalEntryOwesNoMarker pins that a refused gap marked
+// before the final entry owes nothing. The later entries and the finalized
+// marker carry the gap.
+func TestGapBeforeTheFinalEntryOwesNoMarker(t *testing.T) {
+	owner := newFakeOwnerRequester()
+	runID := newTestRunID()
+	owner.setAnswer(runID, ownerAnswer())
+	sender := &recordingSender{}
+	store := newTestLogStore(t)
+	h, _, _ := newIdleSweepTestHandler(t, owner, sender, store)
+	gp := newGapRefusingPublisher()
+	h.publisher = gp
+	storeMovedRunWithAGap(t, h, owner, sender, runID, false)
+
+	if n := owedMarkerCount(h); n != 0 {
+		t.Fatalf("owed markers = %d, want 0", n)
+	}
+	if got := gapEntries(t, store, runID); len(got) != 1 || !got[4] {
+		t.Fatalf("entries with gap = %v, want entry 4 only", got)
+	}
+}
+
+// TestPublishGatewayGapOwesOnlyAfterTheFinalEntry pins which gap marks owe
+// the finalized marker. Only a refused publish with a durable final entry
+// owes it.
+func TestPublishGatewayGapOwesOnlyAfterTheFinalEntry(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		down         bool
+		finalDurable bool
+		owed         int
+	}{
+		{name: "up, final durable", finalDurable: true, owed: 0},
+		{name: "down, final durable", down: true, finalDurable: true, owed: 1},
+		{name: "down, no final entry", down: true, finalDurable: false, owed: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			owner := newFakeOwnerRequester()
+			runID := newTestRunID()
+			owner.setAnswer(runID, ownerAnswer())
+			h, _, _ := newIdleSweepTestHandler(t, owner, &recordingSender{}, newTestLogStore(t))
+			pub := &fakePublisher{}
+			if tc.down {
+				pub = downPublisher()
+			}
+			h.publisher = pub
+
+			h.publishGatewayGap("ns1", "cell1", runID, "tenant-a/build", tc.finalDurable)
+			if n := owedMarkerCount(h); n != tc.owed {
+				t.Fatalf("owed markers = %d, want %d", n, tc.owed)
+			}
+			if tc.owed == 1 {
+				bringPublisherUp(pub)
+				h.resendOwedMarkers(context.Background())
+				if n := owedMarkerCount(h); n != 0 {
+					t.Fatalf("owed markers after the resend = %d, want 0", n)
+				}
+				assertMarkerCarriesTheGap(t, lastFinalizedMarker(t, pub, runID))
+			}
+		})
 	}
 }

@@ -106,8 +106,7 @@ three.
 A moved build can lose lines of a lost cell and leave no hole in the log. The gateway then
 writes `gap` true on each later entry of the stored log index, and its finalized marker reports
 `gateway-gap`. A gap that the gateway finds after the final chunk gets an entry only when a
-later chunk lands above the final chunk. One message reports that gap to the record, because the
-marker already went out. The log stream reads the gap from the index. An interrupted mark reads it
+later chunk lands above the final chunk. The marker already went out, so the gateway reports that gap in a separate message. When the bus refuses that message, the gateway sends it again each minute for up to 30 minutes. The log stream reads the gap from the index. An interrupted mark reads it
 too, but the sweep never reads a finalized log.
 
 The recorder's sweep reads the stored log index of each ended run that the gateway did not
