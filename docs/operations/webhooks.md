@@ -217,6 +217,13 @@ delivery and records a `webhook.replay.rejected` activity event that names the t
 delivery identifier. The forge does not send the delivery again, because the door answered
 `202`. To recover a dropped delivery, redeliver it from the forge, or start the run by hand.
 
+The operator also drops a delivery that Jenkins answers with a 4xx status other than 429. It then
+records the same `webhook.replay.rejected` event. For example, the generic webhook trigger answers
+404 when no job holds the token. The door already answered `202`, so the forge does not send the
+delivery again. Correct the job or the token, then redeliver the event from the forge. Only a
+caller with `controllers` `read` in a binding with no scope sees this event. A tenant member asks
+an operator to read it.
+
 The operator can resend a delivery that the mite already posted. A resend that reaches the same
 mite answers the earlier result and does not post again. The mite keeps the newest 4096 accepted
 replays in memory, for up to 24 hours. A mite restart clears them. A resend to another cell, after a tenant move, can
