@@ -40,6 +40,12 @@ To turn the theme off at once, set `enabled: false`. Jenkins does not
 save the setting. A bundle without the key turns the theme off at the
 next Jenkins restart.
 
+The built-in starter bundle turns the theme on. A controller with no
+`spec.composedBundleRef` shows it after Varroa applies the starter
+content. Jenkins needs no restart. A cell also uses the starter bundle,
+so a break-glass session shows the theme. A controller with its own
+bundle shows the theme only when its bundle sets the key.
+
 ### Light and dark
 
 The theme picks the light or dark scheme in this order:

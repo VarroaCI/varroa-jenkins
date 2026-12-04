@@ -97,7 +97,7 @@ func (r *StarterReconciler) desiredItems() []*v1alpha1.CatalogItem {
 	return []*v1alpha1.CatalogItem{
 		r.newItem(starterJCasCItemName, v1alpha1.CatalogItemJCasC,
 			"Starter JCasC",
-			"Built-in Jenkins configuration: system message and a Kubernetes cloud.",
+			"Built-in Jenkins configuration: system message, Kubernetes cloud, and the Varroa theme.",
 			"bundles/starter/jenkins.yaml", bundles.StarterJCasC()),
 		r.newItem(starterItemsItemName, v1alpha1.CatalogItemItem,
 			"Starter items",

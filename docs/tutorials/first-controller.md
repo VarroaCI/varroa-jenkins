@@ -92,6 +92,8 @@ The normal phase sequence is `Pending`, `Provisioning`, `Running`, then `Connect
 
 An empty spec selects the built-in `varroa-starter` bundle and the compatible Jenkins and plugin baseline embedded in the release.
 
+The starter bundle also turns on the Varroa theme for the Jenkins web UI.
+
 ## Open the Dashboard and Jenkins
 
 Run these port forwards in separate terminals:

@@ -126,3 +126,5 @@ kubectl logs -n <namespace> statefulset/<name>-<uid8> -c mite --tail=100
 | Planned restart interrupts builds | Effective `drainTimeoutSeconds` and termination grace period. |
 
 Changing `spec.miteSpec.image`, pull policy, or resources requires a pod roll. You can edit these fields in the Spec Editor Form tab. See [Pod customization](../config/pod-customization.md) and [Reconciliation](../operations/reconciliation.md).
+
+The mite image also carries the Varroa Jenkins plugin. Use the mite image of the operator release or a newer one. An older mite image cannot read newer plugin settings, and Jenkins then refuses the configuration.

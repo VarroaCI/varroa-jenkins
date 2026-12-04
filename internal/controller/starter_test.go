@@ -2,9 +2,13 @@ package controller
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -393,6 +397,65 @@ func TestStarterSeededObjectsCompose(t *testing.T) {
 	// The starter must not contribute a plugin set; the version-profile lock does.
 	if strings.Contains(stripYAMLComments(res.Materialized.PluginsYAML), "artifactId") {
 		t.Errorf("composed plugins.yaml pins plugins: %s", res.Materialized.PluginsYAML)
+	}
+	// The starter turns the Varroa theme on. The key must reach the composed
+	// document, or every zero-config controller loses the theme silently.
+	var doc struct {
+		Unclassified struct {
+			VarroaTheme struct {
+				Enabled bool `yaml:"enabled"`
+			} `yaml:"varroaTheme"`
+		} `yaml:"unclassified"`
+	}
+	if err := yaml.Unmarshal([]byte(res.Materialized.JenkinsYAML), &doc); err != nil {
+		t.Fatalf("composed jenkins.yaml does not parse: %v", err)
+	}
+	if !doc.Unclassified.VarroaTheme.Enabled {
+		t.Errorf("composed jenkins.yaml does not enable unclassified.varroaTheme: %s", res.Materialized.JenkinsYAML)
+	}
+}
+
+// Every controller loads the Varroa plugin. Jenkins refuses an unknown key at
+// boot, so each unclassified key in the starter must name a JCasC symbol that
+// a Varroa plugin class declares.
+func TestStarterUnclassifiedKeysAreVarroaPluginSymbols(t *testing.T) {
+	var doc struct {
+		Unclassified map[string]any `yaml:"unclassified"`
+	}
+	if err := yaml.Unmarshal([]byte(bundles.StarterJCasC()), &doc); err != nil {
+		t.Fatalf("starter jenkins.yaml does not parse: %v", err)
+	}
+	if len(doc.Unclassified) == 0 {
+		t.Fatal("starter jenkins.yaml has no unclassified keys; the theme key is missing")
+	}
+
+	symbol := regexp.MustCompile(`@Symbol\("([^"]+)"\)`)
+	symbols := map[string]bool{}
+	root := filepath.Join("..", "..", "plugin", "src", "main", "java")
+	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if info.IsDir() || filepath.Ext(path) != ".java" {
+			return nil
+		}
+		src, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for _, m := range symbol.FindAllStringSubmatch(string(src), -1) {
+			symbols[m[1]] = true
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk plugin sources: %v", err)
+	}
+
+	for key := range doc.Unclassified {
+		if !symbols[key] {
+			t.Errorf("starter unclassified key %q names no @Symbol in the Varroa plugin; Jenkins refuses it at boot", key)
+		}
 	}
 }
 
