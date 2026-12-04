@@ -264,7 +264,7 @@ export default function ComposedBundleDetail() {
           {status?.phase === "Ready" ? "Bundle inputs are resolved and ready." : status?.message || "Bundle validation is pending."}
         </p>
         {status?.phase === "Invalid" && (
-          <div className={styles.missingBanner}><strong>Bundle invalid.</strong> Review the failures below, correct the bundle inputs, then save to validate again.</div>
+          <div className={styles.missingBanner}><strong>Bundle invalid.</strong> Fix the inputs below and save.</div>
         )}
         {missing.length > 0 && <div className={styles.missingBanner}><strong>Missing items:</strong> {missing.join(", ")}. Restore or replace these inputs.</div>}
         {drifted.length > 0 && <div className={styles.driftedBanner}><strong>Drifted items:</strong> {drifted.join(", ")}. Review and update pinned revisions.</div>}

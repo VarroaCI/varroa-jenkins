@@ -243,7 +243,7 @@ export default function CatalogItemDetail() {
                           className={diverges ? styles.lockDiverges : styles.mono}
                           title={
                             diverges
-                              ? "This profile pins a different version; selecting this item will trip the provisioning plugin-version conflict check."
+                              ? "This profile pins another version. Provisioning refuses the conflict."
                               : undefined
                           }
                         >
@@ -266,8 +266,7 @@ export default function CatalogItemDetail() {
         <div className={styles.section}>
           <h3 className={styles.sectionTitle}>Compatibility ({compat.length} profiles)</h3>
           <p className={styles.advisoryNote}>
-            Advisory only. These verdicts never block selecting this item into a bundle or
-            provisioning a controller.
+            Advisory only. A verdict never blocks a bundle or a controller.
           </p>
           <div className={styles.tableScroll}>
             <table className={styles.table}>

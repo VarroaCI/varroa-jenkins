@@ -104,7 +104,7 @@ describe("CatalogSources", () => {
   });
 
   describe("Empty state", () => {
-    it('shows "No catalog sources registered" when empty', () => {
+    it('shows "No catalog sources" when empty', () => {
       mockUseCatalogSources.mockReturnValue({
         data: { items: [] },
         isLoading: false,
@@ -112,7 +112,7 @@ describe("CatalogSources", () => {
       });
       renderPage();
       expect(
-        screen.getByText(/No catalog sources registered/),
+        screen.getByText(/No catalog sources/),
       ).toBeInTheDocument();
     });
   });
@@ -127,7 +127,7 @@ describe("CatalogSources", () => {
       renderPage();
       expect(screen.getByText("Catalog Sources")).toBeInTheDocument();
       expect(
-        screen.getByText(/Manage Git repositories and OCI artifacts that provide catalog items/),
+        screen.getByText(/Git repositories and OCI artifacts that hold catalog items/),
       ).toBeInTheDocument();
     });
 
@@ -138,7 +138,7 @@ describe("CatalogSources", () => {
         error: null,
       });
       renderPage();
-      expect(screen.getByText("+ New Source")).toBeInTheDocument();
+      expect(screen.getByText("+ New source")).toBeInTheDocument();
     });
 
     it("renders a table of catalog sources with all columns", () => {
@@ -209,9 +209,9 @@ describe("CatalogSources", () => {
       });
       renderPage();
 
-      await user.click(screen.getByText("+ New Source"));
+      await user.click(screen.getByText("+ New source"));
 
-      expect(screen.getByText("New Catalog Source")).toBeInTheDocument();
+      expect(screen.getByText("New catalog source")).toBeInTheDocument();
       expect(screen.getByPlaceholderText("https://github.com/org/repo")).toBeInTheDocument();
     });
 
@@ -225,7 +225,7 @@ describe("CatalogSources", () => {
       });
       renderPage();
 
-      await user.click(screen.getByText("+ New Source"));
+      await user.click(screen.getByText("+ New source"));
       await user.type(screen.getByPlaceholderText("my-catalog"), "my-repo");
       await user.type(
         screen.getByPlaceholderText("https://github.com/org/repo"),
@@ -257,7 +257,7 @@ describe("CatalogSources", () => {
       });
       renderPage();
 
-      await user.click(screen.getByText("+ New Source"));
+      await user.click(screen.getByText("+ New source"));
       await user.type(screen.getByPlaceholderText("my-catalog"), "my-repo");
       await user.type(
         screen.getByPlaceholderText("https://github.com/org/repo"),
@@ -275,7 +275,7 @@ describe("CatalogSources", () => {
       mockUseCatalogSources.mockReturnValue({ data: { items: [] }, isLoading: false, error: null });
       renderPage();
 
-      await user.click(screen.getByText("+ New Source"));
+      await user.click(screen.getByText("+ New source"));
       const save = screen.getByRole("button", { name: "Save" });
       expect(save).toBeDisabled();
 
@@ -297,7 +297,7 @@ describe("CatalogSources", () => {
       mockUseCatalogSources.mockReturnValue({ data: { items: [] }, isLoading: false, error: null });
       renderPage();
 
-      await user.click(screen.getByText("+ New Source"));
+      await user.click(screen.getByText("+ New source"));
       await user.type(screen.getByPlaceholderText("my-catalog"), "varroa-update-center");
       await user.type(
         screen.getByPlaceholderText("https://github.com/org/repo"),
@@ -318,7 +318,7 @@ describe("CatalogSources", () => {
       mockUseCatalogSources.mockReturnValue({ data: { items: [] }, isLoading: false, error: null });
       renderPage();
 
-      await user.click(screen.getByText("+ New Source"));
+      await user.click(screen.getByText("+ New source"));
       await user.type(screen.getByPlaceholderText("my-catalog"), "oci-catalog");
       await user.selectOptions(screen.getByLabelText("Source type"), "oci");
       expect(screen.queryByPlaceholderText("main (default)")).not.toBeInTheDocument();
@@ -348,7 +348,7 @@ describe("CatalogSources", () => {
 
       await user.click(screen.getByText("Edit"));
 
-      expect(screen.getByText("Edit Catalog Source")).toBeInTheDocument();
+      expect(screen.getByText("Edit catalog source")).toBeInTheDocument();
       const urlInput = screen.getByDisplayValue("https://github.com/example/source-a");
       expect(urlInput).toBeInTheDocument();
     });
@@ -464,7 +464,7 @@ describe("CatalogSources", () => {
 
       await user.click(screen.getByText("Delete"));
 
-      expect(screen.getByText("Delete Catalog Source")).toBeInTheDocument();
+      expect(screen.getByText("Delete catalog source")).toBeInTheDocument();
       expect(screen.getByText("source-a", { selector: "b" })).toBeInTheDocument();
     });
 
@@ -527,7 +527,7 @@ describe("CatalogSources", () => {
       mockUseCatalogSources.mockReturnValue({ data: { items: [] }, isLoading: false, error: null });
       renderPage();
 
-      await user.click(screen.getByText("+ New Source"));
+      await user.click(screen.getByText("+ New source"));
 
       const select = screen.getByDisplayValue("team-a");
       expect(select.tagName).toBe("SELECT");
@@ -541,19 +541,19 @@ describe("CatalogSources", () => {
       mockUseCatalogSources.mockReturnValue({ data: { items: [] }, isLoading: false, error: null });
       renderPage();
 
-      await user.click(screen.getByText("+ New Source"));
+      await user.click(screen.getByText("+ New source"));
 
       const input = screen.getByPlaceholderText("varroa-system") as HTMLInputElement;
       expect(input.tagName).toBe("INPUT");
       expect(input.value).toBe("varroa-system");
     });
 
-    it('hides "+ New Source" when the caller has neither a global nor scoped create grant', () => {
+    it('hides "+ New source" when the caller has neither a global nor scoped create grant', () => {
       mockUsePermissions.mockReturnValue({ data: { global: {}, scopes: [] } });
       mockUseCatalogSources.mockReturnValue({ data: { items: [] }, isLoading: false, error: null });
       renderPage();
 
-      expect(screen.queryByText("+ New Source")).not.toBeInTheDocument();
+      expect(screen.queryByText("+ New source")).not.toBeInTheDocument();
     });
 
     it("scoped user sees row actions only for sources in their own namespace", () => {
@@ -586,7 +586,7 @@ describe("CatalogSources", () => {
       // Regression test: canDoInNamespace treats hasControllerSelector scopes as
       // permissive for any namespace, but the backend authorizer always denies
       // them for CatalogSource (controllerName is always ""). The page must not
-      // leak this into "+ New Source" or any row action.
+      // leak this into "+ New source" or any row action.
       mockUsePermissions.mockReturnValue({
         data: {
           global: {},
@@ -606,7 +606,7 @@ describe("CatalogSources", () => {
       });
       renderPage();
 
-      expect(screen.queryByText("+ New Source")).not.toBeInTheDocument();
+      expect(screen.queryByText("+ New source")).not.toBeInTheDocument();
       expect(screen.queryByText("Edit")).not.toBeInTheDocument();
       expect(screen.queryByText("Delete")).not.toBeInTheDocument();
       expect(screen.queryByText("Sync")).not.toBeInTheDocument();

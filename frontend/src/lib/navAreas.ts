@@ -12,14 +12,14 @@ export interface AreaNavItem {
 }
 
 export const SETTINGS_ITEMS: AreaNavItem[] = [
-  { to: "/access/users", label: "Users", icon: Users, description: "Manage dashboard user accounts", gate: "admin" },
-  { to: "/access/groups", label: "Groups", icon: UsersRound, description: "Manage user groups", gate: "admin" },
-  { to: "/access/builtin-roles", label: "Built-in Roles", icon: Shield, description: "View the built-in Varroa roles", gate: "admin" },
-  { to: "/access/roles", label: "Varroa Roles", icon: Shield, description: "Define Varroa API permissions", gate: { resource: "roles", verb: "read", globalOnly: true } },
-  { to: "/access/role-bindings", label: "Varroa Role Bindings", icon: Link2, description: "Bind Varroa roles to subjects", gate: { resource: "rolebindings", verb: "read", globalOnly: true } },
+  { to: "/access/users", label: "Users", icon: Users, description: "Dashboard user accounts", gate: "admin" },
+  { to: "/access/groups", label: "Groups", icon: UsersRound, description: "", gate: "admin" },
+  { to: "/access/builtin-roles", label: "Built-in Roles", icon: Shield, description: "", gate: "admin" },
+  { to: "/access/roles", label: "Varroa Roles", icon: Shield, description: "Varroa API permissions", gate: { resource: "roles", verb: "read", globalOnly: true } },
+  { to: "/access/role-bindings", label: "Varroa Role Bindings", icon: Link2, description: "Varroa roles for users and groups", gate: { resource: "rolebindings", verb: "read", globalOnly: true } },
   { to: "/access/jenkins-roles", label: "Jenkins Roles", icon: Wrench, description: "Jenkins permission sets (Global/Item/Agent)", gate: { resource: "jenkinsroles", verb: "read", globalOnly: true } },
-  { to: "/access/jenkins-role-bindings", label: "Jenkins Role Bindings", icon: Cable, description: "Assign Jenkins roles to subjects", gate: { resource: "jenkinsrolebindings", verb: "read", globalOnly: true } },
-  { to: "/access/tenants", label: "Tenants", icon: Users2, description: "Tenant-scoped access and publishing", gate: { resource: "roles", verb: "read", globalOnly: true } },
+  { to: "/access/jenkins-role-bindings", label: "Jenkins Role Bindings", icon: Cable, description: "Jenkins roles for users and groups", gate: { resource: "jenkinsrolebindings", verb: "read", globalOnly: true } },
+  { to: "/access/tenants", label: "Tenants", icon: Users2, description: "Pipelines tenants and their exports", gate: { resource: "roles", verb: "read", globalOnly: true } },
   { to: "/administration/provisioning", label: "Provisioning", icon: Settings2, description: "Cluster provisioning defaults", gate: { resource: "provisioningdefaults", verb: "update", globalOnly: true } },
   { to: "/administration/versions", label: "Versions", icon: GitCompareArrows, description: "Jenkins version profiles and channels", gate: { resource: "provisioningdefaults", verb: "update", globalOnly: true } },
   { to: "/administration/identity", label: "Identity", icon: Fingerprint, description: "OIDC identity provider settings", gate: "admin" },
@@ -28,9 +28,9 @@ export const SETTINGS_ITEMS: AreaNavItem[] = [
 ];
 
 export const CATALOG_ITEMS: AreaNavItem[] = [
-  { to: "/catalog/sources", label: "Catalog Sources", icon: GitBranch, description: "Git sources feeding the catalog", gate: { resource: "catalogsources", verb: "read" } },
-  { to: "/catalog", label: "Catalog Items", icon: Boxes, description: "Browse and compose catalog items", gate: { resource: "catalogitems", verb: "read" }, end: true },
-  { to: "/catalog/bundles", label: "Composed Bundles", icon: PackageCheck, description: "Ordered bundle compositions", gate: { resource: "composedbundles", verb: "read" } },
+  { to: "/catalog/sources", label: "Catalog Sources", icon: GitBranch, description: "Git and OCI sources of the catalog", gate: { resource: "catalogsources", verb: "read" } },
+  { to: "/catalog", label: "Catalog Items", icon: Boxes, description: "", gate: { resource: "catalogitems", verb: "read" }, end: true },
+  { to: "/catalog/bundles", label: "Composed Bundles", icon: PackageCheck, description: "Ordered sets of catalog items", gate: { resource: "composedbundles", verb: "read" } },
 ];
 
 export function areaItemAllowed(item: AreaNavItem, perms: Permissions | undefined): boolean {

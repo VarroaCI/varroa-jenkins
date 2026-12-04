@@ -71,20 +71,20 @@ describe("ComposerTray", () => {
   describe("Visibility", () => {
     it("does not render when open is false", () => {
       renderWithProviders(<ComposerTray open={false} onClose={onClose} />);
-      expect(screen.queryByText("Bundle Composer")).not.toBeInTheDocument();
+      expect(screen.queryByText("Bundle composer")).not.toBeInTheDocument();
     });
 
     it("renders when open is true", () => {
       renderWithProviders(<ComposerTray open={true} onClose={onClose} />);
-      expect(screen.getByText("Bundle Composer")).toBeInTheDocument();
+      expect(screen.getByText("Bundle composer")).toBeInTheDocument();
     });
   });
 
   describe("Empty state", () => {
-    it('shows "Add items from the catalog browser" when items are empty', () => {
+    it('shows "Add items from the catalog" when items are empty', () => {
       renderWithProviders(<ComposerTray open={true} onClose={onClose} />);
       expect(
-        screen.getByText(/Add items from the catalog browser/),
+        screen.getByText(/Add items from the catalog\./),
       ).toBeInTheDocument();
     });
 
@@ -93,7 +93,7 @@ describe("ComposerTray", () => {
       expect(screen.getByPlaceholderText("My composed bundle")).toBeInTheDocument();
       expect(screen.getByText(/Target controller/)).toBeInTheDocument();
       expect(screen.getByText(/Description/)).toBeInTheDocument();
-      expect(screen.getByText(/JCasC Merge Strategy/)).toBeInTheDocument();
+      expect(screen.getByText(/JCasC merge strategy/)).toBeInTheDocument();
     });
 
     it("disables action buttons when items are empty", () => {
@@ -102,7 +102,7 @@ describe("ComposerTray", () => {
       expect(screen.getByText("Validate")).toBeDisabled();
       expect(screen.getByText("View bundle.yaml")).toBeDisabled();
       expect(screen.getByText("Create bundle")).toBeDisabled();
-      expect(screen.queryByText("Create + Attach")).not.toBeInTheDocument();
+      expect(screen.queryByText("Create and attach")).not.toBeInTheDocument();
     });
   });
 
@@ -152,7 +152,7 @@ describe("ComposerTray", () => {
       expect(screen.getByText("Create bundle")).not.toBeDisabled();
     });
 
-    it('shows "Create + Attach" when a target controller is selected', async () => {
+    it('shows "Create and attach" when a target controller is selected', async () => {
       const user = userEvent.setup();
       renderWithProviders(<ComposerTray open={true} onClose={onClose} />);
 
@@ -162,7 +162,7 @@ describe("ComposerTray", () => {
         "ctrl-one",
       );
 
-      expect(screen.getByText("Create + Attach")).toBeInTheDocument();
+      expect(screen.getByText("Create and attach")).toBeInTheDocument();
     });
   });
 
@@ -430,13 +430,13 @@ describe("ComposerTray", () => {
 
       await user.type(screen.getByPlaceholderText("My composed bundle"), "My Bundle");
       await user.selectOptions(screen.getAllByRole("combobox")[0], "ctrl-one");
-      await user.click(screen.getByText("Create + Attach"));
+      await user.click(screen.getByText("Create and attach"));
 
       expect(await screen.findByText("quota: requested cpu 2 exceeds remaining 1")).toBeInTheDocument();
       expect(onClose).not.toHaveBeenCalled();
     });
 
-    it("shows Create + Attach when a controller is selected and creates both", async () => {
+    it("shows Create and attach when a controller is selected and creates both", async () => {
       const user = userEvent.setup();
       renderWithProviders(<ComposerTray open={true} onClose={onClose} />);
 
@@ -445,7 +445,7 @@ describe("ComposerTray", () => {
         screen.getAllByRole("combobox")[0],
         "ctrl-one",
       );
-      await user.click(screen.getByText("Create + Attach"));
+      await user.click(screen.getByText("Create and attach"));
 
       await waitFor(() => {
         expect(onClose).toHaveBeenCalled();
@@ -542,7 +542,7 @@ describe("ComposerTray", () => {
 
       expect(screen.getByText("Save changes")).toBeInTheDocument();
       expect(screen.queryByText("Create bundle")).not.toBeInTheDocument();
-      expect(screen.queryByText("Create + Attach")).not.toBeInTheDocument();
+      expect(screen.queryByText("Create and attach")).not.toBeInTheDocument();
     });
 
     it("hides the target controller selector", () => {
@@ -592,7 +592,7 @@ describe("ComposerTray", () => {
       await user.click(screen.getByText("Save changes"));
 
       // The 409 surfaces a conflict-specific message, not a generic failure.
-      expect(await screen.findByText(/reload and retry/i)).toBeInTheDocument();
+      expect(await screen.findByText(/reload and try again/i)).toBeInTheDocument();
 
       await waitFor(() => {
         // The tray should still be open (save failed)
