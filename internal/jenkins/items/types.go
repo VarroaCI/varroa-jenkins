@@ -437,7 +437,7 @@ func validateTriggers(item Item) error {
 	for _, t := range collectTriggers(item) {
 		typ := triggerType(t)
 		if typ == "" {
-			return fmt.Errorf("item %q: a trigger requires exactly one of pollSCM, cron, githubPush, and varroaUpstream", name)
+			return fmt.Errorf("item %q: a trigger requires exactly one of pollSCM, cron, githubPush, varroaUpstream, and genericTrigger", name)
 		}
 		if seen[typ] {
 			return fmt.Errorf("item %q: more than one %s trigger across triggers and pipelineTriggers", name, typ)
