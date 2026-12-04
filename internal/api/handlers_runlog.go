@@ -307,7 +307,7 @@ func (s *Server) emitRunLogLiveChunk(ctx context.Context, w io.Writer, flusher r
 	}
 	lines, gap := assembler.feed(chunk)
 	if gap {
-		resynced, ok := s.resyncRunLogFromBlob(ctx, run, assembler, chunk.Offset+chunk.Len)
+		resynced, _, ok := s.resyncRunLogFromBlob(ctx, run, assembler, chunk.Offset+chunk.Len)
 		if !ok {
 			return true
 		}
@@ -328,32 +328,35 @@ func (s *Server) emitRunLogLiveChunk(ctx context.Context, w io.Writer, flusher r
 // of each stream, costs one read of the whole console object and its
 // index; the read stops at the blob end. ok is false when a read fails
 // or the console object ends before need, and the assembler then stays
-// unchanged.
-func (s *Server) resyncRunLogFromBlob(ctx context.Context, run recordstore.Run, assembler *runLogLiveAssembler, need int64) (lines []runLogLine, ok bool) {
+// unchanged. all is every line of the blob copy, numbered from the
+// object start.
+func (s *Server) resyncRunLogFromBlob(ctx context.Context, run recordstore.Run, assembler *runLogLiveAssembler, need int64) (lines, all []runLogLine, ok bool) {
 	consoleData, err := readRunLogObject(ctx, s.deps.BlobStore, run.RunID)
 	if err != nil {
 		s.deps.Logger.Warn("run log tail gap: read run log failed", "run_id", run.RunID, "error", err)
-		return nil, false
+		return nil, nil, false
 	}
 	if int64(len(consoleData)) < need {
 		s.deps.Logger.Warn("run log tail gap: blob ends before the live chunk", "run_id", run.RunID, "blob_bytes", len(consoleData), "chunk_end", need)
-		return nil, false
+		return nil, nil, false
 	}
 	entries, _, err := readRunLogIndex(ctx, s.deps.BlobStore, blob.LogIndexKey(run.RunID))
 	if err != nil {
 		s.deps.Logger.Warn("run log tail gap: read run log index failed", "run_id", run.RunID, "error", err)
-		return nil, false
+		return nil, nil, false
 	}
-	return assembler.resync(consoleData, splitRunLogLines(consoleData, entries)), true
+	all = splitRunLogLines(consoleData, entries)
+	return assembler.resync(consoleData, all), all, true
 }
 
 // pollRunLogOnce re-reads run's record, emits a stage event for every
 // stage diffRunLogStages reports new or changed, and — only once
 // LogSummary.finalized is set — reads the blob store a last time, emits
 // the lines past assembler's watermark, flushes its buffered partial
-// line, emits end, and reports done true. assembler may be nil, when
-// the caller tracks no live-tail state; the caller then needs no blob
-// store.
+// line, emits end with the first error line of the finalized log, and
+// reports done true. assembler may be nil, when the caller tracks no
+// live-tail state; the caller then needs no blob store. end omits
+// firstErrorLine when assembler is nil, because no blob read runs then.
 func (s *Server) pollRunLogOnce(ctx context.Context, w io.Writer, flusher runLogFlusher, run recordstore.Run, known *map[string]string, assembler *runLogLiveAssembler) bool {
 	latest, stages, err := s.deps.RecordStore.GetRun(ctx, run.RunID)
 	if err != nil {
@@ -385,11 +388,16 @@ func (s *Server) pollRunLogOnce(ctx context.Context, w io.Writer, flusher runLog
 	//
 	// A fragment still buffered after that read is the log's unterminated
 	// last line, so it is emitted now as its own final line, before end.
+	var firstErr int64
 	if assembler != nil {
-		lines, ok := s.resyncRunLogFromBlob(ctx, run, assembler, assembler.watermark)
+		lines, all, ok := s.resyncRunLogFromBlob(ctx, run, assembler, assembler.watermark)
 		if !ok {
 			return true
 		}
+		// The meta event read only the lines stored when the stream opened. A
+		// watched build writes its failure line later, so end carries the value
+		// of the finalized log.
+		firstErr = computeFirstErrorLine(all)
 		for _, ln := range lines {
 			if writeRunLogEvent(w, flusher, "line", runLogLineToEvent(ln)) != nil {
 				return true
@@ -408,6 +416,7 @@ func (s *Server) pollRunLogOnce(ctx context.Context, w io.Writer, flusher runLog
 	}
 	_ = writeRunLogEvent(w, flusher, "end", runLogEndEvent{
 		Result: result, LogComplete: !summary.Incomplete, IncompleteReason: summary.IncompleteReason,
+		FirstErrorLine: firstErr,
 	})
 	return true
 }

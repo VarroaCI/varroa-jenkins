@@ -2632,7 +2632,7 @@ export interface FleetLockReleaseConflict {
 // D5 event table for the run-log-viewer page that consumes them.
 export type RunLogEventKind = "meta" | "stage" | "line" | "gap" | "live" | "end";
 
-/** Sent once, first: C3's computed manifest plus the first error line. */
+/** Sent once, first: C3's computed manifest plus the first error line of the lines stored when the stream opened. */
 export interface RunLogMetaEvent {
   runId: string;
   chunkCount: number;
@@ -2684,6 +2684,9 @@ export interface RunLogEndEvent {
   result: string;
   logComplete: boolean;
   incompleteReason?: string;
+  /** The first error line of the finalized log, by the rule of the meta
+   * event. Absent when no line matches. */
+  firstErrorLine?: number;
 }
 
 // ---- Runners (external agents; design D1, D12) ----

@@ -318,6 +318,75 @@ func TestPollRunLogOnce_EmitsLinesPastWatermarkBeforeEnd(t *testing.T) {
 	}
 }
 
+// TestPollRunLogOnce_EndCarriesFirstErrorLineOfFinalizedLog proves end
+// names the failure line that the build wrote after the stream opened.
+// The meta event would still name the early word match.
+func TestPollRunLogOnce_EndCarriesFirstErrorLineOfFinalizedLog(t *testing.T) {
+	reader := newFakeRecordReader()
+	run := recordstore.Run{
+		RunID: "run-poll-first-error", Status: recordstore.StatusCompleted,
+		Payload: json.RawMessage(`{"log_summary":{"finalized":true,"incomplete":false}}`),
+	}
+	reader.addRun(run)
+	srv := runPollTestServer(reader)
+	store := newRunLogTestStore(t)
+	putRunLogConsole(t, store, run.RunID, []byte("step one\nerror-reporter built\nstep two\n--- FAIL: TestX (0.01s)\ndone"))
+	srv.deps.BlobStore = store
+	rec := &syncSSEWriter{}
+	known := map[string]string{}
+
+	stale := computeFirstErrorLine(splitRunLogLines([]byte("step one\nerror-reporter built\n"), nil))
+	if stale != 2 {
+		t.Fatalf("stale first error line = %d, want 2", stale)
+	}
+
+	// The stream already emitted lines 1 and 2, bytes 0 to 29.
+	if done := srv.pollRunLogOnce(context.Background(), rec, rec, run, &known, newRunLogLiveAssembler(30, 3)); !done {
+		t.Fatal("expected end within one poll once the marker is set")
+	}
+
+	ends := eventsNamed(parseSSEEvents(rec.String()), "end")
+	if len(ends) != 1 {
+		t.Fatalf("end events = %d, want 1", len(ends))
+	}
+	var end runLogEndEvent
+	if err := json.Unmarshal([]byte(ends[0].Data), &end); err != nil {
+		t.Fatalf("decode end event: %v", err)
+	}
+	if end.FirstErrorLine != 4 {
+		t.Fatalf("end firstErrorLine = %d, want 4", end.FirstErrorLine)
+	}
+}
+
+// TestPollRunLogOnce_EndOmitsFirstErrorLineWhenNoLineMatches proves the
+// field is absent from the wire when no stored line is a failure line.
+func TestPollRunLogOnce_EndOmitsFirstErrorLineWhenNoLineMatches(t *testing.T) {
+	reader := newFakeRecordReader()
+	run := recordstore.Run{
+		RunID: "run-poll-no-error", Status: recordstore.StatusCompleted,
+		Payload: json.RawMessage(`{"log_summary":{"finalized":true,"incomplete":false}}`),
+	}
+	reader.addRun(run)
+	srv := runPollTestServer(reader)
+	store := newRunLogTestStore(t)
+	putRunLogConsole(t, store, run.RunID, []byte("all good\ndone"))
+	srv.deps.BlobStore = store
+	rec := &syncSSEWriter{}
+	known := map[string]string{}
+
+	if done := srv.pollRunLogOnce(context.Background(), rec, rec, run, &known, newRunLogLiveAssembler(0, 1)); !done {
+		t.Fatal("expected end within one poll once the marker is set")
+	}
+
+	ends := eventsNamed(parseSSEEvents(rec.String()), "end")
+	if len(ends) != 1 {
+		t.Fatalf("end events = %d, want 1", len(ends))
+	}
+	if strings.Contains(ends[0].Data, "firstErrorLine") {
+		t.Fatalf("end data carries firstErrorLine: %s", ends[0].Data)
+	}
+}
+
 // failingRangeStore refuses every range read.
 type failingRangeStore struct{ blob.Store }
 

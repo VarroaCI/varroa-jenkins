@@ -248,7 +248,11 @@ function useRunRecord(runId: string | undefined, requested: boolean, streamOpen:
  * reads Duplicate. A state with no mark shows its raw result or status.
  */
 function describeRunState(run: RunDetail): { label: string; tone: RunTone } {
-  const glyph = runGlyph({ status: run.status, result: run.result });
+  const glyph = runGlyph({
+    status: run.status,
+    result: run.result,
+    pendingInput: run.status === "RUNNING" && !!run.inputs?.length,
+  });
   if (glyph === "other") {
     return { label: run.status === "COMPLETED" ? (run.result ?? "Completed") : run.status, tone: "idle" };
   }

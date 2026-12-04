@@ -276,6 +276,80 @@ describe("RunLogViewer", () => {
     expect(screen.queryByRole("button", { name: /First error/ })).toBeNull();
   });
 
+  it("takes the first-error line from the end frame after a watched build fails", () => {
+    const meta: RunLogViewerEvent = {
+      type: "meta",
+      data: { runId: "r1", chunkCount: 1, byteCount: 10, droppedBytes: 0, complete: true, status: "RUNNING", firstErrorLine: 2 },
+    };
+    const { rerender } = render(
+      <RunLogViewer
+        runId="r1"
+        runTerminal={false} logFinalized={false}
+        frames={[meta, lineEvent(1, "step one"), lineEvent(2, "error-reporter built")]}
+        version={1}
+      />,
+    );
+    rerender(
+      <RunLogViewer
+        runId="r1"
+        runTerminal logFinalized={false} runResult="FAILURE"
+        frames={[
+          meta, lineEvent(1, "step one"), lineEvent(2, "error-reporter built"),
+          lineEvent(3, "step two"), lineEvent(4, "--- FAIL: TestX (0.01s)"),
+        ]}
+        version={2}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "First error · line 2" })).toBeInTheDocument();
+
+    rerender(
+      <RunLogViewer
+        runId="r1"
+        runTerminal logFinalized={false} runResult="FAILURE"
+        frames={[
+          meta, lineEvent(1, "step one"), lineEvent(2, "error-reporter built"),
+          lineEvent(3, "step two"), lineEvent(4, "--- FAIL: TestX (0.01s)"),
+          { type: "end", data: { result: "FAILURE", logComplete: true, firstErrorLine: 4 } },
+        ]}
+        version={3}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "First error · line 4" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "First error · line 2" })).toBeNull();
+  });
+
+  it("shows the first-error control from the end frame when meta carried none", () => {
+    const meta: RunLogViewerEvent = {
+      type: "meta",
+      data: { runId: "r1", chunkCount: 1, byteCount: 10, droppedBytes: 0, complete: true, status: "COMPLETED" },
+    };
+    render(
+      <RunLogViewer
+        runId="r1"
+        runTerminal logFinalized={false} runResult="FAILURE"
+        frames={[meta, lineEvent(1, "ERROR: boom"), { type: "end", data: { result: "FAILURE", logComplete: true, firstErrorLine: 1 } }]}
+        version={1}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "First error · line 1" })).toBeInTheDocument();
+  });
+
+  it("drops the meta first-error line when the end frame names no line", () => {
+    const meta: RunLogViewerEvent = {
+      type: "meta",
+      data: { runId: "r1", chunkCount: 1, byteCount: 10, droppedBytes: 0, complete: true, status: "COMPLETED", firstErrorLine: 3 },
+    };
+    render(
+      <RunLogViewer
+        runId="r1"
+        runTerminal logFinalized={false} runResult="FAILURE"
+        frames={[meta, lineEvent(3, "boom: error occurred"), { type: "end", data: { result: "FAILURE", logComplete: true } }]}
+        version={1}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /First error/ })).toBeNull();
+  });
+
   it("shows a sticky-style header from a stage event and a gap row from a gap event", () => {
     const stage: RunLogViewerEvent = {
       type: "stage",
