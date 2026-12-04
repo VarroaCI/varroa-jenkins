@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"reflect"
 	"strings"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -48,6 +50,13 @@ type fakeCRUDClient struct {
 	// claimErr, when set, makes CreateControllerSpecSSA store the object and
 	// then return an error that wraps ErrControllerSpecClaim.
 	claimErr error
+
+	// logBody is the body StreamPodLogs returns; logErr, when set, is its
+	// error. logPods and logOpts record each call.
+	logBody string
+	logErr  error
+	logPods []string
+	logOpts []corev1.PodLogOptions
 }
 
 func newFakeCRUDClient() *fakeCRUDClient {
@@ -150,6 +159,16 @@ func (f *fakeCRUDClient) DeleteControllerPod(_ context.Context, namespace, name 
 		return f.deletePodErr
 	}
 	return nil
+}
+
+// StreamPodLogs records the call and returns logBody, or logErr when set.
+func (f *fakeCRUDClient) StreamPodLogs(_ context.Context, _, podName string, opts corev1.PodLogOptions) (io.ReadCloser, error) {
+	f.logPods = append(f.logPods, podName)
+	f.logOpts = append(f.logOpts, opts)
+	if f.logErr != nil {
+		return nil, f.logErr
+	}
+	return io.NopCloser(strings.NewReader(f.logBody)), nil
 }
 
 func (f *fakeCRUDClient) SetHibernated(_ context.Context, name, namespace string, want bool) (bool, error) {

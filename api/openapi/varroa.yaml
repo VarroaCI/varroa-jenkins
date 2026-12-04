@@ -17716,7 +17716,7 @@ paths:
   /api/v1/clusters/{cluster}/controllers/{ns}/{name}/logs:
     get:
       description: |
-        When `follow=true` the response switches to `text/event-stream`; the SSE mode is not available through the generated Go client. Each unnamed `data:` frame carries one LogEntry. The stream starts with the last `tail` lines (default 50) of each container. When a pod log read ends, the server reads again after the newest line it sent and sends no line twice.
+        When `follow=true` the response switches to `text/event-stream`; the SSE mode is not available through the generated Go client. Each unnamed `data:` frame carries one LogEntry. The stream starts with the last `tail` lines (default 50) of each container. When a pod log read ends, the server reads again after the newest line it sent and sends no line twice. On a member cluster, the stream reads the log again every 10 seconds. One read holds at most the newest 500 lines and 600 KiB of one container. While the operator of a member does not answer, the stream sends one `event: status` frame per container, with `state` `error` and the failure text. It sends one `state` `ok` frame when a read succeeds.
       operationId: getControllerLogs
       parameters:
       - $ref: '#/components/parameters/components_parameters_cluster'
@@ -17771,18 +17771,12 @@ paths:
           $ref: '#/components/responses/components_responses_NotFound'
         "500":
           $ref: '#/components/responses/components_responses_Internal'
-        "501":
-          content:
-            application/json:
-              schema:
-                additionalProperties: false
-                properties:
-                  error:
-                    type: string
-                type: object
-          description: Not available for remote clusters.
+        "502":
+          $ref: '#/components/responses/components_responses_ClusterUnreachable'
+        "503":
+          $ref: '#/components/responses/components_responses_OperatorUnavailable'
       summary: |
-        Returns controller logs. When `follow=false` (default), returns a JSON array of log entries (N6 envelope). When `follow=true`, returns a Server-Sent Events stream (`text/event-stream`). Not available for remote clusters (returns 501).
+        Returns controller logs. When `follow=false` (default), returns a JSON array of log entries (N6 envelope). When `follow=true`, returns a Server-Sent Events stream (`text/event-stream`). For a controller on a member cluster, the BFF asks the operator of that cluster for the log.
       tags:
       - controllers
       x-sse: true

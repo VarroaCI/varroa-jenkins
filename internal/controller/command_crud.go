@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"reflect"
 	"strings"
@@ -34,6 +35,8 @@ type CommandCRUDClient interface {
 	// CreateControllerSpecSSA.
 	CreateControllerSpecSSA(ctx context.Context, namespace, name string, spec map[string]any, fieldManager string) (*v1alpha1.Controller, error)
 	DeleteControllerPod(ctx context.Context, namespace, name string) error
+	// StreamPodLogs streams one container log of the named pod. HandleLogs reads it.
+	StreamPodLogs(ctx context.Context, namespace, podName string, opts corev1.PodLogOptions) (io.ReadCloser, error)
 	// SetHibernated writes status.hibernated and status.hibernatedAt from a
 	// fresh read. HandleUpdate calls it to clear the flag when the
 	// submitted patch writes spec.powerState.

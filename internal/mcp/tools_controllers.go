@@ -5,20 +5,18 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
-	corev1 "k8s.io/api/core/v1"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/api"
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
+	"github.com/varroaci/varroa-jenkins/internal/api/logbuffer"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	"github.com/varroaci/varroa-jenkins/internal/controller"
-	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 	"github.com/varroaci/varroa-jenkins/internal/rbac"
 )
 
@@ -489,23 +487,26 @@ func registerControllerTools(mcpServer *server.MCPServer, deps *api.Dependencies
 	})
 
 	logsC := mcp.NewTool("get_controller_logs",
-		mcp.WithDescription("Get recent logs from a Jenkins controller pod"),
+		mcp.WithDescription("Get recent logs from the jenkins container of a Jenkins controller pod"),
 		mcp.WithString("namespace", mcp.Required(), mcp.Description("Controller namespace")),
 		mcp.WithString("name", mcp.Required(), mcp.Description("Controller name")),
+		mcp.WithString("cluster", mcp.Description("Cluster (default: local cluster)")),
 		mcp.WithNumber("tailLines", mcp.Description("Number of log lines (default 100, max 500)")),
+		mcp.WithBoolean("previous", mcp.Description("Read the previous jenkins container instance, the one that exited last (default false)")),
 	)
 	addTool(mcpServer, kindRead, logsC, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		if deps.Client == nil {
-			return mcp.NewToolResultError("kubernetes client not configured"), nil
-		}
 		args := getArgs(req)
 		ns, name := strArg(args, "namespace"), strArg(args, "name")
+		cluster, refusal := resolveControllerCluster(ctx, deps, args)
+		if refusal != nil {
+			return refusal, nil
+		}
 		if deps.Authorizer != nil {
 			claims, err := requireClaims(ctx)
 			if err != nil {
 				return mcp.NewToolResultError("authentication required"), nil
 			}
-			if !deps.Authorizer.CanReadController(claims, deps.Authorizer.LocalTarget(ns, name)) {
+			if !deps.Authorizer.CanReadController(claims, deps.ControllerTarget(ctx, cluster, ns, name)) {
 				return mcp.NewToolResultError("access denied: missing controllers:read permission"), nil
 			}
 		}
@@ -519,23 +520,23 @@ func registerControllerTools(mcpServer *server.MCPServer, deps *api.Dependencies
 				tailLines = 500
 			}
 		}
-		cr, err := crdstore.Get[v1alpha1.Controller](ctx, deps.Store, name, ns)
+		srv := api.NewServer(deps)
+		var (
+			entries []logbuffer.LogEntry
+			err     error
+		)
+		if previous, _ := args["previous"].(bool); previous {
+			entries, err = srv.ControllerPreviousJenkinsLog(ctx, cluster, ns, name, tailLines)
+		} else {
+			entries, err = srv.ControllerJenkinsLog(ctx, cluster, ns, name, tailLines)
+		}
 		if err != nil {
-			return mcp.NewToolResultError(fmt.Sprintf("controller not found: %v", err)), nil
+			return mcp.NewToolResultError(err.Error()), nil
 		}
-		uid := string(cr.UID)
-		if len(uid) > 8 {
-			uid = uid[:8]
-		}
-		podName := cr.Name + "-" + uid + "-0"
-		rc, err := deps.Client.StreamPodLogs(ctx, ns, podName, corev1.PodLogOptions{Container: "jenkins", TailLines: &tailLines})
-		if err != nil {
-			return mcp.NewToolResultError(fmt.Sprintf("failed to stream logs: %v", err)), nil
-		}
-		defer func() { _ = rc.Close() }()
 		var buf strings.Builder
-		if _, err := io.Copy(&buf, rc); err != nil {
-			return mcp.NewToolResultError(fmt.Sprintf("error reading logs: %v", err)), nil
+		for _, e := range entries {
+			buf.WriteString(e.Message)
+			buf.WriteByte('\n')
 		}
 		return mcp.NewToolResultText(buf.String()), nil
 	})

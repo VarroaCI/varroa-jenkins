@@ -86,6 +86,9 @@ func (s *spyBrood) StateOf(ctx context.Context, cluster string) (string, error) 
 func (s *spyBrood) DiscoverNamespaces(ctx context.Context, cluster string) (*bus.NamespacesListResponse, error) {
 	return nil, nil
 }
+func (s *spyBrood) ControllerLog(ctx context.Context, cluster string, req bus.ControllersLogsRequest) (*bus.ControllersLogsResponse, error) {
+	return nil, fmt.Errorf("not served")
+}
 
 // ---------------------------------------------------------------------------
 // helpers

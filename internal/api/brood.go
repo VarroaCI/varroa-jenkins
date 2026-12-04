@@ -28,6 +28,7 @@ const (
 	broodDeletePodTimeout  = 10 * time.Second
 	broodDrainTimeout      = 10 * time.Second
 	broodNamespacesTimeout = 3 * time.Second
+	broodLogsTimeout       = 10 * time.Second
 )
 
 // ClusterInfo is the API-facing cluster info struct: the KV heartbeat entry
@@ -202,6 +203,11 @@ type Brood interface {
 	// themselves (core fast path); calling this with the local cluster is a
 	// programming error and returns an internal error.
 	DiscoverNamespaces(ctx context.Context, cluster string) (*bus.NamespacesListResponse, error)
+
+	// ControllerLog asks the operator of a member cluster for one bounded read
+	// of one container log of a Controller pod. It refuses the local cluster,
+	// whose pods the caller reads with its own client.
+	ControllerLog(ctx context.Context, cluster string, req bus.ControllersLogsRequest) (*bus.ControllersLogsResponse, error)
 }
 
 // busBrood implements Brood over the NATS bus.
@@ -661,6 +667,24 @@ func (f *busBrood) DiscoverNamespaces(ctx context.Context, cluster string) (*bus
 		return nil, fmt.Errorf("namespaces discover decode: %w", err)
 	}
 	if resp.Error != "" {
+		return nil, &BroodError{Code: resp.Code, Msg: resp.Error}
+	}
+	return &resp, nil
+}
+
+func (f *busBrood) ControllerLog(ctx context.Context, cluster string, req bus.ControllersLogsRequest) (*bus.ControllersLogsResponse, error) {
+	if cluster == f.localCluster {
+		return nil, fmt.Errorf("ControllerLog called for local cluster %q", cluster)
+	}
+	respData, err := f.readTo(ctx, "logs", cluster, req, broodLogsTimeout)
+	if err != nil {
+		return nil, err
+	}
+	var resp bus.ControllersLogsResponse
+	if err := json.Unmarshal(respData, &resp); err != nil {
+		return nil, fmt.Errorf("controller log decode: %w", err)
+	}
+	if resp.Code != "" || resp.Error != "" {
 		return nil, &BroodError{Code: resp.Code, Msg: resp.Error}
 	}
 	return &resp, nil

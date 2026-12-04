@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import ControllerDetail, { PluginDriftPanel } from "./ControllerDetail";
 import { useEventStream } from "../hooks/useEventStream";
+import { useLastBootLog } from "../hooks/useLastBootLog";
 import type { ActivityEvent } from "../types";
 
 const queryClient = new QueryClient({
@@ -69,7 +70,7 @@ const bootLogState = vi.hoisted(() => ({
   error: null as unknown,
 }));
 vi.mock("../hooks/useLastBootLog", () => ({
-  useLastBootLog: () => ({ ...bootLogState }),
+  useLastBootLog: vi.fn(() => ({ ...bootLogState })),
 }));
 
 const mockControllerData = {
@@ -357,7 +358,7 @@ describe("ControllerDetail — header phase pill (8.2)", () => {
     expect(link?.getAttribute("href")).toContain("tab=diagnostics&stream=logs");
   });
 
-  it("names the kubectl command, and no link, on a member cluster", () => {
+  it("links the banner to the Diagnostics log on a member cluster", () => {
     routeParams.cluster = "member-a";
     try {
       setCtrl({
@@ -365,8 +366,9 @@ describe("ControllerDetail — header phase pill (8.2)", () => {
         attention: { kind: "bootFailed", reason: "JenkinsBootFailed", message: "state only", since: "2026-09-01T10:00:00Z" },
       });
       renderWithProviders(<ControllerDetail />);
-      expect(screen.getByText(/On cluster member-a, read the log with kubectl logs --previous/)).toBeInTheDocument();
-      expect(screen.queryByText("Open the Jenkins log →")).not.toBeInTheDocument();
+      const link = screen.getByText("Open the Jenkins log →").closest("a");
+      expect(link?.getAttribute("href")).toContain("tab=diagnostics&stream=logs");
+      expect(screen.queryByText(/kubectl logs --previous/)).not.toBeInTheDocument();
     } finally {
       routeParams.cluster = "core";
     }
@@ -542,14 +544,19 @@ describe("ControllerDetail — Diagnostics panels (8.2)", () => {
     expect(screen.queryByTestId("last-failed-boot")).not.toBeInTheDocument();
   });
 
-  it("shows no previous boot log block for a member-cluster controller", async () => {
+  it("shows the previous boot log block for a member-cluster controller", async () => {
     const user = userEvent.setup();
     routeParams.cluster = "member-a";
     try {
+      bootLogState.isLoading = false;
+      bootLogState.isError = false;
+      bootLogState.data = [{ timestamp: "2026-12-04T05:36:24Z", level: "SEVERE", source: "jenkins", message: "member boom" }];
       setCtrl({ conditions: [{ type: "JenkinsBootFailed", status: "True", reason: "JenkinsBootFailed", message: "state" }] });
       renderWithProviders(<ControllerDetail />);
       await user.click(screen.getByText(/Diagnostics/));
-      expect(screen.queryByTestId("last-failed-boot")).not.toBeInTheDocument();
+      expect(screen.getByTestId("last-failed-boot")).toBeInTheDocument();
+      expect(vi.mocked(useLastBootLog)).toHaveBeenCalledWith("member-a", expect.any(String), expect.any(String), expect.any(String), true);
+      bootLogState.data = undefined;
     } finally {
       routeParams.cluster = "core";
     }

@@ -24599,9 +24599,8 @@ type GetControllerLogsResponse struct {
 	JSON403 *ComponentsResponsesForbidden
 	JSON404 *ComponentsResponsesNotFound
 	JSON500 *ComponentsResponsesInternal
-	JSON501 *struct {
-		Error *string `json:"error,omitempty"`
-	}
+	JSON502 *ComponentsResponsesClusterUnreachable
+	JSON503 *ComponentsResponsesOperatorUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -34544,14 +34543,19 @@ func ParseGetControllerLogsResponse(rsp *http.Response) (*GetControllerLogsRespo
 		}
 		response.JSON500 = &dest
 
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 501:
-		var dest struct {
-			Error *string `json:"error,omitempty"`
-		}
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest ComponentsResponsesClusterUnreachable
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
-		response.JSON501 = &dest
+		response.JSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesOperatorUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	case rsp.StatusCode == 200:
 		// Content-type (text/event-stream) unsupported
