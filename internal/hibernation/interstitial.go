@@ -260,7 +260,7 @@ var wakeTemplate = template.Must(template.New("wake").Parse(`<!DOCTYPE html>
 
     <div class="alert" id="failed" role="alert"{{if not .Failed}} hidden{{end}}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5M12 16.2v.3"/></svg>
-      <span>The controller reports Failed. Varroa continues to try. If this message stays, tell your Varroa administrator.</span>
+      <span>The controller reports Failed. If this message stays, tell your Varroa administrator.</span>
     </div>
     <div class="alert" id="slow" role="alert" hidden>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5M12 16.2v.3"/></svg>
