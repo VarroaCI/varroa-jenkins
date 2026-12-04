@@ -33,7 +33,7 @@ button appears only when you may write the job.
 A scan creates a job for each new head and starts no build. A cell's Jenkins home does not
 survive a pod roll, so each new pod scans every job again. A build on discovery would build
 every head of every repository after each roll. A webhook delivery builds a new head: a push
-builds a branch, and a pull request event builds a pull request. See
+builds a branch, and a pull request event builds a pull request. A change to a pull request title, body, or draft state builds nothing. See
 [Tenant webhooks](../operations/webhooks.md). To build a head that only a scan found, run it
 from its own job page, or push a commit to it.
 

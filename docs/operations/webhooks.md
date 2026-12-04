@@ -229,6 +229,10 @@ mite answers the earlier result and does not post again. The mite keeps the newe
 replays in memory, for up to 24 hours. A mite restart clears them. A resend to another cell, after a tenant move, can
 post a second time.
 
+A cell roll keeps a delivery that the door stores during the roll. While the old pod stops, its mite refuses each new delivery, and the operator sends the delivery again later. The new pod receives it. There, a generic trigger delivery waits until the cell applies the tenant's items. A push delivery builds the pushed commit once, also when the first scan of the new pod found that commit first.
+
+A roll can still lose a build that Jenkins accepted before the old pod started to stop. Jenkins keeps such a build in memory until the build claims its number. For example, a build waits while an earlier build of the same job runs. A pull request can then show a pending status that no build ends. Push again, or start the run from its job page.
+
 ## Verify
 
 A `202` response means that the door buffered the delivery. It does not mean that a build

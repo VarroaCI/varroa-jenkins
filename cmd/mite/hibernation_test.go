@@ -421,6 +421,9 @@ func TestReplayWebhookAllowlist(t *testing.T) {
 			agent.Logger = slog.Default()
 			agent.localJenkinsURL = "http://localhost:1"
 			setTestStream(agent, stream)
+			// A generic trigger waits for the items gate. Open it, so the
+			// allowlist check is the only thing under test.
+			agent.markItemsApplied()
 			// Token is required for allowlisted paths to avoid
 			// connection-refused masking the allowlist check.
 			agent.jenkinsTokenMu.Lock()
@@ -642,6 +645,7 @@ func replayGenericTrigger(t *testing.T, headers map[string]string) (http.Header,
 	agent.Logger = slog.Default()
 	agent.localJenkinsURL = jenkinsURL
 	setTestStream(agent, stream)
+	agent.markItemsApplied()
 	agent.jenkinsTokenMu.Lock()
 	agent.jenkinsToken = "test-token"
 	agent.jenkinsTokenMu.Unlock()
