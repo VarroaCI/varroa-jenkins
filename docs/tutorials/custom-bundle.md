@@ -32,6 +32,8 @@ jenkins:
   systemMessage: "Managed by Varroa: ${varroa_controller_name}"
 ```
 
+The starter bundle turns on the Varroa theme. To keep the theme, add `unclassified.varroaTheme.enabled: true` to this file. To turn it off at once, set `enabled: false`. See [Jenkins bar and theme](../config/jenkins-theme.md).
+
 `items.yaml`:
 
 ```yaml

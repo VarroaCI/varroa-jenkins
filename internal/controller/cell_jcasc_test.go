@@ -11,6 +11,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/bundles"
 	"github.com/varroaci/varroa-jenkins/internal/bundle"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 )
@@ -95,6 +96,37 @@ func TestApplyCellContent_MergesCellDocumentAndKeepsBundleCloud(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("bundle-declared cloud did not survive the merge, clouds: %+v", clouds)
+	}
+}
+
+// TestApplyCellContent_KeepsStarterTheme asserts a cell keeps the starter's
+// Varroa theme key and its other starter keys through the cell document merge.
+func TestApplyCellContent_KeepsStarterTheme(t *testing.T) {
+	client := newTestClient()
+	rec := newTestReconciler(client)
+
+	cr := cellControllerFixture()
+	mat := &bundle.MaterializedBundle{JenkinsYAML: bundle.ResolveVars(bundles.StarterJCasC(), bundle.Variables{
+		"varroa_controller_namespace": "ns1",
+		"varroa_controller_endpoint":  "http://cell1-svc.ns1.svc.cluster.local:8080",
+		"varroa_jenkins_agent_image":  defaultTenantAgentJnlpImage,
+	})}
+
+	if err := rec.applyCellContent(context.Background(), cr, mat, nil); err != nil {
+		t.Fatalf("applyCellContent: %v", err)
+	}
+
+	var doc map[string]any
+	if err := yaml.Unmarshal([]byte(mat.JenkinsYAML), &doc); err != nil {
+		t.Fatalf("unmarshal merged jcasc: %v", err)
+	}
+	unclassified, _ := doc["unclassified"].(map[string]any)
+	theme, _ := unclassified["varroaTheme"].(map[string]any)
+	if theme == nil || theme["enabled"] != true {
+		t.Errorf("unclassified.varroaTheme.enabled = %v, want true after the cell merge", theme)
+	}
+	if _, ok := unclassified["globalDefaultFlowDurabilityLevel"]; !ok {
+		t.Errorf("unclassified.globalDefaultFlowDurabilityLevel is missing after the cell merge")
 	}
 }
 

@@ -3,8 +3,9 @@
 #
 # This is what a Controller gets when spec.composedBundleRef is unset. It is
 # deliberately the smallest configuration that yields a Jenkins you can actually
-# build on: a system message that says where the config came from, and a
-# Kubernetes cloud so builds get agents without any further setup.
+# build on: a system message that says where the config came from, a Kubernetes
+# cloud so builds get agents without any further setup, and the Varroa theme for
+# the Jenkins web UI.
 #
 # Constraints this file must keep (see bundles/AGENTS.md):
 #   - No `plugins:` block. The plugin set comes from the resolved
@@ -14,6 +15,8 @@
 #     fail the unresolved-variable check on every zero-config Controller.
 #   - No `authorizationStrategy`. Varroa owns the authorization strategy and
 #     strips that key during composition.
+#   - Under `unclassified`, only keys that the Varroa plugin owns. Every
+#     controller loads that plugin, so these keys need no `plugins:` block.
 #   - Only variables the operator always injects may appear, and the
 #     unresolved-variable scan does not skip comments: writing a dollar-brace
 #     placeholder in a comment here fails provisioning exactly as a real one
@@ -53,3 +56,6 @@ jenkins:
                 resourceLimitCpu: "500m"
                 resourceLimitMemory: "512Mi"
                 workingDir: "/home/jenkins/agent"
+unclassified:
+  varroaTheme:
+    enabled: true
