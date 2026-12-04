@@ -27,6 +27,7 @@ import { RevisionLink } from "./RevisionLink";
 import { TRIGGER_LABEL, changeRequestLabel, queueWaitMs, safeWebUrl, waitCountText } from "./runMeta";
 import {
   DUPLICATE_RUN_NOTE,
+  RUN_RESULTS,
   isTerminalRunStatus,
   runGlyph,
   runLabel,
@@ -64,9 +65,7 @@ function formatDuration(ms: number | undefined): string {
 }
 
 /** RESULT_OPTIONS lists the results a build can carry, for the Result filter. */
-const RESULT_OPTIONS: FilterOption[] = ["SUCCESS", "FAILURE", "UNSTABLE", "ABORTED", "INTERRUPTED", "NOT_BUILT"].map(
-  (value) => ({ value, label: runResultLabel(value) }),
-);
+const RESULT_OPTIONS: FilterOption[] = RUN_RESULTS.map((value) => ({ value, label: runResultLabel(value) }));
 
 /** TONE_CLASS colours a result badge. A badge names a finished run, so an info tone takes the idle fill. */
 const TONE_CLASS: Record<RunTone, string> = {

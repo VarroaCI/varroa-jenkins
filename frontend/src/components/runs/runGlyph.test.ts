@@ -2,14 +2,17 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  RUN_RESULTS,
   RUN_STATUSES,
   isTerminalRunStatus,
   runGlyph,
+  runGlyphChar,
   runGlyphLabel,
   runLabel,
   runResultLabel,
   runTone,
 } from "./runGlyph";
+import { RUN_STATE_SAMPLES } from "../../test/runStates";
 
 // The record store defines the run statuses the API answers. This file
 // lives at frontend/src/components/runs/, so four levels up is the repo root.
@@ -53,20 +56,46 @@ describe("runGlyph for a DUPLICATE run", () => {
   });
 });
 
-// The runs.result values that the record store accepts. The CHECK
-// constraint runs_result_check holds the same list.
+// The product table of run states. A change here is a product decision.
+// It names each state with its word, its tone, and its mark.
+const STATE_TABLE: [name: string, word: string, tone: string, mark: string][] = [
+  ["SUCCESS", "Passed", "ok", "✓"],
+  ["FAILURE", "Failed", "bad", "✕"],
+  ["UNSTABLE", "Unstable", "warn", "!"],
+  ["ABORTED", "Aborted", "idle", "–"],
+  ["INTERRUPTED", "Interrupted", "warn", "‖"],
+  ["NOT_BUILT", "Not built", "idle", "·"],
+  ["TRIGGER_FAILED", "Not started", "warn", "⊘"],
+  ["DUPLICATE", "Duplicate", "idle", "="],
+  ["RUNNING", "Running", "info", "●"],
+  ["QUEUED", "Queued", "idle", "○"],
+  ["WAITING", "Waiting for input", "warn", "?"],
+];
+
+describe("the run state table", () => {
+  it.each(STATE_TABLE)("names %s %s with the %s tone and the mark %s", (name, word, tone, mark) => {
+    const sample = RUN_STATE_SAMPLES.find((s) => s.name === name);
+    if (!sample) throw new Error(`no sample named ${name}`);
+    const glyph = runGlyph(sample);
+    expect(runLabel(sample)).toBe(word);
+    expect(runTone(glyph)).toBe(tone);
+    expect(runGlyphChar(glyph)).toBe(mark);
+  });
+
+  it("holds one row for each sample, and each sample names one row", () => {
+    expect(STATE_TABLE.map(([name]) => name).sort()).toEqual(RUN_STATE_SAMPLES.map((s) => s.name).sort());
+  });
+
+  it("holds one row for each runs.result value", () => {
+    const names = STATE_TABLE.map(([name]) => name);
+    expect(names).toEqual(expect.arrayContaining([...RUN_RESULTS]));
+  });
+});
+
 describe("runResultLabel", () => {
-  it.each([
-    ["SUCCESS", "Passed", "ok"],
-    ["FAILURE", "Failed", "bad"],
-    ["TRIGGER_FAILED", "Failed", "bad"],
-    ["UNSTABLE", "Unstable", "warn"],
-    ["ABORTED", "Aborted", "idle"],
-    ["NOT_BUILT", "Not built", "idle"],
-    ["INTERRUPTED", "Interrupted", "bad"],
-  ])("names the %s result %s with the %s tone", (result, label, tone) => {
-    expect(runResultLabel(result)).toBe(label);
-    expect(runTone(runGlyph({ status: "COMPLETED", result }))).toBe(tone);
+  it("names a finished result for a Result filter option", () => {
+    expect(runResultLabel("TRIGGER_FAILED")).toBe("Not started");
+    expect(runResultLabel("INTERRUPTED")).toBe("Interrupted");
   });
 
   it("keeps an unknown result as its raw value", () => {
@@ -74,9 +103,26 @@ describe("runResultLabel", () => {
   });
 });
 
+// The get_run MCP view repeats the word and the tone of each state. The
+// view file is a plain HTML page, so this test reads its RUN_STATES object.
+describe("the get_run MCP view", () => {
+  it("names each run state with the word and the tone of runGlyph", () => {
+    const html = readFileSync(join(import.meta.dirname, "../../../../internal/mcp/ui/get_run.html"), "utf8");
+    const match = /var RUN_STATES = (\{[^\n]*\});/.exec(html);
+    if (!match) throw new Error("get_run.html holds no RUN_STATES object");
+    const views = JSON.parse(match[1]) as Record<string, [string, string]>;
+    const expected: Record<string, [string, string]> = {};
+    for (const sample of RUN_STATE_SAMPLES) {
+      const key = sample.pendingInput ? "WAITING" : sample.status === "COMPLETED" ? (sample.result ?? "") : sample.status;
+      expected[key] = [runLabel(sample), runTone(runGlyph(sample))];
+    }
+    expect(views).toEqual(expected);
+  });
+});
+
 describe("runLabel", () => {
   it.each([
-    [{ status: "QUEUED" }, "Queued", "info"],
+    [{ status: "QUEUED" }, "Queued", "idle"],
     [{ status: "RUNNING" }, "Running", "info"],
     [{ status: "RUNNING", pendingInput: true }, "Waiting for input", "warn"],
     [{ status: "DUPLICATE", result: "SUCCESS" }, "Duplicate", "idle"],

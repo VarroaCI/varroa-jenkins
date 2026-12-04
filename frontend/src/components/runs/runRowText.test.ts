@@ -34,7 +34,7 @@ describe("runGlyph", () => {
     ["a running run", row({ status: "RUNNING", result: undefined }), "running"],
     ["a success", row({ result: "SUCCESS" }), "success"],
     ["a failure", row({ result: "FAILURE" }), "failure"],
-    ["a trigger failure reads as a failure", row({ result: "TRIGGER_FAILED" }), "failure"],
+    ["a trigger failure reads as not started", row({ result: "TRIGGER_FAILED" }), "notStarted"],
     ["an unstable run", row({ result: "UNSTABLE" }), "unstable"],
     ["an aborted run", row({ result: "ABORTED" }), "aborted"],
     ["an interrupted run", row({ result: "INTERRUPTED" }), "interrupted"],

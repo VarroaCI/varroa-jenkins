@@ -104,6 +104,7 @@ describe("foldTitle and foldSecondLine", () => {
     ["ABORTED", "all aborted"],
     ["INTERRUPTED", "all interrupted"],
     ["NOT_BUILT", "none built"],
+    ["TRIGGER_FAILED", "all not started"],
   ])("names a %s fold", (result, text) => {
     expect(foldSecondLine([row(2, { result }), row(1, { result })])).toBe(`smoke-a · ${text} · #1–#2`);
   });

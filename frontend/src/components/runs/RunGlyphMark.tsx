@@ -1,19 +1,5 @@
-import { DUPLICATE_RUN_NOTE, runGlyph, runGlyphLabel, type RunGlyph, type RunState } from "./runGlyph";
+import { DUPLICATE_RUN_NOTE, runGlyph, runGlyphChar, runGlyphLabel, runTone, type RunState } from "./runGlyph";
 import styles from "./RunGlyphMark.module.css";
-
-const GLYPH_MARK: Record<RunGlyph, string> = {
-  success: "✓",
-  failure: "✕",
-  unstable: "!",
-  aborted: "–",
-  notBuilt: "·",
-  interrupted: "‖",
-  running: "●",
-  queued: "○",
-  waiting: "?",
-  duplicate: "=",
-  other: "·",
-};
 
 export interface RunGlyphMarkProps {
   run: RunState;
@@ -30,9 +16,9 @@ export function RunGlyphMark({ run, size = "md" }: RunGlyphMarkProps) {
       role="img"
       aria-label={runGlyphLabel(glyph)}
       title={glyph === "duplicate" ? DUPLICATE_RUN_NOTE : undefined}
-      className={`${styles.glyph} ${sizeClass} ${styles[glyph]}`}
+      className={`${styles.glyph} ${sizeClass} ${styles[runTone(glyph)]}`}
     >
-      {GLYPH_MARK[glyph]}
+      {runGlyphChar(glyph)}
     </span>
   );
 }

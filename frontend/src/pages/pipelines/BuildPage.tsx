@@ -68,6 +68,7 @@ import {
   runGlyph,
   runGlyphLabel,
   runTone,
+  type RunTone,
 } from "../../components/runs/runGlyph";
 import styles from "./BuildPage.module.css";
 
@@ -241,21 +242,22 @@ function useRunRecord(runId: string | undefined, requested: boolean, streamOpen:
   return { run, status, refetch };
 }
 
-type PillTone = "ok" | "bad" | "warn" | "idle";
-
 /**
  * describeRunState names the header pill. The label and the tone come from
  * the status mark of the run, so a DUPLICATE run with a stored result still
- * reads Duplicate. The pill has no info tone, so a run in progress shows the
- * idle tone. A state with no mark shows its raw result or status.
+ * reads Duplicate. A state with no mark shows its raw result or status.
  */
-function describeRunState(run: RunDetail): { label: string; tone: PillTone } {
+function describeRunState(run: RunDetail): { label: string; tone: RunTone } {
   const glyph = runGlyph({ status: run.status, result: run.result });
   if (glyph === "other") {
     return { label: run.status === "COMPLETED" ? (run.result ?? "Completed") : run.status, tone: "idle" };
   }
-  const tone = runTone(glyph);
-  return { label: runGlyphLabel(glyph), tone: tone === "info" ? "idle" : tone };
+  return { label: runGlyphLabel(glyph), tone: runTone(glyph) };
+}
+
+/** isNotStarted is true for a run whose trigger failed, so no build exists. */
+function isNotStarted(run: RunDetail): boolean {
+  return runGlyph({ status: run.status, result: run.result }) === "notStarted";
 }
 
 function isTerminal(run: RunDetail): boolean {
@@ -605,7 +607,7 @@ export default function BuildPage() {
   const docTitle =
     !run || !tenant
       ? null
-      : run.result === "TRIGGER_FAILED"
+      : isNotStarted(run)
         ? notStartedTitle(tenant, run.tenantFolder, run.jobPath)
         : buildTitle(tenant, run, describeRunState(run).label);
   useDocumentTitle(docTitle);
@@ -666,13 +668,13 @@ export default function BuildPage() {
   // instead of the graph, the duration, and the build number. The card
   // renders here, not inside the requested or the not-started block: a
   // record now exists, so neither block runs.
-  if (run.result === "TRIGGER_FAILED") {
+  if (isNotStarted(run)) {
     return (
       <div className={styles.page}>
         {tenant && (
           <JobBreadcrumbs tenant={tenant} tenantFolder={run.tenantFolder} jobPath={run.jobPath} current="Not started" />
         )}
-        <div className={styles.triggerFailed} role="alert">
+        <div className={`${styles.triggerFailed} ${styles[`tone_${runTone("notStarted")}`]}`} role="alert">
           <h1>Build not started</h1>
           <p>{TRIGGER_REASON_SENTENCES[run.triggerReasonCode ?? ""] ?? TRIGGER_REASON_FALLBACK}</p>
           {run.triggerError && <p className={styles.mono}>{run.triggerError}</p>}
@@ -695,7 +697,7 @@ export default function BuildPage() {
   }
 
   const desc = describeRunState(run);
-  const interrupted = run.result === "INTERRUPTED";
+  const interrupted = runGlyph({ status: run.status, result: run.result }) === "interrupted";
   const rerunDisabled = !!run.retryRunId || !isTerminal(run);
   const cancelable = !isTerminal(run);
   const replayable = canWrite && isTerminal(run) && scriptQuery.data?.replayable === true;
@@ -811,7 +813,7 @@ export default function BuildPage() {
           hold a null build number after a number conflict, but every real
           run holds a start time. */}
       {interrupted && (
-        <div className={styles.interruptedBanner} role="alert">
+        <div className={`${styles.interruptedBanner} ${styles[`tone_${desc.tone}`]}`} role="alert">
           <span>{interruptedText(run)}</span>
           {!run.startedAt && <span> The build never started on the cell.</span>}
           {run.retryRunId && tenant && job && (

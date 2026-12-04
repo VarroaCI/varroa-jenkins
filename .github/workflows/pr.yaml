@@ -97,6 +97,7 @@ jobs:
               - 'api/openapi/varroa.json'
               - 'docs/agents/connecting.md'
               - 'internal/bundle/pipelinetemplate/testdata/schema-corpus/**'
+              - 'internal/mcp/ui/get_run.html'
               - 'internal/recordstore/ingest_common.go'
 
   lint:

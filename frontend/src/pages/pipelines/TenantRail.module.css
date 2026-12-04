@@ -91,6 +91,7 @@
 
 .cellOk { background: var(--ok); }
 .cellFailed { background: var(--bad); }
+.cellWarn { background: var(--warn); }
 .cellRunning { background: var(--info); }
 .cellIdle { background: var(--surface-3); }
 

@@ -76,6 +76,10 @@
   background: var(--bad);
 }
 
+.dot[data-tone="warn"] {
+  background: var(--warn);
+}
+
 .dot[data-tone="idle"] {
   background: var(--text-3);
 }
