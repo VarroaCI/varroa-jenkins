@@ -1,11 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent, act } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ToastProvider } from "../components/Toast";
+import { ApiError } from "../hooks/useApi";
 import type { ControllerDetail as ControllerDetailData } from "../hooks/useControllers";
 import type { VersionCatalogEntry, VersionProfileDetail } from "../types";
 
-// Mock the client module: real parsePreflightChecks, controllable
+// Mock the client module with controllable
 // updateController + getProvisioningConfig + getVersionProfiles.
 const mockUpdateController = vi.fn();
 // getVersionProfiles defaults to no profiles → line-item diff unavailable
@@ -16,6 +17,11 @@ const catalog: VersionCatalogEntry[] = [
   { version: "2.555", channel: "lts", recommended: true, name: "2.555", pluginSetReady: true, pluginCount: 50 },
   { version: "2.541", channel: "lts", eol: "2026-04-15", name: "2.541", pluginSetReady: false, pluginCount: 45 },
 ];
+const mockToast = vi.hoisted(() => vi.fn());
+vi.mock("../components/Toast", async () => {
+  const actual = await vi.importActual<typeof import("../components/Toast")>("../components/Toast");
+  return { ...actual, useToast: () => ({ toast: mockToast }) };
+});
 vi.mock("../api/client", async () => {
   const actual = await vi.importActual<typeof import("../api/client")>("../api/client");
   return {
@@ -25,7 +31,6 @@ vi.mock("../api/client", async () => {
     pendingChangeChanged: actual.pendingChangeChanged,
     getProvisioningConfig: vi.fn(() => Promise.resolve({ versions: catalog })),
     getVersionProfiles: () => mockGetVersionProfiles(),
-    parsePreflightChecks: actual.parsePreflightChecks,
   };
 });
 
@@ -60,6 +65,7 @@ beforeEach(() => {
   mockUpdateController.mockResolvedValue({});
   mockGetVersionProfiles.mockReset();
   mockGetVersionProfiles.mockResolvedValue([]);
+  mockToast.mockReset();
 });
 
 function makeProfile(version: string, plugins?: string[]): VersionProfileDetail {
@@ -111,16 +117,57 @@ spec:
     expect(await screen.findByText(/target plugin set not yet materialized/)).toBeInTheDocument();
   });
 
-  it("renders inline preflight-fail checks from a 400 and does not throw", async () => {
+  it("lists the failed and warning checks of a refused apply, and not the passing ones", async () => {
     mockUpdateController.mockRejectedValue(
-      new Error(
-        '400 Bad Request: {"error":"preflight failed","checks":[{"id":"pluginCoreCompat","status":"fail","message":"core older than plugin baseline"}]}',
-      ),
+      new ApiError(400, "The request could not be completed.", {
+        error: "preflight failed",
+        checks: [
+          { id: "pluginCoreCompat", status: "fail", message: "core older than plugin baseline" },
+          { id: "ingress-host", status: "warn", message: "host claimed elsewhere" },
+          { id: "name", status: "pass", message: "name is free" },
+        ],
+      }),
+    );
+    renderCard(makeCtrl({ version: "2.541" }));
+    fireEvent.click(await screen.findByText("2.555"));
+    fireEvent.click(screen.getByRole("button", { name: /Apply version/ }));
+    expect(await screen.findByText("pluginCoreCompat: core older than plugin baseline")).toBeInTheDocument();
+    expect(screen.getByText("ingress-host: host claimed elsewhere")).toBeInTheDocument();
+    expect(screen.queryByText(/name is free/)).not.toBeInTheDocument();
+    await waitFor(() => expect(mockToast).toHaveBeenCalledWith("Failed: Preflight checks failed."));
+  });
+
+  it("clears the refusal checks when the selected version changes", async () => {
+    mockUpdateController.mockRejectedValue(
+      new ApiError(400, "The request could not be completed.", {
+        error: "preflight failed",
+        checks: [{ id: "pluginCoreCompat", status: "fail", message: "core older than plugin baseline" }],
+      }),
     );
     renderCard(makeCtrl({ version: "2.541" }));
     fireEvent.click(await screen.findByText("2.555"));
     fireEvent.click(screen.getByRole("button", { name: /Apply version/ }));
     expect(await screen.findByText(/core older than plugin baseline/)).toBeInTheDocument();
+    fireEvent.click(await screen.findByText("2.570"));
+    expect(screen.queryByText(/core older than plugin baseline/)).not.toBeInTheDocument();
+  });
+
+  it("drops a refusal that answers after the selected version changed", async () => {
+    let rejectApply: (e: unknown) => void = () => {};
+    mockUpdateController.mockImplementation(
+      () => new Promise((_resolve, reject) => { rejectApply = reject; }),
+    );
+    renderCard(makeCtrl({ version: "2.541" }));
+    fireEvent.click(await screen.findByText("2.555"));
+    fireEvent.click(screen.getByRole("button", { name: /Apply version/ }));
+    fireEvent.click(await screen.findByText("2.570"));
+    await act(async () => {
+      rejectApply(new ApiError(400, "The request could not be completed.", {
+        error: "preflight failed",
+        checks: [{ id: "pluginCoreCompat", status: "fail", message: "core older than plugin baseline" }],
+      }));
+    });
+    expect(screen.queryByText(/core older than plugin baseline/)).not.toBeInTheDocument();
   });
 
   it("applies the selected version via updateController", async () => {

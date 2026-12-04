@@ -52,7 +52,6 @@ vi.mock("../api/client", async () => {
     wakeController: vi.fn(),
     getProvisioningConfig: vi.fn(() => Promise.resolve({ versions: [] })),
     getVersionProfiles: vi.fn(() => Promise.resolve([])),
-    parsePreflightChecks: vi.fn(),
   };
 });
 

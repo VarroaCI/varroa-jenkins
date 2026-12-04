@@ -9,6 +9,9 @@ import { previewComposedBundle, createComposedBundle, getComposedBundle, updateC
 import { useToast } from "../components/Toast";
 import { Button } from "../components/Button";
 import { Tabs, tabPanelProps } from "../components/Tabs";
+import { PreflightCheckList } from "../components/PreflightCheckList";
+import { refusalText } from "../lib/preflightRefusal";
+import { useRefusalChecks } from "../hooks/useRefusalChecks";
 import type { ComposedBundlePreview } from "../types";
 import type { EditTarget } from "./ComposedBundleEdit";
 import styles from "./ComposerTray.module.css";
@@ -99,6 +102,7 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
   // browser / bundle editor). All preview/create/update/validate calls are
   // addressed to it so config lands on the intended cluster, not always the core.
   const cluster = composer.cluster ?? "core";
+  const refusal = useRefusalChecks(`${cluster}|${targetController}`);
 
   // Group items by type (we infer type from the item name since we don't have the full catalog item here)
   const groupedItems: Record<string, typeof composer.items> = {};
@@ -140,6 +144,8 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
       return;
     }
     setCreating(true);
+    refusal.clear();
+    let created = false;
     try {
       const spec = composer.toSpec(displayName.trim());
       spec.description = description.trim() || undefined;
@@ -154,6 +160,7 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
         metadata: { name: bundleName },
         spec,
       });
+      created = true;
       queryClient.invalidateQueries({ queryKey: ["composed-bundles"] });
 
       // If attach mode, also patch the target controller
@@ -175,7 +182,13 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
       handleClear();
       onClose();
     } catch (e: unknown) {
-      toast(e instanceof ApiError && e.status === 409 ? "A composed bundle with this name already exists." : e instanceof Error ? e.message : "Failed to create");
+      if (!created) {
+        toast(e instanceof ApiError && e.status === 409 ? "A composed bundle with this name already exists." : e instanceof Error ? e.message : "Failed to create");
+      } else {
+        // The bundle exists. Only the attach failed, so the tray stays open.
+        refusal.record(e);
+        toast(`Composed bundle created. Attach failed: ${refusalText(e)}`);
+      }
     } finally {
       setCreating(false);
     }
@@ -514,6 +527,8 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
               )}
             </div>
           )}
+
+          <PreflightCheckList checks={refusal.checks} />
 
           {/* Actions */}
           <div className={styles.actions}>

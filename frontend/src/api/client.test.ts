@@ -81,7 +81,6 @@ import {
   rotateApiKey,
   adminListUserApiKeys,
   adminRevokeApiKey,
-  parsePreflightChecks,
   listBroodOperations,
   getBroodOperation,
   createBroodOperation,
@@ -759,32 +758,6 @@ describe("API Keys", () => {
     await revokeApiKey("abc/def");
     const [url] = mockBffFetch.mock.calls[0];
     expect(url).toBe("/me/apikeys/abc%2Fdef");
-  });
-});
-
-// ---- parsePreflightChecks ----
-
-describe("parsePreflightChecks", () => {
-  it("extracts checks[] from a structured ApiError body", () => {
-    const err = { status: 400, message: "Preflight checks failed.", body: { checks: [{ id: "version", status: "fail", message: "too old" }] } };
-    const checks = parsePreflightChecks(err);
-    expect(checks).toEqual([{ id: "version", status: "fail", message: "too old" }]);
-  });
-
-  it("returns null for a non-preflight error message (no JSON body)", () => {
-    expect(parsePreflightChecks(new Error("500 Internal Server Error: boom"))).toBeNull();
-  });
-
-  it("returns null for an error body without a checks array", () => {
-    expect(parsePreflightChecks({ status: 400, message: "Bad request", body: { error: "nope" } })).toBeNull();
-  });
-
-  it("returns null for malformed JSON in the message", () => {
-    expect(parsePreflightChecks(new Error('400 Bad Request: {"checks": [oops}'))).toBeNull();
-  });
-
-  it("handles non-Error inputs by stringifying", () => {
-    expect(parsePreflightChecks("just a string")).toBeNull();
   });
 });
 

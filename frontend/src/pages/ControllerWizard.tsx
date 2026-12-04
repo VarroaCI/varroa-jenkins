@@ -37,6 +37,8 @@ import {
 import { useClusters } from "../hooks/useClusters";
 import { ApiError, bffFetch } from "../hooks/useApi";
 import { overlayFieldErrorFrom } from "../lib/overlay";
+import { parseChecks, refusalText } from "../lib/preflightRefusal";
+import { PreflightCheckList } from "../components/PreflightCheckList";
 import type { GroupEntry, DeployableNamespaces } from "../api/client";
 import { OverlayEditor, DiffView, OVERLAY_RESOURCES, type OverlayFieldError } from "../components/OverlayEditor";
 import VersionPicker from "../components/VersionPicker";
@@ -921,13 +923,11 @@ export default function ControllerWizard() {
       };
       setTimeout(() => es.close(), 120000);
     } catch (e: unknown) {
-      // Prefer the BFF's own error string ({"error": "..."}), which names the
-      // actual rule that rejected the draft, over the generic status copy.
-      const serverError =
-        e instanceof ApiError && e.body && typeof e.body === "object" && "error" in e.body && typeof e.body.error === "string"
-          ? e.body.error
-          : "";
-      setDeployError(serverError || (e instanceof Error ? e.message : "Deploy failed"));
+      // A refused create carries its preflight checks. The review list shows them,
+      // and a failed check disables Deploy.
+      const checks = parseChecks(e);
+      if (checks.length > 0) setPreflightChecks(checks);
+      setDeployError(refusalText(e));
     } finally {
       setDeploying(false);
     }
@@ -2256,22 +2256,7 @@ export default function ControllerWizard() {
                 </div>
               )}
 
-              {!preflightLoading && preflightChecks.length > 0 && (
-                <div className={styles.checkList}>
-                  {preflightChecks.map((c) => (
-                    <div key={c.id} className={styles.checkItem}>
-                      <span
-                        className={`${styles.ck} ${c.status === "pass" ? styles.ckOk : c.status === "warn" ? styles.ckWarn : styles.ckFail}`}
-                      >
-                        {c.status === "pass" ? "\u2713" : c.status === "warn" ? "!" : "\u2717"}
-                      </span>
-                      <span>
-                        {c.id}: {c.message}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
+              {!preflightLoading && <PreflightCheckList checks={preflightChecks} />}
 
               <div className={`${styles.paneFoot} ${styles.paneFootFlush}`}>
                 <button className={`${styles.btn} ${styles.btnGhost}`} onClick={handleBack}>

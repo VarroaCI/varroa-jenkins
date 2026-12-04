@@ -1,0 +1,38 @@
+.checkList {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin-bottom: 18px;
+}
+
+.checkItem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.ck {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.ckOk {
+  background: var(--ok-soft);
+  color: var(--ok-text);
+}
+
+.ckWarn {
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}
+
+.ckFail {
+  background: var(--bad-soft);
+  color: var(--bad-text);
+}

@@ -413,6 +413,29 @@ describe("ComposerTray", () => {
       expect(onClose).not.toHaveBeenCalled();
     });
 
+    it("keeps the tray open and lists the failed checks when the attach is refused", async () => {
+      const user = userEvent.setup();
+      server.use(
+        http.patch("*/clusters/:cluster/controllers/:namespace/:name", () =>
+          HttpResponse.json(
+            {
+              error: "preflight failed",
+              checks: [{ id: "quota", status: "fail", message: "requested cpu 2 exceeds remaining 1" }],
+            },
+            { status: 400 },
+          ),
+        ),
+      );
+      renderWithProviders(<ComposerTray open={true} onClose={onClose} />);
+
+      await user.type(screen.getByPlaceholderText("My composed bundle"), "My Bundle");
+      await user.selectOptions(screen.getAllByRole("combobox")[0], "ctrl-one");
+      await user.click(screen.getByText("Create + Attach"));
+
+      expect(await screen.findByText("quota: requested cpu 2 exceeds remaining 1")).toBeInTheDocument();
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
     it("shows Create + Attach when a controller is selected and creates both", async () => {
       const user = userEvent.setup();
       renderWithProviders(<ComposerTray open={true} onClose={onClose} />);

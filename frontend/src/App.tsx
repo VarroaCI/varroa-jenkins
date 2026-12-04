@@ -11,7 +11,7 @@ import Layout from "./components/Layout";
 import ErrorBoundary from "./components/ErrorBoundary";
 import Dashboard from "./pages/Dashboard";
 import Controllers from "./pages/Controllers";
-import ControllerDetail from "./pages/ControllerDetail";
+import { ControllerDetailRoute } from "./pages/ControllerDetail";
 import { JenkinsLinkRedirect } from "./pages/JenkinsLinkRedirect";
 import ControllerWizard from "./pages/ControllerWizard";
 import Clusters from "./pages/Clusters";
@@ -120,7 +120,7 @@ function AppRoutes() {
                   <Route index element={<Dashboard />} />
                   <Route path="controllers" element={<Controllers />} />
                   <Route path="controllers/create" element={<ControllerWizard />} />
-                  <Route path="controllers/:cluster/:namespace/:name" element={<ControllerDetail />} />
+                  <Route path="controllers/:cluster/:namespace/:name" element={<ControllerDetailRoute />} />
                   <Route path="controllers/:cluster/:namespace/:name/jenkins" element={<ManagedJenkins />} />
                   <Route path="headless/:cluster/:namespace/:controller/*" element={<JenkinsLinkRedirect />} />
                   <Route

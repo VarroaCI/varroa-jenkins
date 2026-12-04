@@ -11,6 +11,9 @@ import { useQueryClient, useMutation } from "@tanstack/react-query";
 import { useToast } from "../components/Toast";
 import { Button } from "../components/Button";
 import { Pulse } from "../components/Pulse";
+import { PreflightCheckList } from "../components/PreflightCheckList";
+import { refusalText } from "../lib/preflightRefusal";
+import { useRefusalChecks } from "../hooks/useRefusalChecks";
 import { BundleHealthBadge } from "../components/BundleSelector";
 import { pauseBundleRollout, resumeBundleRollout } from "../api/client";
 import type { ComposedBundle, ComposedItemRef } from "../types";
@@ -94,7 +97,10 @@ export default function ComposedBundleDetail() {
     return (ref.namespace || c.namespace) === targetNS;
   }) ?? [];
 
+  const attachScope = `${cluster}/${namespace}/${name}|${selectedController}`;
+  const refusal = useRefusalChecks(attachScope);
   const attachMutation = useMutation({
+    onMutate: () => { refusal.clear(); return attachScope; },
     mutationFn: async () => {
       const ctrl = namespaceControllers.find((c) => c.name === selectedController);
       if (!ctrl) throw new Error("Controller not found");
@@ -108,8 +114,9 @@ export default function ComposedBundleDetail() {
       toast("Bundle attached to controller");
       setSelectedController("");
     },
-    onError: (e: Error) => {
-      toast(`Failed to attach: ${e.message}`);
+    onError: (e: Error, _vars: void, at: string | undefined) => {
+      refusal.record(e, at);
+      toast(`Failed to attach: ${refusalText(e)}`);
     },
   });
 
@@ -314,6 +321,7 @@ export default function ComposedBundleDetail() {
               {attachMutation.isPending ? "Attaching..." : "Attach"}
             </Button>
           </div>
+          <PreflightCheckList checks={refusal.checks} />
           {namespaceControllers.length === 0 && (
             <p className={styles.emptyText}>
               No controllers found in namespace "{bundle.metadata.namespace || "default"}"

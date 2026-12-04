@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useNavigate } from "react-router-dom";
 import ControllerDetail from "./ControllerDetail";
 import { useEventStream } from "../hooks/useEventStream";
-import { approveRestart, restartController } from "../api/client";
+import { approveRestart, restartController, setPowerState } from "../api/client";
 import { ApiError } from "../hooks/useApi";
 import type { PodOverrides, ResourceOverlay, ProbesSpec, ControllerSpec } from "../types";
 
@@ -58,8 +58,6 @@ vi.mock("../api/client", async () => {
     wakeController: vi.fn(),
     getProvisioningConfig: vi.fn(() => Promise.resolve({ versions: [] })),
     getVersionProfiles: vi.fn(() => Promise.resolve([])),
-    // parsePreflightChecks is a pure helper — use the real implementation.
-    parsePreflightChecks: actual.parsePreflightChecks,
   };
 });
 
@@ -1525,3 +1523,114 @@ describe("The tab query parameter", () => {
     expectPanelNamesSelectedTab("overview");
   });
 });
+
+// ---- Refused saves list the preflight checks of the refusal ----
+
+const quotaRefusal = () =>
+  new ApiError(400, "The request could not be completed.", {
+    error: "preflight failed",
+    checks: [{ id: "quota", status: "fail", message: "requested cpu 2 exceeds remaining 1" }],
+  });
+
+describe("ControllerDetail — Refused saves list the checks", () => {
+  beforeEach(() => {
+    openConfiguration = true;
+    vi.clearAllMocks();
+    mockUpdateController.mockReset();
+    mockCanDo.mockImplementation(() => true);
+    setControllerData({
+      probes: { startup: { failureThreshold: 60 } },
+      spec: { hibernation: { enabled: true, gracePeriodMinutes: 15, activityIgnoreRegex: "" } },
+      reconciliationPolicy: { mode: "automatic", interval: "30s" },
+      composedBundleRef: null,
+    });
+    setBundles([
+      { metadata: { name: "bundle-x" }, spec: {}, status: { phase: "Ready" as const } },
+    ]);
+  });
+
+  function hibernationCard() {
+    return screen.getByText("Hibernation").closest("div")!.parentElement!.parentElement! as HTMLElement;
+  }
+
+  it("lists the failed checks when a probes save is refused", async () => {
+    mockUpdateController.mockRejectedValueOnce(quotaRefusal());
+    const user = userEvent.setup();
+    renderWithProviders(<ControllerDetail />);
+
+    await user.click(screen.getByRole("button", { name: /save probes/i }));
+
+    expect(await screen.findByText("quota: requested cpu 2 exceeds remaining 1")).toBeInTheDocument();
+    expect(mockToast).toHaveBeenCalledWith("Failed: Preflight checks failed.");
+  });
+
+  it("lists the failed checks when a hibernation save is refused", async () => {
+    mockUpdateController.mockRejectedValueOnce(quotaRefusal());
+    const user = userEvent.setup();
+    renderWithProviders(<ControllerDetail />);
+
+    const spinbutton = within(hibernationCard()).getByRole("spinbutton");
+    await user.clear(spinbutton);
+    await user.type(spinbutton, "20");
+    await user.click(screen.getByRole("button", { name: /Save hibernation settings/ }));
+
+    expect(await screen.findByText("quota: requested cpu 2 exceeds remaining 1")).toBeInTheDocument();
+  });
+
+  it("lists the failed checks when a policy save is refused", async () => {
+    mockUpdateController.mockRejectedValueOnce(quotaRefusal());
+    const user = userEvent.setup();
+    renderWithProviders(<ControllerDetail />);
+
+    await user.click(screen.getByText("Edit policy"));
+    await user.click(screen.getByText("Save Policy"));
+
+    expect(await screen.findByText("quota: requested cpu 2 exceeds remaining 1")).toBeInTheDocument();
+  });
+
+  it("lists the failed checks when a bundle attach is refused", async () => {
+    openConfiguration = false;
+    mockUpdateController.mockRejectedValueOnce(quotaRefusal());
+    const user = userEvent.setup();
+    renderWithProviders(<ControllerDetail />);
+
+    await user.click(screen.getByTestId("select-bundle-x"));
+    await user.click(screen.getByRole("button", { name: /attach bundle/i }));
+
+    expect(await screen.findByText("quota: requested cpu 2 exceeds remaining 1")).toBeInTheDocument();
+    expect(mockToast).toHaveBeenCalledWith("Failed: Preflight checks failed.");
+  });
+
+  it("toasts the server text when an attach fails without checks", async () => {
+    openConfiguration = false;
+    mockUpdateController.mockRejectedValueOnce(
+      new ApiError(400, "The request could not be completed.", {
+        error: 'composedBundle "bundle-x" not found in namespace "my-ns"',
+      }),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<ControllerDetail />);
+
+    await user.click(screen.getByTestId("select-bundle-x"));
+    await user.click(screen.getByRole("button", { name: /attach bundle/i }));
+
+    await waitFor(() =>
+      expect(mockToast).toHaveBeenCalledWith('Failed: composedBundle "bundle-x" not found in namespace "my-ns"'),
+    );
+    expect(screen.queryByText(/quota:/)).not.toBeInTheDocument();
+  });
+
+  it("shows the refusal banner when Power On is refused", async () => {
+    setControllerData({ powerState: "Stopped", phase: "Stopped" });
+    vi.mocked(setPowerState).mockRejectedValueOnce(quotaRefusal());
+    const user = userEvent.setup();
+    renderWithProviders(<ControllerDetail />);
+
+    await user.click(screen.getByRole("button", { name: /Power On/ }));
+
+    const banner = await screen.findByRole("alert");
+    expect(within(banner).getByText("Preflight checks refused the power state change.")).toBeInTheDocument();
+    expect(within(banner).getByText("quota: requested cpu 2 exceeds remaining 1")).toBeInTheDocument();
+  });
+});
+
