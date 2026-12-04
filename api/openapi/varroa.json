@@ -2101,6 +2101,12 @@
           "composedBundleRef": {
             "$ref": "#/components/schemas/components_schemas_ComposedBundleRef"
           },
+          "conditions": {
+            "items": {
+              "$ref": "#/components/schemas/components_schemas_ControllerCondition"
+            },
+            "type": "array"
+          },
           "configHash": {
             "type": "string"
           },
@@ -10671,6 +10677,33 @@
         },
         "type": "object"
       },
+      "components_schemas_ControllerCondition": {
+        "additionalProperties": false,
+        "description": "One status condition of a controller. The time is RFC 3339 UTC and is absent while it is zero.\n",
+        "properties": {
+          "lastTransitionTime": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "status"
+        ],
+        "type": "object"
+      },
       "components_schemas_ControllerDetail": {
         "additionalProperties": false,
         "description": "Full controller detail including status and sub-resources.",
@@ -10698,6 +10731,12 @@
           },
           "composedBundleRef": {
             "$ref": "#/components/schemas/components_schemas_ComposedBundleRef"
+          },
+          "conditions": {
+            "items": {
+              "$ref": "#/components/schemas/components_schemas_ControllerCondition"
+            },
+            "type": "array"
           },
           "configHash": {
             "type": "string"
@@ -24117,7 +24156,7 @@
     },
     "/api/v1/clusters/{cluster}/controllers/{ns}/{name}/logs": {
       "get": {
-        "description": "When `follow=true` the response switches to `text/event-stream`; the SSE mode is not available through the generated Go client. Each unnamed `data:` frame carries one LogEntry. The stream starts with the last 50 lines of each container. When a pod log read ends, the server reads again after the newest line it sent and sends no line twice.\n",
+        "description": "When `follow=true` the response switches to `text/event-stream`; the SSE mode is not available through the generated Go client. Each unnamed `data:` frame carries one LogEntry. The stream starts with the last `tail` lines (default 50) of each container. When a pod log read ends, the server reads again after the newest line it sent and sends no line twice.\n",
         "operationId": "getControllerLogs",
         "parameters": [
           {
@@ -24133,6 +24172,24 @@
             "description": "When true, returns an SSE stream instead of JSON.",
             "in": "query",
             "name": "follow",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Lines of each container that the first read shows. The default is 50 when follow=true and 500 when follow=false.\n",
+            "in": "query",
+            "name": "tail",
+            "schema": {
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "When true, reads the previous instance of the jenkins container, the instance that exited last. Valid only with follow=false. A container with no previous instance answers an empty list.\n",
+            "in": "query",
+            "name": "previous",
             "schema": {
               "type": "boolean"
             }
@@ -24166,6 +24223,9 @@
               }
             },
             "description": "JSON log entries (follow=false) or SSE stream (follow=true).\n"
+          },
+          "400": {
+            "$ref": "#/components/responses/components_responses_BadRequest"
           },
           "401": {
             "$ref": "#/components/responses/components_responses_Unauthorized"

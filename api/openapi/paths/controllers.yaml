@@ -697,7 +697,7 @@
       When `follow=true` the response switches to `text/event-stream`;
       the SSE mode is not available through the generated Go client.
       Each unnamed `data:` frame carries one LogEntry. The stream starts with
-      the last 50 lines of each container. When a pod log read ends, the
+      the last `tail` lines (default 50) of each container. When a pod log read ends, the
       server reads again after the newest line it sent and sends no line
       twice.
     parameters:
@@ -707,6 +707,25 @@
       - name: follow
         in: query
         description: When true, returns an SSE stream instead of JSON.
+        required: false
+        schema:
+          type: boolean
+      - name: tail
+        in: query
+        description: >
+          Lines of each container that the first read shows. The default is
+          50 when follow=true and 500 when follow=false.
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 500
+      - name: previous
+        in: query
+        description: >
+          When true, reads the previous instance of the jenkins container, the
+          instance that exited last. Valid only with follow=false. A container
+          with no previous instance answers an empty list.
         required: false
         schema:
           type: boolean
@@ -730,6 +749,8 @@
             schema:
               type: string
               description: SSE event stream with log entries.
+      "400":
+        $ref: '../components/responses.yaml#/BadRequest'
       "401":
         $ref: '../components/responses.yaml#/Unauthorized'
       "403":

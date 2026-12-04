@@ -254,6 +254,45 @@ describe("buildDeliveryNodes", () => {
     expect(model.rails.applyToJenkins).toBe("off");
   });
 
+  it("boot failed: bad lamp, Jenkins exits during boot, Running step bad", () => {
+    const model = buildDeliveryNodes(
+      baseCtrl({
+        phase: "Running",
+        version: "2.588",
+        conditions: [{ type: "JenkinsBootFailed", status: "True", reason: "JenkinsBootFailed", message: "cause\nstate" }],
+      }),
+      NOW,
+    );
+    expect(model.kind).toBe("pipeline");
+    if (model.kind !== "pipeline") return;
+    const jenkins = model.nodes[2];
+    expect(jenkins.lamp).toBe("bad");
+    expect(jenkins.what).toBe("boot failed");
+    expect(jenkins.line).toBe("Jenkins exits during boot");
+    expect(jenkins.sub?.[0].t).toBe("2.588 · restarts with back-off");
+    expect(jenkins.alert).toBe(true);
+    expect(jenkins.steps).toEqual([
+      { label: "Provisioning", state: "done" },
+      { label: "Running", state: "bad" },
+      { label: "Connected", state: "todo" },
+    ]);
+  });
+
+  it("image pull failure is not a process exit", () => {
+    const model = buildDeliveryNodes(
+      baseCtrl({
+        phase: "Running",
+        version: "2.588",
+        conditions: [{ type: "JenkinsBootFailed", status: "True", reason: "JenkinsBootFailed", message: "ErrImagePull: pull denied" }],
+      }),
+      NOW,
+    );
+    if (model.kind !== "pipeline") return;
+    const jenkins = model.nodes[2];
+    expect(jenkins.line).toBe("Jenkins image could not be pulled");
+    expect(jenkins.sub?.[0].t).toBe("2.588 · image pull failed");
+  });
+
   it("restored stream in Running keeps the waking steps", () => {
     const model = buildDeliveryNodes(
       baseCtrl({

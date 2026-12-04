@@ -26,6 +26,7 @@ import (
 type podNameRecordingClient struct {
 	controller.ResourceClient
 	cr          *v1alpha1.Controller
+	streamErr   error // when set, StreamPodLogs returns it
 	getErr      error
 	gotPodNames []string
 	gotOpts     []corev1.PodLogOptions
@@ -41,6 +42,9 @@ func (c *podNameRecordingClient) GetControllerCRD(_ context.Context, _, _ string
 func (c *podNameRecordingClient) StreamPodLogs(_ context.Context, _, podName string, opts corev1.PodLogOptions) (io.ReadCloser, error) {
 	c.gotPodNames = append(c.gotPodNames, podName)
 	c.gotOpts = append(c.gotOpts, opts)
+	if c.streamErr != nil {
+		return nil, c.streamErr
+	}
 	return io.NopCloser(strings.NewReader("2026-11-04T10:00:00.5Z line\n")), nil
 }
 
@@ -63,7 +67,7 @@ func TestFetchPodLogsOneShot_UsesUIDPodName(t *testing.T) {
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 
-	s.fetchPodLogsOneShot(context.Background(), "varroa", "smoke-qwen3")
+	s.fetchPodLogsOneShot(context.Background(), "varroa", "smoke-qwen3", podLogOneShotTail)
 
 	want := controller.PodName(cr, 0) // smoke-qwen3-54c62aff-0
 	if len(rc.gotPodNames) == 0 {
@@ -94,7 +98,7 @@ func TestFetchPodLogsOneShot_UsesKubeletTimestamps(t *testing.T) {
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 
-	entries := s.fetchPodLogsOneShot(context.Background(), "varroa", "smoke")
+	entries := s.fetchPodLogsOneShot(context.Background(), "varroa", "smoke", podLogOneShotTail)
 
 	if len(entries) == 0 {
 		t.Fatal("fetchPodLogsOneShot returned no entries")
@@ -132,7 +136,7 @@ func TestFetchPodLogsOneShot_ResolveError_ReturnsEmptySlice(t *testing.T) {
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 
-	entries := s.fetchPodLogsOneShot(context.Background(), "varroa", "missing")
+	entries := s.fetchPodLogsOneShot(context.Background(), "varroa", "missing", podLogOneShotTail)
 
 	if entries == nil {
 		t.Fatal("fetchPodLogsOneShot returned nil; want non-nil empty slice")
@@ -209,7 +213,7 @@ func runFollow(t *testing.T, client *scriptedLogClient, want int) []logbuffer.Lo
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		s.followContainerLogs(ctx, "varroa", "smoke-abc-0", "jenkins", out)
+		s.followContainerLogs(ctx, "varroa", "smoke-abc-0", "jenkins", podLogFirstTail, out)
 	}()
 
 	var got []logbuffer.LogEntry
@@ -513,7 +517,7 @@ func TestFetchPodLogsOneShot_CutsLongLine(t *testing.T) {
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 
-	entries := s.fetchPodLogsOneShot(context.Background(), "varroa", "smoke")
+	entries := s.fetchPodLogsOneShot(context.Background(), "varroa", "smoke", podLogOneShotTail)
 
 	if len(entries) != 3 {
 		t.Fatalf("got %d entries, want 3", len(entries))

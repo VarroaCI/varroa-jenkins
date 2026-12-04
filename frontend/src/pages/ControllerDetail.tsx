@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo, type ReactElement } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useController } from "../hooks/useControllers";
@@ -28,6 +28,9 @@ import { Button } from "../components/Button";
 import { BundleSelector, BundleHealthBadge } from "../components/BundleSelector";
 import { DeliveryPipeline, isAsleep } from "../components/DeliveryPipeline";
 import { ATTENTION_LABEL } from "../components/StatusPill";
+import { splitBootMessage } from "../lib/bootFailure";
+import { useLastBootLog } from "../hooks/useLastBootLog";
+import { conditionTone, jenkinsBootFailed, needsLook, type ConditionLike, type ConditionTone } from "../lib/controllerConditions";
 import { useControllerDiff } from "../hooks/useControllerDiff";
 import { useActivityFeed } from "../hooks/useActivityFeed";
 import { canDoInNamespace } from "../hooks/usePermissions";
@@ -470,7 +473,7 @@ export default function ControllerDetail() {
 
       <VersionRollBanner versionStatus={ctrl.versionStatus} />
       <ReconcileBlockedBanner reconcileBlocked={ctrl.reconcileBlocked} />
-      <AttentionBanner attention={ctrl.attention} />
+      <AttentionBanner attention={ctrl.attention} isCore={isCore} cluster={cluster} />
       <PluginConflictBanner pluginConflict={ctrl.pluginConflict} />
       {ctrl.pendingRestart && (
         <PendingRestartBanner
@@ -1148,10 +1151,24 @@ function DiagnosticsTab({ ctrl, cluster, namespace, name, isCore, events, activi
   ctrl: ControllerData; cluster: string; namespace: string; name: string; isCore: boolean;
   events: import("../types").ActivityEvent[]; activityReady: string;
 }) {
-  // The chip filter lives here, not in ControllerStream. A controller change
-  // remounts the stream and this tab keeps the chip. A cold load of a controller
-  // unmounts this tab, which resets the chip.
-  const [chip, setChip] = useState<string>("All");
+  // The stream query parameter holds the chip, so a link can open the Logs chip.
+  // A chip click writes the parameter with replace, so Back leaves the tab.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const chip = chipFromParam(searchParams.get("stream"));
+  const setChip = useCallback((next: string) => {
+    const params = new URLSearchParams(searchParams);
+    if (next === "All") params.delete("stream");
+    else params.set("stream", next.toLowerCase());
+    setSearchParams(params, { replace: true });
+  }, [searchParams, setSearchParams]);
+  const streamRef = useRef<HTMLDivElement>(null);
+  const bootLogRef = useRef<HTMLDivElement>(null);
+  // The banner link opens the Logs chip. It scrolls to the last failed boot
+  // block when the block exists, and to the stream otherwise.
+  const showBootLog = isCore && jenkinsBootFailed(ctrl);
+  useEffect(() => {
+    if (chip === "Logs") (bootLogRef.current ?? streamRef.current)?.scrollIntoView?.({ block: "nearest" });
+  }, [chip, showBootLog]);
   return (
     <div className={styles.diagnosticTabs} data-testid="diagnostics-tab">
       <div className={styles.diagGrid}>
@@ -1159,18 +1176,31 @@ function DiagnosticsTab({ ctrl, cluster, namespace, name, isCore, events, activi
         <ConditionsPanel ctrl={ctrl} />
       </div>
       <PluginDriftPanel ctrl={ctrl} />
+      {showBootLog && (
+        <div ref={bootLogRef}>
+          <LastFailedBoot
+            cluster={cluster}
+            namespace={namespace}
+            name={name}
+            message={ctrl.conditions?.find((c) => c.type === "JenkinsBootFailed")?.message}
+          />
+        </div>
+      )}
       {/* A new controller identity remounts the stream, so its lines and dedupe state start empty. */}
-      <ControllerStream
-        key={`${cluster}/${namespace}/${name}`}
-        cluster={cluster}
-        namespace={namespace}
-        name={name}
-        isCore={isCore}
-        events={events}
-        activityReady={activityReady}
-        chip={chip}
-        onChipChange={setChip}
-      />
+      <div ref={streamRef}>
+        <ControllerStream
+          key={`${cluster}/${namespace}/${name}`}
+          cluster={cluster}
+          namespace={namespace}
+          name={name}
+          isCore={isCore}
+          events={events}
+          activityReady={activityReady}
+          chip={chip}
+          onChipChange={setChip}
+          firstTail={jenkinsBootFailed(ctrl) ? 500 : undefined}
+        />
+      </div>
       <ApplyHistoryPanel ctrl={ctrl} />
     </div>
   );
@@ -1198,20 +1228,91 @@ function ConnectionPanel({ ctrl }: { ctrl: ControllerData }) {
 
 // ---- Conditions panel ----
 
+// LastFailedBoot shows the log of the boot that failed: the previous Jenkins
+// container. The first failure line of the boot is highlighted when a line
+// holds its text.
+function LastFailedBoot({ cluster, namespace, name, message }: {
+  cluster: string; namespace: string; name: string; message?: string;
+}) {
+  const q = useLastBootLog(cluster, namespace, name, message ?? "", true);
+  const cause = splitBootMessage(message).cause ?? "";
+  // The banner shows the cause as "<step>: <exception>". The exception text is the part after the first ": ".
+  const separator = cause.indexOf(": ");
+  const exception = separator < 0 ? cause : cause.slice(separator + 2);
+  const needle = exception.split(" - ", 1)[0].replace(/…$/, "").trim();
+  const lines = q.data ?? [];
+  const hit = needle ? lines.findIndex((l) => l.message.replace(/\s+/g, " ").includes(needle)) : -1;
+  let body: ReactElement;
+  if (q.isLoading) {
+    body = <div className={styles.mutedRow}>Reading the previous Jenkins log…</div>;
+  } else if (q.isError) {
+    const e = q.error;
+    body = <div className={styles.mutedRow}>{e instanceof ApiError && e.serverMessage ? e.serverMessage : e instanceof Error ? e.message : "The previous Jenkins log could not be read."}</div>;
+  } else if (lines.length === 0) {
+    body = <div className={styles.mutedRow}>The previous Jenkins container has no log.</div>;
+  } else {
+    body = (
+      <div className={styles.bootLog}>
+        {lines.map((l, i) => (
+          <div key={i} className={`${styles.bootLogRow} ${i === hit ? styles.bootLogHit : ""}`}>
+            <span className={styles.bootLogTime}>{l.timestamp ? fmtStreamTime(l.timestamp) : "—"}</span>
+            <span className={styles.bootLogText}>
+              {l.level ? `${l.level} ` : ""}{l.source ? `${l.source}: ` : ""}{l.message}
+            </span>
+          </div>
+        ))}
+      </div>
+    );
+  }
+  return (
+    <div className={styles.stream} data-testid="last-failed-boot">
+      <div className={styles.bar}>
+        <h4>Last failed boot</h4>
+      </div>
+      {body}
+    </div>
+  );
+}
+
+// chipFromParam maps the stream query parameter to a chip. An unknown value keeps "All".
+export function chipFromParam(value: string | null): string {
+  const lower = (value ?? "").toLowerCase();
+  return STREAM_CHIPS.find((c) => c.toLowerCase() === lower) ?? "All";
+}
+
+const CONDITION_DOT: Record<ConditionTone, string> = {
+  ok: styles.softOk,
+  warn: styles.softWarn,
+  bad: styles.softBad,
+  neutral: styles.softIdle,
+};
+
+function ConditionRow({ condition, detail, phase }: { condition: ConditionLike; detail: boolean; phase: string }) {
+  const text = [condition.reason, condition.message].filter(Boolean).join("\n");
+  return (
+    <div className={styles.condItem}>
+      <div className={`${styles.condDot} ${CONDITION_DOT[conditionTone(condition, phase)]}`} />
+      <div>
+        <div className={styles.ft}><b>{condition.type}</b> · {condition.status}</div>
+        {detail && <div className={styles.fm}>{text || "—"}</div>}
+      </div>
+    </div>
+  );
+}
+
+// ConditionsPanel lists the conditions that need a look first, bad before warn.
+// Every condition is one click away under the summary.
 function ConditionsPanel({ ctrl }: { ctrl: ControllerData }) {
   const conditions = ctrl.conditions ?? [];
+  const problems = conditions
+    .filter((c) => needsLook(c, ctrl.phase))
+    .sort((a, b) => (conditionTone(a, ctrl.phase) === "bad" ? 0 : 1) - (conditionTone(b, ctrl.phase) === "bad" ? 0 : 1));
   return (
     <Card title="Conditions">
-      {conditions.length > 0 ? (
+      {problems.length > 0 ? (
         <div className={styles.conditions}>
-          {conditions.map((condition) => (
-            <div className={styles.condItem} key={condition.type}>
-              <div className={`${styles.condDot} ${condition.status === "True" ? styles.softOk : styles.softBad}`} />
-              <div>
-                <div className={styles.ft}><b>{condition.type}</b> · {condition.status}</div>
-                <div className={styles.fm}>{condition.reason || condition.message || "—"}</div>
-              </div>
-            </div>
+          {problems.map((condition) => (
+            <ConditionRow key={condition.type} condition={condition} detail phase={ctrl.phase} />
           ))}
         </div>
       ) : (
@@ -1219,6 +1320,16 @@ function ConditionsPanel({ ctrl }: { ctrl: ControllerData }) {
           <span className={styles.lamp} />
           All clear — nothing needs attention
         </div>
+      )}
+      {conditions.length > 0 && (
+        <details className={styles.condAll}>
+          <summary>All {conditions.length} conditions</summary>
+          <div className={styles.conditions}>
+            {conditions.map((condition) => (
+              <ConditionRow key={condition.type} condition={condition} detail={false} phase={ctrl.phase} />
+            ))}
+          </div>
+        </details>
       )}
     </Card>
   );
@@ -1399,11 +1510,13 @@ interface StreamEntry {
 }
 
 function ControllerStream({
-  cluster, namespace, name, isCore, events, activityReady, chip, onChipChange,
+  cluster, namespace, name, isCore, events, activityReady, chip, onChipChange, firstTail,
 }: {
   cluster: string; namespace: string; name: string; isCore: boolean;
   events: import("../types").ActivityEvent[]; activityReady: string;
   chip: string; onChipChange: (chip: string) => void;
+  /** Lines the first read of each container shows. Absent uses the server default. */
+  firstTail?: number;
 }) {
   const [lines, setLines] = useState<LogEntry[]>([]);
 
@@ -1414,7 +1527,7 @@ function ControllerStream({
 
   const { readyState, error: streamError } = useEventStream<LogEntry>(
     isCore
-      ? `${BFF_BASE}/clusters/${encodeURIComponent(cluster)}/controllers/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/logs?follow=true`
+      ? `${BFF_BASE}/clusters/${encodeURIComponent(cluster)}/controllers/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/logs?follow=true${firstTail ? `&tail=${firstTail}` : ""}`
       : null,
     isCore ? `controller:${cluster}/${namespace}/${name}` : null,
     [],
@@ -2259,7 +2372,7 @@ export function VersionRollBanner({
 // apply-result section below, so neither gets a hint here.
 const ATTENTION_HINT: Partial<Record<ControllerAttentionKind, string>> = {
   bootFailed:
-    "Jenkins does not reach a healthy boot. Read the Jenkins container logs (Logs tab). A JCasC error such as a cloud without a name, or a plugin dependency that cannot load, fails boot. Fix the bundle. The operator then replaces the pod with the new revision. This applies to the default RollingUpdate strategy with no partition only. An OnDelete or partitioned overlay keeps the manual pod delete.",
+    "Jenkins stops during boot. A JCasC key that no installed plugin reads, or a plugin dependency that does not load, stops the boot. Fix the bundle. The operator then replaces the pod with the new revision. This applies to the default RollingUpdate strategy with no partition only. An OnDelete or partitioned overlay keeps the manual pod delete.",
   pluginRollFailed:
     "The plugins-init step failed. The message above names the plugin; check that its pin exists in the update center and matches the JenkinsVersionProfile lock.",
   miteUnreachable:
@@ -2268,8 +2381,42 @@ const ATTENTION_HINT: Partial<Record<ControllerAttentionKind, string>> = {
     "Reconciliation gave up. Fix the cause named above, then edit the spec or trigger a reconcile to retry.",
 };
 
-export function AttentionBanner({ attention }: { attention?: ControllerAttention }) {
+// BootFailedBanner shows the failure line of the last boot, when the operator
+// found one, and links to the Jenkins log on the core cluster. On a member
+// cluster the dashboard cannot read the log, so the banner names the kubectl
+// command instead.
+function BootFailedBanner({ attention, isCore, cluster }: { attention: ControllerAttention; isCore: boolean; cluster: string }) {
+  const { cause, state } = splitBootMessage(attention.message);
+  return (
+    <div className={styles.versionBannerBlocked} role="alert">
+      <span className={styles.pendingIcon}>⚠</span>
+      <div className={styles.pendingBody}>
+        <div className={styles.pendingTitle}>{ATTENTION_LABEL.bootFailed}</div>
+        {cause && (
+          <>
+            <div className={styles.pendingMeta}>First failure line of the last boot</div>
+            <code className={styles.bootCause}>{cause}</code>
+          </>
+        )}
+        {state && <div className={styles.pendingMeta}>{state}</div>}
+        {isCore ? (
+          <Link to={{ search: "?tab=diagnostics&stream=logs" }} className={styles.bannerLink}>Open the Jenkins log →</Link>
+        ) : (
+          <div className={styles.pendingMeta}>The dashboard reads the Jenkins log only on the core cluster. On cluster {cluster}, read it with kubectl logs --previous on the jenkins container.</div>
+        )}
+        <details>
+          <summary>How to fix</summary>
+          <div>{ATTENTION_HINT.bootFailed}</div>
+        </details>
+        {attention.since && <div className={styles.pendingMeta}>since {new Date(attention.since).toLocaleString()}</div>}
+      </div>
+    </div>
+  );
+}
+
+export function AttentionBanner({ attention, isCore, cluster }: { attention?: ControllerAttention; isCore: boolean; cluster: string }) {
   if (!attention || !(attention.kind in ATTENTION_HINT)) return null;
+  if (attention.kind === "bootFailed") return <BootFailedBanner attention={attention} isCore={isCore} cluster={cluster} />;
   return (
     <div className={styles.versionBannerBlocked} role="alert">
       <span className={styles.pendingIcon}>⚠</span>

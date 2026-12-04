@@ -5,6 +5,7 @@ import { runActorText } from "../../components/runs/runRowText";
 import { ATTENTION_LABEL } from "../../components/StatusPill";
 import { stripTenantFolder } from "../pipelines/jobPath";
 import { plural } from "../../lib/plural";
+import { splitBootMessage } from "../../lib/bootFailure";
 
 /** ATTENTION_ROWS is the number of rows the panel shows before "Show all". */
 export const ATTENTION_ROWS = 8;
@@ -186,9 +187,13 @@ export function updateCenterTitle(n: number): string {
   return `The update center cannot serve ${plural(n, "plugin", "plugins")}`;
 }
 
-/** controllerDetail names the attention message, or the label when the BFF sent none. */
+/** controllerDetail names the attention message, or the label when the BFF sent none. A boot-failed message shows its cause line, else its state line. */
 export function controllerDetail(c: ControllerListItem): string {
   const a = c.attention;
   if (!a) return "";
+  if (a.kind === "bootFailed" && a.message) {
+    const { cause, state } = splitBootMessage(a.message);
+    return cause || state;
+  }
   return a.message ?? ATTENTION_LABEL[a.kind] ?? a.kind;
 }

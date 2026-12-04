@@ -141,6 +141,7 @@ func (s *Server) controllerDetail(ctx context.Context, cr *v1alpha1.Controller, 
 		PluginInventory:   buildPluginInventorySummary(cr.Status.PluginInventory),
 		Kind:              controllerKind(cr),
 		Cell:              buildCellStatusJSON(cr),
+		Conditions:        buildConditionsJSON(cr.Status.Conditions),
 	}
 	if cr.Status.HibernatedAt != nil {
 		resp.HibernatedAt = cr.Status.HibernatedAt.Format(time.RFC3339)
