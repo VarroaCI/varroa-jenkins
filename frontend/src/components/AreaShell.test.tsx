@@ -1,14 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import fs from "fs";
 import path from "path";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createTestQueryClient } from "../test/render-utils";
 import { AreaShell } from "./AreaShell";
 import { SETTINGS_ITEMS, CATALOG_ITEMS } from "../lib/navAreas";
-import { AREA_STRIP_QUERY, NARROW_QUERY } from "../hooks/useNarrowViewport";
-import { DOCKED_QUERY } from "./assistant/drawerWidth";
 
 vi.mock("../hooks/usePermissions", async () => {
   const actual = await vi.importActual<typeof import("../hooks/usePermissions")>(
@@ -70,6 +68,31 @@ function renderAreaShell(items: typeof SETTINGS_ITEMS, title: string, route = "/
       </QueryClientProvider>
     </MemoryRouter>,
   );
+}
+
+/** ruleBody returns the declarations of the first rule whose selector is `selector`. */
+function ruleBody(css: string, selector: string): string {
+  const start = css.indexOf(`${selector} {`);
+  if (start === -1) throw new Error(`no rule for ${selector}`);
+  const open = css.indexOf("{", start);
+  const close = css.indexOf("}", open);
+  return css.slice(open + 1, close);
+}
+
+/** containerBody returns the text of the first @container block whose query is `query`. */
+function containerBody(css: string, query: string): string {
+  const start = css.indexOf(`@container ${query}`);
+  if (start === -1) throw new Error(`no container block for ${query}`);
+  const open = css.indexOf("{", start);
+  let depth = 0;
+  for (let i = open; i < css.length; i++) {
+    if (css[i] === "{") depth++;
+    if (css[i] === "}") {
+      depth--;
+      if (depth === 0) return css.slice(open + 1, i);
+    }
+  }
+  throw new Error(`unclosed container block for ${query}`);
 }
 
 describe("AreaShell", () => {
@@ -323,37 +346,94 @@ describe("AreaShell", () => {
     });
   });
 
-  describe("narrow viewport", () => {
+  describe("strip form", () => {
     afterEach(() => {
       vi.restoreAllMocks();
       vi.unstubAllGlobals();
     });
 
-    it("shows the sub-nav as a horizontal strip below the docked width", () => {
-      const css = fs.readFileSync(path.join(__dirname, "AreaShell.module.css"), "utf8");
-      const start = css.indexOf(`@media ${AREA_STRIP_QUERY}`);
-      expect(start).toBeGreaterThanOrEqual(0);
-      expect(css).not.toContain(`@media ${NARROW_QUERY}`);
-      const narrow = css.slice(start);
-      expect(narrow).toMatch(/\.shell\s*{[^}]*flex-direction:\s*column/);
-      expect(narrow).toMatch(/\.subNav\s*{[^}]*overflow-x:\s*auto/);
+    const css = fs.readFileSync(path.join(__dirname, "AreaShell.module.css"), "utf8");
+
+    it("shows the sub-nav as a strip when the frame leaves no 480px column", () => {
+      const strip = containerBody(css, "(max-width: 727.98px)");
+      expect(strip).toMatch(/\.shell\s*{[^}]*flex-direction:\s*column/);
+      expect(strip).toMatch(/\.subNav\s*{[^}]*overflow-x:\s*auto/);
     });
 
-    it("ends the strip range where the assistant drawer docks", () => {
-      const px = (query: string) => Number(query.match(/([\d.]+)px/)?.[1]);
-      const docked = px(DOCKED_QUERY);
-      expect(px(AREA_STRIP_QUERY)).toBeCloseTo(docked - 0.02, 5);
+    it("lets no viewport query decide the sub-nav form", () => {
+      expect(css).not.toContain("@media");
     });
 
-    it("reads the strip range for the scroll effect", () => {
-      const matchMedia = vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
-      vi.stubGlobal("matchMedia", matchMedia);
+    it("makes the frame the query container", () => {
+      expect(ruleBody(css, ".frame")).toMatch(/container-type:\s*inline-size/);
+    });
+
+    it("keeps a 480px column beside the side sub-nav", () => {
+      const navW = Number(ruleBody(css, ".subNav").match(/width:\s*(\d+)px/)?.[1]);
+      const pad = Number(ruleBody(css, ".content").match(/padding:\s*(\d+)px/)?.[1]);
+      const query = Number(css.match(/@container \(max-width: ([\d.]+)px\)/)?.[1]);
+      expect(navW).toBe(200);
+      expect(pad).toBe(24);
+      expect(query + 0.02).toBeCloseTo(navW + 2 * pad + 480, 5);
+    });
+
+    it("renders the shell inside the query container", () => {
       vi.mocked(usePermissions).mockReturnValue(
         createPermissionsFixture({ "*": { "*": true } }) as unknown as ReturnType<typeof usePermissions>,
       );
 
       renderAreaShell(SETTINGS_ITEMS, "Settings", "/access/users");
-      expect(matchMedia).toHaveBeenCalledWith(AREA_STRIP_QUERY);
+      const nav = screen.getByRole("navigation", { name: "Settings" });
+      expect(nav.parentElement?.className).toMatch(/shell/);
+      expect(nav.parentElement?.parentElement?.className).toMatch(/frame/);
+    });
+
+    it("centers the active item again when the nav changes size", () => {
+      let overflow = false;
+      const records: { callback: () => void; target: Element | null; disconnected: boolean }[] = [];
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          private record = { callback: () => {}, target: null as Element | null, disconnected: false };
+          constructor(callback: () => void) {
+            this.record.callback = callback;
+            records.push(this.record);
+          }
+          observe(target: Element) {
+            this.record.target = target;
+          }
+          unobserve() {}
+          disconnect() {
+            this.record.disconnected = true;
+          }
+        },
+      );
+      vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) {
+        return this.tagName === "NAV" ? (overflow ? 1000 : 300) : 0;
+      });
+      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+        return this.tagName === "NAV" ? 300 : 100;
+      });
+      vi.spyOn(HTMLElement.prototype, "offsetLeft", "get").mockImplementation(function (this: HTMLElement) {
+        return this.getAttribute("aria-current") === "page" ? 800 : 0;
+      });
+      vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(100);
+      vi.mocked(usePermissions).mockReturnValue(
+        createPermissionsFixture({ "*": { "*": true } }) as unknown as ReturnType<typeof usePermissions>,
+      );
+
+      const { unmount } = renderAreaShell(SETTINGS_ITEMS, "Settings", "/administration/assistant");
+      const nav = screen.getByRole("navigation", { name: "Settings" });
+      expect(nav.scrollLeft).toBe(0);
+      const last = records[records.length - 1];
+      expect(last.target).toBe(nav);
+
+      overflow = true;
+      act(() => last.callback());
+      expect(nav.scrollLeft).toBe(700);
+
+      unmount();
+      expect(last.disconnected).toBe(true);
     });
 
     it("scrolls the active item into view when the strip overflows", () => {
