@@ -17,11 +17,24 @@ body {
 body {
   font-family: var(--sans);
   background: var(--bg);
+  /* One fade layer over the lattice: the page colour fades out upward and inward
+     from the top-left, so the lattice shows along the bottom and right edge. */
+  background-image: radial-gradient(ellipse 118% 112% at 0% 0%, var(--bg) 60%, transparent 100%), var(--lat-img);
+  background-size: auto, var(--lat-size);
+  background-attachment: fixed;
   color: var(--text);
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   transition: background .3s, color .3s;
+}
+
+@media print {
+  body { background-image: none; }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  body { background-image: none; }
 }
 
 a {
