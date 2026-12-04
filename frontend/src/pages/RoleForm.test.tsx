@@ -45,10 +45,10 @@ describe("RoleForm — create mode", () => {
 
   it("renders create heading and form fields", () => {
     renderWithProviders(<RoleForm />);
-    expect(screen.getByText("Create Role")).toBeInTheDocument();
+    expect(screen.getByText("Create Varroa role")).toBeInTheDocument();
     expect(getNameInput()).toBeInTheDocument();
-    expect(screen.getByText("API Rules")).toBeInTheDocument();
-    expect(screen.getByText("Jenkins Permissions (one per line)")).toBeInTheDocument();
+    expect(screen.getByText("API rules")).toBeInTheDocument();
+    expect(screen.getByText("Jenkins permissions (one per line)")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
   });
@@ -118,7 +118,7 @@ describe("RoleForm — create mode", () => {
     expect(screen.queryAllByRole("listbox").length).toBe(0);
 
     // Add API rule
-    await user.click(screen.getByText("+ Add API Rule"));
+    await user.click(screen.getByText("+ Add API rule"));
     const selects = screen.getAllByRole("listbox");
     expect(selects.length).toBe(2); // resources + verbs
 
@@ -130,7 +130,7 @@ describe("RoleForm — create mode", () => {
   it("offers all controller lifecycle verbs", async () => {
     const user = userEvent.setup();
     renderWithProviders(<RoleForm />);
-    await user.click(screen.getByText("+ Add API Rule"));
+    await user.click(screen.getByText("+ Add API rule"));
     const verbs = screen.getAllByRole("listbox")[1];
     expect(Array.from(verbs.querySelectorAll("option"), (option) => option.value)).toEqual([
       "*", "read", "create", "update", "delete", "manage", "approve-restart", "approve-deletion",
@@ -156,7 +156,7 @@ describe("RoleForm — the version of the read", () => {
     renderWithProviders(<RoleForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Edit Role: my-role")).toBeInTheDocument();
+      expect(screen.getByText("Edit Varroa role: my-role")).toBeInTheDocument();
     });
     await user.click(screen.getByRole("button", { name: "Save" }));
 
@@ -178,7 +178,7 @@ describe("RoleForm — the version of the read", () => {
     renderWithProviders(<RoleForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Edit Role: my-role")).toBeInTheDocument();
+      expect(screen.getByText("Edit Varroa role: my-role")).toBeInTheDocument();
     });
     await user.click(screen.getByRole("button", { name: "Save" }));
 
@@ -199,7 +199,7 @@ describe("RoleForm — edit mode", () => {
   it("renders edit heading and pre-fills fields", async () => {
     renderWithProviders(<RoleForm />);
     await waitFor(() => {
-      expect(screen.getByText("Edit Role: my-role")).toBeInTheDocument();
+      expect(screen.getByText("Edit Varroa role: my-role")).toBeInTheDocument();
     });
     const nameInput = getNameInput();
     expect(nameInput).toBeDisabled();
@@ -209,9 +209,9 @@ describe("RoleForm — edit mode", () => {
   it("pre-fills jenkins permissions from existing data", async () => {
     renderWithProviders(<RoleForm />);
     await waitFor(() => {
-      expect(screen.getByText("Edit Role: my-role")).toBeInTheDocument();
+      expect(screen.getByText("Edit Varroa role: my-role")).toBeInTheDocument();
     });
-    const textarea = screen.getByText("Jenkins Permissions (one per line)")
+    const textarea = screen.getByText("Jenkins permissions (one per line)")
       .closest("div")!
       .querySelector("textarea")!;
     expect(textarea).toHaveValue("hudson.model.Hudson.Read");
@@ -223,7 +223,7 @@ describe("RoleForm — edit mode", () => {
     renderWithProviders(<RoleForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Edit Role: my-role")).toBeInTheDocument();
+      expect(screen.getByText("Edit Varroa role: my-role")).toBeInTheDocument();
     });
 
     await user.click(screen.getByRole("button", { name: "Save" }));

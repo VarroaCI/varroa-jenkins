@@ -72,12 +72,9 @@ describe("JenkinsRoles", () => {
     });
   });
 
-  it("renders page heading and description", async () => {
+  it("renders page heading", () => {
     renderWithProviders(<JenkinsRoles />);
     expect(screen.getByText("Jenkins Roles")).toBeInTheDocument();
-    await waitFor(() => {
-      expect(screen.getByText(/JenkinsRole/)).toBeInTheDocument();
-    });
   });
 
   it("renders a semantic table and places permissions under their role type", async () => {
@@ -103,7 +100,7 @@ describe("JenkinsRoles", () => {
     await waitFor(() => {
       expect(screen.getByText("jenkins-global-reader")).toBeInTheDocument();
     });
-    await user.click(screen.getByText("＋ New Jenkins Role"));
+    await user.click(screen.getByText("＋ New Jenkins role"));
     expect(mockNavigate).toHaveBeenCalledWith("/access/jenkins-roles/create?cluster=core");
   });
 
@@ -160,7 +157,7 @@ describe("JenkinsRoles", () => {
     });
 
     await user.click(screen.getAllByText("Delete")[0]);
-    expect(screen.getByText("Delete Jenkins Role")).toBeInTheDocument();
+    expect(screen.getByText("Delete Jenkins role")).toBeInTheDocument();
 
     const cancelBtn = screen.getByRole("button", { name: "Cancel" });
     const confirmBtn = within(cancelBtn.parentElement!).getByText("Delete");

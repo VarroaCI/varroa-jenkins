@@ -89,7 +89,7 @@ describe("TenantScopeEditor", () => {
   it("refuses a jobs list that is present and empty", async () => {
     renderWithProviders(<Harness initial={[{ name: "payments", jobs: [] }]} />);
     await waitFor(() => {
-      expect(screen.getByText(/An omitted jobs list covers every job/)).toBeInTheDocument();
+      expect(screen.getByText(/The jobs list is empty/)).toBeInTheDocument();
     });
   });
 
@@ -129,8 +129,7 @@ describe("TenantScopeEditor", () => {
 
   it("describes a job pattern as a Varroa rule, and claims no Jenkins effect", async () => {
     renderWithProviders(<Harness initial={[{ name: "payments", jobs: ["release/*"] }]} />);
-    const help = await screen.findByText(/A job pattern is a Varroa rule/);
-    expect(help.textContent).toContain("It changes nothing inside Jenkins.");
-    expect(help.textContent).not.toMatch(/Jenkins (role|permission)/);
+    const help = await screen.findByText(/A job pattern limits what Varroa/);
+    expect(help.textContent).toContain("It does not change Jenkins permissions.");
   });
 });

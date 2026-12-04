@@ -717,13 +717,10 @@ describe("TenantForm", () => {
     expect(body.pipelines).toBeUndefined();
   });
 
-  it("renders the create form inside a card with a description", () => {
+  it("renders the create form inside a card", () => {
     render(<TenantForm />);
 
-    expect(screen.getByRole("heading", { name: "Create Tenant" })).toBeInTheDocument();
-    expect(
-      screen.getByText("Define the namespaces, role, and pipelines tenant of a tenant"),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Create tenant" })).toBeInTheDocument();
     const nameInput = screen.getByText("Name").nextElementSibling as HTMLElement;
     expect(nameInput.closest('[class*="card"]')).not.toBeNull();
   });

@@ -89,10 +89,6 @@ export default function JenkinsRoles() {
       <div className={styles.pageHead}>
         <div>
           <div className={styles.pageTitle}>Jenkins Roles</div>
-          <div className={styles.pageDesc}>
-            Pure Jenkins permission sets —{" "}
-            <span className={styles.mono}>varroa.dev/v1alpha1 · JenkinsRole</span>
-          </div>
         </div>
         <div style={{ display: "flex", alignItems: "flex-end", gap: 12 }}>
           {cluster && <ClusterSelector value={cluster} onChange={(value) => {
@@ -102,7 +98,7 @@ export default function JenkinsRoles() {
           }} />}
           {canDoGlobal(permissions, "jenkinsroles", "create") && (
             <Button variant="primary" onClick={() => navigate(`/access/jenkins-roles/create${clusterQuery(cluster)}`)}>
-              ＋ New Jenkins Role
+              ＋ New Jenkins role
             </Button>
           )}
         </div>
@@ -200,10 +196,9 @@ export default function JenkinsRoles() {
       {deleteTarget && (
         <div className={styles.overlay} onClick={() => setDeleteTarget(null)}>
           <div className={styles.dialog} onClick={(e) => e.stopPropagation()}>
-            <div className={styles.dialogTitle}>Delete Jenkins Role</div>
+            <div className={styles.dialogTitle}>Delete Jenkins role</div>
             <p className={styles.dialogBody}>
-              Are you sure you want to delete <b>{deleteTarget}</b>?
-              This action cannot be undone.
+              Delete <b>{deleteTarget}</b>? This cannot be undone.
             </p>
             <div className={styles.dialogActions}>
               <Button onClick={() => setDeleteTarget(null)}>Cancel</Button>

@@ -120,10 +120,6 @@ export default function JenkinsRoleBindings() {
       <div className={styles.pageHead}>
         <div>
           <div className={styles.pageTitle}>Jenkins Role Bindings</div>
-          <div className={styles.pageDesc}>
-            Bind subjects to pure Jenkins roles —{" "}
-            <span className={styles.mono}>varroa.dev/v1alpha1 · JenkinsRoleBinding</span>
-          </div>
         </div>
         <div style={{ display: "flex", alignItems: "flex-end", gap: 12 }}>
           {cluster && <ClusterSelector value={cluster} onChange={(value) => {
@@ -133,7 +129,7 @@ export default function JenkinsRoleBindings() {
           }} />}
           {canDoGlobal(permissions, "jenkinsrolebindings", "create") && (
             <Button variant="primary" onClick={() => navigate(`/access/jenkins-role-bindings/create${clusterQuery(cluster)}`)}>
-              ＋ New Jenkins Binding
+              ＋ New Jenkins role binding
             </Button>
           )}
         </div>
@@ -165,7 +161,7 @@ export default function JenkinsRoleBindings() {
         <Card>
           <div className={tableStyles.scroll}>
           <table className={tableStyles.table}>
-            <thead><tr><th>Name</th><th>Cluster</th><th>Role</th><th>Subjects</th><th>Jenkins Scope</th><th>Controller Scope</th><th>Actions</th></tr></thead>
+            <thead><tr><th>Name</th><th>Cluster</th><th>Role</th><th>Subjects</th><th>Jenkins scope</th><th>Controller scope</th><th>Actions</th></tr></thead>
             <tbody>{filtered.map((b) => {
               const copy = federatedCopySource("JenkinsRoleBinding", b.metadata);
               const owner = rbacSpecOwner(b.metadata);
@@ -192,8 +188,8 @@ export default function JenkinsRoleBindings() {
               <td data-label="Cluster" className={tableStyles.mono}>{cluster}</td>
               <td data-label="Role" className={tableStyles.mono}>{b.spec.roleRef}</td>
               <td data-label="Subjects">{(b.spec.subjects || []).map((subject) => <span className={tableStyles.badge} key={`${subject.kind}:${subject.name}`}>{subject.kind}: {subject.name}</span>)}</td>
-              <td data-label="Jenkins Scope"><span className={tableStyles.scopeBadge}>{formatJenkinsScope(b)}</span></td>
-              <td data-label="Controller Scope"><span className={tableStyles.scopeBadge}>{formatControllerScope(b)}</span></td>
+              <td data-label="Jenkins scope"><span className={tableStyles.scopeBadge}>{formatJenkinsScope(b)}</span></td>
+              <td data-label="Controller scope"><span className={tableStyles.scopeBadge}>{formatControllerScope(b)}</span></td>
               <td data-label="Actions"><div className={tableStyles.actions}>
                 {canDoGlobal(permissions, "jenkinsrolebindings", "update") && (
                   <Button
@@ -233,10 +229,9 @@ export default function JenkinsRoleBindings() {
       {deleteTarget && (
         <div className={styles.overlay} onClick={() => setDeleteTarget(null)}>
           <div className={styles.dialog} onClick={(e) => e.stopPropagation()}>
-            <div className={styles.dialogTitle}>Delete Jenkins Role Binding</div>
+            <div className={styles.dialogTitle}>Delete Jenkins role binding</div>
             <p className={styles.dialogBody}>
-              Are you sure you want to delete <b>{deleteTarget}</b>?
-              This action cannot be undone.
+              Delete <b>{deleteTarget}</b>? This cannot be undone.
             </p>
             <div className={styles.dialogActions}>
               <Button onClick={() => setDeleteTarget(null)}>Cancel</Button>

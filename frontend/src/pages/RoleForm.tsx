@@ -99,8 +99,7 @@ export default function RoleForm() {
     <div className={styles.page}>
       <div className={styles.pageHead}>
         <div>
-          <div className={styles.pageTitle}>{isEdit ? `Edit Role: ${name}` : "Create Role"}</div>
-          <div className={styles.pageDesc}>Define API rules and Jenkins permission grants</div>
+          <div className={styles.pageTitle}>{isEdit ? `Edit Varroa role: ${name}` : "Create Varroa role"}</div>
         </div>
       </div>
 
@@ -120,7 +119,7 @@ export default function RoleForm() {
           </div>
 
           <div className={styles.formGroup}>
-            <label className={styles.formLabel}>API Rules</label>
+            <label className={styles.formLabel}>API rules</label>
             {apiRules.map((rule, idx) => (
               <div key={idx} className={styles.ruleRow}>
                 <select
@@ -157,12 +156,12 @@ export default function RoleForm() {
               </div>
             ))}
             <button type="button" className={styles.addBtn} onClick={addApiRule}>
-              + Add API Rule
+              + Add API rule
             </button>
           </div>
 
           <div className={styles.formGroup}>
-            <label className={styles.formLabel}>Jenkins Permissions (one per line)</label>
+            <label className={styles.formLabel}>Jenkins permissions (one per line)</label>
             <textarea
               className={styles.formTextarea}
               rows={10}

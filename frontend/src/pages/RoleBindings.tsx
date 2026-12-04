@@ -112,13 +112,10 @@ export default function RoleBindings() {
     <div className={styles.page}>
       <div className={styles.pageHead}>
         <div>
-          <div className={styles.pageTitle}>Role Bindings</div>
-          <div className={styles.pageDesc}>
-            Each binding is a <span className={styles.mono}>varroa.dev/v1alpha1 · VarroaRoleBinding</span> resource
-          </div>
+          <div className={styles.pageTitle}>Varroa Role Bindings</div>
         </div>
         {canDoGlobal(permissions, "rolebindings", "create") && (
-          <Button variant="primary" onClick={() => navigate("/access/role-bindings/create")}>＋ New Role Binding</Button>
+          <Button variant="primary" onClick={() => navigate("/access/role-bindings/create")}>＋ New role binding</Button>
         )}
       </div>
 
@@ -159,7 +156,7 @@ export default function RoleBindings() {
           <div className={`${styles.bindingRow} ${styles.head}`}>
             <span>Name</span>
             <span>Subjects</span>
-            <span>Role Ref</span>
+            <span>Role</span>
             <span>Scope</span>
             <span>Hive federation</span>
             <span />
@@ -217,10 +214,9 @@ export default function RoleBindings() {
       {deleteTarget && (
         <div className={styles.overlay} onClick={() => setDeleteTarget(null)}>
           <div className={styles.dialog} onClick={(e) => e.stopPropagation()}>
-            <div className={styles.dialogTitle}>Delete Role Binding</div>
+            <div className={styles.dialogTitle}>Delete role binding</div>
             <p className={styles.dialogBody}>
-              Are you sure you want to delete <b>{deleteTarget}</b>?
-              This action cannot be undone.
+              Delete <b>{deleteTarget}</b>? This cannot be undone.
             </p>
             <div className={styles.dialogActions}>
               <Button onClick={() => setDeleteTarget(null)}>Cancel</Button>

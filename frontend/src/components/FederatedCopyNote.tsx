@@ -11,8 +11,8 @@ interface Props {
 export default function FederatedCopyNote({ objectNoun, source }: Props) {
   return (
     <div className={styles.note} role="note">
-      This {objectNoun} is a federated copy of {source.kind} {source.names.join(", ")}. Federation
-      replaces each change to the copy. Change the source on the core cluster.
+      This {objectNoun} is a federated copy of {source.kind} {source.names.join(", ")}. Change the
+      source on the core cluster.
     </div>
   );
 }

@@ -66,12 +66,9 @@ describe("Roles", () => {
     });
   });
 
-  it("renders page heading and description", async () => {
+  it("renders page heading", () => {
     renderWithProviders(<Roles />);
-    expect(screen.getByText("Roles")).toBeInTheDocument();
-    await waitFor(() => {
-      expect(screen.getByText(/VarroaRole/)).toBeInTheDocument();
-    });
+    expect(screen.getByText("Varroa Roles")).toBeInTheDocument();
   });
 
   it("renders table with role names, built-in status, and permission counts", async () => {
@@ -131,13 +128,13 @@ describe("Roles", () => {
     expect(screen.queryByText("Not reported")).not.toBeInTheDocument();
   });
 
-  it('navigates to /roles/create when "＋ New Role" is clicked', async () => {
+  it('navigates to /roles/create when "＋ New role" is clicked', async () => {
     const user = userEvent.setup();
     renderWithProviders(<Roles />);
     await waitFor(() => {
       expect(screen.getByText("varroa:admin")).toBeInTheDocument();
     });
-    await user.click(screen.getByText("＋ New Role"));
+    await user.click(screen.getByText("＋ New role"));
     expect(mockNavigate).toHaveBeenCalledWith("/access/roles/create");
   });
 
@@ -164,8 +161,8 @@ describe("Roles", () => {
     await user.click(screen.getAllByText("Delete")[0]);
 
     // Dialog appears
-    expect(screen.getByText("Delete Role")).toBeInTheDocument();
-    expect(screen.getByText(/Are you sure you want to delete/)).toBeInTheDocument();
+    expect(screen.getByText("Delete role")).toBeInTheDocument();
+    expect(screen.getByText(/This cannot be undone/)).toBeInTheDocument();
 
     // Find confirm Delete button inside dialog
     const cancelBtn = screen.getByRole("button", { name: "Cancel" });
@@ -176,7 +173,7 @@ describe("Roles", () => {
 
     await waitFor(() => {
       expect(mockDeleteRole).toHaveBeenCalledWith("varroa:admin");
-      expect(screen.queryByText("Delete Role")).not.toBeInTheDocument();
+      expect(screen.queryByText("Delete role")).not.toBeInTheDocument();
     });
   });
 
@@ -188,10 +185,10 @@ describe("Roles", () => {
     });
 
     await user.click(screen.getAllByText("Delete")[0]);
-    expect(screen.getByText("Delete Role")).toBeInTheDocument();
+    expect(screen.getByText("Delete role")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.queryByText("Delete Role")).not.toBeInTheDocument();
+    expect(screen.queryByText("Delete role")).not.toBeInTheDocument();
   });
 
   it("filters roles by built-in / custom status", async () => {

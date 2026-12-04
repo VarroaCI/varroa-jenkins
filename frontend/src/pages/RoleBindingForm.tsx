@@ -26,7 +26,7 @@ const TENANTS_EXPRESSIONS_DISABLED_REASON =
   "A scope names one dimension. This binding has stored selector expressions. Remove them with the API or kubectl to scope by tenant.";
 
 const MATCH_EXPRESSIONS_NOTE =
-  "The dashboard does not edit match expressions. A save keeps them. Use the API or kubectl to change them.";
+  "A save keeps these expressions. Change them with the API or kubectl.";
 
 const EMPTY_STORED_SCOPE_NOTE =
   "The stored scope of this binding names no namespace, label, expression, or tenant. " +
@@ -237,9 +237,8 @@ export default function RoleBindingForm() {
       <div className={styles.pageHead}>
         <div>
           <div className={styles.pageTitle}>
-            {readOnly ? `Role Binding: ${name}` : isEdit ? `Edit Role Binding: ${name}` : "Create Role Binding"}
+            {readOnly ? `Varroa role binding: ${name}` : isEdit ? `Edit Varroa role binding: ${name}` : "Create Varroa role binding"}
           </div>
-          <div className={styles.pageDesc}>Bind roles to users and groups with optional scope constraints</div>
         </div>
       </div>
 
@@ -284,12 +283,12 @@ export default function RoleBindingForm() {
                 </div>
               ))}
               <button type="button" className={styles.addBtn} onClick={addSubject}>
-                + Add Subject
+                + Add subject
               </button>
             </div>
   
             <div className={styles.formGroup}>
-              <label className={styles.formLabel}>Role Ref</label>
+              <label className={styles.formLabel}>Role</label>
               <select
                 className={styles.formSelect}
                 value={roleRef}
@@ -309,9 +308,10 @@ export default function RoleBindingForm() {
               <button
                 type="button"
                 className={styles.scopeToggle}
+                aria-expanded={showScope}
                 onClick={() => setScopeOpen(!scopeOpen)}
               >
-                {showScope ? "▼" : "▶"} Scope {readOnly ? "" : showScope ? "(click to collapse)" : "(click to expand)"}
+                {showScope ? "▼" : "▶"} Scope
               </button>
   
               {showScope && (
@@ -335,7 +335,7 @@ export default function RoleBindingForm() {
                   </div>
   
                   <div className={styles.formGroup}>
-                    <label className={styles.formLabel}>Controller Selector Labels</label>
+                    <label className={styles.formLabel}>Controller selector labels</label>
                     {selectorLabels.map((label, idx) => (
                       <div key={idx} className={styles.labelRow}>
                         <input
@@ -364,14 +364,14 @@ export default function RoleBindingForm() {
                       disabled={hasTenants}
                       onClick={addLabel}
                     >
-                      + Add Label
+                      + Add label
                     </button>
                     {hasTenants && <p className={styles.hint}>{OTHERS_DISABLED_REASON}</p>}
                   </div>
   
                   {storedExpressions.length > 0 && (
                     <div className={styles.formGroup}>
-                      <div className={styles.formLabel}>Controller Selector Expressions</div>
+                      <div className={styles.formLabel}>Controller selector expressions</div>
                       <ul className={styles.exprList}>
                         {storedExpressions.map((req, idx) => (
                           <li key={idx}>{formatMatchExpression(req)}</li>
@@ -382,7 +382,7 @@ export default function RoleBindingForm() {
                   )}
   
                   <div className={styles.formGroup}>
-                    <label className={styles.formLabel}>Pipelines Tenants</label>
+                    <label className={styles.formLabel}>Pipelines tenants</label>
                     <TenantScopeEditor
                       value={tenants}
                       onChange={setTenants}

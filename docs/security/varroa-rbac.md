@@ -194,8 +194,8 @@ binding to `tenants` to grant `pipelines` access.
 
 ### Author the same scope in the dashboard
 
-Open **Access**, then **Role Bindings**, then the binding. Expand **Scope**
-and use the **Pipelines Tenants** editor.
+Open **Access**, then **Varroa Role Bindings**, then the binding. Expand **Scope**
+and use the **Pipelines tenants** editor.
 
 1. Select **+ Add tenant** and name the `Tenant`. The list offers the tenants you
    can read. A tenant that does not exist yet is accepted.
@@ -210,7 +210,7 @@ The count reads the tenant's job list with **your** grants, not the subject's,
 so a narrower view of your own produces a smaller count. When the job list
 cannot be read the editor states so, and still accepts every pattern.
 
-The editor disables the **Namespaces** and **Controller Selector Labels**
+The editor disables the **Namespaces** and **Controller selector labels**
 controls while a tenant entry exists. It disables the tenant controls while
 either of those holds a value, or while the binding holds stored selector
 expressions. Each disabled control states the reason.

@@ -71,12 +71,9 @@ describe("RoleBindings", () => {
     });
   });
 
-  it("renders page heading and description", async () => {
+  it("renders page heading", () => {
     renderWithProviders(<RoleBindings />);
-    expect(screen.getByText("Role Bindings")).toBeInTheDocument();
-    await waitFor(() => {
-      expect(screen.getByText(/VarroaRoleBinding/)).toBeInTheDocument();
-    });
+    expect(screen.getByText("Varroa Role Bindings")).toBeInTheDocument();
   });
 
   it("renders table with name, subjects, role ref, and scope", async () => {
@@ -96,13 +93,13 @@ describe("RoleBindings", () => {
     expect(screen.getByText("ns:team-a,team-b")).toBeInTheDocument();
   });
 
-  it('navigates to /rolebindings/create on "＋ New Role Binding" click', async () => {
+  it('navigates to /rolebindings/create on "＋ New role binding" click', async () => {
     const user = userEvent.setup();
     renderWithProviders(<RoleBindings />);
     await waitFor(() => {
       expect(screen.getByText("cluster-binding")).toBeInTheDocument();
     });
-    await user.click(screen.getByText("＋ New Role Binding"));
+    await user.click(screen.getByText("＋ New role binding"));
     expect(mockNavigate).toHaveBeenCalledWith("/access/role-bindings/create");
   });
 
@@ -127,8 +124,8 @@ describe("RoleBindings", () => {
 
     await user.click(screen.getAllByText("Delete")[0]);
 
-    expect(screen.getByText("Delete Role Binding")).toBeInTheDocument();
-    expect(screen.getByText(/Are you sure you want to delete/)).toBeInTheDocument();
+    expect(screen.getByText("Delete role binding")).toBeInTheDocument();
+    expect(screen.getByText(/This cannot be undone/)).toBeInTheDocument();
 
     const cancelBtn = screen.getByRole("button", { name: "Cancel" });
     const confirmBtn = within(cancelBtn.parentElement!).getByText("Delete");

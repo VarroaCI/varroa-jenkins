@@ -65,7 +65,7 @@ describe("RoleBindingForm — an operator-made binding", () => {
   it("titles the page as a read-only binding", async () => {
     renderWithProviders(<RoleBindingForm />);
     await waitFor(() => {
-      expect(screen.getByText(`Role Binding: ${operatorBinding.metadata.name}`)).toBeInTheDocument();
+      expect(screen.getByText(`Varroa role binding: ${operatorBinding.metadata.name}`)).toBeInTheDocument();
     });
   });
 

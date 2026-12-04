@@ -19,8 +19,8 @@ export default function RoleBindingOwnerNote({ owner, route }: Props) {
   return (
     <div className={styles.note} role="note">
       The operator writes this role binding for {roleBindingOwnerNoun(owner)}{" "}
-      {route ? <Link to={route}>{ref}</Link> : ref}.
-      The operator replaces each change on its next pass. {roleBindingOwnerAdvice(owner)}
+      {route ? <Link to={route}>{ref}</Link> : ref}.{" "}
+      {roleBindingOwnerAdvice(owner)}
     </div>
   );
 }
