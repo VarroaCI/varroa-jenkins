@@ -2235,14 +2235,14 @@ type ComponentsSchemasCellUsage struct {
 	QueueLengthAt *time.Time                         `json:"queueLengthAt,omitempty"`
 	Tenants       []ComponentsSchemasCellTenantUsage `json:"tenants"`
 
-	// Totals The four load counts of one tenant on a cell, or the same four summed over the cell. runningNow carries no time bound, so a build that runs longer than a day still counts. runsLast24h and failedLast24h count inside the fixed 24-hour window. jobs counts distinct job paths. A run whose result is TRIGGER_FAILED counts in no value.
+	// Totals The four load counts of one tenant on a cell, or the same four summed over the cell. runningNow carries no time bound, so a build that runs longer than a day still counts. runsLast24h and failedLast24h count inside the fixed 24-hour window. jobs counts distinct job paths. A run whose result is TRIGGER_FAILED counts in no value. A DUPLICATE run counts in runsLast24h and not in failedLast24h.
 	Totals ComponentsSchemasCellUsageCounts `json:"totals"`
 
 	// WindowStart The start of the fixed 24-hour window the counts used.
 	WindowStart time.Time `json:"windowStart"`
 }
 
-// ComponentsSchemasCellUsageCounts The four load counts of one tenant on a cell, or the same four summed over the cell. runningNow carries no time bound, so a build that runs longer than a day still counts. runsLast24h and failedLast24h count inside the fixed 24-hour window. jobs counts distinct job paths. A run whose result is TRIGGER_FAILED counts in no value.
+// ComponentsSchemasCellUsageCounts The four load counts of one tenant on a cell, or the same four summed over the cell. runningNow carries no time bound, so a build that runs longer than a day still counts. runsLast24h and failedLast24h count inside the fixed 24-hour window. jobs counts distinct job paths. A run whose result is TRIGGER_FAILED counts in no value. A DUPLICATE run counts in runsLast24h and not in failedLast24h.
 type ComponentsSchemasCellUsageCounts struct {
 	FailedLast24h int64 `json:"failedLast24h"`
 	Jobs          int64 `json:"jobs"`
@@ -3486,7 +3486,7 @@ type ComponentsSchemasJobBadge struct {
 	Path *string `json:"path,omitempty"`
 }
 
-// ComponentsSchemasJobBranchHead One branch, change request, or tag of a multibranch job.
+// ComponentsSchemasJobBranchHead One branch, change request, or tag of a multibranch job. lastRun is the newest run of the head's build history. A DUPLICATE run, a failed trigger, and a trigger whose build has not started are never that run.
 type ComponentsSchemasJobBranchHead struct {
 	// ChangeRequest The change request (pull request) a multibranch run builds. Absent for a branch run.
 	ChangeRequest *ComponentsSchemasChangeRequest `json:"changeRequest,omitempty"`
@@ -3890,7 +3890,7 @@ type ComponentsSchemasPipelineDependencyEdge struct {
 	// JobPath The job's path with its tenant folder. The job page route takes this path.
 	JobPath string `json:"jobPath"`
 
-	// LastRun The edge's most recent run within the last 30 days. Absent when no such run exists. A run the caller may not read carries its tenant alone.
+	// LastRun The edge's most recent history run within the last 30 days. A DUPLICATE run is never this run. Absent when no such run exists. A run the caller may not read carries its tenant alone.
 	LastRun *ComponentsSchemasRunLink `json:"lastRun,omitempty"`
 
 	// Result The result threshold the edge fires on.

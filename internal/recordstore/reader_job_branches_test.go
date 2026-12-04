@@ -124,3 +124,44 @@ func TestLatestRunsForJobs(t *testing.T) {
 		t.Fatalf("empty list = %v, %v, want an empty map and no error", empty, err)
 	}
 }
+
+// TestLatestRunsForJobsReadsHistoryRunsOnly asserts that the branch list
+// answers the newest history run of each head. A DUPLICATE run, a failed
+// trigger, and an accepted trigger with no build are never that run.
+func TestLatestRunsForJobsReadsHistoryRunsOnly(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+	base := time.Now().UTC()
+	older := map[string]uuid.UUID{}
+	seed := func(job string, offset time.Duration, status, result string) uuid.UUID {
+		id := uuid.Must(uuid.NewV7())
+		insertLinkedRun(t, db, id, base.Add(offset), "acme", job, status, result, "", "", "", int64(offset/time.Second)+1)
+		return id
+	}
+	older["acme/dup"] = seed("acme/dup", 0, "COMPLETED", "FAILURE")
+	seed("acme/dup", time.Second, "DUPLICATE", "ABORTED")
+	older["acme/tf"] = seed("acme/tf", 0, "COMPLETED", "SUCCESS")
+	seed("acme/tf", time.Second, "COMPLETED", "TRIGGER_FAILED")
+	older["acme/acc"] = seed("acme/acc", 0, "COMPLETED", "SUCCESS")
+	accepted := seed("acme/acc", time.Second, "QUEUED", "")
+	if _, err := db.Exec(`UPDATE varroa.runs SET payload = jsonb_build_object('accepted_at', now()) WHERE run_id = $1`, accepted); err != nil {
+		t.Fatalf("mark accepted run: %v", err)
+	}
+	seed("acme/onlydup", 0, "DUPLICATE", "ABORTED")
+
+	paths := []string{"acme/dup", "acme/tf", "acme/acc", "acme/onlydup"}
+	got, err := NewReader(pool).LatestRunsForJobs(context.Background(), testCluster, "acme", paths)
+	if err != nil {
+		t.Fatalf("LatestRunsForJobs: %v", err)
+	}
+	for _, job := range []string{"acme/dup", "acme/tf", "acme/acc"} {
+		run, ok := got[job]
+		if !ok || run.RunID != older[job].String() {
+			t.Errorf("%s last run = %+v, want the older run %s", job, run, older[job])
+		}
+	}
+	if _, ok := got["acme/onlydup"]; ok {
+		t.Errorf("acme/onlydup has an entry, want none: its only run is a DUPLICATE run")
+	}
+}

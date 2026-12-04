@@ -16,6 +16,10 @@ import (
 const cellUsageWindow = 24 * time.Hour
 
 // cellUsageQuery aggregates one cell set, tenant by tenant. The
+// runs count keeps a DUPLICATE run, because its build ran on the cell.
+// The failed count leaves it out (notDuplicateRunSQL), because the recorder
+// cancelled that build.
+//
 // parameters are $1 cluster, $2 namespace, $3 the cell names, and $4
 // the window start.
 //
@@ -47,7 +51,7 @@ const cellUsageQuery = `
 	windowed AS (
 		SELECT r.cell, r.tenant,
 		       count(*) AS runs,
-		       count(*) FILTER (WHERE r.result IS NOT NULL AND r.result <> 'SUCCESS') AS failed
+		       count(*) FILTER (WHERE r.result IS NOT NULL AND r.result <> 'SUCCESS' AND ` + notDuplicateRunSQL + `) AS failed
 		FROM varroa.runs r
 		JOIN placed p ON p.tenant = r.tenant AND p.cell = r.cell
 		WHERE r.cluster = $1 AND r.created_at >= $4 AND ` + recordsBuildRunSQL + `
@@ -80,7 +84,8 @@ const cellUsageQuery = `
 `
 
 // cellTenantJobQuery reports one tenant's load on one cell, one row for
-// each job. The parameters are $1 cluster, $2 namespace, $3 cell, $4
+// each job. Its runs count keeps a DUPLICATE run and its failed count
+// leaves it out, for the reason cellUsageQuery states. The parameters are $1 cluster, $2 namespace, $3 cell, $4
 // tenant, and $5 the window start.
 //
 // The two runs aggregates keep the shape of cellUsageQuery: each leads
@@ -110,7 +115,7 @@ const cellTenantJobQuery = `
 	windowed AS (
 		SELECT r.job_path,
 		       count(*) AS runs,
-		       count(*) FILTER (WHERE r.result IS NOT NULL AND r.result <> 'SUCCESS') AS failed
+		       count(*) FILTER (WHERE r.result IS NOT NULL AND r.result <> 'SUCCESS' AND ` + notDuplicateRunSQL + `) AS failed
 		FROM varroa.runs r
 		JOIN placed p ON p.tenant = r.tenant AND p.cell = r.cell
 		WHERE r.cluster = $1 AND r.created_at >= $5 AND ` + recordsBuildRunSQL + `

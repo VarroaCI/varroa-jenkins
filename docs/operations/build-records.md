@@ -177,7 +177,9 @@ becomes `DUPLICATE` when another run already holds its intent key. See
 
 The older run gives the outcome of the revision. A `DUPLICATE` run therefore counts in no job
 statistic, job health value, failing-job count, or overview count. It is never the last run of
-its job. Its completion sends no webhook, starts no upstream trigger, and writes no
+its job. The branch list and the **Triggers** card never show it as a last run. The cell usage
+reads count it in `runsLast24h`, because its build ran on the cell. They do not count it in
+`failedLast24h`, because the recorder stopped it. Its completion sends no webhook, starts no upstream trigger, and writes no
 `build.failed` event. The completion still releases the run's fleet locks and deletes its run
 state. The run appears in the run list until `runs` expires it.
 
@@ -287,7 +289,7 @@ total, rounded to one decimal. `percent` is absent when the total is zero.
 Each report carries `delta` against the newest earlier run of the same job with the same report id.
 `linePoints` and `branchPoints` are percentage-point differences. A report with no earlier run has
 no `delta`. The Varroa delta can differ from the plugin delta, because the plugin compares with a
-Jenkins reference build. `new` and `fixed` come from the plugin only.
+Jenkins reference build. `new` and `fixed` come from the plugin only. A [duplicate run](#a-duplicate-run) is never that earlier run.
 
 The job detail and `get_job_health` carry `qualityTrend` over the same runs as `trend`. A run with no
 row for a report has no point in that series.

@@ -220,3 +220,52 @@ func TestJobDependencies_NoLastRunOutsideWindow(t *testing.T) {
 		t.Fatalf("JobDependencies(beta/rebuild): %v", err)
 	}
 }
+
+// TestJobDependencies_LastRunSkipsADuplicateRun asserts that the edge's last
+// run is a history run. The subscriber's newest run S2 is DUPLICATE, so the
+// upstream edge names P1 and the downstream edge names S1.
+func TestJobDependencies_LastRunSkipsADuplicateRun(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+	reader := NewReader(pool)
+	ctx := context.Background()
+
+	seedGrantPlacement(t, db, testCluster, "alpha", "jenkins", "cell-alpha", 1,
+		`{"exports":[{"job":"release","callers":["beta"]}]}`)
+	seedGrantPlacement(t, db, testCluster, "beta", "jenkins", "cell-beta", 1, "{}")
+	seedUpstreamTrigger(t, db, testCluster, "beta/rebuild")
+
+	base := time.Now().UTC()
+	p1 := uuid.Must(uuid.NewV7())
+	insertLinkedRun(t, db, p1, base, "alpha", "alpha/release", "COMPLETED", "SUCCESS", "", "", "", 1)
+	s1 := uuid.Must(uuid.NewV7())
+	insertLinkedRun(t, db, s1, base.Add(time.Second), "beta", "beta/rebuild", "COMPLETED", "SUCCESS", p1.String(), "alpha", "alpha/release", 1)
+	p2 := uuid.Must(uuid.NewV7())
+	insertLinkedRun(t, db, p2, base.Add(2*time.Second), "alpha", "alpha/release", "COMPLETED", "SUCCESS", "", "", "", 2)
+	s2 := uuid.Must(uuid.NewV7())
+	insertLinkedRun(t, db, s2, base.Add(3*time.Second), "beta", "beta/rebuild", "DUPLICATE", "ABORTED", p2.String(), "alpha", "alpha/release", 2)
+
+	subscriber, err := reader.JobDependencies(ctx, testCluster, "beta", "beta/rebuild")
+	if err != nil {
+		t.Fatalf("JobDependencies(beta/rebuild): %v", err)
+	}
+	if len(subscriber.Upstream) != 1 || subscriber.Upstream[0].LastRun == nil {
+		t.Fatalf("subscriber upstream = %+v, want a last run", subscriber.Upstream)
+	}
+	if got := subscriber.Upstream[0].LastRun.RunID; got != p1.String() {
+		t.Fatalf("upstream last run = %q, want %s", got, p1)
+	}
+
+	producer, err := reader.JobDependencies(ctx, testCluster, "alpha", "alpha/release")
+	if err != nil {
+		t.Fatalf("JobDependencies(alpha/release): %v", err)
+	}
+	if len(producer.Downstream) != 1 || producer.Downstream[0].LastRun == nil {
+		t.Fatalf("producer downstream = %+v, want a last run", producer.Downstream)
+	}
+	last := producer.Downstream[0].LastRun
+	if last.RunID != s1.String() || last.Status != "COMPLETED" {
+		t.Fatalf("downstream last run = %+v, want %s COMPLETED", last, s1)
+	}
+}

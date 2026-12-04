@@ -287,3 +287,46 @@ func TestRunQualityBaseBreaksCreatedAtTies(t *testing.T) {
 		t.Fatalf("coverage = %+v, want base run %s", q.Coverage, lo)
 	}
 }
+
+// TestRunQualityBaseSkipsADuplicateRun asserts that a DUPLICATE run is never
+// the earlier run of a quality delta. Run r2 is DUPLICATE, so the base of r3
+// is r1.
+func TestRunQualityBaseSkipsADuplicateRun(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+	r := NewReader(pool)
+	ts := qualityTestTimes(3)
+	r1, r2, r3 := uuid.New(), uuid.New(), uuid.New()
+	qualityTestRun(t, db, r1, ts[0], 1)
+	qualityTestRun(t, db, r2, ts[1], 2)
+	qualityTestRun(t, db, r3, ts[2], 3)
+	if _, err := db.Exec(`UPDATE varroa.runs SET status = 'DUPLICATE' WHERE run_id = $1`, r2); err != nil {
+		t.Fatalf("mark r2 duplicate: %v", err)
+	}
+
+	qualityTestCoverage(t, db, r1, testJobPath, "jacoco", ts[0], 800)
+	qualityTestWarnings(t, db, r1, ts[0], 5)
+	qualityTestCoverage(t, db, r2, testJobPath, "jacoco", ts[1], 900)
+	qualityTestWarnings(t, db, r2, ts[1], 9)
+	qualityTestCoverage(t, db, r3, testJobPath, "jacoco", ts[2], 812)
+	qualityTestWarnings(t, db, r3, ts[2], 1)
+
+	q, err := r.RunQuality(context.Background(), r3.String())
+	if err != nil {
+		t.Fatalf("RunQuality: %v", err)
+	}
+	if len(q.Coverage) != 1 || q.Coverage[0].Base == nil {
+		t.Fatalf("coverage = %+v, want one jacoco row with a base", q.Coverage)
+	}
+	base := q.Coverage[0].Base
+	if base.RunID != r1.String() || base.Line == nil || base.Line.Covered != 800 {
+		t.Fatalf("coverage base = %+v, want run r1 with 800 covered", base)
+	}
+	if len(q.Warnings) != 1 || q.Warnings[0].Base == nil {
+		t.Fatalf("warnings = %+v, want one checkstyle row with a base", q.Warnings)
+	}
+	if wb := q.Warnings[0].Base; wb.RunID != r1.String() || wb.Total != 5 {
+		t.Fatalf("warnings base = %+v, want run r1 with total 5", wb)
+	}
+}

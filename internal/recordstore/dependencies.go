@@ -29,8 +29,8 @@ type DependencyEdge struct {
 	JobPath string
 	Result  string
 	Granted bool
-	// LastRun is the most recent run on this edge within lastRunWindow,
-	// or nil when no such run exists. On an upstream edge it is the
+	// LastRun is the most recent history run on this edge within
+	// lastRunWindow, or nil when no such run exists. On an upstream edge it is the
 	// upstream run that last started this job. On a downstream edge it
 	// is the subscriber's run that the producer started. The API layer
 	// redacts the link when the reader may not read that run.

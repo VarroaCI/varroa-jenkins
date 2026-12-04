@@ -32,7 +32,8 @@ type JobBranchList struct {
 }
 
 // jobBranchHeadJSON is one head of a multibranch job. LastRun is the
-// newest run of the head, and it is absent when the head never built.
+// newest history run of the head, the rule of a job's own last run. It is
+// absent when the head never built.
 type jobBranchHeadJSON struct {
 	Name          string             `json:"name"`
 	JobPath       string             `json:"jobPath"`

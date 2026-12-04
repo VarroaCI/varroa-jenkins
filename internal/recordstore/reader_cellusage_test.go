@@ -490,3 +490,53 @@ func TestCellUsageCarriesPlacementGenerationAndAgentNamespace(t *testing.T) {
 		t.Errorf("quiet row = %+v, want generation 0 and no namespace", quiet)
 	}
 }
+
+// TestCellUsageFailedCountLeavesOutADuplicateRun asserts that a DUPLICATE
+// run counts as load and never as a failure in the cell-wide read.
+func TestCellUsageFailedCountLeavesOutADuplicateRun(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+	reader := NewReader(pool)
+	ctx := context.Background()
+
+	const cell = "cell-a"
+	seedCellPlacement(t, db, cell, "acme")
+	recent := time.Now().UTC().Add(-time.Hour)
+	seedCellRun(t, db, cellUsageNamespace, cell, "acme", "acme/app", recent, "COMPLETED", resultOf("FAILURE"))
+	seedCellRun(t, db, cellUsageNamespace, cell, "acme", "acme/app", recent, "DUPLICATE", resultOf("ABORTED"))
+	seedCellRun(t, db, cellUsageNamespace, cell, "acme", "acme/app", recent, "DUPLICATE", nil)
+
+	usage, err := reader.CellUsage(ctx, testCluster, cellUsageNamespace, cell)
+	if err != nil {
+		t.Fatalf("CellUsage: %v", err)
+	}
+	wantCounts(t, tenantCounts(t, usage, "acme"), CellUsageCounts{RunsLast24h: 3, FailedLast24h: 1})
+	wantCounts(t, usage.Totals, CellUsageCounts{RunsLast24h: 3, FailedLast24h: 1})
+}
+
+// TestCellTenantUsageFailedCountLeavesOutADuplicateRun asserts the same rule
+// in the tenant-scoped read, summed over the job rows.
+func TestCellTenantUsageFailedCountLeavesOutADuplicateRun(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+	reader := NewReader(pool)
+	ctx := context.Background()
+
+	const cell = "cell-a"
+	seedCellPlacement(t, db, cell, "acme")
+	recent := time.Now().UTC().Add(-time.Hour)
+	seedCellRun(t, db, cellUsageNamespace, cell, "acme", "acme/app", recent, "COMPLETED", resultOf("FAILURE"))
+	seedCellRun(t, db, cellUsageNamespace, cell, "acme", "acme/app", recent, "DUPLICATE", resultOf("ABORTED"))
+	seedCellRun(t, db, cellUsageNamespace, cell, "acme", "acme/app", recent, "DUPLICATE", nil)
+
+	rows, err := reader.CellTenantUsage(ctx, testCluster, cellUsageNamespace, cell, "acme")
+	if err != nil {
+		t.Fatalf("CellTenantUsage: %v", err)
+	}
+	sum := sumJobUsage(rows)
+	if sum.RunsLast24h != 3 || sum.FailedLast24h != 1 {
+		t.Fatalf("tenant usage = runs %d, failed %d; want 3 and 1 (rows %+v)", sum.RunsLast24h, sum.FailedLast24h, rows)
+	}
+}

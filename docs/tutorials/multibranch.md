@@ -10,7 +10,7 @@ discovers the heads and lists them on the job page.
    **Pull requests** section. A section appears only when it has a head.
 3. Each row names a head. Click the name to open the head's job page.
 4. The **Latest run** column shows the result of the newest build of the head. Click the
-   result to open that build.
+   result to open that build. A run appears there when its build starts. A [duplicate run](../operations/build-records.md#a-duplicate-run) never appears there.
 5. A head marked **orphaned** no longer exists in the repository, or Jenkins no longer
    discovers it as buildable.
 
