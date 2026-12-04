@@ -5,7 +5,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { InitialEntry } from "react-router-dom";
 import BuildPage, { testsSummary } from "./BuildPage";
 import { ApiError } from "../../hooks/useApi";
-import { DUPLICATE_RUN_NOTE } from "../../components/runs/runGlyph";
+import { DUPLICATE_RUN_NOTE, runGlyph, runGlyphLabel, runTone } from "../../components/runs/runGlyph";
+import { RUN_STATE_SAMPLES } from "../../test/runStates";
 import styles from "./BuildPage.module.css";
 import type { RunDetail, RunInput, RunScript, RunTestListResponse } from "../../types";
 
@@ -994,20 +995,31 @@ describe("BuildPage — orientation", () => {
     await waitFor(() => expect(document.title).toMatch(/^Running · #42 /));
   });
 
-  it.each([
-    ["COMPLETED", "SUCCESS", "Passed", "tone_ok"],
-    ["COMPLETED", "FAILURE", "Failed", "tone_bad"],
-    ["COMPLETED", "UNSTABLE", "Unstable", "tone_warn"],
-    ["COMPLETED", "ABORTED", "Aborted", "tone_idle"],
-    ["COMPLETED", "INTERRUPTED", "Interrupted", "tone_bad"],
-    ["RUNNING", undefined, "Running", "tone_idle"],
-  ] as const)("shows a %s run with result %s as the %s pill with the %s class", async (status, result, label, tone) => {
-    mockGetRun.mockResolvedValue(baseRun({ status, result }));
+  it.each(RUN_STATE_SAMPLES.filter((s) => s.name !== "WAITING" && s.name !== "TRIGGER_FAILED"))(
+    "shows the %s state as the pill with its word and the tone class of its state",
+    async (sample) => {
+      const glyph = runGlyph(sample);
+      mockGetRun.mockResolvedValue(baseRun({ status: sample.status, result: sample.result }));
+      const { container } = renderPage();
+      await screen.findByText(/Build #42/);
+      const pill = container.querySelector(`.${styles.statusPill}`);
+      expect(pill).toHaveTextContent(runGlyphLabel(glyph));
+      expect(pill).toHaveClass(styles[`tone_${runTone(glyph)}`]);
+    },
+  );
+
+  it("colours the trigger-failed card with the Not started tone", async () => {
+    mockGetRun.mockResolvedValue(baseRun({ status: "COMPLETED", result: "TRIGGER_FAILED" }));
+    renderPage();
+    const card = (await screen.findByText("Build not started")).closest('[role="alert"]');
+    expect(card).toHaveClass(styles[`tone_${runTone("notStarted")}`]);
+  });
+
+  it("colours the interrupted banner with the Interrupted tone", async () => {
+    mockGetRun.mockResolvedValue(baseRun({ status: "COMPLETED", result: "INTERRUPTED" }));
     const { container } = renderPage();
     await screen.findByText(/Build #42/);
-    const pill = container.querySelector(`.${styles.statusPill}`);
-    expect(pill).toHaveTextContent(label);
-    expect(pill).toHaveClass(styles[tone]);
+    expect(container.querySelector(`.${styles.interruptedBanner}`)).toHaveClass(styles[`tone_${runTone("interrupted")}`]);
   });
 
   it("opens the tab the URL names", async () => {

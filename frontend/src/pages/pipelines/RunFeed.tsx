@@ -7,7 +7,7 @@ import { RunRow } from "../../components/runs/RunRow";
 import { RunFoldRow } from "../../components/runs/RunFoldRow";
 import { foldRuns, type FeedItem } from "../../components/runs/runFold";
 import { displayActor } from "../../components/runs/runActor";
-import { runGlyphLabel, runResultLabel } from "../../components/runs/runGlyph";
+import { RUN_RESULTS, runGlyphLabel, runResultLabel } from "../../components/runs/runGlyph";
 import { RecoveryState } from "../../components/RecoveryState";
 import { Button } from "../../components/Button";
 import { useToast } from "../../components/Toast";
@@ -76,7 +76,7 @@ const STATUS_OPTIONS: FilterOption[] = [
   { value: "QUEUED", label: runGlyphLabel("queued") },
   { value: "RUNNING", label: runGlyphLabel("running") },
   { value: "WAITING_INPUT", label: runGlyphLabel("waiting") },
-  ...["SUCCESS", "FAILURE", "UNSTABLE", "ABORTED", "INTERRUPTED"].map((value) => ({
+  ...RUN_RESULTS.map((value) => ({
     value,
     label: runResultLabel(value),
   })),

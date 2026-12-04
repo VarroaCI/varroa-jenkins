@@ -67,6 +67,7 @@
 .tone_bad { background: var(--bad-soft); color: var(--bad-text); }
 .tone_warn { background: var(--warn-soft); color: var(--warn-text); }
 .tone_idle { background: var(--idle-soft); color: var(--idle-text); }
+.tone_info { background: var(--info-soft); color: var(--info-text); }
 
 /* The "Ran with" row sits under the meta line. */
 .ranWith {
@@ -105,15 +106,12 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  background: var(--bad-soft);
-  color: var(--bad-text);
   border-radius: var(--radius-sm);
   padding: 14px 16px;
   font-size: 13.5px;
 }
 
 .triggerFailed h1 {
-  color: var(--bad-text);
   font-size: 20px;
   margin: 0;
 }
@@ -126,8 +124,6 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  background: var(--bad-soft);
-  color: var(--bad-text);
   border-radius: var(--radius-sm);
   padding: 10px 14px;
   font-size: 13.5px;
@@ -183,7 +179,7 @@
 }
 
 .interruptedBanner a {
-  color: var(--bad-text);
+  color: inherit;
   text-decoration: underline;
   font-weight: 600;
 }

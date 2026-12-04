@@ -507,3 +507,19 @@ func TestGetRunViewShowsDuplicateStatus(t *testing.T) {
 		t.Fatal("get_run view lets a stored result hide the DUPLICATE status")
 	}
 }
+
+// TestGetRunViewNamesTheStateThroughRunStates asserts that the run card
+// names a run state through the RUN_STATES table. A frontend test checks
+// that table against runGlyph.ts.
+func TestGetRunViewNamesTheStateThroughRunStates(t *testing.T) {
+	src, err := uiFS.ReadFile("ui/get_run.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(src), "var RUN_STATES = {") {
+		t.Fatal("get_run view holds no RUN_STATES table")
+	}
+	if !strings.Contains(string(src), "known ? pill(known[0], known[1]) : pill(state)") {
+		t.Fatal("get_run view does not name the run state through RUN_STATES")
+	}
+}

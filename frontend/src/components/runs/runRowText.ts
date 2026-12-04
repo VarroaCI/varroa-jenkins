@@ -2,6 +2,7 @@ import type { FleetRunRow } from "../../types";
 import { formatDuration } from "../../pages/pipelines/JobTree";
 import { stripTenantFolder } from "../../pages/pipelines/jobPath";
 import { displayActor, isMachineActor } from "./runActor";
+import { runGlyph, runLabel } from "./runGlyph";
 
 function elapsedSince(ts: string | undefined, now: number): number | undefined {
   if (!ts) return undefined;
@@ -26,8 +27,9 @@ export function runTiming(r: FleetRunRow, now: number): string {
     const elapsed = elapsedSince(r.startedAt, now);
     return elapsed === undefined ? "running" : `running · ${formatDuration(elapsed)}`;
   }
-  if (r.result === "INTERRUPTED") {
-    return r.interruptedReason ? `interrupted · ${r.interruptedReason}` : "interrupted";
+  if (runGlyph(r) === "interrupted") {
+    const word = runLabel(r).toLowerCase();
+    return r.interruptedReason ? `${word} · ${r.interruptedReason}` : word;
   }
   return formatDuration(r.durationMs);
 }

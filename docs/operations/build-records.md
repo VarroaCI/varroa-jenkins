@@ -105,6 +105,26 @@ A `runs` value of `365d` keeps a build 365 to 396 days. The build-number waterma
 
 Set a shorter window per tenant or job. See [Tenant and job retention windows](multi-tenancy.md#tenant-and-job-retention-windows).
 
+## Run states
+
+A run holds a `status`. A finished run also holds a `result`. The dashboard shows one word and one colour for each state.
+
+| Value | Word | Colour |
+|---|---|---|
+| `QUEUED` | Queued | grey |
+| `RUNNING` | Running | blue |
+| `RUNNING`, waits for input | Waiting for input | amber |
+| `SUCCESS` | Passed | green |
+| `FAILURE` | Failed | red |
+| `UNSTABLE` | Unstable | amber |
+| `ABORTED` | Aborted | grey |
+| `NOT_BUILT` | Not built | grey |
+| `INTERRUPTED` | Interrupted | amber |
+| `TRIGGER_FAILED` | Not started | amber |
+| `DUPLICATE` | Duplicate | grey |
+
+Only a build that failed on its own shows red. An `INTERRUPTED` run stopped for a cause outside the build. A `TRIGGER_FAILED` run has no build. A `DUPLICATE` run reads **Duplicate** even when it holds a result. The **Health** card and the build badge use their own colours, because they count results.
+
 ## A trigger that fails
 
 Jenkins or the recorder can refuse a trigger. The store then holds one `TRIGGER_FAILED` run with its reason.
@@ -140,7 +160,7 @@ Counters: `varroa.gateway.trigger_accepted`, `recorder_ingest_trigger_accepted_t
 
 The record store marks a newer run `DUPLICATE` when an older run of the same revision is still
 live. The recorder then cancels the newer run. Its completion still arrives, usually with the
-result `ABORTED`, and the run page shows that result.
+result `ABORTED`. The run still reads **Duplicate**.
 
 This rule compares only runs that Jenkins schedules on its own, with an `scm:`, `cron:`, or `api:`
 intent key. Jenkins gives the `api:` key to a run that has no revision and no timer at claim

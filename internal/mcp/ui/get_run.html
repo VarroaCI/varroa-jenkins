@@ -25,6 +25,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 .err{color:var(--bad)}
 button.open{margin-top:10px;padding:5px 12px;border:1px solid var(--line);border-radius:6px;background:var(--chip);color:var(--fg);font:inherit;cursor:pointer}
 /* shell:end */
+.idle{color:var(--muted)}
 </style>
 </head>
 <body>
@@ -151,6 +152,8 @@ request("ui/initialize", {
   root.appendChild(el("p", "err", "The host refused the view."));
 });
 /* shell:end */
+/* RUN_STATES names each run state with the word and the tone of the dashboard. A frontend test fails when they differ. */
+var RUN_STATES = {"SUCCESS":["Passed","ok"],"FAILURE":["Failed","bad"],"UNSTABLE":["Unstable","warn"],"ABORTED":["Aborted","idle"],"NOT_BUILT":["Not built","idle"],"INTERRUPTED":["Interrupted","warn"],"TRIGGER_FAILED":["Not started","warn"],"DUPLICATE":["Duplicate","idle"],"RUNNING":["Running","info"],"QUEUED":["Queued","idle"],"WAITING":["Waiting for input","warn"]};
 
 function signedNum(v) { return (v > 0 ? "+" : "") + v; }
 function qualityLine(q) {
@@ -183,11 +186,13 @@ function renderCard(root, sc, meta) {
   var line = el("p", "sub");
   /* A DUPLICATE run shows its status in place of any stored result. */
   var state = sc.status === "DUPLICATE" ? sc.status : (sc.result || sc.status);
-  if (present(state)) line.appendChild(pill(state));
+  var waiting = sc.status === "RUNNING" && Array.isArray(sc.inputs) && sc.inputs.length > 0;
+  var known = waiting ? RUN_STATES.WAITING : RUN_STATES[state];
+  if (present(state)) line.appendChild(known ? pill(known[0], known[1]) : pill(state));
   /* A cell-rolled run can name the condition reason of the roll. */
   if (present(sc.interruptedReason)) {
     var reason = sc.interruptedReason + (present(sc.interruptedDetail) ? " · " + sc.interruptedDetail : "");
-    line.appendChild(pill(reason, "bad"));
+    line.appendChild(pill(reason, RUN_STATES.INTERRUPTED[1]));
   }
   root.appendChild(line);
   var up = sc.upstream;

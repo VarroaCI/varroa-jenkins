@@ -4,6 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import type { PipelinesOverviewTenant } from "../../types";
 import { TenantRail, stripCell } from "./TenantRail";
+import { runGlyph, runGlyphLabel, runTone } from "../../components/runs/runGlyph";
+import { RUN_STATE_SAMPLES } from "../../test/runStates";
 
 function tenant(over: Partial<PipelinesOverviewTenant> = {}): PipelinesOverviewTenant {
   return {
@@ -84,20 +86,16 @@ describe("TenantRail", () => {
     expect(within(row).queryByLabelText("No result")).not.toBeInTheDocument();
   });
 
-  it.each([
-    [{ status: "COMPLETED", result: "SUCCESS" }, "ok", "Passed"],
-    [{ status: "COMPLETED", result: "FAILURE" }, "failed", "Failed"],
-    [{ status: "COMPLETED", result: "TRIGGER_FAILED" }, "failed", "Failed"],
-    [{ status: "COMPLETED", result: "INTERRUPTED" }, "failed", "Interrupted"],
-    [{ status: "COMPLETED", result: "UNSTABLE" }, "idle", "Unstable"],
-    [{ status: "COMPLETED", result: "ABORTED" }, "idle", "Aborted"],
-    [{ status: "COMPLETED", result: "NOT_BUILT" }, "idle", "Not built"],
-    [{ status: "COMPLETED" }, "idle", "No result"],
-    [{ status: "RUNNING" }, "running", "Running"],
-    [{ status: "QUEUED" }, "running", "Queued"],
-    [{ status: "DUPLICATE", result: "SUCCESS" }, "idle", "Duplicate"],
-  ])("strip cell for %o is %s and reads %s", (run, kind, label) => {
-    expect(stripCell({ runId: "r", ...run })).toEqual({ kind, label });
+  it.each(RUN_STATE_SAMPLES.filter((s) => !s.pendingInput))("strip cell for %s takes the tone and word of its state", (sample) => {
+    const glyph = runGlyph(sample);
+    expect(stripCell({ runId: "r", status: sample.status, result: sample.result })).toEqual({
+      tone: runTone(glyph),
+      label: runGlyphLabel(glyph),
+    });
+  });
+
+  it("strip cell with no result reads No result", () => {
+    expect(stripCell({ runId: "r", status: "COMPLETED" })).toEqual({ tone: "idle", label: "No result" });
   });
 
   it("meta line names a member cluster", () => {

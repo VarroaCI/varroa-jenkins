@@ -1,6 +1,6 @@
 import type { ActivityEvent, FleetRunGroup, FleetRunRow, FleetTriggerKind } from "../../types";
 import { repeatKey } from "../../components/activityTimeline.util";
-import { runLabel } from "../../components/runs/runGlyph";
+import { runGlyph, runLabel, runTone } from "../../components/runs/runGlyph";
 import { runActorText } from "../../components/runs/runRowText";
 import { stripTenantFolder } from "../pipelines/jobPath";
 import { hhmm } from "./attentionItems";
@@ -57,12 +57,19 @@ export interface DayFeed {
 
 /**
  * runWord names one run in the words of the feed: the state label of the run
- * in lower case. A DUPLICATE run reads duplicate, whatever its result. Any
- * other run with no result reads running.
+ * in lower case. A DUPLICATE run reads duplicate, whatever its result.
  */
 export function runWord(r: { status: string; result?: string }): string {
-  if (r.status !== "DUPLICATE" && !r.result) return "running";
   return runLabel(r).toLowerCase().replace(/_/g, " ");
+}
+
+/**
+ * runDot answers the dot tone of one run row. The feed has no info dot, so an
+ * info tone takes the idle dot.
+ */
+export function runDot(r: { status: string; result?: string }): "ok" | "bad" | "warn" | "idle" {
+  const tone = runTone(runGlyph(r));
+  return tone === "info" ? "idle" : tone;
 }
 
 /** isHumanRun reports whether a person started the run. */

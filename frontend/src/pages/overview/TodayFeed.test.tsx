@@ -98,6 +98,14 @@ describe("TodayFeed", () => {
     expect(screen.getAllByText(/ran 2 times$/)).toHaveLength(7);
   });
 
+  it("gives a single interrupted run the warn dot", async () => {
+    const newest = fleetRun({ result: "INTERRUPTED", runId: "run-9", buildNumber: 9, trigger: { kind: "push", label: "push" } });
+    mocks.listFleetRunGroups.mockResolvedValue(groupPage({ groups: [group({ runs: 1, passed: 0, newest })] }));
+    renderFeed();
+    const title = await screen.findByText("payments / release #9 interrupted");
+    expect(title.querySelector("[data-tone]")).toHaveAttribute("data-tone", "warn");
+  });
+
   it("shows the held-failure note", async () => {
     mocks.listFleetRunGroups.mockResolvedValue(groupPage({ groups: [group()], held: 1 }));
     renderFeed();

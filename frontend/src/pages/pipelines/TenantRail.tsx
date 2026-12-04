@@ -8,27 +8,17 @@ import styles from "./TenantRail.module.css";
 /** STRIP_CELLS is the number of result cells each rail row draws. */
 const STRIP_CELLS = 10;
 
-type CellKind = "ok" | "failed" | "running" | "idle";
-
-/** CELL_CLASS maps a strip cell kind to its own class. The badge class `failed` is a different rule. */
-const CELL_CLASS: Record<CellKind, string> = {
+/** CELL_CLASS maps a run tone to the fill of its strip cell. */
+const CELL_CLASS: Record<RunTone, string> = {
   ok: styles.cellOk,
-  failed: styles.cellFailed,
-  running: styles.cellRunning,
+  bad: styles.cellFailed,
+  warn: styles.cellWarn,
+  info: styles.cellRunning,
   idle: styles.cellIdle,
 };
 
-/** TONE_KIND maps a run tone to a strip cell. The strip draws no warn fill, so a warn tone takes the idle fill. */
-const TONE_KIND: Record<RunTone, CellKind> = {
-  ok: "ok",
-  bad: "failed",
-  info: "running",
-  warn: "idle",
-  idle: "idle",
-};
-
 interface StripCell {
-  kind: CellKind;
+  tone: RunTone;
   label: string;
 }
 
@@ -39,14 +29,14 @@ interface StripCell {
  */
 export function stripCell(run: RecentRunResult): StripCell {
   const glyph = runGlyph(run);
-  return { kind: TONE_KIND[runTone(glyph)], label: glyph === "other" ? "No result" : runGlyphLabel(glyph) };
+  return { tone: runTone(glyph), label: glyph === "other" ? "No result" : runGlyphLabel(glyph) };
 }
 
 /** stripCells answers the ten cells of one row, oldest on the left and padded with idle cells. */
 export function stripCells(recent: RecentRunResult[]): StripCell[] {
   const newestFirst = recent.slice(0, STRIP_CELLS);
   const cells = newestFirst.map(stripCell).reverse();
-  const pad = Array.from({ length: STRIP_CELLS - cells.length }, () => ({ kind: "idle" as const, label: "No run" }));
+  const pad = Array.from({ length: STRIP_CELLS - cells.length }, () => ({ tone: "idle" as const, label: "No run" }));
   return [...pad, ...cells];
 }
 
@@ -81,7 +71,7 @@ function RowBody({ t, localCluster }: { t: PipelinesOverviewTenant; localCluster
       </span>
       <span className={styles.strip}>
         {stripCells(t.recent).map((c, i) => (
-          <span key={i} role="img" aria-label={c.label} className={`${styles.cell} ${CELL_CLASS[c.kind]}`} />
+          <span key={i} role="img" aria-label={c.label} className={`${styles.cell} ${CELL_CLASS[c.tone]}`} />
         ))}
       </span>
       <span className={styles.meta}>{railMeta(t, localCluster)}</span>

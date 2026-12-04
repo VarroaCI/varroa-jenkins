@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import type { FleetRunGroup, FleetRunRow } from "../../types";
 import { createActivityEvent } from "../../test/factories";
 import { fleetRun } from "../../test/overviewFactories";
-import { buildDayFeed, groupDetail, groupTitle, runWord, tenantCounts, type OtherRow } from "./todayFeed";
+import { buildDayFeed, groupDetail, groupTitle, runDot, runWord, tenantCounts, type OtherRow } from "./todayFeed";
 
 /** run builds one finished, passed run of payments / release. */
 function run(over: Partial<FleetRunRow> = {}): FleetRunRow {
@@ -62,13 +62,25 @@ describe("todayFeed", () => {
 
   it.each([
     [{ status: "COMPLETED", result: "FAILURE" }, "failed"],
-    [{ status: "COMPLETED", result: "TRIGGER_FAILED" }, "failed"],
+    [{ status: "COMPLETED", result: "TRIGGER_FAILED" }, "not started"],
     [{ status: "COMPLETED", result: "NOT_BUILT" }, "not built"],
     [{ status: "COMPLETED", result: "SOMETHING_NEW" }, "something new"],
     [{ status: "RUNNING" }, "running"],
     [{ status: "DUPLICATE" }, "duplicate"],
   ])("names the run %o %s", (r, word) => {
     expect(runWord(r)).toBe(word);
+  });
+
+  it.each([
+    [{ status: "COMPLETED", result: "SUCCESS" }, "ok"],
+    [{ status: "COMPLETED", result: "FAILURE" }, "bad"],
+    [{ status: "COMPLETED", result: "UNSTABLE" }, "warn"],
+    [{ status: "COMPLETED", result: "INTERRUPTED" }, "warn"],
+    [{ status: "COMPLETED", result: "TRIGGER_FAILED" }, "warn"],
+    [{ status: "COMPLETED", result: "ABORTED" }, "idle"],
+    [{ status: "RUNNING" }, "idle"],
+  ])("gives the run %o the %s dot", (r, tone) => {
+    expect(runDot(r)).toBe(tone);
   });
 
   it("folds single machine passes into the other runs row with tenant counts", () => {

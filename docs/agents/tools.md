@@ -182,7 +182,7 @@ read a run gets a not-found error, not a forbidden error.
 ### MCP Apps views
 
 Four read tools also advertise a view for a host that supports MCP Apps. The host renders a read-only card from the result. The text result does not change. The result `_meta` carries an "Open in dashboard" link, and it is absent when the server has no dashboard address. The run card shows one quality
-line when the run carries `quality`.
+line when the run carries `quality`. It names the run state with the word and the colour of the dashboard.
 
 | Tool | Card | Link opens |
 |---|---|---|

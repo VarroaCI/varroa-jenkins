@@ -17,14 +17,8 @@
   font-size: 0.65rem;
 }
 
-.success { color: var(--ok-text); background: var(--ok-soft); }
-.failure { color: var(--bad-text); background: var(--bad-soft); }
-.unstable { color: var(--warn-text); background: var(--warn-soft); }
-.aborted { color: var(--text-2); background: var(--surface-3); }
-.notBuilt { color: var(--text-2); background: var(--surface-3); }
-.interrupted { color: var(--warn-text); background: var(--warn-soft); }
-.running { color: var(--info-text); background: var(--info-soft); }
-.queued { color: var(--idle-text); background: var(--idle-soft); }
-.waiting { color: var(--honey); background: var(--honey-soft); }
-.duplicate { color: var(--text-2); background: var(--surface-3); }
-.other { color: var(--text-2); background: var(--surface-3); }
+.ok   { color: var(--ok-text);   background: var(--ok-soft); }
+.bad  { color: var(--bad-text);  background: var(--bad-soft); }
+.warn { color: var(--warn-text); background: var(--warn-soft); }
+.info { color: var(--info-text); background: var(--info-soft); }
+.idle { color: var(--idle-text); background: var(--idle-soft); }

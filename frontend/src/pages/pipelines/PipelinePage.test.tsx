@@ -6,7 +6,8 @@ import { createTestQueryClient } from "../../test/render-utils";
 import { ApiError } from "../../hooks/useApi";
 import type { RunNotification } from "../../types";
 import PipelinePage from "./PipelinePage";
-import { DUPLICATE_RUN_NOTE } from "../../components/runs/runGlyph";
+import { DUPLICATE_RUN_NOTE, runGlyph, runLabel, runTone } from "../../components/runs/runGlyph";
+import { RUN_STATE_SAMPLES } from "../../test/runStates";
 import styles from "./PipelinePage.module.css";
 
 const mockGetPipelineJob = vi.fn();
@@ -278,7 +279,7 @@ describe("PipelinePage", () => {
 
     const select = screen.getByLabelText("Result") as HTMLSelectElement;
     const options = within(select).getAllByRole("option").map((o) => o.getAttribute("value"));
-    expect(options).toEqual(["", "SUCCESS", "FAILURE", "UNSTABLE", "ABORTED", "INTERRUPTED", "NOT_BUILT"]);
+    expect(options).toEqual(["", "SUCCESS", "FAILURE", "UNSTABLE", "ABORTED", "INTERRUPTED", "NOT_BUILT", "TRIGGER_FAILED"]);
     fireEvent.change(select, { target: { value: "FAILURE" } });
     await waitFor(() => expect(screen.getByTestId("location").textContent).toContain("result=FAILURE"));
   });
@@ -318,20 +319,18 @@ describe("PipelinePage", () => {
     expect(within(table).queryByText("INTERRUPTED")).not.toBeInTheDocument();
   });
 
-  it.each([
-    ["SUCCESS", "Passed", "resultOk"],
-    ["FAILURE", "Failed", "resultBad"],
-    ["UNSTABLE", "Unstable", "resultWarn"],
-    ["ABORTED", "Aborted", "resultIdle"],
-    ["INTERRUPTED", "Interrupted", "resultBad"],
-    ["NOT_BUILT", "Not built", "resultIdle"],
-  ] as const)("shows the %s result badge as %s with the %s class", async (result, label, cls) => {
-    mockGetPipelineJob.mockResolvedValue(jobDetail());
-    mockListRuns.mockResolvedValue({ items: [runFixture({ result })] });
-    renderPage();
-    const table = await screen.findByRole("table");
-    expect(within(table).getByText(label)).toHaveClass(styles[cls]);
-  });
+  it.each(RUN_STATE_SAMPLES.filter((s) => s.status === "COMPLETED" || s.status === "DUPLICATE"))(
+    "shows the %s badge with the word and the class of its tone",
+    async (sample) => {
+      const glyph = runGlyph(sample);
+      const cls: Record<string, string> = { ok: "resultOk", bad: "resultBad", warn: "resultWarn", idle: "resultIdle", info: "resultIdle" };
+      mockGetPipelineJob.mockResolvedValue(jobDetail());
+      mockListRuns.mockResolvedValue({ items: [runFixture({ status: sample.status, result: sample.result })] });
+      renderPage();
+      const table = await screen.findByRole("table");
+      expect(within(table).getByText(runLabel(sample))).toHaveClass(styles[cls[runTone(glyph)]]);
+    },
+  );
 
   it("labels the Result options with the run state words", async () => {
     mockGetPipelineJob.mockResolvedValue(jobDetail());
@@ -340,7 +339,7 @@ describe("PipelinePage", () => {
     await screen.findByRole("table");
     const select = screen.getByLabelText("Result") as HTMLSelectElement;
     const labels = within(select).getAllByRole("option").map((o) => o.textContent);
-    expect(labels.slice(1)).toEqual(["Passed", "Failed", "Unstable", "Aborted", "Interrupted", "Not built"]);
+    expect(labels.slice(1)).toEqual(["Passed", "Failed", "Unstable", "Aborted", "Interrupted", "Not built", "Not started"]);
   });
 
   it.each([

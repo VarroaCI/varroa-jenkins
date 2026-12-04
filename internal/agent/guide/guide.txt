@@ -108,7 +108,7 @@ Stop when one step explains the symptom. Do not guess past the evidence.
 | Boot failed | `JenkinsBootFailed` message, `get_controller_logs` | Find the JCasC error. Propose the bundle fix. |
 | Builds wait on "awaiting Varroa claim" | `get_run`, `get_controller_logs` | Find the `VarroaClaimQueue` line and its veto reason. |
 | Blocked with `conflicts with profile lock` | condition message, `get_jenkins_version_profile` | Pin the plugin to the lock version where the message says. |
-| Run shows `Not started` | `get_run`, `list_activity` | A gateway restart or a cell roll lost the trigger. The stream redelivers it. |
+| Run shows `Not started` | `get_run`, `list_activity` | A `TRIGGER_FAILED` run names `triggerError`. If not, a restart lost the trigger. |
 | Job page shows no definition | `get_composed_bundle` | The BFF cannot read the bundle content. Ask the person to check the content read grant. |
 | Tenant agent pod logs `Failed to connect` | `get_tenant_cell`, `get_cell_usage` | The cell instance is gone. The operator deletes stale pods. |
 | `varroaArtifact: NOT_FOUND` | `get_run` | The path was not recorded. Compare it with the recorded paths. |

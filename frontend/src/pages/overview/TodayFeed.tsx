@@ -8,6 +8,7 @@ import type { ActivityEvent, FleetRunGroup } from "../../types";
 import { stripTenantFolder } from "../pipelines/jobPath";
 import { hhmm } from "./attentionItems";
 import { useNow } from "./useNow";
+import { runDot } from "./todayFeed";
 import {
   FEED_ROWS,
   FOLD_ROWS,
@@ -174,7 +175,7 @@ function FeedRows({ feed, since }: { feed: DayFeed; since: string }) {
 
 interface ItemProps {
   time: string;
-  dot?: "ok" | "bad" | "idle";
+  dot?: "ok" | "bad" | "warn" | "idle";
   title: string;
   detail?: string;
   action?: ReactNode;
@@ -201,7 +202,7 @@ function Item({ time, dot, title, detail, action, children }: ItemProps) {
 function RunItem({ row }: { row: TimedRunRow }) {
   const g = row.group;
   const r = g.newest;
-  const dot = g.failed > 0 ? "bad" : g.passed > 0 ? "ok" : "idle";
+  const dot = runDot(r);
   const action =
     g.passed === 0 ? (
       <Link className={styles.btn} to={runHref(r.tenant, g.jobPath, r.runId)}>

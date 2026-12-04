@@ -1,5 +1,5 @@
 import type { FleetRunRow } from "../../types";
-import { runLabel } from "./runGlyph";
+import { runGlyph, runLabel } from "./runGlyph";
 import { runJobName, titleIsJob } from "./runRowText";
 
 /** FOLD_MAX is the most runs that one fold holds. A longer run of matching rows starts a new fold. */
@@ -14,7 +14,7 @@ const SEP = "\u001F";
 
 /** foldOutcome names the outcome of a fold from the state label of its newest run. */
 function foldOutcome(newest: FleetRunRow): string {
-  if (newest.result === "NOT_BUILT") return "none built";
+  if (runGlyph(newest) === "notBuilt") return "none built";
   return `all ${runLabel(newest).toLowerCase()}`;
 }
 

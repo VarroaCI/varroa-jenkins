@@ -8,6 +8,14 @@ export const RUN_STATUSES = ["QUEUED", "RUNNING", "COMPLETED", "DUPLICATE"] as c
 /** RunStatus is one run status the API answers. */
 export type RunStatus = (typeof RUN_STATUSES)[number];
 
+/**
+ * RUN_RESULTS lists every runs.result value. The CHECK constraint runs_result_check holds the same list.
+ */
+export const RUN_RESULTS = ["SUCCESS", "FAILURE", "UNSTABLE", "ABORTED", "INTERRUPTED", "NOT_BUILT", "TRIGGER_FAILED"] as const;
+
+/** RunResult is one finished result of a run. */
+export type RunResult = (typeof RUN_RESULTS)[number];
+
 /** RunGlyph names the state a run shows as its status mark. */
 export type RunGlyph =
   | "success"
@@ -15,6 +23,7 @@ export type RunGlyph =
   | "unstable"
   | "aborted"
   | "notBuilt"
+  | "notStarted"
   | "interrupted"
   | "running"
   | "queued"
@@ -24,7 +33,7 @@ export type RunGlyph =
 
 /**
  * RunTone is the colour family of a run state on a surface that colours a
- * word or a fill. RunGlyphMark colours each glyph with a class of its own.
+ * word or a fill. RunGlyphMark colours each glyph with a class of its tone.
  */
 export type RunTone = "ok" | "bad" | "warn" | "idle" | "info";
 
@@ -81,8 +90,9 @@ export function runGlyph(r: RunState): RunGlyph {
     case "SUCCESS":
       return "success";
     case "FAILURE":
-    case "TRIGGER_FAILED":
       return "failure";
+    case "TRIGGER_FAILED":
+      return "notStarted";
     case "UNSTABLE":
       return "unstable";
     case "ABORTED":
@@ -97,34 +107,42 @@ export function runGlyph(r: RunState): RunGlyph {
 }
 
 /**
+ * RUN_GLYPHS is the one record of each run state: its word, its tone, and
+ * its mark. Every run surface reads its word, colour and mark from here.
+ * The get_run MCP view repeats the word and the tone, and a frontend test
+ * fails when the two differ.
+ */
+const RUN_GLYPHS: Record<RunGlyph, { label: string; tone: RunTone; mark: string }> = {
+  success: { label: "Passed", tone: "ok", mark: "✓" },
+  failure: { label: "Failed", tone: "bad", mark: "✕" },
+  unstable: { label: "Unstable", tone: "warn", mark: "!" },
+  aborted: { label: "Aborted", tone: "idle", mark: "–" },
+  notBuilt: { label: "Not built", tone: "idle", mark: "·" },
+  notStarted: { label: "Not started", tone: "warn", mark: "⊘" },
+  interrupted: { label: "Interrupted", tone: "warn", mark: "‖" },
+  running: { label: "Running", tone: "info", mark: "●" },
+  queued: { label: "Queued", tone: "idle", mark: "○" },
+  waiting: { label: "Waiting for input", tone: "warn", mark: "?" },
+  duplicate: { label: "Duplicate", tone: "idle", mark: "=" },
+  other: { label: "Other", tone: "idle", mark: "·" },
+};
+
+/**
  * runGlyphLabel names a glyph for assistive technology and for the reader.
  * Every run surface takes its state word from this function.
  */
 export function runGlyphLabel(g: RunGlyph): string {
-  switch (g) {
-    case "success":
-      return "Passed";
-    case "failure":
-      return "Failed";
-    case "unstable":
-      return "Unstable";
-    case "aborted":
-      return "Aborted";
-    case "notBuilt":
-      return "Not built";
-    case "interrupted":
-      return "Interrupted";
-    case "running":
-      return "Running";
-    case "queued":
-      return "Queued";
-    case "waiting":
-      return "Waiting for input";
-    case "duplicate":
-      return "Duplicate";
-    default:
-      return "Other";
-  }
+  return RUN_GLYPHS[g].label;
+}
+
+/** runTone answers the colour family of a glyph. */
+export function runTone(g: RunGlyph): RunTone {
+  return RUN_GLYPHS[g].tone;
+}
+
+/** runGlyphChar answers the mark character of a glyph. */
+export function runGlyphChar(g: RunGlyph): string {
+  return RUN_GLYPHS[g].mark;
 }
 
 /**
@@ -139,23 +157,4 @@ export function runLabel(r: RunState): string {
 /** runResultLabel names one finished result, such as a Result filter option. */
 export function runResultLabel(result: string): string {
   return runLabel({ status: "COMPLETED", result });
-}
-
-const GLYPH_TONE: Record<RunGlyph, RunTone> = {
-  success: "ok",
-  failure: "bad",
-  unstable: "warn",
-  aborted: "idle",
-  notBuilt: "idle",
-  interrupted: "bad",
-  running: "info",
-  queued: "info",
-  waiting: "warn",
-  duplicate: "idle",
-  other: "idle",
-};
-
-/** runTone answers the colour family of a glyph. */
-export function runTone(g: RunGlyph): RunTone {
-  return GLYPH_TONE[g];
 }
