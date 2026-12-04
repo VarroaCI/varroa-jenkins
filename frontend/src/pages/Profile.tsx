@@ -134,7 +134,6 @@ export default function Profile() {
       <div className={styles.pageHead}>
         <div>
           <div className={styles.pageTitle}>My profile</div>
-          <div className={styles.pageDesc}>Account, preferences, and session</div>
         </div>
       </div>
 
@@ -237,7 +236,7 @@ export default function Profile() {
               onClick={handleLogout}
               className={styles.logoutButton}
             >
-              ⏻ Log out &amp; clear session
+              ⏻ Log out
             </Button>
           </Card>
 

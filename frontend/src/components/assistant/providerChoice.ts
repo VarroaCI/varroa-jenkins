@@ -8,4 +8,4 @@ export function savedProviderGone(saved: string, list: AssistantProvider[], load
 }
 
 /** PROVIDERS_FAILED words the notice for a provider list that did not load. */
-export const PROVIDERS_FAILED = "The provider list did not load. Only the saved values and Default can be shown.";
+export const PROVIDERS_FAILED = "The provider list did not load.";

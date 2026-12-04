@@ -101,7 +101,7 @@ describe("Topbar", () => {
 
   it("labels an acronym area with its mapped name", () => {
     renderTopbar("/api-keys");
-    expect(screen.getByText("API keys")).toBeInTheDocument();
+    expect(screen.getByText("API keys", { selector: "b" })).toBeInTheDocument();
   });
 
   it("capitalises a hyphenated area into words", () => {

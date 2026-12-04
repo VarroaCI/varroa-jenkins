@@ -192,7 +192,7 @@ describe("ProfileMenu", () => {
     it("renders profile and API Keys without Preferences", () => {
       renderProfileMenu();
       expect(screen.getByText("My profile")).toBeInTheDocument();
-      expect(screen.getByText("API Keys")).toBeInTheDocument();
+      expect(screen.getByText("API keys")).toBeInTheDocument();
       expect(screen.queryByText("Preferences")).not.toBeInTheDocument();
     });
   });
@@ -206,7 +206,7 @@ describe("ProfileMenu", () => {
 
     it("navigates to the standalone API Keys page", async () => {
       renderProfileMenu();
-      await userEvent.click(screen.getByText("API Keys"));
+      await userEvent.click(screen.getByText("API keys"));
       expect(mockNavigate).toHaveBeenCalledWith("/api-keys");
     });
   });

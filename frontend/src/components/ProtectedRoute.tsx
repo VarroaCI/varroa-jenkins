@@ -11,7 +11,6 @@ function AuthProgress({ phase }: { phase: string }) {
       <div className={styles.card}>
         <div className={styles.spinner} aria-hidden="true" />
         <h1 className={styles.title}>{copy}</h1>
-        <p className={styles.message}>Please wait while we complete this step.</p>
       </div>
     </div>
   );

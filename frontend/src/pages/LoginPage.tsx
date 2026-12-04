@@ -54,7 +54,7 @@ export function LoginPage({ authError }: LoginPageProps) {
   };
 
   const oidcError = authError
-    ? `Authentication failed: ${authError}. Please try signing in again.`
+    ? `Authentication failed: ${authError}. Sign in again.`
     : "";
 
   // Prefer the live interactive error over a stale callback error: `authError`
@@ -95,8 +95,7 @@ export function LoginPage({ authError }: LoginPageProps) {
           <div className={styles.brandCopy}>
             <h1>Every Jenkins controller in your cluster, under one operator.</h1>
             <p className={styles.lead}>
-              Provision, configure, and hibernate controllers declaratively — with a
-              mite in every pod reporting home.
+              Declarative Jenkins controllers, a mite in every pod.
             </p>
           </div>
 
@@ -125,8 +124,8 @@ export function LoginPage({ authError }: LoginPageProps) {
           <h2 className={styles.title}>Sign in to Varroa</h2>
           <p className={styles.sub}>
             {localForm
-              ? "Sign in with your Varroa account."
-              : "Continue with your identity provider."}
+              ? "Use your Varroa account"
+              : "Use your identity provider"}
           </p>
 
           <div className={styles.body}>

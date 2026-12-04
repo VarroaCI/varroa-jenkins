@@ -465,7 +465,7 @@ describe("AssistantDrawer", () => {
     await waitFor(() => expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(false));
     const reads = vi.mocked(client.getAssistantSession).mock.calls.length;
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("This conversation cannot continue. Start a new conversation.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("This conversation cannot continue.");
     await waitFor(() => expect(vi.mocked(client.getAssistantSession).mock.calls.length).toBeGreaterThan(reads));
     expect(box.value).toBe("one more");
     expect(screen.queryByRole("button", { name: "New conversation for this page" })).toBeNull();

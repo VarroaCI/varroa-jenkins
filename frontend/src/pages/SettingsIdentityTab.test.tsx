@@ -44,7 +44,7 @@ describe("SettingsIdentityTab", () => {
     mockGet.mockResolvedValue({ mode: "local", cookieDomain: "", defaultRead: false });
     renderTab();
 
-    await screen.findByText("Local mode");
+    await screen.findByText("Local mode:");
     expect(screen.getByRole("link", { name: "Users" })).toHaveAttribute("href", "/access/users");
     expect(screen.getByRole("link", { name: "Groups" })).toHaveAttribute("href", "/access/groups");
     // OIDC-only fields are absent in local mode.

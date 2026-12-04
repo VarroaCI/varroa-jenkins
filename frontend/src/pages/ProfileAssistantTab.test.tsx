@@ -65,7 +65,7 @@ describe("ProfileAssistantTab", () => {
   it("holds the form while the settings read fails, so a save cannot write defaults", async () => {
     vi.mocked(client.getMyAssistant).mockRejectedValue(new ApiError(503, "unavailable", { code: "assistant_disabled" }));
     renderTab();
-    expect(await screen.findByText(/cannot load right now/)).toBeTruthy();
+    expect(await screen.findByText(/did not load/)).toBeTruthy();
     expect(screen.queryByRole("switch", { name: "Assistant on" })).toBeNull();
     expect(client.putMyAssistant).not.toHaveBeenCalled();
   });
@@ -116,7 +116,7 @@ describe("ProfileAssistantTab", () => {
     fireEvent.change(await screen.findByLabelText("API key"), { target: { value: "k" } });
     await waitFor(() => expect((screen.getByLabelText("Key provider") as HTMLSelectElement).value).toBe("smoke"));
     fireEvent.click(screen.getByRole("button", { name: "Set key" }));
-    expect(await screen.findByText("A key needs a browser login. An API key session cannot hold one.")).toBeTruthy();
+    expect(await screen.findByText("A key needs a browser login.")).toBeTruthy();
   });
 
   it("names the unavailable key error", async () => {

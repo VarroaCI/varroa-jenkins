@@ -20,7 +20,6 @@ export default function SettingsIndex() {
       <div className={styles.pageHead}>
         <div>
           <div className={styles.pageTitle}>Admin & access</div>
-          <div className={styles.pageDesc}>Manage users, roles, permissions, provisioning, and identity</div>
         </div>
       </div>
       <div className={styles.grid}>

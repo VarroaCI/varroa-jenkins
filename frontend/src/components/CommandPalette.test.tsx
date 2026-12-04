@@ -53,7 +53,7 @@ describe("CommandPalette", () => {
     renderPalette();
     await userEvent.keyboard("{Meta>}k{/Meta}");
     expect(
-      screen.getByPlaceholderText("Search controllers, groups, templates..."),
+      screen.getByPlaceholderText("Search controllers, namespaces, groups…"),
     ).toBeInTheDocument();
   });
 
@@ -61,7 +61,7 @@ describe("CommandPalette", () => {
     renderPalette();
     await userEvent.keyboard("{Control>}k{/Control}");
     expect(
-      screen.getByPlaceholderText("Search controllers, groups, templates..."),
+      screen.getByPlaceholderText("Search controllers, namespaces, groups…"),
     ).toBeInTheDocument();
   });
 
@@ -70,12 +70,12 @@ describe("CommandPalette", () => {
     // Open first
     await userEvent.keyboard("{Meta>}k{/Meta}");
     expect(
-      screen.getByPlaceholderText("Search controllers, groups, templates..."),
+      screen.getByPlaceholderText("Search controllers, namespaces, groups…"),
     ).toBeInTheDocument();
     // Close with Escape
     await userEvent.keyboard("{Escape}");
     expect(
-      screen.queryByPlaceholderText("Search controllers, groups, templates..."),
+      screen.queryByPlaceholderText("Search controllers, namespaces, groups…"),
     ).not.toBeInTheDocument();
   });
 
@@ -88,7 +88,7 @@ describe("CommandPalette", () => {
     renderPalette();
     await userEvent.keyboard("{Meta>}k{/Meta}");
 
-    const input = screen.getByPlaceholderText("Search controllers, groups, templates...");
+    const input = screen.getByPlaceholderText("Search controllers, namespaces, groups…");
     await userEvent.type(input, "jenkins");
 
     // Wait for results and check group labels
@@ -108,7 +108,7 @@ describe("CommandPalette", () => {
     renderPalette();
     await userEvent.keyboard("{Meta>}k{/Meta}");
 
-    const input = screen.getByPlaceholderText("Search controllers, groups, templates...");
+    const input = screen.getByPlaceholderText("Search controllers, namespaces, groups…");
     await userEvent.type(input, "service");
 
     expect(await screen.findByText("jobs")).toBeInTheDocument();
@@ -126,7 +126,7 @@ describe("CommandPalette", () => {
     renderPalette();
     await userEvent.keyboard("{Meta>}k{/Meta}");
 
-    const input = screen.getByPlaceholderText("Search controllers, groups, templates...");
+    const input = screen.getByPlaceholderText("Search controllers, namespaces, groups…");
     await userEvent.type(input, "service");
     await screen.findByText("team-a/service");
 
@@ -141,7 +141,7 @@ describe("CommandPalette", () => {
     renderPalette();
     await userEvent.keyboard("{Meta>}k{/Meta}");
 
-    const input = screen.getByPlaceholderText("Search controllers, groups, templates...");
+    const input = screen.getByPlaceholderText("Search controllers, namespaces, groups…");
     await userEvent.type(input, "nonexistent");
 
     expect(await screen.findByText(/No results for/)).toBeInTheDocument();
@@ -168,7 +168,7 @@ describe("CommandPalette", () => {
     renderPalette();
     await userEvent.keyboard("{Meta>}k{/Meta}");
 
-    const input = screen.getByPlaceholderText("Search controllers, groups, templates...");
+    const input = screen.getByPlaceholderText("Search controllers, namespaces, groups…");
     await userEvent.type(input, "jenkins");
     expect(await screen.findByText("jenkins-main")).toBeInTheDocument();
     expect(screen.getByText("jenkins-dev")).toBeInTheDocument();
@@ -183,7 +183,7 @@ describe("CommandPalette", () => {
     renderPalette();
     await userEvent.keyboard("{Meta>}k{/Meta}");
 
-    const input = screen.getByPlaceholderText("Search controllers, groups, templates...");
+    const input = screen.getByPlaceholderText("Search controllers, namespaces, groups…");
     await userEvent.type(input, "jenkins");
     await screen.findByText("jenkins-main");
 
@@ -202,7 +202,7 @@ describe("CommandPalette", () => {
     renderPalette();
     await userEvent.keyboard("{Meta>}k{/Meta}");
 
-    const input = screen.getByPlaceholderText("Search controllers, groups, templates...");
+    const input = screen.getByPlaceholderText("Search controllers, namespaces, groups…");
     await userEvent.type(input, "jenkins");
     await screen.findByText("jenkins-main");
 
@@ -219,7 +219,7 @@ describe("CommandPalette", () => {
     renderPalette();
     await userEvent.keyboard("{Meta>}k{/Meta}");
 
-    const input = screen.getByPlaceholderText("Search controllers, groups, templates...");
+    const input = screen.getByPlaceholderText("Search controllers, namespaces, groups…");
     await userEvent.type(input, "jenkins");
     await screen.findByText("jenkins-main");
 
@@ -227,7 +227,7 @@ describe("CommandPalette", () => {
 
     // Palette should be closed
     expect(
-      screen.queryByPlaceholderText("Search controllers, groups, templates..."),
+      screen.queryByPlaceholderText("Search controllers, namespaces, groups…"),
     ).not.toBeInTheDocument();
   });
 
@@ -239,7 +239,7 @@ describe("CommandPalette", () => {
     renderPalette();
     await userEvent.keyboard("{Meta>}k{/Meta}");
 
-    const input = screen.getByPlaceholderText("Search controllers, groups, templates...");
+    const input = screen.getByPlaceholderText("Search controllers, namespaces, groups…");
     await userEvent.type(input, "jenkins");
 
     const resultBtn = await screen.findByText("jenkins-main");
@@ -253,13 +253,13 @@ describe("CommandPalette", () => {
     // Open
     await userEvent.keyboard("{Meta>}k{/Meta}");
     expect(
-      screen.getByPlaceholderText("Search controllers, groups, templates..."),
+      screen.getByPlaceholderText("Search controllers, namespaces, groups…"),
     ).toBeInTheDocument();
 
     // Toggle closed
     await userEvent.keyboard("{Meta>}k{/Meta}");
     expect(
-      screen.queryByPlaceholderText("Search controllers, groups, templates..."),
+      screen.queryByPlaceholderText("Search controllers, namespaces, groups…"),
     ).not.toBeInTheDocument();
   });
 
@@ -276,7 +276,7 @@ describe("CommandPalette", () => {
 
     renderPalette();
     await userEvent.keyboard("{Meta>}k{/Meta}");
-    await userEvent.type(screen.getByPlaceholderText("Search controllers, groups, templates..."), "jenkins");
+    await userEvent.type(screen.getByPlaceholderText("Search controllers, namespaces, groups…"), "jenkins");
 
     const notice = await screen.findByRole("status");
     expect(notice).toHaveTextContent("member-b");
@@ -293,7 +293,7 @@ describe("CommandPalette", () => {
 
     renderPalette();
     await userEvent.keyboard("{Meta>}k{/Meta}");
-    await userEvent.type(screen.getByPlaceholderText("Search controllers, groups, templates..."), "jenkins");
+    await userEvent.type(screen.getByPlaceholderText("Search controllers, namespaces, groups…"), "jenkins");
 
     expect(await screen.findByText("jenkins-main")).toBeInTheDocument();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();

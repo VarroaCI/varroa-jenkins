@@ -16,16 +16,13 @@ export default function SettingsBuiltinRolesTab() {
 
   return (
     <div>
-      <p className={`${styles.muted} ${styles.pageNote}`}>
-        Built-in roles are sourced live from VarroaRole CRDs. These are read-only as part of the system.
-      </p>
       {data.map((role) => (
         <div key={role.name} className={styles.stack16}>
         <Card title={role.name}>
           <div className={styles.gridTwo}>
             <div>
               <h4 className={styles.roleSectionTitle}>
-                Control-plane API Rules
+                Control-plane API rules
               </h4>
               {role.apiRules.map((rule, i) => (
                 <div key={i} className={styles.roleRule}>
@@ -40,7 +37,7 @@ export default function SettingsBuiltinRolesTab() {
             </div>
             <div>
               <h4 className={styles.roleSectionTitle}>
-                Data-plane Jenkins Role
+                Data-plane Jenkins role
               </h4>
               {role.jenkinsRoleRef ? (
                 <>

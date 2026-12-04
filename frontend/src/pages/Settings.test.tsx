@@ -141,8 +141,8 @@ describe("Settings page", () => {
   it("shows no default plugins or storage size field", async () => {
     mockGetConfig.mockResolvedValue(createProvisioningConfig());
     renderSettings();
-    await screen.findByText("Default Resources");
-    expect(screen.getByLabelText("Storage Class")).toBeInTheDocument();
+    await screen.findByText("Default resources");
+    expect(screen.getByLabelText("Storage class")).toBeInTheDocument();
     expect(screen.queryByText("Default Plugins")).not.toBeInTheDocument();
     expect(screen.queryByText("+ Add Plugin")).not.toBeInTheDocument();
     expect(screen.queryByPlaceholderText("artifactId")).not.toBeInTheDocument();
@@ -166,15 +166,15 @@ describe("Settings page", () => {
   it("renders ingress annotations section", async () => {
     mockGetConfig.mockResolvedValue(createProvisioningConfig());
     renderSettings();
-    await screen.findByText("Ingress Annotations");
+    await screen.findByText("Ingress annotations");
   });
 
   it("adds a new annotation row when '+ Add Annotation' is clicked", async () => {
     mockGetConfig.mockResolvedValue(createProvisioningConfig());
     renderSettings();
 
-    await screen.findByText("Ingress Annotations");
-    const addBtn = screen.getByText("+ Add Annotation");
+    await screen.findByText("Ingress annotations");
+    const addBtn = screen.getByText("+ Add annotation");
     await userEvent.click(addBtn);
 
     const keyInputs = screen.getAllByPlaceholderText("annotation key");
@@ -185,8 +185,8 @@ describe("Settings page", () => {
     mockGetConfig.mockResolvedValue(createProvisioningConfig());
     renderSettings();
 
-    await screen.findByText("Ingress Annotations");
-    await userEvent.click(screen.getByText("+ Add Annotation"));
+    await screen.findByText("Ingress annotations");
+    await userEvent.click(screen.getByText("+ Add annotation"));
     const before = screen.getAllByPlaceholderText("annotation key").length;
     const xs = screen.getAllByText("×");
     await userEvent.click(xs[xs.length - 1]);
@@ -240,7 +240,7 @@ describe("Settings page", () => {
     mockGetConfig.mockResolvedValue(createProvisioningConfig());
     renderSettings();
 
-    await screen.findByText("Default Resources");
+    await screen.findByText("Default resources");
     expect(screen.getByText("CPU")).toBeInTheDocument();
     expect(screen.getByText("Memory")).toBeInTheDocument();
     expect(screen.getByText("Storage")).toBeInTheDocument();
@@ -252,7 +252,7 @@ describe("Settings page", () => {
     );
     renderSettings();
 
-    await screen.findByText("Provisioning Timeout (seconds)");
+    await screen.findByText("Provisioning timeout (seconds)");
     expect(screen.getByDisplayValue("900")).toBeInTheDocument();
     expect(screen.getByText(/Image pulls and the plugin download do not count/)).toBeInTheDocument();
   });
@@ -263,7 +263,7 @@ describe("Settings page", () => {
     mockUpdateConfig.mockResolvedValue(config);
     renderSettings();
 
-    const input = await screen.findByLabelText("Provisioning Timeout (seconds)");
+    const input = await screen.findByLabelText("Provisioning timeout (seconds)");
     await userEvent.clear(input);
     await userEvent.type(input, "900");
     await userEvent.click(screen.getByText("Save"));
@@ -280,7 +280,7 @@ describe("Settings page", () => {
     mockUpdateConfig.mockResolvedValue(config);
     renderSettings();
 
-    const input = await screen.findByLabelText("Provisioning Timeout (seconds)");
+    const input = await screen.findByLabelText("Provisioning timeout (seconds)");
     await userEvent.clear(input);
     await userEvent.click(screen.getByText("Save"));
 
@@ -294,8 +294,8 @@ describe("Settings page", () => {
     mockGetConfig.mockResolvedValue(createProvisioningConfig());
     renderSettings();
 
-    await screen.findByText("Root Domain");
-    expect(screen.getByText("Default Jenkins Version")).toBeInTheDocument();
+    await screen.findByText("Root domain");
+    expect(screen.getByText("Default Jenkins version")).toBeInTheDocument();
   });
 });
 
@@ -308,9 +308,9 @@ describe("Settings provisioning tab without varroa-defaults", () => {
 
     expect(await screen.findByText(NOTE)).toBeInTheDocument();
     expect(screen.queryByText(/Error:/)).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Storage Class")).toHaveValue("");
-    expect(screen.getByLabelText("Storage Class")).toHaveAttribute("placeholder", "standard");
-    expect(screen.getByLabelText("Provisioning Timeout (seconds)")).toHaveAttribute("placeholder", "300");
+    expect(screen.getByLabelText("Storage class")).toHaveValue("");
+    expect(screen.getByLabelText("Storage class")).toHaveAttribute("placeholder", "standard");
+    expect(screen.getByLabelText("Provisioning timeout (seconds)")).toHaveAttribute("placeholder", "300");
     expect(screen.getByText("Save")).toBeInTheDocument();
   });
 
@@ -329,7 +329,7 @@ describe("Settings provisioning tab without varroa-defaults", () => {
     );
     renderSettings();
 
-    await userEvent.type(await screen.findByLabelText("Storage Class"), "fast");
+    await userEvent.type(await screen.findByLabelText("Storage class"), "fast");
     await userEvent.click(screen.getByText("Save"));
 
     expect(await screen.findByText("Saved.")).toBeInTheDocument();
@@ -354,7 +354,7 @@ describe("Settings provisioning tab without varroa-defaults", () => {
     );
     renderSettings();
 
-    await userEvent.type(await screen.findByLabelText("Storage Class"), "fast");
+    await userEvent.type(await screen.findByLabelText("Storage class"), "fast");
     await userEvent.click(screen.getByText("Save"));
     expect(await screen.findByText("Saved.")).toBeInTheDocument();
     await userEvent.click(screen.getByText("Save"));
@@ -373,7 +373,7 @@ describe("Settings provisioning tab without varroa-defaults", () => {
     mockUpdateConfig.mockRejectedValue(new ApiError(409, "changed after it was read"));
     renderSettings();
 
-    await userEvent.type(await screen.findByLabelText("Storage Class"), "x");
+    await userEvent.type(await screen.findByLabelText("Storage class"), "x");
     await userEvent.click(screen.getByText("Save"));
 
     expect(await screen.findByText(/Another user or tool changed these defaults/)).toBeInTheDocument();
@@ -386,7 +386,7 @@ describe("Settings provisioning tab without varroa-defaults", () => {
     mockUpdateConfig.mockRejectedValue(new ApiError(409, "was created after it was read"));
     renderSettings();
 
-    await userEvent.type(await screen.findByLabelText("Storage Class"), "fast");
+    await userEvent.type(await screen.findByLabelText("Storage class"), "fast");
     await userEvent.click(screen.getByText("Save"));
 
     expect(await screen.findByText(/Another user or tool changed these defaults/)).toBeInTheDocument();
@@ -405,11 +405,11 @@ describe("Settings provisioning tab without varroa-defaults", () => {
     mockUpdateConfig.mockRejectedValue(new ApiError(409, "changed after it was read"));
     renderSettings();
 
-    await userEvent.type(await screen.findByLabelText("Storage Class"), "x");
+    await userEvent.type(await screen.findByLabelText("Storage class"), "x");
     await userEvent.click(screen.getByText("Save"));
     await userEvent.click(await screen.findByRole("button", { name: "Reload" }));
 
-    await waitFor(() => expect(screen.getByLabelText("Storage Class")).toHaveValue("rotated"));
+    await waitFor(() => expect(screen.getByLabelText("Storage class")).toHaveValue("rotated"));
     expect(screen.queryByText(/Another user or tool changed these defaults/)).not.toBeInTheDocument();
     expect(mockGetConfig).toHaveBeenCalledTimes(2);
   });
@@ -421,14 +421,14 @@ describe("Settings provisioning tab without varroa-defaults", () => {
     mockUpdateConfig.mockRejectedValueOnce(new ApiError(500, "Varroa could not complete the request."));
     renderSettings();
 
-    const input = await screen.findByLabelText("Storage Class");
+    const input = await screen.findByLabelText("Storage class");
     await userEvent.clear(input);
     await userEvent.type(input, "fast");
     await userEvent.click(screen.getByText("Save"));
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Varroa could not complete the request.");
-    expect(screen.getByLabelText("Storage Class")).toHaveValue("fast");
+    expect(screen.getByLabelText("Storage class")).toHaveValue("fast");
     expect(screen.getByText("Save")).toBeInTheDocument();
 
     mockUpdateConfig.mockResolvedValueOnce(createProvisioningConfig());
@@ -466,7 +466,7 @@ describe("Settings provisioning tab cluster selector on a read error", () => {
 
     await userEvent.selectOptions(screen.getByRole("combobox"), "core");
 
-    expect(await screen.findByLabelText("Storage Class")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Storage class")).toBeInTheDocument();
     expect(screen.queryByText(/Error:/)).not.toBeInTheDocument();
   });
 });
@@ -495,14 +495,14 @@ describe("Settings provisioning tab cluster switch", () => {
     renderSettings();
 
     await userEvent.selectOptions(await screen.findByRole("combobox"), "member-b");
-    expect(await screen.findByLabelText("Storage Class")).toHaveValue("member-sc");
+    expect(await screen.findByLabelText("Storage class")).toHaveValue("member-sc");
 
     await act(async () => {
       resolveCore(createProvisioningConfig({ spec: { storageClass: "core-sc" } }));
       await new Promise((r) => setTimeout(r, 0));
     });
 
-    expect(screen.getByLabelText("Storage Class")).toHaveValue("member-sc");
+    expect(screen.getByLabelText("Storage class")).toHaveValue("member-sc");
     expect(screen.getByRole("combobox")).toHaveValue("member-b");
   });
 
@@ -518,14 +518,14 @@ describe("Settings provisioning tab cluster switch", () => {
     renderSettings();
 
     await userEvent.selectOptions(await screen.findByRole("combobox"), "member-b");
-    expect(await screen.findByLabelText("Storage Class")).toHaveValue("member-sc");
+    expect(await screen.findByLabelText("Storage class")).toHaveValue("member-sc");
 
     await act(async () => {
       rejectCore(new ApiError(404, "not found"));
       await new Promise((r) => setTimeout(r, 0));
     });
 
-    expect(screen.getByLabelText("Storage Class")).toHaveValue("member-sc");
+    expect(screen.getByLabelText("Storage class")).toHaveValue("member-sc");
     expect(
       screen.queryByText("This cluster has no provisioning defaults. Save creates them."),
     ).not.toBeInTheDocument();
@@ -547,17 +547,17 @@ describe("Settings provisioning tab cluster switch", () => {
     );
     renderSettings();
 
-    await waitFor(() => expect(screen.getByLabelText("Storage Class")).toHaveValue("core-sc"));
+    await waitFor(() => expect(screen.getByLabelText("Storage class")).toHaveValue("core-sc"));
     await userEvent.click(screen.getByText("Save"));
     await userEvent.selectOptions(screen.getByRole("combobox"), "member-b");
-    await waitFor(() => expect(screen.getByLabelText("Storage Class")).toHaveValue("member-sc"));
+    await waitFor(() => expect(screen.getByLabelText("Storage class")).toHaveValue("member-sc"));
 
     await act(async () => {
       resolveSave(createProvisioningConfig({ spec: { storageClass: "core-saved" } }));
       await new Promise((r) => setTimeout(r, 0));
     });
 
-    expect(screen.getByLabelText("Storage Class")).toHaveValue("member-sc");
+    expect(screen.getByLabelText("Storage class")).toHaveValue("member-sc");
     expect(screen.queryByText("Saved.")).not.toBeInTheDocument();
     expect(screen.getByText("Save")).toBeEnabled();
   });

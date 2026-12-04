@@ -195,7 +195,7 @@ export default function SettingsUpdateCenterTab() {
             {result && (
               <>
                 <div className={styles.uploadSummary}>
-                  {result.plugin.name}@{result.plugin.version} —{" "}
+                  {result.plugin.name}@{result.plugin.version}:{" "}
                   {result.closure.length} mandatory {result.closure.length === 1 ? "dependency" : "dependencies"},{" "}
                   {result.closure.filter((c) => c.fetched).length}{" "}
                   {result.dryRun ? "would be downloaded" : "downloaded"}
@@ -234,8 +234,7 @@ export default function SettingsUpdateCenterTab() {
                   </div>
                 ))}
                 <div className={styles.uploadNote}>
-                  Storing a plugin is not installing it: a bundle that installs this plugin must
-                  enumerate the closure above itself.
+                  A stored plugin is not installed. A bundle that installs it must list the closure above.
                 </div>
               </>
             )}

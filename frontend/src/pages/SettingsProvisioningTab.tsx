@@ -11,7 +11,7 @@ import styles from "./settings.module.css";
 
 const EMPTY_ANNOTATION = { key: "", value: "" };
 const MISSING_NOTE = "This cluster has no provisioning defaults. Save creates them.";
-const CONFLICT_NOTE = "Another user or tool changed these defaults after this page read them. Select Reload to read the new values, then make your change again. Reload discards your unsaved edits.";
+const CONFLICT_NOTE = "Another user or tool changed these defaults after this page read them. Select Reload, then make your change again. Reload discards your unsaved edits.";
 
 function emptyDefaults(): ProvisioningDefaults {
   return {
@@ -165,28 +165,28 @@ export default function SettingsProvisioningTab() {
       {missing && <p className={`${styles.muted} ${styles.pageNote}`}>{MISSING_NOTE}</p>}
 
       <div className={styles.formGroup}>
-        <label className={styles.formLabel}>Root Domain</label>
+        <label className={styles.formLabel}>Root domain</label>
         <input className={styles.formInput} value={spec.rootDomain || ""} onChange={setField("rootDomain")} placeholder="example.com" />
         <small className={styles.formHint}>Controllers without an ingress host will derive <code>&#123;name&#125;.example.com</code></small>
       </div>
 
       <div className={styles.formGroup}>
-        <label className={styles.formLabel}>Default Jenkins Version</label>
+        <label className={styles.formLabel}>Default Jenkins version</label>
         <input className={styles.formInput} value={spec.defaultVersion || ""} onChange={setField("defaultVersion")} placeholder="latest" />
       </div>
 
       <div className={styles.formGroup}>
-        <label className={styles.formLabel} htmlFor="storageClass">Storage Class</label>
+        <label className={styles.formLabel} htmlFor="storageClass">Storage class</label>
         <input id="storageClass" className={styles.formInput} value={spec.storageClass || ""} onChange={setField("storageClass")} placeholder="standard" />
       </div>
 
       <div className={styles.formGroup}>
-        <label className={styles.formLabel} htmlFor="provisioningTimeoutSec">Provisioning Timeout (seconds)</label>
+        <label className={styles.formLabel} htmlFor="provisioningTimeoutSec">Provisioning timeout (seconds)</label>
         <input id="provisioningTimeoutSec" className={styles.formInput} type="number" min={60} max={86400} value={spec.provisioningTimeoutSec ?? ""} onChange={setField("provisioningTimeoutSec")} placeholder="300" />
         <small className={styles.formHint}>Image pulls and the plugin download do not count against this limit, up to 15 minutes. Empty means 300 seconds.</small>
       </div>
 
-      <h3 className={styles.sectionTitle}>Default Resources</h3>
+      <h3 className={styles.sectionTitle}>Default resources</h3>
       <div className={`${styles.formGroup} ${styles.row12}`}>
         <div className={styles.grow}>
           <label className={styles.formLabel}>CPU</label>
@@ -202,7 +202,7 @@ export default function SettingsProvisioningTab() {
         </div>
       </div>
 
-      <h3 className={styles.sectionTitle}>Ingress Annotations</h3>
+      <h3 className={styles.sectionTitle}>Ingress annotations</h3>
       <small className={styles.formHint}>Use <code>{"{{.Name}}"}</code> and <code>{"{{.Namespace}}"}</code> for template variables.</small>
       {annotations.map((a, i) => (
         <div key={i} className={`${styles.formGroup} ${styles.annotationRow}`}>
@@ -211,7 +211,7 @@ export default function SettingsProvisioningTab() {
           <Button type="button" variant="ghost" size="sm" onClick={() => setAnnotations((prev) => [...prev.slice(0, i), ...prev.slice(i + 1)])} className={styles.dangerBtn}>×</Button>
         </div>
       ))}
-      <Button type="button" variant="ghost" onClick={() => setAnnotations((prev) => [...prev, { ...EMPTY_ANNOTATION }])} className={`${styles.backLink} ${styles.addAction}`}>+ Add Annotation</Button>
+      <Button type="button" variant="ghost" onClick={() => setAnnotations((prev) => [...prev, { ...EMPTY_ANNOTATION }])} className={`${styles.backLink} ${styles.addAction}`}>+ Add annotation</Button>
 
       <div className={styles.formGroup}>
         {conflict && (
@@ -227,7 +227,7 @@ export default function SettingsProvisioningTab() {
         {canSave ? (
           <Button type="submit" variant="primary" disabled={saving}>{saving ? "Saving..." : "Save"}</Button>
         ) : (
-          <p className={styles.permissionNote}>You don't have permission to modify settings.</p>
+          <p className={styles.permissionNote}>You do not have permission to change these defaults.</p>
         )}
       </div>
     </form>

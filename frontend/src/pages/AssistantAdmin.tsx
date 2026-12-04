@@ -31,7 +31,7 @@ import type {
 const LEVELS: DataSharingLevel[] = ["none", "metadata", "logs"];
 
 /** CONFIG_CHANGED tells an admin that another save won the version fence. */
-export const CONFIG_CHANGED = "The configuration changed while this page was open. The page shows the latest values. Make the change again.";
+export const CONFIG_CHANGED = "The configuration changed while this page was open. Make the change again.";
 const SAVE_FAILED = "The change was not saved.";
 
 /** pendingCountText words the pending count. A list with a next page reads as "or more". */
@@ -101,7 +101,7 @@ export function AssistantAdmin() {
   if (isRecordStoreUnreachable(settings.error)) {
     return (
       <SectionPage title="Assistant">
-        <p role="alert">Varroa cannot reach the record store. The assistant settings return when the database answers.</p>
+        <p role="alert">Varroa cannot reach the record store.</p>
         <Button onClick={() => void settings.refetch()}>Retry</Button>
       </SectionPage>
     );
@@ -185,7 +185,7 @@ export function AssistantAdmin() {
 
         {config.isError && (
           <Card title="Configuration">
-            <p role="alert">The assistant configuration did not load. The providers, defaults, and limits return when it answers.</p>
+            <p role="alert">The assistant configuration did not load.</p>
             <div className={styles.actions}>
               <Button onClick={() => void config.refetch()}>Retry</Button>
             </div>

@@ -79,9 +79,9 @@ export default function ApiKeys({ now = Date.now }: { now?: () => number }) {
     if (!secret) return;
     try {
       await navigator.clipboard.writeText(secret);
-      toast("Token copied to clipboard");
+      toast("Key copied");
     } catch {
-      toast("Copy failed - select and copy manually");
+      toast("Copy failed. Select the key and copy it.");
     }
   }
 
@@ -89,8 +89,8 @@ export default function ApiKeys({ now = Date.now }: { now?: () => number }) {
     <div className={styles.page}>
       <header className={styles.header}>
         <div>
-          <h1>API Keys</h1>
-          <p>Create and manage long-lived credentials for automation. Keys carry your current permissions.</p>
+          <h1>API keys</h1>
+          <p>A key carries your current permissions.</p>
         </div>
       </header>
 
@@ -116,7 +116,7 @@ export default function ApiKeys({ now = Date.now }: { now?: () => number }) {
               {createMutation.isPending ? "Generating..." : "Create API key"}
             </Button>
           </div>
-          {createMutation.isError && <p className={styles.error} role="alert">Failed to create key. Check your connection and try again.</p>}
+          {createMutation.isError && <p className={styles.error} role="alert">Failed to create key. Try again.</p>}
         </form>
       </Card>
 

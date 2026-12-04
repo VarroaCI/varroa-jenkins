@@ -55,7 +55,7 @@ describe("SettingsGroupsTab", () => {
     await screen.findByText("Developers");
     expect(screen.getByText("2 members")).toBeInTheDocument();
 
-    await userEvent.click(screen.getByText("+ New Group"));
+    await userEvent.click(screen.getByText("+ New group"));
     await userEvent.type(screen.getByPlaceholderText("developers"), "qa");
     await userEvent.type(screen.getByPlaceholderText("alice, bob, charlie"), "carol, dave");
     await userEvent.click(screen.getByText("Save"));
@@ -71,7 +71,7 @@ describe("SettingsGroupsTab", () => {
     renderTab();
 
     await screen.findByText("Developers");
-    await userEvent.click(screen.getByText("+ New Group"));
+    await userEvent.click(screen.getByText("+ New group"));
     await userEvent.type(screen.getByPlaceholderText("developers"), "devs");
     await userEvent.click(screen.getByText("Save"));
 
@@ -123,9 +123,9 @@ describe("SettingsGroupsTab", () => {
     ]);
     renderTab();
 
-    await screen.findByText(/groups are observed from identity-provider claims/);
+    await screen.findByText(/groups come from identity provider claims/);
     expect(screen.getByText("team-a")).toBeInTheDocument();
-    expect(screen.queryByText("+ New Group")).not.toBeInTheDocument();
+    expect(screen.queryByText("+ New group")).not.toBeInTheDocument();
     expect(mockListGroups).not.toHaveBeenCalled();
   });
 

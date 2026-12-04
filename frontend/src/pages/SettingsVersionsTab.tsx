@@ -88,7 +88,7 @@ function PromoteConfirmDialog({
       .then(() => onPromoted())
       .catch((e) => {
         if (e instanceof ApiError && e.status === 409) {
-          setError("This candidate is no longer available for promotion — the list has been refreshed.");
+          setError("This candidate is no longer available for promotion.");
           onConflict();
         } else {
           setError(e instanceof Error ? e.message : String(e));
@@ -156,8 +156,7 @@ export default function SettingsVersionsTab() {
   const header = (
     <>
       <p className={`${styles.muted} ${styles.pageNote}`}>
-        Version profiles are read-only in this UI and scoped to the selected cluster. Each pins a plugin set and optional
-        JCasC overlay to a Jenkins version or LTS line.
+        Each profile pins a plugin set and an optional JCasC overlay to a Jenkins version or LTS line.
       </p>
       <ClusterSelector value={selectedCluster} onChange={setSelectedCluster} />
     </>
@@ -297,15 +296,13 @@ export default function SettingsVersionsTab() {
       <h3 className={styles.sectionTitle}>Upgrade candidates</h3>
       {upstream === "off" && (
         <p className={styles.muted} data-testid="upstream-off-note">
-          Upstream metadata is off. Varroa does not check for new Jenkins releases. A new Varroa
-          release adds the next version profile.
+          Upstream metadata is off. A new Varroa release adds the next version profile.
         </p>
       )}
       {active.length === 0 ? (
         allActive.length > 0 ? (
           <p className={styles.muted}>
-            Upgrade candidates aren&apos;t tracked per cluster, and none of the current candidates match this
-            cluster&apos;s version profiles.
+            No candidate matches the version profiles of this cluster.
           </p>
         ) : upstream === "off" ? null : (
           <p className={styles.muted}>No pending upgrade candidates.</p>
@@ -319,7 +316,7 @@ export default function SettingsVersionsTab() {
                 <th>Discovered version</th>
                 <th>Phase</th>
                 <th>Conditions</th>
-                <th>Pre-flight</th>
+                <th>Preflight</th>
                 <th></th>
               </tr>
             </thead>

@@ -92,7 +92,7 @@ export function ProfileAssistantTab() {
       void queryClient.invalidateQueries({ queryKey: ["me-assistant"] });
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
-        setKeyError("A key needs a browser login. An API key session cannot hold one.");
+        setKeyError("A key needs a browser login.");
       } else if (err instanceof ApiError && err.code === "assistant_key_unavailable") {
         setKeyError(HTTP_LABELS.assistant_key_unavailable);
       } else {
@@ -133,7 +133,7 @@ export function ProfileAssistantTab() {
       <div className={styles.stack}>
         <Card title="Assistant">
           {me.isError ? (
-            <p role="alert">Your assistant settings cannot load right now. Retry when the record store answers.</p>
+            <p role="alert">The assistant settings did not load. The record store does not answer.</p>
           ) : (
             <p role="status">Loading assistant settings…</p>
           )}

@@ -38,12 +38,12 @@ function LocalGroupsView() {
     <div>
       <div className={styles.toolbar}>
         <p className={styles.muted}>{groups?.length || 0} group{groups?.length !== 1 ? "s" : ""}</p>
-        <Button onClick={() => setShowCreate(true)}>+ New Group</Button>
+        <Button onClick={() => setShowCreate(true)}>+ New group</Button>
       </div>
 
       {showCreate && (
         <GroupForm
-          title="Create Group"
+          title="Create group"
           onClose={() => setShowCreate(false)}
           onSaved={() => { setShowCreate(false); invalidate(); }}
         />
@@ -115,7 +115,7 @@ function OIDCGroupsView() {
   return (
     <div>
       <p className={`${styles.muted} ${styles.stack16}`}>
-        OIDC mode — groups are observed from identity-provider claims at login and are read-only.
+        OIDC mode: groups come from identity provider claims at sign-in and are read-only.
       </p>
       <OIDCGroupBy users={users || []} />
     </div>
@@ -154,8 +154,8 @@ function GroupForm({ title, existing, onClose, onSaved }: { title: string; exist
         </div>
       )}
       <div className={styles.formGroup}>
-        <label className={styles.formLabel}>Display Name</label>
-        <input className={styles.formInput} value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Developers Group" />
+        <label className={styles.formLabel}>Display name</label>
+        <input className={styles.formInput} value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Developers" />
       </div>
       <div className={styles.formGroup}>
         <label className={styles.formLabel}>Members (comma-separated usernames)</label>
