@@ -79,13 +79,14 @@ func init() {
 		contractCase{Name: "zz-deleteRunner", Method: "DELETE", Path: "/api/v1/runners/test-runner", Claims: adminClaims, WantStatus: http.StatusNoContent},
 	)
 
-	// ── controllers (19 cases) ───────────────────────────────────────────
+	// ── controllers (29 cases) ───────────────────────────────────────────
 	registerContractCases(
 		contractCase{Name: "listControllers", Method: "GET", Path: "/api/v1/controllers", Claims: adminClaims, WantStatus: http.StatusOK},
 		contractCase{Name: "listClusters", Method: "GET", Path: "/api/v1/clusters", Claims: adminClaims, WantStatus: http.StatusOK},
 		contractCase{Name: "getController", Method: "GET", Path: "/api/v1/clusters/core/controllers/test-ns/test-ctrl", Claims: adminClaims, WantStatus: http.StatusOK},
 		contractCase{Name: "deleteController-200", Method: "DELETE", Path: "/api/v1/clusters/core/controllers/test-ns/any-ctrl", Claims: adminClaims, WantStatus: http.StatusOK},
 		contractCase{Name: "patchController-200", Method: "PATCH", Path: "/api/v1/clusters/core/controllers/test-ns/test-ctrl", Claims: adminClaims, Body: map[string]interface{}{"spec": map[string]interface{}{"version": "2.0"}}, WantStatus: http.StatusOK},
+		contractCase{Name: "patchController-400-preflight", Method: "PATCH", Path: "/api/v1/clusters/core/controllers/test-ns/test-ctrl", Claims: adminClaims, Body: map[string]interface{}{"spec": map[string]interface{}{"version": contractPreflightFailVersion}}, WantStatus: http.StatusBadRequest},
 		contractCase{Name: "createController-400", Method: "POST", Path: "/api/v1/clusters/core/controllers/test-ns", Claims: adminClaims, Body: map[string]interface{}{}, WantStatus: http.StatusBadRequest},
 		contractCase{Name: "createController-201", Method: "POST", Path: "/api/v1/clusters/core/controllers/test-ns", Claims: adminClaims, Body: map[string]interface{}{"metadata": map[string]interface{}{"name": "contract-created"}, "spec": map[string]interface{}{"version": "2.555"}}, WantStatus: http.StatusCreated},
 		contractCase{Name: "preflightController-400", Method: "POST", Path: "/api/v1/clusters/core/controllers/test-ns/preflight", Claims: adminClaims, Body: map[string]interface{}{}, WantStatus: http.StatusBadRequest},

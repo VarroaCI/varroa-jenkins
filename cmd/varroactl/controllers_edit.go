@@ -146,6 +146,9 @@ func runEditController(cmd *cobra.Command, args []string) error {
 
 	if resp.StatusCode == 400 {
 		apiErr := client.DecodeError(resp)
+		if checks := refusalChecks(apiErr.Body); len(checks) > 0 {
+			renderChecksTable(checks)
+		}
 		_, _ = fmt.Fprintln(os.Stderr, apiErr.Error())
 		_, _ = fmt.Fprintf(os.Stderr, "Edits saved to %s\n", tmpPath)
 		return fmt.Errorf("patch rejected")

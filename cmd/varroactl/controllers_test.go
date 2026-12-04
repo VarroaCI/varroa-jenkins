@@ -933,3 +933,85 @@ func TestController_GetList_WarnsOnFailedCluster(t *testing.T) {
 		t.Fatalf("healthy cluster must not warn: %q", stderr.String())
 	}
 }
+
+// TestController_Patch_PreflightRefusalRendersChecks pins the checks table and
+// the error of a patch that the operator refuses with checks.
+func TestController_Patch_PreflightRefusalRendersChecks(t *testing.T) {
+	testSetup(t)
+	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte(`{"error":"preflight failed","checks":[{"id":"version","status":"fail","message":"unknown version"}]}`))
+	})
+	defer srv.Close()
+
+	root := newRootCmd()
+	root.SetArgs([]string{"patch", "controller", "team-a/ctrl-1", "-p", `{"spec":{"version":"2.560"}}`})
+	var err error
+	stderr := captureStderrOf(t, func() { err = root.Execute() })
+	if err == nil || err.Error() != "preflight failed" {
+		t.Fatalf("error = %v, want %q", err, "preflight failed")
+	}
+	if !strings.Contains(stderr, "unknown version") {
+		t.Errorf("stderr lacks the check message: %q", stderr)
+	}
+}
+
+// TestController_Patch_RefusalWithoutChecksNamesServerText pins the server
+// text of a patch refusal that carries no checks.
+func TestController_Patch_RefusalWithoutChecksNamesServerText(t *testing.T) {
+	testSetup(t)
+	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte(`{"error":"spec.version is immutable"}`))
+	})
+	defer srv.Close()
+
+	root := newRootCmd()
+	root.SetArgs([]string{"patch", "controller", "team-a/ctrl-1", "-p", `{"spec":{"version":"2.560"}}`})
+	err := root.Execute()
+	if err == nil || err.Error() != "error from server (400): spec.version is immutable" {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+// TestController_Edit_400WithChecksPrintsTable pins the checks table, the
+// server message, and the temp-file path of an edit that the operator refuses.
+func TestController_Edit_400WithChecksPrintsTable(t *testing.T) {
+	testSetup(t)
+	rawCR := "apiVersion: varroa.example.com/v1\nkind: Controller\nmetadata:\n  name: ctrl-1\n  namespace: team-a\nspec:\n  version: \"2.0\"\n"
+	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/yaml") {
+			w.Header().Set("Content-Type", "application/yaml")
+			w.Write([]byte(rawCR))
+			return
+		}
+		if r.Method == "PATCH" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write([]byte(`{"error":"preflight failed","checks":[{"id":"version","status":"fail","message":"unknown version"}]}`))
+		}
+	})
+	defer srv.Close()
+
+	oldEditor := runEditor
+	runEditor = func(path string) error {
+		m := "apiVersion: varroa.example.com/v1\nkind: Controller\nmetadata:\n  name: ctrl-1\n  namespace: team-a\nspec:\n  version: \"2.560\"\n"
+		return os.WriteFile(path, []byte(m), 0644)
+	}
+	t.Cleanup(func() { runEditor = oldEditor })
+
+	root := newRootCmd()
+	root.SetArgs([]string{"edit", "controller", "team-a/ctrl-1"})
+	var err error
+	stderr := captureStderrOf(t, func() { err = root.Execute() })
+	if err == nil || err.Error() != "patch rejected" {
+		t.Fatalf("error = %v, want %q", err, "patch rejected")
+	}
+	for _, want := range []string{"version", "unknown version", "api error 400: preflight failed", "Edits saved to"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr lacks %q: %q", want, stderr)
+		}
+	}
+}

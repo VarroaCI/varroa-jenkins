@@ -3067,14 +3067,18 @@ func (s *Server) handleUpdateController(w http.ResponseWriter, r *http.Request, 
 	// direct-apply fallback is gone: multicluster-control-plane requires local
 	// mutations to transit the operator like every other cluster.
 	patchJSON, _ := json.Marshal(patch)
-	updated, _, unapplied, err := s.deps.Brood.Update(ctx, cluster, namespace, name, patchJSON, "varroa-ui", force)
+	updated, checks, unapplied, err := s.deps.Brood.Update(ctx, cluster, namespace, name, patchJSON, "varroa-ui", force)
 	if err != nil {
 		s.deps.Logger.Error("patch controller via brood failed", "cluster", cluster, "namespace", namespace, "name", name, "error", err)
 		var fe *BroodError
 		if errors.As(err, &fe) && len(fe.Conflicts) > 0 {
 			writeBroodErrorConflicts(w, err, fe.Conflicts)
 		} else {
-			writeBroodError(w, err)
+			// The patch 409 declares no checks, so only an invalid refusal keeps them.
+			if fe == nil || fe.Code != bus.CodeInvalid {
+				checks = nil
+			}
+			writeBroodErrorChecks(w, err, checks)
 		}
 		return
 	}
@@ -3171,9 +3175,10 @@ func writeBroodError(w http.ResponseWriter, err error) {
 }
 
 // writeBroodErrorChecks is writeBroodError carrying the target cluster's
-// preflight checks (create/preflight paths) so callers see WHICH check
-// failed — the contract's "remote preflight failure returns target-cluster
-// checks" scenario.
+// preflight checks (controller create, preflight, and patch) so callers see
+// WHICH check failed — the contract's "remote preflight failure returns
+// target-cluster checks" scenario. The patch 409 schema declares no checks,
+// so the operator attaches checks to a patch refusal only with the code invalid.
 func writeBroodErrorChecks(w http.ResponseWriter, err error, checks []bus.Check) {
 	body := func(msg string) map[string]interface{} {
 		out := map[string]interface{}{"error": msg}

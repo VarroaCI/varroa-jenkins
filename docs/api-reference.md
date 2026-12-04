@@ -51,6 +51,8 @@ The BFF sends each write, and each read of a member cluster, to the operator of 
 
 A controller read of a member cluster also answers `502` with the text `cluster unreachable or errored` when the operator answers the read with an error. A read changes nothing, so send it again.
 
+A controller create or patch with a failed preflight check answers `400` with `error` and `checks`. A create with a failed name check answers `409` with the same body. A preflight answers `200` with `checks`, even when a check fails. Read the `checks` of a successful preflight. Each check has an `id`, a `status` (`pass`, `warn`, or `fail`), and a `message`.
+
 A brood operation row of a cluster where no operator received the request carries the code `operator_unavailable`. When a create or preview succeeds on no cluster, the row codes set the status. The first rule that matches applies:
 
 1. `502` when a row has no code. The BFF has no operator reply that it can read for that row, so that operator can have acted.

@@ -477,8 +477,7 @@ func loginWithUsername(cmd *cobra.Command, username string) error {
 		return err
 	}
 	if keyResp.HTTPResponse.StatusCode >= 400 {
-		apiErr := client.DecodeError(keyResp.HTTPResponse)
-		return fmt.Errorf("failed to create API key: %s", apiErr.Message)
+		return fmt.Errorf("failed to create API key: %w", errFromResponse(keyResp.Body, keyResp.HTTPResponse.StatusCode))
 	}
 	if keyResp.JSON201 == nil {
 		return fmt.Errorf("unexpected API key response")
