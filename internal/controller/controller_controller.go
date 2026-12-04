@@ -171,6 +171,8 @@ type Reconciler struct {
 	disconnectedTicksMu sync.Mutex
 	presenceFaults      map[string]time.Time // newest failed presence read per "ns/name"; guarded by presenceFaultsMu; written only by notePresenceFault
 	presenceFaultsMu    sync.Mutex
+	bootCauses          map[string]bootCauseEntry // last-restart boot cause per "ns/name"; guarded by bootCauseMu; mutated only by jenkinsBootCauseFor and forgetBootCause
+	bootCauseMu         sync.Mutex
 	Logger              *slog.Logger
 	caPEM               string
 	ucBaseURL           string // VARROA_UPDATE_CENTER_URL, read once at boot
@@ -2782,6 +2784,7 @@ func (r *Reconciler) reconcileController(ctx context.Context, cr *v1alpha1.Contr
 		r.miteTokenMu.Unlock()
 		r.resetPresenceMisses(cr.Namespace + "/" + cr.Name)
 		r.forgetMite(cr.Namespace, cr.Name)
+		r.forgetBootCause(cr.Namespace + "/" + cr.Name)
 
 		// Reset both per-controller gauges to 0 on deletion so series do not
 		// stick at 1 if the controller is deleted while in a conflict/stale state.
@@ -5220,7 +5223,13 @@ func (r *Reconciler) reconcileJenkinsBootFailure(ctx context.Context, cr *v1alph
 
 // applyJenkinsBootFailure sets JenkinsBootFailed from a pod already read.
 func (r *Reconciler) applyJenkinsBootFailure(ctx context.Context, cr *v1alpha1.Controller, pod *corev1.Pod) {
-	if msg, failed := jenkinsBootFailureMessage(pod); failed {
+	if state, failed := jenkinsBootFailureMessage(pod); failed {
+		// The first line is the failure line of the last boot, when the log
+		// holds one. The second line is the container state.
+		msg := state
+		if cause := r.jenkinsBootCauseFor(ctx, cr, pod); cause != "" {
+			msg = cause + "\n" + state
+		}
 		cr.Status.Conditions = setCondition(cr.Status.Conditions, v1alpha1.ControllerCondition{
 			Type:    v1alpha1.ConditionJenkinsBootFailed,
 			Status:  metav1.ConditionTrue,
@@ -5230,6 +5239,7 @@ func (r *Reconciler) applyJenkinsBootFailure(ctx context.Context, cr *v1alpha1.C
 		r.replaceStaleBootFailedPod(ctx, cr, pod)
 		return
 	}
+	r.forgetBootCause(cr.Namespace + "/" + cr.Name)
 	// Not failing is two different states, and the reason has to say which:
 	// a Ready container has booted, an unready one has not booted yet. Without
 	// the split a recovered controller reads "BootPending" until some later

@@ -161,10 +161,10 @@ func (c *logCursor) sent(ts time.Time) {
 }
 
 // readOptions selects the next read: a tail first, then a resume at last.
-func (c logCursor) readOptions(container string) corev1.PodLogOptions {
+func (c logCursor) readOptions(container string, firstTail int64) corev1.PodLogOptions {
 	opts := corev1.PodLogOptions{Container: container, Follow: true, Timestamps: true}
 	if c.last.IsZero() {
-		tail := podLogFirstTail
+		tail := firstTail
 		opts.TailLines = &tail
 		return opts
 	}
@@ -200,11 +200,11 @@ func (f *resumeFilter) drop(ts time.Time) bool {
 // followContainerLogs sends the lines of one container to out until ctx ends.
 // A later read in the same stream resumes at the newest sent line.
 // A line that a failed read cuts off is not sent; the next read sends it whole.
-func (s *Server) followContainerLogs(ctx context.Context, namespace, podName, container string, out chan<- logbuffer.LogEntry) {
+func (s *Server) followContainerLogs(ctx context.Context, namespace, podName, container string, firstTail int64, out chan<- logbuffer.LogEntry) {
 	var cur logCursor
 	for ctx.Err() == nil {
 		filter := resumeFilter{from: cur}
-		rc, err := s.deps.Client.StreamPodLogs(ctx, namespace, podName, cur.readOptions(container))
+		rc, err := s.deps.Client.StreamPodLogs(ctx, namespace, podName, cur.readOptions(container, firstTail))
 		if err != nil {
 			if ctx.Err() != nil {
 				return

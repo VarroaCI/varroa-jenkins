@@ -810,3 +810,38 @@ html[data-theme="dark"] .note { color: var(--honey); }
 }
 .historyChipOk { background: var(--ok-soft); color: var(--ok-text); }
 .historyChipBad { background: var(--bad-soft); color: var(--bad-text); }
+
+/* Boot-failed banner: the first failure line of the last boot, and its link. */
+.bootCause {
+  display: block;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px 11px;
+  overflow-wrap: anywhere;
+}
+.bannerLink {
+  display: inline-block;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 10px;
+  padding: 6px 11px;
+  text-decoration: none;
+}
+.softIdle { background: var(--idle-soft); color: var(--idle-text); }
+/* Conditions: the message keeps its line breaks. */
+.fm { white-space: pre-wrap; }
+.condAll { margin-top: 12px; font-size: 12.5px; }
+.condAll summary { cursor: pointer; color: var(--text-2); }
+
+/* Last failed boot: the previous Jenkins container log, in its own scrolling block. */
+.bootLog { max-height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 6px 8px; margin-top: 8px; }
+.bootLogRow { display: flex; gap: 10px; font-size: 12px; font-family: var(--mono); padding: 2px 0; }
+.bootLogTime { color: var(--text-2); flex: none; width: 58px; }
+.bootLogText { overflow-wrap: anywhere; white-space: pre-wrap; }
+.bootLogHit { background: var(--bad-soft); color: var(--bad-text); font-weight: 600; }

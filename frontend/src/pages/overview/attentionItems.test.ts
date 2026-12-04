@@ -4,6 +4,7 @@ import {
   attentionBreakdown,
   attentionCount,
   attentionItems,
+  controllerDetail,
   failingDetail,
   failingTitle,
   inputDetail,
@@ -23,6 +24,22 @@ function sources(over: Partial<AttentionSources> = {}): AttentionSources {
     ...over,
   };
 }
+
+describe("controllerDetail", () => {
+  it("shows the cause line of a boot-failed message", () => {
+    const c = createControllerListItem({
+      attention: { kind: "bootFailed", message: "Failed ConfigurationAsCode.init: io.example.Boom: broke\njenkins container exited with code 5 (3 restarts): Error" },
+    });
+    expect(controllerDetail(c)).toBe("Failed ConfigurationAsCode.init: io.example.Boom: broke");
+  });
+
+  it("shows the state line when a boot-failed message has no cause", () => {
+    const c = createControllerListItem({
+      attention: { kind: "bootFailed", message: "\njenkins container exited with code 5 (3 restarts): Error" },
+    });
+    expect(controllerDetail(c)).toBe("jenkins container exited with code 5 (3 restarts): Error");
+  });
+});
 
 describe("attentionItems", () => {
   it("orders inputs, failing jobs, clusters, controllers, and the update center", () => {

@@ -377,6 +377,53 @@ func controllerKind(cr *v1alpha1.Controller) string {
 	return "stateful"
 }
 
+// ControllerConditionJSON is one status condition of a controller. The time
+// is RFC 3339 UTC and is omitted while it is zero.
+type ControllerConditionJSON struct {
+	Type               string `json:"type"`
+	Status             string `json:"status"`
+	LastTransitionTime string `json:"lastTransitionTime,omitempty"`
+	Reason             string `json:"reason,omitempty"`
+	Message            string `json:"message,omitempty"`
+}
+
+// buildConditionsJSON projects the status conditions of a controller.
+func buildConditionsJSON(conds []v1alpha1.ControllerCondition) []ControllerConditionJSON {
+	if len(conds) == 0 {
+		return nil
+	}
+	out := make([]ControllerConditionJSON, 0, len(conds))
+	for _, c := range conds {
+		j := ControllerConditionJSON{
+			Type:    string(c.Type),
+			Status:  string(c.Status),
+			Reason:  c.Reason,
+			Message: c.Message,
+		}
+		if !c.LastTransitionTime.IsZero() {
+			j.LastTransitionTime = c.LastTransitionTime.UTC().Format(time.RFC3339)
+		}
+		out = append(out, j)
+	}
+	return out
+}
+
+// logTailParam reads the optional tail query parameter of a logs request. The
+// value must be an integer from 1 to 500. It answers 400 otherwise and returns
+// false. Without the parameter it returns def.
+func (s *Server) logTailParam(w http.ResponseWriter, r *http.Request, def int64) (int64, bool) {
+	raw := r.URL.Query().Get("tail")
+	if raw == "" {
+		return def, true
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || n < 1 || n > 500 {
+		s.writeJSONError(w, http.StatusBadRequest, "tail must be an integer from 1 to 500")
+		return 0, false
+	}
+	return n, true
+}
+
 // controllerDetailResponse is the JSON shape for a single controller.
 type controllerDetailResponse struct {
 	// Spec is the controller's full spec, projected verbatim so the UI spec
@@ -415,8 +462,11 @@ type controllerDetailResponse struct {
 	// Plugin-roll field.
 	PendingPluginRoll    *PendingPluginRollJSON `json:"pendingPluginRoll,omitempty"`
 	PendingItemDeletions []PendingDeletionJSON  `json:"pendingItemDeletions,omitempty"`
-	FirstConnectedAt     string                 `json:"firstConnectedAt,omitempty"`
-	LastReconciledAt     string                 `json:"lastReconciledAt,omitempty"`
+	// Conditions carries every status condition, so the detail view can list
+	// the problem conditions and the full set.
+	Conditions       []ControllerConditionJSON `json:"conditions,omitempty"`
+	FirstConnectedAt string                    `json:"firstConnectedAt,omitempty"`
+	LastReconciledAt string                    `json:"lastReconciledAt,omitempty"`
 	// Apply result and history.
 	LastApplyResult *ApplyResultJSON  `json:"lastApplyResult,omitempty"`
 	ApplyHistory    []ApplyResultJSON `json:"applyHistory,omitempty"`
@@ -1371,6 +1421,40 @@ func (s *Server) handleControllerLogs(w http.ResponseWriter, r *http.Request, cl
 	follow := r.URL.Query().Get("follow") == "true"
 	key := namespace + "/" + name
 
+	// The first read of a follow stream shows the last 50 lines; a one-shot
+	// read shows the last 500. The tail parameter replaces either default.
+	defaultTail := podLogOneShotTail
+	if follow {
+		defaultTail = podLogFirstTail
+	}
+	tail, ok := s.logTailParam(w, r, defaultTail)
+	if !ok {
+		return
+	}
+
+	previous := false
+	if raw := r.URL.Query().Get("previous"); raw != "" {
+		v, err := strconv.ParseBool(raw)
+		if err != nil {
+			s.writeJSONError(w, http.StatusBadRequest, "previous must be true or false")
+			return
+		}
+		previous = v
+	}
+	if previous {
+		if follow {
+			s.writeJSONError(w, http.StatusBadRequest, "previous needs a one-shot read; drop follow")
+			return
+		}
+		entries, err := s.fetchPreviousJenkinsLog(r.Context(), namespace, name, tail)
+		if err != nil {
+			s.writeJSONError(w, http.StatusInternalServerError, "could not read the previous Jenkins log")
+			return
+		}
+		s.writeJSON(w, http.StatusOK, itemsEnvelope(entries))
+		return
+	}
+
 	if !follow {
 		// Path A: injected LogBuffer present.
 		if s.deps.LogBuffer != nil {
@@ -1382,7 +1466,7 @@ func (s *Server) handleControllerLogs(w http.ResponseWriter, r *http.Request, cl
 			return
 		}
 		// Path B: one-shot K8s tail.
-		entries := s.fetchPodLogsOneShot(r.Context(), namespace, name)
+		entries := s.fetchPodLogsOneShot(r.Context(), namespace, name, tail)
 		s.writeJSON(w, http.StatusOK, itemsEnvelope(entries))
 		return
 	}
@@ -1404,7 +1488,7 @@ func (s *Server) handleControllerLogs(w http.ResponseWriter, r *http.Request, cl
 	}
 
 	// Path B: stream directly from Kubernetes API.
-	s.streamPodLogsSSE(w, r, flusher, namespace, name)
+	s.streamPodLogsSSE(w, r, flusher, namespace, name, tail)
 }
 
 // streamFromLogBuffer polls the LogBuffer for new entries and writes them as SSE
@@ -1462,7 +1546,7 @@ func (s *Server) controllerPodName(ctx context.Context, namespace, name string) 
 // SSE data event. Each container read resumes after the newest line it sent,
 // so a line is never sent twice. Exits when the request context is cancelled
 // (client disconnect).
-func (s *Server) streamPodLogsSSE(w http.ResponseWriter, r *http.Request, flusher http.Flusher, namespace, name string) {
+func (s *Server) streamPodLogsSSE(w http.ResponseWriter, r *http.Request, flusher http.Flusher, namespace, name string, firstTail int64) {
 	ctx := r.Context()
 	podName, err := s.controllerPodName(ctx, namespace, name)
 	if err != nil {
@@ -1479,7 +1563,7 @@ func (s *Server) streamPodLogsSSE(w http.ResponseWriter, r *http.Request, flushe
 		wg.Add(1)
 		go func(ctr string) {
 			defer wg.Done()
-			s.followContainerLogs(ctx, namespace, podName, ctr, lineCh)
+			s.followContainerLogs(ctx, namespace, podName, ctr, firstTail, lineCh)
 		}(container)
 	}
 
@@ -1512,10 +1596,47 @@ func (s *Server) streamPodLogsSSE(w http.ResponseWriter, r *http.Request, flushe
 	}
 }
 
+// fetchPreviousJenkinsLog reads the last tail lines of the previous instance of
+// the jenkins container, the instance that exited last. A container with no
+// previous instance has no entries.
+func (s *Server) fetchPreviousJenkinsLog(ctx context.Context, namespace, name string, tail int64) ([]logbuffer.LogEntry, error) {
+	podName, err := s.controllerPodName(ctx, namespace, name)
+	if err != nil {
+		return nil, err
+	}
+	lines := tail
+	rc, err := s.deps.Client.StreamPodLogs(ctx, namespace, podName, corev1.PodLogOptions{
+		Container:  "jenkins",
+		Previous:   true,
+		TailLines:  &lines,
+		Timestamps: true,
+	})
+	if err != nil {
+		if strings.Contains(err.Error(), "previous terminated container") {
+			return []logbuffer.LogEntry{}, nil
+		}
+		return nil, err
+	}
+	entries := []logbuffer.LogEntry{}
+	if rc == nil {
+		return entries, nil
+	}
+	readErr := podLogLines(rc, func(line string) bool {
+		entry, _ := podLogEntry("jenkins", line)
+		entries = append(entries, entry)
+		return true
+	})
+	_ = rc.Close()
+	if readErr != nil {
+		return nil, readErr
+	}
+	return entries, nil
+}
+
 // fetchPodLogsOneShot performs a one-shot fetch of recent log lines from both
 // containers (jenkins + mite) of the controller's pod. The merged slice is
 // sorted by timestamp; lines with equal timestamps keep the jenkins-then-mite order.
-func (s *Server) fetchPodLogsOneShot(ctx context.Context, namespace, name string) []logbuffer.LogEntry {
+func (s *Server) fetchPodLogsOneShot(ctx context.Context, namespace, name string, tailLines int64) []logbuffer.LogEntry {
 	podName, err := s.controllerPodName(ctx, namespace, name)
 	if err != nil {
 		s.deps.Logger.Warn("resolve controller pod name failed",
@@ -1528,7 +1649,7 @@ func (s *Server) fetchPodLogsOneShot(ctx context.Context, namespace, name string
 
 	var entries []logbuffer.LogEntry
 	for _, container := range containers {
-		tail := podLogOneShotTail
+		tail := tailLines
 		rc, err := s.deps.Client.StreamPodLogs(ctx, namespace, podName, corev1.PodLogOptions{
 			Container:  container,
 			TailLines:  &tail,

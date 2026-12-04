@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, within, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import ControllerDetail, { PluginDriftPanel } from "./ControllerDetail";
 import { useEventStream } from "../hooks/useEventStream";
 import type { ActivityEvent } from "../types";
@@ -10,6 +10,12 @@ import type { ActivityEvent } from "../types";
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },
 });
+
+// LocationProbe renders the current location, so a test can read the query string.
+function LocationProbe() {
+  const loc = useLocation();
+  return <div data-testid="location">{`${loc.pathname}${loc.search}`}</div>;
+}
 
 function renderWithProviders(ui: React.ReactElement) {
   return render(
@@ -54,6 +60,17 @@ vi.mock("../api/client", async () => {
     getVersionProfiles: vi.fn(() => Promise.resolve([])),
   };
 });
+
+// bootLogState answers useLastBootLog for the Last failed boot block.
+const bootLogState = vi.hoisted(() => ({
+  data: undefined as undefined | Array<{ timestamp?: string; level?: string; source?: string; message: string }>,
+  isLoading: false,
+  isError: false,
+  error: null as unknown,
+}));
+vi.mock("../hooks/useLastBootLog", () => ({
+  useLastBootLog: () => ({ ...bootLogState }),
+}));
 
 const mockControllerData = {
   name: "my-ctrl",
@@ -316,7 +333,7 @@ describe("ControllerDetail — header phase pill (8.2)", () => {
       attention: {
         kind: "bootFailed",
         reason: "JenkinsBootFailed",
-        message: "jenkins container exited with code 5 (283 restarts): Error",
+        message: "Failed ConfigurationAsCode.init: io.example.Boom: broke\njenkins container exited with code 5 (283 restarts): Error",
         since: "2026-09-01T10:00:00Z",
       },
     });
@@ -324,8 +341,35 @@ describe("ControllerDetail — header phase pill (8.2)", () => {
     // "Boot failed" appears twice: on the phase pill and as the banner title.
     // This describe block runs on fake timers, so queries must be synchronous.
     expect(screen.getAllByText("Boot failed")).toHaveLength(2);
+    expect(screen.getByText("Failed ConfigurationAsCode.init: io.example.Boom: broke").tagName).toBe("CODE");
     expect(screen.getByText(/exited with code 5 \(283 restarts\)/)).toBeInTheDocument();
-    expect(screen.getByText(/Jenkins container logs/)).toBeInTheDocument();
+    expect(screen.queryByText(/Logs tab/)).not.toBeInTheDocument();
+  });
+
+  it("links the banner to the Diagnostics log on the core cluster", () => {
+    setCtrl({
+      phase: "Provisioning",
+      attention: { kind: "bootFailed", reason: "JenkinsBootFailed", message: "state only", since: "2026-09-01T10:00:00Z" },
+    });
+    renderWithProviders(<ControllerDetail />);
+    const link = screen.getByText("Open the Jenkins log →").closest("a");
+    expect(link).not.toBeNull();
+    expect(link?.getAttribute("href")).toContain("tab=diagnostics&stream=logs");
+  });
+
+  it("names the kubectl command, and no link, on a member cluster", () => {
+    routeParams.cluster = "member-a";
+    try {
+      setCtrl({
+        phase: "Provisioning",
+        attention: { kind: "bootFailed", reason: "JenkinsBootFailed", message: "state only", since: "2026-09-01T10:00:00Z" },
+      });
+      renderWithProviders(<ControllerDetail />);
+      expect(screen.getByText(/On cluster member-a, read it with kubectl logs --previous/)).toBeInTheDocument();
+      expect(screen.queryByText("Open the Jenkins log →")).not.toBeInTheDocument();
+    } finally {
+      routeParams.cluster = "core";
+    }
   });
 });
 
@@ -405,9 +449,141 @@ describe("ControllerDetail — Diagnostics panels (8.2)", () => {
     setCtrl({ conditions: [{ type: "HibernationCronTriggersSkipped", status: "True", message: "cron paused" }] });
     renderWithProviders(<ControllerDetail />);
     await user.click(screen.getByText(/Diagnostics/));
-    expect(screen.getByText("HibernationCronTriggersSkipped")).toBeInTheDocument();
+    // The problem list and the full list under the summary both name the condition.
+    expect(screen.getAllByText("HibernationCronTriggersSkipped").length).toBeGreaterThan(0);
     expect(screen.getByText("cron paused")).toBeInTheDocument();
+    expect(screen.getByText("All 1 conditions")).toBeInTheDocument();
     expect(screen.queryByText(/All clear/)).not.toBeInTheDocument();
+  });
+
+  it("lists a boot-failed condition with its message and leaves Ready out of the problem list", async () => {
+    const user = userEvent.setup();
+    setCtrl({
+      conditions: [
+        { type: "Ready", status: "True" },
+        { type: "JenkinsBootFailed", status: "True", reason: "JenkinsBootFailed", message: "state only" },
+      ],
+    });
+    renderWithProviders(<ControllerDetail />);
+    await user.click(screen.getByText(/Diagnostics/));
+    expect(screen.getByText(/state only/)).toBeInTheDocument();
+    expect(screen.getByText("All 2 conditions")).toBeInTheDocument();
+    expect(screen.queryByText(/All clear/)).not.toBeInTheDocument();
+  });
+
+  it("shows All clear with the full count when every condition is healthy", async () => {
+    const user = userEvent.setup();
+    setCtrl({
+      conditions: [
+        { type: "Ready", status: "True" },
+        { type: "MiteConnected", status: "True" },
+        { type: "JenkinsBootFailed", status: "False" },
+      ],
+    });
+    renderWithProviders(<ControllerDetail />);
+    await user.click(screen.getByText(/Diagnostics/));
+    expect(screen.getByText("All clear — nothing needs attention")).toBeInTheDocument();
+    expect(screen.getByText("All 3 conditions")).toBeInTheDocument();
+  });
+
+  it("asks the logs stream for the last 500 lines of a boot-failed controller", async () => {
+    const user = userEvent.setup();
+    setCtrl({ conditions: [{ type: "JenkinsBootFailed", status: "True", reason: "JenkinsBootFailed", message: "state only" }] });
+    renderWithProviders(<ControllerDetail />);
+    await user.click(screen.getByText(/Diagnostics/));
+    const urls = vi.mocked(useEventStream).mock.calls.map((c) => c[0] as string | null);
+    expect(urls.some((u) => typeof u === "string" && u.includes("/logs?follow=true&tail=500"))).toBe(true);
+  });
+
+  it("shows the previous boot log block for a boot-failed core controller", async () => {
+    const user = userEvent.setup();
+    bootLogState.isLoading = false;
+    bootLogState.isError = false;
+    bootLogState.data = [
+      { timestamp: "2026-12-04T05:36:24Z", level: "SEVERE", source: "jenkins.InitReactorRunner$1#onTaskFailed", message: "io.example.Boom: broke" },
+      { timestamp: "2026-12-04T05:36:25Z", level: "INFO", source: "hudson.lifecycle.Lifecycle", message: "Stopping Jenkins" },
+    ];
+    setCtrl({
+      conditions: [{ type: "JenkinsBootFailed", status: "True", reason: "JenkinsBootFailed", message: "Failed ConfigurationAsCode.init: io.example.Boom: broke\nstate" }],
+    });
+    renderWithProviders(<ControllerDetail />);
+    await user.click(screen.getByText(/Diagnostics/));
+    const block = screen.getByTestId("last-failed-boot");
+    expect(within(block).getByText("Last failed boot")).toBeInTheDocument();
+    expect(within(block).getByText(/io\.example\.Boom: broke/)).toBeInTheDocument();
+    expect(within(block).getByText(/Stopping Jenkins/)).toBeInTheDocument();
+    bootLogState.data = undefined;
+  });
+
+  it("shows the empty and error states of the previous boot log", async () => {
+    const user = userEvent.setup();
+    bootLogState.data = [];
+    setCtrl({ conditions: [{ type: "JenkinsBootFailed", status: "True", reason: "JenkinsBootFailed", message: "state" }] });
+    const { unmount } = renderWithProviders(<ControllerDetail />);
+    await user.click(screen.getByText(/Diagnostics/));
+    expect(screen.getByText("The previous Jenkins container has no log.")).toBeInTheDocument();
+    unmount();
+
+    bootLogState.data = undefined;
+    bootLogState.isError = true;
+    bootLogState.error = new Error("previous read refused");
+    renderWithProviders(<ControllerDetail />);
+    await user.click(screen.getByText(/Diagnostics/));
+    expect(screen.getByText("previous read refused")).toBeInTheDocument();
+    bootLogState.isError = false;
+    bootLogState.error = null;
+  });
+
+  it("shows no previous boot log block for a healthy controller", async () => {
+    const user = userEvent.setup();
+    setCtrl({ conditions: [{ type: "Ready", status: "True" }] });
+    renderWithProviders(<ControllerDetail />);
+    await user.click(screen.getByText(/Diagnostics/));
+    expect(screen.queryByTestId("last-failed-boot")).not.toBeInTheDocument();
+  });
+
+  it("shows no previous boot log block for a member-cluster controller", async () => {
+    const user = userEvent.setup();
+    routeParams.cluster = "member-a";
+    try {
+      setCtrl({ conditions: [{ type: "JenkinsBootFailed", status: "True", reason: "JenkinsBootFailed", message: "state" }] });
+      renderWithProviders(<ControllerDetail />);
+      await user.click(screen.getByText(/Diagnostics/));
+      expect(screen.queryByTestId("last-failed-boot")).not.toBeInTheDocument();
+    } finally {
+      routeParams.cluster = "core";
+    }
+  });
+
+  it("the stream parameter selects the Logs chip", () => {
+    setCtrl({});
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/x?tab=diagnostics&stream=logs"]}>
+          <ControllerDetail />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const logs = screen.getByRole("button", { name: "Logs" });
+    expect(logs.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("a chip click writes the stream parameter with replace", async () => {
+    const user = userEvent.setup();
+    setCtrl({});
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/x?tab=diagnostics"]}>
+          <ControllerDetail />
+          <LocationProbe />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    await user.click(screen.getByRole("button", { name: "Mite" }));
+    expect(screen.getByTestId("location").textContent).toContain("stream=mite");
+    expect(screen.getByTestId("location").textContent).toContain("tab=diagnostics");
+    await user.click(screen.getByRole("button", { name: "All" }));
+    expect(screen.getByTestId("location").textContent).not.toContain("stream=");
   });
 
   it("renders Apply History rows with section chips", async () => {

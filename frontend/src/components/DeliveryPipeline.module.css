@@ -114,3 +114,7 @@
 .quietWrap h3 { font-size: 15px; margin-top: 8px; }
 .quietWrap p { color: var(--text-2); font-size: 13px; margin-top: 4px; }
 .kept { margin-top: 14px; display: inline-flex; gap: 8px; align-items: center; color: var(--text-2); font-size: 12px; }
+
+/* A failed lane step, such as a Jenkins container that exits during boot. */
+.step.bad { color: var(--bad-text); font-weight: 600; }
+.step.bad .pt { background: var(--bad); border-color: var(--bad); }

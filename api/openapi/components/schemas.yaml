@@ -1836,6 +1836,25 @@ ControllerObservability:
       $ref: '#/SummaryJSON'
   additionalProperties: false
 
+ControllerCondition:
+  type: object
+  description: >
+    One status condition of a controller. The time is RFC 3339 UTC and is
+    absent while it is zero.
+  required: [type, status]
+  properties:
+    type:
+      type: string
+    status:
+      type: string
+    lastTransitionTime:
+      type: string
+      format: date-time
+    reason:
+      type: string
+    message:
+      type: string
+  additionalProperties: false
 ControllerDetail:
   type: object
   description: Full controller detail including status and sub-resources.
@@ -1904,6 +1923,10 @@ ControllerDetail:
       type: array
       items:
         $ref: '#/PendingDeletion'
+    conditions:
+      type: array
+      items:
+        $ref: '#/ControllerCondition'
     firstConnectedAt:
       type: string
     lastReconciledAt:

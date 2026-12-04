@@ -3,11 +3,12 @@ import type { ControllerDetail } from "../hooks/useControllers";
 import type { ControllerDiff } from "../types";
 import { age } from "./activityTimeline.util";
 import styles from "./DeliveryPipeline.module.css";
+import { jenkinsBootFailed } from "../lib/controllerConditions";
 
 export type LampState = "ok" | "live" | "warn" | "bad" | "wait";
 export type RailState = "flow" | "busy" | "off";
 export type CheckState = "ok" | "bad" | "run" | "wait";
-export type StepState = "done" | "now" | "todo";
+export type StepState = "done" | "now" | "todo" | "bad";
 
 export interface SubSegment {
   t: string;
@@ -32,6 +33,8 @@ export interface DeliveryNode {
   line: string;
   sub?: SubSegment[];
   error?: string;
+  /** Marks a failure that the node shows with the error styling and no error text. */
+  alert?: boolean;
   checks?: DeliveryCheck[];
   steps?: DeliveryStep[];
 }
@@ -190,6 +193,26 @@ export function buildDeliveryNodes(ctrl: ControllerDetail, now?: number): Delive
       line: "mite unreachable",
       sub: [{ t: "last heartbeat " }, { t: rel(ctrl.lastSeen, now) }],
     };
+  } else if (jenkinsBootFailed(ctrl)) {
+    // An image pull failure never starts the container, so it gets its own line.
+    const pullFailed = (ctrl.conditions ?? []).some(
+      (c) => c.type === "JenkinsBootFailed" && c.status === "True" && /^(ErrImagePull|ImagePullBackOff)\b/.test(c.message ?? ""),
+    );
+    const detail = pullFailed ? "image pull failed" : "restarts with back-off";
+    jenkins = {
+      id: "jenkins",
+      name: "Jenkins",
+      what: "boot failed",
+      lamp: "bad",
+      line: pullFailed ? "Jenkins image could not be pulled" : "Jenkins exits during boot",
+      sub: [{ t: ctrl.version ? `${ctrl.version} · ${detail}` : detail }],
+      alert: true,
+      steps: [
+        { label: "Provisioning", state: "done" },
+        { label: "Running", state: "bad" },
+        { label: "Connected", state: "todo" },
+      ],
+    };
   } else if (ctrl.phase === "Provisioning" || ctrl.phase === "Running" || ctrl.phase === "Pending") {
     const pending = ctrl.phase === "Pending";
     // provisioningStep is set only while provisioning runs a step that the budget does not count.
@@ -335,7 +358,7 @@ function NodeView({
   onFetchDiff?: () => void;
 }) {
   return (
-    <div className={`${styles.node} ${node.error ? styles.err : ""}`} data-node={node.id}>
+    <div className={`${styles.node} ${node.error || node.alert ? styles.err : ""}`} data-node={node.id}>
       <div className={styles.top}>
         <span className={`${styles.lamp} ${styles[LAMP_CLASS[node.lamp]]}`} data-lamp={node.lamp} />
         <span className={styles.name}>{node.name}</span>

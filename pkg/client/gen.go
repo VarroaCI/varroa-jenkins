@@ -2585,6 +2585,15 @@ type ComponentsSchemasControllerClassSpec struct {
 	Tolerations *[]map[string]interface{} `json:"tolerations,omitempty"`
 }
 
+// ComponentsSchemasControllerCondition One status condition of a controller. The time is RFC 3339 UTC and is absent while it is zero.
+type ComponentsSchemasControllerCondition struct {
+	LastTransitionTime *time.Time `json:"lastTransitionTime,omitempty"`
+	Message            *string    `json:"message,omitempty"`
+	Reason             *string    `json:"reason,omitempty"`
+	Status             string     `json:"status"`
+	Type               string     `json:"type"`
+}
+
 // ComponentsSchemasControllerDetail Full controller detail including status and sub-resources.
 type ComponentsSchemasControllerDetail struct {
 	AppliedBundleHash *string                         `json:"appliedBundleHash,omitempty"`
@@ -2599,9 +2608,10 @@ type ComponentsSchemasControllerDetail struct {
 	Cluster    string                                 `json:"cluster"`
 
 	// ComposedBundleRef Reference to a ComposedBundle from a Controller.
-	ComposedBundleRef *ComponentsSchemasComposedBundleRef `json:"composedBundleRef,omitempty"`
-	ConfigHash        *string                             `json:"configHash,omitempty"`
-	DesiredStateHash  *string                             `json:"desiredStateHash,omitempty"`
+	ComposedBundleRef *ComponentsSchemasComposedBundleRef     `json:"composedBundleRef,omitempty"`
+	Conditions        *[]ComponentsSchemasControllerCondition `json:"conditions,omitempty"`
+	ConfigHash        *string                                 `json:"configHash,omitempty"`
+	DesiredStateHash  *string                                 `json:"desiredStateHash,omitempty"`
 
 	// EffectiveBundle The ComposedBundle a controller is actually using, resolved. Read-only, and deliberately separate from composedBundleRef: that field is the raw spec value the dashboard writes back, so resolving into it would materialize an explicit reference to the starter bundle on the next save.
 	EffectiveBundle *ComponentsSchemasEffectiveBundle `json:"effectiveBundle,omitempty"`
@@ -6740,6 +6750,12 @@ type GetControllerJenkinsLinkParams struct {
 type GetControllerLogsParams struct {
 	// Follow When true, returns an SSE stream instead of JSON.
 	Follow *bool `form:"follow,omitempty" json:"follow,omitempty"`
+
+	// Tail Lines of each container that the first read shows. The default is 50 when follow=true and 500 when follow=false.
+	Tail *int `form:"tail,omitempty" json:"tail,omitempty"`
+
+	// Previous When true, reads the previous instance of the jenkins container, the instance that exited last. Valid only with follow=false. A container with no previous instance answers an empty list.
+	Previous *bool `form:"previous,omitempty" json:"previous,omitempty"`
 }
 
 // DrainClusterJSONBody defines parameters for DrainCluster.
@@ -15910,6 +15926,38 @@ func NewGetControllerLogsRequest(server string, cluster ComponentsParametersClus
 
 		}
 
+		if params.Tail != nil {
+
+			if queryFrag, err := runtime.StyleParamWithLocation("form", true, "tail", runtime.ParamLocationQuery, *params.Tail); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		if params.Previous != nil {
+
+			if queryFrag, err := runtime.StyleParamWithLocation("form", true, "previous", runtime.ParamLocationQuery, *params.Previous); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
 		queryURL.RawQuery = queryValues.Encode()
 	}
 
@@ -24546,6 +24594,7 @@ type GetControllerLogsResponse struct {
 	JSON200      *struct {
 		Items []ComponentsSchemasLogEntry `json:"items"`
 	}
+	JSON400 *ComponentsResponsesBadRequest
 	JSON401 *ComponentsResponsesUnauthorized
 	JSON403 *ComponentsResponsesForbidden
 	JSON404 *ComponentsResponsesNotFound
@@ -34459,6 +34508,13 @@ func ParseGetControllerLogsResponse(rsp *http.Response) (*GetControllerLogsRespo
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest ComponentsResponsesBadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest ComponentsResponsesUnauthorized

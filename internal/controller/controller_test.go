@@ -46,6 +46,13 @@ var testKey = []byte("test-key-32-bytes-long-xxxxx")
 // testClient is a fake ResourceClient for testing.
 type testClient struct {
 	listProfilesErr error // when set, ListJenkinsVersionProfileCRDs returns it
+	// previousJenkinsLog is the body StreamPodLogs returns; podLogErr is its
+	// error. podLogCalls counts the reads and lastPodLogOpts holds the last
+	// options. With nothing set, StreamPodLogs returns nil, nil.
+	previousJenkinsLog string
+	podLogErr          error
+	podLogCalls        int
+	lastPodLogOpts     corev1.PodLogOptions
 	// statusToStore makes PatchControllerStatus also merge-patch the store
 	// with the production patch body, so a test sees what the tick writes.
 	statusToStore bool
@@ -901,7 +908,15 @@ func (t *testClient) ScaleStatefulSetToZero(ctx context.Context, name, _ string,
 	t.scaleCalls[name] = 0
 	return nil
 }
-func (t *testClient) StreamPodLogs(_ context.Context, _, _ string, _ corev1.PodLogOptions) (io.ReadCloser, error) {
+func (t *testClient) StreamPodLogs(_ context.Context, _, _ string, opts corev1.PodLogOptions) (io.ReadCloser, error) {
+	t.podLogCalls++
+	t.lastPodLogOpts = opts
+	if t.podLogErr != nil {
+		return nil, t.podLogErr
+	}
+	if t.previousJenkinsLog != "" {
+		return io.NopCloser(strings.NewReader(t.previousJenkinsLog)), nil
+	}
 	return nil, nil
 }
 
