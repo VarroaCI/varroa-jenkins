@@ -64,19 +64,19 @@ describe("JenkinsRoleBindingForm — create mode", () => {
   it("renders create heading and all form sections", async () => {
     renderWithProviders(<JenkinsRoleBindingForm />);
     await waitFor(() => {
-      expect(screen.getByText("Create Jenkins Role Binding")).toBeInTheDocument();
+      expect(screen.getByText("Create Jenkins role binding")).toBeInTheDocument();
     });
     expect(getNameInput()).toBeInTheDocument();
     expect(screen.getByText("Subjects")).toBeInTheDocument();
-    expect(screen.getByText("Role Ref")).toBeInTheDocument();
-    expect(screen.getByText(/Controller Scope/)).toBeInTheDocument();
-    expect(screen.getByText(/Jenkins Scope/)).toBeInTheDocument();
+    expect(screen.getByText("Role")).toBeInTheDocument();
+    expect(screen.getByText(/Controller scope/)).toBeInTheDocument();
+    expect(screen.getByText(/Jenkins scope/)).toBeInTheDocument();
   });
 
   it("has name field editable and required", async () => {
     renderWithProviders(<JenkinsRoleBindingForm />);
     await waitFor(() => {
-      expect(screen.getByText("Create Jenkins Role Binding")).toBeInTheDocument();
+      expect(screen.getByText("Create Jenkins role binding")).toBeInTheDocument();
     });
     const nameInput = getNameInput();
     expect(nameInput).not.toBeDisabled();
@@ -89,7 +89,7 @@ describe("JenkinsRoleBindingForm — create mode", () => {
     renderWithProviders(<JenkinsRoleBindingForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Create Jenkins Role Binding")).toBeInTheDocument();
+      expect(screen.getByText("Create Jenkins role binding")).toBeInTheDocument();
     });
 
     await user.type(getNameInput(), "new-jenkins-binding");
@@ -118,7 +118,7 @@ describe("JenkinsRoleBindingForm — create mode", () => {
     renderWithProviders(<JenkinsRoleBindingForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Create Jenkins Role Binding")).toBeInTheDocument();
+      expect(screen.getByText("Create Jenkins role binding")).toBeInTheDocument();
     });
 
     await user.type(getNameInput(), "fail");
@@ -140,7 +140,7 @@ describe("JenkinsRoleBindingForm — create mode", () => {
     renderWithProviders(<JenkinsRoleBindingForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Create Jenkins Role Binding")).toBeInTheDocument();
+      expect(screen.getByText("Create Jenkins role binding")).toBeInTheDocument();
     });
 
     await user.type(getNameInput(), "fail");
@@ -161,11 +161,11 @@ describe("JenkinsRoleBindingForm — create mode", () => {
     renderWithProviders(<JenkinsRoleBindingForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Create Jenkins Role Binding")).toBeInTheDocument();
+      expect(screen.getByText("Create Jenkins role binding")).toBeInTheDocument();
     });
 
     expect(screen.getAllByPlaceholderText("Subject name").length).toBe(1);
-    await user.click(screen.getByText("+ Add Subject"));
+    await user.click(screen.getByText("+ Add subject"));
     expect(screen.getAllByPlaceholderText("Subject name").length).toBe(2);
 
     const removeButtons = screen.getAllByText("×");
@@ -178,7 +178,7 @@ describe("JenkinsRoleBindingForm — create mode", () => {
     renderWithProviders(<JenkinsRoleBindingForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Create Jenkins Role Binding")).toBeInTheDocument();
+      expect(screen.getByText("Create Jenkins role binding")).toBeInTheDocument();
     });
 
     // Both scopes start collapsed
@@ -186,11 +186,11 @@ describe("JenkinsRoleBindingForm — create mode", () => {
     expect(screen.queryByPlaceholderText("e.g. payments/backend")).not.toBeInTheDocument();
 
     // Expand Controller Scope
-    await user.click(screen.getByText(/Controller Scope/));
+    await user.click(screen.getByText(/Controller scope/));
     expect(screen.getByPlaceholderText("namespace-a, namespace-b")).toBeInTheDocument();
 
     // Expand Jenkins Scope
-    await user.click(screen.getByText(/Jenkins Scope/));
+    await user.click(screen.getByText(/Jenkins scope/));
     // The type selector should be visible
     const combos = screen.getAllByRole("combobox");
     expect(combos.length).toBeGreaterThanOrEqual(3);
@@ -205,7 +205,7 @@ describe("JenkinsRoleBindingForm — create mode", () => {
     renderWithProviders(<JenkinsRoleBindingForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Create Jenkins Role Binding")).toBeInTheDocument();
+      expect(screen.getByText("Create Jenkins role binding")).toBeInTheDocument();
     });
 
     await user.click(screen.getByRole("button", { name: "Cancel" }));
@@ -224,7 +224,7 @@ describe("JenkinsRoleBindingForm — edit mode", () => {
   it("renders edit heading and pre-fills fields", async () => {
     renderWithProviders(<JenkinsRoleBindingForm />);
     await waitFor(() => {
-      expect(screen.getByText("Edit Jenkins Role Binding: my-jenkins-binding")).toBeInTheDocument();
+      expect(screen.getByText("Edit Jenkins role binding: my-jenkins-binding")).toBeInTheDocument();
     });
 
     const nameInput = getNameInput();
@@ -239,15 +239,15 @@ describe("JenkinsRoleBindingForm — edit mode", () => {
     renderWithProviders(<JenkinsRoleBindingForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Edit Jenkins Role Binding: my-jenkins-binding")).toBeInTheDocument();
+      expect(screen.getByText("Edit Jenkins role binding: my-jenkins-binding")).toBeInTheDocument();
     });
 
     // Expand Controller Scope
-    await user.click(screen.getByText(/Controller Scope/));
+    await user.click(screen.getByText(/Controller scope/));
     expect(screen.getByDisplayValue("infra")).toBeInTheDocument();
 
     // Expand Jenkins Scope
-    await user.click(screen.getByText(/Jenkins Scope/));
+    await user.click(screen.getByText(/Jenkins scope/));
     expect(screen.getByDisplayValue("Folder")).toBeInTheDocument();
     expect(screen.getByDisplayValue("tenants/infra")).toBeInTheDocument();
   });
@@ -258,7 +258,7 @@ describe("JenkinsRoleBindingForm — edit mode", () => {
     renderWithProviders(<JenkinsRoleBindingForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Edit Jenkins Role Binding: my-jenkins-binding")).toBeInTheDocument();
+      expect(screen.getByText("Edit Jenkins role binding: my-jenkins-binding")).toBeInTheDocument();
     });
 
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -292,7 +292,7 @@ describe("JenkinsRoleBindingForm — the version of the read", () => {
     renderWithProviders(<JenkinsRoleBindingForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Edit Jenkins Role Binding: my-jenkins-binding")).toBeInTheDocument();
+      expect(screen.getByText("Edit Jenkins role binding: my-jenkins-binding")).toBeInTheDocument();
     });
     await user.click(screen.getByRole("button", { name: "Save" }));
 
@@ -311,7 +311,7 @@ describe("JenkinsRoleBindingForm — the version of the read", () => {
     renderWithProviders(<JenkinsRoleBindingForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Edit Jenkins Role Binding: my-jenkins-binding")).toBeInTheDocument();
+      expect(screen.getByText("Edit Jenkins role binding: my-jenkins-binding")).toBeInTheDocument();
     });
     await user.click(screen.getByRole("button", { name: "Save" }));
 
@@ -337,7 +337,7 @@ describe("JenkinsRoleBindingForm — controller selector match expressions", () 
     );
     renderWithProviders(<JenkinsRoleBindingForm />);
     await waitFor(() => {
-      expect(screen.getByText("Edit Jenkins Role Binding: my-jenkins-binding")).toBeInTheDocument();
+      expect(screen.getByText("Edit Jenkins role binding: my-jenkins-binding")).toBeInTheDocument();
     });
   }
 
@@ -378,7 +378,7 @@ describe("JenkinsRoleBindingForm — controller selector match expressions", () 
       },
     });
     const user = userEvent.setup();
-    await user.click(screen.getByText(/Controller Scope/));
+    await user.click(screen.getByText(/Controller scope/));
     const labelRow = screen.getByDisplayValue("prod").closest("div")!;
     await user.click(within(labelRow).getByRole("button", { name: "×" }));
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -401,12 +401,12 @@ describe("JenkinsRoleBindingForm — controller selector match expressions", () 
       },
     });
     const user = userEvent.setup();
-    await user.click(screen.getByText(/Controller Scope/));
+    await user.click(screen.getByText(/Controller scope/));
 
-    expect(screen.getByText("Controller Selector Expressions")).toBeInTheDocument();
+    expect(screen.getByText("Controller selector expressions")).toBeInTheDocument();
     expect(screen.getByText("tier In (gold, silver)")).toBeInTheDocument();
     expect(screen.getByText("env Exists")).toBeInTheDocument();
-    expect(screen.getByText(/The dashboard does not edit match expressions/)).toBeInTheDocument();
+    expect(screen.getByText(/A save keeps these expressions/)).toBeInTheDocument();
     expect(screen.getByText(/The stored selector expressions still narrow this binding/)).toBeInTheDocument();
     expect(screen.queryByDisplayValue(/gold/)).toBeNull();
   });
@@ -415,21 +415,21 @@ describe("JenkinsRoleBindingForm — controller selector match expressions", () 
     mockGetJenkinsRoleBinding.mockResolvedValueOnce(existingBinding);
     renderWithProviders(<JenkinsRoleBindingForm />);
     await waitFor(() => {
-      expect(screen.getByText("Edit Jenkins Role Binding: my-jenkins-binding")).toBeInTheDocument();
+      expect(screen.getByText("Edit Jenkins role binding: my-jenkins-binding")).toBeInTheDocument();
     });
     const user = userEvent.setup();
-    await user.click(screen.getByText(/Controller Scope/));
-    expect(screen.queryByText("Controller Selector Expressions")).toBeNull();
+    await user.click(screen.getByText(/Controller scope/));
+    expect(screen.queryByText("Controller selector expressions")).toBeNull();
   });
 
   it("sends no controller scope when the user clears a scope that has no expressions", async () => {
     mockGetJenkinsRoleBinding.mockResolvedValueOnce(existingBinding);
     renderWithProviders(<JenkinsRoleBindingForm />);
     await waitFor(() => {
-      expect(screen.getByText("Edit Jenkins Role Binding: my-jenkins-binding")).toBeInTheDocument();
+      expect(screen.getByText("Edit Jenkins role binding: my-jenkins-binding")).toBeInTheDocument();
     });
     const user = userEvent.setup();
-    await user.click(screen.getByText(/Controller Scope/));
+    await user.click(screen.getByText(/Controller scope/));
     await user.clear(screen.getByPlaceholderText("namespace-a, namespace-b"));
     const labelRow = screen.getByDisplayValue("prod").closest("div")!;
     await user.click(within(labelRow).getByRole("button", { name: "×" }));
@@ -467,14 +467,14 @@ describe("JenkinsRoleBindingForm — a federated copy", () => {
     renderWithProviders(<JenkinsRoleBindingForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Jenkins Role Binding: my-jenkins-binding")).toBeInTheDocument();
+      expect(screen.getByText("Jenkins role binding: my-jenkins-binding")).toBeInTheDocument();
     });
     expect(screen.getByRole("note")).toHaveTextContent(
       "This Jenkins role binding is a federated copy of VarroaRoleBinding bind-a, bind-b.",
     );
     expect(getNameInput()).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Jenkins Scope/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Jenkins scope/ })).toBeDisabled();
     expect(screen.getByDisplayValue("tenants/infra")).toBeDisabled();
 
     await user.click(screen.getByRole("button", { name: "Back" }));
@@ -489,9 +489,9 @@ describe("JenkinsRoleBindingForm — a federated copy", () => {
     renderWithProviders(<JenkinsRoleBindingForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Edit Jenkins Role Binding: my-jenkins-binding")).toBeInTheDocument();
+      expect(screen.getByText("Edit Jenkins role binding: my-jenkins-binding")).toBeInTheDocument();
     });
-    const select = screen.getByText("Role Ref").nextElementSibling as HTMLSelectElement;
+    const select = screen.getByText("Role").nextElementSibling as HTMLSelectElement;
     expect(select).toHaveValue("varroa:tenant-member:alpha");
   });
 
@@ -507,7 +507,7 @@ describe("JenkinsRoleBindingForm — a federated copy", () => {
     renderWithProviders(<JenkinsRoleBindingForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Edit Jenkins Role Binding: my-jenkins-binding")).toBeInTheDocument();
+      expect(screen.getByText("Edit Jenkins role binding: my-jenkins-binding")).toBeInTheDocument();
     });
     await user.click(screen.getByRole("button", { name: "Save" }));
 
@@ -545,7 +545,7 @@ describe("JenkinsRoleBindingForm — an rbacSpec binding", () => {
     renderWithProviders(<JenkinsRoleBindingForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Jenkins Role Binding: ctrl-fbff6b43b023e716-admin")).toBeInTheDocument();
+      expect(screen.getByText("Jenkins role binding: ctrl-fbff6b43b023e716-admin")).toBeInTheDocument();
     });
     const note = screen.getByRole("note");
     expect(note).toHaveTextContent(
@@ -571,7 +571,7 @@ describe("JenkinsRoleBindingForm — an rbacSpec binding", () => {
     renderWithProviders(<JenkinsRoleBindingForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Edit Jenkins Role Binding: payments-admins")).toBeInTheDocument();
+      expect(screen.getByText("Edit Jenkins role binding: payments-admins")).toBeInTheDocument();
     });
     expect(screen.queryByRole("note")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
@@ -630,12 +630,12 @@ describe("JenkinsRoleBindingForm — Jenkins scope fields", () => {
   async function fillCreateForm(user: ReturnType<typeof userEvent.setup>) {
     renderWithProviders(<JenkinsRoleBindingForm />);
     await waitFor(() => {
-      expect(screen.getByText("Create Jenkins Role Binding")).toBeInTheDocument();
+      expect(screen.getByText("Create Jenkins role binding")).toBeInTheDocument();
     });
     await user.type(getNameInput(), "scoped-binding");
     await user.type(screen.getAllByPlaceholderText("Subject name")[0], "test-user");
     await user.selectOptions(screen.getAllByRole("combobox")[1], "jenkins-viewer");
-    await user.click(screen.getByText(/Jenkins Scope/));
+    await user.click(screen.getByText(/Jenkins scope/));
   }
 
   function savedJenkinsScope(): unknown {
@@ -790,7 +790,7 @@ describe("JenkinsRoleBindingForm — Jenkins scope fields", () => {
     const user = userEvent.setup();
     renderWithProviders(<JenkinsRoleBindingForm />);
     await waitFor(() => {
-      expect(screen.getByText("Edit Jenkins Role Binding: my-jenkins-binding")).toBeInTheDocument();
+      expect(screen.getByText("Edit Jenkins role binding: my-jenkins-binding")).toBeInTheDocument();
     });
     await user.click(screen.getByRole("button", { name: "Save" }));
 
@@ -808,7 +808,7 @@ describe("JenkinsRoleBindingForm — Jenkins scope fields", () => {
     const user = userEvent.setup();
     renderWithProviders(<JenkinsRoleBindingForm />);
     await waitFor(() => {
-      expect(screen.getByText("Edit Jenkins Role Binding: my-jenkins-binding")).toBeInTheDocument();
+      expect(screen.getByText("Edit Jenkins role binding: my-jenkins-binding")).toBeInTheDocument();
     });
     await user.click(screen.getByRole("button", { name: "Save" }));
 

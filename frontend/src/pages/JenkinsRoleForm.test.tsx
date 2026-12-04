@@ -42,7 +42,7 @@ function getNameInput(): HTMLInputElement {
   return screen.getByText("Name").nextElementSibling as HTMLInputElement;
 }
 function getRoleTypeSelect(): HTMLSelectElement {
-  return screen.getByText("Role Type").nextElementSibling as HTMLSelectElement;
+  return screen.getByText("Role type").nextElementSibling as HTMLSelectElement;
 }
 function getDescriptionInput(): HTMLInputElement {
   return screen.getByText("Description").nextElementSibling as HTMLInputElement;
@@ -56,7 +56,7 @@ describe("JenkinsRoleForm — create mode", () => {
 
   it("renders create heading and all form fields", () => {
     renderWithProviders(<JenkinsRoleForm />);
-    expect(screen.getByText("Create Jenkins Role")).toBeInTheDocument();
+    expect(screen.getByText("Create Jenkins role")).toBeInTheDocument();
     expect(getNameInput()).toBeInTheDocument();
     expect(getRoleTypeSelect()).toBeInTheDocument();
     expect(screen.getByText("Permissions (one per line)")).toBeInTheDocument();
@@ -145,7 +145,7 @@ describe("JenkinsRoleForm — edit mode", () => {
   it("renders edit heading and pre-fills fields", async () => {
     renderWithProviders(<JenkinsRoleForm />);
     await waitFor(() => {
-      expect(screen.getByText("Edit Jenkins Role: jenkins-viewer")).toBeInTheDocument();
+      expect(screen.getByText("Edit Jenkins role: jenkins-viewer")).toBeInTheDocument();
     });
 
     const nameInput = getNameInput();
@@ -162,7 +162,7 @@ describe("JenkinsRoleForm — edit mode", () => {
   it("pre-fills permissions from existing data", async () => {
     renderWithProviders(<JenkinsRoleForm />);
     await waitFor(() => {
-      expect(screen.getByText("Edit Jenkins Role: jenkins-viewer")).toBeInTheDocument();
+      expect(screen.getByText("Edit Jenkins role: jenkins-viewer")).toBeInTheDocument();
     });
     const textarea = screen.getByText("Permissions (one per line)")
       .closest("div")!
@@ -176,7 +176,7 @@ describe("JenkinsRoleForm — edit mode", () => {
     renderWithProviders(<JenkinsRoleForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Edit Jenkins Role: jenkins-viewer")).toBeInTheDocument();
+      expect(screen.getByText("Edit Jenkins role: jenkins-viewer")).toBeInTheDocument();
     });
 
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -209,7 +209,7 @@ describe("JenkinsRoleForm — the version of the read", () => {
     renderWithProviders(<JenkinsRoleForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Edit Jenkins Role: jenkins-viewer")).toBeInTheDocument();
+      expect(screen.getByText("Edit Jenkins role: jenkins-viewer")).toBeInTheDocument();
     });
     await user.click(screen.getByRole("button", { name: "Save" }));
 
@@ -228,7 +228,7 @@ describe("JenkinsRoleForm — the version of the read", () => {
     renderWithProviders(<JenkinsRoleForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Edit Jenkins Role: jenkins-viewer")).toBeInTheDocument();
+      expect(screen.getByText("Edit Jenkins role: jenkins-viewer")).toBeInTheDocument();
     });
     await user.click(screen.getByRole("button", { name: "Save" }));
 
@@ -258,7 +258,7 @@ describe("JenkinsRoleForm — a federated copy", () => {
     renderWithProviders(<JenkinsRoleForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Jenkins Role: jenkins-viewer")).toBeInTheDocument();
+      expect(screen.getByText("Jenkins role: jenkins-viewer")).toBeInTheDocument();
     });
     expect(screen.getByRole("note")).toHaveTextContent(
       "This Jenkins role is a federated copy of VarroaRole alpha, zeta.",
@@ -284,7 +284,7 @@ describe("JenkinsRoleForm — a federated copy", () => {
     renderWithProviders(<JenkinsRoleForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Edit Jenkins Role: jenkins-viewer")).toBeInTheDocument();
+      expect(screen.getByText("Edit Jenkins role: jenkins-viewer")).toBeInTheDocument();
     });
     await user.click(screen.getByRole("button", { name: "Save" }));
 

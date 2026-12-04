@@ -23,12 +23,12 @@ export function validateTenantScope(tenants: TenantScope[] | undefined): string[
     else if (entry.name.includes("/")) errors.push(`The tenant name ${entry.name} must not hold "/".`);
     if (entry.jobs === undefined) continue;
     if (entry.jobs.length === 0) {
-      errors.push("An omitted jobs list covers every job. Add a pattern, or remove the list.");
+      errors.push("The jobs list is empty. Add a pattern, or remove the list to cover every job.");
     }
     for (const pattern of entry.jobs) {
       if (pattern.trim() === "") errors.push("A job pattern must not be empty.");
       else if (pattern.startsWith("/")) {
-        errors.push(`The pattern ${pattern} must not start with "/". A pattern is folder-relative.`);
+        errors.push(`The pattern ${pattern} must not start with "/".`);
       }
     }
   }
@@ -106,8 +106,8 @@ export default function TenantScopeEditor({
   return (
     <div className={styles.editor}>
       <p className={styles.hint}>
-        A tenant scope narrows a binding to one pipelines tenant. A job pattern is a Varroa rule. It
-        narrows what Varroa shows and what Varroa starts. It changes nothing inside Jenkins.
+        A tenant scope narrows the binding to one pipelines tenant. A job pattern limits what Varroa
+        shows and starts. It does not change Jenkins permissions.
       </p>
       {disabled && disabledReason && <p className={styles.disabledNote}>{disabledReason}</p>}
 

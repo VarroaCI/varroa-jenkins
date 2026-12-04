@@ -51,7 +51,7 @@ export function FederationStatusTable({ status }: { status?: FederationHolder })
       <div className={styles.title}>Hive federation</div>
       {entries.length === 0 ? (
         <p className={styles.none}>
-          No hive reports this binding. The core BFF writes one row for each hive cluster.
+          No hive reports this binding.
         </p>
       ) : (
         <div className={styles.scroll}>

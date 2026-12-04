@@ -29,7 +29,7 @@ interface LabelEntry {
 const JENKINS_ROLE_BINDING_CONFLICT_NOTE = "Another user or tool changed this Jenkins role binding after you opened it. Reload the page, then make the change again.";
 
 const MATCH_EXPRESSIONS_NOTE =
-  "The dashboard does not edit match expressions. A save keeps them. Use the API or kubectl to change them.";
+  "A save keeps these expressions. Change them with the API or kubectl.";
 
 type MatchExpression = NonNullable<
   NonNullable<VarroaRoleBindingScope["controllerSelector"]>["matchExpressions"]
@@ -251,11 +251,8 @@ export default function JenkinsRoleBindingForm() {
         <div>
           <div className={styles.pageTitle}>
             {readOnly
-              ? `Jenkins Role Binding: ${name}`
-              : isEdit ? `Edit Jenkins Role Binding: ${name}` : "Create Jenkins Role Binding"}
-          </div>
-          <div className={styles.pageDesc}>
-            Bind a JenkinsRole to subjects with optional controller and Jenkins scope
+              ? `Jenkins role binding: ${name}`
+              : isEdit ? `Edit Jenkins role binding: ${name}` : "Create Jenkins role binding"}
           </div>
         </div>
       </div>
@@ -316,12 +313,12 @@ export default function JenkinsRoleBindingForm() {
               </div>
             ))}
             <button type="button" className={styles.addBtn} onClick={addSubject}>
-              + Add Subject
+              + Add subject
             </button>
           </div>
 
           <div className={styles.formGroup}>
-            <label className={styles.formLabel}>Role Ref</label>
+            <label className={styles.formLabel}>Role</label>
             <select
               className={styles.formSelect}
               value={roleRef}
@@ -343,10 +340,10 @@ export default function JenkinsRoleBindingForm() {
             <button
               type="button"
               className={styles.scopeToggle}
+              aria-expanded={showScope}
               onClick={() => setScopeOpen(!scopeOpen)}
             >
-              {showScope ? "▼" : "▶"} Controller Scope{" "}
-              {readOnly ? "" : showScope ? "(click to collapse)" : "(click to expand)"}
+              {showScope ? "▼" : "▶"} Controller scope
             </button>
 
             {showScope && (
@@ -370,7 +367,7 @@ export default function JenkinsRoleBindingForm() {
 
                 <div className={styles.formGroup}>
                   <label className={styles.formLabel}>
-                    Controller Selector Labels
+                    Controller selector labels
                   </label>
                   {selectorLabels.map((label, idx) => (
                     <div key={idx} className={styles.labelRow}>
@@ -397,12 +394,12 @@ export default function JenkinsRoleBindingForm() {
                     </div>
                   ))}
                   <button type="button" className={styles.addBtn} onClick={addLabel}>
-                    + Add Label
+                    + Add label
                   </button>
                 </div>
                 {storedExpressions.length > 0 && (
                   <div className={styles.formGroup}>
-                    <div className={styles.formLabel}>Controller Selector Expressions</div>
+                    <div className={styles.formLabel}>Controller selector expressions</div>
                     <ul className={styles.exprList}>
                       {storedExpressions.map((req, idx) => (
                         <li key={idx}>{formatMatchExpression(req)}</li>
@@ -420,10 +417,10 @@ export default function JenkinsRoleBindingForm() {
             <button
               type="button"
               className={styles.scopeToggle}
+              aria-expanded={showJenkinsScope}
               onClick={() => setJenkinsScopeOpen(!jenkinsScopeOpen)}
             >
-              {showJenkinsScope ? "▼" : "▶"} Jenkins Scope{" "}
-              {readOnly ? "" : showJenkinsScope ? "(click to collapse)" : "(click to expand)"}
+              {showJenkinsScope ? "▼" : "▶"} Jenkins scope
             </button>
 
             {showJenkinsScope && (

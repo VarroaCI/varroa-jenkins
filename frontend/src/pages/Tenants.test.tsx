@@ -77,14 +77,14 @@ describe("Tenants", () => {
   it("shows create button for admin", async () => {
     renderWithProviders(<Tenants />);
     await waitFor(() => {
-      expect(screen.getByText("Create Tenant")).toBeInTheDocument();
+      expect(screen.getByText("Create tenant")).toBeInTheDocument();
     });
   });
 
   it("navigates to create form", async () => {
     renderWithProviders(<Tenants />);
     await waitFor(() => {
-      screen.getByText("Create Tenant").click();
+      screen.getByText("Create tenant").click();
     });
     expect(mockNavigate).toHaveBeenCalledWith("/access/tenants/create");
   });

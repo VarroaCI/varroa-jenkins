@@ -75,7 +75,7 @@ export default function Tenants() {
       <div className={styles.header}>
         <h1>Tenants</h1>
         {isAdmin && (
-          <Button onClick={() => navigate("/access/tenants/create")}>Create Tenant</Button>
+          <Button onClick={() => navigate("/access/tenants/create")}>Create tenant</Button>
         )}
       </div>
 

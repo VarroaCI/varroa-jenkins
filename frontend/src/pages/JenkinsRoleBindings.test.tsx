@@ -80,12 +80,9 @@ describe("JenkinsRoleBindings", () => {
     });
   });
 
-  it("renders page heading and description", async () => {
+  it("renders page heading", () => {
     renderWithProviders(<JenkinsRoleBindings />);
     expect(screen.getByText("Jenkins Role Bindings")).toBeInTheDocument();
-    await waitFor(() => {
-      expect(screen.getByText(/JenkinsRoleBinding/)).toBeInTheDocument();
-    });
   });
 
   it("renders table with name, role ref, subjects, and jenkins scope", async () => {
@@ -112,7 +109,7 @@ describe("JenkinsRoleBindings", () => {
     await waitFor(() => {
       expect(screen.getByText("jenkins-binding-folder")).toBeInTheDocument();
     });
-    await user.click(screen.getByText("＋ New Jenkins Binding"));
+    await user.click(screen.getByText("＋ New Jenkins role binding"));
     expect(mockNavigate).toHaveBeenCalledWith("/access/jenkins-role-bindings/create?cluster=core");
   });
 
@@ -173,7 +170,7 @@ describe("JenkinsRoleBindings", () => {
     });
 
     await user.click(screen.getAllByText("Delete")[0]);
-    expect(screen.getByText("Delete Jenkins Role Binding")).toBeInTheDocument();
+    expect(screen.getByText("Delete Jenkins role binding")).toBeInTheDocument();
 
     const cancelBtn = screen.getByRole("button", { name: "Cancel" });
     const confirmBtn = within(cancelBtn.parentElement!).getByText("Delete");
@@ -409,22 +406,22 @@ describe("JenkinsRoleBindings scope columns", () => {
     renderWithProviders(<JenkinsRoleBindings />);
     await screen.findByText("scope-pattern");
 
-    expect(cell("scope-pattern", "Jenkins Scope")!.textContent).toBe("Pattern: payments/.*-release");
-    expect(cell("scope-pattern", "Controller Scope")!.textContent).toBe("Cluster-wide");
-    expect(cell("scope-none", "Jenkins Scope")!.textContent).toBe("Global");
-    expect(cell("scope-subtree", "Jenkins Scope")!.textContent).toBe("Folder: payments (Subtree)");
-    expect(cell("scope-namespaces", "Controller Scope")!.textContent).toBe("ns:ns-a,ns-b");
-    expect(cell("scope-labels", "Controller Scope")!.textContent).toBe("sel:env=,tier=prod");
-    expect(cell("scope-expressions", "Controller Scope")!.textContent).toBe("Selector");
-    expect(cell("scope-tenants", "Controller Scope")!.textContent).toBe("—");
+    expect(cell("scope-pattern", "Jenkins scope")!.textContent).toBe("Pattern: payments/.*-release");
+    expect(cell("scope-pattern", "Controller scope")!.textContent).toBe("Cluster-wide");
+    expect(cell("scope-none", "Jenkins scope")!.textContent).toBe("Global");
+    expect(cell("scope-subtree", "Jenkins scope")!.textContent).toBe("Folder: payments (Subtree)");
+    expect(cell("scope-namespaces", "Controller scope")!.textContent).toBe("ns:ns-a,ns-b");
+    expect(cell("scope-labels", "Controller scope")!.textContent).toBe("sel:env=,tier=prod");
+    expect(cell("scope-expressions", "Controller scope")!.textContent).toBe("Selector");
+    expect(cell("scope-tenants", "Controller scope")!.textContent).toBe("—");
   });
 
-  it("names the Jenkins Scope and Controller Scope columns", async () => {
+  it("names the Jenkins scope and Controller scope columns", async () => {
     mockListJenkinsRoleBindings.mockResolvedValue({ items: [folderScopeBinding] });
     renderWithProviders(<JenkinsRoleBindings />);
     await screen.findByText("jenkins-binding-folder");
 
-    expect(screen.getByRole("columnheader", { name: "Jenkins Scope" })).toBeInTheDocument();
-    expect(screen.getByRole("columnheader", { name: "Controller Scope" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Jenkins scope" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Controller scope" })).toBeInTheDocument();
   });
 });

@@ -68,18 +68,18 @@ describe("RoleBindingForm — create mode", () => {
   it("renders create heading and form fields", async () => {
     renderWithProviders(<RoleBindingForm />);
     await waitFor(() => {
-      expect(screen.getByText("Create Role Binding")).toBeInTheDocument();
+      expect(screen.getByText("Create Varroa role binding")).toBeInTheDocument();
     });
     expect(getNameInput()).toBeInTheDocument();
     expect(screen.getByText("Subjects")).toBeInTheDocument();
-    expect(screen.getByText("Role Ref")).toBeInTheDocument();
+    expect(screen.getByText("Role")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
   });
 
   it("has name field editable and required", async () => {
     renderWithProviders(<RoleBindingForm />);
     await waitFor(() => {
-      expect(screen.getByText("Create Role Binding")).toBeInTheDocument();
+      expect(screen.getByText("Create Varroa role binding")).toBeInTheDocument();
     });
     const nameInput = getNameInput();
     expect(nameInput).not.toBeDisabled();
@@ -92,7 +92,7 @@ describe("RoleBindingForm — create mode", () => {
     renderWithProviders(<RoleBindingForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Create Role Binding")).toBeInTheDocument();
+      expect(screen.getByText("Create Varroa role binding")).toBeInTheDocument();
     });
 
     await user.type(getNameInput(), "new-binding");
@@ -120,7 +120,7 @@ describe("RoleBindingForm — create mode", () => {
     renderWithProviders(<RoleBindingForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Create Role Binding")).toBeInTheDocument();
+      expect(screen.getByText("Create Varroa role binding")).toBeInTheDocument();
     });
 
     await user.type(getNameInput(), "fail-binding");
@@ -141,7 +141,7 @@ describe("RoleBindingForm — create mode", () => {
     renderWithProviders(<RoleBindingForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Create Role Binding")).toBeInTheDocument();
+      expect(screen.getByText("Create Varroa role binding")).toBeInTheDocument();
     });
 
     await user.type(getNameInput(), "fail-binding");
@@ -161,7 +161,7 @@ describe("RoleBindingForm — create mode", () => {
     renderWithProviders(<RoleBindingForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Create Role Binding")).toBeInTheDocument();
+      expect(screen.getByText("Create Varroa role binding")).toBeInTheDocument();
     });
 
     await user.click(screen.getByRole("button", { name: "Cancel" }));
@@ -173,14 +173,14 @@ describe("RoleBindingForm — create mode", () => {
     renderWithProviders(<RoleBindingForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Create Role Binding")).toBeInTheDocument();
+      expect(screen.getByText("Create Varroa role binding")).toBeInTheDocument();
     });
 
     // One subject row by default
     expect(screen.getAllByPlaceholderText("Subject name").length).toBe(1);
 
     // Add another subject
-    await user.click(screen.getByText("+ Add Subject"));
+    await user.click(screen.getByText("+ Add subject"));
     expect(screen.getAllByPlaceholderText("Subject name").length).toBe(2);
 
     // Remove the first subject row
@@ -195,7 +195,7 @@ describe("RoleBindingForm — create mode", () => {
     renderWithProviders(<RoleBindingForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Create Role Binding")).toBeInTheDocument();
+      expect(screen.getByText("Create Varroa role binding")).toBeInTheDocument();
     });
 
     // Scope is collapsed by default
@@ -206,7 +206,7 @@ describe("RoleBindingForm — create mode", () => {
     expect(screen.getByPlaceholderText("namespace-a, namespace-b")).toBeInTheDocument();
 
     // Add a label
-    await user.click(screen.getByText("+ Add Label"));
+    await user.click(screen.getByText("+ Add label"));
     const labelKeys = screen.getAllByPlaceholderText("Key");
     expect(labelKeys.length).toBe(1);
     await user.type(labelKeys[0], "env");
@@ -234,7 +234,7 @@ describe("RoleBindingForm — the version of the read", () => {
     renderWithProviders(<RoleBindingForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Edit Role Binding: my-binding")).toBeInTheDocument();
+      expect(screen.getByText("Edit Varroa role binding: my-binding")).toBeInTheDocument();
     });
     await user.click(screen.getByRole("button", { name: "Save" }));
 
@@ -260,7 +260,7 @@ describe("RoleBindingForm — the version of the read", () => {
     renderWithProviders(<RoleBindingForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Edit Role Binding: my-binding")).toBeInTheDocument();
+      expect(screen.getByText("Edit Varroa role binding: my-binding")).toBeInTheDocument();
     });
     await user.click(screen.getByRole("button", { name: "Save" }));
 
@@ -282,7 +282,7 @@ describe("RoleBindingForm — edit mode", () => {
   it("renders edit heading and pre-fills fields", async () => {
     renderWithProviders(<RoleBindingForm />);
     await waitFor(() => {
-      expect(screen.getByText("Edit Role Binding: my-binding")).toBeInTheDocument();
+      expect(screen.getByText("Edit Varroa role binding: my-binding")).toBeInTheDocument();
     });
 
     const nameInput = getNameInput();
@@ -302,7 +302,7 @@ describe("RoleBindingForm — edit mode", () => {
     renderWithProviders(<RoleBindingForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Edit Role Binding: my-binding")).toBeInTheDocument();
+      expect(screen.getByText("Edit Varroa role binding: my-binding")).toBeInTheDocument();
     });
 
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -322,7 +322,7 @@ describe("RoleBindingForm — edit mode", () => {
     renderWithProviders(<RoleBindingForm />);
 
     await waitFor(() => {
-      expect(screen.getByText("Edit Role Binding: my-binding")).toBeInTheDocument();
+      expect(screen.getByText("Edit Varroa role binding: my-binding")).toBeInTheDocument();
     });
 
     // Expand scope section
@@ -352,7 +352,7 @@ describe("RoleBindingForm — the tenants dimension", () => {
     const user = userEvent.setup();
     renderWithProviders(<RoleBindingForm />);
     await waitFor(() => {
-      expect(screen.getByText("Edit Role Binding: my-binding")).toBeInTheDocument();
+      expect(screen.getByText("Edit Varroa role binding: my-binding")).toBeInTheDocument();
     });
 
     await user.click(screen.getByText(/Scope/));
@@ -380,7 +380,7 @@ describe("RoleBindingForm — the tenants dimension", () => {
     const user = userEvent.setup();
     renderWithProviders(<RoleBindingForm />);
     await waitFor(() => {
-      expect(screen.getByText("Edit Role Binding: my-binding")).toBeInTheDocument();
+      expect(screen.getByText("Edit Varroa role binding: my-binding")).toBeInTheDocument();
     });
 
     await user.type(screen.getAllByPlaceholderText("Subject name")[0], "-2");
@@ -410,7 +410,7 @@ describe("RoleBindingForm — the tenants dimension", () => {
     const user = userEvent.setup();
     renderWithProviders(<RoleBindingForm />);
     await waitFor(() => {
-      expect(screen.getByText("Edit Role Binding: my-binding")).toBeInTheDocument();
+      expect(screen.getByText("Edit Varroa role binding: my-binding")).toBeInTheDocument();
     });
 
     await user.selectOptions(screen.getAllByRole("combobox")[1], "varroa:viewer");
@@ -485,7 +485,7 @@ describe("RoleBindingForm — controller selector match expressions", () => {
     );
     renderWithProviders(<RoleBindingForm />);
     await waitFor(() => {
-      expect(screen.getByText("Edit Role Binding: my-binding")).toBeInTheDocument();
+      expect(screen.getByText("Edit Varroa role binding: my-binding")).toBeInTheDocument();
     });
     return userEvent.setup();
   }
@@ -500,10 +500,10 @@ describe("RoleBindingForm — controller selector match expressions", () => {
       },
     });
     await user.click(screen.getByText(/Scope/));
-    expect(screen.getByText("Controller Selector Expressions")).toBeInTheDocument();
+    expect(screen.getByText("Controller selector expressions")).toBeInTheDocument();
     expect(screen.getByText("tier In (gold, silver)")).toBeInTheDocument();
     expect(screen.getByText("env Exists")).toBeInTheDocument();
-    expect(screen.getByText(/The dashboard does not edit match expressions/)).toBeInTheDocument();
+    expect(screen.getByText(/A save keeps these expressions/)).toBeInTheDocument();
     expect(screen.getByText(/The stored selector expressions still narrow this binding/)).toBeInTheDocument();
     expect(screen.queryByDisplayValue(/gold/)).not.toBeInTheDocument();
   });
@@ -514,7 +514,7 @@ describe("RoleBindingForm — controller selector match expressions", () => {
       controllerSelector: { matchLabels: { tenant: "frontend" } },
     });
     await user.click(screen.getByText(/Scope/));
-    expect(screen.queryByText("Controller Selector Expressions")).not.toBeInTheDocument();
+    expect(screen.queryByText("Controller selector expressions")).not.toBeInTheDocument();
     expect(screen.getByText("Leave empty for cluster-wide scope.")).toBeInTheDocument();
   });
 
@@ -584,7 +584,7 @@ describe("RoleBindingForm — a stored scope that names no part", () => {
     );
     renderWithProviders(<RoleBindingForm />);
     await waitFor(() => {
-      expect(screen.getByText("Edit Role Binding: my-binding")).toBeInTheDocument();
+      expect(screen.getByText("Edit Varroa role binding: my-binding")).toBeInTheDocument();
     });
     return userEvent.setup();
   }

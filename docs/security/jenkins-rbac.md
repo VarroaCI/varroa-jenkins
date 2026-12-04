@@ -197,7 +197,7 @@ When no owner of the earlier copy exists on the core, no status changes. The
 BFF log shows `rbac federation warning` with the text
 `cluster <name>: delete orphaned JenkinsRoleBinding <copy>`.
 
-The dashboard Role Bindings page shows a count of hives per state. The edit
+The dashboard Varroa Role Bindings page shows a count of hives per state. The edit
 page of a binding shows one row per hive. The MCP `get_varroa_role_binding`
 tool returns the status, and `list_varroa_role_bindings` returns the
 `hivesFederated`, `hivesSkipped`, and `hivesFailed` counts.
@@ -241,7 +241,7 @@ When the `VarroaRole` is deleted, no status changes. The BFF log shows
 `rbac federation warning` with the text
 `cluster <name>: delete orphaned JenkinsRole <copy>`.
 
-The dashboard Roles page shows a count of failed hives next to a role with
+The dashboard Varroa Roles page shows a count of failed hives next to a role with
 entries.
 
 ## Change a Jenkins role or binding through the API

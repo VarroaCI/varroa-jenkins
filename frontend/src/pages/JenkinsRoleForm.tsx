@@ -101,9 +101,8 @@ export default function JenkinsRoleForm() {
       <div className={styles.pageHead}>
         <div>
           <div className={styles.pageTitle}>
-            {readOnly ? `Jenkins Role: ${name}` : isEdit ? `Edit Jenkins Role: ${name}` : "Create Jenkins Role"}
+            {readOnly ? `Jenkins role: ${name}` : isEdit ? `Edit Jenkins role: ${name}` : "Create Jenkins role"}
           </div>
-          <div className={styles.pageDesc}>Define a pure Jenkins permission set (Global, Item, or Agent)</div>
         </div>
       </div>
 
@@ -135,7 +134,7 @@ export default function JenkinsRoleForm() {
             </div>
 
             <div className={styles.formGroup}>
-              <label className={styles.formLabel}>Role Type</label>
+              <label className={styles.formLabel}>Role type</label>
               <select
                 className={styles.formSelect}
                 value={roleType}

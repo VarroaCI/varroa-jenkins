@@ -64,13 +64,10 @@ export default function Roles() {
     <div className={styles.page}>
       <div className={styles.pageHead}>
         <div>
-          <div className={styles.pageTitle}>Roles</div>
-          <div className={styles.pageDesc}>
-            Each role is a <span className={styles.mono}>varroa.dev/v1alpha1 · VarroaRole</span> resource
-          </div>
+          <div className={styles.pageTitle}>Varroa Roles</div>
         </div>
         {canDoGlobal(permissions, "roles", "create") && (
-          <Button variant="primary" onClick={() => navigate("/access/roles/create")}>＋ New Role</Button>
+          <Button variant="primary" onClick={() => navigate("/access/roles/create")}>＋ New role</Button>
         )}
       </div>
 
@@ -160,10 +157,9 @@ export default function Roles() {
       {deleteTarget && (
         <div className={styles.overlay} onClick={() => setDeleteTarget(null)}>
           <div className={styles.dialog} onClick={(e) => e.stopPropagation()}>
-            <div className={styles.dialogTitle}>Delete Role</div>
+            <div className={styles.dialogTitle}>Delete role</div>
             <p className={styles.dialogBody}>
-              Are you sure you want to delete <b>{deleteTarget}</b>?
-              This action cannot be undone.
+              Delete <b>{deleteTarget}</b>? This cannot be undone.
             </p>
             <div className={styles.dialogActions}>
               <Button onClick={() => setDeleteTarget(null)}>Cancel</Button>

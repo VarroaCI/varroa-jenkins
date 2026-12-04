@@ -488,8 +488,7 @@ export default function TenantForm() {
     <div className={styles.page}>
       <div className={styles.pageHead}>
         <div>
-          <h1 className={styles.pageTitle}>{isEdit ? "Edit Tenant" : "Create Tenant"}</h1>
-          <p className={styles.pageDesc}>Define the namespaces, role, and pipelines tenant of a tenant</p>
+          <h1 className={styles.pageTitle}>{isEdit ? "Edit tenant" : "Create tenant"}</h1>
         </div>
       </div>
 
@@ -515,7 +514,7 @@ export default function TenantForm() {
         )}
 
         <div className={styles.field}>
-          <label>Display Name</label>
+          <label>Display name</label>
           <input
             type="text"
             value={form.displayName}
@@ -683,7 +682,6 @@ export default function TenantForm() {
                     </option>
                   ))}
               </select>
-              <div className={styles.hint}>Chosen from this tenant's own namespaces.</div>
             </div>
 
             <div className={styles.field}>
@@ -710,7 +708,6 @@ export default function TenantForm() {
                   ))}
                 </select>
               </div>
-              <div className={styles.hint}>Choosing a bundle records its namespace explicitly.</div>
             </div>
 
             <div className={styles.field}>
@@ -912,10 +909,7 @@ export default function TenantForm() {
                   + Add export
                 </button>
               </div>
-              <div className={styles.hint}>
-                Grants of this tenant's jobs and locks to other tenants. An absent list exports
-                nothing.
-              </div>
+              <div className={styles.hint}>An absent list exports nothing.</div>
             </div>
           </div>
         )}
