@@ -197,8 +197,8 @@ The operator runs at most four of these writes at once on each replica. When all
 operator drops the write and logs it at `Info`. The status then stays `pending`.
 
 The write can race the retry. If the retry's own `pending` status lands first, the `error` write can
-land after it. The context then shows `error` until the retry build completes. The retry build then
-writes its own end state, which replaces the `error`.
+land after it. The context then shows `error` until the next status that the retry build writes. The
+retry build writes at its start, at its checkout, and at its completion.
 
 ## Dropped branch jobs
 
@@ -224,6 +224,8 @@ That link must also start with the location URL of the build's cell.
 
 The credential, link, rate-limit, and four-write rules of [Interrupted builds](#interrupted-builds) apply.
 The result write does not accept the door of another cell.
+
+The recorder can also end the build of a dropped branch job, for example after a cell loss. The end of an interrupted build never changes a status that links to the job. The queued status then stays `pending` on that commit. A new commit on the branch gets its own status, and the old commit keeps the queued status.
 
 ## Pull-request revision
 
