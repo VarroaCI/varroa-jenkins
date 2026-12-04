@@ -35,7 +35,7 @@ jcascMergeStrategy: errorOnConflict
 | `id`, `version`, `apiVersion` | Required; `apiVersion` is `1` or `2` |
 | `jcasc` | One or more JCasC files |
 | `plugins`, `items`, `rbac`, `variables` | Optional file lists |
-| `jcascMergeStrategy` | `errorOnConflict` or `override` |
+| `jcascMergeStrategy` | `errorOnConflict` (default) or `override`. `errorOnConflict` rejects a key that two `jcasc` files set to different values. |
 
 Item removal does not come from `bundle.yaml`. See [Control removal](items.md#control-removal).
 Varroa ignores any top-level `bundle.yaml` key that it does not declare, such as `itemRemoveStrategy` or `rbacRemoveStrategy`.

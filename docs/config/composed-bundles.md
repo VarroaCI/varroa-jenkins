@@ -29,8 +29,12 @@ spec:
 ```
 
 Each input sets exactly one of `itemRef`, `gitSource`, or `ociSource`. Inputs
-merge from top to bottom. `errorOnConflict` rejects conflicting scalar JCasC
-values. `override` lets a later input replace an earlier value.
+merge from top to bottom. Two JCasC maps under one key merge key by key.
+`errorOnConflict` rejects a key that two inputs set to different values. An
+equal value is not a conflict, and the bundle keeps one copy. A list is one
+value: two lists are equal only with the same items in the same order.
+`override` lets a later input replace an earlier value, and a later list
+replaces an earlier list.
 
 The `update_composed_bundle` MCP tool accepts `inputs` and replaces the whole
 list in the order given, the same way a REST `PUT` does. Omit the argument to

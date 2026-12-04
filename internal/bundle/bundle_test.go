@@ -3,10 +3,12 @@ package bundle
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"go.opentelemetry.io/otel/metric/noop"
+	"gopkg.in/yaml.v3"
 )
 
 func TestParseManifestValid(t *testing.T) {
@@ -218,6 +220,96 @@ func TestMergeJcascErrorOnConflict(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for duplicate key")
 	}
+}
+
+func TestMergeMapsErrorOnConflict(t *testing.T) {
+	cases := []struct {
+		name    string
+		dst     string
+		src     string
+		wantErr string // empty means the merge succeeds and dst does not change
+	}{
+		{"equal scalar",
+			"unclassified:\n  varroaTheme:\n    enabled: true\n",
+			"unclassified:\n  varroaTheme:\n    enabled: true\n", ""},
+		{"equal string in another spelling",
+			"jenkins:\n  systemMessage: hello\n",
+			"jenkins:\n  systemMessage: \"hello\"\n", ""},
+		{"equal list",
+			"jenkins:\n  tags: [a, b]\n",
+			"jenkins:\n  tags: [a, b]\n", ""},
+		{"equal list of maps",
+			"jenkins:\n  clouds:\n    - kubernetes:\n        name: k8s\n        namespace: ci\n",
+			"jenkins:\n  clouds:\n    - kubernetes:\n        namespace: ci\n        name: k8s\n", ""},
+		{"different scalar",
+			"unclassified:\n  varroaTheme:\n    enabled: true\n",
+			"unclassified:\n  varroaTheme:\n    enabled: false\n",
+			`unclassified: varroaTheme: key "enabled" has different values`},
+		{"list in another order",
+			"jenkins:\n  tags: [a, b]\n",
+			"jenkins:\n  tags: [b, a]\n",
+			`jenkins: key "tags" has different values`},
+		{"list that is a subset",
+			"jenkins:\n  tags: [a]\n",
+			"jenkins:\n  tags: [a, b]\n",
+			`jenkins: key "tags" has different values`},
+		{"string and bool",
+			"unclassified:\n  varroaTheme:\n    enabled: \"true\"\n",
+			"unclassified:\n  varroaTheme:\n    enabled: true\n",
+			`key "enabled" has different values`},
+		{"map and scalar",
+			"unclassified:\n  varroaTheme:\n    enabled: true\n",
+			"unclassified:\n  varroaTheme: disabled\n",
+			`key "varroaTheme" has different values`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dst := parseYAMLMap(t, tc.dst)
+			src := parseYAMLMap(t, tc.src)
+			err := mergeMaps(dst, src, "errorOnConflict")
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("mergeMaps: %v", err)
+				}
+				if want := parseYAMLMap(t, tc.dst); !reflect.DeepEqual(dst, want) {
+					t.Errorf("merged = %v, want %v (one copy of each value)", dst, want)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("mergeMaps succeeded, want error containing %q", tc.wantErr)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("error = %q, want it to contain %q", err.Error(), tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestMergeJcascEqualValuesAcrossFiles(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "base.yaml", "jenkins:\n  systemMessage: hello\nunclassified:\n  varroaTheme:\n    enabled: true\n")
+	writeFile(t, dir, "theme.yaml", "unclassified:\n  varroaTheme:\n    enabled: true\n")
+
+	result, err := mergeJcasc(dir, []string{"base.yaml", "theme.yaml"}, "errorOnConflict")
+	if err != nil {
+		t.Fatalf("mergeJcasc: %v", err)
+	}
+	if got := strings.Count(result, "enabled: true"); got != 1 {
+		t.Errorf("enabled: true appears %d times, want 1:\n%s", got, result)
+	}
+	if !strings.Contains(result, "systemMessage: hello") {
+		t.Errorf("base key is missing:\n%s", result)
+	}
+}
+
+func parseYAMLMap(t *testing.T, s string) map[string]any {
+	t.Helper()
+	var m map[string]any
+	if err := yaml.Unmarshal([]byte(s), &m); err != nil {
+		t.Fatalf("parse %q: %v", s, err)
+	}
+	return m
 }
 
 func TestMergeJenkinsYAML_OverlayOverridesKey(t *testing.T) {
