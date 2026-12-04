@@ -644,12 +644,6 @@ export function deleteVersionProfile(cluster: string, name: string): Promise<voi
   return bffFetch<void>(`/clusters/${enc(cluster)}/version-profiles/${encodeURIComponent(name)}`, { method: "DELETE" });
 }
 
-export function parsePreflightChecks(err: unknown): PreflightCheck[] | null {
-  if (!err || typeof err !== "object" || !("body" in err) || !err.body || typeof err.body !== "object") return null;
-  const checks = "checks" in err.body ? err.body.checks : undefined;
-  return Array.isArray(checks) ? checks as PreflightCheck[] : null;
-}
-
 // ---- API Keys ----
 
 export function createApiKey(expiresIn?: string, name?: string): Promise<{ token: string; warning: string }> {

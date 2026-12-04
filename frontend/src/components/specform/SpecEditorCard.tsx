@@ -8,6 +8,9 @@ import { DiffView, OVERLAY_RESOURCES } from "../OverlayEditor";
 import { useToast } from "../Toast";
 import ConflictDialog from "../ConflictDialog";
 import { ApiError } from "../../hooks/useApi";
+import { refusalText } from "../../lib/preflightRefusal";
+import { useRefusalChecks } from "../../hooks/useRefusalChecks";
+import { PreflightCheckList } from "../PreflightCheckList";
 import { useOpenAPISchema, getPodOverridesSchema } from "../../api/openapiSchema";
 import {
   updateController,
@@ -263,13 +266,6 @@ function applyPatchToObject(
   return out;
 }
 
-// The text shown for a failed save or preview. A server rejection carries the
-// reason in its body, so that text wins over the fixed status copy in `message`.
-function serverFailureMessage(e: unknown): string {
-  if (e instanceof ApiError) return e.serverMessage || e.message;
-  return e instanceof Error ? e.message : "unknown error";
-}
-
 // The curated tier's draft is the spec minus fields owned by dedicated cards or
 // YAML tiers (podOverrides, resourceOverlay). It must NOT include them: diffing the full spec would let a field
 // RJSF happens not to render (or an excluded one) fall out of the draft and be
@@ -391,6 +387,7 @@ export default function SpecEditorCard({
   // The last non-conflict save failure. It shows the server's own message and
   // clears on the next save attempt, identity change, or Reload.
   const [saveError, setSaveError] = useState<string | null>(null);
+  const refusal = useRefusalChecks(`${cluster}/${ns}/${name}`);
 
   // ── Tier 3: resource overlay texts ──
   const [statefulSet, setStatefulSet] = useState(() => initialOverlay?.statefulSet ?? "");
@@ -665,7 +662,7 @@ export default function SpecEditorCard({
           if (e instanceof ApiError && e.status === 403) {
             setForbidden(true);
           } else {
-            setPreviewError(serverFailureMessage(e));
+            setPreviewError(refusalText(e));
           }
         })
         .finally(() => {
@@ -691,6 +688,7 @@ export default function SpecEditorCard({
   ) => {
     setSaving(true);
     setSaveError(null);
+    refusal.clear();
     try {
       pendingPatch.current = patch;
       pendingVersions.current = savedVersions;
@@ -727,7 +725,8 @@ export default function SpecEditorCard({
       } else {
         // Non-conflict failure: baseline and every draft stay unchanged. The
         // banner names the server's reason; the drafts stay in the form.
-        setSaveError(serverFailureMessage(e));
+        refusal.record(e);
+        setSaveError(refusalText(e));
       }
     } finally {
       setSaving(false);
@@ -811,6 +810,7 @@ export default function SpecEditorCard({
 
   const handleSave = () => {
     setSaveError(null);
+    refusal.clear();
     void doSave(false);
   };
 
@@ -833,6 +833,7 @@ export default function SpecEditorCard({
     setShowConflict(false);
     setConflicts([]);
     setSaveError(null);
+    refusal.clear();
     const fresh = qc.getQueryData<{ spec?: ControllerSpec }>([
       "controller",
       cluster,
@@ -978,6 +979,7 @@ export default function SpecEditorCard({
                 Save failed: {saveError} Your edits are kept.
               </div>
             )}
+            <PreflightCheckList checks={refusal.checks} />
             {invalidYamlTiers.length > 0 && (
               <div className={styles.errorBanner}>
                 Cannot save: invalid YAML in {invalidYamlTiers.join(", ")}. Fix

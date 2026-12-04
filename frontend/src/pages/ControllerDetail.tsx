@@ -11,8 +11,11 @@ import { ApiError, bffFetch } from "../hooks/useApi";
 import { ForbiddenPage, GenericErrorPage, NotFoundPage } from "../components/RecoveryState";
 import { useComposedBundles } from "../hooks/useCatalog";
 import { useToast } from "../components/Toast";
-import { BFF_BASE, updateController, ControllerConflictError, approveRestart, pendingChangeChanged, reprovisionController, restartController, setPowerState, hibernateController, wakeController, approveDeletion, getProvisioningConfig, getVersionProfiles, parsePreflightChecks } from "../api/client";
+import { BFF_BASE, updateController, ControllerConflictError, approveRestart, pendingChangeChanged, reprovisionController, restartController, setPowerState, hibernateController, wakeController, approveDeletion, getProvisioningConfig, getVersionProfiles } from "../api/client";
 import VersionPicker from "../components/VersionPicker";
+import { PreflightCheckList } from "../components/PreflightCheckList";
+import { refusalText } from "../lib/preflightRefusal";
+import { useRefusalChecks } from "../hooks/useRefusalChecks";
 import { overlayJenkinsImage } from "../lib/overlay";
 import { upgradeInfo, versionsDiffer } from "../lib/versionCatalog";
 import { pluginDiff } from "../lib/pluginDiff";
@@ -31,7 +34,6 @@ import { canDoInNamespace } from "../hooks/usePermissions";
 import type {
   ReconciliationPolicy,
   ReconciliationMode,
-  PreflightCheck,
   ProbeSpec,
   ProbesSpec,
   HibernationSpec,
@@ -251,6 +253,14 @@ function ProbePanel({
   );
 }
 
+// ControllerDetailRoute remounts the page for each controller. React Router
+// reuses one element when only the params change, so a page-local state (an
+// open power confirm, a picked version) would carry over to the next controller.
+export function ControllerDetailRoute() {
+  const { cluster = "", namespace = "", name = "" } = useParams();
+  return <ControllerDetail key={`${cluster}/${namespace}/${name}`} />;
+}
+
 export default function ControllerDetail() {
   const { cluster = "", namespace = "", name = "" } = useParams();
   const { data: ctrl, isLoading, error } = useController(cluster, namespace, name);
@@ -328,10 +338,16 @@ export default function ControllerDetail() {
     onError: (e) => toast(`Restart failed: ${e instanceof Error ? e.message : "unknown"}`),
   });
 
+  const controllerScope = `${cluster}/${namespace}/${name}`;
+  const powerRefusal = useRefusalChecks(controllerScope);
   const power = useMutation({
     mutationFn: (state: "Running" | "Stopped") => setPowerState(cluster, name, namespace, state),
+    onMutate: () => { powerRefusal.clear(); return controllerScope; },
     onSuccess: () => { toast("Power state updated"); invalidateAll(); },
-    onError: (e) => toast(`Power state change failed: ${e instanceof Error ? e.message : "unknown"}`),
+    onError: (e, _state, at) => {
+      powerRefusal.record(e, at);
+      toast(`Power state change failed: ${refusalText(e)}`);
+    },
   });
 
   const hibernate = useMutation({
@@ -441,6 +457,16 @@ export default function ControllerDetail() {
         wake={wake}
         phaseChangeTs={phaseChangeTs}
       />
+
+      {powerRefusal.checks.length > 0 && (
+        <div className={styles.versionBannerBlocked} role="alert">
+          <div className={styles.pendingIcon}>⛔</div>
+          <div className={styles.pendingBody}>
+            <div className={styles.pendingTitle}>Preflight checks refused the power state change.</div>
+            <PreflightCheckList checks={powerRefusal.checks} />
+          </div>
+        </div>
+      )}
 
       <VersionRollBanner versionStatus={ctrl.versionStatus} />
       <ReconcileBlockedBanner reconcileBlocked={ctrl.reconcileBlocked} />
@@ -888,6 +914,8 @@ function BundleCard({ ctrl, canUpdate }: { ctrl: NonNullable<ReturnType<typeof u
 
   const [showSelector, setShowSelector] = useState(false);
   const [selectedBundle, setSelectedBundle] = useState<string | null>(null);
+  const scope = `${cluster}/${ns}/${name}|${selectedBundle ?? ""}`;
+  const refusal = useRefusalChecks(scope);
 
   // Display identity comes from effectiveBundle, which is already namespace-
   // qualified. Using the controller's own namespace treated an explicit
@@ -925,7 +953,10 @@ function BundleCard({ ctrl, canUpdate }: { ctrl: NonNullable<ReturnType<typeof u
     qc.invalidateQueries({ queryKey: ["composed-bundles", cluster, ns] });
   };
 
-  const feedback = (ok: string) => ({
+  // feedback is generic over the mutation variables: the attach sends a name,
+  // the detach sends none.
+  const feedback = <V,>(ok: string) => ({
+    onMutate: () => { refusal.clear(); return scope; },
     onSuccess: (data: ControllerDetail) => {
       invalidate();
       // A detach sends composedBundleRef: null — an explicit removal that can
@@ -935,19 +966,22 @@ function BundleCard({ ctrl, canUpdate }: { ctrl: NonNullable<ReturnType<typeof u
       setShowSelector(false);
       setSelectedBundle(null);
     },
-    onError: (e: Error) => toast(`Failed: ${e.message}`),
+    onError: (e: Error, _vars: V, at: string | undefined) => {
+      refusal.record(e, at);
+      toast(`Failed: ${refusalText(e)}`);
+    },
   });
 
   const attachMutation = useMutation({
     mutationFn: (bundleName: string) =>
       updateController(cluster, name, ns, { spec: { composedBundleRef: { name: bundleName } } }),
-    ...feedback("Bundle attached"),
+    ...feedback<string>("Bundle attached"),
   });
 
   const detachMutation = useMutation({
     mutationFn: () =>
       updateController(cluster, name, ns, { spec: { composedBundleRef: null } }),
-    ...feedback("Bundle detached"),
+    ...feedback<void>("Bundle detached"),
   });
 
   // Attach and Change are the same PATCH (set composedBundleRef to the picked
@@ -991,6 +1025,8 @@ function BundleCard({ ctrl, canUpdate }: { ctrl: NonNullable<ReturnType<typeof u
               ))}
             </div>
           )}
+
+          <PreflightCheckList checks={refusal.checks} />
 
           {showSelector ? (
             <div className={styles.bundleSelectArea}>
@@ -1083,6 +1119,8 @@ function BundleCard({ ctrl, canUpdate }: { ctrl: NonNullable<ReturnType<typeof u
             }
             return null;
           })()}
+
+          <PreflightCheckList checks={refusal.checks} />
 
           <Button
             size="sm"
@@ -1658,35 +1696,34 @@ export function VersionCard({ ctrl, canUpdate }: { ctrl: NonNullable<ReturnType<
   });
 
   const [target, setTarget] = useState(ctrl.version || "");
-  const [failedChecks, setFailedChecks] = useState<PreflightCheck[]>([]);
   const [conflicts, setConflicts] = useState<import("../api/client").ConflictInfo[]>([]);
   const [showConflict, setShowConflict] = useState(false);
+  // The refusal of a version apply belongs to the version that was sent.
+  const scopeFor = (v: string) => `${cluster}/${ns}/${name}@${v}`;
+  const refusal = useRefusalChecks(scopeFor(target));
 
   const inertImg = overlayJenkinsImage(ctrl.resourceOverlay?.statefulSet);
   const inert = !!inertImg;
 
   const apply = useMutation({
-    mutationFn: (force: boolean) => updateController(cluster, name, ns, { spec: { version: target } }, { force }),
-    onSuccess: () => {
-      setFailedChecks([]);
+    mutationFn: ({ force, version }: { force: boolean; version: string }) =>
+      updateController(cluster, name, ns, { spec: { version } }, { force }),
+    onMutate: () => { refusal.clear(); },
+    onSuccess: (_d, { version }) => {
       setConflicts([]);
       setShowConflict(false);
       qc.invalidateQueries({ queryKey: ["controller", cluster, ns, name] });
       qc.invalidateQueries({ queryKey: ["controllers"] });
-      toast(`Version change to ${target} applied`);
+      toast(`Version change to ${version} applied`);
     },
-    onError: (e: Error) => {
+    onError: (e: Error, { version }) => {
       if (e instanceof ControllerConflictError) {
         setConflicts(e.conflicts);
         setShowConflict(true);
         return;
       }
-      const checks = parsePreflightChecks(e);
-      if (checks) {
-        setFailedChecks(checks.filter((c) => c.status === "fail"));
-      } else {
-        toast(`Failed: ${e instanceof Error ? e.message : "unknown"}`);
-      }
+      refusal.record(e, scopeFor(version));
+      toast(`Failed: ${refusalText(e)}`);
     },
   });
 
@@ -1772,7 +1809,7 @@ export function VersionCard({ ctrl, canUpdate }: { ctrl: NonNullable<ReturnType<
           <VersionPicker
             versions={versions}
             value={target}
-            onChange={setTarget}
+            onChange={(v) => { setTarget(v); refusal.clear(); }}
             disabled={inert}
             upgradePendingNote={upgradePendingNote}
           />
@@ -1812,22 +1849,14 @@ export function VersionCard({ ctrl, canUpdate }: { ctrl: NonNullable<ReturnType<
           </>
         )}
 
-        {failedChecks.length > 0 && (
-          <div className={styles.versionChecks}>
-            {failedChecks.map((c, i) => (
-              <div key={i} className={styles.versionCheckFail}>
-                ✕ {c.message}
-              </div>
-            ))}
-          </div>
-        )}
+        <PreflightCheckList checks={refusal.checks} />
 
         {upd && <div className={styles.versionActions}>
           <Button
             size="sm"
             variant="primary"
             disabled={!changed || inert || apply.isPending}
-            onClick={() => apply.mutate(false)}
+            onClick={() => apply.mutate({ force: false, version: target })}
           >
             {apply.isPending ? "Applying…" : "Apply version"}
           </Button>
@@ -1842,7 +1871,7 @@ export function VersionCard({ ctrl, canUpdate }: { ctrl: NonNullable<ReturnType<
         setConflicts([]);
         qc.invalidateQueries({ queryKey: ["controller", cluster, ns, name] });
       }}
-      onOverride={() => apply.mutate(true)}
+      onOverride={() => apply.mutate({ force: true, version: target })}
     />
     </>
   );
@@ -1869,8 +1898,10 @@ function ProbesCard({
   const [saving, setSaving] = useState(false);
   const [conflicts, setConflicts] = useState<import("../api/client").ConflictInfo[]>([]);
   const [showConflict, setShowConflict] = useState(false);
+  const refusal = useRefusalChecks(`${cluster}/${ns}/${name}`);
 
   const handleSave = async (force = false) => {
+    refusal.clear();
     setSaving(true);
     try {
       const probes = buildProbesSpec(forms);
@@ -1888,7 +1919,8 @@ function ProbesCard({
         setConflicts(e.conflicts);
         setShowConflict(true);
       } else {
-        toast(`Failed: ${e instanceof Error ? e.message : "unknown"}`);
+        refusal.record(e);
+        toast(`Failed: ${refusalText(e)}`);
       }
     }
     setSaving(false);
@@ -1931,6 +1963,7 @@ function ProbesCard({
         ))}
       </details>
       {canUpdate && <div style={{ marginTop: 10 }}>
+        <PreflightCheckList checks={refusal.checks} />
         <Button size="sm" variant="primary" disabled={saving} onClick={() => handleSave()}>
           {saving ? "Saving..." : "Save probes"}
         </Button>
@@ -1980,6 +2013,7 @@ function HibernationCard({
   const [saving, setSaving] = useState(false);
   const [conflicts, setConflicts] = useState<import("../api/client").ConflictInfo[]>([]);
   const [showConflict, setShowConflict] = useState(false);
+  const refusal = useRefusalChecks(`${cluster}/${ns}/${name}`);
 
   // Version-based dirty check, mirroring SpecEditorCard's per-tier
   // draftVersion (a tier is dirty iff its version > 0): any edit bumps it,
@@ -2066,6 +2100,7 @@ function HibernationCard({
       return;
     }
 
+    refusal.clear();
     setSaving(true);
     try {
       const patch: Record<string, unknown> = { spec: { hibernation } };
@@ -2090,7 +2125,8 @@ function HibernationCard({
         setConflicts(e.conflicts);
         setShowConflict(true);
       } else {
-        toast(`Failed: ${e instanceof Error ? e.message : "unknown"}`);
+        refusal.record(e);
+        toast(`Failed: ${refusalText(e)}`);
       }
     }
     setSaving(false);
@@ -2156,6 +2192,7 @@ function HibernationCard({
           Path regex for requests to exclude from activity tracking. Changing this rolls the pod.
         </div>
         <div style={{ marginTop: 10 }}>
+          <PreflightCheckList checks={refusal.checks} />
           <Button size="sm" variant="primary" disabled={saving} onClick={() => handleSave()}>
             {saving ? "Saving..." : "Save hibernation settings"}
           </Button>
@@ -2502,8 +2539,10 @@ function PolicyEditForm({
   const [maxDeferSeconds, setMaxDeferSeconds] = useState(policy?.maxDeferSeconds || 0);
   const [drainTimeoutSeconds, setDrainTimeoutSeconds] = useState(policy?.drainTimeoutSeconds || 0);
   const [saving, setSaving] = useState(false);
+  const refusal = useRefusalChecks(`${cluster}/${namespace}/${name}`);
 
   const handleSave = async () => {
+    refusal.clear();
     setSaving(true);
     try {
       // Send a merge patch — only the fields we're changing.
@@ -2524,7 +2563,8 @@ function PolicyEditForm({
       toast(unappliedRemovalNotice(updated) ?? "Reconciliation policy updated");
       onDone();
     } catch (e) {
-      toast(`Failed: ${e instanceof Error ? e.message : "unknown"}`);
+      refusal.record(e);
+      toast(`Failed: ${refusalText(e)}`);
     }
     setSaving(false);
   };
@@ -2590,6 +2630,7 @@ function PolicyEditForm({
         <span className={styles.muted}>seconds to drain builds before restart (0 = immediate)</span>
       </div>
       <div style={{ marginTop: 8 }}>
+        <PreflightCheckList checks={refusal.checks} />
         <Button size="sm" variant="primary" disabled={saving} onClick={handleSave}>
           {saving ? "Saving..." : "Save Policy"}
         </Button>

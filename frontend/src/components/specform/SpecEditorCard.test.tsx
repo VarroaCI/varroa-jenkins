@@ -1231,6 +1231,35 @@ describe("SpecEditorCard section 7 request-body tests", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("a preflight refusal lists the failed and warning checks under the save banner and clears them on the next save", async () => {
+    mockUpdateController
+      .mockRejectedValueOnce(
+        new ApiError(400, "The request could not be completed.", {
+          error: "preflight failed",
+          checks: [
+            { id: "quota", status: "fail", message: "requested cpu 2 exceeds remaining 1" },
+            { id: "ingress-host", status: "warn", message: "host claimed elsewhere" },
+            { id: "name", status: "pass", message: "name is free" },
+          ],
+        }),
+      )
+      .mockResolvedValueOnce({});
+    renderCard({ spec: { className: "a" } });
+    await waitFor(() => expect(classNameInput().value).toBe("a"));
+    fireEvent.change(classNameInput(), { target: { value: "b" } });
+
+    fireEvent.click(screen.getByText("Save spec"));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Save failed: Preflight checks failed. Your edits are kept.");
+    expect(screen.getByText("quota: requested cpu 2 exceeds remaining 1")).toBeInTheDocument();
+    expect(screen.getByText("ingress-host: host claimed elsewhere")).toBeInTheDocument();
+    expect(screen.queryByText(/name is free/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Save spec"));
+    await waitFor(() => expect(screen.getByText(/Spec saved/)).toBeInTheDocument());
+    expect(screen.queryByText(/quota: requested cpu/)).not.toBeInTheDocument();
+  });
+
   it("an annotation edit in the form emits only that annotation key", async () => {
     renderCard({
       spec: { className: "x", ingressSpec: { annotations: { "a.example.com/one": "1" } } },

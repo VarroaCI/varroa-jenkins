@@ -53,7 +53,7 @@ backups, cell, headless, ingress, and the mite sidecar. Map fields, such as
 resource limits and ingress annotations, accept any key. The Pod overrides tab
 and the Resource overlay tab edit YAML. The ingress routing mode and the cell role are read-only.
 When the server refuses a save or a merge preview, the card shows the server message and keeps
-your edits. Only a user who can update the controller sees the merge preview.
+your edits. When a preflight check refuses the save, the card also lists each failed check and each warning check. Every other dashboard control that changes a controller lists them in the same way. Only a user who can update the controller sees the merge preview.
 
 ## Tune health probes
 

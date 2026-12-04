@@ -232,6 +232,36 @@ describe("ControllerWizard", () => {
     });
   });
 
+  it("a refused create shows its checks in the review list and disables Deploy", async () => {
+    mockCreateController.mockRejectedValueOnce(
+      new ApiError(400, "The request could not be completed.", {
+        error: "preflight failed",
+        checks: [{ id: "quota", status: "fail", message: "requested cpu 2 exceeds remaining 1" }],
+      }),
+    );
+    const user = userEvent.setup();
+    render(<ControllerWizard />);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading configuration...")).not.toBeInTheDocument();
+    });
+    await user.type(screen.getByPlaceholderText("tenant-web-builds"), "my-ctrl");
+    await user.click(screen.getByRole("button", { name: /continue.*bundle/i }));
+    await user.click(screen.getByText("None"));
+    await user.click(screen.getByRole("button", { name: /continue.*resources/i }));
+    await user.type(screen.getByPlaceholderText("2"), "2");
+    await user.type(screen.getByPlaceholderText("4Gi"), "4Gi");
+    await user.type(screen.getByPlaceholderText("20Gi"), "20Gi");
+    await user.click(screen.getByRole("button", { name: /continue.*advanced options/i }));
+    await user.click(screen.getByRole("button", { name: /continue.*review/i }));
+    await waitFor(() => expect(mockPreflightController).toHaveBeenCalled());
+
+    await user.click(await screen.findByRole("button", { name: /deploy controller/i }));
+
+    expect(await screen.findByText("Preflight checks failed.")).toBeInTheDocument();
+    expect(screen.getByText("quota: requested cpu 2 exceeds remaining 1")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /deploy controller/i })).toBeDisabled();
+  });
+
   it("downloads YAML", async () => {
     const user = userEvent.setup();
     render(<ControllerWizard />);

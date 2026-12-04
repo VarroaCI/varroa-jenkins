@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { ApiError } from "../hooks/useApi";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -317,6 +318,29 @@ describe("ComposedBundleDetail", () => {
           }),
         );
       });
+    });
+
+    it("lists the failed checks when an attach is refused", async () => {
+      mockUpdateController.mockRejectedValueOnce(
+        new ApiError(400, "The request could not be completed.", {
+          error: "preflight failed",
+          checks: [{ id: "quota", status: "fail", message: "requested cpu 2 exceeds remaining 1" }],
+        }),
+      );
+      mockGetComposedBundle.mockResolvedValue(bundleFixture());
+      mockUseControllers.mockReturnValue({
+        data: [{ name: "ctrl-a", cluster: "core", namespace: "default", phase: "Running" }],
+        isLoading: false,
+        error: null,
+      });
+      const user = userEvent.setup();
+      renderWithProviders(<ComposedBundleDetail />);
+
+      await waitFor(() => expect(screen.getByText("Attach to controller")).toBeInTheDocument());
+      await user.selectOptions(screen.getByRole("combobox"), "ctrl-a");
+      await user.click(screen.getByRole("button", { name: "Attach" }));
+
+      expect(await screen.findByText("quota: requested cpu 2 exceeds remaining 1")).toBeInTheDocument();
     });
 
     it('shows "No controllers found" message when no controllers in namespace', async () => {
