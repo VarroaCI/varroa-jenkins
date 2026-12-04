@@ -210,10 +210,10 @@ export default function CatalogBrowser({ editTarget }: CatalogBrowserProps) {
       {!isLoading && !error && ucGroups.length > 0 && (
         <section className={styles.ucGroup}>
           <div className={styles.groupHeading}>
-            <span className={styles.groupTitle}>Update Center</span>
+            <span className={styles.groupTitle}>Update center</span>
             <span className={styles.groupDesc}>
               Plugins served by the in-cluster update center. Their dependency closures are
-              pinned automatically.
+              pinned.
             </span>
           </div>
           <div className={styles.grid}>

@@ -97,7 +97,7 @@ export default function ComposedBundles() {
             <span>Name</span>
             <span>Items</span>
             <span>Phase</span>
-            <span>Resolved Hash</span>
+            <span>Resolved hash</span>
             <span>Missing</span>
             <span>Drifted</span>
             <span />

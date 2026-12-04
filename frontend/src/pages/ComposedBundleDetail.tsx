@@ -175,7 +175,7 @@ export default function ComposedBundleDetail() {
     return (
       <div className={styles.page}>
         <Link to="/catalog/bundles" className={styles.backLink}>
-          &larr; Back to Bundles
+          &larr; Back to bundles
         </Link>
         <div className={styles.errorBanner}>
           {error ? `Failed to load: ${error}` : "Bundle not found"}
@@ -192,7 +192,7 @@ export default function ComposedBundleDetail() {
   return (
     <div className={styles.page}>
       <Link to={`/catalog/bundles${clusterQuery(cluster)}`} className={styles.backLink}>
-        &larr; Back to Bundles
+        &larr; Back to bundles
       </Link>
 
       <div className={styles.headRow}>

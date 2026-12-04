@@ -59,7 +59,7 @@ describe("CatalogBrowser — update center group", () => {
   it("renders update-center-backed items in their own group", () => {
     renderWith([ucItem("acme-widget", "1.2.0"), gitItem("shared-jcasc")]);
 
-    expect(screen.getByText("Update Center")).toBeInTheDocument();
+    expect(screen.getByText("Update center")).toBeInTheDocument();
     // Both still render; the update-center item is inside the group section.
     expect(screen.getByText("acme-widget")).toBeInTheDocument();
     expect(screen.getByText("Display shared-jcasc")).toBeInTheDocument();
@@ -67,7 +67,7 @@ describe("CatalogBrowser — update center group", () => {
 
   it("does not render the group when no derived items exist", () => {
     renderWith([gitItem("shared-jcasc")]);
-    expect(screen.queryByText("Update Center")).not.toBeInTheDocument();
+    expect(screen.queryByText("Update center")).not.toBeInTheDocument();
   });
 
   it("collapses multiple stored versions into one entry with a version selector", () => {

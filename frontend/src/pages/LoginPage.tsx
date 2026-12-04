@@ -213,7 +213,7 @@ export function LoginPage({ authError }: LoginPageProps) {
                     <rect x="4" y="10.5" width="16" height="10" rx="2" />
                     <path d="M8 10.5V7a4 4 0 0 1 8 0v3.5" />
                   </svg>
-                  <span>You'll be redirected to your identity provider to sign in, then returned here.</span>
+                  <span>You are redirected to your identity provider, then returned here.</span>
                 </p>
                 <button
                   type="submit"

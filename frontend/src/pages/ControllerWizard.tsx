@@ -1340,7 +1340,7 @@ export default function ControllerWizard() {
                 </span>
                 <span className={styles.spacer} />
                 <button className={`${styles.btn} ${styles.btnPrimary}`} disabled={!canProceed()} onClick={handleNext}>
-                  Continue &rarr; Bundle
+                  Continue to bundle
                 </button>
               </div>
             </div>
@@ -1798,7 +1798,7 @@ export default function ControllerWizard() {
                 </span>
                 <span className={styles.spacer} />
                 <button className={`${styles.btn} ${styles.btnPrimary}`} disabled={!canProceed()} onClick={handleNext}>
-                  Continue &rarr; Resources
+                  Continue to resources
                 </button>
               </div>
             </div>
@@ -2008,7 +2008,7 @@ export default function ControllerWizard() {
                 </span>
                 <span className={styles.spacer} />
                 <button className={`${styles.btn} ${styles.btnPrimary}`} disabled={!canProceed()} onClick={handleNext}>
-                  Continue &rarr; Advanced options
+                  Continue to advanced options
                 </button>
               </div>
             </div>
@@ -2339,7 +2339,7 @@ export default function ControllerWizard() {
                 </span>
                 <span className={styles.spacer} />
                 <button className={`${styles.btn} ${styles.btnPrimary}`} disabled={!canProceed()} onClick={handleNext}>
-                  Continue &rarr; Review
+                  Continue to review
                 </button>
               </div>
             </div>

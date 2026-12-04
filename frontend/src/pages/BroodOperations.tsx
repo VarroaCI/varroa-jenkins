@@ -126,7 +126,7 @@ export default function BroodOperations() {
 				<div><h1>Brood operations</h1></div>
         <div className={styles.headerActions}>
           {canManage && <Button variant="primary" onClick={openRunModal}>Run operation…</Button>}
-          <Button onClick={() => navigate("/controllers")}>Back to Controllers</Button>
+          <Button onClick={() => navigate("/controllers")}>Back to controllers</Button>
         </div>
       </header>
 

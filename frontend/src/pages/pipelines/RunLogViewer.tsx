@@ -434,7 +434,7 @@ export function RunLogViewer({
       )}
 
       {stickyHeader && (
-        <div className={styles.stickyHeader}>{stickyHeader.name} — {stickyHeader.status}</div>
+        <div className={styles.stickyHeader}>{stickyHeader.name}: {stickyHeader.status}</div>
       )}
 
       <div
@@ -471,7 +471,7 @@ export function RunLogViewer({
                   >
                     {row.collapsed ? <ChevronRight size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
                     <span>
-                      {row.name} — {row.status}
+                      {row.name}: {row.status}
                       {row.continued && " (continued)"}
                     </span>
                     <span className={styles.headerCount}>· {row.lineCount} {lineWord(row.lineCount)}</span>

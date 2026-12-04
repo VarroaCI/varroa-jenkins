@@ -201,9 +201,9 @@ export default function TenantScopeEditor({
                 + Add pattern
               </button>
               <p className={styles.grammar}>
-                <code>*</code> matches a run of characters that holds no <code>/</code>.{" "}
-                <code>**</code> matches a run across <code>/</code>. <code>?</code> matches one
-                character. A pattern is folder-relative, and never starts with <code>/</code>.
+                <code>*</code> matches a run of characters with no <code>/</code>,{" "}
+                <code>**</code> matches a run across <code>/</code>, and <code>?</code> matches
+                one character. Patterns are folder-relative and never start with <code>/</code>.
               </p>
               <JobMatchPreview tenantName={entry.name} patterns={entry.jobs} />
             </div>

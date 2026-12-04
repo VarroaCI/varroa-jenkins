@@ -179,7 +179,7 @@ describe("ComposedBundleEdit", () => {
       renderWithProviders(<ComposedBundleEdit />);
 
       await waitFor(() => {
-        expect(screen.getByText(/Back to Bundles/)).toBeInTheDocument();
+        expect(screen.getByText(/Back to bundles/)).toBeInTheDocument();
       });
     });
   });
