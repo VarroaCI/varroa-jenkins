@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { isAgentRow, passesSource, SOURCE_LABELS } from "../activityTimeline.util";
-import { orderApprovals } from "./TargetApprovalsCard";
+import { orderApprovals, visibleApprovals } from "./TargetApprovalsCard";
 import { createAssistantApproval } from "../../test/assistantFactories";
 import type { ActivityEvent } from "../../types";
 
@@ -39,5 +39,16 @@ describe("orderApprovals", () => {
     const items = Array.from({ length: 12 }, (_, i) =>
       createAssistantApproval({ id: `r${i}`, state: "approved", resolvedAt: `2026-10-${String(i + 1).padStart(2, "0")}T00:00:00Z` }));
     expect(orderApprovals(items)).toHaveLength(10);
+  });
+});
+
+describe("visibleApprovals", () => {
+  it("keeps only the pending approvals when pendingOnly is set", () => {
+    const items = [
+      createAssistantApproval({ id: "p", state: "pending" }),
+      createAssistantApproval({ id: "done", state: "approved", resolvedAt: "2026-10-01T00:00:00Z" }),
+    ];
+    expect(visibleApprovals(items, true).map((a) => a.id)).toEqual(["p"]);
+    expect(visibleApprovals(items, undefined).map((a) => a.id)).toEqual(["p", "done"]);
   });
 });

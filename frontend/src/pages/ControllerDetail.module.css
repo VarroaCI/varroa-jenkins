@@ -46,21 +46,10 @@
 .headerConfirm { flex-basis: 100%; display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
 .configuration, .configurationEditors { display: flex; flex-direction: column; gap: 16px; }
 
-/* Overview stacks on the same 16px rhythm as the Configuration tab. Children
-   used to carry ad-hoc margin-tops (18px, 26px) and the activity feed had
-   nothing below it, so it sat flush against the Spec/Bundle grid. */
+/* Overview stacks its lane, vitals, and activity on one 16px rhythm, the same
+   rhythm as the Configuration tab. Children carry no ad-hoc margin-tops. */
 .overview { display: flex; flex-direction: column; gap: 16px; }
 .diagnosticTabs { margin-top: 16px; }
-
-/* Two col layout */
-.twoCol {
-  display: grid;
-  grid-template-columns: 1.5fr 1fr;
-  gap: 16px;
-  align-items: start;
-}
-
-.col { display: flex; flex-direction: column; gap: 16px; }
 
 /* Mite link card */
 .miteLink {
@@ -194,7 +183,7 @@ html[data-theme="dark"] .note { color: var(--honey); }
 }
 
 @media (max-width: 1080px) {
-  .twoCol, .miteGrid { grid-template-columns: 1fr; }
+  .miteGrid { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 700px) {
@@ -239,6 +228,11 @@ html[data-theme="dark"] .note { color: var(--honey); }
   gap: 8px;
   flex-shrink: 0;
   align-items: center;
+}
+/* On a phone the actions wrap below the text, so the text keeps its width. */
+@media (max-width: 639.98px) {
+  .pendingBanner { flex-wrap: wrap; }
+  .pendingActions { flex-basis: 100%; flex-wrap: wrap; }
 }
 .restartConfirm {
   display: flex;
@@ -683,7 +677,6 @@ html[data-theme="dark"] .note { color: var(--honey); }
 .vitals b { color: var(--text); font-size: 15px; }
 .vitals .dot { color: var(--border-strong); }
 .vitals .push { margin-left: auto; color: var(--text-2); font-size: 12px; }
-.metricsOffline { color: var(--warn-text); font-weight: 600; }
 
 /* Observability staleness/warnings folded into the vitals line */
 .obsWarnings {

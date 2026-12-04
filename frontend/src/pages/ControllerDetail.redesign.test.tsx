@@ -186,6 +186,7 @@ describe("ControllerDetail — State-aware Overview (8.2)", () => {
     setCtrl({ composedBundleRef: { name: "bundle-x" } });
     setBundles([{ metadata: { name: "bundle-x" }, status: { phase: "Invalid", errors: ["bad"] } }]);
     renderWithProviders(<ControllerDetail />);
+    fireEvent.click(screen.getByRole("tab", { name: /Configuration/ }));
     expect(screen.getAllByText("bundle-x").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/⛔ bad/)).toBeInTheDocument();
     const detachBtns = screen.getAllByRole("button", { name: /detach/i });
@@ -197,6 +198,7 @@ describe("ControllerDetail — State-aware Overview (8.2)", () => {
     setCtrl({ composedBundleRef: { name: "bundle-x" } });
     setBundles([{ metadata: { name: "bundle-x" }, status: { phase: "Invalid", errors: ["bad"] } }]);
     renderWithProviders(<ControllerDetail />);
+    fireEvent.click(screen.getByRole("tab", { name: /Configuration/ }));
     expect(screen.getByText(/⛔ bad/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /detach/i })).not.toBeInTheDocument();
   });
@@ -205,13 +207,12 @@ describe("ControllerDetail — State-aware Overview (8.2)", () => {
     setCtrl({ liveDrift: { detected: true, liveConfigHash: "abc" } });
     renderWithProviders(<ControllerDetail />);
     expect(screen.queryByText(/Configuration drift detected/)).not.toBeInTheDocument();
-    expect(screen.getAllByText("Bundle").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("Apply")).toBeInTheDocument();
     expect(screen.getByText("Jenkins")).toBeInTheDocument();
   });
 
   it("healthy controller renders the delivery pipeline with a Connected pill", () => {
     renderWithProviders(<ControllerDetail />);
-    expect(screen.getAllByText("Bundle").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("Apply")).toBeInTheDocument();
     expect(screen.getByText("Jenkins")).toBeInTheDocument();
     expect(screen.getByText("Connected")).toBeInTheDocument();
@@ -366,10 +367,11 @@ describe("ControllerDetail — Vitals and pipeline copy (8.2)", () => {
     expect(vitals!.textContent).toContain("jobs");
   });
 
-  it("shows metrics unavailable when mite disconnected", () => {
+  it("renders no vitals line when mite disconnected", () => {
     setCtrl({ miteConnected: false });
-    renderWithProviders(<ControllerDetail />);
-    expect(screen.getByText(/metrics unavailable — mite offline/)).toBeInTheDocument();
+    const { container } = renderWithProviders(<ControllerDetail />);
+    expect(container.querySelector('[class*="vitals"]')).toBeNull();
+    expect(screen.queryByText(/metrics unavailable/)).toBeNull();
   });
 
   it("shows 'idle' when mite connected and 0 running builds", () => {
@@ -450,27 +452,37 @@ describe("ControllerDetail — Overview composition (8.2)", () => {
     mockCanDo.mockImplementation(() => true);
   });
 
-  it("renders the delivery pipeline, vitals and Spec card on Overview", () => {
+  it("renders the delivery pipeline and vitals on Overview, with no Spec card", () => {
     renderWithProviders(<ControllerDetail />);
-    expect(screen.getAllByText("Bundle").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("Apply")).toBeInTheDocument();
     expect(screen.getByText("Jenkins")).toBeInTheDocument();
-    expect(screen.getByText("Spec")).toBeInTheDocument();
+    expect(screen.queryByText("Spec")).toBeNull();
+    expect(screen.queryByText("Bundle")).toBeNull();
   });
 
-  it("BundleCard renders on Overview when canUpdate", () => {
+  it("names the attached bundle as a link in the Apply node", () => {
     setCtrl({ composedBundleRef: { name: "bundle-x" } });
     setBundles([{ metadata: { name: "bundle-x" }, status: { phase: "Ready" } }]);
     renderWithProviders(<ControllerDetail />);
+    expect(screen.getByRole("link", { name: "bundle-x" }).getAttribute("href")).toContain("/catalog/bundles/");
+    expect(screen.queryByRole("button", { name: "Change" })).toBeNull();
+  });
+
+  it("BundleCard renders on Configuration when canUpdate", () => {
+    setCtrl({ composedBundleRef: { name: "bundle-x" } });
+    setBundles([{ metadata: { name: "bundle-x" }, status: { phase: "Ready" } }]);
+    renderWithProviders(<ControllerDetail />);
+    fireEvent.click(screen.getByRole("tab", { name: /Configuration/ }));
     expect(screen.getAllByText("bundle-x").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByRole("button", { name: "Change" })).toBeInTheDocument();
   });
 
-  it("BundleCard read-only without canUpdate (no Change/Detach)", () => {
+  it("BundleCard read-only on Configuration without canUpdate (no Change/Detach)", () => {
     mockCanDo.mockImplementation((_p?: any, _ns?: string, r?: string, v?: string) => !(r === "controllers" && v === "update"));
     setCtrl({ composedBundleRef: { name: "bundle-x" } });
     setBundles([{ metadata: { name: "bundle-x" }, status: { phase: "Ready" } }]);
     renderWithProviders(<ControllerDetail />);
+    fireEvent.click(screen.getByRole("tab", { name: /Configuration/ }));
     expect(screen.getAllByText("bundle-x").length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByRole("button", { name: "Change" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Detach" })).not.toBeInTheDocument();
@@ -555,6 +567,7 @@ describe("ControllerDetail — Gate preservation (8.2)", () => {
     setCtrl({ composedBundleRef: { name: "bundle-x" } });
     setBundles([{ metadata: { name: "bundle-x" }, status: { phase: "Ready" } }]);
     renderWithProviders(<ControllerDetail />);
+    fireEvent.click(screen.getByRole("tab", { name: /Configuration/ }));
     expect(screen.queryByRole("button", { name: "Change" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Detach" })).not.toBeInTheDocument();
   });
@@ -1069,11 +1082,18 @@ describe("ControllerDetail — Vitals DOM (8.2)", () => {
     expect(vitals!.textContent).toContain("in flight");
   });
 
-  it("renders an em-dash for jobs when the mite has not reported a summary", () => {
+  it("omits the jobs figure when the mite has not reported a summary", () => {
     setCtrl({ observability: undefined });
     const { container } = renderWithProviders(<ControllerDetail />);
     const vitals = container.querySelector('[class*="vitals"]');
-    expect(vitals!.textContent).toContain("—");
+    expect(vitals!.textContent).not.toContain("jobs");
+    expect(vitals!.textContent).not.toContain("—");
+  });
+
+  it("shows a headless path text for a headless controller with no endpoint", () => {
+    setCtrl({ headless: true, endpoint: undefined });
+    renderWithProviders(<ControllerDetail />);
+    expect(screen.getByText("headless · no Jenkins URL")).toBeInTheDocument();
   });
 
   it("flags a stale observability cache in the vitals line", () => {

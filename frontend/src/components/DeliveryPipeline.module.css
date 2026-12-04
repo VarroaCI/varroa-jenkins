@@ -5,7 +5,7 @@
 
 .pipe {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1.35fr) 44px minmax(0, 1.15fr);
+  grid-template-columns: minmax(0, 1.15fr) 44px minmax(0, 1fr);
   align-items: stretch;
   margin-top: 24px;
 }
@@ -31,7 +31,9 @@
 .name { font-weight: 700; font-size: 13.5px; }
 .what { color: var(--text-2); font-size: 12px; margin-left: auto; }
 .line { font-size: 13px; color: var(--text); }
-.sub  { font-size: 12px; color: var(--text-2); margin-top: 3px; }
+.sub  { font-size: 12px; color: var(--text-2); margin-top: 3px; overflow-wrap: anywhere; }
+.subLink { color: var(--accent-strong); font-weight: 600; }
+.badgeRow { margin-bottom: 6px; }
 .mono { font-family: var(--mono); }
 
 .err { border-color: var(--bad); background: var(--bad-soft); }
@@ -113,7 +115,7 @@
 .moon { font-size: 26px; color: var(--idle-text); }
 .quietWrap h3 { font-size: 15px; margin-top: 8px; }
 .quietWrap p { color: var(--text-2); font-size: 13px; margin-top: 4px; }
-.kept { margin-top: 14px; display: inline-flex; gap: 8px; align-items: center; color: var(--text-2); font-size: 12px; }
+.kept { margin-top: 14px; display: inline-flex; gap: 8px; align-items: center; justify-content: center; flex-wrap: wrap; color: var(--text-2); font-size: 12px; }
 
 /* A failed lane step, such as a Jenkins container that exits during boot. */
 .step.bad { color: var(--bad-text); font-weight: 600; }

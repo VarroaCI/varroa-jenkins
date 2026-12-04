@@ -97,7 +97,7 @@ describe("ControllerDetailRoute", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "go to b" }));
 
-    expect(await screen.findByText("https://b.example.com", { exact: false })).toBeInTheDocument();
+    expect(await screen.findByText("b.example.com", { exact: false })).toBeInTheDocument();
     expect(screen.queryByText(/Yes, power off/)).not.toBeInTheDocument();
   });
 });
