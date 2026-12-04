@@ -142,6 +142,26 @@ as a deleted or evicted pod. It does not match a container that ran out of memor
 loss. Jenkins reruns the stage from its first step, up to `count` times. Make sure that the stage
 is safe to run again.
 
+## Agent loss on a running cell
+
+A node failure can disconnect an agent pod from a cell that continues to run. The agent connects
+again when its node recovers, and the build continues. Until then, a running step waits for the
+agent. When the agent stays offline for 5 minutes, Jenkins ends the step with this line:
+
+```text
+<agent> has been removed or offline for 5 min 0 sec; assuming it is not coming back, and terminating shell step
+```
+
+A step that starts while the agent is offline fails at once. The stage fails, and the build
+continues as for any other failed step. The `retry` option with the `kubernetesAgent()` condition
+in the previous section runs the stage again on a new agent pod.
+
+An offline agent does not stop Jenkins from creating a pod for another request with the same
+label. A pod template `instanceCap` counts the offline agent until Jenkins removes it.
+
+An agent that disconnects and connects again many times starts the 5-minute wait again each time.
+Add a `timeout` option to the stage to limit its duration.
+
 ## Build a container image
 
 An agent pod has no Docker daemon. A `docker.build` step or an `agent { docker … }` block does
@@ -167,11 +187,13 @@ namespace, so the cluster's own egress rules decide which registries the pod rea
          image: gcr.io/kaniko-project/executor:v1.23.2-debug
          command: /busybox/cat
          ttyEnabled: true
-         resourceRequestCpu: "1"
-         resourceRequestMemory: "2Gi"
+         resourceRequestCpu: "2"
+         resourceRequestMemory: "4Gi"
          resourceLimitCpu: "2"
          resourceLimitMemory: "4Gi"
    ```
+
+   Equal requests and limits stop two build pods from taking more memory than their node has.
 
 2. Write a Docker `config.json` for the push registry. The `auth` value is `user:token` in
    base64:
