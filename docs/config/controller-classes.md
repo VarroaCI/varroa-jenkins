@@ -60,6 +60,14 @@ Controller fields override class fields. Maps such as labels and annotations
 merge by key. Lists and structs such as tolerations and `securityContext` are
 whole-value overrides.
 
+## Choose a class in the dashboard
+
+The new controller wizard shows a **Controller class** list under **Advanced options**. The list holds the classes of the target cluster. **Default (no class)** leaves `spec.className` empty. Each entry names the CPU, memory, and disk that the class sets.
+
+When you choose a class, the wizard lists each field that the class sets. The CPU, memory, and storage of the **Resources & access** step replace the class resources and storage.
+
+The dashboard lists the classes of the core cluster only. For a member cluster, the wizard shows a text field. Type the class name, or leave the field empty.
+
 ## Apply changes safely
 
 Mite image and pull-policy changes can trigger a container roll. Ingress class
@@ -73,5 +81,7 @@ required, and preserve data according to your storage policy.
 If a selected class is missing, provisioning and container rolls stop.
 `ClassResolved=False` reports reason `ClassNotFound`. Create the class or clear
 `spec.className`.
+
+The `class` preflight check fails a create that names a missing class. It also fails an update that changes `spec.className` to a missing class. An update that keeps a missing class gets a warning.
 
 Use [pod customization](pod-customization.md) for per-controller overrides.

@@ -14,6 +14,7 @@ const mockGetDeployableNamespaces = vi.fn();
 const mockGetController = vi.fn();
 const mockListComposedBundles = vi.fn();
 const mockListCatalogItems = vi.fn();
+const mockListControllerClasses = vi.fn();
 const mockListGroups = vi.fn();
 const mockPreviewComposedBundle = vi.fn();
 const mockPreviewControllerOverlay = vi.fn();
@@ -37,6 +38,7 @@ vi.mock("../api/client", () => ({
   getController: (...args: unknown[]) => mockGetController(...args),
   listComposedBundles: () => mockListComposedBundles(),
   listCatalogItems: () => mockListCatalogItems(),
+  listControllerClasses: (c: string) => mockListControllerClasses(c),
   listGroups: () => mockListGroups(),
   previewComposedBundle: (...args: unknown[]) => mockPreviewComposedBundle(...args),
   previewControllerOverlay: (...args: unknown[]) => mockPreviewControllerOverlay(...args),
@@ -83,6 +85,7 @@ beforeEach(() => {
   mockGetController.mockRejectedValue(new Error("not found"));
   mockListComposedBundles.mockResolvedValue({ items: [] });
   mockListCatalogItems.mockResolvedValue({ items: [] });
+  mockListControllerClasses.mockResolvedValue([]);
   mockListGroups.mockResolvedValue([]);
   mockPreviewComposedBundle.mockResolvedValue({
     jenkinsYaml: "jenkins:\n  url: http://example.com",
@@ -513,6 +516,14 @@ describe("ControllerWizard", () => {
       constructor(public url: string) {}
     }
     vi.stubGlobal("EventSource", MockEventSource);
+    mockListControllerClasses.mockResolvedValue([
+      {
+        apiVersion: "varroa.dev/v1alpha1",
+        kind: "ControllerClass",
+        metadata: { name: "prod-large" },
+        spec: { resources: { requests: { cpu: "2", memory: "4Gi" } }, persistence: { size: "50Gi" } },
+      },
+    ]);
 
     // This test fills more than fifteen fields. The default per-action delay makes it
     // too slow on a loaded CI runner, so it runs with no delay between actions.
@@ -552,7 +563,10 @@ describe("ControllerWizard", () => {
     await user.type(screen.getByPlaceholderText("maxDeferSeconds"), "60");
     await user.type(screen.getByPlaceholderText("drainTimeoutSeconds"), "120");
 
-    await user.type(screen.getByPlaceholderText("class name"), "prod-large");
+    await waitFor(() => {
+      expect(screen.getByRole("option", { name: /prod-large/ })).toBeInTheDocument();
+    });
+    await user.selectOptions(screen.getByLabelText("Controller class"), "prod-large");
     await user.type(screen.getByPlaceholderText("cpu"), "100m");
     await user.type(screen.getByPlaceholderText("memory"), "128Mi");
 
@@ -649,10 +663,12 @@ describe("ControllerWizard", () => {
     await openComposePicker(user);
 
     const row = await screen.findByText("Bad Item");
-    expect(row.closest('[title="closure incomplete: bar@2.0"]')).not.toBeNull();
+    const button = row.closest('button[title="closure incomplete: bar@2.0"]');
+    expect(button).not.toBeNull();
+    expect(button).toHaveAttribute("aria-disabled", "true");
     await user.click(row);
     // A staged item closes the picker; an ignored click leaves it open.
-    expect(screen.getByPlaceholderText("Search catalog...")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Search name or source")).toBeInTheDocument();
   });
 
   it("adds an item with its namespace and shows it as a badge on the staged row", async () => {
@@ -709,6 +725,172 @@ describe("ControllerWizard", () => {
   });
 
   // ---- Multicluster wizard cluster picker (spec: "Wizard cluster picker") ----
+
+  it("shows one row format with namespace badge, source, and version in every group, and a dash for a missing version", async () => {
+    mockListCatalogItems.mockResolvedValue({
+      items: [
+        { ...mkItem("tenant-lib", "varroa", "Tenant Lib"), type: "item", version: "1.2.3" },
+        { ...mkItem("platform-theme", "varroa-system", "Platform Theme"), type: "plugin", sourceRef: "platform-catalog" },
+      ],
+      operatorNamespace: "varroa-system",
+    });
+    const user = userEvent.setup();
+    await openComposePicker(user);
+
+    const platformRow = (await screen.findByText("Platform Theme")).closest("button")!;
+    expect(platformRow).toHaveTextContent("Plugin · platform-catalog");
+    expect(platformRow).toHaveTextContent("varroa-system");
+    expect(platformRow).toHaveTextContent("—");
+
+    const tenantRow = screen.getByText("Tenant Lib").closest("button")!;
+    expect(tenantRow).toHaveTextContent("Item · test-source");
+    expect(tenantRow).toHaveTextContent("1.2.3");
+
+    const rows = document.querySelectorAll('[data-testid^="picker-group-"] button');
+    expect(rows.length).toBe(2);
+    rows.forEach((row) => {
+      expect(row.querySelector('[class*="nsBadge"]')).not.toBeNull();
+    });
+  });
+
+  it("hides update-center versions behind a fold until the user opens it or searches", async () => {
+    mockListCatalogItems.mockResolvedValue({
+      items: [
+        { ...mkItem("cfg", "varroa-system", "Config Plugin"), type: "plugin", sourceRef: "varroa-update-center", pluginName: "config", version: "2144.1" },
+        { ...mkItem("cfg", "varroa-system", "Config Plugin"), type: "plugin", sourceRef: "varroa-update-center", pluginName: "config", version: "2136.2" },
+      ],
+      operatorNamespace: "varroa-system",
+    });
+    const user = userEvent.setup();
+    await openComposePicker(user);
+
+    const fold = await screen.findByRole("button", { name: /Update-center plugins/ });
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("2144.1")).not.toBeInTheDocument();
+    await user.click(fold);
+    expect(screen.getByText("2144.1")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Update-center plugins/ }));
+    expect(screen.queryByText("2144.1")).not.toBeInTheDocument();
+
+    await user.type(screen.getByPlaceholderText("Search name or source"), "config");
+    expect(screen.getByText("2144.1")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Update-center plugins/ })).toBeDisabled();
+  });
+
+  it("filters the picker by item type", async () => {
+    mockListCatalogItems.mockResolvedValue({
+      items: [mkItem("jobs", "varroa-system", "Jobs Item"), { ...mkItem("ag", "varroa-system", "Agent Pod"), type: "podtemplate" }],
+      operatorNamespace: "varroa-system",
+    });
+    const user = userEvent.setup();
+    await openComposePicker(user);
+
+    await screen.findByText("Jobs Item");
+    await user.selectOptions(screen.getByLabelText("Item type"), "podtemplate");
+    expect(screen.queryByText("Jobs Item")).not.toBeInTheDocument();
+    expect(screen.getByText("Agent Pod")).toBeInTheDocument();
+  });
+
+  // gotoAdvancedOptions runs the wizard to step 4 with no bundle.
+  async function gotoAdvancedOptions(user: ReturnType<typeof userEvent.setup>) {
+    render(<ControllerWizard />);
+    await waitFor(() => {
+      expect(screen.queryByText("Loading configuration...")).not.toBeInTheDocument();
+    });
+    await user.type(screen.getByPlaceholderText("tenant-web-builds"), "my-ctrl");
+    await user.click(screen.getByRole("button", { name: /continue.*bundle/i }));
+    await user.click(screen.getByText("None"));
+    await user.click(screen.getByRole("button", { name: /continue.*resources/i }));
+    await user.type(screen.getByPlaceholderText("2"), "2");
+    await user.type(screen.getByPlaceholderText("4Gi"), "4Gi");
+    await user.type(screen.getByPlaceholderText("20Gi"), "20Gi");
+    await user.click(screen.getByRole("button", { name: /continue.*advanced options/i }));
+    await screen.findByLabelText("Controller class");
+  }
+
+  const prodLargeClass = {
+    apiVersion: "varroa.dev/v1alpha1",
+    kind: "ControllerClass",
+    metadata: { name: "prod-large" },
+    spec: { resources: { requests: { cpu: "2", memory: "4Gi" } }, persistence: { size: "50Gi" } },
+  };
+
+  it("offers the cluster's controller classes with a Default entry", async () => {
+    mockListControllerClasses.mockResolvedValue([prodLargeClass]);
+    const user = userEvent.setup();
+    await gotoAdvancedOptions(user);
+
+    const select = screen.getByLabelText("Controller class");
+    await waitFor(() => {
+      expect(screen.getByRole("option", { name: /prod-large/ })).toBeInTheDocument();
+    });
+    expect(screen.getByRole("option", { name: "Default (no class)" })).toBeInTheDocument();
+    expect(select).not.toBeDisabled();
+    // Default is the empty value, so the request carries no className.
+    expect(select).toHaveValue("");
+  });
+
+  it("lists what the chosen class sets and marks step 3 values", async () => {
+    mockListControllerClasses.mockResolvedValue([prodLargeClass]);
+    const user = userEvent.setup();
+    await gotoAdvancedOptions(user);
+
+    await waitFor(() => {
+      expect(screen.getByRole("option", { name: /prod-large/ })).toBeInTheDocument();
+    });
+    await user.selectOptions(screen.getByLabelText("Controller class"), "prod-large");
+    const sets = document.querySelector("dl");
+    expect(sets).not.toBeNull();
+    expect(sets!).toHaveTextContent("requests cpu 2, memory 4Gi");
+    expect(screen.getAllByText("step 3 value replaces it").length).toBe(2);
+  });
+
+  it("disables the class list when the cluster has no class", async () => {
+    mockListControllerClasses.mockResolvedValue([]);
+    const user = userEvent.setup();
+    await gotoAdvancedOptions(user);
+
+    expect(await screen.findByText(/No controller class exists on cluster/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Controller class")).toBeDisabled();
+  });
+
+  it("falls back to a text field when the class list read fails", async () => {
+    mockListControllerClasses.mockRejectedValue(new ApiError(501, "controller-classes on remote clusters not yet supported"));
+    const user = userEvent.setup();
+    await gotoAdvancedOptions(user);
+
+    const input = await screen.findByPlaceholderText("class name (optional)");
+    await user.type(input, "my-class");
+    expect(input).toHaveValue("my-class");
+    expect(screen.getByText(/Varroa cannot list the classes of cluster/)).toBeInTheDocument();
+  });
+
+  it("marks a chosen class that the new cluster does not hold and blocks Continue", async () => {
+    const savedClusters = mockUseClustersData.data;
+    mockUseClustersData.data = [
+      { name: "main", core: true, healthy: true, lastHeartbeat: "2025-01-01T00:00:00Z", operatorVersion: "1.0", k8sVersion: "1.28", controllerCount: 5, connectedCount: 4, state: "active" },
+      { name: "dev-cluster", core: false, healthy: true, lastHeartbeat: "2025-01-01T00:00:00Z", operatorVersion: "1.0", k8sVersion: "1.28", controllerCount: 2, connectedCount: 2, state: "active" },
+    ];
+    mockListControllerClasses.mockImplementation(async (cluster: string) => (cluster === "main" ? [prodLargeClass] : []));
+    try {
+      const user = userEvent.setup();
+      await gotoAdvancedOptions(user);
+      await waitFor(() => {
+        expect(screen.getByRole("option", { name: /prod-large/ })).toBeInTheDocument();
+      });
+      await user.selectOptions(screen.getByLabelText("Controller class"), "prod-large");
+
+      // Back to Basics, switch to the other cluster, and return to step 4.
+      await user.click(screen.getAllByText("Basics")[0]);
+      await user.selectOptions(screen.getAllByRole("combobox")[0], "dev-cluster");
+      await user.click(screen.getAllByText("Advanced options")[0]);
+
+      expect(await screen.findByRole("option", { name: "prod-large (not on this cluster)" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /continue/i })).toBeDisabled();
+    } finally {
+      mockUseClustersData.data = savedClusters;
+    }
+  });
 
   it("shows cluster picker with healthy-only options and core preselect when >= 2 clusters", async () => {
     mockUseClustersData.data = [

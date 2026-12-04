@@ -49,6 +49,10 @@ An omitted namespace means the controller namespace. A controller with no
 reference uses the built-in `varroa-starter` bundle. An explicit reference
 replaces that bundle.
 
+## Compose a bundle in the wizard
+
+The new controller wizard composes a bundle when you select **Compose new**. Its catalog picker groups items by namespace, with the platform namespace first. Each row shows the item type, name, namespace, catalog source, and version. Update-center plugin versions sit behind one row at the end of the platform group. A search or a type filter opens that row.
+
 ## Supply variables
 
 `spec.variables` applies across the composition. Variables on an `itemRef`

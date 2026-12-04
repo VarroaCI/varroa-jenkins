@@ -46,10 +46,10 @@ func TestRunReturnsAllChecks(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "valid-name", Namespace: "ns"},
 	}
 	checks := Run(context.Background(), deps, cr, nil, Options{})
-	if len(checks) != 8 {
-		t.Fatalf("expected 8 checks, got %d", len(checks))
+	if len(checks) != 9 {
+		t.Fatalf("expected 9 checks, got %d", len(checks))
 	}
-	ids := []string{"name", "bundle", "version", "pluginCoreCompat", "quota", "ingress-host", "rbac", "namespace"}
+	ids := []string{"name", "bundle", "version", "pluginCoreCompat", "quota", "ingress-host", "rbac", "namespace", "class"}
 	for i, c := range checks {
 		if c.ID != ids[i] {
 			t.Errorf("check %d: expected id %q, got %q", i, ids[i], c.ID)
@@ -60,6 +60,48 @@ func TestRunReturnsAllChecks(t *testing.T) {
 		if c.Message == "" {
 			t.Errorf("check %d: empty message", i)
 		}
+	}
+}
+
+func TestCheckClass(t *testing.T) {
+	tests := []struct {
+		name      string
+		className string
+		seeded    bool
+		forUpdate bool
+		prior     string
+		want      string
+	}{
+		{name: "unset passes", want: "pass"},
+		{name: "existing class passes", className: "small", seeded: true, want: "pass"},
+		{name: "missing class fails on create", className: "small", want: "fail"},
+		{name: "missing class kept on update warns", className: "gone", forUpdate: true, prior: "gone", want: "warn"},
+		{name: "missing class changed on update fails", className: "gone", forUpdate: true, prior: "other", want: "fail"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			deps := newFakeDeps()
+			if tc.seeded {
+				crdstore.MustSeed(deps.Fake, &v1alpha1.ControllerClass{
+					ObjectMeta: metav1.ObjectMeta{Name: tc.className},
+				})
+			}
+			cr := &v1alpha1.Controller{
+				ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "ns"},
+				Spec:       v1alpha1.ControllerSpec{ClassName: tc.className},
+			}
+			opts := Options{ForUpdate: tc.forUpdate}
+			if tc.forUpdate {
+				opts.Prior = &v1alpha1.Controller{Spec: v1alpha1.ControllerSpec{ClassName: tc.prior}}
+			}
+			c := checkClass(context.Background(), deps, cr, opts)
+			if c.ID != "class" {
+				t.Errorf("id = %q, want class", c.ID)
+			}
+			if c.Status != tc.want {
+				t.Errorf("status = %q, want %q (message %q)", c.Status, tc.want, c.Message)
+			}
+		})
 	}
 }
 

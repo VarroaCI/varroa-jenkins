@@ -45,5 +45,6 @@ func Run(ctx context.Context, deps Deps, draft *v1alpha1.Controller, inlineBundl
 		checkIngressHost(ctx, deps, draft, defaults, opts),
 		checkRBAC(ctx, deps, draft, opts),
 		checkTargetNamespace(ctx, deps, draft, opts, set),
+		checkClass(ctx, deps, draft, opts),
 	}
 }

@@ -28,6 +28,7 @@ vi.mock("../api/client", () => ({
   getController: (...args: unknown[]) => mockGetController(...args),
   listComposedBundles: () => mockListComposedBundles(),
   listCatalogItems: () => mockListCatalogItems(),
+  listControllerClasses: () => Promise.resolve([]),
   listGroups: () => mockListGroups(),
   previewComposedBundle: (...args: unknown[]) => mockPreviewComposedBundle(...args),
   previewControllerOverlay: (...args: unknown[]) => mockPreviewControllerOverlay(...args),

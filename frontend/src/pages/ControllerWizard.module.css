@@ -50,7 +50,7 @@
 .note {
   background: var(--honey-soft);
   border: 1px dashed var(--honey);
-  color: #8a5a06;
+  color: var(--warn-text);
   border-radius: 10px;
   padding: 8px 13px;
   font-size: 12px;
@@ -782,7 +782,7 @@
 
 .tJcasc {
   background: var(--honey-soft);
-  color: #8a5a06;
+  color: var(--warn-text);
 }
 
 .tRbac {
@@ -866,15 +866,262 @@
   padding: 2px 8px;
   border-radius: 8px;
   flex-shrink: 0;
+  display: inline-block;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
 }
 
-.pickerGroupLabel {
+.tIcSm {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  font-size: 11px;
+}
+
+/* Catalog picker: one row format, one fixed height at every width. */
+.pickerBar {
+  display: flex;
+  gap: 8px;
+  padding: 10px;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.pickerBar .input {
+  flex: 1 1 200px;
+  width: auto;
+}
+
+.pickerTypeSelect {
+  flex: 0 0 180px;
+  width: 180px;
+}
+
+@media (max-width: 640px) {
+  .pickerTypeSelect {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+}
+
+.pickerList {
+  max-height: min(400px, 60vh);
+  overflow: auto;
+  padding: 0 6px 6px;
+}
+
+.pickerGroupHead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--surface);
   font-size: 11px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: .4px;
   color: var(--text-2);
-  padding: 8px 8px 4px;
+  padding: 10px 8px 4px;
+}
+
+.pickerGroupCount {
+  margin-left: auto;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+
+.pickerFold {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 10px;
+  margin: 4px 0;
+  border: 1px dashed var(--border-strong);
+  border-radius: 7px;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pickerFold:disabled {
+  cursor: default;
+}
+
+.pickerFoldCaret {
+  width: 22px;
+  text-align: center;
+}
+
+/* Format: type tile, name, type and source, namespace badge, version. */
+.rowA {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) minmax(0, 26%) 124px 14ch;
+  align-items: center;
+  column-gap: 10px;
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rowA:hover {
+  background: var(--surface-2);
+}
+
+.rowA:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.pickInvalid {
+  cursor: not-allowed;
+}
+
+.pickInvalid .rName {
+  color: var(--text-2);
+}
+
+.pickInvalid .rVer {
+  color: var(--bad-text);
+}
+
+.rName {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+/* Desktop: the two children below are grid cells. Phone: one flex line. */
+.rMeta {
+  display: contents;
+}
+
+.rSrc {
+  font-size: 12px;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.nsSlot {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.nsSlot .nsBadge {
+  margin-left: 0;
+}
+
+.rVer {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 14ch;
+  justify-self: end;
+  text-align: right;
+}
+
+@media (max-width: 640px) {
+  .rowA {
+    grid-template-columns: 22px minmax(0, 1fr) auto;
+    grid-template-rows: 20px 18px;
+    align-content: center;
+    row-gap: 2px;
+    height: 48px;
+  }
+
+  .rowA .tIc {
+    grid-column: 1;
+    grid-row: 1 / 3;
+  }
+
+  .rName {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .rVer {
+    grid-column: 3;
+    grid-row: 1;
+  }
+
+  .rMeta {
+    display: flex;
+    grid-column: 2 / 4;
+    grid-row: 2;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .nsSlot {
+    order: 1;
+    flex: 0 0 auto;
+  }
+
+  .rSrc {
+    order: 2;
+    flex: 1 1 auto;
+  }
+}
+
+.classSets {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+}
+
+.classSets dt {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.classSets dd {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.classReplaced {
+  font-family: inherit;
+  font-size: 11px;
+  color: var(--warn-text);
+  margin-left: 6px;
 }
 
 .rm {
@@ -1244,27 +1491,13 @@
 }
 
 .catalogPicker {
-  max-height: 240px;
-  overflow: auto;
+  padding: 0;
+  overflow: hidden;
 }
 
-.pickerSearch {
-  margin-bottom: 8px;
-}
-
-.pickerItem {
-  padding: 6px 8px;
-  cursor: pointer;
-  font-size: 13px;
-}
-
-.pickerMeta,
 .memberCount {
   color: var(--text-2);
   font-size: 11px;
-}
-
-.memberCount {
   margin-left: auto;
 }
 
