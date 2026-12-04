@@ -139,8 +139,8 @@ var endStatusSlots = make(chan struct{}, 4)
 //
 // Constraint: the write races the retry's own pending status. If the retry's
 // pending status lands first and the error write lands after it, the context
-// shows error until the retry build completes and writes its own end state,
-// which supersedes it. The target_url build-number match keeps the write off
+// shows error until the next status that the retry build writes, at its start,
+// its checkout, or its completion. The target_url build-number match keeps the write off
 // the retry's own status row.
 func dispatchEndCommitStatus(ctx context.Context, logger *slog.Logger, rec ledgerActionRunner, forge commitStatusWriter, action recordstore.LedgerAction) {
 	select {
