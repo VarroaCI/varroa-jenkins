@@ -24,6 +24,7 @@
 // Fleet lock release subject:  varroa.recordstore.fleetlock.release (core NATS, request-reply)
 // Run note post subject:       varroa.recordstore.notes.post (core NATS, request-reply)
 // Run dismiss subject:         varroa.recordstore.runs.dismiss (core NATS, request-reply)
+// Run note dismiss subject:    varroa.recordstore.notes.dismiss (core NATS, request-reply)
 // KV keys:                    <cluster>/<ns>/<name>
 package bus
 
@@ -130,6 +131,12 @@ const (
 	// the requester and the recorder is the responder. The body names the
 	// run, so the subject needs no cluster token.
 	RunDismissSubject = "varroa.recordstore.runs.dismiss"
+
+	// RunNoteDismissSubject is the core-NATS request-reply subject the BFF
+	// asks the recorder to hide a run note on, or to restore it. The BFF is
+	// the requester and the recorder is the responder. The body names the
+	// note and its run, so the subject needs no cluster token.
+	RunNoteDismissSubject = "varroa.recordstore.notes.dismiss"
 
 	// WebhookEnqueueSubject is the core-NATS request-reply subject that the
 	// BFF or the agent runner asks the recorder to enqueue one Tenant agent

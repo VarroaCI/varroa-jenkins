@@ -1,6 +1,8 @@
 // Assistant and run note types (add-assistant-ui). The BFF writes these
 // shapes; api/openapi/components/schemas.yaml is the contract.
 
+import type { RunDismissal } from "./index";
+
 /** The state of an assistant session, as the record store stores it. */
 export type AssistantSessionState =
   | "running"
@@ -247,6 +249,8 @@ export interface RunNote {
   sessionId: string | null;
   body: string;
   createdAt: string;
+  author?: string;
+  dismissal?: RunDismissal;
   buildNumber?: number | null;
 }
 

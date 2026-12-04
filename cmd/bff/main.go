@@ -743,6 +743,8 @@ func main() {
 				apiDeps.RunNotePoster = api.NewBusRunNotePoster(busConn)
 				// The dismiss record of a run goes to the recorder too.
 				apiDeps.RunDismisser = api.NewBusRunDismisser(busConn)
+				// The dismiss record of a note goes to the recorder too.
+				apiDeps.RunNoteDismisser = api.NewBusRunNoteDismisser(busConn)
 				// The Tenant agent tools reach the operator's forge answers and
 				// the recorder's webhook responder over the bus. The core
 				// cluster answers every forge request.

@@ -6238,8 +6238,9 @@ RunDetail:
 RunDismissal:
   type: object
   description: >-
-    The person who dismissed the failure of a run from the Needs attention
-    list, and when. Absent from a run that no person dismissed.
+    The person who dismissed a failed run from Needs attention, or a note
+    from a build, and when. Absent from a run or a note that no person
+    dismissed.
   required: [actor, at]
   properties:
     actor:
@@ -7844,7 +7845,10 @@ MyAssistantKeyRequest:
 
 RunNote:
   type: object
-  description: A note on one build, or on one job. A session note carries the session id.
+  description: >-
+    A note on one build, or on one job. A session note carries the session id.
+    A note that a person or a newer session note hid carries dismissal. The job
+    read leaves out a dismissed note.
   required: [id, runId, cluster, tenant, jobPath, principal, sessionId, body, createdAt]
   properties:
     id: {type: string, format: uuid}
@@ -7853,9 +7857,14 @@ RunNote:
     tenant: {type: string}
     jobPath: {type: string}
     principal: {type: string}
+    author:
+      type: string
+      description: The readable name of the writer. Absent when the post named no actor.
     sessionId: {type: string, format: uuid, nullable: true}
     body: {type: string}
     createdAt: {type: string, format: date-time}
+    dismissal:
+      $ref: '#/RunDismissal'
     buildNumber:
       type: integer
       format: int64

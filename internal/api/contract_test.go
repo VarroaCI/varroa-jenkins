@@ -267,6 +267,8 @@ var routeManifest = []route{
 	{Method: "POST", Path: "/api/v1/runs/{run}/replay"},
 	{Method: "POST", Path: "/api/v1/runs/{run}/dismiss"},
 	{Method: "DELETE", Path: "/api/v1/runs/{run}/dismiss"},
+	{Method: "POST", Path: "/api/v1/runs/{run}/notes/{note}/dismiss"},
+	{Method: "DELETE", Path: "/api/v1/runs/{run}/notes/{note}/dismiss"},
 	{Method: "GET", Path: "/api/v1/runs/{run}/restart"},
 	{Method: "POST", Path: "/api/v1/runs/{run}/restart"},
 	{Method: "GET", Path: "/api/v1/runs/{run}/notes"},

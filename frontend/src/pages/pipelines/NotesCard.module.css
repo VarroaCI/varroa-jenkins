@@ -46,3 +46,33 @@
   color: var(--text);
   margin: 0;
 }
+
+/* The writer's Dismiss or Restore button sits at the right end of the meta row. */
+.noteAction {
+  margin-left: auto;
+}
+
+/* A dismissed note keeps its text. A 2 px rule marks it in the list. */
+.dismissed {
+  border-left: 2px solid var(--border);
+  padding-left: 10px;
+}
+
+.dismissedLine {
+  font-size: 12px;
+  color: var(--text-2);
+  margin: 0 0 4px;
+}
+
+/* A long note starts folded: its body stops, and a fade hides the cut. */
+.folded {
+  max-height: 10.5em;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, currentColor 65%, transparent);
+  -webkit-mask-image: linear-gradient(to bottom, currentColor 65%, transparent);
+}
+
+.foldToggle {
+  display: inline-flex;
+  margin-top: 4px;
+}

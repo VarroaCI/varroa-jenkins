@@ -1764,6 +1764,16 @@ export function createRunNote(runId: string, body: CreateRunNoteRequest): Promis
   return bffFetch<RunNote>(`/runs/${enc(runId)}/notes`, { method: "POST", body: JSON.stringify(body) });
 }
 
+/** Hides one note of a build from every reader. */
+export function dismissRunNote(runId: string, noteId: string): Promise<RunNote> {
+  return bffFetchJSON<RunNote>(`/runs/${enc(runId)}/notes/${enc(noteId)}/dismiss`, { method: "POST" });
+}
+
+/** Restores a dismissed note of a build to every reader. */
+export function restoreRunNote(runId: string, noteId: string): Promise<RunNote> {
+  return bffFetchJSON<RunNote>(`/runs/${enc(runId)}/notes/${enc(noteId)}/dismiss`, { method: "DELETE" });
+}
+
 export function listJobNotes(tenant: string, jobPath: string): Promise<RunNoteList> {
   return bffFetch<RunNoteList>(`${jobBase(tenant, jobPath)}/notes`);
 }

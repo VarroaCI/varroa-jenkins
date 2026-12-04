@@ -313,6 +313,9 @@ var expectedColumns = map[string][]columnSpec{
 		{"session_id", "uuid", true},
 		{"body", "text", false},
 		{"created_at", "timestamp with time zone", false},
+		{"dismissed_by", "text", true},
+		{"dismissed_at", "timestamp with time zone", true},
+		{"author", "text", true},
 	},
 	// The four agent tables come from migration 00038. They sit beside the
 	// record tables and do not count toward the record table set.

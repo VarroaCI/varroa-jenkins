@@ -28,23 +28,27 @@ const (
 // runNoteJSON is one note in the API shape. A job note carries a null
 // runId, and a human note carries a null sessionId.
 type runNoteJSON struct {
-	ID          string    `json:"id"`
-	RunID       *string   `json:"runId"`
-	Cluster     string    `json:"cluster"`
-	Tenant      string    `json:"tenant"`
-	JobPath     string    `json:"jobPath"`
-	Principal   string    `json:"principal"`
-	SessionID   *string   `json:"sessionId"`
-	Body        string    `json:"body"`
-	CreatedAt   time.Time `json:"createdAt"`
-	BuildNumber *int64    `json:"buildNumber,omitempty"`
+	ID          string        `json:"id"`
+	RunID       *string       `json:"runId"`
+	Cluster     string        `json:"cluster"`
+	Tenant      string        `json:"tenant"`
+	JobPath     string        `json:"jobPath"`
+	Principal   string        `json:"principal"`
+	Author      *string       `json:"author,omitempty"`
+	SessionID   *string       `json:"sessionId"`
+	Body        string        `json:"body"`
+	CreatedAt   time.Time     `json:"createdAt"`
+	Dismissal   *RunDismissal `json:"dismissal,omitempty"`
+	BuildNumber *int64        `json:"buildNumber,omitempty"`
 }
 
-// toRunNoteJSON converts a record-store note into the API shape.
+// toRunNoteJSON converts a record-store note into the API shape. Dismissal
+// is set only when the note holds a dismiss record.
 func toRunNoteJSON(n recordstore.RunNote) runNoteJSON {
 	out := runNoteJSON{
 		ID: n.ID.String(), Cluster: n.Cluster, Tenant: n.Tenant, JobPath: n.JobPath,
-		Principal: n.Principal, Body: n.Body, CreatedAt: n.CreatedAt, BuildNumber: n.BuildNumber,
+		Principal: n.Principal, Author: n.Author, Body: n.Body, CreatedAt: n.CreatedAt,
+		BuildNumber: n.BuildNumber,
 	}
 	if n.RunID != nil {
 		s := n.RunID.String()
@@ -53,6 +57,9 @@ func toRunNoteJSON(n recordstore.RunNote) runNoteJSON {
 	if n.SessionID != nil {
 		s := n.SessionID.String()
 		out.SessionID = &s
+	}
+	if n.DismissedBy != nil && n.DismissedAt != nil {
+		out.Dismissal = &RunDismissal{Actor: *n.DismissedBy, At: *n.DismissedAt}
 	}
 	return out
 }
@@ -205,7 +212,7 @@ func (s *Server) handleCreateRunNote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	post := recordstore.RunNotePostRequest{RunID: run.RunID, Principal: claims.Subject}
+	post := recordstore.RunNotePostRequest{RunID: run.RunID, Principal: claims.Subject, Actor: ActorFrom(claims)}
 	if req.Body != nil {
 		if !s.writeHumanNote(w, r, claims, run, *req.Body, &post) {
 			return

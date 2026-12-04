@@ -108,6 +108,15 @@ run:
     type: string
     format: uuid
 
+note:
+  name: note
+  in: path
+  description: Note identifier, a UUIDv7 string.
+  required: true
+  schema:
+    type: string
+    format: uuid
+
 input:
   name: input
   in: path

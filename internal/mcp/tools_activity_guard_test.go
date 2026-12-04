@@ -293,12 +293,13 @@ func guardEmitDeps(t *testing.T, sink activity.EventSink) *api.Dependencies {
 		// release_fleet_lock asks the recorder through this seam.
 		FleetLockReleaser: guardFleetLockReleaser{},
 		// The Tenant agent tools answer through these seams.
-		TenantAgents:    guardTenantAgents{},
-		ForgeRelay:      guardForge{},
-		WebhookEnqueuer: guardWebhooks{},
-		RunNotePoster:   guardNotePoster{},
-		RunDismisser:    guardRunDismisser{},
-		CoreCluster:     "core",
+		TenantAgents:     guardTenantAgents{},
+		ForgeRelay:       guardForge{},
+		WebhookEnqueuer:  guardWebhooks{},
+		RunNotePoster:    guardNotePoster{},
+		RunDismisser:     guardRunDismisser{},
+		RunNoteDismisser: guardRunNoteDismisser{},
+		CoreCluster:      "core",
 	}
 }
 
@@ -368,6 +369,13 @@ type guardNotePoster struct{}
 
 func (guardNotePoster) PostRunNote(context.Context, recordstore.RunNotePostRequest) (recordstore.RunNotePostResponse, error) {
 	return recordstore.RunNotePostResponse{Created: true, Note: &recordstore.RunNote{}}, nil
+}
+
+// guardRunNoteDismisser answers every note dismiss and restore as a change.
+type guardRunNoteDismisser struct{}
+
+func (guardRunNoteDismisser) DismissNote(context.Context, recordstore.RunNoteDismissRequest) (recordstore.RunNoteDismissResponse, error) {
+	return recordstore.RunNoteDismissResponse{Changed: true, Note: &recordstore.RunNote{}}, nil
 }
 
 // guardRunDismisser answers every dismiss and restore as a change.
@@ -505,6 +513,8 @@ func guardArgsFor(name string) map[string]interface{} {
 		"release_fleet_lock":  {"name": "team-a/obj/deploy", "runId": obj, "reason": "the old pod is gone"},
 		"dismiss_run_failure": {"run": guardFailedRunID},
 		"restore_run_failure": {"run": obj},
+		"dismiss_run_note":    {"run": obj, "note": "0190a1f0-0000-7000-8000-0000000000aa"},
+		"restore_run_note":    {"run": obj, "note": "0190a1f0-0000-7000-8000-0000000000aa"},
 		// CellPools (cluster-scoped, direct store)
 		"update_cell_pool": {"name": obj, "warm": 2},
 		// Tenant agent writes (the fakes in guardEmitDeps answer them)

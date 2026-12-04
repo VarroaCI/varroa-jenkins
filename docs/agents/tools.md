@@ -87,9 +87,9 @@ it is not wired, `search` still returns the first four.
 The result also carries `clusters`, one read status for each cluster with `name`, `ok`, and `error`.
 A cluster with `ok: false` returned incomplete results.
 
-The MCP server also exposes eighteen pipeline tools: `run_pipeline`, `list_runs`, `get_pipelines_overview`,
+The MCP server also exposes twenty pipeline tools: `run_pipeline`, `list_runs`, `get_pipelines_overview`,
 `get_run`, `get_run_log`, `list_job_branches`, `get_job_health`, `list_fleet_locks`, `release_fleet_lock`,
-`proceed_run_input`, `abort_run_input`, `dismiss_run_failure`, `restore_run_failure`, `replay_run`, `restart_run`, `scan_multibranch`, `get_tenant_cell`, and `lint_jenkinsfile`. They operate on the
+`proceed_run_input`, `abort_run_input`, `dismiss_run_failure`, `restore_run_failure`, `dismiss_run_note`, `restore_run_note`, `replay_run`, `restart_run`, `scan_multibranch`, `get_tenant_cell`, and `lint_jenkinsfile`. They operate on the
 build record store. With `tenant`, a `job` argument takes the full path, `<tenant>/<job>`, or the path below the tenant folder. For a tenant with a folder, both forms name the same job. The `lint_jenkinsfile` tool takes `tenant` and `jenkinsfile` and lints the Jenkinsfile on the tenant's cell. It checks declarative pipelines only, so a scripted Jenkinsfile answers one error that says so. It returns `valid` and the `errors` list, and it writes nothing. The propose-pipeline session calls it before it opens a pull request. It contacts the tenant's cell and does not read the build record store. The `scan_multibranch` tool starts a scan of a multibranch job or an organization folder and returns
 a `scanId` and the state `requested`. A job that is neither answers an error. Read the result with `list_job_branches`, in `lastScan`. A scan creates the jobs of new heads and starts no build. The `run_pipeline` tool starts a build and returns a
 `runId`, an `intentKey`, and the state `requested`. A refused trigger ends the run with status `COMPLETED`
@@ -100,7 +100,7 @@ detail, with the run's `upstream` link and the first page of its `downstream` li
 `quality`, the run's coverage and warnings summaries, and `dismissal` when a person dismissed the failure. The
 `dismiss_run_failure` tool takes `run` and hides that failed run's job from **Needs attention** for every reader,
 until a newer run of the job fails. The `restore_run_failure` tool takes `run` and shows the job again. Both need
-write access to the job. The `get_run_log` tool returns a bounded tail of the run's console
+write access to the job. The `dismiss_run_note` tool takes `run` and `note` and hides that note for every reader. The `restore_run_note` tool takes `run` and `note` and shows the note again. Both need write access to the job. The `get_run_log` tool returns a bounded tail of the run's console
 log, never a stream; `tailLines` defaults to 100 and clamps between 1 and
 500. An agent that needs live output calls `get_run_log` again. The
 `list_fleet_locks` tool takes `tenant` and answers the locks that tenant's
@@ -241,7 +241,7 @@ that the tool checks. See [Tenant agents](tenant-agents.md).
 | Tool | Kind | Arguments | Effect |
 |---|---|---|---|
 | `read_repo_file` | read | `tenant`, `path`, optional `repo` | Reads a file from the instructions repository at the tracked revision. With `repo`, it reads that repository's default branch. A file is at most 256 KiB. A directory answers its entry names. |
-| `post_note` | create | `run` or `tenant` with `job`, and `body` | Writes one note on a run or a job. A session writes one note only. |
+| `post_note` | create | `run` or `tenant` with `job`, and `body` | Writes one note on a run or a job. A session writes one note only. A new run note dismisses the earlier session notes that you wrote on that run. |
 | `open_issue` | create | `tenant`, `title`, `body`, `labels` | Opens one issue in the repository of `spec.outputs.issues`. Each label must be in `spec.outputs.issues.labels`. The operator chooses the credential. |
 | `send_webhook` | action | `tenant`, `body` | Sends one signed message to the Tenant's completion webhook. |
 

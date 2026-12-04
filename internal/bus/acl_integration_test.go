@@ -262,6 +262,7 @@ func startACLTestServer(t *testing.T) *server.Server {
 						"varroa.recordstore.fleetlock.release",
 						"varroa.recordstore.notes.post",
 						"varroa.recordstore.runs.dismiss",
+						"varroa.recordstore.notes.dismiss",
 					},
 					[]string{
 						"events.brood.>",
@@ -298,6 +299,7 @@ func startACLTestServer(t *testing.T) *server.Server {
 						"varroa.recordstore.fleetlock.release",
 						"varroa.recordstore.notes.post",
 						"varroa.recordstore.runs.dismiss",
+						"varroa.recordstore.notes.dismiss",
 						"_INBOX_recorder.>",
 					},
 				),

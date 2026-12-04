@@ -168,6 +168,8 @@ func NewRouter(deps *Dependencies) http.Handler {
 	mux.HandleFunc("POST /runs/{run}/replay", srv.handleReplayRun)
 	mux.HandleFunc("POST /runs/{run}/dismiss", srv.handleDismissRun)
 	mux.HandleFunc("DELETE /runs/{run}/dismiss", srv.handleRestoreRun)
+	mux.HandleFunc("POST /runs/{run}/notes/{note}/dismiss", srv.handleDismissRunNote)
+	mux.HandleFunc("DELETE /runs/{run}/notes/{note}/dismiss", srv.handleRestoreRunNote)
 	mux.HandleFunc("POST /runs/{run}/inputs/{input}/proceed", srv.handleProceedRunInput)
 	mux.HandleFunc("POST /runs/{run}/inputs/{input}/abort", srv.handleAbortRunInput)
 
