@@ -8,7 +8,8 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "coverage": "vitest run --coverage"
+    "coverage": "vitest run --coverage",
+    "gen:jenkins-tokens": "node scripts/gen-jenkins-tokens.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "^6.10.4",

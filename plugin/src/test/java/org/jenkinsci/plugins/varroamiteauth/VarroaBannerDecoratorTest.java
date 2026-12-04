@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import hudson.ExtensionList;
@@ -236,5 +237,65 @@ public class VarroaBannerDecoratorTest {
             decorator.bannerConfigURLForTest = null;
             decorator.headlessForTest = null;
         }
+    }
+
+    /**
+     * header.jelly always links the token sheet, and links the bar sheet and
+     * the banner script only when the banner is configured.
+     */
+    @Test
+    public void headerJellyLinksTokensAndBarStylesheets() throws Exception {
+        VarroaBannerDecorator decorator = ExtensionList.lookupSingleton(VarroaBannerDecorator.class);
+        decorator.bannerConfigURLForTest = null;
+        try {
+            HtmlPage plain = j.createWebClient().goTo("");
+            assertNotNull("the token sheet links on every page",
+                    plain.querySelector("link[href$='/plugin/varroa-mite-auth/varroa-tokens.css']"));
+            assertNull("the bar sheet needs a configured banner",
+                    plain.querySelector("link[href$='/plugin/varroa-mite-auth/varroa-bar.css']"));
+            assertNull(plain.querySelector("script[data-varroa-config]"));
+
+            decorator.bannerConfigURLForTest = "?controller=c1&namespace=ns1";
+            HtmlPage banner = j.createWebClient().goTo("");
+            assertNotNull(banner.querySelector("link[href$='/plugin/varroa-mite-auth/varroa-bar.css']"));
+            DomElement script = banner.querySelector("script[data-varroa-config]");
+            assertNotNull(script);
+            assertTrue("the script loads from the resource root",
+                    script.getAttribute("src").endsWith("/plugin/varroa-mite-auth/banner.js"));
+        } finally {
+            decorator.bannerConfigURLForTest = null;
+        }
+    }
+
+    /**
+     * banner.js inserts the bar as the previous sibling of #page-header and
+     * leaves the header without a style attribute.
+     */
+    @Test
+    public void bannerJsInsertsNavBeforePageHeaderWithoutStylingIt() throws Exception {
+        VarroaBannerDecorator decorator = ExtensionList.lookupSingleton(VarroaBannerDecorator.class);
+        decorator.bannerConfigURLForTest = "?controller=c1&namespace=ns1";
+        try {
+            HtmlPage page = j.createWebClient().goTo("");
+            DomElement bar = page.getElementById("varroa-banner");
+            assertNotNull("the bar must render", bar);
+            assertEquals("nav", bar.getTagName());
+            assertEquals("Varroa", bar.getAttribute("aria-label"));
+            DomElement header = page.getElementById("page-header");
+            assertNotNull("the page must have a header", header);
+            assertFalse("banner.js must not style the Jenkins header", header.hasAttribute("style"));
+            assertSame(header, bar.getNextElementSibling());
+        } finally {
+            decorator.bannerConfigURLForTest = null;
+        }
+    }
+
+    /** The three plugin stylesheets and the script are served with their own media types. */
+    @Test
+    public void pluginStylesheetsServeAsCss() throws Exception {
+        JenkinsRule.WebClient wc = j.createWebClient();
+        wc.goTo("plugin/varroa-mite-auth/varroa-tokens.css", "text/css");
+        wc.goTo("plugin/varroa-mite-auth/varroa-bar.css", "text/css");
+        wc.goTo("plugin/varroa-mite-auth/banner.js", "text/javascript");
     }
 }

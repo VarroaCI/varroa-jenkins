@@ -49,6 +49,7 @@ Commands use `kubectl` and `helm`. Replace values in `<angle-brackets>` before r
 - [Plugin pinning](config/plugin-pinning.md)
 - [Plugin packs](config/plugin-packs.md)
 - [Pod customization](config/pod-customization.md)
+- [Jenkins bar and theme](config/jenkins-theme.md)
 - [Cross-tenant pipelines](config/cross-tenant-pipelines.md)
 
 ## Security

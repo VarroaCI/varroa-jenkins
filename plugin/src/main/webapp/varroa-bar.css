@@ -1,0 +1,69 @@
+/* Bar styles for the Varroa Jenkins banner (plugin/src/main/webapp/banner.js).
+   Contract: every selector starts with #varroa-banner. Values come from --varroa-* tokens in varroa-tokens.css. */
+#varroa-banner {
+  position: relative;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 44px;
+  padding: 0 16px;
+  box-sizing: border-box;
+  background: var(--varroa-surface-3);
+  border-bottom: 1px solid var(--varroa-border);
+  color: var(--varroa-text);
+  font: 500 13px/1.4 var(--varroa-sans);
+  -webkit-font-smoothing: antialiased;
+}
+#varroa-banner *, #varroa-banner *::before, #varroa-banner *::after { box-sizing: border-box; }
+#varroa-banner::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-color: var(--varroa-border-strong);
+  opacity: var(--varroa-comb-opacity);
+  -webkit-mask-image: var(--varroa-lattice-mask), linear-gradient(90deg, transparent 22%, black 70%);
+  -webkit-mask-size: 72px 41.5692px, 100% 100%;
+  -webkit-mask-composite: source-in;
+  mask-image: var(--varroa-lattice-mask), linear-gradient(90deg, transparent 22%, black 70%);
+  mask-size: 72px 41.5692px, 100% 100%;
+  mask-composite: intersect;
+}
+#varroa-banner > * { position: relative; }
+#varroa-banner .vb-brand { display: inline-flex; align-items: center; gap: 8px; color: var(--varroa-text); text-decoration: none; font-weight: 700; font-size: 14px; letter-spacing: -.2px; flex: none; border-radius: var(--varroa-radius-sm); }
+#varroa-banner .vb-mark { width: 20px; height: 20px; color: var(--varroa-accent); display: block; flex: none; }
+#varroa-banner .vb-sep { width: 1px; height: 18px; background: var(--varroa-border-strong); flex: none; }
+#varroa-banner .vb-name { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#varroa-banner .vb-pill { display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 2px 9px 2px 7px; border-radius: 20px; background: var(--varroa-surface); border: 1px solid var(--varroa-border); color: var(--varroa-text-2); font-size: 11px; font-weight: 600; }
+#varroa-banner .vb-dot { position: relative; width: 8px; height: 8px; border-radius: 50%; background: var(--varroa-idle); flex: none; }
+#varroa-banner .vb-pill[data-state="on"] .vb-dot { background: var(--varroa-ok); }
+#varroa-banner .vb-pill[data-state="on"] .vb-dot::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--varroa-ok); animation: vb-ping 1.9s cubic-bezier(0, 0, .2, 1) infinite; }
+#varroa-banner .vb-glass { display: inline-flex; align-items: center; flex: none; padding: 2px 9px; border-radius: 20px; background: var(--varroa-warn-soft); border: 1px solid var(--varroa-warn); color: var(--varroa-warn-text); font-size: 11px; font-weight: 600; }
+#varroa-banner .vb-spacer { flex: 1; min-width: 8px; }
+#varroa-banner .vb-scope { font: 500 11.5px/1 var(--varroa-mono); color: var(--varroa-text-2); white-space: nowrap; flex: none; }
+#varroa-banner .vb-back { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 30px; padding: 0 10px; border-radius: var(--varroa-radius-sm); border: 1px solid var(--varroa-border-strong); background: var(--varroa-surface); color: var(--varroa-accent-strong); font-size: 12.5px; font-weight: 600; text-decoration: none; }
+#varroa-banner .vb-back svg { width: 14px; height: 14px; display: block; }
+#varroa-banner .vb-back:hover { background: var(--varroa-accent-soft); border-color: var(--varroa-accent); }
+#varroa-banner .vb-avatar { width: 30px; height: 30px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--varroa-accent-fill); color: var(--varroa-on-accent); border: 2px solid var(--varroa-surface); box-shadow: var(--varroa-shadow-sm); font: 700 11px/1 var(--varroa-sans); cursor: pointer; padding: 0; }
+#varroa-banner a:focus-visible, #varroa-banner button:focus-visible { outline: 2px solid transparent; box-shadow: 0 0 0 2px var(--varroa-bg), 0 0 0 4px var(--varroa-text); }
+#varroa-banner .vb-menu { position: absolute; right: 12px; top: calc(100% + 6px); width: 260px; padding: 7px; background: var(--varroa-surface); border: 1px solid var(--varroa-border); border-radius: var(--varroa-radius); box-shadow: var(--varroa-shadow-lg); color: var(--varroa-text); }
+#varroa-banner .vb-menu[hidden] { display: none; }
+#varroa-banner .vb-menu-head { display: flex; gap: 10px; align-items: center; padding: 8px 8px 10px; border-bottom: 1px solid var(--varroa-border); margin-bottom: 5px; }
+#varroa-banner .vb-menu-head > div { min-width: 0; }
+#varroa-banner .vb-menu-head .vb-scope { white-space: normal; overflow-wrap: anywhere; }
+#varroa-banner .vb-menu a, #varroa-banner .vb-menu button.vb-item { display: block; width: 100%; padding: 8px 9px; border: 0; border-radius: var(--varroa-radius-sm); background: none; color: var(--varroa-text); font: 500 13px/1.4 var(--varroa-sans); text-align: left; text-decoration: none; cursor: pointer; }
+#varroa-banner .vb-menu a:hover, #varroa-banner .vb-menu button.vb-item:hover { background: var(--varroa-surface-3); }
+@keyframes vb-ping { 0% { transform: scale(1); opacity: .7; } 80%, 100% { transform: scale(3); opacity: 0; } }
+@media (max-width: 767.98px) {
+  #varroa-banner > .vb-scope { display: none; }
+}
+@media (max-width: 639.98px) {
+  #varroa-banner { padding: 0 10px; gap: 8px; }
+  #varroa-banner .vb-word, #varroa-banner .vb-sep, #varroa-banner .vb-pill .vb-label, #varroa-banner .vb-back .vb-label { display: none; }
+  #varroa-banner .vb-pill { padding: 5px; }
+  #varroa-banner .vb-back { width: 30px; padding: 0; justify-content: center; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #varroa-banner .vb-pill[data-state="on"] .vb-dot::after { animation: none; }
+}
