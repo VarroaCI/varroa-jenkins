@@ -4,13 +4,12 @@
 // The output is plugin/src/main/webapp/varroa-tokens.css. It holds the design
 // tokens of frontend/src/styles/tokens.css under the --varroa- prefix, so a
 // Jenkins page can use them without a name clash. It also holds the lattice
-// image of the login page as a data: URL.
+// image of the page field as a data: URL.
 //
-// The generator reads three sources:
-//   - frontend/src/styles/tokens.css: the :root and html[data-theme="dark"]
-//     custom properties.
-//   - frontend/src/pages/LoginPage.tsx: the path data of the honeycomb.
-//   - frontend/src/pages/LoginPage.module.css: the comb opacity per scheme.
+// The generator reads one source: frontend/src/styles/tokens.css. The :root
+// and html[data-theme="dark"] blocks hold the lattice (--lat-img). The path
+// data and the stroke opacity come from --lat-img. Its stroke colour must
+// equal --border-strong.
 //
 // Do not edit the generated file. Change a source and run this script.
 //
@@ -26,8 +25,6 @@ const here = dirname(fileURLToPath(import.meta.url));
 const frontendRoot = resolve(here, "..");
 const sources = {
   tokensCss: resolve(frontendRoot, "src/styles/tokens.css"),
-  loginPageTsx: resolve(frontendRoot, "src/pages/LoginPage.tsx"),
-  loginCss: resolve(frontendRoot, "src/pages/LoginPage.module.css"),
 };
 const outputFile = resolve(here, "../../plugin/src/main/webapp/varroa-tokens.css");
 
@@ -87,34 +84,47 @@ function block(selector, entries) {
   return `${selector} {\n${lines.join("\n")}\n}\n`;
 }
 
+/** Returns the lattice path data and stroke opacity of one --lat-img value. */
+function latticeOf(value, where) {
+  const d = value?.match(/ d='([^']+)'/)?.[1];
+  const opacity = value?.match(/stroke-opacity='([\d.]+)'/)?.[1];
+  if (!d || !opacity) {
+    throw new Error(`tokens.css must define --lat-img ${where} with one path and a stroke-opacity`);
+  }
+  return { d, opacity };
+}
+
 /**
- * Renders the Jenkins token sheet from the three source texts.
- * @param {{tokensCss: string, loginPageTsx: string, loginCss: string}} input
+ * Renders the Jenkins token sheet from the tokens.css text.
+ * @param {{tokensCss: string}} input
  * @returns {string} the complete CSS file
  */
-export function renderJenkinsTokens({ tokensCss, loginPageTsx, loginCss }) {
+export function renderJenkinsTokens({ tokensCss }) {
   const css = stripComments(tokensCss);
   const light = customProperties(css, ":root");
   const dark = customProperties(css, 'html[data-theme="dark"]');
 
-  const pattern = loginPageTsx.match(/<pattern id="login-comb"[\s\S]*?<\/pattern>/)?.[0] ?? "";
-  const paths = [...pattern.matchAll(/<path d="([^"]+)"/g)].map((m) => m[1]);
-  if (paths.length !== 5) {
-    throw new Error(`expected 5 comb paths in LoginPage.tsx, found ${paths.length}`);
-  }
-  const lightOpacity = loginCss.match(/\.comb\s*\{[^}]*?opacity:\s*([\d.]+)/)?.[1];
-  const darkOpacity = loginCss.match(/html\[data-theme="dark"\]\s+\.comb\s*\{\s*opacity:\s*([\d.]+)/)?.[1];
-  if (!lightOpacity || !darkOpacity) {
-    throw new Error("LoginPage.module.css must hold the light and dark .comb opacity");
-  }
+  const lightLattice = latticeOf(light.get("--lat-img"), "in :root");
+  const darkLattice = latticeOf(dark.get("--lat-img"), "in the dark theme");
+  const paths = [lightLattice.d];
+  const lightOpacity = lightLattice.opacity;
+  const darkOpacity = darkLattice.opacity;
   const lightStroke = light.get("--border-strong");
   const darkStroke = dark.get("--border-strong");
   if (!lightStroke || !darkStroke) {
     throw new Error("tokens.css must define --border-strong in :root and in the dark theme");
   }
+  if (!light.get("--lat-img").includes(`stroke='%23${lightStroke.slice(1)}'`)) {
+    throw new Error("the light --lat-img stroke must equal --border-strong");
+  }
+  if (!dark.get("--lat-img").includes(`stroke='%23${darkStroke.slice(1)}'`)) {
+    throw new Error("the dark --lat-img stroke must equal --border-strong");
+  }
 
   const rootEntries = [];
-  for (const [name, value] of light) rootEntries.push([prefixed(name), prefixVars(value)]);
+  for (const [name, value] of light) {
+    if (!name.startsWith("--lat-")) rootEntries.push([prefixed(name), prefixVars(value)]);
+  }
   rootEntries.push(
     ["--varroa-color-scheme", "light"],
     ["--varroa-comb-opacity", lightOpacity],
@@ -123,7 +133,9 @@ export function renderJenkinsTokens({ tokensCss, loginPageTsx, loginCss }) {
   );
 
   const darkEntries = [];
-  for (const [name, value] of dark) darkEntries.push([prefixed(name), prefixVars(value)]);
+  for (const [name, value] of dark) {
+    if (!name.startsWith("--lat-")) darkEntries.push([prefixed(name), prefixVars(value)]);
+  }
   darkEntries.push(
     ["--varroa-color-scheme", "dark"],
     ["--varroa-comb-opacity", darkOpacity],
@@ -143,8 +155,6 @@ export function renderJenkinsTokens({ tokensCss, loginPageTsx, loginCss }) {
 function readSources() {
   return {
     tokensCss: readFileSync(sources.tokensCss, "utf8"),
-    loginPageTsx: readFileSync(sources.loginPageTsx, "utf8"),
-    loginCss: readFileSync(sources.loginCss, "utf8"),
   };
 }
 

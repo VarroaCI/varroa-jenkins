@@ -68,20 +68,7 @@ export function LoginPage({ authError }: LoginPageProps) {
       <section className={styles.brandPanel}>
         {/* honeycomb lattice — the one place the palette's wax/comb
             identity gets to be literal rather than implied */}
-        <svg className={styles.comb} aria-hidden="true" width="100%" height="100%">
-          <defs>
-            <pattern id="login-comb" width="72" height="41.5692" patternUnits="userSpaceOnUse">
-              <g fill="none" stroke="currentColor" strokeWidth="1">
-                <path d="M24,0 L12,20.7846 L-12,20.7846 L-24,0 L-12,-20.7846 L12,-20.7846 Z" />
-                <path d="M96,0 L84,20.7846 L60,20.7846 L48,0 L60,-20.7846 L84,-20.7846 Z" />
-                <path d="M24,41.5692 L12,62.3538 L-12,62.3538 L-24,41.5692 L-12,20.7846 L12,20.7846 Z" />
-                <path d="M96,41.5692 L84,62.3538 L60,62.3538 L48,41.5692 L60,20.7846 L84,20.7846 Z" />
-                <path d="M60,20.7846 L48,41.5692 L24,41.5692 L12,20.7846 L24,0 L48,0 Z" />
-              </g>
-            </pattern>
-          </defs>
-          <rect width="100%" height="100%" fill="url(#login-comb)" />
-        </svg>
+        <div className={styles.comb} aria-hidden="true" />
 
         <div className={styles.brandmark}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
