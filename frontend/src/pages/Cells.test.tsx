@@ -191,7 +191,7 @@ describe("The pool block", () => {
     });
     renderPage();
     expect(screen.getByText(/sets a tenant cap of 4/)).toBeInTheDocument();
-    expect(screen.getByText(/never as the smaller of two values/)).toBeInTheDocument();
+    expect(screen.getByText(/which wins/)).toBeInTheDocument();
   });
 
   it("lists a cell row that links to its Cell tab", () => {
@@ -214,7 +214,7 @@ describe("Degraded modes", () => {
     // the readable one and names no other.
     renderPage();
     expect(screen.getByRole("link", { name: "cell-a" })).toBeInTheDocument();
-    expect(screen.getAllByText(/lists the cells you may read/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/list only the cells you may read/).length).toBeGreaterThan(0);
   });
 
   it("drops the four usage columns when the record store answers 503", () => {
@@ -297,7 +297,6 @@ describe("The scale control", () => {
     const alert = screen.getByRole("alert");
     expect(alert).toHaveTextContent("reports 3 warm cells");
     expect(alert).toHaveTextContent("You typed 1");
-    expect(alert).toHaveTextContent(/never drains/);
   });
 
   it("writes the drain once the confirm is accepted", async () => {
@@ -723,7 +722,7 @@ describe("Pool readiness and the cap wording", () => {
       error: null,
     });
     renderPage();
-    expect(screen.getAllByText(/lists the cells you may read/)).toHaveLength(1);
+    expect(screen.getAllByText(/list only the cells you may read/)).toHaveLength(1);
   });
 });
 

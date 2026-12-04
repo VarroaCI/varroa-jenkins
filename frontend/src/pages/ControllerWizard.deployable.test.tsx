@@ -128,7 +128,7 @@ describe("ControllerWizard deployable namespaces", () => {
     render(<ControllerWizard />);
     await waitFor(() => {
       expect(
-        screen.getByText(/cluster.*unreachable.*namespace suggestions/i)
+        screen.getByText(/cluster.*is unreachable/i)
       ).toBeInTheDocument();
     }, { timeout: 3000 });
   });
@@ -138,7 +138,7 @@ describe("ControllerWizard deployable namespaces", () => {
     render(<ControllerWizard />);
     await waitFor(() => {
       expect(
-        screen.getByText(/cluster.*unreachable.*namespace suggestions/i)
+        screen.getByText(/cluster.*is unreachable/i)
       ).toBeInTheDocument();
     }, { timeout: 3000 });
   });

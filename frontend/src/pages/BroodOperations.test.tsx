@@ -93,7 +93,7 @@ describe("BroodOperations", () => {
   it("shows empty state when no operations exist", async () => {
     mockList.mockResolvedValue({ items: [], clusters: [] });
     renderPage();
-		expect(await screen.findByText(/No Brood Operations yet/)).toBeInTheDocument();
+		expect(await screen.findByText(/No brood operations yet/)).toBeInTheDocument();
   });
 
   it("renders a table with operation rows", async () => {
@@ -194,12 +194,12 @@ describe("BroodOperations", () => {
       renderPage();
 
       // Initial mount fetch.
-			await screen.findByText("No Brood Operations yet.");
+			await screen.findByText("No brood operations yet.");
       expect(mockList).toHaveBeenCalledTimes(1);
 
       await user.click(await screen.findByText("Run operation…"));
       await user.click(screen.getAllByRole("checkbox")[1]);
-      await user.click(screen.getByText("Create & Run"));
+      await user.click(screen.getByText("Create and run"));
 
       expect(mockCreateBroodOperation).toHaveBeenCalledTimes(1);
       expect(mockNavigate).not.toHaveBeenCalledWith(expect.stringContaining("broodop-restart-x1"));

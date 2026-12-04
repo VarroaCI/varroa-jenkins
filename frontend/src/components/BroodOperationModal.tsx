@@ -249,7 +249,7 @@ export function BroodOperationModal({ targets, onClose, onSubmitted, embedded = 
 
   const content = (
     <>
-      {!embedded && <div id="brood-operation-modal-title" className={styles.dialogTitle}>Run Brood Operation</div>}
+      {!embedded && <div id="brood-operation-modal-title" className={styles.dialogTitle}>Run brood operation</div>}
 
       <div className={styles.broodForm}>
         <label>Verb:
@@ -343,7 +343,7 @@ export function BroodOperationModal({ targets, onClose, onSubmitted, embedded = 
             <div className={styles.groovyItemRef}>
               {singleCluster == null ? (
                 <span className={styles.groovyMuted}>
-                  Catalog-item source needs a single target cluster (selected: {targetClusters.length}). Use inline script, or narrow the target selection.
+                  A catalog item needs one target cluster. Select one cluster, or use an inline script.
                 </span>
               ) : itemsLoading ? (
                 <span className={styles.groovyMuted}>Loading Groovy catalog items…</span>
@@ -483,7 +483,7 @@ export function BroodOperationModal({ targets, onClose, onSubmitted, embedded = 
           </div>
 
           {upgradeMode === "release" ? (
-            <span className={styles.groovyMuted}>Releases each target's currently held promoted upgrade.</span>
+            <span className={styles.groovyMuted}>Releases the held upgrade of each target.</span>
           ) : (
             <>
               <label>
@@ -523,8 +523,7 @@ export function BroodOperationModal({ targets, onClose, onSubmitted, embedded = 
 
               {targetClusters.length > 1 && (
                 <span className={styles.groovyMuted}>
-                  Versions shown are from {targetClusters[0]}'s catalog; the value you pick or enter is resolved
-                  against each target's own profile when the operation runs.
+                  Versions come from the {targetClusters[0]} catalog. Each target resolves the version from its own profile.
                 </span>
               )}
             </>
@@ -555,7 +554,7 @@ export function BroodOperationModal({ targets, onClose, onSubmitted, embedded = 
       <div className={styles.dialogActions}>
         <Button onClick={onClose}>Cancel</Button>
         <Button variant="primary" onClick={runBroodCreate} disabled={creating || previewLoading || groovyIncomplete}>
-          {creating ? "Creating…" : "Create & Run"}
+          {creating ? "Creating…" : "Create and run"}
         </Button>
       </div>
     </>

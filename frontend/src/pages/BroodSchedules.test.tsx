@@ -134,7 +134,7 @@ describe("BroodSchedules", () => {
     await waitFor(() => expect(mockSuspend).toHaveBeenCalledWith("team-ns", "my-sched", true));
 
     await user.click(screen.getByText("Delete"));
-    await user.click(screen.getByText("Yes, Delete"));
+    await user.click(screen.getByText("Yes, delete"));
     await waitFor(() => expect(mockDelete).toHaveBeenCalledWith("team-ns", "my-sched"));
   });
 

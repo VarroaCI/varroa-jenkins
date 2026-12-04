@@ -123,7 +123,7 @@ export default function BroodOperations() {
   return (
     <div className={styles.page}>
       <header className={styles.header}>
-				<div><h1>Brood Operations</h1><p className={styles.subtitle}>Review active and completed changes across controllers</p></div>
+				<div><h1>Brood operations</h1></div>
         <div className={styles.headerActions}>
           {canManage && <Button variant="primary" onClick={openRunModal}>Run operation…</Button>}
           <Button onClick={() => navigate("/controllers")}>Back to Controllers</Button>
@@ -131,7 +131,7 @@ export default function BroodOperations() {
       </header>
 
       {isLoading && <p>Loading…</p>}
-			{error && <p className={styles.error}>Failed to load Brood Operations history</p>}
+			{error && <p className={styles.error}>Failed to load brood operations</p>}
 
       {failedClusters.map((s) => (
         <div key={s.cluster} className={styles.degradedBanner} role="status">
@@ -141,11 +141,11 @@ export default function BroodOperations() {
 
       {!isLoading && sorted.length === 0 && (
         <div className={styles.empty}>
-					<p>No Brood Operations yet.</p>
+					<p>No brood operations yet.</p>
           <p>
             {canManage
-              ? 'Click "Run operation…" above, or select controllers on the Controllers page.'
-              : 'Ask someone with manage permission to select controllers on the Controllers page and choose "Run operation…".'}
+              ? 'Or select controllers on the Controllers page.'
+              : 'Ask a user with manage permission to run an operation.'}
           </p>
         </div>
       )}
@@ -186,7 +186,7 @@ export default function BroodOperations() {
             <p>Cancel {cancelTarget.ns}/{cancelTarget.name}?</p>
             <div className={styles.modalActions}>
               <Button onClick={() => setCancelTarget(null)}>No</Button>
-              <Button variant="primary" onClick={() => handleCancel(cancelTarget.ns, cancelTarget.name)}>Yes, Cancel</Button>
+              <Button variant="primary" onClick={() => handleCancel(cancelTarget.ns, cancelTarget.name)}>Yes, cancel</Button>
             </div>
           </div>
         </div>
@@ -215,7 +215,7 @@ export default function BroodOperations() {
             aria-labelledby="run-brood-operation-title"
             onClick={(e) => e.stopPropagation()}
           >
-            <div id="run-brood-operation-title" className={styles.runDialogTitle}>Run Brood Operation</div>
+            <div id="run-brood-operation-title" className={styles.runDialogTitle}>Run brood operation</div>
             <div className={styles.runStepLabel}>1. Select controllers</div>
             <BroodControllerPicker selected={runTargets} onSelectionChange={setRunTargets} compact />
             {runTargets.length > 0 && (

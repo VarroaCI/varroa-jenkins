@@ -58,7 +58,7 @@ export default function BroodSchedules() {
   return (
     <div className={styles.page}>
       <header className={styles.header}>
-        <h1>Brood Schedules</h1>
+        <h1>Brood schedules</h1>
         <div className={styles.headerActions}>
           {canManage && <Button variant="primary" onClick={() => setShowCreate(true)}>Create schedule…</Button>}
           <Button onClick={() => navigate("/controllers")}>Back to Controllers</Button>
@@ -77,7 +77,7 @@ export default function BroodSchedules() {
       {!isLoading && schedules.length === 0 && (
         <div className={styles.empty}>
           <p>No brood schedules yet.</p>
-          <p>{canManage ? 'Click "Create schedule…" above to create one.' : "Ask someone with manage permission to create a schedule."}</p>
+          {!canManage && <p>Ask someone with manage permission to create a schedule.</p>}
         </div>
       )}
 
@@ -89,7 +89,7 @@ export default function BroodSchedules() {
                 <th>Name</th>
                 <th>Schedule</th>
                 <th>Suspended</th>
-                <th>Last Schedule</th>
+                <th>Last schedule</th>
                 <th>Wait</th>
                 <th>Cluster</th>
                 {canManage && <th>Actions</th>}
@@ -134,7 +134,7 @@ export default function BroodSchedules() {
             <p>Delete {deleteTarget.ns}/{deleteTarget.name}?</p>
             <div className={styles.modalActions}>
               <Button onClick={() => setDeleteTarget(null)}>No</Button>
-              <Button variant="primary" onClick={() => handleDelete(deleteTarget.ns, deleteTarget.name)}>Yes, Delete</Button>
+              <Button variant="primary" onClick={() => handleDelete(deleteTarget.ns, deleteTarget.name)}>Yes, delete</Button>
             </div>
           </div>
         </div>
@@ -233,10 +233,10 @@ function CreateScheduleDialog({ onClose, onCreated }: { onClose: () => void; onC
         className={styles.dialog}
         role="dialog"
         aria-modal="true"
-        aria-label="Create Brood Schedule"
+        aria-label="Create brood schedule"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className={styles.dialogTitle}>Create Brood Schedule</div>
+        <div className={styles.dialogTitle}>Create brood schedule</div>
 
         <div className={styles.formGrid}>
           <label>Name:

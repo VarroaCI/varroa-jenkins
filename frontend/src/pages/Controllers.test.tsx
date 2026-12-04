@@ -70,10 +70,10 @@ describe("Controllers", () => {
     ).toBeInTheDocument();
   });
 
-  it("renders the page heading and description", () => {
+  it("renders the page heading without a description", () => {
     renderPage();
     expect(screen.getByText("Controllers")).toBeInTheDocument();
-    expect(screen.getByText(/varroa.dev\/v1alpha1 · Controller/)).toBeInTheDocument();
+    expect(screen.queryByText(/varroa.dev\/v1alpha1 · Controller/)).not.toBeInTheDocument();
   });
 
   it("renders the New controller button with correct link", () => {
@@ -104,7 +104,7 @@ describe("Controllers", () => {
 
       expect(screen.getByText("Run operation…")).toBeInTheDocument();
       await user.click(screen.getByText("Run operation…"));
-      expect(screen.getByText("Run Brood Operation")).toBeInTheDocument();
+      expect(screen.getByText("Run brood operation")).toBeInTheDocument();
     });
 
     it("creates the run and navigates to its detail page", async () => {
@@ -122,12 +122,12 @@ describe("Controllers", () => {
       await user.click(checkboxes[1]);
       await user.click(checkboxes[2]);
       await user.click(screen.getByText("Run operation…"));
-      await user.click(screen.getByText("Create & Run"));
+      await user.click(screen.getByText("Create and run"));
 
       expect(mockCreateBroodOperation).toHaveBeenCalledTimes(1);
       expect(mockNavigate).toHaveBeenCalledWith("/brood-operations/default/broodop-reconcile-x1");
       // Modal closes and selection clears.
-      expect(screen.queryByText("Run Brood Operation")).not.toBeInTheDocument();
+      expect(screen.queryByText("Run brood operation")).not.toBeInTheDocument();
       expect(screen.queryByText("Run operation…")).not.toBeInTheDocument();
     });
 

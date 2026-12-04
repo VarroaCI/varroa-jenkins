@@ -242,10 +242,6 @@ export default function Locks() {
       <div className={styles.pageHead}>
         <div>
           <h1 className={styles.pageTitle}>Fleet locks</h1>
-          <p className={styles.pageDesc}>
-            Every tenant's fleet locks across every cluster. A lock leaves when its run releases
-            it, or when an operator force-releases a releasing lock.
-          </p>
         </div>
       </div>
 

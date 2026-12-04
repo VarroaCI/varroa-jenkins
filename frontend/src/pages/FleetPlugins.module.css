@@ -214,12 +214,6 @@
   margin: 0;
 }
 
-.errorDetail {
-  margin-top: 0.5rem !important;
-  font-size: 0.85rem;
-  color: var(--text-2);
-}
-
 /* Mono font */
 .mono {
   font-family: var(--mono);

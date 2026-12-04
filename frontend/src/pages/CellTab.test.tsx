@@ -279,7 +279,7 @@ describe("Capacity and usage panel", () => {
     });
     renderTab();
     expect(screen.getByText(/reports a tenant cap of 4/)).toBeInTheDocument();
-    expect(screen.getByText(/never the smaller of two values/)).toBeInTheDocument();
+    expect(screen.getByText(/The cell value wins over the pool value/)).toBeInTheDocument();
   });
 
   it("names no pool cap for a caller without the pool read", () => {
@@ -291,7 +291,7 @@ describe("Capacity and usage panel", () => {
 
   it("labels the counts as record-derived and states the window start", () => {
     renderTab();
-    expect(screen.getByText(/come from the build records/)).toBeInTheDocument();
+    expect(screen.getByText(/Counts from the build records/)).toBeInTheDocument();
     expect(screen.getByText(/2026-09-11T00:00:00Z/)).toBeInTheDocument();
   });
 
@@ -367,9 +367,9 @@ describe("Permissions panel", () => {
     expect(screen.getByText("release/*")).toBeInTheDocument();
   });
 
-  it("carries no binding control and links the Access page", () => {
+  it("carries no binding control and links the role bindings page", () => {
     renderTab();
-    expect(screen.getByRole("link", { name: "Access page" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Varroa Role Bindings" })).toHaveAttribute(
       "href",
       "/access/role-bindings",
     );

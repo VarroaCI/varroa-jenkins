@@ -144,7 +144,6 @@ describe("ControllerWizard", () => {
     });
     await user.type(screen.getByPlaceholderText("tenant-web-builds"), "my-ctrl");
     await user.click(screen.getByRole("button", { name: /continue.*bundle/i }));
-    expect(screen.getByText(/ComposedBundle/i)).toBeInTheDocument();
   });
 
   it("can go back from step 2", async () => {
@@ -1229,7 +1228,7 @@ describe("ControllerWizard", () => {
     await user.click(await screen.findByText(item.displayName));
     await user.click(screen.getByRole("button", { name: /preview merged jcasc/i }));
     await waitFor(() => {
-      expect(screen.getByText("Unresolved variables — must be filled before proceeding")).toBeInTheDocument();
+      expect(screen.getByText("Unresolved variables (required)")).toBeInTheDocument();
     });
   }
 
