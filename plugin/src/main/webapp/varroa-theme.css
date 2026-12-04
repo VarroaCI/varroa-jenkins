@@ -1,8 +1,9 @@
 /* Varroa theme for Jenkins. header.jelly links this sheet only when
    unclassified.varroaTheme.enabled is true. Values come from varroa-tokens.css.
    Contract: the root rule sets only Jenkins custom properties and color-scheme.
-   The header rule sets only the pattern. Use no other selector, no hex
-   literal, and no important flag. */
+   The body rule sets only the page field pattern. The frame mask rule clears
+   only its background. Use no other selector, no hex literal, and no important
+   flag. */
 :root, html[data-theme] {
   color-scheme: var(--varroa-color-scheme);
   --font-family-sans: var(--varroa-sans);
@@ -46,7 +47,27 @@
   --orange: var(--varroa-warn);
   --unstable-build-icon-color: var(--varroa-warn);
 }
-#page-header {
-  background-image: linear-gradient(90deg, var(--header-background) 18%, transparent 70%), var(--varroa-lattice-image);
+/* Lattice placement B: the page field. The lattice shows at the bottom and at
+   the sides and fades out in an ellipse behind the content column. The solid
+   stop uses the page background token, so no ellipse edge is visible. */
+body {
+  background-image: radial-gradient(ellipse 60% 70% at 55% 45%, var(--varroa-bg) 55%, transparent 90%), var(--varroa-lattice-image);
   background-size: auto, 72px 41.5692px;
+  background-attachment: fixed;
+}
+
+/* Jenkins 2.588 new layout: .app-page-frame__mask paints the header-background
+   at 75% over body, which hides the lattice in the header and the gutter. Clear
+   that paint, so body's single page field shows through at full strength. The
+   classic layout has no such element, and this rule is inert there. */
+.app-page-frame__mask:before {
+  background: none;
+}
+
+/* Narrow viewports: a linear fade holds the page background to 80% of the height,
+   so the lattice shows only at the bottom edge and never above the content. */
+@media (max-width: 720px) {
+  body {
+    background-image: linear-gradient(to bottom, var(--varroa-bg) 80%, transparent 100%), var(--varroa-lattice-image);
+  }
 }
