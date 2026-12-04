@@ -33,7 +33,7 @@ func TestScopeMatches_TenantScopeDeniesEveryController(t *testing.T) {
 		{"", ""},
 	}
 	for _, c := range cases {
-		matches, err := r.scopeMatches(scope, c.namespace, c.controller)
+		matches, err := r.scopeMatches(scope, c.namespace, c.controller, r.LocalControllerTarget(c.namespace, c.controller).Labels)
 		if err != nil {
 			t.Fatalf("scopeMatches(%q, %q): unexpected error: %v", c.namespace, c.controller, err)
 		}

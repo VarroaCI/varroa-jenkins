@@ -79,7 +79,7 @@ func handleListJenkinsControllers(deps *api.Dependencies) func(ctx context.Conte
 			if claims, _ := requireClaims(ctx); claims != nil {
 				filtered := make([]*v1alpha1.Controller, 0)
 				for _, c := range controllers {
-					if deps.Authorizer.CanReadController(claims, c.Namespace, c.Name) {
+					if deps.Authorizer.CanReadController(claims, deps.Authorizer.LocalTarget(c.Namespace, c.Name)) {
 						filtered = append(filtered, c)
 					}
 				}
@@ -132,7 +132,8 @@ func handleCallJenkinsTool(deps *api.Dependencies) func(ctx context.Context, req
 		if deps.Authorizer == nil {
 			return mcp.NewToolResultError("authorization unavailable"), nil
 		}
-		if !deps.Authorizer.CanReadController(claims, namespace, name) {
+		target := deps.Authorizer.LocalTarget(namespace, name)
+		if !deps.Authorizer.CanReadController(claims, target) {
 			return mcp.NewToolResultError("access denied: missing controllers:read permission"), nil
 		}
 
@@ -144,7 +145,7 @@ func handleCallJenkinsTool(deps *api.Dependencies) func(ctx context.Context, req
 		if v1alpha1.IsHeadless(cr) {
 			reason, _ := getArgs(req)["reason"].(string)
 			switch {
-			case !deps.Authorizer.CanBreakGlass(claims, namespace, name):
+			case !deps.Authorizer.CanBreakGlass(claims, target):
 				return mcp.NewToolResultError("access denied: controller is headless; " +
 					pipelinesToolsHint + ", or hold the controllers/break-glass permission"), nil
 			case reason == "":

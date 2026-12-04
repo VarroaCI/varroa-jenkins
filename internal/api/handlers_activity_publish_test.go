@@ -307,6 +307,48 @@ func TestNotifyActivity_VarroaRoleBindingDelete(t *testing.T) {
 	assertPublished(t, sink, "varroarolebinding.deleted")
 }
 
+// TestNotifyActivity_ControllerActionsNameTargetCluster checks that each
+// action on a member-cluster controller stamps that cluster on its event.
+func TestNotifyActivity_ControllerActionsNameTargetCluster(t *testing.T) {
+	actions := []struct {
+		name     string
+		wantType string
+		call     func(srv *Server, r *http.Request)
+		body     string
+	}{
+		{"reconcile", "reconcile.triggered", func(srv *Server, r *http.Request) {
+			srv.handleReconcile(httptest.NewRecorder(), r, "member-b", "ns", "ctrl")
+		}, ""},
+		{"approve-restart", "restart.approved", func(srv *Server, r *http.Request) {
+			srv.handleApproveRestart(httptest.NewRecorder(), r, "member-b", "ns", "ctrl")
+		}, `{"action":"restart"}`},
+		{"approve-deletion", "deletion.approved", func(srv *Server, r *http.Request) {
+			srv.handleApproveDeletion(httptest.NewRecorder(), r, "member-b", "ns", "ctrl")
+		}, `{"path":"jobs/foo"}`},
+		{"reprovision", "controller.reprovisioned", func(srv *Server, r *http.Request) {
+			srv.handleReprovision(httptest.NewRecorder(), r, "member-b", "ns", "ctrl")
+		}, ""},
+		{"hibernate", "controller.hibernated", func(srv *Server, r *http.Request) {
+			srv.handleHibernate(httptest.NewRecorder(), r, "member-b", "ns", "ctrl")
+		}, ""},
+		{"wake", "controller.woken", func(srv *Server, r *http.Request) {
+			srv.handleWake(httptest.NewRecorder(), r, "member-b", "ns", "ctrl")
+		}, ""},
+	}
+	for _, tc := range actions {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, sink := publishTestServer(t)
+			srv.deps.Brood = &fakeBroodForCreate{local: "core"}
+			r := withClaims(httptest.NewRequest(http.MethodPost, "/clusters/member-b/controllers/ns/ctrl", strings.NewReader(tc.body)))
+			tc.call(srv, r)
+			assertPublished(t, sink, tc.wantType)
+			if got := sink.events[0].Cluster; got != "member-b" {
+				t.Errorf("%s event Cluster = %q, want %q", tc.wantType, got, "member-b")
+			}
+		})
+	}
+}
+
 func assertPublished(t *testing.T, sink *recordingActivitySink, wantType string) {
 	t.Helper()
 	if len(sink.events) != 1 {

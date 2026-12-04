@@ -12,6 +12,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	"github.com/varroaci/varroa-jenkins/internal/controller/cells"
+	"github.com/varroaci/varroa-jenkins/internal/rbac"
 )
 
 // defaultCellMaxTenants is the last tier of the effective tenant cap. It
@@ -259,7 +260,7 @@ func (s *Server) handleListCellUsage(w http.ResponseWriter, r *http.Request) {
 
 	admitted := make([]*v1alpha1.Controller, 0, len(controllers))
 	for _, cr := range controllers {
-		if !s.deps.Authorizer.CanReadController(claims, cr.Namespace, cr.Name) {
+		if !s.deps.Authorizer.CanReadController(claims, rbac.ObjectTarget(cr)) {
 			continue
 		}
 		admitted = append(admitted, cr)

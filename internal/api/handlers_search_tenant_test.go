@@ -73,7 +73,7 @@ func TestSearchRecords_RunColocatedTenantAbsent(t *testing.T) {
 	// The same binding still grants a controllers verb for the co-located
 	// controller. This proves the refusal is specific to the pipelines
 	// gate, not a general binding failure.
-	if !a.CanReadController(claims, "ns-a", "ctrl-a") {
+	if !a.CanReadController(claims, a.LocalTarget("ns-a", "ctrl-a")) {
 		t.Fatal("want the selector-scoped binding to still satisfy a controllers gate")
 	}
 }

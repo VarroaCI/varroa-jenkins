@@ -13,6 +13,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	"github.com/varroaci/varroa-jenkins/internal/controller"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
+	"github.com/varroaci/varroa-jenkins/internal/rbac"
 )
 
 // broodCreateRequest is the JSON body for POST /brood-operations.
@@ -174,9 +175,9 @@ func (s *Server) broodOpAccess(claims *auth.Claims, ns string, manage bool) bool
 		return false
 	}
 	if manage {
-		return s.deps.Authorizer.CanManageController(claims, ns, "")
+		return s.deps.Authorizer.CanManageController(claims, rbac.NamespaceTarget(ns))
 	}
-	return s.deps.Authorizer.CanReadController(claims, ns, "")
+	return s.deps.Authorizer.CanReadController(claims, rbac.NamespaceTarget(ns))
 }
 
 // broodOpsOrUnavailable returns the brood operations store. Without one, it

@@ -59,6 +59,16 @@ spec:
 When both scope fields are set, a controller must match both. Namespace scope
 does not narrow cluster-scoped resources.
 
+A `controllerSelector` matches the labels of the controller on its own
+cluster. For a controller of a member cluster, Varroa reads the labels from
+that cluster. If that read fails, the selector does not match. A
+selector-scoped binding does not grant `create`, because a new controller
+has no labels yet. The activity feed shows no event of a member-cluster
+controller through a selector-scoped binding. An activity event stored for a
+reconcile, a restart approval, a deletion approval, or a re-provision of a
+member controller can carry the core cluster. A selector binding is judged by
+core labels for such an event until retention deletes it.
+
 A scope names at least one namespace, label, expression, or tenant. The API server refuses `scope: {}` and `scope: {controllerSelector: {}}`. To make a cluster-wide binding, omit `scope`. If a stored scope names none of them, the dashboard refuses a save until you name one.
 
 ## Read catalog and bundle objects

@@ -126,7 +126,7 @@ func (s *Server) CellUsage(ctx context.Context, claims *auth.Claims, cluster, na
 	if s.deps.RecordStore == nil {
 		return CellUsage{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: "record store not configured"}
 	}
-	if s.deps.Authorizer == nil || claims == nil || !s.deps.Authorizer.CanReadController(claims, namespace, name) {
+	if s.deps.Authorizer == nil || claims == nil || !s.deps.Authorizer.CanReadController(claims, s.deps.ControllerTarget(ctx, cluster, namespace, name)) {
 		return CellUsage{}, &ServiceError{Status: http.StatusNotFound, Message: "cell not found"}
 	}
 
@@ -203,7 +203,7 @@ func (s *Server) CellGrants(ctx context.Context, claims *auth.Claims, cluster, n
 		return CellGrants{}, clusterServiceError(err)
 	}
 	notFound := &ServiceError{Status: http.StatusNotFound, Message: "cell not found"}
-	if s.deps.Authorizer == nil || claims == nil || !s.deps.Authorizer.CanReadController(claims, namespace, name) {
+	if s.deps.Authorizer == nil || claims == nil || !s.deps.Authorizer.CanReadController(claims, s.deps.ControllerTarget(ctx, cluster, namespace, name)) {
 		return CellGrants{}, notFound
 	}
 	cr, err := s.cellController(ctx, cluster, namespace, name)

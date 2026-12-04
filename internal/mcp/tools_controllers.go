@@ -16,8 +16,10 @@ import (
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/api"
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
+	"github.com/varroaci/varroa-jenkins/internal/auth"
 	"github.com/varroaci/varroa-jenkins/internal/controller"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
+	"github.com/varroaci/varroa-jenkins/internal/rbac"
 )
 
 // =============================================================================
@@ -73,7 +75,7 @@ func registerControllerTools(mcpServer *server.MCPServer, deps *api.Dependencies
 		claims, _ := requireClaims(ctx)
 		for _, c := range cc {
 			if deps.Authorizer != nil && claims != nil &&
-				!deps.Authorizer.CanReadController(claims, c.CR.Namespace, c.CR.Name) {
+				!deps.Authorizer.CanReadController(claims, rbac.ObjectTarget(c.CR)) {
 				continue
 			}
 			entries = append(entries, entry{cluster: c.Cluster, cr: c.CR})
@@ -110,18 +112,20 @@ func registerControllerTools(mcpServer *server.MCPServer, deps *api.Dependencies
 	addTool(mcpServer, kindRead, getC, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		args := getArgs(req)
 		ns, name := strArg(args, "namespace"), strArg(args, "name")
+		var claims *auth.Claims
 		if deps.Authorizer != nil {
-			claims, err := requireClaims(ctx)
+			c, err := requireClaims(ctx)
 			if err != nil {
 				return mcp.NewToolResultError("authentication required"), nil
 			}
-			if !deps.Authorizer.CanReadController(claims, ns, name) {
-				return mcp.NewToolResultError("access denied: missing controllers:read permission"), nil
-			}
+			claims = c
 		}
 		cluster, refusal := resolveControllerCluster(ctx, deps, args)
 		if refusal != nil {
 			return refusal, nil
+		}
+		if deps.Authorizer != nil && !deps.Authorizer.CanReadController(claims, deps.ControllerTarget(ctx, cluster, ns, name)) {
+			return mcp.NewToolResultError("access denied: missing controllers:read permission"), nil
 		}
 		cr, err := deps.Brood.Get(ctx, cluster, ns, name)
 		if err != nil {
@@ -249,12 +253,12 @@ func registerControllerTools(mcpServer *server.MCPServer, deps *api.Dependencies
 			return mcp.NewToolResultError("authentication required"), nil
 		}
 		ns, name := strArg(args, "namespace"), strArg(args, "name")
-		if !deps.Authorizer.CanUpdateController(claims, ns, name) {
-			return mcp.NewToolResultError("access denied: missing controllers:update permission"), nil
-		}
 		cluster, refusal := resolveControllerCluster(ctx, deps, args)
 		if refusal != nil {
 			return refusal, nil
+		}
+		if !deps.Authorizer.CanUpdateController(claims, deps.ControllerTarget(ctx, cluster, ns, name)) {
+			return mcp.NewToolResultError("access denied: missing controllers:update permission"), nil
 		}
 		spec, err := controllerSpecPatch(args)
 		if err != nil {
@@ -305,12 +309,12 @@ func registerControllerTools(mcpServer *server.MCPServer, deps *api.Dependencies
 		}
 		args := getArgs(req)
 		ns, name := strArg(args, "namespace"), strArg(args, "name")
-		if !deps.Authorizer.CanDeleteController(claims, ns, name) {
-			return mcp.NewToolResultError("access denied: missing controllers:delete permission"), nil
-		}
 		cluster, refusal := resolveControllerCluster(ctx, deps, args)
 		if refusal != nil {
 			return refusal, nil
+		}
+		if !deps.Authorizer.CanDeleteController(claims, deps.ControllerTarget(ctx, cluster, ns, name)) {
+			return mcp.NewToolResultError("access denied: missing controllers:delete permission"), nil
 		}
 		if err := deps.Brood.Delete(ctx, cluster, ns, name); err != nil {
 			return mcp.NewToolResultError(fmt.Sprintf("failed to delete controller: %v", err)), nil
@@ -343,12 +347,12 @@ func registerControllerTools(mcpServer *server.MCPServer, deps *api.Dependencies
 		}
 		args := getArgs(req)
 		ns, name := strArg(args, "namespace"), strArg(args, "name")
-		if !deps.Authorizer.CanApproveRestart(claims, ns, name) {
-			return mcp.NewToolResultError("access denied: missing controllers:approve-restart permission"), nil
-		}
 		cluster, refusal := resolveControllerCluster(ctx, deps, args)
 		if refusal != nil {
 			return refusal, nil
+		}
+		if !deps.Authorizer.CanApproveRestart(claims, deps.ControllerTarget(ctx, cluster, ns, name)) {
+			return mcp.NewToolResultError("access denied: missing controllers:approve-restart permission"), nil
 		}
 		if deps.Reconciler == nil {
 			return mcp.NewToolResultError("reconciler not available"), nil
@@ -383,12 +387,12 @@ func registerControllerTools(mcpServer *server.MCPServer, deps *api.Dependencies
 		}
 		args := getArgs(req)
 		ns, name := strArg(args, "namespace"), strArg(args, "name")
-		if !deps.Authorizer.CanManageController(claims, ns, name) {
-			return mcp.NewToolResultError("access denied: missing controllers:manage permission"), nil
-		}
 		cluster, refusal := resolveControllerCluster(ctx, deps, args)
 		if refusal != nil {
 			return refusal, nil
+		}
+		if !deps.Authorizer.CanManageController(claims, deps.ControllerTarget(ctx, cluster, ns, name)) {
+			return mcp.NewToolResultError("access denied: missing controllers:manage permission"), nil
 		}
 		if deps.Reconciler == nil {
 			return mcp.NewToolResultError("reconciler not available"), nil
@@ -423,12 +427,12 @@ func registerControllerTools(mcpServer *server.MCPServer, deps *api.Dependencies
 		}
 		args := getArgs(req)
 		ns, name := strArg(args, "namespace"), strArg(args, "name")
-		if !deps.Authorizer.CanManageController(claims, ns, name) {
-			return mcp.NewToolResultError("access denied: missing controllers:manage permission"), nil
-		}
 		cluster, refusal := resolveControllerCluster(ctx, deps, args)
 		if refusal != nil {
 			return refusal, nil
+		}
+		if !deps.Authorizer.CanManageController(claims, deps.ControllerTarget(ctx, cluster, ns, name)) {
+			return mcp.NewToolResultError("access denied: missing controllers:manage permission"), nil
 		}
 		if deps.Reconciler == nil {
 			return mcp.NewToolResultError("reconciler not available"), nil
@@ -462,12 +466,12 @@ func registerControllerTools(mcpServer *server.MCPServer, deps *api.Dependencies
 		}
 		args := getArgs(req)
 		ns, name := strArg(args, "namespace"), strArg(args, "name")
-		if !deps.Authorizer.CanManageController(claims, ns, name) {
-			return mcp.NewToolResultError("access denied: missing controllers:manage permission"), nil
-		}
 		cluster, refusal := resolveControllerCluster(ctx, deps, args)
 		if refusal != nil {
 			return refusal, nil
+		}
+		if !deps.Authorizer.CanManageController(claims, deps.ControllerTarget(ctx, cluster, ns, name)) {
+			return mcp.NewToolResultError("access denied: missing controllers:manage permission"), nil
 		}
 		if deps.Reconciler == nil {
 			return mcp.NewToolResultError("reconciler not available"), nil
@@ -501,7 +505,7 @@ func registerControllerTools(mcpServer *server.MCPServer, deps *api.Dependencies
 			if err != nil {
 				return mcp.NewToolResultError("authentication required"), nil
 			}
-			if !deps.Authorizer.CanReadController(claims, ns, name) {
+			if !deps.Authorizer.CanReadController(claims, deps.Authorizer.LocalTarget(ns, name)) {
 				return mcp.NewToolResultError("access denied: missing controllers:read permission"), nil
 			}
 		}

@@ -390,7 +390,7 @@ func (s *Server) handleControllerResource(w http.ResponseWriter, r *http.Request
 // handleControllerEvents serves the per-controller SSE event stream.
 func (s *Server) handleControllerEvents(w http.ResponseWriter, r *http.Request, cluster, ns, name string) {
 	claims := auth.ClaimsFromContext(r.Context())
-	if s.deps.Authorizer == nil || !s.deps.Authorizer.CanReadController(claims, ns, name) {
+	if s.deps.Authorizer == nil || !s.deps.Authorizer.CanReadController(claims, s.deps.ControllerTarget(r.Context(), cluster, ns, name)) {
 		s.writeJSONError(w, http.StatusForbidden, "forbidden")
 		return
 	}
@@ -404,7 +404,7 @@ func (s *Server) handleControllerEvents(w http.ResponseWriter, r *http.Request, 
 // handleMiteStreamSSE serves the per-controller mite SSE stream.
 func (s *Server) handleMiteStreamSSE(w http.ResponseWriter, r *http.Request, cluster, ns, name string) {
 	claims := auth.ClaimsFromContext(r.Context())
-	if s.deps.Authorizer == nil || !s.deps.Authorizer.CanReadController(claims, ns, name) {
+	if s.deps.Authorizer == nil || !s.deps.Authorizer.CanReadController(claims, s.deps.ControllerTarget(r.Context(), cluster, ns, name)) {
 		s.writeJSONError(w, http.StatusForbidden, "forbidden")
 		return
 	}
@@ -1373,7 +1373,7 @@ func (s *Server) handleControllerPlugins(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	claims := auth.ClaimsFromContext(r.Context())
-	if s.deps.Authorizer == nil || !s.deps.Authorizer.CanReadController(claims, namespace, name) {
+	if s.deps.Authorizer == nil || !s.deps.Authorizer.CanReadController(claims, s.deps.ControllerTarget(r.Context(), cluster, namespace, name)) {
 		s.writeJSONError(w, http.StatusForbidden, "forbidden")
 		return
 	}

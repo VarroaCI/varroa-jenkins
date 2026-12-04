@@ -592,6 +592,7 @@ func TestHandleStreamTicket_ControllerScope_ForbiddenOutsideNamespace(t *testing
 	srv := NewServer(&Dependencies{
 		Authorizer:   NewAuthorizer(r, false),
 		TicketIssuer: newTicketIssuerForTest(t),
+		Brood:        &selectorBrood{}, // knows core, the cluster of the scope
 		Logger:       slog.Default(),
 	})
 

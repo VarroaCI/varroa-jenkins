@@ -18,16 +18,22 @@ func NewAuthorizer(resolver *rbac.Resolver, defaultRead bool) *Authorizer {
 	return &Authorizer{resolver: resolver, defaultRead: defaultRead}
 }
 
-// effective returns the capability set for the given claims and scope.
+// effective returns the capability set for the given claims and target.
 // If claims is nil, the caller is unauthenticated.
-func (a *Authorizer) effective(claims *auth.Claims, namespace, controllerName string) rbac.APICapabilitySet {
+func (a *Authorizer) effective(claims *auth.Claims, target rbac.ControllerTarget) rbac.APICapabilitySet {
 	if claims == nil {
 		if a.defaultRead {
 			return rbac.APICapabilitySet{"controllers": {"read": true}}
 		}
 		return rbac.APICapabilitySet{}
 	}
-	return a.resolver.EffectiveAPICapabilities(claims, namespace, controllerName)
+	return a.resolver.EffectiveControllerCapabilities(claims, target)
+}
+
+// LocalTarget returns the check target of a controller of the BFF's own
+// cluster. Use it only on a path that serves the local cluster alone.
+func (a *Authorizer) LocalTarget(namespace, name string) rbac.ControllerTarget {
+	return a.resolver.LocalControllerTarget(namespace, name)
 }
 
 // hasVerb checks if a resource+verb combination is allowed in the capability set.
@@ -43,16 +49,20 @@ func hasVerb(caps rbac.APICapabilitySet, resource, verb string) bool {
 }
 
 // CanReadController checks if the caller can read a specific controller.
-func (a *Authorizer) CanReadController(claims *auth.Claims, namespace, name string) bool {
-	return hasVerb(a.effective(claims, namespace, name), "controllers", "read")
+// target names the controller and the cluster whose labels a selector reads.
+func (a *Authorizer) CanReadController(claims *auth.Claims, target rbac.ControllerTarget) bool {
+	return hasVerb(a.effective(claims, target), "controllers", "read")
 }
 
-// CanCreateController checks if the caller can create a controller.
+// CanCreateController checks if the caller can create a controller. A new
+// controller has no labels, so a controllerSelector binding never grants
+// create.
 func (a *Authorizer) CanCreateController(claims *auth.Claims, namespace, name string) bool {
 	if claims == nil {
 		return false
 	}
-	return hasVerb(a.resolver.EffectiveAPICapabilities(claims, namespace, name), "controllers", "create")
+	target := rbac.ControllerTarget{Namespace: namespace, Name: name}
+	return hasVerb(a.resolver.EffectiveControllerCapabilities(claims, target), "controllers", "create")
 }
 
 // IsAdmin reports whether the caller holds full administrative access, i.e. the
@@ -69,53 +79,53 @@ func (a *Authorizer) IsAdmin(claims *auth.Claims) bool {
 }
 
 // CanUpdateController checks if the caller can update a controller.
-func (a *Authorizer) CanUpdateController(claims *auth.Claims, namespace, name string) bool {
+func (a *Authorizer) CanUpdateController(claims *auth.Claims, target rbac.ControllerTarget) bool {
 	if claims == nil {
 		return false
 	}
-	return hasVerb(a.resolver.EffectiveAPICapabilities(claims, namespace, name), "controllers", "update")
+	return hasVerb(a.resolver.EffectiveControllerCapabilities(claims, target), "controllers", "update")
 }
 
 // CanDeleteController checks if the caller can delete a controller.
-func (a *Authorizer) CanDeleteController(claims *auth.Claims, namespace, name string) bool {
+func (a *Authorizer) CanDeleteController(claims *auth.Claims, target rbac.ControllerTarget) bool {
 	if claims == nil {
 		return false
 	}
-	return hasVerb(a.resolver.EffectiveAPICapabilities(claims, namespace, name), "controllers", "delete")
+	return hasVerb(a.resolver.EffectiveControllerCapabilities(claims, target), "controllers", "delete")
 }
 
 // CanApproveRestart checks if the caller can approve a restart on a controller.
-func (a *Authorizer) CanApproveRestart(claims *auth.Claims, namespace, name string) bool {
+func (a *Authorizer) CanApproveRestart(claims *auth.Claims, target rbac.ControllerTarget) bool {
 	if claims == nil {
 		return false
 	}
-	return hasVerb(a.resolver.EffectiveAPICapabilities(claims, namespace, name), "controllers", "approve-restart")
+	return hasVerb(a.resolver.EffectiveControllerCapabilities(claims, target), "controllers", "approve-restart")
 }
 
 // CanApproveDeletion checks if the caller can approve an item deletion on a controller.
-func (a *Authorizer) CanApproveDeletion(claims *auth.Claims, namespace, name string) bool {
+func (a *Authorizer) CanApproveDeletion(claims *auth.Claims, target rbac.ControllerTarget) bool {
 	if claims == nil {
 		return false
 	}
-	return hasVerb(a.resolver.EffectiveAPICapabilities(claims, namespace, name), "controllers", "approve-deletion")
+	return hasVerb(a.resolver.EffectiveControllerCapabilities(claims, target), "controllers", "approve-deletion")
 }
 
 // CanBreakGlass checks if the caller can request a break-glass grant on a controller.
 // The verb is distinct from every other controllers verb: it grants and is granted
 // independently of approve-restart, approve-deletion, and every other action.
-func (a *Authorizer) CanBreakGlass(claims *auth.Claims, namespace, name string) bool {
+func (a *Authorizer) CanBreakGlass(claims *auth.Claims, target rbac.ControllerTarget) bool {
 	if claims == nil {
 		return false
 	}
-	return hasVerb(a.resolver.EffectiveAPICapabilities(claims, namespace, name), "controllers", "break-glass")
+	return hasVerb(a.resolver.EffectiveControllerCapabilities(claims, target), "controllers", "break-glass")
 }
 
 // CanManageController checks if the caller can manage a controller (power, restart, reprovision, ingress).
-func (a *Authorizer) CanManageController(claims *auth.Claims, namespace, name string) bool {
+func (a *Authorizer) CanManageController(claims *auth.Claims, target rbac.ControllerTarget) bool {
 	if claims == nil {
 		return false
 	}
-	return hasVerb(a.resolver.EffectiveAPICapabilities(claims, namespace, name), "controllers", "manage")
+	return hasVerb(a.resolver.EffectiveControllerCapabilities(claims, target), "controllers", "manage")
 }
 
 // CanReadRoles checks if the caller can read VarroaRoles.
@@ -522,15 +532,20 @@ func (a *Authorizer) CanReadGlobalActivity(claims *auth.Claims) bool {
 	return hasVerb(a.clusterEffective(claims), "controllers", "read")
 }
 
-// CanReadActivityEvent reports whether the caller may see a single activity event.
-// Controller-scoped events (Controller != "") gate on CanReadController for the
-// event's namespace+controller; global events (Controller == "") gate on
-// CanReadGlobalActivity.
-func (a *Authorizer) CanReadActivityEvent(claims *auth.Claims, e activity.Event) bool {
-	if e.Controller != "" {
-		return a.CanReadController(claims, e.Namespace, e.Controller)
+// CanReadActivityEvent reports whether the caller may see a single activity
+// event. A controller event gates on CanReadController. Only an event of
+// localCluster, or an event with no cluster, reads the BFF informer labels.
+// An event of another cluster has no labels, so a selector binding never
+// admits it. A global event gates on CanReadGlobalActivity.
+func (a *Authorizer) CanReadActivityEvent(claims *auth.Claims, e activity.Event, localCluster string) bool {
+	if e.Controller == "" {
+		return a.CanReadGlobalActivity(claims)
 	}
-	return a.CanReadGlobalActivity(claims)
+	target := rbac.ControllerTarget{Namespace: e.Namespace, Name: e.Controller}
+	if e.Cluster == "" || e.Cluster == localCluster {
+		target = a.LocalTarget(e.Namespace, e.Controller)
+	}
+	return a.CanReadController(claims, target)
 }
 
 // EffectivePermissions returns the caller's scope-partitioned capabilities for

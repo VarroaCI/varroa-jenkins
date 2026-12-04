@@ -63,7 +63,7 @@ func registerActivitySearchMetaTools(mcpServer *server.MCPServer, deps *api.Depe
 		query := activity.Query{Cluster: cluster, Controller: controller, Limit: limit, ExcludeRoutineSignIns: exclude}
 		query.Scope = activity.ScopeFromPermissions(deps.Authorizer.EffectivePermissions(claims), deps.Authorizer.CanReadGlobalActivity(claims))
 		query.Authorize = func(e activity.Event) bool {
-			return deps.Authorizer.CanReadActivityEvent(claims, e)
+			return deps.Authorizer.CanReadActivityEvent(claims, e, deps.ActivityLocalCluster())
 		}
 		page, qerr := deps.Backfill.Query(ctx, query)
 		if qerr != nil {
