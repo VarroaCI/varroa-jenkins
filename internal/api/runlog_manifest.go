@@ -22,6 +22,7 @@ import (
 	"io"
 	"regexp"
 	"sort"
+	"strings"
 
 	"github.com/varroaci/varroa-jenkins/internal/recordstore/blob"
 )
@@ -358,16 +359,55 @@ func splitRunLogLines(consoleData []byte, entries map[int64]runLogIndexEntry) []
 	return lines
 }
 
-// firstErrorLinePattern is run-log-viewer's case-insensitive error
-// pattern.
-var firstErrorLinePattern = regexp.MustCompile(`(?i)\b(error|failed|failure|exception)\b`)
+// firstErrorFailurePattern matches the start of a console line that
+// reports a failure: a Jenkins step failure, a failed test, package, or
+// build, an exception head, or a compiler, linter, or tool error. Every
+// branch starts at the line start, so a passing test whose name holds a
+// failure word does not match. The run-log-viewer spec lists the same
+// forms; change both together.
+var firstErrorFailurePattern = regexp.MustCompile(`^(?:` +
+	`ERROR: |` +
+	`\[Pipeline\] error$|` +
+	`Failed in branch |` +
+	`\s*--- FAIL: |` +
+	`\s*FAIL(?:\s|$)|` +
+	`FAILURE: Build failed|` +
+	`(?:[a-z][\w$]*\.)+[A-Z][\w$]*(?:Exception|Error)(?::\s|$)|` +
+	`\S+:\d+(?::\d+)?: (?:[Ff]atal )?[Ee]rror:|` +
+	`\S+\.go:\d+:\d+: |` +
+	`Traceback \(most recent call last\):|` +
+	`error[:\[ ]|` +
+	`npm (?:ERR!|error) |` +
+	`level=(?:error|fatal) ` +
+	`)`)
 
-// computeFirstErrorLine returns the 1-based number of the first line in
-// lines whose text matches firstErrorLinePattern, or zero when none
-// matches.
+// firstErrorFailureSuffix ends a Gradle line for a failed test or task.
+const firstErrorFailureSuffix = " FAILED"
+
+// firstErrorWordPattern is the fallback for a log with no failure line.
+// It matches one of four failure words anywhere in the line.
+var firstErrorWordPattern = regexp.MustCompile(`(?i)\b(error|failed|failure|exception)\b`)
+
+// isFailureLine reports whether text is a failure line. It removes ANSI
+// escape sequences and one trailing carriage return first, because a test
+// runner colours its failure marker.
+func isFailureLine(text string) bool {
+	t := trimCR(stripANSIEscapes(text))
+	return firstErrorFailurePattern.MatchString(t) || strings.HasSuffix(t, firstErrorFailureSuffix)
+}
+
+// computeFirstErrorLine returns the 1-based number of the first failure
+// line in lines. When no line is a failure line, it returns the first line
+// whose unchanged text matches firstErrorWordPattern, or zero when none
+// does.
 func computeFirstErrorLine(lines []runLogLine) int64 {
 	for _, ln := range lines {
-		if firstErrorLinePattern.MatchString(ln.Text) {
+		if isFailureLine(ln.Text) {
+			return ln.N
+		}
+	}
+	for _, ln := range lines {
+		if firstErrorWordPattern.MatchString(ln.Text) {
 			return ln.N
 		}
 	}
