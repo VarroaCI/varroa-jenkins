@@ -138,6 +138,10 @@ export function RunLogViewer({
   // The log is done once the run is terminal and the log is finalized, or
   // once the end frame arrives. A done log has nothing to follow.
   const logDone = runTerminal && (logFinalized || ended !== null);
+  // The meta frame counts only the lines stored when the stream opened. Once
+  // the end frame arrives, its value replaces the meta value, and an absent
+  // value means the finalized log has no failure line.
+  const firstErrorLine = ended ? ended.firstErrorLine : meta?.firstErrorLine;
   const followOn = follow && !logDone;
   const [showTimestamps, setShowTimestamps] = useState(false);
   const [search, setSearch] = useState("");
@@ -387,9 +391,9 @@ export function RunLogViewer({
             }}
           />
         </div>
-        {!!meta?.firstErrorLine && !!runResult && FIRST_ERROR_RESULTS.has(runResult) && (
-          <button type="button" className={styles.errorJump} onClick={() => jumpToLine(meta.firstErrorLine!)}>
-            First error · line {meta.firstErrorLine}
+        {!!firstErrorLine && !!runResult && FIRST_ERROR_RESULTS.has(runResult) && (
+          <button type="button" className={styles.errorJump} onClick={() => jumpToLine(firstErrorLine)}>
+            First error · line {firstErrorLine}
           </button>
         )}
         <button

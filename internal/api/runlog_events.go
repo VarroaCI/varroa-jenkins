@@ -10,7 +10,8 @@ import (
 )
 
 // runLogMetaEvent is the "meta" event: the computed manifest plus the
-// first error line, sent once, first.
+// first error line of the lines stored when the stream opened, sent
+// once, first.
 type runLogMetaEvent struct {
 	RunID          string  `json:"runId"`
 	ChunkCount     int64   `json:"chunkCount"`
@@ -56,11 +57,15 @@ type runLogLiveEvent struct {
 }
 
 // runLogEndEvent is the "end" event: the run stopped and its log is
-// finalized.
+// finalized. FirstErrorLine applies the rule of the meta event to the
+// finalized log. The meta event reads only the lines stored when the
+// stream opened. The field is absent when no line matches, or when the
+// stream read no log.
 type runLogEndEvent struct {
 	Result           string `json:"result,omitempty"`
 	LogComplete      bool   `json:"logComplete"`
 	IncompleteReason string `json:"incompleteReason,omitempty"`
+	FirstErrorLine   int64  `json:"firstErrorLine,omitempty"`
 }
 
 // writeRunLogEvent writes one named SSE event carrying payload as its

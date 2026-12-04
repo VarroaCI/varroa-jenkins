@@ -1471,6 +1471,14 @@ describe("BuildPage — pending inputs", () => {
     expect(inputTitle.compareDocumentPosition(pipelineTitle)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
+  it("shows Waiting for input in the header pill while the run waits for an answer", async () => {
+    mockGetRun.mockResolvedValue(baseRun({ status: "RUNNING", result: undefined, inputs: [pendingInput()] }));
+    renderPage();
+    await screen.findByText(/Build #42/);
+
+    expect(screen.getByText("Waiting for input")).toBeInTheDocument();
+  });
+
   it("renders the message, the parameter control, the step's own proceed label, and the abort control", async () => {
     mockGetRun.mockResolvedValue(baseRun({ inputs: [pendingInput()] }));
     renderPage();
