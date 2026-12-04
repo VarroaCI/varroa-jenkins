@@ -13,6 +13,7 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -40,33 +41,154 @@ type statePayloadJSON struct {
 }
 
 // normalizeReturn validates and normalizes a return-path query parameter.
-// It rejects scheme/host, double slashes, dot-path traversal, and ensures
-// exactly one leading slash. Returns "/" on invalid input.
+// The path must hold no scheme, no double slash, no dot segment, and no
+// encoded slash or dot. The query is kept as sent. A backslash or a control
+// character anywhere in the value refuses it. Returns "/" on invalid input.
 func normalizeReturn(raw string) string {
 	// Empty or unset defaults to "/".
 	if raw == "" {
 		return "/"
 	}
-	// Reject schemes and hosts (absolute URLs).
-	if strings.Contains(raw, "://") || strings.HasPrefix(raw, "//") {
+	if hasUnsafeURLChar(raw) {
 		return "/"
 	}
-	// Ensure one leading slash.
-	if !strings.HasPrefix(raw, "/") {
-		raw = "/" + raw
-	}
-	// Reject dot-path traversal (e.g. /../, /./).
-	cleaned := strings.TrimRight(raw, "/")
-	if cleaned == "" {
+	path, query, _ := strings.Cut(raw, "?")
+	cleaned, ok := returnPath(path)
+	if !ok {
 		return "/"
 	}
-	parts := strings.Split(cleaned, "/")
-	for _, p := range parts {
-		if p == ".." || p == "." {
-			return "/"
-		}
+	if query != "" {
+		return cleaned + "?" + query
 	}
 	return cleaned
+}
+
+// returnPath checks and cleans the path of a return value. It answers the
+// cleaned path and true, or "" and false when the path is refused.
+func returnPath(p string) (string, bool) {
+	if p == "" {
+		return "/", true
+	}
+	// Reject schemes and hosts (absolute URLs).
+	if strings.Contains(p, "://") || strings.HasPrefix(p, "//") {
+		return "", false
+	}
+	// A browser decodes %2e and %2f before it resolves the path.
+	lower := strings.ToLower(p)
+	if strings.Contains(lower, "%2e") || strings.Contains(lower, "%2f") {
+		return "", false
+	}
+	// Ensure one leading slash.
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	cleaned := strings.TrimRight(p, "/")
+	if cleaned == "" {
+		return "/", true
+	}
+	// Reject dot-path traversal (e.g. /../, /./).
+	for _, seg := range strings.Split(cleaned, "/") {
+		if seg == ".." || seg == "." {
+			return "", false
+		}
+	}
+	return cleaned, true
+}
+
+// hasUnsafeURLChar reports whether s holds a backslash or an ASCII control
+// character, literally or percent-encoded. The percent-encoded form is
+// refused because a caller can encode the value again.
+func hasUnsafeURLChar(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '\\' || c < 0x20 || c == 0x7f {
+			return true
+		}
+		if c == '%' && i+2 < len(s) {
+			if v, err := strconv.ParseUint(s[i+1:i+3], 16, 8); err == nil && (v == '\\' || v < 0x20 || v == 0x7f) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// underCookieDomain reports whether host is the session cookie domain or a
+// host under it. An empty cookie domain means host-only cookies, so no host
+// matches. A host with a trailing dot matches no host: some browsers do not
+// send the session cookie to it.
+func underCookieDomain(host, cookieDomain string) bool {
+	d := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(cookieDomain), "."))
+	h := strings.ToLower(host)
+	if d == "" || h == "" {
+		return false
+	}
+	return h == d || strings.HasSuffix(h, "."+d)
+}
+
+// effectivePort returns the port of u. An absent port answers the default
+// port of the scheme, so "https://host:443" equals "https://host".
+func effectivePort(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return "443"
+	case "http":
+		return "80"
+	}
+	return ""
+}
+
+// returnTarget answers the target that the browser opens after a sign-in.
+// A relative value goes through normalizeReturn. An absolute URL on the
+// dashboard origin becomes its path and query. Another absolute URL stays
+// only when it uses the dashboard scheme and port, has no user info, and
+// names a host under the session cookie domain: those hosts already receive
+// the session cookie. Every other value answers "/". The result passes the
+// same check again unchanged.
+func returnTarget(raw, dashboardURL, cookieDomain string) string {
+	if hasUnsafeURLChar(raw) {
+		return "/"
+	}
+	// Only the path decides whether a value is absolute. A query may hold a URL.
+	path, _, _ := strings.Cut(raw, "?")
+	if !strings.Contains(path, "://") {
+		return normalizeReturn(raw)
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.User != nil || u.Host == "" || u.Opaque != "" {
+		return "/"
+	}
+	dash, err := url.Parse(dashboardURL)
+	if err != nil || dash.Host == "" || !strings.EqualFold(u.Scheme, dash.Scheme) || effectivePort(u) != effectivePort(dash) {
+		return "/"
+	}
+	if strings.EqualFold(u.Hostname(), dash.Hostname()) {
+		rel, ok := returnPath(u.EscapedPath())
+		if !ok {
+			return "/"
+		}
+		if u.RawQuery != "" {
+			rel += "?" + u.RawQuery
+		}
+		return rel
+	}
+	if !underCookieDomain(u.Hostname(), cookieDomain) {
+		return "/"
+	}
+	if _, ok := returnPath(u.EscapedPath()); !ok {
+		return "/"
+	}
+	u.Fragment, u.RawFragment = "", ""
+	return u.String()
+}
+
+// returnTarget applies the package returnTarget with the dashboard origin
+// and the session cookie domain of this server.
+func (s *Server) returnTarget(raw string) string {
+	return returnTarget(raw, s.deps.DashboardURL, s.deps.IdentityConfig.CookieDomain)
 }
 
 // signStatePayload creates an HMAC-SHA256 signature for the state payload.
@@ -130,7 +252,7 @@ func decodeStateCookie(secret []byte, cookieValue string) (*statePayloadJSON, er
 }
 
 // HandleOIDCLogin initiates the OIDC authorization flow.
-// GET /api/v1/auth/login?return=<encoded-relative-path>
+// GET /api/v1/auth/login?return=<path, or URL under the session cookie domain>
 func (s *Server) HandleOIDCLogin(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		s.writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -148,7 +270,7 @@ func (s *Server) HandleOIDCLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rawReturn := r.URL.Query().Get("return")
-	returnPath := normalizeReturn(rawReturn)
+	returnPath := s.returnTarget(rawReturn)
 	if returnPath != rawReturn && rawReturn != "" {
 		s.deps.Logger.Debug("normalized return path", "original", rawReturn, "normalized", returnPath)
 	}
@@ -367,7 +489,7 @@ func (s *Server) HandleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	})
 
 	// Render progress page.
-	redirectTo := normalizeReturn(returnPath)
+	redirectTo := s.returnTarget(returnPath)
 	var buf bytes.Buffer
 	if err := callbackTemplate.Execute(&buf, callbackData{RedirectTo: redirectTo}); err != nil {
 		s.deps.Logger.Error("template execution failed", "error", err)
@@ -375,6 +497,8 @@ func (s *Server) HandleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
 	w.WriteHeader(http.StatusOK)
 	if _, err := buf.WriteTo(w); err != nil {
 		s.deps.Logger.Error("writing response failed", "error", err)

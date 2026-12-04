@@ -21191,7 +21191,7 @@
         "operationId": "authLogin",
         "parameters": [
           {
-            "description": "Optional normalized return path (default /).",
+            "description": "Optional return target. A relative path, a URL on the dashboard origin, or a URL on a host under the session cookie domain stays. Any other value becomes /.",
             "in": "query",
             "name": "return",
             "schema": {
@@ -26223,6 +26223,36 @@
       }
     },
     "/api/v1/login": {
+      "get": {
+        "description": "The Jenkins security realm sends a browser without a valid session here. Without a session, OIDC mode redirects to /api/v1/auth/login with the checked return target, and local and LDAP mode redirect to /login. With a session that the BFF accepts, the BFF answers 403 with a page that says that the controller did not accept the session.\n",
+        "operationId": "browserLogin",
+        "parameters": [
+          {
+            "description": "The URL to open after the sign-in. A relative path, a URL on the dashboard origin, or a URL on a host under the session cookie domain stays. Any other value becomes /.\n",
+            "in": "query",
+            "name": "state",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Redirect to /api/v1/auth/login (OIDC) or to /login (local and LDAP)."
+          },
+          "403": {
+            "content": {
+              "text/html": {}
+            },
+            "description": "The controller did not accept the session. HTML page."
+          }
+        },
+        "security": [],
+        "summary": "Starts a browser sign-in for a Jenkins controller.",
+        "tags": [
+          "auth"
+        ]
+      },
       "post": {
         "operationId": "login",
         "requestBody": {

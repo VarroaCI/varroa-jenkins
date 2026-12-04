@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -42,12 +43,28 @@ func TestNormalizeReturn(t *testing.T) {
 		{"/foo/../bar", "/"},
 		{"/foo/./bar", "/"},
 		{"/api/v1/auth/login", "/api/v1/auth/login"},
+		{"/\\evil.com", "/"},
+		{"/\t/evil.com", "/"},
+		{"/\n/evil.com", "/"},
+		{"/ok\\path", "/"},
+		{"/%09/evil.com", "/"},
+		{"/%5Cevil.com", "/"},
+		{"/%2e%2e//x", "/"},
+		{"/%2E%2e/x", "/"},
+		{"/a%2fb", "/"},
+		{"/a%2Fb", "/"},
+		{"/job/x?from=https://a/b", "/job/x?from=https://a/b"},
+		{"/a?b=/./c", "/a?b=/./c"},
+		{"/?a=b", "/?a=b"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.input, func(t *testing.T) {
 			got := normalizeReturn(tt.input)
 			if got != tt.expected {
 				t.Errorf("normalizeReturn(%q) = %q, want %q", tt.input, got, tt.expected)
+			}
+			if again := normalizeReturn(got); again != got {
+				t.Errorf("normalizeReturn is not idempotent: %q then %q", got, again)
 			}
 		})
 	}
@@ -260,9 +277,9 @@ func TestHandleOIDCLogin_DefaultReturn(t *testing.T) {
 
 func TestHandleOIDCLogin_NormalizesEvilReturn(t *testing.T) {
 	s := oidcTestServer(t)
-	for _, evil := range []string{"https://evil.com", "//evil.com", "/../etc", "/./path"} {
+	for _, evil := range []string{"https://evil.com", "//evil.com", "/../etc", "/./path", "/\\evil.com", "/\t/evil.com"} {
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodGet, "/api/v1/auth/login?return="+evil, nil)
+		r := httptest.NewRequest(http.MethodGet, "/api/v1/auth/login?return="+url.QueryEscape(evil), nil)
 		s.HandleOIDCLogin(w, r)
 
 		for _, c := range w.Result().Cookies() {
@@ -889,5 +906,185 @@ func TestHandleOIDCCallback_RecordsExtraUserClaims(t *testing.T) {
 	}
 	if got := users[0].Annotations[v1alpha1.AnnotationOIDCUserClaims]; got != `{"employee_id":"E123"}` {
 		t.Errorf("user claims annotation = %q, want employee_id E123", got)
+	}
+}
+
+// --- returnTarget tests ---
+
+func TestReturnTarget(t *testing.T) {
+	const dash = "https://varroa.example.com"
+	const cd = ".example.com"
+	tests := []struct {
+		name   string
+		raw    string
+		dash   string
+		cookie string
+		want   string
+	}{
+		{"empty", "", dash, cd, "/"},
+		{"relative", "/controllers", dash, cd, "/controllers"},
+		{"relative backslash", `/\evil.com`, dash, cd, "/"},
+		{"dashboard origin path", "https://varroa.example.com/jenkins/ns/ci/job/x/", dash, cd, "/jenkins/ns/ci/job/x"},
+		{"dashboard origin query", "https://varroa.example.com/jenkins/ns/ci/job/x/?a=b", dash, cd, "/jenkins/ns/ci/job/x?a=b"},
+		{"dashboard origin nested URL query", "https://varroa.example.com/x?next=https://evil.com", dash, cd, "/x?next=https://evil.com"},
+		{"dashboard origin dot segment in query", "https://varroa.example.com/a?b=/./c", dash, cd, "/a?b=/./c"},
+		{"cookie host query with URL", "https://ci.example.com/job/x?from=https://a/b", dash, cd, "https://ci.example.com/job/x?from=https://a/b"},
+		{"trailing dot cookie host", "https://ci.example.com./job/x", dash, cd, "/"},
+		{"explicit default port on cookie host", "https://ci.example.com:443/job/x/", dash, cd, "https://ci.example.com:443/job/x/"},
+		{"explicit default port on dashboard", "https://varroa.example.com:443/x", dash, cd, "/x"},
+		{"encoded dot in cookie host path", "https://ci.example.com/%2e%2e/x", dash, cd, "/"},
+		{"encoded dot in dashboard path", "https://varroa.example.com/%2E%2E/x", dash, cd, "/"},
+		{"encoded slash in cookie host path", "https://ci.example.com/a%2Fb", dash, cd, "/"},
+		{"cookie domain host", "https://ci.example.com/job/x/", dash, cd, "https://ci.example.com/job/x/"},
+		{"cookie domain subdomain", "https://app.worker.example.com/job/x/?a=b", dash, cd, "https://app.worker.example.com/job/x/?a=b"},
+		{"cookie domain itself", "https://example.com/", dash, cd, "https://example.com/"},
+		{"fragment dropped", "https://ci.example.com/job/x/#frag", dash, cd, "https://ci.example.com/job/x/"},
+		{"http scheme refused", "http://ci.example.com/job/x/", dash, cd, "/"},
+		{"foreign host", "https://evil.com/", dash, cd, "/"},
+		{"suffix host", "https://example.com.evil.com/", dash, cd, "/"},
+		{"prefix letters host", "https://xexample.com/", dash, cd, "/"},
+		{"userinfo", "https://user@ci.example.com/", dash, cd, "/"},
+		{"backslash after host", "https://ci.example.com/\\x", dash, cd, "/"},
+		{"javascript scheme", "javascript://ci.example.com/%0aalert(1)", dash, cd, "/"},
+		{"no cookie domain on cookie host", "https://ci.example.com/", dash, "", "/"},
+		{"no cookie domain on dashboard", "https://varroa.example.com/x", dash, "", "/x"},
+		{"no dashboard URL", "https://ci.example.com/", "", cd, "/"},
+		{"dashboard port differs", "https://varroa.example.com:8443/x", dash, cd, "/"},
+		{"cookie host port differs", "https://ci.example.com:8443/x", dash, cd, "/"},
+		{"mixed case cookie host", "HTTPS://CI.Example.Dev/job/x", "https://dashboard.example.dev", ".example.dev", "https://CI.Example.Dev/job/x"},
+		{"mixed case dashboard host", "https://VARROA.example.com/x", dash, cd, "/x"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := returnTarget(tt.raw, tt.dash, tt.cookie)
+			if got != tt.want {
+				t.Fatalf("returnTarget(%q) = %q, want %q", tt.raw, got, tt.want)
+			}
+			if again := returnTarget(got, tt.dash, tt.cookie); again != got {
+				t.Fatalf("returnTarget is not idempotent: %q then %q", got, again)
+			}
+		})
+	}
+}
+
+// TestReturnTargetHostileValues proves that each hostile value answers "/".
+// The dashboard is dashboard.example.dev and the cookie domain is example.dev.
+func TestReturnTargetHostileValues(t *testing.T) {
+	const dash = "https://dashboard.example.dev"
+	const cd = ".example.dev"
+	hostile := []string{
+		`/\evil.example`,
+		`https://dashboard.example.dev/\evil.example`,
+		`https://ci.example.dev\@evil.example/`,
+		"/\t/evil.example",
+		"https://ci.example.dev/\tx",
+		"/%09/evil.example",
+		"/%5Cevil.example",
+		"//evil.example",
+		"//ci.example.dev/x",
+		"https://evil.example",
+		"https://dashboard.example.evil.example",
+		"https://evilexample.dev",
+		"https://evilexample.dev/job/x",
+		"https://ci.example.dev@evil.example/",
+		"https://user:pw@ci.example.dev/",
+		"https://ci.example.dev:8443/x",
+		"https://dashboard.example.dev:8443/x",
+		"HTTPS://EVILEXAMPLE.DEV/",
+		"https://DASHBOARD.Example.Evil.Example/",
+		"/%2e%2e//x",
+		"/%2F/evil.example",
+		"/x?a=\\b",
+		"https://ci.example.dev./x",
+	}
+	for _, raw := range hostile {
+		t.Run(raw, func(t *testing.T) {
+			got := returnTarget(raw, dash, cd)
+			if got != "/" {
+				t.Fatalf("returnTarget(%q) = %q, want /", raw, got)
+			}
+			if again := returnTarget(got, dash, cd); again != got {
+				t.Fatalf("returnTarget is not idempotent: %q then %q", got, again)
+			}
+		})
+	}
+}
+
+func TestHandleOIDCLogin_AbsoluteReturnUnderCookieDomain(t *testing.T) {
+	s := oidcTestServer(t)
+	s.deps.DashboardURL = "https://varroa.example.com"
+	s.deps.IdentityConfig.CookieDomain = ".example.com"
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodGet, "/api/v1/auth/login?return="+url.QueryEscape("https://ci.example.com/job/x/"), nil)
+	s.HandleOIDCLogin(w, r)
+
+	for _, c := range w.Result().Cookies() {
+		if c.Name != stateCookieName {
+			continue
+		}
+		raw, err := base64.RawURLEncoding.DecodeString(strings.SplitN(c.Value, ".", 2)[0])
+		if err != nil {
+			t.Fatalf("base64 decode failed: %v", err)
+		}
+		var p statePayloadJSON
+		if err := json.Unmarshal(raw, &p); err != nil {
+			t.Fatalf("json decode failed: %v", err)
+		}
+		if p.Return != "https://ci.example.com/job/x/" {
+			t.Errorf("return = %q, want the cookie domain URL", p.Return)
+		}
+		return
+	}
+	t.Fatal("expected oidc_state cookie")
+}
+
+func TestHandleOIDCCallback_AbsoluteReturn(t *testing.T) {
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name     string
+		ret      string
+		wantBody string
+		noBody   string
+	}{
+		{"cookie domain URL", "https://ci.example.com/job/x/", "ci.example.com", ""},
+		{"foreign URL", "https://evil.com/", "", "evil.com"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewServer(&Dependencies{
+				OIDCStateSecret: secret,
+				Logger:          testLoggerOIDC(t),
+				Auth:            &mockOIDCProvider{},
+				SecureCookies:   true,
+				DashboardURL:    "https://varroa.example.com",
+				IdentityConfig:  IdentityConfig{CookieDomain: ".example.com"},
+			})
+			nonce, _ := newStateNonce()
+			payload, err := encodeStateCookie(secret, nonce, tc.ret, time.Now().Unix()+300)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest(http.MethodGet, "/api/v1/callback?code=valid_code&state="+nonce, nil)
+			r.AddCookie(&http.Cookie{Name: stateCookieName, Value: payload})
+			s.HandleOIDCCallback(w, r)
+
+			if w.Code != http.StatusOK {
+				t.Fatalf("expected 200, got %d", w.Code)
+			}
+			body := w.Body.String()
+			if tc.wantBody != "" && !strings.Contains(body, tc.wantBody) {
+				t.Errorf("body does not name %q", tc.wantBody)
+			}
+			if tc.noBody != "" && strings.Contains(body, tc.noBody) {
+				t.Errorf("body names %q, want the dashboard", tc.noBody)
+			}
+			if w.Header().Get("X-Frame-Options") != "DENY" || w.Header().Get("Content-Security-Policy") != "frame-ancestors 'none'" {
+				t.Errorf("callback page lacks the framing headers: %v", w.Header())
+			}
+		})
 	}
 }

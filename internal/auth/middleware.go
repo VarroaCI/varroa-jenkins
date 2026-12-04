@@ -45,6 +45,13 @@ func AuthMiddleware(p Provider, kv APIKeyVerifier, tv *TicketVerifier, sv Schedu
 			next.ServeHTTP(w, r)
 			return
 		}
+		// The Jenkins realm sign-in entry runs with or without a session. A
+		// valid session adds its claims. A missing or refused token adds
+		// none and never answers 401.
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/login" {
+			next.ServeHTTP(w, r.WithContext(optionalSession(r, p)))
+			return
+		}
 		if r.URL.Path == "/api/v1/auth-config" {
 			next.ServeHTTP(w, r)
 			return
@@ -237,6 +244,22 @@ func ClaimsFromContext(ctx context.Context) *Claims {
 // middleware would inject them. Primarily for handler tests in other packages,
 // since the context key is unexported.
 func ContextWithClaims(ctx context.Context, claims *Claims) context.Context {
+	return context.WithValue(ctx, claimsKey, claims)
+}
+
+// optionalSession answers the request context with the claims of a valid
+// session token. It answers the unchanged context for a missing token, an
+// API key, a refused token, or a reserved subject.
+func optionalSession(r *http.Request, p Provider) context.Context {
+	ctx := r.Context()
+	token := extractToken(r)
+	if p == nil || token == "" || strings.HasPrefix(token, "vk_") {
+		return ctx
+	}
+	claims, err := p.Verify(ctx, token)
+	if err != nil || ReservedSubject(claims) {
+		return ctx
+	}
 	return context.WithValue(ctx, claimsKey, claims)
 }
 

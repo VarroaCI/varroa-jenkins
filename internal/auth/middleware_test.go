@@ -221,6 +221,8 @@ func TestAuthMiddleware_OIDCAuthEndpoints(t *testing.T) {
 	}{
 		{"GET /api/v1/auth/login allowed", http.MethodGet, "/api/v1/auth/login", true},
 		{"POST /api/v1/auth/login blocked", http.MethodPost, "/api/v1/auth/login", false},
+		{"GET /api/v1/login allowed", http.MethodGet, "/api/v1/login", true},
+		{"PUT /api/v1/login blocked", http.MethodPut, "/api/v1/login", false},
 		{"GET /api/v1/callback allowed", http.MethodGet, "/api/v1/callback", true},
 		{"POST /api/v1/callback blocked", http.MethodPost, "/api/v1/callback", false},
 		{"GET /api/v1/auth-config allowed", http.MethodGet, "/api/v1/auth-config", true},
@@ -280,5 +282,69 @@ func TestAuthMiddleware_PipelinesTicketBoundToOneTenant(t *testing.T) {
 				t.Errorf("%s: status = %d, want %d", tc.path, rec.Code, tc.want)
 			}
 		})
+	}
+}
+
+// TestAuthMiddleware_BrowserLoginOptionalSession proves that GET /api/v1/login
+// runs without a token. A valid session adds its claims, and any other token
+// adds none. None of these answers 401.
+func TestAuthMiddleware_BrowserLoginOptionalSession(t *testing.T) {
+	mp := &mockProvider{}
+	mkv := &mockKeyVerifier{}
+	logger := slog.Default()
+
+	for _, tc := range []struct {
+		name        string
+		cookie      string
+		wantSubject string
+	}{
+		{"no cookie", "", ""},
+		{"valid cookie", "valid-jwt", "jwt-user"},
+		{"refused cookie", "bad", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var called bool
+			var gotSubject string
+			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				called = true
+				if c := ClaimsFromContext(r.Context()); c != nil {
+					gotSubject = c.Subject
+				}
+				w.WriteHeader(http.StatusOK)
+			})
+			mw := AuthMiddleware(mp, mkv, nil, nil, nil, next, logger)
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/login?state=x", nil)
+			if tc.cookie != "" {
+				req.AddCookie(&http.Cookie{Name: "varroa_token", Value: tc.cookie})
+			}
+			rec := httptest.NewRecorder()
+			mw.ServeHTTP(rec, req)
+
+			if !called {
+				t.Fatalf("expected the handler to run, got status %d", rec.Code)
+			}
+			if rec.Code == http.StatusUnauthorized {
+				t.Fatalf("expected no 401, got %d", rec.Code)
+			}
+			if gotSubject != tc.wantSubject {
+				t.Errorf("subject = %q, want %q", gotSubject, tc.wantSubject)
+			}
+		})
+	}
+}
+
+// TestAuthMiddleware_BrowserLoginHeadWithoutTokenIs401 proves that only GET
+// reaches the realm entry without a token. HEAD keeps the 401 of other routes.
+func TestAuthMiddleware_BrowserLoginHeadWithoutTokenIs401(t *testing.T) {
+	var called bool
+	next := http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) { called = true })
+	mw := AuthMiddleware(&mockProvider{}, &mockKeyVerifier{}, nil, nil, nil, next, slog.Default())
+	rec := httptest.NewRecorder()
+	mw.ServeHTTP(rec, httptest.NewRequest(http.MethodHead, "/api/v1/login?state=x", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("HEAD /api/v1/login: expected 401, got %d", rec.Code)
+	}
+	if called {
+		t.Error("HEAD /api/v1/login reached the handler without a token")
 	}
 }

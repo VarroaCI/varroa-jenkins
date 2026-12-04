@@ -6597,7 +6597,7 @@ type StreamAssistantEventsParams struct {
 
 // AuthLoginParams defines parameters for AuthLogin.
 type AuthLoginParams struct {
-	// Return Optional normalized return path (default /).
+	// Return Optional return target. A relative path, a URL on the dashboard origin, or a URL on a host under the session cookie domain stays. Any other value becomes /.
 	Return *string `form:"return,omitempty" json:"return,omitempty"`
 }
 
@@ -6804,6 +6804,12 @@ type GetFleetPluginParams struct {
 type UpdateGroupJSONBody struct {
 	DisplayName *string  `json:"displayName,omitempty"`
 	Members     []string `json:"members"`
+}
+
+// BrowserLoginParams defines parameters for BrowserLogin.
+type BrowserLoginParams struct {
+	// State The URL to open after the sign-in. A relative path, a URL on the dashboard origin, or a URL on a host under the session cookie domain stays. Any other value becomes /.
+	State *string `form:"state,omitempty" json:"state,omitempty"`
 }
 
 // ChangeMyPasswordJSONBody defines parameters for ChangeMyPassword.
@@ -8204,6 +8210,9 @@ type ClientInterface interface {
 	ReleaseFleetLockWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	ReleaseFleetLock(ctx context.Context, body ReleaseFleetLockJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// BrowserLogin request
+	BrowserLogin(ctx context.Context, params *BrowserLoginParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// LoginWithBody request with any body
 	LoginWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -10342,6 +10351,18 @@ func (c *Client) ReleaseFleetLockWithBody(ctx context.Context, contentType strin
 
 func (c *Client) ReleaseFleetLock(ctx context.Context, body ReleaseFleetLockJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewReleaseFleetLockRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) BrowserLogin(ctx context.Context, params *BrowserLoginParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBrowserLoginRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -17705,6 +17726,55 @@ func NewReleaseFleetLockRequestWithBody(server string, contentType string, body 
 	return req, nil
 }
 
+// NewBrowserLoginRequest generates requests for BrowserLogin
+func NewBrowserLoginRequest(server string, params *BrowserLoginParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/login")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		queryValues := queryURL.Query()
+
+		if params.State != nil {
+
+			if queryFrag, err := runtime.StyleParamWithLocation("form", true, "state", runtime.ParamLocationQuery, *params.State); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		queryURL.RawQuery = queryValues.Encode()
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewLoginRequest calls the generic Login builder with application/json body
 func NewLoginRequest(server string, body LoginJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -22284,6 +22354,9 @@ type ClientWithResponsesInterface interface {
 
 	ReleaseFleetLockWithResponse(ctx context.Context, body ReleaseFleetLockJSONRequestBody, reqEditors ...RequestEditorFn) (*ReleaseFleetLockResponse, error)
 
+	// BrowserLoginWithResponse request
+	BrowserLoginWithResponse(ctx context.Context, params *BrowserLoginParams, reqEditors ...RequestEditorFn) (*BrowserLoginResponse, error)
+
 	// LoginWithBodyWithResponse request with any body
 	LoginWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*LoginResponse, error)
 
@@ -25623,6 +25696,27 @@ func (r ReleaseFleetLockResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r ReleaseFleetLockResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type BrowserLoginResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+}
+
+// Status returns HTTPResponse.Status
+func (r BrowserLoginResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r BrowserLoginResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -29424,6 +29518,15 @@ func (c *ClientWithResponses) ReleaseFleetLockWithResponse(ctx context.Context, 
 		return nil, err
 	}
 	return ParseReleaseFleetLockResponse(rsp)
+}
+
+// BrowserLoginWithResponse request returning *BrowserLoginResponse
+func (c *ClientWithResponses) BrowserLoginWithResponse(ctx context.Context, params *BrowserLoginParams, reqEditors ...RequestEditorFn) (*BrowserLoginResponse, error) {
+	rsp, err := c.BrowserLogin(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBrowserLoginResponse(rsp)
 }
 
 // LoginWithBodyWithResponse request with arbitrary body returning *LoginResponse
@@ -36592,6 +36695,22 @@ func ParseReleaseFleetLockResponse(rsp *http.Response) (*ReleaseFleetLockRespons
 		}
 		response.JSON503 = &dest
 
+	}
+
+	return response, nil
+}
+
+// ParseBrowserLoginResponse parses an HTTP response from a BrowserLoginWithResponse call
+func ParseBrowserLoginResponse(rsp *http.Response) (*BrowserLoginResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &BrowserLoginResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
 	}
 
 	return response, nil

@@ -20,6 +20,8 @@ func NewRouter(deps *Dependencies) http.Handler {
 	// Auth config (unauthenticated) + local login.
 	mux.HandleFunc("/auth-config", srv.HandleAuthConfig)
 	mux.HandleFunc("/login", srv.HandleLogin)
+	// The Jenkins realm sign-in entry. POST stays the local sign-in.
+	mux.HandleFunc("GET /login", srv.HandleBrowserLogin)
 	// Users list/create (admin) + sub-resource dispatch (password, apikeys, delete).
 	mux.HandleFunc("/users", srv.HandleUsers)
 	mux.HandleFunc("/users/", srv.handleUsersDispatch)

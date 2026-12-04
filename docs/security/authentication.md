@@ -241,6 +241,20 @@ The dashboard also writes the `varroa-theme` and `varroa-accent` cookies to this
 Controllers must reach the discovery and JWKS endpoints of each issuer.
 A member cluster has no BFF, so set its `auth.bffUrl` to the public dashboard origin.
 
+## Open a Jenkins URL without a session
+
+A Jenkins controller sends a browser without a valid session to the dashboard path `/api/v1/login`.
+The `state` query parameter holds the Jenkins URL.
+
+- In OIDC mode, the dashboard starts the identity provider sign-in. After the sign-in, the browser opens the Jenkins URL.
+- In local and LDAP mode, the browser opens the dashboard sign-in page.
+- The browser returns only to the dashboard host or to a host under `auth.cookieDomain`. Any other URL returns it to the dashboard.
+- To open a controller with a local account beside OIDC, sign in on the dashboard first.
+- When the dashboard accepts the session but the controller refuses it, the dashboard shows a page that says so.
+
+A controller on a member cluster refuses a local account by default.
+It accepts one when the member release sets `auth.localAccounts.enabled` and the same `auth.bffUrl` as the core.
+
 ## Troubleshoot
 
 | Symptom | Check |
@@ -249,3 +263,4 @@ A member cluster has no BFF, so set its `auth.bffUrl` to the public dashboard or
 | Jenkins is anonymous | Cookie coverage and TLS |
 | Group binding fails | Resolved claims or LDAP groups in `/api/v1/me` |
 | One replica fails callback | Shared state secret |
+| Jenkins shows "Jenkins did not accept your session" | Local accounts on the member release, cookie domain, and controller issuer |

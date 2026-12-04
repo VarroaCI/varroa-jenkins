@@ -71,6 +71,7 @@ var routeManifest = []route{
 	{Method: "POST", Path: "/api/v1/me/apikeys/{prefix}/rotate"},
 	{Method: "GET", Path: "/api/v1/auth-config"},
 	{Method: "POST", Path: "/api/v1/login"},
+	{Method: "GET", Path: "/api/v1/login"},
 	{Method: "GET", Path: "/api/v1/users"},
 	{Method: "POST", Path: "/api/v1/users"},
 	{Method: "GET", Path: "/api/v1/identity-settings"},
@@ -915,6 +916,7 @@ func TestContract(t *testing.T) {
 			"getOpenAPISpec":         true,
 			"authLogin":              true,
 			"authCallback":           true,
+			"browserLogin":           true,
 			// Registered here so the manifest gate passes, but it answers
 			// 501 until section 5 (the log stream) replaces the stub. A case
 			// belongs here only until that section replaces the stub.
