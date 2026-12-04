@@ -354,7 +354,7 @@ describe("BroodOperationModal", () => {
     mockCreateBroodOperation.mockResolvedValue({ name: "broodop-reconcile-x1", namespace: "default" });
     const { onSubmitted } = renderModal();
 
-    await user.click(screen.getByText("Create & Run"));
+    await user.click(screen.getByText("Create and run"));
 
     expect(mockCreateBroodOperation).toHaveBeenCalledTimes(1);
     const body = mockCreateBroodOperation.mock.calls[0][0];
@@ -362,7 +362,7 @@ describe("BroodOperationModal", () => {
     expect(body.spec.targets.names).toEqual(["ctrl-a", "ctrl-b"]);
     expect(body.clusters).toEqual(["core"]);
     expect(onSubmitted).toHaveBeenCalledWith({ name: "broodop-reconcile-x1", namespace: "default" });
-    expect(await screen.findByText("Create & Run")).toBeInTheDocument();
+    expect(await screen.findByText("Create and run")).toBeInTheDocument();
   });
 
   it("shows the create error and keeps the form visible on failure", async () => {
@@ -370,7 +370,7 @@ describe("BroodOperationModal", () => {
     mockCreateBroodOperation.mockRejectedValue(new Error("create boom"));
     renderModal();
 
-    await user.click(screen.getByText("Create & Run"));
+    await user.click(screen.getByText("Create and run"));
     expect(await screen.findByText("create boom")).toBeInTheDocument();
     expect(screen.getByText("Preview")).toBeInTheDocument();
   });
@@ -392,7 +392,7 @@ describe("BroodOperationModal", () => {
     );
     const { onSubmitted, unmount } = renderModal();
 
-    await user.click(screen.getByText("Create & Run"));
+    await user.click(screen.getByText("Create and run"));
     unmount();
 
     resolveCreate({ name: "broodop-x1", namespace: "default" });
@@ -421,13 +421,13 @@ describe("BroodOperationModal", () => {
 
   it("omits the dialog title and outer chrome when embedded", () => {
     renderModal({ embedded: true });
-    expect(screen.queryByText("Run Brood Operation")).not.toBeInTheDocument();
+    expect(screen.queryByText("Run brood operation")).not.toBeInTheDocument();
     expect(screen.getByText("Preview")).toBeInTheDocument();
   });
 
   it("shows the dialog title when not embedded", () => {
     renderModal();
-    expect(screen.getByText("Run Brood Operation")).toBeInTheDocument();
+    expect(screen.getByText("Run brood operation")).toBeInTheDocument();
   });
 
   // ---- executeGroovy tests ----
@@ -456,7 +456,7 @@ describe("BroodOperationModal", () => {
     await user.selectOptions(screen.getByLabelText(/Verb:/), "executeGroovy");
     const textarea = screen.getByPlaceholderText(/println Jenkins.VERSION/);
     await user.type(textarea, "println 'hello'");
-    await user.click(screen.getByText("Create & Run"));
+    await user.click(screen.getByText("Create and run"));
 
     expect(mockCreateBroodOperation).toHaveBeenCalledTimes(1);
     const body = mockCreateBroodOperation.mock.calls[0][0];
@@ -498,7 +498,7 @@ describe("BroodOperationModal", () => {
     // Wait for the picker to appear (async from useCatalogItems)
     const select = await screen.findByLabelText("Catalog item");
     await user.selectOptions(select, "default/my-groovy");
-    await user.click(screen.getByText("Create & Run"));
+    await user.click(screen.getByText("Create and run"));
 
     expect(mockCreateBroodOperation).toHaveBeenCalledTimes(1);
     const body = mockCreateBroodOperation.mock.calls[0][0];
@@ -532,7 +532,7 @@ describe("BroodOperationModal", () => {
     // Fill the variable
     const input = screen.getByLabelText("MY_VAR");
     await user.type(input, "my-value");
-    await user.click(screen.getByText("Create & Run"));
+    await user.click(screen.getByText("Create and run"));
 
     const body = mockCreateBroodOperation.mock.calls[0][0];
     expect(body.spec.action.groovy.itemRef.variables).toEqual({ MY_VAR: "my-value" });
@@ -558,7 +558,7 @@ describe("BroodOperationModal", () => {
     const select = await screen.findByLabelText("Catalog item");
     await user.selectOptions(select, "default/my-groovy");
 
-    await user.click(screen.getByText("Create & Run"));
+    await user.click(screen.getByText("Create and run"));
 
     const body = mockCreateBroodOperation.mock.calls[0][0];
     expect(body.spec.action.groovy.itemRef.variables).toEqual({ MY_VAR: "my-default" });
@@ -583,7 +583,7 @@ describe("BroodOperationModal", () => {
 
     const select = await screen.findByLabelText("Catalog item");
     await user.selectOptions(select, "default/my-groovy");
-    await user.click(screen.getByText("Create & Run"));
+    await user.click(screen.getByText("Create and run"));
 
     const body = mockCreateBroodOperation.mock.calls[0][0];
     expect(body.spec.action.groovy.itemRef.variables).toBeUndefined();
@@ -608,7 +608,7 @@ describe("BroodOperationModal", () => {
     const select = await screen.findByLabelText("Catalog item");
     await user.selectOptions(select, "default/my-groovy");
 
-    expect(screen.getByText("Create & Run")).toBeDisabled();
+    expect(screen.getByText("Create and run")).toBeDisabled();
   });
 
   it("clears selection and vars when switching between script and catalog mode", async () => {
@@ -662,14 +662,14 @@ describe("BroodOperationModal", () => {
     expect(checkbox.checked).toBe(true);
 
     // Create without changing — should submit "true"
-    await user.click(screen.getByText("Create & Run"));
+    await user.click(screen.getByText("Create and run"));
     let body = mockCreateBroodOperation.mock.calls[0][0];
     expect(body.spec.action.groovy.itemRef.variables).toEqual({ ENABLED: "true" });
 
     // Now uncheck and create again
     mockCreateBroodOperation.mockClear();
     await user.click(checkbox);
-    await user.click(screen.getByText("Create & Run"));
+    await user.click(screen.getByText("Create and run"));
     body = mockCreateBroodOperation.mock.calls[0][0];
     expect(body.spec.action.groovy.itemRef.variables).toEqual({ ENABLED: "false" });
   });
@@ -697,7 +697,7 @@ describe("BroodOperationModal", () => {
     const input = screen.getByLabelText("COUNT") as HTMLInputElement;
     expect(input.type).toBe("number");
     await user.type(input, "42");
-    await user.click(screen.getByText("Create & Run"));
+    await user.click(screen.getByText("Create and run"));
 
     const body = mockCreateBroodOperation.mock.calls[0][0];
     expect(body.spec.action.groovy.itemRef.variables).toEqual({ COUNT: "42" });
@@ -725,7 +725,7 @@ describe("BroodOperationModal", () => {
 
     const input = screen.getByLabelText("MSG");
     await user.type(input, "  x ");
-    await user.click(screen.getByText("Create & Run"));
+    await user.click(screen.getByText("Create and run"));
 
     const body = mockCreateBroodOperation.mock.calls[0][0];
     expect(body.spec.action.groovy.itemRef.variables).toEqual({ MSG: "  x " });
@@ -830,7 +830,7 @@ describe("BroodOperationModal", () => {
 
     await user.selectOptions(screen.getByLabelText(/Verb:/), "executeGroovy");
 
-    expect(screen.getByText("Create & Run")).toBeDisabled();
+    expect(screen.getByText("Create and run")).toBeDisabled();
   });
 
   it("disables Create when catalog mode with no selection", async () => {
@@ -846,7 +846,7 @@ describe("BroodOperationModal", () => {
     await user.click(screen.getByText("Catalog item"));
 
     // No selection yet → Create disabled
-    expect(screen.getByText("Create & Run")).toBeDisabled();
+    expect(screen.getByText("Create and run")).toBeDisabled();
   });
 
   it("shows single-cluster message when targets span multiple clusters", async () => {
@@ -856,8 +856,8 @@ describe("BroodOperationModal", () => {
     await user.selectOptions(screen.getByLabelText(/Verb:/), "executeGroovy");
     await user.click(screen.getByText("Catalog item"));
 
-    expect(await screen.findByText(/single target cluster/)).toBeInTheDocument();
-    expect(screen.getByText("Create & Run")).toBeDisabled();
+    expect(await screen.findByText(/one target cluster/)).toBeInTheDocument();
+    expect(screen.getByText("Create and run")).toBeDisabled();
   });
 
   it("clears shown preview after editing the script", async () => {
@@ -895,7 +895,7 @@ describe("BroodOperationModal", () => {
     renderModal();
 
     await user.selectOptions(screen.getByLabelText(/Verb:/), "upgrade");
-    expect(screen.getByText("Releases each target's currently held promoted upgrade.")).toBeInTheDocument();
+    expect(screen.getByText("Releases the held upgrade of each target.")).toBeInTheDocument();
     await user.click(screen.getByText("Preview"));
 
     const body = mockPreviewBroodOperation.mock.calls[0][0];
@@ -966,7 +966,7 @@ describe("BroodOperationModal", () => {
     await user.selectOptions(screen.getByLabelText(/Verb:/), "upgrade");
     await user.click(screen.getByText("Move to version"));
 
-    expect(await screen.findByText(/core's catalog/)).toBeInTheDocument();
+    expect(await screen.findByText(/come from the core catalog/)).toBeInTheDocument();
     expect(screen.getByLabelText(/or enter a line/)).not.toBeDisabled();
   });
 

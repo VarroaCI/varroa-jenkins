@@ -14,11 +14,11 @@ afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 
 describe("FleetPlugins", () => {
-  it("renders page title and description", async () => {
+  it("renders the page title without a description", async () => {
     renderWithProviders(<FleetPlugins />);
     await waitFor(() => {
       expect(screen.getByText("Plugins")).toBeInTheDocument();
-      expect(screen.getByText("Fleet-wide installed plugin inventory")).toBeInTheDocument();
+      expect(screen.queryByText("Fleet-wide installed plugin inventory")).not.toBeInTheDocument();
     });
   });
 
@@ -36,7 +36,7 @@ describe("FleetPlugins", () => {
     );
     renderWithProviders(<FleetPlugins />);
     await waitFor(() => {
-      expect(screen.getByText(/This release covers the local cluster only/)).toBeInTheDocument();
+      expect(screen.getByText(/Covers the local cluster only/)).toBeInTheDocument();
     });
   });
 
@@ -219,7 +219,7 @@ describe("FleetPlugins", () => {
     );
     renderWithProviders(<FleetPlugins />);
     await waitFor(() => {
-      expect(screen.getByText("No matches among the controllers we could see.")).toBeInTheDocument();
+      expect(screen.getByText("No match on the controllers you can read.")).toBeInTheDocument();
     });
   });
 
@@ -248,7 +248,7 @@ describe("FleetPlugins", () => {
     renderWithProviders(<FleetPlugins />);
     await waitFor(() => {
       expect(screen.getByRole("status", { name: "Coverage notice" })).toBeInTheDocument();
-      expect(screen.getByText("No matches among the controllers we could see.")).toBeInTheDocument();
+      expect(screen.getByText("No match on the controllers you can read.")).toBeInTheDocument();
     });
   });
 
@@ -264,7 +264,6 @@ describe("FleetPlugins", () => {
     renderWithProviders(<FleetPlugins />);
     await waitFor(() => {
       expect(screen.getByText("Plugin inventory is not available.")).toBeInTheDocument();
-      expect(screen.getByText("The backend dependency is not wired.")).toBeInTheDocument();
     });
   });
 

@@ -61,22 +61,19 @@ export default function Cells() {
         <div>
           <h1 className={styles.pageTitle}>Cells</h1>
           <p className={styles.pageDesc}>
-            One block for each cell pool of each cluster, with the cells that pool owns. The table
-            lists the cells you may read.
+            The tables list only the cells you may read.
           </p>
         </div>
       </div>
 
       {usageDisabled && (
         <div className={styles.notice}>
-          The build record store is disabled, so this page states no tenant fill, queue, run, or
-          failure count. Enable <code>recordStore</code> to see them.
+          The build record store is disabled. Enable <code>recordStore</code> for the usage counts.
         </div>
       )}
       {usageUnreachable && (
         <div className={styles.notice}>
-          The build record store did not answer for one or more clusters. Their rows show no tenant
-          fill, queue, run, or failure count. The page tries the read again every 15 seconds.{" "}
+          The build record store did not answer for one or more clusters.{" "}
           <Button size="sm" variant="ghost" onClick={usage.refetch}>
             Retry
           </Button>
@@ -175,9 +172,8 @@ function PoolBlock({
 
       {differing && poolCap != null && (
         <p className={styles.note}>
-          This pool sets a tenant cap of {poolCap}. A cell below reports a different cap, because
-          its own <code>spec.cell.maxTenants</code> wins. Placement resolves capacity in that
-          order, never as the smaller of two values.
+          This pool sets a tenant cap of {poolCap}. A cell below sets its own{" "}
+          <code>spec.cell.maxTenants</code>, which wins.
         </p>
       )}
 
@@ -436,7 +432,7 @@ function ScaleControl({ pool }: { pool: CellPool }) {
         <div className={styles.confirm} role="alert">
           <p>
             This pool reports {pool.status.warmCells} warm cells. You typed {warm}. The drain
-            removes free cells only. A cell that holds a tenant never drains.
+            removes free cells only.
           </p>
           <div className={styles.confirmActions}>
             <Button size="sm" onClick={() => scale.mutate()} disabled={scale.isPending}>
@@ -450,8 +446,7 @@ function ScaleControl({ pool }: { pool: CellPool }) {
       )}
       {conflict && (
         <p className={styles.conflict} role="alert">
-          Another writer changed this pool. The pool is read again and your typed values are kept.
-          Press Apply to write them.
+          Another writer changed this pool. Press Apply to write your values.
         </p>
       )}
       {refusal && (

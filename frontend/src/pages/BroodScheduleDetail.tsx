@@ -86,7 +86,7 @@ export default function BroodScheduleDetail() {
 
       {/* Run history */}
       <section className={styles.section}>
-        <h2>Run History</h2>
+        <h2>Run history</h2>
         {historyItems.length === 0 && <p>No runs yet.</p>}
         {historyItems.length > 0 && (
           <Card>

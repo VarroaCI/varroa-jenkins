@@ -147,7 +147,7 @@ function TopologyPanel({
 
       <h4 className={styles.subTitle}>Tenants</h4>
       {tenants.length === 0 ? (
-        <p className={styles.empty}>This cell holds no tenant. It is a free cell of its pool.</p>
+        <p className={styles.empty}>This cell holds no tenant.</p>
       ) : (
         <div className={styles.tableScroll}>
           <table className={styles.table}>
@@ -367,29 +367,26 @@ function CapacityPanel({
       />
       {capsDiffer && (
         <p className={styles.note}>
-          The owning pool reports a tenant cap of {poolCap}. Placement resolves capacity in order:
-          the cell&apos;s own value, then the pool value, then the chart value. It is never the
-          smaller of two values.
+          The owning pool reports a tenant cap of {poolCap}. The cell value wins over the pool value.
         </p>
       )}
 
       <h4 className={styles.subTitle}>Per-tenant counts</h4>
       <p className={styles.note}>
-        These counts come from the build records. The header reports the Jenkins instance, so the
-        two numbers can differ.
-        {usage?.windowStart ? ` The 24-hour window starts at ${usage.windowStart}.` : ""}
+        Counts from the build records. The header counts from Jenkins and can differ.
+        {usage?.windowStart ? ` The window starts at ${usage.windowStart}.` : ""}
       </p>
       {problem === "unreachable" ? (
         <div className={styles.empty}>
-          The build record store did not answer, so these counts are not available.{" "}
+          The build record store did not answer.{" "}
           <Button size="sm" variant="ghost" onClick={onRetry}>
             Retry
           </Button>
         </div>
       ) : problem === "disabled" ? (
-        <p className={styles.empty}>The build record store is disabled, so these counts are not available.</p>
+        <p className={styles.empty}>The build record store is disabled.</p>
       ) : problem === "failed" ? (
-        <p className={styles.empty}>The cell usage read failed, so these counts are not available.</p>
+        <p className={styles.empty}>The cell usage read failed.</p>
       ) : !usage || usage.tenants.length === 0 ? (
         <p className={styles.empty}>No tenant has run a build in the window.</p>
       ) : (
@@ -481,7 +478,7 @@ function PermissionsPanel({
     <Card>
       <h3 className={styles.panelTitle}>Permissions</h3>
       <p className={styles.note}>
-        This panel reads. Edit a binding on the <Link to="/access/role-bindings">Access page</Link>.
+        Read-only. Edit a binding under <Link to="/access/role-bindings">Varroa Role Bindings</Link>.
       </p>
       {refused ? (
         // An empty grant list means that no binding reaches the tenant, so a
@@ -492,7 +489,7 @@ function PermissionsPanel({
       ) : loading ? (
         <p className={styles.empty}>Reading the grants…</p>
       ) : tenants.length === 0 ? (
-        <p className={styles.empty}>This cell holds no tenant, so no binding reaches it.</p>
+        <p className={styles.empty}>This cell holds no tenant.</p>
       ) : (
         <>
           {split.clusterWide.length > 0 && (

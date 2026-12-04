@@ -1161,9 +1161,6 @@ export default function ControllerWizard() {
       <div className={styles.pageHead}>
         <div>
           <div className={styles.pageTitle}>New controller</div>
-          <div className={styles.pageDesc}>
-            Provision a managed Jenkins controller — pick a configuration bundle from the catalog, size it, and deploy.
-          </div>
         </div>
         <span className={styles.note}>
           Creates a <span className={styles.mono}>varroa.dev/v1alpha1 · Controller</span> resource
@@ -1210,13 +1207,10 @@ export default function ControllerWizard() {
           {step === 1 && (
             <div className={styles.pane}>
               <div className={styles.paneTitle}>Basics</div>
-              <div className={styles.paneDesc}>
-                Identity and runtime of the controller. Everything else can be changed later by editing the resource.
-              </div>
 
               {clustersError || (clusters && clusters.length === 0) ? (
                 <div className={styles.errorBanner}>
-                  Cluster information is unavailable. The wizard cannot proceed without cluster data.
+                  Cluster information is unavailable.
                 </div>
               ) : null}
 
@@ -1236,7 +1230,6 @@ export default function ControllerWizard() {
                         </option>
                       ))}
                   </select>
-                  <div className={styles.hint}>Target cluster for the controller.</div>
                 </div>
               ) : null}
 
@@ -1255,7 +1248,7 @@ export default function ControllerWizard() {
                     }}
                     spellCheck={false}
                   />
-                  <div className={styles.hint}>Lowercase DNS-1123. Becomes the StatefulSet + Service name.</div>
+                  <div className={styles.hint}>Lowercase DNS-1123 name.</div>
                   {nameCollision && (
                     <div className={styles.collisionWarn}>
                       A controller with this name already exists in {draft.namespace || "this namespace"}.
@@ -1268,7 +1261,7 @@ export default function ControllerWizard() {
                   </label>
                   {deployableNs?.degraded && (
                     <div className={styles.warnBanner}>
-                      Cluster {draft.cluster} is unreachable — namespace suggestions are unavailable; deployment may fail until the cluster reconnects.
+                      Cluster {draft.cluster} is unreachable. Deploy can fail until it reconnects.
                     </div>
                   )}
                   {deployableNs?.allowFreeform ? (
@@ -1357,9 +1350,6 @@ export default function ControllerWizard() {
           {step === 2 && (
             <div className={styles.pane}>
               <div className={styles.paneTitle}>Configuration bundle</div>
-              <div className={styles.paneDesc}>
-                A <b>ComposedBundle</b> defines the controller&apos;s JCasC, plugins, pod templates, and RBAC.
-              </div>
 
               <div className={styles.bundleModeRow}>
                 <div className={styles.seg}>
@@ -1448,7 +1438,7 @@ export default function ControllerWizard() {
                   </div>
                   {filteredBundles.length === 0 && (
                     <div className={`${styles.muted} ${styles.emptyState}`}>
-                      No bundles found. Create one from the Catalog Browser first.
+                      No bundles. Compose one in Catalog.
                     </div>
                   )}
                 </div>
@@ -1586,7 +1576,7 @@ export default function ControllerWizard() {
                     <label>
                       Bundle variables{" "}
                       <span className={`${styles.muted} ${styles.medium}`}>
-                        — <span className={styles.mono}>varroa_*</span> injected automatically
+                        (Varroa sets <span className={styles.mono}>varroa_*</span>)
                       </span>
                     </label>
                     <div className={styles.vars}>
@@ -1677,7 +1667,7 @@ export default function ControllerWizard() {
 
                   {unresolvedVars.length > 0 && (
                     <div className={styles.field}>
-                      <label>Unresolved variables — must be filled before proceeding</label>
+                      <label>Unresolved variables (required)</label>
                       <div className={styles.unresolvedList}>
                         {unresolvedVars.map((v) => {
                           const decl = declaredVar(v);
@@ -1795,7 +1785,7 @@ export default function ControllerWizard() {
 
               {draft.bundleMode === "none" && (
                 <div className={`${styles.muted} ${styles.emptyState}`}>
-                  No bundle will be referenced. The controller will start with defaults only.
+                  The controller uses the built-in starter bundle.
                 </div>
               )}
 
@@ -1818,9 +1808,6 @@ export default function ControllerWizard() {
           {step === 3 && (
             <div className={styles.pane}>
               <div className={styles.paneTitle}>Resources &amp; access</div>
-              <div className={styles.paneDesc}>
-                Compute footprint, who can reach the controller, and where it&apos;s exposed.
-              </div>
 
               {draft.config?.sizePresets && draft.config.sizePresets.length > 0 && (
                 <div className={styles.field}>
@@ -1911,25 +1898,22 @@ export default function ControllerWizard() {
                   <div className={styles.hint}>
                     {draft.config?.dashboardHost ? (
                       <>
-                        Path mode routes through the dashboard host{" "}
-                        <span className={styles.hash}>{draft.config.dashboardHost}</span> (leave blank
-                        to use it).
+                        Path mode uses the dashboard host{" "}
+                        <span className={styles.hash}>{draft.config.dashboardHost}</span>. Leave blank
+                        to use it.
                       </>
                     ) : (
                       <>
-                        Path mode requires the shared brood dashboard host — check with your cluster
-                        admin if you&apos;re unsure.
+                        Path mode needs the shared brood dashboard host. Ask your cluster admin for it.
                       </>
                     )}{" "}
                     The path prefix{" "}
-                    <span className={styles.hash}>/jenkins/{draft.namespace || "ns"}/{draft.name || "name"}</span>{" "}
-                    is derived automatically.
+                    <span className={styles.hash}>/jenkins/{draft.namespace || "ns"}/{draft.name || "name"}</span>.
                   </div>
                 ) : (
                   <div className={styles.hint}>
-                    Leave blank to derive{" "}
-                    <span className={styles.hash}>{draft.name || "name"}.{draft.config?.rootDomain || "..."}</span>{" "}
-                    from brood root domain
+                    Leave blank for{" "}
+                    <span className={styles.hash}>{draft.name || "name"}.{draft.config?.rootDomain || "..."}</span>
                   </div>
                 )}
               </div>
@@ -2011,7 +1995,7 @@ export default function ControllerWizard() {
                   </div>
                 </div>
                 <div className={`${styles.hint} ${styles.mt8}`}>
-                  <span className={styles.mono}>varroa:system-mite</span> and built-in roles are attached automatically.
+                  Varroa adds <span className={styles.mono}>varroa:system-mite</span> and the built-in roles.
                 </div>
               </div>
 
@@ -2035,8 +2019,7 @@ export default function ControllerWizard() {
             <div className={styles.pane}>
               <div className={styles.paneTitle}>Advanced options</div>
               <div className={styles.paneDesc}>
-                Everything else in the controller spec. All optional — leave blank to use cluster
-                defaults.
+                All optional. Leave a field blank for the cluster default.
               </div>
 
               <div className={styles.field}>
@@ -2079,8 +2062,7 @@ export default function ControllerWizard() {
                   </button>
                 </div>
                 <div className={styles.hint}>
-                  Merged over cluster-wide ingress annotation defaults; this controller&apos;s value
-                  wins on key conflict.
+                  This controller&apos;s value wins over the cluster default for the same key.
                 </div>
               </div>
 
@@ -2159,8 +2141,7 @@ export default function ControllerWizard() {
                       onChange={(e) => updateDraft({ className: e.target.value.trim() })}
                     />
                     <div className={styles.hint}>
-                      Varroa cannot list the classes of cluster {draft.cluster}. Type a class name, or leave the field
-                      empty. The review step checks the name.
+                      Varroa cannot list the classes of cluster {draft.cluster}. Type a class name, or leave the field empty.
                     </div>
                   </>
                 ) : (
@@ -2216,7 +2197,7 @@ export default function ControllerWizard() {
                     )}
                     {draft.className === "" && (
                       <div className={styles.hint}>
-                        No class. The controller takes the cluster provisioning defaults.
+                        The controller takes the cluster provisioning defaults.
                       </div>
                     )}
                   </>
@@ -2292,7 +2273,7 @@ export default function ControllerWizard() {
               <details open className={styles.field}>
                 <summary className={styles.detailsSummary}>Health probes</summary>
                 <div className={`${styles.muted} ${styles.probeDescription}`}>
-                  Jenkins container probes. Leave blank to keep the backend defaults.
+                  Leave a field blank to keep its default.
                 </div>
                 {PROBE_KINDS.map((kind) => (
                   <ProbePanel
@@ -2368,9 +2349,6 @@ export default function ControllerWizard() {
           {step === 5 && (
             <div className={styles.pane}>
               <div className={styles.paneTitle}>Review &amp; deploy</div>
-              <div className={styles.paneDesc}>
-                Pre-flight checks against the live cluster. This is exactly what will be applied.
-              </div>
 
               {deployed && (
                 <div className={styles.deployedBanner}>
@@ -2380,9 +2358,6 @@ export default function ControllerWizard() {
                   <div>
                     <div className={styles.strong}>
                       Controller <span className={styles.mono}>{draft.name}</span> created
-                    </div>
-                    <div className={`${styles.muted} ${styles.deployedDescription}`}>
-                      Watching provisioning — follow live progress on the controller page.
                     </div>
                   </div>
                   <button

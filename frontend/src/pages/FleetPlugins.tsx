@@ -53,12 +53,10 @@ export default function FleetPlugins() {
         <div className={styles.pageHead}>
           <div>
             <div className={styles.pageTitle}>Plugins</div>
-            <div className={styles.pageDesc}>Fleet-wide installed plugin inventory</div>
           </div>
         </div>
         <div className={styles.errorState}>
           <p>Plugin inventory is not available.</p>
-          <p className={styles.errorDetail}>The backend dependency is not wired.</p>
         </div>
       </div>
     );
@@ -69,7 +67,6 @@ export default function FleetPlugins() {
       <div className={styles.pageHead}>
         <div>
           <div className={styles.pageTitle}>Plugins</div>
-          <div className={styles.pageDesc}>Fleet-wide installed plugin inventory</div>
         </div>
       </div>
 
@@ -104,7 +101,7 @@ export default function FleetPlugins() {
         <div className={styles.empty}>
           {coverage && !coverage.complete ? (
             <p className={styles.emptyPartial}>
-              No matches among the controllers we could see.
+              No match on the controllers you can read.
             </p>
           ) : (
             <p>No plugins found.</p>
@@ -271,13 +268,12 @@ function CoverageNotice({ coverage, clusters }: { coverage: FleetPluginCoverage;
       <p className={styles.coverageText}>
         {showForIncomplete && (
           <>
-            This release covers the local cluster only.{" "}
+            Covers the local cluster only.{" "}
             {notCovered.length > 0 && (
               <>
                 Not covered: {notCovered.map((c) => c.name).join(", ")}.{" "}
               </>
             )}
-            Results are limited to controllers we could see.
           </>
         )}
         {showForMissing && !showForIncomplete && "Some controllers have no observed inventory."}

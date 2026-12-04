@@ -76,7 +76,7 @@ function DrainModal({
             disabled={typed !== cluster.name || busy}
             onClick={handleConfirm}
           >
-            {busy ? "Draining..." : "Confirm Drain"}
+            {busy ? "Draining..." : "Drain cluster"}
           </button>
         </div>
       </div>
@@ -115,9 +115,6 @@ export default function Clusters() {
       <div className={styles.pageHead}>
         <div>
           <div className={styles.pageTitle}>Clusters</div>
-          <div className={styles.pageDesc}>
-            Registered Kubernetes clusters running the Varroa operator
-          </div>
         </div>
       </div>
 

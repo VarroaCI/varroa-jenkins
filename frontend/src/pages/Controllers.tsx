@@ -28,9 +28,6 @@ export default function Controllers() {
       <div className={styles.pageHead}>
         <div>
           <div className={styles.pageTitle}>Controllers</div>
-          <div className={styles.pageDesc}>
-            Each controller is a <span className={styles.mono}>varroa.dev/v1alpha1 · Controller</span> resource
-          </div>
         </div>
         {canDoAnywhere(permissions, "controllers", "create") && (
           <Link to="/controllers/create">
