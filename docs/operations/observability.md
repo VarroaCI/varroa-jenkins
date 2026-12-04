@@ -59,6 +59,12 @@ The **Jenkins** row in **Last 24 hours** counts the controllers, cells included.
 
 A trigger that starts no build has no run row. The feed shows its activity event instead: `command.failed`, or a `build.claim_*` event. To see it, a reader needs read access to the cell controller.
 
+## Read a controller page
+
+The controller page opens on **Overview**. The lane reads in the life order of a controller: **Jenkins** first, with its pod, boot, and mite state. **Apply** follows. The Apply step shows the attached bundle, and its name links to the bundle page. A bundle badge appears only when the bundle is not Ready.
+
+**Configuration** holds the bundle card, where you attach, change, or detach a bundle. **Diagnostics** holds the conditions, the log stream, and the ten newest resolved approvals. Only a pending assistant approval appears above the tabs.
+
 ## Diagnose gaps
 
 | Symptom | Check |

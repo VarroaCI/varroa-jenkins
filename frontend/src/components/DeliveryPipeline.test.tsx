@@ -1,5 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { MemoryRouter } from "react-router-dom";
 import { buildDeliveryNodes, DeliveryPipeline, isAsleep } from "./DeliveryPipeline";
 import type { ControllerDetail } from "../hooks/useControllers";
 
@@ -36,6 +38,10 @@ function baseCtrl(overrides: Record<string, any> = {}): ControllerDetail {
   } as ControllerDetail;
 }
 
+function renderWithRouter(ui: ReactElement) {
+  return render(<MemoryRouter>{ui}</MemoryRouter>);
+}
+
 const NOW = Date.parse("2026-07-17T14:25:00Z");
 
 describe("buildDeliveryNodes", () => {
@@ -44,21 +50,20 @@ describe("buildDeliveryNodes", () => {
     expect(model.kind).toBe("pipeline");
     if (model.kind !== "pipeline") return;
 
-    const [bundle, apply, jenkins] = model.nodes;
-    expect(bundle.name).toBe("Bundle");
-    expect(bundle.line).toBe("getting-started-bundle");
-    expect(bundle.lamp).toBe("ok");
-    expect(bundle.sub).toEqual([{ t: "composed · " }, { t: "31ae2452", mono: true }]);
-
+    const [jenkins, apply] = model.nodes;
+    expect(apply.name).toBe("Apply");
     expect(apply.lamp).toBe("ok");
     expect(apply.line).toMatch(/^applied /);
+    expect(apply.sub?.[0]).toEqual({ t: "getting-started-bundle", href: "/catalog/bundles/my-ns/getting-started-bundle?cluster=core" });
     expect(apply.checks?.every((c) => c.state === "ok")).toBe(true);
+    expect(apply.badgePhase).toBeUndefined();
 
+    expect(jenkins.name).toBe("Jenkins");
     expect(jenkins.lamp).toBe("live");
     expect(jenkins.line).toBe("2.555.3 · healthy");
     expect(jenkins.sub?.[0].t).toBe("mite 0.1.0 · heartbeat ");
 
-    expect(model.rails).toEqual({ bundleToApply: "flow", applyToJenkins: "flow" });
+    expect(model.rails).toEqual({ jenkinsToApply: "flow" });
   });
 
   it("apply-failed: bad lamp, failed chip, error text, off rail to jenkins", () => {
@@ -87,9 +92,9 @@ describe("buildDeliveryNodes", () => {
       { label: "config", state: "ok" },
       { label: "rbac", state: "bad" },
     ]);
-    expect(model.rails.bundleToApply).toBe("off");
+    expect(model.rails.jenkinsToApply).toBe("off");
     // jenkins is still live (previous config) → rail from apply is off
-    expect(model.nodes[2].lamp).toBe("live");
+    expect(model.nodes[0].lamp).toBe("live");
   });
 
   it("hash mismatch + failed apply in automatic mode: checks show real ok/bad, not run", () => {
@@ -139,7 +144,7 @@ describe("buildDeliveryNodes", () => {
     expect(apply.lamp).toBe("warn");
     expect(apply.line).toBe("applying new configuration…");
     expect(apply.checks?.every((c) => c.state === "run")).toBe(true);
-    expect(model.rails).toEqual({ bundleToApply: "busy", applyToJenkins: "busy" });
+    expect(model.rails).toEqual({ jenkinsToApply: "busy" });
   });
 
   it("hibernated short-circuits to the quiet model", () => {
@@ -166,21 +171,21 @@ describe("buildDeliveryNodes", () => {
     const model = buildDeliveryNodes(baseCtrl({ phase: "Provisioning", miteConnected: false }), NOW);
     expect(model.kind).toBe("pipeline");
     if (model.kind !== "pipeline") return;
-    const jenkins = model.nodes[2];
+    const jenkins = model.nodes[0];
     expect(jenkins.lamp).toBe("warn");
     expect(jenkins.steps).toEqual([
       { label: "Provisioning", state: "now" },
       { label: "Running", state: "todo" },
       { label: "Connected", state: "todo" },
     ]);
-    expect(model.rails.applyToJenkins).toBe("busy");
+    expect(model.rails.jenkinsToApply).toBe("busy");
   });
 
   it("waking Running: Provisioning done, Running now, Connected todo", () => {
     const model = buildDeliveryNodes(baseCtrl({ phase: "Running", miteConnected: false }), NOW);
     expect(model.kind).toBe("pipeline");
     if (model.kind !== "pipeline") return;
-    const jenkins = model.nodes[2];
+    const jenkins = model.nodes[0];
     expect(jenkins.steps).toEqual([
       { label: "Provisioning", state: "done" },
       { label: "Running", state: "now" },
@@ -192,7 +197,7 @@ describe("buildDeliveryNodes", () => {
     const model = buildDeliveryNodes(baseCtrl({ phase: "Pending", miteConnected: false }), NOW);
     expect(model.kind).toBe("pipeline");
     if (model.kind !== "pipeline") return;
-    const jenkins = model.nodes[2];
+    const jenkins = model.nodes[0];
     // Pending is an intentional wake phase — amber lamp, never the
     // unexpected-offline red lamp.
     expect(jenkins.lamp).toBe("warn");
@@ -206,7 +211,7 @@ describe("buildDeliveryNodes", () => {
       { label: "Connected", state: "todo" },
     ]);
     expect(jenkins.steps?.every((s) => s.state !== "done")).toBe(true);
-    expect(model.rails.applyToJenkins).toBe("busy");
+    expect(model.rails.jenkinsToApply).toBe("busy");
   });
 
   it("rail priority: failed apply (upstream bad) breaks the rail to a waking jenkins (downstream warn) as 'off', not 'busy'", () => {
@@ -225,12 +230,12 @@ describe("buildDeliveryNodes", () => {
     );
     expect(model.kind).toBe("pipeline");
     if (model.kind !== "pipeline") return;
-    const [, apply, jenkins] = model.nodes;
+    const [jenkins, apply] = model.nodes;
     expect(apply.lamp).toBe("bad");
     expect(jenkins.lamp).toBe("warn");
     // "off" wins over "busy" for EITHER end: a failed apply must break the
     // path to a waking jenkins as "off", not render a busy rail.
-    expect(model.rails).toEqual({ bundleToApply: "off", applyToJenkins: "off" });
+    expect(model.rails).toEqual({ jenkinsToApply: "off" });
   });
 
   it("stream lost in Running: bad lamp, mite unreachable line, not 'starting pod…'", () => {
@@ -245,13 +250,13 @@ describe("buildDeliveryNodes", () => {
     );
     expect(model.kind).toBe("pipeline");
     if (model.kind !== "pipeline") return;
-    const jenkins = model.nodes[2];
+    const jenkins = model.nodes[0];
     expect(jenkins.lamp).toBe("bad");
     expect(jenkins.line).toBe("mite unreachable");
     expect(jenkins.sub?.[0].t).toBe("last heartbeat ");
     expect(jenkins.sub?.[1].t).toBe("5m ago");
     expect(jenkins.steps).toBeUndefined();
-    expect(model.rails.applyToJenkins).toBe("off");
+    expect(model.rails.jenkinsToApply).toBe("off");
   });
 
   it("boot failed: bad lamp, Jenkins exits during boot, Running step bad", () => {
@@ -265,7 +270,7 @@ describe("buildDeliveryNodes", () => {
     );
     expect(model.kind).toBe("pipeline");
     if (model.kind !== "pipeline") return;
-    const jenkins = model.nodes[2];
+    const jenkins = model.nodes[0];
     expect(jenkins.lamp).toBe("bad");
     expect(jenkins.what).toBe("boot failed");
     expect(jenkins.line).toBe("Jenkins exits during boot");
@@ -288,7 +293,7 @@ describe("buildDeliveryNodes", () => {
       NOW,
     );
     if (model.kind !== "pipeline") return;
-    const jenkins = model.nodes[2];
+    const jenkins = model.nodes[0];
     expect(jenkins.line).toBe("Jenkins image could not be pulled");
     expect(jenkins.sub?.[0].t).toBe("2.588 · image pull failed");
   });
@@ -303,29 +308,29 @@ describe("buildDeliveryNodes", () => {
       NOW,
     );
     if (model.kind !== "pipeline") throw new Error("expected pipeline");
-    expect(model.nodes[2].line).toBe("starting pod…");
+    expect(model.nodes[0].line).toBe("starting pod…");
   });
 
   it("unexpected-offline: bad lamp, mite disconnected line", () => {
     const model = buildDeliveryNodes(baseCtrl({ miteConnected: false, lastSeen: "2026-07-17T14:20:00Z" }), NOW);
     expect(model.kind).toBe("pipeline");
     if (model.kind !== "pipeline") return;
-    const jenkins = model.nodes[2];
+    const jenkins = model.nodes[0];
     expect(jenkins.lamp).toBe("bad");
     expect(jenkins.line).toBe("mite disconnected");
     expect(jenkins.sub?.[0].t).toBe("last heartbeat ");
     expect(jenkins.sub?.[1].t).toBe("5m ago");
-    expect(model.rails.applyToJenkins).toBe("off");
+    expect(model.rails.jenkinsToApply).toBe("off");
   });
 
   it("bundle line falls back through effectiveBundle → composedBundleRef → starter", () => {
     const viaRef = buildDeliveryNodes(baseCtrl({ effectiveBundle: undefined }), NOW);
     expect(viaRef.kind).toBe("pipeline");
-    if (viaRef.kind === "pipeline") expect(viaRef.nodes[0].line).toBe("getting-started-bundle");
+    if (viaRef.kind === "pipeline") expect(viaRef.nodes[1].sub?.[0].t).toBe("getting-started-bundle");
 
     const starter = buildDeliveryNodes(baseCtrl({ effectiveBundle: undefined, composedBundleRef: undefined }), NOW);
     expect(starter.kind).toBe("pipeline");
-    if (starter.kind === "pipeline") expect(starter.nodes[0].line).toBe("varroa-starter");
+    if (starter.kind === "pipeline") expect(starter.nodes[1].sub?.[0].t).toBe("varroa-starter");
   });
 
   it("apply sub-line renders 'manual' / 'idle' modes instead of 'automatic · every …'", () => {
@@ -334,14 +339,14 @@ describe("buildDeliveryNodes", () => {
       NOW,
     );
     if (manual.kind !== "pipeline") return;
-    expect(manual.nodes[1].sub?.[0].t).toBe("manual · ");
+    expect(manual.nodes[1].sub?.[1].t).toBe(" · manual");
 
     const idle = buildDeliveryNodes(
       baseCtrl({ reconciliationPolicy: { mode: "idle", interval: "30s" } }),
       NOW,
     );
     if (idle.kind !== "pipeline") return;
-    expect(idle.nodes[1].sub?.[0].t).toBe("idle · ");
+    expect(idle.nodes[1].sub?.[1].t).toBe(" · idle");
 
     // automatic mode (and the default when mode is undefined) keeps the interval.
     const auto = buildDeliveryNodes(
@@ -349,11 +354,11 @@ describe("buildDeliveryNodes", () => {
       NOW,
     );
     if (auto.kind !== "pipeline") return;
-    expect(auto.nodes[1].sub?.[0].t).toBe("automatic · every 5m · ");
+    expect(auto.nodes[1].sub?.[1].t).toBe(" · automatic · every 5m");
 
     const defaulted = buildDeliveryNodes(baseCtrl({ reconciliationPolicy: undefined }), NOW);
     if (defaulted.kind !== "pipeline") return;
-    expect(defaulted.nodes[1].sub?.[0].t).toBe("automatic · every 30s · ");
+    expect(defaulted.nodes[1].sub?.[1].t).toBe(" · automatic · every 30s");
   });
 
   it("manual mode with a hash mismatch is 'awaiting manual approval', not 'applying'", () => {
@@ -391,7 +396,7 @@ describe("buildDeliveryNodes", () => {
     expect(apply.lamp).toBe("bad");
     expect(apply.line).toBe("rbac rejected");
     expect(apply.error).toBe("denied");
-    expect(model.rails.bundleToApply).toBe("off");
+    expect(model.rails.jenkinsToApply).toBe("off");
   });
 
   it("apply sub-line has no dangling ' · ' separator when there is no apply hash", () => {
@@ -403,44 +408,133 @@ describe("buildDeliveryNodes", () => {
       NOW,
     );
     if (model.kind !== "pipeline") return;
-    expect(model.nodes[1].sub).toEqual([{ t: "automatic · every 30s" }]);
+    expect(model.nodes[1].sub?.[1].t).toBe(" · automatic · every 30s");
   });
 
-  it("bundle sub-line has no dangling ' · ' separator when there is no applied bundle hash", () => {
+  it("apply sub-line leads with the bundle name and never shows the applied bundle hash", () => {
     const model = buildDeliveryNodes(baseCtrl({ appliedBundleHash: undefined }), NOW);
     if (model.kind !== "pipeline") return;
-    expect(model.nodes[0].lamp).toBe("wait");
-    expect(model.nodes[0].sub).toEqual([{ t: "composed" }]);
+    expect(model.nodes[1].sub?.[0].t).toBe("getting-started-bundle");
+    expect(model.nodes[1].sub?.some((s) => s.t.includes("31ae2452"))).toBe(false);
+  });
+
+  it("apply names the bundle as a link, and the badge shows only when the bundle is not Ready", () => {
+    const ready = buildDeliveryNodes(baseCtrl(), NOW, { phase: "Ready" });
+    if (ready.kind !== "pipeline") return;
+    expect(ready.nodes[1].badgePhase).toBeUndefined();
+
+    const drifted = buildDeliveryNodes(baseCtrl(), NOW, { phase: "Drifted" });
+    if (drifted.kind !== "pipeline") return;
+    expect(drifted.nodes[1].badgePhase).toBe("Drifted");
+    expect(drifted.nodes[1].lamp).toBe("ok");
+  });
+
+  it("an Invalid bundle before any apply is bad and lists the first two errors", () => {
+    const model = buildDeliveryNodes(
+      baseCtrl({ lastApplyResult: undefined, desiredStateHash: undefined }),
+      NOW,
+      { phase: "Invalid", errors: ["e1", "e2", "e3"] },
+    );
+    if (model.kind !== "pipeline") return;
+    expect(model.nodes[1].lamp).toBe("bad");
+    expect(model.nodes[1].line).toBe("bundle Invalid");
+    expect(model.nodes[1].error).toBe("e1; e2");
+  });
+
+  it("an Invalid bundle after an apply is warn with the last good apply age", () => {
+    const model = buildDeliveryNodes(baseCtrl(), NOW, { phase: "Invalid", errors: ["e1"] });
+    if (model.kind !== "pipeline") return;
+    expect(model.nodes[1].lamp).toBe("warn");
+    expect(model.nodes[1].line).toMatch(/^bundle Invalid · last good apply /);
+  });
+
+  it("a Pending bundle before any apply waits with bundle Pending", () => {
+    const model = buildDeliveryNodes(baseCtrl({ lastApplyResult: undefined }), NOW, { phase: "Pending" });
+    if (model.kind !== "pipeline") return;
+    expect(model.nodes[1].lamp).toBe("wait");
+    expect(model.nodes[1].line).toBe("bundle Pending");
+  });
+
+  it("apply waits for Jenkins while the mite is not connected", () => {
+    const model = buildDeliveryNodes(baseCtrl({ lastApplyResult: undefined, miteConnected: false, phase: "Running" }), NOW);
+    if (model.kind !== "pipeline") return;
+    expect(model.nodes[1].line).toBe("not applied yet");
+    expect(model.nodes[1].what).toBe("waits for Jenkins");
   });
 });
 
 describe("DeliveryPipeline", () => {
-  it("renders three named nodes left-to-right with connecting rails", () => {
-    render(<DeliveryPipeline ctrl={baseCtrl()} />);
+  it("renders Jenkins then Apply with one rail between them", () => {
+    renderWithRouter(<DeliveryPipeline ctrl={baseCtrl()} />);
     expect(screen.getByTestId("delivery-pipeline")).toBeInTheDocument();
-    expect(screen.getByText("Bundle")).toBeInTheDocument();
-    expect(screen.getByText("Apply")).toBeInTheDocument();
-    expect(screen.getByText("Jenkins")).toBeInTheDocument();
-    expect(screen.getByText("getting-started-bundle")).toBeInTheDocument();
-    expect(screen.getByTestId("rail-bundle-apply")).toHaveAttribute("data-rail", "flow");
-    expect(screen.getByTestId("rail-apply-jenkins")).toHaveAttribute("data-rail", "flow");
+    expect(screen.queryByText("Bundle")).toBeNull();
+    const nodes = Array.from(document.querySelectorAll("[data-node]")).map((n) => n.getAttribute("data-node"));
+    expect(nodes).toEqual(["jenkins", "apply"]);
+    expect(screen.getByTestId("rail-jenkins-apply")).toHaveAttribute("data-rail", "flow");
+    expect(screen.queryByTestId("rail-apply-jenkins")).toBeNull();
+  });
+
+  it("apply names and links the bundle", () => {
+    renderWithRouter(<DeliveryPipeline ctrl={baseCtrl()} />);
+    const link = screen.getByRole("link", { name: "getting-started-bundle" });
+    expect(link).toHaveAttribute("href", "/catalog/bundles/my-ns/getting-started-bundle?cluster=core");
+  });
+
+  it("the bundle badge shows only when the bundle is not Ready", () => {
+    const { unmount } = renderWithRouter(<DeliveryPipeline ctrl={baseCtrl()} bundle={{ phase: "Ready" }} />);
+    expect(screen.queryByText(/Ready/)).toBeNull();
+    unmount();
+    renderWithRouter(<DeliveryPipeline ctrl={baseCtrl()} bundle={{ phase: "Invalid", errors: ["bad key"] }} />);
+    expect(screen.getByText("Invalid")).toBeInTheDocument();
+  });
+
+  it("Invalid bundle before any apply shows the errors on the Apply node", () => {
+    renderWithRouter(
+      <DeliveryPipeline
+        ctrl={baseCtrl({ lastApplyResult: undefined, desiredStateHash: undefined })}
+        bundle={{ phase: "Invalid", errors: ["bad key"] }}
+      />,
+    );
+    const apply = document.querySelector('[data-node="apply"]') as HTMLElement;
+    expect(within(apply).getByText("bundle Invalid")).toBeInTheDocument();
+    expect(within(apply).getByText("bad key")).toBeInTheDocument();
+  });
+
+  it("apply waits for Jenkins before the mite connects", () => {
+    renderWithRouter(
+      <DeliveryPipeline ctrl={baseCtrl({ lastApplyResult: undefined, miteConnected: false, phase: "Running" })} />,
+    );
+    const apply = document.querySelector('[data-node="apply"]') as HTMLElement;
+    expect(within(apply).getByText("waits for Jenkins")).toBeInTheDocument();
+  });
+
+  it("an Invalid bundle with a good earlier apply offers no view-diff link", () => {
+    renderWithRouter(
+      <DeliveryPipeline
+        ctrl={baseCtrl({ desiredStateHash: "8f31bc07" })}
+        bundle={{ phase: "Invalid", errors: ["bad key"] }}
+        onFetchDiff={() => {}}
+      />,
+    );
+    expect(screen.getByText("bad key")).toBeInTheDocument();
+    expect(screen.queryByText("view diff")).toBeNull();
   });
 
   it("renders the jenkins version string from this component only", () => {
-    render(<DeliveryPipeline ctrl={baseCtrl()} />);
+    renderWithRouter(<DeliveryPipeline ctrl={baseCtrl()} />);
     expect(screen.getByText("2.555.3 · healthy")).toBeInTheDocument();
   });
 
-  it("renders the Bundle sub-line without a dangling ' · ' separator when there is no applied bundle hash", () => {
-    render(<DeliveryPipeline ctrl={baseCtrl({ appliedBundleHash: undefined })} />);
-    const bundleNode = document.querySelector('[data-node="bundle"]') as HTMLElement;
-    expect(bundleNode).toBeTruthy();
-    expect(within(bundleNode).getByText("composed")).toBeInTheDocument();
-    expect(within(bundleNode).queryByText(/composed\s*·/)).toBeNull();
+  it("renders the Apply sub-line without a dangling ' · ' separator when there is no apply hash", () => {
+    renderWithRouter(<DeliveryPipeline ctrl={baseCtrl({ desiredStateHash: undefined, lastApplyResult: { timestamp: "2026-01-01T00:00:00Z", succeeded: true, sections: [] } })} />);
+    const applyNode = document.querySelector('[data-node="apply"]') as HTMLElement;
+    expect(applyNode).toBeTruthy();
+    expect(within(applyNode).getByText("getting-started-bundle")).toBeInTheDocument();
+    expect(within(applyNode).queryByText(/·\s*$/)).toBeNull();
   });
 
   it("manual mode with a hash mismatch renders 'awaiting manual approval', not 'applying new configuration…'", () => {
-    render(
+    renderWithRouter(
       <DeliveryPipeline
         ctrl={baseCtrl({
           reconciliationPolicy: { mode: "manual", interval: "30s" },
@@ -455,7 +549,7 @@ describe("DeliveryPipeline", () => {
 
   it("shows failed apply chips and a working view-diff affordance", () => {
     const onFetchDiff = vi.fn();
-    render(
+    renderWithRouter(
       <DeliveryPipeline
         ctrl={baseCtrl({
           lastApplyResult: { hash: "1ada258a", timestamp: "2026-01-01T00:00:00Z", succeeded: false, sections: [{ name: "rbac", ok: false, error: "denied" }] },
@@ -470,7 +564,7 @@ describe("DeliveryPipeline", () => {
   });
 
   it("renders the quiet card instead of the pipeline when hibernated", () => {
-    render(<DeliveryPipeline ctrl={baseCtrl({ hibernated: true, phase: "Hibernated" })} />);
+    renderWithRouter(<DeliveryPipeline ctrl={baseCtrl({ hibernated: true, phase: "Hibernated" })} />);
     expect(screen.getByTestId("quiet-card")).toBeInTheDocument();
     expect(screen.getByText("Sleeping — scaled to zero")).toBeInTheDocument();
     expect(screen.queryByTestId("delivery-pipeline")).not.toBeInTheDocument();
@@ -479,7 +573,7 @@ describe("DeliveryPipeline", () => {
   });
 
   it("renders Pending wake phase as an amber 'waking' state, never 'mite disconnected'", () => {
-    render(<DeliveryPipeline ctrl={baseCtrl({ phase: "Pending", miteConnected: false })} />);
+    renderWithRouter(<DeliveryPipeline ctrl={baseCtrl({ phase: "Pending", miteConnected: false })} />);
     expect(screen.getByText("waking…")).toBeInTheDocument();
     // The unexpected-offline copy must not appear during an intentional wake.
     expect(screen.queryByText("mite disconnected")).not.toBeInTheDocument();
@@ -492,13 +586,13 @@ describe("DeliveryPipeline", () => {
   });
 
   it("uses the powered-off copy when stopped", () => {
-    render(<DeliveryPipeline ctrl={baseCtrl({ powerState: "Stopped", phase: "Stopped" })} />);
+    renderWithRouter(<DeliveryPipeline ctrl={baseCtrl({ powerState: "Stopped", phase: "Stopped" })} />);
     expect(screen.getByText("Powered off")).toBeInTheDocument();
     expect(screen.getByText("Stopped — not serving. Power on to resume.")).toBeInTheDocument();
   });
 
   it("quiet card shows '— jobs' (not '0 jobs') when there is no observability data", () => {
-    render(
+    renderWithRouter(
       <DeliveryPipeline
         ctrl={baseCtrl({ hibernated: true, phase: "Hibernated", observability: undefined })}
       />,
@@ -509,7 +603,7 @@ describe("DeliveryPipeline", () => {
   });
 
   it("quiet card shows a real '0 jobs' when observability reports a zero total", () => {
-    render(
+    renderWithRouter(
       <DeliveryPipeline
         ctrl={baseCtrl({ hibernated: true, phase: "Hibernated", observability: { summary: { totalJobs: 0 } } })}
       />,
@@ -525,7 +619,7 @@ describe("DeliveryPipeline", () => {
     }), NOW);
     expect(model.kind).toBe("pipeline");
     if (model.kind !== "pipeline") return;
-    const jenkins = model.nodes[2];
+    const jenkins = model.nodes[0];
     expect(jenkins.line).toBe("pulling image…");
     expect(jenkins.sub?.map((s) => s.t).join("")).toContain("jenkins/jenkins:2.528");
   });
@@ -538,7 +632,7 @@ describe("DeliveryPipeline", () => {
     }), NOW);
     expect(model.kind).toBe("pipeline");
     if (model.kind !== "pipeline") return;
-    const jenkins = model.nodes[2];
+    const jenkins = model.nodes[0];
     expect(jenkins.line).toBe("downloading plugins…");
     expect(jenkins.sub?.map((s) => s.t).join("")).toContain("plugins-init");
   });
@@ -551,13 +645,13 @@ describe("DeliveryPipeline", () => {
     }), NOW);
     expect(model.kind).toBe("pipeline");
     if (model.kind !== "pipeline") return;
-    expect(model.nodes[2].line).toBe("starting pod…");
+    expect(model.nodes[0].line).toBe("starting pod…");
   });
 
   it("provisioning without an image pull says starting pod", () => {
     const model = buildDeliveryNodes(baseCtrl({ phase: "Provisioning", miteConnected: false }), NOW);
     expect(model.kind).toBe("pipeline");
     if (model.kind !== "pipeline") return;
-    expect(model.nodes[2].line).toBe("starting pod…");
+    expect(model.nodes[0].line).toBe("starting pod…");
   });
 });

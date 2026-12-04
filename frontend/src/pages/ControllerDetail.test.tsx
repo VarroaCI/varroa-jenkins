@@ -179,7 +179,7 @@ function setBundles(items: unknown[]) {
 
 describe("ControllerDetail — Bundle management", () => {
   beforeEach(() => {
-    openConfiguration = false;
+    openConfiguration = true;
     mockUpdateController.mockReset();
     setControllerData({ composedBundleRef: null });
     setBundles([
@@ -392,23 +392,24 @@ describe("ControllerDetail — Tab navigation", () => {
     expect(screen.queryByTestId("diagnostics-tab")).not.toBeInTheDocument();
   });
 
-  it("shows Overview tab by default", () => {
+  it("shows Overview tab by default with the delivery lane", () => {
     renderWithProviders(<ControllerDetail />);
-    // Overview tab content — the Spec card header
-    expect(screen.getByText("Spec")).toBeInTheDocument();
+    expect(screen.getByTestId("overview-tab")).toBeInTheDocument();
+    expect(screen.getByText("Apply")).toBeInTheDocument();
   });
 
-  it("shows endpoint namespace reconciliation in Spec card", () => {
+  it("shows no Spec card on Overview", () => {
     setControllerData({ version: "2.555", jenkinsVersion: "2.541.1" });
     renderWithProviders(<ControllerDetail />);
-    expect(screen.getByText("Endpoint")).toBeInTheDocument();
-    expect(screen.getByText("Reconciliation")).toBeInTheDocument();
+    expect(screen.queryByText("Spec")).toBeNull();
+    expect(screen.queryByText("Endpoint")).toBeNull();
   });
 
-  it("shows namespace in Spec card", () => {
-    setControllerData({ version: "2.555", jenkinsVersion: "2.555.1" });
+  it("shows the reconciliation state on Configuration", () => {
+    setControllerData({ version: "2.555", jenkinsVersion: "2.541.1" });
     renderWithProviders(<ControllerDetail />);
-    expect(screen.getByText("Namespace")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: /Configuration/ }));
+    expect(screen.getByText("Reconciliation state")).toBeInTheDocument();
   });
 });
 
@@ -613,7 +614,7 @@ describe("ControllerDetail — Routing-mode links", () => {
     setControllerData({ endpoint: "", headless: true } as Partial<typeof mockControllerData>);
     renderWithProviders(<ControllerDetail />);
 
-    expect(screen.getByText("Headless — no external URL")).toBeInTheDocument();
+    expect(screen.getByText("headless · no Jenkins URL")).toBeInTheDocument();
   });
 });
 
@@ -1331,13 +1332,13 @@ describe("ControllerDetail — Permission matrix", () => {
     expect(screen.getByText(/Edit policy/)).toBeInTheDocument();
   });
 
-  it("viewer without update sees read-only Overview with Spec and Bundle summary", () => {
+  it("viewer without update sees a read-only Overview", () => {
     mockCanDo.mockImplementation(() => false);
     setControllerData({});
     renderWithProviders(<ControllerDetail />);
 
-    // Overview shows read-only data
-    expect(screen.getByText("Spec")).toBeInTheDocument();
+    // Overview shows the lane read-only; the bundle card is on Configuration
+    expect(screen.getByText("Apply")).toBeInTheDocument();
     // No header mutation buttons
     expect(screen.queryByText(/\u27F3 Reprovision/)).not.toBeInTheDocument();
     expect(screen.queryByText(/\u21BB Restart/)).not.toBeInTheDocument();
@@ -1589,7 +1590,7 @@ describe("ControllerDetail — Refused saves list the checks", () => {
   });
 
   it("lists the failed checks when a bundle attach is refused", async () => {
-    openConfiguration = false;
+    openConfiguration = true;
     mockUpdateController.mockRejectedValueOnce(quotaRefusal());
     const user = userEvent.setup();
     renderWithProviders(<ControllerDetail />);
@@ -1602,7 +1603,7 @@ describe("ControllerDetail — Refused saves list the checks", () => {
   });
 
   it("toasts the server text when an attach fails without checks", async () => {
-    openConfiguration = false;
+    openConfiguration = true;
     mockUpdateController.mockRejectedValueOnce(
       new ApiError(400, "The request could not be completed.", {
         error: 'composedBundle "bundle-x" not found in namespace "my-ns"',

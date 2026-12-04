@@ -14,6 +14,8 @@ export interface TargetApprovalsCardProps {
   targetRef: string;
   run?: ApprovalRun;
   viewer: string;
+  /** Shows only the approvals that wait for a decision. */
+  pendingOnly?: boolean;
 }
 
 const RESOLVED_LIMIT = 10;
@@ -44,8 +46,14 @@ export function orderApprovals(items: AssistantApproval[]): AssistantApproval[] 
   return [...pending, ...resolved];
 }
 
+/** visibleApprovals keeps the pending approvals when pendingOnly is set. */
+export function visibleApprovals(items: AssistantApproval[], pendingOnly: boolean | undefined): AssistantApproval[] {
+  const ordered = orderApprovals(items);
+  return pendingOnly ? ordered.filter((a) => a.state === "pending") : ordered;
+}
+
 /** TargetApprovalsCard renders the approvals of one target. It is empty when there are none. */
-export function TargetApprovalsCard({ kind, targetRef, run, viewer }: TargetApprovalsCardProps) {
+export function TargetApprovalsCard({ kind, targetRef, run, viewer, pendingOnly }: TargetApprovalsCardProps) {
   const assistant = useAssistant();
   const list = useQuery({
     queryKey: ["assistant-approvals", kind, targetRef],
@@ -53,7 +61,7 @@ export function TargetApprovalsCard({ kind, targetRef, run, viewer }: TargetAppr
     enabled: assistant.canUse,
     retry: false,
   });
-  const items = orderApprovals(list.data?.items ?? []);
+  const items = visibleApprovals(list.data?.items ?? [], pendingOnly);
   if (!assistant.canUse || items.length === 0) return null;
   return (
     <Card title="Assistant approvals">

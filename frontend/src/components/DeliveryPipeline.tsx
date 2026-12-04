@@ -1,9 +1,12 @@
 import { Fragment } from "react";
+import { Link } from "react-router-dom";
 import type { ControllerDetail } from "../hooks/useControllers";
-import type { ControllerDiff } from "../types";
+import type { ControllerDiff, ComposedBundlePhase } from "../types";
 import { age } from "./activityTimeline.util";
 import styles from "./DeliveryPipeline.module.css";
+import { BundleHealthBadge } from "./BundleSelector";
 import { jenkinsBootFailed } from "../lib/controllerConditions";
+import { clusterQuery } from "../routing";
 
 export type LampState = "ok" | "live" | "warn" | "bad" | "wait";
 export type RailState = "flow" | "busy" | "off";
@@ -13,6 +16,14 @@ export type StepState = "done" | "now" | "todo" | "bad";
 export interface SubSegment {
   t: string;
   mono?: boolean;
+  /** Renders the segment as a link to this in-app path. */
+  href?: string;
+}
+
+/** The attached bundle, as the Overview reads it from the composed-bundle list. */
+export interface DeliveryBundle {
+  phase?: ComposedBundlePhase | string;
+  errors?: string[];
 }
 
 export interface DeliveryCheck {
@@ -26,7 +37,7 @@ export interface DeliveryStep {
 }
 
 export interface DeliveryNode {
-  id: "bundle" | "apply" | "jenkins";
+  id: "jenkins" | "apply";
   name: string;
   what: string;
   lamp: LampState;
@@ -35,18 +46,19 @@ export interface DeliveryNode {
   error?: string;
   /** Marks a failure that the node shows with the error styling and no error text. */
   alert?: boolean;
+  /** A bundle phase other than Ready. The node shows its health badge. */
+  badgePhase?: ComposedBundlePhase | string;
   checks?: DeliveryCheck[];
   steps?: DeliveryStep[];
 }
 
 export interface DeliveryRails {
-  bundleToApply: RailState;
-  applyToJenkins: RailState;
+  jenkinsToApply: RailState;
 }
 
 /** What the pipeline resolves to for a given controller snapshot. */
 export type DeliveryModel =
-  | { kind: "quiet"; powerLabel: "Hibernated" | "Stopped"; hash: string; jobs: number | undefined }
+  | { kind: "quiet"; powerLabel: "Hibernated" | "Stopped"; hash: string; jobs: number | undefined; bundle: string }
   | { kind: "pipeline"; nodes: DeliveryNode[]; rails: DeliveryRails };
 
 const HIBERNATED = "Hibernated";
@@ -77,10 +89,12 @@ function rel(ts?: string, now?: number): string {
 }
 
 /**
- * Derive the three delivery nodes (Bundle → Apply → Jenkins) plus the rails
- * between them from the controller snapshot. Exported for unit testing.
+ * Derive the two delivery nodes (Jenkins, then Apply) and the rail between
+ * them from the controller snapshot. The Apply node carries the bundle: its
+ * name links to the bundle page, and `bundle` (the attached bundle, when the
+ * caller has read it) sets its health. Exported for unit testing.
  */
-export function buildDeliveryNodes(ctrl: ControllerDetail, now?: number): DeliveryModel {
+export function buildDeliveryNodes(ctrl: ControllerDetail, now?: number, bundle?: DeliveryBundle): DeliveryModel {
   if (isAsleep(ctrl)) {
     const powerLabel: "Hibernated" | "Stopped" =
       ctrl.powerState === STOPPED || ctrl.phase === STOPPED ? "Stopped" : "Hibernated";
@@ -88,24 +102,20 @@ export function buildDeliveryNodes(ctrl: ControllerDetail, now?: number): Delive
     // undefined (not 0) when observability/summary is entirely absent — "no
     // data" must stay distinct from a real zero-job count.
     const jobs = ctrl.observability?.summary?.totalJobs;
-    return { kind: "quiet", powerLabel, hash, jobs };
+    return { kind: "quiet", powerLabel, hash, jobs, bundle: bundleName(ctrl) };
   }
 
-  /* ── Bundle node ── */
-  const bundleHash = short8(ctrl.appliedBundleHash);
-  const bundle: DeliveryNode = {
-    id: "bundle",
-    name: "Bundle",
-    what: "what to run",
-    lamp: ctrl.appliedBundleHash ? "ok" : "wait",
-    line: bundleName(ctrl),
-    // Only show the separator + hash segment when a bundle hash is actually
-    // present, otherwise the sub-line would render a dangling "composed · ".
-    // Mirrors the applySub guard for the Apply node below.
-    sub: bundleHash ? [{ t: "composed · " }, { t: bundleHash, mono: true }] : [{ t: "composed" }],
-  };
-
   /* ── Apply node ── */
+  const bundleNS = ctrl.effectiveBundle?.namespace ?? ctrl.composedBundleRef?.namespace ?? ctrl.namespace;
+  // The link needs an attached bundle. Without one the name is only a label.
+  const hasAttachedBundle = !!(ctrl.effectiveBundle || ctrl.composedBundleRef);
+  const bundleHref = hasAttachedBundle
+    ? `/catalog/bundles/${bundleNS}/${bundleName(ctrl)}${clusterQuery(ctrl.cluster)}`
+    : undefined;
+  const bundlePhase = bundle?.phase;
+  const bundleInvalid = bundlePhase === "Invalid";
+  const bundlePending = bundlePhase === "Pending";
+  const bundleErrors = bundle?.errors ?? [];
   const mode = ctrl.reconciliationPolicy?.mode || "automatic";
   const hashMismatch =
     !!ctrl.desiredStateHash && !!ctrl.lastApplyResult?.hash && ctrl.lastApplyResult.hash !== ctrl.desiredStateHash;
@@ -129,6 +139,17 @@ export function buildDeliveryNodes(ctrl: ControllerDetail, now?: number): Delive
     line = names.length ? `${names.join(", ")} rejected` : "apply rejected";
     const errs = failed.map((s) => s.error).filter((e): e is string => Boolean(e));
     errorText = failed.length ? (errs.length ? errs.join("; ") : "rejected, no message returned") : undefined;
+  } else if (bundleInvalid) {
+    // An Invalid bundle stops the next apply. With no apply yet, the lane is
+    // bad. With an earlier good apply, the controller still runs that config.
+    errorText = bundleErrors.length ? bundleErrors.slice(0, 2).join("; ") : undefined;
+    if (ctrl.lastApplyResult) {
+      lamp = "warn";
+      line = `bundle Invalid · last good apply ${rel(ctrl.lastApplyResult.timestamp, now)}`;
+    } else {
+      lamp = "bad";
+      line = "bundle Invalid";
+    }
   } else if (awaitingManualApproval) {
     lamp = "warn";
     line = "awaiting manual approval";
@@ -138,16 +159,24 @@ export function buildDeliveryNodes(ctrl: ControllerDetail, now?: number): Delive
   } else if (ctrl.lastApplyResult) {
     lamp = "ok";
     line = `applied ${rel(ctrl.lastApplyResult.timestamp, now)}`;
+  } else if (bundlePending) {
+    lamp = "wait";
+    line = "bundle Pending";
   } else {
     lamp = "wait";
     line = "not applied yet";
   }
+  const applyWhat = awaitingManualApproval
+    ? "manual"
+    : !ctrl.lastApplyResult
+      ? (ctrl.miteConnected ? "nothing delivered yet" : "waits for Jenkins")
+      : "delivered to Jenkins";
 
   // While applying the checks spin as "run", but only while the outcome is
   // genuinely unknown. If the last apply already finished and failed, the
   // failure branch above takes precedence for the lamp/line; the per-section
   // checks must reflect the real ok/bad outcome rather than keep spinning.
-  const activelyApplying = applying && ctrl.lastApplyResult?.succeeded !== false;
+  const activelyApplying = applying && !bundleInvalid && ctrl.lastApplyResult?.succeeded !== false;
   const checks: DeliveryCheck[] = sections.map((s) => ({
     label: s.name,
     state: activelyApplying ? "run" : s.ok ? "ok" : "bad",
@@ -157,19 +186,23 @@ export function buildDeliveryNodes(ctrl: ControllerDetail, now?: number): Delive
     mode === "manual" ? "manual" :
     mode === "idle" ? "idle" :
     `automatic · every ${ctrl.reconciliationPolicy?.interval || "30s"}`;
+  // The bundle name leads the sub-line and links to the bundle page. The
+  // badge shows only when the bundle is not Ready.
   const applySub: SubSegment[] = [
-    { t: applyHash ? `${modeText} · ` : modeText },
-    ...(applyHash ? [{ t: applyHash, mono: true }] : []),
+    { t: bundleName(ctrl), ...(bundleHref ? { href: bundleHref } : {}) },
+    { t: ` · ${modeText}` },
+    ...(applyHash ? [{ t: " · " }, { t: applyHash, mono: true }] : []),
   ];
 
   const apply: DeliveryNode = {
     id: "apply",
     name: "Apply",
-    what: "delivered to Jenkins",
+    what: applyWhat,
     lamp,
     line,
     error: errorText,
     sub: applySub,
+    badgePhase: bundlePhase && bundlePhase !== "Ready" ? bundlePhase : undefined,
     checks: checks.length > 0 ? checks : undefined,
   };
 
@@ -220,7 +253,7 @@ export function buildDeliveryNodes(ctrl: ControllerDetail, now?: number): Delive
     jenkins = {
       id: "jenkins",
       name: "Jenkins",
-      what: "waking",
+      what: pending ? "waking" : "starting",
       lamp: "warn",
       line: pending
         ? "waking…"
@@ -282,10 +315,9 @@ export function buildDeliveryNodes(ctrl: ControllerDetail, now?: number): Delive
 
   return {
     kind: "pipeline",
-    nodes: [bundle, apply, jenkins],
+    nodes: [jenkins, apply],
     rails: {
-      bundleToApply: railBetween(bundle, apply),
-      applyToJenkins: railBetween(apply, jenkins),
+      jenkinsToApply: railBetween(jenkins, apply),
     },
   };
 }
@@ -300,11 +332,13 @@ interface Props {
   diffLoading?: boolean;
   diffError?: string | null;
   onFetchDiff?: () => void;
+  /** The attached bundle, when the caller has read it. */
+  bundle?: DeliveryBundle;
 }
 
-/** Bundle → Apply → Jenkins, or the quiet card when the controller sleeps. */
-export function DeliveryPipeline({ ctrl, diff, diffLoading, diffError, onFetchDiff }: Props) {
-  const model = buildDeliveryNodes(ctrl);
+/** Jenkins → Apply (with the bundle), or the quiet card when the controller sleeps. */
+export function DeliveryPipeline({ ctrl, diff, diffLoading, diffError, onFetchDiff, bundle }: Props) {
+  const model = buildDeliveryNodes(ctrl, undefined, bundle);
 
   if (model.kind === "quiet") {
     return (
@@ -320,26 +354,27 @@ export function DeliveryPipeline({ ctrl, diff, diffLoading, diffError, onFetchDi
           config preserved at <span className={styles.mono}>{model.hash || "—"}</span>
           <span>·</span>
           <span>{model.jobs ?? "—"} jobs</span>
+          <span>·</span>
+          <span>bundle {model.bundle}</span>
         </div>
       </div>
     );
   }
 
-  const [bundle, apply, jenkins] = model.nodes;
+  const [jenkins, apply] = model.nodes;
 
   return (
     <div className={styles.pipe} data-testid="delivery-pipeline">
-      <NodeView node={bundle} />
-      <div className={`${styles.rail} ${styles[model.rails.bundleToApply]}`} data-testid="rail-bundle-apply" data-rail={model.rails.bundleToApply} />
+      <NodeView node={jenkins} />
+      <div className={`${styles.rail} ${styles[model.rails.jenkinsToApply]}`} data-testid="rail-jenkins-apply" data-rail={model.rails.jenkinsToApply} />
       <NodeView
         node={apply}
         diff={diff}
         diffLoading={diffLoading}
         diffError={diffError}
         onFetchDiff={onFetchDiff}
+        showDiff={ctrl.lastApplyResult?.succeeded === false}
       />
-      <div className={`${styles.rail} ${styles[model.rails.applyToJenkins]}`} data-testid="rail-apply-jenkins" data-rail={model.rails.applyToJenkins} />
-      <NodeView node={jenkins} />
     </div>
   );
 }
@@ -350,25 +385,31 @@ function NodeView({
   diffLoading,
   diffError,
   onFetchDiff,
+  showDiff,
 }: {
   node: DeliveryNode;
   diff?: ControllerDiff | null;
   diffLoading?: boolean;
   diffError?: string | null;
   onFetchDiff?: () => void;
+  /** Offers the diff only when the last apply failed. A bundle error alone sends nothing. */
+  showDiff?: boolean;
 }) {
   return (
-    <div className={`${styles.node} ${node.error || node.alert ? styles.err : ""}`} data-node={node.id}>
+    <div className={`${styles.node} ${(node.error && node.lamp === "bad") || node.alert ? styles.err : ""}`} data-node={node.id}>
       <div className={styles.top}>
         <span className={`${styles.lamp} ${styles[LAMP_CLASS[node.lamp]]}`} data-lamp={node.lamp} />
         <span className={styles.name}>{node.name}</span>
         <span className={styles.what}>{node.what}</span>
       </div>
+      {node.badgePhase && <div className={styles.badgeRow}><BundleHealthBadge phase={node.badgePhase as ComposedBundlePhase} /></div>}
       <div className={styles.line}>{node.line}</div>
       {node.sub && (
         <div className={styles.sub}>
           {node.sub.map((seg, i) =>
-            seg.mono ? (
+            seg.href ? (
+              <Link key={i} to={seg.href} className={styles.subLink}>{seg.t}</Link>
+            ) : seg.mono ? (
               <span key={i} className={styles.mono}>{seg.t}</span>
             ) : (
               <span key={i}>{seg.t}</span>
@@ -398,7 +439,7 @@ function NodeView({
         </div>
       )}
       {node.error && <div className={styles.errText}>{node.error}</div>}
-      {node.id === "apply" && node.error && onFetchDiff && (
+      {node.id === "apply" && node.error && showDiff && onFetchDiff && (
         <div className={styles.diffArea}>
           <button className={styles.diffLink} onClick={onFetchDiff} disabled={diffLoading}>
             {diffLoading ? "Loading diff…" : "view diff"}

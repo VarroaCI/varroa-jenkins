@@ -512,7 +512,7 @@ export default function ControllerDetail() {
         </div>
       )}
 
-      <TargetApprovalsCard kind="controller" targetRef={`${cluster}/${namespace}/${name}`} viewer={viewer} />
+      <TargetApprovalsCard kind="controller" targetRef={`${cluster}/${namespace}/${name}`} viewer={viewer} pendingOnly />
 
       <Tabs
         tabs={cellTabVisible ? TABS : TABS.filter((t) => t.id !== "cell")}
@@ -529,7 +529,6 @@ export default function ControllerDetail() {
           cluster={cluster}
           namespace={namespace}
           name={name}
-          canUpdate={canUpdate}
           events={events}
           onShowHistory={() => setActiveTab("diagnostics")}
         />
@@ -561,6 +560,7 @@ export default function ControllerDetail() {
           isCore={isCore}
           events={events}
           activityReady={feed.readyState}
+          viewer={viewer}
         />
       )}
       </div>
@@ -696,7 +696,7 @@ function ControllerHeader({
         {host ? (
           <a href={ctrl.endpoint} target="_blank" rel="noreferrer">{host}</a>
         ) : (
-          <span>no endpoint</span>
+          <span>{ctrl.headless ? "headless · no Jenkins URL" : "no endpoint"}</span>
         )}
       </div>
     </div>
@@ -771,7 +771,6 @@ function OverviewTab({
   cluster,
   namespace,
   name,
-  canUpdate,
   events,
   onShowHistory,
 }: {
@@ -779,11 +778,19 @@ function OverviewTab({
   cluster: string;
   namespace: string;
   name: string;
-  canUpdate: boolean;
   events: import("../types").ActivityEvent[];
   onShowHistory: () => void;
 }) {
   const { diff, loading: diffLoading, error: diffError, fetchDiff } = useControllerDiff(cluster, namespace, name);
+  // The attached bundle reads the same namespace and name as BundleCard. The
+  // lane shows its health and errors on the Apply node.
+  const bundleNS = ctrl.effectiveBundle?.namespace ?? ctrl.composedBundleRef?.namespace ?? ctrl.namespace;
+  const bundleName = ctrl.effectiveBundle?.name ?? ctrl.composedBundleRef?.name;
+  const { data: bundlesData } = useComposedBundles(cluster, bundleNS);
+  const attachedBundle = bundlesData?.items?.find((b) => b.metadata.name === bundleName) ?? null;
+  const bundle = attachedBundle
+    ? { phase: attachedBundle.status?.phase, errors: attachedBundle.status?.errors ?? [] }
+    : undefined;
   return (
     <div className={styles.overview} data-testid="overview-tab">
       <DeliveryPipeline
@@ -792,39 +799,23 @@ function OverviewTab({
         diffLoading={diffLoading}
         diffError={diffError}
         onFetchDiff={fetchDiff}
+        bundle={bundle}
       />
       {!isAsleep(ctrl) && <VitalsLine ctrl={ctrl} />}
       {!isAsleep(ctrl) && <OverviewFeed events={events} onShowHistory={onShowHistory} />}
-      <div className={styles.twoCol}>
-        <div className={styles.col}>
-          <Card title="Spec">
-            <KVGrid
-              items={[
-                { key: "Endpoint", value: ctrl.headless ? "Headless — no external URL" : (ctrl.endpoint || "—") },
-                { key: "Namespace", value: ctrl.namespace },
-                { key: "Reconciliation", value: `${ctrl.reconciliationPolicy?.mode || "automatic"} · every ${ctrl.reconciliationPolicy?.interval || "30s"}` },
-              ]}
-            />
-          </Card>
-        </div>
-        <div className={styles.col}>
-          <BundleCard ctrl={ctrl} canUpdate={canUpdate} />
-        </div>
-      </div>
     </div>
   );
 }
 
-// One-line vitals under the pipeline (mockup `.vitals`). When the mite is
-// offline and the controller is not hibernated, stale numbers are replaced
-// with an explicit offline note.
+// One-line vitals under the pipeline (mockup `.vitals`). With the mite offline
+// the numbers are stale, so the line is left out. Observability warnings still
+// render, because they have no other surface.
 //
 // The observability summary the numbers come from is cached server-side; if
 // that cache is stale or carries warnings, they are surfaced here rather than
 // silently swallowed (the old standalone Observability tab rendered them).
 function VitalsLine({ ctrl }: { ctrl: ControllerData }) {
-  const offline = !ctrl.miteConnected;
-  const jobs = ctrl.observability?.summary?.totalJobs ?? "—";
+  const jobs = ctrl.observability?.summary?.totalJobs;
   const rbs = ctrl.observability?.summary?.runningBuilds ?? 0;
   const miteImage = ctrl.miteImageStatus;
   const obsFreshness = ctrl.observability?.freshness;
@@ -839,18 +830,17 @@ function VitalsLine({ ctrl }: { ctrl: ControllerData }) {
     ) ?? [];
   return (
     <>
+      {ctrl.miteConnected && (
       <div className={styles.vitals}>
-        {offline ? (
-          <span className={styles.metricsOffline}>metrics unavailable — mite offline</span>
-        ) : (
+        {jobs !== undefined && (
           <>
             <span><b>{jobs}</b> jobs</span>
             <span className={styles.dot}>·</span>
-            <span><b>{rbs}</b> running builds</span>
-            <span className={styles.dot}>·</span>
-            <span>{rbs > 0 ? "in flight" : "idle"}</span>
           </>
         )}
+        <span><b>{rbs}</b> running builds</span>
+        <span className={styles.dot}>·</span>
+        <span>{rbs > 0 ? "in flight" : "idle"}</span>
         <span className={styles.push}>
           {ctrl.certExpiry && (
             <span>cert expires {fmtCertDate(ctrl.certExpiry)} · </span>
@@ -863,6 +853,7 @@ function VitalsLine({ ctrl }: { ctrl: ControllerData }) {
           )}
         </span>
       </div>
+      )}
       {(warnings.length > 0 || sourceErrors.length > 0) && (
         <div className={styles.obsWarnings}>
           {warnings.map((w, i) => (
@@ -1147,9 +1138,9 @@ function BundleCard({ ctrl, canUpdate }: { ctrl: NonNullable<ReturnType<typeof u
   );
 }
 
-function DiagnosticsTab({ ctrl, cluster, namespace, name, isCore, events, activityReady }: {
+function DiagnosticsTab({ ctrl, cluster, namespace, name, isCore, events, activityReady, viewer }: {
   ctrl: ControllerData; cluster: string; namespace: string; name: string; isCore: boolean;
-  events: import("../types").ActivityEvent[]; activityReady: string;
+  events: import("../types").ActivityEvent[]; activityReady: string; viewer: string;
 }) {
   // The stream query parameter holds the chip, so a link can open the Logs chip.
   // A chip click writes the parameter with replace, so Back leaves the tab.
@@ -1202,6 +1193,7 @@ function DiagnosticsTab({ ctrl, cluster, namespace, name, isCore, events, activi
         />
       </div>
       <ApplyHistoryPanel ctrl={ctrl} />
+      <TargetApprovalsCard kind="controller" targetRef={`${cluster}/${namespace}/${name}`} viewer={viewer} />
     </div>
   );
 }
@@ -1761,6 +1753,7 @@ function ConfigurationTab({
 
   return (
     <div className={styles.configuration} data-testid="configuration-tab">
+      <BundleCard ctrl={ctrl} canUpdate={canUpdate} />
       <Card title="Reconciliation state">
         <KVGrid items={[{ key: "Mode", value: ctrl.reconciliationPolicy?.mode || "automatic" }, { key: "Interval", value: ctrl.reconciliationPolicy?.interval || "30s (default)" }]} />
         <HashDisclosure ctrl={ctrl} />
