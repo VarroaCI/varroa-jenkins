@@ -26,7 +26,7 @@ const TYPE_FILTERS = [
   { value: "item", label: "Items" },
   { value: "jcasc", label: "JCasC" },
   { value: "rbac", label: "RBAC" },
-  { value: "pipeline-template", label: "Pipeline Templates" },
+  { value: "pipeline-template", label: "Pipeline templates" },
 ] as const;
 
 const TYPE_ICONS: Record<string, string> = {

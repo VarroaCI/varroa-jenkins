@@ -46,7 +46,7 @@ export default function Settings() {
           <h1 className={styles.pageTitle}>Settings</h1>
         </div>
         <Card>
-          <p className={styles.muted}>You don't have permission to access any settings sections.</p>
+          <p className={styles.muted}>You do not have permission to view any settings section.</p>
         </Card>
       </div>
     );

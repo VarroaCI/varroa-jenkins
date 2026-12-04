@@ -29,7 +29,7 @@ interface CommandPaletteProps {
   onAsk?: (text: string) => void;
 }
 
-const categoryLabels = ["Controllers", "Namespaces", "Groups", "Catalog items", "Jobs", "Runs", "Activity"];
+const categoryLabels = ["Controllers", "Namespaces", "Groups", "Catalog Items", "Jobs", "Runs", "Activity"];
 const groupLabels: Record<SearchResult["type"], string> = {
   controller: "controllers",
   namespace: "namespaces",

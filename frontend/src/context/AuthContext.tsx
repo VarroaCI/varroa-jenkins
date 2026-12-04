@@ -47,7 +47,7 @@ export const authConfigQuery = queryOptions({
 });
 
 const PROGRESS_COPY: Record<string, string> = {
-  loadingConfig: "Preparing secure sign-in",
+  loadingConfig: "Preparing sign-in",
   checkingSession: "Checking your session",
   redirecting: "Redirecting to sign in",
   callback: "Signing you in",

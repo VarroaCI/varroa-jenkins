@@ -12,7 +12,7 @@ import {
   putMyAssistant,
   putMyAssistantKey,
 } from "../api/client";
-import { ApiError } from "../hooks/useApi";
+import { ApiError, isAssistantDisabled, isRecordStoreUnreachable } from "../hooks/useApi";
 import { Card } from "../components/Card";
 import { Button } from "../components/Button";
 import { useAssistant } from "../components/assistant/AssistantProvider";
@@ -133,7 +133,7 @@ export function ProfileAssistantTab() {
       <div className={styles.stack}>
         <Card title="Assistant">
           {me.isError ? (
-            <p role="alert">The assistant settings did not load. The record store does not answer.</p>
+            <p role="alert">{isAssistantDisabled(me.error) ? "The assistant is off, or the record store is too old." : isRecordStoreUnreachable(me.error) ? "The assistant settings did not load. The record store does not answer." : "The assistant settings did not load."}</p>
           ) : (
             <p role="status">Loading assistant settings…</p>
           )}

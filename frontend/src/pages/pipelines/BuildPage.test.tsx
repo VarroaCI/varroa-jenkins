@@ -894,13 +894,13 @@ describe("BuildPage — a refused build trigger", () => {
     ["JOB_NOT_BUILDABLE", "The job cannot start a build."],
     ["TRIGGER_REJECTED", "The controller refused the trigger."],
     ["TRIGGER_UNREACHABLE", "The trigger did not reach the controller's Jenkins."],
-    ["CLAIM_EXPIRED", "The build did not get a build number in time, so it did not start."],
+    ["CLAIM_EXPIRED", "The build did not get a build number in time."],
     ["CLAIM_ABANDONED", "The build got a build number, but it did not start in time."],
     ["FENCED", "The controller that received the trigger no longer hosts this tenant."],
     ["CROSS_TENANT", "Another tenant may not start this job."],
     ["INVALID_KEY", "The build request was not valid."],
     ["THROTTLED", "The record store refused the build because of a limit."],
-    ["NOT_HOME", "The job moved to another cell before the build started, so the build did not run."],
+    ["NOT_HOME", "The job moved to another cell before the build started."],
     ["A_FUTURE_CODE", "The controller refused the trigger."],
   ];
 

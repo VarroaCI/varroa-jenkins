@@ -4,7 +4,7 @@ const STATUS_COPY: Record<number, string> = {
   400: "The request could not be completed.",
   401: "Your session has expired.",
   403: "You do not have access to this page.",
-  404: "We could not find that page.",
+  404: "This page does not exist.",
   409: "The request conflicts with the current state.",
   413: "The script is too large.",
   429: "Too many requests. Try again later.",

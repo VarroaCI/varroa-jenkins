@@ -65,9 +65,15 @@ describe("ProfileAssistantTab", () => {
   it("holds the form while the settings read fails, so a save cannot write defaults", async () => {
     vi.mocked(client.getMyAssistant).mockRejectedValue(new ApiError(503, "unavailable", { code: "assistant_disabled" }));
     renderTab();
-    expect(await screen.findByText(/did not load/)).toBeTruthy();
+    expect(await screen.findByText("The assistant is off, or the record store is too old.")).toBeTruthy();
     expect(screen.queryByRole("switch", { name: "Assistant on" })).toBeNull();
     expect(client.putMyAssistant).not.toHaveBeenCalled();
+  });
+
+  it("names the record store only when the store did not answer", async () => {
+    vi.mocked(client.getMyAssistant).mockRejectedValue(new ApiError(503, "unavailable", { code: "record_store_unreachable" }));
+    renderTab();
+    expect(await screen.findByText("The assistant settings did not load. The record store does not answer.")).toBeTruthy();
   });
 
   it("keeps the form hidden while a retry of the settings read is pending", async () => {

@@ -23,9 +23,8 @@
 #     would.
 jenkins:
   systemMessage: >-
-    This controller is running Varroa's built-in starter bundle. Replace it by
-    setting spec.composedBundleRef on the Controller — see
-    docs/tutorials/custom-bundle.md.
+    This controller runs Varroa's built-in starter bundle. Set
+    spec.composedBundleRef on the Controller to replace it.
   clouds:
     - kubernetes:
         name: "kubernetes"

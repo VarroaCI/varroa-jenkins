@@ -232,7 +232,7 @@ describe("Settings page", () => {
     mockGetConfig.mockResolvedValue(createProvisioningConfig());
     renderSettings();
 
-    await screen.findByText(/You don't have permission to access any settings sections/);
+    await screen.findByText(/You do not have permission to view any settings section/);
     expect(screen.queryByText("Save")).not.toBeInTheDocument();
   });
 

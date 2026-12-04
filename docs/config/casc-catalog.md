@@ -114,7 +114,7 @@ to clear it. Setting `ociRef` clears `repoURL` and `revision`, and setting
 
 The Catalog Sources page lists the location of each source. The location is
 the repository URL, the OCI reference, or the label "Update center" for the
-reserved `varroa-update-center` source. The New Source form has a source type
+reserved `varroa-update-center` source. The **+ New source** form has a **Source type**
 select. The OCI type has no revision field. For an OCI source, the Revision
 column shows the resolved digest. The operator manages the reserved source, so
 the page has no Edit or Delete action for it. The API, the MCP tools, and
@@ -136,7 +136,7 @@ An unqualified item resolves in the bundle namespace, then the operator
 namespace. Set `itemRef.namespace` for an exact namespace. Pin reviewed content
 with `pinnedContentHash: <status.contentHash>`.
 
-The catalog browser disables **+ Add to bundle** for an invalid item and shows the item's `status.message` as the hint.
+The Catalog Items page disables **+ Add to bundle** for an invalid item and shows the item's `status.message` as the hint.
 
 ## Verify synchronization
 
