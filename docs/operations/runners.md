@@ -175,6 +175,16 @@ label, and its three data keys.
 The `-secret` value is the Varroa runner token, not a Jenkins agent secret. The door ignores it
 and injects the real Jenkins secret itself. See [Runner tokens](../security/runner-tokens.md).
 
+## Change a runner
+
+Change a runner with `varroactl edit runners <name>` or `varroactl patch runners <name> -p '<json>'`.
+
+- `spec.tenant` and `spec.launcher` cannot change. Delete the runner and register it again.
+- `edit` sends only the fields that you change, as a JSON merge patch. It sends no version.
+- When two writers change the same field of one runner during one edit, the last write wins. The edit reports success. If two writes overlap by a few milliseconds, the server answers 500 and writes nothing.
+- A list, such as `spec.labels`, is one field. The last writer replaces the whole list.
+- Changes to different fields both survive.
+
 ## Elastic clouds differ from runners
 
 An EC2, ec2-fleet, or Azure VM cloud is a Jenkins cloud, not a `Runner`. A tenant bundle cannot
