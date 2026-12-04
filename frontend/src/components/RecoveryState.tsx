@@ -6,7 +6,7 @@ import styles from "./RecoveryState.module.css";
 export interface RecoveryStateProps {
   kind: "403" | "404" | "error" | "disabled";
   title: string;
-  message: string;
+  message?: string;
   onRetry?: () => void;
   /** An inline block for a section of a page. It has no mark and no Back or Home. */
   compact?: boolean;
@@ -23,7 +23,7 @@ export function RecoveryState({ kind, title, message, onRetry, compact = false }
         <Icon aria-hidden="true" size={20} strokeWidth={1.5} />
         <div className={styles.compactText}>
           <p id={id} className={styles.compactTitle}>{title}</p>
-          <p className={styles.compactMessage}>{message}</p>
+          {message && <p className={styles.compactMessage}>{message}</p>}
         </div>
         {onRetry && <div className={styles.actions}><button type="button" onClick={onRetry}>Retry</button></div>}
       </section>
@@ -34,7 +34,7 @@ export function RecoveryState({ kind, title, message, onRetry, compact = false }
       <div className={styles.mark} aria-hidden="true">V</div>
       <Icon aria-hidden="true" size={42} strokeWidth={1.5} />
       <h1 id={id}>{title}</h1>
-      <p>{message}</p>
+      {message && <p>{message}</p>}
       <div className={styles.actions}>
         {onRetry && <button type="button" onClick={onRetry}>Retry</button>}
         <button type="button" onClick={goBack}>Back</button>

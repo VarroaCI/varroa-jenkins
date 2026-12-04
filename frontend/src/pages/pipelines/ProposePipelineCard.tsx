@@ -26,10 +26,10 @@ import styles from "./ProposePipelineCard.module.css";
 
 /** One STE line per refusal code of the proposal route. */
 export const PROPOSE_ERROR_LABELS: Record<string, string> = {
-  assistant_disabled: "The assistant is not available on this installation.",
+  assistant_disabled: "The assistant is not enabled on this install.",
   assistant_off: "Your assistant switch is off. Turn it on in your profile.",
-  assistant_busy: "You have too many sessions running. Wait for one to end.",
-  kill_switch: "The assistant is paused for this installation.",
+  assistant_busy: "You have too many conversations running. Wait for one to finish.",
+  kill_switch: "The assistant is paused by an administrator.",
   repo_url_invalid: "Enter an https repository URL with no port other than 443.",
   data_sharing_too_low: "The data level of this tenant and provider hides the repository.",
   no_matching_credential: "No tenant credential covers this forge host.",

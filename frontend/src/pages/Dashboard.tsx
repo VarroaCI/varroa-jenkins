@@ -47,7 +47,6 @@ export default function Dashboard() {
         compact
         kind="error"
         title="Unable to load your access"
-        message="Varroa could not read your permissions."
         onRetry={retryPermissions}
       />
     );

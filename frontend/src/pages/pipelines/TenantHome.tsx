@@ -412,7 +412,6 @@ export default function TenantHome() {
   const pageHead = (
     <div className={styles.pageHead}>
       <h1 className={styles.pageTitle}>{tenant}</h1>
-      <div className={styles.pageDesc}>Pipelines for this tenant</div>
       {data?.retention && (
         <div className={styles.retention} data-testid="tenant-retention">
           Build history kept {plural(data.retention.effectiveDays, "day", "days")}
@@ -475,7 +474,7 @@ export default function TenantHome() {
           <div className={styles.empty}>
             <div>This tenant has no cell yet.</div>
             <div className={styles.emptyNote}>
-              Its pipelines show here after Varroa places it on a cell. Select the status above to read the reason.
+              Select the status above for the reason.
             </div>
           </div>
         </div>
@@ -498,7 +497,7 @@ export default function TenantHome() {
       <div className={styles.sectionTitle}>Running now</div>
       {data.truncated && (
         <p className={styles.truncatedNote}>
-          This view is bounded and may not show every running build.
+          Some running builds are not listed.
         </p>
       )}
       {data.runningNow.length === 0 ? (
@@ -551,7 +550,7 @@ export default function TenantHome() {
         <div className={styles.emptyLine}>Loading locks…</div>
       ) : isRecordStoreUnreachable(locksQuery.error) ? (
         <div className={styles.emptyLine}>
-          The build record store did not answer, so the locks are not available.{" "}
+          The build record store did not answer.{" "}
           <Button size="sm" variant="ghost" onClick={() => void locksQuery.refetch()}>
             Retry
           </Button>

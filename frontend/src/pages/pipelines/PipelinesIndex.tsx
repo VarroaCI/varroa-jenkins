@@ -72,7 +72,6 @@ export default function PipelinesIndex() {
       <RecoveryState
         kind="error"
         title="Unable to load pipelines"
-        message="Varroa could not load the pipelines overview."
         onRetry={() => void overviewQuery.refetch()}
       />
     );
@@ -99,7 +98,7 @@ export default function PipelinesIndex() {
         <div className={styles.headText}>
           <h1 className={styles.title}>Pipelines</h1>
           <p className={styles.desc}>
-            {`${names.length} ${tenantWord} you can read · ${overview.clusters} ${clusterWord} · runs from every tenant, newest first`}
+            {`${names.length} ${tenantWord} you can read · ${overview.clusters} ${clusterWord}`}
           </p>
         </div>
         {canNew && (

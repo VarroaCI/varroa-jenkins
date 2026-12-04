@@ -244,7 +244,7 @@ describe("TenantHome", () => {
     });
     renderPage();
     await waitFor(() => {
-      expect(screen.getByText(/bounded/)).toBeInTheDocument();
+      expect(screen.getByText(/Some running builds are not listed/)).toBeInTheDocument();
     });
   });
 

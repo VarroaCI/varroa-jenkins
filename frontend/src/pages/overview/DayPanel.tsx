@@ -48,7 +48,6 @@ function PipelinesBlock() {
         compact
         kind="error"
         title="Unable to load pipelines"
-        message="Varroa could not load the pipelines overview."
         onRetry={() => void q.refetch()}
       />
     );

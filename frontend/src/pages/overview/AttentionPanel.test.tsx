@@ -116,18 +116,18 @@ describe("AttentionPanel", () => {
     expect(screen.getByRole("link", { name: "Open" })).toHaveAttribute("href", "/pipelines/blockctl/deploy/run-41");
   });
 
-  it("Run again posts the rerun route for the failed run", async () => {
+  it("Re-run posts the rerun route for the failed run", async () => {
     setOverview(overview({ failingJobs: [failingJob()] }));
     renderPanel();
-    await userEvent.click(await screen.findByRole("button", { name: "Run again" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Re-run" }));
     await waitFor(() => expect(mocks.rerunRun).toHaveBeenCalledWith("run-212"));
   });
 
-  it("hides Run again without write", async () => {
+  it("hides Re-run without write", async () => {
     setOverview(overview({ failingJobs: [failingJob({}, { canWrite: false })] }));
     renderPanel();
     expect(await screen.findByRole("link", { name: "Open log" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Run again" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Re-run" })).toBeNull();
   });
 
   it("Dismiss posts the dismiss route for the failed run and reads the overview again", async () => {

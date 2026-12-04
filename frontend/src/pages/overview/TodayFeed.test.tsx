@@ -52,7 +52,7 @@ describe("TodayFeed", () => {
 
   it("reads the groups and the activity since local midnight", async () => {
     renderFeed();
-    await screen.findByText("Nothing ran and nothing changed since midnight.");
+    await screen.findByText("No runs or changes since midnight.");
     const { since } = mocks.listFleetRunGroups.mock.calls[0][0] as { since: string };
     const local = new Date(since);
     expect(local.getHours()).toBe(0);
@@ -62,7 +62,7 @@ describe("TodayFeed", () => {
 
   it("asks the activity read to leave out build events, routine sign-ins, and routine events", async () => {
     renderFeed();
-    await screen.findByText("Nothing ran and nothing changed since midnight.");
+    await screen.findByText("No runs or changes since midnight.");
     expect(mocks.listActivity).toHaveBeenCalledWith(
       expect.objectContaining({ excludeBuildEvents: true, excludeRoutineSignIns: true, excludeRoutineEvents: true }),
     );
@@ -162,7 +162,7 @@ describe("TodayFeed", () => {
 
   it("says nothing ran today", async () => {
     renderFeed();
-    expect(await screen.findByText("Nothing ran and nothing changed since midnight.")).toBeInTheDocument();
+    expect(await screen.findByText("No runs or changes since midnight.")).toBeInTheDocument();
   });
 
   it("names more runs on the Pipelines page", async () => {
