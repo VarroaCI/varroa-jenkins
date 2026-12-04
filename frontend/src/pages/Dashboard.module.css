@@ -35,9 +35,9 @@
   align-items: center;
   padding: 7px 14px;
   border-radius: 8px;
-  border: 1px solid var(--accent);
-  background: var(--accent);
-  color: var(--surface);
+  border: 1px solid var(--accent-fill);
+  background: var(--accent-fill);
+  color: var(--on-accent);
   font-size: 13px;
   font-weight: 600;
   text-decoration: none;

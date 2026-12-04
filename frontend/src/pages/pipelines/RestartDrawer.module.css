@@ -78,8 +78,8 @@
 }
 
 .runBtn {
-  background: var(--accent);
-  color: var(--surface);
+  background: var(--accent-fill);
+  color: var(--on-accent);
   border: none;
   border-radius: 6px;
   padding: 6px 14px;
