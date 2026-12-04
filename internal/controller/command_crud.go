@@ -40,13 +40,20 @@ type CommandCRUDClient interface {
 	SetHibernated(ctx context.Context, name, namespace string, want bool) (bool, error)
 }
 
-// PreflightOptions mirrors preflight.Options to avoid an import cycle
-// (preflight imports internal/controller, so controller cannot import preflight).
+// PreflightOptions holds the call-site configuration of a preflight run.
+// preflight.Options is an alias of this type: preflight imports this
+// package, so this package cannot import preflight.
 type PreflightOptions struct {
 	OperatorNamespace string
-	ManagedNamespaces string
-	ForUpdate         bool
-	PriorVersion      string
+	ManagedNamespaces string // raw MANAGED_NAMESPACES value; "" means cluster-wide mode
+	ForUpdate         bool   // the draft updates an existing controller
+	PriorVersion      string // the stored spec.version; used only when ForUpdate
+	// Prior is the stored Controller before the patch. The quota check
+	// charges an update only for its growth over Prior.
+	Prior *v1alpha1.Controller
+	// PowerWrite is true when the patch writes spec.powerState. A power
+	// write clears status.hibernated, so the draft pod runs.
+	PowerWrite bool
 }
 
 // PreflightFunc is a function that runs preflight checks and returns bus checks.
@@ -627,6 +634,12 @@ func (c *CommandCRUD) HandleUpdate(data []byte) []byte {
 		}
 	}
 
+	// A power write clears status.hibernated after the apply.
+	powerWrite := false
+	if spec, ok := patch["spec"].(map[string]interface{}); ok {
+		_, powerWrite = spec["powerState"]
+	}
+
 	// Run preflight on the updated spec (if configured).
 	if c.PreflightCheck != nil {
 		checks := c.PreflightCheck(ctx, c.preflightDeps(), &updated, nil, PreflightOptions{
@@ -634,6 +647,8 @@ func (c *CommandCRUD) HandleUpdate(data []byte) []byte {
 			ManagedNamespaces: c.ManagedNamespaces,
 			ForUpdate:         true,
 			PriorVersion:      existing.Spec.Version,
+			Prior:             existing,
+			PowerWrite:        powerWrite,
 		})
 
 		var failing []bus.Check

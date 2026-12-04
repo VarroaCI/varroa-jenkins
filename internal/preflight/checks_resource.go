@@ -11,7 +11,72 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 )
 
-func checkQuota(ctx context.Context, deps Deps, draft *v1alpha1.Controller, defaults *v1alpha1.ProvisioningDefaults) Check {
+// quotaUse is the share of ResourceQuota usage that the quota check
+// charges to one Controller.
+type quotaUse struct {
+	cpu     resource.Quantity
+	memory  resource.Quantity
+	storage resource.Quantity
+}
+
+// podRuns mirrors buildStatefulSetSpec: the StatefulSet runs one replica
+// unless spec.powerState is Stopped or the controller is hibernated.
+func podRuns(cr *v1alpha1.Controller, hibernated bool) bool {
+	return cr.Spec.PowerState != "Stopped" && !hibernated
+}
+
+// controllerQuotaUse derives the Jenkins container requests and the PVC size
+// of cr, with the ProvisioningDefaults and built-in fallbacks. CPU and memory
+// are zero when runs is false. The PVC stays while the pod is stopped, so
+// storage always counts.
+func controllerQuotaUse(cr *v1alpha1.Controller, defaults *v1alpha1.ProvisioningDefaults, runs bool) (quotaUse, *Check) {
+	cpuReq := "1"
+	memReq := "2Gi"
+	stgReq := "10Gi"
+	if cr.Spec.Resources != nil && cr.Spec.Resources.Requests != nil {
+		if cpu, ok := cr.Spec.Resources.Requests[corev1.ResourceCPU]; ok && cpu.Value() > 0 {
+			cpuReq = cpu.String()
+		}
+		if mem, ok := cr.Spec.Resources.Requests[corev1.ResourceMemory]; ok && mem.Value() > 0 {
+			memReq = mem.String()
+		}
+	} else if defaults != nil {
+		if defaults.Spec.DefaultCPU != "" {
+			cpuReq = defaults.Spec.DefaultCPU
+		}
+		if defaults.Spec.DefaultMemory != "" {
+			memReq = defaults.Spec.DefaultMemory
+		}
+	}
+	if cr.Spec.Persistence != nil && cr.Spec.Persistence.Size != "" {
+		stgReq = cr.Spec.Persistence.Size
+	} else if defaults != nil && defaults.Spec.DefaultStorage != "" {
+		stgReq = defaults.Spec.DefaultStorage
+	}
+
+	cpu, errCPU := resource.ParseQuantity(cpuReq)
+	mem, errMem := resource.ParseQuantity(memReq)
+	stg, errStg := resource.ParseQuantity(stgReq)
+
+	if errCPU != nil {
+		return quotaUse{}, &Check{ID: "quota", Status: "fail", Message: "invalid cpu quantity: " + cpuReq}
+	}
+	if errMem != nil {
+		return quotaUse{}, &Check{ID: "quota", Status: "fail", Message: "invalid memory quantity: " + memReq}
+	}
+	if errStg != nil {
+		return quotaUse{}, &Check{ID: "quota", Status: "fail", Message: "invalid storage quantity: " + stgReq}
+	}
+
+	use := quotaUse{storage: stg}
+	if runs {
+		use.cpu = cpu
+		use.memory = mem
+	}
+	return use, nil
+}
+
+func checkQuota(ctx context.Context, deps Deps, draft *v1alpha1.Controller, defaults *v1alpha1.ProvisioningDefaults, opts Options) Check {
 	quotas, err := deps.ListResourceQuotas(ctx, draft.Namespace)
 	if err != nil {
 		return Check{
@@ -25,76 +90,73 @@ func checkQuota(ctx context.Context, deps Deps, draft *v1alpha1.Controller, defa
 		return Check{ID: "quota", Status: "pass", Message: "no ResourceQuota in namespace; headroom unknown"}
 	}
 
-	cpuReq := "1"
-	memReq := "2Gi"
-	stgReq := "10Gi"
-	if draft.Spec.Resources != nil && draft.Spec.Resources.Requests != nil {
-		if cpu, ok := draft.Spec.Resources.Requests[corev1.ResourceCPU]; ok && cpu.Value() > 0 {
-			cpuReq = cpu.String()
+	update := opts.ForUpdate && opts.Prior != nil
+	// A patch that does not write spec.powerState keeps status.hibernated.
+	draftHibernated := update && opts.Prior.Status.Hibernated && !opts.PowerWrite
+	need, bad := controllerQuotaUse(draft, defaults, podRuns(draft, draftHibernated))
+	if bad != nil {
+		return *bad
+	}
+	label := ""
+	if update {
+		// The quota already counts the prior pod and PVC, so an update charges
+		// only its growth. A prior value that does not parse counts as zero.
+		prior, priorBad := controllerQuotaUse(opts.Prior, defaults, podRuns(opts.Prior, opts.Prior.Status.Hibernated))
+		if priorBad == nil {
+			need.cpu.Sub(prior.cpu)
+			need.memory.Sub(prior.memory)
+			need.storage.Sub(prior.storage)
 		}
-		if mem, ok := draft.Spec.Resources.Requests[corev1.ResourceMemory]; ok && mem.Value() > 0 {
-			memReq = mem.String()
-		}
-	} else if defaults != nil {
-		if defaults.Spec.DefaultCPU != "" {
-			cpuReq = defaults.Spec.DefaultCPU
-		}
-		if defaults.Spec.DefaultMemory != "" {
-			memReq = defaults.Spec.DefaultMemory
-		}
+		label = " increase"
 	}
-	if draft.Spec.Persistence != nil && draft.Spec.Persistence.Size != "" {
-		stgReq = draft.Spec.Persistence.Size
-	} else if defaults != nil && defaults.Spec.DefaultStorage != "" {
-		stgReq = defaults.Spec.DefaultStorage
+	// The cpu and memory keys limit requests, the same as requests.cpu and requests.memory.
+	dimensions := []struct {
+		name string
+		keys []corev1.ResourceName
+		need resource.Quantity
+	}{
+		{"cpu", []corev1.ResourceName{corev1.ResourceRequestsCPU, corev1.ResourceCPU}, need.cpu},
+		{"memory", []corev1.ResourceName{corev1.ResourceRequestsMemory, corev1.ResourceMemory}, need.memory},
+		{"storage", []corev1.ResourceName{corev1.ResourceRequestsStorage}, need.storage},
 	}
-
-	cpu, errCPU := resource.ParseQuantity(cpuReq)
-	mem, errMem := resource.ParseQuantity(memReq)
-	stg, errStg := resource.ParseQuantity(stgReq)
-
-	if errCPU != nil {
-		return Check{ID: "quota", Status: "fail", Message: "invalid cpu quantity: " + cpuReq}
-	}
-	if errMem != nil {
-		return Check{ID: "quota", Status: "fail", Message: "invalid memory quantity: " + memReq}
-	}
-	if errStg != nil {
-		return Check{ID: "quota", Status: "fail", Message: "invalid storage quantity: " + stgReq}
-	}
-
 	for _, q := range quotas {
-		dimensions := []struct {
-			used *resource.Quantity
-			hard *resource.Quantity
-			name string
-			req  resource.Quantity
-		}{
-			{q.Status.Used.Name(corev1.ResourceRequestsCPU, resource.DecimalSI), q.Status.Hard.Name(corev1.ResourceRequestsCPU, resource.DecimalSI), "cpu", cpu},
-			{q.Status.Used.Name(corev1.ResourceRequestsMemory, resource.DecimalSI), q.Status.Hard.Name(corev1.ResourceRequestsMemory, resource.DecimalSI), "memory", mem},
-			{q.Status.Used.Name(corev1.ResourceRequestsStorage, resource.DecimalSI), q.Status.Hard.Name(corev1.ResourceRequestsStorage, resource.DecimalSI), "storage", stg},
-		}
-
 		for _, d := range dimensions {
-			if d.used == nil || d.hard == nil {
+			if d.need.Sign() <= 0 {
 				continue
 			}
-			remaining := d.hard.DeepCopy()
-			remaining.Sub(*d.used)
-			if d.req.Cmp(remaining) > 0 {
-				return Check{
-					ID:      "quota",
-					Status:  "fail",
-					Message: "requested " + d.name + " " + d.req.String() + " exceeds remaining " + remaining.String(),
+			for _, key := range d.keys {
+				// ResourceList.Name returns zero for a missing key. A key that
+				// the quota does not hold sets no limit.
+				hard, ok := q.Status.Hard[key]
+				if !ok {
+					continue
+				}
+				used := q.Status.Used[key]
+				remaining := hard.DeepCopy()
+				remaining.Sub(used)
+				if d.need.Cmp(remaining) > 0 {
+					return Check{ID: "quota", Status: "fail",
+						Message: "requested " + d.name + label + " " + d.need.String() + " exceeds remaining " + remaining.String()}
 				}
 			}
 		}
 	}
-
 	return Check{ID: "quota", Status: "pass", Message: "quota check passed"}
 }
 
-func checkIngressHost(ctx context.Context, deps Deps, draft *v1alpha1.Controller, defaults *v1alpha1.ProvisioningDefaults) Check {
+// otherClaimants drops the claim of the controller's own Ingress. A claim has
+// the form "namespace/name".
+func otherClaimants(claimants []string, own string) []string {
+	var out []string
+	for _, c := range claimants {
+		if c != own {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func checkIngressHost(ctx context.Context, deps Deps, draft *v1alpha1.Controller, defaults *v1alpha1.ProvisioningDefaults, opts Options) Check {
 	// Path mode shares the dashboard host by design — the availability check
 	// would flag it "already claimed" on every path-mode create.
 	if draft.Spec.IngressSpec != nil && draft.Spec.IngressSpec.RoutingMode() == v1alpha1.RoutingModePath {
@@ -126,10 +188,17 @@ func checkIngressHost(ctx context.Context, deps Deps, draft *v1alpha1.Controller
 	}
 
 	if claimants, ok := hosts[host]; ok && len(claimants) > 0 {
-		return Check{
-			ID:      "ingress-host",
-			Status:  "warn",
-			Message: "host " + host + " is already claimed by " + claimants[0],
+		// On an update, the controller's own Ingress is not a competing claim.
+		if opts.ForUpdate && opts.Prior != nil {
+			own := opts.Prior.Namespace + "/" + controller.IngressName(opts.Prior)
+			claimants = otherClaimants(claimants, own)
+		}
+		if len(claimants) > 0 {
+			return Check{
+				ID:      "ingress-host",
+				Status:  "warn",
+				Message: "host " + host + " is already claimed by " + claimants[0],
+			}
 		}
 	}
 

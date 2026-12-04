@@ -6,6 +6,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	v1alpha1 "github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/controller"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 	"github.com/varroaci/varroa-jenkins/internal/tenancy"
 )
@@ -25,13 +26,9 @@ type Deps interface {
 	GetNamespace(ctx context.Context, name string) (*corev1.Namespace, error)
 }
 
-// Options holds call-site configuration for preflight checks.
-type Options struct {
-	OperatorNamespace string
-	ManagedNamespaces string // raw MANAGED_NAMESPACES value; "" ⇒ cluster-wide mode
-	ForUpdate         bool   // draft is an update of an existing controller
-	PriorVersion      string // existing controller's spec.version (only meaningful when ForUpdate)
-}
+// Options is the call-site configuration of a preflight run. The type lives
+// in package controller, because controller cannot import preflight.
+type Options = controller.PreflightOptions
 
 // Run executes all preflight checks against the given draft Controller.
 func Run(ctx context.Context, deps Deps, draft *v1alpha1.Controller, inlineBundle *v1alpha1.ComposedBundleSpec, opts Options) []Check {
@@ -44,8 +41,8 @@ func Run(ctx context.Context, deps Deps, draft *v1alpha1.Controller, inlineBundl
 		checkBundle(ctx, deps, draft, inlineBundle, opts),
 		checkVersion(ctx, deps, draft, opts),
 		checkPluginCoreCompat(ctx, deps, draft, opts),
-		checkQuota(ctx, deps, draft, defaults),
-		checkIngressHost(ctx, deps, draft, defaults),
+		checkQuota(ctx, deps, draft, defaults, opts),
+		checkIngressHost(ctx, deps, draft, defaults, opts),
 		checkRBAC(ctx, deps, draft, opts),
 		checkTargetNamespace(ctx, deps, draft, opts, set),
 	}

@@ -3211,6 +3211,14 @@ func controllerPrefix(cr *v1alpha1.Controller) string {
 	return name + "-" + uid
 }
 
+// IngressName returns the name of the Ingress that the operator reconciles
+// for cr. The Ingress has no owner reference, so its name is the only link
+// from the object to its Controller. Preflight reads this name to tell a
+// controller's own Ingress from another claim on the same host.
+func IngressName(cr *v1alpha1.Controller) string {
+	return controllerPrefix(cr) + "-ingress"
+}
+
 // PodName returns the StatefulSet pod name for the given controller and
 // ordinal. Pods are named "<controllerPrefix>-<ordinal>" — i.e.
 // "<name>-<uid8>-0" — not the bare CR name. Callers outside this package (e.g.
@@ -5609,7 +5617,7 @@ func (r *Reconciler) Finalize(ctx context.Context, cr *v1alpha1.Controller) erro
 	// A cell has none — NotFound tolerates that.
 	_ = r.client.DeleteResource(ctx, "PersistentVolumeClaim", "jenkins-home-"+pre+"-0", cr.Namespace)
 	// Delete Ingress
-	_ = r.client.DeleteResource(ctx, "Ingress", pre+"-ingress", cr.Namespace)
+	_ = r.client.DeleteResource(ctx, "Ingress", IngressName(cr), cr.Namespace)
 	// Delete the cell NetworkPolicy. It has no owner reference, so it never
 	// self-cleans; a non-cell controller never had one — NotFound tolerates
 	// that.
@@ -5965,7 +5973,7 @@ func (r *Reconciler) reconcileIngress(ctx context.Context, cr *v1alpha1.Controll
 		// as success, so any error here is a real failure — it must reach
 		// the caller, or the reconcile reports success while the old
 		// Ingress still routes in.
-		if err := r.client.DeleteResource(ctx, "Ingress", controllerPrefix(cr)+"-ingress", cr.Namespace); err != nil {
+		if err := r.client.DeleteResource(ctx, "Ingress", IngressName(cr), cr.Namespace); err != nil {
 			return fmt.Errorf("delete ingress for headless controller: %w", err)
 		}
 		cr.Status.Conditions = setCondition(cr.Status.Conditions, v1alpha1.ControllerCondition{
@@ -6053,7 +6061,7 @@ func (r *Reconciler) reconcileIngress(ctx context.Context, cr *v1alpha1.Controll
 		ingressAnnotations = v1alpha1.MergeIngressAnnotations(ingressAnnotations, cr.Spec.IngressSpec.Annotations)
 	}
 
-	ingressName := controllerPrefix(cr) + "-ingress"
+	ingressName := IngressName(cr)
 	return r.client.CreateIngress(ctx, ingressName, cr.Namespace, resolvedHost, pathPrefix, tlsSecretName, ingressClass, ingressAnnotations, resourceOverlayIngress(cr))
 }
 
