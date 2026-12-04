@@ -2182,3 +2182,58 @@ func TestCommandCRUD_CreateClaimFailureStillSucceeds(t *testing.T) {
 		t.Fatal("expected the created item in the reply")
 	}
 }
+
+// TestCommandCRUD_HandleUpdate_PassesPriorAndPowerWrite proves that
+// HandleUpdate hands the stored Controller and the power-write flag to the
+// preflight check.
+func TestCommandCRUD_HandleUpdate_PassesPriorAndPowerWrite(t *testing.T) {
+	cases := []struct {
+		name  string
+		patch map[string]any
+		power bool
+	}{
+		{"power write", map[string]any{"spec": map[string]any{"powerState": "Running"}}, true},
+		{"explicit null power write", map[string]any{"spec": map[string]any{"powerState": nil}}, true},
+		{"unrelated patch", map[string]any{"spec": map[string]any{"className": "small"}}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ct := newCommandCRUDTest(t)
+			ct.seedController(&v1alpha1.Controller{
+				ObjectMeta: metav1.ObjectMeta{Name: "ctrl1", Namespace: "team-a"},
+				Spec:       v1alpha1.ControllerSpec{Version: "2.479"},
+				Status:     v1alpha1.ControllerStatus{Hibernated: true},
+			})
+
+			var got PreflightOptions
+			called := false
+			ct.crud.PreflightCheck = func(_ context.Context, _ PreflightDepsInterface, _ *v1alpha1.Controller, _ *v1alpha1.ComposedBundleSpec, opts PreflightOptions) []bus.Check {
+				got = opts
+				called = true
+				return nil
+			}
+			ct.crud.HandleUpdate(mustMarshal(t, bus.ControllersUpdateRequest{
+				Namespace: "team-a",
+				Name:      "ctrl1",
+				Patch:     mustMarshal(t, tc.patch),
+			}))
+
+			if !called {
+				t.Fatal("preflight check was not called")
+			}
+			if !got.ForUpdate {
+				t.Error("ForUpdate = false, want true")
+			}
+			if got.Prior == nil {
+				t.Fatal("Prior = nil, want the stored Controller")
+			}
+			if got.Prior.Name != "ctrl1" || got.Prior.Spec.Version != "2.479" || !got.Prior.Status.Hibernated {
+				t.Errorf("Prior = {name %q version %q hibernated %v}, want ctrl1 2.479 true",
+					got.Prior.Name, got.Prior.Spec.Version, got.Prior.Status.Hibernated)
+			}
+			if got.PowerWrite != tc.power {
+				t.Errorf("PowerWrite = %v, want %v", got.PowerWrite, tc.power)
+			}
+		})
+	}
+}

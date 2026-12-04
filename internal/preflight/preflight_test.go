@@ -74,7 +74,7 @@ func TestCheckIngressHost_PathModeSkipsAvailability(t *testing.T) {
 			IngressSpec: &v1alpha1.IngressSpec{Mode: "path", Host: "varroa.example.com"},
 		},
 	}
-	c := checkIngressHost(context.Background(), deps, cr, nil)
+	c := checkIngressHost(context.Background(), deps, cr, nil, Options{})
 	if c.Status != "pass" {
 		t.Errorf("expected pass, got %s: %s", c.Status, c.Message)
 	}

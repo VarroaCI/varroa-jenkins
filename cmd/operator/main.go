@@ -783,12 +783,7 @@ func main() {
 		Controllers:       controller.NewCacheControllerListSource(mgr.GetCache()),
 	}
 	crud.PreflightCheck = func(ctx context.Context, deps controller.PreflightDepsInterface, draft *v1alpha1.Controller, inlineBundle *v1alpha1.ComposedBundleSpec, opts controller.PreflightOptions) []bus.Check {
-		pres := preflight.Run(ctx, deps, draft, inlineBundle, preflight.Options{
-			OperatorNamespace: opts.OperatorNamespace,
-			ManagedNamespaces: opts.ManagedNamespaces,
-			ForUpdate:         opts.ForUpdate,
-			PriorVersion:      opts.PriorVersion,
-		})
+		pres := preflight.Run(ctx, deps, draft, inlineBundle, opts)
 		result := make([]bus.Check, len(pres))
 		for i, c := range pres {
 			result[i] = bus.Check{ID: c.ID, Status: c.Status, Message: c.Message}
