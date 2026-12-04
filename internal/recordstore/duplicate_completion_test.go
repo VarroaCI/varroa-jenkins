@@ -322,3 +322,132 @@ func TestOwnerCompletionOfADuplicateRunKeepsTheCleanup(t *testing.T) {
 		}
 	}
 }
+
+// TestDuplicateFailureCountsInNoFailureRead asserts that a DUPLICATE run
+// which ends FAILURE adds no failure to any read. The older run ends SUCCESS.
+func TestDuplicateFailureCountsInNoFailureRead(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+	g := NewIngester(pool, nil, nil)
+	p := seedDuplicatePair(t, pool, g, "dup-failure")
+	completeTestRun(t, g, p.older, p.olderKey, "SUCCESS", 1000, nil)
+	completeTestRun(t, g, p.duplicate, p.duplicateKey, "FAILURE", 50, nil)
+
+	const timing = `UPDATE varroa.runs SET queued_at = created_at, started_at = created_at + $2::interval WHERE run_id = $1`
+	if _, err := db.Exec(timing, p.older, "1 second"); err != nil {
+		t.Fatalf("set older run timing: %v", err)
+	}
+	if _, err := db.Exec(timing, p.duplicate, "60 seconds"); err != nil {
+		t.Fatalf("set duplicate run timing: %v", err)
+	}
+
+	ctx := context.Background()
+	r := NewReader(pool)
+	now := time.Now().UTC()
+
+	failing, err := r.FailingJobs(ctx, FailingJobsQuery{Scopes: testRunScopes, Since: now.Add(-time.Hour), Limit: 10})
+	if err != nil {
+		t.Fatalf("FailingJobs: %v", err)
+	}
+	if len(failing.Jobs) != 0 {
+		t.Fatalf("failing jobs = %+v, want none", failing.Jobs)
+	}
+
+	groups, err := r.RunGroups(ctx, RunGroupsQuery{Scopes: testRunScopes, Since: now.Add(-time.Hour), Now: now.Add(time.Minute)})
+	if err != nil {
+		t.Fatalf("RunGroups: %v", err)
+	}
+	if groups.Held != 0 || len(groups.Groups) != 1 || groups.Groups[0].Runs != 1 || groups.Groups[0].Failed != 0 {
+		t.Fatalf("run groups = held %d, %+v; want held 0 and one group with 1 run and 0 failed", groups.Held, groups.Groups)
+	}
+
+	ov, err := r.RunsOverview(ctx, RunsOverviewQuery{Scopes: testRunScopes, Now: now.Add(time.Minute)})
+	if err != nil {
+		t.Fatalf("RunsOverview: %v", err)
+	}
+	var hourRuns, hourFailed int64
+	for _, h := range ov.Hourly {
+		hourRuns += h.Runs
+		hourFailed += h.Failed
+	}
+	if hourRuns != 1 || hourFailed != 0 {
+		t.Fatalf("hourly sums = runs %d, failed %d; want 1 and 0", hourRuns, hourFailed)
+	}
+	if len(ov.Scopes) != 1 || ov.Scopes[0].Runs24h != 1 || ov.Scopes[0].Failed24h != 0 {
+		t.Fatalf("overview scopes = %+v, want runs 1 and failed 0", ov.Scopes)
+	}
+	if ov.Totals.MedianQueueWaitMs == nil || *ov.Totals.MedianQueueWaitMs != 1000 {
+		t.Fatalf("median queue wait = %v, want 1000 from the older run alone", ov.Totals.MedianQueueWaitMs)
+	}
+
+	summaries, err := r.ListJobSummaries(ctx, testCluster, testTenant, now.Add(-time.Hour))
+	if err != nil {
+		t.Fatalf("ListJobSummaries: %v", err)
+	}
+	var found bool
+	for _, s := range summaries {
+		if s.JobPath != testJobPath {
+			continue
+		}
+		found = true
+		if s.MedianQueueWaitMs == nil || *s.MedianQueueWaitMs != 1000 {
+			t.Fatalf("job median queue wait = %v, want 1000", s.MedianQueueWaitMs)
+		}
+	}
+	if !found {
+		t.Fatalf("job summaries %+v hold no %s", summaries, testJobPath)
+	}
+}
+
+// TestRedeliveredCompletionOfADuplicateRunWritesNoOutcome asserts that a
+// run.completed that arrives twice for a DUPLICATE run writes no outcome: no
+// webhook delivery, no build.failed row, and no failure read.
+func TestRedeliveredCompletionOfADuplicateRunWritesNoOutcome(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+	g := NewIngester(pool, nil, nil)
+	g.SetWebhooks("https://varroa.example.test", nil)
+	p := seedDuplicatePair(t, pool, g, "dup-redelivered")
+	stampRunIntentIncarnation(t, db, p.duplicate)
+	seedTenantPlacement(t, db, testTenant, testNamespace, "cell-a", 0, "pod-a", "", nil)
+	stampWebhookIncarnation(t, db)
+	if _, err := db.Exec(`
+		UPDATE varroa.tenant_placements SET notification_webhook = $1::jsonb
+		WHERE cluster = $2 AND tenant = $3
+	`, `{"url":"https://receiver.example.test/hook","key":"whsec-test"}`, testCluster, testTenant); err != nil {
+		t.Fatalf("store tenant webhook: %v", err)
+	}
+
+	env := newTestEnvelope(t, p.duplicate, p.duplicateKey, KindRunCompleted, map[string]any{
+		"result": "FAILURE", "duration_ms": 50, "seq": 2,
+	})
+	for i := range 2 {
+		if _, err := g.Apply(context.Background(), env); err != nil {
+			t.Fatalf("apply run.completed delivery %d: %v", i+1, err)
+		}
+	}
+
+	var status, result string
+	if err := db.QueryRow(`SELECT status, COALESCE(result, '') FROM varroa.runs WHERE run_id = $1`, p.duplicate).Scan(&status, &result); err != nil {
+		t.Fatalf("read duplicate run: %v", err)
+	}
+	if status != StatusDuplicate || result != "FAILURE" {
+		t.Fatalf("duplicate run = %s/%s, want %s/FAILURE", status, result, StatusDuplicate)
+	}
+	if n := countDuplicateRows(t, db, `SELECT count(*) FROM varroa.webhook_deliveries WHERE run_id = $1`, p.duplicate); n != 0 {
+		t.Fatalf("the DUPLICATE run holds %d webhook deliveries, want 0", n)
+	}
+	if n := countDuplicateRows(t, db, `SELECT count(*) FROM varroa.activity WHERE type = 'build.failed' AND item_path = $1`, testJobPath); n != 0 {
+		t.Fatalf("the DUPLICATE run wrote %d build.failed rows, want 0", n)
+	}
+
+	failing, err := NewReader(pool).FailingJobs(context.Background(), FailingJobsQuery{Scopes: testRunScopes, Since: time.Now().UTC().Add(-time.Hour), Limit: 10})
+	if err != nil {
+		t.Fatalf("FailingJobs: %v", err)
+	}
+	if len(failing.Jobs) != 0 {
+		t.Fatalf("failing jobs = %+v, want none", failing.Jobs)
+	}
+}

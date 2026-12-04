@@ -14,7 +14,7 @@ import (
 // linked run. An older run does not describe the edge's current state.
 const lastRunWindow = 30 * 24 * time.Hour
 
-// lastUpstreamRunSQL reads the newest run of a subscriber job that a
+// lastUpstreamRunSQL reads the newest history run of a subscriber job that a
 // given producer job started. It answers the upstream columns of that
 // run, which name the upstream run itself.
 const lastUpstreamRunSQL = `
@@ -22,17 +22,19 @@ const lastUpstreamRunSQL = `
 	FROM varroa.runs
 	WHERE cluster = $1 AND tenant = $2 AND job_path = $3
 	  AND upstream_tenant = $4 AND upstream_job = $5 AND created_at >= $6
+	  AND ` + historyRunSQL + `
 	ORDER BY created_at DESC, run_id DESC
 	LIMIT 1
 `
 
-// lastDownstreamRunSQL reads the newest run of a subscriber job that a
+// lastDownstreamRunSQL reads the newest history run of a subscriber job that a
 // given producer job started, with its own status and result.
 const lastDownstreamRunSQL = `
 	SELECT run_id::text, tenant, job_path, build_number, status, COALESCE(result, '')
 	FROM varroa.runs
 	WHERE cluster = $1 AND tenant = $2 AND job_path = $3
 	  AND upstream_tenant = $4 AND upstream_job = $5 AND created_at >= $6
+	  AND ` + historyRunSQL + `
 	ORDER BY created_at DESC, run_id DESC
 	LIMIT 1
 `

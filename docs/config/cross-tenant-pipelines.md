@@ -213,7 +213,7 @@ The API carries the same data:
 ```
 
 `job` is the name in the other tenant's folder. `jobPath` is the full job path, and each row
-links to it. `lastRun` is the newest run on the edge within 30 days. It is absent when no such
+links to it. `lastRun` is the newest history run on the edge within 30 days. A [duplicate run](../operations/build-records.md#a-duplicate-run) is never the `lastRun`. It is absent when no such
 run exists.
 
 ## Run links

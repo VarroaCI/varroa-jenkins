@@ -308,7 +308,9 @@ type RunPage struct {
 // or the same four summed over the cell. RunningNow carries no time
 // bound: a build can run longer than the window, and a long build must
 // stay visible. RunsLast24h and FailedLast24h count inside the fixed
-// 24-hour window. Jobs counts distinct job paths, never job_schedules
+// 24-hour window. A DUPLICATE run counts in RunsLast24h, because its build
+// ran on the cell. It does not count in FailedLast24h, because the recorder
+// cancelled that build. Jobs counts distinct job paths, never job_schedules
 // rows. A run whose result is TRIGGER_FAILED counts in no value.
 type CellUsageCounts struct {
 	RunningNow    int64

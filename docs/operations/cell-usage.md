@@ -41,7 +41,7 @@ A standby holds the tenant folder and runs no build, so its running count is zer
 
 The window is a fixed 24 hours, and no caller chooses another. `runningNow` carries no window. A
 `TRIGGER_FAILED` run counts in no value, because it started no build. A tenant that left the cell
-leaves its totals. Use the run list for the full history.
+leaves its totals. Use the run list for the full history. A [duplicate run](build-records.md#a-duplicate-run) counts in `runsLast24h` and not in `failedLast24h`.
 
 ## The tenant cap
 

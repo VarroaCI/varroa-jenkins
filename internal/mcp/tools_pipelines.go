@@ -560,7 +560,7 @@ func registerGetRunTool(mcpServer *server.MCPServer, deps *api.Dependencies) {
 
 func registerListJobBranchesTool(mcpServer *server.MCPServer, deps *api.Dependencies) {
 	listJobBranchesTool := mcp.NewTool("list_job_branches",
-		mcp.WithDescription("List the branches, change requests, and tags a multibranch job has discovered, with each head's latest run. The inventory is exported by the cell that holds the job's home slot, so it can be up to ten minutes stale; a hibernated cell keeps its last inventory. A job with no export yet answers empty lists with no observedAt. Heads you may not read are omitted."),
+		mcp.WithDescription("List the branches, change requests, and tags a multibranch job has discovered, with each head's last run: the newest run of the head's build history. The inventory is exported by the cell that holds the job's home slot, so it can be up to ten minutes stale; a hibernated cell keeps its last inventory. A job with no export yet answers empty lists with no observedAt. Heads you may not read are omitted."),
 		mcp.WithString("tenant", mcp.Required(), mcp.Description("Tenant name")),
 		mcp.WithString("job", mcp.Required(), mcp.Description("A multibranch job. "+jobArgDescription)),
 		withListOutput(jobBranchesOutputSchema),

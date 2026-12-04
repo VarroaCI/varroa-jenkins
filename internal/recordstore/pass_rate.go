@@ -29,12 +29,22 @@ const countedResultRunSQL = `r.result IS NOT NULL AND r.result NOT IN ('` + resu
 // that an older live run also builds, and the recorder cancels it. The older
 // run gives the outcome of that revision. Every job and fleet aggregate reads
 // only history rows, so a DUPLICATE run changes no count, rate, trend, or
-// last run. A run list, a search, and the run's own read keep the row. The
-// predicate names its columns without a table qualifier.
+// last run. The cell load count is the one exception: it keeps a DUPLICATE
+// run in its run count, because the build occupied the cell, and it leaves
+// the run out of its failure count. A run list, a search, and the run's own
+// read keep the row. The predicate names its columns without a table qualifier.
 const historyRunSQL = `(` + recordsBuildSQL + ` AND status <> '` + StatusDuplicate + `')`
 
 // historyRunRunSQL is historyRunSQL qualified by the alias "r".
 const historyRunRunSQL = `(` + recordsBuildRunSQL + ` AND r.status <> '` + StatusDuplicate + `')`
+
+// notDuplicateRunSQL matches a row whose status is not DUPLICATE. It names
+// the alias "r". It says IS DISTINCT FROM, so a LEFT JOIN that finds no runs
+// row passes. A load read keeps a DUPLICATE run in its load count and uses
+// this predicate for its failure count, because the recorder cancelled that
+// build. A read that picks an earlier run from another table uses it on its
+// join to runs.
+const notDuplicateRunSQL = `r.status IS DISTINCT FROM '` + StatusDuplicate + `'`
 
 // newestCountedRunSQL is the lateral body that finds the newest counted
 // history run of one job. It reads the job from the outer alias "j", which

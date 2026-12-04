@@ -145,8 +145,9 @@ type Reader interface {
 	// exists, which is the state before the cell's first export.
 	GetJobBranches(ctx context.Context, cluster, tenant, jobPath string) (JobBranchProject, bool, error)
 
-	// LatestRunsForJobs answers the newest run of each listed job path of
-	// tenant, keyed by job path. A job path with no run has no entry.
+	// LatestRunsForJobs answers the newest history run (historyRunSQL) of
+	// each listed job path of tenant, keyed by job path. A job path with no
+	// history run has no entry.
 	LatestRunsForJobs(ctx context.Context, cluster, tenant string, jobPaths []string) (map[string]Run, error)
 
 	// SearchRecords returns up to five job, run, and activity rows

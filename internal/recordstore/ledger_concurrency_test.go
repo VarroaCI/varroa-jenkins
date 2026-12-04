@@ -323,3 +323,64 @@ func TestConcurrencyCancelAnswersClaimBeforePublishing(t *testing.T) {
 		t.Fatal("want a cancel_run action published eventually")
 	}
 }
+
+// TestConcurrencyCancelSkipsADuplicateRun asserts that eight DUPLICATE runs
+// take no slot of the eight-cancel cap. The one RUNNING run is the only
+// cancel that the claim publishes.
+func TestConcurrencyCancelSkipsADuplicateRun(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+	seedTenantPlacementPolicy(t, db, `{"concurrency":"cancelInProgress"}`)
+
+	req := newTestClaimRequest("manual:concurrency-duplicate", 0)
+	for i := 0; i < 8; i++ {
+		id := seedOlderRun(t, db, req, time.Duration(20+i)*time.Minute)
+		if _, err := db.Exec(`UPDATE varroa.runs SET status = 'DUPLICATE' WHERE run_id = $1`, id); err != nil {
+			t.Fatalf("mark run %s duplicate: %v", id, err)
+		}
+	}
+	running := seedOlderRun(t, db, req, 10*time.Minute)
+
+	conn := newTestActionConn(t)
+	received := subscribeCancelActions(t, conn, 8)
+
+	mp, reader := newTestMeterProvider(t)
+	concurrencyMetrics, err := NewConcurrencyMetrics(mp)
+	if err != nil {
+		t.Fatalf("new concurrency metrics: %v", err)
+	}
+	actionMetrics, err := NewActionMetrics(mp)
+	if err != nil {
+		t.Fatalf("new action metrics: %v", err)
+	}
+
+	ledger := NewLedger(pool, nil)
+	ledger.SetConcurrencyCancel(conn, concurrencyMetrics, actionMetrics, nil)
+	resp := ledger.Claim(context.Background(), req)
+	if resp.Decision != DecisionGranted {
+		t.Fatalf("claim: want granted, got %+v", resp)
+	}
+
+	select {
+	case a := <-received:
+		if a.Kind != LedgerActionCancelRun || a.RunID != running.String() {
+			t.Fatalf("action = %+v, want one cancel_run for %s", a, running)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no cancel_run action for the RUNNING run")
+	}
+	select {
+	case a := <-received:
+		t.Fatalf("extra action %+v, want only the RUNNING run", a)
+	case <-time.After(300 * time.Millisecond):
+	}
+
+	ledger.waitConcurrencyCancel()
+	if got := metricValue(t, reader, "recorder_concurrency_cancel_total"); got != 1 {
+		t.Fatalf("recorder_concurrency_cancel_total = %d, want 1", got)
+	}
+	if got := metricValue(t, reader, "recorder_concurrency_cancel_skipped_total"); got != 0 {
+		t.Fatalf("recorder_concurrency_cancel_skipped_total = %d, want 0", got)
+	}
+}

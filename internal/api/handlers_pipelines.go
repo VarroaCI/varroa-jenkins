@@ -194,8 +194,8 @@ type pipelineDependencyEdgeJSON struct {
 	JobPath string `json:"jobPath"`
 	Result  string `json:"result"`
 	Granted bool   `json:"granted"`
-	// LastRun is the edge's most recent run within 30 days, redacted for the
-	// reader. It is absent when no such run exists.
+	// LastRun is the edge's most recent history run within 30 days, redacted
+	// for the reader. It is absent when no such run exists.
 	LastRun *RunLink `json:"lastRun,omitempty"`
 }
 

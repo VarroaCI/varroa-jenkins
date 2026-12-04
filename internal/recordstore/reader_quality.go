@@ -82,7 +82,8 @@ func (r *pgReader) JobQualityTrend(ctx context.Context, cluster, tenant, jobPath
 // runCoverageRows answers the coverage rows of one run and the run's count
 // of reports the store does not hold. Every row of a run stores that
 // count, so the count is the largest of its rows. A run with no rows
-// answers zero.
+// answers zero. The base is never a DUPLICATE run. A quality row with no
+// runs row can still be the base, so the join to runs is a LEFT JOIN.
 func runCoverageRows(ctx context.Context, q querier, runID string) ([]RunCoverage, int32, error) {
 	rows, err := q.Query(ctx, `
 		SELECT c.run_id::text, c.report_id, c.name,
@@ -95,8 +96,10 @@ func runCoverageRows(ctx context.Context, q querier, runID string) ([]RunCoverag
 		LEFT JOIN LATERAL (
 			SELECT p.run_id, p.created_at, p.line_covered, p.line_total, p.branch_covered, p.branch_total
 			FROM varroa.run_coverage p
+			LEFT JOIN varroa.runs r ON r.run_id = p.run_id AND r.created_at = p.created_at
 			WHERE p.cluster = c.cluster AND p.tenant = c.tenant AND p.job_path = c.job_path
 			  AND p.report_id = c.report_id AND (p.created_at, p.run_id) < (c.created_at, c.run_id)
+			  AND `+notDuplicateRunSQL+`
 			ORDER BY p.created_at DESC, p.run_id DESC
 			LIMIT 1
 		) b ON true
@@ -165,8 +168,10 @@ func runWarningsRows(ctx context.Context, q querier, runID string) ([]RunWarning
 		LEFT JOIN LATERAL (
 			SELECT p.run_id, p.created_at, p.total
 			FROM varroa.run_warnings p
+			LEFT JOIN varroa.runs r ON r.run_id = p.run_id AND r.created_at = p.created_at
 			WHERE p.cluster = w.cluster AND p.tenant = w.tenant AND p.job_path = w.job_path
 			  AND p.report_id = w.report_id AND (p.created_at, p.run_id) < (w.created_at, w.run_id)
+			  AND `+notDuplicateRunSQL+`
 			ORDER BY p.created_at DESC, p.run_id DESC
 			LIMIT 1
 		) b ON true

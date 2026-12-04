@@ -57,15 +57,17 @@ type concurrencyCancelCandidate struct {
 	createdAt   time.Time
 }
 
-// selectConcurrencyCancelCandidates reads every non-COMPLETED run of
+// selectConcurrencyCancelCandidates reads every live run of
 // cluster/tenant/jobPath older than olderThan, oldest first: design
-// D10's concurrency group, `<cluster>/<tenant>/<job_path>`.
+// D10's concurrency group, `<cluster>/<tenant>/<job_path>`. A live run is
+// QUEUED or RUNNING. A DUPLICATE run is terminal, so the recorder never
+// cancels it again.
 func selectConcurrencyCancelCandidates(ctx context.Context, pool *pgxpool.Pool, cluster, tenant, jobPath string, olderThan time.Time) ([]concurrencyCancelCandidate, error) {
 	rows, err := pool.Query(ctx, `
 		SELECT run_id, namespace, cell, job_path, build_number, created_at
 		FROM varroa.runs
 		WHERE cluster = $1 AND tenant = $2 AND job_path = $3
-		  AND status <> 'COMPLETED' AND created_at < $4
+		  AND status IN ('QUEUED', 'RUNNING') AND created_at < $4
 		ORDER BY created_at ASC
 	`, cluster, tenant, jobPath, olderThan)
 	if err != nil {
@@ -90,7 +92,7 @@ func selectConcurrencyCancelCandidates(ctx context.Context, pool *pgxpool.Pool, 
 // runConcurrencyCancel is Ledger's fire-and-forget side effect for a
 // granted claim (design D10): it reads the claim's tenant policy, and on
 // cancelInProgress publishes a cancel_run action for at most eight
-// non-COMPLETED older runs of the claim's group, oldest first, counting
+// live older runs of the claim's group, oldest first, counting
 // every run above the limit. It never changes the older run's record;
 // the cell reports the abort through the ordinary build-event path.
 func runConcurrencyCancel(ctx context.Context, pool *pgxpool.Pool, conn *bus.Conn, metrics *ConcurrencyMetrics,
