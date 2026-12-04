@@ -1,3 +1,8 @@
+/* The frame is the query container. Its width decides the form of the sub-nav. */
+.frame {
+  container-type: inline-size;
+}
+
 .shell {
   display: flex;
   flex: 1;
@@ -76,8 +81,10 @@
   overflow-y: auto;
 }
 
-/* Below the docked width the sub-nav is a strip above the content. AREA_STRIP_QUERY in src/hooks/useNarrowViewport.ts holds the same query. */
-@media (max-width: 1023.98px) {
+/* A side sub-nav needs 728px: 200px for the sub-nav, 48px of padding, and a 480px content column.
+   In a narrower frame the sub-nav is a strip above the content.
+   The sidebar and the docked assistant drawer both make the frame narrower. */
+@container (max-width: 727.98px) {
   .shell {
     flex-direction: column;
   }
