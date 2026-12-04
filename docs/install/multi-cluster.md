@@ -134,11 +134,13 @@ Controllers on member clusters have these constraints:
 | Surface | Behavior |
 |---|---|
 | Overview, YAML, and version tabs | Fully functional |
-| Logs | Served only for controllers on the core cluster |
+| Logs | Served through the operator of the member. The stream reads the log every 10 seconds. |
 | Embedded Jenkins | Not offered; open Jenkins through the member's own ingress |
 | Brood operations | Cross-cluster, with `cluster/namespace/name` selection |
 | Bundle deploy targets | Core only |
 | Jenkinsfile lint | Served for cells on every cluster |
+
+During an upgrade, a member operator that runs an older version does not serve member logs. The BFF then answers `503 operator_unavailable` until that operator restarts. Upgrade the members before the core to keep this window short.
 
 ## Drain or remove a member
 

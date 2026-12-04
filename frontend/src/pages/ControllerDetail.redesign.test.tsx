@@ -1012,7 +1012,7 @@ describe("ControllerDetail — Diagnostics stream (8.2)", () => {
 /*  Remote-cluster logs empty state (8.2)                                 */
 /* ====================================================================== */
 
-describe("ControllerDetail — Remote logs empty state (8.2)", () => {
+describe("ControllerDetail — Member cluster logs (8.2)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     setBundles([]);
@@ -1020,30 +1020,28 @@ describe("ControllerDetail — Remote logs empty state (8.2)", () => {
     mockCanDo.mockImplementation(() => true);
   });
 
-  it("non-core cluster shows the core-only message and opens no stream", async () => {
+  it("a member cluster opens the log stream and names the read interval", async () => {
     mockRouteCluster = "agent-1";
     const user = userEvent.setup();
     renderWithProviders(<ControllerDetail />);
     await user.click(screen.getByText(/Diagnostics/));
-    expect(
-      screen.getByText("Logs are served only for controllers on the core cluster")
-    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Logs" }));
+    expect(screen.getByText(/The stream reads its log every 10 seconds\./)).toBeInTheDocument();
     const streamMock = (useEventStream as unknown as ReturnType<typeof vi.fn>);
     const logStreamUrls = streamMock.mock.calls
       .map((call: unknown[]) => call[0])
-      .filter((url: unknown) => typeof url === "string" && url.includes("/logs"));
-    expect(logStreamUrls).toHaveLength(0);
+      .filter((url: unknown) => typeof url === "string" && url.includes("/clusters/agent-1/controllers/my-ns/my-ctrl/logs?follow=true"));
+    expect(logStreamUrls.length).toBeGreaterThan(0);
   });
 
-  it("non-core: Logs chip is disabled, every chip exposes aria-pressed, and live reads 'logs unavailable'", () => {
+  it("member: the Logs chip stays enabled and every chip exposes aria-pressed", () => {
     const { container, rerender } = renderWithProviders(<ControllerDetail />);
     fireEvent.click(screen.getByText(/Diagnostics/));
     // Start on the core cluster with the Logs chip selected…
     fireEvent.click(screen.getByRole("button", { name: "Logs" }));
 
-    // …then the controller moves to a non-core cluster: the Logs chip becomes
-    // disabled (cannot be re-selected) and the live indicator reflects that
-    // logs are unavailable instead of showing "connecting…" forever.
+    // …then the controller moves to a member cluster. The Logs chip stays
+    // selectable and the live indicator shows the stream state.
     mockRouteCluster = "agent-1";
     rerender(<ControllerDetail />);
 
@@ -1053,8 +1051,53 @@ describe("ControllerDetail — Remote logs empty state (8.2)", () => {
       expect(chip).toHaveAttribute("aria-pressed");
     }
 
-    expect(screen.getByRole("button", { name: "Logs" })).toBeDisabled();
-    expect(container.querySelector('[class*="liveInd"]')!.textContent).toContain("logs unavailable");
+    expect(screen.getByRole("button", { name: "Logs" })).toBeEnabled();
+    expect(container.querySelector('[class*="liveInd"]')!.textContent).not.toContain("logs unavailable");
+  });
+
+  it("the member note stays off the Events chip and shows on the Logs chip", async () => {
+    mockRouteCluster = "agent-1";
+    const user = userEvent.setup();
+    renderWithProviders(<ControllerDetail />);
+    await user.click(screen.getByText(/Diagnostics/));
+    expect(screen.queryByText(/The stream reads its log every 10 seconds\./)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Logs" }));
+    expect(screen.getByText(/The stream reads its log every 10 seconds\./)).toBeInTheDocument();
+  });
+
+  it("a member stream shows the operator error text, then clears it on an ok frame", async () => {
+    mockRouteCluster = "agent-1";
+    const user = userEvent.setup();
+    let logOnEvent: ((ev: SSEEvent<unknown>) => void) | undefined;
+    const idle = { lastEvent: null, readyState: "open", error: null };
+    try {
+      vi.mocked(useEventStream).mockImplementation((_baseUrl, scope, _names, options) => {
+        if (typeof scope === "string" && scope.startsWith("controller:")) {
+          logOnEvent = options?.onEvent as typeof logOnEvent;
+        }
+        return idle;
+      });
+      const { container } = renderWithProviders(<ControllerDetail />);
+      await user.click(screen.getByText(/Diagnostics/));
+      await user.click(screen.getByRole("button", { name: "Logs" }));
+      act(() => logOnEvent?.({
+        type: "status",
+        data: { container: "jenkins", state: "error", message: "no operator of cluster agent-1 received the request" },
+      }));
+      expect(screen.getByRole("alert")).toHaveTextContent("no operator of cluster agent-1 received the request");
+      expect(container.querySelector('[class*="liveInd"]')!.textContent).toContain("unavailable");
+      act(() => logOnEvent?.({ type: "status", data: { container: "jenkins", state: "ok" } }));
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    } finally {
+      vi.mocked(useEventStream).mockReturnValue({ lastEvent: null, readyState: "closed", error: null });
+    }
+  });
+
+  it("the core cluster shows no member note", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<ControllerDetail />);
+    await user.click(screen.getByText(/Diagnostics/));
+    expect(screen.queryByText(/is a member cluster\./)).not.toBeInTheDocument();
   });
 });
 

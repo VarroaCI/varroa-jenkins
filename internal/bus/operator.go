@@ -62,7 +62,7 @@ func OperatorApproveDeletionSubject(cluster string) string {
 }
 
 // OperatorControllersSubject returns operator.<cluster>.controllers.<verb>.
-// verb ∈ list|get|create|update|delete|deletepod.
+// verb ∈ list|get|create|update|delete|deletepod|logs.
 // §2: controller CRUD operations via NATS request-reply, queue operator-workers.
 func OperatorControllersSubject(cluster, verb string) string {
 	return "operator." + cluster + ".controllers." + verb

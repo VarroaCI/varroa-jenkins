@@ -1004,6 +1004,10 @@ type fakeBrood struct {
 	discoverNamespacesResp   *bus.NamespacesListResponse
 	discoverNamespacesErr    error
 	discoverNamespacesCalled bool
+	// controllerLogResp and controllerLogErr answer ControllerLog. The default
+	// is one boot line.
+	controllerLogResp *bus.ControllersLogsResponse
+	controllerLogErr  error
 	// updatePatch captures the last raw patch handed to Update, so tests can
 	// assert exactly what the handler forwards to the bus.
 	updatePatch json.RawMessage
@@ -1124,6 +1128,13 @@ func (f *fakeBrood) DiscoverNamespaces(ctx context.Context, cluster string) (*bu
 		return f.discoverNamespacesResp, f.discoverNamespacesErr
 	}
 	return &bus.NamespacesListResponse{}, nil
+}
+
+func (f *fakeBrood) ControllerLog(ctx context.Context, cluster string, req bus.ControllersLogsRequest) (*bus.ControllersLogsResponse, error) {
+	if f.controllerLogErr != nil || f.controllerLogResp != nil {
+		return f.controllerLogResp, f.controllerLogErr
+	}
+	return &bus.ControllersLogsResponse{Log: []byte("2026-12-04T05:00:00.000000000Z boot line\n")}, nil
 }
 
 // contractTenantVersion is the stored resourceVersion of contract-put-tenant.

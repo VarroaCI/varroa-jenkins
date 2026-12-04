@@ -781,7 +781,7 @@ html[data-theme="dark"] .note { color: var(--honey); }
 .fchipOn { background: var(--accent-soft); color: var(--accent-strong); }
 .liveInd { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ok-text); }
 .liveInd .lamp { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex: none; animation: breathe 3.2s ease-in-out infinite; }
-.coreOnlyNote { font-size: 12px; color: var(--text-2); padding: 8px 14px; }
+.memberLogNote { font-size: 12px; color: var(--text-2); padding: 8px 14px; }
 .mutedRow { font-size: 12px; color: var(--text-2); padding: 6px 2px; }
 .stream .feed { border-top: 0; margin: 0; padding: 4px 14px 10px; }
 .logline { font-family: var(--mono); font-size: 11.5px; color: var(--text-2); min-width: 0; overflow-wrap: anywhere; }

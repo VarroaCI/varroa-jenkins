@@ -22,7 +22,6 @@ var localTargetFiles = map[string]bool{
 	"api/controller_target.go":     true, // the local branch of ControllerTarget
 	"api/handlers_fleetplugins.go": true, // local rows of the fleet plugin read only
 	"mcp/proxy.go":                 true, // reads deps.Store, which holds local controllers only
-	"mcp/tools_controllers.go":     true, // get_controller_logs reads deps.Store only
 	"rbac/controller_target.go":    true, // defines LocalControllerTarget
 	"rbac/resolver.go":             true, // the resolver's own informer and the operator's own cluster
 }

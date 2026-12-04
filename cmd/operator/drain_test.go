@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 
@@ -52,6 +54,9 @@ func (s *stubCommandCRUDClient) CreateControllerSpecSSA(_ context.Context, _, _ 
 }
 func (s *stubCommandCRUDClient) DeleteControllerPod(_ context.Context, _, _ string) error {
 	return errors.New("unimplemented")
+}
+func (s *stubCommandCRUDClient) StreamPodLogs(_ context.Context, _, _ string, _ corev1.PodLogOptions) (io.ReadCloser, error) {
+	return nil, errors.New("unimplemented")
 }
 func (s *stubCommandCRUDClient) SetHibernated(_ context.Context, _, _ string, _ bool) (bool, error) {
 	return false, errors.New("unimplemented")

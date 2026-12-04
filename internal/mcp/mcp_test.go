@@ -374,7 +374,9 @@ func TestListControllersReturnsSuccess(t *testing.T) {
 // conditional, so nothing upstream stops a nil Client reaching the log read.
 // Store is present here to isolate Client as the only missing piece.
 func TestGetControllerLogs_ClientNilReturnsError(t *testing.T) {
-	handler := NewHandler(&api.Dependencies{Store: crdstore.NewFake()})
+	deps := &api.Dependencies{Store: crdstore.NewFake()}
+	withControllerBrood(deps)
+	handler := NewHandler(deps)
 
 	resp := mcpRequest(t, handler, "tools/call", map[string]interface{}{
 		"name":      "get_controller_logs",

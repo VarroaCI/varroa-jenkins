@@ -84,6 +84,7 @@ func init() {
 		contractCase{Name: "listControllers", Method: "GET", Path: "/api/v1/controllers", Claims: adminClaims, WantStatus: http.StatusOK},
 		contractCase{Name: "listClusters", Method: "GET", Path: "/api/v1/clusters", Claims: adminClaims, WantStatus: http.StatusOK},
 		contractCase{Name: "getController", Method: "GET", Path: "/api/v1/clusters/core/controllers/test-ns/test-ctrl", Claims: adminClaims, WantStatus: http.StatusOK},
+		contractCase{Name: "getControllerLogs-member-200", Method: "GET", Path: "/api/v1/clusters/member-b/controllers/test-ns/test-ctrl/logs", Claims: adminClaims, WantStatus: http.StatusOK},
 		contractCase{Name: "deleteController-200", Method: "DELETE", Path: "/api/v1/clusters/core/controllers/test-ns/any-ctrl", Claims: adminClaims, WantStatus: http.StatusOK},
 		contractCase{Name: "patchController-200", Method: "PATCH", Path: "/api/v1/clusters/core/controllers/test-ns/test-ctrl", Claims: adminClaims, Body: map[string]interface{}{"spec": map[string]interface{}{"version": "2.0"}}, WantStatus: http.StatusOK},
 		contractCase{Name: "patchController-400-preflight", Method: "PATCH", Path: "/api/v1/clusters/core/controllers/test-ns/test-ctrl", Claims: adminClaims, Body: map[string]interface{}{"spec": map[string]interface{}{"version": contractPreflightFailVersion}}, WantStatus: http.StatusBadRequest},

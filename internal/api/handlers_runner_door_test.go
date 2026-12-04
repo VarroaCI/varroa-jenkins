@@ -102,6 +102,10 @@ func (b *doorFakeBrood) DiscoverNamespaces(_ context.Context, _ string) (*bus.Na
 	return nil, fmt.Errorf("doorFakeBrood: DiscoverNamespaces not implemented")
 }
 
+func (b *doorFakeBrood) ControllerLog(_ context.Context, _ string, _ bus.ControllersLogsRequest) (*bus.ControllersLogsResponse, error) {
+	return nil, fmt.Errorf("doorFakeBrood: ControllerLog not implemented")
+}
+
 // newDoorTestServer builds a Server wired for the agent door: an empty
 // crdstore.Fake, an empty RunnerTokenIndex, brood, and a real
 // MiteTokenSigner (the door mints a real operator Jenkins token on every

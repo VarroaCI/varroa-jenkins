@@ -1408,11 +1408,9 @@ func (s *Server) mergeMiteTelemetry(name, namespace string, cr *controllerDetail
 // handleControllerLogs serves log entries for a controller, optionally as SSE.
 // When a LogBuffer is injected by tests or local wiring, it polls that ring buffer.
 // Otherwise the BFF streams directly from the Kubernetes pod logs API.
-// Not available for remote clusters (returns 501).
+// A controller on a member cluster is read through the operator of that
+// cluster (Brood.ControllerLog).
 func (s *Server) handleControllerLogs(w http.ResponseWriter, r *http.Request, cluster, namespace, name string) {
-	if !s.requireLocalCluster(w, cluster, "logs") {
-		return
-	}
 	claims := auth.ClaimsFromContext(r.Context())
 	if s.deps.Authorizer == nil || !s.deps.Authorizer.CanReadController(claims, s.deps.ControllerTarget(r.Context(), cluster, namespace, name)) {
 		s.writeJSONError(w, http.StatusForbidden, "forbidden")
@@ -1441,14 +1439,44 @@ func (s *Server) handleControllerLogs(w http.ResponseWriter, r *http.Request, cl
 		}
 		previous = v
 	}
+	member := cluster != s.deps.Brood.LocalCluster()
+
 	if previous {
 		if follow {
 			s.writeJSONError(w, http.StatusBadRequest, "previous needs a one-shot read; drop follow")
 			return
 		}
-		entries, err := s.fetchPreviousJenkinsLog(r.Context(), namespace, name, tail)
+		var (
+			entries []logbuffer.LogEntry
+			err     error
+		)
+		if member {
+			entries, err = s.fetchMemberPreviousJenkinsLog(r.Context(), cluster, namespace, name, tail)
+		} else {
+			entries, err = s.fetchPreviousJenkinsLog(r.Context(), namespace, name, tail)
+		}
 		if err != nil {
+			if writeUnreachable(w, err) {
+				return
+			}
+			if member {
+				writeBroodError(w, err)
+				return
+			}
 			s.writeJSONError(w, http.StatusInternalServerError, "could not read the previous Jenkins log")
+			return
+		}
+		s.writeJSON(w, http.StatusOK, itemsEnvelope(entries))
+		return
+	}
+
+	if !follow && member {
+		entries, err := s.fetchMemberLogsOneShot(r.Context(), cluster, namespace, name, tail)
+		if err != nil {
+			if writeUnreachable(w, err) {
+				return
+			}
+			writeBroodError(w, err)
 			return
 		}
 		s.writeJSON(w, http.StatusOK, itemsEnvelope(entries))
@@ -1480,6 +1508,13 @@ func (s *Server) handleControllerLogs(w http.ResponseWriter, r *http.Request, cl
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
+
+	if member {
+		s.streamLogFrames(w, r, flusher, func(ctx context.Context, ctr string, out chan<- logbuffer.LogEntry, status chan<- logStatus) {
+			s.followMemberContainerLogs(ctx, cluster, namespace, name, ctr, tail, out, status)
+		})
+		return
+	}
 
 	// Path A: injected LogBuffer present.
 	if s.deps.LogBuffer != nil {
@@ -1554,16 +1589,29 @@ func (s *Server) streamPodLogsSSE(w http.ResponseWriter, r *http.Request, flushe
 			"namespace", namespace, "controller", name, "error", err)
 		return
 	}
-	containers := []string{"jenkins", "mite"}
+	s.streamLogFrames(w, r, flusher, func(ctx context.Context, ctr string, out chan<- logbuffer.LogEntry, _ chan<- logStatus) {
+		s.followContainerLogs(ctx, namespace, podName, ctr, firstTail, out)
+	})
+}
+
+// streamLogFrames runs follow for the jenkins and mite containers and writes
+// each entry as an SSE data frame until the request ends. A status frame
+// (event "status") carries a change of a container's read state. A keepalive
+// comment goes out every 30 seconds.
+func (s *Server) streamLogFrames(w http.ResponseWriter, r *http.Request, flusher http.Flusher,
+	follow func(ctx context.Context, container string, out chan<- logbuffer.LogEntry, status chan<- logStatus)) {
+	ctx := r.Context()
+	containers := []string{overlay.JenkinsContainerName, overlay.MiteContainerName}
 
 	lineCh := make(chan logbuffer.LogEntry, 100)
+	statusCh := make(chan logStatus, 8)
 	var wg sync.WaitGroup
 
 	for _, container := range containers {
 		wg.Add(1)
 		go func(ctr string) {
 			defer wg.Done()
-			s.followContainerLogs(ctx, namespace, podName, ctr, firstTail, lineCh)
+			follow(ctx, ctr, lineCh, statusCh)
 		}(container)
 	}
 
@@ -1584,6 +1632,15 @@ func (s *Server) streamPodLogsSSE(w http.ResponseWriter, r *http.Request, flushe
 				return
 			}
 			if _, err := fmt.Fprintf(w, "data: %s\n\n", mustMarshalLog(entry)); err != nil {
+				return
+			}
+			flusher.Flush()
+		case st := <-statusCh:
+			js, err := json.Marshal(st)
+			if err != nil {
+				continue
+			}
+			if _, err := fmt.Fprintf(w, "event: status\ndata: %s\n\n", js); err != nil {
 				return
 			}
 			flusher.Flush()

@@ -1814,6 +1814,11 @@ const composeConcurrency = 4
 // other lint behind it.
 const cellLintConcurrency = 4
 
+// controllerLogsConcurrency limits the controllers.logs requests that run at
+// a time. One read can wait 5 seconds on the kubelet, so a single slot would
+// queue every other log read behind it.
+const controllerLogsConcurrency = 4
+
 // commandResponder is one request-reply subject of the operator command
 // runner. A limit above serialResponder serves the subject through
 // ServeRequestsConcurrently with that number of slots.
@@ -1884,6 +1889,7 @@ func (r *operatorCommandRunner) commandResponders(ctx context.Context) []command
 		{"controllers.update", bus.OperatorControllersSubject(r.cluster, "update"), r.crud.HandleUpdate, serialResponder},
 		{"controllers.delete", bus.OperatorControllersSubject(r.cluster, "delete"), r.crud.HandleDelete, serialResponder},
 		{"controllers.deletepod", bus.OperatorControllersSubject(r.cluster, "deletepod"), r.crud.HandleDeletePod, serialResponder},
+		{"controllers.logs", bus.OperatorControllersSubject(r.cluster, "logs"), r.crud.HandleLogs, controllerLogsConcurrency},
 		{"cluster.drain", bus.OperatorClusterSubject(r.cluster, "drain"), func(data []byte) []byte {
 			var req bus.ClusterDrainRequest
 			if err := json.Unmarshal(data, &req); err != nil {

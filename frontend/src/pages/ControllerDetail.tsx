@@ -272,6 +272,7 @@ export default function ControllerDetail() {
   const { data: clusters } = useClusters();
   const core = coreOf(clusters);
   const isCore = core != null && cluster === core.name;
+  const isMember = core != null && cluster !== core.name;
   // The query parameter is the single source of truth for the active tab,
   // so a browser Back navigation changes the rendered tab. A user's click
   // pushes a history entry; a correction replaces one, so a bad link leaves
@@ -473,7 +474,7 @@ export default function ControllerDetail() {
 
       <VersionRollBanner versionStatus={ctrl.versionStatus} />
       <ReconcileBlockedBanner reconcileBlocked={ctrl.reconcileBlocked} />
-      <AttentionBanner attention={ctrl.attention} isCore={isCore} cluster={cluster} />
+      <AttentionBanner attention={ctrl.attention} />
       <PluginConflictBanner pluginConflict={ctrl.pluginConflict} />
       {ctrl.pendingRestart && (
         <PendingRestartBanner
@@ -557,7 +558,7 @@ export default function ControllerDetail() {
           cluster={cluster}
           namespace={namespace}
           name={name}
-          isCore={isCore}
+          isMember={isMember}
           events={events}
           activityReady={feed.readyState}
           viewer={viewer}
@@ -1138,8 +1139,8 @@ function BundleCard({ ctrl, canUpdate }: { ctrl: NonNullable<ReturnType<typeof u
   );
 }
 
-function DiagnosticsTab({ ctrl, cluster, namespace, name, isCore, events, activityReady, viewer }: {
-  ctrl: ControllerData; cluster: string; namespace: string; name: string; isCore: boolean;
+function DiagnosticsTab({ ctrl, cluster, namespace, name, isMember, events, activityReady, viewer }: {
+  ctrl: ControllerData; cluster: string; namespace: string; name: string; isMember: boolean;
   events: import("../types").ActivityEvent[]; activityReady: string; viewer: string;
 }) {
   // The stream query parameter holds the chip, so a link can open the Logs chip.
@@ -1156,7 +1157,7 @@ function DiagnosticsTab({ ctrl, cluster, namespace, name, isCore, events, activi
   const bootLogRef = useRef<HTMLDivElement>(null);
   // The banner link opens the Logs chip. It scrolls to the last failed boot
   // block when the block exists, and to the stream otherwise.
-  const showBootLog = isCore && jenkinsBootFailed(ctrl);
+  const showBootLog = jenkinsBootFailed(ctrl);
   useEffect(() => {
     if (chip === "Logs") (bootLogRef.current ?? streamRef.current)?.scrollIntoView?.({ block: "nearest" });
   }, [chip, showBootLog]);
@@ -1184,7 +1185,7 @@ function DiagnosticsTab({ ctrl, cluster, namespace, name, isCore, events, activi
           cluster={cluster}
           namespace={namespace}
           name={name}
-          isCore={isCore}
+          isMember={isMember}
           events={events}
           activityReady={activityReady}
           chip={chip}
@@ -1475,6 +1476,21 @@ interface LogEntry {
 // The logs endpoint sends bare LogEntry frames, unlike the {type, data}
 // wrapper of the activity stream. logEntryOf accepts both shapes. It
 // returns null for a frame with no string message.
+// LogStatus is the payload of a status frame of a log stream. The BFF sends one
+// when a member stream starts to fail, and one when it reads again.
+interface LogStatus {
+  container: string;
+  state: "error" | "ok";
+  message?: string;
+}
+
+// logStatusOf returns the status of a status frame, or null for any other frame.
+function logStatusOf(frame: unknown): LogStatus | null {
+  if (!frame || typeof frame !== "object" || !("type" in frame) || (frame as { type: unknown }).type !== "status") return null;
+  const data = (frame as unknown as { data: LogStatus | null }).data;
+  return data && typeof data.container === "string" ? data : null;
+}
+
 function logEntryOf(frame: unknown): LogEntry | null {
   const wrapped = frame && typeof frame === "object" && "data" in frame
     ? (frame as { data: unknown }).data
@@ -1502,15 +1518,18 @@ interface StreamEntry {
 }
 
 function ControllerStream({
-  cluster, namespace, name, isCore, events, activityReady, chip, onChipChange, firstTail,
+  cluster, namespace, name, isMember, events, activityReady, chip, onChipChange, firstTail,
 }: {
-  cluster: string; namespace: string; name: string; isCore: boolean;
+  cluster: string; namespace: string; name: string; isMember: boolean;
   events: import("../types").ActivityEvent[]; activityReady: string;
   chip: string; onChipChange: (chip: string) => void;
   /** Lines the first read of each container shows. Absent uses the server default. */
   firstTail?: number;
 }) {
   const [lines, setLines] = useState<LogEntry[]>([]);
+  // memberError holds the failure text of each container that a member stream
+  // cannot read. A container with a successful read has no entry.
+  const [memberError, setMemberError] = useState<Record<string, string>>({});
 
   // The queue keeps every log frame until the drain effect below appends it.
   // The stream never reads lastEvent, because lastEvent drops all but the
@@ -1518,11 +1537,9 @@ function ControllerStream({
   const { onEvent: onLogEvent, drain: drainLogs, tick: logTick } = useFrameQueue<LogEntry>();
 
   const { readyState, error: streamError } = useEventStream<LogEntry>(
-    isCore
-      ? `${BFF_BASE}/clusters/${encodeURIComponent(cluster)}/controllers/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/logs?follow=true${firstTail ? `&tail=${firstTail}` : ""}`
-      : null,
-    isCore ? `controller:${cluster}/${namespace}/${name}` : null,
-    [],
+    `${BFF_BASE}/clusters/${encodeURIComponent(cluster)}/controllers/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/logs?follow=true${firstTail ? `&tail=${firstTail}` : ""}`,
+    `controller:${cluster}/${namespace}/${name}`,
+    ["status"],
     { onEvent: onLogEvent },
   );
 
@@ -1532,9 +1549,25 @@ function ControllerStream({
     const frames = drainLogs();
     if (frames.length === 0) return;
     const incoming: LogEntry[] = [];
+    const statuses: LogStatus[] = [];
     for (const frame of frames) {
+      const status = logStatusOf(frame);
+      if (status) {
+        statuses.push(status);
+        continue;
+      }
       const entry = logEntryOf(frame);
       if (entry) incoming.push(entry);
+    }
+    if (statuses.length > 0) {
+      setMemberError((prev) => {
+        const next = { ...prev };
+        for (const st of statuses) {
+          if (st.state === "error") next[st.container] = st.message ?? "the log cannot be read";
+          else delete next[st.container];
+        }
+        return next;
+      });
     }
     if (incoming.length === 0) return;
     setLines((prev) => {
@@ -1605,6 +1638,7 @@ function ControllerStream({
   // With the "Logs" chip selected the feed shows only log lines, so liveness
   // should reflect the log SSE connection alone; a healthy activity stream
   // must not make a dead/stale log feed claim "live".
+  const memberFailure = Object.values(memberError)[0];
   const live = chip === "Logs" ? logLive : (logLive || activityReady === "open");
 
   return (
@@ -1612,13 +1646,11 @@ function ControllerStream({
       <div className={styles.bar}>
         <h4>Stream</h4>
         {STREAM_CHIPS.map((c) => {
-          const disabled = c === "Logs" && !isCore;
           return (
             <button
               key={c}
               className={`${styles.fchip} ${chip === c ? styles.fchipOn : ""}`}
               aria-pressed={chip === c}
-              disabled={disabled}
               onClick={() => onChipChange(c)}
             >
               {c}
@@ -1627,15 +1659,18 @@ function ControllerStream({
         })}
         <span className={styles.liveInd}>
           <span className={styles.lamp} />
-          {chip === "Logs" && !isCore ? "logs unavailable" : live ? "live" : "connecting…"}
+          {memberFailure ? "unavailable" : live ? "live" : "connecting…"}
         </span>
       </div>
-      {!isCore && (
-        <div className={styles.coreOnlyNote}>
-          Logs are served only for controllers on the core cluster
+      {isMember && chip === "Logs" && (
+        <div className={styles.memberLogNote}>
+          Cluster {cluster} is a member cluster. The stream reads its log every 10 seconds.
         </div>
       )}
       <div className={styles.feed}>
+        {memberFailure && (
+          <div className={styles.mutedRow} role="alert">{memberFailure}</div>
+        )}
         {streamError && (
           <div className={styles.mutedRow}>log stream reconnecting…</div>
         )}
@@ -2375,10 +2410,8 @@ const ATTENTION_HINT: Partial<Record<ControllerAttentionKind, string>> = {
 };
 
 // BootFailedBanner shows the failure line of the last boot, when the operator
-// found one, and links to the Jenkins log on the core cluster. On a member
-// cluster the dashboard cannot read the log, so the banner names the kubectl
-// command instead.
-function BootFailedBanner({ attention, isCore, cluster }: { attention: ControllerAttention; isCore: boolean; cluster: string }) {
+// found one, and links to the Jenkins log. The log is served on every cluster.
+function BootFailedBanner({ attention }: { attention: ControllerAttention }) {
   const { cause, state } = splitBootMessage(attention.message);
   return (
     <div className={styles.versionBannerBlocked} role="alert">
@@ -2392,11 +2425,7 @@ function BootFailedBanner({ attention, isCore, cluster }: { attention: Controlle
           </>
         )}
         {state && <div className={styles.pendingMeta}>{state}</div>}
-        {isCore ? (
-          <Link to={{ search: "?tab=diagnostics&stream=logs" }} className={styles.bannerLink}>Open the Jenkins log →</Link>
-        ) : (
-          <div className={styles.pendingMeta}>On cluster {cluster}, read the log with kubectl logs --previous on the jenkins container.</div>
-        )}
+        <Link to={{ search: "?tab=diagnostics&stream=logs" }} className={styles.bannerLink}>Open the Jenkins log →</Link>
         <details>
           <summary>How to fix</summary>
           <div>{ATTENTION_HINT.bootFailed}</div>
@@ -2407,9 +2436,9 @@ function BootFailedBanner({ attention, isCore, cluster }: { attention: Controlle
   );
 }
 
-export function AttentionBanner({ attention, isCore, cluster }: { attention?: ControllerAttention; isCore: boolean; cluster: string }) {
+export function AttentionBanner({ attention }: { attention?: ControllerAttention }) {
   if (!attention || !(attention.kind in ATTENTION_HINT)) return null;
-  if (attention.kind === "bootFailed") return <BootFailedBanner attention={attention} isCore={isCore} cluster={cluster} />;
+  if (attention.kind === "bootFailed") return <BootFailedBanner attention={attention} />;
   return (
     <div className={styles.versionBannerBlocked} role="alert">
       <span className={styles.pendingIcon}>⚠</span>

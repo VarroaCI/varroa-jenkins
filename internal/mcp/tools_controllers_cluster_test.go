@@ -25,6 +25,8 @@ type controllerBrood struct {
 	local  *crdstore.Fake
 	member *crdstore.Fake
 	calls  []string
+	// logReq is the last controllers.logs request that ControllerLog received.
+	logReq bus.ControllersLogsRequest
 }
 
 func (b *controllerBrood) LocalCluster() string { return "core" }
@@ -78,6 +80,16 @@ func (b *controllerBrood) Get(ctx context.Context, cluster, ns, name string) (*v
 	return crdstore.Get[v1alpha1.Controller](ctx, store, name, ns)
 }
 
+// ControllerLog answers member-b with one line. Any other cluster is unreachable.
+func (b *controllerBrood) ControllerLog(_ context.Context, cluster string, req bus.ControllersLogsRequest) (*bus.ControllersLogsResponse, error) {
+	b.calls = append(b.calls, "logs "+cluster)
+	b.logReq = req
+	if cluster != "member-b" {
+		return nil, &api.ErrClusterUnreachable{Cluster: cluster, Err: errors.New("no responders")}
+	}
+	return &bus.ControllersLogsResponse{Log: []byte("2026-12-04T05:00:00Z member line\n")}, nil
+}
+
 func (b *controllerBrood) Delete(ctx context.Context, cluster, ns, name string) error {
 	b.calls = append(b.calls, "delete "+cluster)
 	store, err := b.on(cluster)
@@ -100,6 +112,7 @@ func controllerToolCalls() map[string]map[string]any {
 	return map[string]map[string]any{
 		"list_controllers":     {"namespace": "ns"},
 		"get_controller":       {"namespace": "ns", "name": "hibernated"},
+		"get_controller_logs":  {"namespace": "ns", "name": "hibernated"},
 		"create_controller":    {"namespace": "ns", "name": "new-one"},
 		"update_controller":    {"namespace": "ns", "name": "hibernated", "version": "2.516.3"},
 		"delete_controller":    {"namespace": "ns", "name": "hibernated"},
@@ -185,6 +198,40 @@ func TestGetController_MemberClusterReadsTheMember(t *testing.T) {
 	}
 	if len(b.calls) != 1 || b.calls[0] != "get member-b" {
 		t.Errorf("brood calls = %v, want one get on member-b", b.calls)
+	}
+}
+
+// A log read with a member cluster goes through that member's operator.
+func TestGetControllerLogs_MemberClusterReadsTheMember(t *testing.T) {
+	deps := adminDeps()
+	b := withControllerBrood(deps)
+	tr := callWithClaims(t, deps, mcpAdminClaims, "get_controller_logs", map[string]any{
+		"namespace": "ns", "name": "remote", "cluster": "member-b",
+	})
+	if tr.IsError {
+		t.Fatalf("tool errored: %s", toolText(tr))
+	}
+	if got := toolText(tr); got != "member line\n" {
+		t.Errorf("text = %q, want %q", got, "member line\n")
+	}
+	if len(b.calls) != 1 || b.calls[0] != "logs member-b" {
+		t.Errorf("brood calls = %v, want one logs call on member-b", b.calls)
+	}
+}
+
+// previous reads the previous jenkins instance of a member controller.
+func TestGetControllerLogs_PreviousReadsThePreviousInstance(t *testing.T) {
+	deps := adminDeps()
+	b := withControllerBrood(deps)
+	tr := callWithClaims(t, deps, mcpAdminClaims, "get_controller_logs", map[string]any{
+		"namespace": "ns", "name": "remote", "cluster": "member-b", "previous": true, "tailLines": 40,
+	})
+	if tr.IsError {
+		t.Fatalf("tool errored: %s", toolText(tr))
+	}
+	want := bus.ControllersLogsRequest{Namespace: "ns", Name: "remote", Container: "jenkins", Tail: 40, Previous: true}
+	if b.logReq != want {
+		t.Errorf("request = %+v, want %+v", b.logReq, want)
 	}
 }
 
