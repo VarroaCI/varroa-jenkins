@@ -1021,7 +1021,7 @@ func (s *Server) handleControllersFiltered(w http.ResponseWriter, r *http.Reques
 		s.deps.Logger.Error("list all controllers failed", "error", err)
 	}
 	for _, c := range cc {
-		if s.deps.Authorizer != nil && s.deps.Authorizer.CanReadController(claims, c.CR.Namespace, c.CR.Name) {
+		if s.deps.Authorizer != nil && s.deps.Authorizer.CanReadController(claims, rbac.ObjectTarget(c.CR)) {
 			allControllers = append(allControllers, c.CR)
 			clusterLabels = append(clusterLabels, c.Cluster)
 		}
@@ -1107,7 +1107,7 @@ func (s *Server) handleControllerDetail(w http.ResponseWriter, r *http.Request, 
 	}
 
 	claims := auth.ClaimsFromContext(r.Context())
-	if !s.deps.Authorizer.CanReadController(claims, namespace, name) {
+	if !s.deps.Authorizer.CanReadController(claims, s.deps.ControllerTarget(r.Context(), cluster, namespace, name)) {
 		s.writeJSONError(w, http.StatusForbidden, "forbidden")
 		return
 	}
@@ -1279,7 +1279,7 @@ func (s *Server) handleControllerYAML(w http.ResponseWriter, r *http.Request, cl
 	}
 
 	claims := auth.ClaimsFromContext(r.Context())
-	if s.deps.Authorizer == nil || !s.deps.Authorizer.CanReadController(claims, namespace, name) {
+	if s.deps.Authorizer == nil || !s.deps.Authorizer.CanReadController(claims, s.deps.ControllerTarget(r.Context(), cluster, namespace, name)) {
 		s.writeJSONError(w, http.StatusForbidden, "forbidden")
 		return
 	}
@@ -1414,7 +1414,7 @@ func (s *Server) handleControllerLogs(w http.ResponseWriter, r *http.Request, cl
 		return
 	}
 	claims := auth.ClaimsFromContext(r.Context())
-	if s.deps.Authorizer == nil || !s.deps.Authorizer.CanReadController(claims, namespace, name) {
+	if s.deps.Authorizer == nil || !s.deps.Authorizer.CanReadController(claims, s.deps.ControllerTarget(r.Context(), cluster, namespace, name)) {
 		s.writeJSONError(w, http.StatusForbidden, "forbidden")
 		return
 	}
@@ -1772,7 +1772,7 @@ func (s *Server) handleReconcile(w http.ResponseWriter, r *http.Request, cluster
 		return
 	}
 	claims := auth.ClaimsFromContext(r.Context())
-	if !s.deps.Authorizer.CanApproveRestart(claims, namespace, name) {
+	if !s.deps.Authorizer.CanApproveRestart(claims, s.deps.ControllerTarget(r.Context(), cluster, namespace, name)) {
 		s.writeJSONError(w, http.StatusForbidden, "forbidden")
 		return
 	}
@@ -1786,6 +1786,7 @@ func (s *Server) handleReconcile(w http.ResponseWriter, r *http.Request, cluster
 	if ActorFrom(claims) != "" {
 		s.notifyActivity(activity.Event{
 			Type:       "reconcile.triggered",
+			Cluster:    cluster,
 			Source:     "operator",
 			Actor:      ActorFrom(claims),
 			Controller: name,
@@ -1823,7 +1824,7 @@ func (s *Server) handleApproveRestart(w http.ResponseWriter, r *http.Request, cl
 	}
 
 	claims := auth.ClaimsFromContext(r.Context())
-	if !s.deps.Authorizer.CanApproveRestart(claims, namespace, name) {
+	if !s.deps.Authorizer.CanApproveRestart(claims, s.deps.ControllerTarget(r.Context(), cluster, namespace, name)) {
 		s.writeJSONError(w, http.StatusForbidden, "forbidden")
 		return
 	}
@@ -1848,6 +1849,7 @@ func (s *Server) handleApproveRestart(w http.ResponseWriter, r *http.Request, cl
 	if ActorFrom(claims) != "" {
 		s.notifyActivity(activity.Event{
 			Type:       "restart.approved",
+			Cluster:    cluster,
 			Source:     "user",
 			Actor:      ActorFrom(claims),
 			Controller: name,
@@ -1884,7 +1886,7 @@ func (s *Server) handleApproveDeletion(w http.ResponseWriter, r *http.Request, c
 	}
 
 	claims := auth.ClaimsFromContext(r.Context())
-	if !s.deps.Authorizer.CanApproveDeletion(claims, namespace, name) {
+	if !s.deps.Authorizer.CanApproveDeletion(claims, s.deps.ControllerTarget(r.Context(), cluster, namespace, name)) {
 		s.writeJSONError(w, http.StatusForbidden, "forbidden")
 		return
 	}
@@ -1904,6 +1906,7 @@ func (s *Server) handleApproveDeletion(w http.ResponseWriter, r *http.Request, c
 	if ActorFrom(claims) != "" {
 		s.notifyActivity(activity.Event{
 			Type:       "deletion.approved",
+			Cluster:    cluster,
 			Source:     "user",
 			Actor:      ActorFrom(claims),
 			Controller: name,
@@ -1972,7 +1975,7 @@ func (s *Server) handleBreakGlass(w http.ResponseWriter, r *http.Request, cluste
 	}
 
 	claims := auth.ClaimsFromContext(r.Context())
-	if s.deps.Authorizer == nil || !s.deps.Authorizer.CanBreakGlass(claims, ns, name) {
+	if s.deps.Authorizer == nil || !s.deps.Authorizer.CanBreakGlass(claims, s.deps.ControllerTarget(r.Context(), cluster, ns, name)) {
 		s.writeJSONError(w, http.StatusForbidden, "forbidden")
 		return
 	}
@@ -2073,7 +2076,7 @@ func (s *Server) handleReprovision(w http.ResponseWriter, r *http.Request, clust
 		return
 	}
 	claims := auth.ClaimsFromContext(r.Context())
-	if !s.deps.Authorizer.CanManageController(claims, ns, name) {
+	if !s.deps.Authorizer.CanManageController(claims, s.deps.ControllerTarget(r.Context(), cluster, ns, name)) {
 		s.writeJSONError(w, http.StatusForbidden, "forbidden")
 		return
 	}
@@ -2092,6 +2095,7 @@ func (s *Server) handleReprovision(w http.ResponseWriter, r *http.Request, clust
 	if ActorFrom(claims) != "" {
 		s.notifyActivity(activity.Event{
 			Type:       "controller.reprovisioned",
+			Cluster:    cluster,
 			Source:     "user",
 			Actor:      ActorFrom(claims),
 			Controller: name,
@@ -2112,7 +2116,7 @@ func (s *Server) handleRestartController(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	claims := auth.ClaimsFromContext(r.Context())
-	if !s.deps.Authorizer.CanManageController(claims, ns, name) {
+	if !s.deps.Authorizer.CanManageController(claims, s.deps.ControllerTarget(r.Context(), cluster, ns, name)) {
 		s.writeJSONError(w, http.StatusForbidden, "forbidden")
 		return
 	}
@@ -2147,7 +2151,7 @@ func (s *Server) handleHibernate(w http.ResponseWriter, r *http.Request, cluster
 		return
 	}
 	claims := auth.ClaimsFromContext(r.Context())
-	if s.deps.Authorizer == nil || !s.deps.Authorizer.CanManageController(claims, ns, name) {
+	if s.deps.Authorizer == nil || !s.deps.Authorizer.CanManageController(claims, s.deps.ControllerTarget(r.Context(), cluster, ns, name)) {
 		s.writeJSONError(w, http.StatusForbidden, "forbidden")
 		return
 	}
@@ -2182,7 +2186,7 @@ func (s *Server) handleWake(w http.ResponseWriter, r *http.Request, cluster, ns,
 		return
 	}
 	claims := auth.ClaimsFromContext(r.Context())
-	if s.deps.Authorizer == nil || !s.deps.Authorizer.CanManageController(claims, ns, name) {
+	if s.deps.Authorizer == nil || !s.deps.Authorizer.CanManageController(claims, s.deps.ControllerTarget(r.Context(), cluster, ns, name)) {
 		s.writeJSONError(w, http.StatusForbidden, "forbidden")
 		return
 	}
@@ -2313,7 +2317,7 @@ func (s *Server) Search(ctx context.Context, claims *auth.Claims, rawQuery, name
 	namespaces := make(map[string]SearchResult)
 	for _, row := range controllers {
 		c := row.CR
-		if c == nil || !s.deps.Authorizer.CanReadController(claims, c.Namespace, c.Name) {
+		if c == nil || !s.deps.Authorizer.CanReadController(claims, rbac.ObjectTarget(c)) {
 			continue
 		}
 		if searchMatch(q, c.Name, c.Namespace, row.Cluster, "") {
@@ -2537,7 +2541,7 @@ func (s *Server) searchRecords(ctx context.Context, claims *auth.Claims, q, name
 		out = append(out, SearchResult{Type: "run", Cluster: run.Cluster, Namespace: run.Namespace, Name: run.JobPath, Description: runSearchDescription(run), Link: searchRunLink(runRef.TenantName, run.JobPath, run.RunID)})
 	}
 	for _, e := range found.Activity {
-		if !s.deps.Authorizer.CanReadActivityEvent(claims, e) {
+		if !s.deps.Authorizer.CanReadActivityEvent(claims, e, s.deps.ActivityLocalCluster()) {
 			continue
 		}
 		out = append(out, SearchResult{Type: "activity", Cluster: e.Cluster, Namespace: e.Namespace, Name: e.Message, Description: e.Type, Link: searchActivityLink(e)})
@@ -2680,7 +2684,9 @@ func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 	}
 	claims := auth.ClaimsFromContext(r.Context())
 	query.Scope = activity.ScopeFromPermissions(s.deps.Authorizer.EffectivePermissions(claims), s.deps.Authorizer.CanReadGlobalActivity(claims))
-	query.Authorize = func(e activity.Event) bool { return s.deps.Authorizer.CanReadActivityEvent(claims, e) }
+	query.Authorize = func(e activity.Event) bool {
+		return s.deps.Authorizer.CanReadActivityEvent(claims, e, s.deps.ActivityLocalCluster())
+	}
 	page, err := s.deps.Backfill.Query(r.Context(), query)
 	if err != nil {
 		if errors.Is(err, activity.ErrInvalidCursor) {
@@ -2880,7 +2886,7 @@ func (s *Server) isAuthorizedActivityEvent(claims *auth.Claims, authz *Authorize
 	if authz == nil {
 		return false
 	}
-	return authz.CanReadActivityEvent(claims, e)
+	return authz.CanReadActivityEvent(claims, e, s.deps.ActivityLocalCluster())
 }
 
 // ---------------------------------------------------------------------------
@@ -3120,7 +3126,7 @@ func (s *Server) handleDeleteController(w http.ResponseWriter, r *http.Request, 
 	ctx := r.Context()
 
 	claims := auth.ClaimsFromContext(r.Context())
-	if !s.deps.Authorizer.CanDeleteController(claims, namespace, name) {
+	if !s.deps.Authorizer.CanDeleteController(claims, s.deps.ControllerTarget(r.Context(), cluster, namespace, name)) {
 		s.writeJSONError(w, http.StatusForbidden, "forbidden")
 		return
 	}
@@ -3177,8 +3183,9 @@ func (s *Server) handleUpdateController(w http.ResponseWriter, r *http.Request, 
 	// only authorizes patches limited to spec.powerState / spec.ingressSpec, so
 	// an operator with manage-but-not-update cannot rewrite version, resources,
 	// bundles, etc. via this generic endpoint.
-	if !s.deps.Authorizer.CanUpdateController(claims, namespace, name) {
-		if !s.deps.Authorizer.CanManageController(claims, namespace, name) || !patchWithinManageScope(patch) {
+	target := s.deps.ControllerTarget(r.Context(), cluster, namespace, name)
+	if !s.deps.Authorizer.CanUpdateController(claims, target) {
+		if !s.deps.Authorizer.CanManageController(claims, target) || !patchWithinManageScope(patch) {
 			s.writeJSONError(w, http.StatusForbidden, "forbidden")
 			return
 		}
@@ -3756,7 +3763,7 @@ func (s *Server) handleControllerDiff(w http.ResponseWriter, r *http.Request, cl
 		return
 	}
 	claims := auth.ClaimsFromContext(r.Context())
-	if s.deps.Authorizer == nil || !s.deps.Authorizer.CanReadController(claims, namespace, name) {
+	if s.deps.Authorizer == nil || !s.deps.Authorizer.CanReadController(claims, s.deps.ControllerTarget(r.Context(), cluster, namespace, name)) {
 		s.writeJSONError(w, http.StatusForbidden, "forbidden")
 		return
 	}
@@ -3981,7 +3988,7 @@ func (s *Server) handlePreviewController(w http.ResponseWriter, r *http.Request,
 	// A transient/non-NotFound lookup error above already returns 500 rather
 	// than falling through here, so crExists=false only ever means "confirmed
 	// absent".
-	authorized := s.deps.Authorizer != nil && s.deps.Authorizer.CanUpdateController(claims, namespace, name)
+	authorized := s.deps.Authorizer != nil && s.deps.Authorizer.CanUpdateController(claims, s.deps.ControllerTarget(r.Context(), cluster, namespace, name))
 	if !authorized && !crExists && s.deps.Authorizer != nil {
 		authorized = s.deps.Authorizer.CanCreateController(claims, namespace, name)
 	}

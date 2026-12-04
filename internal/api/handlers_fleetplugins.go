@@ -173,7 +173,7 @@ func (s *Server) fleetFanOut(ctx context.Context, p *fleetPluginParams) *fleetFa
 	var localKeys []types.NamespacedName
 	localKeySet := make(map[types.NamespacedName]enriched)
 	for _, row := range localRows {
-		if !s.deps.Authorizer.CanReadController(p.claims, row.ns, row.name) {
+		if !s.deps.Authorizer.CanReadController(p.claims, s.deps.Authorizer.LocalTarget(row.ns, row.name)) {
 			continue
 		}
 		key := types.NamespacedName{Namespace: row.ns, Name: row.name}

@@ -51,6 +51,18 @@ func NewTestResolverWithRoles(roles []*v1alpha1.VarroaRole, bindings []*v1alpha1
 	return r
 }
 
+// NewTestResolverWithControllers is NewTestResolverWithRoles with
+// controllers in the controller informer, the resolver's own cluster.
+func NewTestResolverWithControllers(roles []*v1alpha1.VarroaRole, bindings []*v1alpha1.VarroaRoleBinding, controllers []*v1alpha1.Controller) *Resolver {
+	r := NewTestResolverWithRoles(roles, bindings)
+	idx := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{})
+	for _, c := range controllers {
+		_ = idx.Add(c)
+	}
+	r.controllerLister = cache.NewGenericLister(idx, schema.GroupResource{Group: "varroa.dev", Resource: "controllers"})
+	return r
+}
+
 // NewTestResolverWithJenkins creates a Resolver seeded with the given JenkinsRoles
 // and JenkinsRoleBindings, for tests that need human-admin presence or other
 // JenkinsRoleAssignment behavior.

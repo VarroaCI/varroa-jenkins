@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/varroaci/varroa-jenkins/internal/auth"
+	"github.com/varroaci/varroa-jenkins/internal/rbac"
 	"github.com/varroaci/varroa-jenkins/internal/recordstore"
 )
 
@@ -60,8 +61,12 @@ func (s *Server) handleStreamTicket(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(scope, "controller:"):
 		parts := strings.Split(strings.TrimPrefix(scope, "controller:"), "/")
 		// len==3 guaranteed by validStreamScope; parts = [cluster, ns, name].
-		// cluster is not passed — CanReadController is cluster-agnostic.
-		if !s.deps.Authorizer.CanReadController(claims, parts[1], parts[2]) {
+		cluster, err := ResolveCluster(r.Context(), s.deps.Brood, parts[0])
+		if err != nil {
+			s.writeClusterRefusal(w, err)
+			return
+		}
+		if !s.deps.Authorizer.CanReadController(claims, s.deps.ControllerTarget(r.Context(), cluster, parts[1], parts[2])) {
 			s.writeJSONError(w, http.StatusForbidden, "forbidden")
 			return
 		}
@@ -70,7 +75,7 @@ func (s *Server) handleStreamTicket(w http.ResponseWriter, r *http.Request) {
 		// Mirrors handleBroodStreamWithPoll's own gate exactly:
 		// namespace-level CanReadController with an empty name, since a
 		// BroodOperation name is not a Controller name.
-		if !s.deps.Authorizer.CanReadController(claims, ns, "") {
+		if !s.deps.Authorizer.CanReadController(claims, rbac.NamespaceTarget(ns)) {
 			s.writeJSONError(w, http.StatusForbidden, "forbidden")
 			return
 		}

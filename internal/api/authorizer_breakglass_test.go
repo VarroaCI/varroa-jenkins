@@ -79,7 +79,7 @@ func TestCanBreakGlass_BuiltinRoles(t *testing.T) {
 			a := NewAuthorizer(testResolver([]*v1alpha1.VarroaRole{tc.role}, bindings), false)
 			claims := &auth.Claims{Subject: "user-a"}
 
-			got := a.CanBreakGlass(claims, "team-a", "c1")
+			got := a.CanBreakGlass(claims, a.LocalTarget("team-a", "c1"))
 			if got != tc.want {
 				t.Errorf("CanBreakGlass(%s) = %v, want %v", tc.name, got, tc.want)
 			}
@@ -91,7 +91,7 @@ func TestCanBreakGlass_BuiltinRoles(t *testing.T) {
 // an unauthenticated caller is denied regardless of defaultRead.
 func TestCanBreakGlass_NilClaims(t *testing.T) {
 	a := NewAuthorizer(testResolver(nil, nil), true)
-	if a.CanBreakGlass(nil, "team-a", "c1") {
+	if a.CanBreakGlass(nil, a.LocalTarget("team-a", "c1")) {
 		t.Error("nil claims must be denied CanBreakGlass")
 	}
 }
@@ -128,13 +128,13 @@ func TestCanBreakGlass_IndependentOfApproveVerbs(t *testing.T) {
 		a := NewAuthorizer(testResolver([]*v1alpha1.VarroaRole{approveOnlyRole}, bindings), false)
 		claims := &auth.Claims{Subject: "user-a"}
 
-		if !a.CanApproveRestart(claims, "team-a", "c1") {
+		if !a.CanApproveRestart(claims, a.LocalTarget("team-a", "c1")) {
 			t.Error("approve-only role must still be allowed CanApproveRestart")
 		}
-		if !a.CanApproveDeletion(claims, "team-a", "c1") {
+		if !a.CanApproveDeletion(claims, a.LocalTarget("team-a", "c1")) {
 			t.Error("approve-only role must still be allowed CanApproveDeletion")
 		}
-		if a.CanBreakGlass(claims, "team-a", "c1") {
+		if a.CanBreakGlass(claims, a.LocalTarget("team-a", "c1")) {
 			t.Error("approve-restart and approve-deletion must NOT grant CanBreakGlass")
 		}
 	})
@@ -150,13 +150,13 @@ func TestCanBreakGlass_IndependentOfApproveVerbs(t *testing.T) {
 		a := NewAuthorizer(testResolver([]*v1alpha1.VarroaRole{breakGlassOnlyRole}, bindings), false)
 		claims := &auth.Claims{Subject: "user-b"}
 
-		if !a.CanBreakGlass(claims, "team-a", "c1") {
+		if !a.CanBreakGlass(claims, a.LocalTarget("team-a", "c1")) {
 			t.Error("break-glass-only role must still be allowed CanBreakGlass")
 		}
-		if a.CanApproveRestart(claims, "team-a", "c1") {
+		if a.CanApproveRestart(claims, a.LocalTarget("team-a", "c1")) {
 			t.Error("break-glass must NOT grant CanApproveRestart")
 		}
-		if a.CanApproveDeletion(claims, "team-a", "c1") {
+		if a.CanApproveDeletion(claims, a.LocalTarget("team-a", "c1")) {
 			t.Error("break-glass must NOT grant CanApproveDeletion")
 		}
 	})

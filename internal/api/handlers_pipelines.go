@@ -1636,7 +1636,7 @@ func (s *Server) buildTenantCell(ctx context.Context, claims *auth.Claims, ref T
 	// The hint grants nothing. It tells the card whether to render a
 	// link, and it decides no other field of this body.
 	if s.deps.Authorizer != nil {
-		body.CanOpenCell = s.deps.Authorizer.CanReadController(claims, ref.Namespace, ref.Controller)
+		body.CanOpenCell = s.deps.Authorizer.CanReadController(claims, rbac.ObjectTarget(cr))
 	}
 	body.Members = s.tenantCellMembers(ctx, claims, ref, tenant)
 	body.Warning = tenantWarning(tenant)

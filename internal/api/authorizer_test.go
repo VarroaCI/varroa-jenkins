@@ -110,7 +110,7 @@ func TestCanReadActivityEvent_ControllerAUserSeesAEvent(t *testing.T) {
 	claims := &auth.Claims{Subject: "user-a"}
 
 	e := activity.Event{Namespace: "ns-a", Controller: "ctrl-a"}
-	if !a.CanReadActivityEvent(claims, e) {
+	if !a.CanReadActivityEvent(claims, e, "") {
 		t.Error("expected caller to see controller A event (namespace-scoped on ns-a)")
 	}
 }
@@ -133,7 +133,7 @@ func TestCanReadActivityEvent_ControllerAUserDeniedBEvent(t *testing.T) {
 	claims := &auth.Claims{Subject: "user-a"}
 
 	e := activity.Event{Namespace: "ns-b", Controller: "ctrl-b"}
-	if a.CanReadActivityEvent(claims, e) {
+	if a.CanReadActivityEvent(claims, e, "") {
 		t.Error("expected caller to be denied controller B event")
 	}
 }
@@ -156,7 +156,7 @@ func TestCanReadActivityEvent_ControllerAUserDeniedGlobalEvent(t *testing.T) {
 	claims := &auth.Claims{Subject: "user-a"}
 
 	e := activity.Event{Namespace: "", Controller: ""} // global event
-	if a.CanReadActivityEvent(claims, e) {
+	if a.CanReadActivityEvent(claims, e, "") {
 		t.Error("expected controller-scoped-only caller to be denied global event")
 	}
 }
@@ -178,13 +178,13 @@ func TestCanReadActivityEvent_ClusterViewerSeesAllControllersAndGlobal(t *testin
 	a := NewAuthorizer(r, false)
 	claims := &auth.Claims{Subject: "cluster-viewer"}
 
-	if !a.CanReadActivityEvent(claims, activity.Event{Namespace: "ns-a", Controller: "ctrl-a"}) {
+	if !a.CanReadActivityEvent(claims, activity.Event{Namespace: "ns-a", Controller: "ctrl-a"}, "") {
 		t.Error("expected cluster viewer to see controller A event")
 	}
-	if !a.CanReadActivityEvent(claims, activity.Event{Namespace: "ns-b", Controller: "ctrl-b"}) {
+	if !a.CanReadActivityEvent(claims, activity.Event{Namespace: "ns-b", Controller: "ctrl-b"}, "") {
 		t.Error("expected cluster viewer to see controller B event")
 	}
-	if !a.CanReadActivityEvent(claims, activity.Event{Namespace: "", Controller: ""}) {
+	if !a.CanReadActivityEvent(claims, activity.Event{Namespace: "", Controller: ""}, "") {
 		t.Error("expected cluster viewer to see global event")
 	}
 }
@@ -205,10 +205,10 @@ func TestCanReadActivityEvent_AdminSeesEverything(t *testing.T) {
 	a := NewAuthorizer(r, false)
 	claims := &auth.Claims{Subject: "admin-user"}
 
-	if !a.CanReadActivityEvent(claims, activity.Event{Namespace: "ns-a", Controller: "ctrl-a"}) {
+	if !a.CanReadActivityEvent(claims, activity.Event{Namespace: "ns-a", Controller: "ctrl-a"}, "") {
 		t.Error("expected admin to see controller A event")
 	}
-	if !a.CanReadActivityEvent(claims, activity.Event{Namespace: "", Controller: ""}) {
+	if !a.CanReadActivityEvent(claims, activity.Event{Namespace: "", Controller: ""}, "") {
 		t.Error("expected admin to see global event")
 	}
 }
@@ -240,16 +240,16 @@ func TestCanReadActivityEvent_ControllerAndClusterCaps(t *testing.T) {
 	claims := &auth.Claims{Subject: "mixed-user"}
 
 	// Mixed user can read ns-a/ctrl-a via the namespace-scoped binding.
-	if !a.CanReadActivityEvent(claims, activity.Event{Namespace: "ns-a", Controller: "ctrl-a"}) {
+	if !a.CanReadActivityEvent(claims, activity.Event{Namespace: "ns-a", Controller: "ctrl-a"}, "") {
 		t.Error("expected mixed user to see controller A event (ns-scoped)")
 	}
 	// Global event visible via the cluster-wide binding (EffectiveClusterAPICapabilities).
-	if !a.CanReadActivityEvent(claims, activity.Event{Namespace: "", Controller: ""}) {
+	if !a.CanReadActivityEvent(claims, activity.Event{Namespace: "", Controller: ""}, "") {
 		t.Error("expected mixed user to see global event (cluster-wide)")
 	}
 	// Controller B also visible via the cluster-wide binding (EffectiveAPICapabilities
 	// with nil-scope binding matches any controller).
-	if !a.CanReadActivityEvent(claims, activity.Event{Namespace: "ns-b", Controller: "ctrl-b"}) {
+	if !a.CanReadActivityEvent(claims, activity.Event{Namespace: "ns-b", Controller: "ctrl-b"}, "") {
 		t.Error("expected mixed user to see controller B via cluster-wide binding")
 	}
 }
@@ -261,12 +261,12 @@ func TestCanReadActivityEvent_NilAuthorizerResolver(t *testing.T) {
 	// a nil resolver with nil claims (anonymous) falls through to
 	// defaultRead correctly.
 	a := NewAuthorizer(nil, false)
-	if a.CanReadActivityEvent(nil, activity.Event{Namespace: "ns-a", Controller: "ctrl-a"}) {
+	if a.CanReadActivityEvent(nil, activity.Event{Namespace: "ns-a", Controller: "ctrl-a"}, "") {
 		t.Error("expected nil-resolver with nil claims and no defaultRead to deny")
 	}
 
 	a2 := NewAuthorizer(nil, true)
-	if !a2.CanReadActivityEvent(nil, activity.Event{Namespace: "ns-a", Controller: "ctrl-a"}) {
+	if !a2.CanReadActivityEvent(nil, activity.Event{Namespace: "ns-a", Controller: "ctrl-a"}, "") {
 		t.Error("expected nil-resolver with nil claims and defaultRead to allow")
 	}
 }
@@ -824,10 +824,10 @@ func TestPerControllerGates_Unaffected(t *testing.T) {
 	a := NewAuthorizer(testResolver([]*v1alpha1.VarroaRole{ctrlRole}, bindings), false)
 	claims := &auth.Claims{Subject: "user-a"}
 
-	if !a.CanReadController(claims, "team-a", "c1") {
+	if !a.CanReadController(claims, a.LocalTarget("team-a", "c1")) {
 		t.Error("namespace-scoped viewer must be allowed CanReadController in bound namespace")
 	}
-	if a.CanReadController(claims, "team-b", "c1") {
+	if a.CanReadController(claims, a.LocalTarget("team-b", "c1")) {
 		t.Error("namespace-scoped viewer must be denied CanReadController outside bound namespace")
 	}
 }

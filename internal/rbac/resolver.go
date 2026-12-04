@@ -171,9 +171,16 @@ func NewResolver(
 	return r
 }
 
-// EffectiveAPICapabilities returns the union of apiRules from all bindings
-// whose subjects match the caller's JWT claims and whose scope covers
-// the given (namespace, controllerName).
+// EffectiveAPICapabilities is EffectiveControllerCapabilities for a
+// controller of the resolver's own cluster.
+func (r *Resolver) EffectiveAPICapabilities(claims *auth.Claims, namespace, controllerName string) APICapabilitySet {
+	return r.EffectiveControllerCapabilities(claims, r.LocalControllerTarget(namespace, controllerName))
+}
+
+// EffectiveControllerCapabilities returns the union of apiRules from all
+// bindings whose subjects match the caller's JWT claims and whose scope
+// covers target. A selector reads the labels of target only through
+// target.Labels.
 //
 // Algorithm:
 // 1. Build subject keys from claims: each group -> "Group:<name>", user -> "User:<sub>"
@@ -181,7 +188,7 @@ func NewResolver(
 // 3. For each matching binding, check scope coverage
 // 4. Look up the referenced VarroaRole and merge its apiRules
 // 5. If no bindings matched and defaultRead is true, grant controllers:read
-func (r *Resolver) EffectiveAPICapabilities(claims *auth.Claims, namespace, controllerName string) APICapabilitySet {
+func (r *Resolver) EffectiveControllerCapabilities(claims *auth.Claims, target ControllerTarget) APICapabilitySet {
 	caps := make(APICapabilitySet)
 
 	if claims == nil {
@@ -190,6 +197,10 @@ func (r *Resolver) EffectiveAPICapabilities(claims *auth.Claims, namespace, cont
 		}
 		return caps
 	}
+
+	// The labels are read at most once for this check, and only when a
+	// selector binding asks for them.
+	labelsOf := onceLabels(target.Labels)
 
 	// Build subject keys from the claims. Users come from the configured
 	// user claims (--oidc-user-claim, e.g. "sub,preferred_username"); groups
@@ -226,8 +237,8 @@ func (r *Resolver) EffectiveAPICapabilities(claims *auth.Claims, namespace, cont
 			// Check scope. When both namespace and controllerName are empty
 			// (e.g., /me/permissions introspection), skip scope filtering
 			// to return the user's full capability set.
-			if namespace != "" || controllerName != "" {
-				matches, err := r.scopeMatches(binding.Spec.Scope, namespace, controllerName)
+			if target.Namespace != "" || target.Name != "" {
+				matches, err := r.scopeMatches(binding.Spec.Scope, target.Namespace, target.Name, labelsOf)
 				if err != nil || !matches {
 					continue
 				}
@@ -989,7 +1000,7 @@ func (r *Resolver) JenkinsAssignments(controller *v1alpha1.Controller) ([]RoleAs
 			continue
 		}
 
-		matches, err := r.scopeMatches(binding.Spec.Scope, controller.Namespace, controller.Name)
+		matches, err := r.scopeMatches(binding.Spec.Scope, controller.Namespace, controller.Name, r.LocalControllerTarget(controller.Namespace, controller.Name).Labels)
 		if err != nil || !matches {
 			continue
 		}
@@ -1049,7 +1060,9 @@ func (r *Resolver) JenkinsAssignments(controller *v1alpha1.Controller) ([]RoleAs
 // nil scope = cluster-wide (always matches).
 // Non-nil: namespace must be in the allowlist (if non-empty) AND
 // the controller's labels must match the selector (if set).
-func (r *Resolver) scopeMatches(scope *v1alpha1.VarroaRoleBindingScope, namespace, controllerName string) (bool, error) {
+// The selector reads labels only through labelsOf. A nil labelsOf or an
+// error makes the selector miss.
+func (r *Resolver) scopeMatches(scope *v1alpha1.VarroaRoleBindingScope, namespace, controllerName string, labelsOf func() (map[string]string, error)) (bool, error) {
 	if scope == nil {
 		return true, nil
 	}
@@ -1089,15 +1102,14 @@ func (r *Resolver) scopeMatches(scope *v1alpha1.VarroaRoleBindingScope, namespac
 		if err != nil {
 			return false, fmt.Errorf("invalid controllerSelector: %w", err)
 		}
-		obj, err := r.controllerLister.ByNamespace(namespace).Get(controllerName)
-		if err != nil {
-			return false, fmt.Errorf("get controller %s/%s: %w", namespace, controllerName, err)
-		}
-		ctrl, ok := obj.(*v1alpha1.Controller)
-		if !ok {
+		if labelsOf == nil {
 			return false, nil
 		}
-		if !sel.Matches(labels.Set(ctrl.Labels)) {
+		ctrlLabels, err := labelsOf()
+		if err != nil {
+			return false, err
+		}
+		if !sel.Matches(labels.Set(ctrlLabels)) {
 			return false, nil
 		}
 	}
@@ -1368,7 +1380,7 @@ func (r *Resolver) collectFromVarroaRoleBindings(controller *v1alpha1.Controller
 		if !ok {
 			continue
 		}
-		matches, err := r.scopeMatches(binding.Spec.Scope, controller.Namespace, controller.Name)
+		matches, err := r.scopeMatches(binding.Spec.Scope, controller.Namespace, controller.Name, r.LocalControllerTarget(controller.Namespace, controller.Name).Labels)
 		if err != nil || !matches {
 			continue
 		}

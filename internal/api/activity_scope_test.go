@@ -128,7 +128,7 @@ func TestActivityScope_SupersetOfPredicate(t *testing.T) {
 			a := shape.authorizer()
 			scope := activity.ScopeFromPermissions(a.EffectivePermissions(shape.claims), a.CanReadGlobalActivity(shape.claims))
 
-			admitted := a.CanReadActivityEvent(shape.claims, shape.sampleEvent)
+			admitted := a.CanReadActivityEvent(shape.claims, shape.sampleEvent, "")
 			if shape.name == "no binding at all" && admitted {
 				t.Fatalf("test setup: expected no binding to deny the sample event")
 			}
@@ -140,7 +140,7 @@ func TestActivityScope_SupersetOfPredicate(t *testing.T) {
 			// shape's own sample: an unrelated event the predicate happens
 			// to admit must also pass Scope.Admits.
 			unrelated := activity.Event{Namespace: "unrelated-ns", Controller: "unrelated-ctrl"}
-			if a.CanReadActivityEvent(shape.claims, unrelated) && !scope.Admits(unrelated) {
+			if a.CanReadActivityEvent(shape.claims, unrelated, "") && !scope.Admits(unrelated) {
 				t.Fatalf("predicate admitted an unrelated event %+v but Scope %+v did not", unrelated, scope)
 			}
 		})
