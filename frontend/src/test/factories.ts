@@ -448,6 +448,7 @@ export function createAuthConfig(overrides?: Partial<AuthConfig>): AuthConfig {
   return {
     mode: "local",
     localAccounts: false,
+    cookieDomain: "",
     ...overrides,
   };
 }

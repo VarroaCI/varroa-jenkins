@@ -525,6 +525,9 @@ func (s *Server) handleHibernationRedirect(w http.ResponseWriter, r *http.Reques
 		TargetURL:                 ctrlURL,
 		HTTPStatus:                http.StatusOK,
 		RedirectOnNonWakeResponse: false,
+		Preference:                hibernation.PreferenceFromRequest(r),
+		Phase:                     string(cr.Status.Phase),
+		Label:                     endpointLabel(cr.Status.Endpoint),
 	})
 }
 
@@ -569,4 +572,11 @@ func isPathAllowlisted(path string) bool {
 		}
 	}
 	return false
+}
+
+// endpointLabel returns the endpoint without its scheme and trailing slash, for the wake page host line.
+func endpointLabel(endpoint string) string {
+	endpoint = strings.TrimPrefix(endpoint, "https://")
+	endpoint = strings.TrimPrefix(endpoint, "http://")
+	return strings.TrimRight(endpoint, "/")
 }

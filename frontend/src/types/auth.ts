@@ -61,4 +61,6 @@ export interface AuthConfig {
   mode: "oidc" | "local" | "ldap";
   /** True when declared local accounts sign in beside OIDC. */
   localAccounts: boolean;
+  /** Domain of the dashboard cookies. Empty when the cookies are host-only. */
+  cookieDomain: string;
 }

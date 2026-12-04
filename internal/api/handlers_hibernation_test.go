@@ -21,6 +21,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/bus"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
+	"github.com/varroaci/varroa-jenkins/internal/hibernation"
 )
 
 func TestHibernationRedirectUsesSharedInterstitial(t *testing.T) {
@@ -37,6 +38,7 @@ func TestHibernationRedirectUsesSharedInterstitial(t *testing.T) {
 	}
 	srv := NewServer(&Dependencies{Brood: newFakeBrood(client), Logger: slog.Default()})
 	req := httptest.NewRequest(http.MethodGet, "/hibernation/wake-token/clusters/core/ns/team-a/redirect/jenkins/job/example/", nil)
+	req.AddCookie(&http.Cookie{Name: hibernation.ThemeCookie, Value: "dark"})
 	rec := httptest.NewRecorder()
 
 	srv.HandleHibernationDispatch(rec, req)
@@ -50,6 +52,8 @@ func TestHibernationRedirectUsesSharedInterstitial(t *testing.T) {
 		`var targetURL = "https://jenkins.example.com/job/example/";`,
 		"var redirectOnNonWake = false;",
 		"d.varroaWake === true",
+		`data-theme="dark"`,
+		`<span class="host">jenkins.example.com</span>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("response body missing %q", want)

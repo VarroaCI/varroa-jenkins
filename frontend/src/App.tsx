@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, useLocation, useParams } from "react-rout
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { trace } from "@opentelemetry/api";
 import { ThemeProvider } from "./context/ThemeContext";
+import { useThemeCookieSync } from "./hooks/useThemeCookieSync";
 import { AuthProvider } from "./context/AuthContext";
 import { ProtectedRoute } from "./components/ProtectedRoute";
 import { ToastProvider } from "./components/Toast";
@@ -89,6 +90,11 @@ function CatalogComposerRoute() {
   return <ComposerProvider key={storageKey} storageKey={storageKey}><CatalogBrowser /></ComposerProvider>;
 }
 
+function ThemeCookieSync() {
+  useThemeCookieSync();
+  return null;
+}
+
 function useRouteChangeSpan() {
   const location = useLocation();
   const prevRoute = useRef<string | undefined>(undefined);
@@ -110,6 +116,7 @@ function AppRoutes() {
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
+        <ThemeCookieSync />
         <ToastProvider>
           <AuthProvider>
             <Routes>

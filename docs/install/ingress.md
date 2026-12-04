@@ -33,7 +33,7 @@ auth:
   cookieDomain: .example.com
 ```
 
-Use HTTPS. Set `auth.cookieDomain` to the shared parent domain when dashboard authentication must work on controller subdomains.
+Use HTTPS. Set `auth.cookieDomain` to the shared parent domain when dashboard authentication and the dashboard theme must work on controller subdomains.
 
 ## Set Controller Defaults
 
