@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { NavIcon } from "./NavIcon";
 import { usePermissions } from "../hooks/usePermissions";
-import { useNarrowViewport } from "../hooks/useNarrowViewport";
+import { AREA_STRIP_QUERY, useNarrowViewport } from "../hooks/useNarrowViewport";
 import { areaItemAllowed, type AreaNavItem } from "../lib/navAreas";
 import styles from "./AreaShell.module.css";
 
@@ -16,7 +16,7 @@ export function AreaShell({ items, title }: AreaShellProps) {
   const visible = items.filter((item) => areaItemAllowed(item, permissions));
   const navRef = useRef<HTMLElement>(null);
   const { pathname } = useLocation();
-  const narrow = useNarrowViewport();
+  const narrow = useNarrowViewport(AREA_STRIP_QUERY);
 
   // The narrow strip scrolls sideways. Center the active item so it stays visible.
   // Re-run when the viewport crosses the breakpoint, so a resize keeps it in view.

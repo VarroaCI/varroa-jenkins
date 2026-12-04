@@ -125,9 +125,9 @@
 }
 
 .btnPrimary {
-  border: 1px solid var(--accent);
-  background: var(--accent);
-  color: var(--surface);
+  border: 1px solid var(--accent-fill);
+  background: var(--accent-fill);
+  color: var(--on-accent);
 }
 
 .btnGhost {

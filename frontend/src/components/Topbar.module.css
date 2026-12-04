@@ -20,6 +20,9 @@
   font-size: 13px;
   color: var(--text-2);
   font-weight: 500;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
 }
 
 .crumbs b {
@@ -27,10 +30,17 @@
   font-weight: 600;
 }
 
+.crumbs > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .search {
   margin-left: 8px;
   flex: 1;
   max-width: 360px;
+  min-width: 96px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -54,6 +64,7 @@
   background: none;
   outline: none;
   flex: 1;
+  min-width: 0;
   font-size: 13px;
   color: var(--text);
   font-family: inherit;
@@ -103,6 +114,22 @@
   border-radius: 50%;
   background: var(--honey);
   border: 2px solid var(--surface);
+}
+
+/*
+ * From 640 px up to the docked width the sidebar still takes 64 or 248 px.
+ * The search keeps a 96 px floor, and the crumbs truncate after it.
+ * The placeholder names the shortcut, so the hint hides.
+ */
+@media (min-width: 640px) and (max-width: 1023.98px) {
+  .topbar {
+    padding: 0 14px;
+    gap: 10px;
+  }
+
+  .kbd {
+    display: none;
+  }
 }
 
 /*

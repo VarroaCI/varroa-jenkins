@@ -76,7 +76,8 @@
   overflow-y: auto;
 }
 
-@media (max-width: 639.98px) {
+/* Below the docked width the sub-nav is a strip above the content. AREA_STRIP_QUERY in src/hooks/useNarrowViewport.ts holds the same query. */
+@media (max-width: 1023.98px) {
   .shell {
     flex-direction: column;
   }

@@ -7,7 +7,8 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { createTestQueryClient } from "../test/render-utils";
 import { AreaShell } from "./AreaShell";
 import { SETTINGS_ITEMS, CATALOG_ITEMS } from "../lib/navAreas";
-import { NARROW_QUERY } from "../hooks/useNarrowViewport";
+import { AREA_STRIP_QUERY, NARROW_QUERY } from "../hooks/useNarrowViewport";
+import { DOCKED_QUERY } from "./assistant/drawerWidth";
 
 vi.mock("../hooks/usePermissions", async () => {
   const actual = await vi.importActual<typeof import("../hooks/usePermissions")>(
@@ -325,15 +326,34 @@ describe("AreaShell", () => {
   describe("narrow viewport", () => {
     afterEach(() => {
       vi.restoreAllMocks();
+      vi.unstubAllGlobals();
     });
 
-    it("collapses the sub-nav to a horizontal strip at the shell phone breakpoint", () => {
+    it("shows the sub-nav as a horizontal strip below the docked width", () => {
       const css = fs.readFileSync(path.join(__dirname, "AreaShell.module.css"), "utf8");
-      const start = css.indexOf(`@media ${NARROW_QUERY}`);
+      const start = css.indexOf(`@media ${AREA_STRIP_QUERY}`);
       expect(start).toBeGreaterThanOrEqual(0);
+      expect(css).not.toContain(`@media ${NARROW_QUERY}`);
       const narrow = css.slice(start);
       expect(narrow).toMatch(/\.shell\s*{[^}]*flex-direction:\s*column/);
       expect(narrow).toMatch(/\.subNav\s*{[^}]*overflow-x:\s*auto/);
+    });
+
+    it("ends the strip range where the assistant drawer docks", () => {
+      const px = (query: string) => Number(query.match(/([\d.]+)px/)?.[1]);
+      const docked = px(DOCKED_QUERY);
+      expect(px(AREA_STRIP_QUERY)).toBeCloseTo(docked - 0.02, 5);
+    });
+
+    it("reads the strip range for the scroll effect", () => {
+      const matchMedia = vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+      vi.stubGlobal("matchMedia", matchMedia);
+      vi.mocked(usePermissions).mockReturnValue(
+        createPermissionsFixture({ "*": { "*": true } }) as unknown as ReturnType<typeof usePermissions>,
+      );
+
+      renderAreaShell(SETTINGS_ITEMS, "Settings", "/access/users");
+      expect(matchMedia).toHaveBeenCalledWith(AREA_STRIP_QUERY);
     });
 
     it("scrolls the active item into view when the strip overflows", () => {

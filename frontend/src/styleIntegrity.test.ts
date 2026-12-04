@@ -325,6 +325,23 @@ describe("style integrity — accent text contrast", () => {
     });
   }
 
+  it("no rule fills with bare --accent and sets a text colour (use --accent-fill and --on-accent)", () => {
+    const fill = /(?<![\w-])background(?:-color)?:\s*var\(\s*--accent\s*\)/;
+    const textColor = /(?<![\w-])color:/;
+    const offenders: string[] = [];
+    const files = findFiles(srcDir, (n) => n.endsWith(".css"));
+    for (const file of files) {
+      if (file === tokensPath) continue;
+      const blocks = fs.readFileSync(file, "utf-8").split("}");
+      for (const block of blocks) {
+        if (fill.test(block) && textColor.test(block)) {
+          offenders.push(path.relative(srcDir, file).split(path.sep).join("/"));
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
   it("global.css gives a bare textarea the theme tokens", () => {
     const body = ruleBody(globalCss, ":where(textarea) {");
     expect(body).toContain("var(--text)");
