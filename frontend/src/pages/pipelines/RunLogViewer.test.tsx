@@ -361,7 +361,7 @@ describe("RunLogViewer", () => {
     rerender(
       <RunLogViewer runId="r1" runTerminal={false} logFinalized={false} frames={[stage, lineEvent(1, "built", "1")]} version={1} />,
     );
-    expect(screen.getAllByText("Build — IN_PROGRESS").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Build: IN_PROGRESS").length).toBeGreaterThan(0);
 
     rerender(
       <RunLogViewer
@@ -782,7 +782,7 @@ describe("RunLogViewer", () => {
         version={1}
       />,
     );
-    const header = screen.getByRole("button", { name: /Alpha — SUCCESS/ });
+    const header = screen.getByRole("button", { name: /Alpha: SUCCESS/ });
     expect(header.getAttribute("aria-expanded")).toBe("true");
     expect(document.getElementById("L1")).not.toBeNull();
 
@@ -857,7 +857,7 @@ describe("RunLogViewer", () => {
         version={1}
       />,
     );
-    const header = screen.getByRole("button", { name: /Alpha — SUCCESS/ });
+    const header = screen.getByRole("button", { name: /Alpha: SUCCESS/ });
     fireEvent.click(header);
     expect(document.getElementById("L1")).toBeNull();
 

@@ -133,7 +133,7 @@ function ComposedBundleEditInner({
     return (
       <div className={styles.page}>
         <Link to={`/catalog/bundles${clusterQuery(cluster)}`} className={styles.backLink}>
-          &larr; Back to Bundles
+          &larr; Back to bundles
         </Link>
         <div className={styles.errorBanner}>
           {error ? `Failed to load: ${error}` : "Bundle not found"}

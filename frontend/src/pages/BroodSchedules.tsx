@@ -61,7 +61,7 @@ export default function BroodSchedules() {
         <h1>Brood schedules</h1>
         <div className={styles.headerActions}>
           {canManage && <Button variant="primary" onClick={() => setShowCreate(true)}>Create schedule…</Button>}
-          <Button onClick={() => navigate("/controllers")}>Back to Controllers</Button>
+          <Button onClick={() => navigate("/controllers")}>Back to controllers</Button>
         </div>
       </header>
 

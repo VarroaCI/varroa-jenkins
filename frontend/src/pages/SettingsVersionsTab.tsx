@@ -352,7 +352,7 @@ export default function SettingsVersionsTab() {
                             <ul className={styles.preflightList}>
                               {failing.map((f) => (
                                 <li key={`${f.namespace}/${f.name}`} className={styles.preflightItem}>
-                                  {f.namespace}/{f.name} — {f.message}
+                                  {f.namespace}/{f.name}: {f.message}
                                 </li>
                               ))}
                             </ul>
@@ -381,7 +381,7 @@ export default function SettingsVersionsTab() {
           <ul>
             {history.map((c) => (
               <li key={c.metadata.name} className={styles.smallMuted}>
-                {lineFor(c)}: {c.spec.observedVersion} → {c.spec.resolveVersion} — {c.status.phase}
+                {lineFor(c)}: {c.spec.observedVersion} → {c.spec.resolveVersion}, {c.status.phase}
                 {c.status.promotedAt ? ` (${c.status.promotedAt})` : ""}
               </li>
             ))}

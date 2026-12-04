@@ -57,7 +57,7 @@ export default function CatalogItemDetail() {
     return (
       <div>
         <Link to={`/catalog${clusterQuery(cluster)}`} className={styles.backLink}>
-          &larr; Back to Catalog
+          &larr; Back to catalog
         </Link>
         <div className={styles.errorBanner}>Error: {error}</div>
       </div>
@@ -75,7 +75,7 @@ export default function CatalogItemDetail() {
   return (
     <div className={styles.page}>
       <Link to={`/catalog${clusterQuery(cluster)}`} className={styles.backLink}>
-        &larr; Back to Catalog
+        &larr; Back to catalog
       </Link>
 
       <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4 }}>
@@ -121,7 +121,7 @@ export default function CatalogItemDetail() {
           )}
           {status?.contentHash && (
             <>
-              <span className={styles.detailLabel}>Content Hash</span>
+              <span className={styles.detailLabel}>Content hash</span>
               <span className={styles.mono}>{status.contentHash.substring(0, 16)}...</span>
             </>
           )}

@@ -45,7 +45,7 @@ export default function ManagedJenkins() {
             <div className={styles.emptyMsg}>
               The Jenkins web UI is open to Jenkins administrators only. View jobs and runs under Pipelines.
             </div>
-            <Link to={pipelinesHref(ctrl.name)} data-testid="pipelines-link">Open Pipelines</Link>
+            <Link to={pipelinesHref(ctrl.name)} data-testid="pipelines-link">Open pipelines</Link>
             {canBreakGlass && (
               <div className={styles.muted} data-testid="breakglass-runbook">
                 <p>An administrator can open the Jenkins UI temporarily:</p>

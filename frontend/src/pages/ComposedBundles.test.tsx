@@ -116,7 +116,7 @@ describe("ComposedBundles", () => {
       expect(screen.getByText("Composed Bundles")).toBeInTheDocument();
     });
 
-    it("renders a table of bundles with Name, Items, Phase, Resolved Hash, Missing, Drifted", () => {
+    it("renders a table of bundles with Name, Items, Phase, Resolved hash, Missing, Drifted", () => {
       mockUseComposedBundles.mockReturnValue({
         data: {
           items: [

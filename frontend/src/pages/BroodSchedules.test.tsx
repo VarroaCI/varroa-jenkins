@@ -97,7 +97,7 @@ describe("BroodSchedules", () => {
     const user = userEvent.setup();
     mockList.mockResolvedValue({ items: [scheduleRow] });
     renderPage();
-    await user.click(await screen.findByText("Back to Controllers"));
+    await user.click(await screen.findByText("Back to controllers"));
     expect(mockNavigate).toHaveBeenCalledWith("/controllers");
     await user.click(screen.getByText("team-ns/my-sched"));
     expect(mockNavigate).toHaveBeenCalledWith("/brood-schedules/team-ns/my-sched");

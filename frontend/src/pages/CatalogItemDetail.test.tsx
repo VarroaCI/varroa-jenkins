@@ -96,7 +96,7 @@ describe("CatalogItemDetail", () => {
       renderPage();
 
       await waitFor(() => {
-        const backLink = screen.getByText(/Back to Catalog/);
+        const backLink = screen.getByText(/Back to catalog/);
         expect(backLink).toBeInTheDocument();
         expect(backLink.closest("a")).toHaveAttribute("href", "/catalog?cluster=core");
       });
@@ -230,7 +230,7 @@ describe("CatalogItemDetail", () => {
       renderPage();
 
       await waitFor(() => {
-        const backLink = screen.getByText(/Back to Catalog/);
+        const backLink = screen.getByText(/Back to catalog/);
         expect(backLink).toBeInTheDocument();
         expect(backLink.closest("a")).toHaveAttribute("href", "/catalog?cluster=core");
       });

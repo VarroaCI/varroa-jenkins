@@ -153,7 +153,7 @@ describe("ComposedBundleDetail", () => {
       renderWithProviders(<ComposedBundleDetail />);
 
       await waitFor(() => {
-        const backLink = screen.getByText(/Back to Bundles/);
+        const backLink = screen.getByText(/Back to bundles/);
         expect(backLink).toBeInTheDocument();
       });
     });
