@@ -1074,6 +1074,10 @@ func (f *fakeBrood) Update(ctx context.Context, cluster, ns, name string, patch 
 	existingJSON, _ := json.Marshal(existing)
 	var merged map[string]interface{}
 	json.Unmarshal(existingJSON, &merged)
+	if spec, ok := patchMap["spec"].(map[string]interface{}); ok && spec["version"] == contractPreflightFailVersion {
+		return nil, []bus.Check{{ID: "version", Status: "fail", Message: "unknown version"}}, nil,
+			&BroodError{Code: bus.CodeInvalid, Msg: "preflight failed"}
+	}
 	controller.MergeMap(merged, patchMap)
 	mergedJSON, _ := json.Marshal(merged)
 	var updated v1alpha1.Controller
@@ -1122,3 +1126,7 @@ func (f *fakeBrood) DiscoverNamespaces(ctx context.Context, cluster string) (*bu
 
 // contractTenantVersion is the stored resourceVersion of contract-put-tenant.
 const contractTenantVersion = "300"
+
+// contractPreflightFailVersion makes the fake operator fail the preflight of
+// a patch. The fake answers the refusal with the checks, as the operator does.
+const contractPreflightFailVersion = "contract-preflight-fail"

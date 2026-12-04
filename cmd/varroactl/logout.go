@@ -68,8 +68,7 @@ func runLogout(cmd *cobra.Command, args []string) error {
 		}
 		// 204 or 404 both treated as success
 		if r.HTTPResponse.StatusCode != 204 && r.HTTPResponse.StatusCode != 404 {
-			apiErr := client.DecodeError(r.HTTPResponse)
-			return fmt.Errorf("failed to revoke API key: %s", apiErr.Message)
+			return fmt.Errorf("failed to revoke API key: %w", errFromResponse(r.Body, r.HTTPResponse.StatusCode))
 		}
 	}
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -581,5 +582,115 @@ func TestAction_Power_InvalidState(t *testing.T) {
 	// Verify the error lists the allowed set
 	if !strings.Contains(err.Error(), "running") || !strings.Contains(err.Error(), "stopped") {
 		t.Errorf("expected error to list allowed states, got %v", err)
+	}
+}
+
+// captureStderrOf runs fn and returns what it wrote to stderr.
+func captureStderrOf(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stderr
+	os.Stderr = w
+	done := make(chan string, 1)
+	go func() {
+		b, _ := io.ReadAll(r)
+		done <- string(b)
+	}()
+	defer func() {
+		os.Stderr = old
+		_ = w.Close()
+		_ = r.Close()
+	}()
+	fn()
+	_ = w.Close()
+	return <-done
+}
+
+// TestAction_Preflight_RefusalWithoutChecksNamesServerText pins the server text
+// of a preflight refusal that carries no checks.
+func TestAction_Preflight_RefusalWithoutChecksNamesServerText(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		want   string
+	}{
+		{"draining", http.StatusConflict, `{"error":"cluster member-b is draining"}`, "error from server (409): cluster member-b is draining"},
+		{"unknown cluster", http.StatusNotFound, `{"error":"unknown cluster: x"}`, "error from server (404): unknown cluster: x"},
+		{"forbidden", http.StatusForbidden, `{"error":"forbidden"}`, "error from server (403): forbidden"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testSetup(t)
+			f := filepath.Join(t.TempDir(), "cr.yaml")
+			os.WriteFile(f, []byte(`{"metadata":{"name":"test"},"spec":{"version":"2.0"}}`), 0644)
+			srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				w.Write([]byte(tc.body))
+			})
+			defer srv.Close()
+
+			root := newRootCmd()
+			root.SetArgs([]string{"preflight", "-n", "team-a", "-f", f, "--cluster", "member-b"})
+			err := root.Execute()
+			if err == nil || err.Error() != tc.want {
+				t.Fatalf("error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestAction_Preflight_RefusalWithChecksRendersTable pins the checks table and
+// the error of a preflight refusal that carries checks.
+func TestAction_Preflight_RefusalWithChecksRendersTable(t *testing.T) {
+	for _, status := range []int{http.StatusBadRequest, http.StatusConflict} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			testSetup(t)
+			f := filepath.Join(t.TempDir(), "cr.yaml")
+			os.WriteFile(f, []byte(`{"metadata":{"name":"test"},"spec":{"version":"2.0"}}`), 0644)
+			srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(status)
+				w.Write([]byte(`{"error":"preflight failed","checks":[{"id":"quota","status":"fail","message":"requested cpu 2 exceeds remaining 1"}]}`))
+			})
+			defer srv.Close()
+
+			root := newRootCmd()
+			root.SetArgs([]string{"preflight", "-n", "team-a", "-f", f})
+			var err error
+			stderr := captureStderrOf(t, func() { err = root.Execute() })
+			if err == nil || err.Error() != "preflight failed" {
+				t.Fatalf("error = %v, want %q", err, "preflight failed")
+			}
+			if !strings.Contains(stderr, "requested cpu 2 exceeds remaining 1") {
+				t.Errorf("stderr lacks the check message: %q", stderr)
+			}
+		})
+	}
+}
+
+// TestAction_Power_PreflightRefusalRendersChecks pins the checks table of a
+// power change that the operator refuses with checks.
+func TestAction_Power_PreflightRefusalRendersChecks(t *testing.T) {
+	testSetup(t)
+	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte(`{"error":"preflight failed","checks":[{"id":"quota","status":"fail","message":"requested cpu 2 exceeds remaining 1"}]}`))
+	})
+	defer srv.Close()
+
+	root := newRootCmd()
+	root.SetArgs([]string{"power", "controller", "team-a/ctrl-1", "running"})
+	var err error
+	stderr := captureStderrOf(t, func() { err = root.Execute() })
+	if err == nil || err.Error() != "preflight failed" {
+		t.Fatalf("error = %v, want %q", err, "preflight failed")
+	}
+	if !strings.Contains(stderr, "requested cpu 2 exceeds remaining 1") {
+		t.Errorf("stderr lacks the check message: %q", stderr)
 	}
 }

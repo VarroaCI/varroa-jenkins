@@ -9,8 +9,6 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-
-	"github.com/varroaci/varroa-jenkins/pkg/client"
 )
 
 func init() {
@@ -48,8 +46,7 @@ func runWhoami(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if me.HTTPResponse.StatusCode >= 400 {
-		apiErr := client.DecodeError(me.HTTPResponse)
-		return fmt.Errorf("error from server (%d): %s", apiErr.StatusCode, apiErr.Message)
+		return errFromResponse(me.Body, me.HTTPResponse.StatusCode)
 	}
 	if me.JSON200 == nil {
 		return fmt.Errorf("unexpected response")

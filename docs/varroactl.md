@@ -164,6 +164,8 @@ varroactl logs 0192f0a1-1c2d-7abc-9def-0123456789ab -f
 
 `edit`, `patch`, and `power` can encounter field-ownership conflicts. Use `--force` only after reviewing [field conflict recovery](operations/lifecycle.md#resolve-field-conflicts). For plugin-pack and air-gap workflows, use [Plugin packs](config/plugin-packs.md) and [Air-gapped installation](install/air-gapped.md). Use `varroactl logout --revoke` when a stored key must be revoked.
 
+The operator runs its preflight checks on each controller create, update, and preflight request. When a check fails, the operator refuses the request. `create`, `preflight`, `edit`, `patch`, and `power` then print a `CHECK`, `STATUS`, and `MESSAGE` table on stderr and exit 1. Any other refusal prints the status and the server message.
+
 When the server returns a `resourceVersion` for the object, `edit` sends the version it read. If another writer changes the object during your edit, the edit stops with the message `the object changed while you edited it; run the edit again` and exits 1.
 A refusal with a machine code, such as `federated_copy`, prints the server message instead.
 

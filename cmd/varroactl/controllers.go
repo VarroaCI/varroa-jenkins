@@ -545,29 +545,10 @@ func runCreateController(cmd *cobra.Command, args []string) error {
 		_, _ = fmt.Fprintf(os.Stdout, "controller created successfully\n")
 		return nil
 
-	case resp.HTTPResponse.StatusCode == 400 || resp.HTTPResponse.StatusCode == 409:
+	case resp.HTTPResponse.StatusCode >= 400:
 		// A failed preflight answers 400, or 409 when the name check failed.
 		// Both bodies can carry the checks.
-		refusal := resp.JSON400
-		if resp.HTTPResponse.StatusCode == 409 {
-			refusal = resp.JSON409
-		}
-		if refusal != nil && refusal.Checks != nil && len(*refusal.Checks) > 0 {
-			renderChecksTable(*refusal.Checks)
-			return fmt.Errorf("preflight failed")
-		}
-		msg := "request refused"
-		if refusal != nil && refusal.Error != "" {
-			msg = refusal.Error
-		}
-		return fmt.Errorf("error from server (%d): %s", resp.HTTPResponse.StatusCode, msg)
-
-	case resp.HTTPResponse.StatusCode >= 400:
-		msg := string(resp.Body)
-		if len(msg) > 512 {
-			msg = msg[:512]
-		}
-		return fmt.Errorf("error from server (%d): %s", resp.HTTPResponse.StatusCode, msg)
+		return errFromCheckRefusal(resp.Body, resp.HTTPResponse.StatusCode)
 
 	default:
 		return fmt.Errorf("unexpected status: %d", resp.HTTPResponse.StatusCode)
@@ -581,6 +562,29 @@ func renderChecksTable(checks []client.ComponentsSchemasCheck) {
 		rows[i] = []string{ch.Id, string(ch.Status), ch.Message}
 	}
 	printTable(os.Stderr, headers, rows, false)
+}
+
+// refusalChecks returns the checks of a controller refusal body, or nil.
+func refusalChecks(body []byte) []client.ComponentsSchemasCheck {
+	var r struct {
+		Checks []client.ComponentsSchemasCheck `json:"checks"`
+	}
+	if json.Unmarshal(body, &r) != nil {
+		return nil
+	}
+	return r.Checks
+}
+
+// errFromCheckRefusal prints the checks table of a refusal that carries
+// checks and returns "preflight failed". Any other refusal returns
+// errFromResponse. body is the bytes the caller read: a response body
+// cannot be read twice.
+func errFromCheckRefusal(body []byte, status int) error {
+	if checks := refusalChecks(body); len(checks) > 0 {
+		renderChecksTable(checks)
+		return fmt.Errorf("preflight failed")
+	}
+	return errFromResponse(body, status)
 }
 
 // ---------------------------------------------------------------------------
@@ -674,7 +678,7 @@ func runPatchController(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if resp.HTTPResponse.StatusCode >= 400 {
-		return errFromResponse(resp.Body, resp.HTTPResponse.StatusCode)
+		return errFromCheckRefusal(resp.Body, resp.HTTPResponse.StatusCode)
 	}
 	_, _ = fmt.Fprintf(os.Stdout, "controller %q patched\n", ns+"/"+name)
 	return nil

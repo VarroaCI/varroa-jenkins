@@ -47,3 +47,24 @@ func TestWhoami(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
+
+// TestWhoami_RefusalNamesServerText pins the server text of a refused /me.
+func TestWhoami_RefusalNamesServerText(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("VARROACTL_CONFIG", tmpDir+"/config.yaml")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		w.Write([]byte(`{"error":"api key revoked"}`))
+	}))
+	defer srv.Close()
+	t.Setenv("VARROACTL_SERVER", srv.URL)
+	t.Setenv("VARROACTL_API_KEY", "vk_test_key")
+
+	root := newRootCmd()
+	root.SetArgs([]string{"whoami"})
+	err := root.Execute()
+	if err == nil || err.Error() != "error from server (401): api key revoked" {
+		t.Fatalf("error = %v", err)
+	}
+}

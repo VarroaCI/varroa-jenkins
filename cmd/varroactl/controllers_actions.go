@@ -615,18 +615,12 @@ func runPreflight(cmd *cobra.Command, args []string) error {
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	body, _ := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return err
+	}
 	if resp.StatusCode >= 400 {
-		var checksResp struct {
-			Error  string                          `json:"error"`
-			Checks []client.ComponentsSchemasCheck `json:"checks"`
-		}
-		if err := json.Unmarshal(body, &checksResp); err == nil && len(checksResp.Checks) > 0 {
-			renderChecksTable(checksResp.Checks)
-			return fmt.Errorf("preflight failed")
-		}
-		apiErr := client.DecodeError(resp)
-		return apiErrorf(apiErr)
+		return errFromCheckRefusal(body, resp.StatusCode)
 	}
 
 	var preflightResp struct {
@@ -889,7 +883,7 @@ func runPower(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if resp.HTTPResponse.StatusCode >= 400 {
-		return errFromResponse(resp.Body, resp.HTTPResponse.StatusCode)
+		return errFromCheckRefusal(resp.Body, resp.HTTPResponse.StatusCode)
 	}
 
 	msg := fmt.Sprintf("controller %q power state set to %s", ns+"/"+name, state)

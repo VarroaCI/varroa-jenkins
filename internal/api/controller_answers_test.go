@@ -14,8 +14,8 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 )
 
-// checkErrBrood answers each controller create and preflight with the
-// failing checks and the error of the target operator.
+// checkErrBrood answers each controller create, preflight, and patch with the
+// checks and the error of the target operator.
 type checkErrBrood struct {
 	Brood
 	checks []bus.Check
@@ -30,6 +30,10 @@ func (b *checkErrBrood) Create(context.Context, string, ControllersCreateArgs) (
 
 func (b *checkErrBrood) Preflight(context.Context, string, ControllersCreateArgs) ([]bus.Check, error) {
 	return b.checks, b.err
+}
+
+func (b *checkErrBrood) Update(context.Context, string, string, string, json.RawMessage, string, bool) (*v1alpha1.Controller, []bus.Check, []bus.UnappliedRemoval, error) {
+	return nil, b.checks, nil, b.err
 }
 
 // refusalChecks decodes the checks of a refusal body.
@@ -134,25 +138,32 @@ func TestDispatchControllers_DrainingClusterRefusesCreateAndPreflight(t *testing
 }
 
 // TestPatchController_RefusalBodiesMatchSpec pins the 409 of a patch with
-// and without field conflicts, and the 400 of a failed preflight.
+// and without field conflicts, and the 400 of a failed preflight with its
+// checks.
 func TestPatchController_RefusalBodiesMatchSpec(t *testing.T) {
+	failing := []bus.Check{
+		{ID: "quota", Status: "fail", Message: "requested cpu 2 exceeds remaining 1"},
+		{ID: "namespace", Status: "pass", Message: "namespace exists"},
+	}
 	for _, tc := range []struct {
 		name          string
+		checks        []bus.Check
 		err           error
 		want          int
 		wantConflicts bool
+		wantChecks    int
 	}{
-		{"field conflict", &BroodError{Code: bus.CodeConflict, Msg: "field conflict", Conflicts: []bus.FieldConflict{
+		{"field conflict", nil, &BroodError{Code: bus.CodeConflict, Msg: "field conflict", Conflicts: []bus.FieldConflict{
 			{Field: ".spec.version", Manager: "kubectl", Message: "conflict with kubectl"},
-		}}, http.StatusConflict, true},
-		{"kubernetes conflict", &BroodError{Code: bus.CodeConflict, Msg: "failed to update controller: the object has been modified"}, http.StatusConflict, false},
-		{"failed preflight", &BroodError{Code: bus.CodeInvalid, Msg: "preflight failed"}, http.StatusBadRequest, false},
+		}}, http.StatusConflict, true, 0},
+		{"kubernetes conflict", nil, &BroodError{Code: bus.CodeConflict, Msg: "failed to update controller: the object has been modified"}, http.StatusConflict, false, 0},
+		{"failed preflight", failing, &BroodError{Code: bus.CodeInvalid, Msg: "preflight failed"}, http.StatusBadRequest, false, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := NewServer(&Dependencies{
 				Authorizer: adminTestAuthorizer(),
 				Store:      crdstore.NewFake(),
-				Brood:      &writeErrBrood{Brood: newFakeBrood(newFakeResourceClient()), err: tc.err},
+				Brood:      &checkErrBrood{Brood: newFakeBrood(newFakeResourceClient()), checks: tc.checks, err: tc.err},
 				Logger:     slog.Default(),
 			})
 			w := httptest.NewRecorder()
@@ -166,6 +177,9 @@ func TestPatchController_RefusalBodiesMatchSpec(t *testing.T) {
 			}
 			if _, ok := body["conflicts"]; ok != tc.wantConflicts {
 				t.Errorf("conflicts present = %v, want %v: %s", ok, tc.wantConflicts, w.Body.String())
+			}
+			if got := len(refusalChecks(t, w)); got != tc.wantChecks {
+				t.Errorf("checks = %d, want %d: %s", got, tc.wantChecks, w.Body.String())
 			}
 			assertSpecStatus(t, w, http.MethodPatch, controllerPath(""))
 		})

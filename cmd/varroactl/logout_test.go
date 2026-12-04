@@ -187,8 +187,8 @@ func TestLogout_RevokeFailure(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for revoke failure")
 	}
-	if !strings.Contains(err.Error(), "failed to revoke") {
-		t.Errorf("expected 'failed to revoke', got %v", err)
+	if want := "failed to revoke API key: error from server (500): server error"; err.Error() != want {
+		t.Errorf("error = %q, want %q", err.Error(), want)
 	}
 }
 

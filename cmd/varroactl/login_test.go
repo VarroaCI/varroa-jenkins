@@ -1000,3 +1000,55 @@ func TestLogin_APIKeyBareHostUsesHTTPS(t *testing.T) {
 		t.Fatalf("scheme was not added: %v", err)
 	}
 }
+
+// TestLogin_Username_KeyCreateRefusalNamesServerText pins the server text of a
+// refused API key create.
+func TestLogin_Username_KeyCreateRefusalNamesServerText(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("VARROACTL_CONFIG", tmpDir+"/config.yaml")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		if strings.HasSuffix(path, "/auth-config") {
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]any{"mode": "local"})
+			return
+		}
+		if strings.HasSuffix(path, "/login") {
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]any{"id_token": "jwt_token_here", "expires_in": 3600})
+			return
+		}
+		if strings.HasSuffix(path, "/apikeys") {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			w.Write([]byte(`{"error":"api key creation is disabled"}`))
+			return
+		}
+		if strings.HasSuffix(path, "/me") {
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]any{
+				"email": "user@example.com", "subject": "u1", "authMode": "local", "name": "user",
+			})
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	t.Setenv("VARROACTL_SERVER", srv.URL)
+
+	root := newRootCmd()
+	root.SetArgs([]string{"login", "--username", "testuser", "--password-stdin"})
+	pr, pw, _ := os.Pipe()
+	pw.WriteString("correctpass\n")
+	pw.Close()
+	oldStdin := os.Stdin
+	os.Stdin = pr
+	t.Cleanup(func() { os.Stdin = oldStdin })
+
+	err := root.Execute()
+	want := "failed to create API key: error from server (403): api key creation is disabled"
+	if err == nil || err.Error() != want {
+		t.Fatalf("error = %v, want %q", err, want)
+	}
+}
