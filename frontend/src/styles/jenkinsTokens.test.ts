@@ -114,11 +114,30 @@ describe("Varroa banner script", () => {
 });
 
 describe("Varroa theme stylesheet", () => {
-  it("uses only the :root, html[data-theme], and #page-header selectors", () => {
-    expect(rules(read(THEME)).map((r) => r.selector)).toEqual([
-      ":root, html[data-theme]",
-      "#page-header",
+  it("uses only the :root, html[data-theme], body, and frame mask selectors", () => {
+    expect(selectorsOf(read(THEME))).toEqual([
+      ":root",
+      "html[data-theme]",
+      "body",
+      ".app-page-frame__mask:before",
+      "body",
     ]);
+  });
+
+  it("clears only the background of the frame mask", () => {
+    const masks = rules(read(THEME)).filter((r) => r.selector === ".app-page-frame__mask:before");
+    expect(masks).toHaveLength(1);
+    expect(declarations(masks[0].body)).toEqual([["background", "none"]]);
+  });
+
+  it("keeps the ellipse outside the 720px query and the fade inside it", () => {
+    const [wide, narrow] = stripComments(read(THEME)).split("@media (max-width: 720px)");
+    expect(wide).toContain("radial-gradient(ellipse 60% 70% at 55% 45%");
+    expect(narrow).toContain("linear-gradient(to bottom");
+  });
+
+  it("sets the page field pattern on body only inside the 720px query", () => {
+    expect(read(THEME)).toMatch(/@media \(max-width: 720px\)\s*\{\s*body\s*\{/);
   });
 
   it("sets only custom properties and color-scheme on the root rule", () => {
@@ -128,10 +147,17 @@ describe("Varroa theme stylesheet", () => {
     }
   });
 
-  it("sets only the background image and size on #page-header", () => {
-    const header = rules(read(THEME))[1];
-    const properties = declarations(header.body).map(([property]) => property).sort();
-    expect(properties).toEqual(["background-image", "background-size"]);
+  it("sets only the background image, size, and attachment on body", () => {
+    const bodies = rules(read(THEME)).filter((r) => r.selector === "body");
+    expect(bodies).toHaveLength(2);
+    const base = declarations(bodies[0].body).map(([property]) => property).sort();
+    expect(base).toEqual(["background-attachment", "background-image", "background-size"]);
+    const narrow = declarations(bodies[1].body).map(([property]) => property);
+    expect(narrow).toEqual(["background-image"]);
+  });
+
+  it("sets no background on #page-header", () => {
+    expect(read(THEME)).not.toContain("#page-header");
   });
 
   it("reads only tokens that the token sheet defines", () => {
