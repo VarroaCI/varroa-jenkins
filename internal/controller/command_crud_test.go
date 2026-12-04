@@ -744,6 +744,34 @@ func TestCommandCRUD_HandleUpdate_AllowsUnchangedGrandfatheredVersion(t *testing
 	}
 }
 
+// TestCommandCRUD_HandleUpdate_PassesPriorClassName pins the Prior
+// wiring: the class check warns on a stored class that is gone only when the
+// update keeps it, so the handler must pass the stored spec.className.
+func TestCommandCRUD_HandleUpdate_PassesPriorClassName(t *testing.T) {
+	ct := newCommandCRUDTest(t)
+	ct.seedController(&v1alpha1.Controller{
+		ObjectMeta: metav1.ObjectMeta{Name: "ctrl1", Namespace: "team-a"},
+		Spec:       v1alpha1.ControllerSpec{ClassName: "gone-class"},
+	})
+
+	var gotPriorClass string
+	ct.crud.PreflightCheck = func(_ context.Context, _ PreflightDepsInterface, _ *v1alpha1.Controller, _ *v1alpha1.ComposedBundleSpec, opts PreflightOptions) []bus.Check {
+		if opts.Prior != nil {
+			gotPriorClass = opts.Prior.Spec.ClassName
+		}
+		return nil
+	}
+
+	ct.crud.HandleUpdate(mustMarshal(t, bus.ControllersUpdateRequest{
+		Namespace: "team-a",
+		Name:      "ctrl1",
+		Patch:     mustMarshal(t, map[string]any{"spec": map[string]any{"version": "2.479"}}),
+	}))
+	if gotPriorClass != "gone-class" {
+		t.Fatalf("preflight prior class = %q, want %q", gotPriorClass, "gone-class")
+	}
+}
+
 // TestCommandCRUD_HandleUpdate_SelfNameCollisionPasses pins the ForUpdate
 // wiring for the name check: updating an existing controller must not trip the
 // name-collision check that a create of the same name would. The stub

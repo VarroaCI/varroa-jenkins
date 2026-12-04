@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useMemo } from "react";
+import { Fragment, useState, useCallback, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { controllerRoute } from "../routing";
 import { parse as parseYAML } from "yaml";
@@ -18,6 +18,8 @@ import type {
   PreviewResponse,
   ProbeSpec,
   ProbesSpec,
+  CatalogItemType,
+  ControllerClass,
 } from "../types";
 import { PROBE_DEFAULTS } from "../types";
 import {
@@ -26,6 +28,7 @@ import {
   getController,
   listComposedBundles,
   listCatalogItems,
+  listControllerClasses,
   previewComposedBundle,
   previewControllerOverlay,
   preflightController,
@@ -39,6 +42,18 @@ import { ApiError, bffFetch } from "../hooks/useApi";
 import { overlayFieldErrorFrom } from "../lib/overlay";
 import { parseChecks, refusalText } from "../lib/preflightRefusal";
 import { PreflightCheckList } from "../components/PreflightCheckList";
+import { plural } from "../lib/plural";
+import {
+  CATALOG_TYPE_LABEL,
+  CATALOG_TYPE_PLURAL,
+  catalogItemLabel,
+  catalogRowTitle,
+  catalogTypeCounts,
+  catalogVersionLabel,
+  pickerGroups,
+  type PickerGroup,
+} from "../lib/catalogPicker";
+import { classOptionLabel, classSettings } from "../lib/controllerClass";
 import type { GroupEntry, DeployableNamespaces } from "../api/client";
 import { OverlayEditor, DiffView, OVERLAY_RESOURCES, type OverlayFieldError } from "../components/OverlayEditor";
 import VersionPicker from "../components/VersionPicker";
@@ -260,12 +275,103 @@ const TYPE_ICONS: Record<string, { cls: string; label: string }> = {
   "pipeline-template": { cls: styles.tItem, label: "\u25B6" },
 };
 
+// CatalogPickerRow is one row of the catalog picker. Every row has the same
+// fields in the same columns, so a long name or version cannot move the others.
+function CatalogPickerRow({ item, onPick }: { item: CatalogItemSummary; onPick: (item: CatalogItemSummary) => void }) {
+  const icon = TYPE_ICONS[item.type] ?? TYPE_ICONS.item;
+  return (
+    <button
+      type="button"
+      className={`${styles.rowA}${item.valid ? "" : " " + styles.pickInvalid}`}
+      aria-disabled={!item.valid || undefined}
+      title={item.valid ? catalogRowTitle(item) : item.message || "This item is invalid."}
+      onClick={() => {
+        // An invalid item fails composition; the picker must not stage it.
+        if (item.valid) onPick(item);
+      }}
+    >
+      <span className={`${styles.tIc} ${styles.tIcSm} ${icon.cls}`} aria-hidden="true">
+        {icon.label}
+      </span>
+      <span className={styles.rName}>{catalogItemLabel(item)}</span>
+      <span className={styles.rMeta}>
+        <span className={styles.rSrc}>
+          {`${CATALOG_TYPE_LABEL[item.type] ?? item.type} \u00B7 ${item.sourceRef}`}
+        </span>
+        <span className={styles.nsSlot}>
+          <span className={styles.nsBadge}>{item.namespace}</span>
+        </span>
+      </span>
+      <span className={styles.rVer}>{item.valid ? catalogVersionLabel(item) : "Invalid"}</span>
+    </button>
+  );
+}
+
+// CatalogPickerGroup renders one picker group: its header, its rows, and the
+// update-center fold of the platform group.
+function CatalogPickerGroup({
+  group,
+  shown,
+  onToggleFold,
+  foldDisabled,
+  onPick,
+}: {
+  group: PickerGroup;
+  shown: boolean;
+  onToggleFold: () => void;
+  foldDisabled: boolean;
+  onPick: (item: CatalogItemSummary) => void;
+}) {
+  const ucPlugins = new Set(group.updateCenter.map((i) => i.pluginName || i.name)).size;
+  return (
+    <div data-testid={`picker-group-${group.key}`}>
+      <div className={styles.pickerGroupHead}>
+        <span>{group.label}</span>
+        <span className={styles.pickerGroupCount}>{group.items.length + group.updateCenter.length}</span>
+      </div>
+      {group.items.map((ci) => (
+        <CatalogPickerRow key={`${ci.namespace}/${ci.sourceRef}/${ci.name}/${ci.version ?? ""}`} item={ci} onPick={onPick} />
+      ))}
+      {group.updateCenter.length > 0 && (
+        <>
+          <button
+            type="button"
+            className={styles.pickerFold}
+            aria-expanded={shown}
+            disabled={foldDisabled}
+            onClick={onToggleFold}
+          >
+            <span className={styles.pickerFoldCaret} aria-hidden="true">
+              {shown ? "\u25BE" : "\u25B8"}
+            </span>
+            Update-center plugins
+            <span className={styles.pickerGroupCount}>
+              {`${plural(ucPlugins, "plugin", "plugins")} \u00B7 ${plural(group.updateCenter.length, "version", "versions")}`}
+            </span>
+          </button>
+          {shown &&
+            group.updateCenter.map((ci) => (
+              <CatalogPickerRow key={`${ci.namespace}/${ci.sourceRef}/${ci.name}/${ci.version ?? ""}`} item={ci} onPick={onPick} />
+            ))}
+        </>
+      )}
+    </div>
+  );
+}
+
 const TIMELINE_STEPS = [
   { event: "provisioning.started", label: "Provisioning", sub: "StatefulSet · PVC · init script · agent RBAC" },
   { event: "provisioning.completed", label: "Bundle delivered", sub: "composed JCasC + plugins mounted, vars resolved" },
   { event: "connected", label: "Mite handshake", sub: "bootstrap token → mTLS cert → command stream" },
   { event: "connected-done", label: "Connected", sub: "heartbeats streaming · Jenkins ready" },
 ];
+
+// ClassListState is the controller classes of one cluster. A list from another
+// cluster never answers for the current one.
+type ClassListState =
+  | { cluster: string; status: "loading" }
+  | { cluster: string; status: "ready"; items: ControllerClass[] }
+  | { cluster: string; status: "failed" };
 
 export interface WizardDraft {
   cluster: string;
@@ -374,7 +480,10 @@ export default function ControllerWizard() {
   const [catalogItems, setCatalogItems] = useState<CatalogItemSummary[]>([]);
   const [catalogOperatorNs, setCatalogOperatorNs] = useState<string>("");
   const [catalogSearch, setCatalogSearch] = useState("");
+  const [catalogType, setCatalogType] = useState<CatalogItemType | "">("");
+  const [ucOpen, setUcOpen] = useState(false);
   const [showCatalogPicker, setShowCatalogPicker] = useState(false);
+  const [classList, setClassList] = useState<ClassListState | null>(null);
   const [showGitForm, setShowGitForm] = useState(false);
   const [gitUrl, setGitUrl] = useState("");
   const [gitPath, setGitPath] = useState("");
@@ -392,6 +501,49 @@ export default function ControllerWizard() {
   const updateDraft = useCallback((patch: Partial<WizardDraft>) => {
     setDraft((prev) => ({ ...prev, ...patch }));
   }, []);
+
+  // The picker groups read the search and the type filter of this render.
+  // Until the operator namespace is known, the groups hold one ungrouped list.
+  const catalogGroups = useMemo(
+    () =>
+      pickerGroups(catalogItems, {
+        operatorNamespace: catalogOperatorNs,
+        targetNamespace: draft.namespace,
+        query: catalogSearch,
+        type: catalogType,
+      }),
+    [catalogItems, catalogOperatorNs, draft.namespace, catalogSearch, catalogType],
+  );
+  const catalogFilterActive = catalogSearch.trim() !== "" || catalogType !== "";
+
+  // The class list of the draft cluster. A failed read falls back to a text field.
+  useEffect(() => {
+    const cluster = draft.cluster;
+    if (!cluster) return;
+    let cancelled = false;
+    setClassList({ cluster, status: "loading" });
+    listControllerClasses(cluster)
+      .then((items) => {
+        if (cancelled) return;
+        const sorted = [...items].sort((a, b) => a.metadata.name.localeCompare(b.metadata.name));
+        setClassList({ cluster, status: "ready", items: sorted });
+      })
+      .catch(() => {
+        if (!cancelled) setClassList({ cluster, status: "failed" });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [draft.cluster]);
+
+  // The list counts only when it belongs to the draft cluster. A stale answer
+  // from a previous cluster reads as loading.
+  const classItems =
+    classList && classList.cluster === draft.cluster && classList.status === "ready" ? classList.items : null;
+  const classFailed = classList !== null && classList.cluster === draft.cluster && classList.status === "failed";
+  const chosenClass = classItems?.find((c) => c.metadata.name === draft.className);
+  // A chosen class that the loaded list does not hold blocks Continue.
+  const classMissing = classItems !== null && draft.className !== "" && !chosenClass;
 
   const canProceed = useCallback((): boolean => {
     switch (step) {
@@ -413,14 +565,15 @@ export default function ControllerWizard() {
           isValidOptionalInteger(draft.reconciliationMaxDeferSeconds) &&
           isValidOptionalInteger(draft.reconciliationDrainTimeoutSeconds) &&
           isValidOptionalInteger(draft.reconciliationRolloutWave) &&
-          isValidOptionalInteger(draft.backupRetentionDays)
+          isValidOptionalInteger(draft.backupRetentionDays) &&
+          !classMissing
         );
       case 5:
         return preflightChecks.length > 0 && !preflightChecks.some((c) => c.status === "fail");
       default:
         return false;
     }
-  }, [step, draft, preflightChecks]);
+  }, [step, draft, preflightChecks, classMissing]);
 
   const canProceedForStep = useCallback(
     (s: number): boolean => {
@@ -433,11 +586,13 @@ export default function ControllerWizard() {
           return true;
         case 3:
           return draft.cpu.trim().length > 0 && draft.memory.trim().length > 0 && draft.storage.trim().length > 0;
+        case 4:
+          return !classMissing;
         default:
           return true;
       }
     },
-    [draft]
+    [draft, classMissing]
   );
 
   const handleNext = () => {
@@ -638,6 +793,8 @@ export default function ControllerWizard() {
     }));
     setShowCatalogPicker(false);
     setCatalogSearch("");
+    setCatalogType("");
+    setUcOpen(false);
   };
 
   const addGitInput = () => {
@@ -983,49 +1140,6 @@ export default function ControllerWizard() {
       if (match) return match;
     }
     return undefined;
-  };
-
-  // Partition the (search-filtered) catalog items into ordered, labeled groups:
-  // platform/shared first, then the draft's target namespace, then each remaining
-  // namespace as its own group. Until the operator namespace is known (list not yet
-  // loaded), fall back to a single ungrouped list to avoid a mislabeled group.
-  const pickerGroups = (): { key: string; label: string; items: CatalogItemSummary[] }[] => {
-    const filtered = catalogItems.filter(
-      (ci) =>
-        !catalogSearch ||
-        ci.name.toLowerCase().includes(catalogSearch.toLowerCase()) ||
-        (ci.displayName ?? "").toLowerCase().includes(catalogSearch.toLowerCase()),
-    );
-    if (!catalogOperatorNs) {
-      return [{ key: "all", label: "", items: filtered }];
-    }
-    const targetNs = draft.namespace;
-    const platform: CatalogItemSummary[] = [];
-    const tenant: CatalogItemSummary[] = [];
-    const rest = new Map<string, CatalogItemSummary[]>();
-    for (const ci of filtered) {
-      const ns = ci.namespace ?? "";
-      if (ns === catalogOperatorNs) {
-        platform.push(ci);
-      } else if (targetNs && ns === targetNs) {
-        tenant.push(ci);
-      } else {
-        const bucket = rest.get(ns) ?? [];
-        bucket.push(ci);
-        rest.set(ns, bucket);
-      }
-    }
-    const groups: { key: string; label: string; items: CatalogItemSummary[] }[] = [];
-    if (platform.length) {
-      groups.push({ key: "__platform", label: `Platform / shared (${catalogOperatorNs})`, items: platform });
-    }
-    if (tenant.length) {
-      groups.push({ key: "__tenant", label: `${targetNs} (this controller)`, items: tenant });
-    }
-    for (const ns of Array.from(rest.keys()).sort()) {
-      groups.push({ key: ns, label: ns || "(no namespace)", items: rest.get(ns)! });
-    }
-    return groups;
   };
 
   const hasFail = preflightChecks.some((c) => c.status === "fail");
@@ -1403,42 +1517,43 @@ export default function ControllerWizard() {
                     </div>
                     {showCatalogPicker && (
                       <div className={styles.catalogPicker}>
-                        <input
-                          placeholder="Search catalog..."
-                          value={catalogSearch}
-                          onChange={(e) => setCatalogSearch(e.target.value)}
-                          className={`${styles.input} ${styles.pickerSearch}`}
-                        />
-                        {pickerGroups().map((group) => (
-                          <div key={group.key} data-testid={`picker-group-${group.key}`}>
-                            {group.label && (
-                              <div
-                                className={styles.pickerGroupLabel}
-                              >
-                                {group.label}
-                              </div>
-                            )}
-                            {group.items.map((ci) => (
-                              <div
-                                key={`${ci.namespace}/${ci.name}`}
-                                className={styles.pickerItem}
-                                title={ci.valid ? undefined : ci.message || "This item is invalid."}
-                                aria-disabled={!ci.valid}
-                                onClick={() => {
-                                  // An invalid item fails composition; the picker must not stage it.
-                                  if (!ci.valid) return;
-                                  addComposeInput(ci);
-                                }}
-                              >
-                                {ci.displayName || ci.name}
-                                <span className={styles.nsBadge}>{ci.namespace}</span>{" "}
-                                <span className={styles.pickerMeta}>
-                                  {ci.type} · {ci.version ?? "latest"}
-                                </span>
-                              </div>
+                        <div className={styles.pickerBar}>
+                          <input
+                            placeholder="Search name or source"
+                            aria-label="Search catalog items"
+                            value={catalogSearch}
+                            onChange={(e) => setCatalogSearch(e.target.value)}
+                            className={styles.input}
+                          />
+                          <select
+                            aria-label="Item type"
+                            value={catalogType}
+                            onChange={(e) => setCatalogType(e.target.value as CatalogItemType | "")}
+                            className={`${styles.select} ${styles.pickerTypeSelect}`}
+                          >
+                            <option value="">All types ({catalogItems.length})</option>
+                            {catalogTypeCounts(catalogItems).map((t) => (
+                              <option key={t.type} value={t.type}>
+                                {CATALOG_TYPE_PLURAL[t.type]} ({t.count})
+                              </option>
                             ))}
-                          </div>
-                        ))}
+                          </select>
+                        </div>
+                        <div className={styles.pickerList}>
+                          {catalogGroups.map((group) => (
+                            <CatalogPickerGroup
+                              key={group.key}
+                              group={group}
+                              shown={ucOpen || catalogFilterActive}
+                              foldDisabled={catalogFilterActive}
+                              onToggleFold={() => setUcOpen((o) => !o)}
+                              onPick={addComposeInput}
+                            />
+                          ))}
+                          {catalogGroups.length === 0 && (
+                            <div className={`${styles.muted} ${styles.emptyState}`}>No catalog item matches.</div>
+                          )}
+                        </div>
                       </div>
                     )}
                     {showGitForm && (
@@ -2033,13 +2148,79 @@ export default function ControllerWizard() {
               </div>
 
               <div className={styles.field}>
-                <label>Controller class</label>
-                <input
-                  className={`${styles.input} ${styles.inputMono}`}
-                  placeholder="class name"
-                  value={draft.className}
-                  onChange={(e) => updateDraft({ className: e.target.value })}
-                />
+                <label htmlFor="wizard-class-name">Controller class</label>
+                {classFailed ? (
+                  <>
+                    <input
+                      id="wizard-class-name"
+                      className={`${styles.input} ${styles.inputMono}`}
+                      placeholder="class name (optional)"
+                      value={draft.className}
+                      onChange={(e) => updateDraft({ className: e.target.value.trim() })}
+                    />
+                    <div className={styles.hint}>
+                      Varroa cannot list the classes of cluster {draft.cluster}. Type a class name, or leave the field
+                      empty. The review step checks the name.
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <select
+                      id="wizard-class-name"
+                      className={styles.select}
+                      disabled={classItems === null || (classItems.length === 0 && !classMissing)}
+                      value={draft.className}
+                      onChange={(e) => updateDraft({ className: e.target.value })}
+                    >
+                      <option value="">Default (no class)</option>
+                      {classMissing && (
+                        <option value={draft.className}>{draft.className} (not on this cluster)</option>
+                      )}
+                      {(classItems ?? []).map((c) => (
+                        <option key={c.metadata.name} value={c.metadata.name}>
+                          {classOptionLabel(c)}
+                        </option>
+                      ))}
+                    </select>
+                    {classItems === null && <div className={styles.hint}>Loading classes…</div>}
+                    {classItems !== null && classItems.length === 0 && !classMissing && (
+                      <div className={styles.hint}>No controller class exists on cluster {draft.cluster}.</div>
+                    )}
+                    {classMissing && (
+                      <div className={styles.inlineError}>
+                        This class is not on cluster {draft.cluster}. Choose a listed class or Default to continue.
+                      </div>
+                    )}
+                    {chosenClass && (
+                      <>
+                        <dl className={styles.classSets}>
+                          {classSettings(chosenClass.spec).map((s) => (
+                            <Fragment key={s.field}>
+                              <dt>{s.field}</dt>
+                              <dd>
+                                {s.value}
+                                {s.replacedByWizard && (
+                                  <span className={styles.classReplaced}>step 3 value replaces it</span>
+                                )}
+                              </dd>
+                            </Fragment>
+                          ))}
+                        </dl>
+                        {classSettings(chosenClass.spec).some((s) => s.replacedByWizard) && (
+                          <div className={styles.hint}>
+                            Step 3 sets CPU, memory, and storage for this controller. Those values replace the class
+                            resources and storage.
+                          </div>
+                        )}
+                      </>
+                    )}
+                    {draft.className === "" && (
+                      <div className={styles.hint}>
+                        No class. The controller takes the cluster provisioning defaults.
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
 
               <div className={styles.field}>

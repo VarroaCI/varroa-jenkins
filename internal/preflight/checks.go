@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	v1alpha1 "github.com/varroaci/varroa-jenkins/api/v1alpha1"
@@ -337,4 +338,26 @@ func failOrWarn(forUpdate bool) string {
 		return "warn"
 	}
 	return "fail"
+}
+
+// checkClass fails a draft whose spec.className names no ControllerClass. An
+// update that keeps a stored class that is gone only warns, so a dangling class
+// does not block an unrelated edit.
+func checkClass(ctx context.Context, deps Deps, draft *v1alpha1.Controller, opts Options) Check {
+	name := draft.Spec.ClassName
+	if name == "" {
+		return Check{ID: "class", Status: "pass", Message: "no controller class selected"}
+	}
+	class, err := crdstore.Get[v1alpha1.ControllerClass](ctx, deps, name, "")
+	if err != nil && !apierrors.IsNotFound(err) {
+		return Check{ID: "class", Status: "warn", Message: "unable to read ControllerClass " + name + ": " + err.Error()}
+	}
+	if err == nil && class != nil {
+		return Check{ID: "class", Status: "pass", Message: "ControllerClass " + name + " exists"}
+	}
+	msg := "ControllerClass " + name + " does not exist on this cluster"
+	if opts.ForUpdate && opts.Prior != nil && name == opts.Prior.Spec.ClassName {
+		return Check{ID: "class", Status: "warn", Message: msg + " (pre-existing class, unchanged by this update)"}
+	}
+	return Check{ID: "class", Status: "fail", Message: msg}
 }
