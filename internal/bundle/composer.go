@@ -212,8 +212,7 @@ func (c *Composer) Compose(ctx context.Context, ns string, spec *v1alpha1.Compos
 			if _, ok := groups[groupKey]; ok {
 				content := item.Status.Content
 				// A jcasc item may embed a top-level `plugins:` block so it can
-				// ship the plugin its config depends on (e.g. varroa-theme
-				// bundling simple-theme-plugin). Split it out to the
+				// ship the plugin its config depends on. Split it out to the
 				// plugin set; the remaining jcasc config routes as usual.
 				if groupKey == "jcasc" {
 					jcascOnly, pluginsOnly := splitEmbeddedPlugins(content)
@@ -683,8 +682,7 @@ func permanentNodeName(entry any) (string, bool) {
 // splitEmbeddedPlugins separates a top-level `plugins:` block out of a jcasc
 // item's content so it can be routed to the plugin set rather than leaking
 // into jenkins.yaml. This lets a single jcasc catalog item ship the plugin its
-// configuration depends on (e.g. the varroa-theme item bundling
-// simple-theme-plugin). It returns the content with the plugins key
+// configuration depends on. It returns the content with the plugins key
 // removed and a standalone plugins document. When the content has no plugins
 // key (the common case for every other jcasc item) it is returned verbatim so
 // existing behavior is unchanged.

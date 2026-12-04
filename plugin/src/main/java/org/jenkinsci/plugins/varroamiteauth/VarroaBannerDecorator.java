@@ -5,6 +5,7 @@ import hudson.model.PageDecorator;
 import hudson.model.User;
 import hudson.model.UserProperty;
 import hudson.security.csrf.CrumbIssuer;
+import jakarta.servlet.http.Cookie;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -26,6 +27,34 @@ public class VarroaBannerDecorator extends PageDecorator {
 
     /** Test-only override for {@link #isHeadless()}; null means read the environment. */
     Boolean headlessForTest;
+
+    /** The dashboard writes this cookie on the cookie domain. The name must match frontend/src/lib/themeCookie.ts. */
+    static final String SCHEME_COOKIE = "varroa-theme";
+
+    /** Reports whether JCasC turned the Varroa theme on. */
+    public boolean isThemeEnabled() {
+        VarroaTheme theme = VarroaTheme.get();
+        return theme != null && theme.isEnabled();
+    }
+
+    /** Returns "light" or "dark" from the varroa-theme cookie of the current request, else "". */
+    public String getSchemePreference() {
+        StaplerRequest2 req = Stapler.getCurrentRequest2();
+        if (req == null) {
+            return "";
+        }
+        Cookie[] cookies = req.getCookies();
+        if (cookies == null) {
+            return "";
+        }
+        for (Cookie c : cookies) {
+            if (SCHEME_COOKIE.equals(c.getName())) {
+                String v = c.getValue();
+                return "light".equals(v) || "dark".equals(v) ? v : "";
+            }
+        }
+        return "";
+    }
 
     public String getBannerConfigURL() {
         return bannerConfigURLForTest != null ? bannerConfigURLForTest : System.getenv("VARROA_BANNER_URL");

@@ -9,6 +9,8 @@ import { resolve } from "node:path";
 const TOKENS = resolve(import.meta.dirname, "../../../plugin/src/main/webapp/varroa-tokens.css");
 const BAR = resolve(import.meta.dirname, "../../../plugin/src/main/webapp/varroa-bar.css");
 const BANNER = resolve(import.meta.dirname, "../../../plugin/src/main/webapp/banner.js");
+const THEME = resolve(import.meta.dirname, "../../../plugin/src/main/webapp/varroa-theme.css");
+const SCHEME = resolve(import.meta.dirname, "../../../plugin/src/main/webapp/varroa-scheme.js");
 const GENERATOR = resolve(import.meta.dirname, "../../scripts/gen-jenkins-tokens.mjs");
 
 const read = (path: string) => readFileSync(path, "utf8");
@@ -38,6 +40,18 @@ function selectorsOf(css: string): string[] {
 }
 
 const HEX = /#[0-9a-fA-F]{3,8}\b/;
+
+/** Returns each declaration of a rule body as [property, value]. */
+function declarations(body: string): [string, string][] {
+  return body
+    .split(";")
+    .map((d) => d.trim())
+    .filter((d) => d.length > 0)
+    .map((d) => {
+      const at = d.indexOf(":");
+      return [d.slice(0, at).trim(), d.slice(at + 1).trim()] as [string, string];
+    });
+}
 
 describe("generated Jenkins token sheet", () => {
   it("equals the output of the generator", () => {
@@ -96,5 +110,57 @@ describe("Varroa banner script", () => {
     const js = read(BANNER);
     expect(js).not.toMatch(HEX);
     expect(js).not.toContain("!important");
+  });
+});
+
+describe("Varroa theme stylesheet", () => {
+  it("uses only the :root, html[data-theme], and #page-header selectors", () => {
+    expect(rules(read(THEME)).map((r) => r.selector)).toEqual([
+      ":root, html[data-theme]",
+      "#page-header",
+    ]);
+  });
+
+  it("sets only custom properties and color-scheme on the root rule", () => {
+    const root = rules(read(THEME))[0];
+    for (const [property] of declarations(root.body)) {
+      expect(property === "color-scheme" || property.startsWith("--"), property).toBe(true);
+    }
+  });
+
+  it("sets only the background image and size on #page-header", () => {
+    const header = rules(read(THEME))[1];
+    const properties = declarations(header.body).map(([property]) => property).sort();
+    expect(properties).toEqual(["background-image", "background-size"]);
+  });
+
+  it("reads only tokens that the token sheet defines", () => {
+    const used = [...stripComments(read(THEME)).matchAll(/var\((--varroa-[\w-]+)\)/g)].map((m) => m[1]);
+    expect(used.length).toBeGreaterThan(0);
+    const tokens = read(TOKENS);
+    for (const name of used) {
+      expect(tokens, name).toContain(`${name}:`);
+    }
+  });
+
+  it("holds no hex literal and no !important", () => {
+    expect(stripComments(read(THEME))).not.toMatch(HEX);
+    expect(read(THEME)).not.toContain("!important");
+  });
+});
+
+describe("Varroa scheme script", () => {
+  it("sets no style, no cssText, no innerHTML, no hex literal, and no !important", () => {
+    const js = read(SCHEME);
+    expect(js).not.toContain(".style.");
+    expect(js).not.toContain("cssText");
+    expect(js).not.toContain("innerHTML");
+    expect(js).not.toMatch(HEX);
+    expect(js).not.toContain("!important");
+  });
+
+  it("writes only the data-varroa-scheme attribute", () => {
+    const names = new Set([...read(SCHEME).matchAll(/setAttribute\('([^']+)'/g)].map((m) => m[1]));
+    expect(names).toEqual(new Set(["data-varroa-scheme"]));
   });
 });

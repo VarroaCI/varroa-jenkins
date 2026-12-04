@@ -236,7 +236,7 @@ under that domain.
 Helm creates and keeps the shared OIDC state secret unless
 `auth.oidc.stateSecret` is set.
 
-The dashboard also writes the `varroa-theme` and `varroa-accent` cookies to this domain. They hold only a theme name and an accent name. The wake page of a hibernated controller reads them.
+The dashboard also writes the `varroa-theme` and `varroa-accent` cookies to this domain. They hold only a theme name and an accent name. The wake page of a hibernated controller reads them. The Varroa theme for Jenkins reads the `varroa-theme` cookie.
 
 Controllers must reach the discovery and JWKS endpoints of each issuer.
 A member cluster has no BFF, so set its `auth.bffUrl` to the public dashboard origin.

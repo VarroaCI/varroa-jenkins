@@ -1,6 +1,11 @@
 <?jelly escape-by-default='true'?>
 <j:jelly xmlns:j="jelly:core">
   <link rel="stylesheet" href="${resURL}/plugin/varroa-mite-auth/varroa-tokens.css"/>
+  <j:if test="${it.themeEnabled}">
+    <link rel="stylesheet" href="${resURL}/plugin/varroa-mite-auth/varroa-theme.css"/>
+    <script src="${resURL}/plugin/varroa-mite-auth/varroa-scheme.js"
+            data-varroa-scheme-pref="${it.schemePreference}"></script>
+  </j:if>
   <j:set var="configURL" value="${it.bannerConfigURL}"/>
   <j:if test="${configURL != null and !configURL.isEmpty()}">
     <link rel="stylesheet" href="${resURL}/plugin/varroa-mite-auth/varroa-bar.css"/>
