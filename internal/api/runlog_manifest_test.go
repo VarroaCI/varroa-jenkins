@@ -332,11 +332,94 @@ func TestComputeFirstErrorLine(t *testing.T) {
 		{"no match", []runLogLine{{N: 1, Text: "all good"}, {N: 2, Text: "still fine"}}, 0},
 		{"match on second line", []runLogLine{{N: 1, Text: "starting build"}, {N: 2, Text: "Build FAILED with exit code 1"}, {N: 3, Text: "done"}}, 2},
 		{"case-insensitive", []runLogLine{{N: 1, Text: "an ERROR occurred"}}, 1},
+		{"failure line beats an earlier word match", []runLogLine{
+			{N: 1, Text: "   ✓ snapshot > floor failure deletes captured tiles, world unmodified  3662ms"},
+			{N: 2, Text: "ok  \texample.com/app/cmd/agent\t2.121s"},
+			{N: 3, Text: "--- FAIL: TestStatusInvalidLogsOncePerGeneration (0.02s)"},
+			{N: 4, Text: "ERROR: script returned exit code 2"},
+		}, 3},
+		{"first failure line wins", []runLogLine{
+			{N: 1, Text: "ERROR: Checkout failed"},
+			{N: 2, Text: "hudson.plugins.git.GitException: Command \"git checkout -f 06a8c951\" returned status code 128:"},
+		}, 1},
+		{"no failure line keeps the word match", []runLogLine{
+			{N: 1, Text: "agent-1 seems to be removed or offline ; will wait for 5 min 0 sec for it to come back online"},
+			{N: 2, Text: "Body of block-scoped step failed"},
+			{N: 3, Text: "Timeout waiting for agent to come back"},
+		}, 2},
+		{"exception head with no word match", []runLogLine{
+			{N: 1, Text: "[Pipeline] End of Pipeline"},
+			{N: 2, Text: "java.lang.NullPointerException: Cannot invoke method copyArtifact() on null object"},
+		}, 2},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := computeFirstErrorLine(tc.lines); got != tc.want {
 				t.Fatalf("computeFirstErrorLine() = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestIsFailureLine(t *testing.T) {
+	cases := []struct {
+		name string
+		line string
+		want bool
+	}{
+		{"jenkins step failure", "ERROR: script returned exit code 1", true},
+		{"error step", "[Pipeline] error", true},
+		{"failed parallel branch", "Failed in branch Bravo", true},
+		{"go test failure", "--- FAIL: TestStatusInvalidLogsOncePerGeneration (0.02s)", true},
+		{"indented go subtest failure", "    --- FAIL: TestCoderAgent/glm-5.1 (10.86s)", true},
+		{"go package failure", "FAIL\texample.com/app/internal/agent\t4.388s", true},
+		{"bare FAIL line", "FAIL", true},
+		{"go setup failure", "FAIL\t./... [setup failed]", true},
+		{"coloured vitest file failure", "\x1b[41m\x1b[1m FAIL \x1b[22m\x1b[49m src/components/Modal.test.tsx\x1b[2m > \x1b[22mModal\x1b[2m > \x1b[22mshows a null schema default as no default, not the word null", true},
+		{"gradle test failed", "SessionPolicyTest > does not promote a foreign notification action intent FAILED", true},
+		{"gradle task failed", "> Task :app:lintDebug FAILED", true},
+		{"gradle task failed with carriage return", "> Task :app:lintDebug FAILED\r", true},
+		{"gradle build failed", "FAILURE: Build failed with an exception.", true},
+		{"java exception head", "java.lang.NullPointerException: Cannot invoke method copyArtifact() on null object", true},
+		{"groovy compile exception head", "org.codehaus.groovy.control.MultipleCompilationErrorsException: startup failed:", true},
+		{"remoting exception head", "hudson.remoting.ProxyException: java.nio.file.AccessDeniedException: /home/jenkins/agent/workspace/app/release/SHA256SUMS", true},
+		{"java eof exception head", "java.io.EOFException: Bytes to skip: 3092 actual: 16", true},
+		{"android lint error", "app/src/main/AndroidManifest.xml:30: Error: Avoid hardcoding the debug mode; leaving it out allows debug and release builds to automatically assign one [HardcodedDebugMode]", true},
+		{"go compiler error", "internal/history/file.go:9:2: could not import example.com/app/internal/db", true},
+		{"go toolchain error", "/go/pkg/mod/golang.org/x/tools@v0.19.0/internal/tokeninternal/tokeninternal.go:64:9: invalid array length -delta * delta (constant -256 of type int64)", true},
+		{"revive lint error", "internal/console/console_test.go:857:5: redefines-builtin-id: redefinition of the built-in function min (revive)", true},
+		{"python traceback", "Traceback (most recent call last):", true},
+		{"uv error", "error: Failed to create virtual environment", true},
+		{"git error", "error: Could not access 'HEAD~1'", true},
+		{"kaniko error", "error building image: error building stage: failed to get filesystem from image: local error: tls: bad record MAC", true},
+		{"vcs error", "error obtaining VCS status: exit status 128", true},
+		{"npm error", "npm error code 1", true},
+		{"logrus error", `level=error msg="Timeout exceeded: try increasing it by passing --timeout option"`, true},
+
+		{"passing test name with failure word", "   \x1b[33m\x1b[2m✓\x1b[22m\x1b[39m snapshot\x1b[2m > \x1b[22mfloor failure deletes captured tiles, world unmodified \x1b[33m 4777\x1b[2mms\x1b[22m\x1b[39m", false},
+		{"passing test name with limits failure", "   ✓ primitive and extent limits > an oversized box is a limits failure, not a worker kill  623ms", false},
+		{"coverage warning", "[Coverage] [-ERROR-] Errors while resolving source files on agent:", false},
+		{"non-fatal java version notice", "Java meta versions unavailable: Error: java version metadata unavailable", false},
+		{"gradle task description", " - Task provenance in reports and failure messages", false},
+		{"branch query", "Querying the current revision of branch scratch-ci-failure-checks...", false},
+		{"autoconf check", "-- Check size of off64_t - failed", false},
+		{"apt package list", "  dbus-daemon                libgpg-error-l10n    libtheoradec1", false},
+		{"git usage listing", "    --ws-error-highlight <kind>", false},
+		{"golangci warning", "[WARNING] Failed to build parent project for org.example:app:hpi:1.0-SNAPSHOT", false},
+		{"jsdom not implemented", "Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)", false},
+		{"recovered panic log line", `2026/12/02 14:15:30 ERROR Recovered from panic in detached event turn session_id=sess-1 panic="simulated detached turn crash"`, false},
+		{"git dubious ownership", "fatal: detected dubious ownership in repository at '/home/jenkins/agent/workspace/app'", false},
+		{"usage text with exception", "To add an exception for this directory, call:", false},
+		{"testify diff line", "                - \t\"resend an already-applied edit. On failure, use any current cont\",", false},
+		{"skipped stage", `Stage "Plan" skipped due to earlier failure(s)`, false},
+		{"block-scoped step failure", "Body of block-scoped step failed", false},
+		{"jenkins error action id", "org.jenkinsci.plugins.workflow.actions.ErrorAction$ErrorId: 52305ba4-81f2-4b13-90fa-3fbeb3f1fecc", false},
+		{"indented stack frame", "    java.lang.IllegalStateException at SessionPolicyTest.kt:110", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isFailureLine(tc.line); got != tc.want {
+				t.Fatalf("isFailureLine(%q) = %v, want %v", tc.line, got, tc.want)
 			}
 		})
 	}
