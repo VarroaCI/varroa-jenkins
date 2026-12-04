@@ -192,7 +192,7 @@ function SourceForm({
         />
       </div>
       <div className={styles.formGroup}>
-        <label className={styles.formLabel}>Sync Interval (seconds)</label>
+        <label className={styles.formLabel}>Sync interval (seconds)</label>
         <input
           className={styles.formInput}
           type="number"
@@ -204,7 +204,7 @@ function SourceForm({
         />
       </div>
       <div className={styles.formGroup}>
-        <label className={styles.formLabel}>Secret Reference</label>
+        <label className={styles.formLabel}>Secret reference</label>
         <input
           className={styles.formInput}
           value={spec.secretRef || ""}
@@ -342,7 +342,7 @@ export default function CatalogSources() {
         <div>
           <div className={styles.pageTitle}>Catalog Sources</div>
           <div className={styles.pageDesc}>
-            Manage Git repositories and OCI artifacts that provide catalog items
+            Git repositories and OCI artifacts that hold catalog items
           </div>
         </div>
         <div style={{ display: "flex", alignItems: "flex-end", gap: 12 }}>
@@ -353,7 +353,7 @@ export default function CatalogSources() {
           }} />}
           {(globalCreate || scopedCreateNamespaces.length > 0) && (
             <Button variant="primary" onClick={openCreate}>
-              + New Source
+              + New source
             </Button>
           )}
         </div>
@@ -370,7 +370,7 @@ export default function CatalogSources() {
 
       {!isLoading && !error && sources.length === 0 && (
         <div className={styles.empty}>
-          No catalog sources registered. Create one to get started.
+          No catalog sources.
         </div>
       )}
 
@@ -434,7 +434,7 @@ export default function CatalogSources() {
         <div className={styles.overlay} onClick={() => setDialog(null)}>
           <div className={styles.dialog} onClick={(e) => e.stopPropagation()}>
             <div className={styles.dialogTitle}>
-              {dialog.open === "create" ? "New Catalog Source" : "Edit Catalog Source"}
+              {dialog.open === "create" ? "New catalog source" : "Edit catalog source"}
             </div>
             <form onSubmit={handleSubmit}>
               {dialog.open === "create" && (
@@ -502,11 +502,11 @@ export default function CatalogSources() {
       {dialog?.open === "delete" && dialog.source && (
         <div className={styles.overlay} onClick={() => setDialog(null)}>
           <div className={styles.dialog} onClick={(e) => e.stopPropagation()}>
-            <div className={styles.dialogTitle}>Delete Catalog Source</div>
+            <div className={styles.dialogTitle}>Delete catalog source</div>
             <p className={styles.dialogBody}>
-              Are you sure you want to delete{" "}
+              Delete{" "}
               <b>{dialog.source.metadata.name}</b>?
-              This will remove all items synced from this source.
+              This removes every item synced from this source.
             </p>
             <div className={styles.dialogActions}>
               <Button onClick={() => setDialog(null)}>Cancel</Button>

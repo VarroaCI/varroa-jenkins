@@ -21,7 +21,7 @@ import styles from "./CatalogBrowser.module.css";
 
 const TYPE_FILTERS = [
   { value: "", label: "All" },
-  { value: "podtemplate", label: "PodTemplates" },
+  { value: "podtemplate", label: "Pod templates" },
   { value: "plugin", label: "Plugins" },
   { value: "item", label: "Items" },
   { value: "jcasc", label: "JCasC" },
@@ -152,10 +152,7 @@ export default function CatalogBrowser({ editTarget }: CatalogBrowserProps) {
             </div>
           ) : (
             <>
-              <div className={styles.pageTitle}>Catalog Browser</div>
-              <div className={styles.pageDesc}>
-                Browse and discover catalog items from registered sources
-              </div>
+              <div className={styles.pageTitle}>Catalog Items</div>
             </>
           )}
         </div>
@@ -206,7 +203,7 @@ export default function CatalogBrowser({ editTarget }: CatalogBrowserProps) {
         <div className={styles.empty}>
           {debouncedSearch
             ? "No items match your search."
-            : "No catalog items found. Register a CatalogSource to get started."}
+            : "No catalog items. Add a catalog source."}
         </div>
       )}
 

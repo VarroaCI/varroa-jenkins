@@ -157,7 +157,7 @@ describe("CatalogItemDetail — closure and compatibility", () => {
     });
     renderPage();
     await waitFor(() =>
-      expect(screen.getByText(/never block selecting this item/)).toBeInTheDocument(),
+      expect(screen.getByText(/A verdict never blocks a bundle or a controller/)).toBeInTheDocument(),
     );
   });
 

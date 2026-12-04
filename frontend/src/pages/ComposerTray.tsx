@@ -42,7 +42,7 @@ const PREVIEW_TABS = [
 ];
 
 const TYPE_LABELS: Record<string, string> = {
-  podtemplate: "Pod Templates",
+  podtemplate: "Pod templates",
   plugin: "Plugins",
   item: "Items",
   jcasc: "JCasC",
@@ -223,7 +223,7 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
       // bffFetch throws Error("<status> <statusText>: <body>"); a stale
       // resourceVersion update returns 409 Conflict.
       if (e instanceof ApiError && e.status === 409) {
-        toast("Bundle changed by another user — reload and retry");
+        toast("Bundle changed by another user. Reload and try again.");
       } else {
         toast(e instanceof Error ? e.message : "Failed to update bundle");
       }
@@ -342,7 +342,7 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
     <div className={styles.overlay} onClick={onClose}>
       <div className={styles.tray} onClick={(e) => e.stopPropagation()}>
         <div className={styles.trayHead}>
-          <div className={styles.trayTitle}>Bundle Composer</div>
+          <div className={styles.trayTitle}>Bundle composer</div>
           <button className={styles.closeBtn} onClick={onClose}>
             &times;
           </button>
@@ -352,7 +352,7 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
           {/* Form fields */}
           <div className={styles.formFields}>
             <div className={styles.formGroup}>
-              <label className={styles.formLabel}>Display Name *</label>
+              <label className={styles.formLabel}>Display name *</label>
               <input
                 className={styles.formInput}
                 value={displayName}
@@ -387,7 +387,7 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
               />
             </div>
             <div className={styles.formGroup}>
-              <label className={styles.formLabel}>JCasC Merge Strategy</label>
+              <label className={styles.formLabel}>JCasC merge strategy</label>
               <select
                 className={styles.formSelect}
                 value={mergeStrategy}
@@ -409,7 +409,7 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
             </div>
             {composer.items.length === 0 ? (
               <div className={styles.emptyItems}>
-                Add items from the catalog browser to compose a bundle.
+                Add items from the catalog.
               </div>
             ) : (
               Object.entries(groupedItems).map(([type, typeItems]) => (
@@ -581,7 +581,7 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
                     onClick={() => handleCreate(true)}
                     disabled={creating || composer.items.length === 0}
                   >
-                    {creating ? "Creating..." : "Create + Attach"}
+                    {creating ? "Creating..." : "Create and attach"}
                   </Button>
                 )}
               </>

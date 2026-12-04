@@ -69,7 +69,7 @@ describe("CatalogBrowser", () => {
       });
       renderPage();
       expect(
-        screen.getByText(/No catalog items found/),
+        screen.getByText(/No catalog items\./),
       ).toBeInTheDocument();
     });
   });
@@ -82,10 +82,7 @@ describe("CatalogBrowser", () => {
         error: null,
       });
       renderPage();
-      expect(screen.getByText("Catalog Browser")).toBeInTheDocument();
-      expect(
-        screen.getByText(/Browse and discover catalog items/),
-      ).toBeInTheDocument();
+      expect(screen.getByText("Catalog Items")).toBeInTheDocument();
     });
 
     it("renders search input and type filter", () => {
@@ -367,7 +364,7 @@ describe("CatalogBrowser", () => {
       await user.click(screen.getByText("+ Add to bundle"));
       await user.click(screen.getByTitle("Open bundle composer"));
 
-      expect(screen.getByText("Bundle Composer")).toBeInTheDocument();
+      expect(screen.getByText("Bundle composer")).toBeInTheDocument();
     });
   });
 
@@ -383,7 +380,7 @@ describe("CatalogBrowser", () => {
       // Pass in some debounced search text by typing
       // The component uses internal debounce, so we assert the state indirectly
       // by checking the empty message renders with no items
-      expect(screen.getByText(/No catalog items found/)).toBeInTheDocument();
+      expect(screen.getByText(/No catalog items\./)).toBeInTheDocument();
     });
   });
 });

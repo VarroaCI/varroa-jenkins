@@ -114,9 +114,6 @@ describe("ComposedBundles", () => {
       });
       renderPage();
       expect(screen.getByText("Composed Bundles")).toBeInTheDocument();
-      expect(
-        screen.getByText(/Compositions assembled from catalog items/),
-      ).toBeInTheDocument();
     });
 
     it("renders a table of bundles with Name, Items, Phase, Resolved Hash, Missing, Drifted", () => {

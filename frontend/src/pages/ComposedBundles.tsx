@@ -66,9 +66,6 @@ export default function ComposedBundles() {
       <div className={styles.pageHead}>
         <div>
           <div className={styles.pageTitle}>Composed Bundles</div>
-          <div className={styles.pageDesc}>
-            Compositions assembled from catalog items
-          </div>
         </div>
         {cluster && <ClusterSelector value={cluster} onChange={(value) => {
           const next = new URLSearchParams(searchParams);
@@ -90,7 +87,7 @@ export default function ComposedBundles() {
 
       {!isLoading && !error && bundles.length === 0 && (
         <div className={styles.empty}>
-          No composed bundles yet. Go to the catalog browser to compose one.
+          No composed bundles yet. Compose one from Catalog Items.
         </div>
       )}
 

@@ -195,7 +195,7 @@ describe("ComposedBundleEdit", () => {
       });
 
       // The composer tray should be open (default for edit mode)
-      expect(screen.getByText("Bundle Composer")).toBeInTheDocument();
+      expect(screen.getByText("Bundle composer")).toBeInTheDocument();
     });
 
     it("does not render composer editor UI when bundle fails to load", async () => {
@@ -206,7 +206,7 @@ describe("ComposedBundleEdit", () => {
         expect(screen.getByText(/Failed to load/)).toBeInTheDocument();
       });
 
-      expect(screen.queryByText("Bundle Composer")).not.toBeInTheDocument();
+      expect(screen.queryByText("Bundle composer")).not.toBeInTheDocument();
     });
 
     it("leaves create-draft localStorage key untouched", async () => {
