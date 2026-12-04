@@ -703,7 +703,7 @@ function ControllerHeader({
     <div className={styles.heroActions}>
       {asleep && (
         <Button size="sm" variant="primary" disabled={power.isPending || wake.isPending} onClick={() => (hibernated ? wake.mutate() : power.mutate("Running"))}>
-          {power.isPending || wake.isPending ? "Waking…" : hibernated ? "Wake" : "Power On"}
+          {power.isPending || wake.isPending ? "Waking…" : hibernated ? "Wake" : "Power on"}
         </Button>
       )}
       {!asleep && !ctrl.headless && (ctrl.endpoint ? (
@@ -1037,7 +1037,7 @@ function BundleCard({ ctrl, canUpdate }: { ctrl: NonNullable<ReturnType<typeof u
                   disabled={!selectedBundle || attachMutation.isPending}
                   onClick={handleSetBundle}
                 >
-                  {attachMutation.isPending ? "Changing..." : "Confirm Change"}
+                  {attachMutation.isPending ? "Changing..." : "Change bundle"}
                 </Button>
                 <Button
                   size="sm"
@@ -1082,10 +1082,10 @@ function BundleCard({ ctrl, canUpdate }: { ctrl: NonNullable<ReturnType<typeof u
                 >
                   starter bundle
                 </Link>
-                . Select one below to replace it with your own.
+                .
               </>
             ) : (
-              "No bundle attached. Select one below to attach."
+              "No bundle attached."
             )}
           </div>
 
@@ -1103,7 +1103,7 @@ function BundleCard({ ctrl, canUpdate }: { ctrl: NonNullable<ReturnType<typeof u
               return (
                 <div className={styles.bundleIssues}>
                   <div className={styles.bundleWarning}>
-                    ⚠ This bundle is Invalid — attaching it is allowed but the controller will not reconcile until the bundle is fixed.
+                    ⚠ This bundle is invalid. The controller does not reconcile until the bundle is fixed.
                   </div>
                   {sel.status.errors?.map((e, i) => (
                     <div key={`err-${i}`} className={styles.bundleError}>⛔ {e}</div>
@@ -1122,7 +1122,7 @@ function BundleCard({ ctrl, canUpdate }: { ctrl: NonNullable<ReturnType<typeof u
             disabled={!selectedBundle || attachMutation.isPending}
             onClick={handleSetBundle}
           >
-            {attachMutation.isPending ? "Attaching..." : "Attach Bundle"}
+            {attachMutation.isPending ? "Attaching..." : "Attach bundle"}
           </Button>
         </div>
       ) : (
@@ -1310,7 +1310,7 @@ function ConditionsPanel({ ctrl }: { ctrl: ControllerData }) {
       ) : (
         <div className={styles.allclear}>
           <span className={styles.lamp} />
-          All clear — nothing needs attention
+          No condition needs attention
         </div>
       )}
       {conditions.length > 0 && (
@@ -1337,9 +1337,9 @@ const PLUGIN_QUALIFIER_TONE: Record<string, string> = {
 
 function driftReason(d: PluginInventoryDriftEntry): string {
   if (d.message) return d.message;
-  if (d.class === "optional-dependency") return "optional dependency — pulled in transitively, not declared";
-  if (d.class === "unmanaged") return "unmanaged — not in the bundle";
-  return d.class ? `${d.class} — not tracked by the bundle` : "unmanaged — not in the bundle";
+  if (d.class === "optional-dependency") return "optional dependency, not declared";
+  if (d.class === "unmanaged") return "unmanaged: not in the bundle";
+  return d.class ? `${d.class}: not in the bundle` : "unmanaged: not in the bundle";
 }
 
 export function PluginDriftPanel({ ctrl }: { ctrl: ControllerData }) {
@@ -1349,7 +1349,7 @@ export function PluginDriftPanel({ ctrl }: { ctrl: ControllerData }) {
   if (!pi) {
     return (
       <Card title="Plugins">
-        <p className={styles.pluginsEmpty}>No plugin inventory available yet — the mite has not reported one.</p>
+        <p className={styles.pluginsEmpty}>The mite has not reported a plugin inventory yet.</p>
       </Card>
     );
   }
@@ -1376,7 +1376,7 @@ export function PluginDriftPanel({ ctrl }: { ctrl: ControllerData }) {
     ...(pi.versionDrift ?? []).map((d) => ({
       name: d.name,
       version: d.version || "",
-      why: `${d.verdict || "version"} — pin differs`,
+      why: `${d.verdict || "version"}: pin differs`,
     })),
   ];
 
@@ -1387,7 +1387,7 @@ export function PluginDriftPanel({ ctrl }: { ctrl: ControllerData }) {
   // a trustworthy clean bill of health. Surface those flags instead of
   // presenting the result as unconditionally current.
   const qualifiers: Array<{ label: string; tone: "warn" | "bad" | "neutral" }> = [];
-  if (pi.stale) qualifiers.push({ label: "stale — last synced data", tone: "warn" });
+  if (pi.stale) qualifiers.push({ label: "stale: last synced data", tone: "warn" });
   if (pi.degraded) qualifiers.push({ label: "degraded", tone: "warn" });
   if (pi.bootstrapApproximate) qualifiers.push({ label: "approximate", tone: "neutral" });
   if (pi.optionalEdgesDropped) qualifiers.push({ label: "optional edges dropped", tone: "warn" });
@@ -1441,12 +1441,12 @@ export function PluginDriftPanel({ ctrl }: { ctrl: ControllerData }) {
         </>
       ) : untrustworthy ? (
         <p className={styles.muted}>
-          No plugin drift shown — {driftIncomplete
-            ? `${incompleteReasons.join("; ")}, so this is not a confirmed clean drift check.`
-            : "the underlying data is stale or degraded and may not reflect the current bundle."}
+          {driftIncomplete
+            ? `No drift shown, but the check is incomplete: ${incompleteReasons.join("; ")}.`
+            : "No drift shown, but the data is stale or degraded."}
         </p>
       ) : (
-        <p className={styles.muted}>No plugin drift — everything matches the bundle.</p>
+        <p className={styles.muted}>No plugin drift</p>
       )}
       {/* The toggle must appear whenever there is more to reveal: more than
           three rows, or secondary bootstrap/jenkins-supplied counts that stay
@@ -1675,7 +1675,7 @@ function ApplyHistoryPanel({ ctrl }: { ctrl: ControllerData }) {
   const sorted = [...history].sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
   if (sorted.length === 0) return null;
   return (
-    <Card title="Apply History">
+    <Card title="Apply history">
       {sorted.map((ar, i) => (
         <div key={i} className={`${styles.historyEntry} ${ar.succeeded ? styles.historyOk : styles.historyBad}`}>
           <span className={styles.historyHash}>{shortHash(ar.hash)}</span>
@@ -2057,7 +2057,7 @@ function ProbesCard({
       <details open>
         <summary style={{ cursor: "pointer", fontWeight: 700 }}>Configure probe timings</summary>
         <div className={styles.muted} style={{ marginTop: 4, marginBottom: 12 }}>
-          Jenkins container probes. Leave blank to keep the backend defaults.
+          Leave a field blank to keep its default.
         </div>
         {PROBE_KINDS.map((kind) => (
           <ProbePanel
@@ -2295,7 +2295,7 @@ function HibernationCard({
           style={{ width: "100%", marginTop: 4 }}
         />
         <div className={styles.muted} style={{ marginTop: 4, fontSize: 11 }}>
-          Path regex for requests to exclude from activity tracking. Changing this rolls the pod.
+          Path regex for requests to exclude from activity tracking.
         </div>
         <div style={{ marginTop: 10 }}>
           <PreflightCheckList checks={refusal.checks} />
@@ -2365,11 +2365,11 @@ export function VersionRollBanner({
 // apply-result section below, so neither gets a hint here.
 const ATTENTION_HINT: Partial<Record<ControllerAttentionKind, string>> = {
   bootFailed:
-    "Jenkins stops during boot. A JCasC key that no installed plugin reads, or a plugin dependency that does not load, stops the boot. Fix the bundle. The operator then replaces the pod with the new revision. This applies to the default RollingUpdate strategy with no partition only. An OnDelete or partitioned overlay keeps the manual pod delete.",
+    "Jenkins stops during boot. Fix the bundle. The operator then replaces the pod. With an OnDelete or partitioned overlay, delete the pod by hand.",
   pluginRollFailed:
     "The plugins-init step failed. The message above names the plugin; check that its pin exists in the update center and matches the JenkinsVersionProfile lock.",
   miteUnreachable:
-    "The mite command stream is lost. The pod stays in place and the controller stays Running. Check the gateway pods and the network path from the pod to the gateway. The controller returns to Connected when the mite reconnects.",
+    "The mite command stream is lost. Check the gateway pods and the network path from the pod to the gateway.",
   failed:
     "Reconciliation gave up. Fix the cause named above, then edit the spec or trigger a reconcile to retry.",
 };
@@ -2395,7 +2395,7 @@ function BootFailedBanner({ attention, isCore, cluster }: { attention: Controlle
         {isCore ? (
           <Link to={{ search: "?tab=diagnostics&stream=logs" }} className={styles.bannerLink}>Open the Jenkins log →</Link>
         ) : (
-          <div className={styles.pendingMeta}>The dashboard reads the Jenkins log only on the core cluster. On cluster {cluster}, read it with kubectl logs --previous on the jenkins container.</div>
+          <div className={styles.pendingMeta}>On cluster {cluster}, read the log with kubectl logs --previous on the jenkins container.</div>
         )}
         <details>
           <summary>How to fix</summary>
@@ -2530,7 +2530,7 @@ function PendingRestartBanner({
           ? `Changed: ${pendingRestart.changes.join(", ")}`
           : "Config drift detected"
       }`
-    : `Detected ${new Date(pendingRestart.detectedAt).toLocaleString()} · Plugins installed, restart pending`;
+    : `Detected ${new Date(pendingRestart.detectedAt).toLocaleString()}`;
 
   return (
     <div className={styles.pendingBanner}>
@@ -2548,7 +2548,7 @@ function PendingRestartBanner({
             disabled={approving !== null}
             onClick={() => handleApprove("reload")}
           >
-            {approving === "reload" ? "⟳ Reloading..." : "↻ Reload Configuration"}
+            {approving === "reload" ? "⟳ Reloading..." : "↻ Reload configuration"}
           </Button>
         )}
         {!showRestartConfirm ? (
@@ -2558,7 +2558,7 @@ function PendingRestartBanner({
             disabled={approving !== null}
             onClick={() => setShowRestartConfirm(true)}
           >
-            ⚡ Safe Restart
+            ⚡ Safe restart
           </Button>
         ) : (
           <div className={styles.restartConfirm}>
@@ -2718,9 +2718,9 @@ function PolicyEditForm({
           onChange={(e) => setMode(e.target.value as ReconciliationMode)}
           className={styles.policySelect}
         >
-          <option value="automatic">Automatic — push on config drift</option>
-          <option value="idle">Idle — defer while builds running</option>
-          <option value="manual">Manual — require approval</option>
+          <option value="automatic">Automatic: push on config drift</option>
+          <option value="idle">Idle: wait while builds run</option>
+          <option value="manual">Manual: require approval</option>
         </select>
       </div>
       <div className={styles.statLine}>
@@ -2772,7 +2772,7 @@ function PolicyEditForm({
       <div style={{ marginTop: 8 }}>
         <PreflightCheckList checks={refusal.checks} />
         <Button size="sm" variant="primary" disabled={saving} onClick={handleSave}>
-          {saving ? "Saving..." : "Save Policy"}
+          {saving ? "Saving..." : "Save policy"}
         </Button>
         <Button size="sm" variant="ghost" onClick={onDone}>
           Cancel

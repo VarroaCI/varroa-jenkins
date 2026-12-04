@@ -28,7 +28,7 @@ export function ObservabilityPanel({ observability }: Props) {
   if (!observability) {
     return (
       <Card title="Observability">
-        <div className={styles.emptyText}>No observability data available yet.</div>
+        <div className={styles.emptyText}>No observability data yet.</div>
       </Card>
     );
   }
@@ -57,7 +57,7 @@ export function ObservabilityPanel({ observability }: Props) {
 
         <SourceCards sources={sortedSources} />
 
-        {capSet.has("jenkins.health") && <CapabilityCard title="Jenkins API" body="Live Jenkins health is available through the mite-managed API probe." />}
+        {capSet.has("jenkins.health") && <CapabilityCard title="Jenkins API" body="Jenkins health from the mite API probe" />}
         {capSet.has("jenkins.jobs.summary") && (
           <div className={styles.metricGrid}>
             <MetricChip label="Total jobs" value={summary?.totalJobs ?? "-"} />
@@ -68,21 +68,21 @@ export function ObservabilityPanel({ observability }: Props) {
           <RecentBuildsCard recentBuilds={summary?.recentBuilds ?? []} />
         )}
         {capSet.has("jenkins.metrics.endpoint") && (
-          <CapabilityCard title="Prometheus Endpoint" body="Jenkins exposes a Prometheus scrape endpoint for this controller." />
+          <CapabilityCard title="Prometheus endpoint" body="Jenkins serves a Prometheus scrape endpoint" />
         )}
         {capSet.has("jenkins.builds.trends") && capSet.has("jenkins.metrics.query") && (
-          <CapabilityCard title="Build Trends" body="Prometheus-backed build trend metrics are queryable for this controller." />
+          <CapabilityCard title="Build trends" body="Build trend metrics from Prometheus" />
         )}
         {capSet.has("jenkins.queue.metrics") && (
-          <CapabilityCard title="Queue Metrics" body="Queue metrics are available from the cached observability model." />
+          <CapabilityCard title="Queue metrics" body="From the cached observability model" />
         )}
         {capSet.has("jenkins.executors.metrics") && (
-          <CapabilityCard title="Executor Metrics" body="Executor capacity metrics are available from the cached observability model." />
+          <CapabilityCard title="Executor metrics" body="From the cached observability model" />
         )}
         {capSet.has("jenkins.traces.exporting") && (
           <CapabilityCard
             title="OpenTelemetry"
-            body={capSet.has("jenkins.traces.query") ? "Trace export and trace navigation are configured." : "Trace exporting is configured, but trace query links are not available yet."}
+            body={capSet.has("jenkins.traces.query") ? "Trace export and trace navigation are configured." : "Trace export is on. Trace links are not configured."}
           />
         )}
       </Card>
@@ -153,7 +153,7 @@ function CapabilityCard({ title, body }: { title: string; body: string }) {
 function RecentBuildsCard({ recentBuilds }: { recentBuilds: NonNullable<ControllerObservability["summary"]>["recentBuilds"] }) {
   return (
     <div className={styles.infoBox}>
-      <div className={styles.recentBuildsTitle}>Recent Builds</div>
+      <div className={styles.recentBuildsTitle}>Recent builds</div>
       {recentBuilds && recentBuilds.length > 0 ? (
         <div className={styles.recentBuildsGrid}>
           {recentBuilds.map((build) => (

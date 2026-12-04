@@ -43,8 +43,7 @@ export default function ManagedJenkins() {
               {name}
             </div>
             <div className={styles.emptyMsg}>
-              This controller blocks the Jenkins web interface for every caller who is not a
-              Jenkins administrator. Use the Pipelines surface to view jobs and runs.
+              The Jenkins web UI is open to Jenkins administrators only. View jobs and runs under Pipelines.
             </div>
             <Link to={pipelinesHref(ctrl.name)} data-testid="pipelines-link">Open Pipelines</Link>
             {canBreakGlass && (
@@ -92,7 +91,7 @@ export default function ManagedJenkins() {
               {name}
             </div>
             <div className={styles.emptyMsg}>
-              This controller uses subdomain routing and cannot be embedded.
+              This controller uses subdomain routing.
             </div>
             <a href={ctrl.endpoint} target="_blank" rel="noreferrer">
               Open Jenkins ↗

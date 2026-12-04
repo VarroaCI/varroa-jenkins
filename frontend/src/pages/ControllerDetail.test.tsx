@@ -244,7 +244,7 @@ describe("ControllerDetail — Bundle management", () => {
     // Select new bundle
     await user.click(screen.getByTestId("select-bundle-invalid"));
     // Confirm
-    await user.click(screen.getByRole("button", { name: /confirm change/i }));
+    await user.click(screen.getByRole("button", { name: "Change bundle" }));
 
     await waitFor(() => {
       expect(mockUpdateController).toHaveBeenCalledWith(
@@ -316,7 +316,7 @@ describe("ControllerDetail — Bundle management", () => {
     await user.click(screen.getByTestId("select-bundle-invalid"));
 
     // Warning about Invalid bundle should appear
-    expect(screen.getByText(/This bundle is Invalid/)).toBeInTheDocument();
+    expect(screen.getByText(/This bundle is invalid/)).toBeInTheDocument();
     expect(screen.getByText(/Missing required item/)).toBeInTheDocument();
 
     // Attach button should still be enabled (Invalid bundles are allowed)
@@ -442,7 +442,7 @@ describe("ControllerDetail — Power state controls", () => {
     setControllerData({ powerState: "Stopped", phase: "Stopped" });
     renderWithProviders(<ControllerDetail />);
 
-    expect(screen.getByText(/Power On/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Power on/ })).toBeInTheDocument();
     expect(screen.queryByText(/Power Off/)).not.toBeInTheDocument();
   });
 
@@ -525,9 +525,9 @@ describe("ControllerDetail — Reconciliation mode toggle", () => {
 
     await user.click(screen.getByText("Edit policy"));
 
-    expect(screen.getByText("Save Policy")).toBeInTheDocument();
+    expect(screen.getByText("Save policy")).toBeInTheDocument();
     // Should show mode selector
-    expect(screen.getByDisplayValue("Automatic — push on config drift")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("Automatic: push on config drift")).toBeInTheDocument();
   });
 
   // Clearing interval sends interval: null — an explicit removal another
@@ -546,7 +546,7 @@ describe("ControllerDetail — Reconciliation mode toggle", () => {
     await user.click(screen.getByText("Edit policy"));
     // Clear the interval — the patch then sends interval: null.
     await user.clear(screen.getByPlaceholderText("30s (default)"));
-    await user.click(screen.getByText("Save Policy"));
+    await user.click(screen.getByText("Save policy"));
 
     await waitFor(() =>
       expect(mockToast).toHaveBeenCalledWith(
@@ -566,7 +566,7 @@ describe("ControllerDetail — Reconciliation mode toggle", () => {
 
     await user.click(screen.getByText("Edit policy"));
     await user.clear(screen.getByPlaceholderText("30s (default)"));
-    await user.click(screen.getByText("Save Policy"));
+    await user.click(screen.getByText("Save policy"));
 
     await waitFor(() =>
       expect(mockToast).toHaveBeenCalledWith("Reconciliation policy updated"),
@@ -1205,7 +1205,7 @@ describe("ControllerDetail — Permission matrix", () => {
     setControllerData({ pendingRestart: { detectedAt: new Date().toISOString(), desiredStateHash: "abc", changes: ["jcasc"] } } as any);
     renderWithProviders(<ControllerDetail />);
 
-    expect(screen.getByText(/Reload Configuration/)).toBeInTheDocument();
+    expect(screen.getByText(/Reload configuration/)).toBeInTheDocument();
   });
 
   it("sends the reviewed content hash with the approval", async () => {
@@ -1214,7 +1214,7 @@ describe("ControllerDetail — Permission matrix", () => {
     setControllerData({ pendingRestart: { detectedAt: new Date().toISOString(), desiredStateHash: "abc", contentHash: "seen", changes: ["config"] } } as any);
     renderWithProviders(<ControllerDetail />);
 
-    await user.click(screen.getByText(/Reload Configuration/));
+    await user.click(screen.getByText(/Reload configuration/));
     expect(approveRestart).toHaveBeenCalledWith("core", "my-ns", "my-ctrl", "reload", "seen");
   });
 
@@ -1227,7 +1227,7 @@ describe("ControllerDetail — Permission matrix", () => {
     setControllerData({ pendingRestart: { detectedAt: new Date().toISOString(), desiredStateHash: "abc", contentHash: "seen", changes: ["config"] } } as any);
     renderWithProviders(<ControllerDetail />);
 
-    await user.click(screen.getByText(/Reload Configuration/));
+    await user.click(screen.getByText(/Reload configuration/));
     await waitFor(() =>
       expect(mockToast).toHaveBeenCalledWith("The pending change changed (rbac, items). Review it and approve again."),
     );
@@ -1243,8 +1243,8 @@ describe("ControllerDetail — Permission matrix", () => {
     setControllerData({ pendingRestart: { detectedAt: new Date().toISOString(), desiredStateHash: "abc", changes: ["jcasc"] } } as any);
     renderWithProviders(<ControllerDetail />);
 
-    expect(screen.queryByText(/Reload Configuration/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Safe Restart/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Reload configuration/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Safe restart/)).not.toBeInTheDocument();
   });
 
   it("hides Approve deletion buttons when approve-deletion is denied", () => {
@@ -1584,7 +1584,7 @@ describe("ControllerDetail — Refused saves list the checks", () => {
     renderWithProviders(<ControllerDetail />);
 
     await user.click(screen.getByText("Edit policy"));
-    await user.click(screen.getByText("Save Policy"));
+    await user.click(screen.getByText("Save policy"));
 
     expect(await screen.findByText("quota: requested cpu 2 exceeds remaining 1")).toBeInTheDocument();
   });
@@ -1627,7 +1627,7 @@ describe("ControllerDetail — Refused saves list the checks", () => {
     const user = userEvent.setup();
     renderWithProviders(<ControllerDetail />);
 
-    await user.click(screen.getByRole("button", { name: /Power On/ }));
+    await user.click(screen.getByRole("button", { name: /Power on/ }));
 
     const banner = await screen.findByRole("alert");
     expect(within(banner).getByText("Preflight checks refused the power state change.")).toBeInTheDocument();

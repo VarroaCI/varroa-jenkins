@@ -976,20 +976,18 @@ export default function SpecEditorCard({
           <div style={{ marginTop: 12 }}>
             {saveError && (
               <div className={styles.errorBanner} role="alert">
-                Save failed: {saveError} Your edits are kept.
+                Save failed: {saveError}
               </div>
             )}
             <PreflightCheckList checks={refusal.checks} />
             {invalidYamlTiers.length > 0 && (
               <div className={styles.errorBanner}>
-                Cannot save: invalid YAML in {invalidYamlTiers.join(", ")}. Fix
-                the editor{invalidYamlTiers.length > 1 ? "s" : ""} to save.
+                Cannot save: invalid YAML in {invalidYamlTiers.join(", ")}.
               </div>
             )}
             {saveBlockedPaths.length > 0 && (
               <div className={styles.errorBanner}>
-                Cannot save: invalid value at {saveBlockedPaths.join(", ")}. Fix
-                the field{saveBlockedPaths.length > 1 ? "s" : ""} to save.
+                Cannot save: invalid value at {saveBlockedPaths.join(", ")}.
               </div>
             )}
             <Button

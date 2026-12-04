@@ -365,7 +365,7 @@ describe("ControllerDetail — header phase pill (8.2)", () => {
         attention: { kind: "bootFailed", reason: "JenkinsBootFailed", message: "state only", since: "2026-09-01T10:00:00Z" },
       });
       renderWithProviders(<ControllerDetail />);
-      expect(screen.getByText(/On cluster member-a, read it with kubectl logs --previous/)).toBeInTheDocument();
+      expect(screen.getByText(/On cluster member-a, read the log with kubectl logs --previous/)).toBeInTheDocument();
       expect(screen.queryByText("Open the Jenkins log →")).not.toBeInTheDocument();
     } finally {
       routeParams.cluster = "core";
@@ -388,9 +388,9 @@ describe("ControllerDetail — quiet hibernation (8.2)", () => {
       observability: { summary: { totalJobs: 4 } },
     });
     renderWithProviders(<ControllerDetail />);
-    expect(screen.getByText("Sleeping — scaled to zero")).toBeInTheDocument();
-    expect(screen.getByText(/Wakes on the first inbound request/)).toBeInTheDocument();
-    expect(screen.getByText(/config preserved at/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Hibernated" })).toBeInTheDocument();
+    expect(screen.getByText(/Wakes on the first request/)).toBeInTheDocument();
+    expect(screen.getByText(/^Config/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Wake$/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Open Jenkins/ })).not.toBeInTheDocument();
     expect(screen.queryByTestId("delivery-pipeline")).not.toBeInTheDocument();
@@ -401,8 +401,8 @@ describe("ControllerDetail — quiet hibernation (8.2)", () => {
     setCtrl({ powerState: "Stopped", phase: "Stopped" });
     renderWithProviders(<ControllerDetail />);
     expect(screen.getByText("Powered off")).toBeInTheDocument();
-    expect(screen.getByText("Stopped — not serving. Power on to resume.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Power On/ })).toBeInTheDocument();
+    expect(screen.getByText("Power on to resume.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Power on/ })).toBeInTheDocument();
   });
 
   it("reconcile button becomes Reconciling… and disables while the request is in flight", async () => {
@@ -441,7 +441,7 @@ describe("ControllerDetail — Diagnostics panels (8.2)", () => {
     expect(screen.getByText("Conditions")).toBeInTheDocument();
     expect(screen.getByText(/grpc mTLS · stream open/)).toBeInTheDocument();
     expect(screen.getByText("0.1.0")).toBeInTheDocument();
-    expect(screen.getByText("All clear — nothing needs attention")).toBeInTheDocument();
+    expect(screen.getByText("No condition needs attention")).toBeInTheDocument();
   });
 
   it("lists conditions when present", async () => {
@@ -482,7 +482,7 @@ describe("ControllerDetail — Diagnostics panels (8.2)", () => {
     });
     renderWithProviders(<ControllerDetail />);
     await user.click(screen.getByText(/Diagnostics/));
-    expect(screen.getByText("All clear — nothing needs attention")).toBeInTheDocument();
+    expect(screen.getByText("No condition needs attention")).toBeInTheDocument();
     expect(screen.getByText("All 3 conditions")).toBeInTheDocument();
   });
 
@@ -596,7 +596,7 @@ describe("ControllerDetail — Diagnostics panels (8.2)", () => {
     });
     renderWithProviders(<ControllerDetail />);
     await user.click(screen.getByText(/Diagnostics/));
-    expect(screen.getByText(/Apply History/)).toBeInTheDocument();
+    expect(screen.getByText(/Apply history/)).toBeInTheDocument();
     expect(screen.getByText("abc123def456")).toBeInTheDocument();
     expect(screen.getByText("deadbeefcafe")).toBeInTheDocument();
     expect(screen.getByText("bundle change")).toBeInTheDocument();
@@ -704,7 +704,7 @@ describe("PluginDriftPanel", () => {
 
   it("shows empty state when pluginInventory is absent", () => {
     render(<PluginDriftPanel ctrl={ctrl(undefined)} />);
-    expect(screen.getByText(/No plugin inventory available yet/)).toBeInTheDocument();
+    expect(screen.getByText(/The mite has not reported a plugin inventory yet/)).toBeInTheDocument();
   });
 
   it("renders counts from the inventory", () => {
@@ -732,8 +732,8 @@ describe("PluginDriftPanel", () => {
     expect(counts!.textContent).not.toContain("installed");
     expect(counts!.textContent).toContain("unmanaged");
     expect(counts!.textContent).toContain("1 version drift");
-    expect(screen.getByText(/unmanaged — not in the bundle/)).toBeInTheDocument();
-    expect(screen.getByText(/ahead — pin differs/)).toBeInTheDocument();
+    expect(screen.getByText(/unmanaged: not in the bundle/)).toBeInTheDocument();
+    expect(screen.getByText(/ahead: pin differs/)).toBeInTheDocument();
   });
 
   it("counts every versionDrift entry in the version-drift figure", () => {
@@ -780,8 +780,8 @@ describe("PluginDriftPanel", () => {
         })}
       />,
     );
-    expect(screen.getByText(/optional dependency — pulled in transitively, not declared/)).toBeInTheDocument();
-    expect(screen.queryByText(/unmanaged — not in the bundle/)).not.toBeInTheDocument();
+    expect(screen.getByText(/optional dependency, not declared/)).toBeInTheDocument();
+    expect(screen.queryByText(/unmanaged: not in the bundle/)).not.toBeInTheDocument();
   });
 
   it("renders '—' for declared/unmanaged when counts is entirely absent", () => {
@@ -927,7 +927,7 @@ describe("PluginDriftPanel", () => {
         ctrl={ctrl({ hash: "h", source: "s", total: 5, stale: true, degraded: false, bootstrapApproximate: false, optionalEdgesDropped: false, truncated: false, driftTruncated: false })}
       />,
     );
-    expect(screen.getByText("stale — last synced data")).toBeInTheDocument();
+    expect(screen.getByText("stale: last synced data")).toBeInTheDocument();
   });
 
   it("shows a degraded qualifier badge when the inventory is degraded", () => {
@@ -945,8 +945,8 @@ describe("PluginDriftPanel", () => {
         ctrl={ctrl({ hash: "h", source: "s", total: 5, stale: false, degraded: false, bootstrapApproximate: false, optionalEdgesDropped: false, truncated: true, driftTruncated: false })}
       />,
     );
-    expect(screen.getByText(/not a confirmed clean drift check/)).toBeInTheDocument();
-    expect(screen.queryByText(/everything matches the bundle/)).not.toBeInTheDocument();
+    expect(screen.getByText(/No drift shown, but the check is incomplete/)).toBeInTheDocument();
+    expect(screen.queryByText("No plugin drift")).not.toBeInTheDocument();
   });
 
   it("names optional-edge drops specifically when only that flag is set", () => {
@@ -956,7 +956,7 @@ describe("PluginDriftPanel", () => {
       />,
     );
     expect(screen.getByText(/optional dependency edges were dropped from the collected graph/)).toBeInTheDocument();
-    expect(screen.getByText(/not a confirmed clean drift check/)).toBeInTheDocument();
+    expect(screen.getByText(/No drift shown, but the check is incomplete/)).toBeInTheDocument();
     // A dropped optional edge is not a hard truncation — the reason string
     // must say what actually happened, not fall back to "(truncated)".
     expect(screen.queryByText(/truncated/)).not.toBeInTheDocument();
