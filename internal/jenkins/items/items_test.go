@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -1103,6 +1104,64 @@ func TestItemValidateTriggerRules(t *testing.T) {
 				t.Fatalf("Validate() error = %v, want substring %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// The expression is the deletion filter in docs/operations/webhooks.md. Change both together. RE2 and java.util.regex find() agree on it.
+func TestGenericTriggerDeletionFilterRecipe(t *testing.T) {
+	const manifest = `kind: freeStyle
+name: release
+triggers:
+  - genericTrigger:
+      token: payments:release
+      regexpFilterText: $ref $after
+      regexpFilterExpression: "^refs/(heads/main|tags/v[^ ]+) 0*[1-9a-f]"
+      genericVariables:
+        - key: ref
+          value: $.ref
+        - key: after
+          value: $.after
+`
+	var item Item
+	if err := yaml.Unmarshal([]byte(manifest), &item); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if err := item.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	xml, err := GenerateConfigXML(item)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	for _, want := range []string{
+		"<regexpFilterText>$ref $after</regexpFilterText>",
+		"<regexpFilterExpression>^refs/(heads/main|tags/v[^ ]+) 0*[1-9a-f]</regexpFilterExpression>",
+		"<value>$.after</value>",
+	} {
+		if !strings.Contains(xml, want) {
+			t.Errorf("config XML missing %q", want)
+		}
+	}
+
+	re := regexp.MustCompile("^refs/(heads/main|tags/v[^ ]+) 0*[1-9a-f]")
+	sha := strings.Repeat("a", 40)
+	tests := []struct {
+		text string
+		want bool
+	}{
+		{"refs/heads/main " + sha, true},
+		{"refs/tags/v1.2.0 " + sha, true},
+		{"refs/tags/v1.2.0 00" + sha[2:], true},
+		{"refs/tags/v1.2.0 " + strings.Repeat("0", 40), false},
+		{"refs/tags/v1.2.0 " + strings.Repeat("0", 64), false},
+		{"refs/heads/main " + strings.Repeat("0", 40), false},
+		{"refs/heads/main-old " + sha, false},
+		{"v1.2.0 " + sha, false},
+	}
+	for _, tt := range tests {
+		if got := re.MatchString(tt.text); got != tt.want {
+			t.Errorf("MatchString(%q) = %v, want %v", tt.text, got, tt.want)
+		}
 	}
 }
 

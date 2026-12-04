@@ -211,6 +211,8 @@ that carries `?token=<tenant>:<name>`; see [Tenant webhooks](../operations/webho
 merged with `triggers`. A job holds one trigger of each type. `cron.spec` and `genericTrigger.token`
 must not be empty. A tenant's `genericTrigger.token` must start with `<tenant>:`.
 
+A [`genericTrigger` filter](../operations/webhooks.md#skip-ref-deletions-and-self-pushes) can skip ref deletions and the pushes of the job itself.
+
 A cell rewrites each job from `items.yaml` after a restart. A Jenkinsfile `triggers {}` block
 then has no effect until the job builds again. Declare a schedule in `items.yaml`.
 

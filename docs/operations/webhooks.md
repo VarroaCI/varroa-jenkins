@@ -158,6 +158,67 @@ is `JSONPath` (the default) or `XPath`. A header value is not extractable from `
 The job page **Triggers** card shows **Webhook: Yes** for a job that declares a `genericTrigger`.
 The card does not show the token.
 
+### Skip ref deletions and self-pushes
+
+Varroa sends the body of each signed generic delivery to the cell without a change. Only the `genericTrigger`
+filter selects the deliveries that start a build. Each matching delivery starts one build.
+Jenkins does not merge two deliveries into one build.
+
+GitHub sends a push event when you delete a branch or a tag. GitLab sends tag deletions only when
+the hook enables the Tag push events subscription. Gitea and Forgejo send a
+push event when you delete a tag. In each of these events, `after` is all zeros. Gitea and
+Forgejo do not send a `deleted` field. Thus, filter on `after`:
+
+```yaml
+triggers:
+  - genericTrigger:
+      token: payments:release
+      regexpFilterText: $ref $after
+      regexpFilterExpression: "^refs/(heads/main|tags/v[^ ]+) 0*[1-9a-f]"
+      genericVariables:
+        - key: ref
+          value: $.ref
+        - key: after
+          value: $.after
+```
+
+The expression needs one digit that is not zero in `after`. Thus, a deletion does not match.
+The plugin finds the expression at any position in the text, so start it with `^`. Do not
+filter on a zero `before`. A zero `before` identifies a new ref.
+
+A Gitea or Forgejo `create` or `delete` event gives the short ref name, for example `v1.2.0`.
+An expression that starts with `^refs/` does not match it.
+
+A job that pushes a ref starts again when its filter matches that ref. For example, a release
+job pushes the tag `v1.2.0`. The push starts a second build. A job that allows one build at a
+time makes the second build wait for the first build. The second build then does the release
+steps again. Use one of these fixes:
+
+| Fix | Change |
+|---|---|
+| Do not match the ref that the job pushes | A job that tags the merge commit matches `refs/heads/main` only. |
+| Skip the forge user of the job credential | Add a `pusher` variable. Use `$.sender.login` for GitHub, Gitea, and Forgejo. Use `$.user_username` for GitLab. |
+
+This filter skips deletions and the pushes of the forge user `release-bot`. The example reads
+the GitHub, Gitea, and Forgejo sender. For GitLab, set the `pusher` value to `$.user_username`:
+
+```yaml
+triggers:
+  - genericTrigger:
+      token: payments:release
+      regexpFilterText: $ref $after $pusher
+      regexpFilterExpression: "^refs/(heads/main|tags/v[^ ]+) 0*[1-9a-f][0-9a-f]* (?!release-bot$)"
+      genericVariables:
+        - key: ref
+          value: $.ref
+        - key: after
+          value: $.after
+        - key: pusher
+          value: $.sender.login
+```
+
+Keep the hook active when you delete tags. The filter skips each deletion.
+
 ## Pins for air-gapped installs
 
 The baseline lock pins `generic-webhook-trigger` and `github-checks`. An air-gapped install must
