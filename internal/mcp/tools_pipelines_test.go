@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/agent"
 	"github.com/varroaci/varroa-jenkins/internal/agent/datashare"
+	"github.com/varroaci/varroa-jenkins/internal/agent/loop"
 	"github.com/varroaci/varroa-jenkins/internal/api"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	mitev1 "github.com/varroaci/varroa-jenkins/internal/mite/proto/mitev1"
@@ -574,8 +576,12 @@ func TestGetRunLogDefaultTailIs100Lines(t *testing.T) {
 		t.Fatalf("get_run_log returned error: %v", tr.Content)
 	}
 	var payload struct {
-		Text       string `json:"text"`
-		TotalLines int64  `json:"totalLines"`
+		Text           string `json:"text"`
+		TotalLines     int64  `json:"totalLines"`
+		StartLine      int64  `json:"startLine"`
+		EndLine        int64  `json:"endLine"`
+		FirstErrorLine int64  `json:"firstErrorLine"`
+		Truncated      bool   `json:"truncated"`
 	}
 	if err := json.Unmarshal(tr.StructuredContent, &payload); err != nil {
 		t.Fatalf("unmarshal structuredContent: %v", err)
@@ -590,15 +596,21 @@ func TestGetRunLogDefaultTailIs100Lines(t *testing.T) {
 	if got[0] != "line 501" {
 		t.Errorf("first tail line = %q, want %q", got[0], "line 501")
 	}
+	if payload.StartLine != 501 || payload.EndLine != 600 {
+		t.Errorf("startLine %d endLine %d, want 501 and 600", payload.StartLine, payload.EndLine)
+	}
+	if payload.FirstErrorLine != 0 || payload.Truncated {
+		t.Errorf("firstErrorLine %d truncated %v, want 0 and false", payload.FirstErrorLine, payload.Truncated)
+	}
 }
 
-func TestGetRunLogClampsTailLinesAt500(t *testing.T) {
+func TestGetRunLogClampsLinesAt500(t *testing.T) {
 	reader := newFakePipelineReader()
 	reader.runs["run-a"] = recordstore.Run{RunID: "run-a", Tenant: "team-a", JobPath: "team-a/build", Status: "COMPLETED"}
 	store := &fakeLogBlobStore{data: fakeConsoleLog(600)}
 
 	tr := callPipelineTool(t, getRunLogDeps(reader, store), "get_run_log", map[string]interface{}{
-		"run": "run-a", "tailLines": float64(5000),
+		"run": "run-a", "lines": float64(5000),
 	})
 	if tr.IsError {
 		t.Fatalf("get_run_log returned error: %v", tr.Content)
@@ -616,6 +628,148 @@ func TestGetRunLogClampsTailLinesAt500(t *testing.T) {
 	}
 	if got[0] != "line 101" {
 		t.Errorf("first tail line = %q, want %q", got[0], "line 101")
+	}
+}
+
+// A running run whose snapshot ends mid-line holds that fragment back, as
+// the log stream does: the line is absent, and the counts and the first
+// error line ignore it.
+func TestGetRunLogHoldsBackAnUnfinishedTailOfARunningRun(t *testing.T) {
+	reader := newFakePipelineReader()
+	reader.runs["run-a"] = recordstore.Run{RunID: "run-a", Tenant: "team-a", JobPath: "team-a/build", Status: "RUNNING"}
+	store := &fakeLogBlobStore{data: []byte(string(fakeConsoleLog(5)) + "ERROR: partial")}
+
+	tr := callPipelineTool(t, getRunLogDeps(reader, store), "get_run_log", map[string]interface{}{"run": "run-a"})
+	if tr.IsError {
+		t.Fatalf("get_run_log returned error: %v", tr.Content)
+	}
+	var payload struct {
+		Text           string `json:"text"`
+		TotalLines     int64  `json:"totalLines"`
+		EndLine        int64  `json:"endLine"`
+		FirstErrorLine int64  `json:"firstErrorLine"`
+	}
+	if err := json.Unmarshal(tr.StructuredContent, &payload); err != nil {
+		t.Fatalf("unmarshal structuredContent: %v", err)
+	}
+	if strings.Contains(payload.Text, "ERROR") {
+		t.Errorf("text holds the unfinished line: %q", payload.Text)
+	}
+	if payload.TotalLines != 5 || payload.EndLine != 5 || payload.FirstErrorLine != 0 {
+		t.Errorf("totalLines %d endLine %d firstErrorLine %d, want 5, 5, and 0",
+			payload.TotalLines, payload.EndLine, payload.FirstErrorLine)
+	}
+}
+
+// A finished run keeps its last line, even when the snapshot ends without a
+// newline.
+func TestGetRunLogKeepsTheUnterminatedLastLineOfACompletedRun(t *testing.T) {
+	reader := newFakePipelineReader()
+	reader.runs["run-a"] = recordstore.Run{RunID: "run-a", Tenant: "team-a", JobPath: "team-a/build", Status: "COMPLETED"}
+	store := &fakeLogBlobStore{data: []byte(string(fakeConsoleLog(5)) + "ERROR: partial")}
+
+	tr := callPipelineTool(t, getRunLogDeps(reader, store), "get_run_log", map[string]interface{}{"run": "run-a"})
+	if tr.IsError {
+		t.Fatalf("get_run_log returned error: %v", tr.Content)
+	}
+	var payload struct {
+		Text           string `json:"text"`
+		TotalLines     int64  `json:"totalLines"`
+		EndLine        int64  `json:"endLine"`
+		FirstErrorLine int64  `json:"firstErrorLine"`
+	}
+	if err := json.Unmarshal(tr.StructuredContent, &payload); err != nil {
+		t.Fatalf("unmarshal structuredContent: %v", err)
+	}
+	if !strings.HasSuffix(payload.Text, "ERROR: partial") {
+		t.Errorf("text lacks the last line: %q", payload.Text)
+	}
+	if payload.TotalLines != 6 || payload.EndLine != 6 || payload.FirstErrorLine != 6 {
+		t.Errorf("totalLines %d endLine %d firstErrorLine %d, want 6, 6, and 6",
+			payload.TotalLines, payload.EndLine, payload.FirstErrorLine)
+	}
+}
+
+// fromLine reads a window that starts at that line. A fromLine below one
+// starts at line one.
+func TestGetRunLogFromLineReadsAWindow(t *testing.T) {
+	reader := newFakePipelineReader()
+	reader.runs["run-a"] = recordstore.Run{RunID: "run-a", Tenant: "team-a", JobPath: "team-a/build", Status: "COMPLETED"}
+	store := &fakeLogBlobStore{data: fakeConsoleLog(600)}
+
+	tr := callPipelineTool(t, getRunLogDeps(reader, store), "get_run_log", map[string]interface{}{
+		"run": "run-a", "fromLine": float64(250), "lines": float64(20),
+	})
+	if tr.IsError {
+		t.Fatalf("get_run_log returned error: %v", tr.Content)
+	}
+	var payload struct {
+		Text      string `json:"text"`
+		StartLine int64  `json:"startLine"`
+		EndLine   int64  `json:"endLine"`
+	}
+	if err := json.Unmarshal(tr.StructuredContent, &payload); err != nil {
+		t.Fatalf("unmarshal structuredContent: %v", err)
+	}
+	got := strings.Split(payload.Text, "\n")
+	if len(got) != 20 || got[0] != "line 250" || got[19] != "line 269" {
+		t.Fatalf("window = %d lines from %q, want lines 250 to 269", len(got), got[0])
+	}
+	if payload.StartLine != 250 || payload.EndLine != 269 {
+		t.Errorf("startLine %d endLine %d, want 250 and 269", payload.StartLine, payload.EndLine)
+	}
+
+	low := callPipelineTool(t, getRunLogDeps(reader, store), "get_run_log", map[string]interface{}{
+		"run": "run-a", "fromLine": float64(-3), "lines": float64(2),
+	})
+	if low.IsError {
+		t.Fatalf("get_run_log returned error: %v", low.Content)
+	}
+	var first struct {
+		Text      string `json:"text"`
+		StartLine int64  `json:"startLine"`
+	}
+	if err := json.Unmarshal(low.StructuredContent, &first); err != nil {
+		t.Fatalf("unmarshal structuredContent: %v", err)
+	}
+	if first.StartLine != 1 || first.Text != "line 1\nline 2" {
+		t.Errorf("fromLine -3 gave startLine %d text %q, want line 1", first.StartLine, first.Text)
+	}
+}
+
+// The result stays within the agent loop's cut, so the loop keeps the end
+// of the window and the fields after text.
+func TestGetRunLogResultFitsTheAgentLoopCut(t *testing.T) {
+	reader := newFakePipelineReader()
+	reader.runs["run-a"] = recordstore.Run{RunID: "run-a", Tenant: "team-a", JobPath: "team-a/build", Status: "COMPLETED"}
+	var b strings.Builder
+	pad := strings.Repeat("x", 290)
+	for i := 1; i <= 500; i++ {
+		fmt.Fprintf(&b, "%04d %s\n", i, pad)
+	}
+	store := &fakeLogBlobStore{data: []byte(b.String())}
+
+	tr := callPipelineTool(t, getRunLogDeps(reader, store), "get_run_log", map[string]interface{}{
+		"run": "run-a", "lines": float64(500),
+	})
+	if tr.IsError {
+		t.Fatalf("get_run_log returned error: %v", tr.Content)
+	}
+	if len(tr.Content) != 1 {
+		t.Fatalf("content has %d parts, want 1", len(tr.Content))
+	}
+	if len(tr.Content[0].Text) > loop.MaxResultBytes {
+		t.Fatalf("result text is %d bytes, want at most %d (the loop cut)", len(tr.Content[0].Text), loop.MaxResultBytes)
+	}
+	var payload struct {
+		EndLine   int64 `json:"endLine"`
+		Truncated bool  `json:"truncated"`
+	}
+	if err := json.Unmarshal(tr.StructuredContent, &payload); err != nil {
+		t.Fatalf("unmarshal structuredContent: %v", err)
+	}
+	if !payload.Truncated || payload.EndLine != 500 {
+		t.Errorf("truncated %v endLine %d, want true and 500", payload.Truncated, payload.EndLine)
 	}
 }
 
