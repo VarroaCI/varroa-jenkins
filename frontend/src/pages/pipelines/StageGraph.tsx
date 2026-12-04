@@ -400,13 +400,13 @@ export function StageGraph({ stages, frames = NO_FRAMES, version = 0, terminal, 
                   href={`#stage-${n.stage.stageId}`}
                   id={`node-stage-${n.stage.stageId}`}
                   className={styles.nodeLink}
-                  aria-label={`${n.stage.name} — ${desc.label}`}
+                  aria-label={`${n.stage.name}: ${desc.label}`}
                   onClick={(e) => {
                     e.preventDefault();
                     select(n.stage.stageId);
                   }}
                 >
-                  <title>{`${n.stage.name} — ${desc.label}`}</title>
+                  <title>{`${n.stage.name}: ${desc.label}`}</title>
                   {desc.running && <circle r={NODE_R + 4} className={styles.ring} />}
                   <circle r={NODE_R} className={styles[`tone_${desc.tone}`]} />
                   <text className={styles.label} y={NODE_R + 14} textAnchor="middle">
@@ -461,8 +461,8 @@ export function StageGraph({ stages, frames = NO_FRAMES, version = 0, terminal, 
                         <a
                           href={`#stage-${stage.stageId}`}
                           id={`node-stage-${stage.stageId}`}
-                          title={`${stage.name} — ${desc.label}`}
-                          aria-label={`${stage.name} — ${desc.label}`}
+                          title={`${stage.name}: ${desc.label}`}
+                          aria-label={`${stage.name}: ${desc.label}`}
                           onClick={(e) => {
                             e.preventDefault();
                             select(stage.stageId);

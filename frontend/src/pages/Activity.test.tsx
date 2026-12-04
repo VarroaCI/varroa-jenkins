@@ -80,9 +80,6 @@ describe("Activity page", () => {
     mockBffFetch.mockResolvedValue({items: []});
     renderActivity();
     expect(screen.getByText("Activity")).toBeInTheDocument();
-    expect(
-      screen.getByText(/Real-time event feed/),
-    ).toBeInTheDocument();
   });
 
   it("shows the controller picker", async () => {
@@ -194,7 +191,7 @@ describe("Activity page", () => {
     renderActivity();
 
     expect(
-      await screen.findByText("The build record store did not answer, so activity is not available."),
+      await screen.findByText("The build record store did not answer."),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
     expect(screen.queryByText(/Failed to load activity/)).not.toBeInTheDocument();

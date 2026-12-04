@@ -147,7 +147,7 @@ describe("ActivityTimeline load more", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: "Load more history" }));
 
-    expect(await screen.findByText("Older events did not load. Select Load more history to try again.")).toBeInTheDocument();
+    expect(await screen.findByText("Older events did not load.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Load more history" })).toBeEnabled();
   });
 });

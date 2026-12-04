@@ -526,7 +526,7 @@ export default function ActivityTimeline({ feed }: ActivityTimelineProps) {
       {/* Error state: the record store did not answer, or any other failure */}
       {error && !isLoading && isRecordStoreUnreachable(error) && (
         <div className={styles.errorBanner} role="alert">
-          The build record store did not answer, so activity is not available.
+          The build record store did not answer.
           <button
             className={styles.retryBtn}
             onClick={() => window.location.reload()}
@@ -593,8 +593,7 @@ export default function ActivityTimeline({ feed }: ActivityTimelineProps) {
           {/* Empty states */}
           {renderRows.length === 0 && events.length === 0 && (
             <div className={styles.emptyState}>
-              No activity yet. Events will appear when mites connect, controllers
-              change phase, or users take action.
+              No activity yet
             </div>
           )}
           {renderRows.length === 0 && events.length > 0 && (

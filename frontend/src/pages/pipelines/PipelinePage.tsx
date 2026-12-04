@@ -457,7 +457,7 @@ export default function PipelinePage() {
 
       {jobDetail.pending && (
         <p className={styles.pendingNote} role="note">
-          The bundle declares this job, but no cell has created it yet. A cell creates the job at its next apply.
+          The bundle declares this job, but no cell has created it yet.
         </p>
       )}
 

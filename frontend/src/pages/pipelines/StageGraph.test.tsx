@@ -272,7 +272,7 @@ describe("StageGraph", () => {
     expect(label.textContent!.endsWith("…")).toBe(true);
     expect(label.textContent!.length).toBeLessThan(long.length);
     expect(fakeMeasure(label.textContent!)).toBeLessThanOrEqual(148);
-    expect(link.querySelector("title")?.textContent).toBe(`${long} — Passed`);
+    expect(link.querySelector("title")?.textContent).toBe(`${long}: Passed`);
     expect(link.getAttribute("aria-label")).toContain(long);
 
     const short = document.getElementById("node-stage-2")!.querySelector("text")!;

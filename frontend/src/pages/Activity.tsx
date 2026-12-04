@@ -38,7 +38,7 @@ export default function Activity() {
   const active = FILTERS.filter((key) => params.has(key) && key !== "start" && key !== "end");
 
   return <div className={styles.page}>
-		<div className={styles.pageHead}><div><div className={styles.pageTitle}>Activity</div><div className={styles.pageDesc}>Real-time event feed and searchable operational history</div></div></div>
+		<div className={styles.pageHead}><div><div className={styles.pageTitle}>Activity</div></div></div>
     <div className={styles.filterBar} aria-label="Activity filters">
       {retentionMode !== "off" && <label className={styles.filterField}>Range<select aria-label="Time range" value={filters.range ?? ""} onChange={(e) => set("range", e.target.value)}><option value="">Recent</option>{["15m","1h","6h","24h","7d","custom"].map((v) => <option key={v} value={v} disabled={v === "7d" && (retentionDays ?? 7) < 7}>{v === "custom" ? "Custom" : v}</option>)}</select></label>}
       {filters.range === "custom" && <><label className={styles.filterField}>Start<input aria-label="Start" type="datetime-local" value={filters.start?.slice(0,16) ?? ""} onChange={(e) => set("start", e.target.value ? new Date(e.target.value).toISOString() : "")} /></label><label className={styles.filterField}>End<input aria-label="End" type="datetime-local" value={filters.end?.slice(0,16) ?? ""} onChange={(e) => set("end", e.target.value ? new Date(e.target.value).toISOString() : "")} /></label></>}

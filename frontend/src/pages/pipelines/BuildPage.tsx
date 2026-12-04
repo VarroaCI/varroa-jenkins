@@ -630,7 +630,7 @@ export default function BuildPage() {
       <RecoveryState
         kind="error"
         title="Pipeline history is off"
-        message="This Varroa install has no build record store configured, so build history is unavailable."
+        message="This Varroa install has no build record store."
         onRetry={refetch}
       />
     );
@@ -987,8 +987,7 @@ export default function BuildPage() {
             <p className={styles.testsSummary}>{testsSummary(testTotals)}</p>
           )}
           <p className={styles.testsNotice}>
-            The case table shows the failed and skipped cases the run reported, at most 500. The
-            test report holds every case, including each passed case.
+            Failed and skipped cases only, at most 500. The test report holds every case.
           </p>
           {testReport && (
             <div className={styles.reportLine}>
@@ -1054,7 +1053,7 @@ export default function BuildPage() {
           )}
           {suiteRows.length > 0 && (
             <>
-              <p className={styles.testsNotice}>The suite table shows at most 500 suites.</p>
+              <p className={styles.testsNotice}>At most 500 suites.</p>
               <div className={styles.tableScroll}>
                 <table className={styles.table} aria-label="Test suites">
                   <thead>

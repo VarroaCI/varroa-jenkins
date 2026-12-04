@@ -487,8 +487,8 @@ describe("BuildPage — record and recovery states", () => {
     expect(downloadButtons[0]).not.toBeDisabled();
 
     fireEvent.click(screen.getByRole("tab", { name: /^Tests/ }));
-    expect(await screen.findByText(/failed and skipped cases the run reported, at most 500/)).toBeInTheDocument();
-    expect(screen.getByText(/test report holds every case, including each passed case/)).toBeInTheDocument();
+    expect(await screen.findByText(/Failed and skipped cases only, at most 500/)).toBeInTheDocument();
+    expect(screen.getByText(/test report holds every case/)).toBeInTheDocument();
     expect(screen.getByText("10 tests: 1 failed, 0 skipped, 9 passed")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: /^Changes/ }));
@@ -550,7 +550,7 @@ describe("BuildPage — record and recovery states", () => {
     const caseTable = await screen.findByRole("table", { name: "Test cases" });
     const suiteTable = screen.getByRole("table", { name: "Test suites" });
     expect(caseTable.compareDocumentPosition(suiteTable)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(screen.getByText("The suite table shows at most 500 suites.")).toBeInTheDocument();
+    expect(screen.getByText("At most 500 suites.")).toBeInTheDocument();
     const rows = within(suiteTable)
       .getAllByRole("row")
       .slice(1)

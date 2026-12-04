@@ -206,7 +206,7 @@ function AttentionRow({ item, now, busy, onProceed, onAbort, onRerun, onDismiss 
           </Link>
           {run.canWrite && (
             <button type="button" className={styles.btnGhost} disabled={inFlight} onClick={() => onRerun(run.runId)}>
-              Run again
+              Re-run
             </button>
           )}
           {run.canWrite && (

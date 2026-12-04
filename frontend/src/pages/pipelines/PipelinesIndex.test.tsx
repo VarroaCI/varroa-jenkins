@@ -160,7 +160,7 @@ describe("PipelinesIndex", () => {
     mockGetPipelinesOverview.mockResolvedValue(overview([tenantRow("ops"), tenantRow("pay")]));
     renderPage();
     expect(await screen.findByRole("heading", { name: "Pipelines" })).toBeInTheDocument();
-    expect(screen.getByText("2 tenants you can read · 2 clusters · runs from every tenant, newest first")).toBeInTheDocument();
+    expect(screen.getByText("2 tenants you can read · 2 clusters")).toBeInTheDocument();
     expect(screen.getByText("Nothing needs attention.")).toBeInTheDocument();
     expect(screen.getByText("Pass rate")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^pay/ })).toBeInTheDocument();

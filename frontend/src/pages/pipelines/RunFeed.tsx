@@ -276,7 +276,6 @@ export function RunFeed({ query, onQuery, tenants, localCluster, live, onNewPipe
         <RecoveryState
           kind="error"
           title="Unable to load runs"
-          message="Varroa could not load the run feed."
           onRetry={() => void feed.refetch()}
         />
       ) : feed.isPending ? (

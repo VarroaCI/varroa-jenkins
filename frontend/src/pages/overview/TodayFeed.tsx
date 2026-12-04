@@ -78,7 +78,7 @@ export function TodayFeed({ canPipelines }: TodayFeedProps) {
       {canPipelines && groups.data && groups.data.held > 0 && (
         <p className={styles.feednote}>{heldNote(groups.data.held)}</p>
       )}
-      {empty && <p className={styles.note}>Nothing ran and nothing changed since midnight.</p>}
+      {empty && <p className={styles.note}>No runs or changes since midnight.</p>}
       {runsNote && <FeedNote note={runsNote} onRetry={runsNote.retry ? () => void groups.refetch() : undefined} />}
       {groups.data?.more && (
         <p className={styles.feednote}>

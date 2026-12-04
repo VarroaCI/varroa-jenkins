@@ -111,8 +111,7 @@ export default function TestCaseHistory() {
           <span className={styles.testName}>{title.name}</span>
         </h1>
         <p className={styles.pageDesc}>
-          Recent outcomes of this test case. The page shows only the outcomes inside the record
-          store&apos;s retention window. The retention round removes older outcomes.
+          Outcomes inside the record store retention window.
         </p>
       </div>
 
