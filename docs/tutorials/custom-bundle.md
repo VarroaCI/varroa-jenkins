@@ -81,7 +81,7 @@ kubectl get composedbundle demo -n jenkins-demo -w
 
 Wait for `status.phase` to become `Ready`. A private Git repository requires `gitSource.secretRef` naming a Secret in `jenkins-demo`. See [Bundle sources](../config/bundle-sources.md).
 
-Each input must set exactly one of `itemRef`, `gitSource`, or `ociSource`. Inputs merge in order. The default `jcascMergeStrategy` rejects conflicting keys; set it to `override` only when later inputs should replace earlier values.
+Each input must set exactly one of `itemRef`, `gitSource`, or `ociSource`. Inputs merge in order. The default `jcascMergeStrategy`, `errorOnConflict`, rejects a key that two inputs set to different values. An equal value is not a conflict. Set `override` only when a later input must replace an earlier value.
 
 ## Attach the Bundle
 

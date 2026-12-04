@@ -88,10 +88,45 @@ func TestComposer_MergeConflict(t *testing.T) {
 	// Default strategy is errorOnConflict, so duplicate "security" key should fail.
 	_, err := c.Compose(context.Background(), "ns", spec, nil, nil)
 	if err == nil {
-		t.Error("expected merge conflict error, got nil")
+		t.Fatal("expected merge conflict error, got nil")
 	}
 	if !strings.Contains(err.Error(), "merge") {
 		t.Errorf("expected 'merge' in error, got: %v", err)
+	}
+	if !strings.Contains(err.Error(), `key "realm" has different values`) {
+		t.Errorf("expected the conflicting key in error, got: %v", err)
+	}
+}
+
+// Two inputs that set one key to the same value compose under the default
+// strategy, as the starter JCasC item and the theme item do.
+func TestComposer_MergeEqualValues(t *testing.T) {
+	starter := "jenkins:\n  systemMessage: starter\nunclassified:\n  varroaTheme:\n    enabled: true\n"
+	theme := "unclassified:\n  varroaTheme:\n    enabled: true\n"
+	f := &fakeItemLookup{items: map[string]*v1alpha1.CatalogItem{
+		"ns/starter-jcasc": {Spec: v1alpha1.CatalogItemSpec{Type: v1alpha1.CatalogItemJCasC}, Status: v1alpha1.CatalogItemStatus{Content: starter, ContentHash: "s1", Valid: true}},
+		"ns/theme":         {Spec: v1alpha1.CatalogItemSpec{Type: v1alpha1.CatalogItemJCasC}, Status: v1alpha1.CatalogItemStatus{Content: theme, ContentHash: "t1", Valid: true}},
+	}}
+
+	c := NewComposer(f, nil, "", "")
+	spec := &v1alpha1.ComposedBundleSpec{
+		Inputs: []v1alpha1.ComposedInput{
+			itemRef("starter-jcasc"),
+			itemRef("theme"),
+		},
+	}
+	result, err := c.Compose(context.Background(), "ns", spec, nil, nil)
+	if err != nil {
+		t.Fatalf("Compose: %v", err)
+	}
+	if len(result.Errors) > 0 {
+		t.Fatalf("compose errors: %v", result.Errors)
+	}
+	if got := strings.Count(result.Materialized.JenkinsYAML, "enabled: true"); got != 1 {
+		t.Errorf("enabled: true appears %d times, want 1:\n%s", got, result.Materialized.JenkinsYAML)
+	}
+	if !strings.Contains(result.Materialized.JenkinsYAML, "systemMessage: starter") {
+		t.Errorf("starter key is missing:\n%s", result.Materialized.JenkinsYAML)
 	}
 }
 

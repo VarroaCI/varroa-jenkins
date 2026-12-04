@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -179,8 +180,11 @@ func mergeJcasc(bundleDir string, paths []string, strategy string) (string, erro
 	return string(out), nil
 }
 
-// mergeMaps merges src into dst. With "errorOnConflict", it returns an error
-// if both maps define the same key. With "override", src wins on conflict.
+// mergeMaps merges src into dst. Two maps under one key merge key by key.
+// With "errorOnConflict", a key that both maps set to different values is an
+// error. An equal value is not a conflict: dst keeps its value, so two inputs
+// that agree compose. A list is one value. It compares whole and in order,
+// and its items never merge one by one. With "override", src wins on conflict.
 func mergeMaps(dst, src map[string]any, strategy string) error {
 	for k, srcVal := range src {
 		if dstVal, exists := dst[k]; exists {
@@ -193,7 +197,10 @@ func mergeMaps(dst, src map[string]any, strategy string) error {
 				continue
 			}
 			if strategy == "errorOnConflict" {
-				return fmt.Errorf("duplicate key %q (use jcascMergeStrategy: override to allow)", k)
+				if reflect.DeepEqual(dstVal, srcVal) {
+					continue
+				}
+				return fmt.Errorf("key %q has different values (use jcascMergeStrategy: override to allow)", k)
 			}
 		}
 		dst[k] = srcVal
