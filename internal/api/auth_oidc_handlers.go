@@ -203,7 +203,7 @@ func (s *Server) HandleOIDCLogin(w http.ResponseWriter, r *http.Request) {
 // The ID token is set as an HttpOnly cookie server-side — no token is
 // exposed in the HTML, JS, or localStorage.
 var callbackTemplate = template.Must(template.New("callback").Parse(`<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>Varroa — Signing you in</title>
+<html lang="en"><head><meta charset="utf-8"><title>Signing you in · Varroa</title>
 <style>
   @media (prefers-reduced-motion: reduce) {
     .spinner { animation: none !important; opacity: 0.6; }
@@ -217,7 +217,6 @@ var callbackTemplate = template.Must(template.New("callback").Parse(`<!DOCTYPE h
 </style></head><body><div class="card" role="status" aria-live="polite">
 <div class="spinner" aria-hidden="true"></div>
 <h1>Signing you in</h1>
-<p>Completing authentication with your identity provider.</p>
 <script>window.location.replace('{{.RedirectTo}}');</script>
 <noscript><meta http-equiv="refresh" content="0;url={{.RedirectTo}}"></noscript>
 </div></body></html>`))

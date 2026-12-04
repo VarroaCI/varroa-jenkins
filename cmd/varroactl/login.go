@@ -284,7 +284,7 @@ func loginBrowser(cmd *cobra.Command, serverFlag string) error {
 		}
 	}
 
-	const closePageTpl = `<html><body><script>history.replaceState({},"","/done")</script><p>%s — you may close this tab.</p></body></html>`
+	const closePageTpl = `<html><body><script>history.replaceState({},"","/done")</script><p>%s. Close this tab.</p></body></html>`
 
 	srv := &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -309,7 +309,7 @@ func loginBrowser(cmd *cobra.Command, serverFlag string) error {
 				return
 			}
 			w.Header().Set("Content-Type", "text/html")
-			_, _ = fmt.Fprintf(w, closePageTpl, "Authenticated")
+			_, _ = fmt.Fprintf(w, closePageTpl, "Signed in")
 			trySend(ch, result{token: tok})
 		}),
 	}
