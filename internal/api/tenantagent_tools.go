@@ -336,7 +336,7 @@ func (s *Server) PostNote(ctx context.Context, claims *auth.Claims, a PostNoteAr
 		}
 	}
 
-	post := recordstore.RunNotePostRequest{Principal: sub, SessionID: sessionID, Body: a.Body}
+	post := recordstore.RunNotePostRequest{Principal: sub, SessionID: sessionID, Body: a.Body, Actor: ActorFrom(claims)}
 	if a.Run != "" {
 		run, serr := s.GetRun(ctx, claims, a.Run)
 		if serr != nil {

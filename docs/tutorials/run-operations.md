@@ -111,6 +111,16 @@ again. Each dismiss and each undo writes one activity event: `pipeline.failure_d
 `pipeline.failure_restored`. An agent calls `dismiss_run_failure` and `restore_run_failure` with the
 run identifier.
 
+## Dismiss a note
+
+The Notes card of a build lists every note on the build. A long note folds. Select **Show more** to open it, and **Show less** to close it.
+
+To hide a note that you no longer need, select **Dismiss** on the note. The control shows only when you can write the job. The dismiss applies to every reader. The note leaves the list, and the header shows **Show dismissed (N)**. Select the toggle to show the hidden notes. A dismissed note shows its person and its time. Select **Restore** to show the note again for every reader.
+
+The job page leaves out a dismissed note. Each dismiss and each restore writes one activity event: `pipeline.note_dismissed` or `pipeline.note_restored`. An agent calls `dismiss_run_note` and `restore_run_note` with the run identifier and the note identifier.
+
+When you select **Ask again** on a failed build, the new answer replaces your earlier answers on that build. The earlier answers become dismissed notes. A Tenant agent works the same way: a new note from a session dismisses the earlier notes of that agent on the run.
+
 ## Attach a summary line
 
 A pipeline attaches one line of text to its own run. Call `varroa.summary` with the text:

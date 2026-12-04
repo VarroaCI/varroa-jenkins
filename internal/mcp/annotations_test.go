@@ -134,6 +134,8 @@ var expectedToolKinds = map[string]toolKind{
 	"abort_run_input":        kindAction,
 	"dismiss_run_failure":    kindUpdatePartial,
 	"restore_run_failure":    kindDelete,
+	"dismiss_run_note":       kindUpdatePartial,
+	"restore_run_note":       kindDelete,
 	"replay_run":             kindAction,
 	"scan_multibranch":       kindAction,
 	"restart_run":            kindAction,

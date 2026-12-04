@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -12,15 +13,15 @@ import (
 )
 
 // seedNoteRun inserts one run row and returns its id and created_at.
-func seedNoteRun(t *testing.T, db *sql.DB, cluster, tenant, jobPath string, created time.Time) (uuid.UUID, time.Time) {
+func seedNoteRun(t *testing.T, db *sql.DB, created time.Time) (uuid.UUID, time.Time) {
 	t.Helper()
 	runID := uuid.Must(uuid.NewV7())
 	// Postgres keeps microseconds, so the returned time must too.
 	created = created.Truncate(time.Microsecond)
 	if _, err := db.Exec(`
 		INSERT INTO varroa.runs (run_id, created_at, intent_key, cluster, namespace, cell, tenant, job_path, status, build_number)
-		VALUES ($1, $2, $3, $4, 'ci', 'cell-1', $5, $6, 'QUEUED', 7)
-	`, runID, created, "manual:"+runID.String(), cluster, tenant, jobPath); err != nil {
+		VALUES ($1, $2, $3, 'core', 'ci', 'cell-1', 'payments', 'payments/api', 'QUEUED', 7)
+	`, runID, created, "manual:"+runID.String()); err != nil {
 		t.Fatalf("insert runs row: %v", err)
 	}
 	return runID, created
@@ -74,7 +75,7 @@ func TestPostRunNote_WriteAndRepeat(t *testing.T) {
 	t.Parallel()
 	pool, db := setupLedgerPool(t)
 	ctx := context.Background()
-	runID, created := seedNoteRun(t, db, "core", "payments", "payments/api", time.Now().UTC())
+	runID, created := seedNoteRun(t, db, time.Now().UTC())
 
 	human, err := PostRunNote(ctx, pool, RunNotePostRequest{RunID: runID.String(), Principal: "alice", Body: "looks flaky"})
 	if err != nil {
@@ -129,7 +130,7 @@ func TestRunNoteReaders(t *testing.T) {
 	pool, db := setupLedgerPool(t)
 	ctx := context.Background()
 	r := NewReader(pool)
-	runID, created := seedNoteRun(t, db, "core", "payments", "payments/api", time.Now().UTC())
+	runID, created := seedNoteRun(t, db, time.Now().UTC())
 
 	for _, body := range []string{"first", "second"} {
 		if _, err := PostRunNote(ctx, pool, RunNotePostRequest{RunID: runID.String(), Principal: "alice", Body: body}); err != nil {
@@ -172,7 +173,7 @@ func TestRunNoteRetention_FollowsRunAndWindow(t *testing.T) {
 	ctx := context.Background()
 	old := time.Now().UTC().Add(-48 * time.Hour)
 
-	gone, _ := seedNoteRun(t, db, "core", "payments", "payments/api", old)
+	gone, _ := seedNoteRun(t, db, old)
 	if _, err := PostRunNote(ctx, pool, RunNotePostRequest{RunID: gone.String(), Principal: "alice", Body: "x"}); err != nil {
 		t.Fatalf("post: %v", err)
 	}
@@ -210,10 +211,179 @@ func TestRunNotesTableConstraints(t *testing.T) {
 			VALUES (gen_random_uuid(), gen_random_uuid(), 'c', 't', 'j', 'p', 'x')`,
 		"empty job path": `INSERT INTO varroa.run_notes (id, cluster, tenant, job_path, principal, body)
 			VALUES (gen_random_uuid(), 'c', 't', '', 'p', 'x')`,
+		"dismissed_by without dismissed_at": `INSERT INTO varroa.run_notes (id, cluster, tenant, job_path, principal, body, dismissed_by)
+			VALUES (gen_random_uuid(), 'c', 't', 'j', 'p', 'x', 'bob')`,
 	}
 	for name, stmt := range cases {
 		if _, err := db.Exec(stmt); err == nil {
 			t.Errorf("%s: insert succeeded, want a constraint error", name)
 		}
+	}
+}
+
+// TestPostRunNoteConcurrentSessionsLeaveOneLiveNote posts two session notes
+// of one principal on one run at the same time. The advisory lock makes the
+// second replace see the first note, so exactly one note stays live.
+func TestPostRunNoteConcurrentSessionsLeaveOneLiveNote(t *testing.T) {
+	t.Parallel()
+	pool, db := setupLedgerPool(t)
+	ctx := context.Background()
+	runID, _ := seedNoteRun(t, db, time.Now().UTC())
+
+	const posts = 2
+	errs := make(chan error, posts)
+	start := make(chan struct{})
+	for i := 0; i < posts; i++ {
+		session := uuid.Must(uuid.NewV7()).String()
+		go func(session string) {
+			<-start
+			resp, err := PostRunNote(ctx, pool, RunNotePostRequest{RunID: runID.String(), Principal: "alice",
+				SessionID: session, Body: "answer " + session})
+			if err == nil && (resp.Note == nil || resp.Error != "") {
+				err = errors.New("post refused: " + resp.Error)
+			}
+			errs <- err
+		}(session)
+	}
+	close(start)
+	for i := 0; i < posts; i++ {
+		if err := <-errs; err != nil {
+			t.Fatalf("concurrent post: %v", err)
+		}
+	}
+
+	var live int
+	if err := db.QueryRow(`SELECT count(*) FROM varroa.run_notes
+		WHERE run_id = $1 AND principal = 'alice' AND session_id IS NOT NULL AND dismissed_at IS NULL`,
+		runID).Scan(&live); err != nil {
+		t.Fatalf("count live notes: %v", err)
+	}
+	if live != 1 {
+		t.Fatalf("live session notes = %d, want 1", live)
+	}
+}
+
+// TestPostRunNoteSupersedesTheEarlierSessionNote asserts a new session note
+// dismisses the same principal's earlier session notes on the run. A human
+// note and another principal's session note stay visible. A repeat post of
+// an existing session supersedes nothing.
+func TestPostRunNoteSupersedesTheEarlierSessionNote(t *testing.T) {
+	t.Parallel()
+	pool, db := setupLedgerPool(t)
+	ctx := context.Background()
+	runID, _ := seedNoteRun(t, db, time.Now().UTC())
+
+	human, err := PostRunNote(ctx, pool, RunNotePostRequest{RunID: runID.String(), Principal: "alice", Body: "human"})
+	if err != nil || human.Note == nil {
+		t.Fatalf("human note = %+v, %v", human, err)
+	}
+	otherSession := uuid.Must(uuid.NewV7()).String()
+	other, err := PostRunNote(ctx, pool, RunNotePostRequest{RunID: runID.String(), Principal: "carol", SessionID: otherSession, Body: "carol answer"})
+	if err != nil || other.Note == nil {
+		t.Fatalf("other principal note = %+v, %v", other, err)
+	}
+	firstSession := uuid.Must(uuid.NewV7()).String()
+	first, err := PostRunNote(ctx, pool, RunNotePostRequest{RunID: runID.String(), Principal: "alice", SessionID: firstSession, Body: "first answer", Actor: "Alice Example"})
+	if err != nil || first.Note == nil || first.Superseded != 0 {
+		t.Fatalf("first answer = %+v, %v", first, err)
+	}
+
+	secondSession := uuid.Must(uuid.NewV7()).String()
+	second, err := PostRunNote(ctx, pool, RunNotePostRequest{RunID: runID.String(), Principal: "alice", SessionID: secondSession, Body: "second answer", Actor: "Alice Example"})
+	if err != nil || second.Note == nil {
+		t.Fatalf("second answer = %+v, %v", second, err)
+	}
+	if second.Superseded != 1 {
+		t.Fatalf("second answer superseded %d notes, want 1", second.Superseded)
+	}
+
+	r := NewReader(pool)
+	runNotes, err := r.ListRunNotes(ctx, runID, mustRunCreatedAt(t, db, runID))
+	if err != nil {
+		t.Fatalf("ListRunNotes: %v", err)
+	}
+	visible := map[string]bool{}
+	for _, n := range runNotes {
+		if n.DismissedAt == nil {
+			visible[n.Body] = true
+		}
+	}
+	if visible["first answer"] || !visible["second answer"] || !visible["human"] || !visible["carol answer"] {
+		t.Fatalf("visible notes = %v, want the second answer, the human note, and carol's answer only", visible)
+	}
+
+	repeat, err := PostRunNote(ctx, pool, RunNotePostRequest{RunID: runID.String(), Principal: "alice", SessionID: secondSession, Body: "again"})
+	if err != nil || repeat.Created || repeat.Superseded != 0 {
+		t.Fatalf("repeat post = %+v, %v; want no create and no supersede", repeat, err)
+	}
+}
+
+// mustRunCreatedAt reads the created_at of the newest row of a run.
+func mustRunCreatedAt(t *testing.T, db *sql.DB, runID uuid.UUID) time.Time {
+	t.Helper()
+	var createdAt time.Time
+	if err := db.QueryRow(`SELECT created_at FROM varroa.runs WHERE run_id = $1`, runID).Scan(&createdAt); err != nil {
+		t.Fatalf("read run created_at: %v", err)
+	}
+	return createdAt
+}
+
+// TestListJobNotesLeavesOutADismissedNote asserts the job read holds no
+// dismissed note, and the run read carries its record.
+func TestListJobNotesLeavesOutADismissedNote(t *testing.T) {
+	t.Parallel()
+	pool, db := setupLedgerPool(t)
+	ctx := context.Background()
+	runID, createdAt := seedNoteRun(t, db, time.Now().UTC())
+	posted, err := PostRunNote(ctx, pool, RunNotePostRequest{RunID: runID.String(), Principal: "alice", Body: "dismissed soon"})
+	if err != nil || posted.Note == nil {
+		t.Fatalf("post note = %+v, %v", posted, err)
+	}
+	if _, err := DismissRunNote(ctx, pool, RunNoteDismissRequest{NoteID: posted.Note.ID.String(), RunID: runID.String(), Actor: "bob"}); err != nil {
+		t.Fatalf("dismiss: %v", err)
+	}
+	if _, err := PostRunNote(ctx, pool, RunNotePostRequest{Cluster: "core", Tenant: "payments", JobPath: "payments/api", Principal: "bob", Body: "job note"}); err != nil {
+		t.Fatalf("job note: %v", err)
+	}
+
+	r := NewReader(pool)
+	jobNotes, err := r.ListJobNotes(ctx, "core", "payments", "payments/api", 0)
+	if err != nil {
+		t.Fatalf("ListJobNotes: %v", err)
+	}
+	if len(jobNotes) != 1 || jobNotes[0].Body != "job note" {
+		t.Fatalf("job notes = %+v, want only the job note", jobNotes)
+	}
+
+	runNotes, err := r.ListRunNotes(ctx, runID, createdAt)
+	if err != nil {
+		t.Fatalf("ListRunNotes: %v", err)
+	}
+	if len(runNotes) != 1 || runNotes[0].DismissedBy == nil || *runNotes[0].DismissedBy != "bob" || runNotes[0].DismissedAt == nil {
+		t.Fatalf("run notes = %+v, want the dismissed note with its record", runNotes)
+	}
+}
+
+// TestListRunNotesCarriesTheDismissal asserts a run read carries the author
+// that the post named, and the dismiss record of a hidden note.
+func TestListRunNotesCarriesTheDismissal(t *testing.T) {
+	t.Parallel()
+	pool, db := setupLedgerPool(t)
+	ctx := context.Background()
+	runID, createdAt := seedNoteRun(t, db, time.Now().UTC())
+	posted, err := PostRunNote(ctx, pool, RunNotePostRequest{RunID: runID.String(), Principal: "alice", Body: "human", Actor: "Alice Example"})
+	if err != nil || posted.Note == nil {
+		t.Fatalf("post note = %+v, %v", posted, err)
+	}
+
+	runNotes, err := NewReader(pool).ListRunNotes(ctx, runID, createdAt)
+	if err != nil {
+		t.Fatalf("ListRunNotes: %v", err)
+	}
+	if len(runNotes) != 1 || runNotes[0].Author == nil || *runNotes[0].Author != "Alice Example" {
+		t.Fatalf("run notes = %+v, want the author the post named", runNotes)
+	}
+	if runNotes[0].DismissedAt != nil || runNotes[0].DismissedBy != nil {
+		t.Fatalf("a new note holds a dismiss record: %+v", runNotes[0])
 	}
 }

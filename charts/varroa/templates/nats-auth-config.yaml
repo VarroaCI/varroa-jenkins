@@ -247,6 +247,8 @@ stringData:
               // Run dismiss: ask the recorder to dismiss or restore a
               // failed run.
               "varroa.recordstore.runs.dismiss"
+              // Run note dismiss: ask the recorder to hide or restore a note.
+              "varroa.recordstore.notes.dismiss"
 {{- end }}
             ]
             subscribe: [
@@ -368,6 +370,8 @@ stringData:
               "varroa.recordstore.notes.post"
               // Run dismiss: answer the BFF's dismiss request.
               "varroa.recordstore.runs.dismiss"
+              // Run note dismiss: answer the BFF's note dismiss request.
+              "varroa.recordstore.notes.dismiss"
 {{- if .Values.agentRunner.enabled }}
               // Tenant agent: queue a signed webhook delivery for a session.
               "varroa.recordstore.webhook.enqueue"

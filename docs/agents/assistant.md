@@ -185,7 +185,7 @@ the drawer. The call row opens while it waits. You can only decide an approval t
 After you decide, the transcript stays in place. The call row shows your decision, and the answer continues under it.
 
 On a failed build, select **Explain this failure**. The answer is posted as a
-note on the build. Everyone who can read the build sees the note.
+note on the build. Everyone who can read the build sees the note. **Ask again** replaces your earlier answers on that build. Each earlier answer becomes a dismissed note.
 
 Your assistant settings are on the Profile page, in the Assistant tab. Your
 session key is kept for this login only. It is not stored in the browser.

@@ -9,7 +9,8 @@
     summary: Lists the notes of one build, oldest first.
     description: >
       The route reads the run first, so a caller the run read check refuses
-      gets 404. The list is never null.
+      gets 404. The list is never null. A dismissed note carries dismissal,
+      and the list still holds it.
     parameters:
       - $ref: '../components/parameters.yaml#/run'
     responses:
@@ -34,7 +35,9 @@
       the caller needs the tenant write check on the build. A sessionId writes
       the newest final answer of that assistant session, and only the session
       owner may send it. A session can write its note once. A repeat returns
-      the stored note with 200.
+      the stored note with 200. A new session note dismisses the caller's
+      earlier session notes on the build. A note that a caller dismisses
+      stays in the list with its dismissal.
     parameters:
       - $ref: '../components/parameters.yaml#/run'
     requestBody:
@@ -79,6 +82,69 @@
       "503":
         $ref: '../components/responses.yaml#/ServiceUnavailable'
 
+/api/v1/runs/{run}/notes/{note}/dismiss:
+  post:
+    operationId: dismissRunNote
+    tags: [Pipelines]
+    summary: Hides one note of a build from every reader.
+    description: >
+      The recorder stores the caller and the time on the note. The build
+      page then hides the note behind its toggle, and the job read leaves
+      it out. A note that holds a record keeps it, so a repeat changes
+      nothing. The caller needs the tenant write check on the build's job.
+    parameters:
+      - $ref: '../components/parameters.yaml#/run'
+      - $ref: '../components/parameters.yaml#/note'
+    responses:
+      "200":
+        description: The note, with its dismiss record.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/RunNote'
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "403":
+        $ref: '../components/responses.yaml#/Forbidden'
+      "404":
+        description: The run or the note does not exist, or the caller may not read it.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'
+  delete:
+    operationId: restoreRunNote
+    tags: [Pipelines]
+    summary: Restores a dismissed note of a build to every reader.
+    description: >
+      The recorder clears the dismiss record of the note. A note that holds
+      no record changes nothing. The caller needs the tenant write check on
+      the build's job.
+    parameters:
+      - $ref: '../components/parameters.yaml#/run'
+      - $ref: '../components/parameters.yaml#/note'
+    responses:
+      "200":
+        description: The note, with no dismiss record.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/RunNote'
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "403":
+        $ref: '../components/responses.yaml#/Forbidden'
+      "404":
+        description: The run or the note does not exist, or the caller may not read it.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'
+
 /api/v1/pipelines/{tenant}/jobs/{job}/notes:
   get:
     operationId: listJobNotes
@@ -86,7 +152,8 @@
     summary: Lists the newest notes of one job, newest first, up to ten.
     description: >
       Each run note carries the build number of its run when the record
-      store still holds the run. A job note carries a null runId.
+      store still holds the run. A job note carries a null runId. The list
+      leaves out a dismissed note, so no note in it carries dismissal.
     parameters:
       - $ref: '../components/parameters.yaml#/tenant'
       - $ref: '../components/parameters.yaml#/job'

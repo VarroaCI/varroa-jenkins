@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { useEffect } from "react";
 import { screen, fireEvent, waitFor } from "@testing-library/react";
 import { renderWithProviders } from "../../test/render-utils";
-import { NotesCard } from "./NotesCard";
+import { NotesCard, isLongNote } from "./NotesCard";
 import { AssistantProvider, useAssistant } from "../../components/assistant/AssistantProvider";
 import * as client from "../../api/client";
 import { createRunNote, createMyAssistant } from "../../test/assistantFactories";
@@ -16,6 +16,8 @@ vi.mock("../../api/client", async (orig) => {
     listRunNotes: vi.fn(),
     listJobNotes: vi.fn(),
     createRunNote: vi.fn(async () => createRunNote({ body: "posted" })),
+    dismissRunNote: vi.fn(async () => createRunNote({ body: "dismissed" })),
+    restoreRunNote: vi.fn(async () => createRunNote({ body: "restored" })),
     createAssistantSession: vi.fn(async () => ({ id: "s7" })),
   };
 });
@@ -115,6 +117,127 @@ describe("NotesCard run mode", () => {
     renderCard(<NotesCard mode="run" runId="r1" canWrite={false} hasDigest={false} />);
     expect(await screen.findByText("Assistant answer for alice")).toBeTruthy();
   });
+
+  it("shows the author of a note in place of its principal", async () => {
+    vi.mocked(client.listRunNotes).mockResolvedValue({
+      items: [createRunNote({ author: "Alice Example", principal: "subject-123", body: "human" })],
+    });
+    renderCard(<NotesCard mode="run" runId="r1" canWrite={false} hasDigest={false} />);
+    expect(await screen.findByText("Alice Example")).toBeTruthy();
+    expect(screen.queryByText("subject-123")).toBeNull();
+  });
+
+  it("hides a dismissed note until the reader shows dismissed notes", async () => {
+    vi.mocked(client.listRunNotes).mockResolvedValue({
+      items: [
+        createRunNote({ id: "00000000-0000-7000-8000-0000000000e1", body: "kept note" }),
+        createRunNote({
+          id: "00000000-0000-7000-8000-0000000000e2",
+          body: "hidden away",
+          dismissal: { actor: "bob", at: "2026-10-18T10:05:00Z" },
+        }),
+      ],
+    });
+    renderCard(<NotesCard mode="run" runId="r1" canWrite={false} hasDigest={false} />);
+    expect(await screen.findByText("kept note")).toBeTruthy();
+    expect(screen.queryByText("hidden away")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show dismissed (1)" }));
+    expect(await screen.findByText("hidden away")).toBeTruthy();
+    expect(screen.getByText(/Dismissed by bob on/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Hide dismissed (1)" })).toBeTruthy();
+  });
+
+  it("says every note is dismissed when all of them are hidden", async () => {
+    vi.mocked(client.listRunNotes).mockResolvedValue({
+      items: [createRunNote({ body: "gone", dismissal: { actor: "bob", at: "2026-10-18T10:05:00Z" } })],
+    });
+    renderCard(<NotesCard mode="run" runId="r1" canWrite={false} hasDigest={false} />);
+    expect(await screen.findByText("Every note on this build is dismissed.")).toBeTruthy();
+  });
+
+  it("dismisses a note for a writer and moves focus to the toggle", async () => {
+    const id = "00000000-0000-7000-8000-0000000000e1";
+    vi.mocked(client.listRunNotes).mockResolvedValue({ items: [createRunNote({ id, body: "to dismiss" })] });
+    vi.mocked(client.dismissRunNote).mockResolvedValueOnce(
+      createRunNote({ id, body: "to dismiss", dismissal: { actor: "alice", at: "2026-10-18T10:06:00Z" } }),
+    );
+    renderCard(<NotesCard mode="run" runId="r1" canWrite hasDigest={false} />);
+    expect(await screen.findByText("to dismiss")).toBeTruthy();
+    // The refetch after the dismiss answers the hidden note, so the toggle stays.
+    vi.mocked(client.listRunNotes).mockResolvedValue({
+      items: [createRunNote({ id, body: "to dismiss", dismissal: { actor: "alice", at: "2026-10-18T10:06:00Z" } })],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(client.dismissRunNote).toHaveBeenCalledWith("r1", id));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Show dismissed (1)" })),
+    );
+  });
+
+  it("restores a dismissed note for a writer", async () => {
+    const id = "00000000-0000-7000-8000-0000000000e1";
+    vi.mocked(client.listRunNotes).mockResolvedValue({
+      items: [createRunNote({ id, body: "held", dismissal: { actor: "bob", at: "2026-10-18T10:05:00Z" } })],
+    });
+    renderCard(<NotesCard mode="run" runId="r1" canWrite hasDigest={false} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Show dismissed (1)" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(client.restoreRunNote).toHaveBeenCalledWith("r1", id));
+  });
+
+  it("shows no Dismiss or Restore control to a reader", async () => {
+    vi.mocked(client.listRunNotes).mockResolvedValue({
+      items: [
+        createRunNote({ id: "00000000-0000-7000-8000-0000000000e1", body: "live" }),
+        createRunNote({
+          id: "00000000-0000-7000-8000-0000000000e2",
+          body: "held",
+          dismissal: { actor: "bob", at: "2026-10-18T10:05:00Z" },
+        }),
+      ],
+    });
+    renderCard(<NotesCard mode="run" runId="r1" canWrite={false} hasDigest={false} />);
+    expect(await screen.findByText("live")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Restore" })).toBeNull();
+  });
+
+  it("folds a long note and opens it with Show more", async () => {
+    vi.mocked(client.listRunNotes).mockResolvedValue({
+      items: [createRunNote({ id: "00000000-0000-7000-8000-0000000000e1", body: "x".repeat(700) })],
+    });
+    renderCard(<NotesCard mode="run" runId="r1" canWrite={false} hasDigest={false} />);
+    const toggle = await screen.findByRole("button", { name: "Show more" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.getAttribute("aria-controls")).toBe("note-body-00000000-0000-7000-8000-0000000000e1");
+    fireEvent.click(toggle);
+    expect(screen.getByRole("button", { name: "Show less" }).getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("starts a new explain session when the only answer is dismissed", async () => {
+    vi.mocked(client.listRunNotes).mockResolvedValue({
+      items: [
+        createRunNote({
+          body: "old answer",
+          sessionId: "00000000-0000-7000-8000-000000000001",
+          dismissal: { actor: "bob", at: "2026-10-18T10:05:00Z" },
+        }),
+      ],
+    });
+    renderCard(<NotesCard mode="run" runId="r1" canWrite={false} hasDigest />);
+    fireEvent.click(await screen.findByRole("button", { name: /Explain this failure/ }));
+    await waitFor(() => expect(client.createAssistantSession).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: "Ask again" })).toBeNull();
+  });
+});
+
+describe("isLongNote", () => {
+  it("folds a body over 600 characters or over 8 lines", () => {
+    expect(isLongNote("x".repeat(600))).toBe(false);
+    expect(isLongNote("x".repeat(601))).toBe(true);
+    expect(isLongNote(Array(8).fill("line").join("\n"))).toBe(false);
+    expect(isLongNote(Array(9).fill("line").join("\n"))).toBe(true);
+  });
 });
 
 describe("NotesCard job mode", () => {
@@ -137,5 +260,13 @@ describe("NotesCard job mode", () => {
     const { container } = renderCard(<NotesCard mode="job" tenant="payments" job="payments/api" />);
     await waitFor(() => expect(client.listJobNotes).toHaveBeenCalled());
     expect(container.textContent).toBe("");
+  });
+
+  it("folds a long job note", async () => {
+    vi.mocked(client.listJobNotes).mockResolvedValue({
+      items: [createRunNote({ runId: null, body: "y".repeat(700) })],
+    });
+    renderCard(<NotesCard mode="job" tenant="payments" job="payments/api" />, "/pipelines/payments/payments%2Fapi");
+    expect(await screen.findByRole("button", { name: "Show more" })).toBeTruthy();
   });
 });

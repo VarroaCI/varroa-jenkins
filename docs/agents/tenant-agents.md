@@ -155,7 +155,8 @@ runner ignores an event older than one hour.
 An output is a write that the agent may make without a person.
 
 - `notes: true` lets the agent write one note for each session, on a run or a
-  job. A second note in the same session returns the first one.
+  job. A second note in the same session returns the first one. A note from a
+  later session on the same run dismisses the earlier one.
 - `issues` lets the agent open issues in one repository. Each label must be in
   the list `spec.outputs.issues.labels`. A label that the repository does not have
   refuses the call.

@@ -59,7 +59,7 @@ func registerReadRepoFileTool(mcpServer *server.MCPServer, deps *api.Dependencie
 
 func registerPostNoteTool(mcpServer *server.MCPServer, deps *api.Dependencies) {
 	tool := mcp.NewTool("post_note",
-		mcp.WithDescription("Write a note on a run, or on a job. A session writes one note; a repeat call answers the stored note with created false. A note holds at most 16384 bytes."),
+		mcp.WithDescription("Write a note on a run, or on a job. A session writes one note; a repeat call answers the stored note with created false. A note holds at most 16384 bytes. A new run note dismisses the earlier session notes that you wrote on that run."),
 		mcp.WithString("run", mcp.Description("Run identifier of the run to annotate. Give run, or tenant and job")),
 		mcp.WithString("tenant", mcp.Description("The tenant name, for a job note")),
 		mcp.WithString("job", mcp.Description("The job path, for a job note")),

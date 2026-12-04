@@ -79,6 +79,14 @@ components:
       name: namespace
       schema:
         type: string
+    components_parameters_note:
+      description: Note identifier, a UUIDv7 string.
+      in: path
+      name: note
+      required: true
+      schema:
+        format: uuid
+        type: string
     components_parameters_ns:
       description: Controller namespace.
       in: path
@@ -4065,8 +4073,13 @@ components:
     RunNote:
       additionalProperties: false
       description: A note on one build, or on one job. A session note carries the
-        session id.
+        session id. A note that a person or a newer session note hid carries dismissal.
+        The job read leaves out a dismissed note.
       properties:
+        author:
+          description: The readable name of the writer. Absent when the post named
+            no actor.
+          type: string
         body:
           type: string
         buildNumber:
@@ -4079,6 +4092,8 @@ components:
         createdAt:
           format: date-time
           type: string
+        dismissal:
+          $ref: '#/components/schemas/components_schemas_RunDismissal'
         id:
           format: uuid
           type: string
@@ -12173,8 +12188,9 @@ components:
       type: object
     components_schemas_RunDismissal:
       additionalProperties: false
-      description: The person who dismissed the failure of a run from the Needs attention
-        list, and when. Absent from a run that no person dismissed.
+      description: The person who dismissed a failed run from Needs attention, or
+        a note from a build, and when. Absent from a run or a note that no person
+        dismissed.
       properties:
         actor:
           type: string
@@ -12305,8 +12321,13 @@ components:
     components_schemas_RunNote:
       additionalProperties: false
       description: A note on one build, or on one job. A session note carries the
-        session id.
+        session id. A note that a person or a newer session note hid carries dismissal.
+        The job read leaves out a dismissed note.
       properties:
+        author:
+          description: The readable name of the writer. Absent when the post named
+            no actor.
+          type: string
         body:
           type: string
         buildNumber:
@@ -12319,6 +12340,8 @@ components:
         createdAt:
           format: date-time
           type: string
+        dismissal:
+          $ref: '#/components/schemas/components_schemas_RunDismissal'
         id:
           format: uuid
           type: string
@@ -19776,7 +19799,7 @@ paths:
   /api/v1/pipelines/{tenant}/jobs/{job}/notes:
     get:
       description: |
-        Each run note carries the build number of its run when the record store still holds the run. A job note carries a null runId.
+        Each run note carries the build number of its run when the record store still holds the run. A job note carries a null runId. The list leaves out a dismissed note, so no note in it carries dismissal.
       operationId: listJobNotes
       parameters:
       - $ref: '#/components/parameters/components_parameters_tenant'
@@ -21149,7 +21172,7 @@ paths:
   /api/v1/runs/{run}/notes:
     get:
       description: |
-        The route reads the run first, so a caller the run read check refuses gets 404. The list is never null.
+        The route reads the run first, so a caller the run read check refuses gets 404. The list is never null. A dismissed note carries dismissal, and the list still holds it.
       operationId: listRunNotes
       parameters:
       - $ref: '#/components/parameters/components_parameters_run'
@@ -21171,7 +21194,7 @@ paths:
       - Pipelines
     post:
       description: |
-        Send exactly one of body and sessionId. A body writes a human note, and the caller needs the tenant write check on the build. A sessionId writes the newest final answer of that assistant session, and only the session owner may send it. A session can write its note once. A repeat returns the stored note with 200.
+        Send exactly one of body and sessionId. A body writes a human note, and the caller needs the tenant write check on the build. A sessionId writes the newest final answer of that assistant session, and only the session owner may send it. A session can write its note once. A repeat returns the stored note with 200. A new session note dismisses the caller's earlier session notes on the build. A note that a caller dismisses stays in the list with its dismissal.
       operationId: createRunNote
       parameters:
       - $ref: '#/components/parameters/components_parameters_run'
@@ -21216,6 +21239,67 @@ paths:
         "503":
           $ref: '#/components/responses/components_responses_ServiceUnavailable'
       summary: Adds a human note to a build, or the assistant answer of a session.
+      tags:
+      - Pipelines
+  /api/v1/runs/{run}/notes/{note}/dismiss:
+    delete:
+      description: |
+        The recorder clears the dismiss record of the note. A note that holds no record changes nothing. The caller needs the tenant write check on the build's job.
+      operationId: restoreRunNote
+      parameters:
+      - $ref: '#/components/parameters/components_parameters_run'
+      - $ref: '#/components/parameters/components_parameters_note'
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/components_schemas_RunNote'
+          description: The note, with no dismiss record.
+        "401":
+          $ref: '#/components/responses/components_responses_Unauthorized'
+        "403":
+          $ref: '#/components/responses/components_responses_Forbidden'
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/components_schemas_Error'
+          description: The run or the note does not exist, or the caller may not read
+            it.
+        "503":
+          $ref: '#/components/responses/components_responses_ServiceUnavailable'
+      summary: Restores a dismissed note of a build to every reader.
+      tags:
+      - Pipelines
+    post:
+      description: |
+        The recorder stores the caller and the time on the note. The build page then hides the note behind its toggle, and the job read leaves it out. A note that holds a record keeps it, so a repeat changes nothing. The caller needs the tenant write check on the build's job.
+      operationId: dismissRunNote
+      parameters:
+      - $ref: '#/components/parameters/components_parameters_run'
+      - $ref: '#/components/parameters/components_parameters_note'
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/components_schemas_RunNote'
+          description: The note, with its dismiss record.
+        "401":
+          $ref: '#/components/responses/components_responses_Unauthorized'
+        "403":
+          $ref: '#/components/responses/components_responses_Forbidden'
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/components_schemas_Error'
+          description: The run or the note does not exist, or the caller may not read
+            it.
+        "503":
+          $ref: '#/components/responses/components_responses_ServiceUnavailable'
+      summary: Hides one note of a build from every reader.
       tags:
       - Pipelines
   /api/v1/runs/{run}/replay:

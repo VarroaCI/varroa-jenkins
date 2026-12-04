@@ -56,6 +56,7 @@ func registerPipelinesTools(mcpServer *server.MCPServer, deps *api.Dependencies)
 	registerProceedRunInputTool(mcpServer, deps)
 	registerAbortRunInputTool(mcpServer, deps)
 	registerRunFailureTools(mcpServer, deps)
+	registerRunNoteTools(mcpServer, deps)
 	registerReplayRunTool(mcpServer, deps)
 	registerScanMultibranchTool(mcpServer, deps)
 	registerRestartRunTool(mcpServer, deps)
@@ -389,6 +390,56 @@ func registerRunFailureTools(mcpServer *server.MCPServer, deps *api.Dependencies
 		mcp.WithString("run", mcp.Required(), mcp.Description("Run identifier of the dismissed run")),
 	)
 	addTool(mcpServer, kindDelete, restoreTool, runFailureHandler(deps, true))
+}
+
+// registerRunNoteTools registers dismiss_run_note and restore_run_note. Both
+// call the service of the note dismiss route pair, so they need the same
+// tenant write check. Each one writes one activity event when it changes
+// the record.
+func registerRunNoteTools(mcpServer *server.MCPServer, deps *api.Dependencies) {
+	dismissTool := mcp.NewTool("dismiss_run_note",
+		mcp.WithDescription("Dismiss one note of a run for every reader. The build page hides the note behind a toggle, "+
+			"and the job notes leave it out. The record names you and the time. "+
+			"A note that is already dismissed keeps the first record."),
+		mcp.WithString("run", mcp.Required(), mcp.Description("Run identifier of the note's run")),
+		mcp.WithString("note", mcp.Required(), mcp.Description("Note identifier, as post_note returns it")),
+	)
+	addTool(mcpServer, kindUpdatePartial, dismissTool, runNoteDismissHandler(deps, false))
+	restoreTool := mcp.NewTool("restore_run_note",
+		mcp.WithDescription("Undo the dismiss of a run note, so the build page shows it again. "+
+			"A note with no dismiss record changes nothing."),
+		mcp.WithString("run", mcp.Required(), mcp.Description("Run identifier of the note's run")),
+		mcp.WithString("note", mcp.Required(), mcp.Description("Note identifier, as post_note returns it")),
+	)
+	addTool(mcpServer, kindDelete, restoreTool, runNoteDismissHandler(deps, true))
+}
+
+// runNoteDismissHandler answers one call of dismiss_run_note, or of
+// restore_run_note when restore is set.
+func runNoteDismissHandler(deps *api.Dependencies, restore bool) server.ToolHandlerFunc {
+	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		claims, toolErr := requirePipelineCaller(ctx, deps)
+		if toolErr != nil {
+			return toolErr, nil
+		}
+		args := getArgs(req)
+		run := strArg(args, "run")
+		if run == "" {
+			return mcp.NewToolResultError("run is required"), nil
+		}
+		note := strArg(args, "note")
+		if note == "" {
+			return mcp.NewToolResultError("note is required"), nil
+		}
+		resp, ev, serr := api.NewServer(deps).DismissRunNote(ctx, claims, run, note, restore)
+		if serr != nil {
+			return mcp.NewToolResultError(serr.Error()), nil
+		}
+		if ev != nil {
+			emitActivity(ctx, deps, claims, *ev)
+		}
+		return resultJSON(resp)
+	}
 }
 
 // runFailureHandler answers one call of dismiss_run_failure, or of

@@ -402,6 +402,8 @@ export const ACTIVITY_TYPE_MAP: Record<string, { icon: string; style: string }> 
   "pipeline.run_input_aborted": { icon: "⊘", style: "softWarn" },
   "pipeline.failure_dismissed": { icon: "⊘", style: "softMuted" },
   "pipeline.failure_restored": { icon: "↺", style: "softInfo" },
+  "pipeline.note_dismissed": { icon: "⊘", style: "softMuted" },
+  "pipeline.note_restored": { icon: "↺", style: "softInfo" },
   // ── Plugin conflicts ─────────────────────────────────────────────────────
   "pluginConflict.detected": { icon: "⚠", style: "softWarn" },
   "pluginPinConflict.detected": { icon: "⚠", style: "softWarn" },

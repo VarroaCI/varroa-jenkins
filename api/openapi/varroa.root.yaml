@@ -426,6 +426,8 @@ paths:
     $ref: './paths/runs.yaml#/~1api~1v1~1runs~1{run}~1restart'
   /api/v1/runs/{run}/notes:
     $ref: './paths/notes.yaml#/~1api~1v1~1runs~1{run}~1notes'
+  /api/v1/runs/{run}/notes/{note}/dismiss:
+    $ref: './paths/notes.yaml#/~1api~1v1~1runs~1{run}~1notes~1{note}~1dismiss'
   /api/v1/pipelines/{tenant}/jobs/{job}/notes:
     $ref: './paths/notes.yaml#/~1api~1v1~1pipelines~1{tenant}~1jobs~1{job}~1notes'
   /api/v1/runs/{run}/inputs/{input}/proceed:

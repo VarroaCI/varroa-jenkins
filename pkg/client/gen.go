@@ -4794,7 +4794,7 @@ type ComponentsSchemasRunDetail struct {
 		Stage *string `json:"stage,omitempty"`
 	} `json:"digest,omitempty"`
 
-	// Dismissal The person who dismissed the failure of a run from the Needs attention list, and when. Absent from a run that no person dismissed.
+	// Dismissal The person who dismissed a failed run from Needs attention, or a note from a build, and when. Absent from a run or a note that no person dismissed.
 	Dismissal *ComponentsSchemasRunDismissal `json:"dismissal,omitempty"`
 
 	// Downstream One page of the runs a run started, newest first.
@@ -4933,12 +4933,12 @@ type ComponentsSchemasRunDetailTestReport struct {
 
 // ComponentsSchemasRunDismissState POST and DELETE /runs/{run}/dismiss. dismissal is absent when the run holds no record.
 type ComponentsSchemasRunDismissState struct {
-	// Dismissal The person who dismissed the failure of a run from the Needs attention list, and when. Absent from a run that no person dismissed.
+	// Dismissal The person who dismissed a failed run from Needs attention, or a note from a build, and when. Absent from a run or a note that no person dismissed.
 	Dismissal *ComponentsSchemasRunDismissal `json:"dismissal,omitempty"`
 	RunId     string                         `json:"runId"`
 }
 
-// ComponentsSchemasRunDismissal The person who dismissed the failure of a run from the Needs attention list, and when. Absent from a run that no person dismissed.
+// ComponentsSchemasRunDismissal The person who dismissed a failed run from Needs attention, or a note from a build, and when. Absent from a run or a note that no person dismissed.
 type ComponentsSchemasRunDismissal struct {
 	Actor string    `json:"actor"`
 	At    time.Time `json:"at"`
@@ -5019,20 +5019,25 @@ type ComponentsSchemasRunListResponse struct {
 	NextCursor *string                       `json:"nextCursor,omitempty"`
 }
 
-// ComponentsSchemasRunNote A note on one build, or on one job. A session note carries the session id.
+// ComponentsSchemasRunNote A note on one build, or on one job. A session note carries the session id. A note that a person or a newer session note hid carries dismissal. The job read leaves out a dismissed note.
 type ComponentsSchemasRunNote struct {
-	Body string `json:"body"`
+	// Author The readable name of the writer. Absent when the post named no actor.
+	Author *string `json:"author,omitempty"`
+	Body   string  `json:"body"`
 
 	// BuildNumber The build number of the note's run. Set on the job read only.
-	BuildNumber *int64              `json:"buildNumber"`
-	Cluster     string              `json:"cluster"`
-	CreatedAt   time.Time           `json:"createdAt"`
-	Id          openapi_types.UUID  `json:"id"`
-	JobPath     string              `json:"jobPath"`
-	Principal   string              `json:"principal"`
-	RunId       *openapi_types.UUID `json:"runId"`
-	SessionId   *openapi_types.UUID `json:"sessionId"`
-	Tenant      string              `json:"tenant"`
+	BuildNumber *int64    `json:"buildNumber"`
+	Cluster     string    `json:"cluster"`
+	CreatedAt   time.Time `json:"createdAt"`
+
+	// Dismissal The person who dismissed a failed run from Needs attention, or a note from a build, and when. Absent from a run or a note that no person dismissed.
+	Dismissal *ComponentsSchemasRunDismissal `json:"dismissal,omitempty"`
+	Id        openapi_types.UUID             `json:"id"`
+	JobPath   string                         `json:"jobPath"`
+	Principal string                         `json:"principal"`
+	RunId     *openapi_types.UUID            `json:"runId"`
+	SessionId *openapi_types.UUID            `json:"sessionId"`
+	Tenant    string                         `json:"tenant"`
 }
 
 // ComponentsSchemasRunNoteError A note refusal. The code names the cause when one applies.
@@ -6445,6 +6450,9 @@ type ComponentsParametersName = string
 
 // ComponentsParametersNamespace defines model for components_parameters_namespace.
 type ComponentsParametersNamespace = string
+
+// ComponentsParametersNote defines model for components_parameters_note.
+type ComponentsParametersNote = openapi_types.UUID
 
 // ComponentsParametersNs defines model for components_parameters_ns.
 type ComponentsParametersNs = string
@@ -8420,6 +8428,12 @@ type ClientInterface interface {
 	CreateRunNoteWithBody(ctx context.Context, run ComponentsParametersRun, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	CreateRunNote(ctx context.Context, run ComponentsParametersRun, body CreateRunNoteJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RestoreRunNote request
+	RestoreRunNote(ctx context.Context, run ComponentsParametersRun, note ComponentsParametersNote, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DismissRunNote request
+	DismissRunNote(ctx context.Context, run ComponentsParametersRun, note ComponentsParametersNote, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ReplayRunWithBody request with any body
 	ReplayRunWithBody(ctx context.Context, run ComponentsParametersRun, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -11356,6 +11370,30 @@ func (c *Client) CreateRunNoteWithBody(ctx context.Context, run ComponentsParame
 
 func (c *Client) CreateRunNote(ctx context.Context, run ComponentsParametersRun, body CreateRunNoteJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateRunNoteRequest(c.Server, run, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) RestoreRunNote(ctx context.Context, run ComponentsParametersRun, note ComponentsParametersNote, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRestoreRunNoteRequest(c.Server, run, note)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) DismissRunNote(ctx context.Context, run ComponentsParametersRun, note ComponentsParametersNote, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDismissRunNoteRequest(c.Server, run, note)
 	if err != nil {
 		return nil, err
 	}
@@ -20618,6 +20656,88 @@ func NewCreateRunNoteRequestWithBody(server string, run ComponentsParametersRun,
 	return req, nil
 }
 
+// NewRestoreRunNoteRequest generates requests for RestoreRunNote
+func NewRestoreRunNoteRequest(server string, run ComponentsParametersRun, note ComponentsParametersNote) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "run", runtime.ParamLocationPath, run)
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithLocation("simple", false, "note", runtime.ParamLocationPath, note)
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/runs/%s/notes/%s/dismiss", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("DELETE", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewDismissRunNoteRequest generates requests for DismissRunNote
+func NewDismissRunNoteRequest(server string, run ComponentsParametersRun, note ComponentsParametersNote) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "run", runtime.ParamLocationPath, run)
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithLocation("simple", false, "note", runtime.ParamLocationPath, note)
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/runs/%s/notes/%s/dismiss", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewReplayRunRequest calls the generic ReplayRun builder with application/json body
 func NewReplayRunRequest(server string, run ComponentsParametersRun, body ReplayRunJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -22355,6 +22475,12 @@ type ClientWithResponsesInterface interface {
 	CreateRunNoteWithBodyWithResponse(ctx context.Context, run ComponentsParametersRun, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateRunNoteResponse, error)
 
 	CreateRunNoteWithResponse(ctx context.Context, run ComponentsParametersRun, body CreateRunNoteJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateRunNoteResponse, error)
+
+	// RestoreRunNoteWithResponse request
+	RestoreRunNoteWithResponse(ctx context.Context, run ComponentsParametersRun, note ComponentsParametersNote, reqEditors ...RequestEditorFn) (*RestoreRunNoteResponse, error)
+
+	// DismissRunNoteWithResponse request
+	DismissRunNoteWithResponse(ctx context.Context, run ComponentsParametersRun, note ComponentsParametersNote, reqEditors ...RequestEditorFn) (*DismissRunNoteResponse, error)
 
 	// ReplayRunWithBodyWithResponse request with any body
 	ReplayRunWithBodyWithResponse(ctx context.Context, run ComponentsParametersRun, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReplayRunResponse, error)
@@ -27148,6 +27274,58 @@ func (r CreateRunNoteResponse) StatusCode() int {
 	return 0
 }
 
+type RestoreRunNoteResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *ComponentsSchemasRunNote
+	JSON401      *ComponentsResponsesUnauthorized
+	JSON403      *ComponentsResponsesForbidden
+	JSON404      *ComponentsSchemasError
+	JSON503      *ComponentsResponsesServiceUnavailable
+}
+
+// Status returns HTTPResponse.Status
+func (r RestoreRunNoteResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RestoreRunNoteResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type DismissRunNoteResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *ComponentsSchemasRunNote
+	JSON401      *ComponentsResponsesUnauthorized
+	JSON403      *ComponentsResponsesForbidden
+	JSON404      *ComponentsSchemasError
+	JSON503      *ComponentsResponsesServiceUnavailable
+}
+
+// Status returns HTTPResponse.Status
+func (r DismissRunNoteResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DismissRunNoteResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 type ReplayRunResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -29960,6 +30138,24 @@ func (c *ClientWithResponses) CreateRunNoteWithResponse(ctx context.Context, run
 		return nil, err
 	}
 	return ParseCreateRunNoteResponse(rsp)
+}
+
+// RestoreRunNoteWithResponse request returning *RestoreRunNoteResponse
+func (c *ClientWithResponses) RestoreRunNoteWithResponse(ctx context.Context, run ComponentsParametersRun, note ComponentsParametersNote, reqEditors ...RequestEditorFn) (*RestoreRunNoteResponse, error) {
+	rsp, err := c.RestoreRunNote(ctx, run, note, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRestoreRunNoteResponse(rsp)
+}
+
+// DismissRunNoteWithResponse request returning *DismissRunNoteResponse
+func (c *ClientWithResponses) DismissRunNoteWithResponse(ctx context.Context, run ComponentsParametersRun, note ComponentsParametersNote, reqEditors ...RequestEditorFn) (*DismissRunNoteResponse, error) {
+	rsp, err := c.DismissRunNote(ctx, run, note, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDismissRunNoteResponse(rsp)
 }
 
 // ReplayRunWithBodyWithResponse request with arbitrary body returning *ReplayRunResponse
@@ -39616,6 +39812,114 @@ func ParseCreateRunNoteResponse(rsp *http.Response) (*CreateRunNoteResponse, err
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRestoreRunNoteResponse parses an HTTP response from a RestoreRunNoteWithResponse call
+func ParseRestoreRunNoteResponse(rsp *http.Response) (*RestoreRunNoteResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RestoreRunNoteResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ComponentsSchemasRunNote
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest ComponentsResponsesUnauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest ComponentsResponsesForbidden
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest ComponentsSchemasError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDismissRunNoteResponse parses an HTTP response from a DismissRunNoteWithResponse call
+func ParseDismissRunNoteResponse(rsp *http.Response) (*DismissRunNoteResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DismissRunNoteResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ComponentsSchemasRunNote
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest ComponentsResponsesUnauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest ComponentsResponsesForbidden
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest ComponentsSchemasError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest ComponentsResponsesServiceUnavailable

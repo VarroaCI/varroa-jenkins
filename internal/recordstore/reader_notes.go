@@ -31,6 +31,9 @@ const (
 // RunNote is one row of varroa.run_notes. RunID and RunCreatedAt are
 // null for a job note. SessionID is null for a human note. BuildNumber
 // is set on a job read only, when the note's run is still stored.
+// DismissedBy and DismissedAt are set together when the note is hidden.
+// Author is the readable name of the writer, or null when the post named
+// no actor.
 type RunNote struct {
 	ID           uuid.UUID  `json:"id"`
 	RunID        *uuid.UUID `json:"run_id"`
@@ -42,13 +45,16 @@ type RunNote struct {
 	SessionID    *uuid.UUID `json:"session_id"`
 	Body         string     `json:"body"`
 	CreatedAt    time.Time  `json:"created_at"`
+	DismissedBy  *string    `json:"dismissed_by,omitempty"`
+	DismissedAt  *time.Time `json:"dismissed_at,omitempty"`
+	Author       *string    `json:"author,omitempty"`
 	BuildNumber  *int64     `json:"build_number,omitempty"`
 }
 
 // runNoteColumns lists varroa.run_notes' columns in the order scanRunNotes
 // expects.
 const runNoteColumns = `id, run_id, run_created_at, cluster, tenant, job_path, principal,
-	session_id, body, created_at`
+	session_id, body, created_at, dismissed_by, dismissed_at, author`
 
 // ErrRunNotesMissing reports that the run_notes table is absent. The
 // schema is older than this reader requires.
@@ -93,10 +99,10 @@ func (r *pgReader) ListRunNotes(ctx context.Context, runID uuid.UUID, runCreated
 	return notes, nil
 }
 
-// ListJobNotes answers the newest notes of one job, newest first. A limit
-// outside 1 to runNotesJobMax falls back to runNotesJobDefault or the
-// maximum. Each row carries the build number of its run when that run is
-// still stored.
+// ListJobNotes answers the newest undismissed notes of one job, newest
+// first. A dismissed note is left out in SQL. A limit outside 1 to
+// runNotesJobMax falls back to runNotesJobDefault or the maximum. Each row
+// carries the build number of its run when that run is still stored.
 func (r *pgReader) ListJobNotes(ctx context.Context, cluster, tenant, jobPath string, limit int) ([]RunNote, error) {
 	if err := r.checkSchema(ctx); err != nil {
 		return nil, err
@@ -109,10 +115,11 @@ func (r *pgReader) ListJobNotes(ctx context.Context, cluster, tenant, jobPath st
 	}
 	rows, err := r.pool.Query(ctx, `
 		SELECT n.id, n.run_id, n.run_created_at, n.cluster, n.tenant, n.job_path, n.principal,
-			n.session_id, n.body, n.created_at, x.build_number
+			n.session_id, n.body, n.created_at, n.dismissed_by, n.dismissed_at, n.author,
+			x.build_number
 		FROM varroa.run_notes n
 		LEFT JOIN varroa.runs x ON x.run_id = n.run_id AND x.created_at = n.run_created_at
-		WHERE n.cluster = $1 AND n.tenant = $2 AND n.job_path = $3
+		WHERE n.cluster = $1 AND n.tenant = $2 AND n.job_path = $3 AND n.dismissed_at IS NULL
 		ORDER BY n.created_at DESC, n.id DESC
 		LIMIT $4
 	`, cluster, tenant, jobPath, limit)
@@ -137,7 +144,8 @@ func scanRunNotes(rows pgx.Rows, withBuild bool) ([]RunNote, error) {
 	for rows.Next() {
 		var n RunNote
 		dest := []any{&n.ID, &n.RunID, &n.RunCreatedAt, &n.Cluster, &n.Tenant, &n.JobPath,
-			&n.Principal, &n.SessionID, &n.Body, &n.CreatedAt}
+			&n.Principal, &n.SessionID, &n.Body, &n.CreatedAt, &n.DismissedBy, &n.DismissedAt,
+			&n.Author}
 		if withBuild {
 			dest = append(dest, &n.BuildNumber)
 		}

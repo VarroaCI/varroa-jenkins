@@ -48,6 +48,14 @@ user_block() {
 operator_block=$(user_block operator)
 gateway_block=$(user_block gateway)
 bff_block=$(user_block bff)
+# agentrunner renders only with the agent runner and the assistant on.
+AGENTRUNNER_RENDER=$(helm template "$ROOT" --set auth.oidc.clientSecret=test --set auth.dashboardUrl=https://varroa.test --set recordStore.enabled=true --set agentRunner.enabled=true --set assistant.enabled=true -s templates/nats-auth-config.yaml 2>/dev/null) || {
+  echo "FAIL: helm template with agentRunner failed"
+  exit 1
+}
+agentrunner_block=$(awk 'index($0, "user: \"agentrunner\""){capture=1} capture{print} capture && $0 == "        }"{exit}' <<<"$AGENTRUNNER_RENDER")
+grep -q 'user: "agentrunner"' <<<"$AGENTRUNNER_RENDER"
+check "agentRunner renders its identity for the notes.dismiss check" $?
 
 # Scope assertions to one rendered Deployment. The release name is helm's
 # default here, so match the "<release>-varroa-<component>" suffix.
@@ -561,6 +569,24 @@ if grep -q 'varroa.recordstore.runs.dismiss' <<<"$bff_block$operator_rs_block$ga
   check "no identity outside the BFF and the recorder holds varroa.recordstore.runs.dismiss" 1
 else
   check "no identity outside the BFF and the recorder holds varroa.recordstore.runs.dismiss" 0
+fi
+
+# Run note dismiss: the BFF requests varroa.recordstore.notes.dismiss only when
+# the record store is enabled, and the recorder answers it. No other identity
+# holds the subject, and agentrunner never does.
+grep -q 'varroa.recordstore.notes.dismiss' <<<"$bff_rs_block"
+check "bff (recordStore enabled) publishes varroa.recordstore.notes.dismiss" $?
+grep -q 'varroa.recordstore.notes.dismiss' <<<"$recorder_block"
+check "recorder subscribes varroa.recordstore.notes.dismiss" $?
+if grep -q 'varroa.recordstore.notes.dismiss' <<<"$bff_block"; then
+  check "bff (recordStore disabled) does NOT hold varroa.recordstore.notes.dismiss" 1
+else
+  check "bff (recordStore disabled) does NOT hold varroa.recordstore.notes.dismiss" 0
+fi
+if grep -q 'varroa.recordstore.notes.dismiss' <<<"$bff_block$operator_rs_block$gateway_rs_block$agentrunner_block"; then
+  check "no identity outside the BFF and the recorder holds varroa.recordstore.notes.dismiss" 1
+else
+  check "no identity outside the BFF and the recorder holds varroa.recordstore.notes.dismiss" 0
 fi
 
 # 20. Bus health probe: every identity that opens a bus Conn publishes the
