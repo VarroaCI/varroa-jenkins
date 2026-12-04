@@ -142,11 +142,11 @@ describe("ControllerSpecForm", () => {
     const body = document.body.textContent ?? "";
     expect(body.indexOf("Controller class")).toBeLessThan(body.indexOf("Resources"));
     expect(body.indexOf("Resources")).toBeLessThan(body.indexOf("Persistence"));
-    // persistence carries the teardown/recreate caveat (types.go:377-379):
+    // persistence carries the create-time caveat (types.go:377-379):
     // volumeClaimTemplates are immutable, so edits apply only after recreate.
     expect(
-      screen.getByText(/volumeClaimTemplates are immutable/),
+      screen.getByText(/A change to an existing controller needs a teardown/),
     ).toBeInTheDocument();
-    expect(screen.getByText(/teardown\/recreate/)).toBeInTheDocument();
+    expect(screen.getByText(/Applies only when the StatefulSet is created/)).toBeInTheDocument();
   });
 });

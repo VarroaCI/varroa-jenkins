@@ -566,9 +566,9 @@ describe("DeliveryPipeline", () => {
   it("renders the quiet card instead of the pipeline when hibernated", () => {
     renderWithRouter(<DeliveryPipeline ctrl={baseCtrl({ hibernated: true, phase: "Hibernated" })} />);
     expect(screen.getByTestId("quiet-card")).toBeInTheDocument();
-    expect(screen.getByText("Sleeping — scaled to zero")).toBeInTheDocument();
+    expect(screen.getByText("Hibernated")).toBeInTheDocument();
     expect(screen.queryByTestId("delivery-pipeline")).not.toBeInTheDocument();
-    expect(screen.getByText(/config preserved at/)).toBeInTheDocument();
+    expect(screen.getByText(/^Config/)).toBeInTheDocument();
     expect(screen.getByText("1ada258a")).toBeInTheDocument();
   });
 
@@ -588,7 +588,7 @@ describe("DeliveryPipeline", () => {
   it("uses the powered-off copy when stopped", () => {
     renderWithRouter(<DeliveryPipeline ctrl={baseCtrl({ powerState: "Stopped", phase: "Stopped" })} />);
     expect(screen.getByText("Powered off")).toBeInTheDocument();
-    expect(screen.getByText("Stopped — not serving. Power on to resume.")).toBeInTheDocument();
+    expect(screen.getByText("Power on to resume.")).toBeInTheDocument();
   });
 
   it("quiet card shows '— jobs' (not '0 jobs') when there is no observability data", () => {

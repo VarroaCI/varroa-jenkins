@@ -29,7 +29,7 @@ const observability: ControllerObservability = {
 describe("ObservabilityPanel", () => {
   it("renders empty state when observability is absent", () => {
     render(<ObservabilityPanel />);
-    expect(screen.getByText(/No observability data available yet/i)).toBeInTheDocument();
+    expect(screen.getByText(/No observability data yet/i)).toBeInTheDocument();
   });
 
   it("renders warnings, freshness, summary, and recent builds", () => {

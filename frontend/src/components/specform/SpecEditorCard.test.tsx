@@ -1250,7 +1250,7 @@ describe("SpecEditorCard section 7 request-body tests", () => {
 
     fireEvent.click(screen.getByText("Save spec"));
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Save failed: Preflight checks failed. Your edits are kept.");
+    expect(alert).toHaveTextContent("Save failed: Preflight checks failed.");
     expect(screen.getByText("quota: requested cpu 2 exceeds remaining 1")).toBeInTheDocument();
     expect(screen.getByText("ingress-host: host claimed elsewhere")).toBeInTheDocument();
     expect(screen.queryByText(/name is free/)).not.toBeInTheDocument();

@@ -50,9 +50,8 @@ export const CONTROLLER_SPEC_UI_SCHEMA: UiSchema = {
   persistence: {
     "ui:title": "Persistence",
     "ui:help":
-      "Persistence is applied at StatefulSet creation only — volumeClaimTemplates " +
-      "are immutable, so edits to an existing controller take effect only after " +
-      "teardown/recreate.",
+      "Applies only when the StatefulSet is created. A change to an existing " +
+      "controller needs a teardown and a re-create.",
     size: { "ui:title": "Size" },
     storageClass: { "ui:title": "Storage class" },
   },
@@ -68,7 +67,7 @@ export const CONTROLLER_SPEC_UI_SCHEMA: UiSchema = {
   cell: {
     "ui:title": "Cell",
     "ui:help":
-      "A cell hosts tenant pipelines for several Tenants. maxTenants bounds placement.",
+      "A cell hosts the pipelines of several Tenants.",
     enabled: {
       "ui:title": "Enabled",
       "ui:readonly": true,
@@ -86,7 +85,7 @@ export const CONTROLLER_SPEC_UI_SCHEMA: UiSchema = {
     "ui:title": "Headless",
     "ui:help":
       "Blocks the Jenkins web UI for every non-admin caller. A cell is " +
-      "always headless, so this switch matters only for a one-tenant controller.",
+      "always headless.",
   },
   ingressSpec: {
     "ui:title": "Ingress",

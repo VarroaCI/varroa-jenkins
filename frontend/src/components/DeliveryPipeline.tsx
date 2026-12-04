@@ -344,14 +344,14 @@ export function DeliveryPipeline({ ctrl, diff, diffLoading, diffError, onFetchDi
     return (
       <div className={styles.quietWrap} data-testid="quiet-card">
         <div className={styles.moon}>☾</div>
-        <h3>{model.powerLabel === "Stopped" ? "Powered off" : "Sleeping — scaled to zero"}</h3>
+        <h3>{model.powerLabel === "Stopped" ? "Powered off" : "Hibernated"}</h3>
         <p>
           {model.powerLabel === "Stopped"
-            ? "Stopped — not serving. Power on to resume."
-            : "Wakes on the first inbound request, or wake it now. Nothing is lost while it sleeps."}
+            ? "Power on to resume."
+            : "Wakes on the first request."}
         </p>
         <div className={styles.kept}>
-          config preserved at <span className={styles.mono}>{model.hash || "—"}</span>
+          Config <span className={styles.mono}>{model.hash || "—"}</span>
           <span>·</span>
           <span>{model.jobs ?? "—"} jobs</span>
           <span>·</span>

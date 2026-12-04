@@ -235,7 +235,7 @@ describe("ManagedJenkins", () => {
       renderWithProviders(<ManagedJenkins />);
 
       expect(screen.getByText(/Headless controller/)).toBeInTheDocument();
-      expect(screen.getByText(/blocks the Jenkins web interface/)).toBeInTheDocument();
+      expect(screen.getByText(/The Jenkins web UI is open to Jenkins administrators only/)).toBeInTheDocument();
       expect(document.querySelector("iframe")).not.toBeInTheDocument();
       expect(screen.queryByText(/Cannot embed/)).not.toBeInTheDocument();
     });

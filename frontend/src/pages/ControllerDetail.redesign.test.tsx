@@ -514,7 +514,7 @@ describe("ControllerDetail — Wake/Power On (8.2)", () => {
     const user = userEvent.setup();
     setCtrl({ powerState: "Stopped", phase: "Stopped" });
     renderWithProviders(<ControllerDetail />);
-    await user.click(screen.getByRole("button", { name: /Power On/ }));
+    await user.click(screen.getByRole("button", { name: /Power on/ }));
     expect(setPowerState).toHaveBeenCalled();
   });
 });
@@ -556,8 +556,8 @@ describe("ControllerDetail — Gate preservation (8.2)", () => {
     // No header menu (needs manage)
     expect(screen.queryByRole("button", { name: /more actions/i })).not.toBeInTheDocument();
     // Approve-restart surfaces the reload/restart actions on the pending banner
-    expect(screen.getByText(/Reload Configuration/)).toBeInTheDocument();
-    expect(screen.getByText(/Safe Restart/)).toBeInTheDocument();
+    expect(screen.getByText(/Reload configuration/)).toBeInTheDocument();
+    expect(screen.getByText(/Safe restart/)).toBeInTheDocument();
     // Reprovision (manage) is not available anywhere
     expect(screen.queryByText(/Reprovision/)).not.toBeInTheDocument();
   });

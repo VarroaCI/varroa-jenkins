@@ -21,7 +21,7 @@ export default function ConflictDialog({
       <div className={styles.dialog}>
         <h2 className={styles.heading}>Field ownership conflict</h2>
         <p className={styles.description}>
-          Some fields you&apos;re changing were also just changed by another manager:
+          Another manager changed these fields:
         </p>
 
         <div className={styles.conflictList}>
