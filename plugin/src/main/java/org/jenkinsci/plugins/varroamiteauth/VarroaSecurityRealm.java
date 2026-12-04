@@ -99,6 +99,19 @@ public class VarroaSecurityRealm extends SecurityRealm {
     private static final ThreadLocal<HttpServletRequest> CURRENT_REQUEST = new ThreadLocal<>();
 
     /**
+     * The most users {@link #signInChanged} remembers before it clears its map.
+     * Package-private and non-final so a test can lower it.
+     */
+    static int signInCap = 4096;
+
+    /** Test seam: when true, the next user record save throws once. */
+    static volatile boolean failNextSaveForTesting;
+
+    // The last profile written for each cookie user: name, email, and groups.
+    // Static, so a JCasC reload of the realm does not repeat the write.
+    private static final Map<String, List<Object>> SIGNED_IN = new java.util.HashMap<>();
+
+    /**
      * No-arg constructor for XStream backward compatibility and default
      * instantiation. Delegates to the data-bound constructor with null
      * arguments so every value falls back to the {@code VARROA_OIDC_*}
@@ -582,6 +595,40 @@ public class VarroaSecurityRealm extends SecurityRealm {
     }
 
     /**
+     * Records the profile of a cookie user. Returns true when the profile is
+     * new or differs from the last one this JVM recorded. The map holds at
+     * most {@link #signInCap} users. A clear at the cap costs one repeated
+     * write, never a missing one.
+     */
+    static boolean signInChanged(String userId, String name, String email, List<String> groups) {
+        // A set, so a reordered group claim does not count as a change.
+        List<Object> profile = Arrays.<Object>asList(name, email, java.util.Set.copyOf(groups));
+        synchronized (SIGNED_IN) {
+            if (profile.equals(SIGNED_IN.get(userId))) {
+                return false;
+            }
+            if (!SIGNED_IN.containsKey(userId) && SIGNED_IN.size() >= signInCap) {
+                SIGNED_IN.clear();
+            }
+            SIGNED_IN.put(userId, profile);
+            return true;
+        }
+    }
+
+    /** Removes the profile of a user, so the next request writes the record again. */
+    static void forgetSignIn(String userId) {
+        synchronized (SIGNED_IN) {
+            SIGNED_IN.remove(userId);
+        }
+    }
+
+    static void resetSignInsForTesting() {
+        synchronized (SIGNED_IN) {
+            SIGNED_IN.clear();
+        }
+    }
+
+    /**
      * Validates the varroa_token JWT cookie and returns an Authentication
      * token, or null if absent/invalid. Does NOT set the SecurityContext
      * directly — the caller wraps the filter chain to inject it after
@@ -606,25 +653,40 @@ public class VarroaSecurityRealm extends SecurityRealm {
         String name = (String) claims.getOrDefault("name", userId);
         List<String> groups = sessionGroups(claims);
 
-        LOGGER.info("varroa-mite-auth: proactive sign-in for " + userId +
-            " groups=" + groups + " claims=" + claims);
-
+        // The cookie decides the identity, so the token is checked on each request.
+        // A new token, a group change, or an expiry applies at once.
+        // The browser sends the cookie on each request, and the banner polls every 15 seconds.
+        // So the record write and the log line run only for a new or changed profile.
+        // No log line may hold a claim map, an email address, or a token.
+        boolean recorded = User.getById(userId, false) != null;
         User user = User.getOrCreateByIdOrFullName(userId);
-        user.setFullName(name);
-        if (email != null && !email.isEmpty()) {
-            try {
-                // Keep the optional user-property integration isolated from auth.
-                Class<?> mailerPropClass = Class.forName("hudson.tasks.Mailer$UserProperty");
-                Object mailerProp = mailerPropClass.getConstructor(String.class).newInstance(email);
-                user.addProperty((hudson.model.UserProperty) mailerProp);
-            } catch (Exception e) {
-                LOGGER.warning("varroa-mite-auth: failed to set email: " + e.getMessage());
+        boolean changed = signInChanged(userId, name, email, groups);
+        if (changed || !recorded) {
+            // An email-style user id is redacted: a log line never holds an email address.
+            String logUser = userId.indexOf('@') >= 0 ? "[redacted]" : userId;
+            LOGGER.info("varroa-mite-auth: sign-in for " + logUser + " with " + groups.size() + " groups");
+            user.setFullName(name);
+            if (email != null && !email.isEmpty()) {
+                try {
+                    // Keep the optional user-property integration isolated from auth.
+                    Class<?> mailerPropClass = Class.forName("hudson.tasks.Mailer$UserProperty");
+                    Object mailerProp = mailerPropClass.getConstructor(String.class).newInstance(email);
+                    user.addProperty((hudson.model.UserProperty) mailerProp);
+                } catch (Exception e) {
+                    LOGGER.warning("varroa-mite-auth: failed to set email: " + e.getMessage());
+                }
             }
-        }
-        try {
-            user.save();
-        } catch (IOException e) {
-            LOGGER.warning("varroa-mite-auth: failed to save user: " + e.getMessage());
+            try {
+                if (failNextSaveForTesting) {
+                    failNextSaveForTesting = false;
+                    throw new IOException("injected save failure");
+                }
+                user.save();
+            } catch (IOException e) {
+                forgetSignIn(userId);
+                // The exception message can hold the record path, which holds the user id.
+                LOGGER.warning("varroa-mite-auth: failed to save user " + logUser + ": " + e.getClass().getSimpleName());
+            }
         }
 
         return new UsernamePasswordAuthenticationToken(userId, null, authoritiesFor(claims));
@@ -636,10 +698,6 @@ public class VarroaSecurityRealm extends SecurityRealm {
      * absent/invalid. Mirrors {@link #prepareJwtAuth}: does NOT set the
      * SecurityContext directly — the caller wraps the filter chain to inject
      * it after the SecurityFilter runs.
-     *
-     * LOGGING: this method is only called when there is no existing session
-     * (see hasExistingSession), so the INFO log here is emitted only on session
-     * establishment — not on every request.
      */
     private Authentication prepareOperatorAuth(HttpServletRequest req) {
         String authHeader = req.getHeader("Authorization");

@@ -266,7 +266,8 @@ func (s *Server) HandleLogout(w http.ResponseWriter, r *http.Request) {
 				q.Set("post_logout_redirect_uri", postLogoutURI)
 				u.RawQuery = q.Encode()
 				redirectTo = u.String()
-				s.deps.Logger.Debug("provider end-session redirect", "url", u.Redacted())
+				// The redirect URL carries id_token_hint, so the log names the endpoint only.
+				s.deps.Logger.Debug("provider end-session redirect", "endpoint", validator.EndSessionEndpoint())
 			}
 		}
 	}

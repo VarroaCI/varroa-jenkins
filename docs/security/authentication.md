@@ -84,6 +84,8 @@ auth:
 When a user signs in with no groups, the BFF logs
 `user has zero groups in ID token`. Check the group claim name when you see this message.
 
+The BFF sign-in log line holds the user name and the group count, never an email address or a token.
+
 ## Use Dex as an OIDC broker
 
 Use Dex when a provider needs a Dex connector.
@@ -232,6 +234,15 @@ The `varroa_token` browser cookie is shared with controller hosts through
 `auth.cookieDomain`. Choose the narrowest parent domain containing only Varroa
 and managed Jenkins hosts. Use TLS on every host. Host no untrusted applications
 under that domain.
+
+A controller checks the cookie on each request.
+It writes the Jenkins user record and logs one sign-in line after each Jenkins start.
+It writes them again only when the name, the email, or the groups change.
+The controller can also repeat both after it clears its profile cache at 4096 users.
+The line holds the user name and the group count only.
+In the controller log, a user name with an `@` appears as `[redacted]`.
+The log names the Jenkins user id, which is the `sub` claim when the identity provider sends no user name.
+A full name edited in Jenkins stays until the next cookie request that rewrites the record: after a profile change, a profile cache clear at 4096 users, or a Jenkins restart.
 
 Helm creates and keeps the shared OIDC state secret unless
 `auth.oidc.stateSecret` is set.

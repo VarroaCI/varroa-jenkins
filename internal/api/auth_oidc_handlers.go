@@ -21,6 +21,7 @@ import (
 
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
+	"github.com/varroaci/varroa-jenkins/internal/auth/identity"
 	"github.com/varroaci/varroa-jenkins/internal/auth/userdirectory"
 )
 
@@ -272,7 +273,8 @@ func (s *Server) HandleOIDCLogin(w http.ResponseWriter, r *http.Request) {
 	rawReturn := r.URL.Query().Get("return")
 	returnPath := s.returnTarget(rawReturn)
 	if returnPath != rawReturn && rawReturn != "" {
-		s.deps.Logger.Debug("normalized return path", "original", rawReturn, "normalized", returnPath)
+		// The raw return value can carry a query, so only the normalized path is logged.
+		s.deps.Logger.Debug("normalized return path", "normalized", returnPath)
 	}
 
 	// Generate nonce and signed state cookie.
@@ -446,14 +448,12 @@ func (s *Server) HandleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 
 	if !hasGroups(claims) {
 		s.deps.Logger.Warn("user has zero groups in ID token, RBAC group-based permissions will not apply",
-			"email", claims.Email,
-			"subject", claims.Subject,
+			"user", loginLogName(claims),
 			"hint", "Request the groups scope (auth.oidc.scopes) and set auth.oidc.groupClaim to the claim that carries groups. With Dex, set loadAllGroups on github or gitea connectors and insecureEnableGroups on oidc connectors. With direct OIDC, configure the provider to send a groups claim.")
 	} else {
 		s.deps.Logger.Info("user authenticated",
-			"email", claims.Email,
-			"subject", claims.Subject,
-			"groups", claims.Groups)
+			"user", loginLogName(claims),
+			"groupCount", len(claims.Groups))
 	}
 
 	// Emit login event.
@@ -471,7 +471,8 @@ func (s *Server) HandleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		if err := userdirectory.RecordLogin(context.Background(), userStoreAdapter{store: s.deps.Store}, userName,
 			claims.Email, claims.Name, claims.Groups,
 			claims.Subject, claims.PreferredUsername, claims.Extra, s.deps.OperatorNamespace); err != nil {
-			s.deps.Logger.Error("failed to record user in directory", "error", err, "subject", claims.Subject)
+			s.deps.Logger.Error("failed to record user in directory", "error", err,
+				"user", loginLogName(claims), "subject", claims.Subject)
 		}
 	}
 
@@ -542,4 +543,15 @@ func (s *Server) deleteCookie(w http.ResponseWriter, name, path string) {
 // hasGroups reports whether the resolved group set of the token is not empty.
 func hasGroups(claims *auth.Claims) bool {
 	return len(claims.Groups) > 0
+}
+
+// loginLogName names a signed-in user in a log line. It returns the
+// preferred username, else the directory name, which hashes the subject.
+// A username with an @ is an email-style login, so it falls back to the
+// directory name. It never returns an email address.
+func loginLogName(claims *auth.Claims) string {
+	if claims.PreferredUsername != "" && !strings.Contains(claims.PreferredUsername, "@") {
+		return claims.PreferredUsername
+	}
+	return identity.UserResourceName(claims, auth.AuthModeOIDC)
 }
