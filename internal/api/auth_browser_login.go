@@ -78,7 +78,7 @@ func (s *Server) writeRefusedPage(w http.ResponseWriter, claims *auth.Claims, ta
 	if oidc {
 		data.SSOHref = "/api/v1/auth/login?return=" + url.QueryEscape(target)
 	}
-	s.deps.Logger.Info("jenkins controller refused a dashboard session", "subject", claims.Subject, "local", local)
+	s.deps.Logger.Info("jenkins controller refused a dashboard session", "user", loginLogName(claims), "local", local)
 	var buf bytes.Buffer
 	if err := refusedTemplate.Execute(&buf, data); err != nil {
 		s.deps.Logger.Error("template execution failed", "error", err)

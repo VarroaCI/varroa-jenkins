@@ -714,6 +714,317 @@ public class VarroaSecurityRealmTest {
         }
     }
 
+    /** Collects every record of the realm logger while it is attached. */
+    private static final class RealmLogHandler extends java.util.logging.Handler {
+        final java.util.List<java.util.logging.LogRecord> records =
+                new java.util.concurrent.CopyOnWriteArrayList<>();
+
+        @Override public void publish(java.util.logging.LogRecord record) { records.add(record); }
+        @Override public void flush() { }
+        @Override public void close() { }
+    }
+
+    private static Map<String, Object> cookieClaims(String user, List<String> groups) {
+        Map<String, Object> c = new HashMap<>();
+        c.put("sub", user + "-sub-value");
+        c.put("preferred_username", user);
+        c.put("name", "Name Of " + user);
+        c.put("email", user + "@mail.example");
+        c.put("groups", new java.util.ArrayList<>(groups));
+        c.put("at_hash", "AT-HASH-VALUE");
+        c.put("c_hash", "C-HASH-VALUE");
+        c.put("aud", "varroa");
+        c.put("iss", "https://dex.example");
+        return c;
+    }
+
+    /** Sends one request that carries only the varroa_token cookie. */
+    private static Authentication cookieRequest(jakarta.servlet.Filter filter) throws Exception {
+        final Authentication[] seen = new Authentication[1];
+        jakarta.servlet.FilterChain terminal = (r, s) ->
+                seen[0] = SecurityContextHolder.getContext().getAuthentication();
+        SecurityContextHolder.clearContext();
+        filter.doFilter(fakeRequest("/job/demo/", null,
+                new jakarta.servlet.http.Cookie[]{new jakarta.servlet.http.Cookie("varroa_token", "a.b.c")},
+                null), fakeResponse(), terminal);
+        SecurityContextHolder.clearContext();
+        return seen[0];
+    }
+
+    private static List<java.util.logging.LogRecord> signInRecords(RealmLogHandler handler) {
+        List<java.util.logging.LogRecord> out = new java.util.ArrayList<>();
+        for (java.util.logging.LogRecord r : handler.records) {
+            if (r.getMessage() != null && r.getMessage().startsWith("varroa-mite-auth: sign-in for ")) {
+                out.add(r);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * A cookie request writes one sign-in line with the name and the group
+     * count. The line never holds the claim map, the email, or a token.
+     */
+    @Test
+    public void cookieSignInLogsUserAndGroupCountOnce() throws Exception {
+        VarroaSecurityRealm.resetSignInsForTesting();
+        java.util.logging.Logger logger =
+                java.util.logging.Logger.getLogger(VarroaSecurityRealm.class.getName());
+        java.util.logging.Level originalLevel = logger.getLevel();
+        RealmLogHandler handler = new RealmLogHandler();
+        handler.setLevel(java.util.logging.Level.ALL);
+        logger.setLevel(java.util.logging.Level.ALL);
+        logger.addHandler(handler);
+        try {
+            VarroaSecurityRealm realm = new VarroaSecurityRealm();
+            Map<String, Object> claims = cookieClaims("alice", List.of("devs", "ops"));
+            realm.setJwtValidatorForTest(new FixedValidator("https://dex.example", claims));
+            j.jenkins.setSecurityRealm(realm);
+            jakarta.servlet.Filter filter = realm.createFilter(newFilterConfig());
+
+            Authentication first = cookieRequest(filter);
+            Authentication second = cookieRequest(filter);
+            assertNotNull(first);
+            assertNotNull(second);
+            assertEquals("alice", first.getName());
+            assertEquals("alice", second.getName());
+
+            List<java.util.logging.LogRecord> lines = signInRecords(handler);
+            assertEquals(1, lines.size());
+            assertEquals("varroa-mite-auth: sign-in for alice with 2 groups", lines.get(0).getMessage());
+            assertEquals(java.util.logging.Level.INFO, lines.get(0).getLevel());
+
+            for (java.util.logging.LogRecord r : handler.records) {
+                String msg = r.getMessage() == null ? "" : r.getMessage();
+                for (String forbidden : List.of("alice@mail.example", "alice-sub-value",
+                        "AT-HASH-VALUE", "C-HASH-VALUE", "claims=")) {
+                    assertFalse("log line holds " + forbidden + ": " + msg, msg.contains(forbidden));
+                }
+            }
+
+            hudson.model.User user = hudson.model.User.getById("alice", false);
+            assertNotNull(user);
+            assertEquals("Name Of alice", user.getFullName());
+            assertEquals("alice@mail.example", userEmail(user));
+        } finally {
+            logger.removeHandler(handler);
+            logger.setLevel(originalLevel);
+            VarroaSecurityRealm.resetSignInsForTesting();
+        }
+    }
+
+    /** A group change after a re-login writes one more sign-in line. */
+    @Test
+    public void cookieSignInLogsAgainWhenGroupsChange() throws Exception {
+        VarroaSecurityRealm.resetSignInsForTesting();
+        java.util.logging.Logger logger =
+                java.util.logging.Logger.getLogger(VarroaSecurityRealm.class.getName());
+        java.util.logging.Level originalLevel = logger.getLevel();
+        RealmLogHandler handler = new RealmLogHandler();
+        handler.setLevel(java.util.logging.Level.ALL);
+        logger.setLevel(java.util.logging.Level.ALL);
+        logger.addHandler(handler);
+        try {
+            VarroaSecurityRealm realm = new VarroaSecurityRealm();
+            Map<String, Object> claims = cookieClaims("bob", List.of("devs"));
+            realm.setJwtValidatorForTest(new FixedValidator("https://dex.example", claims));
+            j.jenkins.setSecurityRealm(realm);
+            jakarta.servlet.Filter filter = realm.createFilter(newFilterConfig());
+
+            cookieRequest(filter);
+            claims.put("groups", new java.util.ArrayList<>(List.of("devs", "ops")));
+            cookieRequest(filter);
+            cookieRequest(filter);
+
+            List<java.util.logging.LogRecord> lines = signInRecords(handler);
+            assertEquals(2, lines.size());
+            assertEquals("varroa-mite-auth: sign-in for bob with 1 groups", lines.get(0).getMessage());
+            assertEquals("varroa-mite-auth: sign-in for bob with 2 groups", lines.get(1).getMessage());
+        } finally {
+            logger.removeHandler(handler);
+            logger.setLevel(originalLevel);
+            VarroaSecurityRealm.resetSignInsForTesting();
+        }
+    }
+
+    /** An email-style user id is logged as [redacted], never as the address. */
+    @Test
+    public void cookieSignInRedactsEmailUserId() throws Exception {
+        VarroaSecurityRealm.resetSignInsForTesting();
+        java.util.logging.Logger logger =
+                java.util.logging.Logger.getLogger(VarroaSecurityRealm.class.getName());
+        java.util.logging.Level originalLevel = logger.getLevel();
+        RealmLogHandler handler = new RealmLogHandler();
+        handler.setLevel(java.util.logging.Level.ALL);
+        logger.setLevel(java.util.logging.Level.ALL);
+        logger.addHandler(handler);
+        try {
+            VarroaSecurityRealm realm = new VarroaSecurityRealm();
+            Map<String, Object> claims = cookieClaims("frank", List.of("devs"));
+            claims.put("preferred_username", "frank@corp.example");
+            realm.setJwtValidatorForTest(new FixedValidator("https://dex.example", claims));
+            j.jenkins.setSecurityRealm(realm);
+            cookieRequest(realm.createFilter(newFilterConfig()));
+
+            List<java.util.logging.LogRecord> lines = signInRecords(handler);
+            assertEquals(1, lines.size());
+            assertEquals("varroa-mite-auth: sign-in for [redacted] with 1 groups", lines.get(0).getMessage());
+        } finally {
+            logger.removeHandler(handler);
+            logger.setLevel(originalLevel);
+            VarroaSecurityRealm.resetSignInsForTesting();
+        }
+    }
+
+    /** Attaches a collector to the realm logger for the duration of one test. */
+    private static RealmLogHandler attachRealmLog() {
+        java.util.logging.Logger logger =
+                java.util.logging.Logger.getLogger(VarroaSecurityRealm.class.getName());
+        RealmLogHandler handler = new RealmLogHandler();
+        handler.setLevel(java.util.logging.Level.ALL);
+        logger.setLevel(java.util.logging.Level.ALL);
+        logger.addHandler(handler);
+        return handler;
+    }
+
+    private static void detachRealmLog(RealmLogHandler handler) {
+        java.util.logging.Logger logger =
+                java.util.logging.Logger.getLogger(VarroaSecurityRealm.class.getName());
+        logger.removeHandler(handler);
+        logger.setLevel(null);
+    }
+
+    /**
+     * A token with only a sub claim names the user by its sub. The logged
+     * text names that id and nothing else.
+     */
+    @Test
+    public void cookieSignInLogsSubOnlyUserId() throws Exception {
+        VarroaSecurityRealm.resetSignInsForTesting();
+        RealmLogHandler handler = attachRealmLog();
+        try {
+            VarroaSecurityRealm realm = new VarroaSecurityRealm();
+            Map<String, Object> claims = new HashMap<>();
+            claims.put("sub", "sub-only-id-123");
+            claims.put("groups", new java.util.ArrayList<>(List.of("devs")));
+            claims.put("aud", "varroa");
+            claims.put("iss", "https://dex.example");
+            realm.setJwtValidatorForTest(new FixedValidator("https://dex.example", claims));
+            j.jenkins.setSecurityRealm(realm);
+
+            Authentication auth = cookieRequest(realm.createFilter(newFilterConfig()));
+            assertEquals("sub-only-id-123", auth.getName());
+
+            List<java.util.logging.LogRecord> lines = signInRecords(handler);
+            assertEquals(1, lines.size());
+            assertEquals("varroa-mite-auth: sign-in for sub-only-id-123 with 1 groups",
+                    lines.get(0).getMessage());
+        } finally {
+            detachRealmLog(handler);
+            VarroaSecurityRealm.resetSignInsForTesting();
+        }
+    }
+
+    /**
+     * The profile memo skips only the write and the log line. The authorities
+     * come from the token of each request, so a smaller group set wins.
+     */
+    @Test
+    public void cookieSecondRequestWithFewerGroupsHasSmallerAuthorities() throws Exception {
+        VarroaSecurityRealm.resetSignInsForTesting();
+        try {
+            VarroaSecurityRealm realm = new VarroaSecurityRealm();
+            Map<String, Object> claims = cookieClaims("erin", List.of("devs", "ops"));
+            realm.setJwtValidatorForTest(new FixedValidator("https://dex.example", claims));
+            j.jenkins.setSecurityRealm(realm);
+            jakarta.servlet.Filter filter = realm.createFilter(newFilterConfig());
+
+            cookieRequest(filter);
+            claims.put("groups", new java.util.ArrayList<>(List.of("devs")));
+            Authentication second = cookieRequest(filter);
+
+            List<String> authorities = new java.util.ArrayList<>();
+            for (org.acegisecurity.GrantedAuthority a : second.getAuthorities()) {
+                authorities.add(a.getAuthority());
+            }
+            assertTrue("authorities " + authorities, authorities.contains("devs"));
+            assertFalse("authorities " + authorities, authorities.contains("ops"));
+        } finally {
+            VarroaSecurityRealm.resetSignInsForTesting();
+        }
+    }
+
+    /**
+     * A failed save forgets the profile. The next request writes the record
+     * again and logs once. The request after that writes nothing.
+     */
+    @Test
+    public void cookieSignInRetriesAfterFailedSave() throws Exception {
+        VarroaSecurityRealm.resetSignInsForTesting();
+        RealmLogHandler handler = attachRealmLog();
+        try {
+            VarroaSecurityRealm realm = new VarroaSecurityRealm();
+            Map<String, Object> claims = cookieClaims("frank2", List.of("devs"));
+            // No email: the mailer property write would run before the injected save failure.
+            claims.remove("email");
+            realm.setJwtValidatorForTest(new FixedValidator("https://dex.example", claims));
+            j.jenkins.setSecurityRealm(realm);
+            jakarta.servlet.Filter filter = realm.createFilter(newFilterConfig());
+
+            VarroaSecurityRealm.failNextSaveForTesting = true;
+            cookieRequest(filter);
+            assertFalse("the injected failure fires at the save", VarroaSecurityRealm.failNextSaveForTesting);
+            cookieRequest(filter);
+            cookieRequest(filter);
+
+            assertEquals(2, signInRecords(handler).size());
+            int failed = 0;
+            for (java.util.logging.LogRecord r : handler.records) {
+                if (r.getMessage() != null && r.getMessage().startsWith("varroa-mite-auth: failed to save user")) {
+                    failed++;
+                }
+            }
+            assertEquals(1, failed);
+        } finally {
+            VarroaSecurityRealm.failNextSaveForTesting = false;
+            detachRealmLog(handler);
+            VarroaSecurityRealm.resetSignInsForTesting();
+        }
+    }
+
+    /** At the cap the memo clears, so a known user writes once more. */
+    @Test
+    public void signInChangedClearsAtCap() {
+        VarroaSecurityRealm.resetSignInsForTesting();
+        int originalCap = VarroaSecurityRealm.signInCap;
+        VarroaSecurityRealm.signInCap = 2;
+        try {
+            assertTrue(VarroaSecurityRealm.signInChanged("a", "A", null, List.of("g")));
+            assertTrue(VarroaSecurityRealm.signInChanged("b", "B", null, List.of("g")));
+            assertTrue(VarroaSecurityRealm.signInChanged("c", "C", null, List.of("g")));
+            assertTrue(VarroaSecurityRealm.signInChanged("a", "A", null, List.of("g")));
+            assertFalse(VarroaSecurityRealm.signInChanged("a", "A", null, List.of("g")));
+        } finally {
+            VarroaSecurityRealm.signInCap = originalCap;
+            VarroaSecurityRealm.resetSignInsForTesting();
+        }
+    }
+
+    /** The profile map answers once per profile and again after a forget. */
+    @Test
+    public void signInChangedAnswersOncePerProfile() {
+        VarroaSecurityRealm.resetSignInsForTesting();
+        try {
+            assertTrue(VarroaSecurityRealm.signInChanged("carol", "C", "c@mail.example", List.of("g")));
+            assertFalse(VarroaSecurityRealm.signInChanged("carol", "C", "c@mail.example", List.of("g")));
+            assertTrue(VarroaSecurityRealm.signInChanged("carol", "C", "c@mail.example", List.of("g", "h")));
+            VarroaSecurityRealm.forgetSignIn("carol");
+            assertTrue(VarroaSecurityRealm.signInChanged("carol", "C", "c@mail.example", List.of("g", "h")));
+        } finally {
+            VarroaSecurityRealm.resetSignInsForTesting();
+        }
+    }
+
     private static String tokenWithIssuer(String iss) {
         String payload = "{\"iss\":\"" + iss + "\"}";
         return "e30." + java.util.Base64.getUrlEncoder().withoutPadding()

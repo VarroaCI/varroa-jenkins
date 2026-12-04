@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -1086,5 +1087,100 @@ func TestHandleOIDCCallback_AbsoluteReturn(t *testing.T) {
 				t.Errorf("callback page lacks the framing headers: %v", w.Header())
 			}
 		})
+	}
+}
+
+// namedOIDC answers the callback with a named user in two groups and an email.
+type namedOIDC struct{ mockOIDCProvider }
+
+func (namedOIDC) VerifyToken(_ context.Context, _ string) (*auth.Claims, error) {
+	return &auth.Claims{
+		Email:             "alice@mail.example",
+		Subject:           "alice-sub-value",
+		PreferredUsername: "alice",
+		Groups:            []string{"devs", "ops"},
+	}, nil
+}
+
+// runOIDCCallbackLogged drives the callback and returns the status and the
+// debug log it wrote.
+func runOIDCCallbackLogged(t *testing.T, provider auth.Provider) (int, string) {
+	t.Helper()
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	s := NewServer(&Dependencies{
+		OIDCStateSecret:   secret,
+		Logger:            slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		Auth:              provider,
+		ActivityPublisher: &recordingActivitySink{},
+		SecureCookies:     true,
+	})
+
+	nonce, _ := newStateNonce()
+	payload, err := encodeStateCookie(secret, nonce, "/", time.Now().Unix()+300)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodGet, "/api/v1/callback?code=valid_code&state="+nonce, nil)
+	r.AddCookie(&http.Cookie{Name: stateCookieName, Value: payload})
+	s.HandleOIDCCallback(w, r)
+	return w.Code, buf.String()
+}
+
+func TestHandleOIDCCallback_LogNamesUserNotEmail(t *testing.T) {
+	code, logged := runOIDCCallbackLogged(t, &namedOIDC{})
+	if code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", code)
+	}
+	for _, want := range []string{"user authenticated", "user=alice", "groupCount=2"} {
+		if !strings.Contains(logged, want) {
+			t.Errorf("log %q lacks %q", logged, want)
+		}
+	}
+	for _, banned := range []string{"alice@mail.example", "alice-sub-value", "devs", "mock-id-token-abc123"} {
+		if strings.Contains(logged, banned) {
+			t.Errorf("log %q holds %q", logged, banned)
+		}
+	}
+}
+
+// emailLoginOIDC answers the callback with an email-style preferred username.
+type emailLoginOIDC struct{ mockOIDCProvider }
+
+func (emailLoginOIDC) VerifyToken(_ context.Context, _ string) (*auth.Claims, error) {
+	return &auth.Claims{Subject: "dana-sub", PreferredUsername: "dana@mail.example", Groups: []string{"devs"}}, nil
+}
+
+func TestHandleOIDCCallback_LogOmitsEmailLoginName(t *testing.T) {
+	code, logged := runOIDCCallbackLogged(t, &emailLoginOIDC{})
+	if code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", code)
+	}
+	if !strings.Contains(logged, "user=oidc-") {
+		t.Errorf("log %q lacks the directory name", logged)
+	}
+	if strings.Contains(logged, "dana@mail.example") {
+		t.Errorf("log %q holds the email-style login", logged)
+	}
+}
+
+func TestHandleOIDCCallback_ZeroGroupsLogOmitsEmail(t *testing.T) {
+	code, logged := runOIDCCallbackLogged(t, &mockOIDCProvider{})
+	if code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", code)
+	}
+	for _, want := range []string{"user has zero groups in ID token", "user=oidc-"} {
+		if !strings.Contains(logged, want) {
+			t.Errorf("log %q lacks %q", logged, want)
+		}
+	}
+	for _, banned := range []string{"test@example.com", "test-sub"} {
+		if strings.Contains(logged, banned) {
+			t.Errorf("log %q holds %q", logged, banned)
+		}
 	}
 }

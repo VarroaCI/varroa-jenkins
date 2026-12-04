@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -219,6 +220,37 @@ func TestMe_LocalSessionReportsLocal(t *testing.T) {
 type endSessionOIDC struct{ mockOIDCProvider }
 
 func (endSessionOIDC) EndSessionEndpoint() string { return "https://idp.example.com/logout" }
+
+// TestHandleLogout_DebugLogOmitsIDToken checks that the end-session debug
+// line names the endpoint and never the redirect URL with id_token_hint.
+func TestHandleLogout_DebugLogOmitsIDToken(t *testing.T) {
+	var buf bytes.Buffer
+	deps := &Dependencies{
+		Auth:          auth.NewMultiProvider(&endSessionOIDC{}, &mockOIDCProvider{}, "https://varroa.example.com"),
+		Logger:        slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		DashboardURL:  "https://varroa.example.com",
+		SecureCookies: true,
+	}
+	s := NewServer(deps)
+
+	r := httptest.NewRequest(http.MethodPost, "/logout", nil)
+	r.AddCookie(&http.Cookie{Name: "varroa_token", Value: "secret-id-token-xyz"})
+	r = r.WithContext(contextWithClaims(r.Context(), &auth.Claims{Subject: "idp-user"}))
+	w := httptest.NewRecorder()
+	s.HandleLogout(w, r)
+
+	if !strings.Contains(w.Body.String(), "idp.example.com") {
+		t.Errorf("body = %s, want an end-session redirect", w.Body.String())
+	}
+	logged := buf.String()
+	if !strings.Contains(logged, "provider end-session redirect") ||
+		!strings.Contains(logged, "https://idp.example.com/logout") {
+		t.Errorf("log %q lacks the end-session endpoint line", logged)
+	}
+	if strings.Contains(logged, "secret-id-token-xyz") {
+		t.Errorf("log %q holds the ID token", logged)
+	}
+}
 
 func TestLogout_LocalSessionSkipsEndSession(t *testing.T) {
 	deps := &Dependencies{
