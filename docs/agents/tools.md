@@ -101,8 +101,6 @@ detail, with the run's `upstream` link and the first page of its `downstream` li
 `dismiss_run_failure` tool takes `run` and hides that failed run's job from **Needs attention** for every reader,
 until a newer run of the job fails. The `restore_run_failure` tool takes `run` and shows the job again. Both need
 write access to the job. The `dismiss_run_note` tool takes `run` and `note` and hides that note for every reader. The `restore_run_note` tool takes `run` and `note` and shows the note again. Both need write access to the job. The `get_run_log` tool returns a bounded tail of the run's console
-log, never a stream; `tailLines` defaults to 100 and clamps between 1 and
-500. An agent that needs live output calls `get_run_log` again. The
 `list_fleet_locks` tool takes `tenant` and answers the locks that tenant's
 tenants own, hold, or wait on, with the same rows
 `GET /pipelines/{tenant}/locks` answers.

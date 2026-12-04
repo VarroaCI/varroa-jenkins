@@ -24,7 +24,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/varroaci/varroa-jenkins/internal/auth"
@@ -362,44 +361,35 @@ func (s *Server) runWaitJSON(ctx context.Context, run recordstore.Run) *RunWaitJ
 	return &RunWaitJSON{Kind: w.Kind, Limit: w.Limit, Max: w.Max, Running: w.Running, Cell: w.Cell, Since: w.Since}
 }
 
-// GetRunLog is the get_run_log MCP tool's entry into design D5's log
-// history reader, bounded to a tail instead of streamed (mcp-jenkins-proxy,
+// GetRunLog is the get_run_log MCP tool's entry into the log history
+// reader, bounded to one window instead of streamed (mcp-jenkins-proxy,
 // "get_run_log SHALL return a bounded text result"). It authorizes with
-// the run read check, reads the run's console object, splits it into
-// lines with console notes removed by the same rule the SSE path uses
-// (splitRunLogLines), and returns the last tailLines of them plus the
-// total line count. It starts no live tail: it never touches the tail
-// registry the SSE handler uses, so an agent that needs live output
-// must poll.
-func (s *Server) GetRunLog(ctx context.Context, claims *auth.Claims, runID string, tailLines int) (text string, totalLines int64, serr *ServiceError) {
+// the run read check and reads the run's console object. It splits the
+// object into lines with console notes removed by the rule the SSE path
+// uses (splitRunLogLines), then buildRunLogWindow selects the window. A
+// zero fromLine selects the last lines. It starts no live tail: it never
+// touches the tail registry the SSE handler uses, so an agent that needs
+// live output must poll.
+func (s *Server) GetRunLog(ctx context.Context, claims *auth.Claims, runID string, fromLine int64, lines int) (RunLogWindow, *ServiceError) {
 	if s.deps.RecordStore == nil {
-		return "", 0, &ServiceError{Status: http.StatusServiceUnavailable, Message: "record store not configured"}
+		return RunLogWindow{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: "record store not configured"}
 	}
 	if s.deps.BlobStore == nil {
-		return "", 0, &ServiceError{Status: http.StatusServiceUnavailable, Message: "record store not configured"}
+		return RunLogWindow{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: "record store not configured"}
 	}
 	run, _, serr := s.runByID(ctx, claims, runID)
 	if serr != nil {
-		return "", 0, serr
+		return RunLogWindow{}, serr
 	}
 
 	consoleData, err := readRunLogObject(ctx, s.deps.BlobStore, run.RunID)
 	if err != nil {
 		s.deps.Logger.Error("read run log", "run_id", run.RunID, "error", err)
-		return "", 0, &ServiceError{Status: http.StatusInternalServerError, Message: "read run log failed"}
+		return RunLogWindow{}, &ServiceError{Status: http.StatusInternalServerError, Message: "read run log failed"}
 	}
 
-	lines := splitRunLogLines(consoleData, map[int64]runLogIndexEntry{})
-	total := int64(len(lines))
-	start := total - int64(tailLines)
-	if start < 0 {
-		start = 0
-	}
-	texts := make([]string, 0, total-start)
-	for _, ln := range lines[start:] {
-		texts = append(texts, ln.Text)
-	}
-	return strings.Join(texts, "\n"), total, nil
+	logLines, _, _ := splitUnfinishedTail(splitRunLogLines(consoleData, map[int64]runLogIndexEntry{}), consoleData, run.Status)
+	return buildRunLogWindow(logLines, fromLine, lines, RunLogTextMaxBytes), nil
 }
 
 // FleetLockRow is one row of a fleet lock list: the same shape both lock

@@ -17,10 +17,10 @@ An assistant session has one data level: `none`, `metadata`, or `logs`. The leve
 
 - At `metadata`, the log tools `get_run_log` and `get_controller_logs` are not in your list. `get_run` drops the log tail of its digest.
 - Quality summaries are metadata: `quality` in `get_run` and `qualityTrend` in `get_job_health`. They hold counts and report names, never log text.
-- At `logs`, you also get the log tail.
+- At `logs`, you also get log text.
 - Do not ask the person to paste a log to go around the level.
 
-An MCP client is not an assistant session. Its tools act with the grants of the caller.
+An MCP client is not an assistant session.
 
 ## Controller state
 
@@ -84,7 +84,7 @@ Stop when one step explains the symptom. Do not guess past the evidence.
 | What state is this controller in? | `get_controller` |
 | What changed recently? | `list_activity` |
 | Why does Jenkins not start? | `get_controller_logs` |
-| Why did this build fail? | `get_run`, then `get_run_log` |
+| Why did this build fail? | `get_run`, then `get_run_log` near `firstErrorLine` |
 | Which builds ran for this job? | `list_runs` |
 | What failed today across my tenants? | `list_runs` with `result` FAILURE and `since` 24h |
 | Which tenants need attention? | `get_pipelines_overview` |

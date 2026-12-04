@@ -38,9 +38,9 @@ const (
 	defaultListRunsLimit = 50
 	maxListRunsLimit     = 200
 
-	defaultGetRunLogTailLines = 100
-	minGetRunLogTailLines     = 1
-	maxGetRunLogTailLines     = 500
+	defaultGetRunLogLines = 100
+	minGetRunLogLines     = 1
+	maxGetRunLogLines     = 500
 )
 
 func registerPipelinesTools(mcpServer *server.MCPServer, deps *api.Dependencies) {
@@ -665,11 +665,17 @@ func registerGetJobHealthTool(mcpServer *server.MCPServer, deps *api.Dependencie
 
 func registerGetRunLogTool(mcpServer *server.MCPServer, deps *api.Dependencies) {
 	getRunLogTool := mcp.NewTool("get_run_log",
-		mcp.WithDescription("Get the tail of a run's console log, with Jenkins console notes "+
-			"removed. Returns a bounded amount of text, never a stream; an agent that needs "+
-			"live output polls. tailLines defaults to 100 and clamps between 1 and 500."),
+		mcp.WithDescription("Get part of a run's console log as plain text. The tool removes Jenkins "+
+			"console notes and ANSI color codes. Without fromLine, it returns the last lines of the log. "+
+			"With fromLine, it returns the lines from that line on. lines defaults to 100 and clamps "+
+			"between 1 and 500. The text stops at 28 KiB, and truncated is then true. startLine and "+
+			"endLine name the returned lines, counted from 1. firstErrorLine is the first line that "+
+			"reports a failure, by the rule of the log viewer, or 0. To read a failure, set fromLine a "+
+			"few lines before firstErrorLine. The result is bounded text, never a stream. An agent that "+
+			"needs live output calls the tool again."),
 		mcp.WithString("run", mcp.Required(), mcp.Description("Run id (UUIDv7)")),
-		mcp.WithNumber("tailLines", mcp.Description("Number of trailing log lines to return (default 100, max 500)")),
+		mcp.WithNumber("fromLine", mcp.Description("First line to return, counted from 1. Omit it to read the end of the log.")),
+		mcp.WithNumber("lines", mcp.Description("Number of lines to return (default 100, max 500)")),
 	)
 	addTool(mcpServer, kindRead, getRunLogTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		claims, toolErr := requirePipelineCaller(ctx, deps)
@@ -681,21 +687,22 @@ func registerGetRunLogTool(mcpServer *server.MCPServer, deps *api.Dependencies) 
 		if run == "" {
 			return mcp.NewToolResultError("run is required"), nil
 		}
-		tailLines := defaultGetRunLogTailLines
-		if n, ok := args["tailLines"].(float64); ok {
-			tailLines = int(n)
-			if tailLines < minGetRunLogTailLines {
-				tailLines = minGetRunLogTailLines
-			}
-			if tailLines > maxGetRunLogTailLines {
-				tailLines = maxGetRunLogTailLines
-			}
+		// Clamp each JSON number before the integer conversion. A value
+		// outside the integer range would otherwise convert to an arbitrary
+		// integer and take the wrong branch.
+		lines := defaultGetRunLogLines
+		if n, ok := args["lines"].(float64); ok {
+			lines = int(max(minGetRunLogLines, min(n, maxGetRunLogLines)))
 		}
-		text, totalLines, serr := api.NewServer(deps).GetRunLog(ctx, claims, run, tailLines)
+		var fromLine int64
+		if n, ok := args["fromLine"].(float64); ok {
+			fromLine = int64(max(1, min(n, 1<<53)))
+		}
+		win, serr := api.NewServer(deps).GetRunLog(ctx, claims, run, fromLine, lines)
 		if serr != nil {
 			return mcp.NewToolResultError(serr.Error()), nil
 		}
-		return resultJSON(map[string]any{"text": text, "totalLines": totalLines})
+		return resultJSON(win)
 	})
 }
 

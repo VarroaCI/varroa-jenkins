@@ -173,14 +173,7 @@ func (s *Server) handleStreamRunLog(w http.ResponseWriter, r *http.Request) {
 	// A queued run counts as unfinished too: its log can land before the
 	// recorder processes run.started. A finished build has no next chunk,
 	// so its fragment stays a line.
-	var tailFragment []byte
-	tailOff := int64(-1)
-	if !runLogIsTerminal(run.Status) && len(consoleData) > 0 && consoleData[len(consoleData)-1] != '\n' && len(lines) > 0 {
-		last := lines[len(lines)-1]
-		tailFragment = append([]byte(nil), consoleData[last.Off:]...)
-		tailOff = last.Off
-		lines = lines[:len(lines)-1]
-	}
+	lines, tailFragment, tailOff := splitUnfinishedTail(lines, consoleData, run.Status)
 	firstErr := computeFirstErrorLine(lines)
 
 	w.Header().Set("Content-Type", "text/event-stream")
