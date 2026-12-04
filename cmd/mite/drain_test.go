@@ -31,6 +31,9 @@ func TestDrainNoToken(t *testing.T) {
 	if _, err := os.Stat(agent.drainMarkerPath); os.IsNotExist(err) {
 		t.Error("drain marker should exist after drainForTermination (any path)")
 	}
+	if !agent.stopping.Load() {
+		t.Error("stopping should be set once the termination drain starts, even without a token")
+	}
 }
 
 // TestDrainZeroTimeoutWithToken verifies that drainForTermination skips the

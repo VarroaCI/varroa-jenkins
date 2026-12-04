@@ -25,7 +25,7 @@ dashboard, or push a commit.
 
 A push or a pull request event that creates a job builds that job once. A scan still builds
 nothing.
-A push that arrives during a scan can be dropped; push again.
+A push can reach the cell after a scan found its commit. That push also builds the job once, when the job has no build in the current cell pod. A change to a pull request title, body, or draft state builds nothing.
 
 A `JenkinsVersionProfile` that replaces the default plugin set must still pin
 `basic-branch-build-strategies`. The operator refuses a manifest declaring either kind

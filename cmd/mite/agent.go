@@ -19,6 +19,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -153,6 +154,11 @@ type Agent struct {
 	// the SAFE_RESTART drain (command worker) so the two never run
 	// concurrently against the same Jenkins.
 	drainMu sync.Mutex
+
+	// stopping is set when the termination drain starts. A cell refuses a
+	// fresh webhook replay while it stops, because a build that Jenkins
+	// queues during the drain dies with the pod before it claims its number.
+	stopping atomic.Bool
 
 	// drainMarkerPath is the path to the drain-done marker file written by
 	// drainForTermination and polled by the jenkins preStop. Overridable in
@@ -488,6 +494,7 @@ func (a *Agent) removeDrainMarker() {
 // still fires so preStop is always released (design D2/D5).
 func (a *Agent) drainForTermination() {
 	defer a.writeDrainMarker() // D2: deferred at TOP, before any early return
+	a.stopping.Store(true)
 
 	token := a.currentJenkinsToken()
 	timeoutSec := a.getAppliedDrainTimeoutSec()
@@ -1853,6 +1860,31 @@ func (a *Agent) runCommand(_ context.Context, w commandWork) {
 				success = true
 				break
 			}
+			// A cell keeps its home and its queue in an emptyDir. A build
+			// that a stopping pod accepted dies with the pod, so the
+			// operator sends the replay to the next pod instead.
+			if a.stopping.Load() && a.tenantGateIsCell() {
+				httpStatus = http.StatusServiceUnavailable
+				errStr = "the cell pod is stopping; the operator sends the replay to the next pod"
+				break
+			}
+			// A generic 404 is dropped for good, and a new pod holds no job
+			// until its items apply. A generic delivery therefore waits for
+			// the tenant named by its token. A timed-out wait answers status
+			// 0, and the operator retries.
+			if tenant, generic := genericReplayTenant(payload.Path, payload.Query); generic {
+				if readyErr := a.awaitReplayReady(cctx, w.mailbox, tenant); readyErr != nil {
+					errStr = fmt.Sprintf("replay %s: %v", payload.Path, readyErr)
+					break
+				}
+				// The drain can start during the wait. Refuse again before the
+				// post, because a build queued after this point dies with the pod.
+				if a.stopping.Load() && a.tenantGateIsCell() {
+					httpStatus = http.StatusServiceUnavailable
+					errStr = "the cell pod is stopping; the operator sends the replay to the next pod"
+					break
+				}
+			}
 			// Build the upstream URL. The mite always replays to the local
 			// Jenkins process in its own pod.
 			u := a.localJenkinsBase() + "/" + payload.Path
@@ -2119,19 +2151,48 @@ func (a *Agent) runCommand(_ context.Context, w commandWork) {
 // open, builds can run, so the inline apply keeps the idle deferral. A nil
 // mb waits for the gates alone.
 func (a *Agent) awaitTriggerReady(ctx context.Context, mb *commandMailbox, jobPath string) error {
-	return a.awaitRunReady(ctx, mb, jobPath, true)
+	return a.awaitRunReady(ctx, mb, jobPath, true, true)
 }
 
 // awaitScanReady runs the wait of awaitTriggerReady with the items gate
 // alone. A scan names no tenant gate: the job's home member answers it
 // once the items are applied, whatever tenant set the cell holds.
 func (a *Agent) awaitScanReady(ctx context.Context, mb *commandMailbox) error {
-	return a.awaitRunReady(ctx, mb, "", false)
+	return a.awaitRunReady(ctx, mb, "", false, true)
+}
+
+// awaitReplayReady waits for a generic webhook replay. The tenant names the
+// gate, as the first segment of the token. An empty tenant waits for the
+// items gate alone. The wait does not poll Jenkins, because a generic
+// trigger answers 404 for a token that no job holds yet, and the operator
+// drops a 404 for good.
+func (a *Agent) awaitReplayReady(ctx context.Context, mb *commandMailbox, tenant string) error {
+	return a.awaitRunReady(ctx, mb, tenant, tenant != "", false)
+}
+
+// genericReplayTenant reads the tenant named by the token of a generic
+// trigger request. The token has the form "<tenant>:<secret>". generic
+// reports whether the path is the generic trigger at all. A request whose
+// token names no tenant returns an empty tenant.
+func genericReplayTenant(path, rawQuery string) (tenant string, generic bool) {
+	if !isGenericTriggerPath(path) {
+		return "", false
+	}
+	q, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return "", true
+	}
+	name, rest, found := strings.Cut(q.Get("token"), ":")
+	if !found || name == "" || rest == "" {
+		return "", true
+	}
+	return name, true
 }
 
 // awaitRunReady is the shared wait. When tenantGate is false, the wait
-// ends at the items gate alone and jobPath is not read.
-func (a *Agent) awaitRunReady(ctx context.Context, mb *commandMailbox, jobPath string, tenantGate bool) error {
+// ends at the items gate alone and jobPath is not read. When waitJenkins
+// is false, the wait does not poll Jenkins for a 200 on /login.
+func (a *Agent) awaitRunReady(ctx context.Context, mb *commandMailbox, jobPath string, tenantGate, waitJenkins bool) error {
 	ready := func() bool {
 		if tenantGate {
 			return a.tenantItemsReady(jobPath)
@@ -2144,8 +2205,10 @@ func (a *Agent) awaitRunReady(ctx context.Context, mb *commandMailbox, jobPath s
 	}
 	wctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
-	if err := a.waitForJenkinsWithFreshToken(wctx); err != nil {
-		return fmt.Errorf("jenkins not ready after %s: %w", wait, err)
+	if waitJenkins {
+		if err := a.waitForJenkinsWithFreshToken(wctx); err != nil {
+			return fmt.Errorf("jenkins not ready after %s: %w", wait, err)
+		}
 	}
 	if !a.itemsApplied() {
 		a.openItemsGateFromMarker(wctx)

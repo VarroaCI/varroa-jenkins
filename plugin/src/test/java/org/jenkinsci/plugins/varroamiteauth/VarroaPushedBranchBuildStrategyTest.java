@@ -119,6 +119,44 @@ public class VarroaPushedBranchBuildStrategyTest {
         assertEquals(1, buildsOf(project, "feature"));
     }
 
+    /** Fires an update event and waits until the registry records it. */
+    private void fireUpdatedAwaitRecorded(String head, String hash) throws Exception {
+        int recorded = PushedHeadRegistry.get().sizeForTesting();
+        SCMHeadEvent.fireNow(new MockSCMHeadEvent(SCMEvent.Type.UPDATED, controller, "repo", head, hash));
+        awaitTrue(() -> PushedHeadRegistry.get().sizeForTesting() > recorded, "the update event to be recorded");
+        j.waitUntilNoActivity();
+    }
+
+    @Test
+    public void pushAfterScanBuildsTheSeenHeadOnce() throws Exception {
+        WorkflowMultiBranchProject project = createProject("scanFirst");
+        project.scheduleBuild2(0);
+        j.waitUntilNoActivity();
+        assertEquals(0, buildsOf(project, "master"));
+
+        String hash = controller.getRevision("repo", "master");
+        fireUpdatedAwaitRecorded("master", hash);
+        awaitTrue(() -> buildCount(project, "master") == 1, "1 build of master");
+        assertEquals(1, buildsOf(project, "master"));
+
+        fireUpdatedAwaitRecorded("master", hash);
+        project.scheduleBuild2(0);
+        j.waitUntilNoActivity();
+        assertEquals(1, buildsOf(project, "master"));
+    }
+
+    @Test
+    public void movedHeadIsLeftToTheSkipStrategy() throws Exception {
+        WorkflowMultiBranchProject project = createProject("moved");
+        project.scheduleBuild2(0);
+        j.waitUntilNoActivity();
+
+        controller.addFile("repo", "master", "second commit", "Other", "x".getBytes(StandardCharsets.UTF_8));
+        String moved = controller.getRevision("repo", "master");
+        fireUpdatedAwaitRecorded("master", moved);
+        assertEquals(0, buildsOf(project, "master"));
+    }
+
     @Test
     public void pushBeforeScanBuildsWhenScanCreatesBranch() throws Exception {
         controller.cloneBranch("repo", "master", "feature");
