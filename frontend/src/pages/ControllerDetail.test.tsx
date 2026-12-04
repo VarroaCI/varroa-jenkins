@@ -359,7 +359,7 @@ describe("ControllerDetail — Error state", () => {
       error: { message: "Controller not found" },
     });
     renderWithProviders(<ControllerDetail />);
-    expect(screen.getByText("Varroa could not load this page.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Unable to load page" })).toBeInTheDocument();
   });
 
   it('shows "Controller not found" when data is null without error', () => {
@@ -370,7 +370,7 @@ describe("ControllerDetail — Error state", () => {
     });
     renderWithProviders(<ControllerDetail />);
     expect(screen.getByRole("heading", { name: "Not found" })).toBeInTheDocument();
-    expect(screen.getByText("We could not find that page.")).toBeInTheDocument();
+    expect(screen.getByText("This page does not exist.")).toBeInTheDocument();
   });
 });
 

@@ -100,7 +100,7 @@ export default function SettingsUpdateCenterTab() {
   if (loading) return <LoadingSpinner />;
   if (error) return <div className={styles.errorBanner}>Error: {error}</div>;
   if (!status?.enabled) {
-    return <p className={styles.muted}>Update Center is not enabled on this cluster.</p>;
+    return <p className={styles.muted}>The update center is not enabled on this cluster.</p>;
   }
 
   // ---- Status card ----

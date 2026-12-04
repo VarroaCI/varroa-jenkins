@@ -173,7 +173,7 @@ describe("SettingsIndex", () => {
     renderSettingsIndex();
     // NotFoundPage renders "Not found" as the title
     expect(screen.getByText("Not found")).toBeInTheDocument();
-    expect(screen.getByText("We could not find that page.")).toBeInTheDocument();
+    expect(screen.getByText("This page does not exist.")).toBeInTheDocument();
     // No card items
     expect(screen.queryByText("Provisioning")).not.toBeInTheDocument();
   });

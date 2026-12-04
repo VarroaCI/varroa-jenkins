@@ -62,14 +62,14 @@ describe("SettingsUpdateCenterTab", () => {
     createServer(() => new HttpResponse(null, { status: 200, statusText: "OK" }));
     renderWithProviders(<SettingsUpdateCenterTab />);
     // LoadingSpinner renders a <div> with the spinner; just verify no error/disabled text
-    expect(screen.queryByText("Update Center is not enabled on this cluster.")).not.toBeInTheDocument();
+    expect(screen.queryByText("The update center is not enabled on this cluster.")).not.toBeInTheDocument();
   });
 
   it("shows disabled message when status returns enabled:false", async () => {
     createServer();
     renderWithProviders(<SettingsUpdateCenterTab />);
     await vi.runAllTimersAsync();
-    expect(await screen.findByText("Update Center is not enabled on this cluster.")).toBeInTheDocument();
+    expect(await screen.findByText("The update center is not enabled on this cluster.")).toBeInTheDocument();
   });
 
   it("shows error banner when the status call fails", async () => {

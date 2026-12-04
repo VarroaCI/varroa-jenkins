@@ -27,7 +27,7 @@ vi.mock("../context/AuthContext", () => ({
   }),
   AuthProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   PROGRESS_COPY: {
-    loadingConfig: "Preparing secure sign-in",
+    loadingConfig: "Preparing sign-in",
     checkingSession: "Checking your session",
     redirecting: "Redirecting to sign in",
     callback: "Signing you in",

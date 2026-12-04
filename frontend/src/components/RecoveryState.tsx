@@ -45,13 +45,13 @@ export function RecoveryState({ kind, title, message, onRetry, compact = false }
 }
 
 export const ForbiddenPage = () => <RecoveryState kind="403" title="Access denied" />;
-export const NotFoundPage = () => <RecoveryState kind="404" title="Not found" message="We could not find that page." />;
+export const NotFoundPage = () => <RecoveryState kind="404" title="Not found" message="This page does not exist." />;
 /**
  * Explains a Tenant that has no pipelines. A caller who can read the Tenant sees
  * this page. Other callers see Not found.
  */
 export const NoPipelinesPage = () => <RecoveryState kind="disabled" title="No pipelines" message="This tenant has no pipelines. An administrator turns them on with the Tenant's spec.pipelines field." />;
-export const GenericErrorPage =({ onRetry }: { onRetry?: () => void }) => <RecoveryState kind="error" title="Unable to load page" message="Varroa could not load this page." onRetry={onRetry} />;
+export const GenericErrorPage =({ onRetry }: { onRetry?: () => void }) => <RecoveryState kind="error" title="Unable to load page" onRetry={onRetry} />;
 
 /**
  * Explains a 503 caused by an unconfigured record store, per design D12: the

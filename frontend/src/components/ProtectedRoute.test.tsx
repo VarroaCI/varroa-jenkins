@@ -7,7 +7,7 @@ import { ProtectedRoute } from "./ProtectedRoute";
 vi.mock("../context/AuthContext", () => ({
   useAuth: vi.fn(),
   PROGRESS_COPY: {
-    loadingConfig: "Preparing secure sign-in",
+    loadingConfig: "Preparing sign-in",
     checkingSession: "Checking your session",
     redirecting: "Redirecting to sign in",
     callback: "Signing you in",
@@ -56,7 +56,7 @@ describe("ProtectedRoute", () => {
 
   it("shows progress copy when loadingConfig", () => {
     renderProtectedRoute({ phase: "loadingConfig" });
-    expect(screen.getByText("Preparing secure sign-in")).toBeInTheDocument();
+    expect(screen.getByText("Preparing sign-in")).toBeInTheDocument();
   });
 
   it("shows progress copy when checkingSession", () => {

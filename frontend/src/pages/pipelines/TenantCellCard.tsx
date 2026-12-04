@@ -33,7 +33,7 @@ const BADGES: Record<Exclude<TenantCellState, "notCellHosted">, { label: string;
 const EXPLANATIONS: Partial<Record<TenantCellState, string>> = {
   moving: "Varroa is moving this tenant to another cell. Builds wait until the move ends.",
   rehydrating: "The cell is rebuilding this tenant's folders. Builds start when the rebuild ends.",
-  unplaced: "This tenant has no cell yet. The reason above names the cause. Ask an operator to act on it.",
+  unplaced: "Ask an operator to act on the reason above.",
 };
 
 /** sharingLine counts the other tenants of the cell. It names none of them,
@@ -125,7 +125,10 @@ export default function TenantCellCard({ tenant }: { tenant: string }) {
   if (state === "notCellHosted") return null;
 
   const badge = BADGES[state];
-  const explanation = EXPLANATIONS[state];
+  // The unplaced text points at the reason above. Without a reason there is nothing above.
+  const explanation = state === "unplaced" && !data.reason
+    ? "Ask an operator to check this tenant's placement."
+    : EXPLANATIONS[state];
   const full = state !== "unplaced";
 
   const rows: Array<{ key: string; value: ReactNode }> = [];

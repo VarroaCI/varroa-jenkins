@@ -87,7 +87,7 @@ describe("TenantCellCard", () => {
     expect(screen.getByText("NoFreeCell")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "This tenant has no cell yet. The reason above names the cause. Ask an operator to act on it.",
+        "Ask an operator to act on the reason above.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText("Free slots")).not.toBeInTheDocument();

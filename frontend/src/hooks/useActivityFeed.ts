@@ -13,7 +13,7 @@ import {
 import type { ActivityEvent, ActivityFilters, ActivityPage } from "../types";
 
 export const LOAD_MORE_EXPIRED = "Older events are past the retention window.";
-export const LOAD_MORE_INVALID = "Older events did not load.";
+export const LOAD_MORE_INVALID = "The older events moved. Reload the feed.";
 export const LOAD_MORE_FAILED = "Older events did not load.";
 
 export interface UseActivityFeedResult {

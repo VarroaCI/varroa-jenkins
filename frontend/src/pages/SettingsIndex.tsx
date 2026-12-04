@@ -27,7 +27,7 @@ export default function SettingsIndex() {
           <Link key={item.to} to={item.to} className={styles.card} aria-label={item.label}>
             <span className={styles.cardIcon}><NavIcon icon={item.icon} /></span>
             <div className={styles.cardTitle}>{item.label}</div>
-            <div className={styles.cardDesc}>{item.description}</div>
+            {item.description && <div className={styles.cardDesc}>{item.description}</div>}
           </Link>
         ))}
       </div>
