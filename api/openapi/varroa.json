@@ -21087,6 +21087,10 @@
                 "schema": {
                   "additionalProperties": false,
                   "properties": {
+                    "cookieDomain": {
+                      "description": "Domain of the dashboard cookies. Empty when the cookies are host-only.",
+                      "type": "string"
+                    },
                     "localAccounts": {
                       "type": "boolean"
                     },
@@ -21101,7 +21105,8 @@
                   },
                   "required": [
                     "mode",
-                    "localAccounts"
+                    "localAccounts",
+                    "cookieDomain"
                   ],
                   "type": "object"
                 }

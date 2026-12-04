@@ -13,6 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/hibernation"
 )
 
 type stubLister struct {
@@ -168,10 +169,19 @@ func TestServerContentNegotiation(t *testing.T) {
 	if html.Code != http.StatusServiceUnavailable || html.Header().Get("Retry-After") != "5" {
 		t.Fatalf("HTML status=%d Retry-After=%q", html.Code, html.Header().Get("Retry-After"))
 	}
-	for _, want := range []string{"Waking Controller", `var statusPath = "/.varroa/wake/status";`, `var targetURL = "/job/example?x=1";`, "var redirectOnNonWake = true;"} {
+	for _, want := range []string{"<h1>Waking this controller</h1>", `var statusPath = "/.varroa/wake/status";`, `var targetURL = "/job/example?x=1";`, "var redirectOnNonWake = true;", `<span class="host">ci.example.com</span>`} {
 		if !strings.Contains(html.Body.String(), want) {
 			t.Errorf("HTML missing %q", want)
 		}
+	}
+
+	themed := httptest.NewRequest(http.MethodGet, "http://ci.example.com/job/example?x=1", nil)
+	themed.Header.Set("Accept", "text/html")
+	themed.AddCookie(&http.Cookie{Name: hibernation.ThemeCookie, Value: "dark"})
+	themedRec := httptest.NewRecorder()
+	srv.ServeHTTP(themedRec, themed)
+	if !strings.Contains(themedRec.Body.String(), `<html lang="en" data-theme="dark">`) {
+		t.Errorf("wake page must apply the theme cookie")
 	}
 
 	jsonResponse := serve(t, srv, "http://ci.example.com/job/example", "application/json")

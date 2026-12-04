@@ -75,6 +75,7 @@ jobs:
               - 'docs/agents/guide.md'
               - 'docs/install/examples/**'
               - 'internal/jenkins/items/testdata/challenge/**'
+              - 'frontend/src/styles/tokens.css'
             charts:
               - 'charts/**'
               - 'frontend/nginx.conf'

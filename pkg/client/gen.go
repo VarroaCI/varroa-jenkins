@@ -22965,6 +22965,8 @@ type GetAuthConfigResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	JSON200      *struct {
+		// CookieDomain Domain of the dashboard cookies. Empty when the cookies are host-only.
+		CookieDomain  string               `json:"cookieDomain"`
 		LocalAccounts bool                 `json:"localAccounts"`
 		Mode          GetAuthConfig200Mode `json:"mode"`
 	}
@@ -31345,6 +31347,8 @@ func ParseGetAuthConfigResponse(rsp *http.Response) (*GetAuthConfigResponse, err
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest struct {
+			// CookieDomain Domain of the dashboard cookies. Empty when the cookies are host-only.
+			CookieDomain  string               `json:"cookieDomain"`
 			LocalAccounts bool                 `json:"localAccounts"`
 			Mode          GetAuthConfig200Mode `json:"mode"`
 		}

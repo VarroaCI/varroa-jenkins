@@ -12,13 +12,16 @@
           application/json:
             schema:
               type: object
-              required: [mode, localAccounts]
+              required: [mode, localAccounts, cookieDomain]
               properties:
                 mode:
                   type: string
                   enum: [local, ldap, oidc]
                 localAccounts:
                   type: boolean
+                cookieDomain:
+                  type: string
+                  description: Domain of the dashboard cookies. Empty when the cookies are host-only.
               additionalProperties: false
 
 /api/v1/login:

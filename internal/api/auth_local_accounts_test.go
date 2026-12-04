@@ -100,6 +100,16 @@ func TestHandleAuthConfig_LocalAccounts(t *testing.T) {
 	if !strings.Contains(w.Body.String(), `"localAccounts":false`) {
 		t.Errorf("OIDC-only body = %s, want localAccounts false", w.Body.String())
 	}
+	if !strings.Contains(w.Body.String(), `"cookieDomain":""`) {
+		t.Errorf("default body = %s, want empty cookieDomain", w.Body.String())
+	}
+
+	scoped := NewServer(&Dependencies{Auth: &mockOIDCProvider{}, IdentityConfig: IdentityConfig{CookieDomain: ".example.com"}})
+	w = httptest.NewRecorder()
+	scoped.HandleAuthConfig(w, httptest.NewRequest(http.MethodGet, "/auth-config", nil))
+	if !strings.Contains(w.Body.String(), `"cookieDomain":".example.com"`) {
+		t.Errorf("scoped body = %s, want cookieDomain .example.com", w.Body.String())
+	}
 }
 
 func TestHandleLogin_BesideOIDC_PublishesAuditEvent(t *testing.T) {

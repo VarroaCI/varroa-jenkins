@@ -83,9 +83,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/html") {
 		hibernation.WriteInterstitial(w, hibernation.InterstitialParams{
 			StatusPath:                prefix + statusPath,
-			TargetURL:                 r.URL.RequestURI(),
+			TargetURL:                 hibernation.SameOriginTarget(r.URL.RequestURI()),
 			HTTPStatus:                http.StatusServiceUnavailable,
 			RedirectOnNonWakeResponse: true,
+			Preference:                hibernation.PreferenceFromRequest(r),
+			Phase:                     string(cr.Status.Phase),
+			Label:                     requestHost(r) + prefix,
 		})
 		return
 	}
@@ -113,11 +116,7 @@ func (s *Server) resolveController(r *http.Request) (*v1alpha1.Controller, strin
 		}
 	}
 
-	host := r.Host
-	if host == "" {
-		host = r.Header.Get("X-Forwarded-Host")
-	}
-	host = stripPort(strings.TrimSpace(strings.Split(host, ",")[0]))
+	host := requestHost(r)
 	if host == "" {
 		return nil, ""
 	}
@@ -138,6 +137,15 @@ func (s *Server) resolveController(r *http.Request) (*v1alpha1.Controller, strin
 		}
 	}
 	return nil, ""
+}
+
+// requestHost returns the host name of the request, without a port.
+func requestHost(r *http.Request) string {
+	host := r.Host
+	if host == "" {
+		host = r.Header.Get("X-Forwarded-Host")
+	}
+	return stripPort(strings.TrimSpace(strings.Split(host, ",")[0]))
 }
 
 func stripPort(host string) string {

@@ -42,6 +42,7 @@ type setPasswordRequest struct {
 type authConfigResponse struct {
 	Mode          string `json:"mode"`
 	LocalAccounts bool   `json:"localAccounts"`
+	CookieDomain  string `json:"cookieDomain"`
 }
 
 // HandleAuthConfig returns the configured auth mode and whether declared
@@ -62,6 +63,7 @@ func (s *Server) HandleAuthConfig(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(authConfigResponse{
 		Mode:          mode,
 		LocalAccounts: s.deps.IdentityConfig.LocalAccounts,
+		CookieDomain:  s.deps.IdentityConfig.CookieDomain,
 	})
 }
 

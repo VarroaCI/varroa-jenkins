@@ -1,5 +1,5 @@
 import { createContext, useContext, useCallback, useEffect, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { bffFetch } from "../hooks/useApi";
 import { usePermissions } from "../hooks/usePermissions";
 import type { MeResponse, Permissions, AuthConfig } from "../types/auth";
@@ -36,6 +36,15 @@ interface AuthState {
 }
 
 const AuthContext = createContext<AuthState | null>(null);
+
+/** The unauthenticated auth-config query, shared with the theme cookie sync. */
+export const authConfigQuery = queryOptions({
+  queryKey: ["auth-config"],
+  queryFn: () => bffFetch<AuthConfig>("/auth-config"),
+  staleTime: 300_000,
+  refetchOnWindowFocus: false,
+  retry: 1,
+});
 
 const PROGRESS_COPY: Record<string, string> = {
   loadingConfig: "Preparing secure sign-in",
@@ -77,13 +86,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [queryClient]);
 
   // Fetch auth config upfront (unauthenticated, cached).
-  const { data: authConfig } = useQuery({
-    queryKey: ["auth-config"],
-    queryFn: () => bffFetch<AuthConfig>("/auth-config"),
-    staleTime: 300_000,
-    refetchOnWindowFocus: false,
-    retry: 1,
-  });
+  const { data: authConfig } = useQuery(authConfigQuery);
 
   const mode = authConfig?.mode;
   const localAccounts = authConfig?.localAccounts === true;
