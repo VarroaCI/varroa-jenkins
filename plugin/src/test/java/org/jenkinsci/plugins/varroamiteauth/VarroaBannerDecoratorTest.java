@@ -290,12 +290,71 @@ public class VarroaBannerDecoratorTest {
         }
     }
 
-    /** The three plugin stylesheets and the script are served with their own media types. */
+    /**
+     * header.jelly links the theme sheet and loads the scheme script only when
+     * the Varroa theme is on. The token sheet links on every page either way.
+     */
+    @Test
+    public void headerJellyLinksThemeOnlyWhenEnabled() throws Exception {
+        VarroaTheme theme = VarroaTheme.get();
+        try {
+            theme.setEnabled(false);
+            HtmlPage off = j.createWebClient().goTo("");
+            assertNull(off.querySelector("link[href$='/plugin/varroa-mite-auth/varroa-theme.css']"));
+            assertNull(off.querySelector("script[src$='/plugin/varroa-mite-auth/varroa-scheme.js']"));
+            assertNull(off.getDocumentElement().getAttributeNode("data-varroa-scheme"));
+            assertNotNull(off.querySelector("link[href$='/plugin/varroa-mite-auth/varroa-tokens.css']"));
+
+            theme.setEnabled(true);
+            HtmlPage on = j.createWebClient().goTo("");
+            assertNotNull(on.querySelector("link[href$='/plugin/varroa-mite-auth/varroa-theme.css']"));
+            assertNotNull(on.querySelector("script[src$='/plugin/varroa-mite-auth/varroa-scheme.js']"));
+            assertNotNull(on.querySelector("link[href$='/plugin/varroa-mite-auth/varroa-tokens.css']"));
+        } finally {
+            theme.setEnabled(false);
+        }
+    }
+
+    /**
+     * header.jelly passes the varroa-theme cookie to the scheme script. A value
+     * other than light or dark passes an empty preference.
+     */
+    @Test
+    public void headerJellyEmitsSchemePreferenceFromCookie() throws Exception {
+        VarroaTheme theme = VarroaTheme.get();
+        theme.setEnabled(true);
+        try {
+            JenkinsRule.WebClient wc = j.createWebClient();
+            wc.getCookieManager().addCookie(
+                    new org.htmlunit.util.Cookie(j.getURL().getHost(), "varroa-theme", "dark", "/", null, false));
+            HtmlPage dark = wc.goTo("");
+            DomElement script = dark.querySelector("script[src$='/plugin/varroa-mite-auth/varroa-scheme.js']");
+            assertNotNull(script);
+            assertEquals("dark", script.getAttribute("data-varroa-scheme-pref"));
+            assertEquals("dark", dark.getDocumentElement().getAttribute("data-varroa-scheme"));
+
+            JenkinsRule.WebClient bogus = j.createWebClient();
+            bogus.getCookieManager().addCookie(
+                    new org.htmlunit.util.Cookie(j.getURL().getHost(), "varroa-theme", "purple", "/", null, false));
+            HtmlPage other = bogus.goTo("");
+            DomElement otherScript = other.querySelector("script[src$='/plugin/varroa-mite-auth/varroa-scheme.js']");
+            assertNotNull(otherScript);
+            assertEquals("", otherScript.getAttribute("data-varroa-scheme-pref"));
+            String scheme = other.getDocumentElement().getAttribute("data-varroa-scheme");
+            assertTrue("the browser setting picks light or dark", "light".equals(scheme) || "dark".equals(scheme));
+        } finally {
+            theme.setEnabled(false);
+        }
+    }
+
+    /** The plugin stylesheets and scripts are served with their own media types. */
     @Test
     public void pluginStylesheetsServeAsCss() throws Exception {
         JenkinsRule.WebClient wc = j.createWebClient();
         wc.goTo("plugin/varroa-mite-auth/varroa-tokens.css", "text/css");
         wc.goTo("plugin/varroa-mite-auth/varroa-bar.css", "text/css");
+        wc.goTo("plugin/varroa-mite-auth/varroa-theme.css", "text/css");
         wc.goTo("plugin/varroa-mite-auth/banner.js", "text/javascript");
+        wc.goTo("plugin/varroa-mite-auth/varroa-scheme.js", "text/javascript");
     }
 }

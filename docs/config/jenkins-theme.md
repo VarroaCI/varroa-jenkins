@@ -21,14 +21,44 @@ The bar shows:
 The bar shows icons only at 640 px and narrower. It hides the cluster
 and namespace at 768 px and narrower.
 
+## The theme
+
+The Varroa theme gives Jenkins the Varroa colors and fonts. It also adds
+the honeycomb pattern behind the Jenkins page header. It does not change
+the page layout. The Varroa plugin owns the setting. Every controller
+loads that plugin, so the theme needs no other plugin. The key needs this
+plugin release or a later one. An older plugin reports it as an unknown
+attribute.
+
+```yaml
+unclassified:
+  varroaTheme:
+    enabled: true
+```
+
+To turn the theme off at once, set `enabled: false`. Jenkins does not
+save the setting. A bundle without the key turns the theme off at the
+next Jenkins restart.
+
+### Light and dark
+
+The theme picks the light or dark scheme in this order:
+
+1. A Jenkins dark theme, when one is active.
+2. The dashboard theme choice. The dashboard writes it to the
+   `varroa-theme` cookie on `auth.cookieDomain`.
+3. The light or dark setting of the browser.
+
+A controller host outside `auth.cookieDomain` does not get the cookie.
+That controller follows the browser setting.
+
 ## Colors
 
-The bar uses the Varroa color tokens. When Jenkins uses its dark theme,
-the bar uses the dark tokens too. Otherwise the bar uses the light
-tokens.
+The bar uses the Varroa color tokens. It uses the dark tokens when a
+Jenkins dark theme is active. It also uses them when the Varroa theme is
+on and its scheme is dark. Otherwise the bar uses the light tokens.
 
-The bar does not change any Jenkins element. Jenkins keeps its own
-styles.
+The bar does not change any Jenkins element.
 
 ## Generated tokens
 

@@ -1,0 +1,52 @@
+/* Varroa theme for Jenkins. header.jelly links this sheet only when
+   unclassified.varroaTheme.enabled is true. Values come from varroa-tokens.css.
+   Contract: the root rule sets only Jenkins custom properties and color-scheme.
+   The header rule sets only the pattern. Use no other selector, no hex
+   literal, and no important flag. */
+:root, html[data-theme] {
+  color-scheme: var(--varroa-color-scheme);
+  --font-family-sans: var(--varroa-sans);
+  --font-family-mono: var(--varroa-mono);
+  --background: var(--varroa-bg);
+  --body-background-top: var(--varroa-surface);
+  --body-background-bottom: var(--varroa-bg);
+  --header-background: var(--varroa-bg);
+  --card-background: var(--varroa-surface);
+  --overlay-surface-background: var(--varroa-surface);
+  --dialog-background: var(--varroa-surface);
+  --input-color: var(--varroa-surface);
+  --table-background: var(--varroa-surface-3);
+  --table-body-background: var(--varroa-surface);
+  --pre-background: var(--varroa-surface-2);
+  --tabs-item-background--selected: var(--varroa-surface);
+  --text-color: var(--varroa-text);
+  --text-color-secondary: var(--varroa-text-2);
+  --header-color: var(--varroa-text);
+  --accent-color: var(--varroa-accent-fill);
+  --button-color--primary: var(--varroa-on-accent);
+  --primary-hover: var(--varroa-accent-fill-hover);
+  --primary-active: var(--varroa-accent-fill-hover);
+  --link-color: var(--varroa-accent-strong);
+  --link-color--hover: var(--varroa-accent-strong);
+  --focus-input-border: var(--varroa-accent);
+  --focus-input-glow: color-mix(in srgb, var(--varroa-accent) 20%, transparent);
+  --selection-color: var(--varroa-accent-soft);
+  --weather-icon-color: var(--varroa-accent);
+  --jenkins-border-color: var(--varroa-border);
+  --input-border: var(--varroa-border-strong);
+  --input-border-hover: var(--varroa-text-3);
+  --form-input-border-radius: var(--varroa-radius-sm);
+  --success-color: var(--varroa-ok);
+  --error-color: var(--varroa-bad-text);
+  --destructive-color: var(--varroa-bad);
+  --danger-color: var(--varroa-bad);
+  --warning-color: var(--varroa-warn);
+  --green: var(--varroa-ok);
+  --red: var(--varroa-bad);
+  --orange: var(--varroa-warn);
+  --unstable-build-icon-color: var(--varroa-warn);
+}
+#page-header {
+  background-image: linear-gradient(90deg, var(--header-background) 18%, transparent 70%), var(--varroa-lattice-image);
+  background-size: auto, 72px 41.5692px;
+}

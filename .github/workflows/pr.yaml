@@ -102,6 +102,8 @@ jobs:
               - 'internal/recordstore/ingest_common.go'
               - 'plugin/src/main/webapp/banner.js'
               - 'plugin/src/main/webapp/varroa-bar.css'
+              - 'plugin/src/main/webapp/varroa-scheme.js'
+              - 'plugin/src/main/webapp/varroa-theme.css'
               - 'plugin/src/main/webapp/varroa-tokens.css'
 
   lint:
