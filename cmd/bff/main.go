@@ -875,7 +875,6 @@ func main() {
 		}))
 	}
 	mux.Handle("/api/v1/", api.NewRouter(apiDeps))
-	mux.HandleFunc("/varroa-banner.js", apiServer.HandleVarroaBanner)
 	// Hibernation wake surface at the host root (unauthenticated, token-guarded;
 	// AuthMiddleware passes through non-/api/ paths).
 	mux.HandleFunc("/hibernation/", apiServer.HandleHibernationDispatch)

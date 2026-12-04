@@ -100,6 +100,9 @@ jobs:
               - 'internal/bundle/pipelinetemplate/testdata/schema-corpus/**'
               - 'internal/mcp/ui/get_run.html'
               - 'internal/recordstore/ingest_common.go'
+              - 'plugin/src/main/webapp/banner.js'
+              - 'plugin/src/main/webapp/varroa-bar.css'
+              - 'plugin/src/main/webapp/varroa-tokens.css'
 
   lint:
     name: Lint

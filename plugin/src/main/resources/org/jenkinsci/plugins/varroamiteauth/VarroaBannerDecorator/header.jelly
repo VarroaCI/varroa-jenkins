@@ -1,8 +1,10 @@
 <?jelly escape-by-default='true'?>
 <j:jelly xmlns:j="jelly:core">
+  <link rel="stylesheet" href="${resURL}/plugin/varroa-mite-auth/varroa-tokens.css"/>
   <j:set var="configURL" value="${it.bannerConfigURL}"/>
   <j:if test="${configURL != null and !configURL.isEmpty()}">
-    <script src="${rootURL}/plugin/varroa-mite-auth/banner.js"
+    <link rel="stylesheet" href="${resURL}/plugin/varroa-mite-auth/varroa-bar.css"/>
+    <script src="${resURL}/plugin/varroa-mite-auth/banner.js"
             data-varroa-config="${configURL}"
             data-user-id="${it.currentUserId}"
             data-user-name="${it.currentUserName}"
