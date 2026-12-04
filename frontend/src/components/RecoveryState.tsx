@@ -44,7 +44,7 @@ export function RecoveryState({ kind, title, message, onRetry, compact = false }
   );
 }
 
-export const ForbiddenPage = () => <RecoveryState kind="403" title="Access denied" message="You do not have access to this page." />;
+export const ForbiddenPage = () => <RecoveryState kind="403" title="Access denied" />;
 export const NotFoundPage = () => <RecoveryState kind="404" title="Not found" message="We could not find that page." />;
 /**
  * Explains a Tenant that has no pipelines. A caller who can read the Tenant sees
@@ -57,10 +57,10 @@ export const GenericErrorPage =({ onRetry }: { onRetry?: () => void }) => <Recov
  * Explains a 503 caused by an unconfigured record store, per design D12: the
  * page states that pipeline data is off rather than reading as a failure.
  */
-export const RecordStoreDisabledPage = ({ compact = false }: { compact?: boolean }) => <RecoveryState kind="disabled" title="Pipeline data is off" message="The record store is not configured for this cluster, so build history is not available." compact={compact} />;
+export const RecordStoreDisabledPage = ({ compact = false }: { compact?: boolean }) => <RecoveryState kind="disabled" title="Pipeline data is off" message="The record store is not configured for this cluster." compact={compact} />;
 
 /**
  * Explains a 503 with the record_store_unreachable code: the store is
  * configured but did not answer. Retry asks again once it returns.
  */
-export const RecordStoreUnreachablePage = ({ onRetry, compact = false }: { onRetry?: () => void; compact?: boolean }) => <RecoveryState kind="error" title="Pipeline data is unreachable" message="Varroa cannot reach the record store. Build history returns when the database is back." onRetry={onRetry} compact={compact} />;
+export const RecordStoreUnreachablePage = ({ onRetry, compact = false }: { onRetry?: () => void; compact?: boolean }) => <RecoveryState kind="error" title="Pipeline data is unreachable" message="Varroa cannot reach the record store." onRetry={onRetry} compact={compact} />;

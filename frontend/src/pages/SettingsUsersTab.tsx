@@ -65,7 +65,7 @@ export default function SettingsUsersTab() {
           {!isLocal && " · read-only directory (OIDC mode)"}
           {localAccounts && " · identity provider users are read-only; local accounts need a purpose"}
         </p>
-        {isLocal && <Button onClick={() => setShowCreate(true)}>+ New User</Button>}
+        {isLocal && <Button onClick={() => setShowCreate(true)}>+ New user</Button>}
       </div>
 
       {showCreate && isLocal && (
@@ -93,7 +93,7 @@ export default function SettingsUsersTab() {
         <table className={styles.wideTable}>
           <thead>
             <tr>
-              <th>Name</th><th>Email</th><th>Display Name</th><th>Groups</th><th>Last Login</th><th>Managed By</th><th></th>
+              <th>Name</th><th>Email</th><th>Display name</th><th>Groups</th><th>Last login</th><th>Managed by</th><th></th>
             </tr>
           </thead>
           <tbody>
@@ -168,7 +168,7 @@ export default function SettingsUsersTab() {
               />
             </div>
           )}
-          <Card title={`API Keys — ${selectedUser.name}`}>
+          <Card title={`API keys: ${selectedUser.name}`}>
             <PerUserApiKeys user={selectedUser.name} />
           </Card>
           {isLocal && selectedUser.managedBy === "local" && (
@@ -214,8 +214,8 @@ function PurposeSelect({ value, onChange }: { value: AccountPurpose | ""; onChan
         required
       >
         <option value="" disabled>Select a purpose</option>
-        <option value="service">Service — automation and tests</option>
-        <option value="break-glass">Break-glass — sign-in when the identity provider fails</option>
+        <option value="service">Service: automation and tests</option>
+        <option value="break-glass">Break-glass: sign-in when the identity provider fails</option>
       </select>
     </div>
   );
@@ -249,7 +249,7 @@ function CreateUserForm({ groups, requirePurpose, onClose, onCreated }: { groups
 
   return (
     <div className={styles.stack16}>
-      <Card title="Create User">
+      <Card title="Create user">
         <form onSubmit={(e) => { e.preventDefault(); setError(""); mutation.mutate(); }}>
           <div className={styles.formGroup}>
             <label className={styles.formLabel}>Username</label>
@@ -260,7 +260,7 @@ function CreateUserForm({ groups, requirePurpose, onClose, onCreated }: { groups
             <input className={styles.formInput} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="alice@example.com" />
           </div>
           <div className={styles.formGroup}>
-            <label className={styles.formLabel}>Display Name</label>
+            <label className={styles.formLabel}>Display name</label>
             <input className={styles.formInput} value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Alice" />
           </div>
           <div className={styles.formGroup}>
@@ -310,14 +310,14 @@ function EditUserForm({ user, groups, requirePurpose, onSaved }: { user: UserEnt
   });
 
   return (
-    <Card title={`Edit — ${user.name}`}>
+    <Card title={`Edit ${user.name}`}>
       <form onSubmit={(e) => { e.preventDefault(); setError(""); setOk(false); mutation.mutate(); }}>
         <div className={styles.formGroup}>
           <label className={styles.formLabel}>Email</label>
           <input className={styles.formInput} type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
         </div>
         <div className={styles.formGroup}>
-          <label className={styles.formLabel}>Display Name</label>
+          <label className={styles.formLabel}>Display name</label>
           <input className={styles.formInput} value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
         </div>
         {requirePurpose && <PurposeSelect value={purpose} onChange={setPurpose} />}
@@ -347,7 +347,7 @@ function DeleteConfirmDialog({ user, preview, onClose, onConfirmed }: {
     <div className={styles.stack16}>
       <Card title={`Delete ${user.name}?`}>
         <p className={styles.muted}>
-          This will deprovision the user across both RBAC planes and delete their User CRD. This action cannot be undone.
+          Removes the user from Varroa and Jenkins RBAC and deletes the User object. This cannot be undone.
         </p>
         {preview && preview.removedFrom.length > 0 && (
           <div className={styles.deletePreview}>
@@ -390,7 +390,7 @@ function PerUserApiKeys({ user }: { user: string }) {
   useEffect(() => { loadKeys(); }, [loadKeys]);
 
   if (loading) return <LoadingSpinner />;
-  if (keys === null) return <Button variant="ghost" onClick={loadKeys}>Load Keys</Button>;
+  if (keys === null) return <Button variant="ghost" onClick={loadKeys}>Load keys</Button>;
   if (keys.length === 0) return <p className={styles.muted}>No API keys.</p>;
 
   return (

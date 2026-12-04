@@ -31,14 +31,14 @@ export default function SettingsIdentityTab() {
   return (
     <div>
       <p className={`${styles.muted} ${styles.pageNote}`}>
-        Identity and OIDC configuration is read-only. These values are set at deploy time via flags or environment variables.
+        Set at deploy time by flags or environment variables.
       </p>
-      <Card title="Identity Configuration">
+      <Card title="Identity configuration">
         <KVGrid items={items} />
       </Card>
       {data.mode === "local" && (
         <div className={styles.identityNotice}>
-          <strong>Local mode</strong> — users and groups are managed in the{" "}
+          <strong>Local mode:</strong> manage users and groups in the{" "}
           <Link to="/access/users" className={styles.accentLink}>Users</Link>{" "}
           and{" "}
           <Link to="/access/groups" className={styles.accentLink}>Groups</Link>{" "}

@@ -46,7 +46,7 @@ export default function CliAuth() {
   // Invalid query params — error card, NEVER redirect.
   if (!valid) {
     return (
-      <Card title="Invalid CLI Login Request">
+      <Card title="Invalid CLI login request">
         <p className={styles.copy}>
           The request is missing required parameters or uses an invalid port.
         </p>
@@ -94,7 +94,7 @@ export default function CliAuth() {
     };
 
     return (
-      <Card title="CLI Login">
+      <Card title="CLI login">
         <p className={styles.copy}>
           Sign in to authorize the CLI at <code>127.0.0.1:{port}</code>
         </p>
@@ -130,8 +130,8 @@ export default function CliAuth() {
   if (isAuthenticated) {
     if (denied) {
       return (
-        <Card title="Request Denied">
-          <p>Request denied — you may close this tab.</p>
+        <Card title="Request denied">
+          <p>Request denied. Close this tab.</p>
         </Card>
       );
     }
@@ -167,7 +167,7 @@ export default function CliAuth() {
     };
 
     return (
-      <Card title="Authorize CLI Access">
+      <Card title="Authorize CLI access">
         <p>
           The CLI at <code>127.0.0.1:{port}</code> requests an API key named{" "}
           <strong>{keyName}</strong> for <strong>{userEmail}</strong>.

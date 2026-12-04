@@ -59,7 +59,7 @@ describe("SettingsUsersTab", () => {
     renderTab();
 
     await screen.findByText("alice");
-    await userEvent.click(screen.getByText("+ New User"));
+    await userEvent.click(screen.getByText("+ New user"));
     await userEvent.type(screen.getByPlaceholderText("alice"), "carol");
     await userEvent.type(screen.getByPlaceholderText("Min 8 characters"), "password1");
     await userEvent.click(screen.getByLabelText("Developers")); // select group
@@ -82,7 +82,7 @@ describe("SettingsUsersTab", () => {
     await userEvent.click(screen.getByRole("button", { name: "alice" }));
 
     // Edit identity + toggle a group membership.
-    await screen.findByText("Edit — alice");
+    await screen.findByText("Edit alice");
     const display = screen.getByDisplayValue("Alice");
     await userEvent.clear(display);
     await userEvent.type(display, "Alice B");
@@ -143,12 +143,12 @@ describe("SettingsUsersTab", () => {
     renderTab();
 
     await screen.findByText(/read-only directory \(OIDC mode\)/);
-    expect(screen.queryByText("+ New User")).not.toBeInTheDocument();
+    expect(screen.queryByText("+ New user")).not.toBeInTheDocument();
     expect(client.listGroups).not.toHaveBeenCalled();
 
     await userEvent.click(screen.getByRole("button", { name: "oidc-abc" }));
     expect(await screen.findByText("No API keys.")).toBeInTheDocument();
-    expect(screen.queryByText("Edit — oidc-abc")).not.toBeInTheDocument();
+    expect(screen.queryByText("Edit oidc-abc")).not.toBeInTheDocument();
     expect(screen.queryByText("Reset")).not.toBeInTheDocument();
   });
 
@@ -161,7 +161,7 @@ describe("SettingsUsersTab", () => {
     renderTab();
 
     await screen.findByText("alice");
-    await userEvent.click(screen.getByText("+ New User"));
+    await userEvent.click(screen.getByText("+ New user"));
     await userEvent.type(screen.getByPlaceholderText("alice"), "alice");
     await userEvent.type(screen.getByPlaceholderText("Min 8 characters"), "password1");
     await userEvent.click(screen.getByText("Create"));
@@ -178,7 +178,7 @@ describe("SettingsUsersTab", () => {
     renderTab();
 
     await screen.findByText("local · break-glass");
-    await userEvent.click(screen.getByText("+ New User"));
+    await userEvent.click(screen.getByText("+ New user"));
     await userEvent.type(screen.getByPlaceholderText("alice"), "ci-bot");
     await userEvent.type(screen.getByPlaceholderText("Min 8 characters"), "password1");
     await userEvent.selectOptions(screen.getByLabelText("Purpose"), "service");
@@ -187,7 +187,7 @@ describe("SettingsUsersTab", () => {
     expect(m(client.createUser).mock.calls[0][0]).toMatchObject({ username: "ci-bot", purpose: "service" });
 
     await userEvent.click(screen.getByRole("button", { name: "oidc-abc" }));
-    expect(screen.queryByText(/Edit — oidc-abc/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Edit oidc-abc/)).not.toBeInTheDocument();
   });
 
   it("wraps the user table in a horizontal scroll container", async () => {

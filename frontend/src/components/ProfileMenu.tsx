@@ -67,7 +67,7 @@ export function ProfileMenu() {
           <span className={styles.ic}>◉</span> My profile
         </button>
         <button className={styles.menuItem} onClick={() => { close(); navigate("/api-keys"); }}>
-          <span className={styles.ic}>⚿</span> API Keys
+          <span className={styles.ic}>⚿</span> API keys
         </button>
         <div className={styles.menuSep} />
         <div className={styles.themeRow}>
@@ -100,7 +100,7 @@ export function ProfileMenu() {
         </div>
         <div className={styles.menuSep} />
         <button className={`${styles.menuItem} ${styles.danger}`} onClick={handleLogout}>
-          <span className={styles.ic}>⏻</span> Log out &amp; clear session
+          <span className={styles.ic}>⏻</span> Log out
         </button>
       </div>
     </div>

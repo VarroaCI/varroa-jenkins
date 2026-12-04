@@ -39,8 +39,8 @@ describe("ApiKeys", () => {
 
   it("renders its standalone identity and empty state CTA", async () => {
     renderPage();
-    expect(screen.getByRole("heading", { name: "API Keys" })).toBeInTheDocument();
-    expect(screen.getByText(/long-lived credentials for automation/i)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "API keys" })).toBeInTheDocument();
+    expect(screen.getByText(/A key carries your current permissions/)).toBeInTheDocument();
     expect(await screen.findByText("No API keys yet")).toBeInTheDocument();
     await userEvent.click(screen.getAllByRole("button", { name: "Create API key" })[1]);
     expect(screen.getAllByRole("button", { name: "Create API key" })[0]).toHaveFocus();

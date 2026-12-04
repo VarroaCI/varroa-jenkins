@@ -66,7 +66,7 @@ describe("CliAuth", () => {
   it("shows error card for invalid port (0) and does not redirect", () => {
     mockLocation("?port=0&state=abc");
     renderWithAuth();
-    expect(screen.getByText("Invalid CLI Login Request")).toBeInTheDocument();
+    expect(screen.getByText("Invalid CLI login request")).toBeInTheDocument();
     const loc = (globalThis as any).location;
     expect(loc.href).toBe("");
     expect(loc.replace).not.toHaveBeenCalled();
@@ -75,7 +75,7 @@ describe("CliAuth", () => {
   it("shows error card for port > 65535 and does not redirect", () => {
     mockLocation("?port=99999&state=abc");
     renderWithAuth();
-    expect(screen.getByText("Invalid CLI Login Request")).toBeInTheDocument();
+    expect(screen.getByText("Invalid CLI login request")).toBeInTheDocument();
     const loc = (globalThis as any).location;
     expect(loc.href).toBe("");
     expect(loc.replace).not.toHaveBeenCalled();
@@ -84,7 +84,7 @@ describe("CliAuth", () => {
   it("shows error card for missing state and does not redirect", () => {
     mockLocation("?port=12345");
     renderWithAuth();
-    expect(screen.getByText("Invalid CLI Login Request")).toBeInTheDocument();
+    expect(screen.getByText("Invalid CLI login request")).toBeInTheDocument();
     const loc = (globalThis as any).location;
     expect(loc.href).toBe("");
     expect(loc.replace).not.toHaveBeenCalled();
@@ -93,7 +93,7 @@ describe("CliAuth", () => {
   it("shows error card for missing port and state and does not redirect", () => {
     mockLocation("");
     renderWithAuth();
-    expect(screen.getByText("Invalid CLI Login Request")).toBeInTheDocument();
+    expect(screen.getByText("Invalid CLI login request")).toBeInTheDocument();
     const loc = (globalThis as any).location;
     expect(loc.href).toBe("");
     expect(loc.replace).not.toHaveBeenCalled();

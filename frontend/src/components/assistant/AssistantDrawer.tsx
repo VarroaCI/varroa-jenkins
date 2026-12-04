@@ -40,7 +40,7 @@ import type { AssistantSession, AssistantSessionState } from "../../types/assist
 
 // SPENT_TEXT is the refusal text of a plain 409 on a follow-up. While it
 // shows, the drawer also shows the "Start a new conversation" button.
-const SPENT_TEXT = "This conversation cannot continue. Start a new conversation.";
+const SPENT_TEXT = "This conversation cannot continue.";
 
 /** AssistantDrawer renders the open session panel. */
 export default function AssistantDrawer() {

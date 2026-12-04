@@ -295,7 +295,7 @@ describe("SettingsVersionsTab upgrade candidates", () => {
     await screen.findByText("Upgrade candidates");
     expect(
       screen.getByText(
-        "Upgrade candidates aren't tracked per cluster, and none of the current candidates match this cluster's version profiles.",
+        "No candidate matches the version profiles of this cluster.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText("No pending upgrade candidates.")).not.toBeInTheDocument();
@@ -310,7 +310,7 @@ describe("SettingsVersionsTab upgrade candidates", () => {
     expect(screen.getByText("No pending upgrade candidates.")).toBeInTheDocument();
     expect(
       screen.queryByText(
-        "Upgrade candidates aren't tracked per cluster, and none of the current candidates match this cluster's version profiles.",
+        "No candidate matches the version profiles of this cluster.",
       ),
     ).not.toBeInTheDocument();
   });
@@ -322,7 +322,7 @@ describe("SettingsVersionsTab upgrade candidates", () => {
 
     await screen.findByText("Upgrade candidates");
     expect(screen.getByTestId("upstream-off-note")).toHaveTextContent(
-      "Upstream metadata is off. Varroa does not check for new Jenkins releases. A new Varroa release adds the next version profile.",
+      "Upstream metadata is off. A new Varroa release adds the next version profile.",
     );
     expect(screen.queryByText("No pending upgrade candidates.")).not.toBeInTheDocument();
   });
@@ -353,7 +353,7 @@ describe("SettingsVersionsTab upgrade candidates", () => {
     await screen.findByText(/In core, this rolls controllers/);
     await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Promote" }));
 
-    await screen.findByText("This candidate is no longer available for promotion — the list has been refreshed.");
+    await screen.findByText("This candidate is no longer available for promotion.");
     await waitFor(() => expect(mockListCandidates).toHaveBeenCalledTimes(2));
   });
 });

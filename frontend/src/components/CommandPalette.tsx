@@ -29,7 +29,7 @@ interface CommandPaletteProps {
   onAsk?: (text: string) => void;
 }
 
-const categoryLabels = ["Controllers", "Namespaces", "Groups", "Catalog Items", "Jobs", "Runs", "Activity"];
+const categoryLabels = ["Controllers", "Namespaces", "Groups", "Catalog items", "Jobs", "Runs", "Activity"];
 const groupLabels: Record<SearchResult["type"], string> = {
   controller: "controllers",
   namespace: "namespaces",
@@ -136,7 +136,7 @@ export function CommandPalette(props: CommandPaletteProps) {
           <input
             ref={inputRef}
             aria-label="Search query"
-            placeholder="Search controllers, groups, templates..."
+            placeholder="Search controllers, namespaces, groups…"
             value={query}
             onChange={(e) => onQueryChange(e.target.value)}
             onKeyDown={handleKey}

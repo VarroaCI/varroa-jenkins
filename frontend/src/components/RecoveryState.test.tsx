@@ -13,7 +13,7 @@ describe("RecordStoreUnreachablePage", () => {
     );
     expect(screen.getByRole("heading", { name: "Pipeline data is unreachable" })).toBeInTheDocument();
     expect(
-      screen.getByText("Varroa cannot reach the record store. Build history returns when the database is back."),
+      screen.getByText("Varroa cannot reach the record store."),
     ).toBeInTheDocument();
   });
 
