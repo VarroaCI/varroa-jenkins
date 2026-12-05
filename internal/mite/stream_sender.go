@@ -57,7 +57,8 @@ type streamSendRequest struct {
 
 // newStreamSender starts the writer of one stream. send is the Send of the
 // stream, and done is the done channel of the stream context. onStall runs
-// once, with the Go type of the message whose Send passed stallAfter.
+// once, with the Go type of the message whose Send passed stallAfter. It
+// runs before the stall releases a waiter, so it must not call Send.
 func newStreamSender(send func(*mitev1.OperatorMessage) error, done <-chan struct{}, stallAfter time.Duration, onStall func(kind string)) *streamSender {
 	s := &streamSender{
 		send:       send,
@@ -98,13 +99,15 @@ func (s *streamSender) run() {
 	}
 }
 
-// markStalled marks the stream stalled. Only the first call acts.
+// markStalled marks the stream stalled. Only the first call acts. onStall
+// returns before the stall closes, so its report comes before the end of
+// the stream and before any caller sees errStreamStalled.
 func (s *streamSender) markStalled(kind string) {
 	s.stallOnce.Do(func() {
-		close(s.stalled)
 		if s.onStall != nil {
 			s.onStall(kind)
 		}
+		close(s.stalled)
 	})
 }
 
