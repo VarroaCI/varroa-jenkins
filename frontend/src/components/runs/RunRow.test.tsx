@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import type { FleetRunRow } from "../../types";
 import { RunRow } from "./RunRow";
+import { RunFoldRow } from "./RunFoldRow";
 import { DUPLICATE_RUN_NOTE } from "./runGlyph";
 import styles from "./RunRow.module.css";
 
@@ -144,6 +145,64 @@ describe("RunRow phone layout", () => {
     expect(phone).toMatch(/tr\.row > td:empty \{[^}]*display: none;/);
   });
 
+  it("wraps the stacked row in two lines with the glyph and the kebab in the corners of the first line", () => {
+    expect(phone).toMatch(/table tr\.row \{[^}]*display: flex;[^}]*flex-wrap: wrap;/);
+    expect(phone).toMatch(/tr\.row > td\.statusCell \{[^}]*position: absolute;/);
+    expect(phone).toMatch(/tr\.row > td\.runCell \{[^}]*flex: 1 1 100%;/);
+    expect(phone).toMatch(/tr\.row\.hasMenu > td\.runCell \{[^}]*padding-right: 3rem;/);
+    expect(phone).toMatch(/\.kebabWrap \{[^}]*position: absolute;/);
+  });
+
+  it("starts the second line with Started and Duration", () => {
+    expect(phone).toMatch(
+      /tr\.row > td\.tenantCell,\s*tr\.row > td\.actorCell,\s*tr\.row > td\.branchCell \{[^}]*order: 1;/,
+    );
+    expect(phone).not.toMatch(/td\.(startedCell|durationCell)[^{]*\{[^}]*order:/);
+  });
+
+  it("keeps each row action at least 44 px high", () => {
+    expect(phone).toMatch(/\.kebab \{[^}]*width: 2\.75rem;[^}]*height: 2\.75rem;/);
+    expect(phone).toMatch(/\.menuItem \{[^}]*min-height: 2\.75rem;/);
+  });
+
+  it("wraps a long word, so the run table does not scroll sideways", () => {
+    expect(phone).toMatch(/tr\.row > td \{[^}]*overflow-wrap: anywhere;/);
+    expect(phone).toMatch(/\.title,\s*\.second,\s*\.foldToggle,\s*\.chip \{[^}]*overflow-wrap: anywhere;/);
+  });
+
+  it("hides the tenant name, a tenant cell with no chip, and the actor cell of a run row", () => {
+    expect(phone).toMatch(/\.tenantName \{\s*display: none;/);
+    expect(phone).toMatch(/tr\.row > td\.tenantOnly \{\s*display: none;/);
+    expect(phone).toMatch(/tr\.row > td\.actorInLine \{\s*display: none;/);
+  });
+
+  it("names the tenant in the run line of both title forms", () => {
+    const { container, unmount } = renderRow(row());
+    expect(container.querySelector(`.${styles.second}`)).toHaveTextContent(/^pay \/ api #42: Push by nate$/);
+    unmount();
+    const jobTitle = renderRow(row({ changeSummary: undefined }));
+    expect(jobTitle.container.querySelector(`.${styles.second}`)).toHaveTextContent(/^pay: Push by nate$/);
+  });
+
+  it("marks the tenant cell of a local run, so the stacked row hides it", () => {
+    const { container } = renderRow(row({ cluster: "core" }));
+    const cell = container.querySelector(`.${styles.tenantCell}`);
+    expect(cell).toHaveClass(styles.tenantOnly);
+    expect(cell).toHaveTextContent("pay");
+  });
+
+  it("keeps the tenant cell of a run on another cluster, so the stacked row shows its cluster chip", () => {
+    const { container } = renderRow(row({ cluster: "edge" }));
+    const cell = container.querySelector(`.${styles.tenantCell}`);
+    expect(cell).not.toHaveClass(styles.tenantOnly);
+    expect(cell?.querySelector(`.${styles.chip}`)).toHaveTextContent("edge");
+  });
+
+  it("marks the actor cell of a run row, because the run line names the actor", () => {
+    const { container } = renderRow(row());
+    expect(container.querySelector(`.${styles.actorCell}`)).toHaveClass(styles.actorInLine);
+  });
+
   it("renders the actor and branch cells empty for a machine run with no branch", () => {
     const { container } = renderRow(row({ actor: "timer", branch: undefined }));
     expect(container.querySelector(`.${styles.actorCell}`)).toBeEmptyDOMElement();
@@ -156,5 +215,57 @@ describe("RunRow phone layout", () => {
     );
     expect(container.textContent?.match(/1h ago/g)).toHaveLength(1);
     expect(screen.getByText("1m 15s")).toBeInTheDocument();
+  });
+});
+
+describe("RunFoldRow phone layout", () => {
+  const runs = [
+    { runId: "r2", buildNumber: 8 },
+    { runId: "r1", buildNumber: 7 },
+  ].map((over) => ({
+    runId: over.runId,
+    status: "COMPLETED",
+    result: "SUCCESS",
+    cluster: "core",
+    tenant: "pay",
+    tenantFolder: "pay",
+    jobPath: "pay/nightly",
+    buildNumber: over.buildNumber,
+    actor: "nate",
+    trigger: { kind: "manual", label: "Manual" },
+    pendingInput: false,
+    canWrite: true,
+    createdAt: new Date(NOW - 600_000).toISOString(),
+    durationMs: 5_000,
+  })) as FleetRunRow[];
+
+  function renderFold(localCluster: string) {
+    return render(
+      <table>
+        <tbody>
+          <RunFoldRow runs={runs} now={NOW} localCluster={localCluster} expanded={false} onToggle={vi.fn()} />
+        </tbody>
+      </table>,
+    );
+  }
+
+  it("names the tenant in the run line and marks a local tenant cell", () => {
+    const { container } = renderFold("core");
+    expect(container.querySelector(`.${styles.second}`)).toHaveTextContent(/^pay · all passed · #7–#8$/);
+    expect(container.querySelector(`.${styles.tenantCell}`)).toHaveClass(styles.tenantOnly);
+  });
+
+  it("keeps the cluster chip of a fold on another cluster", () => {
+    const { container } = renderFold("edge");
+    const cell = container.querySelector(`.${styles.tenantCell}`);
+    expect(cell).not.toHaveClass(styles.tenantOnly);
+    expect(cell?.querySelector(`.${styles.chip}`)).toHaveTextContent("core");
+  });
+
+  it("keeps the actor cell, because the fold line does not name the actor", () => {
+    const { container } = renderFold("core");
+    const cell = container.querySelector(`.${styles.actorCell}`);
+    expect(cell).toHaveTextContent("nate");
+    expect(cell).not.toHaveClass(styles.actorInLine);
   });
 });

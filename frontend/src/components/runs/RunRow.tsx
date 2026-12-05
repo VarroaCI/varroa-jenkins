@@ -19,6 +19,27 @@ export interface RunRowProps {
   nested?: boolean;
 }
 
+export interface RunTenantCellProps {
+  run: FleetRunRow;
+  /** The cluster of the caller's own controller. A run on another cluster shows its cluster. */
+  localCluster?: string;
+}
+
+/**
+ * RunTenantCell shows the tenant of a run, and the cluster of a run on
+ * another cluster. The run line names the tenant, so a stacked row shows only
+ * the cluster chip, and it hides a cell with no chip.
+ */
+export function RunTenantCell({ run, localCluster }: RunTenantCellProps) {
+  const remote = localCluster !== undefined && run.cluster !== localCluster;
+  return (
+    <td className={remote ? styles.tenantCell : `${styles.tenantCell} ${styles.tenantOnly}`}>
+      <span className={styles.tenantName}>{run.tenant}</span>
+      {remote && <span className={styles.chip}>{run.cluster}</span>}
+    </td>
+  );
+}
+
 /**
  * RunRow renders one run of the fleet feed as one table row. Its kebab
  * holds Open, and the write actions only when the BFF reports canWrite.
@@ -36,7 +57,7 @@ export function RunRow({ run, now, localCluster, onRerun, onCancel, nested = fal
   };
 
   return (
-    <tr className={nested ? `${styles.row} ${styles.nested}` : styles.row}>
+    <tr className={nested ? `${styles.row} ${styles.hasMenu} ${styles.nested}` : `${styles.row} ${styles.hasMenu}`}>
       <td className={styles.statusCell}>
         <RunGlyphMark run={run} />
       </td>
@@ -46,13 +67,8 @@ export function RunRow({ run, now, localCluster, onRerun, onCancel, nested = fal
         </Link>
         <div className={styles.second}>{runSecondLine(run)}</div>
       </td>
-      <td className={styles.tenantCell}>
-        <span className={styles.tenantName}>{run.tenant}</span>
-        {localCluster !== undefined && run.cluster !== localCluster && (
-          <span className={styles.chip}>{run.cluster}</span>
-        )}
-      </td>
-      <td className={styles.actorCell}>{runActorText(run) ?? ""}</td>
+      <RunTenantCell run={run} localCluster={localCluster} />
+      <td className={`${styles.actorCell} ${styles.actorInLine}`}>{runActorText(run) ?? ""}</td>
       <td className={styles.branchCell}>{run.branch ? <span className={styles.chip}>{run.branch}</span> : null}</td>
       <td className={styles.startedCell}>{age(started, { now })}</td>
       <td className={styles.durationCell}>
