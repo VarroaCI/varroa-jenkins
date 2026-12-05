@@ -72,6 +72,56 @@ func TestStreamSenderBoundsAStalledSend(t *testing.T) {
 	}
 }
 
+// TestStreamSenderReportsTheStallBeforeItReleasesASend holds the stall
+// report, as a slow log writer does. The stall must not close, and the
+// stalled send must not return, until the report returns. The WARN line of
+// the stall therefore comes before the end of the stream.
+func TestStreamSenderReportsTheStallBeforeItReleasesASend(t *testing.T) {
+	done := make(chan struct{})
+	defer close(done)
+	reporting := make(chan struct{})
+	release := make(chan struct{})
+	var reported atomic.Bool
+	s := newStreamSender(func(*mitev1.OperatorMessage) error {
+		<-done
+		return errors.New("stream ended")
+	}, done, 10*time.Millisecond, func(string) {
+		close(reporting)
+		<-release
+		reported.Store(true)
+	})
+
+	errc := make(chan error, 1)
+	go func() { errc <- s.Send(logAckMessage(1)) }()
+	select {
+	case <-reporting:
+	case <-time.After(10 * time.Second):
+		close(release)
+		t.Fatal("the stall was not reported")
+	}
+	if s.isStalled() {
+		t.Error("the stall closed before its report returned")
+	}
+	select {
+	case err := <-errc:
+		close(release)
+		t.Fatalf("the stalled send returned %v before the report returned", err)
+	default:
+	}
+	close(release)
+	select {
+	case err := <-errc:
+		if !errors.Is(err, errStreamStalled) {
+			t.Fatalf("stalled send = %v, want errStreamStalled", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the stalled send did not return after the report")
+	}
+	if !reported.Load() {
+		t.Error("the stalled send returned before the report returned")
+	}
+}
+
 // TestStreamSenderPassesResultsInOrder sends three messages through a
 // writer whose Send fails the third. Each caller gets the result of its
 // own Send, and the writer sends in the order of the calls.
@@ -236,6 +286,8 @@ const backlogChunks = 512
 // read. The acks outgrow the flow-control window, and the Send of the next
 // ack waits with no deadline of its own. The bound must end the stream with
 // Unavailable, and the gateway must log the stall with the message type.
+// The stall WARN line comes before the end of the stream, so the test reads
+// the log with no wait.
 func TestGatewayIntegration_UnreadAcksEndTheStream(t *testing.T) {
 	var out lockedBuffer
 	h, addr, certAuth := startAckingGateway(t, 200*time.Millisecond, &out)
@@ -298,7 +350,8 @@ func (h *pushingHandler) OnDisconnect(_, _ string, _ int64) { close(h.disconnect
 // gateway pushes from another goroutine until the window is full. The read
 // loop waits for a message that never comes, so only the stall can end the
 // stream. The stream must end with Unavailable at the send bound, and the
-// blocked send must return.
+// blocked send must return. The stall WARN line comes before the end of the
+// stream, so the test reads the log with no wait.
 func TestGatewayIntegration_MiteThatNeitherReadsNorSendsEndsTheStream(t *testing.T) {
 	certAuth, err := ca.NewCA()
 	if err != nil {
