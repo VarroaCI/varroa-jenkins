@@ -80,6 +80,6 @@ GitHub Actions (`.github/workflows/`) run on GitHub-hosted `ubuntu-latest` runne
 
 `release.yaml` runs on a tag push, or on a manual dispatch against a tag ref. It publishes the images (each holds `linux/amd64` and `linux/arm64`), the chart, the `varroactl` binaries, and the plugin seed packs. `hack/check-varroactl-platforms.sh` holds the `varroactl` platform list. The pull request check builds the same list. `release-please.yaml` cuts releases from conventional commits.
 
-Never assume a CLI is on the runner image. Pull it in with `uses: ./.github/actions/setup-ci-tools`. Its inputs are `yq`, `gh`, `rg`, `make`, `helm`, `shellcheck`, `envsubst`, `python3`, and `jq`. Extend that action rather than add an inline installer.
+Never assume a CLI is on the runner image. Pull it in with `uses: ./.github/actions/setup-ci-tools`. Its inputs are `yq`, `gh`, `rg`, `make`, `helm`, `shellcheck`, `envsubst`, `python3`, `jq`, and `gcc`. Extend that action rather than add an inline installer.
 
 Copilot code review reads `.github/copilot-instructions.md` and this file. A same-repo pull request loads them from its head branch. A fork pull request loads them from the base branch. When repo conventions change here, keep `copilot-instructions.md` aligned so review comments stay low-noise.

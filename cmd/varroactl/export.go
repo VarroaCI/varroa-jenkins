@@ -516,26 +516,9 @@ func downloadOnePlugin(ctx context.Context, downloadURLBase string, resolver *uc
 	pluginURL := fmt.Sprintf("%s/download/plugins/%s/%s/%s.hpi",
 		downloadURLBase, entry.Name, entry.Version, entry.Name)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pluginURL, nil)
+	data, err := fetchPluginArchive(ctx, pluginURL, entry)
 	if err != nil {
 		return downloadedPlugin{}, err
-	}
-	req.Header.Set("User-Agent", "varroactl/"+version)
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return downloadedPlugin{}, fmt.Errorf("download %s@%s: %w", entry.Name, entry.Version, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode >= 400 {
-		return downloadedPlugin{}, fmt.Errorf("download %s@%s: HTTP %d", entry.Name, entry.Version, resp.StatusCode)
-	}
-
-	// Read into memory, then compute sha256
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return downloadedPlugin{}, fmt.Errorf("read %s@%s: %w", entry.Name, entry.Version, err)
 	}
 
 	computedDigest, _, err := oci.Sha256Digest(bytes.NewReader(data))
@@ -577,6 +560,66 @@ func downloadOnePlugin(ctx context.Context, downloadURLBase string, resolver *uc
 	// plugin's own manifest. A parse failure is non-fatal for a bulk export.
 	metaErr := oci.ApplyHPIMetadata(&rp, data)
 	return downloadedPlugin{plugin: rp, metadataErr: metaErr}, nil
+}
+
+// pluginDownloadAttempts bounds the reads of one plugin archive. One failed
+// read otherwise stops the export of the whole closure.
+const pluginDownloadAttempts = 3
+
+// pluginDownloadBackoff is the pause before the second attempt. The pause
+// doubles before each later attempt.
+var pluginDownloadBackoff = 2 * time.Second
+
+// fetchPluginArchive reads the archive at pluginURL into memory. It tries
+// again after a transport error, a body read error, HTTP 429, or HTTP 5xx,
+// at most pluginDownloadAttempts times in all. Another HTTP 4xx status fails
+// at once. A failed attempt keeps no bytes, so the sha256 check of the caller
+// sees only a complete body. The caller does not retry a sha256 mismatch.
+func fetchPluginArchive(ctx context.Context, pluginURL string, entry resolvedEntry) ([]byte, error) {
+	backoff := pluginDownloadBackoff
+	for attempt := 1; ; attempt++ {
+		data, retry, err := fetchPluginArchiveOnce(ctx, pluginURL, entry)
+		if err == nil {
+			return data, nil
+		}
+		if !retry || attempt == pluginDownloadAttempts || ctx.Err() != nil {
+			return nil, err
+		}
+		fmt.Fprintf(os.Stderr, "warning: %v; attempt %d of %d, trying again\n", err, attempt, pluginDownloadAttempts)
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(backoff):
+		}
+		backoff *= 2
+	}
+}
+
+// fetchPluginArchiveOnce makes one GET of pluginURL. retry reports whether
+// another attempt can succeed.
+func fetchPluginArchiveOnce(ctx context.Context, pluginURL string, entry resolvedEntry) (data []byte, retry bool, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pluginURL, nil)
+	if err != nil {
+		return nil, false, err
+	}
+	req.Header.Set("User-Agent", "varroactl/"+version)
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, true, fmt.Errorf("download %s@%s: %w", entry.Name, entry.Version, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode >= 400 {
+		retry = resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
+		return nil, retry, fmt.Errorf("download %s@%s: HTTP %d", entry.Name, entry.Version, resp.StatusCode)
+	}
+
+	data, err = io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, true, fmt.Errorf("read %s@%s: %w", entry.Name, entry.Version, err)
+	}
+	return data, false, nil
 }
 
 // downloadedPlugin pairs a verified plugin with the non-fatal outcome of
