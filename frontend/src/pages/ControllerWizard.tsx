@@ -2018,9 +2018,6 @@ export default function ControllerWizard() {
           {step === 4 && (
             <div className={styles.pane}>
               <div className={styles.paneTitle}>Advanced options</div>
-              <div className={styles.paneDesc}>
-                All optional. Leave a field blank for the cluster default.
-              </div>
 
               <div className={styles.field}>
                 <label>Ingress class name (optional)</label>

@@ -20,6 +20,12 @@ describe("pipelines table layout", () => {
     expect(body).toMatch(/overflow-wrap:\s*break-word/);
   });
 
+  it("breaks a long digest token inside the card", () => {
+    const css = read("BuildPage.module.css");
+    expect(ruleBody(css, ".digestStage")).toMatch(/overflow-wrap:\s*anywhere/);
+    expect(ruleBody(css, ".digestCases")).toMatch(/overflow-wrap:\s*anywhere/);
+  });
+
   it("defines the horizontal scroll wrapper on the tenant home and the build page", () => {
     expect(read("TenantHome.module.css")).toMatch(/\.tableScroll\s*\{/);
     expect(read("BuildPage.module.css")).toMatch(/\.tableScroll\s*\{/);

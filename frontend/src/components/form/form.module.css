@@ -9,8 +9,8 @@
 .label {
   font-family: var(--sans);
   font-size: 0.8125rem;
-  font-weight: 500;
-  color: var(--text-2);
+  font-weight: 600;
+  color: var(--text);
 }
 
 .input {
@@ -95,6 +95,39 @@
   margin-bottom: 12px;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--border);
+}
+
+/* RJSF renders each field through its default field template. The label
+   leads, and the description and the help text step back. Every form root
+   is an object group, so these rules reach every field. */
+.objectGroup :global(.control-label) {
+  display: block;
+  font-family: var(--sans);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.objectGroup :global(.field-description),
+.objectGroup :global(.help-block) {
+  font-family: var(--sans);
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+.objectGroup :global(.field-description) {
+  margin-bottom: 6px;
+}
+
+.objectGroup :global(.help-block) {
+  margin-top: 4px;
+}
+
+/* A field keeps a gap to the next field. A map row has its own padding
+   and border. */
+.objectGroup :global(.rjsf-field):not(.mapRow) {
+  margin-bottom: 12px;
 }
 
 .arrayGroup {
