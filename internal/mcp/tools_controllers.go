@@ -368,9 +368,14 @@ func registerControllerTools(mcpServer *server.MCPServer, deps *api.Dependencies
 	})
 
 	restartC := mcp.NewTool("restart_controller",
-		mcp.WithDescription("Safe-restart the Jenkins process on a controller: waits for running "+
-			"builds to finish before restarting. Does not re-apply configuration — use "+
-			"reconcile_controller for that."),
+		mcp.WithDescription("Restart the Jenkins pod of a controller, as the Restart action of the "+
+			"controller page does. Jenkins starts no new builds and waits for running builds, up to "+
+			"the drain timeout of the controller. Then the pod starts again. A Stopped or Hibernated "+
+			"controller has no pod, so the restart changes nothing. The restart needs "+
+			"controllers:manage. When status.pendingRestart is set, the tool approves that pending "+
+			"change with a restart instead, as the Safe restart action does. The approval applies "+
+			"the held configuration and needs controllers:approve-restart. Use reconcile_controller "+
+			"to re-apply configuration without a restart."),
 		mcp.WithString("namespace", mcp.Required(), mcp.Description("Controller namespace")),
 		mcp.WithString("name", mcp.Required(), mcp.Description("Controller name")),
 		mcp.WithString("cluster", mcp.Description("Cluster (default: local cluster)")),
@@ -389,18 +394,32 @@ func registerControllerTools(mcpServer *server.MCPServer, deps *api.Dependencies
 		if refusal != nil {
 			return refusal, nil
 		}
-		if !deps.Authorizer.CanManageController(claims, deps.ControllerTarget(ctx, cluster, ns, name)) {
+		target := deps.ControllerTarget(ctx, cluster, ns, name)
+		canManage := deps.Authorizer.CanManageController(claims, target)
+		canApprove := deps.Authorizer.CanApproveRestart(claims, target)
+		// The read below tells whether a restart is pending. A caller
+		// that can take neither path learns nothing from it.
+		if !canManage && !canApprove {
 			return mcp.NewToolResultError("access denied: missing controllers:manage permission"), nil
 		}
-		if deps.Reconciler == nil {
-			return mcp.NewToolResultError("reconciler not available"), nil
+		cr, err := deps.Brood.Get(ctx, cluster, ns, name)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("failed to restart controller: %v", err)), nil
 		}
-		if err := deps.Reconciler.ApproveRestart(ctx, cluster, ns, name, "restart", ""); err != nil {
-			return mcp.NewToolResultError(fmt.Sprintf("failed to restart controller: %v", api.ActionRequestError(cluster, err))), nil
+		if cr.Status.PendingRestart != nil {
+			return approvePendingRestart(ctx, deps, claims, cluster, ns, name, cr.Status.PendingRestart, canApprove), nil
+		}
+		// Each path keeps the gate of its REST route: POST .../restart
+		// checks controllers:manage.
+		if !canManage {
+			return mcp.NewToolResultError("access denied: missing controllers:manage permission"), nil
+		}
+		if err := deps.Brood.DeletePod(ctx, cluster, ns, name); err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("failed to restart controller: %v", err)), nil
 		}
 		emitActivityForCluster(ctx, deps, claims, cluster, activity.Event{
-			Type:       "restart.approved",
-			Message:    "Controller " + name + " restart approved in " + ns,
+			Type:       "controller.restarted",
+			Message:    "Controller " + name + " restarted in " + ns,
 			Namespace:  ns,
 			Controller: name,
 		})
@@ -551,6 +570,30 @@ func resolveControllerCluster(ctx context.Context, deps *api.Dependencies, args 
 		return "", mcp.NewToolResultError(err.Error())
 	}
 	return cluster, nil
+}
+
+// approvePendingRestart approves the pending restart of a controller with the
+// restart action. It keeps the gate of POST .../approve, which checks
+// controllers:approve-restart. It sends the content hash of the pending change
+// that the tool read, so the operator refuses a pending change that differs.
+func approvePendingRestart(ctx context.Context, deps *api.Dependencies, claims *auth.Claims, cluster, ns, name string,
+	pending *v1alpha1.PendingRestart, canApprove bool) *mcp.CallToolResult {
+	if !canApprove {
+		return mcp.NewToolResultError("access denied: missing controllers:approve-restart permission to approve the pending restart")
+	}
+	if deps.Reconciler == nil {
+		return mcp.NewToolResultError("reconciler not available")
+	}
+	if err := deps.Reconciler.ApproveRestart(ctx, cluster, ns, name, "restart", pending.ContentHash); err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("failed to restart controller: %v", api.ActionRequestError(cluster, err)))
+	}
+	emitActivityForCluster(ctx, deps, claims, cluster, activity.Event{
+		Type:       "restart.approved",
+		Message:    "Controller " + name + " pending restart approved in " + ns,
+		Namespace:  ns,
+		Controller: name,
+	})
+	return mcp.NewToolResultText("pending restart approved for " + ns + "/" + name + ": the held change applies, and the pod restarts")
 }
 
 // controllerSvc mirrors api.Server.controllerSvc so the MCP tools validate a

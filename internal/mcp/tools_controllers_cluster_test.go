@@ -294,10 +294,6 @@ func (noOperatorReconciler) TriggerReconcile(context.Context, string, string, st
 	return fmt.Errorf("reconcile relay: %w", nats.ErrNoResponders)
 }
 
-func (noOperatorReconciler) ApproveRestart(context.Context, string, string, string, string, string) error {
-	return fmt.Errorf("approve restart relay: %w", nats.ErrNoResponders)
-}
-
 func (noOperatorReconciler) Hibernate(context.Context, string, string, string) error {
 	return fmt.Errorf("hibernate relay: %w", nats.ErrNoResponders)
 }
@@ -335,11 +331,11 @@ func TestReconcileController_OperatorRefusalShowsTheText(t *testing.T) {
 }
 
 // An action that no operator received names the missing operator of the
-// target cluster, and no event is emitted.
+// target cluster, and no event is emitted. TestRestartController_
+// NoOperatorNamesTheOperator covers restart_controller.
 func TestControllerActions_NoOperatorNamesTheOperator(t *testing.T) {
 	for tool, verb := range map[string]string{
 		"reconcile_controller": "reconcile",
-		"restart_controller":   "restart",
 		"hibernate_controller": "hibernate",
 		"wake_controller":      "wake",
 	} {

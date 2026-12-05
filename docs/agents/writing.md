@@ -47,6 +47,21 @@ Use `hibernate_controller` and `wake_controller`. Hibernation is reported in
 `status.hibernated`; it is not a `spec.powerState` value. Both actions are
 rejected while `powerState` is `Stopped` and require `controllers:manage`.
 
+## Restart a controller
+
+`restart_controller` restarts the Jenkins pod, as the **Restart** action of the
+controller page does. It needs `controllers:manage`. Jenkins starts no new
+builds and waits for running builds, up to `drainTimeoutSeconds`. Then the pod
+starts again. A `Stopped` or `Hibernated` controller has no pod, so the call
+changes nothing.
+
+When `status.pendingRestart` is set, the tool approves that pending change
+instead, as the **Safe restart** action does. The approval applies the held
+configuration and restarts the pod. It needs `controllers:approve-restart`.
+Read the controller with `get_controller` first, and say which change applies.
+The operator refuses the approval when the pending change differs from the
+change that the tool read. Read the controller again before you call again.
+
 ## Manage field ownership
 
 Controller spec writes use Kubernetes server-side apply with field manager
