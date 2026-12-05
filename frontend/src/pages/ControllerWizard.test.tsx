@@ -542,6 +542,8 @@ describe("ControllerWizard", () => {
     await waitFor(() => {
       expect(screen.getAllByText("Advanced options").length).toBeGreaterThan(0);
     });
+    // The step has no lead sentence under its title.
+    expect(screen.queryByText(/all optional/i)).not.toBeInTheDocument();
 
     await user.type(screen.getByPlaceholderText("cluster default"), "traefik");
 

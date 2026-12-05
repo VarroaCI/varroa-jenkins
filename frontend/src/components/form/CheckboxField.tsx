@@ -3,7 +3,7 @@ import type { WidgetProps } from "@rjsf/utils";
 import styles from "./form.module.css";
 
 export default function CheckboxField(props: WidgetProps) {
-  const { id, value, onChange, onBlur, readonly } = props;
+  const { id, value, onChange, onBlur, readonly, label, hideLabel } = props;
   const handleChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => onChange(e.target.checked),
     [onChange],
@@ -23,6 +23,12 @@ export default function CheckboxField(props: WidgetProps) {
         onBlur={handleBlur}
         disabled={readonly}
       />
+      {/* RJSF shows no field label for a boolean, so the widget shows the label. */}
+      {label && !hideLabel && (
+        <label className={styles.label} htmlFor={id}>
+          {label}
+        </label>
+      )}
     </div>
   );
 }

@@ -65,6 +65,19 @@ describe("CheckboxField", () => {
     await userEvent.click(cb);
     expect(onChange).toHaveBeenCalledWith(true);
   });
+
+  it("names the box with the field label", async () => {
+    const onChange = vi.fn();
+    render(<CheckboxField {...widgetProps({ onChange, value: false, label: "Headless" })} />);
+    await userEvent.click(screen.getByText("Headless"));
+    expect(screen.getByRole("checkbox", { name: "Headless" })).toBeInTheDocument();
+    expect(onChange).toHaveBeenCalledWith(true);
+  });
+
+  it("shows no label when the field hides it", () => {
+    render(<CheckboxField {...widgetProps({ label: "Headless", hideLabel: true })} />);
+    expect(screen.queryByText("Headless")).not.toBeInTheDocument();
+  });
 });
 
 describe("SelectField", () => {

@@ -6,6 +6,7 @@ const GLOBAL = resolve(import.meta.dirname, "global.css");
 const TOKENS = resolve(import.meta.dirname, "tokens.css");
 const LOGIN_CSS = resolve(import.meta.dirname, "../pages/LoginPage.module.css");
 const LOGIN_TSX = resolve(import.meta.dirname, "../pages/LoginPage.tsx");
+const SIDEBAR_CSS = resolve(import.meta.dirname, "../components/Sidebar.module.css");
 
 const read = (path: string) => readFileSync(path, "utf8");
 
@@ -82,6 +83,11 @@ describe("body page field", () => {
 
   it("keeps the page background colour token", () => {
     expect(body).toContain("background: var(--bg);");
+  });
+
+  it("changes the page colour and the fade layer in one frame on a theme change", () => {
+    expect(body).not.toMatch(/transition/);
+    expect(ruleBody(read(SIDEBAR_CSS), ".sidebar")).not.toMatch(/transition:[^;]*background/);
   });
 
   it("drops the lattice for print and for reduced transparency", () => {

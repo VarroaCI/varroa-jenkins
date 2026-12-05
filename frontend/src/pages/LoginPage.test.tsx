@@ -131,6 +131,13 @@ describe("LoginPage", () => {
     expect(screen.queryByLabelText(/username/i)).not.toBeInTheDocument();
   });
 
+  it("shows the identity provider subtitle with no note that repeats it", () => {
+    authState.authMode = "oidc";
+    render(<LoginPage />);
+    expect(screen.getByText("Use your identity provider")).toBeInTheDocument();
+    expect(screen.queryByText(/redirected to your identity provider/i)).not.toBeInTheDocument();
+  });
+
   it("puts SSO first and hides the local form behind a secondary control", async () => {
     authState.authMode = "oidc";
     authState.localAccounts = true;

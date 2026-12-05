@@ -259,12 +259,7 @@
   font-size: 16px;
   font-weight: 700;
   letter-spacing: -.2px;
-}
-
-.paneDesc {
-  font-size: 13px;
-  color: var(--text-2);
-  margin: 3px 0 18px;
+  margin-bottom: 18px;
 }
 
 /* Form controls */

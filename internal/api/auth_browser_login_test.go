@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/varroaci/varroa-jenkins/internal/auth"
+	"github.com/varroaci/varroa-jenkins/internal/hibernation"
 )
 
 // browserLoginServer returns an OIDC server whose dashboard is
@@ -142,9 +143,57 @@ func TestHandleBrowserLogin_AcceptedSessionNeverRedirects(t *testing.T) {
 	}
 }
 
-// assertRefusalPage checks the shape of the 403 refusal page.
+// TestHandleBrowserLogin_RefusalFollowsThemeCookies proves that the refusal
+// page takes the dashboard palette and the theme and accent of the cookies.
+// A missing or unknown value leaves the attribute out, so the page follows
+// the browser setting.
+func TestHandleBrowserLogin_RefusalFollowsThemeCookies(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		cookies []*http.Cookie
+		html    string
+	}{
+		{"no cookie", nil, `<html lang="en">`},
+		{"dark", []*http.Cookie{{Name: hibernation.ThemeCookie, Value: "dark"}}, `<html lang="en" data-theme="dark">`},
+		{"light and rust", []*http.Cookie{
+			{Name: hibernation.ThemeCookie, Value: "light"},
+			{Name: hibernation.AccentCookie, Value: "rust"},
+		}, `<html lang="en" data-theme="light" data-accent="rust">`},
+		{"unknown values", []*http.Cookie{
+			{Name: hibernation.ThemeCookie, Value: `dark"><x`},
+			{Name: hibernation.AccentCookie, Value: "teal"},
+		}, `<html lang="en">`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := browserLoginRequest("https://ci.example.com/job/x/", "alice")
+			for _, c := range tc.cookies {
+				r.AddCookie(c)
+			}
+			w := httptest.NewRecorder()
+			browserLoginServer(t).HandleBrowserLogin(w, r)
+
+			assertRefusalPage(t, w)
+			body := w.Body.String()
+			if !strings.Contains(body, tc.html) {
+				t.Errorf("refusal page lacks %q", tc.html)
+			}
+			if !strings.Contains(body, hibernation.ThemeCSS()) {
+				t.Error("refusal page lacks the dashboard palette")
+			}
+		})
+	}
+}
+
+// assertRefusalPage checks the shape of the 403 refusal page. The page
+// holds no script and loads no other file.
 func assertRefusalPage(t *testing.T, w *httptest.ResponseRecorder) {
 	t.Helper()
+	body := w.Body.String()
+	for _, forbidden := range []string{"<script", "<link", "src=", "url(", "@import"} {
+		if strings.Contains(body, forbidden) {
+			t.Errorf("refusal page holds %q", forbidden)
+		}
+	}
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("expected 403, got %d", w.Code)
 	}

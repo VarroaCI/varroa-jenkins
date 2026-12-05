@@ -868,7 +868,7 @@ export default function BuildPage() {
           carries one part shows that part alone. */}
       {run.digest && (
         <Card title="Digest">
-          {run.digest.stage && <p><strong>{run.digest.stage}</strong>{run.digest.error ? `: ${run.digest.error}` : ""}</p>}
+          {run.digest.stage && <p className={styles.digestStage}><strong>{run.digest.stage}</strong>{run.digest.error ? `: ${run.digest.error}` : ""}</p>}
           {run.digest.failedTests && (
             <p>{run.digest.failedTests.failed} failed{typeof run.digest.failedTests.skipped === "number" ? `, ${run.digest.failedTests.skipped} skipped` : ""}{typeof run.digest.failedTests.total === "number" ? ` of ${run.digest.failedTests.total}` : ""}</p>
           )}
