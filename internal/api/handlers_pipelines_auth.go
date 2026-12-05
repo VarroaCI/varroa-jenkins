@@ -15,8 +15,8 @@ func (s *Server) canReadPipeline(claims *auth.Claims, ref TenantRef, jobPath str
 // canWritePipeline reports whether claims may start, cancel, rerun, or
 // answer an input of a build on ref's tenant at jobPath. It is the one
 // call site the run request, cancel, rerun, the two input routes, the
-// run_pipeline MCP tool, the two run input MCP tools, and the Run drawer
-// control use. A nil Authorizer denies.
+// run_pipeline and cancel_run MCP tools, the two run input MCP tools, and
+// the Run drawer control use. A nil Authorizer denies.
 func (s *Server) canWritePipeline(claims *auth.Claims, ref TenantRef, jobPath string) bool {
 	return s.deps.Authorizer.CanWritePipeline(claims, ref, jobPath)
 }

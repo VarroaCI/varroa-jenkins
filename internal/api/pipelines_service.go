@@ -234,6 +234,15 @@ func (s *Server) AbortRunInput(ctx context.Context, claims *auth.Claims, runID, 
 	return s.answerRunInput(ctx, claims, runID, inputID, mitev1.CommandTypeAbortInput, nil)
 }
 
+// CancelRun is the cancel_run MCP tool's entry into POST
+// /runs/{run}/cancel. It authorizes with the tenant write check on the
+// run's own tenant, exactly as the HTTP path does, and reports no outcome:
+// the caller reads the run again to learn it. It answers the cluster the
+// command went to, for the tool's audit event.
+func (s *Server) CancelRun(ctx context.Context, claims *auth.Claims, runID string) (targetCluster string, serr *ServiceError) {
+	return s.cancelRun(ctx, claims, runID)
+}
+
 // ListRuns is the list_runs MCP tool's entry into design D1's
 // cross-tenant run list. limit is the caller's already-clamped value:
 // the MCP tool clamps to 200 rather than answering 400 on an

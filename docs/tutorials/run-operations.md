@@ -1,8 +1,8 @@
 # Operate a Run
 
 Hold a fleet lock across tenants, read why a build failed, dismiss a known failure, and attach a
-summary line to a run. Answer a paused input, replay a build with an edited script, and call a job
-on another tenant.
+summary line to a run. Cancel a build, answer a paused input, replay a build with an edited script,
+and call a job on another tenant.
 
 ## Prerequisite
 
@@ -137,6 +137,20 @@ The call cuts the text at 512 bytes of UTF-8. The cut stops at the largest whole
 under that limit, so the stored text stays valid UTF-8. Text under the limit stays unchanged.
 
 The call needs no network round trip. Call it early to show the line during the run.
+
+## Cancel a run
+
+Select **Cancel** on the build page, or in a row menu of the pipelines feed, to stop a queued or
+running build. An MCP client calls the `cancel_run` tool with `run`. Both apply the tenant write
+check on the run's job path. In an assistant or Tenant agent session, each call waits for approval.
+
+Jenkins stops a running build, and the run ends with the result `ABORTED`. A build that waits at an
+`input` step stops too. A queued build leaves the Jenkins queue. A `varroa.lock` block releases its
+lock when the block ends. Both surfaces answer that the request was sent, so read the run again for
+the outcome. A run that already ended does not change, and the build page shows the refused cancel.
+
+The `command.succeeded` activity row names the person who cancelled the build. The build log names
+the Varroa mite.
 
 ## Answer a paused input
 

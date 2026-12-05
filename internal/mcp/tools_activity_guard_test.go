@@ -507,6 +507,7 @@ func guardArgsFor(name string) map[string]interface{} {
 		"run_pipeline":        {"tenant": "team-a", "job": "build"},
 		"proceed_run_input":   {"run": obj, "input": "in-1"},
 		"abort_run_input":     {"run": obj, "input": "in-1"},
+		"cancel_run":          {"run": obj},
 		"replay_run":          {"run": guardReplayRunID, "script": "echo 'edited'"},
 		"scan_multibranch":    {"tenant": "team-a", "job": "build"},
 		"restart_run":         {"run": guardReplayRunID, "stage": "deploy"},

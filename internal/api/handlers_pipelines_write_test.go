@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -588,6 +589,35 @@ func TestHandleCancelRun_CrossTenantIs403(t *testing.T) {
 	}
 	if len(mt.calls()) != 0 {
 		t.Fatalf("a forbidden cancel published %d commands, want 0", len(mt.calls()))
+	}
+}
+
+// TestCancelRun_TheServiceAndTheRouteShareOneAnswer asserts that the MCP
+// entry answers the run's own cluster, and that a failed publish answers
+// the same 500 text on both surfaces.
+func TestCancelRun_TheServiceAndTheRouteShareOneAnswer(t *testing.T) {
+	reader := newFakeRecordReader()
+	reader.runs["r1"] = recordstore.Run{RunID: "r1", Cluster: "core", Tenant: "test-ns/ci", JobPath: "svc/main", Status: "RUNNING"}
+
+	mt := &fakeTriggerTransport{}
+	cluster, serr := writeTestServer(reader, mt).CancelRun(context.Background(), testClaims(), "r1")
+	if serr != nil {
+		t.Fatalf("CancelRun: %v", serr)
+	}
+	if cluster != "core" || len(mt.calls()) != 1 {
+		t.Fatalf("cluster = %q, sends = %d, want core and one send", cluster, len(mt.calls()))
+	}
+
+	failing := &fakeTriggerTransport{err: errors.New("no responders")}
+	srv := writeTestServer(reader, failing)
+	_, serr = srv.CancelRun(context.Background(), testClaims(), "r1")
+	if serr == nil || serr.Status != http.StatusInternalServerError || serr.Message != "publish cancel build failed" {
+		t.Fatalf("CancelRun error = %+v, want 500 publish cancel build failed", serr)
+	}
+	rec := httptest.NewRecorder()
+	srv.handleCancelRun(rec, doWriteRequest("/runs/r1/cancel", map[string]string{"run": "r1"}, testClaims(), nil))
+	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), `"publish cancel build failed"`) {
+		t.Fatalf("HTTP answer = %d %s, want 500 publish cancel build failed", rec.Code, rec.Body.String())
 	}
 }
 

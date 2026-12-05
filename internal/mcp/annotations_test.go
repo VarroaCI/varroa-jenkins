@@ -132,6 +132,7 @@ var expectedToolKinds = map[string]toolKind{
 	"release_fleet_lock":     kindDelete,
 	"proceed_run_input":      kindAction,
 	"abort_run_input":        kindAction,
+	"cancel_run":             kindAction,
 	"dismiss_run_failure":    kindUpdatePartial,
 	"restore_run_failure":    kindDelete,
 	"dismiss_run_note":       kindUpdatePartial,

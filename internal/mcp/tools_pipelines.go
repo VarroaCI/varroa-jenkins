@@ -17,15 +17,15 @@ import (
 )
 
 // =============================================================================
-// Pipeline tools (16): run_pipeline, list_runs, get_run, get_run_log,
+// Pipeline tools (17): run_pipeline, list_runs, get_run, get_run_log,
 // list_job_branches, get_job_health, list_fleet_locks, release_fleet_lock,
-// proceed_run_input, abort_run_input, replay_run, restart_run,
+// proceed_run_input, abort_run_input, cancel_run, replay_run, restart_run,
 // scan_multibranch, get_tenant_cell, lint_jenkinsfile, get_pipelines_overview
 //
 // Design D1a: these tools call the same internal services the
 // pipelines HTTP handlers call (internal/api's RunPipeline, ListRuns,
 // GetRun, GetRunLog, ListJobBranches, ListFleetLocks, ReleaseFleetLock,
-// ProceedRunInput, AbortRunInput, ReplayRun, RestartRun, ScanMultibranch), so
+// ProceedRunInput, AbortRunInput, CancelRun, ReplayRun, RestartRun, ScanMultibranch), so
 // each tool authorizes and reads exactly as its HTTP counterpart does.
 // No tool here calls a controller-scoped check; the authorization table
 // lives in specs/pipelines-api.
@@ -55,6 +55,7 @@ func registerPipelinesTools(mcpServer *server.MCPServer, deps *api.Dependencies)
 	registerReleaseFleetLockTool(mcpServer, deps)
 	registerProceedRunInputTool(mcpServer, deps)
 	registerAbortRunInputTool(mcpServer, deps)
+	registerCancelRunTool(mcpServer, deps)
 	registerRunFailureTools(mcpServer, deps)
 	registerRunNoteTools(mcpServer, deps)
 	registerReplayRunTool(mcpServer, deps)
@@ -367,6 +368,47 @@ func registerAbortRunInputTool(mcpServer *server.MCPServer, deps *api.Dependenci
 		emitActivityForCluster(ctx, deps, claims, targetCluster, activity.Event{
 			Type:    "pipeline.run_input_aborted",
 			Message: fmt.Sprintf("Run %s input %s abort requested", run, input),
+		})
+		return resultJSON(map[string]any{"state": "requested"})
+	})
+}
+
+// runCancelRequestedType is the activity type cancel_run writes after the
+// BFF sends the command. The operator's command.succeeded row records the
+// outcome.
+const runCancelRequestedType = "pipeline.run_cancel_requested"
+
+// registerCancelRunTool registers cancel_run: it cancels a queued or
+// running build as the calling user, publishes one CANCEL_BUILD command,
+// and reports no outcome. It calls the service of POST /runs/{run}/cancel,
+// so the tool and the route refuse the same calls with the same text.
+func registerCancelRunTool(mcpServer *server.MCPServer, deps *api.Dependencies) {
+	cancelTool := mcp.NewTool("cancel_run",
+		mcp.WithDescription("Cancel a queued or running build, as the calling user. "+
+			"Jenkins stops a running build, and the run ends with result ABORTED. "+
+			"A build that waits at an input step stops too. A queued build leaves the Jenkins queue. "+
+			"The BFF publishes a CANCEL_BUILD command and does not wait for Jenkins. Use get_run to follow the run. "+
+			"A run that already ended gives no error here. get_run then shows the refused cancel in commandRefusal."),
+		mcp.WithString("run", mcp.Required(), mcp.Description("Run identifier of the build to cancel")),
+	)
+	addTool(mcpServer, kindAction, cancelTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		claims, toolErr := requirePipelineCaller(ctx, deps)
+		if toolErr != nil {
+			return toolErr, nil
+		}
+		run := strArg(getArgs(req), "run")
+		if run == "" {
+			return mcp.NewToolResultError("run is required"), nil
+		}
+		targetCluster, serr := api.NewServer(deps).CancelRun(ctx, claims, run)
+		if serr != nil {
+			return mcp.NewToolResultError(serr.Error()), nil
+		}
+		// One activity event records the request, on the run's own
+		// cluster, which can differ from the cluster this BFF serves.
+		emitActivityForCluster(ctx, deps, claims, targetCluster, activity.Event{
+			Type:    runCancelRequestedType,
+			Message: fmt.Sprintf("Cancel of run %s requested", run),
 		})
 		return resultJSON(map[string]any{"state": "requested"})
 	})
