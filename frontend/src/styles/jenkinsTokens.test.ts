@@ -114,14 +114,40 @@ describe("Varroa banner script", () => {
 });
 
 describe("Varroa theme stylesheet", () => {
-  it("uses only the :root, html[data-theme], body, and frame mask selectors", () => {
+  it("uses only the :root, html[data-theme], body, frame mask, and frame background selectors", () => {
     expect(selectorsOf(read(THEME))).toEqual([
       ":root",
       "html[data-theme]",
       "body",
       ".app-page-frame__mask:before",
+      ".app-page-frame__background:before",
       "body",
+      ".app-page-frame__background:before",
     ]);
+  });
+
+  it("paints the page field once on the frame background, with an opaque colour", () => {
+    const frames = rules(read(THEME)).filter((r) => r.selector === ".app-page-frame__background:before");
+    expect(frames).toHaveLength(2);
+    const base = declarations(frames[0].body);
+    expect(base.map(([property]) => property).sort()).toEqual([
+      "background-attachment",
+      "background-color",
+      "background-image",
+      "background-repeat",
+      "background-size",
+    ]);
+    expect(base).toContainEqual(["background-color", "var(--varroa-bg)"]);
+    expect(declarations(frames[1].body).map(([property]) => property)).toEqual(["background-image"]);
+  });
+
+  it("sets no border, box-shadow, or z-index on the frame background", () => {
+    const names = rules(read(THEME))
+      .filter((r) => r.selector.startsWith(".app-page-frame__background"))
+      .flatMap((r) => declarations(r.body).map(([property]) => property));
+    for (const property of ["border", "border-radius", "box-shadow", "z-index", "inset"]) {
+      expect(names, property).not.toContain(property);
+    }
   });
 
   it("clears only the background of the frame mask", () => {
