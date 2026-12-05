@@ -49,7 +49,9 @@ func (o *Ops) chooseCredential(ctx context.Context, tenant, host string) ([]Cred
 		}
 	}
 	if len(out) == 0 {
-		return nil, replyErr(forgeapi.CodeNoMatchingCredential, "no tenant credential of tenant %q lists host %q", tenant, host)
+		return nil, replyErr(forgeapi.CodeNoMatchingCredential,
+			"no usernamePassword or secretText tenant credential of tenant %q has a %s annotation that lists host %q",
+			tenant, bundle.AllowedHostsAnnotation, host)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].ID != out[j].ID {
