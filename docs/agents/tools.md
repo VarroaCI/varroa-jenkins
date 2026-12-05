@@ -87,9 +87,9 @@ it is not wired, `search` still returns the first four.
 The result also carries `clusters`, one read status for each cluster with `name`, `ok`, and `error`.
 A cluster with `ok: false` returned incomplete results.
 
-The MCP server also exposes twenty pipeline tools: `run_pipeline`, `list_runs`, `get_pipelines_overview`,
+The MCP server also exposes twenty-one pipeline tools: `run_pipeline`, `list_runs`, `get_pipelines_overview`,
 `get_run`, `get_run_log`, `list_job_branches`, `get_job_health`, `list_fleet_locks`, `release_fleet_lock`,
-`proceed_run_input`, `abort_run_input`, `dismiss_run_failure`, `restore_run_failure`, `dismiss_run_note`, `restore_run_note`, `replay_run`, `restart_run`, `scan_multibranch`, `get_tenant_cell`, and `lint_jenkinsfile`. They operate on the
+`proceed_run_input`, `abort_run_input`, `cancel_run`, `dismiss_run_failure`, `restore_run_failure`, `dismiss_run_note`, `restore_run_note`, `replay_run`, `restart_run`, `scan_multibranch`, `get_tenant_cell`, and `lint_jenkinsfile`. They operate on the
 build record store. With `tenant`, a `job` argument takes the full path, `<tenant>/<job>`, or the path below the tenant folder. For a tenant with a folder, both forms name the same job. The `lint_jenkinsfile` tool takes `tenant` and `jenkinsfile` and lints the Jenkinsfile on the tenant's cell. It checks declarative pipelines only, so a scripted Jenkinsfile answers one error that says so. It returns `valid` and the `errors` list, and it writes nothing. The propose-pipeline session calls it before it opens a pull request. It contacts the tenant's cell and does not read the build record store. The `scan_multibranch` tool starts a scan of a multibranch job or an organization folder and returns
 a `scanId` and the state `requested`. A job that is neither answers an error. Read the result with `list_job_branches`, in `lastScan`. A scan creates the jobs of new heads and starts no build. The `run_pipeline` tool starts a build and returns a
 `runId`, an `intentKey`, and the state `requested`. A refused trigger ends the run with status `COMPLETED`
@@ -110,6 +110,11 @@ The `proceed_run_input` tool answers a paused input step of a run. It takes
 The `abort_run_input` tool rejects that step, and takes `run` and `input`. An
 agent reads the run's `inputs` array with `get_run` first. Both tools answer
 that the request was sent, so the agent reads the run again for the outcome.
+
+The `cancel_run` tool takes `run` and cancels a queued or running build, as
+`POST /runs/{run}/cancel` does. It needs write access to the job, and it
+answers that the request was sent. A run that already ended gives no tool
+error. `get_run` then shows the refused cancel in `commandRefusal`.
 
 The `get_job_health` tool takes `tenant` and `job`. It returns the job's `health`, which is the
 same object the job page shows, and its `trend`, the job's finished runs newest first. Health counts

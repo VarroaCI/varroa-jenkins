@@ -371,15 +371,23 @@ func (s *Server) handleCreateRun(w http.ResponseWriter, r *http.Request) {
 
 // --- Task 4.5: POST /runs/{run}/cancel and POST /runs/{run}/rerun ---
 
-func (s *Server) handleCancelRun(w http.ResponseWriter, r *http.Request) {
+// cancelRun reads the run, authorizes it with the tenant write check on
+// the run's own TenantRef, and publishes one CANCEL_BUILD command to the
+// run's own cell. It answers a ServiceError instead of writing a
+// response, so the MCP tool and the HTTP handler share one path.
+//
+// It refuses no run status. The plugin stops only a building run or a
+// queue item that carries the run identifier, and the gateway records a
+// refused cancel on the run. A run with no build number sends zero, and
+// the plugin then searches the queue. It answers the cluster the command
+// went to, so an audit event names the run's own cluster.
+func (s *Server) cancelRun(ctx context.Context, claims *auth.Claims, runID string) (string, *ServiceError) {
 	if s.deps.RecordStore == nil {
-		s.pipelinesUnavailable(w)
-		return
+		return "", &ServiceError{Status: http.StatusServiceUnavailable, Message: "record store not configured"}
 	}
-	claims := auth.ClaimsFromContext(r.Context())
-	run, ref, ok := s.resolveRunForWrite(w, r, claims, r.PathValue("run"))
-	if !ok {
-		return
+	run, ref, serr := s.runForWrite(ctx, claims, runID)
+	if serr != nil {
+		return "", serr
 	}
 
 	var buildNumber int64
@@ -396,9 +404,23 @@ func (s *Server) handleCancelRun(w http.ResponseWriter, r *http.Request) {
 			Actor:       ActorFrom(claims),
 		},
 	}
-	if err := s.publishImperative(r.Context(), ref, cmd); err != nil {
+	if err := s.publishImperative(ctx, ref, cmd); err != nil {
 		s.deps.Logger.Error("publish cancel build", "error", err)
-		s.writeJSONError(w, http.StatusInternalServerError, "publish cancel build failed")
+		return "", &ServiceError{Status: http.StatusInternalServerError, Message: "publish cancel build failed"}
+	}
+	return ref.Cluster, nil
+}
+
+// handleCancelRun answers POST /runs/{run}/cancel. The route takes no
+// body, so the handler decodes none.
+func (s *Server) handleCancelRun(w http.ResponseWriter, r *http.Request) {
+	if s.deps.RecordStore == nil {
+		s.pipelinesUnavailable(w)
+		return
+	}
+	claims := auth.ClaimsFromContext(r.Context())
+	if _, serr := s.cancelRun(r.Context(), claims, r.PathValue("run")); serr != nil {
+		s.writeServiceError(w, serr)
 		return
 	}
 	s.writeJSON(w, http.StatusAccepted, map[string]string{"state": "requested"})
