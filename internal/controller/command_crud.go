@@ -15,10 +15,12 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/util/retry"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/bus"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 )
@@ -34,7 +36,11 @@ type CommandCRUDClient interface {
 	// and claims its spec for fieldManager. See ClientsetClient.
 	// CreateControllerSpecSSA.
 	CreateControllerSpecSSA(ctx context.Context, namespace, name string, spec map[string]any, fieldManager string) (*v1alpha1.Controller, error)
+	// GetControllerPod, DeleteControllerPod, and DeleteControllerPodUID
+	// serve the restart of HandleDeletePod (restartControllerPod).
+	GetControllerPod(ctx context.Context, namespace, name string) (*corev1.Pod, error)
 	DeleteControllerPod(ctx context.Context, namespace, name string) error
+	DeleteControllerPodUID(ctx context.Context, namespace, podName string, uid types.UID, graceSeconds int64) (bool, error)
 	// StreamPodLogs streams one container log of the named pod. HandleLogs reads it.
 	StreamPodLogs(ctx context.Context, namespace, podName string, opts corev1.PodLogOptions) (io.ReadCloser, error)
 	// SetHibernated writes status.hibernated and status.hibernatedAt from a
@@ -100,6 +106,10 @@ type CommandCRUD struct {
 	// Controllers reads Controller list pages for HandleList. The operator
 	// passes its informer cache, so a page sends no apiserver list request.
 	Controllers ListSource
+
+	// Activity publishes the pod.replaced event of a HandleDeletePod
+	// restart. A nil Activity publishes nothing.
+	Activity *activity.Publisher
 }
 
 // --- Shared helpers ---
@@ -784,11 +794,16 @@ func (c *CommandCRUD) HandleDeletePod(data []byte) []byte {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	if err := c.Client.DeleteControllerPod(ctx, req.Namespace, req.Name); err != nil {
+	e, err := restartControllerPod(ctx, c.Client, req.Namespace, req.Name, v1alpha1.ReasonRestartRequested,
+		"deleted the pod for a restart request")
+	if err != nil {
 		return c.crudReply(bus.ControllersDeleteResponse{
 			Error: fmt.Sprintf("failed to delete pod: %s", err.Error()),
 			Code:  k8sErrToCode(err),
 		})
+	}
+	if e != nil && c.Activity != nil {
+		c.Activity.Publish(*e)
 	}
 
 	return c.crudReply(bus.ControllersDeleteResponse{})

@@ -37,6 +37,14 @@ type fakeCRUDClient struct {
 	listErr              error
 	getErr               error
 
+	// pod answers GetControllerPod, and podErr fails it. deletePodCalls
+	// counts the deletes by name. podUIDDeletes records each
+	// DeleteControllerPodUID call that the pod UID admits.
+	pod            *corev1.Pod
+	podErr         error
+	deletePodCalls int
+	podUIDDeletes  []types.UID
+
 	// store mirrors applied/created Controllers into the crdstore read surface
 	// (the same object in production, where Client and Store are both the
 	// ClientsetClient). The rollback re-reads the live object through Store, so
@@ -154,11 +162,32 @@ func (f *fakeCRUDClient) mirrorController(cr *v1alpha1.Controller) {
 	crdstore.MustSeed(f.store, cr)
 }
 
+func (f *fakeCRUDClient) GetControllerPod(_ context.Context, _, _ string) (*corev1.Pod, error) {
+	if f.podErr != nil {
+		return nil, f.podErr
+	}
+	return f.pod, nil
+}
+
 func (f *fakeCRUDClient) DeleteControllerPod(_ context.Context, namespace, name string) error {
+	f.deletePodCalls++
 	if f.deletePodErr != nil {
 		return f.deletePodErr
 	}
 	return nil
+}
+
+// DeleteControllerPodUID admits the delete only while pod carries uid, the
+// way the API server honours the precondition.
+func (f *fakeCRUDClient) DeleteControllerPodUID(_ context.Context, _, _ string, uid types.UID, _ int64) (bool, error) {
+	if f.deletePodErr != nil {
+		return false, f.deletePodErr
+	}
+	if f.pod == nil || f.pod.UID != uid {
+		return false, nil
+	}
+	f.podUIDDeletes = append(f.podUIDDeletes, uid)
+	return true, nil
 }
 
 // StreamPodLogs records the call and returns logBody, or logErr when set.

@@ -104,6 +104,22 @@ func assertNoRollMessage(t *testing.T, db *sql.DB, runID uuid.UUID) {
 	}
 }
 
+// restartRow answers the operator's pod.replaced event of a restart of the
+// pod instance of cell at ts, with cause as its reason.
+func restartRow(cell, instance string, ts time.Time, cause string) activity.Event {
+	return activity.Event{
+		Timestamp:  ts,
+		Type:       "pod.replaced",
+		Source:     "operator",
+		Cluster:    testCluster,
+		Namespace:  testNamespace,
+		Controller: cell,
+		Message:    "deleted the pod for a restart request",
+		Reason:     cause,
+		Instance:   instance,
+	}
+}
+
 // assertDetail fails the test unless the run's interrupted_detail is want.
 // An empty want asserts that the payload holds no such key.
 func assertDetail(t *testing.T, db *sql.DB, runID uuid.UUID, want string) {
@@ -379,14 +395,70 @@ func TestMarkedLostIntentEndStoresTheRollOfItsPod(t *testing.T) {
 	assertDetail(t, db, runID, "MiteUnreachable")
 }
 
-// TestOtherMarksStoreNoRollCause asserts that only a cell-rolled mark reads
-// the roll. A mark with another reason stores no detail, even when a
-// cell.rolled row of the run's pod sits in the window.
+// TestCellLostMarkStoresThePodDeleteCause asserts that a cell-lost mark
+// reads the pod delete of the run's pod with the cell-rolled rule. A restart
+// of a live pod can end its run cell-lost: the confirmed test fires 30 seconds
+// after the operator's pod read, and the moved test needs the old pod silent
+// for five minutes.
+func TestCellLostMarkStoresThePodDeleteCause(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+	cases := []struct {
+		name string
+		// rows answers the activity rows for the run's cell, the run's
+		// owning instance, and the mark time.
+		rows       func(cell, instance string, mark time.Time) []activity.Event
+		wantDetail string
+	}{
+		{
+			name: "a restart of the run's pod",
+			rows: func(cell, instance string, mark time.Time) []activity.Event {
+				return []activity.Event{restartRow(cell, instance, mark.Add(-time.Minute), "RestartRequested")}
+			},
+			wantDetail: "RestartRequested",
+		},
+		{
+			name: "a cell roll of the run's pod",
+			rows: func(cell, instance string, mark time.Time) []activity.Event {
+				return []activity.Event{cellRolledRow(cell, instance, mark.Add(-time.Minute), "MiteUnreachable")}
+			},
+			wantDetail: "MiteUnreachable",
+		},
+		{
+			name: "a restart of another pod of the cell",
+			rows: func(cell, _ string, mark time.Time) []activity.Event {
+				return []activity.Event{restartRow(cell, otherPodInstance, mark.Add(-time.Minute), "RestartRequested")}
+			},
+		},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cell := "lost-" + string(rune('a'+i))
+			runID := startRunOnCell(t, pool, "manual:"+newTestUUIDv7String(), cell)
+			c := fetchRunningCandidate(t, pool, runID)
+			mark := livenessBaseline(c).Add(2 * time.Minute).UTC().Truncate(time.Microsecond)
+			for _, e := range tc.rows(cell, c.cellInstance, mark) {
+				ingestActivityEvent(t, pool, e)
+			}
+
+			if changed, err := markInterrupted(context.Background(), pool, c, ReasonCellLost, mark, ""); err != nil || !changed {
+				t.Fatalf("mark cell-lost: changed=%v err=%v, want a mark", changed, err)
+			}
+			assertDetail(t, db, runID, tc.wantDetail)
+			assertNoRollMessage(t, db, runID)
+		})
+	}
+}
+
+// TestOtherMarksStoreNoRollCause asserts that only a cell-lost or
+// cell-rolled mark reads the pod delete. A mark with another reason stores
+// no detail, even when a cell.rolled row of the run's pod sits in the window.
 func TestOtherMarksStoreNoRollCause(t *testing.T) {
 	t.Parallel()
 
 	pool, db := setupLedgerPool(t)
-	for i, reason := range []string{ReasonCellLost, ReasonTenantMoved, ReasonNoHeartbeat, ReasonResumeTimeout} {
+	for i, reason := range []string{ReasonTenantMoved, ReasonNoHeartbeat, ReasonResumeTimeout} {
 		t.Run(reason, func(t *testing.T) {
 			cell := "other-" + string(rune('a'+i))
 			runID := startRunOnCell(t, pool, "manual:"+newTestUUIDv7String(), cell)

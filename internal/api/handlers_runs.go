@@ -386,8 +386,8 @@ type runTriggerFailedPayload struct {
 
 // runInterruptedPayload reads the reason and the detail that the
 // interruption sweep writes into Run.Payload (internal/recordstore's
-// markInterrupted) when it marks a run INTERRUPTED. Only a cell-rolled mark
-// writes the detail: the condition reason of the cell roll.
+// markInterrupted) when it marks a run INTERRUPTED. A cell-rolled mark and a
+// cell-lost mark can carry the detail: the condition reason of the pod delete.
 type runInterruptedPayload struct {
 	InterruptedReason string `json:"interrupted_reason"`
 	InterruptedDetail string `json:"interrupted_detail"`

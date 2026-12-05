@@ -2245,7 +2245,7 @@ export interface RunDetail {
   logComplete?: boolean;
   /** Set only when result is INTERRUPTED. */
   interruptedReason?: string;
-  /** The reason word of the operator pod delete that removed the pod of a cell-rolled run, such as MiteUnreachable or JenkinsBootFailed. Set only when result is INTERRUPTED and the record store held the delete at the mark. */
+  /** The reason word of the operator pod delete that removed the pod of a cell-lost or cell-rolled run, such as MiteUnreachable, JenkinsBootFailed, or RestartRequested. Set only when result is INTERRUPTED and the record store held the delete at the mark. */
   interruptedDetail?: string;
   /** The error text a refused build trigger reported. Set only when result is TRIGGER_FAILED. */
   triggerError?: string;

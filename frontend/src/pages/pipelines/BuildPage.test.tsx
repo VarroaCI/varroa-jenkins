@@ -645,6 +645,15 @@ describe("BuildPage — pending and not-found states", () => {
     expect(screen.getByText("Interrupted: cell-rolled (MiteUnreachable).")).toBeInTheDocument();
   });
 
+  it("names the restart cause of a lost cell beside the interrupted reason", async () => {
+    mockGetRun.mockResolvedValue(
+      baseRun({ result: "INTERRUPTED", interruptedReason: "cell-lost", interruptedDetail: "RestartRequested" }),
+    );
+    renderPage();
+    await screen.findByText(/Build #42/);
+    expect(screen.getByText("Interrupted: cell-lost (RestartRequested).")).toBeInTheDocument();
+  });
+
   it("shows the interrupted banner's fallback text when the run carries no reason", async () => {
     mockGetRun.mockResolvedValue(baseRun({ result: "INTERRUPTED" }));
     renderPage();

@@ -900,7 +900,15 @@ func (r *BroodOperationReconciler) dispatchTarget(ctx context.Context, op *v1alp
 		// Operator-driven pod delete, same as the single-controller restart.
 		// The StatefulSet recreates the pod; the mite-owned SIGTERM drain
 		// quiets Jenkins down within the pod's termination grace.
-		return r.resourceClient.DeleteControllerPod(ctx, ns, name)
+		e, err := restartControllerPod(ctx, r.resourceClient, ns, name, v1alpha1.ReasonBroodRestart,
+			fmt.Sprintf("deleted the pod for brood operation %s/%s", op.Namespace, op.Name))
+		if err != nil {
+			return err
+		}
+		if e != nil {
+			r.publish(*e)
+		}
+		return nil
 
 	case v1alpha1.BroodVerbReconcile:
 		// Enqueue a reconcile event for the target controller.
@@ -1719,6 +1727,18 @@ func broodOperationOwnerRef(op *v1alpha1.BroodOperation) metav1.OwnerReference {
 }
 
 // --- Activity events (TASK 4.1) ---
+
+// publish sends e to eventSink when a test sets it, else to the activity
+// publisher.
+func (r *BroodOperationReconciler) publish(e activity.Event) {
+	if r.eventSink != nil {
+		r.eventSink(e)
+		return
+	}
+	if r.activityPublisher != nil {
+		r.activityPublisher.Publish(e)
+	}
+}
 
 func (r *BroodOperationReconciler) emitRunStarted(op *v1alpha1.BroodOperation) {
 	e := r.buildRunStartedEvent(op)

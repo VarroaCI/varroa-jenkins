@@ -1132,6 +1132,26 @@ const (
 	ReasonMiteImageCurrent = "MiteImageCurrent"
 )
 
+// Restart causes. The operator writes one of these words as the reason of the
+// pod.replaced activity row of a restart pod delete. The record store copies
+// the word onto an interrupted run of the deleted pod as interruptedDetail, so
+// a tenant reader reads it. Each value must stay one word.
+const (
+	// ReasonRestartRequested names a restart from the controller restart
+	// route of the API.
+	ReasonRestartRequested = "RestartRequested"
+	// ReasonRestartApproved names the restart action of a restart approval.
+	ReasonRestartApproved = "RestartApproved"
+	// ReasonForceRestartApproved names the force-restart action of a restart
+	// approval.
+	ReasonForceRestartApproved = "ForceRestartApproved"
+	// ReasonRestartRetried names the second delete of a restart whose drain
+	// passed its retry time.
+	ReasonRestartRetried = "RestartRetried"
+	// ReasonBroodRestart names the restart verb of a brood operation.
+	ReasonBroodRestart = "BroodRestart"
+)
+
 const (
 	// ReasonReconcileBlocked is the parent/namespace anchor for the
 	// ReconcileBlocked reason family. markReconcileBlocked always sets

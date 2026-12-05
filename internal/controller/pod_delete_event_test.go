@@ -54,6 +54,24 @@ func bootFailedPod(uid types.UID, revision string) *corev1.Pod {
 // CI is set, the gate of the other embedded-NATS tests.
 func captureActivity(t *testing.T, rec *Reconciler, namespace, name string) func(wait time.Duration) []activity.Event {
 	t.Helper()
+	pub, collect := capturePublisher(t, namespace, name)
+	rec.SetActivityPublisher(pub)
+	return collect
+}
+
+// captureCRUDActivity is captureActivity for the publisher of crud.
+func captureCRUDActivity(t *testing.T, crud *CommandCRUD, namespace, name string) func(wait time.Duration) []activity.Event {
+	t.Helper()
+	pub, collect := capturePublisher(t, namespace, name)
+	crud.Activity = pub
+	return collect
+}
+
+// capturePublisher starts an embedded NATS server and answers a publisher on
+// it, and a function that collects the activity events of namespace/name
+// that arrive within wait.
+func capturePublisher(t *testing.T, namespace, name string) (*activity.Publisher, func(wait time.Duration) []activity.Event) {
+	t.Helper()
 	if os.Getenv("NATS_TEST") == "" && os.Getenv("CI") == "" {
 		t.Skip("skipping NATS integration test; set NATS_TEST=1 to run")
 	}
@@ -83,9 +101,8 @@ func captureActivity(t *testing.T, rec *Reconciler, namespace, name string) func
 		t.Fatalf("subscribe: %v", err)
 	}
 	t.Cleanup(func() { _ = sub.Unsubscribe() })
-	rec.SetActivityPublisher(activity.NewPublisher(bus.DefaultCluster, conn))
 
-	return func(wait time.Duration) []activity.Event {
+	return activity.NewPublisher(bus.DefaultCluster, conn), func(wait time.Duration) []activity.Event {
 		var got []activity.Event
 		deadline := time.After(wait)
 		for {
@@ -114,9 +131,7 @@ func eventsOfType(events []activity.Event, eventType string) []activity.Event {
 // event: the operator source, the controller, the reason word, the deleted
 // pod's UID as instance, and a fixed info severity that Normalize keeps.
 func TestPodDeletedEventNamesThePod(t *testing.T) {
-	cr := &v1alpha1.Controller{ObjectMeta: metav1.ObjectMeta{Name: "cell1", Namespace: "ns"}}
-
-	e := podDeletedEvent("pod.replaced", cr, "deleted the pod", v1alpha1.ReasonJenkinsBootFailed, "pod-uid-1")
+	e := podDeletedEvent("pod.replaced", "ns", "cell1", "deleted the pod", v1alpha1.ReasonJenkinsBootFailed, "pod-uid-1")
 	e.Normalize()
 
 	if e.Type != "pod.replaced" || e.Source != "operator" || e.Controller != "cell1" || e.Namespace != "ns" {

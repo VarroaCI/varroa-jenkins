@@ -71,20 +71,31 @@ activity feed. The reason names the signal that decided. A completion webhook al
 | `start-lost` | no start event arrived 75 minutes after the start mark |
 | `heartbeat-lost` | the running build was silent for 60 minutes |
 
-A `cell-rolled` mark can also name the cause of the pod change. Two operator pod deletes write an
-activity row that names the deleted pod:
+A `cell-lost` or `cell-rolled` mark can also name the cause of the pod change. Each pod delete
+that the operator makes writes an activity row that names the deleted pod:
 
 | Activity row | Written when | Cause |
 |---|---|---|
 | `cell.rolled` | the cell readiness rule deletes the pod | `MiteUnreachable` or `NotProvisioned` |
 | `pod.replaced` | the operator deletes a boot-failed pod that lags the StatefulSet revision | `JenkinsBootFailed` |
+| `pod.replaced` | a restart from the controller page or `POST /controllers/{namespace}/{name}/restart` | `RestartRequested` |
+| `pod.replaced` | a `restart` approval | `RestartApproved` |
+| `pod.replaced` | a `force-restart` approval | `ForceRestartApproved` |
+| `pod.replaced` | the operator deletes the pod again after the restart drain passes its retry time | `RestartRetried` |
+| `pod.replaced` | a brood operation with the verb `restart` | `BroodRestart` |
 
-At the mark, the recorder reads the row of the pod that held the build. A delete of another pod of
+A restart can end its build as `cell-lost` or as `cell-rolled`, so both marks read the cause. At
+the mark, the recorder reads the row of the pod that held the build. A delete of another pod of
 the cell names nothing, also inside the same window. The recorder keeps the row's cause word, and
-never the row's message. The build page, `GET /runs/{run}`, and the `get_run` tool show it as
-`interruptedDetail`. A restart, a plugin or version roll, a node loss, or a manual delete names no
-cause. A row that reaches the record store after the mark adds nothing. A read that fails or takes
-more than two seconds adds nothing, and the mark still ends the build.
+never the row's message. The build page,
+`GET /runs/{run}`, and the `get_run` tool show it as `interruptedDetail`. A row that reaches the
+record store after the mark adds nothing. A read that fails or takes more than two seconds adds
+nothing, and the mark still ends the build.
+
+The operator writes no row when it does not delete the pod itself. A plugin roll, a version roll,
+and each other pod template change name no cause: the StatefulSet controller deletes the pod. A
+node loss, an eviction, and a manual delete name no cause either. A node loss names
+`MiteUnreachable` only when the cell readiness rule deletes the pod before Kubernetes does.
 
 A `cell-lost` mark sends no cancel command: the pod is gone. A
 fleet lock the lost run held is released on the same schedule. A pod read that proved its owner
