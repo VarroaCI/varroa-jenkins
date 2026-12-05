@@ -26,7 +26,8 @@ and namespace at 768 px and narrower.
 The Varroa theme gives Jenkins the Varroa colors and fonts. It also adds
 the honeycomb pattern to the page field. The pattern fades out behind the
 content, and it shows at the edges of the page, including the header area. On
-a narrow screen it shows only at the bottom. It does not change
+Jenkins 2.588 the pattern also shows inside the page frame, behind the
+cards. On a narrow screen it shows only at the bottom. It does not change
 the page layout. The Varroa plugin owns the setting. Every controller
 loads that plugin, so the theme needs no other plugin. The key needs this
 plugin release or a later one. An older plugin reports it as an unknown

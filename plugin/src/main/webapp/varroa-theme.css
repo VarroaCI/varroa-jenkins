@@ -2,8 +2,9 @@
    unclassified.varroaTheme.enabled is true. Values come from varroa-tokens.css.
    Contract: the root rule sets only Jenkins custom properties and color-scheme.
    The body rule sets only the page field pattern. The frame mask rule clears
-   only its background. Use no other selector, no hex literal, and no important
-   flag. */
+   only its background. The frame background rule sets only the page field
+   pattern and its colour, on the frame's own background pseudo-element. Use no
+   other selector, no hex literal, and no important flag. */
 :root, html[data-theme] {
   color-scheme: var(--varroa-color-scheme);
   --font-family-sans: var(--varroa-sans);
@@ -64,10 +65,28 @@ body {
   background: none;
 }
 
+/* Jenkins 2.588 new layout: .app-page-frame__background:before paints the card
+   surface over body. That surface hides the lattice inside the frame. This rule
+   paints the page field on that pseudo-element instead. The colour is the page
+   background, and it is opaque. Body's lattice stays under the frame and does
+   not paint twice. Fixed attachment keeps the tile aligned with body. The
+   classic layout has no such element. This rule is inert there. */
+.app-page-frame__background:before {
+  background-color: var(--varroa-bg);
+  background-image: radial-gradient(ellipse 60% 70% at 55% 45%, var(--varroa-bg) 55%, transparent 90%), var(--varroa-lattice-image);
+  background-repeat: repeat;
+  background-size: auto, 72px 41.5692px;
+  background-attachment: fixed;
+}
+
 /* Narrow viewports: a linear fade holds the page background to 80% of the height,
    so the lattice shows only at the bottom edge and never above the content. */
 @media (max-width: 720px) {
   body {
+    background-image: linear-gradient(to bottom, var(--varroa-bg) 80%, transparent 100%), var(--varroa-lattice-image);
+  }
+
+  .app-page-frame__background:before {
     background-image: linear-gradient(to bottom, var(--varroa-bg) 80%, transparent 100%), var(--varroa-lattice-image);
   }
 }
