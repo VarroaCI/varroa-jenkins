@@ -172,12 +172,25 @@
 }
 
 @media (max-width: 639.98px) {
-  .row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0.35rem;
-    padding: 0.6rem 0;
+  /*
+   * A stacked row wraps its cells in two lines: the run cell, then the other cells side by side.
+   * The glyph and the kebab sit in the left and right corners of the first line.
+   * RunTable.module.css sets .table tr to a grid. This selector outranks it in any load order.
+   */
+  table tr.row {
+    --indent: 0px;
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.3rem 0.75rem;
+    padding: 0.6rem 0 0.6rem calc(var(--indent) + 2rem);
     border-bottom: 1px solid var(--border);
+  }
+
+  /* A run that a fold row holds indents the whole row, glyph included. */
+  table tr.row.nested {
+    --indent: 1rem;
   }
 
   /* The bundle can load tables.module.css after this file. This selector outranks .dataTable td in any order. */
@@ -186,10 +199,93 @@
     padding: 0;
     border: 0;
     min-width: 0;
+    overflow-wrap: anywhere;
   }
 
   /* A stacked row shows no empty cell. An empty cell holds no child node. */
   tr.row > td:empty {
     display: none;
+  }
+
+  tr.row > td.statusCell {
+    position: absolute;
+    top: 0.5rem;
+    left: var(--indent);
+    width: auto;
+  }
+
+  /* The run cell fills the first line, so the other cells start the second line. */
+  tr.row > td.runCell {
+    flex: 1 1 100%;
+    padding-left: 0;
+  }
+
+  /* A row with a kebab keeps room for it at the right of the run cell. */
+  tr.row.hasMenu > td.runCell {
+    padding-right: 3rem;
+  }
+
+  /* The second line starts with Started and Duration, so the two values always share a line. */
+  tr.row > td.tenantCell,
+  tr.row > td.actorCell,
+  tr.row > td.branchCell {
+    order: 1;
+  }
+
+  /* The run line names the tenant. A stacked row shows only the cluster chip of the tenant cell. */
+  .tenantName {
+    display: none;
+  }
+
+  tr.row > td.tenantOnly {
+    display: none;
+  }
+
+  /* The run line of a run row names the actor. */
+  tr.row > td.actorInLine {
+    display: none;
+  }
+
+  .tenantCell .chip {
+    margin-left: 0;
+    white-space: normal;
+  }
+
+  /*
+   * The run table sizes to the min-content width of its rows. Only overflow-wrap: anywhere lowers that width,
+   * so a long word wraps and the table does not scroll sideways.
+   */
+  .title,
+  .second,
+  .foldToggle,
+  .chip {
+    overflow-wrap: anywhere;
+  }
+
+  .chip {
+    max-width: 100%;
+  }
+
+  /* The kebab takes its place from the row, not from the Duration cell. */
+  tr.row > td.durationCell {
+    position: static;
+  }
+
+  .kebabWrap {
+    position: absolute;
+    top: 0.5rem;
+    right: 0;
+    margin-left: 0;
+  }
+
+  .kebab {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+
+  .menuItem {
+    display: flex;
+    align-items: center;
+    min-height: 2.75rem;
   }
 }

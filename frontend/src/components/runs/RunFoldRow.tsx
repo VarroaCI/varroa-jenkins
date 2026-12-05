@@ -3,6 +3,7 @@ import { age } from "../activityTimeline.util";
 import { foldSecondLine, foldTitle } from "./runFold";
 import { runActorText, runTiming } from "./runRowText";
 import { RunGlyphMark } from "./RunGlyphMark";
+import { RunTenantCell } from "./RunRow";
 import styles from "./RunRow.module.css";
 
 export interface RunFoldRowProps {
@@ -37,12 +38,7 @@ export function RunFoldRow({ runs, now, localCluster, expanded, onToggle }: RunF
         </button>
         <div className={styles.second}>{foldSecondLine(runs)}</div>
       </td>
-      <td className={styles.tenantCell}>
-        <span className={styles.tenantName}>{newest.tenant}</span>
-        {localCluster !== undefined && newest.cluster !== localCluster && (
-          <span className={styles.chip}>{newest.cluster}</span>
-        )}
-      </td>
+      <RunTenantCell run={newest} localCluster={localCluster} />
       <td className={styles.actorCell}>{runActorText(newest) ?? ""}</td>
       <td className={styles.branchCell}>{newest.branch ? <span className={styles.chip}>{newest.branch}</span> : null}</td>
       <td className={styles.startedCell}>{age(started, { now })}</td>
