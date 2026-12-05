@@ -78,8 +78,8 @@ that the operator makes writes an activity row that names the deleted pod:
 |---|---|---|
 | `cell.rolled` | the cell readiness rule deletes the pod | `MiteUnreachable` or `NotProvisioned` |
 | `pod.replaced` | the operator deletes a boot-failed pod that lags the StatefulSet revision | `JenkinsBootFailed` |
-| `pod.replaced` | a restart from the controller page or `POST /controllers/{namespace}/{name}/restart` | `RestartRequested` |
-| `pod.replaced` | a `restart` approval | `RestartApproved` |
+| `pod.replaced` | a restart from the controller page, `POST /controllers/{namespace}/{name}/restart`, or `restart_controller` with no pending restart | `RestartRequested` |
+| `pod.replaced` | a `restart` approval, also from `restart_controller` with a pending restart | `RestartApproved` |
 | `pod.replaced` | a `force-restart` approval | `ForceRestartApproved` |
 | `pod.replaced` | the operator deletes the pod again after the restart drain passes its retry time | `RestartRetried` |
 | `pod.replaced` | a brood operation with the verb `restart` | `BroodRestart` |

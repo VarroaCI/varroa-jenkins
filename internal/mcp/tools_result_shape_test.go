@@ -55,6 +55,17 @@ func (r *recordingBrood) Update(_ context.Context, _ string, ns, name string, pa
 // it the embedded nil api.Brood interface nil-panics.
 func (r *recordingBrood) Delete(_ context.Context, _, _, _ string) error { return nil }
 
+// Get answers a controller with no pending restart, so restart_controller
+// takes its pod delete path in tests.
+func (r *recordingBrood) Get(_ context.Context, _, ns, name string) (*v1alpha1.Controller, error) {
+	cr := &v1alpha1.Controller{}
+	cr.Namespace, cr.Name = ns, name
+	return cr, nil
+}
+
+// DeletePod lets restart_controller run through the brood path in tests.
+func (r *recordingBrood) DeletePod(_ context.Context, _, _, _ string) error { return nil }
+
 func broodHandler(b api.Brood) *stubHandlerDeps {
 	stub := newGuardStub()
 	stub.namespaces["team-a"] = true
