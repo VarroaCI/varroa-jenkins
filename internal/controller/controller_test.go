@@ -4296,6 +4296,8 @@ func TestIssueSafeRestartDeletesPod(t *testing.T) {
 	rec := newTestReconcilerWithTokenSigner(client)
 	rec.miteTransport = &captureTransport{}
 
+	client.controllerPod = &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "test-0", Namespace: "ns", UID: "pod-uid-1"}}
+
 	cr := &v1alpha1.Controller{
 		ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "ns", UID: testUID},
 		Status:     v1alpha1.ControllerStatus{Phase: v1alpha1.ControllerPhaseConnected},
@@ -4303,8 +4305,9 @@ func TestIssueSafeRestartDeletesPod(t *testing.T) {
 	if err := rec.issueSafeRestart(context.Background(), cr, 30); err != nil {
 		t.Fatalf("issueSafeRestart: %v", err)
 	}
-	if client.deleteControllerPodCalls != 1 {
-		t.Errorf("expected exactly 1 DeleteControllerPod call from issueSafeRestart, got %d", client.deleteControllerPodCalls)
+	if len(client.podUIDDeletes) != 1 || client.podUIDDeletes[0].uid != "pod-uid-1" || client.deleteControllerPodCalls != 0 {
+		t.Errorf("UID deletes = %+v, deletes by name = %d, want exactly one UID delete of pod-uid-1 from issueSafeRestart",
+			client.podUIDDeletes, client.deleteControllerPodCalls)
 	}
 }
 

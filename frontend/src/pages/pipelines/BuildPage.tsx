@@ -106,8 +106,8 @@ const COLD_LOAD_TIMEOUT_MS = 30_000;
 const EMPTY_STAGES: RunStage[] = [];
 
 // interruptedText is the first sentence of the interrupted banner. A
-// cell-rolled run can carry the condition reason of the roll, which follows
-// the reason in parentheses.
+// cell-lost or cell-rolled run can carry the cause word of the pod delete,
+// which follows the reason in parentheses.
 function interruptedText(run: RunDetail): string {
   if (!run.interruptedReason) return "Interrupted: reason not available.";
   const detail = run.interruptedDetail ? ` (${run.interruptedDetail})` : "";

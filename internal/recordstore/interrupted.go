@@ -435,10 +435,11 @@ func markInterruptedAndPublish(ctx context.Context, pool *pgxpool.Pool, activity
 // (applyRunStage). The owner's run.completed ends the row again with the
 // real result (endStagesAtCompletion).
 //
-// A cell-rolled mark also writes the payload key interrupted_detail when
-// readCellRollCause finds the roll. Every mark removes a stored detail
-// first, so the key always belongs to the stored reason. A failed or slow
-// read stores no detail and never stops the mark.
+// A cell-lost or cell-rolled mark also writes the payload key
+// interrupted_detail when readCellRollCause finds the pod delete
+// (readsPodDeleteCause). Every mark removes a stored detail first, so the
+// key always belongs to the stored reason. A failed or slow read stores no
+// detail and never stops the mark.
 //
 // Every mark finalizes the run's log summary, because the run's cell sends
 // no more chunks. The stored field log_summary.finalized decides first, at
@@ -458,7 +459,7 @@ func markInterruptedAndPublish(ctx context.Context, pool *pgxpool.Pool, activity
 func markInterruptedTx(ctx context.Context, tx pgx.Tx, run runInterruptCandidate, reason string, now time.Time,
 	dashboardURL string, facts storedLogFacts, out *activityOutbox) (bool, error) {
 	detail := ""
-	if reason == ReasonCellRolled {
+	if readsPodDeleteCause(reason) {
 		var err error
 		if detail, err = readCellRollCause(ctx, tx, run, now, cellRollCauseReadTimeout, slog.Default()); err != nil {
 			return false, err
@@ -582,12 +583,22 @@ func interruptedActivityMessage(run runInterruptCandidate, reason string) string
 	return fmt.Sprintf("%s was interrupted (%s)", run.jobPath, reason)
 }
 
+// readsPodDeleteCause reports whether a mark with reason reads the cause of
+// the operator pod delete that removed the run's pod. A cell-lost mark rests
+// on a pod read that found the pod gone. A cell-rolled mark rests on a pod
+// change of the same cell. Each other reason ends a run whose pod can still
+// run, or whose loss no pod delete explains.
+func readsPodDeleteCause(reason string) bool {
+	return reason == ReasonCellLost || reason == ReasonCellRolled
+}
+
 // rollCauseActivityTypes are the activity types of the operator pod deletes
 // that name a cause. The operator writes cell.rolled when its cell readiness
 // rule deletes a cell pod, with the reason MiteUnreachable or
 // NotProvisioned. It writes pod.replaced when it deletes a boot-failed pod
-// that lags the StatefulSet revision, with the reason JenkinsBootFailed. Each
-// row names the deleted pod in its instance field.
+// that lags the StatefulSet revision, with the reason JenkinsBootFailed, and
+// when a restart deletes the pod, with a restart cause such as
+// RestartRequested. Each row names the deleted pod in its instance field.
 var rollCauseActivityTypes = []string{"cell.rolled", "pod.replaced"}
 
 // cellRollCauseShape admits one condition reason word, such as
@@ -596,9 +607,10 @@ var rollCauseActivityTypes = []string{"cell.rolled", "pod.replaced"}
 // raw presence read error, and the operator can change its text.
 var cellRollCauseShape = regexp.MustCompile(`^[A-Z][A-Za-z0-9]{0,63}$`)
 
-// cellRollCauseReadTimeout bounds the pod delete read of a cell-rolled
-// mark. The detail is not needed to end the run, so a slow activity table
-// must not hold the mark or the locks that its transaction already holds.
+// cellRollCauseReadTimeout bounds the pod delete read of a cell-lost or
+// cell-rolled mark. The detail is not needed to end the run, so a slow
+// activity table must not hold the mark or the locks that its transaction
+// already holds.
 const cellRollCauseReadTimeout = 2 * time.Second
 
 // readCellRollCause answers the reason word of the operator pod delete that

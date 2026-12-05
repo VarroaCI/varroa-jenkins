@@ -71,6 +71,19 @@ func (f *fakeBroodClient) DeleteControllerPod(_ context.Context, namespace, name
 	return nil
 }
 
+// DeleteControllerPodUID records the delete as "namespace/podName" when a
+// seeded pod of that name carries uid, the way the API server honours the
+// precondition.
+func (f *fakeBroodClient) DeleteControllerPodUID(_ context.Context, namespace, podName string, uid types.UID, _ int64) (bool, error) {
+	for key, pod := range f.pods {
+		if pod != nil && pod.Name == podName && pod.UID == uid && strings.HasPrefix(key, namespace+"/") {
+			f.deletePodCalls = append(f.deletePodCalls, namespace+"/"+podName)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (f *fakeBroodClient) ListPodPhases(_ context.Context, _ string) (map[types.UID]corev1.PodPhase, error) {
 	return nil, nil
 }
@@ -393,6 +406,11 @@ func TestBrood4_DispatchWriteBeforeSend(t *testing.T) {
 		{Namespace: "team-ns", Name: "ctrl-a", Wave: 0, State: v1alpha1.BroodTargetStatePending},
 	}
 	rec, fc, cl := newBORec(t, op, ctrl)
+	fc.pods = map[string]*corev1.Pod{"team-ns/ctrl-a": {ObjectMeta: metav1.ObjectMeta{
+		Name: "ctrl-a-0", Namespace: "team-ns", UID: "pod-uid-a",
+	}}}
+	var events []activity.Event
+	rec.eventSink = func(e activity.Event) { events = append(events, e) }
 	rec.Reconcile(context.Background(), reconcile.Request{NamespacedName: types.NamespacedName{Name: "wbs", Namespace: "team-ns"}})
 	var got v1alpha1.BroodOperation
 	cl.Get(context.Background(), types.NamespacedName{Name: "wbs", Namespace: "team-ns"}, &got)
@@ -402,8 +420,18 @@ func TestBrood4_DispatchWriteBeforeSend(t *testing.T) {
 	if got.Status.Targets[0].State != v1alpha1.BroodTargetStateDispatched {
 		t.Errorf("expected Dispatched, got %s", got.Status.Targets[0].State)
 	}
-	if len(fc.deletePodCalls) != 1 || fc.deletePodCalls[0] != "team-ns/ctrl-a" {
-		t.Fatalf("expected one pod delete for team-ns/ctrl-a, got %v", fc.deletePodCalls)
+	if len(fc.deletePodCalls) != 1 || fc.deletePodCalls[0] != "team-ns/ctrl-a-0" {
+		t.Fatalf("expected one pod delete for team-ns/ctrl-a-0, got %v", fc.deletePodCalls)
+	}
+	var replaced []activity.Event
+	for _, e := range events {
+		if e.Type == "pod.replaced" {
+			replaced = append(replaced, e)
+		}
+	}
+	if len(replaced) != 1 || replaced[0].Reason != v1alpha1.ReasonBroodRestart || replaced[0].Instance != "pod-uid-a" ||
+		replaced[0].Controller != "ctrl-a" || replaced[0].Namespace != "team-ns" {
+		t.Fatalf("pod.replaced events = %+v, want one for team-ns/ctrl-a with BroodRestart and instance pod-uid-a", replaced)
 	}
 }
 

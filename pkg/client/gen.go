@@ -4815,7 +4815,7 @@ type ComponentsSchemasRunDetail struct {
 	// Inputs The input steps the run waits on, read from the run's stored inputs column. This field is absent until a run.input event arrives, and absent for a run that holds no pending input.
 	Inputs *[]ComponentsSchemasRunInput `json:"inputs,omitempty"`
 
-	// InterruptedDetail The reason word of the operator pod delete that removed the pod of a cell-rolled run: MiteUnreachable or NotProvisioned for a cell roll, JenkinsBootFailed for a replaced boot-failed pod. Set only when result is INTERRUPTED and the record store held the delete at the mark.
+	// InterruptedDetail The reason word of the operator pod delete that removed the pod of a cell-lost or cell-rolled run: MiteUnreachable or NotProvisioned for a cell roll, JenkinsBootFailed for a replaced boot-failed pod, and RestartRequested, RestartApproved, ForceRestartApproved, RestartRetried, or BroodRestart for a restart. Set only when result is INTERRUPTED and the record store held the delete at the mark.
 	InterruptedDetail *string `json:"interruptedDetail,omitempty"`
 
 	// InterruptedReason Set only when result is INTERRUPTED.

@@ -8,6 +8,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
@@ -52,8 +53,14 @@ func (s *stubCommandCRUDClient) ApplyControllerSpecSSAIfExists(_ context.Context
 func (s *stubCommandCRUDClient) CreateControllerSpecSSA(_ context.Context, _, _ string, _ map[string]any, _ string) (*v1alpha1.Controller, error) {
 	return nil, errors.New("unimplemented")
 }
+func (s *stubCommandCRUDClient) GetControllerPod(_ context.Context, _, _ string) (*corev1.Pod, error) {
+	return nil, errors.New("unimplemented")
+}
 func (s *stubCommandCRUDClient) DeleteControllerPod(_ context.Context, _, _ string) error {
 	return errors.New("unimplemented")
+}
+func (s *stubCommandCRUDClient) DeleteControllerPodUID(_ context.Context, _, _ string, _ types.UID, _ int64) (bool, error) {
+	return false, errors.New("unimplemented")
 }
 func (s *stubCommandCRUDClient) StreamPodLogs(_ context.Context, _, _ string, _ corev1.PodLogOptions) (io.ReadCloser, error) {
 	return nil, errors.New("unimplemented")

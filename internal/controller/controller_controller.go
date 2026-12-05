@@ -2203,7 +2203,8 @@ func (r *Reconciler) ApproveRestart(ctx context.Context, cluster, namespace, nam
 	// force-restart: immediate restart, no drain, clear any backoff state.
 	if action == "force-restart" {
 		cmdID := fmt.Sprintf("%d", time.Now().UnixNano())
-		if err := r.client.DeleteControllerPod(ctx, namespace, name); err != nil {
+		if err := r.restartPod(ctx, cr, v1alpha1.ReasonForceRestartApproved,
+			"deleted the pod for an approved force restart"); err != nil {
 			return fmt.Errorf("force-restart via pod delete: %w", err)
 		}
 		logger.Info("force-restart issued", "commandId", cmdID)
@@ -2316,7 +2317,8 @@ func (r *Reconciler) ApproveRestart(ctx context.Context, cluster, namespace, nam
 	var restartAt time.Time
 	if action == "restart" {
 		var err error
-		if restartCmdID, restartAt, err = r.deletePodForSafeRestart(ctx, namespace, name); err != nil {
+		if restartCmdID, restartAt, err = r.deletePodForSafeRestart(ctx, cr, v1alpha1.ReasonRestartApproved,
+			"deleted the pod for an approved restart"); err != nil {
 			return fmt.Errorf("issue safe-restart: %w", err)
 		}
 		logger.Info("restart requested, desired state pushed with idle gating + safe-restart")
@@ -2419,11 +2421,12 @@ func (r *Reconciler) checkPendingContent(ctx context.Context, cr *v1alpha1.Contr
 	return nil
 }
 
-// issueSafeRestart generates a command ID, sends a SAFE_RESTART imperative
-// with a deadline covering drain+restart, and sets RestartDrain for backoff
-// tracking. This is the single owner of CommandID+cooldown bookkeeping.
+// issueSafeRestart deletes the controller pod again for a restart whose drain
+// passed its retry time, and sets RestartDrain for backoff tracking. This is
+// the single owner of CommandID+cooldown bookkeeping.
 func (r *Reconciler) issueSafeRestart(ctx context.Context, cr *v1alpha1.Controller, drainTimeoutSec int64) error {
-	cmdID, now, err := r.deletePodForSafeRestart(ctx, cr.Namespace, cr.Name)
+	cmdID, now, err := r.deletePodForSafeRestart(ctx, cr, v1alpha1.ReasonRestartRetried,
+		"deleted the pod again: the restart drain passed its retry time")
 	if err != nil {
 		return err
 	}
@@ -2431,12 +2434,13 @@ func (r *Reconciler) issueSafeRestart(ctx context.Context, cr *v1alpha1.Controll
 	return nil
 }
 
-// deletePodForSafeRestart deletes the controller pod and returns the command
+// deletePodForSafeRestart deletes the controller pod through restartPod,
+// with cause as the reason of its pod.replaced event, and returns the command
 // ID and the time of the restart.
-func (r *Reconciler) deletePodForSafeRestart(ctx context.Context, namespace, name string) (string, time.Time, error) {
+func (r *Reconciler) deletePodForSafeRestart(ctx context.Context, cr *v1alpha1.Controller, cause, message string) (string, time.Time, error) {
 	now := time.Now()
 	cmdID := fmt.Sprintf("%d", now.UnixNano())
-	if err := r.client.DeleteControllerPod(ctx, namespace, name); err != nil {
+	if err := r.restartPod(ctx, cr, cause, message); err != nil {
 		return "", time.Time{}, fmt.Errorf("restart via pod delete: %w", err)
 	}
 	return cmdID, now, nil
@@ -5292,7 +5296,7 @@ func (r *Reconciler) replaceStaleBootFailedPod(ctx context.Context, cr *v1alpha1
 	}
 	r.Logger.Info("deleted boot-failed pod that lags the statefulset revision",
 		"controller", cr.Namespace+"/"+cr.Name, "uid", pod.UID, "podRevision", podRevision, "updateRevision", rollout.UpdateRevision)
-	r.emitPodDeletedEvent("pod.replaced", cr,
+	r.emitPodDeletedEvent(podReplacedEventType, cr,
 		"deleted the boot-failed pod so the StatefulSet can roll the new revision",
 		v1alpha1.ReasonJenkinsBootFailed, string(pod.UID))
 }
@@ -7432,23 +7436,24 @@ func (r *Reconciler) emitPodDeletedEvent(eventType string, cr *v1alpha1.Controll
 	if r.activityPublisher == nil {
 		return
 	}
-	r.activityPublisher.Publish(podDeletedEvent(eventType, cr, message, reason, instance))
+	r.activityPublisher.Publish(podDeletedEvent(eventType, cr.Namespace, cr.Name, message, reason, instance))
 }
 
 // podDeletedEvent builds the operator activity event of a pod delete that the
-// operator made. instance is the metadata.uid of the deleted pod. The record
-// store matches it with the owning instance of an interrupted run, and copies
-// reason onto that run as the cause of its end. reason must therefore be one
-// condition reason word, never free text: a tenant reader reads the run. The
-// severity is fixed, so Normalize never reads a word such as
-// JenkinsBootFailed as an error token.
-func podDeletedEvent(eventType string, cr *v1alpha1.Controller, message, reason, instance string) activity.Event {
+// operator made to the Jenkins pod of the controller namespace/name. instance
+// is the metadata.uid of the deleted pod. The record store matches it with
+// the owning instance of an interrupted run, and copies reason onto that run
+// as the cause of its end. reason must therefore be one condition reason
+// word, never free text: a tenant reader reads the run. The severity is
+// fixed, so Normalize never reads a word such as JenkinsBootFailed as an
+// error token.
+func podDeletedEvent(eventType, namespace, name, message, reason, instance string) activity.Event {
 	return activity.Event{
 		Type:       eventType,
 		Source:     "operator",
 		Severity:   "info",
-		Controller: cr.Name,
-		Namespace:  cr.Namespace,
+		Controller: name,
+		Namespace:  namespace,
 		Message:    message,
 		Reason:     reason,
 		Instance:   instance,
