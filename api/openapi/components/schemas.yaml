@@ -3167,7 +3167,6 @@ SearchResult:
     type:
       type: string
       enum: [controller, namespace, group, catalogitem, job, run, activity]
-      x-enum-varnames: [ComponentsSchemasSearchResultTypeController, ComponentsSchemasSearchResultTypeNamespace, ComponentsSchemasSearchResultTypeGroup, ComponentsSchemasSearchResultTypeCatalogitem, ComponentsSchemasSearchResultTypeJob, ComponentsSchemasSearchResultTypeRun, ComponentsSchemasSearchResultTypeActivity]
       description: >-
         controller, namespace, group, and catalogitem come from a live
         Kubernetes read; job, run, and activity come from the record store

@@ -288,9 +288,9 @@ func (s *logLineSeen) first(key string) bool {
 }
 
 // printLogEntry decodes an SSE frame as a LogEntry and prints it.
-// Uses the generated ComponentsSchemasLogEntry type from pkg/client.
+// Uses the generated LogEntry type from pkg/client.
 func printLogEntry(e stream.Event, seen *logLineSeen) error {
-	var entry client.ComponentsSchemasLogEntry
+	var entry client.LogEntry
 	if err := json.Unmarshal(e.Data, &entry); err != nil {
 		_, _ = fmt.Fprintln(os.Stdout, string(e.Data))
 		return nil //nolint:nilerr

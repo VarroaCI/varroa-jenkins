@@ -179,7 +179,7 @@ func listControllers(cmd *cobra.Command, c *client.ClientWithResponses, format s
 	return nil
 }
 
-func controllerListTable(items []client.ComponentsSchemasControllerSummary, wide bool) ([]string, [][]string) {
+func controllerListTable(items []client.ControllerSummary, wide bool) ([]string, [][]string) {
 	headers := []string{"CLUSTER", "NAMESPACE", "NAME", "PHASE", "VERSION", "MITE", "HEALTH"}
 	if wide {
 		headers = append(headers, "ENDPOINT", "BUNDLE", "ROUTING", "JENKINS-VERSION")
@@ -212,7 +212,7 @@ func controllerListTable(items []client.ComponentsSchemasControllerSummary, wide
 // composedBundleRef is not "no bundle": the controller runs the built-in
 // starter, and printing "-" told operators their zero-config controllers were
 // unconfigured.
-func effectiveBundleLabel(eff *client.ComponentsSchemasEffectiveBundle, ref *client.ComponentsSchemasComposedBundleRef) string {
+func effectiveBundleLabel(eff *client.ComponentsSchemasEffectiveBundle, ref *client.ComposedBundleRef) string {
 	if eff != nil {
 		if eff.BuiltIn {
 			return eff.Namespace + "/" + eff.Name + " (built-in)"
@@ -309,7 +309,7 @@ func getSingleController(cmd *cobra.Command, c *client.ClientWithResponses, arg,
 	return nil
 }
 
-func controllerDetailTable(d client.ComponentsSchemasControllerDetail, wide bool) ([]string, [][]string) {
+func controllerDetailTable(d client.ControllerDetail, wide bool) ([]string, [][]string) {
 	headers := []string{"CLUSTER", "NAMESPACE", "NAME", "PHASE", "VERSION", "MITE", "HEALTH"}
 	if wide {
 		headers = append(headers, "ENDPOINT", "BUNDLE", "ROUTING", "JENKINS-VERSION")
@@ -382,13 +382,13 @@ func runDescribeController(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func describeIdentity(d client.ComponentsSchemasControllerDetail) {
+func describeIdentity(d client.ControllerDetail) {
 	_, _ = fmt.Fprintf(os.Stdout, "Name:\t%s\n", d.Name)
 	_, _ = fmt.Fprintf(os.Stdout, "Namespace:\t%s\n", d.Namespace)
 	_, _ = fmt.Fprintf(os.Stdout, "Cluster:\t%s\n", d.Cluster)
 }
 
-func describePhase(d client.ComponentsSchemasControllerDetail) {
+func describePhase(d client.ControllerDetail) {
 	_, _ = fmt.Fprintf(os.Stdout, "Phase:\t%s\n", d.Phase)
 	if d.PowerState != nil {
 		_, _ = fmt.Fprintf(os.Stdout, "Power State:\t%s\n", *d.PowerState)
@@ -401,16 +401,16 @@ func describePhase(d client.ComponentsSchemasControllerDetail) {
 	}
 }
 
-func describeVersion(d client.ComponentsSchemasControllerDetail) {
+func describeVersion(d client.ControllerDetail) {
 	_, _ = fmt.Fprintf(os.Stdout, "Version:\t%s\n", d.Version)
 }
 
-func describeEndpointRouting(d client.ComponentsSchemasControllerDetail) {
+func describeEndpointRouting(d client.ControllerDetail) {
 	_, _ = fmt.Fprintf(os.Stdout, "Endpoint:\t%s\n", d.Endpoint)
 	_, _ = fmt.Fprintf(os.Stdout, "Routing Mode:\t%s\n", d.RoutingMode)
 }
 
-func describeBundle(d client.ComponentsSchemasControllerDetail) {
+func describeBundle(d client.ControllerDetail) {
 	// Unconditional: a zero-config controller has an effective bundle and real
 	// hashes. Gating the whole block on a non-nil spec ref hid both.
 	_, _ = fmt.Fprintf(os.Stdout, "Bundle:\t%s\n",
@@ -426,14 +426,14 @@ func describeBundle(d client.ComponentsSchemasControllerDetail) {
 	}
 }
 
-func describeReconciliation(d client.ComponentsSchemasControllerDetail) {
+func describeReconciliation(d client.ControllerDetail) {
 	if d.ReconciliationPolicy != nil {
 		_, _ = fmt.Fprintf(os.Stdout, "Reconciliation Policy:\n")
 		// Print sub-fields
 	}
 }
 
-func describePending(d client.ComponentsSchemasControllerDetail) {
+func describePending(d client.ControllerDetail) {
 	if d.PendingRestart != nil {
 		_, _ = fmt.Fprintf(os.Stdout, "Pending Restart:\ttrue\n")
 	}
@@ -445,7 +445,7 @@ func describePending(d client.ComponentsSchemasControllerDetail) {
 	}
 }
 
-func describeMite(d client.ComponentsSchemasControllerDetail) {
+func describeMite(d client.ControllerDetail) {
 	_, _ = fmt.Fprintf(os.Stdout, "Mite Connected:\t%t\n", d.MiteConnected)
 	if d.MiteVersion != nil {
 		_, _ = fmt.Fprintf(os.Stdout, "Mite Version:\t%s\n", *d.MiteVersion)
@@ -555,7 +555,7 @@ func runCreateController(cmd *cobra.Command, args []string) error {
 	}
 }
 
-func renderChecksTable(checks []client.ComponentsSchemasCheck) {
+func renderChecksTable(checks []client.Check) {
 	headers := []string{"CHECK", "STATUS", "MESSAGE"}
 	rows := make([][]string, len(checks))
 	for i, ch := range checks {
@@ -565,9 +565,9 @@ func renderChecksTable(checks []client.ComponentsSchemasCheck) {
 }
 
 // refusalChecks returns the checks of a controller refusal body, or nil.
-func refusalChecks(body []byte) []client.ComponentsSchemasCheck {
+func refusalChecks(body []byte) []client.Check {
 	var r struct {
-		Checks []client.ComponentsSchemasCheck `json:"checks"`
+		Checks []client.Check `json:"checks"`
 	}
 	if json.Unmarshal(body, &r) != nil {
 		return nil

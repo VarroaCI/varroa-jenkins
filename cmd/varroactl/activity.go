@@ -69,7 +69,7 @@ func runActivity(cmd *cobra.Command, args []string) error {
 	}
 
 	var envelope struct {
-		Items []client.ComponentsSchemasActivityEvent `json:"items"`
+		Items []client.ActivityEvent `json:"items"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
 		return fmt.Errorf("failed to decode activity: %w", err)
@@ -123,7 +123,7 @@ func runActivity(cmd *cobra.Command, args []string) error {
 				return
 			}
 			var env2 struct {
-				Items []client.ComponentsSchemasActivityEvent `json:"items"`
+				Items []client.ActivityEvent `json:"items"`
 			}
 			if err2 := json.NewDecoder(resp2.Body).Decode(&env2); err2 != nil {
 				return
@@ -161,7 +161,7 @@ func activityQuery(controller, cluster string) string {
 }
 
 // printActivityTable renders the backfill table.
-func printActivityTable(w *os.File, items []client.ComponentsSchemasActivityEvent) {
+func printActivityTable(w *os.File, items []client.ActivityEvent) {
 	if len(items) == 0 {
 		return
 	}
@@ -188,7 +188,7 @@ func printActivityTable(w *os.File, items []client.ComponentsSchemasActivityEven
 }
 
 // printActivityRow prints a single activity row without a header.
-func printActivityRow(item client.ComponentsSchemasActivityEvent) {
+func printActivityRow(item client.ActivityEvent) {
 	controller := "-"
 	if item.Controller != nil && *item.Controller != "" {
 		if item.Namespace != nil && *item.Namespace != "" {
@@ -214,7 +214,7 @@ func printActivityStreamEvent(e stream.Event, lastPrinted *atomic.Value) error {
 		return nil
 	}
 
-	var event client.ComponentsSchemasActivityEvent
+	var event client.ActivityEvent
 	if err := json.Unmarshal(e.Data, &event); err != nil {
 		return nil //nolint:nilerr
 	}

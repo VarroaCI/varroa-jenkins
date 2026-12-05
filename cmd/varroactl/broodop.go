@@ -390,7 +390,7 @@ func doList(cmd *cobra.Command, cl *client.ClientWithResponses) error {
 	n, _ := cmd.Flags().GetString("namespace")
 	a, _ := cmd.Flags().GetBool("all-namespaces")
 	ns := resolveListNamespace(n, a, "")
-	var p *client.ComponentsParametersNamespace
+	var p *client.Namespace
 	if ns != "" {
 		v := ns
 		p = &v
@@ -562,10 +562,10 @@ func tNamespace(t struct {
 	Name         *string    `json:"name,omitempty"`
 	Namespace    *string    `json:"namespace,omitempty"`
 
-	Output *string                                                         `json:"output,omitempty"`
-	Reason *string                                                         `json:"reason,omitempty"`
-	State  *client.ComponentsSchemasBroodOperationDetailStatusTargetsState `json:"state,omitempty"`
-	Wave   *int32                                                          `json:"wave,omitempty"`
+	Output *string                                        `json:"output,omitempty"`
+	Reason *string                                        `json:"reason,omitempty"`
+	State  *client.BroodOperationDetailStatusTargetsState `json:"state,omitempty"`
+	Wave   *int32                                         `json:"wave,omitempty"`
 }) string {
 	if t.Namespace != nil {
 		return *t.Namespace
@@ -579,10 +579,10 @@ func tName(t struct {
 	Name         *string    `json:"name,omitempty"`
 	Namespace    *string    `json:"namespace,omitempty"`
 
-	Output *string                                                         `json:"output,omitempty"`
-	Reason *string                                                         `json:"reason,omitempty"`
-	State  *client.ComponentsSchemasBroodOperationDetailStatusTargetsState `json:"state,omitempty"`
-	Wave   *int32                                                          `json:"wave,omitempty"`
+	Output *string                                        `json:"output,omitempty"`
+	Reason *string                                        `json:"reason,omitempty"`
+	State  *client.BroodOperationDetailStatusTargetsState `json:"state,omitempty"`
+	Wave   *int32                                         `json:"wave,omitempty"`
 }) string {
 	if t.Name != nil {
 		return *t.Name
@@ -668,7 +668,7 @@ func broodWatchLoop(cl *client.ClientWithResponses, ns, name string) error {
 		return errFromResponse(b, resp.StatusCode)
 	}
 	scanner := bufio.NewScanner(resp.Body)
-	var lastOp *client.ComponentsSchemasBroodOperationDetail
+	var lastOp *client.BroodOperationDetail
 	var currentEvent string
 	var closeErr error
 readLoop:
@@ -706,7 +706,7 @@ readLoop:
 		if data == "{}" {
 			break readLoop
 		}
-		var op client.ComponentsSchemasBroodOperationDetail
+		var op client.BroodOperationDetail
 		if err := json.Unmarshal([]byte(data), &op); err != nil {
 			continue
 		}
@@ -729,28 +729,28 @@ readLoop:
 	}
 	if lastOp != nil && lastOp.Status != nil && lastOp.Status.Phase != nil {
 		switch *lastOp.Status.Phase {
-		case client.ComponentsSchemasBroodOperationDetailStatusPhaseSucceeded:
+		case client.BroodOperationDetailStatusPhaseSucceeded:
 			return nil
-		case client.ComponentsSchemasBroodOperationDetailStatusPhaseFailed,
-			client.ComponentsSchemasBroodOperationDetailStatusPhaseCanceled:
+		case client.BroodOperationDetailStatusPhaseFailed,
+			client.BroodOperationDetailStatusPhaseCanceled:
 			return fmt.Errorf("brood operation ended %s", string(*lastOp.Status.Phase))
 		}
 	}
 	return nil
 }
 
-func isTerminalBroodPhase(phase client.ComponentsSchemasBroodOperationDetailStatusPhase) bool {
+func isTerminalBroodPhase(phase client.BroodOperationDetailStatusPhase) bool {
 	switch phase {
-	case client.ComponentsSchemasBroodOperationDetailStatusPhaseSucceeded,
-		client.ComponentsSchemasBroodOperationDetailStatusPhaseFailed,
-		client.ComponentsSchemasBroodOperationDetailStatusPhaseCanceled:
+	case client.BroodOperationDetailStatusPhaseSucceeded,
+		client.BroodOperationDetailStatusPhaseFailed,
+		client.BroodOperationDetailStatusPhaseCanceled:
 		return true
 	default:
 		return false
 	}
 }
 
-func renderBroodWatchStatus(w io.Writer, op client.ComponentsSchemasBroodOperationDetail) {
+func renderBroodWatchStatus(w io.Writer, op client.BroodOperationDetail) {
 	if op.Status == nil {
 		return
 	}

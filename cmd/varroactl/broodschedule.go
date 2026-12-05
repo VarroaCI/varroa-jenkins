@@ -134,7 +134,7 @@ func doBroodScheduleList(cmd *cobra.Command, cl *client.ClientWithResponses) err
 	n, _ := cmd.Flags().GetString("namespace")
 	a, _ := cmd.Flags().GetBool("all-namespaces")
 	ns := resolveListNamespace(n, a, "")
-	var p *client.ComponentsParametersNamespace
+	var p *client.Namespace
 	if ns != "" {
 		v := ns
 		p = &v

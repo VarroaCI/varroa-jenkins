@@ -237,7 +237,7 @@ func runListBuilds(cmd *cobra.Command, args []string) error {
 
 // printBuildsList honours the shared -o {table,wide,json,yaml,name} contract
 // (varroa-cli: table columns BUILD, RESULT, BRANCH, DURATION, AGE).
-func printBuildsList(cmd *cobra.Command, items []client.ComponentsSchemasRunSummary) error {
+func printBuildsList(cmd *cobra.Command, items []client.RunSummary) error {
 	o, _ := cmd.Flags().GetString("output")
 	nh, _ := cmd.Flags().GetBool("no-headers")
 	switch o {
@@ -260,7 +260,7 @@ func printBuildsList(cmd *cobra.Command, items []client.ComponentsSchemasRunSumm
 	}
 }
 
-func buildSummaryRow(it client.ComponentsSchemasRunSummary) []string {
+func buildSummaryRow(it client.RunSummary) []string {
 	build := "-"
 	if it.BuildNumber != nil {
 		build = fmt.Sprintf("#%d", *it.BuildNumber)
