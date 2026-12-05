@@ -153,9 +153,13 @@ never completes. The status then stays `pending`. The operator fixes this in thr
 2. The operator reads the statuses of the build's commit.
 3. The operator sets each `pending` status of that build to `error`.
 
-The operator writes the status with the tenant credential. The credential must allow a push to the
-repository. The operator tries each pushing credential in turn. A forge 403 moves to the next
-credential. A forge rate limit stops the attempt. The operator logs it, and the status stays pending. The new status keeps the context and the link of the old status. Its description reads
+The operator writes the status with a `usernamePassword` or `secretText` tenant credential. The
+credential must allow a push to the repository. Its `varroa.dev/allowed-hosts` annotation must list
+the forge host, for example `github.com`. Without this annotation, Jenkins can use the credential,
+but the operator cannot. In that case, the operator logs `end_commit_status failed` at `Warn`, and
+the status stays `pending`. See [Projected credentials](cells.md#what-composes-a-tenant).
+
+The operator tries each pushing credential in turn. A forge 403 moves to the next credential. A forge rate limit stops the attempt. The operator logs it, and the status stays pending. The new status keeps the context and the link of the old status. Its description reads
 `Varroa ended the build: <reason>`.
 
 The operator changes only a status whose link is the build link of the build:
@@ -184,6 +188,7 @@ These builds keep their `pending` status:
 - A build that started before a change of the dashboard URL.
 - A tenant whose only credential is a `githubApp` credential. The operator does not end a status
   with a GitHub App credential.
+- A tenant with no credential whose `varroa.dev/allowed-hosts` annotation lists the forge host.
 
 The forge reports the status on the pull-request revision of the run. See
 [Pull-request revision](#pull-request-revision). The start event carries that revision too, so a build

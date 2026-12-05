@@ -2,6 +2,7 @@ package forgeops
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/varroaci/varroa-jenkins/internal/forge"
@@ -146,6 +147,50 @@ func TestEndPendingStatus_ResultLeavesQueuedStatusOfAnotherJenkins(t *testing.T)
 	n, err := fx.ops.EndPendingStatus(context.Background(), resultReq("SUCCESS"))
 	if err != nil || n != 0 || len(c.statusWrites) != 0 {
 		t.Fatalf("written %d, writes %d, err %v; want none", n, len(c.statusWrites), err)
+	}
+}
+
+// TestEndPendingStatus_ResultNeedsAllowedHosts checks the end of a dead
+// branch job's build whose branch name holds a slash. Jenkins encodes the
+// slash twice in the status link. A credential without the
+// varroa.dev/allowed-hosts annotation is refused before any forge call, and
+// the refusal names the annotation. The same credential with the annotation
+// ends the pending status.
+func TestEndPendingStatus_ResultNeedsAllowedHosts(t *testing.T) {
+	const link = statusRoot + "job/payments/job/app/job/feature%252Fx/7/display/redirect"
+	req := resultReq("FAILURE")
+	req.JobPath = "payments/app/feature%2Fx"
+	for _, annotated := range []bool{false, true} {
+		t.Run(map[bool]string{false: "no annotation", true: "annotation lists the host"}[annotated], func(t *testing.T) {
+			fx := newFixture(t, "agents-payments")
+			fx.kind = forge.KindGitHub
+			c := pushable()
+			c.statuses = []forge.CommitStatus{
+				{Context: "continuous-integration/jenkins/branch", State: forge.StatePending, TargetURL: link},
+			}
+			oneWriter(fx, c)
+			if !annotated {
+				delete(fx.secrets.ann["sa"], "varroa.dev/allowed-hosts")
+				noForgeCall(fx)
+			}
+			n, err := fx.ops.EndPendingStatus(context.Background(), req)
+			if !annotated {
+				if err == nil || !strings.Contains(err.Error(), forgeapi.CodeNoMatchingCredential) ||
+					!strings.Contains(err.Error(), "varroa.dev/allowed-hosts") {
+					t.Fatalf("err = %v, want %s naming the annotation", err, forgeapi.CodeNoMatchingCredential)
+				}
+				if n != 0 || len(c.statusReads) != 0 || len(c.statusWrites) != 0 {
+					t.Fatalf("written %d, reads %d, writes %d; want none", n, len(c.statusReads), len(c.statusWrites))
+				}
+				return
+			}
+			if err != nil || n != 1 {
+				t.Fatalf("written %d, err %v; want 1, nil", n, err)
+			}
+			if w := c.statusWrites[0]; w.State != forge.StateError || w.TargetURL != link {
+				t.Fatalf("write = %+v", w)
+			}
+		})
 	}
 }
 

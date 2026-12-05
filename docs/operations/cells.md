@@ -156,9 +156,14 @@ Expect `"status":"True","reason":"TenantPlaced"`.
       varroa.dev/credential-id: github-token
       varroa.dev/credential-kind: secretText
       varroa.dev/credential-description: "GitHub deploy token"
+      varroa.dev/allowed-hosts: github.com
   stringData:
     secret: <token>
   ```
+
+  Jenkins does not read `varroa.dev/allowed-hosts`. The operator uses a `usernamePassword` or
+  `secretText` credential for its own forge calls only when this annotation lists the forge host.
+  The end of a [commit status](commit-status.md#interrupted-builds) is such a call.
 
   `varroa.dev/credential-kind` selects one of these kinds:
 
