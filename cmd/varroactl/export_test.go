@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/varroaci/varroa-jenkins/internal/oci"
+	"github.com/varroaci/varroa-jenkins/internal/updatecenter/ucmeta"
 )
 
 // ---------------------------------------------------------------------------
@@ -1601,6 +1602,113 @@ func TestDownloadOnePlugin_UnresolvableErrorDoesNotOverClaim(t *testing.T) {
 		if strings.Contains(msg, forbidden) {
 			t.Errorf("error %q over-claims: contains %q", msg, forbidden)
 		}
+	}
+}
+
+// retryFixture serves one listed plugin. blob answers each archive request;
+// call is the 1-based number of that request. The fixture sets the retry pause
+// to zero for the test.
+func retryFixture(t *testing.T, blob func(w http.ResponseWriter, call int, body []byte)) (*recordingServer, *ucmeta.Resolver, resolvedEntry, string, string) {
+	t.Helper()
+	const name, ver = "git", "5.2.1"
+	body := testHPIBytes(t, name, ver, "Git plugin", "2.555.3", "")
+	bodyHex := sha256HexOf(t, body)
+	blobPath := fmt.Sprintf("/download/plugins/%s/%s/%s.hpi", name, ver, name)
+	doc := ucDocJSON(t, ucFixture{name: name, version: ver, sha256B64: hexToB64(bodyHex)})
+
+	saved := pluginDownloadBackoff
+	pluginDownloadBackoff = 0
+	t.Cleanup(func() { pluginDownloadBackoff = saved })
+
+	var mu sync.Mutex
+	calls := 0
+	srv := newRecordingServer(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/update-center.actual.json":
+			_, _ = w.Write(doc)
+		case blobPath:
+			mu.Lock()
+			calls++
+			call := calls
+			mu.Unlock()
+			blob(w, call, body)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	t.Cleanup(srv.Close)
+
+	entry := resolvedEntry{Name: name, Version: ver}
+	resolver := newExportResolver(context.Background(), srv.URL, []resolvedEntry{entry})
+	resolver.SetArchiveBaseURL("")
+	return srv, resolver, entry, blobPath, bodyHex
+}
+
+// breakBody declares the full length and sends half of the body, so the
+// client read ends with an unexpected EOF.
+func breakBody(w http.ResponseWriter, body []byte) {
+	w.Header().Set("Content-Length", fmt.Sprint(len(body)))
+	_, _ = w.Write(body[:len(body)/2])
+}
+
+func TestDownloadOnePlugin_RetriesABrokenRead(t *testing.T) {
+	srv, resolver, entry, blobPath, bodyHex := retryFixture(t, func(w http.ResponseWriter, call int, body []byte) {
+		if call < 3 {
+			breakBody(w, body)
+			return
+		}
+		_, _ = w.Write(body)
+	})
+
+	got, err := downloadOnePlugin(context.Background(), srv.URL, resolver, entry)
+	if err != nil {
+		t.Fatalf("a read that fails twice and then succeeds must pack the plugin: %v", err)
+	}
+	if got.plugin.SHA256 != "sha256:"+bodyHex {
+		t.Errorf("packed digest = %q, want %q", got.plugin.SHA256, "sha256:"+bodyHex)
+	}
+	if n := srv.countPath(blobPath); n != 3 {
+		t.Errorf("archive requested %d times, want 3", n)
+	}
+}
+
+func TestDownloadOnePlugin_StopsAfterTheLastAttempt(t *testing.T) {
+	srv, resolver, entry, blobPath, _ := retryFixture(t, func(w http.ResponseWriter, _ int, body []byte) {
+		breakBody(w, body)
+	})
+
+	_, err := downloadOnePlugin(context.Background(), srv.URL, resolver, entry)
+	if err == nil || !strings.Contains(err.Error(), "read git@5.2.1") {
+		t.Fatalf("want the read error of git@5.2.1 after the last attempt, got %v", err)
+	}
+	if n := srv.countPath(blobPath); n != 3 {
+		t.Errorf("archive requested %d times, want 3", n)
+	}
+}
+
+func TestDownloadOnePlugin_RetriesOnlyTransientStatuses(t *testing.T) {
+	for _, tc := range []struct {
+		status    int
+		wantCalls int
+	}{
+		{http.StatusServiceUnavailable, 3},
+		{http.StatusTooManyRequests, 3},
+		{http.StatusNotFound, 1},
+		{http.StatusForbidden, 1},
+	} {
+		t.Run(fmt.Sprint(tc.status), func(t *testing.T) {
+			srv, resolver, entry, blobPath, _ := retryFixture(t, func(w http.ResponseWriter, _ int, _ []byte) {
+				w.WriteHeader(tc.status)
+			})
+
+			_, err := downloadOnePlugin(context.Background(), srv.URL, resolver, entry)
+			if want := fmt.Sprintf("download git@5.2.1: HTTP %d", tc.status); err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("want %q, got %v", want, err)
+			}
+			if n := srv.countPath(blobPath); n != tc.wantCalls {
+				t.Errorf("archive requested %d times, want %d", n, tc.wantCalls)
+			}
+		})
 	}
 }
 

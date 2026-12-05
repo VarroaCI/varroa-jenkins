@@ -41,6 +41,10 @@ inputs:
     description: Install jq (apt).
     required: false
     default: "false"
+  gcc:
+    description: Install gcc and the C library headers (apt) for cgo.
+    required: false
+    default: "false"
 
 runs:
   using: composite
@@ -186,3 +190,18 @@ runs:
         sudo apt-get update -qq
         sudo apt-get install -y -qq jq
         jq --version
+
+    - name: Install gcc and the C library headers
+      if: inputs.gcc == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        # A compile of a file that includes a libc header proves both parts.
+        if command -v gcc >/dev/null 2>&1 &&
+          printf '#include <stdlib.h>\nint main(void) { return 0; }\n' | gcc -x c -o /dev/null - 2>/dev/null; then
+          echo "gcc already present: $(gcc --version | head -1)"
+          exit 0
+        fi
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq gcc libc6-dev
+        gcc --version | head -1
