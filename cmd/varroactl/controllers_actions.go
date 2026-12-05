@@ -624,7 +624,7 @@ func runPreflight(cmd *cobra.Command, args []string) error {
 	}
 
 	var preflightResp struct {
-		Checks []client.ComponentsSchemasCheck `json:"checks"`
+		Checks []client.Check `json:"checks"`
 	}
 	if err := json.Unmarshal(body, &preflightResp); err == nil && len(preflightResp.Checks) > 0 {
 		renderChecksTable(preflightResp.Checks)

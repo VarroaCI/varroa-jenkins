@@ -1,0 +1,15 @@
+# The client generator applies this overlay to varroa.yaml before it generates pkg/client/gen.go.
+# The bundle and the served document do not change.
+# The generator names the response type of each operation <operationId>Response.
+# A schema with that name needs a different Go name, or the generated client does not compile.
+overlay: 1.0.0
+info:
+  title: Go type names for the generated client
+  version: 1.0.0
+actions:
+  - target: $.components.schemas.LoginResponse
+    update:
+      x-go-name: LoginResponseBody
+  - target: $.components.schemas.CancelRunResponse
+    update:
+      x-go-name: CancelRunResponseBody

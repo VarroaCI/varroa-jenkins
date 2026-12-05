@@ -48,7 +48,7 @@ func addCellPoolClusterFlag(cmd *cobra.Command) {
 
 // cellPoolCluster returns the --cluster value as a query parameter, or nil
 // when the flag is not set.
-func cellPoolCluster(cmd *cobra.Command) *client.ComponentsParametersClusterQuery {
+func cellPoolCluster(cmd *cobra.Command) *client.ClusterQuery {
 	cluster, _ := cmd.Flags().GetString("cluster")
 	if cluster == "" {
 		return nil

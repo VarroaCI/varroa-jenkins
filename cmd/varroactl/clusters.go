@@ -61,7 +61,7 @@ func runGetClusters(cmd *cobra.Command, args []string) error {
 	// Single-get by name
 	if len(args) == 1 {
 		name := args[0]
-		var found *client.ComponentsSchemasClusterInfo
+		var found *client.ClusterInfo
 		for i := range items {
 			if items[i].Name == name {
 				found = &items[i]
@@ -96,7 +96,7 @@ func runGetClusters(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func renderCluster(c *client.ComponentsSchemasClusterInfo, cmd *cobra.Command) error {
+func renderCluster(c *client.ClusterInfo, cmd *cobra.Command) error {
 	o, _ := cmd.Flags().GetString("output")
 	switch o {
 	case "json":
@@ -107,14 +107,14 @@ func renderCluster(c *client.ComponentsSchemasClusterInfo, cmd *cobra.Command) e
 		_, _ = fmt.Fprintln(os.Stdout, c.Name)
 		return nil
 	case "table", "wide":
-		headers, rows := clusterListTable([]client.ComponentsSchemasClusterInfo{*c}, o == "wide")
+		headers, rows := clusterListTable([]client.ClusterInfo{*c}, o == "wide")
 		printTable(os.Stdout, headers, rows, false)
 		return nil
 	}
 	return nil
 }
 
-func clusterListTable(items []client.ComponentsSchemasClusterInfo, wide bool) ([]string, [][]string) {
+func clusterListTable(items []client.ClusterInfo, wide bool) ([]string, [][]string) {
 	headers := []string{"NAME", "STATUS", "STATE", "CONTROLLERS", "CONNECTED", "LAST-HEARTBEAT"}
 	if wide {
 		headers = append(headers, "OPERATOR-VERSION", "K8S-VERSION")

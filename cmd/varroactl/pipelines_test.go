@@ -169,7 +169,7 @@ func TestBuildSummaryRow(t *testing.T) {
 	durationMs := int64(65000)
 	queuedAt := time.Now().Add(-90 * time.Second)
 
-	row := buildSummaryRow(client.ComponentsSchemasRunSummary{
+	row := buildSummaryRow(client.RunSummary{
 		Branch:      &branch,
 		BuildNumber: &build,
 		DurationMs:  &durationMs,

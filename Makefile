@@ -10,7 +10,8 @@ FRONTEND_IMAGE_NAME=varroa-frontend
 # report failures nobody can reproduce in Actions, or miss ones CI will catch.
 GOLANGCI_LINT_VERSION=v2.12.2
 # The client generator runs from its own module graph. The module kin-openapi version moves on its own.
-OAPI_CODEGEN_VERSION ?= v2.4.1
+# Bump it together with github.com/oapi-codegen/runtime in go.mod. See api/AGENTS.md.
+OAPI_CODEGEN_VERSION ?= v2.9.0
 # The CRD generator runs from its own module graph. Generate CRDs only, never DeepCopy.
 CONTROLLER_GEN_VERSION ?= v0.17.0
 # The localdev manifest check of both pr.yaml workflows installs this version.
