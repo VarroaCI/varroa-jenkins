@@ -243,7 +243,7 @@ func TestRunLogStreamLoop_AlreadyStoppedRunStillObservesMarker(t *testing.T) {
 	go func() {
 		// live is nil: no tail was attached, matching a stream that
 		// opens after the run already stopped.
-		srv.runLogStreamLoop(ctx, rec, rec, run, map[string]string{}, ticks, nil, newRunLogLiveAssembler(0, 1))
+		srv.runLogStreamLoop(ctx, rec, rec, run, map[string]string{}, ticks, nil, nil, newRunLogLiveAssembler(0, 1))
 		close(done)
 	}()
 

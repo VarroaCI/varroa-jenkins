@@ -216,7 +216,7 @@ func (l *Ledger) Claim(ctx context.Context, req ClaimRequest) ClaimResponse {
 		return ClaimResponse{Decision: DecisionVetoed, ReasonCode: ReasonInvalidKey, Message: err.Error()}
 	}
 	if req.StartMark {
-		return l.MarkStart(ctx, req, runID)
+		return l.MarkStart(ctx, req, runID, createdAt)
 	}
 	// Every claim write stores the namespace with the cell, and an empty
 	// namespace names no controller. The refusal is permanent, so the
