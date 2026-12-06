@@ -46,6 +46,9 @@ A viewer of a running build gets a live tail, not a poll:
    viewer detaches, the lease expires within 90 seconds. The mite tells the plugin to stop, and
    the build reverts to its normal flush interval.
 
+The BFF writes a comment line on the log stream every 30 seconds. An ingress closes a stream that
+sends no byte for 60 seconds. The comment keeps the stream of a quiet build open.
+
 ## Postgres and S3 tier behaviour
 
 `recordStore.blobs.mode` selects the tier for both logs and artifacts:

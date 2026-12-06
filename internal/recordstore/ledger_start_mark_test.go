@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/nats-io/nats.go"
 
 	"github.com/varroaci/varroa-jenkins/internal/bus"
@@ -239,6 +240,29 @@ func TestMarkStartMissingIntentVetoed(t *testing.T) {
 		t.Fatalf("want vetoed INVALID_KEY, got %+v", resp)
 	}
 	assertIntentRowCount(t, db, req.IntentKey, 0)
+}
+
+// TestMarkStartNonUUIDv7RunIDVetoed: a mark whose run id is not a UUIDv7
+// answers INVALID_KEY before the mark, and stores no mark on the granted
+// intent of its key.
+func TestMarkStartNonUUIDv7RunIDVetoed(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+	ledger := NewLedger(pool, nil)
+
+	req := newTestClaimRequest("manual:mark-not-v7", 1)
+	mustGrant(t, ledger, req)
+
+	mark := startMarkOf(req)
+	mark.RunID = uuid.New().String() // UUIDv4
+	resp := ledger.Claim(context.Background(), mark)
+	if resp.Decision != DecisionVetoed || resp.ReasonCode != ReasonInvalidKey {
+		t.Fatalf("want vetoed INVALID_KEY, got %+v", resp)
+	}
+	if at := readStartMarkedAt(t, db, req.IntentKey); at != nil {
+		t.Fatalf("want no mark, got %v", at)
+	}
 }
 
 // TestMarkStartFenceVetoWritesNothing: a fence refusal reaches the caller

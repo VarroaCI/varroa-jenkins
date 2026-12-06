@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -30,9 +31,13 @@ import (
 //   - an empty decision with a code: the database did not answer. The
 //     caller keeps the item queued and claims again.
 //
+// Claim parses the run id before it calls MarkStart. A run id that is not
+// a UUIDv7 ends there as vetoed with INVALID_KEY. runID and createdAt are
+// the parsed id and the time that it holds.
+//
 // The transaction takes its locks in the claim's order: the fence locks
 // the placement row first, then the intent row is read FOR UPDATE.
-func (l *Ledger) MarkStart(ctx context.Context, req ClaimRequest, runID uuid.UUID) ClaimResponse {
+func (l *Ledger) MarkStart(ctx context.Context, req ClaimRequest, runID uuid.UUID, createdAt time.Time) ClaimResponse {
 	tx, err := l.pool.Begin(ctx)
 	if err != nil {
 		return ClaimResponse{Code: classifyDBError(err), Error: err.Error()}
@@ -50,7 +55,7 @@ func (l *Ledger) MarkStart(ctx context.Context, req ClaimRequest, runID uuid.UUI
 			HomeSlot: result.HomeSlot}
 	}
 
-	resp, marked, err := markStartTx(ctx, tx, req, runID)
+	resp, marked, err := markStartTx(ctx, tx, req, runID, createdAt)
 	if err != nil {
 		return ClaimResponse{Code: classifyDBError(err), Error: err.Error()}
 	}
@@ -65,11 +70,7 @@ func (l *Ledger) MarkStart(ctx context.Context, req ClaimRequest, runID uuid.UUI
 // the request names the stored run and the stored owner. The second
 // answer is the run notification of the requesting run's row when the
 // answer marked it DUPLICATE, or nil.
-func markStartTx(ctx context.Context, tx pgx.Tx, req ClaimRequest, runID uuid.UUID) (ClaimResponse, *RunNotification, error) {
-	_, createdAt, err := parseRunUUIDv7(req.RunID)
-	if err != nil {
-		return ClaimResponse{}, nil, fmt.Errorf("parse run id of a start mark: %w", err)
-	}
+func markStartTx(ctx context.Context, tx pgx.Tx, req ClaimRequest, runID uuid.UUID, createdAt time.Time) (ClaimResponse, *RunNotification, error) {
 	cancelled, err := runCancelledBeforeBuild(ctx, tx, runID, createdAt)
 	if err != nil {
 		return ClaimResponse{}, nil, err

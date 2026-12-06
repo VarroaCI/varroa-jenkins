@@ -452,13 +452,78 @@ func TestRunLogStreamLoop_LiveWriteErrorEndsStream(t *testing.T) {
 	defer cancel()
 	done := make(chan struct{})
 	go func() {
-		srv.runLogStreamLoop(ctx, w, w, recordstore.Run{RunID: "run-gap-4"}, map[string]string{}, nil, live, newRunLogLiveAssembler(0, 1))
+		srv.runLogStreamLoop(ctx, w, w, recordstore.Run{RunID: "run-gap-4"}, map[string]string{}, nil, nil, live, newRunLogLiveAssembler(0, 1))
 		close(done)
 	}()
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("stream loop kept running after a failed write")
+	}
+}
+
+// TestRunLogStreamLoop_PingWritesCommentLine proves each ping writes one
+// SSE comment line, adds no event, and keeps the stream open.
+func TestRunLogStreamLoop_PingWritesCommentLine(t *testing.T) {
+	srv := runPollTestServer(newFakeRecordReader())
+	pings := make(chan time.Time)
+	rec := &syncSSEWriter{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		srv.runLogStreamLoop(ctx, rec, rec, recordstore.Run{RunID: "run-ping-1"}, map[string]string{}, nil, pings, nil, newRunLogLiveAssembler(0, 1))
+		close(done)
+	}()
+
+	// The channel has no buffer, so the loop takes each ping in turn.
+	for range 2 {
+		select {
+		case pings <- time.Now():
+		case <-done:
+			t.Fatal("stream loop ended after a ping")
+		case <-time.After(2 * time.Second):
+			t.Fatal("stream loop did not take a ping")
+		}
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stream loop kept running after the context ended")
+	}
+
+	body := rec.String()
+	if body != ": ping\n\n: ping\n\n" {
+		t.Fatalf("body = %q, want two comment lines", body)
+	}
+	if events := parseSSEEvents(body); len(events) != 0 {
+		t.Fatalf("events = %+v, want none", events)
+	}
+}
+
+// TestRunLogStreamLoop_PingWriteErrorEndsStream proves a failed write of
+// a ping ends the stream loop.
+func TestRunLogStreamLoop_PingWriteErrorEndsStream(t *testing.T) {
+	srv := runPollTestServer(newFakeRecordReader())
+	pings := make(chan time.Time, 1)
+	pings <- time.Now()
+
+	w := &failingSSEWriter{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		srv.runLogStreamLoop(ctx, w, w, recordstore.Run{RunID: "run-ping-2"}, map[string]string{}, nil, pings, nil, newRunLogLiveAssembler(0, 1))
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stream loop kept running after a failed ping")
+	}
+	if got := w.writes.Load(); got != 1 {
+		t.Fatalf("writes = %d, want 1", got)
 	}
 }
 

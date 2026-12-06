@@ -16,6 +16,12 @@ import (
 // seconds").
 const runLogPollInterval = 10 * time.Second
 
+// runLogPingInterval is how often the stream writes a comment line while
+// it stays open. An ingress closes a stream that sends no byte for 60
+// seconds, and a poll writes no byte while no stage changes.
+// pkg/client/stream ends a stream after 90 seconds with no byte.
+const runLogPingInterval = 30 * time.Second
+
 // runLogSummaryFields is the log_summary object internal/mite's
 // logSummaryPayload writes into Run.Payload: chunk_count, dropped_bytes,
 // incomplete, incomplete_reason, and finalized, snake_case. It is
