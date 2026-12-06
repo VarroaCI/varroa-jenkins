@@ -387,7 +387,7 @@ func registerCancelRunTool(mcpServer *server.MCPServer, deps *api.Dependencies) 
 		mcp.WithDescription("Cancel a queued or running build, as the calling user. "+
 			"Jenkins stops a running build, and the run ends with result ABORTED. "+
 			"The build log and the cancelledBy field of get_run name the caller. "+
-			"A build that waits at an input step stops too. A queued build leaves the Jenkins queue. "+
+			"A build that waits at an input step stops too. A queued run leaves the Jenkins queue and ends at once with result ABORTED and no build number. "+
 			"The BFF publishes a CANCEL_BUILD command and does not wait for Jenkins. Use get_run to follow the run. "+
 			"A run that already ended gives no error here. get_run then shows the refused cancel in commandRefusal."),
 		mcp.WithString("run", mcp.Required(), mcp.Description("Run identifier of the build to cancel")),

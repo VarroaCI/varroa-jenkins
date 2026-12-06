@@ -121,6 +121,7 @@ func TestNewGatewayMetricsCreatesEveryInstrumentOnTheGatewayMeter(t *testing.T) 
 	m.triggerAcceptedTotal.Add(ctx, 1)
 	m.resumeFailedTotal.Add(ctx, 1)
 	m.commandRefusedTotal.Add(ctx, 1)
+	m.queuedCancelTotal.Add(ctx, 1)
 
 	sums := collectGatewaySums(t, reader)
 	got := make([]string, 0, len(sums))
@@ -136,6 +137,7 @@ func TestNewGatewayMetricsCreatesEveryInstrumentOnTheGatewayMeter(t *testing.T) 
 		"varroa.gateway.log.chunk.busy",
 		"varroa.gateway.log.chunk.rejected",
 		"varroa.gateway.log.compare.skipped",
+		"varroa.gateway.queued_cancel",
 		"varroa.gateway.resume_failed",
 		"varroa.gateway.run_state.bytes",
 		"varroa.gateway.run_state.rejected",

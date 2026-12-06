@@ -203,6 +203,9 @@ func (l *Ledger) startConcurrencyCancel(req ClaimRequest, createdAt time.Time) {
 // Claim's transaction begins could observe a generation an announcement
 // then bumps before the insert commits, granting a run against a
 // generation the placement row had already left behind.
+//
+// A claim for a run that a queued cancel ended answers duplicate inside
+// the same transaction, before the fence, so the cell cancels the item.
 func (l *Ledger) Claim(ctx context.Context, req ClaimRequest) ClaimResponse {
 	if _, err := ParseIntentKey(req.IntentKey); err != nil {
 		return ClaimResponse{Decision: DecisionVetoed, ReasonCode: ReasonInvalidKey, Message: err.Error()}
@@ -249,6 +252,17 @@ func (l *Ledger) claimAttempt(ctx context.Context, req ClaimRequest, runID uuid.
 	defer func() {
 		_ = tx.Rollback(ctx)
 	}()
+
+	// A run that a queued cancel ended never builds, whatever the
+	// placement answers, so the check runs before the fence and writes
+	// no wait row.
+	cancelled, err := runCancelledBeforeBuild(ctx, tx, runID, createdAt)
+	if err != nil {
+		return ClaimResponse{Code: classifyDBError(err), Error: err.Error()}, false
+	}
+	if cancelled {
+		return ClaimResponse{Decision: DecisionDuplicate, RunID: runID.String()}, false
+	}
 
 	result, err := l.checkFence(ctx, tx, req)
 	if err != nil {

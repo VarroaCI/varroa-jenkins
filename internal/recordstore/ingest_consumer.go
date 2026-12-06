@@ -184,6 +184,14 @@ func handleIngestMessage(ctx context.Context, ingester *Ingester, metrics *Inges
 					"runID", env.RunID, "command", result.CommandRefused)
 			}
 		}
+		if env.Kind == KindRunCancelled {
+			if result.RunCancelledStored {
+				logger.Info("cancelled queued run ended", "runID", env.RunID)
+			} else {
+				logger.Info("queued cancel skipped; the run is not a queued run of that cell",
+					"runID", env.RunID, "cell", env.Cell)
+			}
+		}
 		if result.ScheduleStale {
 			metrics.addScheduleStale(ctx)
 			logger.Info("stale job schedule envelope acknowledged with no change",

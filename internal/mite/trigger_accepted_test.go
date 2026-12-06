@@ -115,7 +115,9 @@ func TestAcceptedUnresolvedTenantPublishesNothing(t *testing.T) {
 }
 
 // TestAcceptedCancelPublishesNothing asserts the gateway keys on the command
-// type, so a successful CANCEL_BUILD writes no record.
+// type, so a successful CANCEL_BUILD that stopped a build writes no record.
+// A cancel that removed a queue item publishes run.cancelled instead, which
+// TestRecordCommandOutcome_QueuedCancelPublishesRunCancelled holds.
 func TestAcceptedCancelPublishesNothing(t *testing.T) {
 	pub := &fakePublisher{}
 	h, conn := newTriggerFailedHandler(t, pub, triggerFailedResolver())
@@ -129,7 +131,7 @@ func TestAcceptedCancelPublishesNothing(t *testing.T) {
 	h.OnCommandResult(triggerFailedCell, triggerFailedNS, &mitev1.CommandResult{
 		CommandId:  "cmd-1",
 		Success:    true,
-		HttpStatus: 200,
+		HttpStatus: 202,
 	})
 
 	if got := pub.publishedCount(); got != 0 {

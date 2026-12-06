@@ -26,6 +26,8 @@ import (
 // stored payload either way, and stamps interrupted_superseded_at when
 // the row it supersedes was marked INTERRUPTED. A late started write into
 // an interrupted real run supersedes nothing and leaves the stamp alone.
+// A superseded row loses its cancelled_by too: a queued cancel ended it,
+// and the build that started is not stopped yet.
 //
 // A start-lost mark is the one interrupted real run a started write
 // supersedes (startLostRunSQL). The mark records only that no start event
@@ -123,6 +125,7 @@ func applyRunStarted(ctx context.Context, tx pgx.Tx, intent *intentRow, env Inge
 			namespace    = CASE WHEN `+startedSupersede+` THEN EXCLUDED.namespace ELSE runs.namespace END,
 			result       = CASE WHEN `+startedSupersede+` THEN NULL::text ELSE runs.result END,
 			ended_at     = CASE WHEN `+startedSupersede+` THEN NULL::timestamptz ELSE runs.ended_at END,
+			cancelled_by = CASE WHEN `+startedSupersede+` THEN NULL::text ELSE runs.cancelled_by END,
 			interrupted_superseded_at = CASE WHEN `+startedSupersede+` AND runs.result = 'INTERRUPTED' THEN now() ELSE runs.interrupted_superseded_at END,
 			payload      = (CASE
 			                     WHEN runs.result IS NOT DISTINCT FROM '`+ResultTriggerFailed+`' THEN COALESCE(runs.payload, '{}'::jsonb) `+triggerPayloadKeysSQL+`

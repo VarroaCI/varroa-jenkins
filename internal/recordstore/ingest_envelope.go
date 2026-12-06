@@ -13,8 +13,8 @@ import (
 // run.trigger_failed from a failed TRIGGER_BUILD result,
 // run.trigger_accepted from a successful one, run.state from each
 // run-state push outcome, run.resume_failed from a failed RESUME_BUILD
-// result, and run.command_refused from a refused cancel or input answer,
-// instead.
+// result, run.command_refused from a refused cancel or input answer, and
+// run.cancelled from a cancel that removed a queue item, instead.
 const (
 	KindRunStarted   = "run.started"
 	KindRunStage     = "run.stage"
@@ -56,6 +56,11 @@ const (
 	// needs no intent, so the recorder routes it before the intent read
 	// beside run.resume_failed.
 	KindRunCommandRefused = "run.command_refused"
+	// KindRunCancelled records a cancel that removed the queue item of a
+	// run, so no build exists and no build event follows. The write ends
+	// the run's own row and needs no intent, so the recorder routes it
+	// before the intent read beside run.command_refused.
+	KindRunCancelled = "run.cancelled"
 	// KindRunState records one run-state push outcome. The gateway
 	// publishes it after it stores a file, and after it refuses a push
 	// because the run passed its byte cap.
@@ -84,6 +89,7 @@ var ingestKinds = map[string]bool{
 	KindRunTriggerAccepted: true,
 	KindRunResumeFailed:    true,
 	KindRunCommandRefused:  true,
+	KindRunCancelled:       true,
 	KindRunState:           true,
 	KindJobSchedules:       true,
 	KindJobBranches:        true,
@@ -241,6 +247,13 @@ type RunCommandRefusedPayload struct {
 	Actor      string `json:"actor"`
 	HTTPStatus int32  `json:"http_status"`
 	Error      string `json:"error"`
+}
+
+// RunCancelledPayload is the payload of a run.cancelled envelope. Actor
+// names the sender of the cancel. The write stores it in
+// runs.cancelled_by, and an empty value stores NULL.
+type RunCancelledPayload struct {
+	Actor string `json:"actor"`
 }
 
 // RunStagePayload is the payload of a run.stage envelope, mapped onto

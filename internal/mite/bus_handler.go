@@ -907,10 +907,12 @@ func (h *BusHandler) SetRecordStoreEnabled(enabled bool) {
 // already holds a 202. With a record store, a refused cancel or input answer
 // then publishes one run.command_refused envelope for its run, and a refused
 // replay publishes one run.trigger_failed envelope for the new run the
-// replay named. These three acknowledge whatever the publish answers: a
-// redelivered command runs the refused call again, and the record is only a
-// notice for the run's reader. With no record store the gateway publishes
-// nothing and acknowledges.
+// replay named. A cancel that removed a queue item (cancelQueuedStatus)
+// publishes one run.cancelled envelope, because no build event follows it.
+// These acknowledge whatever the publish answers: a redelivered command
+// runs the call again on a queue that no longer holds the item, and the
+// claim expiry still ends a run whose record the publish lost. With no
+// record store the gateway publishes nothing and acknowledges.
 //
 // A TRIGGER_BUILD result publishes, and ANY publish error blocks the
 // acknowledgement. The stream then redelivers the command, the mite triggers
@@ -935,8 +937,13 @@ func (h *BusHandler) recordCommandOutcome(ns, name, instance string, pendingMsg 
 	switch imp.Type {
 	case mitev1.CommandTypeCancelBuild:
 		h.logRefusedRunCommand("cancel build command refused", ns, name, result)
-		if p := imp.CancelBuild; p != nil && h.shouldRecordRefusal(result) {
-			h.publishCommandRefused(ns, name, instance, refusedCommandCancel, p.RunId, p.JobPath, p.Actor, result)
+		if p := imp.CancelBuild; p != nil {
+			switch {
+			case h.shouldRecordRefusal(result):
+				h.publishCommandRefused(ns, name, instance, refusedCommandCancel, p.RunId, p.JobPath, p.Actor, result)
+			case h.recordStoreEnabled && result.Success && result.HttpStatus == cancelQueuedStatus:
+				h.publishRunCancelled(ns, name, instance, p)
+			}
 		}
 		return true
 	case mitev1.CommandTypeProceedInput:
@@ -1097,6 +1104,66 @@ func (h *BusHandler) publishCommandRefused(ns, name, instance, command, runID, j
 
 	h.metrics.commandRefusedTotal.Add(context.Background(), 1,
 		metric.WithAttributes(attribute.String("command", command)))
+}
+
+// publishRunCancelled publishes one run.cancelled envelope for a cancel
+// whose plugin removed the run's queue item. No build event follows such a
+// cancel, so the envelope is the only record that ends the run. The payload
+// carries the cancel's actor, which the recorder stores as the canceller.
+//
+// It answers nothing: the caller acknowledges the command whatever this
+// publish does. A lost publish leaves the run queued until the claim expiry
+// ends it. A command that names no run publishes nothing. An unresolved
+// tenant publishes nothing and counts a rejection: a cell must not write a
+// record under a tenant it does not host.
+func (h *BusHandler) publishRunCancelled(ns, name, instance string, payload *mitev1.CancelBuildPayload) {
+	key := ns + "/" + name
+	if payload.RunId == "" {
+		h.metrics.buildEventsDropped.Add(context.Background(), 1)
+		h.log().Warn("queued cancel names no run, publishing no envelope", "controller", key)
+		return
+	}
+
+	tenant, _ := h.resolver().ResolveJobTenant(h.cluster, ns, name, payload.JobPath)
+	if tenant == "" {
+		h.metrics.buildEventsDropped.Add(context.Background(), 1)
+		h.log().Warn("queued cancel unresolved, publishing no envelope",
+			"controller", key, "job_path", payload.JobPath)
+		return
+	}
+
+	env := ingestEnvelope{
+		SchemaVersion: 1,
+		Kind:          kindRunCancelled,
+		RunID:         payload.RunId,
+		Cluster:       h.cluster,
+		Namespace:     ns,
+		Cell:          name,
+		CellInstance:  instance,
+		Tenant:        tenant,
+		JobPath:       payload.JobPath,
+		// A CancelBuildPayload carries no timestamp, so the gateway clock
+		// is the only source.
+		OccurredAt: time.Now().UTC(),
+		Payload: map[string]interface{}{
+			"actor": payload.Actor,
+		},
+	}
+
+	data, err := json.Marshal(env)
+	if err != nil {
+		h.log().Error("marshal queued cancel envelope failed", "controller", key, "error", err)
+		return
+	}
+
+	if _, err := h.publisher.PublishJetStream(bus.BuildSubject(h.cluster, ns, name), data); err != nil {
+		h.metrics.buildEventsDropped.Add(context.Background(), 1)
+		h.log().Warn("queued cancel publish failed, the run stays queued until the claim expiry",
+			"controller", key, "run_id", payload.RunId, "error", err)
+		return
+	}
+
+	h.metrics.queuedCancelTotal.Add(context.Background(), 1)
 }
 
 // publishTriggerFailed publishes one run.trigger_failed envelope for a

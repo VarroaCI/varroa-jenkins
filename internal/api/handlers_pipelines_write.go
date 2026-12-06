@@ -379,8 +379,10 @@ func (s *Server) handleCreateRun(w http.ResponseWriter, r *http.Request) {
 // It refuses no run status. The plugin stops only a building run or a
 // queue item that carries the run identifier, and the gateway records a
 // refused cancel on the run. A run with no build number sends zero, and
-// the plugin then searches the queue. It answers the cluster the command
-// went to, so an audit event names the run's own cluster.
+// the plugin then searches the queue and the running builds by run
+// identifier. A removed queue item makes the gateway end the run record at
+// once. It answers the cluster the command went to, so an audit event
+// names the run's own cluster.
 func (s *Server) cancelRun(ctx context.Context, claims *auth.Claims, runID string) (string, *ServiceError) {
 	if s.deps.RecordStore == nil {
 		return "", &ServiceError{Status: http.StatusServiceUnavailable, Message: "record store not configured"}

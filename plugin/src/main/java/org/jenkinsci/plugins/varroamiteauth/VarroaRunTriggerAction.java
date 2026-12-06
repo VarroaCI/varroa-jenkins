@@ -659,11 +659,25 @@ public class VarroaRunTriggerAction implements RootAction {
     }
 
     /**
+     * The status of a cancel that removed a queue item. No build exists for
+     * the run, and none can start from that item. The gateway reads this
+     * status as that proof and ends the run record at once, so it must stay
+     * distinct from the {@code 202} of a build stop, whose own completion
+     * event ends the record.
+     */
+    static final int CANCELLED_QUEUED_STATUS = 200;
+
+    /**
      * Handles {@code POST /varroa-run/cancel}. Reads {@code runId}, {@code
      * jobPath}, {@code buildNumber}, and {@code actor}, then resolves the
      * target by run identifier: a numbered build is stopped only when its
-     * {@link VarroaIntentAction} carries the same run identifier, and a zero
-     * build number searches the queue instead.
+     * {@link VarroaIntentAction} carries the same run identifier. A zero
+     * build number searches the queue first. When no queue item carries the
+     * run identifier, it searches the running builds of the job, because the
+     * build can start after the caller read the run as queued.
+     *
+     * <p>A removed queue item answers {@link #CANCELLED_QUEUED_STATUS}. A
+     * stopped build answers {@code 202}.
      *
      * <p>The request authenticates the mite and never the person, so the
      * route reads the actor from the body. It stops a running build with a
@@ -697,17 +711,19 @@ public class VarroaRunTriggerAction implements RootAction {
             // The body supplies the actor, so the route normalizes it once.
             String actor = VarroaUserCause.normalizeActor(body.optString("actor", ""));
 
-            boolean cancelled;
-            if (buildNumber > 0) {
-                Job<?, ?> job = Jenkins.get().getItemByFullName(jobPath, Job.class);
-                if (job != null && !job.hasPermission(Item.CANCEL)) {
-                    PlainTextRefusal.refuse(rsp, 403, "Forbidden: requires Job/Cancel on " + jobPath);
-                    return;
-                }
-                cancelled = job != null && cancelRunningBuild(job, runId, (int) buildNumber, actor);
-            } else {
-                cancelled = cancelQueuedItem(runId);
+            if (buildNumber <= 0 && cancelQueuedItem(runId)) {
+                rsp.setStatus(CANCELLED_QUEUED_STATUS);
+                return;
             }
+
+            Job<?, ?> job = Jenkins.get().getItemByFullName(jobPath, Job.class);
+            if (job != null && !job.hasPermission(Item.CANCEL)) {
+                PlainTextRefusal.refuse(rsp, 403, "Forbidden: requires Job/Cancel on " + jobPath);
+                return;
+            }
+            boolean cancelled = job != null && (buildNumber > 0
+                    ? cancelRunningBuild(job, runId, (int) buildNumber, actor)
+                    : cancelStartedBuild(job, runId, actor));
 
             if (!cancelled) {
                 PlainTextRefusal.refuse(rsp, 404, "Not Found: no build or queue item carries run id " + runId);
@@ -888,16 +904,34 @@ public class VarroaRunTriggerAction implements RootAction {
     }
 
     /**
+     * Stops the build of {@code job} whose {@link VarroaIntentAction}
+     * carries {@code runId}, when that build is still building. The caller
+     * read the run as queued, so it holds no build number, and the build
+     * can have started after that read.
+     */
+    private static boolean cancelStartedBuild(Job<?, ?> job, String runId, String actor) throws Exception {
+        Run<?, ?> run = findBuildForRunId(job, runId);
+        if (run == null || !run.isBuilding()) {
+            return false;
+        }
+        stopRun(run, actor);
+        return true;
+    }
+
+    /**
      * Cancels the one queue item whose actions hold a {@link
      * VarroaIntentAction} carrying {@code runId}. A second queued item of the
      * same job with a different run identifier is left alone.
+     *
+     * <p>It answers what {@link Queue#cancel(Queue.Item)} answers. An item
+     * that an executor already took is no longer queued, so Jenkins keeps
+     * it, and the caller then searches the running builds.
      */
     private static boolean cancelQueuedItem(String runId) {
         for (Queue.Item item : Queue.getInstance().getItems()) {
             VarroaIntentAction action = item.getAction(VarroaIntentAction.class);
             if (action != null && runId.equals(action.getRunId())) {
-                Queue.getInstance().cancel(item);
-                return true;
+                return Queue.getInstance().cancel(item);
             }
         }
         return false;

@@ -152,9 +152,10 @@ func TestRecordCommandOutcome_RefusedReplayPublishesTriggerFailedForTheNewRun(t 
 	waitAckAll(t, conn, stream, consumer)
 }
 
-// TestRecordCommandOutcome_SuccessfulCancelPublishesNothing asserts a cancel
-// the plugin applied writes no record.
-func TestRecordCommandOutcome_SuccessfulCancelPublishesNothing(t *testing.T) {
+// TestRecordCommandOutcome_StoppedBuildCancelPublishesNothing asserts a
+// cancel that stopped a build writes no record: the build reports its own
+// end.
+func TestRecordCommandOutcome_StoppedBuildCancelPublishesNothing(t *testing.T) {
 	pub := &fakePublisher{}
 	h, conn := newTriggerFailedHandler(t, pub, triggerFailedResolver())
 	stream, consumer, _ := seedPendingImperative(t, h, conn, cancelBuildCommand())
@@ -163,6 +164,95 @@ func TestRecordCommandOutcome_SuccessfulCancelPublishesNothing(t *testing.T) {
 		CommandId: "cmd-1", Success: true, HttpStatus: 202,
 		CommandType: mitev1.CommandTypeCancelBuild, RunId: commandRefusedRun,
 	})
+
+	if got := pub.publishedCount(); got != 0 {
+		t.Fatalf("published %d envelopes, want 0", got)
+	}
+	waitAckAll(t, conn, stream, consumer)
+}
+
+// queuedCancelResult is the result of a cancel whose plugin removed the
+// run's queue item.
+func queuedCancelResult() *mitev1.CommandResult {
+	return &mitev1.CommandResult{
+		CommandId: "cmd-1", Success: true, HttpStatus: cancelQueuedStatus,
+		CommandType: mitev1.CommandTypeCancelBuild, RunId: commandRefusedRun, Actor: "alice",
+	}
+}
+
+// TestRecordCommandOutcome_QueuedCancelPublishesRunCancelled asserts a
+// cancel that removed a queue item publishes one run.cancelled envelope
+// that names the run and the actor, and acknowledges.
+func TestRecordCommandOutcome_QueuedCancelPublishesRunCancelled(t *testing.T) {
+	pub := &fakePublisher{}
+	h, conn := newTriggerFailedHandler(t, pub, triggerFailedResolver())
+	stream, consumer, _ := seedPendingImperative(t, h, conn, cancelBuildCommand())
+
+	h.OnCommandResult(triggerFailedCell, triggerFailedNS, queuedCancelResult())
+
+	if got := pub.publishedCount(); got != 1 {
+		t.Fatalf("published %d envelopes, want 1", got)
+	}
+	env := pub.envelopeAt(0)
+	if env.Kind != kindRunCancelled {
+		t.Fatalf("kind = %q, want %q", env.Kind, kindRunCancelled)
+	}
+	if env.RunID != commandRefusedRun || env.JobPath != triggerFailedJob || env.Tenant != "team-a" {
+		t.Fatalf("identity = run %q job %q tenant %q", env.RunID, env.JobPath, env.Tenant)
+	}
+	if env.Namespace != triggerFailedNS || env.Cell != triggerFailedCell {
+		t.Fatalf("namespace/cell = %q/%q", env.Namespace, env.Cell)
+	}
+	if env.OccurredAt.IsZero() {
+		t.Fatal("occurred_at is zero")
+	}
+	if got := env.Payload["actor"]; got != "alice" {
+		t.Fatalf("actor = %v, want alice", got)
+	}
+	waitAckAll(t, conn, stream, consumer)
+}
+
+// TestRecordCommandOutcome_QueuedCancelWithoutRecordStorePublishesNothing
+// asserts an install with no record store publishes nothing for a queued
+// cancel and acknowledges.
+func TestRecordCommandOutcome_QueuedCancelWithoutRecordStorePublishesNothing(t *testing.T) {
+	pub := &fakePublisher{}
+	h, conn := newTriggerFailedHandler(t, pub, triggerFailedResolver())
+	h.SetRecordStoreEnabled(false)
+	stream, consumer, _ := seedPendingImperative(t, h, conn, cancelBuildCommand())
+
+	h.OnCommandResult(triggerFailedCell, triggerFailedNS, queuedCancelResult())
+
+	if got := pub.publishedCount(); got != 0 {
+		t.Fatalf("published %d envelopes, want 0", got)
+	}
+	waitAckAll(t, conn, stream, consumer)
+}
+
+// TestRecordCommandOutcome_QueuedCancelPublishFailureStillAcks asserts a
+// failed run.cancelled publish still acknowledges: a redelivered cancel
+// finds no queue item, and the claim expiry ends the run.
+func TestRecordCommandOutcome_QueuedCancelPublishFailureStillAcks(t *testing.T) {
+	pub := &fakePublisher{syncFailLeft: 1, syncErr: errors.New("no responders")}
+	h, conn := newTriggerFailedHandler(t, pub, triggerFailedResolver())
+	stream, consumer, _ := seedPendingImperative(t, h, conn, cancelBuildCommand())
+
+	h.OnCommandResult(triggerFailedCell, triggerFailedNS, queuedCancelResult())
+
+	if got := pub.publishedCount(); got != 0 {
+		t.Fatalf("published %d envelopes, want 0", got)
+	}
+	waitAckAll(t, conn, stream, consumer)
+}
+
+// TestRecordCommandOutcome_QueuedCancelUnresolvedTenantPublishesNothing
+// asserts a job path no tenant owns publishes no run.cancelled envelope.
+func TestRecordCommandOutcome_QueuedCancelUnresolvedTenantPublishesNothing(t *testing.T) {
+	pub := &fakePublisher{}
+	h, conn := newTriggerFailedHandler(t, pub, stubJobTenantResolver{byJobPath: map[string]stubTenantEntry{}})
+	stream, consumer, _ := seedPendingImperative(t, h, conn, cancelBuildCommand())
+
+	h.OnCommandResult(triggerFailedCell, triggerFailedNS, queuedCancelResult())
 
 	if got := pub.publishedCount(); got != 0 {
 		t.Fatalf("published %d envelopes, want 0", got)

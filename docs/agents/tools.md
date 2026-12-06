@@ -115,7 +115,8 @@ The `cancel_run` tool takes `run` and cancels a queued or running build, as
 `POST /runs/{run}/cancel` does. It needs write access to the job, and it
 answers that the request was sent. A run that already ended gives no tool
 error. `get_run` then shows the refused cancel in `commandRefusal`. When the
-cancel stops the build, `get_run` names the caller in `cancelledBy`.
+cancel stops the build, `get_run` names the caller in `cancelledBy`. A queued
+run ends at once with the result `ABORTED` and no build number.
 
 The `get_job_health` tool takes `tenant` and `job`. It returns the job's `health`, which is the
 same object the job page shows, and its `trend`, the job's finished runs newest first. Health counts

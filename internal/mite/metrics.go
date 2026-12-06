@@ -39,6 +39,7 @@ type gatewayMetrics struct {
 	triggerAcceptedTotal metric.Int64Counter
 	resumeFailedTotal    metric.Int64Counter
 	commandRefusedTotal  metric.Int64Counter
+	queuedCancelTotal    metric.Int64Counter
 }
 
 // newGatewayMetrics creates the gateway instruments on the "varroa-gateway"
@@ -79,6 +80,8 @@ func newGatewayMetrics(mp metric.MeterProvider) (gatewayMetrics, error) {
 			"Failed build resumes the gateway published as a record"},
 		{&m.commandRefusedTotal, "varroa.gateway.command_refused",
 			"Refused cancels and input answers the gateway published as a record"},
+		{&m.queuedCancelTotal, "varroa.gateway.queued_cancel",
+			"Cancels that removed a queue item, which the gateway published as the end of the run"},
 	}
 	for _, c := range counters {
 		counter, err := meter.Int64Counter(c.name, metric.WithDescription(c.desc))
