@@ -3,7 +3,7 @@ import { age } from "../activityTimeline.util";
 import { foldSecondLine, foldTitle } from "./runFold";
 import { runActorText, runTiming } from "./runRowText";
 import { RunGlyphMark } from "./RunGlyphMark";
-import { RunTenantCell } from "./RunRow";
+import { RUN_WIDE_COLUMN, RunLineChip, RunTenantCell } from "./RunRow";
 import styles from "./RunRow.module.css";
 
 export interface RunFoldRowProps {
@@ -25,6 +25,7 @@ export interface RunFoldRowProps {
 export function RunFoldRow({ runs, now, localCluster, expanded, onToggle }: RunFoldRowProps) {
   const newest = runs[0];
   const started = newest.startedAt ?? newest.queuedAt ?? newest.createdAt;
+  const actor = runActorText(newest);
 
   return (
     <tr className={styles.row}>
@@ -36,10 +37,14 @@ export function RunFoldRow({ runs, now, localCluster, expanded, onToggle }: RunF
           <span aria-hidden="true">{expanded ? "▼ " : "▶ "}</span>
           {foldTitle(runs)}
         </button>
-        <div className={styles.second}>{foldSecondLine(runs)}</div>
+        <div className={styles.second}>
+          {foldSecondLine(runs)}
+          {actor && <span className={styles.actorInFold}>{` · by ${actor}`}</span>}
+          <RunLineChip run={newest} localCluster={localCluster} />
+        </div>
       </td>
       <RunTenantCell run={newest} localCluster={localCluster} />
-      <td className={styles.actorCell}>{runActorText(newest) ?? ""}</td>
+      <td className={`${styles.actorCell} ${RUN_WIDE_COLUMN}`}>{actor ?? ""}</td>
       <td className={styles.branchCell}>{newest.branch ? <span className={styles.chip}>{newest.branch}</span> : null}</td>
       <td className={styles.startedCell}>{age(started, { now })}</td>
       <td className={styles.durationCell}>

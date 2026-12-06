@@ -171,7 +171,48 @@
   text-decoration: underline;
 }
 
-@media (max-width: 639.98px) {
+/* The run line shows the cluster chip and the fold actor only when the five-column form hides their columns. */
+.clusterInLine,
+.actorInFold {
+  display: none;
+}
+
+/*
+ * The frame in RunTable.module.css is the size container. Its width picks one of three forms:
+ * seven columns from 896px, five columns from 640px, and the stacked row under 640px.
+ * The five-column form hides the Tenant and Actor columns (wideOnly), because the run line names both.
+ * The cell text has a px size, so the limits are in px.
+ */
+@container (min-width: 640px) and (max-width: 895.98px) {
+  .wideOnly {
+    display: none;
+  }
+
+  .clusterInLine {
+    display: inline-block;
+  }
+
+  .actorInFold {
+    display: inline;
+  }
+
+  /* The table fills the frame. A long word in the run cell wraps, so the table does not scroll sideways. */
+  .title,
+  .second,
+  .foldToggle {
+    overflow-wrap: anywhere;
+  }
+
+  /* Branch, Started, and Duration take only the width of their content, so the run cell gets the rest. */
+  .branchCell,
+  .startedCell,
+  .durationCell {
+    width: 1%;
+  }
+}
+
+/* A phone frame is always narrower than 640px, so a phone always shows the stacked row. */
+@container (max-width: 639.98px) {
   /*
    * A stacked row wraps its cells in two lines: the run cell, then the other cells side by side.
    * The glyph and the kebab sit in the left and right corners of the first line.

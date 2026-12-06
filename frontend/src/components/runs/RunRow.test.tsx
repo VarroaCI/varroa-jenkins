@@ -5,7 +5,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import type { FleetRunRow } from "../../types";
-import { RunRow } from "./RunRow";
+import { RUN_WIDE_COLUMN, RunRow } from "./RunRow";
 import { RunFoldRow } from "./RunFoldRow";
 import { DUPLICATE_RUN_NOTE } from "./runGlyph";
 import styles from "./RunRow.module.css";
@@ -71,7 +71,8 @@ describe("RunRow", () => {
 
   it("shows the cluster chip only for a run on another cluster", () => {
     renderRow(row({ cluster: "edge" }));
-    expect(screen.getByText("edge")).toBeInTheDocument();
+    // The tenant cell and the run line each hold the chip. The CSS shows one of the two in each table form.
+    expect(screen.getAllByText("edge")).toHaveLength(2);
   });
 
   it("shows no cluster chip for a local run", () => {
@@ -132,9 +133,21 @@ describe("RunRow", () => {
   });
 });
 
+const css = fs.readFileSync(path.join(__dirname, "RunRow.module.css"), "utf-8");
+const FIVE_COLUMNS = "@container (min-width: 640px) and (max-width: 895.98px)";
+const STACKED = "@container (max-width: 639.98px)";
+
 describe("RunRow phone layout", () => {
-  const css = fs.readFileSync(path.join(__dirname, "RunRow.module.css"), "utf-8");
-  const phone = css.slice(css.indexOf("@media (max-width: 639.98px)"));
+  const phone = css.slice(css.indexOf(STACKED));
+
+  it("picks the stacked row by the width of the run table frame, not the viewport", () => {
+    expect(css).toContain(STACKED);
+    expect(css).not.toMatch(/@media/);
+  });
+
+  it("keeps the run line marks of the five-column form hidden in the stacked row", () => {
+    expect(phone).not.toMatch(/wideOnly|clusterInLine|actorInFold/);
+  });
 
   it("resets each stacked cell with a selector that outranks the shared cell rule", () => {
     expect(phone).toMatch(/tr\.row > td \{[^}]*padding: 0;[^}]*border: 0;/);
@@ -239,11 +252,11 @@ describe("RunFoldRow phone layout", () => {
     durationMs: 5_000,
   })) as FleetRunRow[];
 
-  function renderFold(localCluster: string) {
+  function renderFold(localCluster: string, folded: FleetRunRow[] = runs) {
     return render(
       <table>
         <tbody>
-          <RunFoldRow runs={runs} now={NOW} localCluster={localCluster} expanded={false} onToggle={vi.fn()} />
+          <RunFoldRow runs={folded} now={NOW} localCluster={localCluster} expanded={false} onToggle={vi.fn()} />
         </tbody>
       </table>,
     );
@@ -251,7 +264,7 @@ describe("RunFoldRow phone layout", () => {
 
   it("names the tenant in the run line and marks a local tenant cell", () => {
     const { container } = renderFold("core");
-    expect(container.querySelector(`.${styles.second}`)).toHaveTextContent(/^pay · all passed · #7–#8$/);
+    expect(container.querySelector(`.${styles.second}`)?.firstChild).toHaveTextContent(/^pay · all passed · #7–#8$/);
     expect(container.querySelector(`.${styles.tenantCell}`)).toHaveClass(styles.tenantOnly);
   });
 
@@ -267,5 +280,103 @@ describe("RunFoldRow phone layout", () => {
     const cell = container.querySelector(`.${styles.actorCell}`);
     expect(cell).toHaveTextContent("nate");
     expect(cell).not.toHaveClass(styles.actorInLine);
+  });
+});
+
+describe("RunRow five-column form", () => {
+  const base = css.slice(0, css.indexOf("@container"));
+  const five = css.slice(css.indexOf(FIVE_COLUMNS), css.indexOf(STACKED));
+
+  it("hides the Tenant and Actor columns in a frame from 640px to 896px", () => {
+    expect(css).toContain(FIVE_COLUMNS);
+    expect(RUN_WIDE_COLUMN).toBe(styles.wideOnly);
+    expect(five).toMatch(/\.wideOnly \{\s*display: none;/);
+    expect(base).not.toMatch(/\.wideOnly/);
+  });
+
+  it("shows the cluster chip and the fold actor in the run line only in the five-column form", () => {
+    expect(base).toMatch(/\.clusterInLine,\s*\.actorInFold \{\s*display: none;/);
+    expect(five).toMatch(/\.clusterInLine \{\s*display: inline-block;/);
+    expect(five).toMatch(/\.actorInFold \{\s*display: inline;/);
+  });
+
+  it("wraps a long word in the run cell and gives the run cell the spare width", () => {
+    expect(five).toMatch(/\.title,\s*\.second,\s*\.foldToggle \{[^}]*overflow-wrap: anywhere;/);
+    expect(five).toMatch(/\.branchCell,\s*\.startedCell,\s*\.durationCell \{[^}]*width: 1%;/);
+    expect(five).not.toMatch(/white-space/);
+  });
+
+  it("marks the Tenant and Actor cells of a run row, and no other cell", () => {
+    const { container } = renderRow(row());
+    const marked = Array.from(container.querySelectorAll(`.${RUN_WIDE_COLUMN}`));
+    expect(marked).toEqual([
+      container.querySelector(`.${styles.tenantCell}`),
+      container.querySelector(`.${styles.actorCell}`),
+    ]);
+  });
+
+  it("puts the cluster chip of a run on another cluster at the end of the run line", () => {
+    const { container, unmount } = renderRow(row({ cluster: "edge" }));
+    const chip = container.querySelector(`.${styles.second} .${styles.clusterInLine}`);
+    expect(chip).toHaveTextContent(/^edge$/);
+    expect(chip).toHaveClass(styles.chip);
+    unmount();
+    const local = renderRow(row());
+    expect(local.container.querySelector(`.${styles.clusterInLine}`)).toBeNull();
+  });
+});
+
+describe("RunFoldRow five-column form", () => {
+  const runs = [
+    { runId: "r2", buildNumber: 8 },
+    { runId: "r1", buildNumber: 7 },
+  ].map((over) => ({
+    runId: over.runId,
+    status: "COMPLETED",
+    result: "SUCCESS",
+    cluster: "core",
+    tenant: "pay",
+    tenantFolder: "pay",
+    jobPath: "pay/nightly",
+    buildNumber: over.buildNumber,
+    actor: "nate",
+    trigger: { kind: "manual", label: "Manual" },
+    pendingInput: false,
+    canWrite: true,
+    createdAt: new Date(NOW - 600_000).toISOString(),
+    durationMs: 5_000,
+  })) as FleetRunRow[];
+
+  function renderFold(localCluster: string, folded: FleetRunRow[] = runs) {
+    return render(
+      <table>
+        <tbody>
+          <RunFoldRow runs={folded} now={NOW} localCluster={localCluster} expanded={false} onToggle={vi.fn()} />
+        </tbody>
+      </table>,
+    );
+  }
+
+  it("names the actor in the fold line, because the five-column form hides the Actor column", () => {
+    const { container } = renderFold("core");
+    expect(container.querySelector(`.${styles.second}`)).toHaveTextContent(/^pay · all passed · #7–#8 · by nate$/);
+    expect(container.querySelector(`.${styles.actorInFold}`)).toHaveTextContent(/^· by nate$/);
+  });
+
+  it("adds no actor to the fold line of a machine actor", () => {
+    const { container } = renderFold(
+      "core",
+      runs.map((r) => ({ ...r, actor: "timer" })),
+    );
+    expect(container.querySelector(`.${styles.actorInFold}`)).toBeNull();
+    expect(container.querySelector(`.${styles.actorCell}`)).toBeEmptyDOMElement();
+  });
+
+  it("marks the Tenant and Actor cells, and puts the cluster chip of a remote fold in the run line", () => {
+    const { container } = renderFold("edge");
+    expect(container.querySelector(`.${styles.tenantCell}`)).toHaveClass(RUN_WIDE_COLUMN);
+    expect(container.querySelector(`.${styles.actorCell}`)).toHaveClass(RUN_WIDE_COLUMN);
+    expect(container.querySelectorAll(`.${RUN_WIDE_COLUMN}`)).toHaveLength(2);
+    expect(container.querySelector(`.${styles.second} .${styles.clusterInLine}`)).toHaveTextContent(/^core$/);
   });
 });

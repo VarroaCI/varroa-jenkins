@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { cancelRun, rerunRun } from "../../api/client";
 import { FilterBar, FilterSelect, SearchBox, type FilterOption } from "../../components/FilterBar";
 import { SortableHeader, nextSort, type SortOrder } from "../../components/SortableHeader";
-import { RunRow } from "../../components/runs/RunRow";
+import { RUN_WIDE_COLUMN, RunRow } from "../../components/runs/RunRow";
 import { RunFoldRow } from "../../components/runs/RunFoldRow";
 import { foldRuns, type FeedItem } from "../../components/runs/runFold";
 import { displayActor } from "../../components/runs/runActor";
@@ -302,8 +302,8 @@ export function RunFeed({ query, onQuery, tenants, localCluster, live, onNewPipe
             <>
               <SortableHeader<FleetRunSort> label="Status" sortKey="status" activeKey={query.sort} order={query.order} onSort={onHeader} />
               <SortableHeader<FleetRunSort> label="Run" sortKey="job" activeKey={query.sort} order={query.order} onSort={onHeader} />
-              <SortableHeader<FleetRunSort> label="Tenant" sortKey="tenant" activeKey={query.sort} order={query.order} onSort={onHeader} />
-              <SortableHeader<FleetRunSort> label="Actor" sortKey="actor" activeKey={query.sort} order={query.order} onSort={onHeader} />
+              <SortableHeader<FleetRunSort> label="Tenant" sortKey="tenant" activeKey={query.sort} order={query.order} onSort={onHeader} className={RUN_WIDE_COLUMN} />
+              <SortableHeader<FleetRunSort> label="Actor" sortKey="actor" activeKey={query.sort} order={query.order} onSort={onHeader} className={RUN_WIDE_COLUMN} />
               <th scope="col">Branch</th>
               <SortableHeader<FleetRunSort> label="Started" sortKey="started" activeKey={query.sort} order={query.order} onSort={onHeader} />
               <SortableHeader<FleetRunSort> label="Duration" sortKey="duration" activeKey={query.sort} order={query.order} onSort={onHeader} />

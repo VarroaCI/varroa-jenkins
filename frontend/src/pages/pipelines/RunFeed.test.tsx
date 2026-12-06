@@ -8,6 +8,7 @@ import { createTestQueryClient } from "../../test/render-utils";
 import { ToastProvider } from "../../components/Toast";
 import type { FleetRunPage, FleetRunRow } from "../../types";
 import { DEFAULT_FEED_QUERY, parseFeedQuery, type FeedQuery } from "./feedQuery";
+import { RUN_WIDE_COLUMN } from "../../components/runs/RunRow";
 import { RunFeed, type FeedLive } from "./RunFeed";
 
 const mockListFleetRuns = vi.fn();
@@ -174,6 +175,16 @@ describe("RunFeed", () => {
     const table = screen.getByRole("table");
     expect(within(table).getByRole("columnheader", { name: /Duration/ })).toHaveAttribute("aria-sort", "none");
     expect(within(table).getByRole("columnheader", { name: "Branch" })).not.toHaveAttribute("aria-sort");
+  });
+
+  it("marks the sortable Tenant and Actor headers, which a narrow table hides", async () => {
+    renderFeed();
+    await screen.findByText("Fix the parser");
+    const marked = within(screen.getByRole("table"))
+      .getAllByRole("columnheader")
+      .filter((h) => h.classList.contains(RUN_WIDE_COLUMN));
+    expect(marked.map((h) => h.textContent?.replace(/[▲▼↕]/g, ""))).toEqual(["Tenant", "Actor"]);
+    for (const h of marked) expect(within(h).getByRole("button")).toBeInTheDocument();
   });
 });
 
