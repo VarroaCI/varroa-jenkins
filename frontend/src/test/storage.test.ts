@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 // Node 25 and later define localStorage and sessionStorage globals of their
 // own. The tests must read and write the jsdom storage, as the app does in a
-// browser. vite.config.ts turns the Node storage off in each test worker.
+// browser. The Vitest jsdom environment replaces the Node storage globals.
 describe("test environment storage", () => {
   it("exposes the jsdom localStorage on the global and on window", () => {
     expect(localStorage).toBeInstanceOf(Storage);
