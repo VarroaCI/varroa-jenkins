@@ -1,12 +1,13 @@
-.table {
-  min-width: 52rem;
+/*
+ * The frame is the size container of the run table. RunRow.module.css reads its width to pick the row form.
+ * The table has no minimum width: under 896px it drops two columns, and under 640px its rows stack.
+ */
+.frame {
+  container-type: inline-size;
 }
 
-@media (max-width: 639.98px) {
-  .table {
-    min-width: 0;
-  }
-
+/* A stacked row has no column to head, so the header row hides. */
+@container (max-width: 639.98px) {
   .table thead {
     display: none;
   }
