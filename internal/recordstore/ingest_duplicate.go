@@ -43,11 +43,22 @@ func isBackstopKey(intentKey string) bool {
 // so two different tuples with the same concatenation never collide. The
 // lock is transaction-scoped and needs no unlock.
 //
+// It skips every job of a tenant whose concurrency policy is
+// cancelInProgress. The grant of the newer run already cancels the older
+// run. A mark of the newer run would then stop both runs of the revision.
+//
 // It also answers the run notification of the row it marked, built from
 // that row's own identity, so the caller publishes it after the commit.
 // Both answers are nil when it marks no row.
 func runDuplicateBackstop(ctx context.Context, tx pgx.Tx, intent *intentRow, revision string) (*LedgerAction, *RunNotification, error) {
 	if revision == "" || !isBackstopKey(intent.intentKey) {
+		return nil, nil, nil
+	}
+	concurrency, err := readTenantConcurrency(ctx, tx, intent.cluster, intent.tenant)
+	if err != nil {
+		return nil, nil, err
+	}
+	if concurrency == concurrencyCancelInProgress {
 		return nil, nil, nil
 	}
 	arrivingSCM := strings.HasPrefix(intent.intentKey, scmIntentKeyPrefix)
@@ -59,7 +70,7 @@ func runDuplicateBackstop(ctx context.Context, tx pgx.Tx, intent *intentRow, rev
 
 	var otherRunID uuid.UUID
 	var otherCreatedAt time.Time
-	err := tx.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		SELECT run_id, created_at FROM varroa.runs
 		WHERE cluster = $1 AND tenant = $2 AND job_path = $3 AND scm_revision = $4
 		  AND status IN ('QUEUED', 'RUNNING') AND run_id <> $5

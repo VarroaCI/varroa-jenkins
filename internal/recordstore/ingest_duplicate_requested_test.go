@@ -15,6 +15,7 @@ import (
 // that the ingester publishes on the test cluster.
 type backstopTestRig struct {
 	pool    *pgxpool.Pool
+	conn    *bus.Conn
 	g       *Ingester
 	actions <-chan LedgerAction
 }
@@ -31,7 +32,7 @@ func newBackstopTestRig(t *testing.T) *backstopTestRig {
 	}
 	t.Cleanup(conn.Close)
 	actions := subscribeLedgerActionsForTest(t, conn)
-	return &backstopTestRig{pool: pool, g: NewIngester(pool, conn, nil), actions: actions}
+	return &backstopTestRig{pool: pool, conn: conn, g: NewIngester(pool, conn, nil), actions: actions}
 }
 
 // start applies run.started for runID with the build number its grant

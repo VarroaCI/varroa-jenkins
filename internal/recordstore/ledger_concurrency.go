@@ -3,11 +3,13 @@ package recordstore
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/varroaci/varroa-jenkins/internal/bus"
@@ -44,6 +46,25 @@ func decodeConcurrency(policy json.RawMessage) string {
 		return ""
 	}
 	return p.Concurrency
+}
+
+// readTenantConcurrency reads the concurrency value of the cluster/tenant
+// tenant_placements policy. A missing row answers the empty string, so
+// the tenant runs builds concurrently. The concurrency cancel and the
+// duplicate backstop read the value through this function alone, so the
+// two rules always see one policy.
+func readTenantConcurrency(ctx context.Context, db livenessQuerier, cluster, tenant string) (string, error) {
+	var policy json.RawMessage
+	err := db.QueryRow(ctx, `
+		SELECT policy FROM varroa.tenant_placements WHERE cluster = $1 AND tenant = $2
+	`, cluster, tenant).Scan(&policy)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return "", nil
+	case err != nil:
+		return "", fmt.Errorf("read tenant concurrency: %w", err)
+	}
+	return decodeConcurrency(policy), nil
 }
 
 // concurrencyCancelCandidate is one older run's data a cancel_run action
@@ -103,14 +124,10 @@ func runConcurrencyCancel(ctx context.Context, pool *pgxpool.Pool, conn *bus.Con
 	ctx, cancel := context.WithTimeout(ctx, concurrencyCancelTimeout)
 	defer cancel()
 
-	row, exists, err := readTenantPlacementLivenessRow(ctx, pool, req.Cluster, req.Tenant)
+	concurrency, err := readTenantConcurrency(ctx, pool, req.Cluster, req.Tenant)
 	if err != nil {
 		logger.Warn("concurrency cancel: read tenant policy failed", "cluster", req.Cluster, "tenant", req.Tenant, "error", err)
 		return
-	}
-	concurrency := ""
-	if exists {
-		concurrency = decodeConcurrency(row.policy)
 	}
 	if concurrency != concurrencyCancelInProgress {
 		return
