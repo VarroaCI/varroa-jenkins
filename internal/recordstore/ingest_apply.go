@@ -121,6 +121,16 @@ type ApplyResult struct {
 	// counter and log line.
 	CommandRefused string
 
+	// RunCancelledStored reports whether a run.cancelled envelope ended its
+	// queued run. It is false when the row is not a QUEUED row of the
+	// sending cell that records no build. The caller acknowledges the
+	// message either way.
+	RunCancelledStored bool
+
+	// RunCancelledWaitCleared reports whether that write deleted the run's
+	// wait row, so notify publishes one wait notification.
+	RunCancelledWaitCleared bool
+
 	// SupersededStart is true when a run.started reported a build number
 	// below the intent's stored number from an instance other than the
 	// intent's current owner: the ledger moved and refreshed the intent
@@ -286,8 +296,9 @@ func (g *Ingester) ActivityPublisher() *activity.Publisher {
 
 // notify publishes one ingest envelope's live notifications: the run
 // notification the kind earns, the run notification of another run the
-// write marked DUPLICATE, and one lock notification per fleet lock the
-// write released. It publishes nothing for a nil notifier or a failed
+// write marked DUPLICATE, one lock notification per fleet lock the write
+// released, and one wait notification when a queued cancel cleared the
+// run's wait row. It publishes nothing for a nil notifier or a failed
 // write. The families are independent facts about one commit, so a write
 // that earns no run notification still publishes the others it owes.
 func (g *Ingester) notify(env IngestEnvelope, res ApplyResult, err error) {
@@ -302,6 +313,10 @@ func (g *Ingester) notify(env IngestEnvelope, res ApplyResult, err error) {
 	}
 	for _, lock := range res.ReleasedFleetLocks {
 		g.notifier.Notify(lockNotification(lock.Cluster, lock.Tenant, lock.JobPath, lock.LockName, env.RunID, FleetLockStateReleased))
+	}
+	if res.RunCancelledWaitCleared {
+		g.notifier.Notify(RunNotification{Kind: "wait", Cluster: env.Cluster, Tenant: env.Tenant,
+			JobPath: env.JobPath, RunID: env.RunID, State: WaitStateCleared})
 	}
 }
 
@@ -364,6 +379,14 @@ func (g *Ingester) ApplyDelivery(ctx context.Context, env IngestEnvelope, waitAn
 	// run.resume_failed.
 	if env.Kind == KindRunCommandRefused {
 		res, err := g.applyCommandRefused(ctx, env)
+		g.notify(env, res, err)
+		return res, err
+	}
+
+	// run.cancelled ends one runs row that records no build, so it needs
+	// no intent either.
+	if env.Kind == KindRunCancelled {
+		res, err := g.applyRunCancelled(ctx, env)
 		g.notify(env, res, err)
 		return res, err
 	}

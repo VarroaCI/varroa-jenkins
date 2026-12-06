@@ -822,7 +822,7 @@ public class VarroaRunTriggerActionTest {
             action.doCancel(requestWithBody("{\"runId\":\"run-cancel-a\",\"jobPath\":\"" + p.getFullName()
                     + "\",\"buildNumber\":0}"), rsp);
 
-            verify(rsp).setStatus(202);
+            verify(rsp).setStatus(VarroaRunTriggerAction.CANCELLED_QUEUED_STATUS);
         }
 
         Queue.Item[] remaining = Queue.getInstance().getItems();

@@ -51,6 +51,18 @@ const recordsBuildSQL = `NOT ` + noBuildRecordedSQL
 // query that joins varroa.runs beside another table gives it.
 const recordsBuildRunSQL = `NOT (r.result IS NOT DISTINCT FROM '` + ResultTriggerFailed + `' OR COALESCE(r.payload ? 'accepted_at', false))`
 
+// cancelledBeforeBuildSQL matches a row that a queued cancel ended: it is
+// COMPLETED with the result ABORTED and no build number, and it still holds
+// the accepted keys, so no build event followed the cancel. Only
+// applyRunCancelled writes such a row. A real run.started or owner
+// run.completed removes the accepted keys, so the match ends when a build
+// proves that it ran. The result and build number tests match the partial
+// index runs_cancelled_queued_intent_key_idx.
+const cancelledBeforeBuildSQL = `(status = 'COMPLETED' AND result = 'ABORTED' AND build_number IS NULL AND COALESCE(payload ? 'accepted_at', false))`
+
+// cancelledBeforeBuildRunSQL is cancelledBeforeBuildSQL qualified by "r".
+const cancelledBeforeBuildRunSQL = `(r.status = 'COMPLETED' AND r.result = 'ABORTED' AND r.build_number IS NULL AND COALESCE(r.payload ? 'accepted_at', false))`
+
 // acceptedSupersedeKeysSQL removes the accepted keys and the interrupted
 // sweep's own marking keys. A superseding write applies it to a row that
 // still holds the accepted keys, so a synthetic finalized log summary

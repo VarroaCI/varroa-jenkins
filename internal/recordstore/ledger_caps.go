@@ -253,12 +253,17 @@ func checkCaps(ctx context.Context, tx pgx.Tx, req ClaimRequest, runID uuid.UUID
 
 // readInFlightRuns reads the builds that hold a slot of the tenant: the
 // granted intents inside the grant window and the RUNNING runs inside the
-// running window. A run in both sets counts once.
+// running window. A run in both sets counts once. A granted intent of a run
+// that a queued cancel ended holds no slot, because that run never builds.
 func readInFlightRuns(ctx context.Context, tx pgx.Tx, req ClaimRequest) ([]inFlightRun, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT run_id, job_path, COALESCE(cell, '') FROM varroa.run_intents
-		WHERE cluster = $1 AND tenant = $2 AND state = 'GRANTED'
-		  AND COALESCE(granted_at, created_at) > now() - make_interval(secs => $3)
+		SELECT ri.run_id, ri.job_path, COALESCE(ri.cell, '') FROM varroa.run_intents ri
+		WHERE ri.cluster = $1 AND ri.tenant = $2 AND ri.state = 'GRANTED'
+		  AND COALESCE(ri.granted_at, ri.created_at) > now() - make_interval(secs => $3)
+		  AND NOT EXISTS (
+		    SELECT 1 FROM varroa.runs r
+		    WHERE r.created_at = ri.created_at AND r.run_id = ri.run_id AND `+cancelledBeforeBuildRunSQL+`
+		  )
 		UNION
 		SELECT run_id, job_path, COALESCE(cell, '') FROM varroa.runs
 		WHERE cluster = $1 AND tenant = $2 AND status = 'RUNNING'

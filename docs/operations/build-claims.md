@@ -73,7 +73,7 @@ off the claimer threads, so a refused claim does not delay other jobs.
 | Decision | Meaning | Claimer action |
 |---|---|---|
 | `granted` | the ledger owns this run and assigned it a build number | apply the build number, start the build |
-| `duplicate` | the intent key already holds a different `run_id`, or the ledger recorded this run's start | cancel the queue item, log one `INFO` line |
+| `duplicate` | the intent key already holds a different `run_id`, the ledger recorded this run's start, or a person cancelled the run while it was queued | cancel the queue item, log one `INFO` line |
 | `vetoed` | a policy refused the claim | see the reason table |
 | empty, with a `code` | the hop that answered could not reach the next one | retry on the backoff schedule |
 | empty, with no `code` | not a claim answer | cancel the queue item, log a `WARNING` |
@@ -169,3 +169,9 @@ marked too, and its real build later replaces the row.
 
 A granted run whose build never started ends the same way with reason `CLAIM_ABANDONED`. The
 counter carries the attribute `reason`.
+
+A cancel of a queued run does not wait for this sweep. The plugin removes the queue item, and the
+gateway publishes `run.cancelled`. The recorder then ends the run as `ABORTED` and deletes its wait
+row. A granted number of that run stays used. Every later claim or start mark of the run answers
+`duplicate`, so a redelivered trigger or a re-fire cannot start it. The gateway counts each end in
+`varroa.gateway.queued_cancel`.

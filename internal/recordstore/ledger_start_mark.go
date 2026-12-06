@@ -23,7 +23,8 @@ import (
 //   - duplicate: the intent names another run or another owner. The
 //     caller cancels its queue item, because the grant moved. For another
 //     run, the requesting run's accepted-trigger row ends DUPLICATE in the
-//     same transaction.
+//     same transaction. A run that a queued cancel ended answers duplicate
+//     too, and the answer writes nothing.
 //   - vetoed: the fence refused the request, the request's generation is
 //     below the stored one, or no intent holds the key.
 //   - an empty decision with a code: the database did not answer. The
@@ -65,8 +66,20 @@ func (l *Ledger) MarkStart(ctx context.Context, req ClaimRequest, runID uuid.UUI
 // answer is the run notification of the requesting run's row when the
 // answer marked it DUPLICATE, or nil.
 func markStartTx(ctx context.Context, tx pgx.Tx, req ClaimRequest, runID uuid.UUID) (ClaimResponse, *RunNotification, error) {
+	_, createdAt, err := parseRunUUIDv7(req.RunID)
+	if err != nil {
+		return ClaimResponse{}, nil, fmt.Errorf("parse run id of a start mark: %w", err)
+	}
+	cancelled, err := runCancelledBeforeBuild(ctx, tx, runID, createdAt)
+	if err != nil {
+		return ClaimResponse{}, nil, err
+	}
+	if cancelled {
+		return ClaimResponse{Decision: DecisionDuplicate, RunID: runID.String()}, nil, nil
+	}
+
 	var row storedIntent
-	err := tx.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		SELECT run_id, cell_instance, placement_generation, state, build_number, start_marked_at
 		FROM varroa.run_intents
 		WHERE intent_key = $1
@@ -85,10 +98,6 @@ func markStartTx(ctx context.Context, tx pgx.Tx, req ClaimRequest, runID uuid.UU
 		// The intent moved to another run, so the requesting run never
 		// builds. Its accepted-trigger row ends DUPLICATE here, as a
 		// duplicate claim's row does.
-		_, createdAt, err := parseRunUUIDv7(req.RunID)
-		if err != nil {
-			return ClaimResponse{}, nil, fmt.Errorf("parse run id of a duplicate start mark: %w", err)
-		}
 		marked, err := markDuplicateClaim(ctx, tx, runID, createdAt)
 		if err != nil {
 			return ClaimResponse{}, nil, err

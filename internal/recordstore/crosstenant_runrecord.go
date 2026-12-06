@@ -18,7 +18,9 @@ import (
 // EndedAt come from runs, which holds nothing until the target cell's
 // first run.started or run.heartbeat envelope lands. A run that failed to
 // trigger holds no run_intents row, so its record comes from runs alone,
-// with triggerReasonCode and triggerError from the row's payload.
+// with triggerReasonCode and triggerError from the row's payload. A run
+// that a queued cancel ended before its first claim holds no run_intents
+// row either, so its record comes from runs alone too.
 type crossTenantRunRecord struct {
 	tenant            string
 	jobPath           string
@@ -34,7 +36,8 @@ type crossTenantRunRecord struct {
 
 // readCrossTenantRunRecord reads runID's record through
 // readCrossTenantRun. It answers found=false, with no error, when no
-// run_intents row and no TRIGGER_FAILED runs row name runID.
+// run_intents row, no TRIGGER_FAILED runs row, and no runs row that a
+// queued cancel ended name runID.
 func readCrossTenantRunRecord(ctx context.Context, pool *pgxpool.Pool, runID string) (crossTenantRunRecord, bool, error) {
 	_, rec, found, err := readCrossTenantRun(ctx, pool, "run_id", runID)
 	return rec, found, err
@@ -58,11 +61,16 @@ func readCrossTenantRunRecord(ctx context.Context, pool *pgxpool.Pool, runID str
 //
 // A permanent claim veto and a failed trigger write a TRIGGER_FAILED runs
 // row and no run_intents row. The second branch reads that row, only
-// while no run_intents row names the run. One statement reads both
-// branches from one snapshot, so an intent that a redelivered trigger
-// writes between two reads never leaves a stale TRIGGER_FAILED answer.
-// The literal result predicate lets the intent-key read use
-// runs_trigger_failed_intent_key_idx.
+// while no run_intents row names the run. A queued cancel of a run that
+// never claimed ends its row with the result ABORTED and leaves no
+// run_intents row either. The third branch reads that row on the same
+// terms, so a caller that polls by intent key reads the run as completed
+// and does not wait for its pending ceiling. One statement reads every
+// branch from one snapshot, so an intent that a redelivered trigger
+// writes between two reads never leaves a stale terminal answer. The
+// literal result predicates let the intent-key read use
+// runs_trigger_failed_intent_key_idx and
+// runs_cancelled_queued_intent_key_idx.
 func readCrossTenantRun(ctx context.Context, pool *pgxpool.Pool, column, value string) (string, crossTenantRunRecord, bool, error) {
 	if column != "run_id" && column != "intent_key" {
 		return "", crossTenantRunRecord{}, false, fmt.Errorf("read cross-tenant run: unknown column %q", column)
@@ -88,6 +96,14 @@ func readCrossTenantRun(ctx context.Context, pool *pgxpool.Pool, column, value s
 		       r.payload->>'trigger_error', 1 AS source, r.created_at
 		FROM varroa.runs r
 		WHERE r.`+column+` = $1 AND r.result = '`+ResultTriggerFailed+`'
+		  AND NOT EXISTS (
+		      SELECT 1 FROM varroa.run_intents ri
+		      WHERE ri.run_id = r.run_id OR ri.intent_key = r.intent_key)
+		UNION ALL
+		SELECT r.run_id, r.tenant, r.job_path, r.status, r.result, r.build_number,
+		       r.started_at, r.ended_at, NULL::text, NULL::text, 1 AS source, r.created_at
+		FROM varroa.runs r
+		WHERE r.`+column+` = $1 AND `+cancelledBeforeBuildRunSQL+`
 		  AND NOT EXISTS (
 		      SELECT 1 FROM varroa.run_intents ri
 		      WHERE ri.run_id = r.run_id OR ri.intent_key = r.intent_key)

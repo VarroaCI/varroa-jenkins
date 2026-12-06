@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -65,7 +66,18 @@ const (
 	// PROCEED_INPUT, or ABORT_INPUT result, so the run's own reader sees
 	// the refusal.
 	kindRunCommandRefused = "run.command_refused"
+	// kindRunCancelled records a cancel that removed the queue item of a
+	// run. The gateway publishes it from a CANCEL_BUILD result that carries
+	// cancelQueuedStatus, so the recorder ends a run that no build event
+	// can end.
+	kindRunCancelled = "run.cancelled"
 )
+
+// cancelQueuedStatus is the HTTP status of a CANCEL_BUILD result whose
+// plugin removed a queue item. No build exists for the run then. The plugin
+// answers 202 for a stopped build, and that build reports its own end. The
+// value must match the plugin's VarroaRunTriggerAction.CANCELLED_QUEUED_STATUS.
+const cancelQueuedStatus = http.StatusOK
 
 // Command names a run.command_refused envelope carries. The literal values
 // must match internal/recordstore's own command refusal names.

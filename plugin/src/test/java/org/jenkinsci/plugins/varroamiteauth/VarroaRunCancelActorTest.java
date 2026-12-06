@@ -179,6 +179,79 @@ public class VarroaRunCancelActorTest {
         j.assertBuildStatus(Result.ABORTED, j.waitForCompletion(run));
     }
 
+    /** A cancel body with a zero build number: the caller read the run as queued. */
+    private static String queuedCancelBody(String runId, String jobPath, String actor) {
+        return "{\"runId\":\"" + runId + "\",\"jobPath\":\"" + jobPath
+                + "\",\"buildNumber\":0,\"actor\":\"" + actor + "\"}";
+    }
+
+    @Test
+    public void cancelOfAQueuedRunStopsTheBuildThatStartedAfterTheRead() throws Exception {
+        WorkflowJob job = j.jenkins.createProject(WorkflowJob.class, "cancel-started-after-read");
+        job.setDefinition(new CpsFlowDefinition("sleep time: 5, unit: 'MINUTES'\n", true));
+        String runId = Uuid7.next();
+        WorkflowRun run = job.scheduleBuild2(0,
+                new VarroaIntentAction(runId, "", null, System.currentTimeMillis())).waitForStart();
+        j.waitForMessage("Sleeping for", run);
+
+        try (ACLContext ctx = asMite()) {
+            StaplerResponse2 rsp = mock(StaplerResponse2.class);
+            new VarroaRunTriggerAction().doCancel(
+                    requestWithBody(queuedCancelBody(runId, job.getFullName(), "alice@example.com")), rsp);
+            verify(rsp).setStatus(202);
+        }
+
+        j.assertBuildStatus(Result.ABORTED, j.waitForCompletion(run));
+        j.assertLogContains("Aborted by alice@example.com through Varroa", run);
+        assertEquals("alice@example.com", VarroaUserInterruption.cancellerOf(run));
+    }
+
+    @Test
+    public void cancelOfAQueuedRunLeavesTheBuildOfAnotherRunAlone() throws Exception {
+        WorkflowJob job = j.jenkins.createProject(WorkflowJob.class, "cancel-other-run");
+        job.setDefinition(new CpsFlowDefinition("sleep time: 5, unit: 'MINUTES'\n", true));
+        String runId = Uuid7.next();
+        WorkflowRun run = job.scheduleBuild2(0,
+                new VarroaIntentAction(runId, "", null, System.currentTimeMillis())).waitForStart();
+        j.waitForMessage("Sleeping for", run);
+
+        String otherRunId = Uuid7.next();
+        try (ACLContext ctx = asMite()) {
+            StaplerResponse2 rsp = RefusalAssert.capturing();
+            new VarroaRunTriggerAction().doCancel(
+                    requestWithBody(queuedCancelBody(otherRunId, job.getFullName(), "alice@example.com")), rsp);
+            RefusalAssert.assertRefusedContaining(rsp, 404, otherRunId);
+        }
+        assertTrue("a cancel of another run must not stop the build", run.isBuilding());
+
+        run.doStop();
+        j.assertBuildStatus(Result.ABORTED, j.waitForCompletion(run));
+    }
+
+    @Test
+    public void cancelOfAQueuedRunWithoutJobCancelLeavesTheStartedBuild() throws Exception {
+        j.jenkins.setSecurityRealm(j.createDummySecurityRealm());
+        j.jenkins.setAuthorizationStrategy(new MockAuthorizationStrategy()
+                .grant(Jenkins.READ, Item.READ, Item.BUILD).everywhere().to("mite"));
+        WorkflowJob job = j.jenkins.createProject(WorkflowJob.class, "cancel-started-refused");
+        job.setDefinition(new CpsFlowDefinition("sleep time: 5, unit: 'MINUTES'\n", true));
+        String runId = Uuid7.next();
+        WorkflowRun run = job.scheduleBuild2(0,
+                new VarroaIntentAction(runId, "", null, System.currentTimeMillis())).waitForStart();
+        j.waitForMessage("Sleeping for", run);
+
+        try (ACLContext ctx = asMite()) {
+            StaplerResponse2 rsp = RefusalAssert.capturing();
+            new VarroaRunTriggerAction().doCancel(
+                    requestWithBody(queuedCancelBody(runId, job.getFullName(), "alice@example.com")), rsp);
+            RefusalAssert.assertRefusedContaining(rsp, 403, "Job/Cancel");
+        }
+        assertTrue("a refused cancel must not stop the build", run.isBuilding());
+
+        run.doStop();
+        j.assertBuildStatus(Result.ABORTED, j.waitForCompletion(run));
+    }
+
     @Test
     public void cancellerOfNamesOnlyAVarroaCauseOfAnAbortedRun() {
         InterruptedBuildAction varroa = new InterruptedBuildAction(

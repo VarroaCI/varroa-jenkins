@@ -145,15 +145,20 @@ running build. An MCP client calls the `cancel_run` tool with `run`. Both apply 
 check on the run's job path. In an assistant or Tenant agent session, each call waits for approval.
 
 Jenkins stops a running build, and the run ends with the result `ABORTED`. A build that waits at an
-`input` step stops too. A queued build leaves the Jenkins queue. A `varroa.lock` block releases its
-lock when the block ends. Both surfaces answer that the request was sent, so read the run again for
-the outcome. A run that already ended does not change, and the build page shows the refused cancel.
+`input` step stops too. A `varroa.lock` block releases its lock when the block ends. Both surfaces
+answer that the request was sent, so read the run again for the outcome. A run that already ended
+does not change, and the build page shows the refused cancel.
+
+A queued run leaves the Jenkins queue, and the run ends at once with the result `ABORTED`. It has no
+build number, no duration, no stages, and no build log. A concurrency limit gives its place to the
+next waiting run at once. The run never starts later, and the job health does not count it. A queued
+run that started just before the cancel arrived stops as a running build.
 
 The build log of a stopped build reads `Aborted by <name> through Varroa`. The build page shows
 `Cancelled by <name>`, and `GET /runs/{run}` and the `get_run` tool carry the name in `cancelledBy`.
 The name is the person, the API key owner, or the Tenant agent that sent the cancel. The name
 `varroa-recorder` marks a cancel that the record store decided. The `command.succeeded` activity
-row names the person too. A queued build that leaves the queue has no build log and names no one.
+row names the person too. A cancelled queued run names its canceller in the same way.
 
 ## Answer a paused input
 

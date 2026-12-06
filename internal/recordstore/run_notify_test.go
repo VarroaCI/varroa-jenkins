@@ -462,6 +462,9 @@ func TestNotificationForMapsEveryKind(t *testing.T) {
 		// A zero ApplyResult is a skipped refusal notice, which publishes
 		// nothing. The stored case follows the table.
 		{KindRunCommandRefused, RunCommandRefusedPayload{Command: RefusedCommandCancel}, "", "", "", 0, false},
+		// A zero ApplyResult is a queued cancel the guard skipped, which
+		// publishes nothing. The stored case follows the table.
+		{KindRunCancelled, RunCancelledPayload{Actor: "alice"}, "", "", "", 0, false},
 		{KindRunSource, RunSourcePayload{Seq: 0}, "run", "", "", 0, true},
 		{KindRunInput, RunInputPayload{Seq: inputSeqPtr(3), Inputs: runInputSet("input-1")}, "input", "", "", 0, true},
 		// A zero ApplyResult is a skipped trigger write, which publishes
@@ -539,6 +542,15 @@ func TestNotificationForMapsEveryKind(t *testing.T) {
 	got, ok := notificationFor(notice, ApplyResult{CommandRefusedStored: true})
 	if !ok || got.Kind != "run" || got.Status != "" || got.RunID != notice.RunID {
 		t.Fatalf("stored run.command_refused = %+v, %v; want one run notification", got, ok)
+	}
+
+	// A stored queued cancel ends the run, so it carries the terminal hint.
+	cancelled := newTestEnvelope(t, uuid.MustParse(newTestUUIDv7String()),
+		"manual:notify-cancelled", KindRunCancelled, RunCancelledPayload{Actor: "alice"})
+	got, ok = notificationFor(cancelled, ApplyResult{RunCancelledStored: true})
+	if !ok || got.Kind != "run" || got.Status != StatusCompleted || got.Result != "ABORTED" ||
+		got.RunID != cancelled.RunID {
+		t.Fatalf("stored run.cancelled = %+v, %v; want one COMPLETED ABORTED run notification", got, ok)
 	}
 }
 

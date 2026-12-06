@@ -167,6 +167,16 @@ func notificationFor(env IngestEnvelope, res ApplyResult) (RunNotification, bool
 			return RunNotification{}, false
 		}
 		n.Kind = "run"
+	case KindRunCancelled:
+		// A write the guard skipped changed no stored value, so it
+		// reports nothing. A stored end makes the run terminal, so it
+		// carries the terminal hint, as a refused trigger does.
+		if !res.RunCancelledStored {
+			return RunNotification{}, false
+		}
+		n.Kind = "run"
+		n.Status = StatusCompleted
+		n.Result = "ABORTED"
 	case KindRunTriggerAccepted:
 		// A write the conflict clause skipped changed no stored value,
 		// so it reports nothing, like a skipped refusal notice.
