@@ -1127,11 +1127,14 @@ func (c *Client) TriggerBuild(ctx context.Context, req TriggerBuildRequest) (int
 }
 
 // CancelBuildRequest is the body posted to the Varroa plugin's
-// /varroa-run/cancel route.
+// /varroa-run/cancel route. Actor names the sender of the cancel. The
+// plugin names it in the interruption cause of a running build, so the
+// build log and the run record name it in place of the mite.
 type CancelBuildRequest struct {
 	RunID       string `json:"runId"`
 	JobPath     string `json:"jobPath"`
 	BuildNumber int64  `json:"buildNumber"`
+	Actor       string `json:"actor,omitempty"`
 }
 
 // CancelBuild stops a running build or cancels a queued item on the local

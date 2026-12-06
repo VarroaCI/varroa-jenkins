@@ -386,6 +386,7 @@ func registerCancelRunTool(mcpServer *server.MCPServer, deps *api.Dependencies) 
 	cancelTool := mcp.NewTool("cancel_run",
 		mcp.WithDescription("Cancel a queued or running build, as the calling user. "+
 			"Jenkins stops a running build, and the run ends with result ABORTED. "+
+			"The build log and the cancelledBy field of get_run name the caller. "+
 			"A build that waits at an input step stops too. A queued build leaves the Jenkins queue. "+
 			"The BFF publishes a CANCEL_BUILD command and does not wait for Jenkins. Use get_run to follow the run. "+
 			"A run that already ended gives no error here. get_run then shows the refused cancel in commandRefusal."),
@@ -625,7 +626,7 @@ func registerGetPipelinesOverviewTool(mcpServer *server.MCPServer, deps *api.Dep
 
 func registerGetRunTool(mcpServer *server.MCPServer, deps *api.Dependencies) {
 	getRunTool := mcp.NewTool("get_run",
-		mcp.WithDescription("Get one run's detail: status, timing, params, the repository URL, the trigger source, test counts, stages, the newest refused cancel or input answer, the upstream run that started it (upstream), and the first page of runs it started (downstream). A refused trigger reads result TRIGGER_FAILED with triggerReasonCode and triggerError. An INTERRUPTED run names interruptedReason. A cell-lost or cell-rolled run can also name interruptedDetail, the reason word of the operator pod delete that removed its pod, such as MiteUnreachable, JenkinsBootFailed, or RestartRequested. A run you may not read appears as its tenant alone. It carries quality, the coverage and warnings summaries of the run, with a delta against the previous run of the same job and report, when the run recorded one. coverageDropped and warningsDropped count the reports Varroa did not keep. A failure that a person dismissed from Needs attention carries dismissal, with the actor and the time."),
+		mcp.WithDescription("Get one run's detail: status, timing, params, the repository URL, the trigger source, test counts, stages, the newest refused cancel or input answer, the upstream run that started it (upstream), and the first page of runs it started (downstream). A refused trigger reads result TRIGGER_FAILED with triggerReasonCode and triggerError. An INTERRUPTED run names interruptedReason. A cell-lost or cell-rolled run can also name interruptedDetail, the reason word of the operator pod delete that removed its pod, such as MiteUnreachable, JenkinsBootFailed, or RestartRequested. A run you may not read appears as its tenant alone. It carries quality, the coverage and warnings summaries of the run, with a delta against the previous run of the same job and report, when the run recorded one. coverageDropped and warningsDropped count the reports Varroa did not keep. A failure that a person dismissed from Needs attention carries dismissal, with the actor and the time. An ABORTED run that a Varroa cancel stopped carries cancelledBy, the actor of that cancel. The actor varroa-recorder names a cancel that the record store decided."),
 		mcp.WithString("run", mcp.Required(), mcp.Description("Run id (UUIDv7)")),
 		withUIView("get_run"),
 	)

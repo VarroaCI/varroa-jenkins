@@ -64,6 +64,9 @@ type Run struct {
 	// that no person dismissed.
 	DismissedBy *string
 	DismissedAt *time.Time
+	// CancelledBy names the actor of the Varroa cancel that stopped this
+	// run. It is nil for a run that no Varroa cancel stopped.
+	CancelledBy *string
 }
 
 // DownstreamRunQuery pages the runs that one upstream run started. Limit

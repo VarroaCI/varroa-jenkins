@@ -67,6 +67,17 @@ describe("RunMetadata", () => {
     expect(screen.getByText("schedule")).toBeInTheDocument();
   });
 
+  it("names the actor who cancelled the run", () => {
+    renderMeta({ ...baseRun, result: "ABORTED", actor: "bob", cancelledBy: "alice@example.com" });
+    expect(screen.getByText("Cancelled by alice@example.com")).toBeInTheDocument();
+    expect(screen.getByText("bob")).toBeInTheDocument();
+  });
+
+  it("shows no cancel line when the record names no canceller", () => {
+    renderMeta({ ...baseRun, result: "ABORTED" });
+    expect(screen.queryByText(/Cancelled by/)).toBeNull();
+  });
+
   it("shows the queue wait above five seconds only", () => {
     renderMeta({ ...baseRun, queuedAt: "2026-10-11T10:00:00Z" });
     expect(screen.getByText(/Waited .* in queue/)).toBeInTheDocument();

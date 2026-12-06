@@ -78,6 +78,10 @@ import java.util.Map;
  * run's branch job dead before the run completed. Only the {@code COMPLETED}
  * event carries it. {@link #toJson()} writes no key for false.
  *
+ * <p>Field 65, {@code cancelled_by}, names the actor of the Varroa cancel that
+ * stopped the run. Only a {@code COMPLETED} event with the result {@code
+ * ABORTED} carries it. {@link #toJson()} writes no key for it when it is empty.
+ *
  * <p>Field 56, {@code change_request}, names the change request a
  * multibranch pull-request run builds. Only the {@code STARTED} event
  * carries it. {@link #toJson()} writes no key for a null value or an
@@ -160,6 +164,7 @@ public final class BuildEvent implements PostableEvent {
     private final int coverageReportsDropped;
     private final int warningsReportsDropped;
     private final boolean sourceGone;
+    private final String cancelledBy;
 
     private BuildEvent(Builder b) {
         this.phase = orEmpty(b.phase);
@@ -226,6 +231,7 @@ public final class BuildEvent implements PostableEvent {
         this.coverageReportsDropped = b.coverageReportsDropped;
         this.warningsReportsDropped = b.warningsReportsDropped;
         this.sourceGone = b.sourceGone;
+        this.cancelledBy = orEmpty(b.cancelledBy);
     }
 
     private static String orEmpty(String s) {
@@ -501,6 +507,11 @@ public final class BuildEvent implements PostableEvent {
         return sourceGone;
     }
 
+    /** Field 65: the actor of the Varroa cancel that stopped the run. Empty when none. */
+    public String getCancelledBy() {
+        return cancelledBy;
+    }
+
     /** Field 51: the grant the run applied. Zero for a run with no grant. */
     public long getGrantedBuildNumber() {
         return grantedBuildNumber;
@@ -684,6 +695,9 @@ public final class BuildEvent implements PostableEvent {
         if (sourceGone) {
             o.put("source_gone", true);
         }
+        if (!cancelledBy.isEmpty()) {
+            o.put("cancelled_by", cancelledBy);
+        }
         return o;
     }
 
@@ -765,7 +779,8 @@ public final class BuildEvent implements PostableEvent {
                 .warningsReports(warningsReports)
                 .coverageReportsDropped(coverageReportsDropped)
                 .warningsReportsDropped(warningsReportsDropped)
-                .sourceGone(sourceGone);
+                .sourceGone(sourceGone)
+                .cancelledBy(cancelledBy);
     }
 
     /**
@@ -892,6 +907,7 @@ public final class BuildEvent implements PostableEvent {
         private int coverageReportsDropped;
         private int warningsReportsDropped;
         private boolean sourceGone;
+        private String cancelledBy;
 
         private Builder() {
         }
@@ -1213,6 +1229,12 @@ public final class BuildEvent implements PostableEvent {
         /** Field 64: true when a branch scan marked the run's branch job dead. */
         public Builder sourceGone(boolean v) {
             this.sourceGone = v;
+            return this;
+        }
+
+        /** Field 65: the actor of the Varroa cancel that stopped the run. */
+        public Builder cancelledBy(String v) {
+            this.cancelledBy = v;
             return this;
         }
 

@@ -4905,6 +4905,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "cancelledBy": {
+            "description": "The actor of the Varroa cancel that stopped the run: a person, an API key owner, a Tenant agent, or varroa-recorder for a cancel that the record store decided. Set only when result is ABORTED. Absent when no Varroa cancel named an actor.\n",
+            "type": "string"
+          },
           "cases": {
             "description": "The run's stored failed and skipped test cases, the same entries GET /runs/{run}/tests serves. The field is absent when the run holds no stored case.\n",
             "items": {

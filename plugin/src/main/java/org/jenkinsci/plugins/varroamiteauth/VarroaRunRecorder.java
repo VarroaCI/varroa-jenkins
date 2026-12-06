@@ -806,6 +806,7 @@ public final class VarroaRunRecorder {
                         .deliveryId(action.getDeliveryId());
                 applyCommonMetadata(b, run, true);
                 b.sourceGone(sourceGone(run));
+                b.cancelledBy(VarroaUserInterruption.cancellerOf(run));
                 b.stages(rebuildStages(run));
                 // The test report archive runs before the collector, so the
                 // collected list names the report with its own blob key (D2).
@@ -978,6 +979,7 @@ public final class VarroaRunRecorder {
         if (run != null) {
             applyCommonMetadata(b, run, true);
             b.sourceGone(sourceGone(run));
+            b.cancelledBy(VarroaUserInterruption.cancellerOf(run));
             b.stages(rebuildStages(run));
             applyTemplateFields(b, run);
             VarroaSummaryAction summaryAction = run.getAction(VarroaSummaryAction.class);

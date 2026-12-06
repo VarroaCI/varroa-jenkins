@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -150,6 +151,55 @@ func TestImperativeCommandActor(t *testing.T) {
 	for i, tc := range cases {
 		if got := imperativeCommandActor(tc.cmd); got != tc.want {
 			t.Errorf("case %d: actor = %q, want %q", i, got, tc.want)
+		}
+	}
+}
+
+// TestCancelBuildSendsTheActor verifies the cancel body names the run, the
+// build, and the sender, so the plugin can name the sender in the build log.
+func TestCancelBuildSendsTheActor(t *testing.T) {
+	bodies := make(chan map[string]any, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/crumbIssuer/api/json" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode cancel body: %v", err)
+		}
+		bodies <- body
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	t.Cleanup(srv.Close)
+
+	stream, captured := testReplayStream(t)
+	agent := mustNewAgent(t, Config{ControllerName: "test", Namespace: "ns", JenkinsURL: srv.URL})
+	agent.Logger = slog.Default()
+	setTestStream(agent, stream)
+	agent.jenkinsTokenMu.Lock()
+	agent.jenkinsToken = "test-token"
+	agent.jenkinsTokenMu.Unlock()
+
+	agent.runCommand(context.Background(), commandWork{
+		imperativeCmd: &mitev1.ImperativeCommand{
+			CommandId: "cancel-build-run-7",
+			Type:      mitev1.CommandTypeCancelBuild,
+			CancelBuild: &mitev1.CancelBuildPayload{
+				RunId: "run-7", JobPath: "payments/job-1", BuildNumber: 12, Actor: "alice@example.com",
+			},
+		},
+		ctx: context.Background(),
+	})
+
+	if result := captured.Load(); result == nil || !result.Success {
+		t.Fatalf("result = %+v, want success", result)
+	}
+	body := <-bodies
+	want := map[string]any{"runId": "run-7", "jobPath": "payments/job-1", "buildNumber": float64(12), "actor": "alice@example.com"}
+	for k, v := range want {
+		if body[k] != v {
+			t.Errorf("cancel body %s = %v, want %v", k, body[k], v)
 		}
 	}
 }

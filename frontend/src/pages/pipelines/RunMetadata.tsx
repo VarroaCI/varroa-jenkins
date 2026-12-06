@@ -26,8 +26,9 @@ interface RunMetadataProps {
 }
 
 /** RunMetadata renders the facts above a build: the meta line, the replay
- * origin, the parameters, and the run's definition. Each row hides itself
- * when the record carries no value for it. */
+ * origin, the parameters, and the run's definition. The meta line names the
+ * actor who started the run and the actor who cancelled it. Each row hides
+ * itself when the record carries no value for it. */
 export function RunMetadata({ run, tenant, job }: RunMetadataProps) {
   const wait = queueWaitMs(run);
   const params = sortedParams(run.params);
@@ -49,6 +50,7 @@ export function RunMetadata({ run, tenant, job }: RunMetadataProps) {
           </span>
         )}
         {run.cause && <span>{run.cause}</span>}
+        {run.cancelledBy && <span>Cancelled by {run.cancelledBy}</span>}
         {run.startedAt && <span>{new Date(run.startedAt).toLocaleString()}</span>}
         {typeof run.durationMs === "number" && <span>{formatDuration(run.durationMs)}</span>}
         {wait !== undefined && wait > QUEUE_WAIT_SHOWN_MS && <span>Waited {formatDuration(wait)} in queue</span>}

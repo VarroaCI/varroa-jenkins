@@ -2208,6 +2208,8 @@ export interface RunDetail {
   waiting?: RunWait;
   /** The person who dismissed the failure from Needs attention. Absent when no person did. */
   dismissal?: RunDismissal;
+  /** The actor of the Varroa cancel that stopped an ABORTED run. Absent when no Varroa cancel named one. */
+  cancelledBy?: string;
   runId: string;
   jobPath: string;
   /** The tenant's Jenkins folder prefix (for example "payments"). Empty for

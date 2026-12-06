@@ -246,4 +246,14 @@ public class BuildEventJsonTest {
         assertTrue(BuildEvent.builder().sourceGone(true).build().toBuilder().build().isSourceGone());
     }
 
+    @Test
+    public void cancelledByWritesItsProtoKeyOnlyWhenSet() {
+        assertFalse(BuildEvent.builder().build().toJson().has("cancelled_by"));
+        assertFalse(BuildEvent.builder().cancelledBy("").build().toJson().has("cancelled_by"));
+        JSONObject o = BuildEvent.builder().cancelledBy("alice@example.com").build().toJson();
+        assertEquals("alice@example.com", o.getString("cancelled_by"));
+        assertEquals("alice@example.com",
+                BuildEvent.builder().cancelledBy("alice@example.com").build().toBuilder().build().getCancelledBy());
+    }
+
 }
