@@ -715,6 +715,10 @@ message BuildEvent {
   // before the run completed. The branch-source plugins then write no commit
   // status for the run. Only COMPLETED carries it.
   bool source_gone = 64;
+  // cancelled_by is the actor of the Varroa cancel that stopped the run. Only
+  // a COMPLETED event with the result ABORTED carries it. Empty when no
+  // Varroa cancel named an actor.
+  string cancelled_by = 65;
 }
 
 message ClaimRequest {
@@ -1120,7 +1124,8 @@ message CancelBuildPayload {
   int64 build_number = 3;
   // actor names the person or service that sent the cancel: the caller's
   // name for a BFF cancel, "varroa-recorder" for a ledger cancel. The mite copies
-  // it onto the CommandResult.
+  // it onto the CommandResult and sends it to the plugin's cancel route. The
+  // plugin stops a running build with an interruption cause that names it.
   string actor = 4;
 }
 

@@ -57,6 +57,7 @@ func TestMigrationsFSListsEveryFile(t *testing.T) {
 		"00044_tenant_placements_badge_token.sql":          false,
 		"00045_runs_dismissed.sql":                         false,
 		"00046_run_notes_dismissed.sql":                    false,
+		"00047_runs_cancelled_by.sql":                      false,
 	}
 	for _, entry := range entries {
 		if _, ok := want[entry.Name()]; !ok {

@@ -179,8 +179,12 @@ type RunCompletedPayload struct {
 	// SourceGone is true when a branch scan marked the run's branch job dead
 	// before the run completed. The owner completion then publishes
 	// end_commit_status with the run's result.
-	SourceGone bool  `json:"source_gone,omitempty"`
-	Seq        int64 `json:"seq"`
+	SourceGone bool `json:"source_gone,omitempty"`
+	// CancelledBy names the actor of the Varroa cancel that stopped the
+	// run. The plugin sets it only for the result ABORTED. The owner write
+	// stores it in runs.cancelled_by.
+	CancelledBy *string `json:"cancelled_by,omitempty"`
+	Seq         int64   `json:"seq"`
 }
 
 // RunStatePayload is the payload of a run.state envelope. It takes one

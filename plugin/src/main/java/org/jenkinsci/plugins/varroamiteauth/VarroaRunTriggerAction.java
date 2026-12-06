@@ -4,6 +4,7 @@ import hudson.Extension;
 import hudson.model.Action;
 import hudson.model.Cause;
 import hudson.model.CauseAction;
+import hudson.model.Executor;
 import hudson.model.Failure;
 import hudson.model.FileParameterDefinition;
 import hudson.model.Item;
@@ -14,6 +15,7 @@ import hudson.model.ParameterValue;
 import hudson.model.ParametersAction;
 import hudson.model.ParametersDefinitionProperty;
 import hudson.model.Queue;
+import hudson.model.Result;
 import hudson.model.RootAction;
 import hudson.model.Run;
 import hudson.security.ACL;
@@ -658,10 +660,17 @@ public class VarroaRunTriggerAction implements RootAction {
 
     /**
      * Handles {@code POST /varroa-run/cancel}. Reads {@code runId}, {@code
-     * jobPath}, and {@code buildNumber}, then resolves the target by run
-     * identifier: a numbered build is stopped only when its {@link
-     * VarroaIntentAction} carries the same run identifier, and a zero build
-     * number searches the queue instead.
+     * jobPath}, {@code buildNumber}, and {@code actor}, then resolves the
+     * target by run identifier: a numbered build is stopped only when its
+     * {@link VarroaIntentAction} carries the same run identifier, and a zero
+     * build number searches the queue instead.
+     *
+     * <p>The request authenticates the mite and never the person, so the
+     * route reads the actor from the body. It stops a running build with a
+     * {@link VarroaUserInterruption} that names the actor, so the build log
+     * and the run record name the actor and not the mite. The route answers
+     * {@code 403} when the mite holds no {@code Job/Cancel} on the job. The
+     * Jenkins stop route checks the same permission.
      */
     public void doCancel(StaplerRequest2 req, StaplerResponse2 rsp) {
         try {
@@ -685,11 +694,17 @@ public class VarroaRunTriggerAction implements RootAction {
             String runId = body.optString("runId", "");
             String jobPath = body.optString("jobPath", "");
             long buildNumber = body.optLong("buildNumber", 0L);
+            // The body supplies the actor, so the route normalizes it once.
+            String actor = VarroaUserCause.normalizeActor(body.optString("actor", ""));
 
             boolean cancelled;
             if (buildNumber > 0) {
                 Job<?, ?> job = Jenkins.get().getItemByFullName(jobPath, Job.class);
-                cancelled = job != null && cancelRunningBuild(job, runId, (int) buildNumber);
+                if (job != null && !job.hasPermission(Item.CANCEL)) {
+                    PlainTextRefusal.refuse(rsp, 403, "Forbidden: requires Job/Cancel on " + jobPath);
+                    return;
+                }
+                cancelled = job != null && cancelRunningBuild(job, runId, (int) buildNumber, actor);
             } else {
                 cancelled = cancelQueuedItem(runId);
             }
@@ -858,7 +873,8 @@ public class VarroaRunTriggerAction implements RootAction {
      * VarroaIntentAction} carries the caller's run identifier. A build that
      * already ended, or one whose identity does not match, is left alone.
      */
-    private static boolean cancelRunningBuild(Job<?, ?> job, String runId, int buildNumber) throws Exception {
+    private static boolean cancelRunningBuild(Job<?, ?> job, String runId, int buildNumber, String actor)
+            throws Exception {
         Run<?, ?> run = job.getBuildByNumber(buildNumber);
         if (run == null || !run.isBuilding()) {
             return false;
@@ -867,7 +883,7 @@ public class VarroaRunTriggerAction implements RootAction {
         if (action == null || !runId.equals(action.getRunId())) {
             return false;
         }
-        stopRun(run);
+        stopRun(run, actor);
         return true;
     }
 
@@ -888,11 +904,21 @@ public class VarroaRunTriggerAction implements RootAction {
     }
 
     /**
-     * Calls {@code doStop()} on the run by reflection. {@code Run} does not
-     * declare this method: {@code AbstractBuild} and {@code WorkflowRun} each
-     * implement it independently, with different declared exceptions.
+     * Interrupts the run's executor with a {@link VarroaUserInterruption}
+     * that names {@code actor}. {@code doStop()} would name the caller's own
+     * authentication, which is the mite.
+     *
+     * <p>A building run with no executor falls back to {@code doStop()} by
+     * reflection, which names the mite. {@code Run} does not declare that
+     * method: {@code AbstractBuild} and {@code WorkflowRun} each implement it
+     * independently, with different declared exceptions.
      */
-    private static void stopRun(Run<?, ?> run) throws Exception {
+    private static void stopRun(Run<?, ?> run, String actor) throws Exception {
+        Executor executor = run.getExecutor();
+        if (executor != null) {
+            executor.interrupt(Result.ABORTED, new VarroaUserInterruption(actor));
+            return;
+        }
         Method m = run.getClass().getMethod("doStop");
         m.invoke(run);
     }

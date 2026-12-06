@@ -37,6 +37,10 @@ const summaryCompletedGuardSQL = `$15::text IS NOT NULL
 // heartbeat-lost mark too, but keeps the stored log summary, because that
 // row records a real log.
 //
+// The owner arm writes cancelled_by from the payload, as it writes the
+// result: an owner completion that names no canceller clears the column.
+// A foreign completion keeps the stored value.
+//
 // A completion whose payload carries a summary value raises the summary
 // column and the payload's summary_seq key, under the guard
 // summaryCompletedGuardSQL states. The stored watermark can only rise,
@@ -79,7 +83,7 @@ func applyRunCompleted(ctx context.Context, tx pgx.Tx, intent *intentRow, env In
 	err = tx.QueryRow(ctx, `
 		INSERT INTO varroa.runs (
 			run_id, created_at, intent_key, cluster, namespace, cell, tenant, job_path,
-			status, result, ended_at, duration_ms, scm_revision, payload, summary
+			status, result, ended_at, duration_ms, scm_revision, payload, summary, cancelled_by
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8,
 			CASE WHEN $13 THEN 'COMPLETED' ELSE 'QUEUED' END,
@@ -91,7 +95,8 @@ func applyRunCompleted(ctx context.Context, tx pgx.Tx, intent *intentRow, env In
 				|| CASE WHEN $15::text IS NOT NULL
 				        THEN jsonb_build_object('summary_seq', $16::bigint)
 				        ELSE '{}'::jsonb END,
-			$15::text
+			$15::text,
+			CASE WHEN $13 THEN NULLIF($17::text, '') ELSE NULL::text END
 		)
 		ON CONFLICT (created_at, run_id) DO UPDATE SET
 			status = `+runsStatusMergeSQL("$13")+`,
@@ -103,6 +108,9 @@ func applyRunCompleted(ctx context.Context, tx pgx.Tx, intent *intentRow, env In
 			result = CASE WHEN $13 THEN EXCLUDED.result ELSE COALESCE(EXCLUDED.result, runs.result) END,
 			ended_at = CASE WHEN $13 THEN EXCLUDED.ended_at ELSE COALESCE(EXCLUDED.ended_at, runs.ended_at) END,
 			duration_ms = CASE WHEN $13 THEN EXCLUDED.duration_ms ELSE COALESCE(EXCLUDED.duration_ms, runs.duration_ms) END,
+			-- The canceller follows the result: the owner arm writes the
+			-- event's own value, and a foreign completion keeps the row's.
+			cancelled_by = CASE WHEN $13 THEN EXCLUDED.cancelled_by ELSE runs.cancelled_by END,
 			-- A completed run holds no pending input, so the owner arm
 			-- clears the run's whole pending set. A foreign completion
 			-- keeps the stored set.
@@ -152,7 +160,7 @@ func applyRunCompleted(ctx context.Context, tx pgx.Tx, intent *intentRow, env In
 		intent.runID, intent.createdAt, intent.intentKey, intent.cluster, intent.namespace,
 		intent.cellValue(), intent.tenant, intent.jobPath,
 		payload.Result, payload.EndedAt, payload.DurationMs, string(envelopeJSON),
-		owner, payload.SCMRevision, payload.Summary, payload.Seq,
+		owner, payload.SCMRevision, payload.Summary, payload.Seq, payload.CancelledBy,
 	).Scan(&status)
 	if err != nil {
 		return false, "", RunCompletedPayload{}, nil, fmt.Errorf("upsert completed run: %w", err)

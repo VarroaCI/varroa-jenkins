@@ -4926,6 +4926,9 @@ type RunDetail struct {
 	Branch      *string `json:"branch,omitempty"`
 	BuildNumber *int64  `json:"buildNumber,omitempty"`
 
+	// CancelledBy The actor of the Varroa cancel that stopped the run: a person, an API key owner, a Tenant agent, or varroa-recorder for a cancel that the record store decided. Set only when result is ABORTED. Absent when no Varroa cancel named an actor.
+	CancelledBy *string `json:"cancelledBy,omitempty"`
+
 	// Cases The run's stored failed and skipped test cases, the same entries GET /runs/{run}/tests serves. The field is absent when the run holds no stored case.
 	Cases *[]RunTestCase `json:"cases,omitempty"`
 	Cause *string        `json:"cause,omitempty"`

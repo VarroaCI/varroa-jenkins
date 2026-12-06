@@ -146,6 +146,7 @@ type BuildEvent struct {
 	CoverageReportsDropped  int                    `json:"coverage_reports_dropped,omitempty"`
 	WarningsReportsDropped  int                    `json:"warnings_reports_dropped,omitempty"`
 	SourceGone              bool                   `json:"source_gone,omitempty"`
+	CancelledBy             string                 `json:"cancelled_by,omitempty"`
 }
 
 type BuildInput struct {

@@ -1977,6 +1977,7 @@ func (a *Agent) runCommand(_ context.Context, w commandWork) {
 				RunID:       payload.RunId,
 				JobPath:     payload.JobPath,
 				BuildNumber: payload.BuildNumber,
+				Actor:       payload.Actor,
 			})
 			httpStatus = cancelStatus
 			if cancelErr != nil {

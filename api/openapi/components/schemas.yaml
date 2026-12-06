@@ -6256,6 +6256,13 @@ RunDetail:
       $ref: '#/RunWait'
     dismissal:
       $ref: '#/RunDismissal'
+    cancelledBy:
+      type: string
+      description: >
+        The actor of the Varroa cancel that stopped the run: a person, an
+        API key owner, a Tenant agent, or varroa-recorder for a cancel that
+        the record store decided. Set only when result is ABORTED. Absent
+        when no Varroa cancel named an actor.
   additionalProperties: false
 
 RunDismissal:

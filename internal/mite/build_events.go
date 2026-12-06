@@ -900,8 +900,8 @@ func testsPayload(evt *mitev1.BuildEvent) map[string]interface{} {
 
 // completedPayload maps a COMPLETED BuildEvent onto a run.completed
 // payload. It writes seq unconditionally, including the value zero, for
-// the same reason heartbeatPayload does. It writes summary only for a
-// non-empty value.
+// the same reason heartbeatPayload does. It writes summary and
+// cancelled_by only for a non-empty value.
 func completedPayload(evt *mitev1.BuildEvent) map[string]interface{} {
 	p := map[string]interface{}{"seq": evt.Seq}
 	if evt.Result != "" {
@@ -931,6 +931,9 @@ func completedPayload(evt *mitev1.BuildEvent) map[string]interface{} {
 	}
 	if evt.SourceGone {
 		p["source_gone"] = true
+	}
+	if evt.CancelledBy != "" {
+		p["cancelled_by"] = evt.CancelledBy
 	}
 	return p
 }
