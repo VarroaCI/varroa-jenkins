@@ -168,6 +168,9 @@ time. A core `build` step, SCM polling, a remote trigger, and a build that a use
 Jenkins get it. A branch event whose 30-second revision wait runs out gets it too. Two such runs of
 one job and one revision are compared, and the newer run is marked.
 
+This rule does not apply in a tenant whose `concurrency` is `cancelInProgress`. There, the newer
+run cancels the older run when it claims its build number, and the newer run keeps running.
+
 This rule never marks a run that a person or a pipeline requests through Varroa. Such a run also
 never makes another run a duplicate. Such runs come from the **Run** button, the MCP `run_pipeline`
 tool, a forge re-run, a retry, a replay, or a restart. A `varroa.build` call and a `varroaUpstream`
