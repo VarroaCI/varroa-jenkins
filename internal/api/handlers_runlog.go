@@ -243,7 +243,9 @@ func (s *Server) handleStreamRunLog(w http.ResponseWriter, r *http.Request) {
 
 	ticker := time.NewTicker(runLogPollInterval)
 	defer ticker.Stop()
-	s.runLogStreamLoop(ctx, w, flusher, run, known, ticker.C, liveCh, assembler)
+	ping := time.NewTicker(runLogPingInterval)
+	defer ping.Stop()
+	s.runLogStreamLoop(ctx, w, flusher, run, known, ticker.C, ping.C, liveCh, assembler)
 }
 
 // runLogStreamLoop drains the live-tail channel (nil when no tail is
@@ -251,7 +253,9 @@ func (s *Server) handleStreamRunLog(w http.ResponseWriter, r *http.Request) {
 // finalized LogSummary emits end or ctx ends. ticks is a channel rather
 // than a ticker so a test can drive it by hand (run-log-viewer, "the
 // finalized flag ends the stream"; "the handler reads the run record
-// every 10 seconds while the stream is open, tail or no tail").
+// every 10 seconds while the stream is open, tail or no tail"). Each
+// value on pings writes one comment line, and a failed write ends the
+// loop.
 func (s *Server) runLogStreamLoop(
 	ctx context.Context,
 	w io.Writer,
@@ -259,6 +263,7 @@ func (s *Server) runLogStreamLoop(
 	run recordstore.Run,
 	known map[string]string,
 	ticks <-chan time.Time,
+	pings <-chan time.Time,
 	live <-chan []byte,
 	assembler *runLogLiveAssembler,
 ) {
@@ -266,6 +271,10 @@ func (s *Server) runLogStreamLoop(
 		select {
 		case <-ctx.Done():
 			return
+		case <-pings:
+			if writeRunLogPing(w, flusher) != nil {
+				return
+			}
 		case raw, chOK := <-live:
 			if !chOK {
 				live = nil

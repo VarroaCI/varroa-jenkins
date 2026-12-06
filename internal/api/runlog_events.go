@@ -1,6 +1,6 @@
 // The run log stream's server-sent-event shapes (design D5;
-// run-log-viewer), and the one function that writes any of them to the
-// wire. Every field name here is the wire name the delta spec fixes.
+// run-log-viewer), and the two functions that write to the wire. Every
+// field name here is the wire name the delta spec fixes.
 package api
 
 import (
@@ -70,7 +70,7 @@ type runLogEndEvent struct {
 
 // writeRunLogEvent writes one named SSE event carrying payload as its
 // JSON data line, and flushes it. It is the only place this stream
-// writes to the wire, so every event this handler emits has the same
+// writes an event, so every event this handler emits has the same
 // shape.
 func writeRunLogEvent(w io.Writer, flusher interface{ Flush() }, event string, payload any) error {
 	data, err := json.Marshal(payload)
@@ -78,6 +78,17 @@ func writeRunLogEvent(w io.Writer, flusher interface{ Flush() }, event string, p
 		return err
 	}
 	if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data); err != nil {
+		return err
+	}
+	flusher.Flush()
+	return nil
+}
+
+// writeRunLogPing writes one SSE comment line and flushes it. A client
+// drops a comment line, so the ping is no event. It only keeps a proxy
+// from closing a stream that has no log line to send.
+func writeRunLogPing(w io.Writer, flusher interface{ Flush() }) error {
+	if _, err := io.WriteString(w, ": ping\n\n"); err != nil {
 		return err
 	}
 	flusher.Flush()
