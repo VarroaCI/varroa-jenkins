@@ -255,6 +255,7 @@ Use one of these patterns to keep the cache:
 | --- | --- | --- |
 | A claim at the tool cache directory | Builds of one template that run one at a time | Node binding, one writer for Gradle and Maven, manual clean-up |
 | A caching proxy in the agent namespace | Parallel builds, several active slots, several tools | One more service to operate |
+| The `varroa.cache` step | Parallel builds with no extra service | The cache must be in the workspace. See [Build cache for pipelines](../config/build-cache.md). |
 
 The agent ServiceAccount can manage pods only, so a user with write access to the agent namespace
 creates the claim or the proxy. Give each tenant its own cache. With a shared cache, the builds of

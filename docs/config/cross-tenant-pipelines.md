@@ -11,7 +11,7 @@ the plugin image: the recorder accepts the forwarded key before the plugin sends
 
 ## The varroa global variable
 
-`varroa` exposes five entry points. A cross-tenant call resolves the target tenant's own cell,
+`varroa` exposes seven entry points. A cross-tenant call resolves the target tenant's own cell,
 on the core or on a member cluster.
 
 | Call | Returns | What it does |
@@ -21,6 +21,8 @@ on the core or on a member cluster.
 | `handle.copyArtifact(path:, target:)` | the copied file's path | copies one artifact from a run the caller already holds a handle for |
 | `varroa.lock(name:, tenant:, timeout:) { ... }` | the block's return value | acquires a fleet lock around the block |
 | `varroa.summary(text)` | nothing | attaches one line of text to the calling run |
+| `varroa.cache(name:, key:, paths:, ...) { ... }` | the block's return value | restores a dependency cache before the block and saves it after; see [Build cache for pipelines](build-cache.md) |
+| `varroa.hashFiles(globs...)` | a SHA-256 in hex | hashes the matched files for a cache key; see [Build cache for pipelines](build-cache.md) |
 
 ### Start a build on another tenant
 

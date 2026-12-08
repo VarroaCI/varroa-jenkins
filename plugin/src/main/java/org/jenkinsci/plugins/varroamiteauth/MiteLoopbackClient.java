@@ -119,6 +119,9 @@ public class MiteLoopbackClient {
      */
     public Response post(String path, String jsonBody) {
         Response first = attempt(path, jsonBody, tokenFile.token());
+        if (first.interrupted) {
+            return first;
+        }
         if (first.statusCode == 401) {
             String refreshed = tokenFile.onUnauthorized();
             return attempt(path, jsonBody, refreshed);
@@ -181,6 +184,12 @@ public class MiteLoopbackClient {
         } catch (HttpTimeoutException e) {
             LOGGER.log(Level.FINE, "MiteLoopbackClient: timeout posting to " + path, e);
             return new Response(0, null, "timeout");
+        } catch (InterruptedException e) {
+            // Never set the interrupt flag again here: a retry loop of another
+            // caller then spins, because each next send fails at once. The
+            // response marks the interrupt for a caller that must stop.
+            LOGGER.log(Level.FINE, "MiteLoopbackClient: interrupted while posting to " + path, e);
+            return new Response(0, null, e.getMessage() != null ? e.getMessage() : "transport error", true);
         } catch (Exception e) {
             LOGGER.log(Level.FINE, "MiteLoopbackClient: failed to post to " + path, e);
             return new Response(0, null, e.getMessage() != null ? e.getMessage() : "transport error");
@@ -485,11 +494,22 @@ public class MiteLoopbackClient {
         public final String body;
         /** Non-null when the request never reached the server, or timed out. */
         public final String error;
+        /**
+         * {@code true} when an interrupt of the calling thread ended a POST.
+         * The client clears the interrupt flag, so a caller that must stop on
+         * an abort tests this field.
+         */
+        public final boolean interrupted;
 
         public Response(int statusCode, String body, String error) {
+            this(statusCode, body, error, false);
+        }
+
+        public Response(int statusCode, String body, String error, boolean interrupted) {
             this.statusCode = statusCode;
             this.body = body;
             this.error = error;
+            this.interrupted = interrupted;
         }
 
         public boolean isTransportFailure() {
