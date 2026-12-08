@@ -157,6 +157,43 @@ public class BuildEventDispatcherTest {
         assertTrue(spool.readOrdered("run-1").isEmpty());
     }
 
+    @Test
+    public void aPostThatAnInterruptEndsIsTriedAgainAndDelivered() {
+        RunSpool spool = new RunSpool(tmp.getRoot().toPath(), RunSpool.DEFAULT_CAP_BYTES);
+        BuildEventSink sink = new BuildEventSink(16);
+        responder = body -> ackReply("run-1", 0, "STORED");
+        newClient(); // writes the token file
+        AtomicInteger posts = new AtomicInteger();
+        MiteLoopbackClient client = new MiteLoopbackClient(
+                "http://127.0.0.1:" + server.getAddress().getPort(),
+                new LoopbackTokenFile(tmp.getRoot().toPath().resolve("token"), System::currentTimeMillis),
+                Duration.ofSeconds(5)) {
+            @Override
+            public Response post(String path, String jsonBody) {
+                if (posts.incrementAndGet() == 1) {
+                    Thread.currentThread().interrupt();
+                }
+                return super.post(path, jsonBody);
+            }
+        };
+        java.util.concurrent.atomic.AtomicReference<BuildEventDispatcher> ref =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        ref.set(new BuildEventDispatcher(sink, spool, client, millis -> {
+            sleptMillis.add(millis);
+            if (sleptMillis.size() > 5) {
+                ref.get().stop();
+            }
+        }));
+        sink.offer(event("run-1", 0, BuildEvent.PHASE_STARTED));
+        ref.get().runOnce();
+
+        assertEquals("the interrupted post is tried once more", 2, posts.get());
+        assertEquals(List.of(1000L), sleptMillis);
+        assertEquals(1, requestBodies.size());
+        assertFalse(Thread.currentThread().isInterrupted());
+        assertTrue(spool.readOrdered("run-1").isEmpty());
+    }
+
     // ---- Spool replay order ----
 
     @Test

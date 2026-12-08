@@ -75,6 +75,25 @@ public class MiteLoopbackClientTest {
                 Duration.ofSeconds(1), Duration.ofSeconds(5));
     }
 
+    @Test
+    public void anInterruptInACallMarksTheResponseAndClearsTheFlag() throws Exception {
+        MiteLoopbackClient c = client();
+        MiteLoopbackClient.Response ok = c.crossTenantStatus("acme/app", "run-1");
+        assertTrue(ok.isSuccess(200));
+        assertFalse(ok.interrupted);
+        int before = receivedBodies.size();
+        Thread.currentThread().interrupt();
+        try {
+            MiteLoopbackClient.Response r = c.crossTenantStatus("acme/app", "run-1");
+            assertTrue("the response marks the interrupt", r.interrupted);
+            assertTrue("an interrupted call is a transport failure", r.isTransportFailure());
+            assertFalse("the call clears the interrupt flag", Thread.currentThread().isInterrupted());
+            assertEquals("the interrupted call sends nothing", before, receivedBodies.size());
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
     // ---- 9.11: every one of the eight kinds carries caller_job_path ----
 
     @Test

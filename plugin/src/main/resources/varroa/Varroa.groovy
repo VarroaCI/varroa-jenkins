@@ -47,6 +47,29 @@ class Varroa implements Serializable {
     }
 
     /**
+     * Restores the cache paths, runs the body, and saves the paths after a
+     * body that completes. The restore step checks the arguments and makes
+     * the save map, so the save step gets only that map. The method drops
+     * {@code args} before the body, so a body that changes the caller's map
+     * changes nothing in the save.
+     */
+    def cache(Map args = [:], Closure body) {
+        def state = script.varroaCacheRestore(args)
+        args = null
+        def info = [hit: state.hit, key: state.key, source: state.source]
+        def result = body.maximumNumberOfParameters >= 1 ? body(info) : body()
+        if (state.save != null) {
+            script.varroaCacheSave(state.save)
+        }
+        return result
+    }
+
+    /** Returns one SHA-256 of the files that the Ant globs match below the current directory. */
+    def hashFiles(String... globs) {
+        return script.varroaHashFiles(globs: globs == null ? null : globs.toList())
+    }
+
+    /**
      * Backs the read-only properties {@code varroa.lock.name}, {@code
      * varroa.lock.tenant}, and {@code varroa.lock.token}: {@code
      * varroa.lock} is always a map carrying the innermost active lock's
