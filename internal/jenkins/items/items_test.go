@@ -1958,6 +1958,38 @@ func TestGenerateConfigXML_GiteaNavigator(t *testing.T) {
 	}
 }
 
+// TestGenerateConfigXML_GiteaNoCredentialRendersEmptyID asserts that a gitea
+// source and a gitea navigator with no credentialsId render an empty
+// credentialsId element. The gitea plugin refuses a null ID. An empty ID makes
+// the plugin connect without authentication.
+func TestGenerateConfigXML_GiteaNoCredentialRendersEmptyID(t *testing.T) {
+	items := map[string]Item{
+		"source": {
+			Kind: "multibranch",
+			Name: "mb",
+			SourcesList: []BranchSourceEntry{{BranchSource: BranchSource{Source: BranchSourceConfig{
+				Gitea: &GiteaSCMSource{ServerURL: "https://git.example.org", RepoOwner: "acme", Repository: "app"},
+			}}}},
+		},
+		"navigator": {
+			Kind:       "organizationFolder",
+			Name:       "org",
+			Navigators: []SCMNavigator{{Gitea: &GiteaNavigator{ServerURL: "https://git.example.org", RepoOwner: "acme"}}},
+		},
+	}
+	for name, item := range items {
+		t.Run(name, func(t *testing.T) {
+			xml, err := GenerateConfigXML(item)
+			if err != nil {
+				t.Fatalf("GenerateConfigXML: %v", err)
+			}
+			if !strings.Contains(xml, "<credentialsId></credentialsId>") {
+				t.Errorf("gitea XML with no credential lacks an empty credentialsId element:\n%s", xml)
+			}
+		})
+	}
+}
+
 func TestValidate_GiteaSourceRejects(t *testing.T) {
 	mb := func(g GiteaSCMSource) Item {
 		return Item{Kind: "multibranch", Name: "mb", SourcesList: []BranchSourceEntry{{BranchSource: BranchSource{

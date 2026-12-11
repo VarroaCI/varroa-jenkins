@@ -354,6 +354,12 @@ fork trust is `nobody`, `contributors`, or `everyone`. When `traits` is empty, t
 apply: branch discovery (`1`), origin pull request discovery (`1`), and fork pull request
 discovery (`1`) that trusts `contributors`.
 
+`credentialsId` names the credential for the forge API and for the checkout. When you omit
+it, the scan and each branch build connect without authentication. This works only for a
+public repository. A change request build needs a credential with read access to the
+repository, because the plugin reads the collaborators of the repository. Without a
+credential, that build fails with HTTP 401.
+
 The engine never registers a webhook on the forge. Add the webhook by hand, as described in
 [Commit status](../operations/commit-status.md) for the webhook. On a cell, declare the
 server entry in `CellPool.spec.giteaServers`.

@@ -16,10 +16,14 @@ import (
 )
 
 // Tenant agent webhook errors. The responder answers them in the reply body.
+// TenantAgentWebhookErrNoPlacement answers a tenant with no placement row: the
+// operator writes the row only when it places the tenant on a cell.
+// TenantAgentWebhookErrNoWebhook answers a placement row that holds no webhook.
 const (
-	tenantAgentWebhookErrInvalid   = "invalid_request"
-	tenantAgentWebhookErrNoWebhook = "no webhook"
-	tenantAgentWebhookErrInternal  = "internal"
+	tenantAgentWebhookErrInvalid     = "invalid_request"
+	TenantAgentWebhookErrNoWebhook   = "no webhook"
+	TenantAgentWebhookErrNoPlacement = "no placement"
+	tenantAgentWebhookErrInternal    = "internal"
 )
 
 // tenantAgentWebhookMaxBody bounds the message body of one call.
@@ -139,11 +143,14 @@ func EnqueueTenantAgentWebhook(ctx context.Context, pool *pgxpool.Pool, req Tena
 		FROM varroa.tenant_placements
 		WHERE cluster = $1 AND tenant = $2
 	`, req.Cluster, req.Tenant).Scan(&hasWebhook, &incarnation)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !hasWebhook) {
-		return TenantAgentWebhookResponse{Error: tenantAgentWebhookErrNoWebhook}, nil
+	if errors.Is(err, pgx.ErrNoRows) {
+		return TenantAgentWebhookResponse{Error: TenantAgentWebhookErrNoPlacement}, nil
 	}
 	if err != nil {
 		return TenantAgentWebhookResponse{}, fmt.Errorf("read tenant webhook: %w", err)
+	}
+	if !hasWebhook {
+		return TenantAgentWebhookResponse{Error: TenantAgentWebhookErrNoWebhook}, nil
 	}
 
 	payload, err := json.Marshal(tenantAgentWebhookPayload{
