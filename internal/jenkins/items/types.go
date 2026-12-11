@@ -1149,6 +1149,9 @@ func (i *Item) Validate() error {
 	if err := validateOrphanedItemStrategy(*i); err != nil {
 		return err
 	}
+	if err := validateProjectFactory(*i); err != nil {
+		return err
+	}
 	switch i.Kind {
 	case "folder", "freeStyle":
 		return nil
@@ -1404,6 +1407,30 @@ func validateOrphanedItemStrategy(i Item) error {
 	}
 	if s.NumToKeep < 0 {
 		return fmt.Errorf("item %q: orphanedItemStrategy.numToKeep must be 0 or greater", i.Name)
+	}
+	return nil
+}
+
+// validateProjectFactory refuses a projectFactory that sets more than one
+// key. The multibranch renderer reads one key, so a second key would vanish
+// in silence.
+func validateProjectFactory(i Item) error {
+	pf := i.ProjectFactory
+	if pf == nil {
+		return nil
+	}
+	set := 0
+	if pf.MultiBranch != nil {
+		set++
+	}
+	if pf.WorkflowBranch != nil {
+		set++
+	}
+	if pf.VarroaMarker != nil {
+		set++
+	}
+	if set > 1 {
+		return fmt.Errorf("item %q: projectFactory must set at most one of multiBranchProjectFactory, workflowBranchProjectFactory, and varroaMarkerProjectFactory", i.Name)
 	}
 	return nil
 }
