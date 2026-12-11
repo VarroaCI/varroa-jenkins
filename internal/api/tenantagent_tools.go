@@ -461,7 +461,8 @@ func (s *Server) SendWebhook(ctx context.Context, claims *auth.Claims, a SendWeb
 	if self, isAgent := callerAgent(claims, in); isAgent && self.Spec.TenantRef.Name != a.Tenant {
 		return "", &ServiceError{Status: http.StatusForbidden, Message: "a tenant agent sends webhooks for its own tenant only"}
 	}
-	if tenant := in.Tenants[a.Tenant]; tenant != nil && (tenant.Spec.Pipelines == nil || tenant.Spec.Pipelines.Notifications == nil || tenant.Spec.Pipelines.Notifications.Webhook == nil) {
+	tenant := in.Tenants[a.Tenant]
+	if tenant != nil && (tenant.Spec.Pipelines == nil || tenant.Spec.Pipelines.Notifications == nil || tenant.Spec.Pipelines.Notifications.Webhook == nil) {
 		return "", &ServiceError{Status: http.StatusBadRequest, Message: "no webhook is set for this tenant"}
 	}
 	refs, serr := s.resolveTenantTenants(ctx, claims, a.Tenant)
@@ -495,6 +496,14 @@ func (s *Server) SendWebhook(ctx context.Context, claims *auth.Claims, a SendWeb
 	resp, err := s.deps.WebhookEnqueuer.Enqueue(ctx, req)
 	if err != nil {
 		return "", &ServiceError{Status: http.StatusServiceUnavailable, Message: "the record store is not reachable"}
+	}
+	if !resp.OK && resp.Error == recordstore.TenantAgentWebhookErrNoPlacement {
+		return "", &ServiceError{Status: http.StatusConflict, Message: "the tenant has a webhook, but it has no cell placement yet. Varroa sent no message. Call again when the tenant has a cell."}
+	}
+	// A tenant that is not nil here declares a webhook, because the spec check
+	// above refused every other tenant.
+	if !resp.OK && resp.Error == recordstore.TenantAgentWebhookErrNoWebhook && tenant != nil {
+		return "", &ServiceError{Status: http.StatusConflict, Message: "the tenant declares a webhook, but Varroa holds no usable webhook for it. The Notifications condition of the Tenant names the cause. Varroa sent no message."}
 	}
 	if !resp.OK {
 		return "", &ServiceError{Status: http.StatusBadRequest, Message: resp.Error}

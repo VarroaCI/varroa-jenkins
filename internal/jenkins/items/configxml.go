@@ -1450,23 +1450,27 @@ type navigatorsXML struct {
 	Gitea  []*giteaNavigatorXML  `xml:"org.jenkinsci.plugin.gitea.GiteaSCMNavigator"`
 }
 
-// giteaSourceXML is a Gitea or Forgejo branch source.
+// giteaSourceXML is a Gitea or Forgejo branch source. CredentialsID renders
+// also when it is empty. The gitea plugin gives the ID to a credential matcher
+// that refuses null. An empty element loads as an empty ID. That ID names no
+// credential, so the plugin connects without authentication.
 type giteaSourceXML struct {
 	Class         string          `xml:"class,attr"`
 	Plugin        string          `xml:"plugin,attr"`
 	ServerURL     string          `xml:"serverUrl"`
 	RepoOwner     string          `xml:"repoOwner"`
 	Repository    string          `xml:"repository"`
-	CredentialsID string          `xml:"credentialsId,omitempty"`
+	CredentialsID string          `xml:"credentialsId"`
 	Traits        *giteaTraitsXML `xml:"traits"`
 }
 
-// giteaNavigatorXML is a Gitea or Forgejo organization scan.
+// giteaNavigatorXML is a Gitea or Forgejo organization scan. CredentialsID
+// renders also when it is empty, for the same reason as on giteaSourceXML.
 type giteaNavigatorXML struct {
 	Plugin        string          `xml:"plugin,attr"`
 	ServerURL     string          `xml:"serverUrl"`
 	RepoOwner     string          `xml:"repoOwner"`
-	CredentialsID string          `xml:"credentialsId,omitempty"`
+	CredentialsID string          `xml:"credentialsId"`
 	Traits        *giteaTraitsXML `xml:"traits"`
 }
 

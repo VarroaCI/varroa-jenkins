@@ -69,6 +69,33 @@ func TestWebhookEnqueue_NoWebhook(t *testing.T) {
 	}
 }
 
+// TestWebhookEnqueue_NoPlacement answers the no-placement error for a tenant
+// that has no placement row yet, and writes nothing. The operator writes the
+// row only when it places the tenant on a cell.
+func TestWebhookEnqueue_NoPlacement(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+	req := TenantAgentWebhookRequest{
+		Cluster: testCluster, Tenant: testTenant, SessionID: uuid.NewString(), CallID: "call-y",
+		Principal: "agent:ns/payments/a", Body: json.RawMessage(`{"text":"hello"}`),
+	}
+	resp, err := EnqueueTenantAgentWebhook(context.Background(), pool, req, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("enqueue: %v", err)
+	}
+	if resp.OK || resp.Error != TenantAgentWebhookErrNoPlacement {
+		t.Fatalf("response = %+v, want %s", resp, TenantAgentWebhookErrNoPlacement)
+	}
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM varroa.webhook_deliveries`).Scan(&n); err != nil {
+		t.Fatalf("count deliveries: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("delivery rows = %d, want 0", n)
+	}
+}
+
 // TestWebhookEnqueue_SessionIDAsRunID keys a call without a run by its session
 // id, which the delivery row stores as run_id.
 func TestWebhookEnqueue_SessionIDAsRunID(t *testing.T) {

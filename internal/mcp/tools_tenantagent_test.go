@@ -39,6 +39,7 @@ type tenantAgentFakes struct {
 	notes      []recordstore.RunNotePostRequest
 	hooks      []recordstore.TenantAgentWebhookRequest
 	hookReply  recordstore.TenantAgentWebhookResponse
+	tenants    map[string]*v1alpha1.Tenant
 }
 
 func (f *tenantAgentFakes) List() []v1alpha1.TenantAgent { return []v1alpha1.TenantAgent{f.ta} }
@@ -49,7 +50,7 @@ func (f *tenantAgentFakes) ByUID(uid string) (*v1alpha1.TenantAgent, bool) {
 }
 
 func (f *tenantAgentFakes) AcceptInput() accept.Input {
-	return accept.Input{TenantAgents: f.List(), ReleaseNamespace: f.ta.Namespace}
+	return accept.Input{TenantAgents: f.List(), Tenants: f.tenants, ReleaseNamespace: f.ta.Namespace}
 }
 
 func (f *tenantAgentFakes) CatalogSource(string, string) (*v1alpha1.CatalogSource, bool) {
@@ -364,6 +365,49 @@ func TestSendWebhook_OutputOffRefused(t *testing.T) {
 	text, failed := callTenantTool(t, deps, agentClaims(), "send_webhook", map[string]any{"tenant": "obj", "body": map[string]any{"k": "v"}})
 	if !failed || !strings.Contains(text, "webhook output is off") || len(f.hooks) != 0 {
 		t.Fatalf("output off: failed=%v text=%s", failed, text)
+	}
+}
+
+// TestSendWebhook_NoPlacementNamesTheCause asserts that a tenant with a webhook
+// and no placement row gets an answer that names the missing cell placement.
+// The answer must not claim that the tenant has no webhook.
+func TestSendWebhook_NoPlacementNamesTheCause(t *testing.T) {
+	f := newTenantAgentFakes()
+	f.hookReply = recordstore.TenantAgentWebhookResponse{Error: recordstore.TenantAgentWebhookErrNoPlacement}
+	sink := &recordingSink{}
+	deps := tenantAgentDeps(t, f, sink)
+	text, failed := callTenantTool(t, deps, agentClaims(), "send_webhook", map[string]any{"tenant": "obj", "body": map[string]any{"k": "v"}})
+	if !failed || !strings.Contains(text, "no cell placement yet") || strings.Contains(text, "no webhook") {
+		t.Fatalf("no placement: failed=%v text=%s", failed, text)
+	}
+	if len(f.hooks) != 1 {
+		t.Fatalf("enqueue calls = %d, want 1", len(f.hooks))
+	}
+	if len(sink.events) != 0 {
+		t.Fatalf("activity = %+v, want none for a refused call", sink.events)
+	}
+}
+
+// TestSendWebhook_DeclaredButUnusableNamesTheCondition asserts that a tenant
+// whose spec declares a webhook, and whose placement row holds none, gets an
+// answer that points to the Notifications condition of the Tenant.
+func TestSendWebhook_DeclaredButUnusableNamesTheCondition(t *testing.T) {
+	f := newTenantAgentFakes()
+	tenant := &v1alpha1.Tenant{}
+	tenant.Name = "obj"
+	tenant.Spec.Namespaces = []string{f.ta.Namespace}
+	tenant.Spec.Pipelines = &v1alpha1.TenantPipelinesSpec{Notifications: &v1alpha1.TenantNotificationsSpec{
+		Webhook: &v1alpha1.TenantWebhookSpec{URL: "https://hooks.example.org/x", SecretRef: v1alpha1.TenantWebhookSecretRef{Name: "hook"}},
+	}}
+	f.tenants = map[string]*v1alpha1.Tenant{"obj": tenant}
+	f.hookReply = recordstore.TenantAgentWebhookResponse{Error: recordstore.TenantAgentWebhookErrNoWebhook}
+	deps := tenantAgentDeps(t, f, &recordingSink{})
+	text, failed := callTenantTool(t, deps, agentClaims(), "send_webhook", map[string]any{"tenant": "obj", "body": map[string]any{"k": "v"}})
+	if !failed || !strings.Contains(text, "declares a webhook") || !strings.Contains(text, "Notifications condition") {
+		t.Fatalf("declared but unusable: failed=%v text=%s", failed, text)
+	}
+	if len(f.hooks) != 1 {
+		t.Fatalf("enqueue calls = %d, want 1", len(f.hooks))
 	}
 }
 
