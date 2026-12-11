@@ -55,6 +55,26 @@ When you omit `orphanedItemStrategy`, Jenkins deletes the job of a dead branch a
 scan. When you set it, Varroa always turns dead-branch pruning on. Only a `multibranch`
 item accepts the key.
 
+## Set the Jenkinsfile path
+
+A `multibranch` item reads `Jenkinsfile` at the root of each branch. Set another path in
+`projectFactory`:
+
+```yaml
+items:
+  - kind: multibranch
+    name: payments-web
+    projectFactory:
+      workflowBranchProjectFactory:
+        scriptPath: ci/Jenkinsfile
+    sourcesList: ...
+```
+
+A scan creates a job only for a branch that holds a file at that path. The indexing log
+names the path that it checks on each branch. `multiBranchProjectFactory` has the same
+effect. `varroaMarkerProjectFactory` selects a template on each branch instead. Set at most
+one of the three keys. An empty `scriptPath` uses `Jenkinsfile`.
+
 ## Define a pipeline
 
 ```yaml
@@ -408,5 +428,6 @@ Job DSL seed jobs are not supported on a cell. Declare every job in `items.yaml`
 | Deletion is pending | Pending path, build state, approval, and approval error |
 | Kind is unsupported | Keep it unmanaged |
 | Schedule stops after a cell restart | Move the Jenkinsfile trigger to `triggers` |
+| A scan creates no branch job | Each branch must hold the file at `projectFactory` `scriptPath`. The indexing log names the path that it checks |
 | Condition reason is `ItemsRefused` | Read the condition message. Add the missing plugin or credential |
 | Items section fails and names `managed-items.json` | The mite cannot read or write its record of managed items. The items section in `status.lastApplyResult` names the file. Fix the state directory. If the file is corrupt, delete it. The next apply writes every item again. It cannot delete items that the lost record named |

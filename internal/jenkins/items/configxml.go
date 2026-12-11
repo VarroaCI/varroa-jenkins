@@ -1068,7 +1068,9 @@ func multibranchConfigXML(item Item) xmlConfig {
 		}
 	}
 	// Project factory: WorkflowBranchProjectFactory (official spec name),
-	// MultiBranchProjectFactory, or the plugin's marker factory.
+	// MultiBranchProjectFactory, or the plugin's marker factory. The factory
+	// field of a multibranch project takes a branch project factory. Jenkins
+	// drops an organization folder factory here and uses the path Jenkinsfile.
 	if item.ProjectFactory != nil {
 		if item.ProjectFactory.VarroaMarker != nil {
 			m.Factory = &mbFactoryXML{
@@ -1084,7 +1086,7 @@ func multibranchConfigXML(item Item) xmlConfig {
 			}
 			if sp != "" {
 				m.Factory = &mbFactoryXML{
-					Class:      "org.jenkinsci.plugins.workflow.multibranch.WorkflowMultiBranchProjectFactory",
+					Class:      "org.jenkinsci.plugins.workflow.multibranch.WorkflowBranchProjectFactory",
 					ScriptPath: sp,
 				}
 			}
