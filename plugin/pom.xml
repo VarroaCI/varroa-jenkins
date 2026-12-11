@@ -223,7 +223,7 @@
         <dependency>
             <groupId>org.jenkins-ci.plugins</groupId>
             <artifactId>job-dsl</artifactId>
-            <version>3732.v9a_c49a_61a_313</version>
+            <version>3759.v91c1108cc4dd</version>
             <scope>test</scope>
         </dependency>
 
@@ -332,13 +332,13 @@
         <dependency>
             <groupId>io.jenkins.plugins</groupId>
             <artifactId>coverage</artifactId>
-            <version>3.3497.v3fee733ca_b_35</version>
+            <version>4.3656.v4dcd9f3b_9d61</version>
             <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>io.jenkins.plugins</groupId>
             <artifactId>warnings-ng</artifactId>
-            <version>13.10333.v259db_dd5b_b_02</version>
+            <version>13.10497.v65d1b_8b_eee1c</version>
             <scope>test</scope>
         </dependency>
     </dependencies>
