@@ -32,9 +32,9 @@ import java.util.logging.Logger;
  * D5: derives the origin, the intent key, the accepted revision, the
  * params digest, and the delivery id, from a queue item at claim time.
  *
- * <p>The action and factory revision reads stay reflective, because no
- * {@code branch-api} compile dependency exists. The forge revision read
- * uses the {@code scm-api} type {@link SCMRevision}.
+ * <p>The action and factory reads stay reflective. They accept each factory
+ * class that declares the method, and the tests pass stand-in objects. The
+ * forge revision read uses the {@code scm-api} type {@link SCMRevision}.
  */
 public final class IntentKey {
 
@@ -177,6 +177,18 @@ public final class IntentKey {
     }
 
     /**
+     * Returns the script path that the branch project factory of the job's
+     * multibranch parent declares, or {@code ""}. A scan gives each branch
+     * definition the path of its factory. A factory that declares no
+     * {@code getScriptPath}, such as the template marker factory, answers
+     * {@code ""}. An in-memory read: this performs no I/O.
+     */
+    static String branchScriptPath(Job<?, ?> job) {
+        Object path = invokeNoArg(branchProjectFactory(job::getParent), "getScriptPath");
+        return path instanceof String ? (String) path : "";
+    }
+
+    /**
      * Returns the forge revision of a revision object: the commit the
      * forge knows, which {@link VarroaRunRecorder#revisionHash} reads from
      * an {@code SCMRevision}. Any other object answers {@code ""}.
@@ -281,8 +293,7 @@ public final class IntentKey {
     /**
      * Returns the job's branch name for a job under a multi-branch
      * parent, or {@code ""} for any other job. Jenkins branch-api names a
-     * branch job by its branch, so the leaf name is a reasonable
-     * best-effort value with no {@code branch-api} compile dependency.
+     * branch job by its branch, so the leaf name is a best-effort value.
      */
     public static String branchNameFor(Job<?, ?> job) {
         Object parent = job.getParent();

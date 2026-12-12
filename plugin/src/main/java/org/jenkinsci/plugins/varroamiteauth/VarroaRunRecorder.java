@@ -1893,19 +1893,23 @@ public final class VarroaRunRecorder {
     }
 
     /**
-     * Reads the script path the job's own definition declares. An inline
-     * definition holds its script, and a template definition lives in
-     * another repository, so both answer no path.
+     * Reads the script path the job's own definition declares, else the
+     * script path of the branch project factory of a multibranch parent.
+     * The definition of a branch job declares no script path getter. An
+     * inline definition holds its script, and a template definition lives
+     * in another repository, so both answer no path.
      */
     private static String resolveDefinitionPath(Run<?, ?> run) {
         if (!(run.getParent() instanceof WorkflowJob)) {
             return "";
         }
-        FlowDefinition definition = ((WorkflowJob) run.getParent()).getDefinition();
-        if (definition == null) {
-            return "";
+        WorkflowJob job = (WorkflowJob) run.getParent();
+        FlowDefinition definition = job.getDefinition();
+        String path = definition == null ? "" : stringOf(invokeNoArg(definition, "getScriptPath"));
+        if (path.isEmpty()) {
+            path = IntentKey.branchScriptPath(job);
         }
-        return truncate(stringOf(invokeNoArg(definition, "getScriptPath")), MAX_FIELD_512);
+        return truncate(path, MAX_FIELD_512);
     }
 
     /**
