@@ -997,6 +997,40 @@ describe("BuildPage — orientation", () => {
     await waitFor(() => expect(document.title).toBe("Passed · #42 checkout-api/main · payments"));
   });
 
+  it("names a run that a cancel ended in the queue without a build number", async () => {
+    mockGetRun.mockResolvedValue(
+      baseRun({
+        result: "ABORTED",
+        buildNumber: undefined,
+        startedAt: undefined,
+        durationMs: undefined,
+        cancelledBy: "alice@example.com",
+        logFinalized: false,
+        logComplete: undefined,
+      }),
+    );
+    const { container } = renderPage();
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "main · Build cancelled before it started" }),
+    ).toBeInTheDocument();
+    const trail = screen.getByRole("navigation", { name: "Job path" });
+    expect(within(trail).getByText("Cancelled")).toHaveAttribute("aria-current", "page");
+    expect(container.querySelector(`.${styles.statusPill}`)).toHaveTextContent("Aborted");
+    expect(screen.getByText("Cancelled by alice@example.com")).toBeInTheDocument();
+    expect(screen.queryByText(/#\?/)).not.toBeInTheDocument();
+    await waitFor(() => expect(document.title).toBe("Aborted · checkout-api/main · payments"));
+  });
+
+  it("keeps the build heading for an aborted build that started with no build number", async () => {
+    mockGetRun.mockResolvedValue(baseRun({ result: "ABORTED", buildNumber: undefined }));
+    renderPage();
+
+    expect(await screen.findByRole("heading", { level: 1, name: "main · Build #?" })).toBeInTheDocument();
+    const trail = screen.getByRole("navigation", { name: "Job path" });
+    expect(within(trail).getByText("#?")).toHaveAttribute("aria-current", "page");
+  });
+
   it("starts the document title with Running while the build runs", async () => {
     mockGetRun.mockResolvedValue(baseRun({ status: "RUNNING", result: undefined }));
     renderPage();
@@ -1895,7 +1929,7 @@ describe("BuildPage — a duplicate run", () => {
     expect(screen.getByText("Duplicate")).toBeInTheDocument();
     expect(screen.queryByText("Queued")).not.toBeInTheDocument();
     expect(screen.getByText(DUPLICATE_RUN_NOTE)).toBeInTheDocument();
-    await waitFor(() => expect(document.title).toMatch(/^Duplicate · #\? /));
+    await waitFor(() => expect(document.title).toBe("Duplicate · checkout-api/main · payments"));
     expect(screen.queryByRole("button", { name: /Cancel/ })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Re-run/ })).toBeEnabled();
   });

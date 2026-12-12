@@ -2683,7 +2683,8 @@ export interface RunLogLiveEvent {
 
 /** The run stopped and its log is finalized. */
 export interface RunLogEndEvent {
-  result: string;
+  /** The result of the run record. Absent when the record has no result. */
+  result?: string;
   logComplete: boolean;
   incompleteReason?: string;
   /** The first error line of the finalized log, by the rule of the meta
