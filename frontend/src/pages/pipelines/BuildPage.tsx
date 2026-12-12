@@ -264,6 +264,18 @@ function isNotStarted(run: RunDetail): boolean {
   return runGlyph({ status: run.status, result: run.result }) === "notStarted";
 }
 
+/**
+ * isCancelledBeforeStart is true for a run that a cancel ended in the queue.
+ * Such a run is aborted and holds no build number and no start time. A real
+ * build can hold a null build number after a number conflict, but it always
+ * holds a start time.
+ */
+function isCancelledBeforeStart(run: RunDetail): boolean {
+  return (
+    runGlyph({ status: run.status, result: run.result }) === "aborted" && run.buildNumber == null && !run.startedAt
+  );
+}
+
 function isTerminal(run: RunDetail): boolean {
   return isTerminalRunStatus(run.status);
 }
@@ -708,6 +720,9 @@ export default function BuildPage() {
   const restartable = canWrite && isTerminal(run) && restartQuery.data?.restartable === true;
 
   const jobLeaf = relativeJob(run.tenantFolder, run.jobPath).split("/").pop();
+  // A run that a cancel ended in the queue has no build, so the header names
+  // the cancel in place of a build number.
+  const cancelledBeforeStart = isCancelledBeforeStart(run);
 
   const tabs = [
     { id: "log", label: "Log" },
@@ -724,12 +739,12 @@ export default function BuildPage() {
             tenant={tenant}
             tenantFolder={run.tenantFolder}
             jobPath={run.jobPath}
-            current={`#${run.buildNumber ?? "?"}`}
+            current={cancelledBeforeStart ? "Cancelled" : `#${run.buildNumber ?? "?"}`}
           />
         )}
         <div className={styles.headTop}>
           <h1 className={styles.title}>
-            {jobLeaf} · Build #{run.buildNumber ?? "?"}
+            {jobLeaf} · {cancelledBeforeStart ? "Build cancelled before it started" : `Build #${run.buildNumber ?? "?"}`}
           </h1>
           <span className={`${styles.statusPill} ${styles[`tone_${desc.tone}`]}`}>{desc.label}</span>
           <nav aria-label="Build navigation" className={styles.buildNav}>

@@ -25,9 +25,9 @@ describe("pageTitles", () => {
     expect(buildTitle("payments", run, "Passed")).toBe("Passed · #42 main · payments");
   });
 
-  it("shows #? when the build has no number", () => {
+  it("leaves the number out when the build has no number", () => {
     const run = { tenantFolder: "", jobPath: "main" };
-    expect(buildTitle("payments", run, "Running")).toBe("Running · #? main · payments");
+    expect(buildTitle("payments", run, "Aborted")).toBe("Aborted · main · payments");
   });
 
   it("names a refused trigger Not started", () => {

@@ -23,12 +23,14 @@ export function jobTitle(tenant: string, tenantFolder: string, jobPath: string):
   return `${relativeJob(tenantFolder, jobPath)} · ${tenant}`;
 }
 
+/** buildTitle leaves the build number out when the run has none. */
 export function buildTitle(
   tenant: string,
   run: { buildNumber?: number; tenantFolder: string; jobPath: string },
   stateLabel: string,
 ): string {
-  return `${stateLabel} · #${run.buildNumber ?? "?"} ${relativeJob(run.tenantFolder, run.jobPath)} · ${tenant}`;
+  const build = run.buildNumber != null ? `#${run.buildNumber} ` : "";
+  return `${stateLabel} · ${build}${relativeJob(run.tenantFolder, run.jobPath)} · ${tenant}`;
 }
 
 export function notStartedTitle(tenant: string, tenantFolder: string, jobPath: string): string {
