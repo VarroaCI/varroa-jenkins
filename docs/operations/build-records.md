@@ -243,7 +243,7 @@ A build reports its definition in four kinds of event.
 
 The repository URL is the job's own. A library checkout never sets it. The URL carries no credentials, query, or fragment.
 
-A template-defined run reports no script path. The plugin reads each pod template at agent attach, so an early leaver stays recorded. Each entry names a pod template, at most 50. A non-Kubernetes agent,
+A branch job of a `multibranch` or `organizationFolder` item reports the `scriptPath` of the item's project factory. A template-defined run reports no script path. The plugin reads each pod template at agent attach, so an early leaver stays recorded. Each entry names a pod template, at most 50. A non-Kubernetes agent,
 or an agent gone before the read, reports its node name and no image.
 
 Each `libraries` entry also carries `repositoryUrl` and `repositoryForge`. The URL reads the current configuration.
