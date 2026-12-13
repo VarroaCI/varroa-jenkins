@@ -76,6 +76,88 @@ Any MCP client that starts a local command can use this shape. The
 }
 ```
 
+## More clients
+
+These clients also connect over HTTP and send the key in the `Authorization`
+header. Each block reads `VARROA_API_KEY` from the environment, and no block
+holds a key.
+
+### Claude Code
+
+Claude Code reads this shape from `.mcp.json` in the project root.
+
+```json
+{
+  "mcpServers": {
+    "varroa": {
+      "type": "http",
+      "url": "https://<dashboard-host>/api/v1/mcp",
+      "headers": {
+        "Authorization": "Bearer ${VARROA_API_KEY}"
+      }
+    }
+  }
+}
+```
+
+### Codex CLI
+
+Codex CLI reads this shape from `~/.codex/config.toml`. It sends the value of
+`VARROA_API_KEY` as a bearer token.
+
+```toml
+[mcp_servers.varroa]
+url = "https://<dashboard-host>/api/v1/mcp"
+bearer_token_env_var = "VARROA_API_KEY"
+```
+
+### Gemini CLI
+
+Gemini CLI reads this shape from `~/.gemini/settings.json` or from
+`.gemini/settings.json` in the project. Use `httpUrl`, because `url` selects
+the SSE transport.
+
+```json
+{
+  "mcpServers": {
+    "varroa": {
+      "httpUrl": "https://<dashboard-host>/api/v1/mcp",
+      "headers": {
+        "Authorization": "Bearer ${VARROA_API_KEY}"
+      }
+    }
+  }
+}
+```
+
+### OpenCode
+
+OpenCode reads this shape from `opencode.json` in the project root or from
+`~/.config/opencode/opencode.json`. The shape is the V2 configuration format,
+which puts each server below `mcp.servers`. Set `oauth` to `false`, because the
+endpoint reads the key from the header.
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "varroa": {
+        "type": "remote",
+        "url": "https://<dashboard-host>/api/v1/mcp",
+        "oauth": false,
+        "headers": {
+          "Authorization": "Bearer {env:VARROA_API_KEY}"
+        }
+      }
+    }
+  }
+}
+```
+
+A client that cannot send a header from the environment or from a prompt can
+use the [stdio bridge](#use-the-stdio-bridge).
+
 ## Use the stdio bridge
 
 `varroactl mcp` reads MCP messages on standard input and forwards them with the
@@ -150,7 +232,7 @@ Use [Varroa RBAC](../security/varroa-rbac.md) for control-plane access and
 
 ## From the Overview page
 
-The **Overview** page shows a card named "Connect an MCP client" below its panels. It shows the card to a user who has no API key and has not turned on the assistant. The card shows the MCP address with a copy button and a link to the API keys page. It shows the three blocks above, with your dashboard address in place of `<dashboard-host>`. The card never shows or holds a key.
+The **Overview** page shows a card named "Connect an MCP client" below its panels. It shows the card to a user who has no API key and has not turned on the assistant. The card shows the MCP address with a copy button and a link to the API keys page. It shows the three blocks of [Configure a client](#configure-a-client), with your dashboard address in place of `<dashboard-host>`. The card never shows or holds a key.
 
 ## Hosts that render views
 
