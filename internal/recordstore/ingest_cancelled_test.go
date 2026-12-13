@@ -3,6 +3,8 @@ package recordstore
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -27,6 +29,9 @@ type cancelledRunRow struct {
 	buildNumber sql.NullInt64
 	cancelledBy sql.NullString
 	accepted    bool
+	// logSummary is the text of payload->'log_summary', or NULL when the
+	// row holds no summary.
+	logSummary sql.NullString
 }
 
 // readCancelledRunRow reads the run of runID.
@@ -35,13 +40,33 @@ func readCancelledRunRow(t *testing.T, db *sql.DB, runID string) cancelledRunRow
 	var row cancelledRunRow
 	if err := db.QueryRow(`
 		SELECT status, result, ended_at, started_at, duration_ms, build_number, cancelled_by,
-		       COALESCE(payload ? 'accepted_at', false)
+		       COALESCE(payload ? 'accepted_at', false), payload->'log_summary'
 		FROM varroa.runs WHERE run_id = $1::uuid
 	`, runID).Scan(&row.status, &row.result, &row.endedAt, &row.startedAt, &row.durationMs,
-		&row.buildNumber, &row.cancelledBy, &row.accepted); err != nil {
+		&row.buildNumber, &row.cancelledBy, &row.accepted, &row.logSummary); err != nil {
 		t.Fatalf("read run %s: %v", runID, err)
 	}
 	return row
+}
+
+// cancelledLogSummary is the log summary a queued cancel writes: the log
+// is final, complete, and holds no chunk.
+var cancelledLogSummary = map[string]any{"finalized": true}
+
+// requireLogSummary fails the test unless row holds exactly want as its
+// log summary.
+func requireLogSummary(t *testing.T, row cancelledRunRow, want map[string]any) {
+	t.Helper()
+	if !row.logSummary.Valid {
+		t.Fatalf("log_summary is absent, want %v", want)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(row.logSummary.String), &got); err != nil {
+		t.Fatalf("decode log_summary %q: %v", row.logSummary.String, err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("log_summary = %v, want %v", got, want)
+	}
 }
 
 // seedWaitRow writes the wait row of req's run, as a capped claim does.
@@ -71,7 +96,8 @@ func ageAcceptedRun(t *testing.T, db *sql.DB, req ClaimRequest, age time.Duratio
 
 // TestApplyRunCancelledEndsTheQueuedRun asserts a queued cancel ends the
 // run at once as ABORTED, names the actor, writes no start, no duration,
-// and no build number, keeps the accepted keys, and clears the wait row.
+// and no build number, keeps the accepted keys, finalizes an empty and
+// complete log, and clears the wait row.
 func TestApplyRunCancelledEndsTheQueuedRun(t *testing.T) {
 	t.Parallel()
 
@@ -109,6 +135,7 @@ func TestApplyRunCancelledEndsTheQueuedRun(t *testing.T) {
 	if !row.accepted {
 		t.Fatal("the end must keep the accepted keys, so the row records no build")
 	}
+	requireLogSummary(t, row, cancelledLogSummary)
 	if got := waitRowCount(t, db, req.RunID); got != 0 {
 		t.Fatalf("wait rows = %d, want 0", got)
 	}
@@ -299,8 +326,8 @@ func TestRunCancelledRacesClaimExpiry(t *testing.T) {
 
 // TestRunCancelledRacesRunStarted applies a queued cancel and the owner's
 // run.started at the same time. Whatever the order, the row ends RUNNING
-// with no result and no canceller, because a real start supersedes a row
-// that records no build.
+// with no result, no canceller, and no log summary, because a real start
+// supersedes a row that records no build.
 func TestRunCancelledRacesRunStarted(t *testing.T) {
 	t.Parallel()
 
@@ -338,7 +365,83 @@ func TestRunCancelledRacesRunStarted(t *testing.T) {
 		if row.status != StatusRunning || row.result.Valid || row.endedAt.Valid || row.cancelledBy.Valid || row.accepted {
 			t.Fatalf("round %d: row = %+v, want RUNNING with no result, end, canceller, or accepted keys", i, row)
 		}
+		if row.logSummary.Valid {
+			t.Fatalf("round %d: log_summary = %s, want none for a build that started", i, row.logSummary.String)
+		}
 	}
+}
+
+// TestRunStartedAfterACancelOpensTheLogOfTheBuild asserts a run.started
+// that arrives after a queued cancel removes the cancel's finalized log
+// summary, so a later run.log of the real build leaves its log open.
+func TestRunStartedAfterACancelOpensTheLogOfTheBuild(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+	g := NewIngester(pool, nil, nil)
+	ledger := NewLedger(pool, nil)
+	ctx := context.Background()
+
+	req := newTestClaimRequest("manual:"+newTestUUIDv7String(), 0)
+	mustGrant(t, ledger, req)
+	seedAcceptedRunRow(t, db, req)
+	if res, err := g.Apply(ctx, newRunCancelledEnvelope(t, req, "alice")); err != nil || !res.RunCancelledStored {
+		t.Fatalf("Apply = %+v, %v; want a stored end", res, err)
+	}
+	requireLogSummary(t, readCancelledRunRow(t, db, req.RunID), cancelledLogSummary)
+
+	runID := uuid.MustParse(req.RunID)
+	number := int64(1)
+	if _, err := g.Apply(ctx, newTestEnvelope(t, runID, req.IntentKey, KindRunStarted,
+		RunStartedPayload{BuildNumber: &number})); err != nil {
+		t.Fatalf("apply run.started: %v", err)
+	}
+	row := readCancelledRunRow(t, db, req.RunID)
+	if row.status != StatusRunning || row.result.Valid || row.accepted {
+		t.Fatalf("row = %+v, want RUNNING with no result and no accepted keys", row)
+	}
+	if row.logSummary.Valid {
+		t.Fatalf("log_summary = %s, want none after the supersede", row.logSummary.String)
+	}
+
+	if _, err := g.Apply(ctx, newTestEnvelope(t, runID, req.IntentKey, KindRunLog,
+		map[string]any{"finalized": false, "chunk_count": 2})); err != nil {
+		t.Fatalf("apply run.log: %v", err)
+	}
+	var finalized sql.NullString
+	if err := db.QueryRow(`SELECT payload->'log_summary'->>'finalized' FROM varroa.runs WHERE run_id = $1::uuid`,
+		req.RunID).Scan(&finalized); err != nil {
+		t.Fatalf("read finalized: %v", err)
+	}
+	if finalized.String == "true" {
+		t.Fatal("the log of the real build reads finalized, want it open")
+	}
+}
+
+// TestFinalizeStaleLogsSkipsACancelledQueuedRun asserts the
+// log-finalization sweep leaves the log summary of a cancelled queued run
+// alone, long after the cancel, so the run never reads not-finalized.
+func TestFinalizeStaleLogsSkipsACancelledQueuedRun(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+	g := NewIngester(pool, nil, nil)
+	ctx := context.Background()
+
+	req := newTestClaimRequest("manual:"+newTestUUIDv7String(), 0)
+	seedAcceptedRunRow(t, db, req)
+	if res, err := g.Apply(ctx, newRunCancelledEnvelope(t, req, "alice")); err != nil || !res.RunCancelledStored {
+		t.Fatalf("Apply = %+v, %v; want a stored end", res, err)
+	}
+
+	n, err := finalizeStaleLogs(ctx, pool, HeartbeatLiveness{}, nil, time.Minute, time.Now().UTC().Add(2*time.Hour))
+	if err != nil {
+		t.Fatalf("finalizeStaleLogs: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("finalizeStaleLogs finalized %d runs, want 0", n)
+	}
+	requireLogSummary(t, readCancelledRunRow(t, db, req.RunID), cancelledLogSummary)
 }
 
 // TestClaimAndStartMarkOfACancelledRunAnswerDuplicate asserts the fence: a

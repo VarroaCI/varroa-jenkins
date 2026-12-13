@@ -137,6 +137,76 @@ func TestMigrationBackfillsTheFleetLockOwner(t *testing.T) {
 	}
 }
 
+// TestMigration00049FinalizesTheLogOfACancelledQueuedRun asserts migration
+// 00049 writes the complete and empty log summary for a run that a queued
+// cancel ended, both after and before the sweep marked it, and changes no
+// real build and no other summary.
+func TestMigration00049FinalizesTheLogOfACancelledQueuedRun(t *testing.T) {
+	t.Parallel()
+
+	dsn := emptyTestDB(t)
+	ctx := context.Background()
+
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open test connection: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	if _, err := db.ExecContext(ctx, "CREATE SCHEMA varroa"); err != nil {
+		t.Fatalf("create schema varroa: %v", err)
+	}
+	migrateTo(t, db, 48)
+
+	const (
+		accepted     = `"accepted_at": "2026-12-06T10:00:00Z", "accepted_instance": "pod-a"`
+		notFinalized = `{"finalized": true, "incomplete": true, "incomplete_reason": "not-finalized"}`
+	)
+	created := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
+	rows := []struct {
+		name    string
+		payload string
+		want    string
+	}{
+		{"swept cancel", `{` + accepted + `, "log_summary": ` + notFinalized + `}`,
+			`{` + accepted + `, "log_summary": {"finalized": true}}`},
+		{"cancel before the sweep", `{` + accepted + `, "log_index_read_failed_unix_ms": 123}`,
+			`{` + accepted + `, "log_summary": {"finalized": true}}`},
+		{"real build", `{"log_summary": ` + notFinalized + `}`,
+			`{"log_summary": ` + notFinalized + `}`},
+		{"cancel with another summary", `{` + accepted + `, "log_summary": {"finalized": true, "incomplete": true, "incomplete_reason": "gateway-gap"}}`,
+			`{` + accepted + `, "log_summary": {"finalized": true, "incomplete": true, "incomplete_reason": "gateway-gap"}}`},
+	}
+	ids := make([]uuid.UUID, len(rows))
+	for i, r := range rows {
+		ids[i] = uuid.New()
+		if _, err := db.ExecContext(ctx, `
+			INSERT INTO varroa.runs (
+				run_id, created_at, intent_key, cluster, namespace, cell, tenant, job_path,
+				status, result, ended_at, payload
+			) VALUES ($1, $2, $3, 'core', 'ns', 'cell-a', 'payments', 'payments/job',
+			          'COMPLETED', 'ABORTED', $2, $4::jsonb)`,
+			ids[i], created, fmt.Sprintf("manual:cancel-%d", i), r.payload); err != nil {
+			t.Fatalf("seed %s: %v", r.name, err)
+		}
+	}
+
+	migrateTo(t, db, 49)
+
+	for i, r := range rows {
+		var equal bool
+		if err := db.QueryRowContext(ctx,
+			`SELECT payload = $2::jsonb FROM varroa.runs WHERE run_id = $1`, ids[i], r.want).Scan(&equal); err != nil {
+			t.Fatalf("read %s: %v", r.name, err)
+		}
+		if !equal {
+			var got string
+			_ = db.QueryRowContext(ctx, `SELECT payload::text FROM varroa.runs WHERE run_id = $1`, ids[i]).Scan(&got)
+			t.Fatalf("%s: payload = %s, want %s", r.name, got, r.want)
+		}
+	}
+}
+
 // TestMigration00036DropsTotalRows asserts that migration 00036 deletes the
 // stored sentinel suite rows and keeps every real suite row and the run's
 // counters.
