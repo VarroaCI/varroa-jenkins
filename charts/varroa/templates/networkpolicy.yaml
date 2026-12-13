@@ -18,6 +18,31 @@ Reusable snippets
 {{- end }}
 {{- end -}}
 
+{{- /*
+varroa.np.ingressControllerEgress gives the egress rule to the in-cluster
+ingress controller pods. Calico matches an egress rule after kube-proxy
+rewrites a Service address to the pod address. A connection to a host behind
+that ingress therefore arrives on the container port of the controller pod.
+networkpolicy-guard.yaml fails an enabled rule with an empty selector or an
+empty ports list, so the rule never opens every namespace or every port.
+*/ -}}
+{{- define "varroa.np.ingressControllerEgress" -}}
+{{- $ice := .Values.networkPolicy.ingressControllerEgress | default dict }}
+{{- $sel := .Values.networkPolicy.ingressControllerNamespaceSelector }}
+{{- if and $ice.enabled $sel $ice.ports }}
+# ingressControllerEgress: hosts behind the in-cluster ingress controller
+- to:
+  - namespaceSelector:
+      matchLabels:
+{{ toYaml $sel | indent 8 }}
+  ports:
+{{- range $ice.ports }}
+  - protocol: TCP
+    port: {{ . }}
+{{- end }}
+{{- end }}
+{{- end -}}
+
 {{- define "varroa.np.telemetryEgress" -}}
 {{- $cidrs := .Values.networkPolicy.telemetryEgress.cidrs }}
 {{- $ports := .Values.networkPolicy.telemetryEgress.ports }}
@@ -185,6 +210,7 @@ spec:
   egress:
 {{ include "varroa.np.busEgress" . | nindent 4 }}
 {{ include "varroa.np.apiServerEgress" . | nindent 4 }}
+{{ include "varroa.np.ingressControllerEgress" . | nindent 4 }}
 {{- if and $full .Values.dex.enabled }}
     - to:
         - podSelector:
@@ -290,6 +316,7 @@ spec:
   egress:
 {{ include "varroa.np.busEgress" . | nindent 4 }}
 {{ include "varroa.np.apiServerEgress" . | nindent 4 }}
+{{ include "varroa.np.ingressControllerEgress" . | nindent 4 }}
 {{ include "varroa.np.telemetryEgress" . | nindent 4 }}
 {{- /* A member gateway writes blobs straight to the core record store. */}}
 {{- if .Values.recordStore.enabled }}
@@ -395,6 +422,7 @@ spec:
   egress:
 {{ include "varroa.np.busEgress" . | nindent 4 }}
 {{ include "varroa.np.apiServerEgress" . | nindent 4 }}
+{{ include "varroa.np.ingressControllerEgress" . | nindent 4 }}
 {{- if .Values.dex.enabled }}
     - to:
         - podSelector:
@@ -513,6 +541,7 @@ spec:
           port: {{ .Values.dex.service.port }}
   egress:
 {{ include "varroa.np.apiServerEgress" . | nindent 4 }}
+{{ include "varroa.np.ingressControllerEgress" . | nindent 4 }}
 {{- if and .Values.networkPolicy.dexConnectorEgress.enabled .Values.networkPolicy.dexConnectorEgress.cidrs }}
     - to:
 {{- range .Values.networkPolicy.dexConnectorEgress.cidrs }}
@@ -711,6 +740,7 @@ spec:
         - protocol: TCP
           port: 8080
   egress:
+{{ include "varroa.np.ingressControllerEgress" . | nindent 4 }}
 {{- if and .Values.updateCenter.pullThrough.enabled .Values.networkPolicy.pullThroughEgress.enabled .Values.networkPolicy.pullThroughEgress.cidrs }}
     # Pull-through egress: UC reaches updates.jenkins.io for plugin metadata/HPIs
     - to:
@@ -766,6 +796,7 @@ spec:
 {{- end }}
   egress:
 {{ include "varroa.np.busEgress" . | nindent 4 }}
+{{ include "varroa.np.ingressControllerEgress" . | nindent 4 }}
 {{ include "varroa.np.recordStorePostgresEgress" . | nindent 4 }}
 {{ include "varroa.np.recordStoreBlobEgress" . | nindent 4 }}
 {{ include "varroa.np.recorderWebhookEgress" . | nindent 4 }}

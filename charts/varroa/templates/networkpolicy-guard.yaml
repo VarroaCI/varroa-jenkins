@@ -7,7 +7,9 @@ when its gate is on and its cidrs list is non-empty, so an empty list never
 opens every destination. An empty ports list would allow every port, so it
 fails too. A release that deploys no NATS (hive mode, or nats.enabled=false)
 needs coreNatsEgress.cidrs, and a bus.url whose entries name more than one
-port fails while coreNatsEgress.ports is empty. Renders no objects. Only
+port fails while coreNatsEgress.ports is empty. An enabled
+ingressControllerEgress fails with an empty ingressControllerNamespaceSelector,
+because an empty selector matches every namespace. Renders no objects. Only
 evaluated when networkPolicy.enabled. Each failure message names the value
 to set.
 */ -}}
@@ -64,12 +66,17 @@ to set.
 {{- fail "networkPolicy.telemetryEgress.cidrs must name the OTLP collector address when telemetry.endpoint is set. Set [\"0.0.0.0/0\"] to allow every address." }}
 {{- end }}
 
+{{- $ice := $np.ingressControllerEgress | default dict }}
+{{- if and $ice.enabled (empty $np.ingressControllerNamespaceSelector) }}
+{{- fail "networkPolicy.ingressControllerNamespaceSelector must name the ingress controller namespace while networkPolicy.ingressControllerEgress.enabled is true. An empty selector matches every namespace." }}
+{{- end }}
+
 {{- $ext := .Values.nats.external | default dict }}
 {{- if and $full .Values.nats.enabled $ext.enabled (empty (default list $ext.allowedCIDRs)) }}
 {{- fail "nats.external.allowedCIDRs must list the member cluster source addresses when networkPolicy.enabled is true. Set [\"0.0.0.0/0\"] to admit every source." }}
 {{- end }}
 
-{{- range $name := list "apiServerEgress" "gitEgress" "dexConnectorEgress" "telemetryEgress" "pullThroughEgress" "updateCenterRegistryEgress" "ociRegistryEgress" "recordStorePostgresEgress" "recordStoreBlobEgress" "recorderWebhookEgress" }}
+{{- range $name := list "apiServerEgress" "gitEgress" "dexConnectorEgress" "ingressControllerEgress" "telemetryEgress" "pullThroughEgress" "updateCenterRegistryEgress" "ociRegistryEgress" "recordStorePostgresEgress" "recordStoreBlobEgress" "recorderWebhookEgress" }}
 {{- $g := index $np $name | default dict }}
 {{- if and (or (not (hasKey $g "enabled")) $g.enabled) (empty (default list $g.ports)) }}
 {{- fail (printf "networkPolicy.%s.ports must not be empty, because an empty list allows every port. Name each TCP port." $name) }}

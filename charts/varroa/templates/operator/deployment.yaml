@@ -170,6 +170,9 @@ spec:
               value: {{ .Values.networkPolicy.enabled | quote }}
             - name: VARROA_NETWORKPOLICY_APISERVER_EGRESS
               value: {{ .Values.networkPolicy.apiServerEgress | toJson | quote }}
+            {{- $ice := .Values.networkPolicy.ingressControllerEgress | default dict }}
+            - name: VARROA_NETWORKPOLICY_INGRESS_CONTROLLER_EGRESS
+              value: {{ dict "enabled" ($ice.enabled | default false) "ports" ($ice.ports | default list) "namespaceSelector" (.Values.networkPolicy.ingressControllerNamespaceSelector | default dict) | toJson | quote }}
             - name: VARROA_CELL_ISOLATION
               value: {{ .Values.networkPolicy.cellIsolation | toJson | quote }}
 {{- if .Values.recordStore.enabled }}

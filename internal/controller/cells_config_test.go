@@ -29,6 +29,7 @@ func clearCellsEnv(t *testing.T) {
 		"VARROA_CELLS_UNREADY_GRACE",
 		"VARROA_NETWORKPOLICY_ENABLED",
 		"VARROA_NETWORKPOLICY_APISERVER_EGRESS",
+		"VARROA_NETWORKPOLICY_INGRESS_CONTROLLER_EGRESS",
 		"VARROA_CELL_ISOLATION",
 		"VARROA_CELLS_CELL_TEMPLATE",
 	} {
@@ -99,6 +100,32 @@ func TestParseCellsConfigFromEnv_JSONFields(t *testing.T) {
 	}
 	if len(got.CellIsolation.ExtraEgress) != 0 {
 		t.Errorf("CellIsolation.ExtraEgress = %+v, want empty", got.CellIsolation.ExtraEgress)
+	}
+}
+
+// TestParseCellsConfigFromEnv_IngressControllerEgress asserts that the
+// operator reads the chart's ingress controller value, and that an
+// unparsable value leaves the rule disabled.
+func TestParseCellsConfigFromEnv_IngressControllerEgress(t *testing.T) {
+	clearCellsEnv(t)
+	t.Setenv("VARROA_NETWORKPOLICY_INGRESS_CONTROLLER_EGRESS",
+		`{"enabled":true,"namespaceSelector":{"kubernetes.io/metadata.name":"traefik"},"ports":[443,8443]}`)
+
+	got := ParseCellsConfigFromEnv(slog.Default())
+
+	want := IngressControllerEgress{
+		Enabled:           true,
+		NamespaceSelector: map[string]string{"kubernetes.io/metadata.name": "traefik"},
+		Ports:             []int32{443, 8443},
+	}
+	if !reflect.DeepEqual(got.IngressControllerEgress, want) {
+		t.Errorf("IngressControllerEgress = %+v, want %+v", got.IngressControllerEgress, want)
+	}
+
+	t.Setenv("VARROA_NETWORKPOLICY_INGRESS_CONTROLLER_EGRESS", `{"enabled":true,"ports":["8443"]}`)
+	got = ParseCellsConfigFromEnv(slog.Default())
+	if !reflect.DeepEqual(got.IngressControllerEgress, IngressControllerEgress{}) {
+		t.Errorf("IngressControllerEgress after a parse error = %+v, want the disabled zero value", got.IngressControllerEgress)
 	}
 }
 

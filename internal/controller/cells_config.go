@@ -85,6 +85,19 @@ type APIServerEgress struct {
 	Ports []int32  `json:"ports"`
 }
 
+// IngressControllerEgress names the in-cluster ingress controller pods that
+// the cell NetworkPolicy allows. It mirrors chart values
+// networkPolicy.ingressControllerEgress and
+// networkPolicy.ingressControllerNamespaceSelector. Calico matches an egress
+// rule after kube-proxy rewrites a Service address to the pod address, so a
+// host behind that ingress is reached on the container port of the
+// controller pod.
+type IngressControllerEgress struct {
+	Enabled           bool              `json:"enabled"`
+	NamespaceSelector map[string]string `json:"namespaceSelector"`
+	Ports             []int32           `json:"ports"`
+}
+
 // CellIsolation configures the per-cell NetworkPolicy the operator renders
 // for a Controller with spec.cell.enabled. It mirrors chart value
 // networkPolicy.cellIsolation.
@@ -105,18 +118,19 @@ type CellsConfig struct {
 	UnreadyGracePeriod time.Duration
 	// CellTemplate seeds CellPool.spec.cellTemplate on a pool the operator
 	// creates. Nil seeds a pool with no template.
-	CellTemplate         *v1alpha1.CellTemplate
-	NetworkPolicyEnabled bool
-	APIServerEgress      APIServerEgress
-	CellIsolation        CellIsolation
+	CellTemplate            *v1alpha1.CellTemplate
+	NetworkPolicyEnabled    bool
+	APIServerEgress         APIServerEgress
+	IngressControllerEgress IngressControllerEgress
+	CellIsolation           CellIsolation
 }
 
-// ParseCellsConfigFromEnv reads the eight cell-related environment variables
+// ParseCellsConfigFromEnv reads the nine cell-related environment variables
 // the chart stamps on the operator Deployment: VARROA_CELLS_WARM_POOL_ENABLED,
 // VARROA_CELLS_WARM_POOL_PER_PROFILE, VARROA_CELLS_MAX_TENANTS,
 // VARROA_CELLS_UNREADY_GRACE, VARROA_CELLS_CELL_TEMPLATE,
-// VARROA_NETWORKPOLICY_ENABLED,
-// VARROA_NETWORKPOLICY_APISERVER_EGRESS, and VARROA_CELL_ISOLATION.
+// VARROA_NETWORKPOLICY_ENABLED, VARROA_NETWORKPOLICY_APISERVER_EGRESS,
+// VARROA_NETWORKPOLICY_INGRESS_CONTROLLER_EGRESS, and VARROA_CELL_ISOLATION.
 //
 // A missing or unparsable value falls back to its documented default and
 // logs a warning. This function never fails the boot.
@@ -158,6 +172,15 @@ func ParseCellsConfigFromEnv(logger *slog.Logger) CellsConfig {
 			logger.Warn("VARROA_NETWORKPOLICY_APISERVER_EGRESS: parse error, using empty egress", "value", raw, "error", err)
 		} else {
 			cfg.APIServerEgress = egress
+		}
+	}
+
+	if raw := os.Getenv("VARROA_NETWORKPOLICY_INGRESS_CONTROLLER_EGRESS"); raw != "" {
+		var egress IngressControllerEgress
+		if err := json.Unmarshal([]byte(raw), &egress); err != nil {
+			logger.Warn("VARROA_NETWORKPOLICY_INGRESS_CONTROLLER_EGRESS: parse error, using disabled egress", "value", raw, "error", err)
+		} else {
+			cfg.IngressControllerEgress = egress
 		}
 	}
 

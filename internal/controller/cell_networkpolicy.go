@@ -54,6 +54,10 @@ type CellPolicySpec struct {
 	// APIServerEgress names the apiserver egress CIDRs and ports, mirroring
 	// chart value networkPolicy.apiServerEgress.
 	APIServerEgress APIServerEgress
+	// IngressControllerEgress names the in-cluster ingress controller pods,
+	// mirroring chart value networkPolicy.ingressControllerEgress. A cell
+	// reaches a Git host behind that ingress through this rule.
+	IngressControllerEgress IngressControllerEgress
 	// RunnerPeers is one resolved network destination per delivered ssh
 	// Runner of a placed tenant (design D11), from the same
 	// runners.BuildContribution read that produced the cell's node list.
@@ -142,6 +146,9 @@ func buildCellNetworkPolicy(spec CellPolicySpec) *networkingv1.NetworkPolicy {
 			Ports: apiServerEgressPorts(spec.APIServerEgress.Ports),
 		},
 	}
+	if rule, ok := ingressControllerEgressRule(spec.IngressControllerEgress); ok {
+		egress = append(egress, rule)
+	}
 	if len(agentNamespaces) > 0 {
 		egress = append(egress, networkingv1.NetworkPolicyEgressRule{
 			To: agentNamespacePeers(agentNamespaces),
@@ -219,6 +226,28 @@ func apiServerEgressPorts(ports []int32) []networkingv1.NetworkPolicyPort {
 		rules = append(rules, portRule(&tcp, p))
 	}
 	return rules
+}
+
+// ingressControllerEgressRule builds the egress rule to the in-cluster
+// ingress controller pods. Calico matches an egress rule after kube-proxy
+// rewrites a Service address to the pod address, so a host behind that
+// ingress arrives on the container port of the controller pod. The rule
+// needs a selector and a port: an empty selector matches every namespace,
+// and an empty port list matches every port.
+func ingressControllerEgressRule(cfg IngressControllerEgress) (networkingv1.NetworkPolicyEgressRule, bool) {
+	if !cfg.Enabled || len(cfg.NamespaceSelector) == 0 || len(cfg.Ports) == 0 {
+		return networkingv1.NetworkPolicyEgressRule{}, false
+	}
+	labels := make(map[string]string, len(cfg.NamespaceSelector))
+	for k, v := range cfg.NamespaceSelector {
+		labels[k] = v
+	}
+	return networkingv1.NetworkPolicyEgressRule{
+		To: []networkingv1.NetworkPolicyPeer{
+			{NamespaceSelector: &metav1.LabelSelector{MatchLabels: labels}},
+		},
+		Ports: apiServerEgressPorts(cfg.Ports),
+	}, true
 }
 
 // portRule builds one NetworkPolicyPort for a single numbered port.
@@ -334,16 +363,17 @@ func (r *Reconciler) reconcileCellNetworkPolicy(ctx context.Context, cr *v1alpha
 		return fmt.Errorf("read cell pool libraries: %w", err)
 	}
 	spec := CellPolicySpec{
-		ControllerName:   controllerPrefix(cr),
-		Namespace:        cr.Namespace,
-		ReleaseNamespace: r.getOperatorNamespace(),
-		GatewayGRPCPort:  r.gatewayGRPCPort(),
-		AgentNamespaces:  r.cellTenantAgentNamespaces(ctx, cr),
-		APIServerEgress:  r.cellsConfig.APIServerEgress,
-		RunnerPeers:      contrib.EgressPeers,
-		LibraryPeers:     poolLibraryEgressPeers(ctx, libs),
-		ExtraIngress:     r.cellsConfig.CellIsolation.ExtraIngress,
-		ExtraEgress:      r.cellsConfig.CellIsolation.ExtraEgress,
+		ControllerName:          controllerPrefix(cr),
+		Namespace:               cr.Namespace,
+		ReleaseNamespace:        r.getOperatorNamespace(),
+		GatewayGRPCPort:         r.gatewayGRPCPort(),
+		AgentNamespaces:         r.cellTenantAgentNamespaces(ctx, cr),
+		APIServerEgress:         r.cellsConfig.APIServerEgress,
+		IngressControllerEgress: r.cellsConfig.IngressControllerEgress,
+		RunnerPeers:             contrib.EgressPeers,
+		LibraryPeers:            poolLibraryEgressPeers(ctx, libs),
+		ExtraIngress:            r.cellsConfig.CellIsolation.ExtraIngress,
+		ExtraEgress:             r.cellsConfig.CellIsolation.ExtraEgress,
 	}
 	return r.client.CreateCellNetworkPolicy(ctx, spec)
 }
