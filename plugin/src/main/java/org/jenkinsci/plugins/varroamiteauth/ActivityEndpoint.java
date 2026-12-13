@@ -8,6 +8,7 @@ import com.cloudbees.hudson.plugins.folder.computed.ComputedFolder;
 import jenkins.branch.MultiBranchProject;
 import jenkins.branch.OrganizationFolder;
 import jenkins.scm.api.SCMHead;
+import jenkins.scm.api.metadata.PrimaryInstanceMetadataAction;
 import jenkins.scm.api.mixin.ChangeRequestSCMHead;
 import jenkins.scm.api.mixin.TagSCMHead;
 import hudson.model.Computer;
@@ -42,6 +43,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -442,8 +445,9 @@ public class ActivityEndpoint implements RootAction {
     /**
      * Builds one project entry with its heads. The project path is the project's full
      * name. A multibranch project lists its branch heads, and each head carries the full
-     * name of its own child job. An organization folder lists one repository head per
-     * child multibranch project.
+     * name of its own child job. The primary head comes first, so the head cap never drops
+     * it (see {@link #addBranchHeads}). An organization folder lists one repository head
+     * per child multibranch project.
      */
     @SuppressWarnings({"rawtypes", "unchecked"})
     static JSONObject buildBranchProjectRow(ComputedFolder<?> project) {
@@ -462,21 +466,16 @@ public class ActivityEndpoint implements RootAction {
             }
         } else {
             BranchProjectFactory factory = ((MultiBranchProject) project).getProjectFactory();
+            List<Job> jobs = new ArrayList<>();
             for (Object child : project.getItems()) {
                 Job job = factory.asProject((Item) child);
-                if (job == null) {
-                    continue;
+                if (job != null) {
+                    jobs.add(job);
                 }
-                Branch branch = factory.getBranch(job);
-                if (branch == null) {
-                    continue;
-                }
-                if (heads.size() >= MAX_BRANCH_HEADS) {
-                    headsTruncated = true;
-                    break;
-                }
-                heads.add(buildBranchHeadRow(job.getFullName(), revisionOf(factory, job), branch));
             }
+            headsTruncated = addBranchHeads(jobs, job -> factory.getBranch(job),
+                    (job, branch) -> buildBranchHeadRow(job.getFullName(), revisionOf(factory, job), branch),
+                    MAX_BRANCH_HEADS, heads);
         }
         FolderComputation computation = project.getComputation();
         String indexedAt = "";
@@ -524,6 +523,54 @@ public class ActivityEndpoint implements RootAction {
     }
 
     /**
+     * Adds the head rows of a multibranch project's jobs to {@code heads}, at most
+     * {@code cap} rows. A job with no branch adds no row. The row of the primary head (the
+     * default branch) comes first, and the walk then fills the list in job order and skips
+     * that job. A cut therefore never drops the primary head. Answers true when the cap
+     * left out a head. Package-private for testing.
+     */
+    static <T> boolean addBranchHeads(List<T> jobs, Function<T, Branch> branchOf,
+            BiFunction<T, Branch, JSONObject> rowOf, int cap, JSONArray heads) {
+        int primary = -1;
+        for (int i = 0; i < jobs.size(); i++) {
+            Branch branch = branchOf.apply(jobs.get(i));
+            if (branch != null && isPrimary(branch)) {
+                primary = i;
+                break;
+            }
+        }
+        if (primary >= 0) {
+            if (heads.size() >= cap) {
+                return true;
+            }
+            T job = jobs.get(primary);
+            heads.add(rowOf.apply(job, branchOf.apply(job)));
+        }
+        for (int i = 0; i < jobs.size(); i++) {
+            if (i == primary) {
+                continue;
+            }
+            Branch branch = branchOf.apply(jobs.get(i));
+            if (branch == null) {
+                continue;
+            }
+            if (heads.size() >= cap) {
+                return true;
+            }
+            heads.add(rowOf.apply(jobs.get(i), branch));
+        }
+        return false;
+    }
+
+    /**
+     * Reports whether the SCM source marks the branch as the primary instance: the
+     * default branch of the repository.
+     */
+    static boolean isPrimary(Branch branch) {
+        return branch.getAction(PrimaryInstanceMetadataAction.class) != null;
+    }
+
+    /**
      * Builds one repository head of an organization folder. The job path is the full
      * name of the repository's multibranch project. Its branch heads stay in its own row.
      */
@@ -540,6 +587,8 @@ public class ActivityEndpoint implements RootAction {
     /**
      * Builds one head entry: a branch, a change request, or a tag. The job path
      * and the revision come in as values, so the row is built from a branch alone.
+     * The {@code primary} key is true when the SCM source marks the head as the
+     * primary instance: the default branch of the repository.
      * Package-private for testing.
      */
     static JSONObject buildBranchHeadRow(String jobPath, String revision, Branch branch) {
@@ -552,6 +601,7 @@ public class ActivityEndpoint implements RootAction {
         row.put("kind", kind);
         row.put("orphaned", !branch.isBuildable());
         row.put("revision", revision);
+        row.put("primary", isPrimary(branch));
         BuildEvent.ChangeRequestInfo request = VarroaRunRecorder.changeRequestOf(branch);
         if (request != null) {
             JSONObject change = new JSONObject();

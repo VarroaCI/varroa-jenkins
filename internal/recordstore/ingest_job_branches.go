@@ -31,7 +31,9 @@ type JobBranchProjectInput struct {
 	LastScan            *BranchScanInput     `json:"last_scan"`
 }
 
-// JobBranchHeadInput is one head of a project in the payload.
+// JobBranchHeadInput is one head of a project in the payload. The heads
+// column stores it as written, so its JSON keys are the stored keys that
+// JobBranchHead reads.
 type JobBranchHeadInput struct {
 	Name          string                    `json:"name"`
 	JobPath       string                    `json:"job_path"`
@@ -39,6 +41,7 @@ type JobBranchHeadInput struct {
 	Orphaned      bool                      `json:"orphaned"`
 	Revision      string                    `json:"revision"`
 	ChangeRequest *ChangeRequestBranchInput `json:"change_request,omitempty"`
+	Primary       bool                      `json:"primary"`
 }
 
 // ChangeRequestBranchInput is the change request of a head.

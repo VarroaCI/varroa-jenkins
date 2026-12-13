@@ -27,7 +27,8 @@ func newJobBranchesEnvelope(t *testing.T, cell string, occurredAt time.Time, pay
 	}
 }
 
-// oneBranchProject is a project with one branch head and no scan.
+// oneBranchProject is a project with one primary branch head, one change
+// request head, and no scan.
 func oneBranchProject(jobPath string) JobBranchProjectInput {
 	return JobBranchProjectInput{
 		Tenant:              "acme",
@@ -36,7 +37,7 @@ func oneBranchProject(jobPath string) JobBranchProjectInput {
 		IndexedAt:           "2026-10-12T10:00:00Z",
 		IndexResult:         "SUCCESS",
 		Heads: []JobBranchHeadInput{
-			{Name: "main", JobPath: jobPath + "/main", Kind: "branch", Revision: "abc"},
+			{Name: "main", JobPath: jobPath + "/main", Kind: "branch", Revision: "abc", Primary: true},
 			{Name: "PR-7", JobPath: jobPath + "/PR-7", Kind: "changeRequest", Revision: "def",
 				ChangeRequest: &ChangeRequestBranchInput{ID: "7", Title: "Fix", SourceBranch: "fix", TargetBranch: "main"}},
 		},

@@ -6,7 +6,7 @@ discovers the heads and lists them on the job page.
 ## Read the inventory
 
 1. Open the tenant in the dashboard. Click the name of a multibranch job.
-2. The page shows one card, **Branches and pull requests**. It has a **Branches** section and a
+2. The **Branches and pull requests** card has a **Branches** section and a
    **Pull requests** section. A section appears only when it has a head.
 3. Each row names a head. Click the name to open the head's job page.
 4. The **Latest run** column shows the result of the newest build of the head. Click the
@@ -56,6 +56,23 @@ job or an organization folder. A job that is neither answers `409`, and no scan 
 
 An organization folder's page shows a **Repositories** card, and never the branch card. Each repository links to its
 own page, which lists its branches and pull requests. A folder with no repository yet shows "No repositories discovered."
+
+## Find the Jenkinsfile
+
+The **Defined by** card of a multibranch job shows the repository in its **Jenkinsfile** row.
+The commit and the script path come from the newest build of the default branch. When the
+default branch has no build, they come from the newest build of any other branch that you may
+read. A pull request, a tag, and an orphaned branch never count. With no build, the row shows
+the repository and no link.
+
+The branch source names the default branch. A source that names none gives the newest build of
+any branch.
+
+A repository of an organization folder shows the same row. Its repository URL comes from that
+build, so the row appears only after a branch builds.
+
+The page of a branch, a pull request, or a tag names its multibranch job, or its organization
+folder, in a **Declared item** row. Its **Jenkinsfile** row uses the newest build of that job.
 
 ## Read the inventory from the command line or an agent
 

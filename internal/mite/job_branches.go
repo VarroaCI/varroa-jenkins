@@ -35,6 +35,7 @@ type jobBranchHeadInput struct {
 	Orphaned      bool                      `json:"orphaned"`
 	Revision      string                    `json:"revision"`
 	ChangeRequest *changeRequestBranchInput `json:"change_request,omitempty"`
+	Primary       bool                      `json:"primary"`
 }
 
 // changeRequestBranchInput is the change request of a head.
@@ -233,6 +234,7 @@ func jobBranchHeadInputOf(head *mitev1.JobBranchHead) jobBranchHeadInput {
 		Kind:     head.Kind,
 		Orphaned: head.Orphaned,
 		Revision: head.Revision,
+		Primary:  head.Primary,
 	}
 	if cr := head.ChangeRequest; cr != nil {
 		out.ChangeRequest = &changeRequestBranchInput{

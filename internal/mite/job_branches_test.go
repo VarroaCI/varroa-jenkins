@@ -53,6 +53,25 @@ func TestBranchScanInputOfCarriesHeadPaths(t *testing.T) {
 	}
 }
 
+// TestJobBranchHeadInputOfCarriesPrimary asserts the default-branch flag
+// reaches the recorder payload under the key that the recorder stores.
+func TestJobBranchHeadInputOfCarriesPrimary(t *testing.T) {
+	got := jobBranchHeadInputOf(&mitev1.JobBranchHead{
+		Name: "main", JobPath: "payments/mb/main", Kind: "branch", Primary: true,
+	})
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatalf("marshal head: %v", err)
+	}
+	var keys map[string]any
+	if err := json.Unmarshal(raw, &keys); err != nil {
+		t.Fatalf("decode head: %v", err)
+	}
+	if keys["primary"] != true {
+		t.Fatalf("payload head = %s, want primary true", raw)
+	}
+}
+
 // TestOnSnapshotStripsJobBranches asserts the branch set leaves the
 // snapshot KV copy, while the caller's own snapshot keeps it.
 func TestOnSnapshotStripsJobBranches(t *testing.T) {

@@ -1140,6 +1140,23 @@ describe("PipelinePage — provenance rows", () => {
     expect(within(card).queryByText("Source input")).not.toBeInTheDocument();
   });
 
+  it("links the Declared item row to the job page of the generating item", async () => {
+    await renderJobWithDefinition({
+      source: "jenkinsfile",
+      jenkinsfileRepo: "https://github.com/example/app",
+      declaredItem: "payments/checkout-api",
+    });
+
+    const link = within(definedByRow("Declared item")!).getByRole("link", { name: "payments/checkout-api" });
+    expect(link.getAttribute("href")).toBe("/pipelines/acme/payments%2Fcheckout-api");
+  });
+
+  it("shows no Declared item row for a job the bundle declares itself", async () => {
+    await renderJobWithDefinition({ source: "jenkinsfile", jenkinsfileRepo: "https://github.com/example/app" });
+
+    expect(within(definedByCard()).queryByText("Declared item")).not.toBeInTheDocument();
+  });
+
   it("links the Jenkinsfile row when all four conditions hold", async () => {
     await renderJobWithDefinition({
       source: "jenkinsfile",

@@ -133,6 +133,9 @@ bundle's own page. Its `Source input` row names the input that declared the job:
 
 The `Jenkinsfile` row links to the file at the job's last checked-out commit under the same
 recognized hosts, when the job's last run recorded the script's path within its own repository.
+A multibranch job reads the run of its default branch. See
+[Find the Jenkinsfile](../tutorials/multibranch.md#find-the-jenkinsfile). A branch job names its
+multibranch job in a `Declared item` row.
 
 A repository is recognized when, after stripping one trailing `.git`, it takes one of three
 forms: `https://<host>/<owner>/<repo>`, `ssh://git@<host>/<owner>/<repo>`, or the scp-like

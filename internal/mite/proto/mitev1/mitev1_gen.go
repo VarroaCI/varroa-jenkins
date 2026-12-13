@@ -530,6 +530,7 @@ type JobBranchHead struct {
 	Orphaned      bool               `json:"orphaned,omitempty"`
 	Revision      string             `json:"revision,omitempty"`
 	ChangeRequest *ChangeRequestInfo `json:"change_request,omitempty"`
+	Primary       bool               `json:"primary,omitempty"`
 }
 
 // JobBranchProject is one multibranch job of the cell with its heads.

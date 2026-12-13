@@ -23,6 +23,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
+	"github.com/varroaci/varroa-jenkins/internal/jenkins/items"
 	"github.com/varroaci/varroa-jenkins/internal/rbac"
 	"github.com/varroaci/varroa-jenkins/internal/recordstore"
 )
@@ -123,6 +124,9 @@ type pipelineDefinitionJSON struct {
 	Profile           string          `json:"profile,omitempty"`
 	DeclaredBy        *declaredByJSON `json:"declaredBy,omitempty"`
 	DefinitionPath    string          `json:"definitionPath,omitempty"`
+	// DeclaredItem is the job path of the declared item that generates
+	// this job. It is absent when the bundle declares the job itself.
+	DeclaredItem string `json:"declaredItem,omitempty"`
 }
 
 // pipelineTemplateInfoJSON is design D12's Template row: the resolved
@@ -777,29 +781,51 @@ func (s *Server) handleGetPipelineJob(w http.ResponseWriter, r *http.Request) {
 		detail.LastBuild = &rs
 	}
 
-	cr, item, declaredBy, err := s.findDeclaredItem(ctx, ref, jobPath)
+	branchProject, hasBranches, err := s.deps.RecordStore.GetJobBranches(ctx, ref.Cluster, ref.Tenant, jobPath)
+	if s.handleReaderError(w, err, "get job branches") {
+		return
+	}
+
+	cr, declared, err := s.findDeclaredItem(ctx, ref, jobPath)
 	if err != nil {
 		s.deps.Logger.Warn("pipeline job definition lookup failed", "jobPath", jobPath, "error", err)
 	}
-	if item != nil {
-		detail.Definition = buildPipelineDefinition(item)
+	// item is the job's own declaration. A generated job has none, so it
+	// takes no kind, trigger, parameter, or template from its item.
+	var item *items.Item
+	if !declared.Generated {
+		item = declared.Item
+	}
+	if declared.Item != nil {
+		detail.Definition = declaredDefinition(declared.Item, declared.Generated)
 		if detail.Definition != nil {
-			detail.Definition.DeclaredBy = declaredBy
+			detail.Definition.DeclaredBy = declared.DeclaredBy
+			if declared.Generated {
+				detail.Definition.DeclaredItem = declared.Path
+			}
 			if cr != nil {
 				detail.Definition.Profile = cr.Spec.Version
 			}
-			// A checked-out commit belongs to a repository script only.
-			if detail.Definition.Source == "jenkinsfile" && summary.LastRun != nil && summary.LastRun.SCMRevision != nil {
-				detail.Definition.JenkinsfileCommit = *summary.LastRun.SCMRevision
+			var definitionRun *recordstore.Run
+			if detail.Definition.Source == "jenkinsfile" {
+				definitionRun = s.jobDefinitionRun(ctx, claims, ref, summary.LastRun, branchProject, hasBranches)
 			}
-			// The script path names a file inside that repository, so
-			// only a repository script carries one.
-			if detail.Definition.Source == "jenkinsfile" && summary.LastRun != nil {
-				detail.Definition.DefinitionPath = lastRunDefinitionPath(summary.LastRun)
+			// An organization folder names no repository, so the job
+			// reads it from the run.
+			if detail.Definition.Source == "jenkinsfile" && detail.Definition.JenkinsfileRepo == "" && definitionRun != nil {
+				detail.Definition.JenkinsfileRepo = runOriginOf(definitionRun.Payload).SCMURL
+			}
+			// A checked-out commit and a script path belong to a
+			// repository script only.
+			if detail.Definition.JenkinsfileRepo != "" && definitionRun != nil {
+				if definitionRun.SCMRevision != nil {
+					detail.Definition.JenkinsfileCommit = *definitionRun.SCMRevision
+				}
+				detail.Definition.DefinitionPath = lastRunDefinitionPath(definitionRun)
 			}
 			// The forge belongs to the host of a repository. The declared
-			// source and the last run both name that host.
-			hints := jobForgeHints(item, summary.LastRun)
+			// source and the definition run both name that host.
+			hints := jobForgeHints(declared.Item, definitionRun)
 			if detail.Definition.Source == "jenkinsfile" {
 				detail.Definition.JenkinsfileForge = forgeForRepo(hints, detail.Definition.JenkinsfileRepo)
 			}
@@ -807,6 +833,8 @@ func (s *Server) handleGetPipelineJob(w http.ResponseWriter, r *http.Request) {
 				db.Forge = forgeForRepo(hints, db.RepoURL)
 			}
 		}
+	}
+	if item != nil {
 		detail.Triggers = buildPipelineTriggers(item)
 		detail.Parameters = buildPipelineParameters(item)
 	}
@@ -829,10 +857,6 @@ func (s *Server) handleGetPipelineJob(w http.ResponseWriter, r *http.Request) {
 			Kind: w.Kind, Limit: w.Limit, Max: w.Max, Running: w.Running, Cell: w.Cell, Since: w.Since}})
 	}
 
-	_, hasBranches, err := s.deps.RecordStore.GetJobBranches(ctx, ref.Cluster, ref.Tenant, jobPath)
-	if s.handleReaderError(w, err, "get job branches") {
-		return
-	}
 	declaredKind := ""
 	if item != nil {
 		declaredKind = item.Kind

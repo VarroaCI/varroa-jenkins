@@ -18,7 +18,7 @@ const branchFixtureBody = `{
   "projects": [
     {"jobPath": "payments/mb", "indexedAt": "2026-10-12T10:00:00Z", "indexResult": "SUCCESS",
      "heads": [
-       {"name": "main", "jobPath": "payments/mb/main", "kind": "branch", "orphaned": false, "revision": "abc"},
+       {"name": "main", "jobPath": "payments/mb/main", "kind": "branch", "orphaned": false, "revision": "abc", "primary": true},
        {"name": "PR-7", "jobPath": "payments/mb/PR-7", "kind": "changeRequest", "orphaned": true, "revision": "def",
         "changeRequest": {"id": "7", "title": "Fix", "sourceBranch": "fix", "targetBranch": "main", "url": "https://forge/7"}}
      ],
@@ -32,7 +32,7 @@ const branchFixtureBody = `{
 }`
 
 // TestPollJobBranchesDecodes asserts the poll decodes the projects, heads,
-// change request, and bounds into the JobBranchSet.
+// primary flag, change request, and bounds into the JobBranchSet.
 func TestPollJobBranchesDecodes(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != jobBranchesPath {
@@ -64,6 +64,12 @@ func TestPollJobBranchesDecodes(t *testing.T) {
 	}
 	if pr.ChangeRequest == nil || pr.ChangeRequest.Id != "7" || pr.ChangeRequest.SourceBranch != "fix" || pr.ChangeRequest.URL != "https://forge/7" {
 		t.Fatalf("change request = %+v, want id 7 from fix with its URL", pr.ChangeRequest)
+	}
+	if pr.Primary {
+		t.Fatalf("head %q is primary, want only main primary", pr.Name)
+	}
+	if main := mb.Heads[1]; main.Name != "main" || !main.Primary {
+		t.Fatalf("head = %+v, want primary branch main", main)
 	}
 	if mb.LastScan != nil {
 		t.Fatalf("lastScan = %+v, want nil until the scan path fills it", mb.LastScan)

@@ -530,6 +530,16 @@ export default function PipelinePage() {
         {showDefinedBy && (
         <Card title="Defined by">
           <dl className={styles.kv}>
+            {definition?.declaredItem && (
+              <>
+                <dt>Declared item</dt>
+                <dd>
+                  <Link to={`/pipelines/${enc(tenant!)}/${enc(definition.declaredItem)}`}>
+                    {relativeJob(jobDetail.tenantFolder, definition.declaredItem)}
+                  </Link>
+                </dd>
+              </>
+            )}
             {definition?.jenkinsfileRepo && (
               <>
                 <dt>Jenkinsfile</dt>

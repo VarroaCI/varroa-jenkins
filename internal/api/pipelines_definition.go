@@ -392,27 +392,103 @@ func (s *Server) catalogItemOn(ctx context.Context, cluster, ns, name string) (*
 	return &ci, nil
 }
 
-// findDeclaredItem returns the item declaring jobPath, from ref's
-// controller's composed bundle, and reports whether one was found. It
-// also returns the bundle input that declared the item. It resolves that
-// input only when the item's definition renders, so an item with no
-// definition carries no provenance.
-func (s *Server) findDeclaredItem(ctx context.Context, ref TenantRef, jobPath string) (*v1alpha1.Controller, *items.Item, *declaredByJSON, error) {
+// declaredItem is the bundle item that defines one job, as
+// findDeclaredItem resolves it. Item is nil when no item defines the job.
+type declaredItem struct {
+	Item *items.Item
+	// Path is the job path of Item itself.
+	Path string
+	// Generated is true when Item does not declare the job but generates it
+	// (see generatingItem). The job then takes no kind, trigger,
+	// parameter, or template from Item.
+	Generated bool
+	// DeclaredBy is the bundle input that declared Item. It is resolved
+	// only when the definition of Item renders.
+	DeclaredBy *declaredByJSON
+}
+
+// findDeclaredItem returns the item that defines jobPath, from ref's
+// controller's composed bundle. An item that declares jobPath itself wins.
+// Without one, the declared item that generates jobPath answers. It also
+// returns the bundle input that declared the item. It resolves that input
+// only when the item's definition renders, so an item with no definition
+// carries no provenance.
+func (s *Server) findDeclaredItem(ctx context.Context, ref TenantRef, jobPath string) (*v1alpha1.Controller, declaredItem, error) {
 	cr, cb, holder, manifest, err := s.tenantItemManifest(ctx, ref)
 	if err != nil || manifest == nil {
-		return cr, nil, nil, err
+		return cr, declaredItem{}, err
 	}
+	byPath := map[string]items.ItemPath{}
 	for _, ip := range manifest.Flatten() {
-		if ip.Path == jobPath {
-			item := ip.Item
-			var declaredBy *declaredByJSON
-			if buildPipelineDefinition(&item) != nil {
-				declaredBy = s.resolveDeclaredInput(ctx, holder, cb, ref, jobPath)
-			}
-			return cr, &item, declaredBy, nil
-		}
+		byPath[ip.Path] = ip
 	}
-	return cr, nil, nil, nil
+	ip, ok := byPath[jobPath]
+	generated := false
+	if !ok {
+		ip, ok = generatingItem(byPath, jobPath)
+		generated = ok
+	}
+	if !ok {
+		return cr, declaredItem{}, nil
+	}
+	item := ip.Item
+	out := declaredItem{Item: &item, Path: ip.Path, Generated: generated}
+	if declaredDefinition(&item, generated) != nil {
+		out.DeclaredBy = s.resolveDeclaredInput(ctx, holder, cb, ref, ip.Path)
+	}
+	return cr, out, nil
+}
+
+// generatingItem answers the declared item that generates jobPath. A
+// multibranch item generates its branch, change request, and tag jobs. An
+// organization folder generates its repository projects and their branch
+// jobs. Only the parent and the grandparent of jobPath are tested, because
+// a branch job name holds no slash.
+func generatingItem(byPath map[string]items.ItemPath, jobPath string) (items.ItemPath, bool) {
+	parent, ok := parentJobPath(jobPath)
+	if !ok {
+		return items.ItemPath{}, false
+	}
+	if ip, declared := byPath[parent]; declared {
+		switch ip.Item.Kind {
+		case "multibranch", "organizationFolder":
+			return ip, true
+		}
+		return items.ItemPath{}, false
+	}
+	grandparent, ok := parentJobPath(parent)
+	if !ok {
+		return items.ItemPath{}, false
+	}
+	if ip, declared := byPath[grandparent]; declared && ip.Item.Kind == "organizationFolder" {
+		return ip, true
+	}
+	return items.ItemPath{}, false
+}
+
+// parentJobPath answers the folder part of a job path. It reports false
+// for a top-level job.
+func parentJobPath(jobPath string) (string, bool) {
+	idx := strings.LastIndex(jobPath, "/")
+	if idx <= 0 {
+		return "", false
+	}
+	return jobPath[:idx], true
+}
+
+// declaredDefinition builds the definition row for a declared item. A job
+// that an organization folder generates reads a Jenkinsfile from a
+// repository that a scan found, and the folder names no repository. Its
+// row is a jenkinsfile source with no repository; the job detail fills
+// the repository from a run.
+func declaredDefinition(item *items.Item, generated bool) *pipelineDefinitionJSON {
+	if def := buildPipelineDefinition(item); def != nil {
+		return def
+	}
+	if generated && item != nil && item.Kind == "organizationFolder" {
+		return &pipelineDefinitionJSON{Source: "jenkinsfile"}
+	}
+	return nil
 }
 
 // resolveDeclaredInput determines which input of cb declared jobPath.
