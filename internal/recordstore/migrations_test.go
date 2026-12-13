@@ -61,6 +61,7 @@ func TestMigrationsFSListsEveryFile(t *testing.T) {
 		"00048_runs_cancelled_queued_intent_key.sql":       false,
 		"00049_runs_cancelled_queued_log_final.sql":        false,
 		"00050_runs_duplicate_unbuilt_log_final.sql":       false,
+		"00051_activity_tenant.sql":                        false,
 	}
 	for _, entry := range entries {
 		if _, ok := want[entry.Name()]; !ok {

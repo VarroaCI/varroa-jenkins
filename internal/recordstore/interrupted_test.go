@@ -123,6 +123,7 @@ func TestMarkInterruptedWritesTerminalRecordReasonAndActivity(t *testing.T) {
 	if activityCount != 1 {
 		t.Fatalf("activity rows = %d, want 1", activityCount)
 	}
+	assertActivityTenant(t, db, "build.interrupted", testTenant)
 }
 
 // TestMarkInterruptedClearsThePendingSet proves the sweep's marking write

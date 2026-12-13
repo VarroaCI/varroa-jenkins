@@ -92,7 +92,7 @@ It has three verbs.
 
 | Verb | Grants |
 |---|---|
-| `read` | Read a tenant's jobs, runs, stages, logs, artifacts, tests, and changes |
+| `read` | Read a tenant's jobs, runs, stages, logs, artifacts, tests, changes, and tenant activity events |
 | `write` | Start, cancel, and rerun a tenant's builds |
 | `admin` | Write a tenant's `Tenant.spec.pipelines.exports` |
 
@@ -236,6 +236,44 @@ folder-level Jenkins role.
 
 A `Tenant` member reaches the tenant's pipelines tenant through the `Tenant`. The
 member needs no separate `VarroaRoleBinding` for that tenant.
+
+## Read the activity of a tenant
+
+An activity event that holds data of one tenant carries `tenant`. Its
+`itemPath` is a job path in the tenant folder. A caller who can read that job
+reads the event, with no `controllers` verb. The tenant scope, a `Tenant`
+membership, and a binding with no scope all apply, and a `jobs` glob applies
+to `itemPath`.
+
+| Event | Tenant reader |
+|---|---|
+| `build.failed`, `build.interrupted`, `build.claim_vetoed`, `build.claim_expired`, `build.claim_abandoned`, `build.scheduled.backstop` | Reads it for a job it can read |
+| `command.failed` and `command.succeeded` of a run command on a cell | Reads it for a job it can read |
+| `pipeline.branch_scan_failed`, `fleetlock.wait_exceeded`, `tenant.webhook_failed`, `cell.signature_refused` | Reads it for a job it can read |
+| `pipeline.failure_dismissed`, `pipeline.failure_restored`, `pipeline.note_dismissed`, `pipeline.note_restored` | Reads it for a job it can read |
+| `tenant.placement_moved` | Reads it with a grant that has no `jobs` glob. A `*` or `**` glob does not count. |
+| An event of the cell that names no tenant, such as `connected` or `phase` | Does not read it |
+| An event whose `itemPath` is in another tenant folder | Does not read it |
+
+A `tenant.webhook_failed` event names the HTTP status of the last attempt, or
+`no HTTP response`. It never holds the receiver answer or the transport error.
+An event without a run has no `itemPath`, so only a reader of the cell reads
+it. A `fleetlock.wait_exceeded` event names the lock that the waiting step
+named, also a lock that another tenant exports. It names no holder of the lock.
+
+A tenant reader reads no event from before the end of the creation second of
+the present `Tenant` object. Kubernetes stores that time in whole seconds, so
+a tenant reader also does not read an event of the first second of the
+object. So when you delete a `Tenant` and create a new one with the same
+name, a reader of the new `Tenant` does not read the events of the old one. The core cluster holds no object of a `Tenant` that a member cluster
+places. For such a `Tenant`, Varroa removes the tenant from the old events
+when it tears the old `Tenant` down, or when the new `Tenant` first reports
+its cell. An event about a run of the deleted `Tenant` that Varroa writes
+later keeps the tenant. Such an event names a run that the new `Tenant` can
+already read by its run ID.
+
+An event stored before the upgrade that added `tenant` has no tenant. Only a
+reader of the cell reads it, until retention deletes it.
 
 ## Jenkins role bindings carry no tenant scope
 

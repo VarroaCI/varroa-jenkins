@@ -3,6 +3,8 @@ package recordstore
 import (
 	"context"
 	"testing"
+
+	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 )
 
 // TestRunCompletedPublishesBuildFailed checks one build.failed row per failed
@@ -41,6 +43,9 @@ func TestRunCompletedPublishesBuildFailed(t *testing.T) {
 			}
 			if got := count() - before; got != c.want {
 				t.Fatalf("build.failed rows = %d, want %d", got, c.want)
+			}
+			if c.want > 0 {
+				assertActivityTenant(t, db, activity.BuildFailedType, testTenant)
 			}
 			if _, err := NewIngester(pool, nil, nil).Apply(context.Background(), env); err != nil {
 				t.Fatalf("redeliver run.completed: %v", err)

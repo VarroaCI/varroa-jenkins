@@ -64,6 +64,7 @@ func recordBranchScanFailure(ctx context.Context, tx pgx.Tx, env IngestEnvelope,
 		ItemPath:   project.JobPath,
 		Reason:     scan.ScanID,
 		Result:     scan.Result,
+		Tenant:     activity.PipelinesTenant(project.Tenant),
 		// The message names the scan, so two failures at one instant keep
 		// distinct event keys.
 		Message: fmt.Sprintf("branch scan %s of %s failed (%s)", scan.ScanID, project.JobPath, scan.Result),

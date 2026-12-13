@@ -981,6 +981,8 @@ export interface ActivityEvent {
   severity?: "info" | "warning" | "error";
   // metadata.uid of the pod that an operator pod delete removed
   instance?: string;
+  // pipelines tenant the event is about; a reader of the tenant job in itemPath reads the event
+  tenant?: string;
 }
 
 export interface ActivityPage {

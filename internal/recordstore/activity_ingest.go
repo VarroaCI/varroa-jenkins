@@ -45,13 +45,13 @@ func (a *ActivityIngester) Insert(ctx context.Context, e activity.Event, key str
 	tag, err := a.pool.Exec(ctx, `
 		INSERT INTO varroa.activity
 			(event_key, ts, type, source, severity, cluster, namespace, controller,
-			 actor, message, phase, reason, item_path, build_number, result, url, payload)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+			 actor, message, phase, reason, item_path, build_number, result, url, tenant, payload)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 		ON CONFLICT (ts, event_key) DO NOTHING
 	`,
 		key, e.Timestamp, e.Type, e.Source, e.Severity, e.Cluster, e.Namespace, e.Controller,
 		e.Actor, e.Message, e.Phase, e.Reason, e.ItemPath, nullableBuildNumber(e.BuildNumber),
-		e.Result, e.URL, string(payload),
+		e.Result, e.URL, e.Tenant, string(payload),
 	)
 	if err != nil {
 		return false, err

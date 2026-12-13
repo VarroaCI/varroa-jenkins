@@ -46,6 +46,7 @@ func TestBranchScanFailurePublishesOnce(t *testing.T) {
 	}
 
 	apply(time.Second, project(failedScan("scan-1")))
+	assertActivityTenant(t, db, "pipeline.branch_scan_failed", "acme")
 	if n := count(); n != 1 {
 		t.Fatalf("after the first failed scan: rows = %d, want 1", n)
 	}

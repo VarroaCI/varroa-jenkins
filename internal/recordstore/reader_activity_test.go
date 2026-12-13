@@ -2,6 +2,7 @@ package recordstore
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -33,6 +34,22 @@ func seedActivityEvents(t *testing.T, events []activity.Event) *pgxpool.Pool {
 		}
 	}
 	return pool
+}
+
+// assertActivityTenant asserts every activity row of typ stores tenant in
+// the tenant column and in the payload, and that one such row exists.
+func assertActivityTenant(t *testing.T, db *sql.DB, typ, tenant string) {
+	t.Helper()
+	var rows, matching int
+	if err := db.QueryRow(`
+		SELECT count(*), count(*) FILTER (WHERE tenant = $2 AND COALESCE(payload->>'tenant', '') = $2)
+		FROM varroa.activity WHERE type = $1
+	`, typ, tenant).Scan(&rows, &matching); err != nil {
+		t.Fatalf("read %s tenant: %v", typ, err)
+	}
+	if rows == 0 || matching != rows {
+		t.Fatalf("%s rows = %d, rows with tenant %q = %d, want every row", typ, rows, tenant, matching)
+	}
 }
 
 // TestListActivity_FilterMapping covers each of the nine ActivityQuery
@@ -700,5 +717,84 @@ func TestActivityFilterKey_ExcludeRoutineEvents(t *testing.T) {
 	}
 	if strings.Contains(activityFilterKey(unset), "excludeRoutineEvents") {
 		t.Fatalf("the unset flag changed the key: %q", activityFilterKey(unset))
+	}
+}
+
+// TestListActivity_TenantScopePushdown asserts the tenant part of the scope:
+// a listed tenant admits its own rows of a shared cell, AllTenants admits
+// every row that names a tenant, and neither admits a cell row that names
+// no tenant. It also asserts the ingest stores the tenant column.
+func TestListActivity_TenantScopePushdown(t *testing.T) {
+	t.Parallel()
+
+	base := time.Now().UTC().Truncate(time.Second)
+	events := []activity.Event{
+		{Timestamp: base, Cluster: "c1", Namespace: "cells", Controller: "cell-1", Source: "recorder", Type: "build.failed", Tenant: "payments", ItemPath: "payments/app", Message: "own"},
+		{Timestamp: base.Add(time.Second), Cluster: "c1", Namespace: "cells", Controller: "cell-1", Source: "recorder", Type: "build.failed", Tenant: "billing", ItemPath: "billing/app", Message: "other"},
+		{Timestamp: base.Add(2 * time.Second), Cluster: "c1", Namespace: "cells", Controller: "cell-1", Source: "mite", Type: "connected", Message: "cell"},
+		{Timestamp: base.Add(3 * time.Second), Cluster: "c1", Namespace: "ns-a", Controller: "ctrl-a", Source: "mite", Type: "connected", Message: "ns-a"},
+	}
+	pool := seedActivityEvents(t, events)
+	r := NewReader(pool)
+	ctx := context.Background()
+
+	var stored int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM varroa.activity WHERE tenant = 'payments' AND payload->>'tenant' = 'payments'`).Scan(&stored); err != nil {
+		t.Fatalf("read tenant column: %v", err)
+	}
+	if stored != 1 {
+		t.Fatalf("rows with tenant payments = %d, want 1", stored)
+	}
+
+	messages := func(scope activity.Scope) []string {
+		t.Helper()
+		page, err := r.ListActivity(ctx, ActivityQuery{Scope: scope})
+		if err != nil {
+			t.Fatalf("ListActivity(%+v): %v", scope, err)
+		}
+		out := make([]string, 0, len(page.Items))
+		for _, e := range page.Items {
+			out = append(out, e.Message)
+		}
+		return out
+	}
+	for _, tt := range []struct {
+		scope activity.Scope
+		want  string
+	}{
+		{activity.Scope{Tenants: []string{"payments"}}, "own"},
+		{activity.Scope{AllTenants: true}, "other,own"},
+		{activity.Scope{Namespaces: []string{"ns-a"}, Tenants: []string{"payments"}}, "ns-a,own"},
+		{activity.Scope{Tenants: []string{"shipping"}}, ""},
+	} {
+		if got := strings.Join(messages(tt.scope), ","); got != tt.want {
+			t.Errorf("scope %+v: rows = %q, want %q", tt.scope, got, tt.want)
+		}
+	}
+}
+
+// TestActivityFilterKey_TenantScope asserts a cursor of one tenant scope
+// does not resume another, and a scope with no tenant part keeps its key.
+func TestActivityFilterKey_TenantScope(t *testing.T) {
+	plain := activityFilterKey(ActivityQuery{Scope: activity.Scope{Namespaces: []string{"ns-a"}}})
+	if !strings.HasSuffix(plain, "false|false|[ns-a]") {
+		t.Fatalf("key %q gained a part for a scope with no tenant part", plain)
+	}
+	payments := activityFilterKey(ActivityQuery{Scope: activity.Scope{Tenants: []string{"payments"}}})
+	billing := activityFilterKey(ActivityQuery{Scope: activity.Scope{Tenants: []string{"billing"}}})
+	all := activityFilterKey(ActivityQuery{Scope: activity.Scope{AllTenants: true}})
+	if payments == billing || payments == all || billing == all {
+		t.Fatalf("tenant scopes share a key: %q %q %q", payments, billing, all)
+	}
+	app := activityFilterKey(ActivityQuery{Scope: activity.Scope{TenantJobs: []activity.TenantJobs{{Tenant: "payments", Patterns: []string{"^payments/(?:app)$"}}}}})
+	deploy := activityFilterKey(ActivityQuery{Scope: activity.Scope{TenantJobs: []activity.TenantJobs{{Tenant: "payments", Patterns: []string{"^payments/(?:deploy)$"}}}}})
+	if app == deploy || app == payments || app == plain {
+		t.Fatalf("job-pattern scopes share a key: %q %q", app, deploy)
+	}
+	at := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	sinceA := activityFilterKey(ActivityQuery{Scope: activity.Scope{Tenants: []string{"payments"}, Since: []activity.TenantSince{{Tenant: "payments", At: at}}}})
+	sinceB := activityFilterKey(ActivityQuery{Scope: activity.Scope{Tenants: []string{"payments"}, Since: []activity.TenantSince{{Tenant: "payments", At: at.Add(time.Hour)}}}})
+	if sinceA != sinceB || sinceA != payments {
+		t.Fatalf("a Since time changed the key: %q %q %q", sinceA, sinceB, payments)
 	}
 }

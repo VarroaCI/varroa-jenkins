@@ -375,7 +375,7 @@ func (d *WebhookDispatcher) fail(ctx context.Context, row webhookRow, status int
 	if attempts >= webhookMaxAttempts {
 		d.setState(ctx, row, "failed", attempts, status, errText)
 		d.metrics.add(ctx, webhookOutcomeFailed)
-		d.recordFailure(ctx, row, attempts, errText)
+		d.recordFailure(ctx, row, attempts, status)
 		return
 	}
 	wait := webhookBackoffAfter(attempts)
@@ -405,7 +405,9 @@ func (d *WebhookDispatcher) setState(ctx context.Context, row webhookRow, state 
 // recordFailure writes the tenant.webhook_failed activity event for a
 // delivery that ran out of attempts. The event names the run's cell and
 // job. A missing partition is created once, and the insert is retried.
-func (d *WebhookDispatcher) recordFailure(ctx context.Context, row webhookRow, attempts int, errText string) {
+// A reader of the tenant job reads the event, so its message holds only
+// webhookFailureMessage. The last error stays in the delivery row.
+func (d *WebhookDispatcher) recordFailure(ctx context.Context, row webhookRow, attempts, status int) {
 	var (
 		namespace, cell, jobPath, result string
 		buildNumber                      *int64
@@ -429,8 +431,8 @@ func (d *WebhookDispatcher) recordFailure(ctx context.Context, row webhookRow, a
 		Controller: cell,
 		ItemPath:   jobPath,
 		Result:     result,
-		Message: fmt.Sprintf("completion webhook for tenant %s failed after %d attempts (delivery %s): %s",
-			row.tenant, attempts, row.deliveryID, errText),
+		Tenant:     activity.PipelinesTenant(row.tenant),
+		Message:    webhookFailureMessage(row.tenant, attempts, row.deliveryID.String(), status),
 	}
 	if buildNumber != nil {
 		e.BuildNumber = *buildNumber
@@ -449,6 +451,21 @@ func (d *WebhookDispatcher) recordFailure(ctx context.Context, row webhookRow, a
 		return
 	}
 	publishActivityAfterCommit(d.activityPub, &out)
+}
+
+// webhookFailureMessage is the fixed message of a tenant.webhook_failed
+// event: the tenant, the attempt count, the delivery, and the HTTP status of
+// the last attempt. A zero status means that no HTTP response arrived. The
+// message never copies the transport error or the response body: a transport
+// error can hold the receiver URL with its query, and a body is text of the
+// receiver.
+func webhookFailureMessage(tenant string, attempts int, deliveryID string, status int) string {
+	outcome := "no HTTP response"
+	if status != 0 {
+		outcome = fmt.Sprintf("HTTP %d", status)
+	}
+	return fmt.Sprintf("completion webhook for tenant %s failed after %d attempts (delivery %s): %s",
+		tenant, attempts, deliveryID, outcome)
 }
 
 // nullableStatus returns nil for a zero HTTP status, so the column stores

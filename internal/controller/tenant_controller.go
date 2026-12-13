@@ -1644,6 +1644,7 @@ func placementMovedEvent(tenant, previousCell string, placement *v1alpha1.Tenant
 		ItemPath:   tenant,
 		Reason:     previousCell,
 		Message:    "tenant " + tenant + " moved from cell " + previousCell + " to cell " + placement.Cell,
+		Tenant:     activity.PipelinesTenant(tenant),
 	}, true
 }
 

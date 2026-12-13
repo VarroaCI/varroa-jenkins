@@ -289,6 +289,7 @@ func TestWebhookDispatch_FailsAfterSixAttemptsAndWritesActivity(t *testing.T) {
 	if events != 1 {
 		t.Fatalf("tenant.webhook_failed events = %d, want 1", events)
 	}
+	assertActivityTenant(t, db, "tenant.webhook_failed", testTenant)
 }
 
 // TestWebhookDispatch_DropsWhenWebhookRemoved asserts a delivery whose tenant

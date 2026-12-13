@@ -117,6 +117,7 @@ func (l *Ledger) markVetoedRun(ctx context.Context, req ClaimRequest, resp Claim
 		Reason:   resp.ReasonCode,
 		ItemPath: req.JobPath,
 		Result:   ResultTriggerFailed,
+		Tenant:   activity.PipelinesTenant(req.Tenant),
 	}
 	var out activityOutbox
 	if err := insertActivityForPublish(ctx, tx, event, &out); err != nil {

@@ -3091,9 +3091,12 @@ type ActivityEvent struct {
 	Result    *string               `json:"result,omitempty"`
 	Severity  ActivityEventSeverity `json:"severity"`
 	Source    ActivityEventSource   `json:"source"`
-	Timestamp time.Time             `json:"timestamp"`
-	Type      string                `json:"type"`
-	Url       *string               `json:"url,omitempty"`
+
+	// Tenant The pipelines tenant that the event is about. Only an event that holds data of one tenant and of its cell carries it, and its itemPath is a path in the tenant folder. A caller who may read that path in the tenant reads the event, also without a controller grant.
+	Tenant    *string   `json:"tenant,omitempty"`
+	Timestamp time.Time `json:"timestamp"`
+	Type      string    `json:"type"`
+	Url       *string   `json:"url,omitempty"`
 }
 
 // ActivityEventSeverity defines model for ActivityEvent.Severity.

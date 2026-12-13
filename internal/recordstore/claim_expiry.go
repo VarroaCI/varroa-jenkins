@@ -223,6 +223,7 @@ func markClaimExpired(ctx context.Context, pool *pgxpool.Pool, activityPub *acti
 		Reason:   class.reason,
 		ItemPath: c.jobPath,
 		Result:   ResultTriggerFailed,
+		Tenant:   activity.PipelinesTenant(c.tenant),
 	}
 	var out activityOutbox
 	if err := insertActivityForPublish(ctx, tx, event, &out); err != nil {

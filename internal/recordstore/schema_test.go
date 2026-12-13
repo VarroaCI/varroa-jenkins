@@ -222,6 +222,7 @@ var expectedColumns = map[string][]columnSpec{
 		{"url", "text", false},
 		{"payload", "jsonb", false},
 		{"search_tsv", "tsvector", false},
+		{"tenant", "text", false},
 	},
 	"job_schedules": {
 		{"cluster", "text", false},
@@ -631,7 +632,7 @@ func TestIndexesExist(t *testing.T) {
 		"run_tests":           {"run_tests_created_at_idx"},
 		"run_artifacts":       {"run_artifacts_created_at_idx"},
 		"log_chunks":          {"log_chunks_object_idx", "log_chunks_class_idx"},
-		"activity":            {"activity_namespace_controller_idx", "activity_cluster_idx", "activity_search_tsv_idx"},
+		"activity":            {"activity_namespace_controller_idx", "activity_cluster_idx", "activity_search_tsv_idx", "activity_tenant_idx"},
 		"job_schedules":       {"job_schedules_tenant_trigger_idx", "job_schedules_search_tsv_idx", "job_schedules_upstream_idx"},
 		"job_branch_projects": {"job_branch_projects_cell_idx"},
 		"fleet_locks":         {"fleet_locks_one_holder", "fleet_locks_cluster_owner_tenant"},

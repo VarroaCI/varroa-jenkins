@@ -61,7 +61,7 @@ func registerActivitySearchMetaTools(mcpServer *server.MCPServer, deps *api.Depe
 		}
 		exclude, _ := boolArg(args, "excludeRoutineSignIns")
 		query := activity.Query{Cluster: cluster, Controller: controller, Limit: limit, ExcludeRoutineSignIns: exclude}
-		query.Scope = activity.ScopeFromPermissions(deps.Authorizer.EffectivePermissions(claims), deps.Authorizer.CanReadGlobalActivity(claims))
+		query.Scope = deps.Authorizer.ActivityScope(claims)
 		query.Authorize = func(e activity.Event) bool {
 			return deps.Authorizer.CanReadActivityEvent(claims, e, deps.ActivityLocalCluster())
 		}
@@ -176,6 +176,7 @@ var activityListOutputSchema = listOutputSchema("Activity event.", []schemaField
 	{Name: "result", Type: "string", Desc: "Build result, if any."},
 	{Name: "url", Type: "string", Desc: "Link to the build, if any."},
 	{Name: "instance", Type: "string", Desc: "UID of the pod that an operator pod delete removed, if any."},
+	{Name: "tenant", Type: "string", Desc: "Pipelines tenant the event is about, if any. A reader of the tenant job in itemPath reads the event."},
 })
 
 // searchListOutputSchema describes the result of search: api.SearchResult

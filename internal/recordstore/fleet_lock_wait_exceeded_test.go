@@ -40,6 +40,7 @@ func TestLockWaitExceeded_OneRowOnePublish(t *testing.T) {
 	if written != 1 || count() != 1 {
 		t.Fatalf("first round: written = %d, rows = %d, want 1 and 1", written, count())
 	}
+	assertActivityTenant(t, db, "fleetlock.wait_exceeded", "wait-t")
 
 	if _, err := publishLockWaitsExceeded(ctx, pool, nil, now, nil); err != nil {
 		t.Fatalf("second round: %v", err)

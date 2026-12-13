@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { listActivity, listFleetRunGroups } from "../../api/client";
 import { ApiError, isRecordStoreUnreachable } from "../../hooks/useApi";
+import { tenantEventHref } from "../../components/activityTimeline.util";
 import { runActorText, runHref } from "../../components/runs/runRowText";
 import type { ActivityEvent, FleetRunGroup } from "../../types";
 import { stripTenantFolder } from "../pipelines/jobPath";
@@ -216,12 +217,19 @@ function RunItem({ row }: { row: TimedRunRow }) {
 
 function EventItem({ row, since }: { row: TimedEventRow; since: string }) {
   const e: ActivityEvent = row.event;
-  const action =
-    row.repeats > 1 && e.controller && e.namespace ? (
-      <Link className={styles.btn} to={activityHref(e.cluster, e.namespace, e.controller, since)}>
-        Show
-      </Link>
-    ) : undefined;
+  // An event with a tenant opens its tenant page, because a tenant reader
+  // cannot open the cell controller. Any other repeat shows its controller
+  // activity.
+  const tenantHref = tenantEventHref(e);
+  const action = tenantHref ? (
+    <Link className={styles.btn} to={tenantHref}>
+      Open
+    </Link>
+  ) : row.repeats > 1 && e.controller && e.namespace ? (
+    <Link className={styles.btn} to={activityHref(e.cluster, e.namespace, e.controller, since)}>
+      Show
+    </Link>
+  ) : undefined;
   const title = row.repeats > 1 ? `${eventTitle(e)} × ${row.repeats}` : eventTitle(e);
   return <Item time={hhmm(row.atIso)} title={title} detail={eventDetail(e)} action={action} />;
 }

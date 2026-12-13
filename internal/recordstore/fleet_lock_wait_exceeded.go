@@ -25,7 +25,7 @@ const lockWaitWindow = 2 * time.Minute
 // commit. It returns the number of rows the round wrote.
 func publishLockWaitsExceeded(ctx context.Context, pool *pgxpool.Pool, activityPub *activity.Publisher, now time.Time, logger *slog.Logger) (int, error) {
 	rows, err := pool.Query(ctx, `
-		SELECT fl.name, fl.cluster, fl.job_path, fl.waiting_since,
+		SELECT fl.name, fl.cluster, fl.tenant, fl.job_path, fl.waiting_since,
 		       ri.build_number, ri.cell, ri.namespace
 		FROM varroa.fleet_locks fl
 		LEFT JOIN varroa.run_intents ri ON ri.run_id::text = fl.run_id
@@ -37,15 +37,15 @@ func publishLockWaitsExceeded(ctx context.Context, pool *pgxpool.Pool, activityP
 		return 0, fmt.Errorf("select lock waits: %w", err)
 	}
 	type waiter struct {
-		name, cluster, jobPath string
-		since                  time.Time
-		build                  *int64
-		cell, namespace        *string
+		name, cluster, tenant, jobPath string
+		since                          time.Time
+		build                          *int64
+		cell, namespace                *string
 	}
 	var waiters []waiter
 	for rows.Next() {
 		var w waiter
-		if err := rows.Scan(&w.name, &w.cluster, &w.jobPath, &w.since, &w.build, &w.cell, &w.namespace); err != nil {
+		if err := rows.Scan(&w.name, &w.cluster, &w.tenant, &w.jobPath, &w.since, &w.build, &w.cell, &w.namespace); err != nil {
 			rows.Close()
 			return 0, fmt.Errorf("scan lock wait: %w", err)
 		}
@@ -74,6 +74,7 @@ func publishLockWaitsExceeded(ctx context.Context, pool *pgxpool.Pool, activityP
 			Cluster:   w.cluster,
 			ItemPath:  w.jobPath,
 			Reason:    w.name,
+			Tenant:    activity.PipelinesTenant(w.tenant),
 			Message:   fmt.Sprintf("%s waited more than %d minutes for lock %s", w.jobPath, int(lockWaitExceededAfter/time.Minute), w.name),
 		}
 		if w.namespace != nil {

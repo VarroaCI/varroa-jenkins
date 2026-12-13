@@ -141,3 +141,37 @@ func TestRecordImperativeOutcomeCountsBothOutcomes(t *testing.T) {
 		t.Fatalf("counts = %v, want one success and one failure for cancel_build", got)
 	}
 }
+
+// TestImperativeOutcomeEventNamesTheCellTenant asserts a run command result
+// on a cell names the tenant of its job path only when the cell lists that
+// tenant, and names no tenant on a controller with no cell role.
+func TestImperativeOutcomeEventNamesTheCellTenant(t *testing.T) {
+	cell := outcomeTestController()
+	cell.Spec.Cell = &v1alpha1.CellSpec{Enabled: true}
+	cell.Status.Cell = &v1alpha1.CellStatus{Tenants: []string{"payments"}, AppliedTenants: []string{"billing"}}
+	tests := []struct {
+		name    string
+		cr      *v1alpha1.Controller
+		jobPath string
+		want    string
+	}{
+		{"bound tenant", cell, "payments/app", "payments"},
+		{"applied tenant", cell, "billing/app", "billing"},
+		{"tenant folder", cell, "payments", "payments"},
+		{"tenant the cell does not list", cell, "shipping/app", ""},
+		{"no job path", cell, "", ""},
+		{"controller with no cell role", outcomeTestController(), "payments/app", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res := &mitev1.CommandResult{Error: "refused", CommandType: mitev1.CommandTypeTriggerBuild, JobPath: tt.jobPath, Actor: "alice"}
+			event, ok := imperativeOutcomeEvent(tt.cr, res, time.Unix(0, 0))
+			if !ok {
+				t.Fatal("want an activity row for a failed command")
+			}
+			if event.Tenant != tt.want {
+				t.Fatalf("tenant = %q, want %q", event.Tenant, tt.want)
+			}
+		})
+	}
+}

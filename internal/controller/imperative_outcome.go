@@ -3,6 +3,8 @@ package controller
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -99,7 +101,26 @@ func imperativeOutcomeEvent(cr *v1alpha1.Controller, res *mitev1.CommandResult, 
 		Reason:     kind,
 		ItemPath:   res.JobPath,
 		Message:    message,
+		Tenant:     cellTenantOf(cr, res.JobPath),
 	}, true
+}
+
+// cellTenantOf returns the pipelines tenant of a job path on a cell: the
+// first path segment, when the cell lists that name in status.cell.tenants
+// or status.cell.appliedTenants. A cell holds each tenant as one top-level
+// folder with the tenant name. It returns "" for a controller with no cell
+// role, for an empty job path, and for a first segment that neither list
+// names. A result that arrives after its tenant left the cell therefore
+// names no tenant, and only a reader of the cell reads it.
+func cellTenantOf(cr *v1alpha1.Controller, jobPath string) string {
+	if !v1alpha1.IsCell(cr) || cr.Status.Cell == nil || jobPath == "" {
+		return ""
+	}
+	first, _, _ := strings.Cut(jobPath, "/")
+	if !slices.Contains(cr.Status.Cell.Tenants, first) && !slices.Contains(cr.Status.Cell.AppliedTenants, first) {
+		return ""
+	}
+	return activity.PipelinesTenant(first)
 }
 
 // recordImperativeOutcome counts one imperative result and publishes at

@@ -126,7 +126,7 @@ func TestActivityScope_SupersetOfPredicate(t *testing.T) {
 	for _, shape := range activityScopeShapes() {
 		t.Run(shape.name, func(t *testing.T) {
 			a := shape.authorizer()
-			scope := activity.ScopeFromPermissions(a.EffectivePermissions(shape.claims), a.CanReadGlobalActivity(shape.claims))
+			scope := a.ActivityScope(shape.claims)
 
 			admitted := a.CanReadActivityEvent(shape.claims, shape.sampleEvent, "")
 			if shape.name == "no binding at all" && admitted {
