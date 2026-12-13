@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Golden render test: operator Deployment carries the eight cell env vars (D3)
+# Golden render test: operator Deployment carries the nine cell env vars (D3)
 # =============================================================================
 # Verifies VARROA_CELLS_WARM_POOL_ENABLED, VARROA_CELLS_WARM_POOL_PER_PROFILE,
 # VARROA_CELLS_MAX_TENANTS, VARROA_CELLS_UNREADY_GRACE,
 # VARROA_CELLS_CELL_TEMPLATE,
-# VARROA_NETWORKPOLICY_ENABLED, VARROA_NETWORKPOLICY_APISERVER_EGRESS, and
-# VARROA_CELL_ISOLATION on the varroa-operator Deployment: the two JSON-valued
+# VARROA_NETWORKPOLICY_ENABLED, VARROA_NETWORKPOLICY_APISERVER_EGRESS,
+# VARROA_NETWORKPOLICY_INGRESS_CONTROLLER_EGRESS, and VARROA_CELL_ISOLATION
+# on the varroa-operator Deployment: the JSON-valued
 # vars parse as valid JSON, pool auto-creation stays off on a default render,
 # the cell template carries the default numbers and renders {} when null,
 # and the two NetworkPolicy vars flip on a render with
@@ -165,6 +166,14 @@ grep -q '"cidrs":\["0.0.0.0/0"\]' <<< "$APISERVER_EGRESS_JSON_DEFAULT" && rc=0 |
 check 'VARROA_NETWORKPOLICY_APISERVER_EGRESS default carries cidrs ["0.0.0.0/0"]' "$rc"
 grep -q '"ports":\[443,6443\]' <<< "$APISERVER_EGRESS_JSON_DEFAULT" && rc=0 || rc=1
 check "VARROA_NETWORKPOLICY_APISERVER_EGRESS default carries ports [443,6443]" "$rc"
+
+INGRESS_EGRESS_JSON_DEFAULT=$(json_value "$(raw_value "$(env_block "VARROA_NETWORKPOLICY_INGRESS_CONTROLLER_EGRESS" "$OPERATOR_DEFAULT")")")
+if python3 -c '
+import json, sys
+v = json.load(sys.stdin)
+assert v == {"enabled": False, "namespaceSelector": {"kubernetes.io/metadata.name": "ingress-nginx"}, "ports": [443, 8443]}, v
+' <<< "$INGRESS_EGRESS_JSON_DEFAULT" > /dev/null 2>&1; then rc=0; else rc=1; fi
+check "VARROA_NETWORKPOLICY_INGRESS_CONTROLLER_EGRESS default is off with the ingress-nginx selector and ports [443,8443]" "$rc"
 
 CELL_ISOLATION_JSON_DEFAULT=$(json_value "$(raw_value "$(env_block "VARROA_CELL_ISOLATION" "$OPERATOR_DEFAULT")")")
 assert_valid_json "VARROA_CELL_ISOLATION is valid JSON (default render)" "$CELL_ISOLATION_JSON_DEFAULT"

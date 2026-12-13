@@ -218,6 +218,10 @@ Set global.domain in values.yaml to see external URLs.
   • networkPolicy.gitEgress.cidrs and networkPolicy.dexConnectorEgress.cidrs
     default to ["0.0.0.0/0"], which allows every address on 443. Pin them to
     your Git, OIDC, and identity provider addresses.
+  • A host behind the in-cluster ingress controller, such as the Dex issuer
+    or the Git server, needs networkPolicy.ingressControllerEgress. Calico
+    matches the controller pod port (ingress-nginx 443, Traefik 8443), not
+    the Service port.
   • networkPolicy.metricsIngress allows your externally-managed scraper to
     reach operator :8080/:9091, gateway :{grpcPort+1}, bff, and nats :8222
     (the chart ships no monitoring stack; default [] renders no rule).
@@ -271,6 +275,9 @@ Set global.domain in values.yaml to see external URLs.
   • networkPolicy.gitEgress.cidrs and networkPolicy.dexConnectorEgress.cidrs
     default to ["0.0.0.0/0"], which allows every address on 443. Pin them to
     your Git, OIDC, and identity provider addresses.
+  • A host behind the in-cluster ingress controller, such as the Git server,
+    needs networkPolicy.ingressControllerEgress. Calico matches the
+    controller pod port (ingress-nginx 443, Traefik 8443).
   • networkPolicy.metricsIngress allows user-managed scrapers to reach
     operator :8080/:9091 and gateway :{grpcPort+1}.
 {{- else }}

@@ -89,6 +89,7 @@ An empty `coreNatsEgress` `ports` list takes the port of each `bus.url` entry. A
 | `apiServerEgress` | `["0.0.0.0/0"]` on 443 and 6443 | Always | Fails the render. |
 | `gitEgress` | `["0.0.0.0/0"]` on 443 and 22 | `enabled` is true | Fails the render while enabled. |
 | `dexConnectorEgress` | `["0.0.0.0/0"]` on 443 | Dex is on and `enabled` is true | Fails the render while enabled. |
+| `ingressControllerEgress` | Off, on 443 and 8443 | `enabled` is true | No `cidrs`. An empty selector fails the render. |
 | `telemetryEgress` | `[]` on 4317 and 4318 | `telemetry.endpoint` is set | Fails the render while the endpoint is set. |
 | `pullThroughEgress` | `["0.0.0.0/0"]` on 443 | `updateCenter.pullThrough.enabled` is true | Fails the render while pull-through is on. |
 | `updateCenterRegistryEgress` | `[]` on 443 | `updateCenter.storage.type` is `oci` | Fails the render. |
@@ -135,6 +136,25 @@ networkPolicy:
 ```
 
 Kubernetes NetworkPolicy matches IP addresses, not DNS names. Include every address that a load-balanced endpoint returns. Update-center pull-through can contact the configured update service and its checksum archive at `repo.jenkins-ci.org`. The default pull-through rule allows both hosts.
+
+### Hosts Behind an In-Cluster Ingress
+
+Calico matches an egress rule after kube-proxy changes a Service address to a pod address. A connection to a host behind the in-cluster ingress, such as the default Dex issuer, goes to the ingress controller pod on its container port. ingress-nginx listens on 443. Traefik listens on 8443, so the BFF cannot start and Git fetches time out. A pinned `cidrs` list matches neither controller pod.
+
+Allow the controller pods:
+
+```yaml
+networkPolicy:
+  ingressControllerNamespaceSelector:   # default: ingress-nginx
+    kubernetes.io/metadata.name: traefik
+  ingressControllerEgress:
+    enabled: true
+    ports: [443, 8443]   # container ports of the controller pod
+```
+
+Add the port of an SSH entry point for Git over SSH. The operator, gateway, BFF, Dex, recorder, update-center, and [cell](#isolate-cells) policies get the rule.
+
+The rule allows every pod of the ingress controller namespace on the listed ports. A workload with the rule, a cell included, reaches each host that the ingress controller publishes. The authentication of each host still applies. Keep the value off when no host that Varroa needs sits behind the in-cluster ingress.
 
 ### Empty Port Lists
 
@@ -198,9 +218,11 @@ tenant's agent namespace on ports 8080 and 50000. It lets the cell reach cluster
 gateway's mite gRPC and API-key-verify ports, the in-cluster update center on port 8080, the
 configured Kubernetes API server addresses, and every placed tenant's agent namespace.
 
-The fixed rules admit no blob store. An S3 endpoint on port 443 is reachable through the default
-`apiServerEgress` rule. An endpoint on another port, such as an in-cluster MinIO on 9000, needs
-one `cellIsolation.extraEgress` entry, or the cell's artifact uploads fail.
+The fixed rules admit no blob store and no Git host. An S3 endpoint or a Git host on port 443 is
+reachable through the default `apiServerEgress` rule only. An endpoint on another port, such as an
+in-cluster MinIO on 9000, needs one `cellIsolation.extraEgress` entry, or the cell's artifact
+uploads fail. Each external host needs one too when you pin `apiServerEgress`. With
+`ingressControllerEgress.enabled`, the cell policy also allows the ingress controller pods.
 
 `cellIsolation.extraIngress` and `cellIsolation.extraEgress` take raw `NetworkPolicy` rule
 entries, appended after the fixed rules above. Use them for a plugin that needs its own outbound
@@ -241,6 +263,7 @@ Every running controller should return to `Connected`. Confirm dashboard login, 
 | Dashboard is unreachable | Ingress-controller selector mismatch. |
 | Bundle fetch times out | Git or OCI egress blocked. |
 | Login fails | Identity-provider egress blocked. |
+| Issuer or Git timeouts | Host behind the in-cluster ingress. Set `ingressControllerEgress`. |
 | Update center is degraded | Registry or pull-through egress blocked. |
 
 See [Air-gapped installation](air-gapped.md) for an offline allowlist.

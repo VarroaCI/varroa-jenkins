@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -135,6 +136,104 @@ func TestBuildCellNetworkPolicyOmitsAgentNamespaceRulesWhenEmpty(t *testing.T) {
 	}
 	if len(np.Spec.Egress) != 4 {
 		t.Errorf("egress rule count = %d, want 4 (kube-dns, gateway, update center, apiserver — no agent-namespace rule)", len(np.Spec.Egress))
+	}
+}
+
+// TestBuildCellNetworkPolicyIngressControllerEgress asserts that a cell
+// reaches the in-cluster ingress controller pods on the configured container
+// ports, right after the apiserver rule. The rule is absent while the value
+// is off, and while its selector or its port list is empty: an empty
+// selector matches every namespace, and an empty port list matches every
+// port.
+func TestBuildCellNetworkPolicyIngressControllerEgress(t *testing.T) {
+	selector := map[string]string{"kubernetes.io/metadata.name": "traefik"}
+	cases := []struct {
+		name     string
+		cfg      IngressControllerEgress
+		wantRule bool
+	}{
+		{"enabled", IngressControllerEgress{Enabled: true, NamespaceSelector: selector, Ports: []int32{443, 8443}}, true},
+		{"disabled", IngressControllerEgress{NamespaceSelector: selector, Ports: []int32{443, 8443}}, false},
+		{"empty selector", IngressControllerEgress{Enabled: true, Ports: []int32{443, 8443}}, false},
+		{"empty ports", IngressControllerEgress{Enabled: true, NamespaceSelector: selector}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			np := buildCellNetworkPolicy(CellPolicySpec{ControllerName: "ci-1", Namespace: "ns", IngressControllerEgress: tc.cfg})
+
+			if !tc.wantRule {
+				if len(np.Spec.Egress) != 4 {
+					t.Errorf("egress rule count = %d, want 4 (kube-dns, gateway, update center, apiserver)", len(np.Spec.Egress))
+				}
+				for _, rule := range np.Spec.Egress {
+					for _, peer := range rule.To {
+						if peer.NamespaceSelector != nil && peer.PodSelector == nil {
+							t.Errorf("egress rule %+v has a namespace-only peer, want no ingress controller rule", rule)
+						}
+					}
+				}
+				return
+			}
+
+			if len(np.Spec.Egress) != 5 {
+				t.Fatalf("egress rule count = %d, want 5 (the fixed four plus the ingress controller rule)", len(np.Spec.Egress))
+			}
+			rule := np.Spec.Egress[4]
+			if len(rule.To) != 1 || rule.To[0].NamespaceSelector == nil || rule.To[0].PodSelector != nil || rule.To[0].IPBlock != nil {
+				t.Fatalf("ingress controller rule peers = %+v, want one namespace-only peer", rule.To)
+			}
+			if got := rule.To[0].NamespaceSelector.MatchLabels; !reflect.DeepEqual(got, selector) {
+				t.Errorf("ingress controller namespace selector = %v, want %v", got, selector)
+			}
+			var ports []int
+			for _, p := range rule.Ports {
+				if p.Protocol == nil || *p.Protocol != "TCP" || p.Port == nil {
+					t.Errorf("ingress controller port %+v, want a numbered TCP port", p)
+					continue
+				}
+				ports = append(ports, p.Port.IntValue())
+			}
+			if !reflect.DeepEqual(ports, []int{443, 8443}) {
+				t.Errorf("ingress controller ports = %v, want [443 8443]", ports)
+			}
+
+			tc.cfg.NamespaceSelector["kubernetes.io/metadata.name"] = "changed"
+			if got := rule.To[0].NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"]; got != "traefik" {
+				t.Errorf("rule selector follows the caller's map (got %q), want a copy", got)
+			}
+			tc.cfg.NamespaceSelector["kubernetes.io/metadata.name"] = "traefik"
+		})
+	}
+}
+
+// TestReconcileCellNetworkPolicyPassesIngressControllerEgress asserts that
+// the reconcile hands the operator's ingress controller value to the policy
+// builder unchanged.
+func TestReconcileCellNetworkPolicyPassesIngressControllerEgress(t *testing.T) {
+	client := newTestClient()
+	rec := newTestReconciler(client)
+	want := IngressControllerEgress{
+		Enabled:           true,
+		NamespaceSelector: map[string]string{"kubernetes.io/metadata.name": "traefik"},
+		Ports:             []int32{8443, 2222},
+	}
+	rec.cellsConfig = CellsConfig{
+		NetworkPolicyEnabled:    true,
+		CellIsolation:           CellIsolation{Enabled: true},
+		IngressControllerEgress: want,
+	}
+
+	cr := testController("test", "ns1", v1alpha1.ControllerPhaseConnected)
+	cr.Spec.Cell = &v1alpha1.CellSpec{Enabled: true}
+
+	if err := rec.reconcileCellNetworkPolicy(context.Background(), cr, mustRunnerContribution(t, rec, cr)); err != nil {
+		t.Fatalf("reconcileCellNetworkPolicy: %v", err)
+	}
+	if len(client.createdCellNetworkPolicies) != 1 {
+		t.Fatalf("createdCellNetworkPolicies = %+v, want exactly 1", client.createdCellNetworkPolicies)
+	}
+	if got := client.createdCellNetworkPolicies[0].IngressControllerEgress; !reflect.DeepEqual(got, want) {
+		t.Errorf("IngressControllerEgress = %+v, want %+v", got, want)
 	}
 }
 

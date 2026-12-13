@@ -204,8 +204,22 @@ telemetry:
 networkPolicy:
   enabled: false
   # Namespace selector matching the ingress-controller namespace (matchLabels).
+  # The default matches ingress-nginx. Set the namespace of your controller.
   ingressControllerNamespaceSelector:
     kubernetes.io/metadata.name: ingress-nginx
+  # Egress to the in-cluster ingress controller pods, for hosts behind that
+  # ingress: the OIDC issuer, the Git server, and the Dex connector host.
+  # Calico matches the pod address and pod port after kube-proxy rewrites the
+  # Service address. A pinned ipBlock of the ingress address does not match.
+  # Set ports to the container ports of the controller pod: ingress-nginx
+  # listens on 443, Traefik on 8443. Add the SSH entry point port for Git
+  # over SSH. The rule renders on the operator, gateway, BFF, Dex, recorder,
+  # and update-center policies, and the operator adds it to each cell policy.
+  # Peers come from ingressControllerNamespaceSelector. Enabled with an empty
+  # selector or an empty ports list fails the render.
+  ingressControllerEgress:
+    enabled: false
+    ports: [443, 8443]
   # Namespace selector for tenant/controller namespaces allowed to reach the
   # gateway (mite gRPC :9090 + apikey verify :9092). {} = all namespaces.
   # With a local issuer (auth.bffUrl set, and auth.mode local or ldap or

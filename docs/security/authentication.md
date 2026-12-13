@@ -139,6 +139,7 @@ A user on no team of an organization gets no group for it.
 A `Tenant` or a `VarroaRoleBinding` can bind either string, for example `acme` or `acme:Owners`.
 With `useLoginAsID`, the forge login is the user identity.
 If the forge does not listen on port 443, add its port to `networkPolicy.dexConnectorEgress.ports`. Pin its addresses in `networkPolicy.dexConnectorEgress.cidrs`.
+A forge behind the in-cluster ingress needs [`networkPolicy.ingressControllerEgress`](../install/network-policies.md#hosts-behind-an-in-cluster-ingress).
 
 ## Use LDAP
 
