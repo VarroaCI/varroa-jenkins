@@ -122,8 +122,9 @@ failure. The sweep keeps the time of the first failure across a pause in its rea
 24 hours or more, the next failed read therefore marks the run. A store that lists objects but cannot
 read them gets the same 24 hours.
 
-A run that a cancel ended in the queue never built. The cancel finalizes its empty log with no
-reason, so the log stream ends and the sweep skips that run.
+A run that a cancel ended in the queue never built. A `DUPLICATE` run whose intent key another run
+holds also never built. The recorder finalizes the empty log of each such run with no reason. The
+log stream then ends, and the sweep skips that run.
 
 An interrupted mark finalizes the log of the run it ends, because the lost cell sends no more
 chunks. A log that the gateway already finalized keeps its state, with no reason, unless an entry

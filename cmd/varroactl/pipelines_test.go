@@ -291,6 +291,28 @@ func TestLogsFollowRun_ExitZeroOnSuccess(t *testing.T) {
 	}
 }
 
+// TestLogsFollowRun_EmptyResultNamesNoResult asserts an end event with no
+// result, which a DUPLICATE run that never built sends, exits non-zero and
+// says that the run has no result.
+func TestLogsFollowRun_EmptyResultNamesNoResult(t *testing.T) {
+	defer overrideSignalCtx()()
+	testSetup(t)
+	runID := uuid.Must(uuid.NewV7()).String()
+	srv := testServer(t, sseRunLogHandler(""))
+	defer srv.Close()
+
+	var code int
+	stderr := captureStderrOf(t, func() {
+		code = run([]string{"logs", runID, "-f", "--server", srv.URL})
+	})
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1 for a run with no result", code)
+	}
+	if want := "run " + runID + " finished with no result"; !strings.Contains(stderr, want) {
+		t.Fatalf("stderr = %q, want it to contain %q", stderr, want)
+	}
+}
+
 // TestPipelinesRunFollow_EndToEnd drives `run --follow` through create, the
 // run-appears poll, and the log stream, asserting the exit code follows the
 // run's result (varroa-cli: "Following exits on the build result").

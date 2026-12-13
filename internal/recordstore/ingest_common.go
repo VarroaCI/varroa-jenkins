@@ -209,8 +209,8 @@ const triggerPayloadKeysSQL = `- 'trigger_error' - 'trigger_reason_code' - 'trig
 //
 // realWrite is the second half of the supersede predicate. The supersede
 // arm comes first, and the monotonic rule does not apply to a superseded
-// row. Neither a TRIGGER_FAILED row nor an accepted-only row is ever
-// DUPLICATE, so the order changes no other case.
+// row. A DUPLICATE row that never built still holds the accepted keys, so
+// a real write supersedes that row too.
 func runsStatusMergeSQL(realWrite string) string {
 	return `CASE
 	WHEN ` + supersedeSQL(realWrite) + ` THEN EXCLUDED.status
