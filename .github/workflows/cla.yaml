@@ -1,21 +1,26 @@
 name: cla
 
+# GitHub blocks pull_request_target in a public repository by default. The
+# repository needs an Actions event policy that allows pull_request_target for
+# this workflow file only.
 on:
   issue_comment:
     types: [created]
   pull_request_target:
     types: [opened, closed, synchronize]
 
+# actions: write runs the failed check again after a signature.
+# contents: write records each signature on the cla-signatures branch.
+# pull-requests: write writes the check comment and locks the pull request.
 permissions:
   actions: write
   contents: write
   pull-requests: write
-  statuses: write
 
 jobs:
   cla-check:
     runs-on: ubuntu-latest
-    # On the closed event, the action locks the pull request. The lock keeps
+    # On the closed event, the job locks the pull request. The lock keeps
     # each signature comment unchanged after the merge. A release-please pull
     # request holds no contributor signature. After the merge, Release Please
     # writes a comment and labels to that pull request. A lock refuses the
@@ -31,22 +36,173 @@ jobs:
        (github.event.comment.body == 'recheck' ||
         github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA'))
     steps:
-      - name: CLA assistant
-        uses: contributor-assistant/github-action@v2.6.1
+      # The script reads the pull request through the API only. It never
+      # checks out or runs code from the pull request, because the token can
+      # write to this repository. Do not put a ${{ }} expression in the
+      # script. Read the event from context.payload.
+      - name: Check the CLA signatures
+        uses: actions/github-script@v9
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          path-to-document: https://github.com/VarroaCI/varroa-jenkins/blob/main/CLA.md
+          CLA_DOCUMENT_URL: https://github.com/VarroaCI/varroa-jenkins/blob/main/CLA.md
           # Signatures live on a dedicated branch so snapshot re-seeds of main
-          # never touch them.
-          branch: cla-signatures
-          path-to-signatures: signatures/version1/cla.json
-          allowlist: dependabot[bot],release-please[bot],github-actions[bot],bambash
-          custom-notsigned-prcomment: >
-            Thanks for the contribution! Before we can merge, we need you to
-            sign the [Varroa Contributor License
-            Agreement](https://github.com/VarroaCI/varroa-jenkins/blob/main/CLA.md)
-            — it lets the project stay dual-licensed while you keep ownership
-            of your work. Please read it, then post the comment below.
-          custom-pr-sign-comment: I have read the CLA Document and I hereby sign the CLA
-          custom-allsigned-prcomment: All contributors have signed the CLA.
+          # never touch them. The file keeps the shape
+          # {"signedContributors": [{name, id, comment_id, created_at, repoId, pullRequestNo}]}.
+          CLA_BRANCH: cla-signatures
+          CLA_SIGNATURES_PATH: signatures/version1/cla.json
+          CLA_ALLOWLIST: dependabot[bot],release-please[bot],github-actions[bot],bambash
+          CLA_SIGN_TEXT: I have read the CLA Document and I hereby sign the CLA
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const number = context.issue.number;
+            const branch = process.env.CLA_BRANCH;
+            const path = process.env.CLA_SIGNATURES_PATH;
+            const signText = process.env.CLA_SIGN_TEXT;
+            const bot = 'github-actions[bot]';
+            const marker = '<!-- cla-check -->';
+
+            if (context.eventName === 'pull_request_target' && context.payload.action === 'closed') {
+              try {
+                await github.rest.issues.lock({ owner, repo, issue_number: number });
+                core.info(`Locked pull request #${number}.`);
+              } catch (err) {
+                core.error(`Could not lock pull request #${number}: ${err.message}`);
+              }
+              return;
+            }
+
+            // The commits endpoint returns at most 250 commits.
+            const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number });
+            if (pr.commits > 250) {
+              core.setFailed(`Pull request #${number} has ${pr.commits} commits. The CLA check reads at most 250 commits.`);
+              return;
+            }
+
+            const allowlist = new Set(process.env.CLA_ALLOWLIST.split(',').map((s) => s.trim()).filter(Boolean));
+            const commits = await github.paginate(github.rest.pulls.listCommits, {
+              owner, repo, pull_number: number, per_page: 100,
+            });
+            const committers = [];
+            for (const c of commits) {
+              const user = c.author || c.committer;
+              const name = user ? user.login : (c.commit.author || c.commit.committer || {}).name;
+              const id = user ? user.id : null;
+              if (!name || allowlist.has(name)) continue;
+              if (committers.some((k) => (id ? k.id === id : !k.id && k.name === name))) continue;
+              committers.push({ name, id });
+            }
+
+            async function readSignatures() {
+              try {
+                const { data } = await github.rest.repos.getContent({ owner, repo, path, ref: branch });
+                const content = JSON.parse(Buffer.from(data.content, 'base64').toString('utf8'));
+                return { sha: data.sha, content };
+              } catch (err) {
+                if (err.status === 404) return { sha: undefined, content: { signedContributors: [] } };
+                throw err;
+              }
+            }
+
+            const stored = await readSignatures();
+            const signedIds = new Set(stored.content.signedContributors.map((s) => s.id));
+            const pendingIds = new Set(committers.filter((k) => k.id && !signedIds.has(k.id)).map((k) => k.id));
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner, repo, issue_number: number, per_page: 100,
+            });
+            const wanted = signText.trim().toLowerCase();
+            const newSigned = [];
+            for (const cm of comments) {
+              if (cm.user.login === bot || (cm.body || '').trim().toLowerCase() !== wanted) continue;
+              if (!pendingIds.has(cm.user.id) || newSigned.some((s) => s.id === cm.user.id)) continue;
+              newSigned.push({
+                name: cm.user.login,
+                id: cm.user.id,
+                comment_id: cm.id,
+                created_at: cm.created_at,
+                repoId: context.payload.repository.id,
+                pullRequestNo: number,
+              });
+            }
+
+            // Each retry reads the file again. A concurrent write changes the
+            // file sha, and GitHub then refuses the write with 409.
+            for (let attempt = 1; newSigned.length > 0; attempt++) {
+              const file = attempt === 1 ? stored : await readSignatures();
+              const have = new Set(file.content.signedContributors.map((s) => s.id));
+              const add = newSigned.filter((s) => !have.has(s.id));
+              if (add.length === 0) break;
+              file.content.signedContributors.push(...add);
+              try {
+                await github.rest.repos.createOrUpdateFileContents({
+                  owner, repo, branch, path, sha: file.sha,
+                  message: `${add.map((s) => '@' + s.name).join(', ')} signed the CLA in ${owner}/${repo}#${number}`,
+                  content: Buffer.from(JSON.stringify(file.content, null, 2)).toString('base64'),
+                });
+                break;
+              } catch (err) {
+                if (attempt >= 3 || ![409, 422].includes(err.status)) throw err;
+                core.info(`The signature file changed during the write. Attempt ${attempt + 1} follows.`);
+              }
+            }
+
+            for (const s of newSigned) signedIds.add(s.id);
+            const signed = committers.filter((k) => k.id && signedIds.has(k.id));
+            const missing = committers.filter((k) => !k.id || !signedIds.has(k.id));
+            const unknown = committers.filter((k) => !k.id);
+
+            let body = `${marker}\nAll contributors have signed the CLA.`;
+            if (missing.length > 0) {
+              const lines = [
+                marker,
+                `Thanks for the contribution! Before we can merge, we need you to sign the [Varroa Contributor License Agreement](${process.env.CLA_DOCUMENT_URL}) — it lets the project stay dual-licensed while you keep ownership of your work. Please read it, then post the comment below.`,
+                '',
+                '- - -',
+                signText,
+                '- - -',
+                '',
+              ];
+              if (committers.length > 1) {
+                lines.push(`**${signed.length}** out of **${committers.length}** committers have signed the CLA.`);
+                for (const k of signed) lines.push(`:white_check_mark: ${k.name}`);
+                for (const k of missing) lines.push(`:x: ${k.id ? '@' : ''}${k.name}`);
+                lines.push('');
+              }
+              if (unknown.length > 0) {
+                lines.push(`**${unknown.map((k) => k.name).join(', ')}** ${unknown.length > 1 ? 'seem' : 'seems'} not to be a GitHub user. You need a GitHub account to sign the CLA. If you have one, [add the email address of the commit to your account](https://docs.github.com/en/pull-requests/committing-changes-to-your-project/troubleshooting-commits/why-are-my-commits-linked-to-the-wrong-user).`);
+                lines.push('');
+              }
+              lines.push('<sub>To run this check again, post a comment that holds only **recheck**.</sub>');
+              body = lines.join('\n');
+            }
+
+            const own = comments.find((cm) => cm.user.login === bot && (cm.body || '').includes(marker));
+            if (own && own.body !== body) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: own.id, body });
+            } else if (!own && missing.length > 0) {
+              await github.rest.issues.createComment({ owner, repo, issue_number: number, body });
+            }
+
+            if (missing.length > 0) {
+              core.setFailed(`Each committer of pull request #${number} must sign the CLA: ${missing.map((k) => k.name).join(', ')}.`);
+              return;
+            }
+            core.info('All contributors have signed the CLA.');
+
+            // A comment run does not report on the pull request. Run the last
+            // failed pull_request_target check of the head commit again.
+            if (context.eventName === 'issue_comment') {
+              const { data: run } = await github.rest.actions.getWorkflowRun({ owner, repo, run_id: context.runId });
+              const { data: runs } = await github.rest.actions.listWorkflowRuns({
+                owner, repo, workflow_id: run.workflow_id, event: 'pull_request_target', head_sha: pr.head.sha, per_page: 1,
+              });
+              const last = runs.workflow_runs[0];
+              if (last && last.conclusion === 'failure') {
+                try {
+                  await github.rest.actions.reRunWorkflow({ owner, repo, run_id: last.id });
+                  core.info(`Started run ${last.id} again.`);
+                } catch (err) {
+                  core.error(`Could not run ${last.id} again: ${err.message}`);
+                }
+              }
+            }
