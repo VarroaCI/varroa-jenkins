@@ -30,6 +30,12 @@ import (
 // excludes the row, and a late run.started still supersedes it. The claim
 // and the start mark answer duplicate for such a row
 // (runCancelledBeforeBuild), so a later copy of its trigger cannot build.
+//
+// The write also merges finalized true into the log summary. No build
+// exists, so the log is complete and holds no chunk. The log stream then
+// sends end, and the log-finalization sweep never selects the row. A late
+// run.started removes the summary with the accepted keys
+// (acceptedSupersedeKeysSQL), so the log of the real build starts open.
 func (g *Ingester) applyRunCancelled(ctx context.Context, env IngestEnvelope) (ApplyResult, error) {
 	// The route runs before Apply's own uuid.Parse, so no other code checks
 	// the identifier. An unchecked identifier lands in no partition, and the
@@ -58,7 +64,9 @@ func (g *Ingester) applyRunCancelled(ctx context.Context, env IngestEnvelope) (A
 	tag, err := tx.Exec(ctx, `
 		UPDATE varroa.runs
 		   SET status = 'COMPLETED', result = 'ABORTED', ended_at = $8,
-		       cancelled_by = NULLIF($9::text, '')
+		       cancelled_by = NULLIF($9::text, ''),
+		       payload = COALESCE(payload, '{}'::jsonb) || jsonb_build_object('log_summary',
+		           COALESCE(payload->'log_summary', '{}'::jsonb) || '{"finalized": true}'::jsonb)
 		 WHERE run_id = $1 AND created_at = $2
 		   AND cluster = $3 AND tenant = $4 AND job_path = $5
 		   AND namespace = $6 AND cell = $7

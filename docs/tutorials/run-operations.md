@@ -151,9 +151,11 @@ does not change, and the build page shows the refused cancel.
 
 A queued run leaves the Jenkins queue, and the run ends at once with the result `ABORTED`. It has no
 build number, no duration, no stages, and no build log. The build page heading reads
-`Build cancelled before it started` in place of a build number. A concurrency limit gives its place
-to the next waiting run at once. The run never starts later, and the job health does not count it.
-A queued run that started just before the cancel arrived stops as a running build.
+`Build cancelled before it started` in place of a build number. The record marks the empty log as
+complete, so the **Log** tab shows no notice. `varroactl logs -f` and `varroactl run --follow` stop
+within ten seconds and report the result `ABORTED`. A concurrency limit gives its place to the next
+waiting run at once. The run never starts later, and the job health does not count it. A queued run
+that started just before the cancel arrived stops as a running build.
 
 The build log of a stopped build reads `Aborted by <name> through Varroa`. The build page shows
 `Cancelled by <name>`, and `GET /runs/{run}` and the `get_run` tool carry the name in `cancelledBy`.

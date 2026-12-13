@@ -337,9 +337,9 @@ func selectFinalizeCandidates(ctx context.Context, db maintDB, cutoff time.Time,
 		LEFT JOIN varroa.run_intents ri ON ri.run_id = r.run_id
 		WHERE (r.payload->'log_summary'->>'finalized') IS DISTINCT FROM 'true'
 		  AND `+notTriggerFailedRunSQL+`
-		  -- An accepted-only row needs no separate exclusion here: its
-		  -- anchor is always null, so anchorExpr never selects it, and a
-		  -- row the sweep already marked is already finalized.
+		  -- A QUEUED accepted row holds no anchor, so anchorExpr never
+		  -- selects it. A queued cancel and an interrupted mark finalize
+		  -- the rows they end, so the sweep skips those rows too.
 		  %s
 		  AND `+anchorExpr+` < $1
 		ORDER BY r.created_at, r.run_id
