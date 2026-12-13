@@ -559,6 +559,16 @@ func TestPlace_InvoluntaryMove_PlacementBeforeCellPatches(t *testing.T) {
 	if !sawNew || !sawOld {
 		t.Fatalf("expected both cells patched: %+v", out.CellPatches)
 	}
+	// The move event names the moved tenant, so its caller tags the event.
+	var moved []ActivityEvent
+	for _, ev := range out.ActivityEvents {
+		if ev.Type == "tenant.moved" {
+			moved = append(moved, ev)
+		}
+	}
+	if len(moved) != 1 || moved[0].Tenant != "payments" {
+		t.Fatalf("activity events = %+v, want one tenant.moved event that names payments", out.ActivityEvents)
+	}
 }
 
 // --- voluntary move (task 6.5a) ---
@@ -949,6 +959,9 @@ func TestPlace_Teardown_PurgeFailureHoldsThenGivesUp(t *testing.T) {
 	for _, ev := range out.ActivityEvents {
 		if ev.Type == "tenant.purge_failed" {
 			sawPurgeFailed = true
+			if ev.Tenant != "" {
+				t.Errorf("tenant.purge_failed names tenant %q, want none", ev.Tenant)
+			}
 		}
 	}
 	if !sawPurgeFailed {

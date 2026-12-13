@@ -148,16 +148,16 @@ func registerRestartRunTool(mcpServer *server.MCPServer, deps *api.Dependencies)
 		if run == "" {
 			return mcp.NewToolResultError("run is required"), nil
 		}
-		runID, intentKey, targetCluster, serr := api.NewServer(deps).RestartRun(ctx, claims, run, strArg(args, "stage"))
+		runID, intentKey, target, serr := api.NewServer(deps).RestartRun(ctx, claims, run, strArg(args, "stage"))
 		if serr != nil {
 			return mcp.NewToolResultError(serr.Error()), nil
 		}
 		// One activity event records the request, on the cluster the
 		// command reached, which can differ from the cluster this BFF serves.
-		emitActivityForCluster(ctx, deps, claims, targetCluster, activity.Event{
+		emitActivityForCluster(ctx, deps, claims, target.Cluster, target.Apply(activity.Event{
 			Type:    activity.RunRestartRequestedType,
 			Message: fmt.Sprintf("Restart of run %s requested (run %s)", run, runID),
-		})
+		}))
 		return resultJSON(map[string]any{"runId": runID, "intentKey": intentKey, "state": "requested"})
 	})
 }
@@ -184,16 +184,16 @@ func registerReplayRunTool(mcpServer *server.MCPServer, deps *api.Dependencies) 
 		if run == "" {
 			return mcp.NewToolResultError("run is required"), nil
 		}
-		runID, intentKey, targetCluster, serr := api.NewServer(deps).ReplayRun(ctx, claims, run, strArg(args, "script"))
+		runID, intentKey, target, serr := api.NewServer(deps).ReplayRun(ctx, claims, run, strArg(args, "script"))
 		if serr != nil {
 			return mcp.NewToolResultError(serr.Error()), nil
 		}
 		// One activity event records the request, on the cluster the
 		// command reached, which can differ from the cluster this BFF serves.
-		emitActivityForCluster(ctx, deps, claims, targetCluster, activity.Event{
+		emitActivityForCluster(ctx, deps, claims, target.Cluster, target.Apply(activity.Event{
 			Type:    activity.RunReplayRequestedType,
 			Message: fmt.Sprintf("Replay of run %s requested (run %s)", run, runID),
-		})
+		}))
 		return resultJSON(map[string]any{"runId": runID, "intentKey": intentKey, "state": "requested"})
 	})
 }
@@ -225,16 +225,17 @@ func registerScanMultibranchTool(mcpServer *server.MCPServer, deps *api.Dependen
 		if tenant == "" || job == "" {
 			return mcp.NewToolResultError("tenant and job are required"), nil
 		}
-		scanID, targetCluster, serr := api.NewServer(deps).ScanMultibranch(ctx, claims, tenant, job, strArg(args, "cluster"))
+		scanID, target, serr := api.NewServer(deps).ScanMultibranch(ctx, claims, tenant, job, strArg(args, "cluster"))
 		if serr != nil {
 			return mcp.NewToolResultError(serr.Error()), nil
 		}
 		// One activity event records the request, on the cluster the
 		// command reached, which can differ from the cluster this BFF serves.
-		emitActivityForCluster(ctx, deps, claims, targetCluster, activity.Event{
+		// The message names the resolved job path, not the argument text.
+		emitActivityForCluster(ctx, deps, claims, target.Cluster, target.Apply(activity.Event{
 			Type:    "pipeline.branch_scan_requested",
-			Message: fmt.Sprintf("Scan of %s requested (scan %s)", job, scanID),
-		})
+			Message: fmt.Sprintf("Scan of %s requested (scan %s)", target.ItemPath, scanID),
+		}))
 		return resultJSON(map[string]any{"scanId": scanID, "state": "requested"})
 	})
 }
@@ -283,14 +284,15 @@ func registerRunPipelineTool(mcpServer *server.MCPServer, deps *api.Dependencies
 				return mcp.NewToolResultError(fmt.Sprintf("invalid parameters: %v", err)), nil
 			}
 		}
-		runID, intentKey, targetCluster, serr := api.NewServer(deps).RunPipeline(ctx, claims, tenant, job, strArg(args, "cluster"), parameters)
+		runID, intentKey, target, serr := api.NewServer(deps).RunPipeline(ctx, claims, tenant, job, strArg(args, "cluster"), parameters)
 		if serr != nil {
 			return mcp.NewToolResultError(serr.Error()), nil
 		}
-		emitActivityForCluster(ctx, deps, claims, targetCluster, activity.Event{
+		// The message names the resolved job path, not the argument text.
+		emitActivityForCluster(ctx, deps, claims, target.Cluster, target.Apply(activity.Event{
 			Type:    activity.RunRequestedType,
-			Message: fmt.Sprintf("Pipeline run requested for %s (run %s)", job, runID),
-		})
+			Message: fmt.Sprintf("Pipeline run requested for %s (run %s)", target.ItemPath, runID),
+		}))
 		return resultJSON(map[string]any{"runId": runID, "intentKey": intentKey, "state": "requested"})
 	})
 }
@@ -325,16 +327,16 @@ func registerProceedRunInputTool(mcpServer *server.MCPServer, deps *api.Dependen
 				return mcp.NewToolResultError(fmt.Sprintf("invalid parameters: %v", err)), nil
 			}
 		}
-		targetCluster, serr := api.NewServer(deps).ProceedRunInput(ctx, claims, run, input, parameters)
+		target, serr := api.NewServer(deps).ProceedRunInput(ctx, claims, run, input, parameters)
 		if serr != nil {
 			return mcp.NewToolResultError(serr.Error()), nil
 		}
 		// One activity event records the request, on the run's own
 		// cluster, which can differ from the cluster this BFF serves.
-		emitActivityForCluster(ctx, deps, claims, targetCluster, activity.Event{
+		emitActivityForCluster(ctx, deps, claims, target.Cluster, target.Apply(activity.Event{
 			Type:    "pipeline.run_input_proceeded",
 			Message: fmt.Sprintf("Run %s input %s proceed requested", run, input),
-		})
+		}))
 		return resultJSON(map[string]any{"state": "requested"})
 	})
 }
@@ -361,14 +363,14 @@ func registerAbortRunInputTool(mcpServer *server.MCPServer, deps *api.Dependenci
 		if run == "" || input == "" {
 			return mcp.NewToolResultError("run and input are required"), nil
 		}
-		targetCluster, serr := api.NewServer(deps).AbortRunInput(ctx, claims, run, input)
+		target, serr := api.NewServer(deps).AbortRunInput(ctx, claims, run, input)
 		if serr != nil {
 			return mcp.NewToolResultError(serr.Error()), nil
 		}
-		emitActivityForCluster(ctx, deps, claims, targetCluster, activity.Event{
+		emitActivityForCluster(ctx, deps, claims, target.Cluster, target.Apply(activity.Event{
 			Type:    "pipeline.run_input_aborted",
 			Message: fmt.Sprintf("Run %s input %s abort requested", run, input),
-		})
+		}))
 		return resultJSON(map[string]any{"state": "requested"})
 	})
 }
@@ -401,16 +403,16 @@ func registerCancelRunTool(mcpServer *server.MCPServer, deps *api.Dependencies) 
 		if run == "" {
 			return mcp.NewToolResultError("run is required"), nil
 		}
-		targetCluster, serr := api.NewServer(deps).CancelRun(ctx, claims, run)
+		target, serr := api.NewServer(deps).CancelRun(ctx, claims, run)
 		if serr != nil {
 			return mcp.NewToolResultError(serr.Error()), nil
 		}
 		// One activity event records the request, on the run's own
 		// cluster, which can differ from the cluster this BFF serves.
-		emitActivityForCluster(ctx, deps, claims, targetCluster, activity.Event{
+		emitActivityForCluster(ctx, deps, claims, target.Cluster, target.Apply(activity.Event{
 			Type:    runCancelRequestedType,
 			Message: fmt.Sprintf("Cancel of run %s requested", run),
-		})
+		}))
 		return resultJSON(map[string]any{"state": "requested"})
 	})
 }

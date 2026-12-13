@@ -1653,11 +1653,23 @@ func (r *TenantReconciler) publishTenantEvent(ev cells.ActivityEvent) {
 	if r.activityPublisher == nil {
 		return
 	}
-	r.activityPublisher.Publish(activity.Event{
+	r.activityPublisher.Publish(tenantPassEvent(ev))
+}
+
+// tenantPassEvent builds the activity event of one placement-pass event. An
+// event that names a tenant carries it, with the tenant folder as its item
+// path, so only a tenant reader with no job glob reads it.
+func tenantPassEvent(ev cells.ActivityEvent) activity.Event {
+	e := activity.Event{
 		Type:    ev.Type,
 		Source:  "operator",
 		Message: ev.Message,
-	})
+	}
+	if tenant := activity.PipelinesTenant(ev.Tenant); tenant != "" {
+		e.Tenant = tenant
+		e.ItemPath = tenant
+	}
+	return e
 }
 
 // NewNATSPurgeRequester builds a cells.PurgeFunc that sends the C11

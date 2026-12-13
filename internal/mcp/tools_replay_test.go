@@ -97,7 +97,8 @@ func TestReplayRunToolPublishesOneReplayBuild(t *testing.T) {
 
 // TestReplayRunToolRecordsActivityOnTheTargetCluster asserts the tool
 // records one activity event on the cluster the command reached, the
-// source run's own cluster here, and not on the BFF's local cluster.
+// source run's own cluster here, and not on the BFF's local cluster. The
+// event names the run's tenant and job path.
 func TestReplayRunToolRecordsActivityOnTheTargetCluster(t *testing.T) {
 	sink := &recordingSink{}
 	deps := replayToolDeps(t, newFakePipelineReader(), &fakePipelineTransport{}, "write")
@@ -116,6 +117,9 @@ func TestReplayRunToolRecordsActivityOnTheTargetCluster(t *testing.T) {
 	}
 	if e.Type != activity.RunReplayRequestedType {
 		t.Errorf("event Type = %q, want %s", e.Type, activity.RunReplayRequestedType)
+	}
+	if e.Tenant != "team-a" || e.ItemPath != "team-a/build" {
+		t.Errorf("event tenant/item path = %q/%q, want the run's tenant and job path", e.Tenant, e.ItemPath)
 	}
 }
 

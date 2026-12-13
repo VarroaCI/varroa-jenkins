@@ -198,7 +198,7 @@ func (f *clusterPipelineTransport) SendImperativeToCluster(_ context.Context, cl
 
 // TestCancelRunToolReachesAMemberRunAndAuditsItsCluster asserts that a run
 // on a member cluster gets the cancel on that cluster's cell, and that the
-// one request event names that cluster.
+// one request event names that cluster and the run's tenant and job path.
 func TestCancelRunToolReachesAMemberRunAndAuditsItsCluster(t *testing.T) {
 	seven := int64(7)
 	run := cancelRunFixture("RUNNING", &seven)
@@ -221,6 +221,9 @@ func TestCancelRunToolReachesAMemberRunAndAuditsItsCluster(t *testing.T) {
 	e := sink.events[0]
 	if e.Type != runCancelRequestedType || e.Cluster != "member-b" || e.Source != mcpSource {
 		t.Errorf("event = %+v, want type %s on member-b from %s", e, runCancelRequestedType, mcpSource)
+	}
+	if e.Tenant != "team-a" || e.ItemPath != "team-a/build" {
+		t.Errorf("event tenant/item path = %q/%q, want the run's tenant and job path", e.Tenant, e.ItemPath)
 	}
 }
 

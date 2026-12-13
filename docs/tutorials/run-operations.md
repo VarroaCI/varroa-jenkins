@@ -41,6 +41,7 @@ Both need the `fleetlocks:release` verb. Varroa refuses a held lock or a live po
 its cell. Restart that cell when its Jenkins is down. Each release writes a
 `fleetlock.force_released` activity row. A lost reply writes
 `fleetlock.force_release_unconfirmed`; read `/locks` before you retry.
+A reader of the tenant of the held run reads both rows, with the reason.
 
 ## Read a failure digest
 

@@ -281,9 +281,9 @@ delivery identifier. The forge does not send the delivery again, because the doo
 The operator also drops a delivery that Jenkins answers with a 4xx status other than 429. It then
 records the same `webhook.replay.rejected` event. For example, the generic webhook trigger answers
 404 when no job holds the token. The door already answered `202`, so the forge does not send the
-delivery again. Correct the job or the token, then redeliver the event from the forge. Only a
-caller with `controllers` `read` in a binding with no scope sees this event. A tenant member asks
-an operator to read it.
+delivery again. Correct the job or the token, then redeliver the event from the forge. A tenant
+member with a pipelines `read` grant that has no `jobs` glob sees this event. A caller with
+`controllers` `read` in a binding with no scope sees it too.
 
 The operator can resend a delivery that the mite already posted. A resend that reaches the same
 mite answers the earlier result and does not post again. The mite keeps the newest 4096 accepted

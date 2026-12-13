@@ -686,21 +686,33 @@ func (r *Reconciler) publishReplayRejected(env webhookEnvelope, reason string) {
 	if r.activityPublisher == nil {
 		return
 	}
-	message := reason
-	if env.isTenantEnvelope() {
-		// A tenant delivery names no controller or namespace to route the
-		// event by, so the tenant name goes into the message instead.
-		message = fmt.Sprintf("tenant %s: %s", env.Tenant, reason)
-	}
-	r.activityPublisher.Publish(activity.Event{
+	r.activityPublisher.Publish(replayRejectedEvent(env, reason, time.Now().UTC()))
+}
+
+// replayRejectedEvent builds the webhook.replay.rejected event of one
+// envelope. A tenant delivery names no controller or namespace to route the
+// event by, so the tenant name goes into the message. The event also carries
+// the tenant, with the tenant folder as its item path, because the door
+// wrote the tenant after it checked the tenant's door token. Only a tenant
+// reader with no job glob reads it.
+func replayRejectedEvent(env webhookEnvelope, reason string, now time.Time) activity.Event {
+	e := activity.Event{
 		Type:       "webhook.replay.rejected",
 		Source:     "operator",
 		Severity:   "warning",
 		Controller: env.Controller,
 		Namespace:  env.Namespace,
-		Message:    message,
-		Timestamp:  time.Now().UTC(),
-	})
+		Message:    reason,
+		Timestamp:  now,
+	}
+	if env.isTenantEnvelope() {
+		e.Message = fmt.Sprintf("tenant %s: %s", env.Tenant, reason)
+		if tenant := activity.PipelinesTenant(env.Tenant); tenant != "" {
+			e.Tenant = tenant
+			e.ItemPath = tenant
+		}
+	}
+	return e
 }
 
 // deliveryAge returns how long the delivery has waited in the queue. It reads the

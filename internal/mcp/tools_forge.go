@@ -60,11 +60,11 @@ func registerOpenPullRequestTool(mcpServer *server.MCPServer, deps *api.Dependen
 		if serr != nil {
 			return mcp.NewToolResultError(serr.Message), nil
 		}
-		emitActivityForCluster(ctx, deps, claims, res.Cluster, activity.Event{
+		emitActivityForCluster(ctx, deps, claims, res.Cluster, res.Tag.Apply(activity.Event{
 			Type:    "pipeline.proposal.opened",
 			Message: fmt.Sprintf("Pull request #%d opened for tenant %s", res.Number, tenant),
 			URL:     res.URL,
-		})
+		}))
 		return resultJSON(map[string]any{"url": res.URL, "number": res.Number})
 	})
 }

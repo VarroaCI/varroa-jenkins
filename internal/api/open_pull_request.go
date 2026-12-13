@@ -43,11 +43,13 @@ type OpenPullRequestArgs struct {
 	Files  []forgeapi.File
 }
 
-// OpenPullRequestResult names the pull request and the cluster that opened it.
+// OpenPullRequestResult names the pull request, the cluster that opened it,
+// and the tenant tag of its activity event. The tag names the tenant folder.
 type OpenPullRequestResult struct {
 	URL     string
 	Number  int
 	Cluster string
+	Tag     TenantTag
 }
 
 // OpenPullRequest serves the open_pull_request tool. Every refusal is a
@@ -126,7 +128,7 @@ func (s *Server) OpenPullRequest(ctx context.Context, claims *auth.Claims, a Ope
 	if !reply.OK {
 		return OpenPullRequestResult{}, toolErr(forgeCodeStatus(reply.Code), reply.Code, "%s", reply.Error)
 	}
-	return OpenPullRequestResult{URL: reply.URL, Number: reply.Number, Cluster: cluster}, nil
+	return OpenPullRequestResult{URL: reply.URL, Number: reply.Number, Cluster: cluster, Tag: tenantTag(ref, ref.Folder)}, nil
 }
 
 // toolErr builds a ServiceError whose message starts with the tool error code.

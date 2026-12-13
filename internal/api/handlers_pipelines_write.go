@@ -299,26 +299,27 @@ func (s *Server) resolveRunForWrite(w http.ResponseWriter, r *http.Request, clai
 // one TRIGGER_BUILD command. It is shared by handleCreateRun and the
 // run_pipeline MCP tool, which supplies an empty clientToken (design
 // D3a: an MCP call carries no client token, so the BFF mints a fresh
-// run identifier every time).
-func (s *Server) createRun(ctx context.Context, claims *auth.Claims, tenant, jobPath, clientToken, cluster string, parameters map[string]string) (runID, intentKey string, ref TenantRef, serr *ServiceError) {
+// run identifier every time). target names the selected tenant, the
+// folder-qualified job path, and the cluster, for the tool's audit event.
+func (s *Server) createRun(ctx context.Context, claims *auth.Claims, tenant, jobPath, clientToken, cluster string, parameters map[string]string) (runID, intentKey string, target RequestTarget, serr *ServiceError) {
 	if s.deps.RecordStore == nil {
-		return "", "", TenantRef{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: "record store not configured"}
+		return "", "", RequestTarget{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: "record store not configured"}
 	}
 	refs, serr := s.resolveTenantTenants(ctx, claims, tenant)
 	if serr != nil {
-		return "", "", TenantRef{}, serr
+		return "", "", RequestTarget{}, serr
 	}
-	ref, jobPath, serr = selectWriteTenant(refs, tenant, jobPath, cluster)
+	ref, jobPath, serr := selectWriteTenant(refs, tenant, jobPath, cluster)
 	if serr != nil {
-		return "", "", TenantRef{}, serr
+		return "", "", RequestTarget{}, serr
 	}
 	if !s.canWritePipeline(claims, ref, jobPath) {
-		return "", "", TenantRef{}, &ServiceError{Status: http.StatusForbidden, Message: "forbidden"}
+		return "", "", RequestTarget{}, &ServiceError{Status: http.StatusForbidden, Message: "forbidden"}
 	}
 
 	runID, intentKey, verr := resolveManualRunID(clientToken)
 	if verr != nil {
-		return "", "", TenantRef{}, &ServiceError{Status: http.StatusBadRequest, Message: verr.Error()}
+		return "", "", RequestTarget{}, &ServiceError{Status: http.StatusBadRequest, Message: verr.Error()}
 	}
 
 	cmd := &mitev1.ImperativeCommand{
@@ -332,16 +333,16 @@ func (s *Server) createRun(ctx context.Context, claims *auth.Claims, tenant, job
 			Actor:      ActorFrom(claims),
 		},
 	}
-	target, homeErr := s.homeRef(ctx, ref, jobPath)
+	home, homeErr := s.homeRef(ctx, ref, jobPath)
 	if homeErr != nil {
-		return "", "", TenantRef{}, homeErr
+		return "", "", RequestTarget{}, homeErr
 	}
-	if err := s.publishImperative(ctx, target, cmd); err != nil {
+	if err := s.publishImperative(ctx, home, cmd); err != nil {
 		s.deps.Logger.Error("publish trigger build", "error", err)
-		return "", "", TenantRef{}, &ServiceError{Status: http.StatusInternalServerError, Message: "publish trigger build failed"}
+		return "", "", RequestTarget{}, &ServiceError{Status: http.StatusInternalServerError, Message: "publish trigger build failed"}
 	}
 
-	return runID, intentKey, ref, nil
+	return runID, intentKey, requestTarget(ref.Cluster, ref, jobPath), nil
 }
 
 func (s *Server) handleCreateRun(w http.ResponseWriter, r *http.Request) {
@@ -381,15 +382,15 @@ func (s *Server) handleCreateRun(w http.ResponseWriter, r *http.Request) {
 // refused cancel on the run. A run with no build number sends zero, and
 // the plugin then searches the queue and the running builds by run
 // identifier. A removed queue item makes the gateway end the run record at
-// once. It answers the cluster the command went to, so an audit event
-// names the run's own cluster.
-func (s *Server) cancelRun(ctx context.Context, claims *auth.Claims, runID string) (string, *ServiceError) {
+// once. It answers the run's own cluster, tenant, and job path, so an
+// audit event names the run's own cluster and tenant.
+func (s *Server) cancelRun(ctx context.Context, claims *auth.Claims, runID string) (RequestTarget, *ServiceError) {
 	if s.deps.RecordStore == nil {
-		return "", &ServiceError{Status: http.StatusServiceUnavailable, Message: "record store not configured"}
+		return RequestTarget{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: "record store not configured"}
 	}
 	run, ref, serr := s.runForWrite(ctx, claims, runID)
 	if serr != nil {
-		return "", serr
+		return RequestTarget{}, serr
 	}
 
 	var buildNumber int64
@@ -408,9 +409,9 @@ func (s *Server) cancelRun(ctx context.Context, claims *auth.Claims, runID strin
 	}
 	if err := s.publishImperative(ctx, ref, cmd); err != nil {
 		s.deps.Logger.Error("publish cancel build", "error", err)
-		return "", &ServiceError{Status: http.StatusInternalServerError, Message: "publish cancel build failed"}
+		return RequestTarget{}, &ServiceError{Status: http.StatusInternalServerError, Message: "publish cancel build failed"}
 	}
-	return ref.Cluster, nil
+	return requestTarget(ref.Cluster, ref, run.JobPath), nil
 }
 
 // handleCancelRun answers POST /runs/{run}/cancel. The route takes no
@@ -524,21 +525,21 @@ const replayRunMaxBodyBytes = 8 * runScriptMaxScriptBytes
 // The command goes to the member that holds the job's home slot, never to
 // the source run's own member. A replay is a fresh build of the job, and
 // a trigger on a member that is not the job's home answers NOT_HOME. It
-// answers the home member's cluster, so an audit event names the cluster
-// the command went to.
-func (s *Server) replayRun(ctx context.Context, claims *auth.Claims, runID, script string) (newRunID, intentKey, targetCluster string, serr *ServiceError) {
+// answers the home member's cluster and the run's tenant and job path, so
+// an audit event names the cluster the command went to and the tenant.
+func (s *Server) replayRun(ctx context.Context, claims *auth.Claims, runID, script string) (newRunID, intentKey string, target RequestTarget, serr *ServiceError) {
 	if s.deps.RecordStore == nil || s.deps.BlobStore == nil {
-		return "", "", "", &ServiceError{Status: http.StatusServiceUnavailable, Message: "record store not configured"}
+		return "", "", RequestTarget{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: "record store not configured"}
 	}
 	sourceRun, ref, serr := s.runForWrite(ctx, claims, runID)
 	if serr != nil {
-		return "", "", "", serr
+		return "", "", RequestTarget{}, serr
 	}
 	if strings.TrimSpace(script) == "" {
-		return "", "", "", &ServiceError{Status: http.StatusBadRequest, Message: "script is required"}
+		return "", "", RequestTarget{}, &ServiceError{Status: http.StatusBadRequest, Message: "script is required"}
 	}
 	if len(script) > runScriptMaxScriptBytes {
-		return "", "", "", &ServiceError{
+		return "", "", RequestTarget{}, &ServiceError{
 			Status:  http.StatusRequestEntityTooLarge,
 			Message: fmt.Sprintf("script exceeds %d bytes", runScriptMaxScriptBytes),
 		}
@@ -546,23 +547,23 @@ func (s *Server) replayRun(ctx context.Context, claims *auth.Claims, runID, scri
 	source, err := s.runScriptSource(ctx, sourceRun)
 	if err != nil {
 		s.deps.Logger.Error("read run script", "runId", sourceRun.RunID, "error", err)
-		return "", "", "", &ServiceError{Status: http.StatusInternalServerError, Message: "read run script failed"}
+		return "", "", RequestTarget{}, &ServiceError{Status: http.StatusInternalServerError, Message: "read run script failed"}
 	}
 	if !source.Replayable {
-		return "", "", "", &ServiceError{Status: http.StatusConflict, Message: "run does not replay: " + source.Reason}
+		return "", "", RequestTarget{}, &ServiceError{Status: http.StatusConflict, Message: "run does not replay: " + source.Reason}
 	}
 
 	id, mintErr := uuid.NewV7()
 	if mintErr != nil {
 		s.deps.Logger.Error("mint replay run id", "error", mintErr)
-		return "", "", "", &ServiceError{Status: http.StatusInternalServerError, Message: "mint run id failed"}
+		return "", "", RequestTarget{}, &ServiceError{Status: http.StatusInternalServerError, Message: "mint run id failed"}
 	}
 	newRunID = id.String()
 	intentKey = "replay:" + sourceRun.RunID + ":" + newRunID
 
-	target, homeErr := s.homeRef(ctx, ref, sourceRun.JobPath)
+	home, homeErr := s.homeRef(ctx, ref, sourceRun.JobPath)
 	if homeErr != nil {
-		return "", "", "", homeErr
+		return "", "", RequestTarget{}, homeErr
 	}
 	cmd := &mitev1.ImperativeCommand{
 		CommandId: "replay-build-" + newRunID,
@@ -577,11 +578,11 @@ func (s *Server) replayRun(ctx context.Context, claims *auth.Claims, runID, scri
 			Parameters:  runParams(sourceRun.Params),
 		},
 	}
-	if err := s.publishImperative(ctx, target, cmd); err != nil {
+	if err := s.publishImperative(ctx, home, cmd); err != nil {
 		s.deps.Logger.Error("publish replay", "runId", sourceRun.RunID, "error", err)
-		return "", "", "", &ServiceError{Status: http.StatusInternalServerError, Message: "publish replay build failed"}
+		return "", "", RequestTarget{}, &ServiceError{Status: http.StatusInternalServerError, Message: "publish replay build failed"}
 	}
-	return newRunID, intentKey, target.Cluster, nil
+	return newRunID, intentKey, requestTarget(home.Cluster, ref, sourceRun.JobPath), nil
 }
 
 // handleReplayRun answers POST /runs/{run}/replay: it decodes the body
@@ -630,41 +631,42 @@ type scanRequestedResponse struct {
 // job. It resolves the tenant to one write-admitted tenant, runs the tenant
 // write check, and mints a fresh UUIDv7 scan identifier. The command goes
 // to the member that holds the job's home slot, so the scan runs where the
-// job's builds run. It answers the cluster the command reached, so the
-// caller's activity audit names it.
+// job's builds run. It answers the cluster the command reached, the tenant,
+// and the folder-qualified job path, so the caller's activity audit names
+// them.
 //
 // The route refuses a job that cannot be scanned before it publishes. The
 // plugin records the outcome of an accepted scan, and the branch inventory
 // carries it.
-func (s *Server) scanMultibranch(ctx context.Context, claims *auth.Claims, tenant, jobPath, cluster string) (scanID string, target TenantRef, serr *ServiceError) {
+func (s *Server) scanMultibranch(ctx context.Context, claims *auth.Claims, tenant, jobPath, cluster string) (scanID string, target RequestTarget, serr *ServiceError) {
 	if s.deps.RecordStore == nil {
-		return "", TenantRef{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: "record store not configured"}
+		return "", RequestTarget{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: "record store not configured"}
 	}
 	refs, serr := s.resolveTenantTenants(ctx, claims, tenant)
 	if serr != nil {
-		return "", TenantRef{}, serr
+		return "", RequestTarget{}, serr
 	}
 	ref, jobPath, serr := selectWriteTenant(refs, tenant, jobPath, cluster)
 	if serr != nil {
-		return "", TenantRef{}, serr
+		return "", RequestTarget{}, serr
 	}
 	if !s.canWritePipeline(claims, ref, jobPath) {
-		return "", TenantRef{}, &ServiceError{Status: http.StatusForbidden, Message: "forbidden"}
+		return "", RequestTarget{}, &ServiceError{Status: http.StatusForbidden, Message: "forbidden"}
 	}
 	if serr := s.scanTargetError(ctx, ref, jobPath); serr != nil {
-		return "", TenantRef{}, serr
+		return "", RequestTarget{}, serr
 	}
 
 	id, mintErr := uuid.NewV7()
 	if mintErr != nil {
 		s.deps.Logger.Error("mint scan id", "error", mintErr)
-		return "", TenantRef{}, &ServiceError{Status: http.StatusInternalServerError, Message: "mint scan id failed"}
+		return "", RequestTarget{}, &ServiceError{Status: http.StatusInternalServerError, Message: "mint scan id failed"}
 	}
 	scanID = id.String()
 
-	target, homeErr := s.homeRef(ctx, ref, jobPath)
+	home, homeErr := s.homeRef(ctx, ref, jobPath)
 	if homeErr != nil {
-		return "", TenantRef{}, homeErr
+		return "", RequestTarget{}, homeErr
 	}
 	cmd := &mitev1.ImperativeCommand{
 		CommandId: "scan-multibranch-" + scanID,
@@ -675,11 +677,11 @@ func (s *Server) scanMultibranch(ctx context.Context, claims *auth.Claims, tenan
 			ActingUser: actingUserFrom(claims),
 		},
 	}
-	if err := s.publishImperative(ctx, target, cmd); err != nil {
+	if err := s.publishImperative(ctx, home, cmd); err != nil {
 		s.deps.Logger.Error("publish scan multibranch", "job_path", jobPath, "error", err)
-		return "", TenantRef{}, &ServiceError{Status: http.StatusInternalServerError, Message: "publish scan multibranch failed"}
+		return "", RequestTarget{}, &ServiceError{Status: http.StatusInternalServerError, Message: "publish scan multibranch failed"}
 	}
-	return scanID, target, nil
+	return scanID, requestTarget(home.Cluster, ref, jobPath), nil
 }
 
 // scanTargetError answers the refusal for a job a scan cannot run on, or nil
@@ -766,21 +768,21 @@ func actingUserFrom(claims *auth.Claims) *mitev1.ActingUser {
 // cell the build runs on, so an input answers the build in place. The
 // tenant write check runs before the command is built. An empty inputID
 // answers 400. A run whose record holds no build number answers 404,
-// because an input exists only on a running build. It answers the cluster
-// the command went to, so an audit event names the run's own cluster.
-func (s *Server) answerRunInput(ctx context.Context, claims *auth.Claims, runID, inputID string, commandType mitev1.CommandType, parameters map[string]string) (string, *ServiceError) {
+// because an input exists only on a running build. It answers the run's
+// own cluster, tenant, and job path, so an audit event names them.
+func (s *Server) answerRunInput(ctx context.Context, claims *auth.Claims, runID, inputID string, commandType mitev1.CommandType, parameters map[string]string) (RequestTarget, *ServiceError) {
 	if s.deps.RecordStore == nil {
-		return "", &ServiceError{Status: http.StatusServiceUnavailable, Message: "record store not configured"}
+		return RequestTarget{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: "record store not configured"}
 	}
 	if inputID == "" {
-		return "", &ServiceError{Status: http.StatusBadRequest, Message: "input id is required"}
+		return RequestTarget{}, &ServiceError{Status: http.StatusBadRequest, Message: "input id is required"}
 	}
 	run, ref, serr := s.runForWrite(ctx, claims, runID)
 	if serr != nil {
-		return "", serr
+		return RequestTarget{}, serr
 	}
 	if run.BuildNumber == nil {
-		return "", &ServiceError{Status: http.StatusNotFound, Message: "run holds no build number"}
+		return RequestTarget{}, &ServiceError{Status: http.StatusNotFound, Message: "run holds no build number"}
 	}
 
 	acting := actingUserFrom(claims)
@@ -809,9 +811,9 @@ func (s *Server) answerRunInput(ctx context.Context, claims *auth.Claims, runID,
 	}
 	if err := s.publishImperative(ctx, ref, cmd); err != nil {
 		s.deps.Logger.Error("publish run input", "run", run.RunID, "input", inputID, "error", err)
-		return "", &ServiceError{Status: http.StatusInternalServerError, Message: "publish run input failed"}
+		return RequestTarget{}, &ServiceError{Status: http.StatusInternalServerError, Message: "publish run input failed"}
 	}
-	return ref.Cluster, nil
+	return requestTarget(ref.Cluster, ref, run.JobPath), nil
 }
 
 // handleProceedRunInput answers POST /runs/{run}/inputs/{input}/proceed:

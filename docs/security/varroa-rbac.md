@@ -251,7 +251,11 @@ to `itemPath`.
 | `command.failed` and `command.succeeded` of a run command on a cell | Reads it for a job it can read |
 | `pipeline.branch_scan_failed`, `fleetlock.wait_exceeded`, `tenant.webhook_failed`, `cell.signature_refused` | Reads it for a job it can read |
 | `pipeline.failure_dismissed`, `pipeline.failure_restored`, `pipeline.note_dismissed`, `pipeline.note_restored` | Reads it for a job it can read |
-| `tenant.placement_moved` | Reads it with a grant that has no `jobs` glob. A `*` or `**` glob does not count. |
+| `pipeline.run_requested`, `pipeline.run_replay_requested`, `pipeline.run_restart_requested`, `pipeline.run_cancel_requested`, `pipeline.run_input_proceeded`, `pipeline.run_input_aborted`, `pipeline.branch_scan_requested` | Reads it for a job it can read |
+| `tenant_agent.note_posted`, `fleetlock.force_released`, `fleetlock.force_release_unconfirmed` | Reads it for a job it can read |
+| `tenantagent.run_requested` | Reads it for the job that the request names. A request with no job is a tenant folder event. |
+| `tenant.placement_moved`, `tenant.placed`, `tenant.moved`, `pipeline.proposal.opened`, `tenant_agent.issue_opened`, `tenant_agent.webhook_sent`, `webhook.replay.rejected` | Reads it with a grant that has no `jobs` glob. A `*` or `**` glob does not count. |
+| `tenant.purge_failed` | Does not read it |
 | An event of the cell that names no tenant, such as `connected` or `phase` | Does not read it |
 | An event whose `itemPath` is in another tenant folder | Does not read it |
 
@@ -260,6 +264,15 @@ A `tenant.webhook_failed` event names the HTTP status of the last attempt, or
 An event without a run has no `itemPath`, so only a reader of the cell reads
 it. A `fleetlock.wait_exceeded` event names the lock that the waiting step
 named, also a lock that another tenant exports. It names no holder of the lock.
+A force release event names the tenant and the job of the run that held the
+lock. The tenant that exports the lock does not read it.
+
+An MCP tool, the assistant, or a Tenant agent writes the `pipeline.*` request
+events. A request on the dashboard writes no activity event. The run shows who
+started or cancelled it. Varroa takes the tenant of a request event from the
+tenant or the run that it resolved, never from the text of the request.
+`tenant.purge_failed` names no tenant, because Varroa writes it when it
+deletes the `Tenant`.
 
 A tenant reader reads no event from before the end of the creation second of
 the present `Tenant` object. Kubernetes stores that time in whole seconds, so

@@ -169,12 +169,12 @@ func (s *Server) readerServiceError(err error, action string) *ServiceError {
 // fresh run identifier for every call (design D3a: "a request that
 // carries no clientToken gets one the BFF mints as a UUIDv7"). It
 // authorizes with the tenant write check, exactly as
-// POST /pipelines/{tenant}/jobs/{job}/runs does. targetCluster is the
-// cluster the command actually reached, for the caller's own activity
-// audit; it is empty whenever serr is set.
-func (s *Server) RunPipeline(ctx context.Context, claims *auth.Claims, tenant, jobPath, cluster string, parameters map[string]string) (runID, intentKey, targetCluster string, serr *ServiceError) {
-	runID, intentKey, ref, serr := s.createRun(ctx, claims, tenant, jobPath, "", cluster, parameters)
-	return runID, intentKey, ref.Cluster, serr
+// POST /pipelines/{tenant}/jobs/{job}/runs does. target names the
+// cluster the command actually reached, the selected tenant, and the
+// folder-qualified job path, for the caller's own activity audit; it is
+// zero whenever serr is set.
+func (s *Server) RunPipeline(ctx context.Context, claims *auth.Claims, tenant, jobPath, cluster string, parameters map[string]string) (runID, intentKey string, target RequestTarget, serr *ServiceError) {
+	return s.createRun(ctx, claims, tenant, jobPath, "", cluster, parameters)
 }
 
 // GetRunScript is GET /runs/{run}/script's service entry. It authorizes
@@ -199,39 +199,37 @@ func (s *Server) GetRunScript(ctx context.Context, claims *auth.Claims, runID st
 // ReplayRun is the replay_run MCP tool's entry into POST
 // /runs/{run}/replay. It authorizes with the tenant write check on the
 // run's own tenant, exactly as the HTTP path does, and reports no outcome:
-// the caller reads the new run to learn it. targetCluster is the cluster
-// of the home member the command reached, for the caller's own activity
-// audit; it is empty whenever serr is set.
-func (s *Server) ReplayRun(ctx context.Context, claims *auth.Claims, runID, script string) (newRunID, intentKey, targetCluster string, serr *ServiceError) {
+// the caller reads the new run to learn it. target names the cluster of
+// the home member the command reached and the run's tenant and job path,
+// for the caller's own activity audit; it is zero whenever serr is set.
+func (s *Server) ReplayRun(ctx context.Context, claims *auth.Claims, runID, script string) (newRunID, intentKey string, target RequestTarget, serr *ServiceError) {
 	return s.replayRun(ctx, claims, runID, script)
 }
 
 // ScanMultibranch is the scan_multibranch MCP tool's entry into POST
 // /pipelines/{tenant}/jobs/{job}/scan. It authorizes with the tenant write
-// check, exactly as the HTTP path does. targetCluster is the cluster of the
-// home member the command reached, for the caller's own activity audit; it
-// is empty whenever serr is set.
-func (s *Server) ScanMultibranch(ctx context.Context, claims *auth.Claims, tenant, jobPath, cluster string) (scanID, targetCluster string, serr *ServiceError) {
-	scanID, target, serr := s.scanMultibranch(ctx, claims, tenant, jobPath, cluster)
-	if serr != nil {
-		return "", "", serr
-	}
-	return scanID, target.Cluster, nil
+// check, exactly as the HTTP path does. target names the cluster of the
+// home member the command reached, the tenant, and the folder-qualified
+// job path, for the caller's own activity audit; it is zero whenever serr
+// is set.
+func (s *Server) ScanMultibranch(ctx context.Context, claims *auth.Claims, tenant, jobPath, cluster string) (scanID string, target RequestTarget, serr *ServiceError) {
+	return s.scanMultibranch(ctx, claims, tenant, jobPath, cluster)
 }
 
 // ProceedRunInput is the proceed_run_input MCP tool's entry into the
 // proceed route. It authorizes with the tenant write check on the run's
 // own tenant, exactly as POST /runs/{run}/inputs/{input}/proceed does,
 // and reports no outcome: the caller reads the run again to learn it. It
-// answers the cluster the command went to, for the tool's audit event.
-func (s *Server) ProceedRunInput(ctx context.Context, claims *auth.Claims, runID, inputID string, parameters map[string]string) (targetCluster string, serr *ServiceError) {
+// answers the cluster the command went to and the run's tenant and job
+// path, for the tool's audit event.
+func (s *Server) ProceedRunInput(ctx context.Context, claims *auth.Claims, runID, inputID string, parameters map[string]string) (RequestTarget, *ServiceError) {
 	return s.answerRunInput(ctx, claims, runID, inputID, mitev1.CommandTypeProceedInput, parameters)
 }
 
 // AbortRunInput is the abort_run_input MCP tool's entry into the abort
 // route. It authorizes the same way ProceedRunInput does, and carries no
 // parameters.
-func (s *Server) AbortRunInput(ctx context.Context, claims *auth.Claims, runID, inputID string) (targetCluster string, serr *ServiceError) {
+func (s *Server) AbortRunInput(ctx context.Context, claims *auth.Claims, runID, inputID string) (RequestTarget, *ServiceError) {
 	return s.answerRunInput(ctx, claims, runID, inputID, mitev1.CommandTypeAbortInput, nil)
 }
 
@@ -239,8 +237,9 @@ func (s *Server) AbortRunInput(ctx context.Context, claims *auth.Claims, runID, 
 // /runs/{run}/cancel. It authorizes with the tenant write check on the
 // run's own tenant, exactly as the HTTP path does, and reports no outcome:
 // the caller reads the run again to learn it. It answers the cluster the
-// command went to, for the tool's audit event.
-func (s *Server) CancelRun(ctx context.Context, claims *auth.Claims, runID string) (targetCluster string, serr *ServiceError) {
+// command went to and the run's tenant and job path, for the tool's audit
+// event.
+func (s *Server) CancelRun(ctx context.Context, claims *auth.Claims, runID string) (RequestTarget, *ServiceError) {
 	return s.cancelRun(ctx, claims, runID)
 }
 

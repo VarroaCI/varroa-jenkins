@@ -23,6 +23,25 @@ import (
 
 // --- replay give-up bound and consumer supervision ---
 
+// TestReplayRejectedEvent_TagsATenantDelivery checks that the rejection of a
+// tenant delivery carries the tenant with the tenant folder as its item path,
+// and that the rejection of a controller delivery carries no tenant.
+func TestReplayRejectedEvent_TagsATenantDelivery(t *testing.T) {
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	tenant := replayRejectedEvent(webhookEnvelope{Tenant: "payments", Forge: "gitea", DeliveryID: "abc"},
+		"jenkins rejected webhook (status 404)", now)
+	if tenant.Tenant != "payments" || tenant.ItemPath != "payments" || tenant.Controller != "" ||
+		tenant.Message != "tenant payments: jenkins rejected webhook (status 404)" || !tenant.Timestamp.Equal(now) {
+		t.Errorf("tenant delivery event = %+v", tenant)
+	}
+	ctrl := replayRejectedEvent(webhookEnvelope{Namespace: "ns-a", Controller: "ctrl-a"},
+		"jenkins rejected webhook (status 404)", now)
+	if ctrl.Tenant != "" || ctrl.ItemPath != "" || ctrl.Controller != "ctrl-a" || ctrl.Namespace != "ns-a" ||
+		ctrl.Message != "jenkins rejected webhook (status 404)" {
+		t.Errorf("controller delivery event = %+v", ctrl)
+	}
+}
+
 func TestDeliveryAge_FallsBackToReceivedAt(t *testing.T) {
 	now := time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC)
 	env := webhookEnvelope{ReceivedAt: now.Add(-5 * time.Minute).Format(time.RFC3339)}
