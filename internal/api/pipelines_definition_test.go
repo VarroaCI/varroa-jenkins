@@ -572,11 +572,12 @@ func TestFindDeclaredItem_BundleRef(t *testing.T) {
 		}
 		srv := definitionTestServer(client)
 
-		_, item, declaredBy, err := srv.findDeclaredItem(context.Background(),
+		_, declared, err := srv.findDeclaredItem(context.Background(),
 			TenantRef{Namespace: "test-ns", Controller: "ctrl-a"}, "acme/app-a")
 		if err != nil {
 			t.Fatalf("findDeclaredItem: %v", err)
 		}
+		item, declaredBy := declared.Item, declared.DeclaredBy
 		if item == nil {
 			t.Fatal("acme/app-a must resolve from the starter bundle")
 		}
@@ -613,11 +614,12 @@ func TestFindDeclaredItem_BundleRef(t *testing.T) {
 		}
 		srv := definitionTestServer(client)
 
-		_, item, declaredBy, err := srv.findDeclaredItem(context.Background(),
+		_, declared, err := srv.findDeclaredItem(context.Background(),
 			TenantRef{Namespace: "test-ns", Controller: "ctrl-a"}, "acme/app-a")
 		if err != nil {
 			t.Fatalf("findDeclaredItem: %v", err)
 		}
+		item, declaredBy := declared.Item, declared.DeclaredBy
 		if item == nil || declaredBy == nil {
 			t.Fatalf("item/declaredBy = %v/%v, want both present", item, declaredBy)
 		}
@@ -660,11 +662,12 @@ func TestFindDeclaredItem_BundleRef(t *testing.T) {
 		srv := definitionTestServer(client)
 		seedTenant(t, client.crdStore, placedTenantObjectWithBundle("team-a", "cluster-1", "cells-ns", "ctrl-b", "team-ns"))
 
-		_, item, declaredBy, err := srv.findDeclaredItem(context.Background(),
+		_, declared, err := srv.findDeclaredItem(context.Background(),
 			TenantRef{Namespace: "test-ns", Controller: "ctrl-b", TenantName: "team-a", Folder: "team-a"}, "team-a/acme/app-a")
 		if err != nil {
 			t.Fatalf("findDeclaredItem: %v", err)
 		}
+		item, declaredBy := declared.Item, declared.DeclaredBy
 		if item == nil || declaredBy == nil {
 			t.Fatalf("item/declaredBy = %v/%v, want both present", item, declaredBy)
 		}

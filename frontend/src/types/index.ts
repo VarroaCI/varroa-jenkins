@@ -1985,8 +1985,12 @@ export interface PipelineDefinition {
   /** Which input of the job's composed bundle declared the job. */
   declaredBy?: JobDeclaredBy;
   /** The Jenkinsfile's script path inside its own repository. The server
-   * sets it only for a `jenkinsfile` source whose last run recorded it. */
+   * sets it only for a `jenkinsfile` source whose definition run recorded it. */
   definitionPath?: string;
+  /** The job path of the declared item that generates this job: the
+   * multibranch item of a branch job, or the organization folder of a
+   * repository project. Absent when the bundle declares the job itself. */
+  declaredItem?: string;
 }
 
 /** The composed bundle that owns a declaring input. */

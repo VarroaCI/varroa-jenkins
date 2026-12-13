@@ -23,7 +23,8 @@ type JobBranchProject struct {
 }
 
 // JobBranchHead is one head of a multibranch job: a branch, a change
-// request, or a tag.
+// request, or a tag. Primary is true for the default branch of the
+// repository. A head stored before the cell exported the key reads false.
 type JobBranchHead struct {
 	Name          string               `json:"name"`
 	JobPath       string               `json:"job_path"`
@@ -31,6 +32,7 @@ type JobBranchHead struct {
 	Orphaned      bool                 `json:"orphaned"`
 	Revision      string               `json:"revision"`
 	ChangeRequest *ChangeRequestBranch `json:"change_request,omitempty"`
+	Primary       bool                 `json:"primary"`
 }
 
 // ChangeRequestBranch is the change request of a head.

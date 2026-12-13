@@ -144,6 +144,9 @@ message JobBranchHead {
   bool orphaned = 4;
   string revision = 5;
   ChangeRequestInfo change_request = 6;
+  // primary is true when the SCM source marks the head as the default
+  // branch of the repository.
+  bool primary = 7;
 }
 
 // BranchScanHead is one head a branch scan adds, changes, or orphans.

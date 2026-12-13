@@ -256,10 +256,11 @@ func TestFindDeclaredItem_MemberPlacedTenantReadsCatalogItemFromMember(t *testin
 	seedCatalogItem(client, "payments-items", "catalog-ns", "items:\n  - kind: folder\n    name: other\n")
 	srv := memberTenantServerWithCells(t, client, brood, &memberCellBrood{})
 
-	_, item, declaredBy, err := srv.findDeclaredItem(context.Background(), memberTenantRef, "payments/release/eu")
+	_, declared, err := srv.findDeclaredItem(context.Background(), memberTenantRef, "payments/release/eu")
 	if err != nil {
 		t.Fatalf("findDeclaredItem: %v", err)
 	}
+	item, declaredBy := declared.Item, declared.DeclaredBy
 	if item == nil {
 		t.Fatal("item = nil, want the member's declared job")
 	}
@@ -292,7 +293,7 @@ func TestFindDeclaredItem_MemberPlacedTenantReadsCellFromMember(t *testing.T) {
 	}}}
 	srv := memberTenantServerWithCells(t, client, brood, cells)
 
-	cr, _, _, err := srv.findDeclaredItem(context.Background(), memberTenantRef, "payments/release/eu")
+	cr, _, err := srv.findDeclaredItem(context.Background(), memberTenantRef, "payments/release/eu")
 	if err != nil {
 		t.Fatalf("findDeclaredItem: %v", err)
 	}
@@ -308,10 +309,11 @@ func TestFindDeclaredItem_MemberCatalogItemNotFoundGivesNoDeclarer(t *testing.T)
 	brood.items = nil
 	srv := memberTenantServerWithCells(t, newFakeResourceClient(), brood, &memberCellBrood{})
 
-	_, item, declaredBy, err := srv.findDeclaredItem(context.Background(), memberTenantRef, "payments/release/eu")
+	_, declared, err := srv.findDeclaredItem(context.Background(), memberTenantRef, "payments/release/eu")
 	if err != nil {
 		t.Fatalf("findDeclaredItem: %v", err)
 	}
+	item, declaredBy := declared.Item, declared.DeclaredBy
 	if item == nil || declaredBy != nil {
 		t.Fatalf("item = %v, declaredBy = %+v, want the job and no declarer", item, declaredBy)
 	}
@@ -325,10 +327,11 @@ func TestFindDeclaredItem_MemberCatalogItemReadErrorGivesNoDeclarer(t *testing.T
 	brood.itemErr = &ErrClusterUnreachable{Cluster: "member-a"}
 	srv := memberTenantServerWithCells(t, newFakeResourceClient(), brood, &memberCellBrood{})
 
-	_, item, declaredBy, err := srv.findDeclaredItem(context.Background(), memberTenantRef, "payments/release/eu")
+	_, declared, err := srv.findDeclaredItem(context.Background(), memberTenantRef, "payments/release/eu")
 	if err != nil {
 		t.Fatalf("findDeclaredItem: %v", err)
 	}
+	item, declaredBy := declared.Item, declared.DeclaredBy
 	if item == nil || declaredBy != nil {
 		t.Fatalf("item = %v, declaredBy = %+v, want the job and no declarer", item, declaredBy)
 	}

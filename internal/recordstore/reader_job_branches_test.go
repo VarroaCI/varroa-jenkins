@@ -47,6 +47,9 @@ func TestGetJobBranches(t *testing.T) {
 	if len(project.Heads) != 2 || project.Heads[1].ChangeRequest == nil || project.Heads[1].ChangeRequest.ID != "7" {
 		t.Fatalf("heads = %+v, want the branch and the change request 7", project.Heads)
 	}
+	if !project.Heads[0].Primary || project.Heads[1].Primary {
+		t.Fatalf("heads = %+v, want only the branch main primary", project.Heads)
+	}
 	if project.IndexedAt == nil || project.LastScan != nil {
 		t.Fatalf("indexed_at = %v, last_scan = %v, want a time and no scan", project.IndexedAt, project.LastScan)
 	}

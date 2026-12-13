@@ -4397,15 +4397,20 @@ type PipelineDefinition struct {
 	// DeclaredBy Which input of the job's composed bundle declared it. Present when one bundle input resolved as the declarer. Absent when the bundle or every candidate input is unresolved.
 	DeclaredBy *ComponentsSchemasJobDeclaredBy `json:"declaredBy,omitempty"`
 
-	// DefinitionPath The Jenkinsfile's script path within its own repository, from the job's last run. Present only when source is jenkinsfile and the run recorded one.
+	// DeclaredItem The job path of the declared item that generates this job: the multibranch item of a branch, change request, or tag job, or the organization folder of a repository project and its branch jobs. Absent when the bundle declares this job itself.
+	DeclaredItem *string `json:"declaredItem,omitempty"`
+
+	// DefinitionPath The Jenkinsfile's script path within its own repository, from the definition run (see jenkinsfileCommit). Present only when source is jenkinsfile and the run recorded one.
 	DefinitionPath *string `json:"definitionPath,omitempty"`
 
-	// JenkinsfileCommit The last build's checked-out commit, from its run record.
+	// JenkinsfileCommit The checked-out commit of the definition run. A job that builds reads its own last run. A multibranch job or a repository project reads the newest run of its default branch. When that branch has no run, it reads the newest run of any live branch that the caller can read. A change request or a tag never counts.
 	JenkinsfileCommit *string `json:"jenkinsfileCommit,omitempty"`
 
 	// JenkinsfileForge The forge that hosts jenkinsfileRepo. A Forgejo host reads gitea. The field is absent when the forge is unknown.
 	JenkinsfileForge *PipelineDefinitionJenkinsfileForge `json:"jenkinsfileForge,omitempty"`
-	JenkinsfileRepo  *string                             `json:"jenkinsfileRepo,omitempty"`
+
+	// JenkinsfileRepo The repository that holds the Jenkinsfile. The declared item names it. A job that an organization folder generates reads it from the definition run, so it is absent before that job has a run.
+	JenkinsfileRepo *string `json:"jenkinsfileRepo,omitempty"`
 
 	// Profile The version profile in effect for this job's controller.
 	Profile *string `json:"profile,omitempty"`

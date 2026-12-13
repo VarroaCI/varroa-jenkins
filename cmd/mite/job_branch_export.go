@@ -26,6 +26,8 @@ type jobBranchHeadRow struct {
 	Orphaned      bool                       `json:"orphaned"`
 	Revision      string                     `json:"revision"`
 	ChangeRequest *jobBranchChangeRequestRow `json:"changeRequest,omitempty"`
+	// Primary is true for the default branch of the repository.
+	Primary bool `json:"primary"`
 }
 
 // jobBranchChangeRequestRow is the change request of a head.
@@ -185,6 +187,7 @@ func (a *Agent) pollJobBranches(ctx context.Context) (*mitev1.JobBranchSet, erro
 				Kind:     h.Kind,
 				Orphaned: h.Orphaned,
 				Revision: h.Revision,
+				Primary:  h.Primary,
 			}
 			if h.ChangeRequest != nil {
 				head.ChangeRequest = &mitev1.ChangeRequestInfo{
