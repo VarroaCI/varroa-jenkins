@@ -47,7 +47,7 @@ Each setting takes a comma-separated list of claim names.
 - Keep `preferred_username` or `sub` in `userClaim`. Other credentials do not carry
   custom claims. Each credential type sets these fields:
   - Local and LDAP session tokens set `sub`, `preferred_username`, `email`, `name`,
-    and `groups`.
+    and `groups`. A local session token also sets `varroa_uid`.
   - An API key sets the stored `subject`, `preferred_username`, `email`, `name`, and
     the owner's groups.
   - A schedule credential sets all four identity fields to the schedule subject. It
@@ -227,6 +227,20 @@ Each sign-in writes an `auth.local.login` event. A failed attempt on a declared
 account writes `auth.local.login_failed`. An unknown name writes no event.
 A password set on a local account writes a `user.password_set` event. An admin set and a self-service change both write it. The event does not carry the password.
 A REST or MCP create or delete of a group writes a `group.created` or `group.deleted` event.
+
+## Change or delete a local account
+
+The BFF checks the `User` object and the groups of a local session on each request.
+It reads them from its watch cache, so a change applies in about one second.
+
+- A deleted account loses its sessions. The session holds the UID of the `User` object, so an account created again with the same name does not get the old sessions.
+- A group change applies to the next request. An open event stream closes within 15 seconds, and the dashboard opens it again.
+- Beside OIDC, an account without `purpose` loses its sessions.
+- A session from an earlier Varroa version holds no UID. Sign in again after the upgrade.
+
+Limits: a Jenkins controller checks the session cookie itself. It accepts the session of a deleted account until the session expires, 8 hours after the sign-in.
+A break-glass token stays valid for at most 1 hour.
+In `ldap` mode, a session keeps the directory groups of its sign-in for the same 8 hours.
 
 ## Configure controller SSO safely
 

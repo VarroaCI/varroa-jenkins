@@ -90,7 +90,17 @@ func AuthMiddleware(p Provider, kv APIKeyVerifier, tv *TicketVerifier, sv Schedu
 					jsonError(w, "reserved subject")
 					return
 				}
-				ctx := context.WithValue(r.Context(), claimsKey, claims)
+				// A ticket of a local session holds the groups of its mint.
+				// Read the account again, so a deleted account opens no stream.
+				claims, err = CheckSession(p, claims)
+				if err != nil {
+					logger.Warn("stream ticket account check failed", "error", err, "scope", scope)
+					jsonError(w, "invalid stream ticket")
+					return
+				}
+				ctx, cancel := watchSession(r.Context(), p, claims, logger)
+				defer cancel()
+				ctx = context.WithValue(ctx, claimsKey, claims)
 				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}
@@ -161,7 +171,15 @@ func AuthMiddleware(p Provider, kv APIKeyVerifier, tv *TicketVerifier, sv Schedu
 			jsonError(w, "reserved subject")
 			return
 		}
-		ctx := context.WithValue(r.Context(), claimsKey, claims)
+		ctx := r.Context()
+		if sseScope(r.URL.Path) != "" {
+			// An event stream outlives the request check. Close it when the
+			// local account changes.
+			var cancel context.CancelFunc
+			ctx, cancel = watchSession(ctx, p, claims, logger)
+			defer cancel()
+		}
+		ctx = context.WithValue(ctx, claimsKey, claims)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

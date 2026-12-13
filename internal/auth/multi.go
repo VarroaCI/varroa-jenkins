@@ -59,7 +59,10 @@ type MultiProvider struct {
 	localIssuer string
 }
 
-var _ Provider = (*MultiProvider)(nil)
+var (
+	_ Provider       = (*MultiProvider)(nil)
+	_ SessionChecker = (*MultiProvider)(nil)
+)
 
 // NewMultiProvider returns a provider with OIDC as the primary mode and a
 // local provider whose tokens carry iss == localIssuer.
@@ -94,6 +97,16 @@ func (m *MultiProvider) Verify(ctx context.Context, rawToken string) (*Claims, e
 		return nil, err
 	}
 	return claims, nil
+}
+
+// CheckSession reads the account of a local session again through the local
+// provider. An IdP session carries no UserUID and never reaches it.
+func (m *MultiProvider) CheckSession(c *Claims) (*Claims, error) {
+	sc, ok := m.local.(SessionChecker)
+	if !ok {
+		return nil, ErrNoSessionChecker
+	}
+	return sc.CheckSession(c)
 }
 
 // unverifiedIssuer reads the iss claim without a signature check. The
