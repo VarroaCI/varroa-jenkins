@@ -430,11 +430,28 @@ func TestTenantAgentRoutes_RunMemberPlacedCluster(t *testing.T) {
 		t.Fatalf("events = %d, want 1", len(f.events.events))
 	}
 	e := f.events.events[0]
-	if e.Type != "tenantagent.run_requested" || e.Cluster != "member-east" || e.ItemPath != "team-m/app/build" {
+	if e.Type != "tenantagent.run_requested" || e.Cluster != "member-east" || e.ItemPath != "team-m/app/build" || e.Tenant != "team-m" {
 		t.Errorf("event = %+v", e)
 	}
 	if e.Reason != "test-ns/ta-member" || e.Source != "user" {
 		t.Errorf("event reason/source = %q/%q", e.Reason, e.Source)
+	}
+}
+
+// TestTenantAgentRoutes_RunWithNoJobTagsTheTenantFolder asserts a manual run
+// that names no job carries the tenant, with the tenant folder as its item
+// path, so only a tenant reader with no job glob reads it.
+func TestTenantAgentRoutes_RunWithNoJobTagsTheTenantFolder(t *testing.T) {
+	f := newTenantAgentFixture(t)
+	rec := f.do(t, f.writer, http.MethodPost, "/pipelines/team-m/agent/run", nil)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status = %d body = %s", rec.Code, rec.Body)
+	}
+	if len(f.events.events) != 1 {
+		t.Fatalf("events = %d, want 1", len(f.events.events))
+	}
+	if e := f.events.events[0]; e.Tenant != "team-m" || e.ItemPath != "team-m" {
+		t.Errorf("event tenant/item path = %q/%q, want the tenant folder", e.Tenant, e.ItemPath)
 	}
 }
 

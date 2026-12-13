@@ -71,7 +71,7 @@ func registerPostNoteTool(mcpServer *server.MCPServer, deps *api.Dependencies) {
 			return mcp.NewToolResultError("authentication required"), nil
 		}
 		args := getArgs(req)
-		resp, serr := api.NewServer(deps).PostNote(ctx, claims, api.PostNoteArgs{
+		resp, tag, serr := api.NewServer(deps).PostNote(ctx, claims, api.PostNoteArgs{
 			Run:    strArg(args, "run"),
 			Tenant: strArg(args, "tenant"),
 			Job:    strArg(args, "job"),
@@ -80,10 +80,10 @@ func registerPostNoteTool(mcpServer *server.MCPServer, deps *api.Dependencies) {
 		if serr != nil {
 			return mcp.NewToolResultError(serr.Error()), nil
 		}
-		emitActivity(ctx, deps, claims, activity.Event{
+		emitActivity(ctx, deps, claims, tag.Apply(activity.Event{
 			Type:    "tenant_agent.note_posted",
 			Message: "Note posted on " + noteTarget(args),
-		})
+		}))
 		out := map[string]any{"created": resp.Created}
 		if resp.Note != nil {
 			out["note"] = resp.Note
@@ -109,7 +109,7 @@ func registerOpenIssueTool(mcpServer *server.MCPServer, deps *api.Dependencies) 
 			return mcp.NewToolResultError("authentication required"), nil
 		}
 		args := getArgs(req)
-		reply, serr := api.NewServer(deps).OpenIssue(ctx, claims, api.OpenIssueArgs{
+		reply, tag, serr := api.NewServer(deps).OpenIssue(ctx, claims, api.OpenIssueArgs{
 			Tenant: strArg(args, "tenant"),
 			Title:  strArg(args, "title"),
 			Body:   strArg(args, "body"),
@@ -118,10 +118,10 @@ func registerOpenIssueTool(mcpServer *server.MCPServer, deps *api.Dependencies) 
 		if serr != nil {
 			return mcp.NewToolResultError(serr.Error()), nil
 		}
-		emitActivity(ctx, deps, claims, activity.Event{
+		emitActivity(ctx, deps, claims, tag.Apply(activity.Event{
 			Type:    "tenant_agent.issue_opened",
 			Message: "Issue opened for tenant " + strArg(args, "tenant") + ": " + strArg(args, "title"),
-		})
+		}))
 		return resultJSON(map[string]any{"number": reply.Number, "url": reply.URL})
 	})
 }
@@ -142,17 +142,17 @@ func registerSendWebhookTool(mcpServer *server.MCPServer, deps *api.Dependencies
 		if err != nil {
 			return mcp.NewToolResultError("body must be a JSON object"), nil
 		}
-		deliveryID, serr := api.NewServer(deps).SendWebhook(ctx, claims, api.SendWebhookArgs{
+		deliveryID, tag, serr := api.NewServer(deps).SendWebhook(ctx, claims, api.SendWebhookArgs{
 			Tenant: strArg(args, "tenant"),
 			Body:   raw,
 		})
 		if serr != nil {
 			return mcp.NewToolResultError(serr.Error()), nil
 		}
-		emitActivity(ctx, deps, claims, activity.Event{
+		emitActivity(ctx, deps, claims, tag.Apply(activity.Event{
 			Type:    "tenant_agent.webhook_sent",
 			Message: "Webhook queued for tenant " + strArg(args, "tenant"),
-		})
+		}))
 		return resultJSON(map[string]any{"delivery_id": deliveryID})
 	})
 }

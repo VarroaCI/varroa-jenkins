@@ -239,6 +239,9 @@ func TestOpenPullRequest_OutsideSessionBodyAndCommit(t *testing.T) {
 	if last.Type != "pipeline.proposal.opened" || last.Source != "mcp" || last.URL != "https://git.example.org/x/y/pulls/3" {
 		t.Fatalf("activity = %+v", last)
 	}
+	if last.Tenant != "proposal-team" || last.ItemPath != "proposal-team" {
+		t.Fatalf("activity tenant/item path = %q/%q, want the tenant folder", last.Tenant, last.ItemPath)
+	}
 }
 
 // TestOpenPullRequest_InSessionBodyCommitAndSource checks the session trailer

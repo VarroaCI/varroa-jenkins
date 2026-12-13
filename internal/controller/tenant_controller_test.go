@@ -806,9 +806,11 @@ func TestTenantReconciler_Pipelines_PlacesTenantWithoutPipelinesRoleBinding(t *t
 		t.Errorf("expected no pipelines JenkinsRoleBinding, got err %v", err)
 	}
 
-	// task 6.12: tenant.placed is published.
+	// task 6.12: tenant.placed is published. It names the tenant folder.
 	if len(sink.events) != 1 || sink.events[0].Type != "tenant.placed" {
 		t.Errorf("expected one tenant.placed event, got %+v", sink.events)
+	} else if e := sink.events[0]; e.Tenant != "payments" || e.ItemPath != "payments" {
+		t.Errorf("tenant.placed tenant/item path = %q/%q, want the tenant folder", e.Tenant, e.ItemPath)
 	}
 }
 

@@ -123,7 +123,10 @@ type fleetLockReleaseBody struct {
 // writes one fleetlock.force_released activity row on the global subject,
 // after the recorder confirms the delete. A request the recorder can have
 // acted on with no reply writes one fleetlock.force_release_unconfirmed row
-// instead, so a committed release never lacks an audit record.
+// instead, so a committed release never lacks an audit record. Both rows
+// carry the tenant and the job path of the released row's own run, never of
+// the tenant that owns the lock name. A reader of that tenant already reads
+// the row, with the lock name, through the tenant lock list.
 //
 // The wait for the reply ignores the caller's cancellation. A caller that
 // disconnects after the request goes out must not stop the audit.
@@ -141,7 +144,7 @@ func (s *Server) ReleaseFleetLock(ctx context.Context, claims *auth.Claims, name
 	}
 
 	actor := ActorFrom(claims)
-	lockCluster, serr := s.fleetLockCluster(ctx, name, runID)
+	lock, serr := s.fleetLockRow(ctx, name, runID)
 	if ctx.Err() != nil {
 		// The caller left before the request went out, so nothing is sent
 		// and nothing changes. After this point the wait is detached. The
@@ -161,16 +164,16 @@ func (s *Server) ReleaseFleetLock(ctx context.Context, claims *auth.Claims, name
 		if errors.Is(err, ErrFleetLockReleaseNotDelivered) || errors.Is(err, ErrFleetLockReleaseFailed) {
 			return nil, &ServiceError{Status: http.StatusServiceUnavailable, Message: "the record store did not release the lock"}
 		}
-		s.notifyActivity(activity.Event{
+		s.notifyActivity(storedTenantTag(lock.Tenant, lock.JobPath).Apply(activity.Event{
 			Type:     "fleetlock.force_release_unconfirmed",
 			Source:   source,
 			Severity: "warning",
 			Actor:    actor,
-			Cluster:  lockCluster,
+			Cluster:  lock.Cluster,
 			Reason:   reason,
 			Message: fmt.Sprintf("fleet lock %s of run %s: force release by %s sent with no reply; the lock can be released: %s",
 				name, runID, actor, reason),
-		})
+		}))
 		return nil, &ServiceError{Status: http.StatusServiceUnavailable,
 			Message: "the record store did not confirm the release; read the lock again before you retry"}
 	}
@@ -193,7 +196,7 @@ func (s *Server) ReleaseFleetLock(ctx context.Context, claims *auth.Claims, name
 			Message: fmt.Sprintf("unknown release outcome %q", resp.Outcome)}
 	}
 
-	s.notifyActivity(activity.Event{
+	s.notifyActivity(storedTenantTag(resp.Tenant, resp.JobPath).Apply(activity.Event{
 		Type:     "fleetlock.force_released",
 		Source:   source,
 		Severity: "warning",
@@ -202,29 +205,30 @@ func (s *Server) ReleaseFleetLock(ctx context.Context, claims *auth.Claims, name
 		Reason:   reason,
 		Message: fmt.Sprintf("fleet lock %s of run %s (tenant %s) force-released by %s: %s",
 			name, runID, resp.Tenant, actor, reason),
-	})
+	}))
 	return &FleetLockReleaseResult{
 		Name: name, RunID: runID, Cluster: resp.Cluster, Tenant: resp.Tenant, JobPath: resp.JobPath,
 		CellInstance: resp.CellInstance, State: recordstore.FleetLockStateReleased,
 	}, nil
 }
 
-// fleetLockCluster answers the cluster of the lock row that name and runID
-// identify, read before the release. The unconfirmed audit row needs it,
-// because no reply carries it. The read fails closed: a failed read answers
-// 503 and a missing row answers 404, and no request goes out for either.
-func (s *Server) fleetLockCluster(ctx context.Context, name, runID string) (string, *ServiceError) {
+// fleetLockRow answers the lock row that name and runID identify, read
+// before the release. The unconfirmed audit row needs its cluster, tenant,
+// and job path, because no reply carries them. The read fails closed: a
+// failed read answers 503 and a missing row answers 404, and no request
+// goes out for either.
+func (s *Server) fleetLockRow(ctx context.Context, name, runID string) (recordstore.FleetLock, *ServiceError) {
 	locks, err := s.deps.RecordStore.ListAllFleetLocks(ctx)
 	if err != nil {
 		s.deps.Logger.Warn("read the fleet lock before its force release", "name", name, "run_id", runID, "error", err)
-		return "", &ServiceError{Status: http.StatusServiceUnavailable, Message: "the record store could not read the lock"}
+		return recordstore.FleetLock{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: "the record store could not read the lock"}
 	}
 	for _, l := range locks {
 		if l.Name == name && l.RunID == runID {
-			return l.Cluster, nil
+			return l, nil
 		}
 	}
-	return "", &ServiceError{Status: http.StatusNotFound, Message: "fleet lock not found"}
+	return recordstore.FleetLock{}, &ServiceError{Status: http.StatusNotFound, Message: "fleet lock not found"}
 }
 
 // handleReleaseFleetLock serves POST /locks/release.

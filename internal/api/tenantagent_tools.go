@@ -304,23 +304,24 @@ type PostNoteArgs struct {
 // PostNote serves the post_note tool. A run note takes the tenant write check
 // for the run's job. A job note takes the tenant read check. An agent caller
 // needs the notes output on its own TenantAgent and gets one note per session,
-// which the recorder enforces.
-func (s *Server) PostNote(ctx context.Context, claims *auth.Claims, a PostNoteArgs) (recordstore.RunNotePostResponse, *ServiceError) {
+// which the recorder enforces. The tag names the resolved tenant and the job
+// path of the run or of the job, for the tool's audit event.
+func (s *Server) PostNote(ctx context.Context, claims *auth.Claims, a PostNoteArgs) (recordstore.RunNotePostResponse, TenantTag, *ServiceError) {
 	if serr := s.tenantAgentsReady(); serr != nil {
-		return recordstore.RunNotePostResponse{}, serr
+		return recordstore.RunNotePostResponse{}, TenantTag{}, serr
 	}
 	if s.deps.RunNotePoster == nil {
-		return recordstore.RunNotePostResponse{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: "the record store is not reachable"}
+		return recordstore.RunNotePostResponse{}, TenantTag{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: "the record store is not reachable"}
 	}
 	if len(a.Body) == 0 || len(a.Body) > tenantAgentNoteMaxBytes {
-		return recordstore.RunNotePostResponse{}, &ServiceError{Status: http.StatusBadRequest, Message: "body must be 1 to 16384 bytes"}
+		return recordstore.RunNotePostResponse{}, TenantTag{}, &ServiceError{Status: http.StatusBadRequest, Message: "body must be 1 to 16384 bytes"}
 	}
 	sub := claims.Subject
 	sess, inSession, err := s.tenantAgentSession(ctx)
 	if err != nil {
 		// The recorder keys one note per session; a lost session id
 		// would let one session post more.
-		return recordstore.RunNotePostResponse{}, errSessionUnavailable
+		return recordstore.RunNotePostResponse{}, TenantTag{}, errSessionUnavailable
 	}
 	sessionID := ""
 	if inSession {
@@ -329,38 +330,41 @@ func (s *Server) PostNote(ctx context.Context, claims *auth.Claims, a PostNoteAr
 	in := s.deps.TenantAgents.AcceptInput()
 	if self, isAgent := callerAgent(claims, in); isAgent {
 		if !self.Spec.Outputs.Notes {
-			return recordstore.RunNotePostResponse{}, &ServiceError{Status: http.StatusForbidden, Message: "notes are off for this tenant agent"}
+			return recordstore.RunNotePostResponse{}, TenantTag{}, &ServiceError{Status: http.StatusForbidden, Message: "notes are off for this tenant agent"}
 		}
 		if a.Tenant != "" && a.Tenant != self.Spec.TenantRef.Name {
-			return recordstore.RunNotePostResponse{}, &ServiceError{Status: http.StatusForbidden, Message: "a tenant agent writes notes for its own tenant only"}
+			return recordstore.RunNotePostResponse{}, TenantTag{}, &ServiceError{Status: http.StatusForbidden, Message: "a tenant agent writes notes for its own tenant only"}
 		}
 	}
 
 	post := recordstore.RunNotePostRequest{Principal: sub, SessionID: sessionID, Body: a.Body, Actor: ActorFrom(claims)}
+	var tag TenantTag
 	if a.Run != "" {
 		run, serr := s.GetRun(ctx, claims, a.Run)
 		if serr != nil {
-			return recordstore.RunNotePostResponse{}, serr
+			return recordstore.RunNotePostResponse{}, TenantTag{}, serr
 		}
 		refs, serr := s.resolveTenantTenants(ctx, claims, run.Tenant)
 		if serr != nil || len(refs) == 0 || !s.canWritePipeline(claims, refs[0], run.JobPath) {
-			return recordstore.RunNotePostResponse{}, &ServiceError{Status: http.StatusForbidden, Message: "the tenant write check refused the note"}
+			return recordstore.RunNotePostResponse{}, TenantTag{}, &ServiceError{Status: http.StatusForbidden, Message: "the tenant write check refused the note"}
 		}
 		post.RunID = run.RunID
+		tag = storedTenantTag(run.Tenant, run.JobPath)
 	} else {
 		if a.Tenant == "" || a.Job == "" {
-			return recordstore.RunNotePostResponse{}, &ServiceError{Status: http.StatusBadRequest, Message: "a note names a run, or a tenant and a job"}
+			return recordstore.RunNotePostResponse{}, TenantTag{}, &ServiceError{Status: http.StatusBadRequest, Message: "a note names a run, or a tenant and a job"}
 		}
 		refs, serr := s.resolveTenantTenants(ctx, claims, a.Tenant)
 		if serr != nil || len(refs) == 0 {
-			return recordstore.RunNotePostResponse{}, &ServiceError{Status: http.StatusNotFound, Message: "tenant not found"}
+			return recordstore.RunNotePostResponse{}, TenantTag{}, &ServiceError{Status: http.StatusNotFound, Message: "tenant not found"}
 		}
 		ref, jobPath, ok := s.tenantForJob(claims, refs, a.Tenant, a.Job)
 		if !ok {
-			return recordstore.RunNotePostResponse{}, &ServiceError{Status: http.StatusNotFound, Message: "tenant not found"}
+			return recordstore.RunNotePostResponse{}, TenantTag{}, &ServiceError{Status: http.StatusNotFound, Message: "tenant not found"}
 		}
 		post.Tenant = a.Tenant
 		post.JobPath = jobPath
+		tag = tenantTag(ref, jobPath)
 		post.Cluster = ref.Cluster
 		if inSession && sess.Cluster != "" {
 			post.Cluster = sess.Cluster
@@ -368,12 +372,12 @@ func (s *Server) PostNote(ctx context.Context, claims *auth.Claims, a PostNoteAr
 	}
 	resp, err := s.deps.RunNotePoster.PostRunNote(ctx, post)
 	if err != nil {
-		return recordstore.RunNotePostResponse{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: "the record store is not reachable"}
+		return recordstore.RunNotePostResponse{}, TenantTag{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: "the record store is not reachable"}
 	}
 	if resp.Error != "" {
-		return recordstore.RunNotePostResponse{}, &ServiceError{Status: http.StatusBadRequest, Message: resp.Error}
+		return recordstore.RunNotePostResponse{}, TenantTag{}, &ServiceError{Status: http.StatusBadRequest, Message: resp.Error}
 	}
-	return resp, nil
+	return resp, tag, nil
 }
 
 // OpenIssueArgs names one issue that a Tenant agent opens.
@@ -385,30 +389,32 @@ type OpenIssueArgs struct {
 }
 
 // OpenIssue serves the open_issue tool. The caller is the tenant's own agent, or
-// a tenant writer. The tenant's TenantAgent must enable the issues output.
-func (s *Server) OpenIssue(ctx context.Context, claims *auth.Claims, a OpenIssueArgs) (forgeapi.IssueReply, *ServiceError) {
+// a tenant writer. The tenant's TenantAgent must enable the issues output. The
+// tag names the tenant folder of the TenantAgent's tenant, for the tool's audit
+// event.
+func (s *Server) OpenIssue(ctx context.Context, claims *auth.Claims, a OpenIssueArgs) (forgeapi.IssueReply, TenantTag, *ServiceError) {
 	if serr := s.tenantAgentsReady(); serr != nil {
-		return forgeapi.IssueReply{}, serr
+		return forgeapi.IssueReply{}, TenantTag{}, serr
 	}
 	if s.deps.ForgeRelay == nil {
-		return forgeapi.IssueReply{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: "forge relay not configured"}
+		return forgeapi.IssueReply{}, TenantTag{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: "forge relay not configured"}
 	}
 	if a.Tenant == "" || a.Title == "" || len(a.Title) > tenantAgentIssueTitleMax || len(a.Body) > tenantAgentIssueBodyMax {
-		return forgeapi.IssueReply{}, &ServiceError{Status: http.StatusBadRequest, Message: "tenant, title, and body must be within their limits"}
+		return forgeapi.IssueReply{}, TenantTag{}, &ServiceError{Status: http.StatusBadRequest, Message: "tenant, title, and body must be within their limits"}
 	}
 	ta, ok := s.tenantAgentFor(a.Tenant)
 	if !ok || ta.Spec.Outputs.Issues == nil {
-		return forgeapi.IssueReply{}, &ServiceError{Status: http.StatusForbidden, Message: "issues are off for this tenant"}
+		return forgeapi.IssueReply{}, TenantTag{}, &ServiceError{Status: http.StatusForbidden, Message: "issues are off for this tenant"}
 	}
 	in := s.deps.TenantAgents.AcceptInput()
 	if self, isAgent := callerAgent(claims, in); isAgent {
 		if self.Spec.TenantRef.Name != a.Tenant {
-			return forgeapi.IssueReply{}, &ServiceError{Status: http.StatusForbidden, Message: "a tenant agent opens issues for its own tenant only"}
+			return forgeapi.IssueReply{}, TenantTag{}, &ServiceError{Status: http.StatusForbidden, Message: "a tenant agent opens issues for its own tenant only"}
 		}
 	} else {
 		refs, serr := s.resolveTenantTenants(ctx, claims, a.Tenant)
 		if serr != nil || len(refs) == 0 || !s.canWritePipeline(claims, refs[0], "") {
-			return forgeapi.IssueReply{}, &ServiceError{Status: http.StatusForbidden, Message: "the tenant write check refused the issue"}
+			return forgeapi.IssueReply{}, TenantTag{}, &ServiceError{Status: http.StatusForbidden, Message: "the tenant write check refused the issue"}
 		}
 	}
 	reply, err := s.deps.ForgeRelay.Issue(ctx, s.tenantAgentCluster(), forgeapi.IssueRequest{
@@ -421,18 +427,18 @@ func (s *Server) OpenIssue(ctx context.Context, claims *auth.Claims, a OpenIssue
 		SessionID:   tenantAgentSessionID(ctx).String(),
 	})
 	if err != nil && isOperatorUnavailable(err) {
-		return forgeapi.IssueReply{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: codeOperatorUnavailable + ": no operator received the issue request. No issue was opened. Call again."}
+		return forgeapi.IssueReply{}, TenantTag{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: codeOperatorUnavailable + ": no operator received the issue request. No issue was opened. Call again."}
 	}
 	if err != nil && isOperatorTimeout(err) {
-		return forgeapi.IssueReply{}, &ServiceError{Status: http.StatusGatewayTimeout, Message: codeOperatorTimeout + ": the operator did not answer in time. The issue can exist. Look in the repository, then call again later."}
+		return forgeapi.IssueReply{}, TenantTag{}, &ServiceError{Status: http.StatusGatewayTimeout, Message: codeOperatorTimeout + ": the operator did not answer in time. The issue can exist. Look in the repository, then call again later."}
 	}
 	if err != nil {
-		return forgeapi.IssueReply{}, &ServiceError{Status: http.StatusBadGateway, Message: forgeapi.CodeForgeUnreachable + ": " + err.Error()}
+		return forgeapi.IssueReply{}, TenantTag{}, &ServiceError{Status: http.StatusBadGateway, Message: forgeapi.CodeForgeUnreachable + ": " + err.Error()}
 	}
 	if !reply.OK {
-		return forgeapi.IssueReply{}, &ServiceError{Status: forgeCodeStatus(reply.Code), Message: reply.Code + ": " + reply.Error}
+		return forgeapi.IssueReply{}, TenantTag{}, &ServiceError{Status: forgeCodeStatus(reply.Code), Message: reply.Code + ": " + reply.Error}
 	}
-	return reply, nil
+	return reply, storedTenantTag(ta.Spec.TenantRef.Name, ta.Spec.TenantRef.Name), nil
 }
 
 // SendWebhookArgs holds the JSON object that one agent webhook carries.
@@ -443,39 +449,41 @@ type SendWebhookArgs struct {
 
 // SendWebhook serves the send_webhook tool. It needs the webhook output on the
 // tenant's TenantAgent and a webhook on the tenant, and queues one signed delivery.
-func (s *Server) SendWebhook(ctx context.Context, claims *auth.Claims, a SendWebhookArgs) (string, *ServiceError) {
+// The tag names the tenant folder of the TenantAgent's tenant, for the tool's
+// audit event.
+func (s *Server) SendWebhook(ctx context.Context, claims *auth.Claims, a SendWebhookArgs) (string, TenantTag, *ServiceError) {
 	if serr := s.tenantAgentsReady(); serr != nil {
-		return "", serr
+		return "", TenantTag{}, serr
 	}
 	if s.deps.WebhookEnqueuer == nil {
-		return "", &ServiceError{Status: http.StatusServiceUnavailable, Message: "the record store is not reachable"}
+		return "", TenantTag{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: "the record store is not reachable"}
 	}
 	if a.Tenant == "" || len(a.Body) == 0 || len(a.Body) > tenantAgentWebhookMaxBytes || !isJSONObjectBody(a.Body) {
-		return "", &ServiceError{Status: http.StatusBadRequest, Message: "tenant is required and body must be a JSON object of at most 16 KiB"}
+		return "", TenantTag{}, &ServiceError{Status: http.StatusBadRequest, Message: "tenant is required and body must be a JSON object of at most 16 KiB"}
 	}
 	ta, ok := s.tenantAgentFor(a.Tenant)
 	if !ok || !ta.Spec.Outputs.Webhook {
-		return "", &ServiceError{Status: http.StatusForbidden, Message: "the webhook output is off for this tenant"}
+		return "", TenantTag{}, &ServiceError{Status: http.StatusForbidden, Message: "the webhook output is off for this tenant"}
 	}
 	in := s.deps.TenantAgents.AcceptInput()
 	if self, isAgent := callerAgent(claims, in); isAgent && self.Spec.TenantRef.Name != a.Tenant {
-		return "", &ServiceError{Status: http.StatusForbidden, Message: "a tenant agent sends webhooks for its own tenant only"}
+		return "", TenantTag{}, &ServiceError{Status: http.StatusForbidden, Message: "a tenant agent sends webhooks for its own tenant only"}
 	}
 	tenant := in.Tenants[a.Tenant]
 	if tenant != nil && (tenant.Spec.Pipelines == nil || tenant.Spec.Pipelines.Notifications == nil || tenant.Spec.Pipelines.Notifications.Webhook == nil) {
-		return "", &ServiceError{Status: http.StatusBadRequest, Message: "no webhook is set for this tenant"}
+		return "", TenantTag{}, &ServiceError{Status: http.StatusBadRequest, Message: "no webhook is set for this tenant"}
 	}
 	refs, serr := s.resolveTenantTenants(ctx, claims, a.Tenant)
 	if serr != nil || len(refs) == 0 {
-		return "", &ServiceError{Status: http.StatusNotFound, Message: "tenant not found"}
+		return "", TenantTag{}, &ServiceError{Status: http.StatusNotFound, Message: "tenant not found"}
 	}
 	if _, isAgent := callerAgent(claims, in); !isAgent && !s.canWritePipeline(claims, refs[0], "") {
-		return "", &ServiceError{Status: http.StatusForbidden, Message: "the tenant write check refused the webhook"}
+		return "", TenantTag{}, &ServiceError{Status: http.StatusForbidden, Message: "the tenant write check refused the webhook"}
 	}
 	sess, inSession, err := s.tenantAgentSession(ctx)
 	if err != nil {
 		// A delivery of a session carries that session, never a synthetic one.
-		return "", errSessionUnavailable
+		return "", TenantTag{}, errSessionUnavailable
 	}
 	req := recordstore.TenantAgentWebhookRequest{
 		Cluster:   refs[0].Cluster,
@@ -495,20 +503,20 @@ func (s *Server) SendWebhook(ctx context.Context, claims *auth.Claims, a SendWeb
 	req.CallID = uuid.Must(uuid.NewV7()).String()
 	resp, err := s.deps.WebhookEnqueuer.Enqueue(ctx, req)
 	if err != nil {
-		return "", &ServiceError{Status: http.StatusServiceUnavailable, Message: "the record store is not reachable"}
+		return "", TenantTag{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: "the record store is not reachable"}
 	}
 	if !resp.OK && resp.Error == recordstore.TenantAgentWebhookErrNoPlacement {
-		return "", &ServiceError{Status: http.StatusConflict, Message: "the tenant has a webhook, but it has no cell placement yet. Varroa sent no message. Call again when the tenant has a cell."}
+		return "", TenantTag{}, &ServiceError{Status: http.StatusConflict, Message: "the tenant has a webhook, but it has no cell placement yet. Varroa sent no message. Call again when the tenant has a cell."}
 	}
 	// A tenant that is not nil here declares a webhook, because the spec check
 	// above refused every other tenant.
 	if !resp.OK && resp.Error == recordstore.TenantAgentWebhookErrNoWebhook && tenant != nil {
-		return "", &ServiceError{Status: http.StatusConflict, Message: "the tenant declares a webhook, but Varroa holds no usable webhook for it. The Notifications condition of the Tenant names the cause. Varroa sent no message."}
+		return "", TenantTag{}, &ServiceError{Status: http.StatusConflict, Message: "the tenant declares a webhook, but Varroa holds no usable webhook for it. The Notifications condition of the Tenant names the cause. Varroa sent no message."}
 	}
 	if !resp.OK {
-		return "", &ServiceError{Status: http.StatusBadRequest, Message: resp.Error}
+		return "", TenantTag{}, &ServiceError{Status: http.StatusBadRequest, Message: resp.Error}
 	}
-	return resp.DeliveryID, nil
+	return resp.DeliveryID, storedTenantTag(ta.Spec.TenantRef.Name, ta.Spec.TenantRef.Name), nil
 }
 
 // isJSONObjectBody reports whether raw is one JSON object.

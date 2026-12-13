@@ -128,33 +128,35 @@ func (s *Server) GetRunRestart(ctx context.Context, claims *auth.Claims, runID s
 // The key is restart:<source run>:<new run>, and the new run identifier is
 // a fresh UUIDv7, never a counter, for the same reason a replay key uses
 // one. The command names the source build number, which the plugin checks
-// against the source run identifier before it schedules.
-func (s *Server) restartRun(ctx context.Context, claims *auth.Claims, runID, stage string) (newRunID, intentKey, targetCluster string, serr *ServiceError) {
+// against the source run identifier before it schedules. It answers the
+// home member's cluster and the run's tenant and job path, so an audit
+// event names them.
+func (s *Server) restartRun(ctx context.Context, claims *auth.Claims, runID, stage string) (newRunID, intentKey string, target RequestTarget, serr *ServiceError) {
 	if s.deps.RecordStore == nil {
-		return "", "", "", &ServiceError{Status: http.StatusServiceUnavailable, Message: "record store not configured"}
+		return "", "", RequestTarget{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: "record store not configured"}
 	}
 	sourceRun, ref, serr := s.runForWrite(ctx, claims, runID)
 	if serr != nil {
-		return "", "", "", serr
+		return "", "", RequestTarget{}, serr
 	}
 	// The stage keeps its exact spelling, because the plugin matches the
 	// recorded name byte for byte. Only an empty value is refused here; a
 	// recorded name that holds only spaces is still a valid stage.
 	if stage == "" {
-		return "", "", "", &ServiceError{Status: http.StatusBadRequest, Message: "stage is required"}
+		return "", "", RequestTarget{}, &ServiceError{Status: http.StatusBadRequest, Message: "stage is required"}
 	}
 	restart, serr := s.runRestartSource(ctx, sourceRun)
 	if serr != nil {
-		return "", "", "", serr
+		return "", "", RequestTarget{}, serr
 	}
 	if !restart.Restartable {
-		return "", "", "", &ServiceError{Status: http.StatusConflict, Message: "run does not restart: " + restart.Reason}
+		return "", "", RequestTarget{}, &ServiceError{Status: http.StatusConflict, Message: "run does not restart: " + restart.Reason}
 	}
 	if !slices.Contains(restart.Stages, stage) {
-		return "", "", "", &ServiceError{Status: http.StatusConflict, Message: "stage " + stage + " is not restartable"}
+		return "", "", RequestTarget{}, &ServiceError{Status: http.StatusConflict, Message: "stage " + stage + " is not restartable"}
 	}
 	if sourceRun.BuildNumber == nil {
-		return "", "", "", &ServiceError{Status: http.StatusConflict, Message: "run does not restart: " + restartReasonNotRecorded}
+		return "", "", RequestTarget{}, &ServiceError{Status: http.StatusConflict, Message: "run does not restart: " + restartReasonNotRecorded}
 	}
 
 	// The copy's file list rides on the command whenever a complete copy
@@ -171,14 +173,14 @@ func (s *Server) restartRun(ctx context.Context, claims *auth.Claims, runID, sta
 	id, mintErr := uuid.NewV7()
 	if mintErr != nil {
 		s.deps.Logger.Error("mint restart run id", "error", mintErr)
-		return "", "", "", &ServiceError{Status: http.StatusInternalServerError, Message: "mint run id failed"}
+		return "", "", RequestTarget{}, &ServiceError{Status: http.StatusInternalServerError, Message: "mint run id failed"}
 	}
 	newRunID = id.String()
 	intentKey = "restart:" + sourceRun.RunID + ":" + newRunID
 
-	target, homeErr := s.homeRef(ctx, ref, sourceRun.JobPath)
+	home, homeErr := s.homeRef(ctx, ref, sourceRun.JobPath)
 	if homeErr != nil {
-		return "", "", "", homeErr
+		return "", "", RequestTarget{}, homeErr
 	}
 	cmd := &mitev1.ImperativeCommand{
 		CommandId: "restart-build-" + newRunID,
@@ -194,19 +196,20 @@ func (s *Server) restartRun(ctx context.Context, claims *auth.Claims, runID, sta
 			SourceFiles:       sourceFiles,
 		},
 	}
-	if err := s.publishImperative(ctx, target, cmd); err != nil {
+	if err := s.publishImperative(ctx, home, cmd); err != nil {
 		s.deps.Logger.Error("publish restart", "runId", sourceRun.RunID, "error", err)
-		return "", "", "", &ServiceError{Status: http.StatusInternalServerError, Message: "publish restart build failed"}
+		return "", "", RequestTarget{}, &ServiceError{Status: http.StatusInternalServerError, Message: "publish restart build failed"}
 	}
-	return newRunID, intentKey, target.Cluster, nil
+	return newRunID, intentKey, requestTarget(home.Cluster, ref, sourceRun.JobPath), nil
 }
 
 // RestartRun is the restart_run MCP tool's entry into POST
 // /runs/{run}/restart. It authorizes with the tenant write check on the
 // run's own tenant, exactly as the HTTP path does, and reports no outcome.
-// targetCluster is the cluster of the home member the command reached, for
-// the caller's own activity audit; it is empty whenever serr is set.
-func (s *Server) RestartRun(ctx context.Context, claims *auth.Claims, runID, stage string) (newRunID, intentKey, targetCluster string, serr *ServiceError) {
+// target names the cluster of the home member the command reached and the
+// run's tenant and job path, for the caller's own activity audit; it is
+// zero whenever serr is set.
+func (s *Server) RestartRun(ctx context.Context, claims *auth.Claims, runID, stage string) (newRunID, intentKey string, target RequestTarget, serr *ServiceError) {
 	return s.restartRun(ctx, claims, runID, stage)
 }
 

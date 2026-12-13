@@ -249,12 +249,15 @@ func TestReplayRun_ServiceMatchesTheHTTPPath(t *testing.T) {
 	run := srv.deps.RecordStore.(*fakeRecordReader).runs[scriptRunID]
 	run.Cluster, run.Namespace, run.Cell = "core", "test-ns", "ci"
 	srv.deps.RecordStore.(*fakeRecordReader).runs[scriptRunID] = run
-	runID, intentKey, targetCluster, serr := srv.ReplayRun(context.Background(), testClaims(), scriptRunID, "echo 'edited'")
+	runID, intentKey, target, serr := srv.ReplayRun(context.Background(), testClaims(), scriptRunID, "echo 'edited'")
 	if serr != nil {
 		t.Fatalf("ReplayRun: %v", serr)
 	}
-	if targetCluster != "core" {
-		t.Fatalf("targetCluster = %q, want the home member's cluster core", targetCluster)
+	if target.Cluster != "core" {
+		t.Fatalf("target cluster = %q, want the home member's cluster core", target.Cluster)
+	}
+	if target.ItemPath != run.JobPath {
+		t.Fatalf("target item path = %q, want the run's job path %q", target.ItemPath, run.JobPath)
 	}
 	if intentKey != "replay:"+scriptRunID+":"+runID {
 		t.Fatalf("intentKey = %q, want the replay key of %q", intentKey, runID)

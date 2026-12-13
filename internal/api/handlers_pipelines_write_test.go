@@ -593,19 +593,20 @@ func TestHandleCancelRun_CrossTenantIs403(t *testing.T) {
 }
 
 // TestCancelRun_TheServiceAndTheRouteShareOneAnswer asserts that the MCP
-// entry answers the run's own cluster, and that a failed publish answers
-// the same 500 text on both surfaces.
+// entry answers the run's own cluster and job path, that a controller
+// tenant gets no tenant tag, and that a failed publish answers the same 500
+// text on both surfaces.
 func TestCancelRun_TheServiceAndTheRouteShareOneAnswer(t *testing.T) {
 	reader := newFakeRecordReader()
 	reader.runs["r1"] = recordstore.Run{RunID: "r1", Cluster: "core", Tenant: "test-ns/ci", JobPath: "svc/main", Status: "RUNNING"}
 
 	mt := &fakeTriggerTransport{}
-	cluster, serr := writeTestServer(reader, mt).CancelRun(context.Background(), testClaims(), "r1")
+	target, serr := writeTestServer(reader, mt).CancelRun(context.Background(), testClaims(), "r1")
 	if serr != nil {
 		t.Fatalf("CancelRun: %v", serr)
 	}
-	if cluster != "core" || len(mt.calls()) != 1 {
-		t.Fatalf("cluster = %q, sends = %d, want core and one send", cluster, len(mt.calls()))
+	if target.Cluster != "core" || target.Tenant != "" || target.ItemPath != "svc/main" || len(mt.calls()) != 1 {
+		t.Fatalf("target = %+v, sends = %d, want core, no tenant, svc/main, and one send", target, len(mt.calls()))
 	}
 
 	failing := &fakeTriggerTransport{err: errors.New("no responders")}

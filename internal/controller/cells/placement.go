@@ -268,9 +268,16 @@ type CellClaim struct {
 
 // ActivityEvent is one activity-stream event Place decided to publish. The
 // caller publishes it through its own activity.EventSink.
+//
+// Tenant names the tenant whose folder the event is about. Set it only when
+// the message holds data of that one tenant and of its cell. The caller then
+// sets the event's tenant and its item path to the tenant folder, so only a
+// tenant reader with no job glob reads it. An empty Tenant keeps the event
+// for the readers of global events alone.
 type ActivityEvent struct {
 	Type    string
 	Message string
+	Tenant  string
 }
 
 // Outcome names every write the caller must apply after Place returns, on
@@ -873,6 +880,7 @@ func performMove(ctx context.Context, in Inputs, tenant *v1alpha1.Tenant, status
 	out.ActivityEvents = append(out.ActivityEvents, ActivityEvent{
 		Type:    eventType,
 		Message: fmt.Sprintf("tenant %s placed on cell %s/%s", tenant.Name, newCell.Namespace, newCell.Name),
+		Tenant:  tenant.Name,
 	})
 
 	out.CellPatches = append(out.CellPatches, CellPatch{
@@ -1635,6 +1643,10 @@ func teardown(ctx context.Context, in Inputs, tenant *v1alpha1.Tenant, status *v
 	}
 	status.Pipelines.PurgeAttempts = attempts
 	if attempts >= maxPurgeAttempts {
+		// This event carries no tenant. The operator writes it on the last
+		// teardown tick, so no member of the Tenant remains to read it. On a
+		// member cluster, the clear at the take-over of a new incarnation is
+		// the only fence, and the recorder can store this row after that clear.
 		out.ActivityEvents = append(out.ActivityEvents, ActivityEvent{
 			Type:    "tenant.purge_failed",
 			Message: fmt.Sprintf("cluster %s tenant %s: schedule purge failed %d times; teardown completed anyway", in.ClusterIdentity, tenant.Name, attempts),

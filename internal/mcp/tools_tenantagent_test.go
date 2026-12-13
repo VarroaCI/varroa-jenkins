@@ -287,6 +287,9 @@ func TestOpenIssue_AgentOwnTenantPasses(t *testing.T) {
 	if len(sink.events) != 1 || sink.events[0].Type != "tenant_agent.issue_opened" {
 		t.Fatalf("activity = %+v", sink.events)
 	}
+	if e := sink.events[0]; e.Tenant != "obj" || e.ItemPath != "obj" {
+		t.Fatalf("activity tenant/item path = %q/%q, want the folder of the TenantAgent's tenant", e.Tenant, e.ItemPath)
+	}
 }
 
 // TestOpenIssue_RelayTimeoutAnswersOperatorTimeout checks that a relay timeout
@@ -424,5 +427,41 @@ func TestSendWebhook_Enqueues(t *testing.T) {
 	}
 	if len(sink.events) != 1 || sink.events[0].Type != "tenant_agent.webhook_sent" {
 		t.Fatalf("activity = %+v", sink.events)
+	}
+	if e := sink.events[0]; e.Tenant != "obj" || e.ItemPath != "obj" {
+		t.Fatalf("activity tenant/item path = %q/%q, want the folder of the TenantAgent's tenant", e.Tenant, e.ItemPath)
+	}
+}
+
+// TestPostNote_EventNamesTheResolvedJob asserts a job note's event names the
+// resolved tenant and job path, and that a note on a controller tenant's job
+// names no tenant.
+func TestPostNote_EventNamesTheResolvedJob(t *testing.T) {
+	cases := []struct {
+		name       string
+		ref        api.TenantRef
+		wantTenant string
+		wantPath   string
+	}{
+		{"a pipelines tenant", api.TenantRef{Cluster: "core", Tenant: "obj", TenantName: "obj", Folder: "obj"}, "obj", "obj/build"},
+		{"a controller tenant", api.TenantRef{Cluster: "core", Namespace: "ns-a", Controller: "obj", Tenant: "ns-a/obj", TenantName: "obj"}, "", "build"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newTenantAgentFakes()
+			sink := &recordingSink{}
+			deps := tenantAgentDeps(t, f, sink)
+			deps.TenantResolver = &fakePipelineTenantResolver{refs: []api.TenantRef{tc.ref}}
+			text, failed := callTenantTool(t, deps, agentClaims(), "post_note", map[string]any{"tenant": "obj", "job": "build", "body": "the build failed"})
+			if failed {
+				t.Fatalf("post_note failed: %s", text)
+			}
+			if len(sink.events) != 1 {
+				t.Fatalf("activity = %+v, want one event", sink.events)
+			}
+			if e := sink.events[0]; e.Tenant != tc.wantTenant || e.ItemPath != tc.wantPath {
+				t.Fatalf("activity tenant/item path = %q/%q, want %q/%q", e.Tenant, e.ItemPath, tc.wantTenant, tc.wantPath)
+			}
+		})
 	}
 }

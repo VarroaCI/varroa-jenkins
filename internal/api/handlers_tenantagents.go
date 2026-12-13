@@ -424,7 +424,7 @@ func (s *Server) handleRunTenantAgent(w http.ResponseWriter, r *http.Request) {
 	if body.Run != "" {
 		message += " for run " + body.Run
 	}
-	s.deps.ActivityPublisher.Publish(activity.Event{
+	s.deps.ActivityPublisher.Publish(tenantTag(ref, item).Apply(activity.Event{
 		Timestamp:  time.Now().UTC(),
 		Type:       tenantAgentRunRequested,
 		Source:     "user",
@@ -432,11 +432,10 @@ func (s *Server) handleRunTenantAgent(w http.ResponseWriter, r *http.Request) {
 		Controller: ref.Controller,
 		Namespace:  ta.Namespace,
 		Cluster:    cluster,
-		ItemPath:   item,
 		Reason:     ta.Namespace + "/" + ta.Name,
 		Message:    message,
 		Severity:   "info",
-	})
+	}))
 	s.writeJSON(w, http.StatusAccepted, map[string]string{"state": "requested"})
 }
 
