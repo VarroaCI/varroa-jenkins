@@ -62,6 +62,10 @@ type activityCursor struct {
 // the routine sign-in exclusion when it is set, and the scope, so a cursor
 // minted for one query cannot silently resume a differently filtered or
 // differently scoped one. An unset exclusion adds nothing to the key.
+// Scope.Since stays out of the key: a new Tenant of any name changes it for
+// a reader with a cluster-wide grant. Each page applies the fence of its own
+// request, and the event check authorizes each row, so a cursor that goes on
+// under a newer fence returns no row that the reader may not read.
 // It keeps the caller's Start, never the retention edge. The edge moves on
 // every call, and a key built from it would refuse the next page's cursor.
 func activityFilterKey(q ActivityQuery) string {
@@ -76,6 +80,11 @@ func activityFilterKey(q ActivityQuery) string {
 		start, end, q.Cluster, q.Controller, q.Namespace, q.Source, q.Severity, q.Actor, q.Type,
 		fmt.Sprintf("%v|%v|%v", q.Scope.All, q.Scope.Global, q.Scope.Namespaces),
 	}
+	// A scope with no tenant part adds nothing, so the key of a caller with
+	// no tenant grant stays the same.
+	if q.Scope.AllTenants || len(q.Scope.Tenants) > 0 || len(q.Scope.TenantJobs) > 0 {
+		parts = append(parts, fmt.Sprintf("tenants|%v|%v|%v", q.Scope.AllTenants, q.Scope.Tenants, q.Scope.TenantJobs))
+	}
 	if q.ExcludeRoutineSignIns {
 		parts = append(parts, "excludeRoutineSignIns")
 	}
@@ -86,6 +95,45 @@ func activityFilterKey(q ActivityQuery) string {
 		parts = append(parts, "excludeRoutineEvents")
 	}
 	return strings.Join(parts, "\x1f")
+}
+
+// activityScopeClause returns the SQL form of activity.Scope.Admits for a
+// scope that is not All, with its arguments appended to args. ListActivity
+// and searchActivity both use it, so the two reads admit the same rows.
+//
+// Every tenant arm first applies the shared row rules of the event check: a
+// tenant with no "/", an item path that is the tenant folder or a path in it,
+// and no row older than the Since time of its tenant. Scope.TenantJobs and
+// Scope.Since go in as pairs of arrays of equal length. A TenantJobs pattern
+// never admits the tenant folder itself, which only a grant with no job glob
+// reads. So the row limit counts only rows that the event check can admit.
+func activityScopeClause(scope activity.Scope, args []any) (string, []any) {
+	tenants := scope.Tenants
+	if tenants == nil {
+		tenants = []string{}
+	}
+	jobTenants, jobPatterns := []string{}, []string{}
+	for _, tj := range scope.TenantJobs {
+		for _, pattern := range tj.Patterns {
+			jobTenants = append(jobTenants, tj.Tenant)
+			jobPatterns = append(jobPatterns, pattern)
+		}
+	}
+	sinceTenants := make([]string, 0, len(scope.Since))
+	sinceTimes := make([]time.Time, 0, len(scope.Since))
+	for _, since := range scope.Since {
+		sinceTenants = append(sinceTenants, since.Tenant)
+		sinceTimes = append(sinceTimes, since.At)
+	}
+	args = append(args, scope.Namespaces, scope.Global, tenants, scope.AllTenants, jobTenants, jobPatterns, sinceTenants, sinceTimes)
+	n := len(args)
+	return fmt.Sprintf("(namespace = ANY($%d) OR ($%d AND controller = '') OR ("+
+		"tenant <> '' AND strpos(tenant, '/') = 0"+
+		" AND (item_path = tenant OR left(item_path, length(tenant) + 1) = tenant || '/')"+
+		" AND NOT EXISTS (SELECT 1 FROM unnest($%d::text[], $%d::timestamptz[]) AS s(t, at) WHERE tenant = s.t AND ts < s.at)"+
+		" AND (tenant = ANY($%d::text[]) OR $%d"+
+		" OR (item_path <> tenant AND EXISTS (SELECT 1 FROM unnest($%d::text[], $%d::text[]) AS j(t, re) WHERE tenant = j.t AND item_path ~ j.re)))))",
+		n-7, n-6, n-1, n, n-5, n-4, n-3, n-2), args
 }
 
 func encodeActivityCursor(c activityCursor) string {
@@ -189,9 +237,9 @@ func (r *pgReader) ListActivity(ctx context.Context, q ActivityQuery) (ActivityP
 		clauses = append(clauses, fmt.Sprintf("ts < $%d", len(args)))
 	}
 	if !q.Scope.All {
-		args = append(args, q.Scope.Namespaces, q.Scope.Global)
-		nsIdx, globalIdx := len(args)-1, len(args)
-		clauses = append(clauses, fmt.Sprintf("(namespace = ANY($%d) OR ($%d AND controller = ''))", nsIdx, globalIdx))
+		var clause string
+		clause, args = activityScopeClause(q.Scope, args)
+		clauses = append(clauses, clause)
 	}
 
 	if q.Cursor != "" {

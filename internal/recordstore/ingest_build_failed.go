@@ -34,6 +34,7 @@ func buildFailedEvent(intent *intentRow, payload RunCompletedPayload, env Ingest
 		ItemPath:  intent.jobPath,
 		Result:    result,
 		Message:   fmt.Sprintf("%s failed (%s)", intent.jobPath, result),
+		Tenant:    activity.PipelinesTenant(intent.tenant),
 	}
 	if intent.cell != nil {
 		ev.Controller = *intent.cell

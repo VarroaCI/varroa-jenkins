@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   age,
+  tenantEventHref,
   laneFor,
   eventKey,
   mergeEvents,
@@ -571,5 +572,29 @@ describe("activitySubject", () => {
   it("names no subject when the message already starts with the actor", () => {
     const e = makeEvent({ actor: "local:bob", message: "local:bob signed in" });
     expect(activitySubject(e)).toEqual({ message: "local:bob signed in" });
+  });
+});
+
+describe("tenantEventHref", () => {
+  it("answers undefined for an event with no tenant", () => {
+    expect(tenantEventHref({ itemPath: "payments/app" })).toBeUndefined();
+  });
+
+  it("links a job of the tenant folder to its job page", () => {
+    expect(tenantEventHref({ tenant: "payments", itemPath: "payments/release/app" })).toBe(
+      "/pipelines/payments/payments%2Frelease%2Fapp",
+    );
+  });
+
+  it("links the tenant folder itself to the tenant home", () => {
+    expect(tenantEventHref({ tenant: "payments", itemPath: "payments" })).toBe("/pipelines/payments");
+  });
+
+  it("links an event with no item path to the tenant home", () => {
+    expect(tenantEventHref({ tenant: "payments" })).toBe("/pipelines/payments");
+  });
+
+  it("links an item path outside the tenant folder to the tenant home", () => {
+    expect(tenantEventHref({ tenant: "payments", itemPath: "billing/app" })).toBe("/pipelines/payments");
   });
 });

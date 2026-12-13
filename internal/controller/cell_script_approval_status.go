@@ -158,6 +158,7 @@ func refusalEvents(cr *v1alpha1.Controller, now []v1alpha1.CellPendingSignature,
 				BuildNumber: req.BuildNumber,
 				Reason:      reason,
 				Message:     req.JobPath + " used a refused script signature in cell " + cr.Name,
+				Tenant:      activity.PipelinesTenant(req.Tenant),
 			})
 		}
 	}

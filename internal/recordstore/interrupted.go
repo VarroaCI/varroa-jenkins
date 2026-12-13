@@ -533,6 +533,7 @@ func markInterruptedTx(ctx context.Context, tx pgx.Tx, run runInterruptCandidate
 		ItemPath:    run.jobPath,
 		BuildNumber: derefInt64(run.buildNumber),
 		Result:      "INTERRUPTED",
+		Tenant:      activity.PipelinesTenant(run.tenant),
 	}
 	if err := insertActivityForPublish(ctx, tx, event, out); err != nil {
 		return false, fmt.Errorf("insert interrupted activity row: %w", err)

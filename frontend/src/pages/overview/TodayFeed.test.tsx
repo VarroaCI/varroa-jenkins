@@ -160,6 +160,33 @@ describe("TodayFeed", () => {
     expect(screen.getByText("ledger-ctrl went to sleep")).toBeInTheDocument();
   });
 
+  it("opens the tenant job page of an event with a tenant and a job path", async () => {
+    mocks.listActivity.mockResolvedValue(activityPage({
+      items: [createActivityEvent({ type: "command.failed", controller: "cell-1", namespace: "cells", tenant: "payments", itemPath: "payments/app", message: "trigger_build of payments/app failed" })],
+    }));
+    renderFeed();
+    const open = await screen.findByRole("link", { name: "Open" });
+    expect(open).toHaveAttribute("href", "/pipelines/payments/payments%2Fapp");
+  });
+
+  it("opens the tenant home of an event with a tenant and no job path", async () => {
+    mocks.listActivity.mockResolvedValue(activityPage({
+      items: [createActivityEvent({ type: "tenant.placement_moved", controller: "cell-2", namespace: "cells", tenant: "payments", itemPath: "payments", message: "tenant payments moved" })],
+    }));
+    renderFeed();
+    const open = await screen.findByRole("link", { name: "Open" });
+    expect(open).toHaveAttribute("href", "/pipelines/payments");
+  });
+
+  it("keeps the controller activity link for a repeated event with no tenant", async () => {
+    const event = createActivityEvent({ type: "disconnected", controller: "cell-1", namespace: "cells", cluster: "core", message: "mite disconnected" });
+    mocks.listActivity.mockResolvedValue(activityPage({ items: [event, { ...event, timestamp: new Date(Date.now() - 1000).toISOString() }] }));
+    renderFeed();
+    const show = await screen.findByRole("link", { name: "Show" });
+    expect(show.getAttribute("href")).toMatch(/^\/activity\?cluster=core&controller=cells%2Fcell-1&/);
+    expect(screen.queryByRole("link", { name: "Open" })).toBeNull();
+  });
+
   it("says nothing ran today", async () => {
     renderFeed();
     expect(await screen.findByText("No runs or changes since midnight.")).toBeInTheDocument();

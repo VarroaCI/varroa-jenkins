@@ -414,3 +414,36 @@ describe("ActivityTimeline", () => {
     expect(icon?.textContent).not.toBe("·");
   });
 });
+
+describe("ActivityTimeline tenant links", () => {
+  it("links an event with a tenant and a job path to the tenant job page", async () => {
+    mockBffFetch.mockResolvedValue({
+      items: [createEvent({ source: "operator", type: "command.failed", namespace: "cells", controller: "cell-1", cluster: "core", tenant: "payments", itemPath: "payments/app", message: "trigger_build of payments/app failed" })],
+    });
+    renderTimeline();
+
+    const link = await screen.findByRole("link", { name: "payments" });
+    expect(link).toHaveAttribute("href", "/pipelines/payments/payments%2Fapp");
+    expect(screen.queryByRole("link", { name: "cell-1" })).toBeNull();
+  });
+
+  it("links an event with a tenant and no job path to the tenant home", async () => {
+    mockBffFetch.mockResolvedValue({
+      items: [createEvent({ source: "operator", type: "tenant.placement_moved", namespace: "cells", controller: "cell-2", cluster: "core", tenant: "payments", itemPath: "payments", message: "tenant payments moved from cell cell-1 to cell cell-2" })],
+    });
+    renderTimeline();
+
+    const link = await screen.findByRole("link", { name: "payments" });
+    expect(link).toHaveAttribute("href", "/pipelines/payments");
+  });
+
+  it("keeps the controller link for an event with no tenant", async () => {
+    mockBffFetch.mockResolvedValue({
+      items: [createEvent({ source: "mite", type: "connected", namespace: "cells", controller: "cell-1", cluster: "core", message: "mite connected" })],
+    });
+    renderTimeline();
+
+    const link = await screen.findByRole("link", { name: "cell-1" });
+    expect(link).toHaveAttribute("href", "/controllers/core/cells/cell-1");
+  });
+});

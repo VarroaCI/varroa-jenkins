@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/varroaci/varroa-jenkins/internal/rbac"
 )
 
 // Event represents a single activity feed entry.
@@ -31,6 +33,26 @@ type Event struct {
 	// operator sets it on each row of a pod delete that it makes. The record
 	// store matches it with the owning instance of an interrupted run.
 	Instance string `json:"instance,omitempty"`
+	// Tenant names the pipelines tenant that the event is about. A producer
+	// sets it only when the whole event holds data of that one tenant and of
+	// its cell, and when ItemPath is a path in the tenant folder. A reader of
+	// that path in the tenant then reads the event. Leave it empty for an
+	// event of a cell that names no tenant or more than one tenant. Set it
+	// through PipelinesTenant.
+	Tenant string `json:"tenant,omitempty"`
+}
+
+// PipelinesTenant returns v when v names a pipelines tenant, and "" for
+// every other value. A stored tenant value of "<namespace>/<controller>"
+// names one controller, not a pipelines tenant, so it returns "". A
+// producer passes its authoritative tenant value through this function
+// before it sets Event.Tenant.
+func PipelinesTenant(v string) string {
+	parsed, err := rbac.ParseTenant(v)
+	if err != nil || parsed.Kind != rbac.TenantTenant {
+		return ""
+	}
+	return v
 }
 
 var errorSeverityTokens = []string{"failed", "failure", "error", "denied", "unhealthy", "disconnected"}

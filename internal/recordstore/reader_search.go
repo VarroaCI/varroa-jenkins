@@ -244,9 +244,7 @@ func (r *pgReader) searchActivity(ctx context.Context, tsquery string, scope act
 	if scope.All {
 		clause = "TRUE"
 	} else {
-		args = append(args, scope.Namespaces, scope.Global)
-		nsIdx, globalIdx := len(args)-1, len(args)
-		clause = fmt.Sprintf("(namespace = ANY($%d) OR ($%d AND controller = ''))", nsIdx, globalIdx)
+		clause, args = activityScopeClause(scope, args)
 	}
 	if namespace != "" {
 		args = append(args, namespace)

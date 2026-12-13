@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -724,6 +725,27 @@ func (r *Resolver) effectiveTenantTenantGrants(subjectKeys []string, tenant stri
 	}
 
 	return grants
+}
+
+// TenantCreatedAt returns the creation time of the Tenant object named
+// tenantName. The bool is false when the resolver has no tenantLister, when
+// no Tenant of that name exists, or when the object has no creation time. A
+// new Tenant object of a reused name has a later creation time, so the
+// activity read uses it to keep a reader of the new object from the events of
+// the object before it.
+func (r *Resolver) TenantCreatedAt(tenantName string) (time.Time, bool) {
+	if r.tenantLister == nil {
+		return time.Time{}, false
+	}
+	obj, err := r.tenantLister.Get(tenantName)
+	if err != nil {
+		return time.Time{}, false
+	}
+	tenant, ok := obj.(*v1alpha1.Tenant)
+	if !ok || tenant.CreationTimestamp.IsZero() {
+		return time.Time{}, false
+	}
+	return tenant.CreationTimestamp.Time, true
 }
 
 // tenantMembershipGrant resolves path 1: the caller matches the Tenant's

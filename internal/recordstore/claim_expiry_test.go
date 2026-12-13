@@ -108,6 +108,7 @@ func TestExpireUnclaimedRunsMarksAnAgedQueuedRun(t *testing.T) {
 	if activityRows != 1 {
 		t.Fatalf("build.claim_expired activity rows = %d, want 1", activityRows)
 	}
+	assertActivityTenant(t, db, "build.claim_expired", testTenant)
 
 	if sent.count() != 1 {
 		t.Fatalf("notifications = %d, want 1", sent.count())

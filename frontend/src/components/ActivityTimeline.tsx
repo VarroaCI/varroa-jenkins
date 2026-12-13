@@ -10,6 +10,7 @@ import {
   type Lane,
   type RenderRow,
   laneFor,
+  tenantEventHref,
   groupEvents,
   resultMeta,
   passesLane,
@@ -23,6 +24,48 @@ import {
 } from "./activityTimeline.util";
 import type { ActivityEvent } from "../types";
 import styles from "./ActivityTimeline.module.css";
+
+/**
+ * EventSubject renders the lead of one event row. An event with a tenant links
+ * to its tenant page (tenantEventHref), because a tenant reader cannot open the
+ * cell controller. Any other event with a controller links to the controller.
+ */
+function EventSubject({ event, coreName }: { event: ActivityEvent; coreName?: string }) {
+  const clusterBadge =
+    event.cluster && coreName && event.cluster !== coreName ? (
+      <span className={styles.clusterBadge}>{event.cluster}</span>
+    ) : null;
+  const tenantHref = tenantEventHref(event);
+  if (tenantHref) {
+    return (
+      <>
+        <Link to={tenantHref} className={styles.controllerLink}>
+          {event.tenant}
+        </Link>
+        {clusterBadge}
+        {" · "}
+      </>
+    );
+  }
+  if (!event.controller) return null;
+  return (
+    <>
+      {event.cluster ? (
+        <Link
+          to={controllerRoute(event.cluster, event.namespace ?? "", event.controller)}
+          className={styles.controllerLink}
+        >
+          {event.controller}
+        </Link>
+      ) : (
+        <span className={styles.controllerLink}>{event.controller}</span>
+      )}
+      {event.namespace && <span className={styles.namespace}>/{event.namespace}</span>}
+      {clusterBadge}
+      {" · "}
+    </>
+  );
+}
 
 /**
  * streamLabel names the stream state. A paused view that has lost its stream
@@ -198,27 +241,7 @@ export default function ActivityTimeline({ feed }: ActivityTimelineProps) {
             )}
           </div>
           <div className={styles.eventMessage}>
-            {event.controller ? (
-              <>
-                {event.cluster ? (
-                  <Link
-                    to={controllerRoute(event.cluster, event.namespace ?? "", event.controller)}
-                    className={styles.controllerLink}
-                  >
-                    {event.controller}
-                  </Link>
-                ) : (
-                  <span className={styles.controllerLink}>{event.controller}</span>
-                )}
-                {event.namespace && (
-                  <span className={styles.namespace}>/{event.namespace}</span>
-                )}
-                {event.cluster && core && event.cluster !== core.name && (
-                  <span className={styles.clusterBadge}>{event.cluster}</span>
-                )}
-                {" · "}
-              </>
-            ) : null}
+            <EventSubject event={event} coreName={core?.name} />
             {event.message}
           </div>
         </div>
@@ -263,27 +286,7 @@ export default function ActivityTimeline({ feed }: ActivityTimelineProps) {
             )}
           </div>
           <div className={styles.eventMessage}>
-            {event.controller ? (
-              <>
-                {event.cluster ? (
-                  <Link
-                    to={controllerRoute(event.cluster, event.namespace ?? "", event.controller)}
-                    className={styles.controllerLink}
-                  >
-                    {event.controller}
-                  </Link>
-                ) : (
-                  <span className={styles.controllerLink}>{event.controller}</span>
-                )}
-                {event.namespace && (
-                  <span className={styles.namespace}>/{event.namespace}</span>
-                )}
-                {event.cluster && core && event.cluster !== core.name && (
-                  <span className={styles.clusterBadge}>{event.cluster}</span>
-                )}
-                {" · "}
-              </>
-            ) : null}
+            <EventSubject event={event} coreName={core?.name} />
             {event.message}
             {event.url && (
               <a

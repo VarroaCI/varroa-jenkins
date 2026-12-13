@@ -2565,7 +2565,7 @@ func runSearchDescription(run recordstore.RunSearchResult) string {
 // perms.Global.
 func (s *Server) searchRecords(ctx context.Context, claims *auth.Claims, q, namespace string) []SearchResult {
 	perms := s.deps.Authorizer.EffectivePermissions(claims)
-	scope := activity.ScopeFromPermissions(perms, s.deps.Authorizer.CanReadGlobalActivity(claims))
+	scope := s.deps.Authorizer.ActivityScope(claims)
 	query := recordstore.SearchQuery{
 		Query:            q,
 		Scope:            scope,
@@ -2741,7 +2741,7 @@ func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	claims := auth.ClaimsFromContext(r.Context())
-	query.Scope = activity.ScopeFromPermissions(s.deps.Authorizer.EffectivePermissions(claims), s.deps.Authorizer.CanReadGlobalActivity(claims))
+	query.Scope = s.deps.Authorizer.ActivityScope(claims)
 	query.Authorize = func(e activity.Event) bool {
 		return s.deps.Authorizer.CanReadActivityEvent(claims, e, s.deps.ActivityLocalCluster())
 	}

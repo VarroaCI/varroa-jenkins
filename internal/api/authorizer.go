@@ -1,6 +1,8 @@
 package api
 
 import (
+	"slices"
+
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	"github.com/varroaci/varroa-jenkins/internal/rbac"
@@ -533,11 +535,16 @@ func (a *Authorizer) CanReadGlobalActivity(claims *auth.Claims) bool {
 }
 
 // CanReadActivityEvent reports whether the caller may see a single activity
-// event. A controller event gates on CanReadController. Only an event of
-// localCluster, or an event with no cluster, reads the BFF informer labels.
-// An event of another cluster has no labels, so a selector binding never
-// admits it. A global event gates on CanReadGlobalActivity.
+// event. An event with a tenant is readable through canReadTenantEvent, in
+// addition to the two rules below. A controller event gates on
+// CanReadController. Only an event of localCluster, or an event with no
+// cluster, reads the BFF informer labels. An event of another cluster has no
+// labels, so a selector binding never admits it. A global event gates on
+// CanReadGlobalActivity.
 func (a *Authorizer) CanReadActivityEvent(claims *auth.Claims, e activity.Event, localCluster string) bool {
+	if a.canReadTenantEvent(claims, e) {
+		return true
+	}
 	if e.Controller == "" {
 		return a.CanReadGlobalActivity(claims)
 	}
@@ -546,6 +553,117 @@ func (a *Authorizer) CanReadActivityEvent(claims *auth.Claims, e activity.Event,
 		target = a.LocalTarget(e.Namespace, e.Controller)
 	}
 	return a.CanReadController(claims, target)
+}
+
+// canReadTenantEvent reports whether a tenant grant admits e. It applies the
+// run read rule (CanReadRun) to the event's tenant and item path, so the
+// event is readable exactly where a run of that tenant and job is readable.
+// The tenant must name a pipelines tenant, and the item path must be in the
+// tenant folder: a cross-tenant item path denies. An event with no item
+// path denies. The cluster of the event is not read, as the run read rule
+// does not read it.
+//
+// An item path equal to the tenant folder names the whole tenant, such as
+// a placement move. Such an event needs one pipelines read grant with no
+// job glob. A glob such as "*" or "**" matches the empty folder-relative
+// path, so the run read rule alone would admit a narrowed grant.
+//
+// The grants name the tenant only, and a deleted Tenant can come back as a
+// new object of the same name with other members. So an event from before
+// the fence instant of the present Tenant object (activity.TenantFence, the
+// end of its creation second) denies, whatever the grant. The check reads the
+// informer, so it holds on the live stream too, and it needs no write in the
+// record store.
+//
+// The grant decision must run before the fence lookup. The informer store
+// never goes back to an older object of a key, so a grant read from a new
+// Tenant object then always meets the fence of that object or a newer one.
+func (a *Authorizer) canReadTenantEvent(claims *auth.Claims, e activity.Event) bool {
+	if e.Tenant == "" || e.ItemPath == "" || activity.PipelinesTenant(e.Tenant) == "" {
+		return false
+	}
+	if a == nil || a.resolver == nil {
+		return false
+	}
+	if !a.tenantEventGranted(claims, e) {
+		return false
+	}
+	if created, ok := a.resolver.TenantCreatedAt(e.Tenant); ok && e.Timestamp.Before(activity.TenantFence(created)) {
+		return false
+	}
+	return true
+}
+
+// tenantEventGranted reports whether one grant of the caller on the event's
+// tenant reads the event's item path. The tenant folder itself needs a
+// pipelines read grant with no job glob. Any other path takes the run read
+// rule.
+func (a *Authorizer) tenantEventGranted(claims *auth.Claims, e activity.Event) bool {
+	if e.ItemPath != e.Tenant {
+		return a.CanReadRun(claims, RunTenantRow{Tenant: e.Tenant, JobPath: e.ItemPath})
+	}
+	grants, ok := a.tenantGrants(claims, e.Tenant, e.Tenant)
+	if !ok {
+		return false
+	}
+	for _, g := range grants {
+		if g.Globs == nil && hasVerb(g.Capabilities, "pipelines", "read") {
+			return true
+		}
+	}
+	return false
+}
+
+// ActivityScope returns the SQL read scope of the caller's activity reads.
+// It starts from activity.ScopeFromPermissions and moves each tenant whose
+// read grants all carry job globs into Scope.TenantJobs, with the job-path
+// patterns of PipelineReadJobPatterns. It adds Scope.Since, the fence instant
+// (activity.TenantFence) of the present Tenant object of each tenant in the
+// scope (every local Tenant for AllTenants). The tenant arms of the SQL then admit only rows
+// that CanReadActivityEvent can admit, so the row limit of a read never fills
+// with rows that the check refuses. A tenant with no read grant leaves the
+// scope. CanReadActivityEvent stays authoritative on every row.
+//
+// The scope is canonical: tenants are sorted, and the patterns of each
+// tenant are sorted and hold each value once. The cursor key is derived from
+// the scope, and the resolver returns grants in no fixed order.
+func (a *Authorizer) ActivityScope(claims *auth.Claims) activity.Scope {
+	perms := a.EffectivePermissions(claims)
+	scope := activity.ScopeFromPermissions(perms, a.CanReadGlobalActivity(claims))
+	if scope.All {
+		return scope
+	}
+	var names []string
+	if scope.AllTenants {
+		for _, t := range perms.Tenants {
+			names = append(names, t.Tenant)
+		}
+	} else {
+		var whole []string
+		var narrowed []activity.TenantJobs
+		for _, tenant := range scope.Tenants {
+			patterns, ok := a.PipelineReadJobPatterns(claims, TenantRef{Tenant: tenant, Folder: tenant})
+			switch {
+			case !ok:
+				continue
+			case patterns == nil:
+				whole = append(whole, tenant)
+			default:
+				slices.Sort(patterns)
+				narrowed = append(narrowed, activity.TenantJobs{Tenant: tenant, Patterns: slices.Compact(patterns)})
+			}
+			names = append(names, tenant)
+		}
+		scope.Tenants = whole
+		scope.TenantJobs = narrowed
+	}
+	slices.Sort(names)
+	for _, name := range slices.Compact(names) {
+		if created, ok := a.resolver.TenantCreatedAt(name); ok {
+			scope.Since = append(scope.Since, activity.TenantSince{Tenant: name, At: activity.TenantFence(created)})
+		}
+	}
+	return scope
 }
 
 // EffectivePermissions returns the caller's scope-partitioned capabilities for

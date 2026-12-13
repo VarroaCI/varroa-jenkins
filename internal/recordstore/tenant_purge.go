@@ -232,7 +232,37 @@ func purgeTornDownTenant(ctx context.Context, logger *slog.Logger, pool *pgxpool
 			return err
 		}
 	}
+	if req.TenantDeleted {
+		if err := untagTenantActivity(ctx, tx, req.Cluster, req.Tenant); err != nil {
+			return err
+		}
+	}
 	return tx.Commit(ctx)
+}
+
+// untagTenantActivity clears the tenant of each activity row that names the
+// tenant on the cluster, in the column and in the payload. The teardown of a
+// deleted Tenant and the take-over by a new incarnation call it. A cleared
+// row keeps its controller and global rules.
+//
+// The BFF keeps a reader of a new local Tenant object from older events by
+// the creation time of that object. It holds no object of a Tenant that a
+// member cluster places, so for such a tenant these two clears are the only
+// fence: the teardown clear when the purge reaches the recorder, and the
+// take-over clear at the first announce of the new object.
+//
+// An event about a run of the deleted Tenant can still be written after this
+// call, for example the interrupted mark of a run that the teardown left. It
+// names a run that a reader of the new Tenant can already read by its run id.
+func untagTenantActivity(ctx context.Context, tx pgx.Tx, cluster, tenant string) error {
+	if _, err := tx.Exec(ctx, `
+		UPDATE varroa.activity
+		SET tenant = '', payload = payload - 'tenant'
+		WHERE cluster = $1 AND tenant = $2
+	`, cluster, tenant); err != nil {
+		return fmt.Errorf("clear the activity tenant of the previous tenant: %w", err)
+	}
+	return nil
 }
 
 // purgeIdentity is the identity part of a tenant_placements row that a

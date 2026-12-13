@@ -128,7 +128,7 @@ func runNoteDismissEvent(run recordstore.Run, restore bool) activity.Event {
 	label := run.JobPath
 	e := activity.Event{
 		Type: NoteDismissedType, Cluster: run.Cluster, Namespace: run.Namespace,
-		Controller: run.Cell, ItemPath: run.JobPath,
+		Controller: run.Cell, ItemPath: run.JobPath, Tenant: activity.PipelinesTenant(run.Tenant),
 	}
 	if run.BuildNumber != nil {
 		e.BuildNumber = *run.BuildNumber

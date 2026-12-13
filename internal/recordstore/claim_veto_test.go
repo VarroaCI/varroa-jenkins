@@ -200,6 +200,7 @@ func TestVetoMarksAnAcceptedRun(t *testing.T) {
 	if n := vetoActivityCount(t, db); n != 1 {
 		t.Fatalf("build.claim_vetoed rows = %d, want 1", n)
 	}
+	assertActivityTenant(t, db, "build.claim_vetoed", testTenant)
 	if sent.count() != 1 {
 		t.Fatalf("notifications = %d, want 1", sent.count())
 	}

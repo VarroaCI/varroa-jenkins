@@ -30,7 +30,7 @@ func TestPendingSignatures_PublishesNewPairOnce(t *testing.T) {
 	if e.Type != "cell.signature_refused" || e.Source != "operator" || e.Severity != "warning" {
 		t.Errorf("event = %+v", e)
 	}
-	if e.Namespace != "ns-cells" || e.Controller != "cell-a" || e.ItemPath != "team-a/build" || e.BuildNumber != 7 {
+	if e.Namespace != "ns-cells" || e.Controller != "cell-a" || e.ItemPath != "team-a/build" || e.BuildNumber != 7 || e.Tenant != "team-a" {
 		t.Errorf("event routing = %+v", e)
 	}
 

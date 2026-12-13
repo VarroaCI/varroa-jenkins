@@ -363,3 +363,26 @@ func TestSearchRecordsExpressionIndexesAreUsed(t *testing.T) {
 		WHERE search_tsv @@ to_tsquery('simple', 'idxcheck')
 	`)
 }
+
+// TestSearchRecords_ActivityTenantScope asserts the activity search kind
+// admits the rows of a listed tenant and no cell row that names no tenant,
+// through the same clause that ListActivity uses.
+func TestSearchRecords_ActivityTenantScope(t *testing.T) {
+	t.Parallel()
+
+	base := time.Now().UTC().Truncate(time.Second)
+	pool := seedActivityEvents(t, []activity.Event{
+		{Timestamp: base, Cluster: searchTestCluster, Namespace: "cells", Controller: "cell-1", Source: "recorder", Type: "build.failed", Tenant: "payments", ItemPath: "payments/app", Message: "tenantcheck own"},
+		{Timestamp: base.Add(time.Second), Cluster: searchTestCluster, Namespace: "cells", Controller: "cell-1", Source: "recorder", Type: "build.failed", Tenant: "billing", ItemPath: "billing/app", Message: "tenantcheck other"},
+		{Timestamp: base.Add(2 * time.Second), Cluster: searchTestCluster, Namespace: "cells", Controller: "cell-1", Source: "mite", Type: "connected", Message: "tenantcheck cell"},
+	})
+	r := NewReader(pool)
+
+	got, err := r.SearchRecords(context.Background(), SearchQuery{Query: "tenantcheck", Scope: activity.Scope{Tenants: []string{"payments"}}})
+	if err != nil {
+		t.Fatalf("SearchRecords: %v", err)
+	}
+	if len(got.Activity) != 1 || got.Activity[0].Message != "tenantcheck own" {
+		t.Fatalf("activity = %+v, want only the payments row", got.Activity)
+	}
+}

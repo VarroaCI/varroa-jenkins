@@ -350,6 +350,15 @@ func handleTenantSyncAnnounce(ctx context.Context, conn *bus.Conn, activityPub *
 		if err := deleteTenantJobSchedules(ctx, tx, req.Cluster, req.Tenant); err != nil {
 			return TenantSyncResponse{}, err
 		}
+		// A take-over also ends the tenant read of the previous tenant's
+		// activity. The BFF time fence needs a local Tenant object, which a
+		// member-placed tenant does not have. A teardown purge clears the
+		// rows too, but two teardown paths send no purge.
+		if takeOver {
+			if err := untagTenantActivity(ctx, tx, req.Cluster, req.Tenant); err != nil {
+				return TenantSyncResponse{}, err
+			}
+		}
 		// The branch inventory follows the same rule. Left in place, the
 		// rehome step would adopt the previous tenant's projects.
 		if _, err := tx.Exec(ctx, `

@@ -180,6 +180,7 @@ func writeBackstopActivity(ctx context.Context, pool *pgxpool.Pool, activityPub 
 		Message:    backstopActivityMessage(c),
 		Reason:     occurrenceMinuteKey(c.occurrence),
 		ItemPath:   c.jobPath,
+		Tenant:     activity.PipelinesTenant(c.tenant),
 	}
 	tx, err := pool.Begin(ctx)
 	if err != nil {

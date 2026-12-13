@@ -140,6 +140,21 @@ export function repeatKey(e: ActivityEvent): string {
 }
 
 /**
+ * tenantEventHref answers the dashboard page of an event that carries a
+ * tenant. A tenant reader cannot open the cell controller, so the event links
+ * to the tenant instead: to the job page when the item path is a job in the
+ * tenant folder, and to the tenant home otherwise. It answers undefined for an
+ * event with no tenant, which keeps its controller link.
+ */
+export function tenantEventHref(e: Pick<ActivityEvent, "tenant" | "itemPath">): string | undefined {
+  if (!e.tenant) return undefined;
+  const home = `/pipelines/${encodeURIComponent(e.tenant)}`;
+  const path = e.itemPath ?? "";
+  if (!path.startsWith(`${e.tenant}/`)) return home;
+  return `${home}/${encodeURIComponent(path)}`;
+}
+
+/**
  * activitySubject answers the bold lead of an activity row. A controller
  * leads; otherwise the actor leads, unless the message already starts with it.
  */

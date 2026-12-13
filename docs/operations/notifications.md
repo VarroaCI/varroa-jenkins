@@ -32,7 +32,7 @@ spec:
 
 | Field | Meaning |
 |---|---|
-| `url` | The receiver endpoint. It starts with `https://` or `http://`. Use `https://` for a receiver outside the cluster. |
+| `url` | The receiver endpoint. It starts with `https://` or `http://`. Use `https://` for a receiver outside the cluster. Each reader of the tenant can read this value. Do not put a credential in it. |
 | `secretRef.name` | The name of a Secret in the tenant's agent namespace. |
 | `secretRef.key` | The data key that holds the signing key. The default is `hmac-key`. |
 
@@ -166,8 +166,11 @@ The record store makes up to six attempts. It waits between attempts:
 After the sixth failed attempt, the delivery state becomes `failed`. The
 record store then writes one activity event with type
 `tenant.webhook_failed` and severity `error`. The event names the tenant,
-the run, the delivery identifier, and the last error. The record store publishes
-it after the write, so it appears in the live activity feed at once.
+the run, the delivery identifier, and the HTTP status of the last attempt, or
+`no HTTP response`. A reader of the tenant job reads the event, so it never
+holds the receiver answer or the transport error. The delivery row keeps the
+last error. The record store publishes the event after the write, so it
+appears in the live activity feed at once.
 
 Delivery is at least once. A receiver can get the same delivery more than
 once, for example after a timeout that hides a success. Use

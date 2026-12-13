@@ -174,6 +174,7 @@ func TestFireOnePublishesWakeThenRetryAndWritesActivity(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("activity rows = %d, want 1", count)
 	}
+	assertActivityTenant(t, db, "build.scheduled.backstop", testTenant)
 
 	if got := metricValue(t, reader, "recorder_cron_fired_total"); got != 1 {
 		t.Fatalf("recorder_cron_fired_total = %d, want 1", got)
