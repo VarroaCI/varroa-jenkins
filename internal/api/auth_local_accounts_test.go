@@ -16,6 +16,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
@@ -24,7 +25,8 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/signing"
 )
 
-// localUserStore is an in-memory user store for the local provider.
+// localUserStore is an in-memory user store and Directory for the local
+// provider. Both views read the same maps.
 type localUserStore struct {
 	users  map[string]*v1alpha1.User
 	groups []*v1alpha1.Group
@@ -46,10 +48,29 @@ func (s *localUserStore) MutateUserCRD(_ context.Context, _, _ string, _ func(*v
 	return false, nil
 }
 
+// User implements local.Directory.
+func (s *localUserStore) User(name string) (*v1alpha1.User, error) {
+	return s.users[name], nil
+}
+
+// GroupsOf implements local.Directory.
+func (s *localUserStore) GroupsOf(member string) ([]string, error) {
+	var out []string
+	for _, g := range s.groups {
+		for _, m := range g.Spec.Members {
+			if m == member {
+				out = append(out, g.Name)
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
 func (s *localUserStore) add(name, password string, purpose v1alpha1.UserPurpose) {
 	hash, _ := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
 	s.users[name] = &v1alpha1.User{
-		ObjectMeta: metav1.ObjectMeta{Name: name},
+		ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID("uid-" + name)},
 		Spec:       v1alpha1.UserSpec{Purpose: purpose},
 		Status:     v1alpha1.UserStatus{Credentials: &v1alpha1.UserCredentials{PasswordHash: string(hash)}},
 	}
@@ -63,7 +84,7 @@ func besideOIDCServer(t *testing.T) (*Server, *localUserStore, *recordingActivit
 		t.Fatal(err)
 	}
 	store := &localUserStore{users: map[string]*v1alpha1.User{}}
-	lp := local.New(signer, store, "varroa-system", "https://varroa.example.com", "varroa", time.Hour, "")
+	lp := local.New(signer, store, store, "varroa-system", "https://varroa.example.com", "varroa", time.Hour, "")
 	lp.SetBesideOIDC(true)
 	sink := &recordingActivitySink{}
 	deps := &Dependencies{
@@ -187,7 +208,7 @@ func TestHandleLogin_LocalOnly_NoAuditEvent(t *testing.T) {
 	}
 	store := &localUserStore{users: map[string]*v1alpha1.User{}}
 	store.add("alice", "correct-horse", "")
-	lp := local.New(signer, store, "varroa-system", "https://varroa.example.com", "varroa", time.Hour, "")
+	lp := local.New(signer, store, store, "varroa-system", "https://varroa.example.com", "varroa", time.Hour, "")
 	sink := &recordingActivitySink{}
 	s := NewServer(&Dependencies{
 		Auth: lp, Local: lp, ActivityPublisher: sink, Logger: testLoggerOIDC(t),
@@ -464,5 +485,96 @@ func TestUpdateUser_BesideOIDC_KeepsPurposeWhenOmitted(t *testing.T) {
 	}
 	if u.Spec.Purpose != v1alpha1.UserPurposeBreakGlass || u.Spec.Email != "r@example.com" {
 		t.Errorf("user spec = %+v, want purpose kept and email set", u.Spec)
+	}
+}
+
+// meThroughMiddleware sends GET /api/v1/me with the session cookie through
+// the auth middleware, as the BFF serves it.
+func meThroughMiddleware(t *testing.T, s *Server, p auth.Provider, token string) (int, meResponse) {
+	t.Helper()
+	h := auth.AuthMiddleware(p, nil, nil, nil, nil, http.HandlerFunc(s.HandleMe), testLoggerOIDC(t))
+	r := httptest.NewRequest(http.MethodGet, "/api/v1/me", nil)
+	r.AddCookie(&http.Cookie{Name: "varroa_token", Value: token})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	var got meResponse
+	if w.Code == http.StatusOK {
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return w.Code, got
+}
+
+func loginToken(t *testing.T, s *Server, user, pass string) string {
+	t.Helper()
+	w := postLogin(s, user, pass)
+	if w.Code != http.StatusOK {
+		t.Fatalf("login %s: status %d: %s", user, w.Code, w.Body.String())
+	}
+	for _, c := range w.Result().Cookies() {
+		if c.Name == "varroa_token" {
+			return c.Value
+		}
+	}
+	t.Fatal("login set no varroa_token cookie")
+	return ""
+}
+
+// TestLocalSession_DemoteAndDeleteTakeEffect pins that a signed-in local
+// session reads its groups and its account again on each request.
+func TestLocalSession_DemoteAndDeleteTakeEffect(t *testing.T) {
+	signer, err := signing.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &localUserStore{users: map[string]*v1alpha1.User{}}
+	store.add("alex", "correct-horse", "")
+	admins := &v1alpha1.Group{ObjectMeta: metav1.ObjectMeta{Name: "varroa-admins"}, Spec: v1alpha1.GroupSpec{Members: []string{"alex"}}}
+	store.groups = []*v1alpha1.Group{admins}
+	lp := local.New(signer, store, store, "varroa-system", "https://varroa.example.com", "varroa", time.Hour, "")
+	s := NewServer(&Dependencies{
+		Auth: lp, Local: lp, ActivityPublisher: &recordingActivitySink{}, Logger: testLoggerOIDC(t),
+		IdentityConfig: IdentityConfig{Mode: "local"},
+	})
+	token := loginToken(t, s, "alex", "correct-horse")
+
+	code, me := meThroughMiddleware(t, s, lp, token)
+	if code != http.StatusOK || len(me.Groups) != 1 || me.Groups[0] != "varroa-admins" {
+		t.Fatalf("signed in: status %d, groups %v; want 200 [varroa-admins]", code, me.Groups)
+	}
+
+	admins.Spec.Members = nil
+	code, me = meThroughMiddleware(t, s, lp, token)
+	if code != http.StatusOK || len(me.Groups) != 0 {
+		t.Fatalf("after demote: status %d, groups %v; want 200 and no groups", code, me.Groups)
+	}
+
+	delete(store.users, "alex")
+	if code, _ := meThroughMiddleware(t, s, lp, token); code != http.StatusUnauthorized {
+		t.Fatalf("after delete: status %d, want 401", code)
+	}
+
+	// A new account with the same name has a new UID. The old session stays refused.
+	store.add("alex", "other-pass", "")
+	store.users["alex"].UID = "uid-alex-2"
+	if code, _ := meThroughMiddleware(t, s, lp, token); code != http.StatusUnauthorized {
+		t.Fatalf("after re-create: status %d, want 401", code)
+	}
+}
+
+// TestLocalSession_BesideOIDC_DeleteTakesEffect pins the same check for a
+// local account beside OIDC, through the two-issuer provider.
+func TestLocalSession_BesideOIDC_DeleteTakesEffect(t *testing.T) {
+	s, store, _ := besideOIDCServer(t)
+	store.add("rescue", "correct-horse", v1alpha1.UserPurposeBreakGlass)
+	token := loginToken(t, s, "rescue", "correct-horse")
+
+	if code, me := meThroughMiddleware(t, s, s.deps.Auth, token); code != http.StatusOK || me.Subject != "local:rescue" {
+		t.Fatalf("signed in: status %d, subject %q; want 200 local:rescue", code, me.Subject)
+	}
+	delete(store.users, "rescue")
+	if code, _ := meThroughMiddleware(t, s, s.deps.Auth, token); code != http.StatusUnauthorized {
+		t.Fatalf("after delete: status %d, want 401", code)
 	}
 }

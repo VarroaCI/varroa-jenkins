@@ -590,6 +590,38 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Group informer: the local provider reads the present groups of a local
+	// session from it, together with the User informer, on each request.
+	groupGVR := schema.GroupVersionResource{Group: "varroa.dev", Version: "v1alpha1", Resource: "groups"}
+	groupInformer := cache.NewSharedIndexInformer(
+		&cache.ListWatch{
+			ListFunc: func(options metav1.ListOptions) (runtime.Object, error) {
+				return dynamicClient.Resource(groupGVR).List(context.TODO(), options)
+			},
+			WatchFunc: func(options metav1.ListOptions) (watch.Interface, error) {
+				return dynamicClient.Resource(groupGVR).Watch(context.TODO(), options)
+			},
+		},
+		&unstructured.Unstructured{},
+		0,
+		localpkg.GroupIndexers(),
+	)
+	if err := groupInformer.SetTransform(func(obj interface{}) (interface{}, error) {
+		u, ok := obj.(*unstructured.Unstructured)
+		if !ok {
+			return obj, nil
+		}
+		group := &v1alpha1.Group{}
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, group); err != nil {
+			return nil, err
+		}
+		return group, nil
+	}); err != nil {
+		logger.Error("failed to set transform on group informer", "error", err)
+		os.Exit(1)
+	}
+	localDirectory := localpkg.NewCacheDirectory(userInformer.GetIndexer(), groupInformer.GetIndexer(), operatorNamespace)
+
 	userClaims := auth.ParseClaimNames(envDefault("VARROA_OIDC_USER_CLAIM", "preferred_username,sub"))
 	groupClaims := auth.ParseClaimNames(envDefault("VARROA_OIDC_GROUP_CLAIM", "groups"))
 	rbacResolver := rbac.NewResolver(roleInformer, roleBindingInformer, jenkinsRoleInformer, jenkinsRoleBindingInformer, controllerInformer, tenantInformer, *defaultRead,
@@ -626,6 +658,7 @@ func main() {
 	go tenantInformer.Run(ctx.Done())
 	go runnerInformer.Run(ctx.Done())
 	go userInformer.Run(ctx.Done())
+	go groupInformer.Run(ctx.Done())
 	if !cache.WaitForCacheSync(ctx.Done(),
 		roleInformer.HasSynced,
 		roleBindingInformer.HasSynced,
@@ -635,6 +668,7 @@ func main() {
 		tenantInformer.HasSynced,
 		runnerInformer.HasSynced,
 		userInformer.HasSynced,
+		groupInformer.HasSynced,
 	) {
 		logger.Error("failed to sync RBAC informer caches")
 		os.Exit(1)
@@ -896,7 +930,7 @@ func main() {
 			logger.Error("--bff-url is required in local auth mode")
 			os.Exit(1)
 		}
-		lp := localpkg.New(signer, bffUserStore{clientsetClient, client}, operatorNamespace, *bffURL, *oidcClientID, 8*time.Hour, *oidcCookieDomain)
+		lp := localpkg.New(signer, bffUserStore{clientsetClient, client}, localDirectory, operatorNamespace, *bffURL, *oidcClientID, 8*time.Hour, *oidcCookieDomain)
 		apiDeps.Local = lp
 		provider = lp
 		logger.Info("local auth provider initialized", "bffURL", *bffURL, "kid", signer.KID())
@@ -1002,7 +1036,7 @@ func main() {
 					logger.Error("--bff-url is required with --local-accounts")
 					os.Exit(1)
 				}
-				lp := localpkg.New(signer, bffUserStore{clientsetClient, client}, operatorNamespace, *bffURL, *oidcClientID, 8*time.Hour, *oidcCookieDomain)
+				lp := localpkg.New(signer, bffUserStore{clientsetClient, client}, localDirectory, operatorNamespace, *bffURL, *oidcClientID, 8*time.Hour, *oidcCookieDomain)
 				lp.SetBesideOIDC(true)
 				apiDeps.Local = lp
 				provider = auth.NewMultiProvider(validator, lp, *bffURL)

@@ -35,6 +35,7 @@ type ticketClaims struct {
 	PreferredUsername string            `json:"preferred_username,omitempty"`
 	Groups            []string          `json:"groups,omitempty"`
 	Extra             map[string]string `json:"ext,omitempty"`
+	UserUID           string            `json:"varroa_uid,omitempty"`
 	Scope             string            `json:"scope"`
 	Iat               int64             `json:"iat"`
 	Exp               int64             `json:"exp"`
@@ -76,6 +77,7 @@ func (i *TicketIssuer) Mint(c *Claims, scope string) (string, int, error) {
 		PreferredUsername: c.PreferredUsername,
 		Groups:            c.Groups,
 		Extra:             c.Extra,
+		UserUID:           c.UserUID,
 		Scope:             scope,
 		Iat:               now.Unix(),
 		Exp:               now.Add(i.ttl).Unix(),
@@ -156,6 +158,7 @@ func (v *TicketVerifier) Verify(_ context.Context, wire, requiredScope string) (
 		PreferredUsername: tc.PreferredUsername,
 		Groups:            tc.Groups,
 		Extra:             tc.Extra,
+		UserUID:           tc.UserUID,
 	}, nil
 }
 

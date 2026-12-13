@@ -26,6 +26,10 @@ var (
 	ErrInvalidCredentials = errors.New("invalid credentials")
 	ErrRateLimited        = errors.New("rate limited")
 	ErrExpiredToken       = errors.New("token expired")
+	// ErrSessionRevoked refuses a session whose User object is gone, has
+	// another UID, or no longer signs in. A session without a UID claim
+	// gets it too.
+	ErrSessionRevoked = errors.New("session account is gone or changed")
 )
 
 // userStore abstracts the CRD operations needed by the Provider.
@@ -35,6 +39,17 @@ type userStore interface {
 	ListGroupCRDs(ctx context.Context) ([]*v1alpha1.Group, error)
 	PatchUserStatus(ctx context.Context, name, ns string, st *v1alpha1.UserStatus) error
 	MutateUserCRD(ctx context.Context, name, ns string, mutate func(*v1alpha1.User) (bool, error)) (bool, error)
+}
+
+// Directory reads the present User and Group objects of local accounts from a
+// watch cache. Verify reads it on each request, so it must not call the API
+// server.
+type Directory interface {
+	// User answers the User object of name in the provider namespace, or nil
+	// when no such object exists.
+	User(name string) (*v1alpha1.User, error)
+	// GroupsOf answers the names of the groups whose members list member.
+	GroupsOf(member string) ([]string, error)
 }
 
 // Provider is the local authentication provider.
@@ -48,6 +63,7 @@ type Provider struct {
 	ns           string
 	issuerURL    string
 	clientID     string
+	dir          Directory
 	ttl          time.Duration
 	cookieDomain string
 	limiter      *loginLimiter
@@ -65,11 +81,13 @@ type LoginResult struct {
 	Purpose   v1alpha1.UserPurpose
 }
 
-// New creates a new local Provider.
-func New(signer *signing.Signer, store userStore, ns, issuerURL, clientID string, ttl time.Duration, cookieDomain string) *Provider {
+// New creates a new local Provider. dir answers the present accounts and
+// groups for Verify.
+func New(signer *signing.Signer, store userStore, dir Directory, ns, issuerURL, clientID string, ttl time.Duration, cookieDomain string) *Provider {
 	return &Provider{
 		signer:       signer,
 		store:        store,
+		dir:          dir,
 		ns:           ns,
 		issuerURL:    issuerURL,
 		clientID:     clientID,
@@ -143,6 +161,9 @@ func (p *Provider) Login(ctx context.Context, username, password string) (LoginR
 	if u == nil {
 		return LoginResult{}, ErrInvalidCredentials
 	}
+	if u.UID == "" {
+		return LoginResult{}, fmt.Errorf("user %s has no uid", username)
+	}
 	var res LoginResult
 	subject := username
 	if p.besideOIDC {
@@ -176,6 +197,7 @@ func (p *Provider) Login(ctx context.Context, username, password string) (LoginR
 		"name":               u.Spec.DisplayName,
 		"preferred_username": subject,
 		"groups":             groups,
+		"varroa_uid":         string(u.UID),
 		"iat":                now.Unix(),
 		"exp":                now.Add(p.ttl).Unix(),
 		"aud":                p.clientID,
@@ -263,6 +285,7 @@ type localClaims struct {
 	Name              string   `json:"name"`
 	PreferredUsername string   `json:"preferred_username"`
 	Groups            []string `json:"groups"`
+	UID               string   `json:"varroa_uid"`
 }
 
 // Verify validates a local-auth RS256 JWT.
@@ -270,7 +293,8 @@ type localClaims struct {
 // It checks the signature, then rejects unless iss == issuerURL,
 // aud == clientID, and exp > now. This ensures mite tokens
 // (iss=varroa-operator) are rejected even though they share the same
-// signing key.
+// signing key. Then CheckSession reads the account again and replaces the
+// groups of the token with the present groups.
 func (p *Provider) Verify(ctx context.Context, rawToken string) (*auth.Claims, error) {
 	parts := strings.Split(rawToken, ".")
 	if len(parts) != 3 {
@@ -332,6 +356,7 @@ func (p *Provider) Verify(ctx context.Context, rawToken string) (*auth.Claims, e
 		Name:              lc.Name,
 		PreferredUsername: lc.PreferredUsername,
 		Groups:            lc.Groups,
+		UserUID:           lc.UID,
 	}
 	if lc.Iat > 0 {
 		claims.IssuedAt = time.Unix(lc.Iat, 0)
@@ -339,7 +364,47 @@ func (p *Provider) Verify(ctx context.Context, rawToken string) (*auth.Claims, e
 	if auth.ReservedSubject(claims) {
 		return nil, auth.ErrReservedSubject
 	}
-	return claims, nil
+	return p.CheckSession(claims)
+}
+
+var _ auth.SessionChecker = (*Provider)(nil)
+
+// CheckSession reads the account of a local session from the directory. It
+// refuses a session without a UID, a session whose User object is gone or
+// has another UID, and beside OIDC a User that Login would refuse. It
+// answers a copy of c with the present groups of the account.
+func (p *Provider) CheckSession(c *auth.Claims) (*auth.Claims, error) {
+	if c == nil || c.UserUID == "" {
+		return nil, ErrSessionRevoked
+	}
+	if p.dir == nil {
+		return nil, errors.New("local account directory is not configured")
+	}
+	name := c.Subject
+	if p.besideOIDC {
+		bare, ok := strings.CutPrefix(c.Subject, auth.LocalSubjectPrefix)
+		if !ok {
+			return nil, ErrSessionRevoked
+		}
+		name = bare
+	}
+	u, err := p.dir.User(name)
+	if err != nil {
+		return nil, fmt.Errorf("read user %s: %w", name, err)
+	}
+	if u == nil || string(u.UID) != c.UserUID {
+		return nil, ErrSessionRevoked
+	}
+	if p.besideOIDC && (u.Spec.Purpose == "" || u.Labels[v1alpha1.LabelManagedBy] == v1alpha1.ManagedByIDP) {
+		return nil, ErrSessionRevoked
+	}
+	groups, err := p.dir.GroupsOf(name)
+	if err != nil {
+		return nil, fmt.Errorf("read groups of %s: %w", name, err)
+	}
+	out := *c
+	out.Groups = groups
+	return &out, nil
 }
 
 // --- Password helpers (used by API handlers in Phase 6) ---

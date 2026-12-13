@@ -22,7 +22,7 @@ func TestTicket_MintVerifyRoundTrip(t *testing.T) {
 	iss := NewTicketIssuer(signer, "https://bff.example", 30*time.Second)
 	ver := NewTicketVerifier(signer.PublicKey(), "https://bff.example")
 
-	caller := &Claims{Subject: "alice", Email: "a@x", Name: "Alice", PreferredUsername: "alice", Groups: []string{"devs"}}
+	caller := &Claims{Subject: "alice", Email: "a@x", Name: "Alice", PreferredUsername: "alice", Groups: []string{"devs"}, UserUID: "uid-alice"}
 	ticket, ttl, err := iss.Mint(caller, "controller:ns/ctl")
 	if err != nil {
 		t.Fatalf("Mint: %v", err)
@@ -40,6 +40,9 @@ func TestTicket_MintVerifyRoundTrip(t *testing.T) {
 	}
 	if got.PreferredUsername != "alice" {
 		t.Errorf("PreferredUsername = %q, want %q (ticket must carry it for kind:User bindings)", got.PreferredUsername, "alice")
+	}
+	if got.UserUID != "uid-alice" {
+		t.Errorf("UserUID = %q, want uid-alice (the middleware checks the account of a local session ticket)", got.UserUID)
 	}
 }
 
