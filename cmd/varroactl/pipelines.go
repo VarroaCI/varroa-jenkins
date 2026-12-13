@@ -460,6 +460,10 @@ func followRunLog(cmd *cobra.Command, runID string) error {
 		// not a build failure, so it is not reported as one.
 		return nil
 	}
+	if end.Result == "" {
+		// A DUPLICATE run that never built ends with no result.
+		return fmt.Errorf("run %s finished with no result", runID)
+	}
 	if end.Result != "SUCCESS" {
 		return fmt.Errorf("run %s finished with result %s", runID, end.Result)
 	}

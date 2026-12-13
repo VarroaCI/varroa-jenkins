@@ -338,8 +338,9 @@ func selectFinalizeCandidates(ctx context.Context, db maintDB, cutoff time.Time,
 		WHERE (r.payload->'log_summary'->>'finalized') IS DISTINCT FROM 'true'
 		  AND `+notTriggerFailedRunSQL+`
 		  -- A QUEUED accepted row holds no anchor, so anchorExpr never
-		  -- selects it. A queued cancel and an interrupted mark finalize
-		  -- the rows they end, so the sweep skips those rows too.
+		  -- selects it. A queued cancel, a duplicate mark of a run that
+		  -- never built, and an interrupted mark finalize the rows they
+		  -- end, so the sweep skips those rows too.
 		  %s
 		  AND `+anchorExpr+` < $1
 		ORDER BY r.created_at, r.run_id

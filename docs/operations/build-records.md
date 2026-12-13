@@ -178,6 +178,10 @@ trigger also request a run. Two requested runs of one revision both build. A req
 becomes `DUPLICATE` when another run already holds its intent key. See
 [Build claims](build-claims.md).
 
+A run that becomes `DUPLICATE` because another run holds its intent key never builds. The record
+marks its empty log as complete, so the **Log** tab shows no notice. `varroactl logs -f` stops
+within ten seconds and reports `finished with no result`.
+
 The older run gives the outcome of the revision. A `DUPLICATE` run therefore counts in no job
 statistic, job health value, failing-job count, or overview count. It is never the last run of
 its job. The branch list and the **Triggers** card never show it as a last run. The cell usage

@@ -33,6 +33,13 @@ type RunTriggerAcceptedPayload struct {
 // terminal run by ended_at, so a DUPLICATE row with none would sit until
 // its partition expires.
 //
+// Such a row also carries the log summary {"finalized": true}, because a
+// run that never builds has a complete log with no chunk. The log stream
+// then sends end, and the log-finalization sweep never selects the row.
+// The row keeps the accepted keys, so a late real run.started removes the
+// summary with them (acceptedSupersedeKeysSQL). The conflict clause never
+// writes that summary: it moves a QUEUED row, which can still build.
+//
 // created_at is the UUIDv7 time of the run identifier, not occurred_at. A
 // real run's created_at holds that same moment, so one run identifier maps
 // to one primary key whichever path writes it. The conflict clause alone
@@ -71,26 +78,28 @@ func (g *Ingester) applyTriggerAccepted(ctx context.Context, env IngestEnvelope)
 	// skips answers no row.
 	var status string
 	err = tx.QueryRow(ctx, `
+		WITH taken AS (
+			SELECT EXISTS (
+				SELECT 1 FROM varroa.run_intents ri
+				WHERE ri.intent_key = $3::text AND ri.run_id <> $1::uuid
+			) AS duplicate
+		)
 		INSERT INTO varroa.runs (
 			run_id, created_at, intent_key, cluster, namespace, cell, tenant, job_path,
 			status, ended_at, actor, payload
-		) VALUES (
-			$1, $2, $3, $4, $5, $6, $7, $8,
-			CASE WHEN EXISTS (
-				SELECT 1 FROM varroa.run_intents ri
-				WHERE ri.intent_key = $3 AND ri.run_id <> $1
-			) THEN 'DUPLICATE' ELSE 'QUEUED' END,
-			CASE WHEN EXISTS (
-				SELECT 1 FROM varroa.run_intents ri
-				WHERE ri.intent_key = $3 AND ri.run_id <> $1
-			) THEN now() END,
-			$9,
-			jsonb_build_object('accepted_at', $10::timestamptz, 'accepted_instance', $11::text)
 		)
+		SELECT
+			$1::uuid, $2::timestamptz, $3::text, $4::text, $5::text, $6::text, $7::text, $8::text,
+			CASE WHEN taken.duplicate THEN 'DUPLICATE' ELSE 'QUEUED' END,
+			CASE WHEN taken.duplicate THEN now() END,
+			$9::text,
+			jsonb_build_object('accepted_at', $10::timestamptz, 'accepted_instance', $11::text)
+				|| CASE WHEN taken.duplicate THEN '{"log_summary": {"finalized": true}}'::jsonb ELSE '{}'::jsonb END
+		FROM taken
 		ON CONFLICT (created_at, run_id) DO UPDATE SET
 			cell      = EXCLUDED.cell,
 			namespace = EXCLUDED.namespace,
-			payload   = runs.payload || EXCLUDED.payload
+			payload   = runs.payload || (EXCLUDED.payload - 'log_summary')
 		WHERE runs.status = 'QUEUED'
 		  AND COALESCE(runs.payload ? 'accepted_at', false)
 		  AND (runs.namespace, runs.cell) IS DISTINCT FROM (EXCLUDED.namespace, EXCLUDED.cell)

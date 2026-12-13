@@ -480,6 +480,12 @@ func existingKeyDecision(ctx context.Context, tx pgx.Tx, hold *grantHold, readin
 // The guard is the row's own state: only a QUEUED row that records no
 // build is marked, so a real run of that identifier is never touched.
 //
+// The write also merges finalized true into the log summary. No build
+// exists, so the log is complete and holds no chunk. The log stream then
+// sends end, and the log-finalization sweep never selects the row. The
+// row keeps the accepted keys, so a late real run.started removes the
+// summary with them (acceptedSupersedeKeysSQL).
+//
 // It answers the run notification of the row it marked, built from that
 // row's own identity, so the caller publishes it after the commit. It
 // answers nil when the guard matched no row.
@@ -487,7 +493,9 @@ func markDuplicateClaim(ctx context.Context, tx pgx.Tx, runID uuid.UUID, created
 	var cluster, tenant, jobPath string
 	err := tx.QueryRow(ctx, `
 		UPDATE varroa.runs
-		SET status = 'DUPLICATE', ended_at = COALESCE(ended_at, now())
+		SET status = 'DUPLICATE', ended_at = COALESCE(ended_at, now()),
+		    payload = COALESCE(payload, '{}'::jsonb) || jsonb_build_object('log_summary',
+		        COALESCE(payload->'log_summary', '{}'::jsonb) || '{"finalized": true}'::jsonb)
 		WHERE created_at = $1 AND run_id = $2 AND status = 'QUEUED' AND `+noBuildRecordedSQL+`
 		RETURNING cluster, tenant, job_path
 	`, createdAt, runID).Scan(&cluster, &tenant, &jobPath)
