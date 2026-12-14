@@ -13,6 +13,9 @@ import (
 type Authorizer struct {
 	resolver    *rbac.Resolver
 	defaultRead bool
+	// memberClock answers the creation time of a Tenant with no local
+	// object (tenantCreatedAt). Nil applies no fence to such a Tenant.
+	memberClock MemberTenantClock
 }
 
 // NewAuthorizer creates an Authorizer.
@@ -572,8 +575,8 @@ func (a *Authorizer) CanReadActivityEvent(claims *auth.Claims, e activity.Event,
 // new object of the same name with other members. So an event from before
 // the fence instant of the present Tenant object (activity.TenantFence, the
 // end of its creation second) denies, whatever the grant. The check reads the
-// informer, so it holds on the live stream too, and it needs no write in the
-// record store.
+// creation time through tenantCreatedAt: the informer, or the member clock
+// for a Tenant with no local object. It holds on the live stream too.
 //
 // The grant decision must run before the fence lookup. The informer store
 // never goes back to an older object of a key, so a grant read from a new
@@ -588,7 +591,7 @@ func (a *Authorizer) canReadTenantEvent(claims *auth.Claims, e activity.Event) b
 	if !a.tenantEventGranted(claims, e) {
 		return false
 	}
-	if created, ok := a.resolver.TenantCreatedAt(e.Tenant); ok && e.Timestamp.Before(activity.TenantFence(created)) {
+	if created, ok := a.tenantCreatedAt(e.Tenant); ok && e.Timestamp.Before(activity.TenantFence(created)) {
 		return false
 	}
 	return true
@@ -619,7 +622,7 @@ func (a *Authorizer) tenantEventGranted(claims *auth.Claims, e activity.Event) b
 // read grants all carry job globs into Scope.TenantJobs, with the job-path
 // patterns of PipelineReadJobPatterns. It adds Scope.Since, the fence instant
 // (activity.TenantFence) of the present Tenant object of each tenant in the
-// scope (every local Tenant for AllTenants). The tenant arms of the SQL then admit only rows
+// scope, through tenantCreatedAt. The tenant arms of the SQL then admit only rows
 // that CanReadActivityEvent can admit, so the row limit of a read never fills
 // with rows that the check refuses. A tenant with no read grant leaves the
 // scope. CanReadActivityEvent stays authoritative on every row.
@@ -659,7 +662,7 @@ func (a *Authorizer) ActivityScope(claims *auth.Claims) activity.Scope {
 	}
 	slices.Sort(names)
 	for _, name := range slices.Compact(names) {
-		if created, ok := a.resolver.TenantCreatedAt(name); ok {
+		if created, ok := a.tenantCreatedAt(name); ok {
 			scope.Since = append(scope.Since, activity.TenantSince{Tenant: name, At: activity.TenantFence(created)})
 		}
 	}

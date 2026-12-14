@@ -117,7 +117,8 @@ artifacts below `.varroa-cache/`, so the artifact list of the run shows them.
 A run writes only its own artifacts. A change request build therefore cannot change the cache of
 its target branch. A pointer names the run that holds the tarball. The restore asks the recorder
 for that run and uses the tarball only when the run belongs to the candidate job. Each copy goes
-through the same grant check as `handle.copyArtifact`.
+through the same grant check as `handle.copyArtifact`. The lookup reads no run of an earlier
+`Tenant` object with the same name.
 
 The restore writes only below the current directory. It writes no file through a symbolic link.
 It accepts only directories, regular files, and symbolic links. It keeps a symbolic link as it is

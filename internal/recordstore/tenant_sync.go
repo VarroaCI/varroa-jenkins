@@ -189,6 +189,9 @@ type tenantPlacementRow struct {
 	// retiredIncarnations holds the incarnations a take-over replaced,
 	// newest first. An announcement that names one is stale.
 	retiredIncarnations []string
+	// tenantCreatedAt is the creation time of the tenant object the row
+	// describes. Nil means unknown.
+	tenantCreatedAt *time.Time
 	// members holds the stored member list, resolved through the row's
 	// own scalar columns. A row with an empty stored list therefore
 	// answers one synthetic slot-0 member, so an upgraded tenant keeps
@@ -379,8 +382,9 @@ func handleTenantSyncAnnounce(ctx context.Context, conn *bus.Conn, activityPub *
 
 	if err := writeTenantPlacement(ctx, tx, req, newGeneration, rehydratedInstance, pendingJobs,
 		deadInstances, members, jobHomes, placementIdentity{
-			incarnation: keptIncarnation(old.incarnation, req.Incarnation),
-			retired:     retired,
+			incarnation:     keptIncarnation(old.incarnation, req.Incarnation),
+			retired:         retired,
+			tenantCreatedAt: keptTenantCreatedAt(old.tenantCreatedAt, req.TenantCreatedAt, takeOver),
 		}); err != nil {
 		return TenantSyncResponse{}, err
 	}
@@ -502,16 +506,17 @@ func readTenantPlacementForUpdate(ctx context.Context, tx pgx.Tx, cluster, tenan
 		jobHomesRaw        json.RawMessage
 		incarnation        string
 		retiredRaw         json.RawMessage
+		tenantCreatedAt    *time.Time
 	)
 	err := tx.QueryRow(ctx, `
 		SELECT generation, cell, namespace, cell_instance, rehydrated_instance,
 		       dead_instances, pending_jobs, members, job_homes, incarnation,
-		       retired_incarnations
+		       retired_incarnations, tenant_created_at
 		FROM varroa.tenant_placements
 		WHERE cluster = $1 AND tenant = $2
 		FOR UPDATE
 	`, cluster, tenant).Scan(&generation, &cell, &namespace, &cellInstance, &rehydratedInstance,
-		&deadRaw, &pendingRaw, &membersRaw, &jobHomesRaw, &incarnation, &retiredRaw)
+		&deadRaw, &pendingRaw, &membersRaw, &jobHomesRaw, &incarnation, &retiredRaw, &tenantCreatedAt)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return tenantPlacementRow{jobHomes: map[string]int32{}}, nil
@@ -547,7 +552,7 @@ func readTenantPlacementForUpdate(ctx context.Context, tx pgx.Tx, cluster, tenan
 	return tenantPlacementRow{
 		generation: generation, cell: cell, cellInstance: cellInstance,
 		rehydratedInstance: rehydratedInstance, pendingJobs: pending, deadInstances: dead,
-		incarnation: incarnation, retiredIncarnations: retired,
+		incarnation: incarnation, retiredIncarnations: retired, tenantCreatedAt: tenantCreatedAt,
 		members: decoded.members, jobHomes: decoded.jobHomes,
 	}, nil
 }
@@ -694,6 +699,22 @@ func keptIncarnation(stored, reported string) string {
 	return reported
 }
 
+// keptTenantCreatedAt answers the tenant creation time to store. A reported
+// value always wins: one tenant object reports one value, and a new object
+// reports its own. With no reported value, the stored value stays, except on
+// a take-over: the stored value then belongs to the replaced object, and the
+// answer is nil, so no fence applies until the new object reports its time.
+func keptTenantCreatedAt(stored, reported *time.Time, takeOver bool) *time.Time {
+	switch {
+	case reported != nil && !reported.IsZero():
+		return reported
+	case takeOver:
+		return nil
+	default:
+		return stored
+	}
+}
+
 // keepAppliedSeed answers the rehydrated instance to store at the same
 // generation and the same cell instance. An announcement that reports
 // none keeps the stored one.
@@ -782,11 +803,12 @@ func trimDeadInstances(merged []TenantSyncDeadInstance, keep map[string]bool, li
 }
 
 // placementIdentity holds the identity columns writeTenantPlacement
-// stores: the tenant object's incarnation and the incarnations a take-over
-// retired.
+// stores: the tenant object's incarnation, the incarnations a take-over
+// retired, and the tenant object's creation time.
 type placementIdentity struct {
-	incarnation string
-	retired     []string
+	incarnation     string
+	retired         []string
+	tenantCreatedAt *time.Time
 }
 
 // writeTenantPlacement upserts cluster/tenant's row with the computed
@@ -837,10 +859,10 @@ func writeTenantPlacement(ctx context.Context, tx pgx.Tx, req TenantSyncRequest,
 			cluster, tenant, namespace, cell, generation, cell_instance, policy,
 			rehydrated_instance, pending_jobs, cell_alive, cell_alive_at, cell_last_seen_at,
 			dead_instances, announced_at, members, job_homes, incarnation, agent_namespace,
-			retired_incarnations, notification_webhook, badge_token
+			retired_incarnations, notification_webhook, badge_token, tenant_created_at
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9::jsonb, $10, $11, $12, $13::jsonb, now(),
-			$14::jsonb, $15::jsonb, $16, $17, $18::jsonb, $19::jsonb, NULLIF($20, '')
+			$14::jsonb, $15::jsonb, $16, $17, $18::jsonb, $19::jsonb, NULLIF($20, ''), $21
 		)
 		ON CONFLICT (cluster, tenant) DO UPDATE SET
 			namespace           = EXCLUDED.namespace,
@@ -861,12 +883,13 @@ func writeTenantPlacement(ctx context.Context, tx pgx.Tx, req TenantSyncRequest,
 			agent_namespace     = EXCLUDED.agent_namespace,
 			retired_incarnations = EXCLUDED.retired_incarnations,
 			notification_webhook = EXCLUDED.notification_webhook,
-			badge_token          = EXCLUDED.badge_token
+			badge_token          = EXCLUDED.badge_token,
+			tenant_created_at    = EXCLUDED.tenant_created_at
 	`,
 		req.Cluster, req.Tenant, req.Namespace, req.Cell, generation, req.CellInstance, string(policy),
 		rehydratedInstance, string(pendingJobsJSON), req.CellAlive, req.CellAliveAt, req.CellLastSeenAt,
 		string(deadInstancesJSON), string(membersJSON), string(jobHomesJSON), identity.incarnation,
-		req.AgentNamespace, string(retiredJSON), webhookJSON, req.BadgeToken,
+		req.AgentNamespace, string(retiredJSON), webhookJSON, req.BadgeToken, identity.tenantCreatedAt,
 	); err != nil {
 		return fmt.Errorf("upsert tenant placement: %w", err)
 	}

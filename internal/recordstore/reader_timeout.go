@@ -430,3 +430,11 @@ func (t *timeoutReader) ListAllTenantPlacements(ctx context.Context) ([]TenantPl
 	v0, err := t.r.ListAllTenantPlacements(ctx)
 	return v0, t.classify(ctx, err)
 }
+
+// LiveTenantCreatedAt bounds the inner call with the per-read deadline.
+func (t *timeoutReader) LiveTenantCreatedAt(ctx context.Context, exceptCluster string) (map[string]time.Time, error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errReadDeadline)
+	defer cancel()
+	v0, err := t.r.LiveTenantCreatedAt(ctx, exceptCluster)
+	return v0, t.classify(ctx, err)
+}

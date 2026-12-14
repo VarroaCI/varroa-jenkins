@@ -65,8 +65,9 @@ func TestNewNATSSyncAnnouncer_RequestShape(t *testing.T) {
 	announcer := NewNATSSyncAnnouncer(conn)
 	aliveAt := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	lastSeen := aliveAt.Add(-time.Minute)
+	created := aliveAt.Add(-24 * time.Hour)
 	result, err := announcer(context.Background(), cells.AnnounceRequest{
-		Cluster: "core", Tenant: "payments", Namespace: "cells-ns", Cell: "cell-a",
+		Cluster: "core", Tenant: "payments", TenantCreatedAt: &created, Namespace: "cells-ns", Cell: "cell-a",
 		Generation: 3, CellInstance: "uid-2",
 		Policy: cells.SyncPolicy{
 			RehydrateBuilds: 5, RehydrateDeadline: 30 * time.Minute, InterruptedRetry: "automatic",
@@ -106,6 +107,9 @@ func TestNewNATSSyncAnnouncer_RequestShape(t *testing.T) {
 	}
 	if got.AgentNamespace != "payments-agents" {
 		t.Errorf("AgentNamespace = %q, want payments-agents", got.AgentNamespace)
+	}
+	if got.TenantCreatedAt == nil || !got.TenantCreatedAt.Equal(created) {
+		t.Errorf("TenantCreatedAt = %v, want %v", got.TenantCreatedAt, created)
 	}
 
 	var policy syncPolicyWire

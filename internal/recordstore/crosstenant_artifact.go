@@ -87,11 +87,19 @@ func handleCrossTenantArtifactURL(ctx context.Context, deps CrossTenantDeps, req
 // from the record and runs the request-path grant against them, shared
 // by both artifact kinds. allowed is false whenever resp is the answer
 // to send back as-is: a veto, an unknown run_id, or (with a non-nil
-// err) a system fault.
+// err) a system fault. A run that the run fence of its own tenant refuses
+// (crossTenantRunFenced) answers as an unknown run_id.
 func checkCrossTenantArtifactGrant(ctx context.Context, deps CrossTenantDeps, req CrossTenantRequest) (bool, CrossTenantResponse, error) {
 	rec, found, err := readCrossTenantRunRecord(ctx, deps.Pool, req.RunID)
 	if err != nil {
 		return false, CrossTenantResponse{}, err
+	}
+	if found {
+		fenced, err := crossTenantRunFenced(ctx, deps.Pool, rec)
+		if err != nil {
+			return false, CrossTenantResponse{}, err
+		}
+		found = !fenced
 	}
 	if !found {
 		return false, CrossTenantResponse{Code: CodeNotFound,

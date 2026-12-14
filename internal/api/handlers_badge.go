@@ -68,9 +68,10 @@ func (s *Server) HandleJobBadge(w http.ResponseWriter, r *http.Request) {
 
 	// A tenant that this cluster holds is served from its own CRD. A tenant
 	// placed on a member cluster is served from its placement row, and only
-	// when the row holds the same token. A local tenant reads no run created
-	// before the fence instant of its object, so a new Tenant of a reused
-	// name does not show the result of a deleted one.
+	// when the row holds the same token. A tenant reads no run created before
+	// the fence instant of its object, so a new Tenant of a reused name does
+	// not show the result of a deleted one. A member-placed tenant takes that
+	// instant from the creation time its placement row holds.
 	var ref TenantRef
 	var since time.Time
 	tm, err := crdstore.Get[v1alpha1.Tenant](ctx, s.deps.Store, tenant, "")
@@ -109,6 +110,9 @@ func (s *Server) HandleJobBadge(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			writeBadgeNotFound(w)
 			return
+		}
+		if created, known := s.deps.Authorizer.tenantCreatedAt(tenant); known {
+			since = activity.TenantFence(created)
 		}
 	default:
 		writeBadgeNotFound(w)

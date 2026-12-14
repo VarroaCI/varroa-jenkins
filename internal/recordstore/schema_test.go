@@ -287,6 +287,7 @@ var expectedColumns = map[string][]columnSpec{
 		{"retired_incarnations", "jsonb", false},
 		{"notification_webhook", "jsonb", true},
 		{"badge_token", "text", true},
+		{"tenant_created_at", "timestamp with time zone", true},
 	},
 	"run_waits": {
 		{"run_id", "uuid", false},
