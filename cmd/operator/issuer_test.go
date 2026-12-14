@@ -43,3 +43,26 @@ func TestControllerIssuer(t *testing.T) {
 		})
 	}
 }
+
+func TestControllerLocalIssuer(t *testing.T) {
+	const bff = "https://app.example.com"
+	cases := []struct {
+		name          string
+		mode          string
+		localAccounts bool
+		want          string
+	}{
+		{name: "local mode checks its sessions", mode: "local", want: bff},
+		{name: "local accounts beside OIDC", mode: "oidc", localAccounts: true, want: bff},
+		{name: "oidc alone has no local issuer", mode: "oidc", want: ""},
+		{name: "ldap sessions keep the offline check", mode: "ldap", want: ""},
+		{name: "ldap ignores the local accounts flag", mode: "ldap", localAccounts: true, want: ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := controllerLocalIssuer(c.mode, c.localAccounts, bff); got != c.want {
+				t.Errorf("controllerLocalIssuer(%q, %v, %q) = %q, want %q", c.mode, c.localAccounts, bff, got, c.want)
+			}
+		})
+	}
+}

@@ -191,11 +191,13 @@ func (r *Resolver) OIDCUserClaim() string { return r.oidcUserClaim }
 // OIDCGroupClaim returns the configured OIDC group claim (may be empty if unset).
 func (r *Resolver) OIDCGroupClaim() string { return r.oidcGroupClaim }
 
-// LocalIssuer returns the issuer of local account sessions beside OIDC, or
-// "" when local accounts are off.
+// LocalIssuer returns the issuer of local account sessions, or "" when no
+// local account signs in. A controller checks each session of this issuer
+// with the BFF.
 func (r *Resolver) LocalIssuer() string { return r.localIssuer }
 
-// SetLocalIssuer sets the issuer of local account sessions beside OIDC.
+// SetLocalIssuer sets the issuer of local account sessions: the BFF URL in
+// local mode and with local accounts beside OIDC.
 func (r *Resolver) SetLocalIssuer(issuer string) { r.localIssuer = issuer }
 
 // SetOIDCClaims configures the OIDC claim names.

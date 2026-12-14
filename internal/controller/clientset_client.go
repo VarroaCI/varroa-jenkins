@@ -2607,9 +2607,9 @@ func stsReplicaCount(obj *unstructured.Unstructured) int64 {
 // Jenkins container of a running StatefulSet.
 type JenkinsAuthEnv struct {
 	OIDCIssuer string
-	// LocalIssuer is the issuer of local account sessions beside OIDC, or
-	// "" when local accounts are off. The env var is always present so the
-	// realm's JCasC reference resolves.
+	// LocalIssuer is the issuer of local account sessions: the BFF URL in
+	// local mode and with local accounts beside OIDC, else "". The env var
+	// is always present so the realm's JCasC reference resolves.
 	LocalIssuer     string
 	LoginURL        string
 	OIDCUserClaim   string

@@ -4268,6 +4268,15 @@ type LiveDrift struct {
 	LiveConfigHash *string `json:"liveConfigHash,omitempty"`
 }
 
+// LocalSessionCheck The answer for a valid local account session. The Jenkins security realm uses these groups in place of the groups of the token.
+type LocalSessionCheck struct {
+	// Groups The present groups of the account.
+	Groups []string `json:"groups"`
+
+	// Subject The subject of the session token.
+	Subject string `json:"subject"`
+}
+
 // LogEntry A single structured log line from a controller.
 type LogEntry struct {
 	Level   LogEntryLevel `json:"level"`
@@ -10083,6 +10092,13 @@ type ClientInterface interface {
 	// Corresponds with GET /api/v1/auth/login (the `AuthLogin` operationId).
 	AuthLogin(ctx context.Context, params *AuthLoginParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// CheckLocalSession Checks a local account session for the Jenkins security realm.
+	//
+	// The bearer token must be a local account session. The BFF checks the token as on each request: the signature, the issuer, the audience, the expiry, and the present User and Group objects. The answer holds the present groups of the account. An API key, an IdP session, an LDAP session, and a cookie without a bearer header get 401.
+	//
+	// Corresponds with GET /api/v1/auth/session (the `CheckLocalSession` operationId).
+	CheckLocalSession(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListBroodOperations Lists brood operations, optionally filtered by namespace or cluster. Viewer+.
 	//
 	// Corresponds with GET /api/v1/brood-operations (the `ListBroodOperations` operationId).
@@ -12293,6 +12309,23 @@ func (c *Client) GetAuthConfig(ctx context.Context, reqEditors ...RequestEditorF
 // Corresponds with GET /api/v1/auth/login (the `AuthLogin` operationId).
 func (c *Client) AuthLogin(ctx context.Context, params *AuthLoginParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewAuthLoginRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CheckLocalSession Checks a local account session for the Jenkins security realm.
+//
+// The bearer token must be a local account session. The BFF checks the token as on each request: the signature, the issuer, the audience, the expiry, and the present User and Group objects. The answer holds the present groups of the account. An API key, an IdP session, an LDAP session, and a cookie without a bearer header get 401.
+//
+// Corresponds with GET /api/v1/auth/session (the `CheckLocalSession` operationId).
+func (c *Client) CheckLocalSession(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCheckLocalSessionRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -17691,6 +17724,33 @@ func NewAuthLoginRequest(server string, params *AuthLoginParams) (*http.Request,
 			rawQueryFragments = append(rawQueryFragments, encoded)
 		}
 		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewCheckLocalSessionRequest constructs an http.Request for the CheckLocalSession method
+func NewCheckLocalSessionRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/v1/auth/session"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
@@ -26746,6 +26806,15 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /api/v1/auth/login (the `AuthLogin` operationId).
 	AuthLoginWithResponse(ctx context.Context, params *AuthLoginParams, reqEditors ...RequestEditorFn) (*AuthLoginResponse, error)
 
+	// CheckLocalSessionWithResponse Checks a local account session for the Jenkins security realm.
+	//
+	// The bearer token must be a local account session. The BFF checks the token as on each request: the signature, the issuer, the audience, the expiry, and the present User and Group objects. The answer holds the present groups of the account. An API key, an IdP session, an LDAP session, and a cookie without a bearer header get 401.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /api/v1/auth/session (the `CheckLocalSession` operationId).
+	CheckLocalSessionWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*CheckLocalSessionResponse, error)
+
 	// ListBroodOperationsWithResponse Lists brood operations, optionally filtered by namespace or cluster. Viewer+.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -30184,6 +30253,54 @@ func (r AuthLoginResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r AuthLoginResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CheckLocalSessionResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *LocalSessionCheck
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CheckLocalSessionResponse) GetJSON200() *LocalSessionCheck {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CheckLocalSessionResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetBody returns the raw response body bytes
+func (r CheckLocalSessionResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CheckLocalSessionResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CheckLocalSessionResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CheckLocalSessionResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -43345,6 +43462,21 @@ func (c *ClientWithResponses) AuthLoginWithResponse(ctx context.Context, params 
 	return ParseAuthLoginResponse(rsp)
 }
 
+// CheckLocalSessionWithResponse Checks a local account session for the Jenkins security realm.
+//
+// The bearer token must be a local account session. The BFF checks the token as on each request: the signature, the issuer, the audience, the expiry, and the present User and Group objects. The answer holds the present groups of the account. An API key, an IdP session, an LDAP session, and a cookie without a bearer header get 401.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /api/v1/auth/session (the `CheckLocalSession` operationId).
+func (c *ClientWithResponses) CheckLocalSessionWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*CheckLocalSessionResponse, error) {
+	rsp, err := c.CheckLocalSession(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCheckLocalSessionResponse(rsp)
+}
+
 // ListBroodOperationsWithResponse Lists brood operations, optionally filtered by namespace or cluster. Viewer+.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -47964,6 +48096,39 @@ func ParseAuthLoginResponse(rsp *http.Response) (*AuthLoginResponse, error) {
 			return nil, err
 		}
 		response.JSON501 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCheckLocalSessionResponse parses an HTTP response from a CheckLocalSessionWithResponse call
+func ParseCheckLocalSessionResponse(rsp *http.Response) (*CheckLocalSessionResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CheckLocalSessionResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest LocalSessionCheck
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
 
 	}
 

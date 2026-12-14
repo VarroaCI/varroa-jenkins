@@ -251,11 +251,11 @@ func main() {
 		resolver.SetOIDCClaims(*oidcUserClaim, *oidcGroupClaim)
 		logger.Info("controller issuer configured", "authMode", *authMode, "issuer", controllerIss)
 	}
-	// Beside OIDC, Jenkins pods also accept local account sessions that the
-	// BFF issues, and discover their keys from the BFF.
-	if *localAccounts {
-		resolver.SetLocalIssuer(*bffURL)
-		logger.Info("local accounts beside OIDC configured", "localIssuer", *bffURL)
+	// Jenkins pods accept the local account sessions that the BFF issues.
+	// They discover the keys from the BFF and check each session with it.
+	if localIss := controllerLocalIssuer(*authMode, *localAccounts, *bffURL); localIss != "" {
+		resolver.SetLocalIssuer(localIss)
+		logger.Info("local account issuer configured", "authMode", *authMode, "localIssuer", localIss)
 	}
 
 	// Create Composer for composed bundles (catalog-driven).
@@ -1652,6 +1652,17 @@ func controllerIssuer(authMode, oidcIssuer, bffURL string) (string, error) {
 	default:
 		return oidcIssuer, nil
 	}
+}
+
+// controllerLocalIssuer selects the issuer of local account sessions that
+// Jenkins controllers check with the BFF. The BFF issues them in local mode
+// and with local accounts beside OIDC. An LDAP session has no User object,
+// so ldap mode answers "" and its sessions keep the offline check.
+func controllerLocalIssuer(authMode string, localAccounts bool, bffURL string) string {
+	if authMode == "local" || (authMode == "oidc" && localAccounts) {
+		return bffURL
+	}
+	return ""
 }
 
 func envBool(key string, fallback bool) bool {

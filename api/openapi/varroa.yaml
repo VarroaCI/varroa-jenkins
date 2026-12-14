@@ -2404,6 +2404,23 @@ components:
       required:
       - detected
       type: object
+    LocalSessionCheck:
+      additionalProperties: false
+      description: |
+        The answer for a valid local account session. The Jenkins security realm uses these groups in place of the groups of the token.
+      properties:
+        groups:
+          description: The present groups of the account.
+          items:
+            type: string
+          type: array
+        subject:
+          description: The subject of the session token.
+          type: string
+      required:
+      - subject
+      - groups
+      type: object
     LogEntry:
       additionalProperties: false
       description: A single structured log line from a controller.
@@ -11165,6 +11182,24 @@ paths:
       security: []
       summary: Initiate OIDC authorization flow. Sets signed state cookie and redirects
         to provider.
+      tags:
+      - auth
+  /api/v1/auth/session:
+    get:
+      description: |
+        The bearer token must be a local account session. The BFF checks the token as on each request: the signature, the issuer, the audience, the expiry, and the present User and Group objects. The answer holds the present groups of the account. An API key, an IdP session, an LDAP session, and a cookie without a bearer header get 401.
+      operationId: checkLocalSession
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LocalSessionCheck'
+          description: The session is valid. The groups are the present groups of
+            the account.
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+      summary: Checks a local account session for the Jenkins security realm.
       tags:
       - auth
   /api/v1/brood-operations:

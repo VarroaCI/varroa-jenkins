@@ -1038,19 +1038,192 @@ public class VarroaSecurityRealmTest {
         return c;
     }
 
+    /** A session check double that answers fixed groups and counts each call. */
+    private static final class StubSessionCheck extends LocalSessionValidator {
+        volatile List<String> groups;
+        int calls;
+        String lastSubject;
+
+        StubSessionCheck(List<String> groups) {
+            super("https://varroa.example");
+            this.groups = groups;
+        }
+
+        @Override
+        public List<String> presentGroups(String token, String subject) {
+            calls++;
+            lastSubject = subject;
+            return groups;
+        }
+    }
+
     @Test
     public void localIssuerTokenAccepted() {
         VarroaSecurityRealm realm = new VarroaSecurityRealm();
         FixedValidator oidc = new FixedValidator("https://dex.example", claimsFor("alice"));
         FixedValidator local = new FixedValidator("https://varroa.example", claimsFor("local:rescue"));
+        StubSessionCheck check = new StubSessionCheck(List.of());
         realm.setJwtValidatorForTest(oidc);
         realm.setLocalJwtValidatorForTest(local);
+        realm.setLocalSessionValidatorForTest(check);
 
         Map<String, Object> got = realm.validateSession(tokenWithIssuer("https://varroa.example/"));
         assertNotNull("a local issuer token must reach the local validator", got);
         assertEquals("local:rescue", got.get("sub"));
         assertEquals(1, local.calls);
         assertEquals(0, oidc.calls);
+        assertEquals("a local session must pass the BFF check", 1, check.calls);
+        assertEquals("local:rescue", check.lastSubject);
+    }
+
+    /** The groups of a local session come from the BFF, not from the token. */
+    @Test
+    public void localSessionTakesThePresentGroupsFromTheBff() {
+        VarroaSecurityRealm realm = new VarroaSecurityRealm();
+        Map<String, Object> claims = claimsFor("local:rescue");
+        claims.put("iss", "https://varroa.example");
+        claims.put("groups", new java.util.ArrayList<>(List.of("varroa-admins")));
+        realm.setLocalJwtValidatorForTest(new FixedValidator("https://varroa.example", claims));
+        realm.setLocalSessionValidatorForTest(new StubSessionCheck(List.of("developers")));
+
+        Map<String, Object> got = realm.validateSession(tokenWithIssuer("https://varroa.example"));
+        assertNotNull(got);
+        assertEquals(List.of("developers"), realm.sessionGroups(got));
+        assertEquals("the token claims stay unchanged", List.of("varroa-admins"), claims.get("groups"));
+    }
+
+    /** A local session that the BFF refuses or cannot check gets no claims. */
+    @Test
+    public void localSessionRefusedByTheBffIsInvalid() {
+        VarroaSecurityRealm realm = new VarroaSecurityRealm();
+        realm.setLocalJwtValidatorForTest(new FixedValidator("https://varroa.example", claimsFor("local:rescue")));
+        realm.setLocalSessionValidatorForTest(new StubSessionCheck(null));
+        assertNull(realm.validateSession(tokenWithIssuer("https://varroa.example")));
+
+        realm.setLocalSessionValidatorForTest(null);
+        assertNull("no session check means no identity",
+                realm.validateSession(tokenWithIssuer("https://varroa.example")));
+    }
+
+    /**
+     * The realm with its production session check against a BFF stand-in. A
+     * BFF 5xx gives no identity. A 200 gives the groups of the answer.
+     */
+    @Test
+    public void bffServerErrorGivesNoIdentity() throws Exception {
+        final int[] status = {503};
+        com.sun.net.httpserver.HttpServer bff = com.sun.net.httpserver.HttpServer.create(
+                new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        bff.createContext("/api/v1/auth/session", exchange -> {
+            byte[] out = status[0] == 200
+                    ? "{\"subject\":\"local:rescue\",\"groups\":[\"devs\"]}"
+                            .getBytes(java.nio.charset.StandardCharsets.UTF_8)
+                    : new byte[0];
+            exchange.sendResponseHeaders(status[0], out.length == 0 ? -1 : out.length);
+            if (out.length > 0) {
+                try (java.io.OutputStream os = exchange.getResponseBody()) {
+                    os.write(out);
+                }
+            }
+            exchange.close();
+        });
+        bff.start();
+        try {
+            String issuer = "http://127.0.0.1:" + bff.getAddress().getPort();
+            VarroaSecurityRealm realm = new VarroaSecurityRealm();
+            realm.setLocalIssuer(issuer);
+            realm.setLocalJwtValidatorForTest(new FixedValidator(issuer, claimsFor("local:rescue")));
+            assertNull("a BFF 5xx gives no identity", realm.validateSession(tokenWithIssuer(issuer)));
+
+            // A new local issuer sets a new session check with an empty cache.
+            status[0] = 200;
+            realm.setLocalIssuer(issuer);
+            realm.setLocalJwtValidatorForTest(new FixedValidator(issuer, claimsFor("local:rescue")));
+            Map<String, Object> got = realm.validateSession(tokenWithIssuer(issuer));
+            assertNotNull("a BFF 200 gives the session", got);
+            assertEquals(List.of("devs"), realm.sessionGroups(got));
+        } finally {
+            bff.stop(0);
+        }
+    }
+
+    /** An OIDC session keeps its offline check and never reaches the BFF. */
+    @Test
+    public void oidcSessionIsNotSentToTheBff() {
+        VarroaSecurityRealm realm = new VarroaSecurityRealm();
+        StubSessionCheck check = new StubSessionCheck(List.of("developers"));
+        realm.setJwtValidatorForTest(new FixedValidator("https://dex.example", claimsFor("alice")));
+        realm.setLocalJwtValidatorForTest(new FixedValidator("https://varroa.example", claimsFor("local:rescue")));
+        realm.setLocalSessionValidatorForTest(check);
+
+        assertNotNull(realm.validateSession(tokenWithIssuer("https://dex.example")));
+        assertEquals(0, check.calls);
+    }
+
+    /** The local issuer also sets the BFF session check below it. */
+    @Test
+    public void localIssuerSetsTheSessionCheck() {
+        VarroaSecurityRealm realm = new VarroaSecurityRealm();
+        realm.setLocalIssuer("https://varroa.example/");
+        assertEquals("https://varroa.example/api/v1/auth/session", realm.localSessionCheckURL());
+    }
+
+    /**
+     * XStream does not store the session check. Loading the realm builds it
+     * again from the local issuer.
+     */
+    @Test
+    public void storedRealmBuildsTheSessionCheckAgain() {
+        VarroaSecurityRealm realm = new VarroaSecurityRealm();
+        realm.setLocalIssuer("https://varroa.example");
+        String xml = jenkins.model.Jenkins.XSTREAM2.toXML(realm);
+        assertFalse("the session check is transient: " + xml, xml.contains("localSessionValidator"));
+
+        VarroaSecurityRealm loaded = (VarroaSecurityRealm) jenkins.model.Jenkins.XSTREAM2.fromXML(xml);
+        assertEquals("https://varroa.example", loaded.getLocalIssuer());
+        assertEquals("https://varroa.example/api/v1/auth/session", loaded.localSessionCheckURL());
+    }
+
+    /**
+     * A browser whose local session the BFF refuses gets the Jenkins sign-in
+     * answer: a 403 page that sends it to commenceLogin, which redirects to
+     * the dashboard sign-in. It is not an error page and not a loop.
+     */
+    @Test
+    public void refusedLocalSessionSendsTheBrowserToSignIn() throws Exception {
+        VarroaSecurityRealm realm = new VarroaSecurityRealm();
+        realm.loginUrlForTest = "https://dash.example/login";
+        Map<String, Object> claims = claimsFor("alex");
+        claims.put("iss", "https://varroa.example");
+        realm.setLocalJwtValidatorForTest(new FixedValidator("https://varroa.example", claims));
+        realm.setLocalSessionValidatorForTest(new StubSessionCheck(null));
+        j.jenkins.setSecurityRealm(realm);
+        hudson.security.FullControlOnceLoggedInAuthorizationStrategy strategy =
+                new hudson.security.FullControlOnceLoggedInAuthorizationStrategy();
+        strategy.setAllowAnonymousRead(false);
+        j.jenkins.setAuthorizationStrategy(strategy);
+
+        JenkinsRule.WebClient wc = j.createWebClient();
+        wc.setThrowExceptionOnFailingStatusCode(false);
+        wc.getOptions().setRedirectEnabled(false);
+        org.htmlunit.WebRequest req = new org.htmlunit.WebRequest(new java.net.URL(j.getURL(), "job/demo/"));
+        req.setAdditionalHeader("Accept", "text/html");
+        req.setAdditionalHeader("Cookie", "varroa_token=" + tokenWithIssuer("https://varroa.example"));
+        org.htmlunit.WebResponse rsp = wc.loadWebResponse(req);
+        org.junit.Assume.assumeTrue("harness web stack unavailable (503)", rsp.getStatusCode() != 503);
+
+        assertEquals(403, rsp.getStatusCode());
+        String body = rsp.getContentAsString();
+        assertTrue("expected the sign-in refresh: " + body, body.contains("securityRealm/commenceLogin?from="));
+
+        org.htmlunit.WebRequest login = new org.htmlunit.WebRequest(
+                new java.net.URL(j.getURL(), "securityRealm/commenceLogin?from=%2Fjenkins%2Fjob%2Fdemo%2F"));
+        login.setAdditionalHeader("Cookie", "varroa_token=" + tokenWithIssuer("https://varroa.example"));
+        org.htmlunit.WebResponse next = wc.loadWebResponse(login);
+        assertEquals(302, next.getStatusCode());
+        String location = next.getResponseHeaderValue("Location");
+        assertTrue("expected the dashboard sign-in: " + location,
+                location != null && location.startsWith("https://dash.example/login?state="));
     }
 
     @Test

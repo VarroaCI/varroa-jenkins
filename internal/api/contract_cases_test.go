@@ -19,9 +19,11 @@ func init() {
 		contractCase{Name: "getVersion", Method: "GET", Path: "/version", WantStatus: http.StatusOK},
 	)
 
-	// ── auth & session (7 cases) ─────────────────────────────────────────
+	// ── auth & session (9 cases) ─────────────────────────────────────────
 	registerContractCases(
 		contractCase{Name: "getAuthConfig", Method: "GET", Path: "/api/v1/auth-config", WantStatus: http.StatusOK},
+		contractCase{Name: "checkLocalSession", Method: "GET", Path: "/api/v1/auth/session", Claims: localSessionClaims, WantStatus: http.StatusOK},
+		contractCase{Name: "checkLocalSession-401-not-local", Method: "GET", Path: "/api/v1/auth/session", Claims: adminClaims, WantStatus: http.StatusUnauthorized},
 		contractCase{Name: "login-501", Method: "POST", Path: "/api/v1/login", Body: map[string]string{"username": "admin", "password": "pass"}, WantStatus: http.StatusNotImplemented},
 		contractCase{Name: "logout", Method: "POST", Path: "/api/v1/logout", Claims: adminClaims, WantStatus: http.StatusOK},
 		contractCase{Name: "getMe", Method: "GET", Path: "/api/v1/me", Claims: adminClaims, WantStatus: http.StatusOK},

@@ -396,7 +396,8 @@ spec:
 {{- end }}
 {{- if include "varroa.localIssuerInUse" . }}
     # Local issuer: the Jenkins JVM of each controller pod fetches the BFF's
-    # OIDC discovery document and JWKS to verify a BFF-issued session.
+    # OIDC discovery document and JWKS to verify a BFF-issued session, and
+    # checks each local session at /api/v1/auth/session.
     - from:
 {{- if .Values.networkPolicy.tenantNamespaceSelector }}
         - namespaceSelector:

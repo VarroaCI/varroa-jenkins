@@ -105,6 +105,27 @@
       "501":
         $ref: '../components/responses.yaml#/NotImplemented'
 
+/api/v1/auth/session:
+  get:
+    operationId: checkLocalSession
+    tags: [auth]
+    summary: Checks a local account session for the Jenkins security realm.
+    description: >
+      The bearer token must be a local account session. The BFF checks the
+      token as on each request: the signature, the issuer, the audience, the
+      expiry, and the present User and Group objects. The answer holds the
+      present groups of the account. An API key, an IdP session, an LDAP
+      session, and a cookie without a bearer header get 401.
+    responses:
+      "200":
+        description: The session is valid. The groups are the present groups of the account.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/LocalSessionCheck'
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+
 /api/v1/callback:
   get:
     operationId: authCallback
