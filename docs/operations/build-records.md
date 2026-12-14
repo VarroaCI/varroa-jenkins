@@ -141,7 +141,7 @@ Jenkins or the recorder can refuse a trigger. The store then holds one `TRIGGER_
 
 The cron backstop retries only `TRIGGER_UNREACHABLE`; see
 [Cell loss](cell-loss.md#a-backstop-fire-during-a-cell-roll).
-The run page shows the error text. It holds no build number, log, or stage. `Re-run` starts a fresh run with each parameter's declared default.
+The run page shows the error text. It holds no build number, log, or stage. `varroactl run --follow` and `varroactl logs -f` stop within ten seconds, print the error text, and exit 1. `Re-run` starts a fresh run with each parameter's declared default.
 
 A `TRIGGER_FAILED` run counts in no job statistic. It appears in the run list until `runs` expires it.
 

@@ -60,6 +60,20 @@ func parseRunLogSummary(payload json.RawMessage) (runLogSummaryFields, bool) {
 	return f, true
 }
 
+// runLogNotStarted reports whether run holds the result TRIGGER_FAILED. Such
+// a run has no build, so no writer sets its log summary, and the
+// log-finalization sweep skips it. trigger holds the stored trigger_error and
+// trigger_reason_code. A malformed payload leaves both empty.
+func runLogNotStarted(run recordstore.Run) (trigger runTriggerFailedPayload, ok bool) {
+	if run.Result == nil || *run.Result != recordstore.ResultTriggerFailed {
+		return runTriggerFailedPayload{}, false
+	}
+	if len(run.Payload) > 0 {
+		_ = json.Unmarshal(run.Payload, &trigger)
+	}
+	return trigger, true
+}
+
 // diffRunLogStages compares a freshly polled stage list against known
 // (stageId -> last-emitted status) and returns one stage event for every
 // stage that is new or whose status changed since the last poll, plus

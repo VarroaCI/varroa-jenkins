@@ -416,3 +416,145 @@ func TestPollRunLogOnce_BlobReadFailureEndsWithoutEnd(t *testing.T) {
 		t.Fatalf("end events = %d, want 0", n)
 	}
 }
+
+// triggerFailedRun returns a refused-trigger run with the given payload.
+func triggerFailedRun(runID, payload string) recordstore.Run {
+	result := recordstore.ResultTriggerFailed
+	return recordstore.Run{
+		RunID: runID, Status: recordstore.StatusCompleted, Result: &result,
+		Payload: json.RawMessage(payload),
+	}
+}
+
+// TestPollRunLogOnce_TriggerFailedEndsWithoutSummary proves a refused
+// trigger ends the stream at its first poll. No writer sets its log
+// summary, so the poll must not wait for one.
+func TestPollRunLogOnce_TriggerFailedEndsWithoutSummary(t *testing.T) {
+	run := triggerFailedRun("run-trigger-failed-1",
+		`{"trigger_error":"trigger build t/j: HTTP 409: Conflict: the queue refused to schedule t/j","trigger_reason_code":"JOB_NOT_BUILDABLE"}`)
+	reader := newFakeRecordReader()
+	reader.addRun(run)
+	srv := runPollTestServer(reader)
+	rec := &syncSSEWriter{}
+	known := map[string]string{}
+
+	if done := srv.pollRunLogOnce(context.Background(), rec, rec, run, &known, nil); !done {
+		t.Fatal("expected the stream to end on a TRIGGER_FAILED run")
+	}
+	events := parseSSEEvents(rec.String())
+	if n := len(eventsNamed(events, "line")); n != 0 {
+		t.Fatalf("line events = %d, want 0", n)
+	}
+	ends := eventsNamed(events, "end")
+	if len(ends) != 1 {
+		t.Fatalf("expected exactly one end event, got %d: %s", len(ends), rec.String())
+	}
+	var e runLogEndEvent
+	if err := json.Unmarshal([]byte(ends[0].Data), &e); err != nil {
+		t.Fatalf("decode end event: %v", err)
+	}
+	want := runLogEndEvent{
+		Result: recordstore.ResultTriggerFailed, LogComplete: true,
+		TriggerError:      "trigger build t/j: HTTP 409: Conflict: the queue refused to schedule t/j",
+		TriggerReasonCode: "JOB_NOT_BUILDABLE",
+	}
+	if e != want {
+		t.Fatalf("end event = %+v, want %+v", e, want)
+	}
+}
+
+// TestPollRunLogOnce_TriggerFailedReadsNoBlob proves the branch reads no
+// blob. A blob read would fail here and end the stream with no end event.
+func TestPollRunLogOnce_TriggerFailedReadsNoBlob(t *testing.T) {
+	run := triggerFailedRun("run-trigger-failed-2", `{"trigger_reason_code":"INVALID_KEY"}`)
+	reader := newFakeRecordReader()
+	reader.addRun(run)
+	srv := runPollTestServer(reader)
+	srv.deps.BlobStore = failingRangeStore{Store: newRunLogTestStore(t)}
+	rec := &syncSSEWriter{}
+	known := map[string]string{}
+
+	if done := srv.pollRunLogOnce(context.Background(), rec, rec, run, &known, newRunLogLiveAssembler(0, 1)); !done {
+		t.Fatal("expected the stream to end without a blob read")
+	}
+	if n := len(eventsNamed(parseSSEEvents(rec.String()), "end")); n != 1 {
+		t.Fatalf("end events = %d, want 1", n)
+	}
+}
+
+// TestPollRunLogOnce_QueuedRunEndsOnceMarkedTriggerFailed proves a
+// follow of a queued run keeps polling, and ends once the claim-expiry
+// sweep marks the row TRIGGER_FAILED. The accepted keys stay in the row.
+func TestPollRunLogOnce_QueuedRunEndsOnceMarkedTriggerFailed(t *testing.T) {
+	queued := recordstore.Run{
+		RunID: "run-trigger-failed-3", Status: recordstore.StatusQueued,
+		Payload: json.RawMessage(`{"accepted_at":"2026-12-14T00:00:00Z"}`),
+	}
+	reader := newFakeRecordReader()
+	reader.addRun(queued)
+	srv := runPollTestServer(reader)
+	rec := &syncSSEWriter{}
+	known := map[string]string{}
+
+	if done := srv.pollRunLogOnce(context.Background(), rec, rec, queued, &known, nil); done {
+		t.Fatal("expected no end while the run is queued")
+	}
+
+	expired := triggerFailedRun(queued.RunID, `{"accepted_at":"2026-12-14T00:00:00Z","trigger_reason_code":"CLAIM_EXPIRED"}`)
+	reader.addRun(expired)
+
+	if done := srv.pollRunLogOnce(context.Background(), rec, rec, queued, &known, nil); !done {
+		t.Fatal("expected end once the row is marked TRIGGER_FAILED")
+	}
+	ends := eventsNamed(parseSSEEvents(rec.String()), "end")
+	if len(ends) != 1 {
+		t.Fatalf("expected exactly one end event, got %d", len(ends))
+	}
+	var e runLogEndEvent
+	if err := json.Unmarshal([]byte(ends[0].Data), &e); err != nil {
+		t.Fatalf("decode end event: %v", err)
+	}
+	if e.TriggerReasonCode != "CLAIM_EXPIRED" {
+		t.Fatalf("triggerReasonCode = %q, want CLAIM_EXPIRED", e.TriggerReasonCode)
+	}
+}
+
+// TestRunLogStreamLoop_TriggerFailedRunEndsAtFirstTick proves the stream
+// loop ends a refused-trigger run on its first tick.
+func TestRunLogStreamLoop_TriggerFailedRunEndsAtFirstTick(t *testing.T) {
+	run := triggerFailedRun("run-trigger-failed-4", `{"trigger_reason_code":"JOB_NOT_FOUND"}`)
+	reader := newFakeRecordReader()
+	reader.addRun(run)
+	srv := runPollTestServer(reader)
+	srv.deps.BlobStore = failingRangeStore{Store: newRunLogTestStore(t)}
+
+	ticks := make(chan time.Time, 1)
+	rec := &syncSSEWriter{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan struct{})
+	go func() {
+		srv.runLogStreamLoop(ctx, rec, rec, run, map[string]string{}, ticks, nil, nil, newRunLogLiveAssembler(0, 1))
+		close(done)
+	}()
+
+	ticks <- time.Now()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for the stream to end")
+	}
+	ends := eventsNamed(parseSSEEvents(rec.String()), "end")
+	if len(ends) != 1 {
+		t.Fatalf("expected exactly one end event, got %d", len(ends))
+	}
+	var e runLogEndEvent
+	if err := json.Unmarshal([]byte(ends[0].Data), &e); err != nil {
+		t.Fatalf("decode end event: %v", err)
+	}
+	if e.Result != recordstore.ResultTriggerFailed {
+		t.Fatalf("end result = %q, want TRIGGER_FAILED", e.Result)
+	}
+}

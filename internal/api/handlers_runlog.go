@@ -1,8 +1,9 @@
 // GET /runs/{run}/log (design D5; run-log-viewer, log-live-tail): plays
 // the run's history, then attaches the live tail while the run is not
 // terminal, polling the run record every 10 seconds until the log is
-// finalized. The read-and-authorize step reuses handlers_runs.go's
-// resolveRunOrNotFound, the run-scoped surfaces' shared seam.
+// finalized or the run reads TRIGGER_FAILED. The read-and-authorize step
+// reuses handlers_runs.go's resolveRunOrNotFound, the run-scoped surfaces'
+// shared seam.
 package api
 
 import (
@@ -249,9 +250,9 @@ func (s *Server) handleStreamRunLog(w http.ResponseWriter, r *http.Request) {
 }
 
 // runLogStreamLoop drains the live-tail channel (nil when no tail is
-// attached) and re-reads the run record on every tick, until the run's
-// finalized LogSummary emits end or ctx ends. ticks is a channel rather
-// than a ticker so a test can drive it by hand (run-log-viewer, "the
+// attached) and re-reads the run record on every tick, until a poll emits
+// end (a finalized LogSummary, or the result TRIGGER_FAILED) or ctx ends.
+// ticks is a channel rather than a ticker so a test can drive it by hand (run-log-viewer, "the
 // finalized flag ends the stream"; "the handler reads the run record
 // every 10 seconds while the stream is open, tail or no tail"). Each
 // value on pings writes one comment line, and a failed write ends the
@@ -359,6 +360,8 @@ func (s *Server) resyncRunLogFromBlob(ctx context.Context, run recordstore.Run, 
 // reports done true. assembler may be nil, when the caller tracks no
 // live-tail state; the caller then needs no blob store. end omits
 // firstErrorLine when assembler is nil, because no blob read runs then.
+// When the run reads TRIGGER_FAILED, it emits end at once, with the trigger
+// fields and no blob read.
 func (s *Server) pollRunLogOnce(ctx context.Context, w io.Writer, flusher runLogFlusher, run recordstore.Run, known *map[string]string, assembler *runLogLiveAssembler) bool {
 	latest, stages, err := s.deps.RecordStore.GetRun(ctx, run.RunID)
 	if err != nil {
@@ -374,6 +377,16 @@ func (s *Server) pollRunLogOnce(ctx context.Context, w io.Writer, flusher runLog
 		if writeRunLogEvent(w, flusher, "stage", e) != nil {
 			return true
 		}
+	}
+
+	// A refused trigger has no build and no log, and no writer ever
+	// finalizes its log summary. The stream ends at once, with no blob read.
+	if trigger, notStarted := runLogNotStarted(latest); notStarted {
+		_ = writeRunLogEvent(w, flusher, "end", runLogEndEvent{
+			Result: recordstore.ResultTriggerFailed, LogComplete: true,
+			TriggerError: trigger.TriggerError, TriggerReasonCode: trigger.TriggerReasonCode,
+		})
+		return true
 	}
 
 	summary, hasSummary := parseRunLogSummary(latest.Payload)

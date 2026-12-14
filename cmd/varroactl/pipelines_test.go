@@ -432,3 +432,111 @@ func TestRunLogWatermark_SkipsReplayedLineAtOrBelowWatermark(t *testing.T) {
 		t.Errorf("resumeURL = %q, want %q", got, want)
 	}
 }
+
+// sseRunLogEndHandler answers a run log stream with one line and the end
+// event endData, the JSON object of the end event's data line.
+func sseRunLogEndHandler(endData string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		flusher, _ := w.(http.Flusher)
+		_, _ = fmt.Fprintf(w, "event: end\ndata: %s\n\n", endData)
+		flusher.Flush()
+		<-r.Context().Done()
+	}
+}
+
+// TestLogsFollowRun_TriggerFailedNamesTheTriggerError proves a follow of a
+// refused trigger returns at once, with the reason code and the error text.
+func TestLogsFollowRun_TriggerFailedNamesTheTriggerError(t *testing.T) {
+	defer overrideSignalCtx()()
+	testSetup(t)
+	runID := uuid.Must(uuid.NewV7()).String()
+	srv := testServer(t, sseRunLogEndHandler(`{"result":"TRIGGER_FAILED","logComplete":true,`+
+		`"triggerError":"trigger build t/j: HTTP 409: Conflict: the queue refused to schedule t/j",`+
+		`"triggerReasonCode":"JOB_NOT_BUILDABLE"}`))
+	defer srv.Close()
+
+	var code int
+	stderr := captureStderrOf(t, func() {
+		code = run([]string{"logs", runID, "-f", "--server", srv.URL})
+	})
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1 for a refused trigger", code)
+	}
+	if want := "run " + runID + " was not started (JOB_NOT_BUILDABLE): trigger build t/j: HTTP 409"; !strings.Contains(stderr, want) {
+		t.Fatalf("stderr = %q, want it to contain %q", stderr, want)
+	}
+}
+
+// TestLogsFollowRun_TriggerFailedWithoutErrorText proves a refused trigger
+// with no stored text names the result when the reason code is empty.
+func TestLogsFollowRun_TriggerFailedWithoutErrorText(t *testing.T) {
+	defer overrideSignalCtx()()
+	testSetup(t)
+	runID := uuid.Must(uuid.NewV7()).String()
+	srv := testServer(t, sseRunLogEndHandler(`{"result":"TRIGGER_FAILED","logComplete":true}`))
+	defer srv.Close()
+
+	var code int
+	stderr := captureStderrOf(t, func() {
+		code = run([]string{"logs", runID, "-f", "--server", srv.URL})
+	})
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1 for a refused trigger", code)
+	}
+	if want := "run " + runID + " was not started (TRIGGER_FAILED)"; !strings.Contains(stderr, want) {
+		t.Fatalf("stderr = %q, want it to contain %q", stderr, want)
+	}
+	if strings.Contains(stderr, "finished with") {
+		t.Fatalf("stderr = %q, must not report a finished run", stderr)
+	}
+}
+
+// TestPipelinesRunFollow_TriggerFailed drives run --follow through a run
+// whose trigger was refused. The command must exit 1 and name the reason.
+func TestPipelinesRunFollow_TriggerFailed(t *testing.T) {
+	defer overrideSignalCtx()()
+	testSetup(t)
+
+	origInterval, origTimeout := waitForRunPollInterval, waitForRunTimeout
+	waitForRunPollInterval = 5 * time.Millisecond
+	waitForRunTimeout = time.Second
+	t.Cleanup(func() {
+		waitForRunPollInterval, waitForRunTimeout = origInterval, origTimeout
+	})
+
+	runID := "0192f0a1-1c2d-7abc-9def-0123456789ab"
+
+	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/runs"):
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"runId": runID, "intentKey": "manual:" + runID, "state": "requested",
+			})
+		case strings.HasSuffix(r.URL.Path, "/api/v1/runs/"+runID):
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"runId": runID, "jobPath": "checkout-api", "status": "COMPLETED", "result": "TRIGGER_FAILED",
+			})
+		case strings.Contains(r.URL.Path, "/log"):
+			sseRunLogEndHandler(`{"result":"TRIGGER_FAILED","logComplete":true,"triggerReasonCode":"JOB_NOT_BUILDABLE"}`)(w, r)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+	})
+	defer srv.Close()
+
+	var code int
+	stderr := captureStderrOf(t, func() {
+		code = run([]string{"run", "payments/checkout-api", "--follow", "--server", srv.URL})
+	})
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1 for a refused trigger", code)
+	}
+	if !strings.Contains(stderr, "was not started (JOB_NOT_BUILDABLE)") {
+		t.Fatalf("stderr = %q, want the not-started reason", stderr)
+	}
+}

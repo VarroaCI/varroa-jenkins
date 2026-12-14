@@ -2687,7 +2687,8 @@ export interface RunLogLiveEvent {
   active: boolean;
 }
 
-/** The run stopped and its log is finalized. */
+/** The run stopped and its log is finalized. A run whose trigger was
+ * refused also sends end, with no log. */
 export interface RunLogEndEvent {
   /** The result of the run record. Absent when the record has no result. */
   result?: string;
@@ -2696,6 +2697,10 @@ export interface RunLogEndEvent {
   /** The first error line of the finalized log, by the rule of the meta
    * event. Absent when no line matches. */
   firstErrorLine?: number;
+  /** The error text of a refused trigger. Set only when result is TRIGGER_FAILED. */
+  triggerError?: string;
+  /** Why no build exists. Set only when result is TRIGGER_FAILED. */
+  triggerReasonCode?: string;
 }
 
 // ---- Runners (external agents; design D1, D12) ----

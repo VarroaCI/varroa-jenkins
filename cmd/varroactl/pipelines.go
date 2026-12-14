@@ -359,10 +359,16 @@ var errRunLogEnded = errors.New("run log ended")
 
 // runEndEvent is the "end" event's payload (design D5).
 type runEndEvent struct {
-	Result           string `json:"result"`
-	LogComplete      bool   `json:"logComplete"`
-	IncompleteReason string `json:"incompleteReason"`
+	Result            string `json:"result"`
+	LogComplete       bool   `json:"logComplete"`
+	IncompleteReason  string `json:"incompleteReason"`
+	TriggerError      string `json:"triggerError"`
+	TriggerReasonCode string `json:"triggerReasonCode"`
 }
+
+// runResultTriggerFailed is the result of a run whose trigger was refused.
+// No build exists for such a run.
+const runResultTriggerFailed = "TRIGGER_FAILED"
 
 // runLogLineEvent is one "line" event's payload (design D5). N is the
 // line number and Off is the byte offset where the line starts.
@@ -421,6 +427,7 @@ func runRunLogsFollow(cmd *cobra.Command, args []string) error {
 // followRunLog streams a run's log to stdout, copying runLogsFollow's
 // stream.Config and signalCtx shape, until the run ends. It returns a
 // non-nil error when the run's result is not a success (varroa-cli).
+// An end with the result TRIGGER_FAILED returns the trigger error.
 func followRunLog(cmd *cobra.Command, runID string) error {
 	if _, err := uuid.Parse(runID); err != nil {
 		return usagef("invalid run id %q", runID)
@@ -460,6 +467,9 @@ func followRunLog(cmd *cobra.Command, runID string) error {
 		// not a build failure, so it is not reported as one.
 		return nil
 	}
+	if end.Result == runResultTriggerFailed {
+		return runNotStartedError(runID, end)
+	}
 	if end.Result == "" {
 		// A DUPLICATE run that never built ends with no result.
 		return fmt.Errorf("run %s finished with no result", runID)
@@ -468,6 +478,20 @@ func followRunLog(cmd *cobra.Command, runID string) error {
 		return fmt.Errorf("run %s finished with result %s", runID, end.Result)
 	}
 	return nil
+}
+
+// runNotStartedError answers the error of an end event whose result is
+// TRIGGER_FAILED. It names the reason code, or the result when the code is
+// empty, and the stored error text when there is one.
+func runNotStartedError(runID string, end runEndEvent) error {
+	reason := end.TriggerReasonCode
+	if reason == "" {
+		reason = end.Result
+	}
+	if end.TriggerError == "" {
+		return fmt.Errorf("run %s was not started (%s)", runID, reason)
+	}
+	return fmt.Errorf("run %s was not started (%s): %s", runID, reason, end.TriggerError)
 }
 
 // printRunLogLine renders a single "line" event's text. It skips a line

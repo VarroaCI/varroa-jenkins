@@ -130,7 +130,7 @@ varroactl get rolebindings
 
 Use [Controller lifecycle operations](operations/lifecycle.md) for state changes, [Brood operations](operations/brood-operations.md) for fleet actions, [Brood schedules](operations/brood-schedules.md) for recurring work, and the [pipelines tutorial](tutorials/pipelines.md) to trigger a run, read a log, and download an artifact.
 
-`run` and `builds` split `<tenant>/<job>` on the first slash. `<job>` may omit or repeat the tenant's folder segment; both forms reach the same job. Both percent-encode the job path, so slashes reach the server intact. `--param` is repeatable and takes `key=value`. A repeated key is a usage error. `run` mints one client token per invocation, so a retried request runs one build. It prints the run identifier on success. Add `--follow` to wait for the run to appear and stream its log until the run ends. The command exits non-zero when the run's result is not a success.
+`run` and `builds` split `<tenant>/<job>` on the first slash. `<job>` may omit or repeat the tenant's folder segment; both forms reach the same job. Both percent-encode the job path, so slashes reach the server intact. `--param` is repeatable and takes `key=value`. A repeated key is a usage error. `run` mints one client token per invocation, so a retried request runs one build. It prints the run identifier on success. Add `--follow` to wait for the run to appear and stream its log until the run ends. The command exits non-zero when the run's result is not a success. A refused trigger ends the run with the result `TRIGGER_FAILED`. The follow then stops within ten seconds, prints the reason code and the error text, and exits 1.
 
 `lint marker` reads a [pipeline template](config/pipeline-templates.md) marker file, resolves it against the named tenant's delivered templates, and prints each finding's severity, path, and message. `--marker` defaults to `.varroa/pipeline.yaml`. The command exits zero when the marker is valid and non-zero otherwise, so a pre-commit hook or a pipeline step can gate on it.
 
@@ -156,7 +156,7 @@ Selector-based brood operations can include `--clusters <names>` or `--clusters 
 
 Use `-o table`, `wide`, `json`, `yaml`, or `name`. Follow controller state with `watch`, `logs`, `events controller`, `mite`, or `activity`.
 
-`logs` also reads a pipeline run's log. Pass a controller argument (`NS/NAME`) or a run identifier (a UUIDv7). A run identifier holds no `/`, so the two forms never collide. Without `-f` the command prints the log once and exits. With `-f` it streams the log until the run ends. A `DUPLICATE` run that never built has no result. For such a run, the command prints `finished with no result` and exits 1. After a reconnect, it continues after the last line it printed:
+`logs` also reads a pipeline run's log. Pass a controller argument (`NS/NAME`) or a run identifier (a UUIDv7). A run identifier holds no `/`, so the two forms never collide. Without `-f` the command prints the log once and exits. With `-f` it streams the log until the run ends. A `DUPLICATE` run that never built has no result. For such a run, the command prints `finished with no result` and exits 1. A `TRIGGER_FAILED` run has no build and no log. The command prints `run <id> was not started (<reason code>): <error>` and exits 1. A `CLAIM_EXPIRED` or `CLAIM_ABANDONED` run can still build later. Follow it again to read that build. After a reconnect, it continues after the last line it printed:
 
 ```bash
 varroactl logs 0192f0a1-1c2d-7abc-9def-0123456789ab -f
