@@ -131,34 +131,73 @@ func TestTicket_NonTicketRejected(t *testing.T) {
 
 func TestSSEScope(t *testing.T) {
 	cases := map[string]string{
-		"/api/v1/activity/stream":                  "activity",
-		"/api/v1/stream/brood":                     "brood",
-		"/api/v1/controllers/ns/ctl/events":        "controller:ns/ctl",
-		"/api/v1/controllers/ns/ctl/logs":          "controller:ns/ctl",
-		"/api/v1/controllers/ns/ctl":               "",
-		"/api/v1/controllers":                      "",
-		"/api/v1/settings":                         "",
-		"/api/v1/brood-operations/a/b/stream":      "broodop:a/b",
-		"/api/v1/brood-operations/ns/name/stream":  "broodop:ns/name",
-		"/api/v1/brood-operations":                 "",
-		"/api/v1/brood-operations/preview":         "",
-		"/api/v1/brood-operations/ns/name":         "",
-		"/api/v1/brood-operations/ns/name/suspend": "",
-		"/api/v1/runs/run-123/log":                 "run:run-123",
-		"/api/v1/runs/run-123":                     "",
-		"/api/v1/runs/run-123/artifacts":           "",
-		"/api/v1/pipelines/payments/stream":        "pipelines:payments",
-		"/api/v1/pipelines/runs/stream":            "pipelines-runs",
-		"/api/v1/pipelines//stream":                "",
-		"/api/v1/pipelines/payments/cell":          "",
-		"/api/v1/assistant/sessions/s-1/events":    "assistant:s-1",
-		"/api/v1/assistant/sessions/s-1":           "",
-		"/api/v1/assistant/sessions//events":       "",
+		"/api/v1/activity/stream":                              "activity",
+		"/api/v1/stream/brood":                                 "brood",
+		"/api/v1/controllers/ns/ctl/events":                    "",
+		"/api/v1/controllers/ns/ctl/logs":                      "",
+		"/api/v1/clusters/core/controllers/ns/ctl/events":      "controller:core/ns/ctl",
+		"/api/v1/clusters/core/controllers/ns/ctl/logs":        "controller:core/ns/ctl",
+		"/api/v1/clusters/core/controllers/ns/ctl/mite/stream": "controller:core/ns/ctl",
+		"/api/v1/clusters/core/controllers/ns/ctl/mite":        "",
+		"/api/v1/clusters/core/controllers/ns/ctl/plugins":     "",
+		"/api/v1/clusters/core/controllers/ns/ctl/x/stream":    "",
+		"/api/v1/clusters/core/controllers/ns/ctl/x/events":    "",
+		"/api/v1/controllers/ns/ctl":                           "",
+		"/api/v1/controllers":                                  "",
+		"/api/v1/settings":                                     "",
+		"/api/v1/brood-operations/a/b/stream":                  "broodop:a/b",
+		"/api/v1/brood-operations/ns/name/stream":              "broodop:ns/name",
+		"/api/v1/brood-operations":                             "",
+		"/api/v1/brood-operations/preview":                     "",
+		"/api/v1/brood-operations/ns/name":                     "",
+		"/api/v1/brood-operations/ns/name/suspend":             "",
+		"/api/v1/runs/run-123/log":                             "run:run-123",
+		"/api/v1/runs/run-123":                                 "",
+		"/api/v1/runs/run-123/artifacts":                       "",
+		"/api/v1/pipelines/payments/stream":                    "pipelines:payments",
+		"/api/v1/pipelines/runs/stream":                        "pipelines-runs",
+		"/api/v1/pipelines//stream":                            "",
+		"/api/v1/pipelines/payments/cell":                      "",
+		"/api/v1/assistant/sessions/s-1/events":                "assistant:s-1",
+		"/api/v1/assistant/sessions/s-1":                       "",
+		"/api/v1/assistant/sessions//events":                   "",
 	}
 	for path, want := range cases {
 		if got := sseScope(path); got != want {
 			t.Errorf("sseScope(%q) = %q, want %q", path, got, want)
 		}
+	}
+}
+
+// TestTicket_CarriesAPIKeyPrefix proves the key prefix of a minted ticket
+// survives the verify, and that a ticket without a prefix verifies with none.
+func TestTicket_CarriesAPIKeyPrefix(t *testing.T) {
+	signer := newTestSigner(t)
+	iss := NewTicketIssuer(signer, "iss", time.Minute)
+	ver := NewTicketVerifier(signer.PublicKey(), "iss")
+
+	ticket, _, err := iss.Mint(&Claims{Subject: "bot", APIKeyPrefix: "p1"}, "activity")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ver.Verify(context.Background(), ticket, "activity")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.APIKeyPrefix != "p1" {
+		t.Errorf("APIKeyPrefix = %q, want p1", got.APIKeyPrefix)
+	}
+
+	plain, _, err := iss.Mint(&Claims{Subject: "idp"}, "activity")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = ver.Verify(context.Background(), plain, "activity")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.APIKeyPrefix != "" {
+		t.Errorf("APIKeyPrefix = %q, want none", got.APIKeyPrefix)
 	}
 }
 

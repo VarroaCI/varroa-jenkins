@@ -39,6 +39,11 @@ type Claims struct {
 	// session and a ticket minted from one carry it. CheckSession refuses the
 	// session when the account holds a later time.
 	PasswordAt time.Time `json:"-"`
+
+	// APIKeyPrefix is the prefix of the vk_ key that made the claims. Only a
+	// key verify and a stream ticket minted from one carry it. A non-empty
+	// value makes an open event stream check the key again.
+	APIKeyPrefix string `json:"-"`
 }
 
 // UserValues returns the values of the configured user claims.

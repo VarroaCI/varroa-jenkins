@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -30,6 +31,10 @@ func (m *mockKeyVerifier) Verify(_ context.Context, token string) (*Claims, erro
 		return &Claims{Subject: "apikey-user", Email: "apikey@test.com", Groups: []string{"developers"}}, nil
 	}
 	return nil, http.ErrAbortHandler
+}
+
+func (m *mockKeyVerifier) CheckKey(context.Context, string) (*Claims, error) {
+	return nil, errors.New("mock key verifier checks no key")
 }
 
 func TestAuthMiddleware_SSETicketAndQueryTokenRejection(t *testing.T) {

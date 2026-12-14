@@ -11,8 +11,8 @@ type verifiedCache struct {
 	mu   sync.RWMutex
 	ttl  time.Duration
 	data map[string]*cacheEntry
-	// gen counts the owner evictions. A verify reads gen before it reads the
-	// key, and set drops its entry when an eviction ran in between.
+	// gen counts the evictions. A verify reads gen before it reads the key, and
+	// set drops its entry when an eviction ran in between.
 	gen uint64
 }
 
@@ -66,19 +66,37 @@ func (c *verifiedCache) generation() uint64 {
 	return c.gen
 }
 
-// set stores a verified entry. It drops the entry when an owner eviction ran
-// after gen was read, because the owner may have been deleted in between.
-func (c *verifiedCache) set(prefix, secretHash string, claims *auth.Claims, ownerUID string, gen uint64) {
+// peek answers the claims of a live entry for prefix. It proves no secret,
+// so only a check of a key that a verify accepted calls it.
+func (c *verifiedCache) peek(prefix string) *auth.Claims {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	entry, ok := c.data[prefix]
+	if !ok || time.Now().After(entry.expiresAt) {
+		return nil
+	}
+	return entry.claims
+}
+
+// set stores a verified entry. It drops the entry when an eviction ran after
+// gen was read, because the key or its owner may have changed in between. A
+// non-zero keyExpires that comes before the end of the cache life ends the
+// entry at that time.
+func (c *verifiedCache) set(prefix, secretHash string, claims *auth.Claims, ownerUID string, gen uint64, keyExpires time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if gen != c.gen {
 		return
 	}
+	expiresAt := time.Now().Add(c.ttl)
+	if !keyExpires.IsZero() && keyExpires.Before(expiresAt) {
+		expiresAt = keyExpires
+	}
 	c.data[prefix] = &cacheEntry{
 		secretHash: secretHash,
 		claims:     claims,
 		ownerUID:   ownerUID,
-		expiresAt:  time.Now().Add(c.ttl),
+		expiresAt:  expiresAt,
 	}
 }
 
@@ -100,5 +118,6 @@ func (c *verifiedCache) evictOwner(ownerUID string) {
 func (c *verifiedCache) evict(prefix string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.gen++
 	delete(c.data, prefix)
 }

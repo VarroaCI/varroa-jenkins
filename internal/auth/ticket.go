@@ -37,6 +37,7 @@ type ticketClaims struct {
 	Extra             map[string]string `json:"ext,omitempty"`
 	UserUID           string            `json:"varroa_uid,omitempty"`
 	PasswordAt        int64             `json:"varroa_pwd_at,omitempty"`
+	APIKeyPrefix      string            `json:"varroa_key,omitempty"`
 	Scope             string            `json:"scope"`
 	Iat               int64             `json:"iat"`
 	Exp               int64             `json:"exp"`
@@ -79,6 +80,7 @@ func (i *TicketIssuer) Mint(c *Claims, scope string) (string, int, error) {
 		Groups:            c.Groups,
 		Extra:             c.Extra,
 		UserUID:           c.UserUID,
+		APIKeyPrefix:      c.APIKeyPrefix,
 		Scope:             scope,
 		Iat:               now.Unix(),
 		Exp:               now.Add(i.ttl).Unix(),
@@ -163,6 +165,7 @@ func (v *TicketVerifier) Verify(_ context.Context, wire, requiredScope string) (
 		Groups:            tc.Groups,
 		Extra:             tc.Extra,
 		UserUID:           tc.UserUID,
+		APIKeyPrefix:      tc.APIKeyPrefix,
 	}
 	if tc.PasswordAt != 0 {
 		claims.PasswordAt = time.Unix(tc.PasswordAt, 0)

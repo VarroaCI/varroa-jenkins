@@ -54,12 +54,12 @@ func (c *checkingProvider) checkCount() int {
 	return c.checks
 }
 
-// shortRecheck makes open streams read the account every few milliseconds.
+// shortRecheck makes open streams check their credential every few milliseconds.
 func shortRecheck(t *testing.T) {
 	t.Helper()
-	prev := sessionRecheckInterval
-	sessionRecheckInterval = 5 * time.Millisecond
-	t.Cleanup(func() { sessionRecheckInterval = prev })
+	prev := streamRecheckInterval
+	streamRecheckInterval = 5 * time.Millisecond
+	t.Cleanup(func() { streamRecheckInterval = prev })
 }
 
 func TestCheckSession_ClaimsWithoutUIDPassUnchanged(t *testing.T) {
@@ -129,7 +129,7 @@ func TestAuthMiddleware_TicketOfLocalSessionReadsAccount(t *testing.T) {
 // openStream serves one request through the middleware. The handler blocks
 // until its request context ends or the test ends. ended closes when the
 // handler returns.
-func openStream(t *testing.T, p Provider, tv *TicketVerifier, req *http.Request) (ended chan struct{}) {
+func openStream(t *testing.T, p Provider, kv APIKeyVerifier, tv *TicketVerifier, req *http.Request) (ended chan struct{}) {
 	t.Helper()
 	ended = make(chan struct{})
 	stop := make(chan struct{})
@@ -145,7 +145,7 @@ func openStream(t *testing.T, p Provider, tv *TicketVerifier, req *http.Request)
 	})
 	go func() {
 		defer close(ended)
-		AuthMiddleware(p, nil, tv, nil, nil, next, slog.Default()).ServeHTTP(httptest.NewRecorder(), req)
+		AuthMiddleware(p, kv, tv, nil, nil, next, slog.Default()).ServeHTTP(httptest.NewRecorder(), req)
 	}()
 	return ended
 }
@@ -191,7 +191,7 @@ func TestAuthMiddleware_StreamClosesWhenLocalAccountChanges(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ended := openStream(t, p, tv, httptest.NewRequest(http.MethodGet, "/api/v1/activity/stream?ticket="+ticket, nil))
+			ended := openStream(t, p, nil, tv, httptest.NewRequest(http.MethodGet, "/api/v1/activity/stream?ticket="+ticket, nil))
 			waitEnded(t, ended, false)
 			tc.change(p)
 			waitEnded(t, ended, true)
@@ -201,7 +201,7 @@ func TestAuthMiddleware_StreamClosesWhenLocalAccountChanges(t *testing.T) {
 			p.set(false, "viewers")
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/activity/stream", nil)
 			req.Header.Set("Authorization", "Bearer local-jwt")
-			ended := openStream(t, p, tv, req)
+			ended := openStream(t, p, nil, tv, req)
 			waitEnded(t, ended, false)
 			tc.change(p)
 			waitEnded(t, ended, true)
@@ -209,7 +209,7 @@ func TestAuthMiddleware_StreamClosesWhenLocalAccountChanges(t *testing.T) {
 	}
 }
 
-func TestAuthMiddleware_NoWatchOutsideLocalStreams(t *testing.T) {
+func TestAuthMiddleware_NoWatchWithoutACheckedCredential(t *testing.T) {
 	shortRecheck(t)
 	signer := newTestSigner(t)
 	iss := NewTicketIssuer(signer, "iss", 30*time.Second)
@@ -220,7 +220,7 @@ func TestAuthMiddleware_NoWatchOutsideLocalStreams(t *testing.T) {
 		p.set(false, "viewers")
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/settings", nil)
 		req.Header.Set("Authorization", "Bearer local-jwt")
-		ended := openStream(t, p, tv, req)
+		ended := openStream(t, p, nil, tv, req)
 		waitEnded(t, ended, false)
 		before := p.checkCount()
 		p.set(true)
@@ -230,14 +230,29 @@ func TestAuthMiddleware_NoWatchOutsideLocalStreams(t *testing.T) {
 		}
 	})
 
-	t.Run("a stream ticket without a user UID", func(t *testing.T) {
+	t.Run("an API key on a request that is not a stream", func(t *testing.T) {
+		kv := &checkingKeyVerifier{}
+		kv.set(false, false, "viewers")
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/settings", nil)
+		req.Header.Set("Authorization", "Bearer vk_live")
+		ended := openStream(t, &checkingProvider{}, kv, tv, req)
+		waitEnded(t, ended, false)
+		before := kv.checkCount()
+		kv.set(true, false)
+		waitEnded(t, ended, false)
+		if kv.checkCount() != before {
+			t.Errorf("key checks = %d, want %d: a plain request has no watch", kv.checkCount(), before)
+		}
+	})
+
+	t.Run("a stream ticket of an IdP session", func(t *testing.T) {
 		p := &checkingProvider{}
 		p.set(true)
 		ticket, _, err := iss.Mint(&Claims{Subject: "apikey-user"}, "brood")
 		if err != nil {
 			t.Fatal(err)
 		}
-		ended := openStream(t, p, tv, httptest.NewRequest(http.MethodGet, "/api/v1/stream/brood?ticket="+ticket, nil))
+		ended := openStream(t, p, nil, tv, httptest.NewRequest(http.MethodGet, "/api/v1/stream/brood?ticket="+ticket, nil))
 		waitEnded(t, ended, false)
 		if p.checkCount() != 0 {
 			t.Errorf("account checks = %d, want 0", p.checkCount())

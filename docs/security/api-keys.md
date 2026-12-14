@@ -49,6 +49,23 @@ Previously accepted credentials can remain valid in a validation cache for up
 to about 60 seconds. Remove the owner's role grants as well when access must be
 withdrawn across all keys immediately.
 
+## Open event streams
+
+An event stream checks its key every 15 seconds. This applies to a key in the
+`Authorization` header and to a stream ticket that the key made. The stream
+closes when the check refuses the key:
+
+- After a revoke, the stream closes within 15 seconds on the BFF replica that
+  revoked the key. On another replica, it closes within 75 seconds, because
+  the validation cache keeps the key for up to 60 seconds.
+- After the key expires, the stream closes within 15 seconds.
+- After a delete of the owner, the stream closes within about 15 seconds.
+- After a change to the groups of the owner, the stream closes within 75 seconds.
+
+A client such as `varroactl` then connects again and gets `401`. When the BFF
+cannot read the Kubernetes API, the check keeps the stream open. The next
+check reads the key again.
+
 ## Delete the owner
 
 Outside `ldap` mode, a key belongs to one `User` object. The key stores the
