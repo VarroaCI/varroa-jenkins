@@ -40,6 +40,15 @@
         $ref: '../components/responses.yaml#/BadRequest'
       "401":
         $ref: '../components/responses.yaml#/Unauthorized'
+      "409":
+        description: >-
+          The caller has no User object, or the local session names another UID
+          than the User object has, or an ldap key is used outside ldap mode.
+          Sign in again. Varroa makes no key.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
 
 /api/v1/me/apikeys/{prefix}:
   delete:
@@ -81,6 +90,15 @@
         $ref: '../components/responses.yaml#/Unauthorized'
       "404":
         $ref: '../components/responses.yaml#/NotFound'
+      "409":
+        description: >-
+          The caller has no User object, or the local session names another UID
+          than the User object has, or an ldap key is used outside ldap mode.
+          Sign in again. Varroa keeps the old key.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
       "500":
         description: Partial failure — new key created but old key could not be revoked.
         content:

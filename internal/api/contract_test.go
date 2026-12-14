@@ -474,7 +474,9 @@ func newContractServer(t *testing.T) (*httptest.Server, *openapi3.T) {
 	})
 
 	// Create a KeyVerifier for API key operations.
+	// Only the admin caller has a User object, so an operator create answers 409.
 	keyStore := newFakeKeyStore()
+	keyStore.addUser(adminClaims.Subject)
 	kv := apikey.NewVerifier(keyStore, "test-ns")
 
 	// Create a TicketIssuer for stream/ticket.

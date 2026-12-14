@@ -51,7 +51,7 @@ func TestVerifyHandler(t *testing.T) {
 			method: http.MethodPost,
 			setup: func(store *mockStore, v *Verifier) string {
 				claims := &auth.Claims{Subject: "user", PreferredUsername: "user"}
-				_, _, token, err := v.Generate(context.Background(), claims, 0, "", "")
+				_, _, token, err := v.Generate(context.Background(), claims, 0, "user", "")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -66,7 +66,7 @@ func TestVerifyHandler(t *testing.T) {
 			method: http.MethodPost,
 			setup: func(store *mockStore, v *Verifier) string {
 				claims := &auth.Claims{Subject: "user", PreferredUsername: "user"}
-				_, _, token, err := v.Generate(context.Background(), claims, time.Hour, "", "")
+				_, _, token, err := v.Generate(context.Background(), claims, time.Hour, "user", "")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -87,7 +87,7 @@ func TestVerifyHandler(t *testing.T) {
 					Name:              "User One",
 					PreferredUsername: "user1",
 				}
-				_, _, token, err := v.Generate(context.Background(), claims, 0, "", "")
+				_, _, token, err := v.Generate(context.Background(), claims, 0, "user1", "")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -102,7 +102,7 @@ func TestVerifyHandler(t *testing.T) {
 			setup: func(store *mockStore, v *Verifier) string {
 				// First generate a valid token with the normal store.
 				claims := &auth.Claims{Subject: "user", PreferredUsername: "user"}
-				_, _, token, err := v.Generate(context.Background(), claims, 0, "", "")
+				_, _, token, err := v.Generate(context.Background(), claims, 0, "user", "")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -117,6 +117,8 @@ func TestVerifyHandler(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			store := newMockStore()
+			store.addUser("user")
+			store.addUser("user1")
 			v := NewVerifier(store, "ns")
 			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
@@ -179,11 +181,12 @@ func TestVerifyHandler(t *testing.T) {
 // very next call (no caching in VerifyHandler since it uses VerifyFresh).
 func TestVerifyHandlerRevokedKey(t *testing.T) {
 	store := newMockStore()
+	store.addUser("user")
 	v := NewVerifier(store, "ns")
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	claims := &auth.Claims{Subject: "user", PreferredUsername: "user"}
-	_, _, token, err := v.Generate(context.Background(), claims, 0, "", "")
+	_, _, token, err := v.Generate(context.Background(), claims, 0, "user", "")
 	if err != nil {
 		t.Fatal(err)
 	}

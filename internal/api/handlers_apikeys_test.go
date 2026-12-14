@@ -11,11 +11,14 @@ import (
 	"testing"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/apikey"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
+	"github.com/varroaci/varroa-jenkins/internal/auth/identity"
 	"github.com/varroaci/varroa-jenkins/internal/rbac"
 )
 
@@ -103,8 +106,18 @@ func testServer() (*Server, *apikey.Verifier) {
 	return testServerWithMode("local")
 }
 
+// addUser stores a User object with a UID, as the API server would.
+func (f *fakeKeyStore) addUser(name string) *v1alpha1.User {
+	u := &v1alpha1.User{ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID("uid-" + name)}}
+	f.users[name] = u
+	return u
+}
+
 func testServerWithMode(mode string) (*Server, *apikey.Verifier) {
-	v := apikey.NewVerifier(newFakeKeyStore(), "ns")
+	store := newFakeKeyStore()
+	store.addUser("alice")
+	store.addUser("bob")
+	v := apikey.NewVerifier(store, "ns")
 	s := &Server{deps: &Dependencies{
 		KeyVerifier:    v,
 		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -156,7 +169,7 @@ func TestCreateKeyInvalidExpiresIn(t *testing.T) {
 func TestListOwnKeysOmitsSecret(t *testing.T) {
 	s, v := testServer()
 	claims := &auth.Claims{Subject: "alice", PreferredUsername: "alice"}
-	if _, _, _, err := v.Generate(context.Background(), claims, 0, "", ""); err != nil {
+	if _, _, _, err := v.Generate(context.Background(), claims, 0, "alice", ""); err != nil {
 		t.Fatalf("generate: %v", err)
 	}
 	w := httptest.NewRecorder()
@@ -177,7 +190,7 @@ func TestListOwnKeysOmitsSecret(t *testing.T) {
 func TestRevokeOwnKeyNotOwned(t *testing.T) {
 	s, v := testServer()
 	bob := &auth.Claims{Subject: "bob", PreferredUsername: "bob"}
-	bobPrefix, _, _, err := v.Generate(context.Background(), bob, 0, "", "")
+	bobPrefix, _, _, err := v.Generate(context.Background(), bob, 0, "bob", "")
 	if err != nil {
 		t.Fatalf("generate: %v", err)
 	}
@@ -201,7 +214,7 @@ func TestRevokeOwnKeyNotOwned(t *testing.T) {
 func TestAdminRevokeWrongUser(t *testing.T) {
 	s, v := testServer()
 	bob := &auth.Claims{Subject: "bob", PreferredUsername: "bob"}
-	bobPrefix, _, _, err := v.Generate(context.Background(), bob, 0, "", "")
+	bobPrefix, _, _, err := v.Generate(context.Background(), bob, 0, "bob", "")
 	if err != nil {
 		t.Fatalf("generate: %v", err)
 	}
@@ -225,7 +238,7 @@ func TestAdminRevokeWrongUser(t *testing.T) {
 func TestRotateBodyHandling(t *testing.T) {
 	s, v := testServer()
 	alice := &auth.Claims{Subject: "alice", PreferredUsername: "alice"}
-	prefix, _, _, err := v.Generate(context.Background(), alice, 0, "", "")
+	prefix, _, _, err := v.Generate(context.Background(), alice, 0, "alice", "")
 	if err != nil {
 		t.Fatalf("generate: %v", err)
 	}
@@ -260,7 +273,7 @@ func TestAdminEndpointForbiddenForNonAdmin(t *testing.T) {
 }
 
 // TestCreateKeyStoresUserRef verifies that the created Secret contains the
-// correct userRef for both local-mode and oidc-mode configurations.
+// name and the UID of the owner's User object in local and oidc mode.
 func TestCreateKeyStoresUserRef(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -282,6 +295,7 @@ func TestCreateKeyStoresUserRef(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			store := newFakeKeyStore()
+			owner := store.addUser(identity.UserResourceName(tt.claims, auth.AuthMode(tt.mode)))
 			v := apikey.NewVerifier(store, "ns")
 			s := &Server{deps: &Dependencies{
 				KeyVerifier:    v,
@@ -309,9 +323,11 @@ func TestCreateKeyStoresUserRef(t *testing.T) {
 			if err != nil {
 				t.Fatalf("GetSecret() error: %v", err)
 			}
-			gotUserRef := string(secretData["userRef"])
-			if gotUserRef == "" {
-				t.Error("userRef is empty in stored secret")
+			if got := string(secretData["userRef"]); got != owner.Name {
+				t.Errorf("userRef = %q, want %q", got, owner.Name)
+			}
+			if got := string(secretData["userUID"]); got != string(owner.UID) {
+				t.Errorf("userUID = %q, want %q", got, owner.UID)
 			}
 		})
 	}
@@ -381,7 +397,7 @@ func TestRotateWithoutNamePreservesName(t *testing.T) {
 	claims := &auth.Claims{Subject: "alice", PreferredUsername: "alice"}
 
 	// Create a named key.
-	_, _, token, err := v.Generate(context.Background(), claims, 0, "", "my-ci-key")
+	_, _, token, err := v.Generate(context.Background(), claims, 0, "alice", "my-ci-key")
 	if err != nil {
 		t.Fatalf("generate: %v", err)
 	}
@@ -420,7 +436,7 @@ func TestRotateWithNameOverrides(t *testing.T) {
 	s, v := testServer()
 	claims := &auth.Claims{Subject: "alice", PreferredUsername: "alice"}
 
-	_, _, token, err := v.Generate(context.Background(), claims, 0, "", "old-name")
+	_, _, token, err := v.Generate(context.Background(), claims, 0, "alice", "old-name")
 	if err != nil {
 		t.Fatalf("generate: %v", err)
 	}
@@ -483,5 +499,32 @@ func TestCreateKeyEmptyNameIsUnnamed(t *testing.T) {
 	}
 	if listResp.Items[0].Name != "" {
 		t.Errorf("Name = %q, want empty string", listResp.Items[0].Name)
+	}
+}
+
+// A caller with no User object gets 409 and no key, on create and on rotate.
+func TestCreateAndRotateKeyWithoutUserObject(t *testing.T) {
+	s, v := testServer()
+	carol := &auth.Claims{Subject: "carol", PreferredUsername: "carol"}
+	w := httptest.NewRecorder()
+	s.handleCreateKey(w, reqWithClaims(http.MethodPost, "/api/v1/me/apikeys", "", carol))
+	if w.Code != http.StatusConflict {
+		t.Fatalf("create = %d, want 409; body=%s", w.Code, w.Body.String())
+	}
+
+	alice := &auth.Claims{Subject: "alice", PreferredUsername: "alice"}
+	prefix, _, _, err := v.Generate(context.Background(), alice, 0, "alice", "")
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	// A local session of an earlier account named alice holds another UID.
+	earlier := &auth.Claims{Subject: "alice", PreferredUsername: "alice", UserUID: "uid-earlier"}
+	w = httptest.NewRecorder()
+	s.handleRotateOwnKey(w, reqWithClaims(http.MethodPost, "/", "", earlier), prefix)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("rotate = %d, want 409; body=%s", w.Code, w.Body.String())
+	}
+	if !s.ownsKey(context.Background(), "alice", prefix) {
+		t.Error("a refused rotate revoked the old key")
 	}
 }

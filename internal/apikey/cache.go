@@ -11,6 +11,9 @@ type verifiedCache struct {
 	mu   sync.RWMutex
 	ttl  time.Duration
 	data map[string]*cacheEntry
+	// gen counts the owner evictions. A verify reads gen before it reads the
+	// key, and set drops its entry when an eviction ran in between.
+	gen uint64
 }
 
 type cacheEntry struct {
@@ -20,7 +23,11 @@ type cacheEntry struct {
 	// cached prefix would authenticate while the entry is live.
 	secretHash string
 	claims     *auth.Claims
-	expiresAt  time.Time
+	// ownerUID is the UID of the User object that the verify accepted. A
+	// User delete evicts each entry of that UID, also when another replica
+	// deleted the key Secrets first.
+	ownerUID  string
+	expiresAt time.Time
 }
 
 func newVerifiedCache(ttl time.Duration) *verifiedCache {
@@ -51,13 +58,42 @@ func (c *verifiedCache) get(prefix, secret string) *auth.Claims {
 	return entry.claims
 }
 
-func (c *verifiedCache) set(prefix, secretHash string, claims *auth.Claims) {
+// generation answers the eviction count that a verify reads before it reads
+// the key.
+func (c *verifiedCache) generation() uint64 {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.gen
+}
+
+// set stores a verified entry. It drops the entry when an owner eviction ran
+// after gen was read, because the owner may have been deleted in between.
+func (c *verifiedCache) set(prefix, secretHash string, claims *auth.Claims, ownerUID string, gen uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if gen != c.gen {
+		return
+	}
 	c.data[prefix] = &cacheEntry{
 		secretHash: secretHash,
 		claims:     claims,
+		ownerUID:   ownerUID,
 		expiresAt:  time.Now().Add(c.ttl),
+	}
+}
+
+// evictOwner deletes every entry that a verify of the owner UID stored.
+func (c *verifiedCache) evictOwner(ownerUID string) {
+	if ownerUID == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.gen++
+	for prefix, entry := range c.data {
+		if entry.ownerUID == ownerUID {
+			delete(c.data, prefix)
+		}
 	}
 }
 

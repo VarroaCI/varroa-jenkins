@@ -12,6 +12,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
@@ -101,8 +102,30 @@ func (m *mockStore) GetUserCRD(_ context.Context, name, _ string) (*v1alpha1.Use
 	return u, nil
 }
 
+// resolveGroups runs the owner check and the group read of verifyUncached.
+func resolveGroups(store keyStore, data map[string][]byte) ([]string, error) {
+	user, err := keyOwner(context.Background(), store, "ns", data)
+	if err != nil {
+		return nil, err
+	}
+	return ownerGroups(context.Background(), store, user, data)
+}
+
+// addUser stores a User object with a UID and a creation time one hour ago,
+// as the API server would, and answers it.
+func (m *mockStore) addUser(name string) *v1alpha1.User {
+	u := &v1alpha1.User{ObjectMeta: metav1.ObjectMeta{
+		Name:              name,
+		UID:               types.UID("uid-" + name),
+		CreationTimestamp: metav1.NewTime(time.Now().Add(-time.Hour).Truncate(time.Second)),
+	}}
+	m.users[name] = u
+	return u
+}
+
 func TestVerifierGenerateAndVerify(t *testing.T) {
 	store := newMockStore()
+	store.addUser("testuser")
 	v := NewVerifier(store, "default")
 
 	claims := &auth.Claims{
@@ -112,7 +135,7 @@ func TestVerifierGenerateAndVerify(t *testing.T) {
 		PreferredUsername: "testuser",
 	}
 
-	_, _, token, err := v.Generate(context.Background(), claims, 0, "", "")
+	_, _, token, err := v.Generate(context.Background(), claims, 0, "testuser", "")
 	if err != nil {
 		t.Fatalf("Generate() error: %v", err)
 	}
@@ -131,6 +154,7 @@ func TestVerifierGenerateAndVerify(t *testing.T) {
 
 func TestVerifyExpiredKey(t *testing.T) {
 	store := newMockStore()
+	store.addUser("testuser")
 	v := NewVerifier(store, "default")
 
 	claims := &auth.Claims{
@@ -140,7 +164,7 @@ func TestVerifyExpiredKey(t *testing.T) {
 		PreferredUsername: "testuser",
 	}
 
-	_, _, token, err := v.Generate(context.Background(), claims, -1*time.Hour, "", "")
+	_, _, token, err := v.Generate(context.Background(), claims, -1*time.Hour, "testuser", "")
 	if err != nil {
 		t.Fatalf("Generate() error: %v", err)
 	}
@@ -158,6 +182,7 @@ func TestVerifyExpiredKey(t *testing.T) {
 
 func TestVerifyRevokedKey(t *testing.T) {
 	store := newMockStore()
+	store.addUser("testuser")
 	v := NewVerifier(store, "default")
 
 	claims := &auth.Claims{
@@ -167,7 +192,7 @@ func TestVerifyRevokedKey(t *testing.T) {
 		PreferredUsername: "testuser",
 	}
 
-	_, _, token, err := v.Generate(context.Background(), claims, 0, "", "")
+	_, _, token, err := v.Generate(context.Background(), claims, 0, "testuser", "")
 	if err != nil {
 		t.Fatalf("Generate() error: %v", err)
 	}
@@ -189,6 +214,7 @@ func TestVerifyRevokedKey(t *testing.T) {
 
 func TestCacheHit(t *testing.T) {
 	store := newMockStore()
+	store.addUser("testuser")
 	v := NewVerifier(store, "default")
 
 	claims := &auth.Claims{
@@ -198,7 +224,7 @@ func TestCacheHit(t *testing.T) {
 		PreferredUsername: "testuser",
 	}
 
-	_, _, token, err := v.Generate(context.Background(), claims, 0, "", "")
+	_, _, token, err := v.Generate(context.Background(), claims, 0, "testuser", "")
 	if err != nil {
 		t.Fatalf("Generate() error: %v", err)
 	}
@@ -225,6 +251,7 @@ func TestCacheHit(t *testing.T) {
 
 func TestCacheHitRequiresCorrectSecret(t *testing.T) {
 	store := newMockStore()
+	store.addUser("testuser")
 	v := NewVerifier(store, "default")
 
 	claims := &auth.Claims{
@@ -234,7 +261,7 @@ func TestCacheHitRequiresCorrectSecret(t *testing.T) {
 		PreferredUsername: "testuser",
 	}
 
-	_, _, token, err := v.Generate(context.Background(), claims, 0, "", "")
+	_, _, token, err := v.Generate(context.Background(), claims, 0, "testuser", "")
 	if err != nil {
 		t.Fatalf("Generate() error: %v", err)
 	}
@@ -259,6 +286,7 @@ func TestCacheHitRequiresCorrectSecret(t *testing.T) {
 
 func TestCacheEviction(t *testing.T) {
 	store := newMockStore()
+	store.addUser("testuser")
 	v := NewVerifier(store, "default")
 
 	claims := &auth.Claims{
@@ -268,7 +296,7 @@ func TestCacheEviction(t *testing.T) {
 		PreferredUsername: "testuser",
 	}
 
-	_, _, token, err := v.Generate(context.Background(), claims, 0, "", "")
+	_, _, token, err := v.Generate(context.Background(), claims, 0, "testuser", "")
 	if err != nil {
 		t.Fatalf("Generate() error: %v", err)
 	}
@@ -287,6 +315,7 @@ func TestCacheEviction(t *testing.T) {
 
 func TestPrefixCollisionRetry(t *testing.T) {
 	store := newMockStore()
+	store.addUser("user")
 	v := NewVerifier(store, "default")
 
 	claims := &auth.Claims{
@@ -296,13 +325,13 @@ func TestPrefixCollisionRetry(t *testing.T) {
 		PreferredUsername: "user",
 	}
 
-	_, _, token1, err := v.Generate(context.Background(), claims, 0, "", "")
+	_, _, token1, err := v.Generate(context.Background(), claims, 0, "user", "")
 	if err != nil {
 		t.Fatalf("first Generate() error: %v", err)
 	}
 
 	// Second generate should succeed with a different prefix
-	_, _, token2, err := v.Generate(context.Background(), claims, 0, "", "")
+	_, _, token2, err := v.Generate(context.Background(), claims, 0, "user", "")
 	if err != nil {
 		t.Fatalf("second Generate() error: %v", err)
 	}
@@ -316,6 +345,7 @@ func TestPrefixCollisionRetry(t *testing.T) {
 
 func TestRotate(t *testing.T) {
 	store := newMockStore()
+	store.addUser("user")
 	v := NewVerifier(store, "default")
 
 	claims := &auth.Claims{
@@ -325,7 +355,7 @@ func TestRotate(t *testing.T) {
 		PreferredUsername: "user",
 	}
 
-	_, _, oldToken, err := v.Generate(context.Background(), claims, 0, "", "")
+	_, _, oldToken, err := v.Generate(context.Background(), claims, 0, "user", "")
 	if err != nil {
 		t.Fatalf("Generate() error: %v", err)
 	}
@@ -333,7 +363,7 @@ func TestRotate(t *testing.T) {
 	oldPrefix, _, _ := Parse(oldToken)
 	v.Verify(context.Background(), oldToken) // populate cache
 
-	_, _, newToken, err := v.Rotate(context.Background(), claims, oldPrefix, 0, "", "")
+	_, _, newToken, err := v.Rotate(context.Background(), claims, oldPrefix, 0, "user", "")
 	if err != nil {
 		t.Fatalf("Rotate() error: %v", err)
 	}
@@ -366,16 +396,17 @@ func (f *failDeleteStore) DeleteSecret(context.Context, string, string) error {
 
 func TestRotatePartialFailure(t *testing.T) {
 	store := &failDeleteStore{mockStore: newMockStore()}
+	store.addUser("user")
 	v := NewVerifier(store, "default")
 
 	claims := &auth.Claims{Subject: "user", PreferredUsername: "user"}
-	_, _, oldToken, err := v.Generate(context.Background(), claims, 0, "", "")
+	_, _, oldToken, err := v.Generate(context.Background(), claims, 0, "user", "")
 	if err != nil {
 		t.Fatalf("Generate() error: %v", err)
 	}
 	oldPrefix, _, _ := Parse(oldToken)
 
-	_, _, newToken, err := v.Rotate(context.Background(), claims, oldPrefix, 0, "", "")
+	_, _, newToken, err := v.Rotate(context.Background(), claims, oldPrefix, 0, "user", "")
 	if err == nil {
 		t.Fatal("expected RotateError when old-key delete fails, got nil")
 	}
@@ -394,6 +425,7 @@ func TestRotatePartialFailure(t *testing.T) {
 
 func TestListByUser(t *testing.T) {
 	store := newMockStore()
+	store.addUser("user1")
 	v := NewVerifier(store, "default")
 
 	claims := &auth.Claims{
@@ -403,7 +435,7 @@ func TestListByUser(t *testing.T) {
 		PreferredUsername: "user1",
 	}
 
-	_, _, _, err := v.Generate(context.Background(), claims, 0, "", "")
+	_, _, _, err := v.Generate(context.Background(), claims, 0, "user1", "")
 	if err != nil {
 		t.Fatalf("Generate() error: %v", err)
 	}
@@ -421,10 +453,11 @@ func TestListByUser(t *testing.T) {
 // labels, which would make the key invisible to list/ownership checks.
 func TestFlushPreservesLabels(t *testing.T) {
 	store := newMockStore()
+	store.addUser("user1")
 	v := NewVerifier(store, "default")
 
 	claims := &auth.Claims{Subject: "user1", PreferredUsername: "user1"}
-	_, _, token, err := v.Generate(context.Background(), claims, 0, "", "")
+	_, _, token, err := v.Generate(context.Background(), claims, 0, "user1", "")
 	if err != nil {
 		t.Fatalf("Generate() error: %v", err)
 	}
@@ -451,10 +484,11 @@ func TestFlushPreservesLabels(t *testing.T) {
 // expires field rejects the key rather than treating it as never-expiring.
 func TestVerifyInvalidExpiry(t *testing.T) {
 	store := newMockStore()
+	store.addUser("user1")
 	v := NewVerifier(store, "default")
 
 	claims := &auth.Claims{Subject: "user1", PreferredUsername: "user1"}
-	_, _, token, err := v.Generate(context.Background(), claims, time.Hour, "", "")
+	_, _, token, err := v.Generate(context.Background(), claims, time.Hour, "user1", "")
 	if err != nil {
 		t.Fatalf("Generate() error: %v", err)
 	}
@@ -472,10 +506,11 @@ func TestVerifyInvalidExpiry(t *testing.T) {
 // serve from cache.
 func TestVerifyFreshSkipsCache(t *testing.T) {
 	store := newMockStore()
+	store.addUser("user1")
 	v := NewVerifier(store, "default")
 
 	claims := &auth.Claims{Subject: "user1", PreferredUsername: "user1"}
-	_, _, token, err := v.Generate(context.Background(), claims, 0, "", "")
+	_, _, token, err := v.Generate(context.Background(), claims, 0, "user1", "")
 	if err != nil {
 		t.Fatalf("Generate() error: %v", err)
 	}
@@ -499,10 +534,11 @@ func TestVerifyFreshSkipsCache(t *testing.T) {
 // does not pre-populate the cache for a subsequent Verify call.
 func TestVerifyFreshDoesNotPopulateCache(t *testing.T) {
 	store := newMockStore()
+	store.addUser("user1")
 	v := NewVerifier(store, "default")
 
 	claims := &auth.Claims{Subject: "user1", PreferredUsername: "user1"}
-	_, _, token, err := v.Generate(context.Background(), claims, 0, "", "")
+	_, _, token, err := v.Generate(context.Background(), claims, 0, "user1", "")
 	if err != nil {
 		t.Fatalf("Generate() error: %v", err)
 	}
@@ -522,29 +558,30 @@ func TestVerifyFreshDoesNotPopulateCache(t *testing.T) {
 	}
 }
 
-// TestResolveGroups_LocalUserViaUserRef tests the ladder step 1 + 4a: local
-// user via userRef → Group.Spec.Members scan.
+// TestResolveGroups_LocalUserViaUserRef: a key bound to a local User object
+// reads the Group objects that list the owner.
 func TestResolveGroups_LocalUserViaUserRef(t *testing.T) {
 	store := newMockStore()
 	store.users["jdoe"] = &v1alpha1.User{
-		ObjectMeta: metav1.ObjectMeta{Name: "jdoe", Labels: map[string]string{v1alpha1.LabelManagedBy: v1alpha1.ManagedByLocal}},
+		ObjectMeta: metav1.ObjectMeta{Name: "jdoe", UID: "uid-jdoe", Labels: map[string]string{v1alpha1.LabelManagedBy: v1alpha1.ManagedByLocal}},
 	}
 	store.groups = []*v1alpha1.Group{
-		{ObjectMeta: metav1.ObjectMeta{Name: "team-a"}, Spec: v1alpha1.GroupSpec{Members: []string{"jdoe"}}},
-		{ObjectMeta: metav1.ObjectMeta{Name: "team-b"}, Spec: v1alpha1.GroupSpec{Members: []string{"other"}}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "group-a"}, Spec: v1alpha1.GroupSpec{Members: []string{"jdoe"}}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "group-b"}, Spec: v1alpha1.GroupSpec{Members: []string{"other"}}},
 	}
 
 	data := map[string][]byte{
 		"preferredUsername": []byte("jdoe"),
 		"subject":           []byte("jdoe"),
 		"userRef":           []byte("jdoe"),
+		"userUID":           []byte("uid-jdoe"),
 	}
-	groups, err := resolveGroups(context.Background(), store, "ns", data)
+	groups, err := resolveGroups(store, data)
 	if err != nil {
 		t.Fatalf("resolveGroups() error: %v", err)
 	}
-	if len(groups) != 1 || groups[0] != "team-a" {
-		t.Errorf("groups = %v, want [team-a]", groups)
+	if len(groups) != 1 || groups[0] != "group-a" {
+		t.Errorf("groups = %v, want [group-a]", groups)
 	}
 }
 
@@ -553,7 +590,7 @@ func TestResolveGroups_LocalUserViaUserRef(t *testing.T) {
 func TestResolveGroups_LocalPrefixedUserViaUserRef(t *testing.T) {
 	store := newMockStore()
 	store.users["rescue"] = &v1alpha1.User{
-		ObjectMeta: metav1.ObjectMeta{Name: "rescue", Labels: map[string]string{v1alpha1.LabelManagedBy: v1alpha1.ManagedByLocal}},
+		ObjectMeta: metav1.ObjectMeta{Name: "rescue", UID: "uid-rescue", Labels: map[string]string{v1alpha1.LabelManagedBy: v1alpha1.ManagedByLocal}},
 	}
 	store.groups = []*v1alpha1.Group{
 		{ObjectMeta: metav1.ObjectMeta{Name: "platform-admins"}, Spec: v1alpha1.GroupSpec{Members: []string{"rescue"}}},
@@ -562,8 +599,9 @@ func TestResolveGroups_LocalPrefixedUserViaUserRef(t *testing.T) {
 		"preferredUsername": []byte("local:rescue"),
 		"subject":           []byte("local:rescue"),
 		"userRef":           []byte("rescue"),
+		"userUID":           []byte("uid-rescue"),
 	}
-	groups, err := resolveGroups(context.Background(), store, "ns", data)
+	groups, err := resolveGroups(store, data)
 	if err != nil {
 		t.Fatalf("resolveGroups() error: %v", err)
 	}
@@ -572,15 +610,14 @@ func TestResolveGroups_LocalPrefixedUserViaUserRef(t *testing.T) {
 	}
 }
 
-// TestResolveGroups_IdPUserViaUserRef tests ladder step 1 + 4b: idp user via
-// userRef → ObservedGroups verbatim, Group CRDs NOT consulted.
+// TestResolveGroups_IdPUserViaUserRef: a key bound to an idp User object
+// answers its ObservedGroups and reads no Group object.
 func TestResolveGroups_IdPUserViaUserRef(t *testing.T) {
 	store := newMockStore()
 	store.users["oidc-abc123"] = &v1alpha1.User{
-		ObjectMeta: metav1.ObjectMeta{Name: "oidc-abc123", Labels: map[string]string{v1alpha1.LabelManagedBy: "idp"}},
+		ObjectMeta: metav1.ObjectMeta{Name: "oidc-abc123", UID: "uid-oidc", Labels: map[string]string{v1alpha1.LabelManagedBy: "idp"}},
 		Status:     v1alpha1.UserStatus{ObservedGroups: []string{"eng", "sre"}},
 	}
-	// If ListGroupCRDs is called, the test should fail.
 	store.groups = []*v1alpha1.Group{
 		{ObjectMeta: metav1.ObjectMeta{Name: "should-not-be-scanned"}},
 	}
@@ -589,8 +626,9 @@ func TestResolveGroups_IdPUserViaUserRef(t *testing.T) {
 		"preferredUsername": []byte("oidc-user"),
 		"subject":           []byte("subject-123"),
 		"userRef":           []byte("oidc-abc123"),
+		"userUID":           []byte("uid-oidc"),
 	}
-	groups, err := resolveGroups(context.Background(), store, "ns", data)
+	groups, err := resolveGroups(store, data)
 	if err != nil {
 		t.Fatalf("resolveGroups() error: %v", err)
 	}
@@ -599,36 +637,32 @@ func TestResolveGroups_IdPUserViaUserRef(t *testing.T) {
 	}
 }
 
-// TestResolveGroups_StaleUserRefFallsThrough tests that a userRef pointing at
-// a deleted/missing User CRD falls through to ladder steps 2-3 rather than
-// short-circuiting to empty groups (spec: "A NotFound error from any
-// GetUserCRD call SHALL fall through the ladder").
-func TestResolveGroups_StaleUserRefFallsThrough(t *testing.T) {
+// TestResolveGroups_StaleUserRefRefused: a key whose userRef names no User
+// object is refused. It never falls through to another object that has the
+// stored user name.
+func TestResolveGroups_StaleUserRefRefused(t *testing.T) {
 	store := newMockStore()
-	// No CRD named "stale-ref"; the preferredUsername-named CRD exists.
 	store.users["jdoe"] = &v1alpha1.User{
 		ObjectMeta: metav1.ObjectMeta{Name: "jdoe", Labels: map[string]string{v1alpha1.LabelManagedBy: v1alpha1.ManagedByLocal}},
 	}
 	store.groups = []*v1alpha1.Group{
-		{ObjectMeta: metav1.ObjectMeta{Name: "team-a"}, Spec: v1alpha1.GroupSpec{Members: []string{"jdoe"}}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "group-a"}, Spec: v1alpha1.GroupSpec{Members: []string{"jdoe"}}},
 	}
 
 	data := map[string][]byte{
 		"preferredUsername": []byte("jdoe"),
 		"subject":           []byte("jdoe"),
 		"userRef":           []byte("stale-ref"),
+		"created":           []byte(time.Now().Format(time.RFC3339)),
 	}
-	groups, err := resolveGroups(context.Background(), store, "ns", data)
-	if err != nil {
-		t.Fatalf("resolveGroups() error: %v", err)
-	}
-	if len(groups) != 1 || groups[0] != "team-a" {
-		t.Errorf("groups = %v, want [team-a]", groups)
+	_, err := resolveGroups(store, data)
+	if !errors.Is(err, ErrNoOwner) {
+		t.Fatalf("resolveGroups() error = %v, want ErrNoOwner", err)
 	}
 }
 
-// TestResolveGroups_NoUserRefFallback tests ladder steps 2-3: no userRef,
-// falls through preferredUsername then oidc- derivation.
+// TestResolveGroups_NoUserRefFallback: a key made before userRef existed
+// reads the stored user name, then the oidc- name of the subject.
 func TestResolveGroups_NoUserRefFallback(t *testing.T) {
 	store := newMockStore()
 	h := sha256.Sum256([]byte("subject-456"))
@@ -636,24 +670,25 @@ func TestResolveGroups_NoUserRefFallback(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "oidc-derived", Labels: map[string]string{v1alpha1.LabelManagedBy: v1alpha1.ManagedByLocal}},
 	}
 	store.groups = []*v1alpha1.Group{
-		{ObjectMeta: metav1.ObjectMeta{Name: "team-c"}, Spec: v1alpha1.GroupSpec{Members: []string{"oidc-user"}}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "group-c"}, Spec: v1alpha1.GroupSpec{Members: []string{"oidc-user"}}},
 	}
 
 	data := map[string][]byte{
 		"preferredUsername": []byte("oidc-user"),
 		"subject":           []byte("subject-456"),
+		"created":           []byte(time.Now().Format(time.RFC3339)),
 	}
-	groups, err := resolveGroups(context.Background(), store, "ns", data)
+	groups, err := resolveGroups(store, data)
 	if err != nil {
 		t.Fatalf("resolveGroups() error: %v", err)
 	}
-	if len(groups) != 1 || groups[0] != "team-c" {
-		t.Errorf("groups = %v, want [team-c]", groups)
+	if len(groups) != 1 || groups[0] != "group-c" {
+		t.Errorf("groups = %v, want [group-c]", groups)
 	}
 }
 
-// TestResolveGroups_NoUserCRD tests that when no User CRD is found at any
-// ladder step, empty groups are returned with no error.
+// TestResolveGroups_NoUserCRD: a key whose owner has no User object is
+// refused. It does not authenticate with no groups.
 func TestResolveGroups_NoUserCRD(t *testing.T) {
 	store := newMockStore()
 	store.groups = []*v1alpha1.Group{
@@ -663,13 +698,11 @@ func TestResolveGroups_NoUserCRD(t *testing.T) {
 	data := map[string][]byte{
 		"preferredUsername": []byte("unknown"),
 		"subject":           []byte("unknown"),
+		"created":           []byte(time.Now().Format(time.RFC3339)),
 	}
-	groups, err := resolveGroups(context.Background(), store, "ns", data)
-	if err != nil {
-		t.Fatalf("resolveGroups() error: %v", err)
-	}
-	if groups != nil {
-		t.Errorf("groups = %v, want nil", groups)
+	_, err := resolveGroups(store, data)
+	if !errors.Is(err, ErrNoOwner) {
+		t.Fatalf("resolveGroups() error = %v, want ErrNoOwner", err)
 	}
 }
 
@@ -684,8 +717,9 @@ func TestResolveGroups_StoreError(t *testing.T) {
 	data := map[string][]byte{
 		"preferredUsername": []byte("jdoe"),
 		"subject":           []byte("jdoe"),
+		"created":           []byte(time.Now().Format(time.RFC3339)),
 	}
-	_, err := resolveGroups(context.Background(), errStore, "ns", data)
+	_, err := resolveGroups(errStore, data)
 	if err == nil {
 		t.Fatal("expected error from errStore, got nil")
 	}
@@ -708,6 +742,7 @@ func (e *errorStore) GetUserCRD(_ context.Context, _, _ string) (*v1alpha1.User,
 // "local.<name>", and an IdP user named "local.<name>" sees none of them.
 func TestGenerate_LocalAccountLabel(t *testing.T) {
 	store := newMockStore()
+	store.addUser("rescue")
 	v := NewVerifier(store, "default")
 	claims := &auth.Claims{Subject: "local:rescue", PreferredUsername: "local:rescue"}
 	prefix, _, _, err := v.Generate(context.Background(), claims, 0, "rescue", "ci")

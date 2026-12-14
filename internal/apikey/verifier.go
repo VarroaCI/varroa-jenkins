@@ -6,10 +6,12 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/client-go/tools/cache"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
@@ -55,9 +57,39 @@ func NewVerifier(store keyStore, ns string) *Verifier {
 	return v
 }
 
+// ownerKindLDAP is the ownerKind value of a key that an ldap session made.
+// The owner of such a key is a directory account with no User object, so the
+// key reads no User object and holds no group.
+const ownerKindLDAP = "ldap"
+
 // Generate creates a new API key for the specified identity and returns the raw token.
-// When name is non-empty, it is stored as the key's display name in the secret data.
+// userRef names the User object of the owner. The key stores the name and the
+// UID of that object, and each check compares them. A missing object answers
+// ErrNoOwner. When name is non-empty, it is stored as the key's display name
+// in the secret data.
 func (v *Verifier) Generate(ctx context.Context, claims *auth.Claims, expiresIn time.Duration, userRef string, name string) (prefix, secret, token string, err error) {
+	user, err := v.newKeyOwner(ctx, claims, userRef)
+	if err != nil {
+		return "", "", "", err
+	}
+	return v.generate(ctx, claims, expiresIn, name, map[string][]byte{
+		"userRef": []byte(userRef),
+		"userUID": []byte(user.UID),
+	})
+}
+
+// GenerateLDAPKey creates an ldap key with the identity of claims. The key
+// stores ownerKind "ldap" and no owner object. Each check answers its stored
+// identity with no group. Only the BFF calls it in ldap mode, for a verified
+// ldap session or an ldap key of the caller.
+func (v *Verifier) GenerateLDAPKey(ctx context.Context, claims *auth.Claims, expiresIn time.Duration, name string) (prefix, secret, token string, err error) {
+	return v.generate(ctx, claims, expiresIn, name, map[string][]byte{
+		"ownerKind": []byte(ownerKindLDAP),
+	})
+}
+
+// generate stores a new key with the owner fields that the caller selects.
+func (v *Verifier) generate(ctx context.Context, claims *auth.Claims, expiresIn time.Duration, name string, ownerFields map[string][]byte) (prefix, secret, token string, err error) {
 	for range maxRetries {
 		prefix, secret, token, err = Generate()
 		if err != nil {
@@ -81,8 +113,8 @@ func (v *Verifier) Generate(ctx context.Context, claims *auth.Claims, expiresIn 
 			"preferredUsername": []byte(claims.PreferredUsername),
 			"created":           []byte(time.Now().Format(time.RFC3339)),
 		}
-		if userRef != "" {
-			data["userRef"] = []byte(userRef)
+		for k, val := range ownerFields {
+			data[k] = val
 		}
 		if name != "" {
 			data["keyName"] = []byte(name)
@@ -118,7 +150,8 @@ func (v *Verifier) Verify(ctx context.Context, rawToken string) (*auth.Claims, e
 		return cached, nil
 	}
 
-	claims, storedHash, err := v.verifyUncached(ctx, prefix, secret)
+	gen := v.cache.generation()
+	claims, storedHash, ownerUID, err := v.verifyUncached(ctx, prefix, secret)
 	if err != nil {
 		return nil, err
 	}
@@ -126,7 +159,7 @@ func (v *Verifier) Verify(ctx context.Context, rawToken string) (*auth.Claims, e
 	if auth.ReservedSubject(claims) {
 		return nil, fmt.Errorf("key identity: %w", auth.ErrReservedSubject)
 	}
-	v.cache.set(prefix, storedHash, claims)
+	v.cache.set(prefix, storedHash, claims, ownerUID, gen)
 	v.lastSeen.record(prefix)
 	return claims, nil
 }
@@ -140,7 +173,7 @@ func (v *Verifier) VerifyFresh(ctx context.Context, rawToken string) (*auth.Clai
 		return nil, err
 	}
 
-	claims, _, err := v.verifyUncached(ctx, prefix, secret)
+	claims, _, _, err := v.verifyUncached(ctx, prefix, secret)
 	if err != nil {
 		return nil, err
 	}
@@ -150,38 +183,34 @@ func (v *Verifier) VerifyFresh(ctx context.Context, rawToken string) (*auth.Clai
 }
 
 // verifyUncached performs the full verification logic without reading or
-// writing the verified cache. It returns (claims, storedHash, error).
-func (v *Verifier) verifyUncached(ctx context.Context, prefix, secret string) (*auth.Claims, string, error) {
-	data, err := v.store.GetSecret(ctx, "apikey-"+prefix, v.ns)
+// writing the verified cache. It returns (claims, storedHash, ownerUID,
+// error), where ownerUID is the UID of the User object that owns the key.
+func (v *Verifier) verifyUncached(ctx context.Context, prefix, secret string) (*auth.Claims, string, string, error) {
+	data, err := v.readKey(ctx, prefix, secret)
 	if err != nil {
-		if !apierrors.IsNotFound(err) {
-			return nil, "", fmt.Errorf("%w: get key: %v", ErrUnavailable, err)
-		}
-		return nil, "", fmt.Errorf("get key: %w", err)
+		return nil, "", "", err
 	}
-
-	// Verify hash.
 	storedHash := string(data["hash"])
-	if !Verify(secret, storedHash) {
-		return nil, "", fmt.Errorf("invalid secret")
-	}
 
-	// Check expiry. Fail closed: an unparseable expires field rejects the key
-	// rather than treating it as never-expiring.
-	if expRaw := string(data["expires"]); expRaw != "" {
-		exp, err := time.Parse(time.RFC3339, expRaw)
+	// Resolve the owner and its group memberships. An ldap key reads no
+	// User object, so it never gets the groups of an account.
+	var groups []string
+	var ownerUID string
+	switch kind := string(data["ownerKind"]); kind {
+	case "":
+		owner, err := keyOwner(ctx, v.store, v.ns, data)
 		if err != nil {
-			return nil, "", fmt.Errorf("invalid expiry on key")
+			return nil, "", "", fmt.Errorf("resolve owner: %w", err)
 		}
-		if time.Now().After(exp) {
-			return nil, "", fmt.Errorf("key expired")
+		groups, err = ownerGroups(ctx, v.store, owner, data)
+		if err != nil {
+			return nil, "", "", fmt.Errorf("resolve groups: %w", err)
 		}
-	}
-
-	// Resolve group memberships.
-	groups, err := resolveGroups(ctx, v.store, v.ns, data)
-	if err != nil {
-		return nil, "", fmt.Errorf("resolve groups: %w", err)
+		ownerUID = string(owner.UID)
+	case ownerKindLDAP:
+		groups = []string{}
+	default:
+		return nil, "", "", fmt.Errorf("%w: unknown owner kind %q", ErrNoOwner, kind)
 	}
 
 	claims := &auth.Claims{
@@ -192,7 +221,60 @@ func (v *Verifier) verifyUncached(ctx context.Context, prefix, secret string) (*
 		Groups:            groups,
 	}
 
-	return claims, storedHash, nil
+	return claims, storedHash, ownerUID, nil
+}
+
+// readKey reads the Secret of a key and checks the secret and the expiry.
+func (v *Verifier) readKey(ctx context.Context, prefix, secret string) (map[string][]byte, error) {
+	data, err := v.store.GetSecret(ctx, "apikey-"+prefix, v.ns)
+	if err != nil {
+		if !apierrors.IsNotFound(err) {
+			return nil, fmt.Errorf("%w: get key: %v", ErrUnavailable, err)
+		}
+		return nil, fmt.Errorf("get key: %w", err)
+	}
+
+	// Verify hash.
+	if !Verify(secret, string(data["hash"])) {
+		return nil, fmt.Errorf("invalid secret")
+	}
+
+	// Check expiry. Fail closed: an unparseable expires field rejects the key
+	// rather than treating it as never-expiring.
+	if expRaw := string(data["expires"]); expRaw != "" {
+		exp, err := time.Parse(time.RFC3339, expRaw)
+		if err != nil {
+			return nil, fmt.Errorf("invalid expiry on key")
+		}
+		if time.Now().After(exp) {
+			return nil, fmt.Errorf("key expired")
+		}
+	}
+	return data, nil
+}
+
+// LDAPKeyClaims checks rawToken without the cache. For an ldap key it answers
+// the stored identity with no group and true. For a valid key of another kind
+// it answers false. A missing, revoked, expired, or wrong key answers an error.
+func (v *Verifier) LDAPKeyClaims(ctx context.Context, rawToken string) (*auth.Claims, bool, error) {
+	prefix, secret, err := Parse(rawToken)
+	if err != nil {
+		return nil, false, err
+	}
+	data, err := v.readKey(ctx, prefix, secret)
+	if err != nil {
+		return nil, false, err
+	}
+	if string(data["ownerKind"]) != ownerKindLDAP {
+		return nil, false, nil
+	}
+	return &auth.Claims{
+		Subject:           string(data["subject"]),
+		Email:             string(data["email"]),
+		Name:              string(data["name"]),
+		PreferredUsername: string(data["preferredUsername"]),
+		Groups:            []string{},
+	}, true, nil
 }
 
 // maxLabelValue is the Kubernetes limit on a label value.
@@ -258,10 +340,93 @@ func (v *Verifier) Revoke(ctx context.Context, prefix string) error {
 	return v.store.DeleteSecret(ctx, "apikey-"+prefix, v.ns)
 }
 
+// RevokeUserKeys evicts every cache entry of the User object from this
+// verifier and deletes every key that the object owns. It answers the number
+// of keys that it deleted. A nil verifier deletes nothing.
+func (v *Verifier) RevokeUserKeys(ctx context.Context, user *v1alpha1.User) (int, error) {
+	if v == nil || user == nil {
+		return 0, nil
+	}
+	v.cache.evictOwner(string(user.UID))
+	all, err := v.store.ListSecrets(ctx, v.ns, "varroa.dev/apikey=true")
+	if err != nil {
+		return 0, fmt.Errorf("list keys: %w", err)
+	}
+	revoked := 0
+	for _, data := range all {
+		prefix, ok := strings.CutPrefix(string(data["_name"]), "apikey-")
+		if !ok || prefix == "" || !ownedBy(data, user) {
+			continue
+		}
+		if err := v.Revoke(ctx, prefix); err != nil {
+			return revoked, fmt.Errorf("revoke key %s: %w", prefix, err)
+		}
+		revoked++
+	}
+	return revoked, nil
+}
+
+// userDeleteTimeout bounds the key revoke that one User delete event starts.
+const userDeleteTimeout = 30 * time.Second
+
+// UserDeleteHandler answers an informer handler that revokes the keys of each
+// deleted User object. The informer must hold *v1alpha1.User objects. Each
+// BFF replica that runs the handler evicts the keys from its own cache, so a
+// delete through any path refuses the keys on every replica at once.
+func (v *Verifier) UserDeleteHandler(logger *slog.Logger) cache.ResourceEventHandlerFuncs {
+	return cache.ResourceEventHandlerFuncs{DeleteFunc: func(obj any) {
+		if tombstone, ok := obj.(cache.DeletedFinalStateUnknown); ok {
+			obj = tombstone.Obj
+		}
+		user, ok := obj.(*v1alpha1.User)
+		if !ok {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), userDeleteTimeout)
+		defer cancel()
+		n, err := v.RevokeUserKeys(ctx, user)
+		if err != nil {
+			logger.Warn("revoke the API keys of a deleted user", "user", user.Name, "error", err)
+			return
+		}
+		if n > 0 {
+			logger.Info("revoked the API keys of a deleted user", "user", user.Name, "keys", n)
+		}
+	}}
+}
+
+// ownedBy reports whether a key belongs to the User object. A key with an
+// ownerKind, such as an ldap key, belongs to no User object. A key with a UID
+// matches on the UID alone. A key without a UID matches on each name that
+// its owner check reads.
+func ownedBy(data map[string][]byte, user *v1alpha1.User) bool {
+	if string(data["ownerKind"]) != "" {
+		return false
+	}
+	if uid := string(data["userUID"]); uid != "" {
+		return uid == string(user.UID)
+	}
+	return slices.Contains(ownerNames(data), user.Name)
+}
+
 // Rotate issues a new key and deletes the old one. On partial failure (new
 // created but old delete fails), returns a RotateError carrying the new token.
 // When name is empty, the old key's keyName is carried forward.
 func (v *Verifier) Rotate(ctx context.Context, claims *auth.Claims, oldPrefix string, expiresIn time.Duration, userRef string, name string) (newPrefix, newSecret, newToken string, err error) {
+	return v.rotate(ctx, oldPrefix, name, func(name string) (string, string, string, error) {
+		return v.Generate(ctx, claims, expiresIn, userRef, name)
+	})
+}
+
+// RotateLDAPKey is Rotate for an ldap session: the new key is an ldap key.
+func (v *Verifier) RotateLDAPKey(ctx context.Context, claims *auth.Claims, oldPrefix string, expiresIn time.Duration, name string) (newPrefix, newSecret, newToken string, err error) {
+	return v.rotate(ctx, oldPrefix, name, func(name string) (string, string, string, error) {
+		return v.GenerateLDAPKey(ctx, claims, expiresIn, name)
+	})
+}
+
+// rotate makes the new key through gen and then deletes the old key.
+func (v *Verifier) rotate(ctx context.Context, oldPrefix, name string, gen func(name string) (string, string, string, error)) (newPrefix, newSecret, newToken string, err error) {
 	// Carry forward old keyName when caller doesn't supply a new name.
 	if name == "" {
 		if data, getErr := v.store.GetSecret(ctx, "apikey-"+oldPrefix, v.ns); getErr == nil {
@@ -270,7 +435,7 @@ func (v *Verifier) Rotate(ctx context.Context, claims *auth.Claims, oldPrefix st
 			}
 		}
 	}
-	newPrefix, newSecret, newToken, err = v.Generate(ctx, claims, expiresIn, userRef, name)
+	newPrefix, newSecret, newToken, err = gen(name)
 	if err != nil {
 		return "", "", "", fmt.Errorf("rotate: generate new key: %w", err)
 	}
@@ -298,37 +463,73 @@ func (v *Verifier) flushLastUsed(prefix string, lastUsed time.Time) {
 	})
 }
 
-// resolveGroups resolves group memberships using the managed-by-aware ladder:
-//  1. userRef present → GetUserCRD(userRef)
-//  2. no userRef → GetUserCRD(preferredUsername or subject)
-//  3. still not found → derive oidc- name → GetUserCRD(derived)
-//     4a. found + managed-by=local → scan Group.Spec.Members
-//     4b. found + any other managed-by → return User.Status.ObservedGroups
-func resolveGroups(ctx context.Context, store keyStore, ns string, data map[string][]byte) ([]string, error) {
-	preferredUsername := string(data["preferredUsername"])
-	subject := string(data["subject"])
-	resolveFor := preferredUsername
-	if resolveFor == "" {
-		resolveFor = subject
+// newKeyOwner reads the User object that a new key binds to. A local session
+// names the UID of its User object, and the object must still carry it, so a
+// session of an earlier account with the same name gets no key.
+func (v *Verifier) newKeyOwner(ctx context.Context, claims *auth.Claims, userRef string) (*v1alpha1.User, error) {
+	if userRef == "" {
+		return nil, ErrNoOwner
 	}
+	u, err := v.store.GetUserCRD(ctx, userRef, v.ns)
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, fmt.Errorf("%w: %s", ErrNoOwner, userRef)
+		}
+		return nil, fmt.Errorf("%w: get user CRD: %v", ErrUnavailable, err)
+	}
+	if u == nil || u.UID == "" {
+		return nil, fmt.Errorf("%w: %s", ErrNoOwner, userRef)
+	}
+	if claims != nil && claims.UserUID != "" && claims.UserUID != string(u.UID) {
+		return nil, fmt.Errorf("%w: %s has another UID", ErrNoOwner, userRef)
+	}
+	return u, nil
+}
 
-	// Ladder: candidate CRD names in order. A NotFound at any step falls
-	// through to the next candidate (specs/apikey-identity-resolution);
-	// any other error fails closed as ErrUnavailable.
-	var candidates []string
+// keyIdentity answers the name that the stored claims of a key give the
+// owner: the preferred username, else the subject.
+func keyIdentity(data map[string][]byte) string {
+	if pu := string(data["preferredUsername"]); pu != "" {
+		return pu
+	}
+	return string(data["subject"])
+}
+
+// ownerNames answers the User object names that the owner check reads, in
+// order. A key with userRef names one object. Only a key made before userRef
+// existed reads the stored identity and then the oidc- name of the subject.
+func ownerNames(data map[string][]byte) []string {
 	if userRef := string(data["userRef"]); userRef != "" {
-		candidates = append(candidates, userRef)
+		return []string{userRef}
 	}
-	if resolveFor != "" {
-		candidates = append(candidates, resolveFor)
+	var names []string
+	if id := keyIdentity(data); id != "" {
+		names = append(names, id)
 	}
-	if subject != "" {
+	if subject := string(data["subject"]); subject != "" {
 		h := sha256.Sum256([]byte(subject))
-		candidates = append(candidates, "oidc-"+hex.EncodeToString(h[:])[:32])
+		names = append(names, "oidc-"+hex.EncodeToString(h[:])[:32])
 	}
+	return names
+}
 
-	var user *v1alpha1.User
-	for _, name := range candidates {
+// keyOwner answers the User object that owns a key. A key that holds a UID
+// accepts only the object with that UID. A key without a UID reads the names
+// of ownerNames in order and accepts the first object that is not newer than
+// the key. It skips a newer object, because that object is a later account
+// with a stored name. Any other answer is ErrNoOwner. A store error other
+// than NotFound answers ErrUnavailable.
+func keyOwner(ctx context.Context, store keyStore, ns string, data map[string][]byte) (*v1alpha1.User, error) {
+	uid := string(data["userUID"])
+	var created time.Time
+	if uid == "" {
+		c, err := time.Parse(time.RFC3339, string(data["created"]))
+		if err != nil {
+			return nil, fmt.Errorf("%w: the key has no creation time", ErrNoOwner)
+		}
+		created = c
+	}
+	for _, name := range ownerNames(data) {
 		u, err := store.GetUserCRD(ctx, name, ns)
 		if err != nil {
 			if apierrors.IsNotFound(err) {
@@ -336,19 +537,29 @@ func resolveGroups(ctx context.Context, store keyStore, ns string, data map[stri
 			}
 			return nil, fmt.Errorf("%w: get user CRD: %v", ErrUnavailable, err)
 		}
-		if u != nil {
-			user = u
-			break
+		if u == nil {
+			continue
 		}
+		if uid != "" {
+			if string(u.UID) != uid {
+				return nil, fmt.Errorf("%w: %s has another UID", ErrNoOwner, u.Name)
+			}
+			return u, nil
+		}
+		if u.CreationTimestamp.After(created) {
+			continue
+		}
+		return u, nil
 	}
+	return nil, fmt.Errorf("%w: %s", ErrNoOwner, keyIdentity(data))
+}
 
-	// No User CRD found at any step → empty groups, log one warning.
-	if user == nil {
-		slog.Warn("no User CRD found for key", "resolveFor", resolveFor)
-		return nil, nil
-	}
+// ownerGroups answers the groups of the owner User object of a key:
+//   - managed-by=local → the Group objects that list the owner as a member
+//   - any other managed-by → User.Status.ObservedGroups
+func ownerGroups(ctx context.Context, store keyStore, user *v1alpha1.User, data map[string][]byte) ([]string, error) {
+	resolveFor := keyIdentity(data)
 
-	// Step 4: managed-by-aware group resolution.
 	managedBy := user.Labels[v1alpha1.LabelManagedBy]
 	if managedBy == v1alpha1.ManagedByLocal {
 		// Scan Group CRD members for preferredUsername-or-subject (the same
