@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -498,5 +499,69 @@ func TestBootstrapLocalAdmin_RerunAddsNoDuplicates(t *testing.T) {
 	}
 	if len(binding.Spec.Subjects) != 2 {
 		t.Errorf("expected 2 binding subjects, got %v", binding.Spec.Subjects)
+	}
+}
+
+// TestUserReconciler_MovesPasswordTimePastReplaced pins that a spec.password
+// set writes a lastChanged time later than the replaced one, also when the
+// replaced time came from a clock 30 seconds ahead. Every session of the
+// replaced password then fails the BFF session check.
+func TestUserReconciler_MovesPasswordTimePastReplaced(t *testing.T) {
+	client := newTestClient()
+	ns := "default"
+	ahead := metav1.NewTime(time.Unix(time.Now().Add(30*time.Second).Unix(), 0))
+	user := &v1alpha1.User{
+		ObjectMeta: metav1.ObjectMeta{Name: "alice", Namespace: ns},
+		Spec:       v1alpha1.UserSpec{Password: "rawpassword123"},
+		Status: v1alpha1.UserStatus{Credentials: &v1alpha1.UserCredentials{
+			PasswordHash: "$2a$04$replaced", LastChanged: &ahead,
+		}},
+	}
+	client.users["alice"] = user
+	crdstore.MustSeed(client.store, user)
+
+	ur := NewUserReconciler(client, client.store, ns)
+	if err := ur.Reconcile(context.Background()); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	userGVR, _ := crdstore.GVRFor[v1alpha1.User]()
+	patches := client.store.StatusPatches(userGVR)
+	if len(patches) != 1 {
+		t.Fatalf("status patches = %d, want 1", len(patches))
+	}
+	st := patches[0].Status.(*v1alpha1.UserStatus)
+	if st.Credentials == nil || st.Credentials.LastChanged == nil {
+		t.Fatalf("status patch = %+v, want a lastChanged time", st)
+	}
+	if got, want := st.Credentials.LastChanged.Unix(), ahead.Unix()+1; got != want {
+		t.Errorf("lastChanged = %d, want %d", got, want)
+	}
+}
+
+// TestBootstrapLocalAdmin_MovesPasswordTimePastExistingUser pins that a
+// bootstrap run on an existing admin User writes a lastChanged time later
+// than the stored one.
+func TestBootstrapLocalAdmin_MovesPasswordTimePastExistingUser(t *testing.T) {
+	client := newTestClient()
+	ctx := context.Background()
+	ahead := metav1.NewTime(time.Unix(time.Now().Add(30*time.Second).Unix(), 0))
+	crdstore.MustSeed(client.store, &v1alpha1.User{
+		ObjectMeta: metav1.ObjectMeta{Name: bootstrapAdminUser, Namespace: "default"},
+		Status: v1alpha1.UserStatus{Credentials: &v1alpha1.UserCredentials{
+			PasswordHash: "$2a$04$replaced", LastChanged: &ahead,
+		}},
+	})
+	if err := BootstrapLocalAdmin(ctx, client, client.store, "default", slog.Default()); err != nil {
+		t.Fatalf("bootstrap: %v", err)
+	}
+	got, err := crdstore.Get[v1alpha1.User](ctx, client.store, bootstrapAdminUser, "default")
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.Status.Credentials == nil || got.Status.Credentials.LastChanged == nil {
+		t.Fatalf("status = %+v, want a lastChanged time", got.Status)
+	}
+	if lc, want := got.Status.Credentials.LastChanged.Unix(), ahead.Unix()+1; lc != want {
+		t.Errorf("lastChanged = %d, want %d", lc, want)
 	}
 }

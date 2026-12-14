@@ -36,6 +36,7 @@ type ticketClaims struct {
 	Groups            []string          `json:"groups,omitempty"`
 	Extra             map[string]string `json:"ext,omitempty"`
 	UserUID           string            `json:"varroa_uid,omitempty"`
+	PasswordAt        int64             `json:"varroa_pwd_at,omitempty"`
 	Scope             string            `json:"scope"`
 	Iat               int64             `json:"iat"`
 	Exp               int64             `json:"exp"`
@@ -82,6 +83,9 @@ func (i *TicketIssuer) Mint(c *Claims, scope string) (string, int, error) {
 		Iat:               now.Unix(),
 		Exp:               now.Add(i.ttl).Unix(),
 		JTI:               base64.RawURLEncoding.EncodeToString(jtiBytes),
+	}
+	if !c.PasswordAt.IsZero() {
+		tc.PasswordAt = c.PasswordAt.Unix()
 	}
 	jws, err := i.signer.SignJWT(tc)
 	if err != nil {
@@ -151,7 +155,7 @@ func (v *TicketVerifier) Verify(_ context.Context, wire, requiredScope string) (
 		return nil, fmt.Errorf("ticket already used")
 	}
 
-	return &Claims{
+	claims := &Claims{
 		Subject:           tc.Sub,
 		Email:             tc.Email,
 		Name:              tc.Name,
@@ -159,7 +163,11 @@ func (v *TicketVerifier) Verify(_ context.Context, wire, requiredScope string) (
 		Groups:            tc.Groups,
 		Extra:             tc.Extra,
 		UserUID:           tc.UserUID,
-	}, nil
+	}
+	if tc.PasswordAt != 0 {
+		claims.PasswordAt = time.Unix(tc.PasswordAt, 0)
+	}
+	return claims, nil
 }
 
 // jtiCache is a small, mutex-guarded, per-replica replay guard for ticket jtis.

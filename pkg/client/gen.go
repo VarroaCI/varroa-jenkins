@@ -4369,6 +4369,20 @@ type ObjectMeta struct {
 	ResourceVersion *string `json:"resourceVersion,omitempty"`
 }
 
+// PasswordSetResponse Response of a password write. The write ends every other session of the
+// account. When a local session changes the password of its own account,
+// the response carries a renewed session token and sets it as the
+// `varroa_token` cookie. The token keeps the issue time and the expiry of
+// the session.
+type PasswordSetResponse struct {
+	// ExpiresIn Seconds until the renewed token expires.
+	ExpiresIn *int `json:"expires_in,omitempty"`
+
+	// IdToken Renewed session token. Only for a local session that changes its own password.
+	IdToken *string `json:"id_token,omitempty"`
+	Status  string  `json:"status"`
+}
+
 // PendingDeletion Pending item deletion.
 type PendingDeletion struct {
 	// Approval An approved delete of a pending item. The entry stays until the mite confirms the delete. Error is set when the mite reports a failed delete.
@@ -37265,9 +37279,7 @@ type ChangeMyPasswordResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *struct {
-		Status string `json:"status"`
-	}
+	JSON200 *PasswordSetResponse
 	// JSON400 the response for an HTTP 400 `application/json` response
 	JSON400 *BadRequest
 	// JSON401 the response for an HTTP 401 `application/json` response
@@ -37277,9 +37289,7 @@ type ChangeMyPasswordResponse struct {
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r ChangeMyPasswordResponse) GetJSON200() *struct {
-	Status string `json:"status"`
-} {
+func (r ChangeMyPasswordResponse) GetJSON200() *PasswordSetResponse {
 	return r.JSON200
 }
 
@@ -42575,9 +42585,7 @@ type SetUserPasswordResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *struct {
-		Status string `json:"status"`
-	}
+	JSON200 *PasswordSetResponse
 	// JSON400 the response for an HTTP 400 `application/json` response
 	JSON400 *BadRequest
 	// JSON401 the response for an HTTP 401 `application/json` response
@@ -42589,9 +42597,7 @@ type SetUserPasswordResponse struct {
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r SetUserPasswordResponse) GetJSON200() *struct {
-	Status string `json:"status"`
-} {
+func (r SetUserPasswordResponse) GetJSON200() *PasswordSetResponse {
 	return r.JSON200
 }
 
@@ -53463,9 +53469,7 @@ func ParseChangeMyPasswordResponse(rsp *http.Response) (*ChangeMyPasswordRespons
 
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest struct {
-			Status string `json:"status"`
-		}
+		var dest PasswordSetResponse
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -57575,9 +57579,7 @@ func ParseSetUserPasswordResponse(rsp *http.Response) (*SetUserPasswordResponse,
 
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest struct {
-			Status string `json:"status"`
-		}
+		var dest PasswordSetResponse
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

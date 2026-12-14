@@ -81,17 +81,27 @@ func BootstrapLocalAdmin(ctx context.Context, client ResourceClient, store crdst
 				DisplayName: "Administrator",
 			},
 		}
+		var prev *v1alpha1.UserCredentials
 		if err := crdstore.Create[v1alpha1.User](ctx, store, user); err != nil {
 			if !apierrors.IsAlreadyExists(err) {
 				return fmt.Errorf("create bootstrap user: %w", err)
 			}
 			logger.Info("bootstrap user exists; keeping it", "user", username)
+			live, gerr := crdstore.Get[v1alpha1.User](ctx, store, username, ns)
+			if gerr != nil && !apierrors.IsNotFound(gerr) {
+				return fmt.Errorf("get bootstrap user: %w", gerr)
+			}
+			if live != nil {
+				prev = live.Status.Credentials
+			}
 		}
 
+		// The new time ends every session of an earlier admin password.
+		changed := v1alpha1.NextPasswordChange(prev, now.Time)
 		err := crdstore.PatchStatus[v1alpha1.User](ctx, store, username, ns, &v1alpha1.UserStatus{
 			Credentials: &v1alpha1.UserCredentials{
 				PasswordHash: string(hash),
-				LastChanged:  &now,
+				LastChanged:  &changed,
 			},
 		})
 		if err == nil {

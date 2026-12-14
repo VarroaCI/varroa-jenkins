@@ -176,6 +176,26 @@ LoginResponse:
       description: Token lifetime in seconds.
   additionalProperties: false
 
+PasswordSetResponse:
+  type: object
+  description: |
+    Response of a password write. The write ends every other session of the
+    account. When a local session changes the password of its own account,
+    the response carries a renewed session token and sets it as the
+    `varroa_token` cookie. The token keeps the issue time and the expiry of
+    the session.
+  required: [status]
+  properties:
+    status:
+      type: string
+    id_token:
+      type: string
+      description: Renewed session token. Only for a local session that changes its own password.
+    expires_in:
+      type: integer
+      description: Seconds until the renewed token expires.
+  additionalProperties: false
+
 # --- 3.2 user / group / tenant / identity schemas ---
 
 UserListEntry:

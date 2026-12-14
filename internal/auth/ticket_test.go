@@ -22,7 +22,8 @@ func TestTicket_MintVerifyRoundTrip(t *testing.T) {
 	iss := NewTicketIssuer(signer, "https://bff.example", 30*time.Second)
 	ver := NewTicketVerifier(signer.PublicKey(), "https://bff.example")
 
-	caller := &Claims{Subject: "alice", Email: "a@x", Name: "Alice", PreferredUsername: "alice", Groups: []string{"devs"}, UserUID: "uid-alice"}
+	pwdAt := time.Unix(1_765_000_000, 0)
+	caller := &Claims{Subject: "alice", Email: "a@x", Name: "Alice", PreferredUsername: "alice", Groups: []string{"devs"}, UserUID: "uid-alice", PasswordAt: pwdAt}
 	ticket, ttl, err := iss.Mint(caller, "controller:ns/ctl")
 	if err != nil {
 		t.Fatalf("Mint: %v", err)
@@ -43,6 +44,28 @@ func TestTicket_MintVerifyRoundTrip(t *testing.T) {
 	}
 	if got.UserUID != "uid-alice" {
 		t.Errorf("UserUID = %q, want uid-alice (the middleware checks the account of a local session ticket)", got.UserUID)
+	}
+	if !got.PasswordAt.Equal(pwdAt) {
+		t.Errorf("PasswordAt = %v, want %v (the session check compares it with the account)", got.PasswordAt, pwdAt)
+	}
+}
+
+// TestTicket_NoPasswordTimeStaysZero pins that a ticket of a caller without a
+// password time carries none.
+func TestTicket_NoPasswordTimeStaysZero(t *testing.T) {
+	signer := newTestSigner(t)
+	iss := NewTicketIssuer(signer, "iss", 30*time.Second)
+	ver := NewTicketVerifier(signer.PublicKey(), "iss")
+	ticket, _, err := iss.Mint(&Claims{Subject: "a"}, "brood")
+	if err != nil {
+		t.Fatalf("Mint: %v", err)
+	}
+	got, err := ver.Verify(context.Background(), ticket, "brood")
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if !got.PasswordAt.IsZero() {
+		t.Errorf("PasswordAt = %v, want zero", got.PasswordAt)
 	}
 }
 

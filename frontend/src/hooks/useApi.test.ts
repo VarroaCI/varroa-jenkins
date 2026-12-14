@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, bffFetch, defaultQueryRetry, logout } from "./useApi";
+import { ApiError, bffFetch, defaultQueryRetry, getToken, logout, setToken } from "./useApi";
 
 // Mock BFF_BASE used by the request helper
 vi.mock("../api/client", () => ({ BFF_BASE: "/api/v1" }));
@@ -65,5 +65,19 @@ describe("defaultQueryRetry", () => {
   });
   it("stops after one retry", () => {
     expect(defaultQueryRetry(1, new Error("x"))).toBe(false);
+  });
+});
+
+describe("session token", () => {
+  afterEach(() => { vi.restoreAllMocks(); localStorage.removeItem("varroa_id_token"); });
+
+  it("setToken replaces the token that each request sends", async () => {
+    localStorage.setItem("varroa_id_token", "old");
+    setToken("renewed");
+    expect(getToken()).toBe("renewed");
+    const fetchMock = vi.fn().mockResolvedValue(new Response("{}", { status: 200, headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    await bffFetch("/me");
+    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe("Bearer renewed");
   });
 });

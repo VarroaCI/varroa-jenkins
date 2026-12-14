@@ -41,7 +41,21 @@ func (s *localUserStore) GetUserCRD(_ context.Context, name, _ string) (*v1alpha
 func (s *localUserStore) ListGroupCRDs(_ context.Context) ([]*v1alpha1.Group, error) {
 	return s.groups, nil
 }
-func (s *localUserStore) PatchUserStatus(_ context.Context, _, _ string, _ *v1alpha1.UserStatus) error {
+
+// PatchUserStatus stores a credentials write. The Directory view sees it at
+// once, as an up-to-date watch cache. The time keeps whole seconds, as the
+// API server stores it.
+func (s *localUserStore) PatchUserStatus(_ context.Context, name, _ string, st *v1alpha1.UserStatus) error {
+	u, ok := s.users[name]
+	if !ok || st.Credentials == nil {
+		return nil
+	}
+	creds := *st.Credentials
+	if creds.LastChanged != nil {
+		lc := metav1.NewTime(time.Unix(creds.LastChanged.Unix(), 0))
+		creds.LastChanged = &lc
+	}
+	u.Status.Credentials = &creds
 	return nil
 }
 func (s *localUserStore) MutateUserCRD(_ context.Context, _, _ string, _ func(*v1alpha1.User) (bool, error)) (bool, error) {
@@ -459,6 +473,131 @@ func TestChangePassword_PublishesPasswordSet(t *testing.T) {
 	e := sink.events[0]
 	if e.Type != "user.password_set" || e.Source != "user" || e.Actor != ActorFrom(claims) {
 		t.Errorf("event = %+v, want user.password_set from user by %q", e, ActorFrom(claims))
+	}
+	// The claims are not a local session, so there is no session to renew.
+	if strings.Contains(w.Body.String(), "id_token") || len(w.Result().Cookies()) != 0 {
+		t.Errorf("response renews a session: body %s, cookies %v", w.Body.String(), w.Result().Cookies())
+	}
+}
+
+// putThroughMiddleware sends a PUT with a JSON body and the session cookie
+// through the auth middleware to handler.
+func putThroughMiddleware(t *testing.T, p auth.Provider, handler http.HandlerFunc, path, token, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	h := auth.AuthMiddleware(p, nil, nil, nil, nil, handler, testLoggerOIDC(t))
+	r := httptest.NewRequest(http.MethodPut, path, strings.NewReader(body))
+	r.AddCookie(&http.Cookie{Name: "varroa_token", Value: token})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+// renewedSession reads the renewed session token from a password response.
+// The body token and the cookie must be the same token.
+func renewedSession(t *testing.T, w *httptest.ResponseRecorder) string {
+	t.Helper()
+	var resp passwordSetResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode %s: %v", w.Body.String(), err)
+	}
+	if resp.Status != "ok" || resp.IDToken == "" || resp.ExpiresIn <= 0 {
+		t.Fatalf("response = %+v, want ok with a renewed token", resp)
+	}
+	for _, c := range w.Result().Cookies() {
+		if c.Name == "varroa_token" {
+			if c.Value != resp.IDToken || !c.HttpOnly || !c.Secure || c.Path != "/" || c.MaxAge != resp.ExpiresIn {
+				t.Errorf("cookie = %+v, want the body token, httpOnly, secure, path /, max age %d", c, resp.ExpiresIn)
+			}
+			return resp.IDToken
+		}
+	}
+	t.Fatal("response set no varroa_token cookie")
+	return ""
+}
+
+// TestChangePassword_RenewsCallerAndEndsOtherSessions pins the self-service
+// change beside OIDC: the caller keeps its session with the renewed token,
+// and every other session of the account answers 401.
+func TestChangePassword_RenewsCallerAndEndsOtherSessions(t *testing.T) {
+	s, store, _ := besideOIDCServer(t)
+	store.add("rescue", "old-pass-123", v1alpha1.UserPurposeBreakGlass)
+	lc := metav1.NewTime(time.Now().Add(-time.Hour))
+	store.users["rescue"].Status.Credentials.LastChanged = &lc
+	caller := loginToken(t, s, "rescue", "old-pass-123")
+	other := loginToken(t, s, "rescue", "old-pass-123")
+
+	w := putThroughMiddleware(t, s.deps.Auth, s.HandleChangePassword, "/api/v1/me/password", caller,
+		`{"oldPassword":"old-pass-123","newPassword":"long-enough-1"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("change: status %d: %s", w.Code, w.Body.String())
+	}
+	renewed := renewedSession(t, w)
+
+	for name, tok := range map[string]string{"caller": caller, "other": other} {
+		if code, _ := meThroughMiddleware(t, s, s.deps.Auth, tok); code != http.StatusUnauthorized {
+			t.Errorf("old %s session: status %d, want 401", name, code)
+		}
+	}
+	code, me := meThroughMiddleware(t, s, s.deps.Auth, renewed)
+	if code != http.StatusOK || me.Subject != "local:rescue" {
+		t.Fatalf("renewed session: status %d, subject %q; want 200 local:rescue", code, me.Subject)
+	}
+}
+
+// TestAdminSetPassword_EndsEverySessionOfTarget pins that an admin set on
+// another account renews no session and ends every session of the target.
+func TestAdminSetPassword_EndsEverySessionOfTarget(t *testing.T) {
+	s, store, _ := besideOIDCServer(t)
+	s.deps.Authorizer = adminAuthorizer()
+	store.add("rescue", "old-pass-123", v1alpha1.UserPurposeBreakGlass)
+	lc := metav1.NewTime(time.Now().Add(-time.Hour))
+	store.users["rescue"].Status.Credentials.LastChanged = &lc
+	target := loginToken(t, s, "rescue", "old-pass-123")
+
+	r := withClaims(httptest.NewRequest(http.MethodPut, "/users/rescue/password", strings.NewReader(`{"newPassword":"long-enough-1"}`)))
+	w := httptest.NewRecorder()
+	s.HandleAdminSetPassword(w, r, "rescue")
+	if w.Code != http.StatusOK {
+		t.Fatalf("set: status %d: %s", w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "id_token") || len(w.Result().Cookies()) != 0 {
+		t.Errorf("admin set renews a session: body %s, cookies %v", w.Body.String(), w.Result().Cookies())
+	}
+	if code, _ := meThroughMiddleware(t, s, s.deps.Auth, target); code != http.StatusUnauthorized {
+		t.Errorf("target session after the admin set: status %d, want 401", code)
+	}
+}
+
+// TestAdminSetPassword_OwnAccountRenewsCaller pins that an admin who sets the
+// password of its own local account keeps its session.
+func TestAdminSetPassword_OwnAccountRenewsCaller(t *testing.T) {
+	signer, err := signing.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &localUserStore{users: map[string]*v1alpha1.User{}}
+	store.add("admin", "old-pass-123", "")
+	lc := metav1.NewTime(time.Now().Add(-time.Hour))
+	store.users["admin"].Status.Credentials.LastChanged = &lc
+	lp := local.New(signer, store, store, "varroa-system", "https://varroa.example.com", "varroa", time.Hour, "")
+	s := NewServer(&Dependencies{
+		Auth: lp, Local: lp, Authorizer: adminAuthorizer(), ActivityPublisher: &recordingActivitySink{},
+		Logger: testLoggerOIDC(t), IdentityConfig: IdentityConfig{Mode: "local"},
+	})
+	caller := loginToken(t, s, "admin", "old-pass-123")
+	other := loginToken(t, s, "admin", "old-pass-123")
+
+	set := func(w http.ResponseWriter, r *http.Request) { s.HandleAdminSetPassword(w, r, "admin") }
+	w := putThroughMiddleware(t, lp, set, "/api/v1/users/admin/password", caller, `{"newPassword":"long-enough-1"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("set: status %d: %s", w.Code, w.Body.String())
+	}
+	renewed := renewedSession(t, w)
+	if code, _ := meThroughMiddleware(t, s, lp, renewed); code != http.StatusOK {
+		t.Errorf("renewed session: status %d, want 200", code)
+	}
+	if code, _ := meThroughMiddleware(t, s, lp, other); code != http.StatusUnauthorized {
+		t.Errorf("other session: status %d, want 401", code)
 	}
 }
 

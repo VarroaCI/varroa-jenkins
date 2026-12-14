@@ -47,7 +47,7 @@ Each setting takes a comma-separated list of claim names.
 - Keep `preferred_username` or `sub` in `userClaim`. Other credentials do not carry
   custom claims. Each credential type sets these fields:
   - Local and LDAP session tokens set `sub`, `preferred_username`, `email`, `name`,
-    and `groups`. A local session token also sets `varroa_uid`.
+    and `groups`. A local session token also sets `varroa_uid` and `varroa_pwd_at`.
   - An API key sets the stored `subject`, `preferred_username`, `email`, `name`, and
     the owner's groups.
   - A schedule credential sets all four identity fields to the schedule subject. It
@@ -237,9 +237,14 @@ It reads them from its watch cache, so a change applies in about one second.
 - A deleted account loses its sessions. The session holds the UID of the `User` object, so an account created again with the same name does not get the old sessions.
 - A group change applies to the next request. An open event stream closes within 15 seconds, and the dashboard opens it again.
 - Beside OIDC, an account without `purpose` loses its sessions.
+- A password change ends every session of the earlier password. Open event streams of those sessions close within 15 seconds.
+- A self-service change keeps the session that made it. The response carries a new session token for that session, and the dashboard stores it. The token keeps the sign-in time and the expiry.
+- An admin set, a `spec.password` change, and a new bootstrap password end every session of the account. When admins set their own password, they keep the session that made the change.
 - A session from an earlier Varroa version holds no UID. Sign in again after the upgrade.
 
-Limits: a Jenkins controller checks the session cookie itself. It accepts the session of a deleted account until the session expires, 8 hours after the sign-in.
+Each password write moves `status.credentials.lastChanged` at least one second past the earlier value. A session holds the `lastChanged` second of the password that opened it, in the `varroa_pwd_at` claim. The BFF refuses a session whose second is earlier than the stored second. The rule does not compare clocks, so a clock difference between the BFF and the operator does not change it.
+
+Limits: a Jenkins controller checks the session cookie itself. It accepts the session of a deleted account, and a session of an earlier password, until the session expires, 8 hours after the sign-in.
 A break-glass token stays valid for at most 1 hour.
 In `ldap` mode, a session keeps the directory groups of its sign-in for the same 8 hours.
 

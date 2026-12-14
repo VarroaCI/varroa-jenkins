@@ -232,16 +232,11 @@
             additionalProperties: false
     responses:
       "200":
-        description: Password changed.
+        description: Password changed. Every other session of the account ends.
         content:
           application/json:
             schema:
-              type: object
-              required: [status]
-              properties:
-                status:
-                  type: string
-              additionalProperties: false
+              $ref: '../components/schemas.yaml#/PasswordSetResponse'
       "400":
         $ref: '../components/responses.yaml#/BadRequest'
       "401":

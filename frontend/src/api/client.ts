@@ -112,7 +112,7 @@ import type {
   TenantAgentUnattendedResult,
 } from "../types/tenantAgent";
 import type { Permissions } from "../types/auth";
-import { ApiError, bffFetch, bffFetchText, bffUpload, getToken } from "../hooks/useApi";
+import { ApiError, bffFetch, bffFetchText, bffUpload, getToken, setToken } from "../hooks/useApi";
 
 export const BFF_BASE = import.meta.env.VITE_VARROA_BFF_URL || "/api/v1";
 
@@ -706,11 +706,27 @@ export interface ChangePasswordBody {
   newPassword: string;
 }
 
-export function changePassword(body: ChangePasswordBody): Promise<void> {
-  return bffFetch("/me/password", {
+/**
+ * PasswordSetResponse is the body of a password write. The write ends every
+ * other session of the account. When the caller changed the password of its
+ * own local account, the body carries the renewed session token.
+ */
+export interface PasswordSetResponse {
+  status: string;
+  id_token?: string;
+  expires_in?: number;
+}
+
+/** keepSession stores the renewed session token, because the old token no longer signs in. */
+function keepSession(res: PasswordSetResponse | undefined): void {
+  if (res?.id_token) setToken(res.id_token);
+}
+
+export async function changePassword(body: ChangePasswordBody): Promise<void> {
+  keepSession(await bffFetch<PasswordSetResponse>("/me/password", {
     method: "PUT",
     body: JSON.stringify(body),
-  });
+  }));
 }
 
 // --- Users (admin) ---
@@ -767,11 +783,11 @@ export function updateUser(name: string, body: UpdateUserBody): Promise<{ name: 
   });
 }
 
-export function adminResetPassword(name: string, password: string): Promise<void> {
-  return bffFetch(`/users/${encodeURIComponent(name)}/password`, {
+export async function adminResetPassword(name: string, password: string): Promise<void> {
+  keepSession(await bffFetch<PasswordSetResponse>(`/users/${encodeURIComponent(name)}/password`, {
     method: "PUT",
     body: JSON.stringify({ newPassword: password }),
-  });
+  }));
 }
 
 // --- Groups (admin) ---

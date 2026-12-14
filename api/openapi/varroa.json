@@ -3488,6 +3488,27 @@
         },
         "type": "object"
       },
+      "PasswordSetResponse": {
+        "additionalProperties": false,
+        "description": "Response of a password write. The write ends every other session of the\naccount. When a local session changes the password of its own account,\nthe response carries a renewed session token and sets it as the\n`varroa_token` cookie. The token keeps the issue time and the expiry of\nthe session.\n",
+        "properties": {
+          "expires_in": {
+            "description": "Seconds until the renewed token expires.",
+            "type": "integer"
+          },
+          "id_token": {
+            "description": "Renewed session token. Only for a local session that changes its own password.",
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
       "PendingDeletion": {
         "additionalProperties": false,
         "description": "Pending item deletion.",
@@ -20403,20 +20424,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "status": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "status"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/PasswordSetResponse"
                 }
               }
             },
-            "description": "Password changed."
+            "description": "Password changed. Every other session of the account ends."
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
@@ -24515,20 +24527,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "status": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "status"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/PasswordSetResponse"
                 }
               }
             },
-            "description": "Password set."
+            "description": "Password set. Every session of the account ends, except the caller's own session."
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"

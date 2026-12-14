@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
@@ -48,11 +48,12 @@ func (r *UserReconciler) Reconcile(ctx context.Context) error {
 			return fmt.Errorf("hash password for %s: %w", user.Name, err)
 		}
 
-		now := metav1.Now()
+		// The new time ends every session of the replaced password.
+		changed := v1alpha1.NextPasswordChange(user.Status.Credentials, time.Now())
 		if err := crdstore.PatchStatus[v1alpha1.User](ctx, r.store, user.Name, r.ns, &v1alpha1.UserStatus{
 			Credentials: &v1alpha1.UserCredentials{
 				PasswordHash: string(hash),
-				LastChanged:  &now,
+				LastChanged:  &changed,
 			},
 		}); err != nil {
 			return fmt.Errorf("patch user status %s: %w", user.Name, err)

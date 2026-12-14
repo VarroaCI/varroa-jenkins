@@ -27,9 +27,12 @@ var (
 	ErrRateLimited        = errors.New("rate limited")
 	ErrExpiredToken       = errors.New("token expired")
 	// ErrSessionRevoked refuses a session whose User object is gone, has
-	// another UID, or no longer signs in. A session without a UID claim
-	// gets it too.
+	// another UID, no longer signs in, or holds a later password. A session
+	// without a UID claim gets it too.
 	ErrSessionRevoked = errors.New("session account is gone or changed")
+	// errPasswordChanged wraps ErrSessionRevoked for a session of a replaced
+	// password.
+	errPasswordChanged = fmt.Errorf("%w: the password changed after the session opened", ErrSessionRevoked)
 )
 
 // userStore abstracts the CRD operations needed by the Provider.
@@ -188,24 +191,20 @@ func (p *Provider) Login(ctx context.Context, username, password string) (LoginR
 		return res, fmt.Errorf("resolve groups: %w", err)
 	}
 
-	// Build claims and sign.
+	// Build claims and sign. The token carries the lastChanged time of the
+	// hash that this login compared, read with that hash.
 	now := time.Now()
-	claims := map[string]any{
-		"iss":                p.issuerURL,
-		"sub":                subject,
-		"email":              u.Spec.Email,
-		"name":               u.Spec.DisplayName,
-		"preferred_username": subject,
-		"groups":             groups,
-		"varroa_uid":         string(u.UID),
-		"iat":                now.Unix(),
-		"exp":                now.Add(p.ttl).Unix(),
-		"aud":                p.clientID,
-	}
-
-	token, err := p.signer.SignJWT(claims)
+	token, err := p.sign(sessionClaims{
+		subject:    subject,
+		email:      u.Spec.Email,
+		name:       u.Spec.DisplayName,
+		groups:     groups,
+		uid:        string(u.UID),
+		passwordAt: passwordStamp(u),
+		issuedAt:   now,
+	})
 	if err != nil {
-		return res, fmt.Errorf("sign jwt: %w", err)
+		return res, err
 	}
 
 	// Best-effort update last login timestamp.
@@ -218,6 +217,56 @@ func (p *Provider) Login(ctx context.Context, username, password string) (LoginR
 	res.IDToken = token
 	res.ExpiresIn = int(p.ttl.Seconds())
 	return res, nil
+}
+
+// sessionClaims holds the values of one local session token.
+type sessionClaims struct {
+	subject    string
+	email      string
+	name       string
+	groups     []string
+	uid        string
+	passwordAt int64
+	issuedAt   time.Time
+}
+
+// sign answers a signed session token for s. The token expires one ttl
+// after s.issuedAt.
+func (p *Provider) sign(s sessionClaims) (string, error) {
+	token, err := p.signer.SignJWT(map[string]any{
+		"iss":                p.issuerURL,
+		"sub":                s.subject,
+		"email":              s.email,
+		"name":               s.name,
+		"preferred_username": s.subject,
+		"groups":             s.groups,
+		"varroa_uid":         s.uid,
+		"varroa_pwd_at":      s.passwordAt,
+		"iat":                s.issuedAt.Unix(),
+		"exp":                s.issuedAt.Add(p.ttl).Unix(),
+		"aud":                p.clientID,
+	})
+	if err != nil {
+		return "", fmt.Errorf("sign jwt: %w", err)
+	}
+	return token, nil
+}
+
+// passwordStamp answers the lastChanged time of the password hash of u in
+// Unix seconds, or 0 when u holds no time.
+func passwordStamp(u *v1alpha1.User) int64 {
+	if lc := lastChanged(u); lc != nil {
+		return lc.Unix()
+	}
+	return 0
+}
+
+// lastChanged answers status.credentials.lastChanged of u, or nil.
+func lastChanged(u *v1alpha1.User) *metav1.Time {
+	if u == nil || u.Status.Credentials == nil {
+		return nil
+	}
+	return u.Status.Credentials.LastChanged
 }
 
 // resolveGroups returns the names of all groups that include username.
@@ -286,6 +335,7 @@ type localClaims struct {
 	PreferredUsername string   `json:"preferred_username"`
 	Groups            []string `json:"groups"`
 	UID               string   `json:"varroa_uid"`
+	PasswordAt        *int64   `json:"varroa_pwd_at"`
 }
 
 // Verify validates a local-auth RS256 JWT.
@@ -361,6 +411,12 @@ func (p *Provider) Verify(ctx context.Context, rawToken string) (*auth.Claims, e
 	if lc.Iat > 0 {
 		claims.IssuedAt = time.Unix(lc.Iat, 0)
 	}
+	// A token without varroa_pwd_at counts from its iat. Login sets iat after
+	// it reads the password, so iat is not earlier than that password.
+	claims.PasswordAt = claims.IssuedAt
+	if lc.PasswordAt != nil {
+		claims.PasswordAt = time.Unix(*lc.PasswordAt, 0)
+	}
 	if auth.ReservedSubject(claims) {
 		return nil, auth.ErrReservedSubject
 	}
@@ -373,6 +429,14 @@ var _ auth.SessionChecker = (*Provider)(nil)
 // refuses a session without a UID, a session whose User object is gone or
 // has another UID, and beside OIDC a User that Login would refuse. It
 // answers a copy of c with the present groups of the account.
+//
+// It also refuses a session when the stored lastChanged second is later than
+// the c.PasswordAt second. Each password write moves lastChanged at least
+// one second past the replaced value (v1alpha1.NextPasswordChange), so every
+// session of a replaced password fails once the watch cache holds the write.
+// A session of the present password carries the stored second and passes. A
+// cache that still holds the replaced value holds an earlier second, so the
+// new session passes there too.
 func (p *Provider) CheckSession(c *auth.Claims) (*auth.Claims, error) {
 	if c == nil || c.UserUID == "" {
 		return nil, ErrSessionRevoked
@@ -398,6 +462,9 @@ func (p *Provider) CheckSession(c *auth.Claims) (*auth.Claims, error) {
 	if p.besideOIDC && (u.Spec.Purpose == "" || u.Labels[v1alpha1.LabelManagedBy] == v1alpha1.ManagedByIDP) {
 		return nil, ErrSessionRevoked
 	}
+	if lc := lastChanged(u); lc != nil && (c.PasswordAt.IsZero() || lc.Unix() > c.PasswordAt.Unix()) {
+		return nil, errPasswordChanged
+	}
 	groups, err := p.dir.GroupsOf(name)
 	if err != nil {
 		return nil, fmt.Errorf("read groups of %s: %w", name, err)
@@ -409,37 +476,85 @@ func (p *Provider) CheckSession(c *auth.Claims) (*auth.Claims, error) {
 
 // --- Password helpers (used by API handlers in Phase 6) ---
 
-const bcryptCost = 12
+// bcryptCost is the cost of a stored password hash. Tests lower it.
+var bcryptCost = 12
 
-// SetPassword hashes a password and persists it via PatchUserStatus.
-func (p *Provider) SetPassword(ctx context.Context, username, password string) error {
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost)
+// SetPassword hashes a password and persists it via PatchUserStatus. It
+// answers the lastChanged time that it wrote. Every session that an earlier
+// password opened fails the session check after the write.
+func (p *Provider) SetPassword(ctx context.Context, username, password string) (time.Time, error) {
+	u, err := p.store.GetUserCRD(ctx, username, p.ns)
 	if err != nil {
-		return fmt.Errorf("hash password: %w", err)
+		return time.Time{}, fmt.Errorf("get user %s: %w", username, err)
 	}
-	now := metav1.Now()
-	return p.store.PatchUserStatus(ctx, username, p.ns, &v1alpha1.UserStatus{
-		Credentials: &v1alpha1.UserCredentials{
-			PasswordHash: string(hash),
-			LastChanged:  &now,
-		},
-	})
+	if u == nil {
+		return time.Time{}, fmt.Errorf("user %s not found", username)
+	}
+	return p.setPassword(ctx, u, password)
 }
 
-// ChangePassword verifies the old password and sets the new one.
-func (p *Provider) ChangePassword(ctx context.Context, username, oldPassword, newPassword string) error {
+// setPassword writes the hash of password to u. The lastChanged time comes
+// from the credentials of u, so u must be a fresh read.
+func (p *Provider) setPassword(ctx context.Context, u *v1alpha1.User, password string) (time.Time, error) {
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("hash password: %w", err)
+	}
+	changed := v1alpha1.NextPasswordChange(u.Status.Credentials, time.Now())
+	if err := p.store.PatchUserStatus(ctx, u.Name, p.ns, &v1alpha1.UserStatus{
+		Credentials: &v1alpha1.UserCredentials{
+			PasswordHash: string(hash),
+			LastChanged:  &changed,
+		},
+	}); err != nil {
+		return time.Time{}, err
+	}
+	return changed.Time, nil
+}
+
+// ChangePassword verifies the old password and sets the new one. It answers
+// the lastChanged time of the new password.
+func (p *Provider) ChangePassword(ctx context.Context, username, oldPassword, newPassword string) (time.Time, error) {
 	u, err := p.store.GetUserCRD(ctx, username, p.ns)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
-			return ErrInvalidCredentials
+			return time.Time{}, ErrInvalidCredentials
 		}
-		return fmt.Errorf("get user: %w", err)
+		return time.Time{}, fmt.Errorf("get user: %w", err)
 	}
 	if u == nil || u.Status.Credentials == nil || u.Status.Credentials.PasswordHash == "" {
-		return ErrInvalidCredentials
+		return time.Time{}, ErrInvalidCredentials
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(u.Status.Credentials.PasswordHash), []byte(oldPassword)); err != nil {
-		return ErrInvalidCredentials
+		return time.Time{}, ErrInvalidCredentials
 	}
-	return p.SetPassword(ctx, username, newPassword)
+	return p.setPassword(ctx, u, newPassword)
+}
+
+// RenewSession answers a session token for the local session c that carries
+// the password time passwordAt. The token keeps the identity, the issue time,
+// and the expiry of c, so the session does not get longer. The handler of a
+// password change gives it to the caller that made the change, so that
+// caller stays signed in. It answers the seconds until the token expires.
+func (p *Provider) RenewSession(c *auth.Claims, passwordAt time.Time) (string, int, error) {
+	if c == nil || c.UserUID == "" || c.IssuedAt.IsZero() {
+		return "", 0, errors.New("not a local session")
+	}
+	expiresIn := int(time.Until(c.IssuedAt.Add(p.ttl)).Seconds())
+	if expiresIn <= 0 {
+		return "", 0, ErrExpiredToken
+	}
+	token, err := p.sign(sessionClaims{
+		subject:    c.Subject,
+		email:      c.Email,
+		name:       c.Name,
+		groups:     c.Groups,
+		uid:        c.UserUID,
+		passwordAt: passwordAt.Unix(),
+		issuedAt:   c.IssuedAt,
+	})
+	if err != nil {
+		return "", 0, err
+	}
+	return token, expiresIn, nil
 }

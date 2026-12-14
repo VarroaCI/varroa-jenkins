@@ -5,6 +5,7 @@ const mockBffFetch = vi.fn();
 const mockBffFetchText = vi.fn();
 
 const mockGetToken = vi.fn<() => string | null>(() => null);
+const mockSetToken = vi.fn<(token: string) => void>();
 
 vi.mock("../hooks/useApi", async () => {
   const mod = await vi.importActual<typeof import("../hooks/useApi")>("../hooks/useApi");
@@ -12,6 +13,7 @@ vi.mock("../hooks/useApi", async () => {
     bffFetch: (...args: unknown[]) => mockBffFetch(...args),
     bffFetchText: (...args: unknown[]) => mockBffFetchText(...args),
     getToken: () => mockGetToken(),
+    setToken: (token: string) => mockSetToken(token),
     ApiError: mod.ApiError,
   };
 });
@@ -108,6 +110,8 @@ import {
   updateTenant,
   deleteTenant,
   listRunners,
+  changePassword,
+  adminResetPassword,
 } from "./client";
 
 beforeEach(() => {
@@ -115,6 +119,7 @@ beforeEach(() => {
   mockBffFetchText.mockReset();
   mockGetToken.mockReset();
   mockGetToken.mockReturnValue(null);
+  mockSetToken.mockReset();
 });
 
 // ---- Controllers ----
@@ -701,6 +706,35 @@ describe("Provisioning Defaults API", () => {
     const [url, opts] = mockBffFetch.mock.calls[0];
     expect(url).toBe("/clusters/core/version-profiles/jenkins-version-2-570");
     expect(opts.method).toBe("DELETE");
+  });
+});
+
+// ---- Passwords ----
+
+describe("Password API", () => {
+  it("changePassword PUTs /me/password and stores the renewed session token", async () => {
+    mockBffFetch.mockResolvedValue({ status: "ok", id_token: "renewed", expires_in: 3600 });
+    await changePassword({ oldPassword: "old-pass-1", newPassword: "new-pass-1" });
+    const [url, opts] = mockBffFetch.mock.calls[0];
+    expect(url).toBe("/me/password");
+    expect(opts.method).toBe("PUT");
+    expect(JSON.parse(opts.body)).toEqual({ oldPassword: "old-pass-1", newPassword: "new-pass-1" });
+    expect(mockSetToken).toHaveBeenCalledWith("renewed");
+  });
+
+  it("adminResetPassword stores the renewed token of an own account", async () => {
+    mockBffFetch.mockResolvedValue({ status: "ok", id_token: "renewed", expires_in: 3600 });
+    await adminResetPassword("admin", "new-pass-1");
+    const [url, opts] = mockBffFetch.mock.calls[0];
+    expect(url).toBe("/users/admin/password");
+    expect(JSON.parse(opts.body)).toEqual({ newPassword: "new-pass-1" });
+    expect(mockSetToken).toHaveBeenCalledWith("renewed");
+  });
+
+  it("adminResetPassword of another account keeps the stored token", async () => {
+    mockBffFetch.mockResolvedValue({ status: "ok" });
+    await adminResetPassword("alice", "new-pass-1");
+    expect(mockSetToken).not.toHaveBeenCalled();
   });
 });
 

@@ -14,7 +14,7 @@ import (
 type SessionChecker interface {
 	// CheckSession answers a copy of c with the present groups of the
 	// account. It answers an error when the account is gone, has another
-	// UID, or no longer signs in.
+	// UID, no longer signs in, or holds a password set after c.PasswordAt.
 	CheckSession(c *Claims) (*Claims, error)
 }
 
@@ -37,7 +37,7 @@ func CheckSession(p Provider, c *Claims) (*Claims, error) {
 
 // sessionRecheckInterval is how often an open event stream of a local
 // session reads the account again. It bounds how long a stream stays open
-// after the account is deleted or its groups change.
+// after the account is deleted, its groups change, or its password changes.
 var sessionRecheckInterval = 15 * time.Second
 
 // watchSession returns a context that ends when the account of a local

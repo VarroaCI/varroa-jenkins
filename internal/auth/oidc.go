@@ -33,6 +33,12 @@ type Claims struct {
 	// varroa_uid claim. Only a local session and a ticket minted from one
 	// carry it. A non-empty value makes CheckSession read the account again.
 	UserUID string `json:"-"`
+
+	// PasswordAt is the status.credentials.lastChanged time of the password
+	// that opened a local session, from the varroa_pwd_at claim. Only a local
+	// session and a ticket minted from one carry it. CheckSession refuses the
+	// session when the account holds a later time.
+	PasswordAt time.Time `json:"-"`
 }
 
 // UserValues returns the values of the configured user claims.
