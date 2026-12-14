@@ -244,9 +244,17 @@ It reads them from its watch cache, so a change applies in about one second.
 
 Each password write moves `status.credentials.lastChanged` at least one second past the earlier value. A session holds the `lastChanged` second of the password that opened it, in the `varroa_pwd_at` claim. The BFF refuses a session whose second is earlier than the stored second. The rule does not compare clocks, so a clock difference between the BFF and the operator does not change it.
 
-Limits: a Jenkins controller checks the session cookie itself. It accepts the session of a deleted account, and a session of an earlier password, until the session expires, 8 hours after the sign-in.
-A break-glass token stays valid for at most 1 hour.
-In `ldap` mode, a session keeps the directory groups of its sign-in for the same 8 hours.
+A Jenkins controller asks the BFF about each local session at `/api/v1/auth/session` on `auth.bffUrl`.
+The BFF applies every rule of this section there.
+The controller keeps each answer for at most 30 seconds. So a deleted account, a group change, and a password change apply in Jenkins within about 30 seconds.
+While the BFF does not answer, a controller refuses a local session after its last answer expires. The browser then goes to the sign-in page.
+The controller keeps a failed check for 5 seconds, so it does not ask a BFF that does not answer on each request.
+The controller sends the session token to `auth.bffUrl`. The operator gives each controller that value as `VARROA_LOCAL_ISSUER`. With an `http` URL, the token crosses the cluster network as clear text, so use `https` when that network is not trusted.
+This applies in `local` mode and to local accounts beside OIDC.
+
+Limits: a break-glass grant is a separate token that the controller does not check with the BFF. It stays valid for at most 1 hour.
+An OIDC session keeps its offline check on the controller.
+In `ldap` mode, a session keeps the directory groups of its sign-in for 8 hours.
 
 ## Configure controller SSO safely
 
@@ -270,6 +278,7 @@ Helm creates and keeps the shared OIDC state secret unless
 The dashboard also writes the `varroa-theme` and `varroa-accent` cookies to this domain. They hold only a theme name and an accent name. The wake page of a hibernated controller reads them. The Varroa theme for Jenkins reads the `varroa-theme` cookie.
 
 Controllers must reach the discovery and JWKS endpoints of each issuer.
+With local accounts, they must also reach `/api/v1/auth/session` on `auth.bffUrl`.
 A member cluster has no BFF, so set its `auth.bffUrl` to the public dashboard origin.
 
 ## Open a Jenkins URL without a session

@@ -56,8 +56,9 @@ import io.opentelemetry.context.Scope;
  * Varroa SecurityRealm — CJOC-style federated authentication.
  *
  * Reads the {@code varroa_token} cookie (set by Varroa after OIDC login)
- * and validates the JWT against Dex's JWKS. Also authenticates the mite
- * sidecar via API token.
+ * and validates the JWT against Dex's JWKS. A local account session is also
+ * checked with the BFF that issued it. Also authenticates the mite sidecar
+ * via API token.
  *
  * Unauthenticated users are redirected to Varroa for login. No per-controller
  * Dex redirect URIs are needed — Varroa is the single auth entry point.
@@ -81,9 +82,13 @@ public class VarroaSecurityRealm extends SecurityRealm {
 
     // Non-final only to allow test injection via setJwtValidatorForTest.
     private JWTValidator jwtValidator;
-    // Validator for local account sessions beside OIDC; null when off.
+    // Validator for local account sessions; null when off.
     // Non-final only to allow test injection via setLocalJwtValidatorForTest.
     private JWTValidator localJwtValidator;
+    // Asks the BFF about each local account session. setLocalIssuer sets it
+    // with localJwtValidator. Transient: it holds an HTTP client, and
+    // readResolve builds it again after XStream loads the realm.
+    private transient volatile LocalSessionValidator localSessionValidator;
     // Non-final only to allow test injection via setApiKeyValidatorForTest.
     private ApiKeyValidator apiKeyValidator;
     // Test seam for VARROA_LOGIN_URL, which is otherwise read from the environment.
@@ -170,9 +175,10 @@ public class VarroaSecurityRealm extends SecurityRealm {
     }
 
     /**
-     * Sets the issuer of local account sessions beside OIDC. An empty value
-     * falls back to {@code VARROA_LOCAL_ISSUER}; an empty result turns local
-     * account sessions off.
+     * Sets the issuer of local account sessions: the BFF URL in local mode
+     * and with local accounts beside OIDC. An empty value falls back to
+     * {@code VARROA_LOCAL_ISSUER}; an empty result turns local account
+     * sessions off. Each session of this issuer is also checked with the BFF.
      *
      * @param localIssuer the BFF URL that issues local account sessions
      */
@@ -181,8 +187,14 @@ public class VarroaSecurityRealm extends SecurityRealm {
         if (localIssuer == null || localIssuer.isEmpty()) {
             localIssuer = System.getenv("VARROA_LOCAL_ISSUER");
         }
-        this.localJwtValidator = (localIssuer != null && !localIssuer.isEmpty())
-                ? new JWTValidator(localIssuer) : null;
+        if (localIssuer != null && !localIssuer.isEmpty()) {
+            JWTValidator validator = new JWTValidator(localIssuer);
+            this.localJwtValidator = validator;
+            this.localSessionValidator = new LocalSessionValidator(validator.getOidcIssuer());
+        } else {
+            this.localJwtValidator = null;
+            this.localSessionValidator = null;
+        }
     }
 
     /**
@@ -196,11 +208,12 @@ public class VarroaSecurityRealm extends SecurityRealm {
     }
 
     /**
-     * Validates a session token from the OIDC issuer or, beside OIDC, from
-     * the local account issuer. The unverified iss claim selects the
-     * validator; the selected validator checks the signature, the issuer,
-     * the audience, and the expiry. A token from the OIDC issuer whose
-     * subject uses the local prefix is refused.
+     * Validates a session token from the OIDC issuer or from the local
+     * account issuer. The unverified iss claim selects the validator; the
+     * selected validator checks the signature, the issuer, the audience, and
+     * the expiry. A local session must then pass the BFF check, and its
+     * groups become the present groups of the account. A token from the OIDC
+     * issuer whose subject uses the local prefix is refused.
      *
      * @return the claims, or {@code null} when the token is invalid.
      */
@@ -208,7 +221,8 @@ public class VarroaSecurityRealm extends SecurityRealm {
         JWTValidator local = localJwtValidator;
         if (local != null && local.getOidcIssuer() != null
                 && local.getOidcIssuer().equals(JWTValidator.unverifiedIssuer(token))) {
-            return local.validate(token);
+            Map<String, Object> claims = local.validate(token);
+            return claims == null ? null : checkLocalSession(token, claims);
         }
         Map<String, Object> claims = jwtValidator.validate(token);
         if (claims != null && usesLocalPrefix(claims)) {
@@ -216,6 +230,27 @@ public class VarroaSecurityRealm extends SecurityRealm {
             return null;
         }
         return claims;
+    }
+
+    /**
+     * Asks the BFF about a local session that the local validator accepted.
+     * Returns a copy of the claims whose {@code groups} claim holds the
+     * present groups of the account, or {@code null} when the BFF refuses the
+     * session or does not answer. No check means no identity.
+     */
+    Map<String, Object> checkLocalSession(String token, Map<String, Object> claims) {
+        LocalSessionValidator checker = localSessionValidator;
+        Object sub = claims.get("sub");
+        if (checker == null || !(sub instanceof String)) {
+            return null;
+        }
+        List<String> groups = checker.presentGroups(token, (String) sub);
+        if (groups == null) {
+            return null;
+        }
+        Map<String, Object> checked = new java.util.HashMap<>(claims);
+        checked.put("groups", new java.util.ArrayList<>(groups));
+        return checked;
     }
 
     /**
@@ -535,9 +570,9 @@ public class VarroaSecurityRealm extends SecurityRealm {
     }
 
     /**
-     * Returns the group values of a session token. A local account session
-     * beside OIDC always carries its groups under {@code groups}. An OIDC
-     * session reads the configured group claims.
+     * Returns the group values of a session token. The claims of a local
+     * account session carry the present groups from the BFF check under
+     * {@code groups}. An OIDC session reads the configured group claims.
      */
     List<String> sessionGroups(Map<String, Object> claims) {
         JWTValidator local = localJwtValidator;
@@ -654,7 +689,8 @@ public class VarroaSecurityRealm extends SecurityRealm {
         List<String> groups = sessionGroups(claims);
 
         // The cookie decides the identity, so the token is checked on each request.
-        // A new token, a group change, or an expiry applies at once.
+        // A new token or an expiry applies at once. A local session takes its groups
+        // from the BFF check, so a group change or a delete applies within 30 seconds.
         // The browser sends the cookie on each request, and the banner polls every 15 seconds.
         // So the record write and the log line run only for a new or changed profile.
         // No log line may hold a claim map, an email address, or a token.
@@ -824,6 +860,16 @@ public class VarroaSecurityRealm extends SecurityRealm {
 
     void setLocalJwtValidatorForTest(JWTValidator v) {
         this.localJwtValidator = v;
+    }
+
+    void setLocalSessionValidatorForTest(LocalSessionValidator v) {
+        this.localSessionValidator = v;
+    }
+
+    /** @return the URL of the BFF session check, or {@code null} when local sessions are off. */
+    String localSessionCheckURL() {
+        LocalSessionValidator checker = localSessionValidator;
+        return checker != null ? checker.getCheckURL() : null;
     }
 
     /**
@@ -1072,7 +1118,8 @@ public class VarroaSecurityRealm extends SecurityRealm {
     /**
      * Ensures the {@code apiKeyValidator} is initialised after XStream
      * deserialisation (it may be {@code null} when loaded from an older
-     * {@code config.xml} where the field did not exist).
+     * {@code config.xml} where the field did not exist). The transient
+     * local session check is built again from the local issuer.
      */
     private Object readResolve() {
         if (apiKeyValidator == null) {
@@ -1080,6 +1127,9 @@ public class VarroaSecurityRealm extends SecurityRealm {
         }
         if (groupClaimNames == null) {
             groupClaimNames = List.of("groups");
+        }
+        if (localJwtValidator != null && localSessionValidator == null) {
+            localSessionValidator = new LocalSessionValidator(localJwtValidator.getOidcIssuer());
         }
         return this;
     }

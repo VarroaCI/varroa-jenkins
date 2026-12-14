@@ -171,6 +171,91 @@ public class VarroaSecurityRealmSessionTest {
         assertFalse(holdsAdmins(none));
     }
 
+    /** Answers the groups that a test sets, as the BFF answers the present groups. */
+    private static final class SwitchableSessionCheck extends LocalSessionValidator {
+        volatile List<String> groups;
+
+        SwitchableSessionCheck(List<String> groups) {
+            super("https://varroa.example");
+            this.groups = groups;
+        }
+
+        @Override
+        public List<String> presentGroups(String token, String subject) {
+            return groups;
+        }
+    }
+
+    /** A token whose unverified iss is the local issuer. */
+    private static String localToken() {
+        String payload = "{\"iss\":\"https://varroa.example\"}";
+        return "e30." + java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8)) + ".c2ln";
+    }
+
+    private jakarta.servlet.Filter localFilter(SwitchableSessionCheck check) throws Exception {
+        Map<String, Object> claims = new HashMap<>();
+        claims.put("iss", "https://varroa.example");
+        claims.put("sub", "local:alex");
+        claims.put("preferred_username", "local:alex");
+        claims.put("groups", new java.util.ArrayList<>(List.of("admins")));
+        VarroaSecurityRealm realm = new VarroaSecurityRealm();
+        realm.setLocalJwtValidatorForTest(new JWTValidator("https://varroa.example", "varroa") {
+            @Override
+            public Map<String, Object> validate(String token) {
+                return claims;
+            }
+        });
+        realm.setLocalSessionValidatorForTest(check);
+        j.jenkins.setSecurityRealm(realm);
+        return realm.createFilter(new jakarta.servlet.FilterConfig() {
+            public String getFilterName() { return "test"; }
+            public jakarta.servlet.ServletContext getServletContext() { return null; }
+            public String getInitParameter(String name) { return null; }
+            public java.util.Enumeration<String> getInitParameterNames() {
+                return java.util.Collections.emptyEnumeration();
+            }
+        });
+    }
+
+    /**
+     * After the BFF refuses a local session, the same cookie and the same
+     * HTTP session get no identity: the session does not keep the identity
+     * of the last accepted request.
+     */
+    @Test
+    public void refusedLocalSessionGetsNoIdentityFromTheSession() throws Exception {
+        SwitchableSessionCheck check = new SwitchableSessionCheck(List.of("admins"));
+        jakarta.servlet.Filter filter = localFilter(check);
+        Map<String, Object> attributes = new HashMap<>();
+        jakarta.servlet.http.HttpSession session = session(attributes);
+
+        Authentication live = send(filter, request(localToken(), "text/html", session));
+        assertEquals("local:alex", live.getName());
+        assertTrue(holdsAdmins(live));
+
+        check.groups = null;
+        Authentication deleted = send(filter, request(localToken(), "text/html", session));
+        assertNotNull(deleted);
+        assertEquals("anonymous", deleted.getName());
+        assertFalse(holdsAdmins(deleted));
+    }
+
+    /** A demoted local account loses the group on its next checked request. */
+    @Test
+    public void demotedLocalSessionLosesTheGroup() throws Exception {
+        SwitchableSessionCheck check = new SwitchableSessionCheck(List.of("admins"));
+        jakarta.servlet.Filter filter = localFilter(check);
+        jakarta.servlet.http.HttpSession session = session(new HashMap<>());
+
+        assertTrue(holdsAdmins(send(filter, request(localToken(), "application/json", session))));
+
+        check.groups = List.of("developers");
+        Authentication demoted = send(filter, request(localToken(), "application/json", session));
+        assertEquals("local:alex", demoted.getName());
+        assertFalse(holdsAdmins(demoted));
+    }
+
     /**
      * With the user seed check off, the stored identity survives. This proves
      * that the two tests above depend on that check, and that they would see

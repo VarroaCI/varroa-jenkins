@@ -223,7 +223,8 @@ networkPolicy:
   # Namespace selector for tenant/controller namespaces allowed to reach the
   # gateway (mite gRPC :9090 + apikey verify :9092). {} = all namespaces.
   # With a local issuer (auth.bffUrl set, and auth.mode local or ldap or
-  # auth.localAccounts), controller pods here also reach the BFF for its JWKS.
+  # auth.localAccounts), controller pods here also reach the BFF for its JWKS
+  # and the local session check.
   tenantNamespaceSelector: {}
   # Egress rules add up. The egress set closes only when every open group is pinned.
   # apiServerEgress, gitEgress, and dexConnectorEgress default to every address on

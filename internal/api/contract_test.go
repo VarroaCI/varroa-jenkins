@@ -72,6 +72,7 @@ var routeManifest = []route{
 	{Method: "GET", Path: "/api/v1/auth-config"},
 	{Method: "POST", Path: "/api/v1/login"},
 	{Method: "GET", Path: "/api/v1/login"},
+	{Method: "GET", Path: "/api/v1/auth/session"},
 	{Method: "GET", Path: "/api/v1/users"},
 	{Method: "POST", Path: "/api/v1/users"},
 	{Method: "GET", Path: "/api/v1/identity-settings"},
@@ -523,6 +524,9 @@ func newContractServer(t *testing.T) (*httptest.Server, *openapi3.T) {
 		if token == "valid-op-token" {
 			return operatorClaims, nil
 		}
+		if token == "valid-local-token" {
+			return localSessionClaims, nil
+		}
 		return nil, http.ErrAbortHandler
 	}
 
@@ -830,8 +834,11 @@ func TestContract(t *testing.T) {
 				req = req.WithContext(contextWithClaims(req.Context(), c.Claims))
 				// Also set the bearer header for the auth middleware.
 				token := "valid-admin-token"
-				if c.Claims == operatorClaims {
+				switch c.Claims {
+				case operatorClaims:
 					token = "valid-op-token"
+				case localSessionClaims:
+					token = "valid-local-token"
 				}
 				req.Header.Set("Authorization", "Bearer "+token)
 			}

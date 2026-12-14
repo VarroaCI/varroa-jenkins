@@ -140,6 +140,23 @@ Me:
       description: Issue time of the session token. Absent for an API key caller.
   additionalProperties: false
 
+LocalSessionCheck:
+  type: object
+  description: >
+    The answer for a valid local account session. The Jenkins security realm
+    uses these groups in place of the groups of the token.
+  required: [subject, groups]
+  properties:
+    subject:
+      type: string
+      description: The subject of the session token.
+    groups:
+      type: array
+      description: The present groups of the account.
+      items:
+        type: string
+  additionalProperties: false
+
 Preferences:
   type: object
   description: User UI preferences.
