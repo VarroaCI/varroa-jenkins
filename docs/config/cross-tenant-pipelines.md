@@ -67,6 +67,8 @@ if (last != null) {
 ```
 
 `lastSuccessful` returns `null` when the job has never succeeded. A refused grant fails the step.
+When an operator deletes a `Tenant` and creates it again, `lastSuccessful` skips each run of the
+deleted object.
 
 ### Copy an artifact from another tenant
 
@@ -296,7 +298,7 @@ A failed call fails its step with `<step>: <code>: <text>`.
 | Code | Cause |
 |---|---|
 | `UNAVAILABLE` | a hop did not answer |
-| `NOT_FOUND` | unknown run or artifact path |
+| `NOT_FOUND` | unknown run or artifact path, or a run of a deleted `Tenant` object with the same name |
 | `INTERNAL` | any other recorder fault |
 | a veto reason, for example `CROSS_TENANT` | a refusal; the text is the veto message |
 

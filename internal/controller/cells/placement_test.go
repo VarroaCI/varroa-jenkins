@@ -1039,6 +1039,52 @@ func TestPlace_AnnounceCarriesTheIncarnation(t *testing.T) {
 	}
 }
 
+// TestPlace_AnnounceCarriesTheTenantCreationTime asserts the placement
+// announcement and the same-generation reannounce carry the creation time
+// of the Tenant object. The core run fence of a member-placed Tenant reads
+// the stored value. A Tenant with no creation time announces none.
+func TestPlace_AnnounceCarriesTheTenantCreationTime(t *testing.T) {
+	created := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	tenant := testTenant()
+	tenant.CreationTimestamp = metav1.NewTime(created)
+
+	var got []AnnounceRequest
+	in := testInputs()
+	cell := readyCell("cell-a")
+	cell.Instance = "uid-1"
+	in.Cells = []CellCandidate{cell}
+	in.Announce = func(_ context.Context, req AnnounceRequest) (AnnounceResult, error) {
+		got = append(got, req)
+		return AnnounceResult{OK: true}, nil
+	}
+
+	status := &v1alpha1.TenantStatus{}
+	out, err := Place(context.Background(), in, tenant, status)
+	if err != nil {
+		t.Fatalf("Place returned error: %v", err)
+	}
+	rolled := readyCell("cell-a")
+	rolled.Instance = "uid-2"
+	in.Cells = []CellCandidate{rolled}
+	in.LastSync = out.SyncCacheUpdate
+	in.Now = fixedClock(fixedNow.Add(time.Minute))
+	if _, err := Place(context.Background(), in, tenant, status); err != nil {
+		t.Fatalf("Place returned error on the reannounce: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("announces = %d, want the placement and the reannounce", len(got))
+	}
+	for i, req := range got {
+		if req.TenantCreatedAt == nil || !req.TenantCreatedAt.Equal(created) {
+			t.Errorf("announce %d TenantCreatedAt = %v, want %v", i, req.TenantCreatedAt, created)
+		}
+	}
+
+	if tenantCreatedAt(testTenant()) != nil {
+		t.Error("a Tenant with no creation time announces one")
+	}
+}
+
 // --- schedule purge on a move (task 6.11) ---
 
 func TestPlace_Move_PurgeRequestCarriesOldGeneration(t *testing.T) {

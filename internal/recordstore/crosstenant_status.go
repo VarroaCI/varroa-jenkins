@@ -13,6 +13,10 @@ import (
 // run_intents row, so the identifier then resolves to its TRIGGER_FAILED
 // runs row, and the same grant runs against that row's tenant and job
 // path.
+//
+// A run that the run fence of its own tenant refuses (crossTenantRunFenced)
+// answers as a missing one: pending for an intent key, NOT_FOUND for a run
+// identifier.
 func handleCrossTenantStatus(ctx context.Context, deps CrossTenantDeps, req CrossTenantRequest) (CrossTenantResponse, error) {
 	if (req.RunID == "") == (req.IntentKey == "") {
 		return CrossTenantResponse{Code: CodeInternal,
@@ -27,21 +31,25 @@ func handleCrossTenantStatus(ctx context.Context, deps CrossTenantDeps, req Cros
 	)
 	if req.IntentKey != "" {
 		runID, rec, found, err = readCrossTenantRun(ctx, deps.Pool, "intent_key", req.IntentKey)
-		if err != nil {
-			return CrossTenantResponse{}, err
-		}
-		if !found {
-			return CrossTenantResponse{State: CrossTenantStatePending}, nil
-		}
 	} else {
 		runID = req.RunID
 		rec, found, err = readCrossTenantRunRecord(ctx, deps.Pool, runID)
+	}
+	if err != nil {
+		return CrossTenantResponse{}, err
+	}
+	if found {
+		fenced, err := crossTenantRunFenced(ctx, deps.Pool, rec)
 		if err != nil {
 			return CrossTenantResponse{}, err
 		}
-		if !found {
-			return CrossTenantResponse{Code: CodeNotFound, Error: fmt.Sprintf("unknown run_id %q", runID)}, nil
+		found = !fenced
+	}
+	if !found {
+		if req.IntentKey != "" {
+			return CrossTenantResponse{State: CrossTenantStatePending}, nil
 		}
+		return CrossTenantResponse{Code: CodeNotFound, Error: fmt.Sprintf("unknown run_id %q", runID)}, nil
 	}
 
 	grant, err := deps.Evaluator.Check(ctx, GrantInput{
@@ -83,7 +91,9 @@ func handleCrossTenantStatus(ctx context.Context, deps CrossTenantDeps, req Cros
 // identifier. req.JobPath arrives folder relative to targetTenant, the
 // documented wire form; this handler qualifies it once, before the
 // grant check and before the run lookup, to match the qualified form
-// runs.job_path stores.
+// runs.job_path stores. The run lookup reads no run that the run fence of
+// the target tenant refuses, so an earlier tenant object of the same name
+// never answers.
 func handleCrossTenantLastSuccessful(ctx context.Context, deps CrossTenantDeps, req CrossTenantRequest) (CrossTenantResponse, error) {
 	qualifiedJobPath := qualifyCrossTenantJobPath(req.TargetTenant, req.JobPath)
 
@@ -114,7 +124,11 @@ func handleCrossTenantLastSuccessful(ctx context.Context, deps CrossTenantDeps, 
 		return CrossTenantResponse{}, err
 	}
 
-	run, found, err := readCrossTenantLastSuccessfulRun(ctx, deps.Pool, target.cluster, req.TargetTenant, qualifiedJobPath)
+	fence, err := crossTenantRunFence(ctx, deps.Pool, req.TargetTenant)
+	if err != nil {
+		return CrossTenantResponse{}, err
+	}
+	run, found, err := readCrossTenantLastSuccessfulRun(ctx, deps.Pool, target.cluster, req.TargetTenant, qualifiedJobPath, fence)
 	if err != nil {
 		return CrossTenantResponse{}, err
 	}

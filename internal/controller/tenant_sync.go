@@ -155,6 +155,7 @@ func NewNATSSyncAnnouncer(conn *bus.Conn) cells.Announcer {
 			Cluster:             req.Cluster,
 			Tenant:              req.Tenant,
 			Incarnation:         req.Incarnation,
+			TenantCreatedAt:     req.TenantCreatedAt,
 			Namespace:           req.Namespace,
 			Cell:                req.Cell,
 			Generation:          req.Generation,

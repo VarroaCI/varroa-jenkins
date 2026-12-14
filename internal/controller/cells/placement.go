@@ -828,20 +828,21 @@ func performMove(ctx context.Context, in Inputs, tenant *v1alpha1.Tenant, status
 	dead = cellPreviousInstances(in, priorMembers, announced, dead, nowT)
 	dead = appendConfirmedDeparted(dead, in.ConfirmedDeparted, announced)
 	result, announceErr := sendAnnounce(ctx, in, AnnounceRequest{
-		Cluster:        in.ClusterIdentity,
-		Tenant:         tenant.Name,
-		Incarnation:    string(tenant.UID),
-		Namespace:      newCell.Namespace,
-		Cell:           newCell.Name,
-		Generation:     newGeneration,
-		CellInstance:   newCell.Instance,
-		Policy:         policy,
-		CellAlive:      newCell.MiteConnected,
-		CellAliveAt:    &nowT,
-		CellLastSeenAt: newCell.MiteLastSeen,
-		DeadInstances:  dead,
-		Members:        announced,
-		AgentNamespace: agentNamespace,
+		Cluster:         in.ClusterIdentity,
+		Tenant:          tenant.Name,
+		Incarnation:     string(tenant.UID),
+		TenantCreatedAt: tenantCreatedAt(tenant),
+		Namespace:       newCell.Namespace,
+		Cell:            newCell.Name,
+		Generation:      newGeneration,
+		CellInstance:    newCell.Instance,
+		Policy:          policy,
+		CellAlive:       newCell.MiteConnected,
+		CellAliveAt:     &nowT,
+		CellLastSeenAt:  newCell.MiteLastSeen,
+		DeadInstances:   dead,
+		Members:         announced,
+		AgentNamespace:  agentNamespace,
 	})
 	if announceErr != nil || !result.OK {
 		// A failed announcement stops the move for this tick (design
@@ -1068,6 +1069,16 @@ func requestTeardownPurge(ctx context.Context, in Inputs, tenant *v1alpha1.Tenan
 	})
 }
 
+// tenantCreatedAt answers the creation time that an announce carries: the
+// tenant's metadata.creationTimestamp, or nil when the object has none.
+func tenantCreatedAt(tenant *v1alpha1.Tenant) *time.Time {
+	if tenant.CreationTimestamp.IsZero() {
+		return nil
+	}
+	created := tenant.CreationTimestamp.UTC()
+	return &created
+}
+
 // tenantAgentNamespace answers the tenant's spec.pipelines.agentNamespace,
 // or the empty string for a Tenant with no pipelines spec.
 func tenantAgentNamespace(tenant *v1alpha1.Tenant) string {
@@ -1167,6 +1178,7 @@ func maybeReannounce(ctx context.Context, in Inputs, tenant *v1alpha1.Tenant, st
 		Cluster:            in.ClusterIdentity,
 		Tenant:             tenant.Name,
 		Incarnation:        string(tenant.UID),
+		TenantCreatedAt:    tenantCreatedAt(tenant),
 		Namespace:          status.Placement.CellNamespace,
 		Cell:               status.Placement.Cell,
 		Generation:         generation,

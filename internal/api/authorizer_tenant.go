@@ -105,9 +105,13 @@ func (a *Authorizer) runFenced(grants []rbac.TenantGrant, row RunTenantRow, verb
 // Tenant membership or from a tenant-scoped binding does not reach it. No
 // fence applies when one grant with no scope (rbac.TenantGrant.ClusterWide)
 // holds verb on "pipelines": that grant covers every tenant of every name.
-// No fence applies to a synthetic <namespace>/<controller> tenant, or when no
-// Tenant object of that name exists, so the remaining grants read the runs of
-// a deleted Tenant until retention deletes them.
+// No fence applies to a synthetic <namespace>/<controller> tenant, or when
+// tenantCreatedAt knows no object of that name, so the remaining grants read
+// the runs of a deleted Tenant until retention deletes them.
+//
+// tenantCreatedAt reads the local Tenant object first. A Tenant that a member
+// cluster places has no local object, and its creation time comes from its
+// placement row through the member clock.
 //
 // The caller must resolve grants before this lookup. The informer store never
 // goes back to an older object of a key, so a grant read from a new Tenant
@@ -121,7 +125,7 @@ func (a *Authorizer) runFence(grants []rbac.TenantGrant, tenant, verb string) (t
 			return time.Time{}, false
 		}
 	}
-	created, ok := a.resolver.TenantCreatedAt(tenant)
+	created, ok := a.tenantCreatedAt(tenant)
 	if !ok {
 		return time.Time{}, false
 	}

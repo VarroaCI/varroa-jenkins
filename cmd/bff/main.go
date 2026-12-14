@@ -768,6 +768,10 @@ func main() {
 		} else {
 			apiDeps.RecordStore = reader
 			apiDeps.Backfill = recordstore.NewActivityBackfill(reader)
+			// A Tenant that a member cluster places has no object on this
+			// cluster. The run fence reads its creation time from the
+			// placement rows.
+			authorizer.SetMemberTenantClock(api.NewPlacementClock(ctx, reader, cluster, logger))
 			// The force release goes to the recorder, which owns every
 			// write to varroa.fleet_locks. It needs the bus for that.
 			if busConn != nil {

@@ -22,8 +22,11 @@ import (
 // that a queued cancel ended before its first claim holds no run_intents
 // row either, so its record comes from runs alone too.
 type crossTenantRunRecord struct {
-	tenant            string
-	jobPath           string
+	tenant  string
+	jobPath string
+	// createdAt is the created_at of the row the record comes from. The
+	// run fence (crossTenantRunFenced) reads it.
+	createdAt         time.Time
 	hasRuns           bool
 	status            string
 	result            *string
@@ -82,7 +85,6 @@ func readCrossTenantRun(ctx context.Context, pool *pgxpool.Pool, column, value s
 		reasonCode  *string
 		triggerText *string
 		source      int
-		createdAt   time.Time
 	)
 	err := pool.QueryRow(ctx, `
 		SELECT ri.run_id, ri.tenant, ri.job_path, r.status, r.result, r.build_number,
@@ -110,7 +112,7 @@ func readCrossTenantRun(ctx context.Context, pool *pgxpool.Pool, column, value s
 		ORDER BY source, created_at DESC
 		LIMIT 1
 	`, value).Scan(&runID, &rec.tenant, &rec.jobPath, &status, &rec.result, &rec.buildNumber,
-		&rec.startedAt, &rec.endedAt, &reasonCode, &triggerText, &source, &createdAt)
+		&rec.startedAt, &rec.endedAt, &reasonCode, &triggerText, &source, &rec.createdAt)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return "", crossTenantRunRecord{}, false, nil
@@ -141,9 +143,11 @@ type crossTenantLastSuccessfulRun struct {
 }
 
 // readCrossTenantLastSuccessfulRun answers the newest COMPLETED,
-// SUCCESS run of cluster/tenant/jobPath. It answers found=false, with
-// no error, when the job holds no successful run.
-func readCrossTenantLastSuccessfulRun(ctx context.Context, pool *pgxpool.Pool, cluster, tenant, jobPath string) (crossTenantLastSuccessfulRun, bool, error) {
+// SUCCESS run of cluster/tenant/jobPath created at or after notBefore. A
+// zero notBefore applies no bound. It answers found=false, with no error,
+// when the job holds no such run.
+func readCrossTenantLastSuccessfulRun(ctx context.Context, pool *pgxpool.Pool, cluster, tenant, jobPath string,
+	notBefore time.Time) (crossTenantLastSuccessfulRun, bool, error) {
 	var (
 		run   crossTenantLastSuccessfulRun
 		runID uuid.UUID
@@ -153,9 +157,10 @@ func readCrossTenantLastSuccessfulRun(ctx context.Context, pool *pgxpool.Pool, c
 		FROM varroa.runs
 		WHERE cluster = $1 AND tenant = $2 AND job_path = $3
 		  AND status = 'COMPLETED' AND result = 'SUCCESS'
+		  AND ($4::timestamptz IS NULL OR created_at >= $4)
 		ORDER BY created_at DESC
 		LIMIT 1
-	`, cluster, tenant, jobPath).Scan(&runID, &run.buildNumber, &run.result, &run.startedAt, &run.endedAt)
+	`, cluster, tenant, jobPath, nullableTime(notBefore)).Scan(&runID, &run.buildNumber, &run.result, &run.startedAt, &run.endedAt)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return crossTenantLastSuccessfulRun{}, false, nil

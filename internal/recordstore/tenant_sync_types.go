@@ -107,6 +107,13 @@ type TenantSyncRequest struct {
 	// value means the caller names no incarnation.
 	Incarnation string `json:"incarnation,omitempty"`
 
+	// TenantCreatedAt applies to kind "announce". It is the creation time of
+	// the tenant object this announcement describes: the object's
+	// metadata.creationTimestamp. The run fence of a Tenant with no object on
+	// the core cluster reads the stored value. Nil means the caller names no
+	// creation time.
+	TenantCreatedAt *time.Time `json:"tenant_created_at,omitempty"`
+
 	// AgentNamespace applies to kind "announce". It is the namespace of
 	// the tenant's build agents. The recorder stores the announced value
 	// as it is, so an empty value clears the stored one.

@@ -248,10 +248,18 @@ the run lists, the job pages, search, the run stream, the badge, and the MCP
 tools. A binding with no scope covers every tenant, so it reads every run.
 When no `Tenant` of the name exists, the other grants read the old runs.
 
-The rule does not apply to a `Tenant` that a member cluster places. It does
-not stop a pipeline of the new `Tenant` from reading an old run through
-`varroa.lastSuccessful`, `varroa.copyArtifact`, or the build cache. Before you
-give a name to other people, wait until retention deletes the old runs.
+A `Tenant` that a member cluster places has no object on the core cluster.
+The rule then uses the creation time that the member operator sends with each
+placement announce. The rule applies to a new object about 30 seconds after
+the record store keeps its first announce. A placement row with no creation
+time gets no rule. An older member operator sends no creation time. The member
+operator announces each `Tenant` again when it starts and every 10 minutes.
+
+The same rule applies to the pipeline reads: `varroa.lastSuccessful`,
+`varroa.copyArtifact`, the status read of `varroa.build`, and the build cache.
+The rule uses the `Tenant` that owns the run, not the `Tenant` of the
+pipeline. A pipeline of the new `Tenant` and a pipeline that reads its exports
+get no run of the old object. A run id of the old object answers `NOT_FOUND`.
 
 ## Read the activity of a tenant
 

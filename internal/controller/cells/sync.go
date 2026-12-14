@@ -212,7 +212,12 @@ type AnnounceRequest struct {
 	// Incarnation is the tenant object's metadata.uid. It tells one
 	// tenant from the next under one name, and the recorder hands the
 	// placement row to a tenant whose incarnation is new.
-	Incarnation        string
+	Incarnation string
+	// TenantCreatedAt is the tenant object's metadata.creationTimestamp.
+	// The core cluster holds no object of a member-placed tenant, so the
+	// run fence there reads this value from the placement row. Nil names
+	// no creation time.
+	TenantCreatedAt    *time.Time
 	Namespace          string
 	Cell               string
 	Generation         int64

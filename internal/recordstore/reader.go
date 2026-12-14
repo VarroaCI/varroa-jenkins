@@ -236,6 +236,13 @@ type Reader interface {
 	// The core BFF lists member-placed tenants on the pipelines landing
 	// page from it.
 	ListAllTenantPlacements(ctx context.Context) ([]TenantPlacement, error)
+
+	// LiveTenantCreatedAt answers, for each tenant name, the newest
+	// tenant_created_at of its live placement rows outside exceptCluster.
+	// A name with no such row, or whose rows hold no creation time, has no
+	// entry. The core BFF takes the run fence of a Tenant with no local
+	// object from it.
+	LiveTenantCreatedAt(ctx context.Context, exceptCluster string) (map[string]time.Time, error)
 }
 
 // JobHome is one job's home member. Placed reports whether the tenant
