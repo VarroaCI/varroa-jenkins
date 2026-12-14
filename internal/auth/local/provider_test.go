@@ -6,6 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -60,8 +64,27 @@ func (m *mockStore) ListGroupCRDs(_ context.Context) ([]*v1alpha1.Group, error) 
 	return out, nil
 }
 
-func (m *mockStore) PatchUserStatus(_ context.Context, _, _ string, _ *v1alpha1.UserStatus) error {
+// PatchUserStatus stores a credentials write as the API server does: the
+// lastChanged time keeps whole seconds. The directory view sees the write at
+// once, as a watch cache that is up to date.
+func (m *mockStore) PatchUserStatus(_ context.Context, name, _ string, st *v1alpha1.UserStatus) error {
+	u, ok := m.users[name]
+	if !ok || st.Credentials == nil {
+		return nil
+	}
+	creds := *st.Credentials
+	if creds.LastChanged != nil {
+		lc := metav1.NewTime(time.Unix(creds.LastChanged.Unix(), 0))
+		creds.LastChanged = &lc
+	}
+	u.Status.Credentials = &creds
 	return nil
+}
+
+// setLastChanged sets status.credentials.lastChanged of u in whole seconds.
+func setLastChanged(u *v1alpha1.User, at time.Time) {
+	lc := metav1.NewTime(time.Unix(at.Unix(), 0))
+	u.Status.Credentials.LastChanged = &lc
 }
 
 func (m *mockStore) MutateUserCRD(_ context.Context, name, _ string, mutate func(*v1alpha1.User) (bool, error)) (bool, error) {
@@ -756,5 +779,350 @@ func TestCheckSession_KeepsIdentityAndReplacesGroups(t *testing.T) {
 	}
 	if len(in.Groups) != 1 || in.Groups[0] != "varroa-admins" {
 		t.Errorf("input groups = %v, want them unchanged", in.Groups)
+	}
+}
+
+// claimsOf decodes the payload of a signed token.
+func claimsOf(t *testing.T, tok string) map[string]any {
+	t.Helper()
+	payload, err := base64.RawURLEncoding.DecodeString(strings.Split(tok, ".")[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(payload, &raw); err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// replica answers a directory that holds a copy of the present users and
+// groups of st. A later write to st does not reach it, as with the watch
+// cache of a second BFF replica that has not seen the write yet.
+func replica(st *mockStore) *mockStore {
+	r := newMockStore()
+	for name, u := range st.users {
+		r.users[name] = u.DeepCopy()
+	}
+	for name, g := range st.groups {
+		r.groups[name] = g.DeepCopy()
+	}
+	return r
+}
+
+func TestLogin_TokenCarriesPasswordTime(t *testing.T) {
+	p, _ := newTestProvider(t)
+	st := p.store.(*mockStore)
+	st.addUser("alice", "correct", "", "")
+	changed := time.Unix(1_765_000_000, 0)
+	setLastChanged(st.users["alice"], changed)
+	res, err := p.Login(context.Background(), "alice", "correct")
+	if err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+	if got := claimsOf(t, res.IDToken)["varroa_pwd_at"]; got != float64(changed.Unix()) {
+		t.Errorf("varroa_pwd_at = %v, want %d", got, changed.Unix())
+	}
+	claims, err := p.Verify(context.Background(), res.IDToken)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if !claims.PasswordAt.Equal(changed) {
+		t.Errorf("PasswordAt = %v, want %v", claims.PasswordAt, changed)
+	}
+}
+
+// TestCheckSession_PasswordTimeBoundary pins the comparison: the session
+// fails only when the stored lastChanged second is later than its own.
+func TestCheckSession_PasswordTimeBoundary(t *testing.T) {
+	stored := time.Unix(1_765_000_000, 0)
+	for _, tc := range []struct {
+		name    string
+		stored  *time.Time
+		session time.Time
+		refused bool
+	}{
+		{"account without a time", nil, time.Time{}, false},
+		{"session of the present password", &stored, stored, false},
+		{"session later in the same second", &stored, stored.Add(900 * time.Millisecond), false},
+		{"session of the password one second earlier", &stored, stored.Add(-time.Second), true},
+		{"session without a time", &stored, time.Time{}, true},
+		{"session of a password stamped at zero", &stored, time.Unix(0, 0), true},
+		{"new session on a cache that holds the earlier time", &stored, stored.Add(time.Second), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, _ := newTestProvider(t)
+			st := p.store.(*mockStore)
+			st.addUser("alice", "correct", "", "")
+			if tc.stored != nil {
+				setLastChanged(st.users["alice"], *tc.stored)
+			}
+			_, err := p.CheckSession(&auth.Claims{Subject: "alice", UserUID: "uid-alice", PasswordAt: tc.session})
+			if tc.refused != errors.Is(err, ErrSessionRevoked) {
+				t.Fatalf("CheckSession: err = %v, want refused = %v", err, tc.refused)
+			}
+			if !tc.refused && err != nil {
+				t.Fatalf("CheckSession: %v", err)
+			}
+		})
+	}
+}
+
+// TestChangePassword_EndsOtherSessions pins the self-service change: every
+// session of the replaced password fails, the renewed session of the caller
+// passes, and a new sign-in passes.
+func TestChangePassword_EndsOtherSessions(t *testing.T) {
+	ctx := context.Background()
+	p, _ := newTestProvider(t)
+	st := p.store.(*mockStore)
+	st.addUser("alice", "old-pass-1", "", "")
+	setLastChanged(st.users["alice"], time.Now().Add(-time.Hour))
+
+	caller, err := p.Login(ctx, "alice", "old-pass-1")
+	if err != nil {
+		t.Fatalf("Login caller: %v", err)
+	}
+	other, err := p.Login(ctx, "alice", "old-pass-1")
+	if err != nil {
+		t.Fatalf("Login other: %v", err)
+	}
+	callerClaims, err := p.Verify(ctx, caller.IDToken)
+	if err != nil {
+		t.Fatalf("Verify caller: %v", err)
+	}
+
+	changed, err := p.ChangePassword(ctx, "alice", "old-pass-1", "new-pass-1")
+	if err != nil {
+		t.Fatalf("ChangePassword: %v", err)
+	}
+	if changed.Unix() <= callerClaims.PasswordAt.Unix() {
+		t.Fatalf("changed = %v, want later than the replaced time %v", changed, callerClaims.PasswordAt)
+	}
+
+	for name, tok := range map[string]string{"caller": caller.IDToken, "other": other.IDToken} {
+		if _, err := p.Verify(ctx, tok); !errors.Is(err, ErrSessionRevoked) {
+			t.Errorf("Verify old %s session: err = %v, want ErrSessionRevoked", name, err)
+		}
+	}
+
+	renewed, _, err := p.RenewSession(callerClaims, changed)
+	if err != nil {
+		t.Fatalf("RenewSession: %v", err)
+	}
+	if _, err := p.Verify(ctx, renewed); err != nil {
+		t.Errorf("Verify renewed session: %v", err)
+	}
+	fresh, err := p.Login(ctx, "alice", "new-pass-1")
+	if err != nil {
+		t.Fatalf("Login with the new password: %v", err)
+	}
+	if _, err := p.Verify(ctx, fresh.IDToken); err != nil {
+		t.Errorf("Verify new sign-in: %v", err)
+	}
+}
+
+// TestChangePassword_SameSecondAsEarlierChange pins that a session of a
+// password set earlier in the same second fails after the next change.
+func TestChangePassword_SameSecondAsEarlierChange(t *testing.T) {
+	ctx := context.Background()
+	p, _ := newTestProvider(t)
+	st := p.store.(*mockStore)
+	st.addUser("alice", "first-pass", "", "")
+	setLastChanged(st.users["alice"], time.Now())
+	old, err := p.Login(ctx, "alice", "first-pass")
+	if err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+	if _, err := p.ChangePassword(ctx, "alice", "first-pass", "second-pass"); err != nil {
+		t.Fatalf("ChangePassword: %v", err)
+	}
+	if _, err := p.Verify(ctx, old.IDToken); !errors.Is(err, ErrSessionRevoked) {
+		t.Fatalf("Verify old session: err = %v, want ErrSessionRevoked", err)
+	}
+}
+
+// TestSetPassword_WriterClockBehind pins that an admin set ends the sessions
+// of a password whose time came from a clock 30 seconds ahead.
+func TestSetPassword_WriterClockBehind(t *testing.T) {
+	ctx := context.Background()
+	p, _ := newTestProvider(t)
+	st := p.store.(*mockStore)
+	st.addUser("alice", "old-pass-1", "", "")
+	ahead := time.Now().Add(30 * time.Second)
+	setLastChanged(st.users["alice"], ahead)
+	old, err := p.Login(ctx, "alice", "old-pass-1")
+	if err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+	changed, err := p.SetPassword(ctx, "alice", "new-pass-1")
+	if err != nil {
+		t.Fatalf("SetPassword: %v", err)
+	}
+	if changed.Unix() != ahead.Unix()+1 {
+		t.Errorf("changed = %d, want %d", changed.Unix(), ahead.Unix()+1)
+	}
+	if _, err := p.Verify(ctx, old.IDToken); !errors.Is(err, ErrSessionRevoked) {
+		t.Fatalf("Verify old session: err = %v, want ErrSessionRevoked", err)
+	}
+	fresh, err := p.Login(ctx, "alice", "new-pass-1")
+	if err != nil {
+		t.Fatalf("Login with the new password: %v", err)
+	}
+	if _, err := p.Verify(ctx, fresh.IDToken); err != nil {
+		t.Errorf("Verify new sign-in: %v", err)
+	}
+}
+
+// TestRenewSession_PassesOnReplicaWithStaleCache pins the renewed session
+// on a second replica whose watch cache holds the replaced password. The
+// renewed session passes there at once. The old session also passes there
+// until the watch delivers the write, then fails.
+func TestRenewSession_PassesOnReplicaWithStaleCache(t *testing.T) {
+	ctx := context.Background()
+	p, _ := newTestProvider(t)
+	st := p.store.(*mockStore)
+	st.addUser("alice", "old-pass-1", "", "")
+	setLastChanged(st.users["alice"], time.Now().Add(-time.Hour))
+	old, err := p.Login(ctx, "alice", "old-pass-1")
+	if err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+	oldClaims, err := p.Verify(ctx, old.IDToken)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	b := replica(st)
+	changed, err := p.ChangePassword(ctx, "alice", "old-pass-1", "new-pass-1")
+	if err != nil {
+		t.Fatalf("ChangePassword: %v", err)
+	}
+	renewed, _, err := p.RenewSession(oldClaims, changed)
+	if err != nil {
+		t.Fatalf("RenewSession: %v", err)
+	}
+
+	onB := *p
+	onB.dir = b
+	if _, err := onB.Verify(ctx, renewed); err != nil {
+		t.Errorf("renewed session on the stale replica: %v", err)
+	}
+	if _, err := onB.Verify(ctx, old.IDToken); err != nil {
+		t.Errorf("old session on the stale replica before the watch: %v", err)
+	}
+
+	b.users["alice"].Status.Credentials.LastChanged = st.users["alice"].Status.Credentials.LastChanged.DeepCopy()
+	if _, err := onB.Verify(ctx, renewed); err != nil {
+		t.Errorf("renewed session after the watch: %v", err)
+	}
+	if _, err := onB.Verify(ctx, old.IDToken); !errors.Is(err, ErrSessionRevoked) {
+		t.Errorf("old session after the watch: err = %v, want ErrSessionRevoked", err)
+	}
+}
+
+// TestRenewSession_KeepsIssueTimeAndExpiry pins that the renewed token does
+// not make the session longer.
+func TestRenewSession_KeepsIssueTimeAndExpiry(t *testing.T) {
+	p, _ := newTestProvider(t)
+	issued := time.Unix(time.Now().Add(-10*time.Minute).Unix(), 0)
+	c := &auth.Claims{Subject: "alice", Email: "a@example.com", Groups: []string{"viewers"}, UserUID: "uid-alice", IssuedAt: issued}
+	tok, expiresIn, err := p.RenewSession(c, time.Unix(1_765_000_000, 0))
+	if err != nil {
+		t.Fatalf("RenewSession: %v", err)
+	}
+	raw := claimsOf(t, tok)
+	if raw["iat"] != float64(issued.Unix()) || raw["exp"] != float64(issued.Add(p.ttl).Unix()) {
+		t.Errorf("iat, exp = %v, %v; want %d, %d", raw["iat"], raw["exp"], issued.Unix(), issued.Add(p.ttl).Unix())
+	}
+	if raw["varroa_pwd_at"] != float64(1_765_000_000) || raw["varroa_uid"] != "uid-alice" || raw["sub"] != "alice" {
+		t.Errorf("claims = %v, want the identity and the new password time", raw)
+	}
+	if want := int(time.Until(issued.Add(p.ttl)).Seconds()); expiresIn < want-2 || expiresIn > want {
+		t.Errorf("expiresIn = %d, want about %d", expiresIn, want)
+	}
+
+	expired := *c
+	expired.IssuedAt = time.Now().Add(-2 * p.ttl)
+	if _, _, err := p.RenewSession(&expired, time.Now()); !errors.Is(err, ErrExpiredToken) {
+		t.Errorf("RenewSession of an expired session: err = %v, want ErrExpiredToken", err)
+	}
+	if _, _, err := p.RenewSession(&auth.Claims{Subject: "alice", IssuedAt: issued}, time.Now()); err == nil {
+		t.Error("RenewSession of claims without a UID: want an error")
+	}
+}
+
+// TestVerify_TokenWithoutPasswordTimeCountsFromIssueTime pins the session
+// token that carries no varroa_pwd_at: its iat stands for the password time.
+func TestVerify_TokenWithoutPasswordTimeCountsFromIssueTime(t *testing.T) {
+	p, _ := newTestProvider(t)
+	st := p.store.(*mockStore)
+	st.addUser("alice", "correct", "", "")
+	iat := time.Now()
+	tok := sessionToken(t, p, map[string]any{"sub": "alice", "varroa_uid": "uid-alice", "iat": iat.Unix()})
+
+	setLastChanged(st.users["alice"], iat.Add(-time.Hour))
+	if _, err := p.Verify(context.Background(), tok); err != nil {
+		t.Fatalf("Verify before a change: %v", err)
+	}
+	setLastChanged(st.users["alice"], iat.Add(time.Second))
+	if _, err := p.Verify(context.Background(), tok); !errors.Is(err, ErrSessionRevoked) {
+		t.Fatalf("Verify after a change: err = %v, want ErrSessionRevoked", err)
+	}
+}
+
+// TestStreamTicket_OfReplacedPasswordRefused pins that a stream ticket minted
+// before a password change opens no stream, and a ticket of the renewed
+// session opens one.
+func TestStreamTicket_OfReplacedPasswordRefused(t *testing.T) {
+	ctx := context.Background()
+	p, signer := newTestProvider(t)
+	st := p.store.(*mockStore)
+	st.addUser("alice", "old-pass-1", "", "")
+	setLastChanged(st.users["alice"], time.Now().Add(-time.Hour))
+	res, err := p.Login(ctx, "alice", "old-pass-1")
+	if err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+	claims, err := p.Verify(ctx, res.IDToken)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	issuer := auth.NewTicketIssuer(signer, p.issuerURL, 30*time.Second)
+	verifier := auth.NewTicketVerifier(signer.PublicKey(), p.issuerURL)
+	oldTicket, _, err := issuer.Mint(claims, "activity")
+	if err != nil {
+		t.Fatalf("Mint: %v", err)
+	}
+
+	changed, err := p.ChangePassword(ctx, "alice", "old-pass-1", "new-pass-1")
+	if err != nil {
+		t.Fatalf("ChangePassword: %v", err)
+	}
+	renewed, _, err := p.RenewSession(claims, changed)
+	if err != nil {
+		t.Fatalf("RenewSession: %v", err)
+	}
+	renewedClaims, err := p.Verify(ctx, renewed)
+	if err != nil {
+		t.Fatalf("Verify renewed: %v", err)
+	}
+	newTicket, _, err := issuer.Mint(renewedClaims, "activity")
+	if err != nil {
+		t.Fatalf("Mint: %v", err)
+	}
+
+	h := auth.AuthMiddleware(p, nil, verifier, nil, nil, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	open := func(ticket string) int {
+		r := httptest.NewRequest(http.MethodGet, "/api/v1/activity/stream?ticket="+ticket, nil)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code
+	}
+	if code := open(oldTicket); code != http.StatusUnauthorized {
+		t.Errorf("old ticket: status %d, want 401", code)
+	}
+	if code := open(newTicket); code != http.StatusOK {
+		t.Errorf("renewed ticket: status %d, want 200", code)
 	}
 }

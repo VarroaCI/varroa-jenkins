@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
@@ -36,6 +37,16 @@ type changePasswordRequest struct {
 // setPasswordRequest is the JSON body for PUT /api/v1/users/{name}/password.
 type setPasswordRequest struct {
 	NewPassword string `json:"newPassword"`
+}
+
+// passwordSetResponse is the JSON body of a password write. IDToken and
+// ExpiresIn are set only when a local session changed its own password: the
+// write ends every other session of the account, and the caller keeps its
+// session with this token.
+type passwordSetResponse struct {
+	Status    string `json:"status"`
+	IDToken   string `json:"id_token,omitempty"`
+	ExpiresIn int    `json:"expires_in,omitempty"`
 }
 
 // authConfigResponse is the JSON body of GET /api/v1/auth-config.
@@ -161,22 +172,48 @@ func (s *Server) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	} else {
 		cookieDomain = s.deps.Local.CookieDomain()
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name:     "varroa_token",
-		Value:    tok,
-		Domain:   cookieDomain,
-		Path:     "/",
-		Secure:   true,
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   expiresIn,
-	})
+	setSessionCookie(w, tok, cookieDomain, expiresIn)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(loginResponse{
 		IDToken:   tok,
 		ExpiresIn: expiresIn,
 	})
+}
+
+// setSessionCookie sets the httpOnly session cookie. A sign-in and a renewed
+// session after a password change use the same attributes, so the renewed
+// cookie replaces the old one.
+func setSessionCookie(w http.ResponseWriter, token, domain string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     "varroa_token",
+		Value:    token,
+		Domain:   domain,
+		Path:     "/",
+		Secure:   true,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   maxAge,
+	})
+}
+
+// passwordSet answers a password write on the local account username. When
+// claims is a local session of that account, the caller keeps its session:
+// the response carries a renewed token and sets it as the cookie. Every
+// other session of the account fails the session check.
+func (s *Server) passwordSet(w http.ResponseWriter, claims *auth.Claims, username string, changed time.Time) {
+	resp := passwordSetResponse{Status: "ok"}
+	if claims.UserUID != "" && identity.UserResourceName(claims, auth.AuthMode(s.deps.IdentityConfig.Mode)) == username {
+		tok, expiresIn, err := s.deps.Local.RenewSession(claims, changed)
+		if err != nil {
+			s.deps.Logger.Warn("password set: session not renewed", "user", username, "error", err)
+		} else {
+			setSessionCookie(w, tok, s.deps.Local.CookieDomain(), expiresIn)
+			resp.IDToken, resp.ExpiresIn = tok, expiresIn
+		}
+	}
+	s.notifyPasswordSet(claims, username)
+	s.writeJSON(w, http.StatusOK, resp)
 }
 
 // HandleChangePassword lets the current user change their own password.
@@ -210,14 +247,13 @@ func (s *Server) HandleChangePassword(w http.ResponseWriter, r *http.Request) {
 	}
 
 	username := identity.UserResourceName(claims, auth.AuthMode(s.deps.IdentityConfig.Mode))
-	if err := s.deps.Local.ChangePassword(r.Context(), username, req.OldPassword, req.NewPassword); err != nil {
+	changed, err := s.deps.Local.ChangePassword(r.Context(), username, req.OldPassword, req.NewPassword)
+	if err != nil {
 		s.writeJSONError(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
 
-	s.notifyPasswordSet(claims, username)
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+	s.passwordSet(w, claims, username, changed)
 }
 
 // handleUsersDispatch routes to specific user handlers based on the URL path.
@@ -293,15 +329,14 @@ func (s *Server) HandleAdminSetPassword(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	if err := s.deps.Local.SetPassword(r.Context(), username, req.NewPassword); err != nil {
+	changed, err := s.deps.Local.SetPassword(r.Context(), username, req.NewPassword)
+	if err != nil {
 		s.deps.Logger.Error("failed to set password", "user", username, "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 
-	s.notifyPasswordSet(claims, username)
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+	s.passwordSet(w, claims, username, changed)
 }
 
 // notifyPasswordSet publishes the user.password_set event for a password

@@ -580,6 +580,8 @@ components:
       $ref: './components/schemas.yaml#/Me'
     ObjectMeta:
       $ref: './components/schemas.yaml#/ObjectMeta'
+    PasswordSetResponse:
+      $ref: './components/schemas.yaml#/PasswordSetResponse'
     PendingDeletion:
       $ref: './components/schemas.yaml#/PendingDeletion'
     PendingPluginRoll:

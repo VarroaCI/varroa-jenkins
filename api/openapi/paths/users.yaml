@@ -128,16 +128,11 @@
             additionalProperties: false
     responses:
       "200":
-        description: Password set.
+        description: Password set. Every session of the account ends, except the caller's own session.
         content:
           application/json:
             schema:
-              type: object
-              required: [status]
-              properties:
-                status:
-                  type: string
-              additionalProperties: false
+              $ref: '../components/schemas.yaml#/PasswordSetResponse'
       "400":
         $ref: '../components/responses.yaml#/BadRequest'
       "401":

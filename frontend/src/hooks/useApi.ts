@@ -78,6 +78,11 @@ function getToken(): string | null {
   try { return localStorage.getItem("varroa_id_token"); } catch { return null; }
 }
 
+/** setToken stores the session token that each request sends as the Bearer credential. */
+function setToken(token: string): void {
+  try { localStorage.setItem("varroa_id_token", token); } catch { /* noop */ }
+}
+
 async function errorFromResponse(res: Response): Promise<ApiError> {
   let body: unknown;
   if ((res.headers.get("content-type") || "").includes("application/json")) {
@@ -144,4 +149,4 @@ async function logout(): Promise<{ redirect?: string }> {
   return bffFetch("/logout", { method: "POST" });
 }
 
-export { bffFetch, bffFetchText, bffUpload, getToken, logout };
+export { bffFetch, bffFetchText, bffUpload, getToken, setToken, logout };
