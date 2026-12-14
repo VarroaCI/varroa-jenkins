@@ -14,6 +14,9 @@ const claimsKey contextKey = "oidc-claims"
 // APIKeyVerifier validates vk_ API key tokens and returns Claims.
 type APIKeyVerifier interface {
 	Verify(ctx context.Context, token string) (*Claims, error)
+	// CheckKey reads the key with prefix again for an open event stream. It
+	// proves no secret, so only a prefix that Verify accepted reaches it.
+	CheckKey(ctx context.Context, prefix string) (*Claims, error)
 }
 
 // AuthMiddleware returns an HTTP middleware that validates tokens on /api/ routes.
@@ -90,15 +93,18 @@ func AuthMiddleware(p Provider, kv APIKeyVerifier, tv *TicketVerifier, sv Schedu
 					jsonError(w, "reserved subject")
 					return
 				}
-				// A ticket of a local session holds the groups of its mint.
-				// Read the account again, so a deleted account opens no stream.
-				claims, err = CheckSession(p, claims)
-				if err != nil {
-					logger.Warn("stream ticket account check failed", "error", err, "scope", scope)
-					jsonError(w, "invalid stream ticket")
-					return
+				// A ticket holds the groups of its mint. Check its credential
+				// again, so a deleted account or a revoked key opens no stream.
+				check := streamCheck(p, kv, claims)
+				if check != nil {
+					claims, err = check(r.Context())
+					if err != nil {
+						logger.Warn("stream ticket credential check failed", "error", err, "scope", scope)
+						jsonError(w, "invalid stream ticket")
+						return
+					}
 				}
-				ctx, cancel := watchSession(r.Context(), p, claims, logger)
+				ctx, cancel := watchStream(r.Context(), check, claims, logger)
 				defer cancel()
 				ctx = context.WithValue(ctx, claimsKey, claims)
 				next.ServeHTTP(w, r.WithContext(ctx))
@@ -173,10 +179,10 @@ func AuthMiddleware(p Provider, kv APIKeyVerifier, tv *TicketVerifier, sv Schedu
 		}
 		ctx := r.Context()
 		if sseScope(r.URL.Path) != "" {
-			// An event stream outlives the request check. Close it when the
-			// local account changes.
+			// An event stream outlives the request check. Close it when its
+			// credential fails a later check.
 			var cancel context.CancelFunc
-			ctx, cancel = watchSession(ctx, p, claims, logger)
+			ctx, cancel = watchStream(ctx, streamCheck(p, kv, claims), claims, logger)
 			defer cancel()
 		}
 		ctx = context.WithValue(ctx, claimsKey, claims)
@@ -185,9 +191,16 @@ func AuthMiddleware(p Provider, kv APIKeyVerifier, tv *TicketVerifier, sv Schedu
 }
 
 // sseScope returns the canonical stream scope for an SSE route, or "" if the path is
-// not a server-sent-events route. Scopes: "brood", "activity", "controller:{ns}/{name}",
-// "broodop:{ns}/{name}", "run:{run_id}", or "pipelines:{tenant}". A stream ticket is bound
-// to one scope, so a ticket minted for one stream cannot open another.
+// not a server-sent-events route. Scopes:
+//   - "brood", "activity"
+//   - "controller:{cluster}/{ns}/{name}" for events, logs, and mite/stream
+//   - "broodop:{ns}/{name}", "run:{run_id}"
+//   - "pipelines-runs", "pipelines:{tenant}"
+//   - "assistant:{session}"
+//
+// A stream ticket is bound to one scope, so a ticket minted for one stream cannot open
+// another. Every event stream route must map to a scope here, because the credential
+// watch of an open stream keys on it.
 func sseScope(path string) string {
 	p := strings.TrimPrefix(path, "/api/v1")
 	switch p {
@@ -196,17 +209,6 @@ func sseScope(path string) string {
 	case "/stream/brood":
 		return "brood"
 	}
-	if strings.HasPrefix(p, "/controllers/") {
-		segs := strings.Split(strings.TrimPrefix(p, "/controllers/"), "/")
-		if len(segs) >= 3 {
-			switch segs[len(segs)-1] {
-			case "events", "logs":
-				if segs[0] != "" && segs[1] != "" {
-					return "controller:" + segs[0] + "/" + segs[1]
-				}
-			}
-		}
-	}
 	if strings.HasPrefix(p, "/assistant/sessions/") {
 		segs := strings.Split(strings.TrimPrefix(p, "/assistant/sessions/"), "/")
 		if len(segs) == 2 && segs[1] == "events" && segs[0] != "" {
@@ -214,15 +216,12 @@ func sseScope(path string) string {
 		}
 	}
 	if strings.HasPrefix(p, "/clusters/") {
-		rest := strings.TrimPrefix(p, "/clusters/")
-		segs := strings.Split(rest, "/")
-		// /clusters/{cluster}/controllers/{ns}/{name}/events|logs
-		if len(segs) >= 5 && segs[1] == "controllers" {
-			switch segs[len(segs)-1] {
-			case "events", "logs":
-				if segs[0] != "" && segs[2] != "" && segs[3] != "" {
-					return "controller:" + segs[0] + "/" + segs[2] + "/" + segs[3]
-				}
+		segs := strings.Split(strings.TrimPrefix(p, "/clusters/"), "/")
+		// /clusters/{cluster}/controllers/{ns}/{name}/events|logs|mite/stream
+		if len(segs) >= 5 && segs[1] == "controllers" && segs[0] != "" && segs[2] != "" && segs[3] != "" {
+			switch strings.Join(segs[4:], "/") {
+			case "events", "logs", "mite/stream":
+				return "controller:" + segs[0] + "/" + segs[2] + "/" + segs[3]
 			}
 		}
 	}

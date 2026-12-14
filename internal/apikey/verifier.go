@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -151,17 +152,17 @@ func (v *Verifier) Verify(ctx context.Context, rawToken string) (*auth.Claims, e
 	}
 
 	gen := v.cache.generation()
-	claims, storedHash, ownerUID, err := v.verifyUncached(ctx, prefix, secret)
+	k, err := v.verifyUncached(ctx, prefix, secret)
 	if err != nil {
 		return nil, err
 	}
 
-	if auth.ReservedSubject(claims) {
+	if auth.ReservedSubject(k.claims) {
 		return nil, fmt.Errorf("key identity: %w", auth.ErrReservedSubject)
 	}
-	v.cache.set(prefix, storedHash, claims, ownerUID, gen)
+	v.cache.set(prefix, k.storedHash, k.claims, k.ownerUID, gen, k.expires)
 	v.lastSeen.record(prefix)
-	return claims, nil
+	return k.claims, nil
 }
 
 // VerifyFresh performs full verification without reading or writing the
@@ -173,25 +174,38 @@ func (v *Verifier) VerifyFresh(ctx context.Context, rawToken string) (*auth.Clai
 		return nil, err
 	}
 
-	claims, _, _, err := v.verifyUncached(ctx, prefix, secret)
+	k, err := v.verifyUncached(ctx, prefix, secret)
 	if err != nil {
 		return nil, err
 	}
 
 	v.lastSeen.record(prefix)
-	return claims, nil
+	return k.claims, nil
+}
+
+// verifiedKey is the result of one store read of a key.
+type verifiedKey struct {
+	claims     *auth.Claims
+	storedHash string
+	// ownerUID is the UID of the owner User object. An ldap key has none.
+	ownerUID string
+	// expires is the expiry of the key. A key without an expiry holds zero.
+	expires time.Time
 }
 
 // verifyUncached performs the full verification logic without reading or
-// writing the verified cache. It returns (claims, storedHash, ownerUID,
-// error), where ownerUID is the UID of the User object that owns the key.
-func (v *Verifier) verifyUncached(ctx context.Context, prefix, secret string) (*auth.Claims, string, string, error) {
-	data, err := v.readKey(ctx, prefix, secret)
+// writing the verified cache.
+func (v *Verifier) verifyUncached(ctx context.Context, prefix, secret string) (*verifiedKey, error) {
+	data, exp, err := v.readKey(ctx, prefix, secret)
 	if err != nil {
-		return nil, "", "", err
+		return nil, err
 	}
-	storedHash := string(data["hash"])
+	return v.keyFromData(ctx, prefix, data, exp)
+}
 
+// keyFromData resolves the owner and the groups of a key that the store read
+// answered.
+func (v *Verifier) keyFromData(ctx context.Context, prefix string, data map[string][]byte, exp time.Time) (*verifiedKey, error) {
 	// Resolve the owner and its group memberships. An ldap key reads no
 	// User object, so it never gets the groups of an account.
 	var groups []string
@@ -200,17 +214,17 @@ func (v *Verifier) verifyUncached(ctx context.Context, prefix, secret string) (*
 	case "":
 		owner, err := keyOwner(ctx, v.store, v.ns, data)
 		if err != nil {
-			return nil, "", "", fmt.Errorf("resolve owner: %w", err)
+			return nil, fmt.Errorf("resolve owner: %w", err)
 		}
 		groups, err = ownerGroups(ctx, v.store, owner, data)
 		if err != nil {
-			return nil, "", "", fmt.Errorf("resolve groups: %w", err)
+			return nil, fmt.Errorf("resolve groups: %w", err)
 		}
 		ownerUID = string(owner.UID)
 	case ownerKindLDAP:
 		groups = []string{}
 	default:
-		return nil, "", "", fmt.Errorf("%w: unknown owner kind %q", ErrNoOwner, kind)
+		return nil, fmt.Errorf("%w: unknown owner kind %q", ErrNoOwner, kind)
 	}
 
 	claims := &auth.Claims{
@@ -219,13 +233,14 @@ func (v *Verifier) verifyUncached(ctx context.Context, prefix, secret string) (*
 		Name:              string(data["name"]),
 		PreferredUsername: string(data["preferredUsername"]),
 		Groups:            groups,
+		APIKeyPrefix:      prefix,
 	}
-
-	return claims, storedHash, ownerUID, nil
+	return &verifiedKey{claims, string(data["hash"]), ownerUID, exp}, nil
 }
 
-// readKey reads the Secret of a key and checks the secret and the expiry.
-func (v *Verifier) readKey(ctx context.Context, prefix, secret string) (map[string][]byte, error) {
+// getKey reads the Secret of a key. A store error other than NotFound
+// wraps ErrUnavailable.
+func (v *Verifier) getKey(ctx context.Context, prefix string) (map[string][]byte, error) {
 	data, err := v.store.GetSecret(ctx, "apikey-"+prefix, v.ns)
 	if err != nil {
 		if !apierrors.IsNotFound(err) {
@@ -233,24 +248,85 @@ func (v *Verifier) readKey(ctx context.Context, prefix, secret string) (map[stri
 		}
 		return nil, fmt.Errorf("get key: %w", err)
 	}
-
-	// Verify hash.
-	if !Verify(secret, string(data["hash"])) {
-		return nil, fmt.Errorf("invalid secret")
-	}
-
-	// Check expiry. Fail closed: an unparseable expires field rejects the key
-	// rather than treating it as never-expiring.
-	if expRaw := string(data["expires"]); expRaw != "" {
-		exp, err := time.Parse(time.RFC3339, expRaw)
-		if err != nil {
-			return nil, fmt.Errorf("invalid expiry on key")
-		}
-		if time.Now().After(exp) {
-			return nil, fmt.Errorf("key expired")
-		}
-	}
 	return data, nil
+}
+
+// keyExpiry answers the expiry of a key. A key without an expiry answers zero.
+// Fail closed: an unparseable expires field rejects the key rather than
+// treating it as never-expiring.
+func keyExpiry(data map[string][]byte) (time.Time, error) {
+	expRaw := string(data["expires"])
+	if expRaw == "" {
+		return time.Time{}, nil
+	}
+	exp, err := time.Parse(time.RFC3339, expRaw)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("invalid expiry on key")
+	}
+	if time.Now().After(exp) {
+		return time.Time{}, fmt.Errorf("key expired")
+	}
+	return exp, nil
+}
+
+// readKey reads the Secret of a key and checks the secret and the expiry. It
+// answers the Secret data and the expiry of the key.
+func (v *Verifier) readKey(ctx context.Context, prefix, secret string) (map[string][]byte, time.Time, error) {
+	data, err := v.getKey(ctx, prefix)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	if !Verify(secret, string(data["hash"])) {
+		return nil, time.Time{}, fmt.Errorf("invalid secret")
+	}
+	exp, err := keyExpiry(data)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	return data, exp, nil
+}
+
+// CheckKey reads the key with prefix again for an open event stream. It
+// answers the present claims of the key, or an error when the key is gone,
+// expired, has no owner, or holds a reserved identity. It proves no secret,
+// so the caller must hold a prefix that a verify accepted. A live cache entry
+// answers without a store read, so the store sees at most one read of a key
+// in each cache life on each replica. A store error wraps
+// auth.ErrCheckUnavailable.
+func (v *Verifier) CheckKey(ctx context.Context, prefix string) (*auth.Claims, error) {
+	if cached := v.cache.peek(prefix); cached != nil {
+		return cached, nil
+	}
+	gen := v.cache.generation()
+	k, err := v.checkUncached(ctx, prefix)
+	if err != nil {
+		if errors.Is(err, ErrUnavailable) {
+			return nil, fmt.Errorf("%w: %w", auth.ErrCheckUnavailable, err)
+		}
+		return nil, err
+	}
+	v.cache.set(prefix, k.storedHash, k.claims, k.ownerUID, gen, k.expires)
+	return k.claims, nil
+}
+
+// checkUncached reads a key by prefix without the secret check.
+func (v *Verifier) checkUncached(ctx context.Context, prefix string) (*verifiedKey, error) {
+	data, err := v.getKey(ctx, prefix)
+	if err != nil {
+		return nil, err
+	}
+	exp, err := keyExpiry(data)
+	if err != nil {
+		return nil, err
+	}
+	k, err := v.keyFromData(ctx, prefix, data, exp)
+	if err != nil {
+		return nil, err
+	}
+	if auth.ReservedSubject(k.claims) {
+		return nil, fmt.Errorf("key identity: %w", auth.ErrReservedSubject)
+	}
+	return k, nil
 }
 
 // LDAPKeyClaims checks rawToken without the cache. For an ldap key it answers
@@ -261,7 +337,7 @@ func (v *Verifier) LDAPKeyClaims(ctx context.Context, rawToken string) (*auth.Cl
 	if err != nil {
 		return nil, false, err
 	}
-	data, err := v.readKey(ctx, prefix, secret)
+	data, _, err := v.readKey(ctx, prefix, secret)
 	if err != nil {
 		return nil, false, err
 	}
@@ -333,11 +409,13 @@ func (v *Verifier) ListAll(ctx context.Context) ([]KeyMeta, error) {
 	return out, nil
 }
 
-// Revoke deletes an API key and evicts it from the cache.
+// Revoke deletes an API key and evicts it from the cache. The evict runs after
+// the delete, so a verify that read the key before the delete stores no entry.
 func (v *Verifier) Revoke(ctx context.Context, prefix string) error {
+	err := v.store.DeleteSecret(ctx, "apikey-"+prefix, v.ns)
 	v.cache.evict(prefix)
 	v.lastSeen.forget(prefix)
-	return v.store.DeleteSecret(ctx, "apikey-"+prefix, v.ns)
+	return err
 }
 
 // RevokeUserKeys evicts every cache entry of the User object from this
@@ -440,11 +518,12 @@ func (v *Verifier) rotate(ctx context.Context, oldPrefix, name string, gen func(
 		return "", "", "", fmt.Errorf("rotate: generate new key: %w", err)
 	}
 
-	// Evict old prefix from cache regardless of delete outcome.
+	delErr := v.store.DeleteSecret(ctx, "apikey-"+oldPrefix, v.ns)
+	// Evict the old prefix after the delete, whatever its result.
 	v.cache.evict(oldPrefix)
 	v.lastSeen.forget(oldPrefix)
 
-	if delErr := v.store.DeleteSecret(ctx, "apikey-"+oldPrefix, v.ns); delErr != nil {
+	if delErr != nil {
 		return newPrefix, newSecret, newToken, &RotateError{
 			NewToken: newToken,
 			Err:      fmt.Errorf("delete old key: %w", delErr),
