@@ -22,7 +22,7 @@ func TestCacheConcurrentExpiry(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for j := 0; j < 200; j++ {
-				c.set("p", hash, claims)
+				c.set("p", hash, claims, "uid-u", 0)
 			}
 		}()
 		go func() {
@@ -37,7 +37,7 @@ func TestCacheConcurrentExpiry(t *testing.T) {
 
 func TestCacheExpiredReturnsNil(t *testing.T) {
 	c := newVerifiedCache(time.Millisecond)
-	c.set("p", Hash("s3cret"), &auth.Claims{Subject: "u"})
+	c.set("p", Hash("s3cret"), &auth.Claims{Subject: "u"}, "uid-u", 0)
 	time.Sleep(5 * time.Millisecond)
 	if got := c.get("p", "s3cret"); got != nil {
 		t.Errorf("expected nil for expired entry, got %v", got)
@@ -46,11 +46,38 @@ func TestCacheExpiredReturnsNil(t *testing.T) {
 
 func TestCacheWrongSecretReturnsNil(t *testing.T) {
 	c := newVerifiedCache(time.Minute)
-	c.set("p", Hash("s3cret"), &auth.Claims{Subject: "u"})
+	c.set("p", Hash("s3cret"), &auth.Claims{Subject: "u"}, "uid-u", 0)
 	if got := c.get("p", "wrong"); got != nil {
 		t.Errorf("expected nil for wrong secret, got %v", got)
 	}
 	if got := c.get("p", "s3cret"); got == nil {
 		t.Error("expected hit for correct secret")
+	}
+}
+
+func TestCacheEvictOwner(t *testing.T) {
+	c := newVerifiedCache(time.Minute)
+	c.set("a", Hash("s1"), &auth.Claims{Subject: "u"}, "uid-u", 0)
+	c.set("b", Hash("s2"), &auth.Claims{Subject: "u"}, "uid-u", 0)
+	c.set("c", Hash("s3"), &auth.Claims{Subject: "v"}, "uid-v", 0)
+	c.evictOwner("")
+	c.evictOwner("uid-u")
+	if c.get("a", "s1") != nil || c.get("b", "s2") != nil {
+		t.Error("an entry of the evicted owner survived")
+	}
+	if c.get("c", "s3") == nil {
+		t.Error("the entry of another owner was evicted")
+	}
+}
+
+// TestCacheSetDropsEntryAfterOwnerEviction covers a verify that reads the
+// owner before a User delete and stores its entry after the eviction.
+func TestCacheSetDropsEntryAfterOwnerEviction(t *testing.T) {
+	c := newVerifiedCache(time.Minute)
+	gen := c.generation()
+	c.evictOwner("uid-u")
+	c.set("p", Hash("s3cret"), &auth.Claims{Subject: "u"}, "uid-u", gen)
+	if got := c.get("p", "s3cret"); got != nil {
+		t.Fatalf("entry stored after owner eviction: %+v", got)
 	}
 }

@@ -49,6 +49,37 @@ Previously accepted credentials can remain valid in a validation cache for up
 to about 60 seconds. Remove the owner's role grants as well when access must be
 withdrawn across all keys immediately.
 
+## Delete the owner
+
+Outside `ldap` mode, a key belongs to one `User` object. The key stores the
+name and the UID of that object, and each check compares them.
+
+- A user delete from the dashboard, `varroactl delete user`, or the MCP tool
+  `delete_user` revokes the keys of that user.
+- A `kubectl delete` of a `User` object also revokes its keys. The BFF sees
+  the delete and removes them.
+- A key of a deleted `User` object stays refused. A new account with the same
+  name does not get it.
+- An identity provider user gets a new `User` object at the next sign-in after
+  a delete. That object has a new UID, so create new keys.
+- A key needs the `User` object of its owner. Without one, a create answers
+  `409`.
+- A key from an earlier Varroa version holds no UID. It works only while the
+  `User` object of its owner is older than the key.
+
+The Varroa API refuses the key of a deleted user within 60 seconds, usually
+within one second. A Jenkins controller can accept it for 60 seconds.
+
+In `ldap` mode, Varroa keeps no `User` objects. A key that an `ldap` sign-in
+creates acts as its stored user name and holds no group.
+
+- A request with such a key can create or rotate a key. The new key is again
+  an `ldap` key with the same identity.
+- A user delete does not touch such a key. Revoke the key of a person who left
+  the directory under `/api/v1/users/<name>/apikeys`. A key that an `ldap` session made stays valid after the deployment changes to another auth mode. It holds no group. Revoke these keys when you change the auth mode.
+- A key that an `ldap` fleet made before this version is refused, so rotate it
+  or create a new key.
+
 ## Use a key with Jenkins
 
 Managed controllers accept a Varroa key as a bearer token and apply the owner's
@@ -78,6 +109,8 @@ For MCP setup, use the canonical procedure in
 | Symptom | Check |
 |---|---|
 | `401` | Complete token value, expiry, rotation, and revocation |
+| `401` after the owner account was made again | Create a new key: the key belongs to the earlier `User` object |
+| `409` on create | Sign in again, so Varroa makes your `User` object |
 | `403` | Owner's Varroa or Jenkins role |
 | Group grant is absent | Owner's resolved groups from `/api/v1/me` |
 | Revoked key briefly succeeds | Allow for the validation cache interval |

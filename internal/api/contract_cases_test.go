@@ -220,10 +220,11 @@ func init() {
 		contractCase{Name: "suspendBroodSchedule", Method: "POST", Path: "/api/v1/brood-schedules/test-ns/test-sched/suspend", Claims: adminClaims, Body: map[string]bool{"suspend": true}, WantStatus: http.StatusOK},
 	)
 
-	// ── apikeys (6 cases) ────────────────────────────────────────────────
+	// ── apikeys (7 cases) ────────────────────────────────────────────────
 	registerContractCases(
 		contractCase{Name: "listMyApiKeys", Method: "GET", Path: "/api/v1/me/apikeys", Claims: adminClaims, WantStatus: http.StatusOK},
 		contractCase{Name: "createApiKey", Method: "POST", Path: "/api/v1/me/apikeys", Claims: adminClaims, WantStatus: http.StatusCreated},
+		contractCase{Name: "createApiKey-409", Method: "POST", Path: "/api/v1/me/apikeys", Claims: operatorClaims, WantStatus: http.StatusConflict},
 		contractCase{Name: "revokeApiKey-404", Method: "DELETE", Path: "/api/v1/me/apikeys/abcdefg", Claims: adminClaims, WantStatus: http.StatusNotFound},
 		contractCase{Name: "rotateApiKey-404", Method: "POST", Path: "/api/v1/me/apikeys/abcdefg/rotate", Claims: adminClaims, WantStatus: http.StatusNotFound},
 		contractCase{Name: "listUserApiKeys", Method: "GET", Path: "/api/v1/users/admin/apikeys", Claims: adminClaims, WantStatus: http.StatusOK},

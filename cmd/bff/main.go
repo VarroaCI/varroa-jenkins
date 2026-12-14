@@ -863,6 +863,12 @@ func main() {
 	// --- API key verifier (long-lived credentials) ---
 	keyVerifier := apikey.NewVerifier(bffKeyStore{clientsetClient, clientsetClient}, operatorNamespace)
 	apiDeps.KeyVerifier = keyVerifier
+	// A User delete through any path, kubectl included, revokes the keys of
+	// that object and evicts them from the cache of this replica.
+	if _, err := userInformer.AddEventHandler(keyVerifier.UserDeleteHandler(logger)); err != nil {
+		logger.Error("failed to add the API key handler on the user informer", "error", err)
+		os.Exit(1)
+	}
 
 	// --- HTTP routes ---
 	mux := http.NewServeMux()

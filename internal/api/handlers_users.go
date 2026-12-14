@@ -315,7 +315,7 @@ func (s *Server) HandleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := DeleteUser(r.Context(), s.deps.Store, s.deps.OperatorNamespace, name, s.deps.IdentityConfig.Mode); err != nil {
+	if err := DeleteUser(r.Context(), s.deps.Store, s.deps.KeyVerifier, s.deps.OperatorNamespace, name, s.deps.IdentityConfig.Mode); err != nil {
 		if errors.Is(err, ErrUserNotFound) {
 			s.writeJSONError(w, http.StatusNotFound, "user not found")
 			return

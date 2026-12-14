@@ -14533,6 +14533,14 @@ paths:
           $ref: '#/components/responses/BadRequest'
         "401":
           $ref: '#/components/responses/Unauthorized'
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The caller has no User object, or the local session names another
+            UID than the User object has, or an ldap key is used outside ldap mode.
+            Sign in again. Varroa makes no key.
       summary: Creates a new API key for the current user.
       tags:
       - apikeys
@@ -14574,6 +14582,14 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         "404":
           $ref: '#/components/responses/NotFound'
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The caller has no User object, or the local session names another
+            UID than the User object has, or an ldap key is used outside ldap mode.
+            Sign in again. Varroa keeps the old key.
         "500":
           content:
             application/json:

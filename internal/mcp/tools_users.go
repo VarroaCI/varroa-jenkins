@@ -251,7 +251,7 @@ func registerUserTools(mcpServer *server.MCPServer, deps *api.Dependencies) {
 	})
 
 	deleteU := mcp.NewTool("delete_user",
-		mcp.WithDescription("Delete a Varroa user and remove it from every role binding and group (admin only). Local users live in the operator namespace; any other namespace is refused."),
+		mcp.WithDescription("Delete a Varroa user, remove it from every role binding and group, and revoke its API keys (admin only). Local users live in the operator namespace; any other namespace is refused."),
 		mcp.WithString("namespace", mcp.Required(), mcp.Description("User namespace. Local users live in the operator namespace; any other value is refused.")),
 		mcp.WithString("name", mcp.Required(), mcp.Description("User name")),
 	)
@@ -271,7 +271,7 @@ func registerUserTools(mcpServer *server.MCPServer, deps *api.Dependencies) {
 			return mcp.NewToolResultError(msg), nil
 		}
 		ns, name := deps.OperatorNamespace, strArg(args, "name")
-		if err := api.DeleteUser(ctx, deps.Store, ns, name, deps.IdentityConfig.Mode); err != nil {
+		if err := api.DeleteUser(ctx, deps.Store, deps.KeyVerifier, ns, name, deps.IdentityConfig.Mode); err != nil {
 			if errors.Is(err, api.ErrUserNotFound) {
 				return mcp.NewToolResultError("user not found"), nil
 			}

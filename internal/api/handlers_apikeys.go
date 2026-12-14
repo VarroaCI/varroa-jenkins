@@ -14,6 +14,10 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/auth/identity"
 )
 
+// noOwnerMessage answers a create or a rotate when the caller has no User
+// object, or a User object with another UID than the session names.
+const noOwnerMessage = "the account has no User object; sign in again"
+
 // handleMeApiKeys dispatches to the appropriate handler based on method.
 func (s *Server) handleMeApiKeys(w http.ResponseWriter, r *http.Request) {
 	if s.deps.KeyVerifier == nil {
@@ -116,8 +120,22 @@ func (s *Server) handleCreateKey(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	userRef := identity.UserResourceName(claims, auth.AuthMode(s.deps.IdentityConfig.Mode))
-	_, _, token, err := s.deps.KeyVerifier.Generate(r.Context(), claims, expiresIn, userRef, req.Name)
+	ldapID, isLDAP, err := s.ldapKeyIdentity(r, claims)
+	if err != nil {
+		s.writeKeyCredentialError(w, err)
+		return
+	}
+	var token string
+	if isLDAP {
+		_, _, token, err = s.deps.KeyVerifier.GenerateLDAPKey(r.Context(), ldapID, expiresIn, req.Name)
+	} else {
+		userRef := identity.UserResourceName(claims, auth.AuthMode(s.deps.IdentityConfig.Mode))
+		_, _, token, err = s.deps.KeyVerifier.Generate(r.Context(), claims, expiresIn, userRef, req.Name)
+	}
+	if errors.Is(err, apikey.ErrNoOwner) {
+		s.writeJSONError(w, http.StatusConflict, noOwnerMessage)
+		return
+	}
 	if err != nil {
 		s.deps.Logger.Error("create api key", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "failed to create key")
@@ -211,8 +229,22 @@ func (s *Server) handleRotateOwnKey(w http.ResponseWriter, r *http.Request, pref
 		}
 	}
 
-	userRef := identity.UserResourceName(claims, auth.AuthMode(s.deps.IdentityConfig.Mode))
-	_, _, newToken, err := s.deps.KeyVerifier.Rotate(r.Context(), claims, prefix, expiresIn, userRef, req.Name)
+	ldapID, isLDAP, err := s.ldapKeyIdentity(r, claims)
+	if err != nil {
+		s.writeKeyCredentialError(w, err)
+		return
+	}
+	var newToken string
+	if isLDAP {
+		_, _, newToken, err = s.deps.KeyVerifier.RotateLDAPKey(r.Context(), ldapID, prefix, expiresIn, req.Name)
+	} else {
+		userRef := identity.UserResourceName(claims, auth.AuthMode(s.deps.IdentityConfig.Mode))
+		_, _, newToken, err = s.deps.KeyVerifier.Rotate(r.Context(), claims, prefix, expiresIn, userRef, req.Name)
+	}
+	if errors.Is(err, apikey.ErrNoOwner) {
+		s.writeJSONError(w, http.StatusConflict, noOwnerMessage)
+		return
+	}
 	if err != nil {
 		var rotateErr *apikey.RotateError
 		if errors.As(err, &rotateErr) {
@@ -271,6 +303,57 @@ func (s *Server) handleAdminRevokeKey(w http.ResponseWriter, r *http.Request, us
 }
 
 // --- Helpers ---
+
+// ldapKeyIdentity decides whether a create or a rotate makes an ldap key. In
+// ldap mode, an ldap session token of the caller and an ldap key of the
+// caller answer the identity of the new key and true. The identity of an
+// ldap key is its stored identity. An ldap key outside ldap mode, or of
+// another caller, answers apikey.ErrNoOwner, so an ldap key never makes a key
+// of another kind. A key that fails the check answers its error. Every other
+// credential answers false and needs a User object.
+func (s *Server) ldapKeyIdentity(r *http.Request, claims *auth.Claims) (*auth.Claims, bool, error) {
+	if claims == nil {
+		return nil, false, nil
+	}
+	token := auth.RequestToken(r)
+	if strings.HasPrefix(token, "vk_") {
+		id, isLDAP, err := s.deps.KeyVerifier.LDAPKeyClaims(r.Context(), token)
+		switch {
+		case err != nil:
+			return nil, false, err
+		case !isLDAP:
+			return nil, false, nil
+		case s.deps.LDAP == nil || id.Subject != claims.Subject:
+			return nil, false, apikey.ErrNoOwner
+		}
+		return id, true, nil
+	}
+	if s.deps.LDAP == nil || token == "" {
+		return nil, false, nil
+	}
+	// A token that the ldap provider refuses is not an ldap session, so the
+	// request needs a User object.
+	session, verifyErr := s.deps.LDAP.Verify(r.Context(), token)
+	isSession := verifyErr == nil && session.Subject == claims.Subject
+	if !isSession {
+		return nil, false, nil
+	}
+	return claims, true, nil
+}
+
+// writeKeyCredentialError answers a create or a rotate whose API key
+// credential failed the ldap key check.
+func (s *Server) writeKeyCredentialError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, apikey.ErrNoOwner):
+		s.writeJSONError(w, http.StatusConflict, noOwnerMessage)
+	case errors.Is(err, apikey.ErrUnavailable):
+		s.deps.Logger.Error("check api key credential", "error", err)
+		s.writeJSONError(w, http.StatusInternalServerError, "failed to check the key")
+	default:
+		s.writeJSONError(w, http.StatusUnauthorized, "invalid token")
+	}
+}
 
 func (s *Server) ownsKey(ctx context.Context, user, prefix string) bool {
 	keys, err := s.deps.KeyVerifier.ListByUser(ctx, user)

@@ -7,7 +7,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/apikey"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
+	"github.com/varroaci/varroa-jenkins/internal/auth/identity"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 )
 
@@ -277,5 +279,59 @@ func TestDeprovisionUser_KeepsCurrentCustomClaimHeldByLiveUser(t *testing.T) {
 	kept, _ := crdstore.Get[v1alpha1.VarroaRoleBinding](ctx, store, "vrb-dept", "")
 	if kept == nil || len(kept.Spec.Subjects) != 1 || kept.Spec.Subjects[0].Name != "engineering" {
 		t.Errorf("expected vrb-dept to keep subject engineering held by a live user, got %+v", kept)
+	}
+}
+
+// DeleteUser revokes the API keys of the User object that it deletes, for a
+// local account and for an IdP user, and keeps the keys of other users.
+func TestDeleteUser_RevokesAPIKeys(t *testing.T) {
+	oidcName := identity.UserResourceName(&auth.Claims{Subject: "idp-subject-1"}, auth.AuthModeOIDC)
+	cases := []struct {
+		name   string
+		mode   auth.AuthMode
+		user   string
+		claims *auth.Claims
+	}{
+		{"local account", auth.AuthModeLocal, "alice", &auth.Claims{Subject: "alice", PreferredUsername: "alice"}},
+		{"idp user", auth.AuthModeOIDC, oidcName, &auth.Claims{Subject: "idp-subject-1", PreferredUsername: "alice@example.com"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			store := crdstore.NewFake()
+			keyStore := newFakeKeyStore()
+			owner := keyStore.addUser(tc.user)
+			keyStore.addUser("bob")
+			crdstore.MustSeed(store, &v1alpha1.User{ObjectMeta: metav1.ObjectMeta{Name: tc.user, Namespace: "varroa-system", UID: owner.UID}})
+			kv := apikey.NewVerifier(keyStore, "varroa-system")
+
+			prefix, _, token, err := kv.Generate(ctx, tc.claims, 0, tc.user, "")
+			if err != nil {
+				t.Fatalf("generate: %v", err)
+			}
+			if _, err := kv.Verify(ctx, token); err != nil {
+				t.Fatalf("verify before the delete: %v", err)
+			}
+			bobPrefix, _, _, err := kv.Generate(ctx, &auth.Claims{Subject: "bob", PreferredUsername: "bob"}, 0, "bob", "")
+			if err != nil {
+				t.Fatalf("generate bob: %v", err)
+			}
+
+			if err := DeleteUser(ctx, store, kv, "varroa-system", tc.user, string(tc.mode)); err != nil {
+				t.Fatalf("DeleteUser: %v", err)
+			}
+			if _, ok := keyStore.secrets["apikey-"+prefix]; ok {
+				t.Error("the key of the deleted user survived")
+			}
+			if _, err := kv.Verify(ctx, token); err == nil {
+				t.Error("the key of the deleted user still verifies")
+			}
+			if _, ok := keyStore.secrets["apikey-"+bobPrefix]; !ok {
+				t.Error("the key of bob was revoked")
+			}
+			if u, _ := crdstore.Get[v1alpha1.User](ctx, store, tc.user, "varroa-system"); u != nil {
+				t.Error("the User object survived")
+			}
+		})
 	}
 }

@@ -281,6 +281,12 @@ func optionalSession(r *http.Request, p Provider) context.Context {
 	return context.WithValue(ctx, claimsKey, claims)
 }
 
+// RequestToken answers the credential that AuthMiddleware reads from r: the
+// Authorization bearer value, else the varroa_token cookie.
+func RequestToken(r *http.Request) string {
+	return extractToken(r)
+}
+
 func extractToken(r *http.Request) string {
 	// Primary: Authorization Bearer header (programmatic API access).
 	if auth := r.Header.Get("Authorization"); auth != "" {

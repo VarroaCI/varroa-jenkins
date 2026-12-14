@@ -10,6 +10,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/apikey"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	"github.com/varroaci/varroa-jenkins/internal/auth/userdirectory"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
@@ -19,9 +20,12 @@ import (
 var ErrUserNotFound = errors.New("user not found")
 
 // DeleteUser strips the user from every role binding and, for a local
-// account, from every group. Then it deletes the User object. Every delete
-// surface calls this function, so no surface leaves a binding behind.
-func DeleteUser(ctx context.Context, store crdstore.Backend, namespace, name, mode string) error {
+// account, from every group. It revokes the API keys of the User object
+// through keys, which may be nil. Then it deletes the User object. Every
+// delete surface calls this function, so no surface leaves a binding or a
+// key behind. The revoke runs before the delete, so a failed revoke leaves a
+// User object that a repeated delete finds.
+func DeleteUser(ctx context.Context, store crdstore.Backend, keys *apikey.Verifier, namespace, name, mode string) error {
 	user, err := crdstore.Get[v1alpha1.User](ctx, store, name, namespace)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
@@ -31,6 +35,9 @@ func DeleteUser(ctx context.Context, store crdstore.Backend, namespace, name, mo
 	}
 	if err := deprovisionUser(ctx, store, user, mode); err != nil {
 		return fmt.Errorf("deprovision failed: %w", err)
+	}
+	if _, err := keys.RevokeUserKeys(ctx, user); err != nil {
+		return fmt.Errorf("revoke api keys: %w", err)
 	}
 	if err := crdstore.Delete[v1alpha1.User](ctx, store, name, namespace); err != nil {
 		return fmt.Errorf("delete user: %w", err)
