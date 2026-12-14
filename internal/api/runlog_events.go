@@ -60,12 +60,16 @@ type runLogLiveEvent struct {
 // finalized. FirstErrorLine applies the rule of the meta event to the
 // finalized log. The meta event reads only the lines stored when the
 // stream opened. The field is absent when no line matches, or when the
-// stream read no log.
+// stream read no log. A run with the result TRIGGER_FAILED also sends end,
+// with no log. TriggerError and TriggerReasonCode copy the run record's
+// fields, and only such an end sets them.
 type runLogEndEvent struct {
-	Result           string `json:"result,omitempty"`
-	LogComplete      bool   `json:"logComplete"`
-	IncompleteReason string `json:"incompleteReason,omitempty"`
-	FirstErrorLine   int64  `json:"firstErrorLine,omitempty"`
+	Result            string `json:"result,omitempty"`
+	LogComplete       bool   `json:"logComplete"`
+	IncompleteReason  string `json:"incompleteReason,omitempty"`
+	FirstErrorLine    int64  `json:"firstErrorLine,omitempty"`
+	TriggerError      string `json:"triggerError,omitempty"`
+	TriggerReasonCode string `json:"triggerReasonCode,omitempty"`
 }
 
 // writeRunLogEvent writes one named SSE event carrying payload as its
