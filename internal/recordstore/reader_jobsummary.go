@@ -20,14 +20,18 @@ type rowQuerier interface {
 // ListJobSummaries lists every job under cluster and tenant that has at
 // least one run. A job the catalog knows with no run does not appear;
 // the pipelines API supplies that job from the catalog instead.
-// MedianQueueWaitMs counts runs created at or after since only.
-func (r *pgReader) ListJobSummaries(ctx context.Context, cluster, tenant string, since time.Time) ([]JobSummary, error) {
+// MedianQueueWaitMs counts runs created at or after since only. A non-zero
+// notBefore leaves out every run created before it, in every field.
+func (r *pgReader) ListJobSummaries(ctx context.Context, cluster, tenant string, since, notBefore time.Time) ([]JobSummary, error) {
 	if err := r.checkSchema(ctx); err != nil {
 		return nil, err
 	}
-	byJobPath, err := r.jobSummaries(ctx, cluster, tenant, "")
+	byJobPath, err := r.jobSummaries(ctx, cluster, tenant, "", notBefore)
 	if err != nil {
 		return nil, err
+	}
+	if notBefore.After(since) {
+		since = notBefore
 	}
 	if err := addJobQueueWaitMedians(ctx, r.pool, cluster, tenant, since, byJobPath); err != nil {
 		return nil, err
@@ -42,12 +46,12 @@ func (r *pgReader) ListJobSummaries(ctx context.Context, cluster, tenant string,
 
 // GetJobSummary summarizes one job's run history. It returns a
 // JobSummary with no result counts and a nil LastRun when jobPath has
-// never run.
-func (r *pgReader) GetJobSummary(ctx context.Context, cluster, tenant, jobPath string) (JobSummary, error) {
+// never run. A non-zero notBefore leaves out every run created before it.
+func (r *pgReader) GetJobSummary(ctx context.Context, cluster, tenant, jobPath string, notBefore time.Time) (JobSummary, error) {
 	if err := r.checkSchema(ctx); err != nil {
 		return JobSummary{}, err
 	}
-	byJobPath, err := r.jobSummaries(ctx, cluster, tenant, jobPath)
+	byJobPath, err := r.jobSummaries(ctx, cluster, tenant, jobPath, notBefore)
 	if err != nil {
 		return JobSummary{}, err
 	}
@@ -60,15 +64,25 @@ func (r *pgReader) GetJobSummary(ctx context.Context, cluster, tenant, jobPath s
 // jobSummaries computes RecentRuns, LastRun, and DurationTrendMs for
 // every job under cluster and tenant in three grouped queries, so the
 // query count stays fixed no matter how many jobs a tenant has. A
-// non-empty jobPath narrows every query to that one job. All three
-// queries run inside one read-only transaction, so a run written
-// between them cannot appear in one query's result and not another's.
-func (r *pgReader) jobSummaries(ctx context.Context, cluster, tenant, jobPath string) (map[string]JobSummary, error) {
+// non-empty jobPath narrows every query to that one job, and a non-zero
+// notBefore drops every run created before it. All three queries run
+// inside one read-only transaction, so a run written between them cannot
+// appear in one query's result and not another's.
+//
+// jobFilter names bare columns. recentFilter holds the notBefore bound
+// alone, on the alias r, for the lateral subquery of addJobRecentRuns.
+func (r *pgReader) jobSummaries(ctx context.Context, cluster, tenant, jobPath string, notBefore time.Time) (map[string]JobSummary, error) {
 	args := []any{cluster, tenant}
 	jobFilter := ""
 	if jobPath != "" {
 		args = append(args, jobPath)
 		jobFilter = fmt.Sprintf("AND job_path = $%d", len(args))
+	}
+	recentFilter := ""
+	if !notBefore.IsZero() {
+		args = append(args, notBefore)
+		jobFilter += fmt.Sprintf(" AND created_at >= $%d", len(args))
+		recentFilter = fmt.Sprintf("AND r.created_at >= $%d", len(args))
 	}
 
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
@@ -85,7 +99,7 @@ func (r *pgReader) jobSummaries(ctx context.Context, cluster, tenant, jobPath st
 		return JobSummary{JobPath: path}
 	}
 
-	if err := addJobRecentRuns(ctx, tx, args, jobFilter, summaries, getOrCreate); err != nil {
+	if err := addJobRecentRuns(ctx, tx, args, jobFilter, recentFilter, summaries, getOrCreate); err != nil {
 		return nil, err
 	}
 	if err := addJobLastRuns(ctx, tx, args, jobFilter, summaries, getOrCreate); err != nil {
@@ -111,7 +125,8 @@ func (r *pgReader) jobSummaries(ctx context.Context, cluster, tenant, jobPath st
 // DUPLICATE row. The lateral subquery therefore carries historyRunRunSQL.
 // Without it a mixed job shows a false fail dot.
 func addJobRecentRuns(
-	ctx context.Context, db rowQuerier, args []any, jobFilter string, summaries map[string]JobSummary, getOrCreate func(string) JobSummary,
+	ctx context.Context, db rowQuerier, args []any, jobFilter, recentFilter string, summaries map[string]JobSummary,
+	getOrCreate func(string) JobSummary,
 ) error {
 	recentArgs := append(append([]any{}, args...), JobHealthWindow)
 	sizeParam := len(recentArgs)
@@ -128,12 +143,12 @@ func addJobRecentRuns(
 			       created_at
 			FROM varroa.runs r
 			WHERE r.cluster = $1 AND r.tenant = $2 AND r.job_path = jobs.job_path AND r.result IS NOT NULL
-			  AND `+historyRunRunSQL+`
+			  AND `+historyRunRunSQL+` %[3]s
 			ORDER BY r.created_at DESC, r.run_id DESC
 			LIMIT $%[2]d
 		) recent
 		ORDER BY jobs.job_path, recent.created_at DESC, recent.run_id DESC
-	`, jobFilter, sizeParam), recentArgs...)
+	`, jobFilter, sizeParam, recentFilter), recentArgs...)
 	if err != nil {
 		return fmt.Errorf("list job recent runs: %w", err)
 	}

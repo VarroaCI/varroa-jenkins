@@ -62,7 +62,8 @@ func (s *Server) containerDefinitionRun(ctx context.Context, claims *auth.Claims
 	if len(paths) == 0 {
 		return nil, nil
 	}
-	runs, err := s.deps.RecordStore.LatestRunsForJobs(ctx, ref.Cluster, ref.Tenant, paths)
+	fence, _ := s.deps.Authorizer.runFence(grants, ref.Tenant, "read")
+	runs, err := s.deps.RecordStore.LatestRunsForJobs(ctx, ref.Cluster, ref.Tenant, paths, fence)
 	if err != nil {
 		return nil, err
 	}

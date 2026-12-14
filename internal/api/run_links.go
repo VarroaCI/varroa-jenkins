@@ -35,9 +35,12 @@ type RunLinkPage struct {
 
 // redactRunLink returns l as the reader may see it. A link to a run the
 // reader may not read keeps its tenant alone. A link with no job path has
-// nothing to check against, so it keeps its tenant alone too.
+// nothing to check against, so it keeps its tenant alone too. The run's
+// created_at comes from its UUIDv7 run id. A link with no run id has no
+// created_at, so a run fence of its tenant refuses it.
 func (s *Server) redactRunLink(claims *auth.Claims, l RunLink) RunLink {
-	if l.JobPath == "" || !s.canReadRun(claims, l.Tenant, l.JobPath) {
+	createdAt, _ := recordstore.RunIDCreatedAt(l.RunID)
+	if l.JobPath == "" || !s.canReadRun(claims, l.Tenant, l.JobPath, createdAt) {
 		return RunLink{Tenant: l.Tenant}
 	}
 	return l

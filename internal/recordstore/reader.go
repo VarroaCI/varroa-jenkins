@@ -48,8 +48,11 @@ type Reader interface {
 	// RevisionJobs answers the job paths whose live branch head holds the
 	// commit revision.
 	RevisionJobs(ctx context.Context, cluster, tenant, revision string) ([]string, error)
-	ListJobSummaries(ctx context.Context, cluster, tenant string, since time.Time) ([]JobSummary, error)
-	GetJobSummary(ctx context.Context, cluster, tenant, jobPath string) (JobSummary, error)
+	// ListJobSummaries and GetJobSummary read only the runs created at or
+	// after notBefore, when it is not zero. The BFF passes the run fence of
+	// the tenant.
+	ListJobSummaries(ctx context.Context, cluster, tenant string, since, notBefore time.Time) ([]JobSummary, error)
+	GetJobSummary(ctx context.Context, cluster, tenant, jobPath string, notBefore time.Time) (JobSummary, error)
 	ListRuns(ctx context.Context, q RunQuery) (RunPage, error)
 	// ListRunsAcross pages the runs of every scope in q by keyset. A
 	// cursor of another sort or order answers ErrInvalidCursor.
@@ -147,8 +150,9 @@ type Reader interface {
 
 	// LatestRunsForJobs answers the newest history run (historyRunSQL) of
 	// each listed job path of tenant, keyed by job path. A job path with no
-	// history run has no entry.
-	LatestRunsForJobs(ctx context.Context, cluster, tenant string, jobPaths []string) (map[string]Run, error)
+	// history run has no entry. A non-zero notBefore leaves out every run
+	// created before it.
+	LatestRunsForJobs(ctx context.Context, cluster, tenant string, jobPaths []string, notBefore time.Time) (map[string]Run, error)
 
 	// SearchRecords returns up to five job, run, and activity rows
 	// matching q.Query, scoped by q.Scope. It backs the "job", "run", and
@@ -208,8 +212,9 @@ type Reader interface {
 	ListRunNotes(ctx context.Context, runID uuid.UUID, runCreatedAt time.Time) ([]RunNote, error)
 
 	// ListJobNotes answers the newest notes of one job, newest first,
-	// limited to limit rows (1 to 10; other values fall back to 10).
-	ListJobNotes(ctx context.Context, cluster, tenant, jobPath string, limit int) ([]RunNote, error)
+	// limited to limit rows (1 to 10; other values fall back to 10). A
+	// non-zero notBefore leaves out the notes of every run created before it.
+	ListJobNotes(ctx context.Context, cluster, tenant, jobPath string, limit int, notBefore time.Time) ([]RunNote, error)
 
 	// ListAllFleetLocks answers every fleet_locks row of every cluster,
 	// with no tenant filter.
@@ -719,6 +724,10 @@ func (r *pgReader) ListRuns(ctx context.Context, q RunQuery) (RunPage, error) {
 	}
 	if q.Cell != "" {
 		addFilter("runs.cell", q.Cell)
+	}
+	if !q.Since.IsZero() {
+		args = append(args, q.Since)
+		clauses = append(clauses, fmt.Sprintf("runs.created_at >= $%d", len(args)))
 	}
 
 	join := ""

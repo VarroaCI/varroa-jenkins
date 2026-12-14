@@ -81,3 +81,16 @@ func NewTestResolverWithJenkins(jr []*v1alpha1.JenkinsRole, jrb []*v1alpha1.Jenk
 	r.jenkinsRoleBindingIndex = jrbIdx
 	return r
 }
+
+// NewTestResolverWithTenants is NewTestResolverWithRoles with tenants in the
+// Tenant informer, for tests that need a Tenant membership or the creation
+// time of a Tenant object.
+func NewTestResolverWithTenants(roles []*v1alpha1.VarroaRole, bindings []*v1alpha1.VarroaRoleBinding, tenants []*v1alpha1.Tenant) *Resolver {
+	r := NewTestResolverWithRoles(roles, bindings)
+	idx := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{})
+	for _, tenant := range tenants {
+		_ = idx.Add(tenant)
+	}
+	r.tenantLister = cache.NewGenericLister(idx, schema.GroupResource{Group: "varroa.dev", Resource: "tenants"})
+	return r
+}

@@ -263,7 +263,7 @@ func (s *Server) ListRuns(ctx context.Context, claims *auth.Claims, tenant, jobP
 		return RunListResult{}, &ServiceError{Status: http.StatusNotFound, Message: "job not found"}, nil
 	}
 	filters := listRunsFilters{branch: branch, result: result, actor: actor, cause: cause}
-	resp, serr, err := s.listRunsMerged(ctx, admitted, jobPath, filters, limit, cursor)
+	resp, serr, err := s.listRunsMerged(ctx, claims, admitted, jobPath, filters, limit, cursor)
 	if serr != nil || err != nil {
 		return RunListResult{}, serr, err
 	}

@@ -166,7 +166,7 @@ func (s *Server) mintRunTicketAuthorized(w http.ResponseWriter, r *http.Request,
 			return false
 		}
 	}
-	if !s.canReadRun(claims, run.Tenant, run.JobPath) {
+	if !s.canReadRun(claims, run.Tenant, run.JobPath, run.CreatedAt) {
 		s.writeJSONError(w, http.StatusForbidden, "forbidden")
 		return false
 	}

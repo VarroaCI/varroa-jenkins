@@ -171,6 +171,9 @@ type TestCaseHistoryQuery struct {
 	ClassName string
 	Name      string
 	Limit     int
+	// Since, when not zero, keeps only the outcomes of runs created at or
+	// after it. The BFF sets it to the run fence of the tenant.
+	Since time.Time
 }
 
 // FleetLock is one row of varroa.fleet_locks, in the shape both lock
@@ -297,8 +300,11 @@ type RunQuery struct {
 	// Namespace and Cell, when set, keep only the runs of one controller.
 	Namespace string
 	Cell      string
-	Limit     int
-	Cursor    string
+	// Since, when not zero, keeps only the runs created at or after it. The
+	// BFF sets it to the run fence of the tenant.
+	Since  time.Time
+	Limit  int
+	Cursor string
 }
 
 // RunPage is one page of ListRuns. NextCursor is empty on the last page.

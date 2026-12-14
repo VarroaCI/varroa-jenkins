@@ -600,7 +600,7 @@ func (a *Authorizer) canReadTenantEvent(claims *auth.Claims, e activity.Event) b
 // rule.
 func (a *Authorizer) tenantEventGranted(claims *auth.Claims, e activity.Event) bool {
 	if e.ItemPath != e.Tenant {
-		return a.CanReadRun(claims, RunTenantRow{Tenant: e.Tenant, JobPath: e.ItemPath})
+		return a.CanReadRun(claims, RunTenantRow{Tenant: e.Tenant, JobPath: e.ItemPath, CreatedAt: e.Timestamp})
 	}
 	grants, ok := a.tenantGrants(claims, e.Tenant, e.Tenant)
 	if !ok {

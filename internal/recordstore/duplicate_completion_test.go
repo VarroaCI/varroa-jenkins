@@ -105,7 +105,7 @@ func TestDuplicateRunStaysOutOfTheJobAggregates(t *testing.T) {
 		t.Fatalf("median duration = %v, want 1000", stats.MedianDurationMs)
 	}
 
-	summary, err := r.GetJobSummary(ctx, testCluster, testTenant, testJobPath)
+	summary, err := r.GetJobSummary(ctx, testCluster, testTenant, testJobPath, time.Time{})
 	if err != nil {
 		t.Fatalf("GetJobSummary: %v", err)
 	}
@@ -381,7 +381,7 @@ func TestDuplicateFailureCountsInNoFailureRead(t *testing.T) {
 		t.Fatalf("median queue wait = %v, want 1000 from the older run alone", ov.Totals.MedianQueueWaitMs)
 	}
 
-	summaries, err := r.ListJobSummaries(ctx, testCluster, testTenant, now.Add(-time.Hour))
+	summaries, err := r.ListJobSummaries(ctx, testCluster, testTenant, now.Add(-time.Hour), time.Time{})
 	if err != nil {
 		t.Fatalf("ListJobSummaries: %v", err)
 	}

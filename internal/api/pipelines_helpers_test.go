@@ -259,14 +259,14 @@ func (f *fakeRecordReader) addRun(run recordstore.Run) {
 	f.runs[run.RunID] = run
 }
 
-func (f *fakeRecordReader) ListJobSummaries(_ context.Context, cluster, tenant string, _ time.Time) ([]recordstore.JobSummary, error) {
+func (f *fakeRecordReader) ListJobSummaries(_ context.Context, cluster, tenant string, _, _ time.Time) ([]recordstore.JobSummary, error) {
 	if f.schemaTooOld {
 		return nil, recordstore.ErrSchemaTooOld
 	}
 	return f.jobSummaries[f.tenantKey(cluster, tenant)], nil
 }
 
-func (f *fakeRecordReader) GetJobSummary(_ context.Context, cluster, tenant, jobPath string) (recordstore.JobSummary, error) {
+func (f *fakeRecordReader) GetJobSummary(_ context.Context, cluster, tenant, jobPath string, _ time.Time) (recordstore.JobSummary, error) {
 	if f.schemaTooOld {
 		return recordstore.JobSummary{}, recordstore.ErrSchemaTooOld
 	}
@@ -336,6 +336,9 @@ func (f *fakeRecordReader) ListRuns(_ context.Context, q recordstore.RunQuery) (
 			continue
 		}
 		if q.Cell != "" && r.Cell != q.Cell {
+			continue
+		}
+		if !q.Since.IsZero() && r.CreatedAt.Before(q.Since) {
 			continue
 		}
 		filtered = append(filtered, r)

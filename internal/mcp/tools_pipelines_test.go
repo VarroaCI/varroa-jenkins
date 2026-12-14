@@ -65,7 +65,7 @@ type fakePipelineReader struct {
 
 // GetJobSummary answers the seeded summary of one job path. A job with no
 // seeded summary answers an empty one, as the record store does.
-func (f *fakePipelineReader) GetJobSummary(_ context.Context, _, _, jobPath string) (recordstore.JobSummary, error) {
+func (f *fakePipelineReader) GetJobSummary(_ context.Context, _, _, jobPath string, _ time.Time) (recordstore.JobSummary, error) {
 	if s, ok := f.summaries[jobPath]; ok {
 		return s, nil
 	}

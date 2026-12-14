@@ -251,7 +251,9 @@ func (s *Server) homeRef(ctx context.Context, ref TenantRef, jobPath string) (Te
 // path, not by the run read check). It reports a *ServiceError instead
 // of writing a response, so the MCP tools and the HTTP handlers share
 // one lookup. An unknown run answers 404. A run the caller may not
-// write answers 403, and no command is published.
+// write answers 403, and no command is published. A run that the run
+// fence refuses (Authorizer.runWriteFenced) answers 404, as the run read
+// answers for it.
 func (s *Server) runForWrite(ctx context.Context, claims *auth.Claims, runID string) (recordstore.Run, TenantRef, *ServiceError) {
 	if s.deps.TenantResolver == nil {
 		return recordstore.Run{}, TenantRef{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: "record store not configured"}
@@ -277,6 +279,9 @@ func (s *Server) runForWrite(ctx context.Context, claims *auth.Claims, runID str
 	}
 	if !s.canWritePipeline(claims, ref, run.JobPath) {
 		return recordstore.Run{}, TenantRef{}, &ServiceError{Status: http.StatusForbidden, Message: "forbidden"}
+	}
+	if s.deps.Authorizer.runWriteFenced(claims, RunTenantRow{Tenant: run.Tenant, JobPath: run.JobPath, CreatedAt: run.CreatedAt}) {
+		return recordstore.Run{}, TenantRef{}, &ServiceError{Status: http.StatusNotFound, Message: "run not found"}
 	}
 	return run, ref, nil
 }

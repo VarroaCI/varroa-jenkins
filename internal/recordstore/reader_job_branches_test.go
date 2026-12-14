@@ -107,7 +107,7 @@ func TestLatestRunsForJobs(t *testing.T) {
 	newest := insertBranchTestRun(t, db, "acme", "acme/app")
 	insertBranchTestRun(t, db, "acme", "acme/other")
 
-	runs, err := reader.LatestRunsForJobs(ctx, jsTestCluster, "acme", []string{"acme/app", "acme/none"})
+	runs, err := reader.LatestRunsForJobs(ctx, jsTestCluster, "acme", []string{"acme/app", "acme/none"}, time.Time{})
 	if err != nil {
 		t.Fatalf("latest runs: %v", err)
 	}
@@ -122,7 +122,7 @@ func TestLatestRunsForJobs(t *testing.T) {
 		t.Fatalf("acme/other has a run entry, want none: it was not listed")
 	}
 
-	empty, err := reader.LatestRunsForJobs(ctx, jsTestCluster, "acme", nil)
+	empty, err := reader.LatestRunsForJobs(ctx, jsTestCluster, "acme", nil, time.Time{})
 	if err != nil || len(empty) != 0 {
 		t.Fatalf("empty list = %v, %v, want an empty map and no error", empty, err)
 	}
@@ -154,7 +154,7 @@ func TestLatestRunsForJobsReadsHistoryRunsOnly(t *testing.T) {
 	seed("acme/onlydup", 0, "DUPLICATE", "ABORTED")
 
 	paths := []string{"acme/dup", "acme/tf", "acme/acc", "acme/onlydup"}
-	got, err := NewReader(pool).LatestRunsForJobs(context.Background(), testCluster, "acme", paths)
+	got, err := NewReader(pool).LatestRunsForJobs(context.Background(), testCluster, "acme", paths, time.Time{})
 	if err != nil {
 		t.Fatalf("LatestRunsForJobs: %v", err)
 	}

@@ -237,6 +237,22 @@ folder-level Jenkins role.
 A `Tenant` member reaches the tenant's pipelines tenant through the `Tenant`. The
 member needs no separate `VarroaRoleBinding` for that tenant.
 
+## Use a tenant name again
+
+A grant names a tenant by its name only. The record store keeps the runs of a
+deleted `Tenant` until retention deletes them. When a new `Tenant` gets the
+same name, a `Tenant` member and a binding with a `tenants` scope read no run
+created before the end of the creation second of the new object. Such a run
+answers `404` on each run read and each run write. This covers the run page,
+the run lists, the job pages, search, the run stream, the badge, and the MCP
+tools. A binding with no scope covers every tenant, so it reads every run.
+When no `Tenant` of the name exists, the other grants read the old runs.
+
+The rule does not apply to a `Tenant` that a member cluster places. It does
+not stop a pipeline of the new `Tenant` from reading an old run through
+`varroa.lastSuccessful`, `varroa.copyArtifact`, or the build cache. Before you
+give a name to other people, wait until retention deletes the old runs.
+
 ## Read the activity of a tenant
 
 An activity event that holds data of one tenant carries `tenant`. Its

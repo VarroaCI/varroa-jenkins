@@ -256,7 +256,7 @@ func TestJobSummaryExcludesAcceptedOnly(t *testing.T) {
 
 	assertNoJobHealth := func() {
 		t.Helper()
-		summaries, err := reader.ListJobSummaries(ctx, testCluster, testTenant, time.Now().Add(-30*24*time.Hour))
+		summaries, err := reader.ListJobSummaries(ctx, testCluster, testTenant, time.Now().Add(-30*24*time.Hour), time.Time{})
 		if err != nil {
 			t.Fatalf("ListJobSummaries: %v", err)
 		}

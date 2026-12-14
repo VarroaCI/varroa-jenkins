@@ -71,7 +71,7 @@ func TestCheckSchemaDoesNotKeepAFailure(t *testing.T) {
 	r := unreachableReader(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	if _, err := r.ListJobSummaries(ctx, testCluster, testTenant, time.Now().Add(-30*24*time.Hour)); err == nil {
+	if _, err := r.ListJobSummaries(ctx, testCluster, testTenant, time.Now().Add(-30*24*time.Hour), time.Time{}); err == nil {
 		t.Fatal("ListJobSummaries against a silent server succeeded")
 	}
 	if r.(*pgReader).schemaOK.Load() {

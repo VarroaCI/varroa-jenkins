@@ -532,8 +532,8 @@ func buildRunningRun(run recordstore.Run, trendMs []int64, currentStage string) 
 // the query to QUEUED and RUNNING rather than reading recent runs and
 // discarding the finished ones. RunQuery.Status takes one value, so this
 // issues one call per status and merges them. truncated is true when
-// either page was full.
-func (s *Server) runningNowForTenant(ctx context.Context, ref TenantRef) ([]recordstore.Run, bool, error) {
+// either page was full. since is the caller's run fence of the tenant.
+func (s *Server) runningNowForTenant(ctx context.Context, ref TenantRef, since time.Time) ([]recordstore.Run, bool, error) {
 	var all []recordstore.Run
 	truncated := false
 	for _, status := range []string{"QUEUED", "RUNNING"} {
@@ -541,6 +541,7 @@ func (s *Server) runningNowForTenant(ctx context.Context, ref TenantRef) ([]reco
 			Cluster: ref.Cluster,
 			Tenant:  ref.Tenant,
 			Status:  status,
+			Since:   since,
 			Limit:   runningNowPageLimit,
 		})
 		if err != nil {
@@ -606,8 +607,9 @@ func (s *Server) handleListPipelines(w http.ResponseWriter, r *http.Request) {
 		allowed := func(jobPath string) bool {
 			return granted && grantsAllow(grants, ref.Folder, jobPath, "read")
 		}
+		fence, _ := s.deps.Authorizer.runFence(grants, ref.Tenant, "read")
 
-		summaries, err := s.deps.RecordStore.ListJobSummaries(ctx, ref.Cluster, ref.Tenant, since)
+		summaries, err := s.deps.RecordStore.ListJobSummaries(ctx, ref.Cluster, ref.Tenant, since, fence)
 		if s.handleReaderError(w, err, "list job summaries") {
 			return
 		}
@@ -640,7 +642,7 @@ func (s *Server) handleListPipelines(w http.ResponseWriter, r *http.Request) {
 			projectPaths[p] = struct{}{}
 		}
 
-		runs, tenantTruncated, err := s.runningNowForTenant(ctx, ref)
+		runs, tenantTruncated, err := s.runningNowForTenant(ctx, ref, fence)
 		if s.handleReaderError(w, err, "list running runs") {
 			return
 		}
@@ -763,7 +765,8 @@ func (s *Server) handleGetPipelineJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	summary, err := s.deps.RecordStore.GetJobSummary(ctx, ref.Cluster, ref.Tenant, jobPath)
+	fence := s.runReadFence(claims, ref.Tenant)
+	summary, err := s.deps.RecordStore.GetJobSummary(ctx, ref.Cluster, ref.Tenant, jobPath, fence)
 	if s.handleReaderError(w, err, "get job summary") {
 		return
 	}
@@ -840,7 +843,7 @@ func (s *Server) handleGetPipelineJob(w http.ResponseWriter, r *http.Request) {
 	}
 	detail.Template = s.buildPipelineTemplateInfo(ctx, ref, jobPath, item, summary.LastRun)
 
-	detail.Last30Days = s.buildLast30Days(ctx, ref, jobPath)
+	detail.Last30Days = s.buildLast30Days(ctx, ref, jobPath, fence)
 
 	deps, err := s.deps.RecordStore.JobDependencies(ctx, ref.Cluster, ref.Tenant, jobPath)
 	if s.handleReaderError(w, err, "get job dependencies") {
@@ -909,7 +912,8 @@ func (s *Server) jobPendingAcross(ctx context.Context, claims *auth.Claims, refs
 			continue
 		}
 		readable = append(readable, ref)
-		summary, err := s.deps.RecordStore.GetJobSummary(ctx, ref.Cluster, ref.Tenant, jobPath)
+		fence, _ := s.deps.Authorizer.runFence(grants, ref.Tenant, "read")
+		summary, err := s.deps.RecordStore.GetJobSummary(ctx, ref.Cluster, ref.Tenant, jobPath, fence)
 		if err != nil || summary.LastRun != nil {
 			return false
 		}
@@ -1028,11 +1032,14 @@ func pipelineJobKind(declaredKind string, parentIsMultibranch, hasBranches, hasR
 const pipelineWindowDays = 30
 
 // buildLast30Days reads JobWindowStats for the trailing pipelineWindowDays
-// days. A record-store failure on this call degrades the card to nil
-// rather than failing the whole job page, because every other field on
-// the response already resolved.
-func (s *Server) buildLast30Days(ctx context.Context, ref TenantRef, jobPath string) *pipelineLast30DaysJSON {
+// days, or from fence when fence is later. A record-store failure on this
+// call degrades the card to nil rather than failing the whole job page,
+// because every other field on the response already resolved.
+func (s *Server) buildLast30Days(ctx context.Context, ref TenantRef, jobPath string, fence time.Time) *pipelineLast30DaysJSON {
 	since := time.Now().UTC().AddDate(0, 0, -pipelineWindowDays)
+	if fence.After(since) {
+		since = fence
+	}
 	stats, err := s.deps.RecordStore.JobWindowStats(ctx, ref.Cluster, ref.Tenant, jobPath, since)
 	if err != nil {
 		s.deps.Logger.Warn("pipeline job window stats failed", "jobPath", jobPath, "error", err)
@@ -1095,7 +1102,7 @@ func (s *Server) handleListRuns(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp, serr2, err := s.listRunsMerged(ctx, admitted, jobPath, parseListRunsFilters(r), limit, r.URL.Query().Get("cursor"))
+	resp, serr2, err := s.listRunsMerged(ctx, claims, admitted, jobPath, parseListRunsFilters(r), limit, r.URL.Query().Get("cursor"))
 	if serr2 != nil {
 		s.writeServiceError(w, serr2)
 		return
@@ -1218,6 +1225,7 @@ func (s *Server) handleListJobTestCaseHistory(w http.ResponseWriter, r *http.Req
 			ClassName: className,
 			Name:      name,
 			Limit:     limit,
+			Since:     s.runReadFence(claims, ref.Tenant),
 		})
 		if s.handleReaderError(w, err, "list test case history") {
 			return
@@ -1336,8 +1344,8 @@ type tenantFetch struct {
 // pages is silently absent from both the query and the next cursor,
 // and paging continues.
 // listRunsMerged answers the per-tenant run list of GET /pipelines/{tenant}/jobs/{job}/runs.
-func (s *Server) listRunsMerged(ctx context.Context, admitted []TenantRef, jobPath string, filters listRunsFilters, limit int, cursor string) (runListResponse, *ServiceError, error) {
-	merged, next, serr, err := s.mergeRunPages(ctx, admitted, jobPath, filters, limit, cursor)
+func (s *Server) listRunsMerged(ctx context.Context, claims *auth.Claims, admitted []TenantRef, jobPath string, filters listRunsFilters, limit int, cursor string) (runListResponse, *ServiceError, error) {
+	merged, next, serr, err := s.mergeRunPages(ctx, claims, admitted, jobPath, filters, limit, cursor)
 	if serr != nil || err != nil {
 		return runListResponse{}, serr, err
 	}
@@ -1350,8 +1358,9 @@ func (s *Server) listRunsMerged(ctx context.Context, admitted []TenantRef, jobPa
 
 // mergeRunPages reads one page of the runs of the admitted tenants, merged
 // newest first, and answers the stored runs with the cross-tenant cursor for
-// the next page. Each caller maps the runs onto its own row shape.
-func (s *Server) mergeRunPages(ctx context.Context, admitted []TenantRef, jobPath string, filters listRunsFilters, limit int, cursor string) ([]recordstore.Run, string, *ServiceError, error) {
+// the next page. Each caller maps the runs onto its own row shape. Each
+// tenant's read carries the run fence of claims on that tenant.
+func (s *Server) mergeRunPages(ctx context.Context, claims *auth.Claims, admitted []TenantRef, jobPath string, filters listRunsFilters, limit int, cursor string) ([]recordstore.Run, string, *ServiceError, error) {
 	incoming, err := decodeCrossTenantCursor(cursor)
 	if err != nil {
 		return nil, "", &ServiceError{Status: http.StatusBadRequest, Message: "invalid cursor"}, nil
@@ -1379,6 +1388,7 @@ func (s *Server) mergeRunPages(ctx context.Context, admitted []TenantRef, jobPat
 			Result:  filters.result,
 			Actor:   filters.actor,
 			Cause:   filters.cause,
+			Since:   s.runReadFence(claims, ref.Tenant),
 			Limit:   limit,
 			Cursor:  tenantCursor,
 		})

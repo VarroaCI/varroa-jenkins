@@ -2589,7 +2589,8 @@ func (s *Server) searchRecords(ctx context.Context, claims *auth.Claims, q, name
 		out = append(out, SearchResult{Type: "job", Cluster: j.Cluster, Namespace: j.Namespace, Name: j.JobPath, Link: searchJobLink(ref.TenantName, j.JobPath)})
 	}
 	for _, run := range found.Runs {
-		if !s.deps.Authorizer.CanReadRun(claims, RunTenantRow{Tenant: run.Tenant, JobPath: run.JobPath}) {
+		createdAt, _ := recordstore.RunIDCreatedAt(run.RunID)
+		if !s.canReadRun(claims, run.Tenant, run.JobPath, createdAt) {
 			continue
 		}
 		runRef, refErr := TenantRefFromRow(run.Cluster, run.Namespace, run.Cell, run.Tenant)
