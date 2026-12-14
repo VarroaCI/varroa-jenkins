@@ -55,10 +55,13 @@ func (r *webhookReceiver) count() int {
 // newTestDispatcher returns a dispatcher whose client reaches the loopback
 // httptest receiver. Production never replaces the guarded client, which
 // refuses loopback addresses, so this replacement is a test-only seam.
+// srv.Client returns the same client on each call. Each dispatcher gets a
+// copy, because parallel tests share one server.
 func newTestDispatcher(pool *pgxpool.Pool, srv *httptest.Server, now time.Time) *WebhookDispatcher {
 	d := NewWebhookDispatcher(pool, nil, nil, nil)
-	d.client = srv.Client()
-	d.client.Timeout = webhookTimeout
+	client := *srv.Client()
+	client.Timeout = webhookTimeout
+	d.client = &client
 	d.now = func() time.Time { return now }
 	return d
 }
