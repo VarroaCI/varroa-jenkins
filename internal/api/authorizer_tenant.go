@@ -3,7 +3,9 @@ package api
 import (
 	"regexp"
 	"strings"
+	"time"
 
+	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	"github.com/varroaci/varroa-jenkins/internal/rbac"
 	"github.com/varroaci/varroa-jenkins/internal/rbac/jobglob"
@@ -29,7 +31,9 @@ func (a *Authorizer) CanWritePipeline(claims *auth.Claims, ref TenantRef, jobPat
 
 // CanReadRun reports whether the caller may read one stored run. The row's
 // own tenant value supplies its folder, so no separate consistency check
-// applies to it the way it does for a caller-supplied TenantRef.
+// applies to it the way it does for a caller-supplied TenantRef. After the
+// grant decision, the run fence (runFence) refuses a run created before the
+// present Tenant object of its tenant name.
 func (a *Authorizer) CanReadRun(claims *auth.Claims, row RunTenantRow) bool {
 	if a == nil {
 		return false
@@ -38,7 +42,90 @@ func (a *Authorizer) CanReadRun(claims *auth.Claims, row RunTenantRow) bool {
 	if err != nil {
 		return false
 	}
-	return a.canAccessPipeline(claims, row.Tenant, parsed.Folder, row.JobPath, "read")
+	grants, ok := a.tenantGrants(claims, row.Tenant, parsed.Folder)
+	if !ok || !grantsAllow(grants, parsed.Folder, row.JobPath, "read") {
+		return false
+	}
+	return !a.runFenced(grants, row, "read")
+}
+
+// runWriteFenced reports whether the run fence refuses a write through one
+// stored run, such as a cancel, a rerun, a replay, a restart, a dismiss, or
+// an input answer. It decides no grant: the caller applies the tenant write
+// check first. Absent claims and a tenant value that does not parse are
+// refused.
+func (a *Authorizer) runWriteFenced(claims *auth.Claims, row RunTenantRow) bool {
+	if a == nil {
+		return true
+	}
+	parsed, err := rbac.ParseTenant(row.Tenant)
+	if err != nil {
+		return true
+	}
+	grants, ok := a.tenantGrants(claims, row.Tenant, parsed.Folder)
+	if !ok {
+		return true
+	}
+	return a.runFenced(grants, row, "write")
+}
+
+// runReadFence answers the earliest created_at of a run that the caller
+// reads on tenant through its grants, or the zero time when no fence
+// applies. A run list passes it to the record store as the lower bound of
+// created_at, so the list holds only the runs that CanReadRun admits.
+func (a *Authorizer) runReadFence(claims *auth.Claims, tenant string) time.Time {
+	if a == nil {
+		return time.Time{}
+	}
+	parsed, err := rbac.ParseTenant(tenant)
+	if err != nil {
+		return time.Time{}
+	}
+	grants, ok := a.tenantGrants(claims, tenant, parsed.Folder)
+	if !ok {
+		return time.Time{}
+	}
+	fence, _ := a.runFence(grants, tenant, "read")
+	return fence
+}
+
+// runFenced reports whether the run fence refuses row for grants and verb.
+func (a *Authorizer) runFenced(grants []rbac.TenantGrant, row RunTenantRow, verb string) bool {
+	fence, ok := a.runFence(grants, row.Tenant, verb)
+	return ok && row.CreatedAt.Before(fence)
+}
+
+// runFence answers the fence instant of the runs of tenant for grants: the
+// end of the creation second of the present Tenant object of that name
+// (activity.TenantFence). The bool is false when no fence applies.
+//
+// A grant names a tenant by its name only, and a deleted Tenant can come back
+// as a new object of that name for other people. A run created before the
+// fence instant can belong to the object before it, so a grant from the
+// Tenant membership or from a tenant-scoped binding does not reach it. No
+// fence applies when one grant with no scope (rbac.TenantGrant.ClusterWide)
+// holds verb on "pipelines": that grant covers every tenant of every name.
+// No fence applies to a synthetic <namespace>/<controller> tenant, or when no
+// Tenant object of that name exists, so the remaining grants read the runs of
+// a deleted Tenant until retention deletes them.
+//
+// The caller must resolve grants before this lookup. The informer store never
+// goes back to an older object of a key, so a grant read from a new Tenant
+// object then always meets the fence of that object or a newer one.
+func (a *Authorizer) runFence(grants []rbac.TenantGrant, tenant, verb string) (time.Time, bool) {
+	if a == nil || a.resolver == nil || activity.PipelinesTenant(tenant) == "" {
+		return time.Time{}, false
+	}
+	for _, g := range grants {
+		if g.ClusterWide && hasVerb(g.Capabilities, "pipelines", verb) {
+			return time.Time{}, false
+		}
+	}
+	created, ok := a.resolver.TenantCreatedAt(tenant)
+	if !ok {
+		return time.Time{}, false
+	}
+	return activity.TenantFence(created), true
 }
 
 // canAccessPipeline carries the five decision steps of design D6:

@@ -150,7 +150,7 @@ func TestRunNoteReaders(t *testing.T) {
 		t.Fatalf("run notes = %+v", runNotes)
 	}
 
-	jobNotes, err := r.ListJobNotes(ctx, "core", "payments", "payments/api", 0)
+	jobNotes, err := r.ListJobNotes(ctx, "core", "payments", "payments/api", 0, time.Time{})
 	if err != nil {
 		t.Fatalf("ListJobNotes: %v", err)
 	}
@@ -160,7 +160,7 @@ func TestRunNoteReaders(t *testing.T) {
 	if jobNotes[1].BuildNumber == nil || *jobNotes[1].BuildNumber != 7 {
 		t.Fatalf("build number of a run note = %v, want 7", jobNotes[1].BuildNumber)
 	}
-	if other, err := r.ListJobNotes(ctx, "member-b", "payments", "payments/api", 10); err != nil || len(other) != 0 {
+	if other, err := r.ListJobNotes(ctx, "member-b", "payments", "payments/api", 10, time.Time{}); err != nil || len(other) != 0 {
 		t.Fatalf("cluster filter = %+v, %v; want none", other, err)
 	}
 }
@@ -347,7 +347,7 @@ func TestListJobNotesLeavesOutADismissedNote(t *testing.T) {
 	}
 
 	r := NewReader(pool)
-	jobNotes, err := r.ListJobNotes(ctx, "core", "payments", "payments/api", 0)
+	jobNotes, err := r.ListJobNotes(ctx, "core", "payments", "payments/api", 0, time.Time{})
 	if err != nil {
 		t.Fatalf("ListJobNotes: %v", err)
 	}

@@ -195,10 +195,11 @@ func scanJobPaths(rows pgx.Rows) ([]string, error) {
 // LatestRunsForJobs answers the newest history run (historyRunSQL) of each
 // listed job path of tenant on cluster, keyed by job path. That is the rule
 // of a job's own last run, so a DUPLICATE run or a run that records no build
-// is never the answer. A job path with no history run has no entry. One query
+// is never the answer. A job path with no history run has no entry. A
+// non-zero notBefore leaves out every run created before it. One query
 // serves the whole list, so a job page with many branches runs one read for
 // its last runs.
-func (r *pgReader) LatestRunsForJobs(ctx context.Context, cluster, tenant string, jobPaths []string) (map[string]Run, error) {
+func (r *pgReader) LatestRunsForJobs(ctx context.Context, cluster, tenant string, jobPaths []string, notBefore time.Time) (map[string]Run, error) {
 	out := make(map[string]Run, len(jobPaths))
 	if len(jobPaths) == 0 {
 		return out, nil
@@ -211,8 +212,9 @@ func (r *pgReader) LatestRunsForJobs(ctx context.Context, cluster, tenant string
 		SELECT DISTINCT ON (job_path) `+runColumns+`
 		FROM varroa.runs
 		WHERE cluster = $1 AND tenant = $2 AND job_path = ANY($3) AND `+historyRunSQL+`
+			AND ($4::timestamptz IS NULL OR created_at >= $4)
 		ORDER BY job_path, created_at DESC, run_id DESC
-	`, cluster, tenant, jobPaths)
+	`, cluster, tenant, jobPaths, nullableTime(notBefore))
 	if err != nil {
 		return nil, fmt.Errorf("latest runs for jobs: %w", err)
 	}

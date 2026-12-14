@@ -72,18 +72,18 @@ func (t *timeoutReader) RevisionJobs(ctx context.Context, cluster, tenant, revis
 }
 
 // ListJobSummaries bounds the inner call with the per-read deadline.
-func (t *timeoutReader) ListJobSummaries(ctx context.Context, cluster, tenant string, since time.Time) ([]JobSummary, error) {
+func (t *timeoutReader) ListJobSummaries(ctx context.Context, cluster, tenant string, since, notBefore time.Time) ([]JobSummary, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errReadDeadline)
 	defer cancel()
-	v0, err := t.r.ListJobSummaries(ctx, cluster, tenant, since)
+	v0, err := t.r.ListJobSummaries(ctx, cluster, tenant, since, notBefore)
 	return v0, t.classify(ctx, err)
 }
 
 // GetJobSummary bounds the inner call with the per-read deadline.
-func (t *timeoutReader) GetJobSummary(ctx context.Context, cluster, tenant, jobPath string) (JobSummary, error) {
+func (t *timeoutReader) GetJobSummary(ctx context.Context, cluster, tenant, jobPath string, notBefore time.Time) (JobSummary, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errReadDeadline)
 	defer cancel()
-	v0, err := t.r.GetJobSummary(ctx, cluster, tenant, jobPath)
+	v0, err := t.r.GetJobSummary(ctx, cluster, tenant, jobPath, notBefore)
 	return v0, t.classify(ctx, err)
 }
 
@@ -312,10 +312,10 @@ func (t *timeoutReader) GetJobBranches(ctx context.Context, cluster, tenant, job
 }
 
 // LatestRunsForJobs bounds the inner call with the per-read deadline.
-func (t *timeoutReader) LatestRunsForJobs(ctx context.Context, cluster, tenant string, jobPaths []string) (map[string]Run, error) {
+func (t *timeoutReader) LatestRunsForJobs(ctx context.Context, cluster, tenant string, jobPaths []string, notBefore time.Time) (map[string]Run, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errReadDeadline)
 	defer cancel()
-	v0, err := t.r.LatestRunsForJobs(ctx, cluster, tenant, jobPaths)
+	v0, err := t.r.LatestRunsForJobs(ctx, cluster, tenant, jobPaths, notBefore)
 	return v0, t.classify(ctx, err)
 }
 
@@ -392,10 +392,10 @@ func (t *timeoutReader) ListRunNotes(ctx context.Context, runID uuid.UUID, runCr
 }
 
 // ListJobNotes bounds the inner call with the per-read deadline.
-func (t *timeoutReader) ListJobNotes(ctx context.Context, cluster, tenant, jobPath string, limit int) ([]RunNote, error) {
+func (t *timeoutReader) ListJobNotes(ctx context.Context, cluster, tenant, jobPath string, limit int, notBefore time.Time) ([]RunNote, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errReadDeadline)
 	defer cancel()
-	v0, err := t.r.ListJobNotes(ctx, cluster, tenant, jobPath, limit)
+	v0, err := t.r.ListJobNotes(ctx, cluster, tenant, jobPath, limit, notBefore)
 	return v0, t.classify(ctx, err)
 }
 

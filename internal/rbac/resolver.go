@@ -649,10 +649,13 @@ func contains(ss []string, s string) bool {
 
 // TenantGrant is one grant a caller holds on a tenant: a capability set and
 // the job globs that narrow it. Globs is nil when the grant covers every
-// job of the tenant.
+// job of the tenant. ClusterWide is true for a grant from a binding with no
+// scope. Such a grant names no tenant, so it covers every tenant of every
+// name, a deleted one included.
 type TenantGrant struct {
 	Capabilities APICapabilitySet
 	Globs        []string
+	ClusterWide  bool
 }
 
 // EffectiveTenantCapabilities returns one entry per grant the caller holds
@@ -706,7 +709,7 @@ func (r *Resolver) effectiveTenantTenantGrants(subjectKeys []string, tenant stri
 		// Path 3: a cluster-wide binding.
 		if sc == nil {
 			if caps, ok := r.roleCapabilities(binding.Spec.RoleRef); ok {
-				grants = append(grants, TenantGrant{Capabilities: caps})
+				grants = append(grants, TenantGrant{Capabilities: caps, ClusterWide: true})
 			}
 			continue
 		}
@@ -731,8 +734,8 @@ func (r *Resolver) effectiveTenantTenantGrants(subjectKeys []string, tenant stri
 // tenantName. The bool is false when the resolver has no tenantLister, when
 // no Tenant of that name exists, or when the object has no creation time. A
 // new Tenant object of a reused name has a later creation time, so the
-// activity read uses it to keep a reader of the new object from the events of
-// the object before it.
+// activity read and the run read use it to keep a reader of the new object
+// from the events and the runs of the object before it.
 func (r *Resolver) TenantCreatedAt(tenantName string) (time.Time, bool) {
 	if r.tenantLister == nil {
 		return time.Time{}, false
@@ -843,7 +846,7 @@ func (r *Resolver) effectiveControllerTenantGrants(subjectKeys []string, ref Par
 			continue
 		}
 		if caps, ok := r.roleCapabilities(binding.Spec.RoleRef); ok {
-			grants = append(grants, TenantGrant{Capabilities: caps})
+			grants = append(grants, TenantGrant{Capabilities: caps, ClusterWide: sc == nil})
 		}
 	}
 	return grants

@@ -21,6 +21,10 @@ type RunScope struct {
 	Tenant  string
 	// JobPatterns holds anchored POSIX regexps over the full job path. Nil admits every job.
 	JobPatterns []string
+	// Since, when not zero, admits only the runs created at or after it. The
+	// BFF sets it to the run fence of the tenant. A zero value admits every
+	// run of the tenant.
+	Since time.Time
 }
 
 // RunSort names the key that orders the fleet run read.
@@ -248,26 +252,35 @@ func decodeRunsAcrossCursor(cursor string, sort RunSort, ascending bool) (decode
 
 // acrossScopeJSON is one scope of the scopes CTE.
 type acrossScopeJSON struct {
-	Cluster  string   `json:"cluster"`
-	Tenant   string   `json:"tenant"`
-	Patterns []string `json:"patterns"`
+	Cluster  string     `json:"cluster"`
+	Tenant   string     `json:"tenant"`
+	Patterns []string   `json:"patterns"`
+	Since    *time.Time `json:"since"`
 }
 
 // scopesJSON marshals scopes for the scopes CTE. A nil pattern list becomes
-// JSON null, which the CTE reads as SQL NULL: every job of the tenant.
+// JSON null, which the CTE reads as SQL NULL: every job of the tenant. A zero
+// Since becomes JSON null too: every run of the tenant.
 func scopesJSON(scopes []RunScope) ([]byte, error) {
 	out := make([]acrossScopeJSON, 0, len(scopes))
 	for _, s := range scopes {
-		out = append(out, acrossScopeJSON{Cluster: s.Cluster, Tenant: s.Tenant, Patterns: s.JobPatterns})
+		row := acrossScopeJSON{Cluster: s.Cluster, Tenant: s.Tenant, Patterns: s.JobPatterns}
+		if !s.Since.IsZero() {
+			since := s.Since.UTC()
+			row.Since = &since
+		}
+		out = append(out, row)
 	}
 	return json.Marshal(out)
 }
 
 // scopesRelation names the scope rows as the scopes relation. The one
 // parameter is the scopesJSON text. A statement that adds its own CTEs
-// writes "WITH " + scopesRelation + ", ...".
+// writes "WITH " + scopesRelation + ", ...". Every statement that joins runs
+// to the scopes must apply both scope columns to the run: patterns to its job
+// path, and since to its created_at.
 const scopesRelation = `scopes AS (
-	SELECT * FROM jsonb_to_recordset($1::jsonb) AS s(cluster text, tenant text, patterns text[])
+	SELECT * FROM jsonb_to_recordset($1::jsonb) AS s(cluster text, tenant text, patterns text[], since timestamptz)
 )`
 
 // scopesCTE is scopesRelation as the first CTE of a statement.
@@ -393,6 +406,7 @@ CROSS JOIN LATERAL (
 	FROM varroa.runs
 	WHERE runs.cluster = s.cluster AND runs.tenant = s.tenant
 		AND (s.patterns IS NULL OR runs.job_path ~ ANY(s.patterns))
+		AND (s.since IS NULL OR runs.created_at >= s.since)
 		%s
 	ORDER BY sort_key %s, runs.created_at %s, runs.run_id %s
 	LIMIT %s

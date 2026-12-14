@@ -257,10 +257,10 @@ func TestSchemaVersionBelowMinimumFailsEveryMethod(t *testing.T) {
 		t.Fatalf("lower schema version: %v", err)
 	}
 
-	if _, err := reader.ListJobSummaries(ctx, testCluster, testTenant, time.Now().Add(-30*24*time.Hour)); !errors.Is(err, ErrSchemaTooOld) {
+	if _, err := reader.ListJobSummaries(ctx, testCluster, testTenant, time.Now().Add(-30*24*time.Hour), time.Time{}); !errors.Is(err, ErrSchemaTooOld) {
 		t.Fatalf("ListJobSummaries error = %v, want ErrSchemaTooOld", err)
 	}
-	if _, err := reader.GetJobSummary(ctx, testCluster, testTenant, testJobPath); !errors.Is(err, ErrSchemaTooOld) {
+	if _, err := reader.GetJobSummary(ctx, testCluster, testTenant, testJobPath, time.Time{}); !errors.Is(err, ErrSchemaTooOld) {
 		t.Fatalf("GetJobSummary error = %v, want ErrSchemaTooOld", err)
 	}
 	if _, err := reader.ListRuns(ctx, RunQuery{Cluster: testCluster, Tenant: testTenant}); !errors.Is(err, ErrSchemaTooOld) {
@@ -348,17 +348,17 @@ func TestCheckSchemaRetriesUntilAPassThenKeepsIt(t *testing.T) {
 	}
 
 	setApplied(false)
-	if _, err := reader.ListJobSummaries(ctx, testCluster, testTenant, since); !errors.Is(err, ErrSchemaTooOld) {
+	if _, err := reader.ListJobSummaries(ctx, testCluster, testTenant, since, time.Time{}); !errors.Is(err, ErrSchemaTooOld) {
 		t.Fatalf("ListJobSummaries error = %v, want ErrSchemaTooOld", err)
 	}
 
 	setApplied(true)
-	if _, err := reader.ListJobSummaries(ctx, testCluster, testTenant, since); err != nil {
+	if _, err := reader.ListJobSummaries(ctx, testCluster, testTenant, since, time.Time{}); err != nil {
 		t.Fatalf("ListJobSummaries after the schema is restored: %v", err)
 	}
 
 	setApplied(false)
-	if _, err := reader.ListJobSummaries(ctx, testCluster, testTenant, since); err != nil {
+	if _, err := reader.ListJobSummaries(ctx, testCluster, testTenant, since, time.Time{}); err != nil {
 		t.Fatalf("ListJobSummaries after a pass, with the version lowered again: %v", err)
 	}
 	if _, err := reader.SchemaVersion(ctx); !errors.Is(err, ErrSchemaTooOld) {

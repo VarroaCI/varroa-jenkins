@@ -2,6 +2,7 @@ package api
 
 import (
 	"testing"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -59,10 +60,10 @@ func TestCanWritePipeline_ReadGrantAloneRefusesEveryWritePath(t *testing.T) {
 func TestCanReadRun_OneTenantOfASharedCellCannotReadAnother(t *testing.T) {
 	s := readOnlyPipelinesServer() // reads "team-a" only
 
-	if !s.canReadRun(pipelinesAuthClaims, "team-a", "team-a/svc") {
+	if !s.canReadRun(pipelinesAuthClaims, "team-a", "team-a/svc", time.Now()) {
 		t.Error("expected the permitted tenant's run to read")
 	}
-	if s.canReadRun(pipelinesAuthClaims, "team-b", "team-b/svc") {
+	if s.canReadRun(pipelinesAuthClaims, "team-b", "team-b/svc", time.Now()) {
 		t.Error("expected a second tenant's run, on the same cell, to be refused")
 	}
 }
@@ -80,7 +81,7 @@ func TestNilAuthorizer_DeniesEveryPipelinesHelper(t *testing.T) {
 	if s.canWritePipeline(pipelinesAuthClaims, ref, "") {
 		t.Error("expected a nil Authorizer to deny canWritePipeline")
 	}
-	if s.canReadRun(pipelinesAuthClaims, "team-a", "team-a/svc") {
+	if s.canReadRun(pipelinesAuthClaims, "team-a", "team-a/svc", time.Now()) {
 		t.Error("expected a nil Authorizer to deny canReadRun")
 	}
 }

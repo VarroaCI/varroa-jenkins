@@ -102,8 +102,9 @@ func (r *pgReader) ListRunNotes(ctx context.Context, runID uuid.UUID, runCreated
 // ListJobNotes answers the newest undismissed notes of one job, newest
 // first. A dismissed note is left out in SQL. A limit outside 1 to
 // runNotesJobMax falls back to runNotesJobDefault or the maximum. Each row
-// carries the build number of its run when that run is still stored.
-func (r *pgReader) ListJobNotes(ctx context.Context, cluster, tenant, jobPath string, limit int) ([]RunNote, error) {
+// carries the build number of its run when that run is still stored. A
+// non-zero notBefore leaves out the notes of every run created before it.
+func (r *pgReader) ListJobNotes(ctx context.Context, cluster, tenant, jobPath string, limit int, notBefore time.Time) ([]RunNote, error) {
 	if err := r.checkSchema(ctx); err != nil {
 		return nil, err
 	}
@@ -120,9 +121,10 @@ func (r *pgReader) ListJobNotes(ctx context.Context, cluster, tenant, jobPath st
 		FROM varroa.run_notes n
 		LEFT JOIN varroa.runs x ON x.run_id = n.run_id AND x.created_at = n.run_created_at
 		WHERE n.cluster = $1 AND n.tenant = $2 AND n.job_path = $3 AND n.dismissed_at IS NULL
+			AND ($5::timestamptz IS NULL OR n.run_created_at >= $5)
 		ORDER BY n.created_at DESC, n.id DESC
 		LIMIT $4
-	`, cluster, tenant, jobPath, limit)
+	`, cluster, tenant, jobPath, limit, nullableTime(notBefore))
 	if err != nil {
 		if isUndefinedTable(err) {
 			return nil, ErrRunNotesMissing

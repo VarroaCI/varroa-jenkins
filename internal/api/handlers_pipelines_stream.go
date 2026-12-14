@@ -13,11 +13,14 @@ import (
 )
 
 // runStreamTenant holds the read decision for one tenant of a run stream.
-// The handler resolves it once, at subscribe.
+// The handler resolves it once, at subscribe. fence is the run fence of the
+// tenant for the caller's grants, and fenced reports whether one applies.
 type runStreamTenant struct {
 	folder  string
 	grants  []rbac.TenantGrant
 	granted bool
+	fence   time.Time
+	fenced  bool
 }
 
 // handleTenantRunStream streams live run notifications for one tenant. A
@@ -146,7 +149,10 @@ func runStreamKeys(refs []TenantRef) []string {
 // of the job rule exists here. Every notification carries the run's job
 // path, so the filter drops a notification whose job path is empty. The
 // empty-job-path rule admits a whole-tenant request that opens the stream,
-// and a notification is never such a request.
+// and a notification is never such a request. Under a run fence of its
+// tenant, a notification passes only when the UUIDv7 time of its run id is
+// at or after the fence, so a late event of a deleted Tenant's run does not
+// reach a reader of the new Tenant of that name.
 func (s *Server) runStreamFilter(claims *auth.Claims, refs []TenantRef) func(recordstore.RunNotification) bool {
 	byKey := make(map[string]runStreamTenant, len(refs))
 	for _, ref := range refs {
@@ -158,7 +164,9 @@ func (s *Server) runStreamFilter(claims *auth.Claims, refs []TenantRef) func(rec
 			continue
 		}
 		grants, granted := s.deps.Authorizer.tenantGrants(claims, ref.Tenant, ref.Folder)
-		byKey[key] = runStreamTenant{folder: ref.Folder, grants: grants, granted: granted}
+		entry := runStreamTenant{folder: ref.Folder, grants: grants, granted: granted}
+		entry.fence, entry.fenced = s.deps.Authorizer.runFence(grants, ref.Tenant, "read")
+		byKey[key] = entry
 	}
 	return func(n recordstore.RunNotification) bool {
 		if n.JobPath == "" {
@@ -168,7 +176,14 @@ func (s *Server) runStreamFilter(claims *auth.Claims, refs []TenantRef) func(rec
 		if !found || !entry.granted {
 			return false
 		}
-		return grantsAllow(entry.grants, entry.folder, n.JobPath, "read")
+		if !grantsAllow(entry.grants, entry.folder, n.JobPath, "read") {
+			return false
+		}
+		if !entry.fenced {
+			return true
+		}
+		createdAt, ok := recordstore.RunIDCreatedAt(n.RunID)
+		return ok && !createdAt.Before(entry.fence)
 	}
 }
 

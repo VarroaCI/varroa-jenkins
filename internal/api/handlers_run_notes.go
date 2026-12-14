@@ -174,7 +174,7 @@ func (s *Server) handleListJobNotes(w http.ResponseWriter, r *http.Request) {
 		s.writeJSONError(w, http.StatusNotFound, "job not found")
 		return
 	}
-	notes, err := s.deps.RecordStore.ListJobNotes(ctx, ref.Cluster, ref.Tenant, jobPath, noteJobListLimit)
+	notes, err := s.deps.RecordStore.ListJobNotes(ctx, ref.Cluster, ref.Tenant, jobPath, noteJobListLimit, s.runReadFence(claims, ref.Tenant))
 	if s.handleReaderError(w, err, "list job notes") {
 		return
 	}

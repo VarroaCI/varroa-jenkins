@@ -25,7 +25,7 @@ func (s *Server) ListTenantFleetRuns(ctx context.Context, claims *auth.Claims, t
 		return FleetRunPage{}, &ServiceError{Status: http.StatusNotFound, Message: "job not found"}, nil
 	}
 	filters := listRunsFilters{branch: branch, result: result, actor: actor, cause: cause}
-	merged, next, serr, err := s.mergeRunPages(ctx, admitted, jobPath, filters, limit, cursor)
+	merged, next, serr, err := s.mergeRunPages(ctx, claims, admitted, jobPath, filters, limit, cursor)
 	if serr != nil || err != nil {
 		return FleetRunPage{}, serr, err
 	}

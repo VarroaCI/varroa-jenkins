@@ -62,9 +62,10 @@ func (r *pgReader) ListTestCaseHistory(ctx context.Context, q TestCaseHistoryQue
 		JOIN varroa.runs r ON r.run_id = c.run_id AND r.created_at = c.created_at
 		WHERE c.cluster = $1 AND c.tenant = $2 AND c.job_path = $3
 		  AND c.class_name = $4 AND c.name = $5
+		  AND ($7::timestamptz IS NULL OR c.created_at >= $7)
 		ORDER BY c.created_at DESC, c.run_id DESC, c.suite
 		LIMIT $6
-	`, q.Cluster, q.Tenant, q.JobPath, q.ClassName, q.Name, q.Limit)
+	`, q.Cluster, q.Tenant, q.JobPath, q.ClassName, q.Name, q.Limit, nullableTime(q.Since))
 	if err != nil {
 		return nil, fmt.Errorf("list test case history: %w", err)
 	}

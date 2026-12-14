@@ -167,7 +167,8 @@ func (s *Server) readableNamespaceTenants(ctx context.Context, claims *auth.Clai
 }
 
 // runScopes answers one fleet-read scope for each readable ref whose caller
-// holds a job-pattern read. The returned map names each "<cluster>/<tenant>"
+// holds a job-pattern read. Each scope carries the caller's run fence of its
+// tenant as Since. The returned map names each "<cluster>/<tenant>"
 // key with its rail name, the tenant name of its row.
 func (s *Server) runScopes(claims *auth.Claims, tenants []readableTenant) ([]recordstore.RunScope, map[string][]string) {
 	var scopes []recordstore.RunScope
@@ -189,7 +190,12 @@ func (s *Server) runScopes(claims *auth.Claims, tenants []readableTenant) ([]rec
 				continue
 			}
 			seen[key] = true
-			scopes = append(scopes, recordstore.RunScope{Cluster: ref.Cluster, Tenant: ref.Tenant, JobPatterns: patterns})
+			scopes = append(scopes, recordstore.RunScope{
+				Cluster:     ref.Cluster,
+				Tenant:      ref.Tenant,
+				JobPatterns: patterns,
+				Since:       s.runReadFence(claims, ref.Tenant),
+			})
 		}
 	}
 	return scopes, names

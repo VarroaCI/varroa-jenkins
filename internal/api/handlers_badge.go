@@ -5,10 +5,12 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 	"github.com/varroaci/varroa-jenkins/internal/recordstore"
@@ -66,8 +68,11 @@ func (s *Server) HandleJobBadge(w http.ResponseWriter, r *http.Request) {
 
 	// A tenant that this cluster holds is served from its own CRD. A tenant
 	// placed on a member cluster is served from its placement row, and only
-	// when the row holds the same token.
+	// when the row holds the same token. A local tenant reads no run created
+	// before the fence instant of its object, so a new Tenant of a reused
+	// name does not show the result of a deleted one.
 	var ref TenantRef
+	var since time.Time
 	tm, err := crdstore.Get[v1alpha1.Tenant](ctx, s.deps.Store, tenant, "")
 	switch {
 	case err == nil:
@@ -94,6 +99,9 @@ func (s *Server) HandleJobBadge(w http.ResponseWriter, r *http.Request) {
 			Tenant:     tm.Name,
 			TenantName: tm.Name,
 			Folder:     tm.Name,
+		}
+		if !tm.CreationTimestamp.IsZero() {
+			since = activity.TenantFence(tm.CreationTimestamp.Time)
 		}
 	case apierrors.IsNotFound(err):
 		var ok bool
@@ -126,7 +134,7 @@ func (s *Server) HandleJobBadge(w http.ResponseWriter, r *http.Request) {
 		label = badgeLabel(stripFolder(ref.Folder, jobPath))
 	}
 
-	msg, color, err := s.badgeStateForJob(ctx, ref, jobPath)
+	msg, color, err := s.badgeStateForJob(ctx, ref, jobPath, since)
 	if err != nil {
 		s.deps.Logger.Warn("badge run lookup failed", "jobPath", jobPath, "error", err)
 		s.writeBadge(w, renderBadgeSVG(label, "unknown", badgeColorGrey), false)
@@ -138,14 +146,14 @@ func (s *Server) HandleJobBadge(w http.ResponseWriter, r *http.Request) {
 // badgeStateForJob reads the runs that decide the badge of one job. It pages
 // the completed runs, newest first, until one decides or the page bound is
 // reached. It reads the newest run of any status only when no completed run
-// decides.
-func (s *Server) badgeStateForJob(ctx context.Context, ref TenantRef, jobPath string) (string, string, error) {
+// decides. A non-zero since leaves out every run created before it.
+func (s *Server) badgeStateForJob(ctx context.Context, ref TenantRef, jobPath string, since time.Time) (string, string, error) {
 	var completed []recordstore.Run
 	cursor := ""
 	for range badgeMaxCompletedPages {
 		page, err := s.deps.RecordStore.ListRuns(ctx, recordstore.RunQuery{
 			Cluster: ref.Cluster, Tenant: ref.Tenant, JobPath: jobPath,
-			Status: "COMPLETED", Limit: badgeRecentCompleted, Cursor: cursor,
+			Status: "COMPLETED", Since: since, Limit: badgeRecentCompleted, Cursor: cursor,
 		})
 		if err != nil {
 			return "", "", err
@@ -159,7 +167,7 @@ func (s *Server) badgeStateForJob(ctx context.Context, ref TenantRef, jobPath st
 	var newest []recordstore.Run
 	if !badgeHasDecidingRun(completed) {
 		page, err := s.deps.RecordStore.ListRuns(ctx, recordstore.RunQuery{
-			Cluster: ref.Cluster, Tenant: ref.Tenant, JobPath: jobPath, Limit: 1,
+			Cluster: ref.Cluster, Tenant: ref.Tenant, JobPath: jobPath, Since: since, Limit: 1,
 		})
 		if err != nil {
 			return "", "", err

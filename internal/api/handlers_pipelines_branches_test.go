@@ -26,7 +26,7 @@ func (f *fakeRecordReader) GetJobBranches(_ context.Context, cluster, tenant, jo
 }
 
 // LatestRunsForJobs answers the newest seeded run of each listed job path.
-func (f *fakeRecordReader) LatestRunsForJobs(_ context.Context, cluster, tenant string, jobPaths []string) (map[string]recordstore.Run, error) {
+func (f *fakeRecordReader) LatestRunsForJobs(_ context.Context, cluster, tenant string, jobPaths []string, _ time.Time) (map[string]recordstore.Run, error) {
 	want := map[string]bool{}
 	for _, p := range jobPaths {
 		want[p] = true

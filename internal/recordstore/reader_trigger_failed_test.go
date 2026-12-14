@@ -130,7 +130,7 @@ func TestTriggerFailedChangesNoJobStatistic(t *testing.T) {
 		t.Fatalf("median duration = %v, want none", *stats.MedianDurationMs)
 	}
 
-	summaries, err := reader.ListJobSummaries(ctx, testCluster, testTenant, time.Now().Add(-30*24*time.Hour))
+	summaries, err := reader.ListJobSummaries(ctx, testCluster, testTenant, time.Now().Add(-30*24*time.Hour), time.Time{})
 	if err != nil {
 		t.Fatalf("ListJobSummaries: %v", err)
 	}

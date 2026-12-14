@@ -679,6 +679,26 @@ func parseRunUUIDv7(s string) (uuid.UUID, time.Time, error) {
 	return id, time.Unix(sec, nsec).UTC(), nil
 }
 
+// RunIDCreatedAt answers the created_at of the run whose identifier is
+// runID: the millisecond time of its UUIDv7, the same value the recorder
+// stores. The bool is false for a value that is not a UUIDv7.
+func RunIDCreatedAt(runID string) (time.Time, bool) {
+	_, createdAt, err := parseRunUUIDv7(runID)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return createdAt, true
+}
+
+// nullableTime returns a pointer for a non-zero time, and nil for the zero
+// time, so an unset bound binds SQL NULL.
+func nullableTime(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
+}
+
 // nullableString returns a pointer for a non-empty string, and nil for
 // an empty one, so an unset field stores SQL NULL rather than "".
 func nullableString(s string) *string {

@@ -43,7 +43,7 @@ func TestListJobSummariesGroupsByJobPath(t *testing.T) {
 	newestA := seedJobSummaryRun(t, db, "acme/app-a", base.Add(time.Hour), "FAILURE", &durA2)
 	seedJobSummaryRun(t, db, "acme/app-b", base, "SUCCESS", nil)
 
-	summaries, err := reader.ListJobSummaries(ctx, testCluster, testTenant, time.Now().Add(-30*24*time.Hour))
+	summaries, err := reader.ListJobSummaries(ctx, testCluster, testTenant, time.Now().Add(-30*24*time.Hour), time.Time{})
 	if err != nil {
 		t.Fatalf("ListJobSummaries: %v", err)
 	}
@@ -112,7 +112,7 @@ func TestJobSummaryRecentRunsCapsAtWindowAndSkipsUnfinishedRuns(t *testing.T) {
 		t.Fatalf("seed running run: %v", err)
 	}
 
-	summary, err := reader.GetJobSummary(ctx, testCluster, testTenant, "acme/app-d")
+	summary, err := reader.GetJobSummary(ctx, testCluster, testTenant, "acme/app-d", time.Time{})
 	if err != nil {
 		t.Fatalf("GetJobSummary: %v", err)
 	}
@@ -148,7 +148,7 @@ func TestJobSummaryRecentRunsCarryDurationAndTestTotals(t *testing.T) {
 		t.Fatalf("set run counters: %v", err)
 	}
 
-	summary, err := reader.GetJobSummary(ctx, testCluster, testTenant, "acme/app-e")
+	summary, err := reader.GetJobSummary(ctx, testCluster, testTenant, "acme/app-e", time.Time{})
 	if err != nil {
 		t.Fatalf("GetJobSummary: %v", err)
 	}
@@ -193,7 +193,7 @@ func TestJobSummaryDurationTrendDoesNotReachPastTheNewestRuns(t *testing.T) {
 		seedJobSummaryRun(t, db, "acme/app-c", base.Add(time.Duration(i)*time.Minute), "SUCCESS", nil)
 	}
 
-	summary, err := reader.GetJobSummary(ctx, testCluster, testTenant, "acme/app-c")
+	summary, err := reader.GetJobSummary(ctx, testCluster, testTenant, "acme/app-c", time.Time{})
 	if err != nil {
 		t.Fatalf("GetJobSummary: %v", err)
 	}
@@ -211,7 +211,7 @@ func TestGetJobSummaryUnknownJobHasNoRecentRuns(t *testing.T) {
 	reader := NewReader(pool)
 	ctx := context.Background()
 
-	summary, err := reader.GetJobSummary(ctx, testCluster, testTenant, "acme/never-run")
+	summary, err := reader.GetJobSummary(ctx, testCluster, testTenant, "acme/never-run", time.Time{})
 	if err != nil {
 		t.Fatalf("GetJobSummary: %v", err)
 	}
@@ -248,7 +248,7 @@ func TestListJobSummariesAddsQueueWaitMedians(t *testing.T) {
 	seedJobQueueWaitRun(t, db, "acme/queue-wait", base.Add(-3*time.Hour), &oldWait)
 	seedJobQueueWaitRun(t, db, "acme/queue-old", base.Add(-3*time.Hour), &oldWait)
 
-	summaries, err := reader.ListJobSummaries(ctx, testCluster, testTenant, windowStart)
+	summaries, err := reader.ListJobSummaries(ctx, testCluster, testTenant, windowStart, time.Time{})
 	if err != nil {
 		t.Fatalf("ListJobSummaries: %v", err)
 	}

@@ -1,6 +1,8 @@
 package api
 
 import (
+	"time"
+
 	"github.com/varroaci/varroa-jenkins/internal/rbac"
 )
 
@@ -17,10 +19,13 @@ type TenantRef struct {
 
 // RunTenantRow is the subset of a stored run record that decides its
 // authorization. It is not the record-store row type: internal/api must not
-// import internal/recordstore for an authorization decision.
+// import internal/recordstore for an authorization decision. CreatedAt is
+// the run's created_at. The run fence reads it, and a zero value counts as
+// older than every fence.
 type RunTenantRow struct {
-	Tenant  string
-	JobPath string
+	Tenant    string
+	JobPath   string
+	CreatedAt time.Time
 }
 
 // TenantRefFromTenant builds a reference from a stored or resolved tenant

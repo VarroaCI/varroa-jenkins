@@ -138,7 +138,7 @@ func (s *Server) JobHealth(ctx context.Context, claims *auth.Claims, tenant, job
 	if !ok {
 		return JobHealthResult{}, &ServiceError{Status: http.StatusNotFound, Message: "job not found"}
 	}
-	summary, err := s.deps.RecordStore.GetJobSummary(ctx, ref.Cluster, ref.Tenant, jobPath)
+	summary, err := s.deps.RecordStore.GetJobSummary(ctx, ref.Cluster, ref.Tenant, jobPath, s.runReadFence(claims, ref.Tenant))
 	if err != nil {
 		return JobHealthResult{}, s.readerServiceError(err, "get job summary")
 	}

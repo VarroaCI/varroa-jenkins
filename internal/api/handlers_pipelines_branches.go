@@ -140,7 +140,8 @@ func (s *Server) ListJobBranches(ctx context.Context, claims *auth.Claims, tenan
 	}
 	runs := map[string]recordstore.Run{}
 	if len(paths) > 0 {
-		runs, err = s.deps.RecordStore.LatestRunsForJobs(ctx, ref.Cluster, ref.Tenant, paths)
+		fence, _ := s.deps.Authorizer.runFence(grants, ref.Tenant, "read")
+		runs, err = s.deps.RecordStore.LatestRunsForJobs(ctx, ref.Cluster, ref.Tenant, paths, fence)
 		if err != nil {
 			return JobBranchList{}, s.readerServiceError(err, "latest runs for job branches")
 		}

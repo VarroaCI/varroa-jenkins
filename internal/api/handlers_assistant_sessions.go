@@ -223,7 +223,7 @@ func (s *Server) assistantContext(ctx context.Context, claims *auth.Claims, valu
 			return "", "", failWith(http.StatusServiceUnavailable, assistantErrDisabled, "the record store is not configured")
 		}
 		run, _, err := s.deps.RecordStore.GetRun(ctx, runID)
-		if err != nil || !s.canReadRun(claims, run.Tenant, run.JobPath) {
+		if err != nil || !s.canReadRun(claims, run.Tenant, run.JobPath, run.CreatedAt) {
 			return "", "", failWith(http.StatusNotFound, "", "not found")
 		}
 		return run.Tenant, run.Cluster, nil

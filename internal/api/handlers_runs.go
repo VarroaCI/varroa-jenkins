@@ -331,7 +331,7 @@ func (s *Server) runByID(ctx context.Context, claims *auth.Claims, runID string)
 		}
 		return recordstore.Run{}, nil, s.readerServiceError(err, "get run")
 	}
-	if !s.canReadRun(claims, run.Tenant, run.JobPath) {
+	if !s.canReadRun(claims, run.Tenant, run.JobPath, run.CreatedAt) {
 		return recordstore.Run{}, nil, &ServiceError{Status: http.StatusNotFound, Message: "run not found"}
 	}
 	return run, stages, nil
