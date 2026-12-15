@@ -14,6 +14,7 @@
 #   - Bus passwords reach the components as a mounted file, never an env var
 #   - Operator readiness probe hits /readyz (the bus-aware check)
 #   - Every bus client has a startup probe outlasting the bus startup wait
+#   - With auth.mcp.oauth.enabled, the bff holds exactly the OAuth fixture grants
 # =============================================================================
 set -euo pipefail
 
@@ -597,6 +598,46 @@ for u in operator gateway bff recorder; do
   grep -q '"\$JS.API.INFO"' <<<"$block"
   check "$u publishes the bus health probe \$JS.API.INFO" $?
 done
+
+# 21. MCP OAuth (control-bus-security, D12): with auth.mcp.oauth.enabled the
+# bff holds exactly the grants of internal/bus/testdata/bff-oauth-acl.txt and
+# no grant that covers a stream delete, a stream purge, or a message delete.
+# Without the setting, no identity holds an OAuth grant.
+OAUTH_FIXTURE="$ROOT/../../internal/bus/testdata/bff-oauth-acl.txt"
+OAUTH_RENDER=$(helm template "$ROOT" --set auth.oidc.clientSecret=test --set auth.dashboardUrl=https://varroa.test --set recordStore.enabled=true --set agentRunner.enabled=true --set assistant.enabled=true --set auth.mcp.oauth.enabled=true -s templates/nats-auth-config.yaml 2>/dev/null) || {
+  echo "FAIL: helm template (auth.mcp.oauth.enabled) failed"
+  exit 1
+}
+oauth_bff_block=$(awk 'index($0, "user: \"bff\""){capture=1} capture{print} capture && $0 == "        }"{exit}' <<<"$OAUTH_RENDER")
+oauth_subjects=$(grep -oE '"[^"]*(varroa_oauth_|bff\.oauth\.revoked)[^"]*"' <<<"$oauth_bff_block" | tr -d '"' | sort || true)
+if diff <(printf '%s\n' "$oauth_subjects") <(sort "$OAUTH_FIXTURE") >/dev/null; then
+  check "bff OAuth grants equal internal/bus/testdata/bff-oauth-acl.txt" 0
+else
+  check "bff OAuth grants equal internal/bus/testdata/bff-oauth-acl.txt" 1
+fi
+if grep -qE '^\$JS\.API\.STREAM\.(DELETE|PURGE|MSG\.DELETE)\.' <<<"$oauth_subjects"; then
+  check "no bff OAuth grant names a stream delete, purge, or message delete" 1
+else
+  check "no bff OAuth grant names a stream delete, purge, or message delete" 0
+fi
+if grep -qE '(^|\.)(\*|>)\..*KV_varroa_oauth_' <<<"$oauth_subjects"; then
+  check "no bff OAuth grant holds a wildcard before KV_<bucket>" 1
+else
+  check "no bff OAuth grant holds a wildcard before KV_<bucket>" 0
+fi
+oauth_leak=0
+for u in operator gateway recorder agentrunner; do
+  block=$(awk -v u="user: \"$u\"" 'index($0, u){capture=1} capture{print} capture && $0 == "        }"{exit}' <<<"$OAUTH_RENDER")
+  if [[ -z "$block" ]] || grep -qE 'varroa_oauth_|bff\.oauth\.revoked' <<<"$block"; then
+    oauth_leak=1
+  fi
+done
+check "no identity outside the bff holds an OAuth bucket or bff.oauth.revoked" "$oauth_leak"
+if grep -qE 'varroa_oauth_|bff\.oauth\.revoked' <<<"$RS_RENDER$AGENTRUNNER_RENDER$RENDER"; then
+  check "the default render holds no OAuth grant" 1
+else
+  check "the default render holds no OAuth grant" 0
+fi
 
 echo ""
 if [[ "$failures" -eq 0 ]]; then

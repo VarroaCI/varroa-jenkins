@@ -250,6 +250,55 @@ stringData:
               // Run note dismiss: ask the recorder to hide or restore a note.
               "varroa.recordstore.notes.dismiss"
 {{- end }}
+{{- if .Values.auth.mcp.oauth.enabled }}
+              // MCP OAuth: the revocation broadcast to each replica, and the
+              // four OAuth buckets. No grant covers a stream delete or purge.
+              "bff.oauth.revoked"
+              "$KV.varroa_oauth_flows.>"
+              "$JS.API.STREAM.CREATE.KV_varroa_oauth_flows"
+              "$JS.API.STREAM.UPDATE.KV_varroa_oauth_flows"
+              "$JS.API.STREAM.INFO.KV_varroa_oauth_flows"
+              "$JS.API.STREAM.MSG.GET.KV_varroa_oauth_flows"
+              "$JS.API.DIRECT.GET.KV_varroa_oauth_flows"
+              "$JS.API.DIRECT.GET.KV_varroa_oauth_flows.>"
+              "$JS.API.CONSUMER.CREATE.KV_varroa_oauth_flows"
+              "$JS.API.CONSUMER.CREATE.KV_varroa_oauth_flows.>"
+              "$JS.API.CONSUMER.DELETE.KV_varroa_oauth_flows.>"
+              "$JS.FC.KV_varroa_oauth_flows.>"
+              "$KV.varroa_oauth_grants.>"
+              "$JS.API.STREAM.CREATE.KV_varroa_oauth_grants"
+              "$JS.API.STREAM.UPDATE.KV_varroa_oauth_grants"
+              "$JS.API.STREAM.INFO.KV_varroa_oauth_grants"
+              "$JS.API.STREAM.MSG.GET.KV_varroa_oauth_grants"
+              "$JS.API.DIRECT.GET.KV_varroa_oauth_grants"
+              "$JS.API.DIRECT.GET.KV_varroa_oauth_grants.>"
+              "$JS.API.CONSUMER.CREATE.KV_varroa_oauth_grants"
+              "$JS.API.CONSUMER.CREATE.KV_varroa_oauth_grants.>"
+              "$JS.API.CONSUMER.DELETE.KV_varroa_oauth_grants.>"
+              "$JS.FC.KV_varroa_oauth_grants.>"
+              "$KV.varroa_oauth_clients.>"
+              "$JS.API.STREAM.CREATE.KV_varroa_oauth_clients"
+              "$JS.API.STREAM.UPDATE.KV_varroa_oauth_clients"
+              "$JS.API.STREAM.INFO.KV_varroa_oauth_clients"
+              "$JS.API.STREAM.MSG.GET.KV_varroa_oauth_clients"
+              "$JS.API.DIRECT.GET.KV_varroa_oauth_clients"
+              "$JS.API.DIRECT.GET.KV_varroa_oauth_clients.>"
+              "$JS.API.CONSUMER.CREATE.KV_varroa_oauth_clients"
+              "$JS.API.CONSUMER.CREATE.KV_varroa_oauth_clients.>"
+              "$JS.API.CONSUMER.DELETE.KV_varroa_oauth_clients.>"
+              "$JS.FC.KV_varroa_oauth_clients.>"
+              "$KV.varroa_oauth_pending_clients.>"
+              "$JS.API.STREAM.CREATE.KV_varroa_oauth_pending_clients"
+              "$JS.API.STREAM.UPDATE.KV_varroa_oauth_pending_clients"
+              "$JS.API.STREAM.INFO.KV_varroa_oauth_pending_clients"
+              "$JS.API.STREAM.MSG.GET.KV_varroa_oauth_pending_clients"
+              "$JS.API.DIRECT.GET.KV_varroa_oauth_pending_clients"
+              "$JS.API.DIRECT.GET.KV_varroa_oauth_pending_clients.>"
+              "$JS.API.CONSUMER.CREATE.KV_varroa_oauth_pending_clients"
+              "$JS.API.CONSUMER.CREATE.KV_varroa_oauth_pending_clients.>"
+              "$JS.API.CONSUMER.DELETE.KV_varroa_oauth_pending_clients.>"
+              "$JS.FC.KV_varroa_oauth_pending_clients.>"
+{{- end }}
             ]
             subscribe: [
               "activity.>"
@@ -268,6 +317,9 @@ stringData:
               // Live run notifications: the recorder's per-run changes,
               // which the tenant run stream forwards to a reader.
               "runs.>"
+{{- end }}
+{{- if .Values.auth.mcp.oauth.enabled }}
+              "bff.oauth.revoked"
 {{- end }}
             ]
           }

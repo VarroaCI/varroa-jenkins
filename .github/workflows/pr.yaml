@@ -79,6 +79,7 @@ jobs:
             charts:
               - 'charts/**'
               - 'frontend/nginx.conf'
+              - 'internal/bus/testdata/bff-oauth-acl.txt'
               - 'Makefile'
               - '.github/actions/**'
               - '.github/workflows/pr.yaml'
