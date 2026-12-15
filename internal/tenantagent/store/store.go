@@ -148,7 +148,7 @@ func (s *Store) ResumeCandidates(ctx context.Context, tenants []string, since ti
 	return out, rows.Err()
 }
 
-// LastSession is the newest session of one principal, for the status ticker.
+// LastSession is the newest session of one TenantAgent object, for the status ticker.
 type LastSession struct {
 	ID        uuid.UUID
 	Trigger   string
@@ -156,15 +156,16 @@ type LastSession struct {
 	StartedAt time.Time
 }
 
-// LastSession returns the newest session of principal. ok is false when the
-// principal has none.
-func (s *Store) LastSession(ctx context.Context, principal string) (LastSession, bool, error) {
+// LastSession returns the newest session that the TenantAgent object agentUID
+// started. A new object with the same principal does not read the sessions of
+// an earlier object. ok is false when the object has none.
+func (s *Store) LastSession(ctx context.Context, principal, agentUID string) (LastSession, bool, error) {
 	var out LastSession
 	err := s.pool.QueryRow(ctx, `
 		SELECT id, trigger, state, started_at FROM varroa.agent_sessions
-		WHERE principal = $1
+		WHERE principal = $1 AND context->'tenantagent'->>'uid' = $2
 		ORDER BY started_at DESC
-		LIMIT 1`, principal).Scan(&out.ID, &out.Trigger, &out.State, &out.StartedAt)
+		LIMIT 1`, principal, agentUID).Scan(&out.ID, &out.Trigger, &out.State, &out.StartedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return LastSession{}, false, nil
 	}

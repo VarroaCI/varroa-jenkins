@@ -201,6 +201,9 @@ func (m *Memory) ListSessions(_ context.Context, q SessionQuery) (SessionPage, e
 		if q.State != "" && s.State != q.State {
 			continue
 		}
+		if !q.Since.IsZero() && s.StartedAt.Before(q.Since) {
+			continue
+		}
 		if hasCursor && !sessionBefore(*s, cT, cID) {
 			continue
 		}
@@ -541,9 +544,15 @@ func (m *Memory) ListApprovals(_ context.Context, q ApprovalQuery) (ApprovalPage
 	limit := clampLimit(q.Limit, 50, 200)
 	var rows []agent.Approval
 	for _, a := range m.approvals {
-		if q.Principal != "" {
+		if q.Principal != "" || !q.SessionsSince.IsZero() {
 			s, ok := m.sessions[a.SessionID]
-			if !ok || s.Principal != q.Principal {
+			if !ok {
+				continue
+			}
+			if q.Principal != "" && s.Principal != q.Principal {
+				continue
+			}
+			if !q.SessionsSince.IsZero() && s.StartedAt.Before(q.SessionsSince) {
 				continue
 			}
 		}

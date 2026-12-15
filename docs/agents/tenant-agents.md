@@ -211,6 +211,8 @@ A tenant reader sees each tool result of a session. An admin who is not a tenant
 reader sees the tool calls, but not their results. The API marks each such
 result as withheld.
 
+When a new `Tenant` gets the name of a deleted one, its readers and writers see no session of the deleted object. See [Use a tenant name again](../security/varroa-rbac.md#use-a-tenant-name-again). The day spend and the day limit still count the sessions of the deleted object until the end of that UTC day.
+
 ## Member clusters
 
 A Tenant can run on a member cluster. The runner runs in the core release. A manual

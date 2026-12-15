@@ -65,7 +65,8 @@ func (s *Server) tenantAgentSessionAllowed(ctx context.Context, claims *auth.Cla
 
 // tenantAgentTenantAllows applies the tenant rows of the access table to a Tenant
 // agent session. A view needs a tenant read grant, and any other verb needs a
-// tenant write grant on one of the Tenant's tenants.
+// tenant write grant on one of the Tenant's tenants. After the grant, the run
+// fence refuses a session of an earlier Tenant object of the name.
 func (s *Server) tenantAgentTenantAllows(ctx context.Context, claims *auth.Claims, sess agent.Session, verb sessionVerb) bool {
 	refs, serr := s.resolveTenantTenants(ctx, claims, sess.Tenant)
 	if serr != nil {
@@ -73,13 +74,27 @@ func (s *Server) tenantAgentTenantAllows(ctx context.Context, claims *auth.Claim
 	}
 	for _, ref := range refs {
 		if verb == sessionView && s.canReadPipeline(claims, ref, "") {
-			return true
+			return !s.tenantAgentSessionFenced(claims, sess, verb)
 		}
 		if verb != sessionView && s.canWritePipeline(claims, ref, "") {
-			return true
+			return !s.tenantAgentSessionFenced(claims, sess, verb)
 		}
 	}
 	return false
+}
+
+// tenantAgentSessionFenced reports whether the run fence refuses sess to claims.
+// A grant names a Tenant by its name only. A session that started before the
+// fence instant of the present Tenant object can belong to an earlier object
+// of that name, and it holds the prompts and results of other people. A view
+// meets the read fence. A decide or a cancel meets the write fence. The caller
+// decides the grant first.
+func (s *Server) tenantAgentSessionFenced(claims *auth.Claims, sess agent.Session, verb sessionVerb) bool {
+	if verb == sessionView {
+		fence := s.runReadFence(claims, sess.Tenant)
+		return !fence.IsZero() && sess.StartedAt.Before(fence)
+	}
+	return s.deps.Authorizer.runWriteFenced(claims, RunTenantRow{Tenant: sess.Tenant, CreatedAt: sess.StartedAt})
 }
 
 // transcriptFull reports whether claims reads tool result content of sess.

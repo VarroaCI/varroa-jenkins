@@ -146,6 +146,7 @@ type tenantAgentFixture struct {
 	writer   *auth.Claims
 	ops      *auth.Claims
 	admin    *auth.Claims
+	auditor  *auth.Claims
 	stranger *auth.Claims
 	agent    *auth.Claims
 }
@@ -174,6 +175,14 @@ func tenantAgentObject(name, tenant string) v1alpha1.TenantAgent {
 
 // newTenantAgentFixture wires the BFF for the Tenant agent tests.
 func newTenantAgentFixture(t *testing.T) *tenantAgentFixture {
+	t.Helper()
+	return newTenantAgentFixtureWith(t, nil)
+}
+
+// newTenantAgentFixtureWith wires the BFF for the Tenant agent tests with the
+// Tenant objects tenants in the informer. With nil tenants no Tenant object
+// exists, so no run fence applies.
+func newTenantAgentFixtureWith(t *testing.T, tenants []*v1alpha1.Tenant) *tenantAgentFixture {
 	t.Helper()
 	mem := store.NewMemory(store.Options{Now: time.Now})
 	cfg := provider.Config{
@@ -220,6 +229,7 @@ func newTenantAgentFixture(t *testing.T) *tenantAgentFixture {
 	f.writer = &auth.Claims{Subject: "writer-user", PreferredUsername: "writer", IssuedAt: time.Now()}
 	f.ops = &auth.Claims{Subject: "ops-user", PreferredUsername: "ops", IssuedAt: time.Now()}
 	f.admin = &auth.Claims{Subject: "aadmin-user", PreferredUsername: "aadmin", IssuedAt: time.Now()}
+	f.auditor = &auth.Claims{Subject: "auditor-user", PreferredUsername: "auditor", IssuedAt: time.Now()}
 	f.stranger = &auth.Claims{Subject: "stranger-user", PreferredUsername: "stranger", IssuedAt: time.Now()}
 	f.agent = &auth.Claims{Subject: tenantAgentPrincipal, IssuedAt: time.Now()}
 
@@ -247,10 +257,15 @@ func newTenantAgentFixture(t *testing.T) *tenantAgentFixture {
 		bind("writer-b", "writer-user", "tenant-writer", scope),
 		bind("ops-b", "ops-user", "ops", nil),
 		bind("aadmin-b", "aadmin-user", "assistant-admin", nil),
+		bind("auditor-b", "auditor-user", "tenant-reader", nil),
 		bind("agent-b", tenantAgentPrincipal, "tenant-writer", scope),
 	}
+	authz := testResolverAndAuthorizer(roles, bindings)
+	if tenants != nil {
+		authz = NewAuthorizer(testResolverWithTenants(roles, bindings, tenants), false)
+	}
 	deps := &Dependencies{
-		Authorizer:   testResolverAndAuthorizer(roles, bindings),
+		Authorizer:   authz,
 		Logger:       logger,
 		Assistant:    f.rt,
 		TenantAgents: f.source,
@@ -289,14 +304,22 @@ func (f *tenantAgentFixture) do(t *testing.T, claims *auth.Claims, method, path 
 // newTenantSession stores one tenant_agent session of tenant in state.
 func (f *tenantAgentFixture) newTenantSession(t *testing.T, state agent.SessionState) agent.Session {
 	t.Helper()
+	return f.newTenantSessionAt(t, "team-a", tenantAgentPrincipal, state, time.Time{})
+}
+
+// newTenantSessionAt stores one tenant_agent session of tenant for principal,
+// in state, that started at startedAt. A zero startedAt takes the store clock.
+func (f *tenantAgentFixture) newTenantSessionAt(t *testing.T, tenant, principal string, state agent.SessionState, startedAt time.Time) agent.Session {
+	t.Helper()
 	id, err := agent.NewID()
 	if err != nil {
 		t.Fatal(err)
 	}
 	sess := agent.Session{
-		ID: id, Kind: agent.KindTenantAgent, Principal: tenantAgentPrincipal, Tenant: "team-a",
+		ID: id, Kind: agent.KindTenantAgent, Principal: principal, Tenant: tenant,
 		Cluster: "core", Trigger: "run.failed", Provider: "smoke", Model: "m1",
 		KeySource: agent.KeySourceChart, DataSharing: agent.DataLogs, State: state,
+		StartedAt: startedAt,
 	}
 	created, _, err := f.mem.CreateSession(context.Background(), sess, nil)
 	if err != nil {

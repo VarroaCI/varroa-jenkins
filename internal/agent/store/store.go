@@ -111,8 +111,10 @@ type SessionQuery struct {
 	Prompt    string
 	Tenant    string
 	State     agent.SessionState
-	Limit     int
-	Cursor    string
+	// Since, when set, keeps only the sessions that started at or after it.
+	Since  time.Time
+	Limit  int
+	Cursor string
 }
 
 // SessionPage is one page of sessions. NextCursor is empty on the last page.
@@ -128,8 +130,11 @@ type ApprovalQuery struct {
 	State      agent.ApprovalState
 	TargetKind agent.TargetKind
 	TargetRef  string
-	Limit      int
-	Cursor     string
+	// SessionsSince, when set, keeps only the approvals of the sessions that
+	// started at or after it.
+	SessionsSince time.Time
+	Limit         int
+	Cursor        string
 }
 
 // ApprovalPage is one page of approvals.

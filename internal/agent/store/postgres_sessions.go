@@ -37,10 +37,11 @@ func (p *Postgres) ListSessions(ctx context.Context, q SessionQuery) (SessionPag
 		  AND ($4 = '' OR tenant = $4)
 		  AND ($5 = '' OR state = $5)
 		  AND (NOT $6::boolean OR (started_at, id) < ($7::timestamptz, $8::uuid))
+		  AND ($9::timestamptz IS NULL OR started_at >= $9::timestamptz)
 		ORDER BY started_at DESC, id DESC
-		LIMIT $9`,
+		LIMIT $10`,
 		q.Principal, string(q.Kind), q.Prompt, q.Tenant, string(q.State),
-		hasCursor, cT, cID, limit+1,
+		hasCursor, cT, cID, timeOrNil(q.Since), limit+1,
 	)
 	if err != nil {
 		return SessionPage{}, fmt.Errorf("list sessions: %w", err)
@@ -100,4 +101,13 @@ func uuidOrNil(id uuid.UUID) any {
 		return nil
 	}
 	return id
+}
+
+// timeOrNil is the parameter form of a time bound. The zero time sets no
+// bound, so it is passed as nil.
+func timeOrNil(t time.Time) any {
+	if t.IsZero() {
+		return nil
+	}
+	return t
 }

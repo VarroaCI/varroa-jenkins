@@ -60,6 +60,8 @@ func runContract(t *testing.T, f factory) {
 		{"ExpireDueSkipsEndedSessions", testExpireDueSkipsEndedSessions},
 		{"ExpireDueDeniesRemainingApprovals", testExpireDueDeniesRemainingApprovals},
 		{"FirstMessage", testFirstMessage},
+		{"ListSessionsSince", testListSessionsSince},
+		{"ListApprovalsSessionsSince", testListApprovalsSessionsSince},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -1112,5 +1114,59 @@ func testFirstMessage(t *testing.T, f factory) {
 	}
 	if !strings.HasSuffix(long.FirstMessage, "…") {
 		t.Fatalf("long FirstMessage = %q, want an ellipsis at the end", long.FirstMessage)
+	}
+}
+
+func testListSessionsSince(t *testing.T, f factory) {
+	clock := newTestClock()
+	s := f(t, Options{Now: clock.Now})
+	ctx := context.Background()
+	var started []agent.Session
+	for i := 0; i < 3; i++ {
+		sess, _, err := s.CreateSession(ctx, newSession(agent.StateCompleted, ""), nil)
+		if err != nil {
+			t.Fatalf("CreateSession %d: %v", i, err)
+		}
+		started = append(started, sess)
+		clock.Advance(time.Second)
+	}
+	page, err := s.ListSessions(ctx, SessionQuery{Principal: "alice", Since: started[1].StartedAt})
+	if err != nil {
+		t.Fatalf("ListSessions: %v", err)
+	}
+	if len(page.Items) != 2 {
+		t.Fatalf("Since returned %d sessions, want 2", len(page.Items))
+	}
+	all, err := s.ListSessions(ctx, SessionQuery{Principal: "alice"})
+	if err != nil {
+		t.Fatalf("ListSessions: %v", err)
+	}
+	if len(all.Items) != 3 {
+		t.Fatalf("zero Since returned %d sessions, want 3", len(all.Items))
+	}
+}
+
+func testListApprovalsSessionsSince(t *testing.T, f factory) {
+	clock := newTestClock()
+	s := f(t, Options{Now: clock.Now})
+	ctx := context.Background()
+	first := startRunning(t, s)
+	park(t, s, clock, first, time.Hour)
+	clock.Advance(time.Minute)
+	second := startRunning(t, s)
+	park(t, s, clock, second, time.Hour)
+	page, err := s.ListApprovals(ctx, ApprovalQuery{Principal: "alice", SessionsSince: second.StartedAt})
+	if err != nil {
+		t.Fatalf("ListApprovals: %v", err)
+	}
+	if len(page.Items) != 1 || page.Items[0].SessionID != second.ID {
+		t.Fatalf("SessionsSince returned %+v, want only the second session", page.Items)
+	}
+	all, err := s.ListApprovals(ctx, ApprovalQuery{Principal: "alice"})
+	if err != nil {
+		t.Fatalf("ListApprovals: %v", err)
+	}
+	if len(all.Items) != 2 {
+		t.Fatalf("no SessionsSince returned %d approvals, want 2", len(all.Items))
 	}
 }
