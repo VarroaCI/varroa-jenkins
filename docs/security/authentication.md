@@ -309,9 +309,11 @@ It accepts one when the member release sets `auth.localAccounts.enabled` and the
 ## Credentials of the MCP endpoint
 
 `/api/v1/mcp` refuses each session credential. It refuses the session cookie,
-a session token in the `Authorization` header, and a schedule token. Use an API
-key or a Tenant agent token. See
-[Credentials and origins](../agents/connecting.md#credentials-and-origins).
+a session token in the `Authorization` header, and a schedule token. Use an
+OAuth access token, an API key, or a Tenant agent token. An MCP client gets an
+OAuth access token after you approve it on the consent page. See
+[Credentials and origins](../agents/connecting.md#credentials-and-origins) and
+[OAuth for MCP clients](mcp-oauth.md).
 
 ## Troubleshoot
 

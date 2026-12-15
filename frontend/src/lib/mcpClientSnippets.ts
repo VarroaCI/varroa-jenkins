@@ -1,9 +1,10 @@
 // The MCP client configuration blocks shown by the dashboard connect tile.
 // Each block copies a block under "## Configure a client" in
 // docs/agents/connecting.md. The parity test in ConnectClientTile.test.tsx
-// fails when a block drifts from the handbook.
+// fails when a block drifts from the handbook. The "url" block needs MCP
+// OAuth, so the tile shows it only when auth-config holds mcpOAuth: true.
 
-export type McpClientId = "cursor" | "vscode" | "stdio";
+export type McpClientId = "url" | "cursor" | "vscode" | "stdio";
 
 export interface McpClientSnippet {
   id: McpClientId;
@@ -16,6 +17,19 @@ export const MCP_URL_PLACEHOLDER = "https://<dashboard-host>/api/v1/mcp";
 
 // Single-quoted lines keep ${env:...} and ${input:...} from interpolating.
 export const MCP_CLIENT_SNIPPETS: McpClientSnippet[] = [
+  {
+    id: "url",
+    label: "URL only",
+    code: [
+      "{",
+      '  "mcpServers": {',
+      '    "varroa": {',
+      `      "url": "${MCP_URL_PLACEHOLDER}"`,
+      "    }",
+      "  }",
+      "}",
+    ].join("\n"),
+  },
   {
     id: "cursor",
     label: "Cursor",

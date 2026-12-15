@@ -92,7 +92,8 @@ echo "=== 5. Core member endpoint ==="
 CORE=("${AUTH[@]}" --set recordStore.enabled=true --set recordStore.postgres.memberEndpoint.enabled=true)
 R=$(helm template t "$ROOT" "${CORE[@]}" --set recordStore.postgres.memberEndpoint.host=pg.example \
   --set recordStore.postgres.memberEndpoint.serviceType=NodePort --set recordStore.postgres.memberEndpoint.nodePort=30543 \
-  --set networkPolicy.enabled=true --set-string 'recordStore.postgres.memberEndpoint.allowedCIDRs={192.0.2.0/24}')
+  --set networkPolicy.enabled=true --set-string 'recordStore.postgres.memberEndpoint.allowedCIDRs={192.0.2.0/24}' \
+  --set-string 'networkPolicy.clientMetadataEgress.cidrs={0.0.0.0/0}')
 SVC=$(doc Service t-recordstore-member "$R")
 grep -q "type: NodePort" <<< "$SVC"; check "member endpoint Service is a NodePort" $?
 grep -q "nodePort: 30543" <<< "$SVC"; check "member endpoint Service pins the nodePort" $?

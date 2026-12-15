@@ -15,6 +15,7 @@ ENABLED=(
   --set recordStore.enabled=true
   --set agentRunner.enabled=true
   --set networkPolicy.enabled=true
+  --set-string 'networkPolicy.clientMetadataEgress.cidrs={0.0.0.0/0}'
   --set networkPolicy.gitEgress.enabled=true
   --set networkPolicy.gitEgress.cidrs[0]=192.0.2.20/32
   --set networkPolicy.gitEgress.ports[0]=443

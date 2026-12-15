@@ -79,6 +79,7 @@ Wait for all control-plane pods to become `Ready`. NATS cannot start until its v
 | Activity retention | `recordStore.retention.activity` |
 | Restart copy retention | `recordStore.retention.restartSource` |
 | Network isolation | `networkPolicy.*` |
+| MCP OAuth | `auth.mcp.oauth.*`, `networkPolicy.clientMetadataEgress.*` |
 | Plugin service | `updateCenter.*` |
 | Build record store | `recordStore.*` |
 | Build recorder component | `recorder.*` |
@@ -168,6 +169,21 @@ helm upgrade varroa oci://ghcr.io/varroaci/charts/varroa \
 Verify the Helm revision, control-plane pods, and existing controllers. Upgrading the control plane does not change `Controller.spec.version`.
 
 To keep earlier values, use `--reset-then-reuse-values`. The chart refuses `--reuse-values`, which drops the encryption defaults.
+
+### MCP OAuth
+
+OAuth for MCP clients is on by default. An upgrade from a release with OAuth off needs
+these checks:
+
+- With `networkPolicy.enabled: true`, set `networkPolicy.clientMetadataEgress.cidrs`, or
+  set `auth.mcp.oauth.clientMetadataDocuments.enabled: false`. Else the render fails.
+- With `nats.enabled: false`, add the OAuth grants to the `bff` user of your NATS server
+  first. Else the new BFF pods do not start.
+- The four OAuth buckets reserve 1,600 MiB of JetStream file storage on each NATS
+  server. With less free storage, the new BFF pods do not start.
+- To keep OAuth off, set `auth.mcp.oauth.enabled: false`.
+
+See [OAuth for MCP clients](../security/mcp-oauth.md#on-by-default).
 
 ### Bus credentials and GitOps renders
 

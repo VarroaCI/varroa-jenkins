@@ -188,6 +188,7 @@ echo "--- (b) networkPolicy.enabled=true, networkPolicy.cellIsolation.enabled=tr
 
 RENDER_NETPOL=$(helm template "$ROOT" $COMMON \
   --set networkPolicy.enabled=true \
+  --set-string 'networkPolicy.clientMetadataEgress.cidrs={0.0.0.0/0}' \
   --set networkPolicy.cellIsolation.enabled=true 2>/dev/null) || {
   echo "FAIL: helm template (networkPolicy.enabled) failed"; exit 1
 }

@@ -15,6 +15,14 @@ vi.mock("../api/client", async (importOriginal) => ({
   getMyAssistant: () => mockGetAssistant(),
 }));
 
+// The tile reads mcpOAuth through useOptionalAuth. The provider of
+// renderWithProviders stays real.
+let auth: { mcpOAuth?: boolean } | null = { mcpOAuth: true };
+vi.mock("../context/AuthContext", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../context/AuthContext")>()),
+  useOptionalAuth: () => auth,
+}));
+
 const KEYS_NONE = { items: [] };
 const ASSISTANT_OFF = { available: false };
 
@@ -50,6 +58,7 @@ function handbookBlocks(): { label: string; code: string }[] {
 describe("ConnectClientTile", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    auth = { mcpOAuth: true };
     mockListKeys.mockResolvedValue(KEYS_NONE);
     mockGetAssistant.mockResolvedValue(ASSISTANT_OFF);
     Object.assign(navigator, { clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } });
@@ -151,6 +160,42 @@ describe("ConnectClientTile", () => {
       if (snippet.id !== "stdio") expect(text).toContain(mcpUrl());
     }
     expect(within(screen.getByTestId("connect-client-tile")).getByLabelText("MCP URL")).toHaveTextContent(mcpUrl());
+  });
+
+  it.each([
+    ["false", { mcpOAuth: false }],
+    ["missing", {}],
+    ["outside an auth provider", null],
+  ])("has no URL-only tab and selects Cursor when mcpOAuth is %s", async (_name, value) => {
+    auth = value;
+    renderTile();
+    await screen.findByText("Connect an MCP client");
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Cursor", "GitHub Copilot", "Stdio bridge"]);
+    expect(screen.getByRole("tab", { name: "Cursor" })).toHaveAttribute("aria-selected", "true");
+    const cursor = MCP_CLIENT_SNIPPETS.find((s) => s.id === "cursor")!;
+    expect(screen.getByRole("tabpanel")).toHaveAttribute("id", "connect-client-panel-cursor");
+    expect(screen.getByRole("tabpanel").textContent).toBe(cursor.code.split(MCP_URL_PLACEHOLDER).join(mcpUrl()));
+  });
+
+  it("shows URL only as the first and active tab when mcpOAuth is true", async () => {
+    renderTile();
+    await screen.findByText("Connect an MCP client");
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(MCP_CLIENT_SNIPPETS.map((s) => s.label));
+    expect(screen.getByRole("tab", { name: "URL only" })).toHaveAttribute("aria-selected", "true");
+    const panel = screen.getByRole("tabpanel");
+    expect(panel).toHaveAttribute("id", "connect-client-panel-url");
+    expect(panel.textContent).toBe(`{\n  "mcpServers": {\n    "varroa": {\n      "url": "${mcpUrl()}"\n    }\n  }\n}`);
+    expect(panel.textContent).not.toContain("Authorization");
+  });
+
+  it("keeps the chosen tab and copies the MCP URL from the URL-only tab", async () => {
+    renderTile();
+    await screen.findByText("Connect an MCP client");
+    await userEvent.click(screen.getByRole("tab", { name: "Stdio bridge" }));
+    expect(screen.getByRole("tabpanel")).toHaveAttribute("id", "connect-client-panel-stdio");
+    await userEvent.click(screen.getByRole("tab", { name: "URL only" }));
+    await userEvent.click(screen.getByRole("button", { name: "Copy" }));
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(mcpUrl());
   });
 
   it("each snippet equals its block in connecting.md", () => {

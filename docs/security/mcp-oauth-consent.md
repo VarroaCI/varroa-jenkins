@@ -126,6 +126,10 @@ A user delete revokes each grant of that user, on each delete path: the dashboar
 `varroactl`, the MCP tool `delete_user`, and `kubectl delete`. An LDAP grant belongs to
 no `User` object, so it stays. A client delete revokes each grant of the client.
 
+When the identity provider disables a user, each grant of the user stays valid until it
+expires or you revoke it, as an API key does. Delete the `User` object to revoke the
+grants at once.
+
 When a revocation loses its write five times, the route answers 503 with
 `{"error":"temporarily_unavailable"}`, and the grant does not change. Send the request
 again. A user delete then also answers 503. A client delete keeps its tombstone, and a

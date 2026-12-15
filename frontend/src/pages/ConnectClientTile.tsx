@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { BFF_BASE, getMyAssistant, listApiKeys } from "../api/client";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
 import { Tabs, tabPanelProps } from "../components/Tabs";
+import { useOptionalAuth } from "../context/AuthContext";
 import { MCP_CLIENT_SNIPPETS, withMcpUrl } from "../lib/mcpClientSnippets";
 import styles from "./ConnectClientTile.module.css";
 
@@ -17,12 +18,17 @@ export function mcpUrl(): string {
 
 /**
  * Shows how to connect an MCP client to a user who has no API key and has not
- * turned on the assistant. The card never shows or holds a key.
+ * turned on the assistant. The card never shows or holds a key. The "URL only"
+ * block shows only when MCP OAuth is in effect.
  */
 export function ConnectClientTile() {
   const keys = useQuery({ queryKey: ["apikeys"], queryFn: listApiKeys });
   const assistant = useQuery({ queryKey: ["me-assistant"], queryFn: getMyAssistant, retry: false });
-  const [tab, setTab] = useState<string>(MCP_CLIENT_SNIPPETS[0].id);
+  const mcpOAuth = useOptionalAuth()?.mcpOAuth === true;
+  // The first tab, the active tab, and the shown snippet all come from this list.
+  const tabs = useMemo(() => MCP_CLIENT_SNIPPETS.filter((s) => s.id !== "url" || mcpOAuth), [mcpOAuth]);
+  // null selects the first tab of the list, also after the list changes.
+  const [tab, setTab] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const revertTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -40,7 +46,7 @@ export function ConnectClientTile() {
   }
 
   const url = mcpUrl();
-  const current = MCP_CLIENT_SNIPPETS.find((s) => s.id === tab) ?? MCP_CLIENT_SNIPPETS[0];
+  const current = tabs.find((s) => s.id === tab) ?? tabs[0];
 
   async function copy() {
     try {
@@ -72,7 +78,7 @@ export function ConnectClientTile() {
           Create an API key
         </Link>
         <Tabs
-          tabs={MCP_CLIENT_SNIPPETS.map(({ id, label }) => ({ id, label }))}
+          tabs={tabs.map(({ id, label }) => ({ id, label }))}
           activeTab={current.id}
           onSelect={setTab}
           idBase={PANEL_ID}
