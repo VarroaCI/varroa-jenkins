@@ -37,6 +37,30 @@ func (f *tenantAgentFixture) tenantSessionWithApproval(t *testing.T) (agent.Sess
 	return sess, approvalID.String()
 }
 
+// sessionWithApprovalAt stores a running team-a session that started at
+// startedAt, and waits on one pending approval. It returns the session and the
+// approval id.
+func (f *tenantAgentFixture) sessionWithApprovalAt(t *testing.T, startedAt time.Time) (agent.Session, string) {
+	t.Helper()
+	sess := f.newTenantSessionAt(t, "team-a", tenantAgentPrincipal, agent.StateRunning, startedAt)
+	approvalID, err := agent.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = f.mem.CreateApprovals(context.Background(), sess.ID, "", []agent.Approval{{
+		ID: approvalID, CallID: "call-1", Tool: "cancel_run", Arguments: json.RawMessage(`{"run":"r1"}`),
+		TargetKind: agent.TargetRun, TargetRef: "r1", State: agent.ApprovalPending,
+		ExpiresAt: time.Now().Add(time.Hour),
+	}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.mem.ClearLease(context.Background(), sess.ID, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	return sess, approvalID.String()
+}
+
 func TestTenantAgentSession_GetTenantReader(t *testing.T) {
 	f := newTenantAgentFixture(t)
 	sess := f.newTenantSession(t, agent.StateCompleted)

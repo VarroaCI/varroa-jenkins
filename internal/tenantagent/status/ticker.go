@@ -42,9 +42,9 @@ type Writer interface {
 	WriteStatus(ctx context.Context, ta *v1alpha1.TenantAgent, st v1alpha1.TenantAgentStatus) error
 }
 
-// Sessions reads the newest session of a principal.
+// Sessions reads the newest session of one TenantAgent object.
 type Sessions interface {
-	LastSession(ctx context.Context, principal string) (tenantstore.LastSession, bool, error)
+	LastSession(ctx context.Context, principal, agentUID string) (tenantstore.LastSession, bool, error)
 }
 
 // Spend reads one Tenant's total for one UTC day.
@@ -157,7 +157,7 @@ func (t *Ticker) statusOf(ctx context.Context, ta *v1alpha1.TenantAgent, v accep
 	}
 	st.Conditions = conds
 	st.SpendToday = spendToday
-	last, ok, err := t.Sessions.LastSession(ctx, accept.Principal(ta))
+	last, ok, err := t.Sessions.LastSession(ctx, accept.Principal(ta), string(ta.UID))
 	if err != nil {
 		return st, fmt.Errorf("read last session: %w", err)
 	}

@@ -65,7 +65,7 @@ func (w *fakeWriter) count() int {
 
 type fakeSessions struct{}
 
-func (fakeSessions) LastSession(context.Context, string) (tenantstore.LastSession, bool, error) {
+func (fakeSessions) LastSession(context.Context, string, string) (tenantstore.LastSession, bool, error) {
 	return tenantstore.LastSession{}, false, nil
 }
 
@@ -321,4 +321,37 @@ func testLive() *assistantconfig.Live {
 	}
 	cfg := provider.Config{Budgets: provider.Budgets{TenantDay: 1000000}}
 	return assistantconfig.NewLiveWith(&assistantconfig.Snapshot{Config: cfg, Registry: reg})
+}
+
+// recordingSessions records the principal and the object UID of each LastSession read.
+type recordingSessions struct {
+	mu        sync.Mutex
+	principal string
+	agentUID  string
+}
+
+func (r *recordingSessions) LastSession(_ context.Context, principal, agentUID string) (tenantstore.LastSession, bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.principal = principal
+	r.agentUID = agentUID
+	return tenantstore.LastSession{}, false, nil
+}
+
+// TestTicker_LastSessionNamesTheObjectUID proves that the status ticker reads
+// the last session by the TenantAgent object UID, not by the principal alone.
+func TestTicker_LastSessionNamesTheObjectUID(t *testing.T) {
+	now := testNow
+	src := baseSource()
+	out := &fakeWriter{}
+	rec := &recordingSessions{}
+	tk := baseTicker(src, &fakeRelay{reply: forgeapi.ReadReply{Status: forgeapi.Status{OK: true}}}, out, &now)
+	tk.Sessions = rec
+	if err := tk.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if rec.principal != "agent:team-a/obj/triage" || rec.agentUID != "uid-triage" {
+		t.Fatalf("LastSession read principal %q uid %q, want agent:team-a/obj/triage and uid-triage",
+			rec.principal, rec.agentUID)
+	}
 }

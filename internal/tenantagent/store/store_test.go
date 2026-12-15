@@ -104,11 +104,44 @@ func TestLookups_EmptyAnswers(t *testing.T) {
 	if _, ok, err := s.LivePlacement(ctx, "t"); err != nil || ok {
 		t.Fatalf("LivePlacement on an empty table ok=%v err=%v", ok, err)
 	}
-	if _, ok, err := s.LastSession(ctx, "agent:ns/t/x"); err != nil || ok {
+	if _, ok, err := s.LastSession(ctx, "agent:ns/t/x", "uid-x"); err != nil || ok {
 		t.Fatalf("LastSession on an empty table ok=%v err=%v", ok, err)
 	}
 	ids, err := s.ResumeCandidates(ctx, []string{"t"}, time.Now().Add(-time.Hour))
 	if err != nil || len(ids) != 0 {
 		t.Fatalf("ResumeCandidates on an empty table = %v, %v", ids, err)
+	}
+}
+
+func TestLastSession_ReadsOnlyTheSessionsOfTheObject(t *testing.T) {
+	pool := freshPool(t)
+	ctx := context.Background()
+	const principal = "agent:ns/t/x"
+	base := time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC)
+	newID := uuid.Must(uuid.NewV7())
+	oldID := uuid.Must(uuid.NewV7())
+	insert := func(id uuid.UUID, uid string, at time.Time) {
+		t.Helper()
+		_, err := pool.Exec(ctx, `
+			INSERT INTO varroa.agent_sessions (id, kind, principal, tenant, cluster, trigger, context,
+			  provider, model, key_source, data_sharing, instructions_sha, tenant_agent_generation,
+			  state, skip_reason, prompt_tokens, completion_tokens, steps, lease_owner,
+			  lease_expires_at, started_at, ended_at)
+			VALUES ($1, 'tenant_agent', $2, 't', 'core', 'run.failed', $3,
+			  'p', 'm', 'chart', 'logs', '', 1, 'completed', NULL, 1, 1, 1, NULL, NULL, $4, $4)`,
+			id, principal, `{"tenantagent":{"uid":"`+uid+`"}}`, at)
+		if err != nil {
+			t.Fatalf("insert session: %v", err)
+		}
+	}
+	insert(newID, "uid-new", base)
+	insert(oldID, "uid-old", base.Add(time.Hour))
+	s := New(pool, nil)
+	got, ok, err := s.LastSession(ctx, principal, "uid-new")
+	if err != nil || !ok || got.ID != newID {
+		t.Fatalf("LastSession uid-new = %+v, %v, %v; want the uid-new session", got, ok, err)
+	}
+	if _, ok, err := s.LastSession(ctx, principal, "uid-none"); err != nil || ok {
+		t.Fatalf("LastSession uid-none ok=%v err=%v; want no session", ok, err)
 	}
 }

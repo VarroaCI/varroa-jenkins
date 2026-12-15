@@ -212,10 +212,11 @@ func (p *Postgres) ListApprovals(ctx context.Context, q ApprovalQuery) (Approval
 		  AND ($4 = '' OR a.target_kind = $4)
 		  AND ($5 = '' OR a.target_ref = $5)
 		  AND (NOT $6::boolean OR (a.requested_at, a.id) < ($7::timestamptz, $8::uuid))
+		  AND ($9::timestamptz IS NULL OR s.started_at >= $9::timestamptz)
 		ORDER BY a.requested_at DESC, a.id DESC
-		LIMIT $9`,
+		LIMIT $10`,
 		q.Principal, uuidOrNil(q.SessionID), string(q.State), string(q.TargetKind), q.TargetRef,
-		hasCursor, cT, cID, limit+1,
+		hasCursor, cT, cID, timeOrNil(q.SessionsSince), limit+1,
 	)
 	if err != nil {
 		return ApprovalPage{}, fmt.Errorf("list approvals: %w", err)

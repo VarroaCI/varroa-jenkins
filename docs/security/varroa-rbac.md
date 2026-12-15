@@ -246,6 +246,7 @@ created before the end of the creation second of the new object. Such a run
 answers `404` on each run read and each run write. This covers the run page,
 the run lists, the job pages, search, the run stream, the badge, and the MCP
 tools. A binding with no scope covers every tenant, so it reads every run.
+The rule also applies to the Tenant agent sessions of the tenant and to their approvals. An assistant admin still reads every session.
 When no `Tenant` of the name exists, the other grants read the old runs.
 
 A `Tenant` that a member cluster places has no object on the core cluster.

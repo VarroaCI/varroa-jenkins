@@ -147,14 +147,14 @@ func utcDay(t time.Time) time.Time {
 }
 
 // tenantAgentPendingCount counts the pending approvals of the sessions of one
-// Tenant agent principal.
-func (s *Server) tenantAgentPendingCount(r *http.Request, principal string) (int, error) {
+// Tenant agent principal that started at or after since.
+func (s *Server) tenantAgentPendingCount(r *http.Request, principal string, since time.Time) (int, error) {
 	rt := s.deps.Assistant
 	if rt == nil {
 		return 0, nil
 	}
 	page, err := rt.Store.ListApprovals(r.Context(), store.ApprovalQuery{
-		Principal: principal, State: agent.ApprovalPending, Limit: 200,
+		Principal: principal, State: agent.ApprovalPending, SessionsSince: since, Limit: 200,
 	})
 	return len(page.Items), err
 }
@@ -178,7 +178,7 @@ func (s *Server) handleGetTenantAgent(w http.ResponseWriter, r *http.Request) {
 		s.writeJSONError(w, http.StatusNotFound, "no accepted Tenant agent")
 		return
 	}
-	pending, err := s.tenantAgentPendingCount(r, accept.Principal(ta))
+	pending, err := s.tenantAgentPendingCount(r, accept.Principal(ta), s.runReadFence(claims, tenant))
 	if err != nil {
 		s.assistantStoreError(w, err)
 		return
@@ -217,6 +217,8 @@ func (s *Server) handleListTenantAgentSessions(w http.ResponseWriter, r *http.Re
 		Tenant: tenant,
 		State:  agent.SessionState(q.Get("state")),
 		Cursor: q.Get("cursor"),
+		// The run fence keeps the sessions of an earlier Tenant object of the name out of the list.
+		Since: s.runReadFence(claims, tenant),
 	}
 	if raw := q.Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
