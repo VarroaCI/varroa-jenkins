@@ -19,6 +19,7 @@ Error:
         The value federated_label means that the request body sets the label varroa.dev/federated-from. The response is 400, and a repeat of the same body does not succeed.
         The value operator_unavailable means that no operator of the target cluster received the request. The response is 503, nothing changed, and a retry can succeed.
         The values wrong_browser, wrong_account, session_stale, no_user_object, and grant_limit are the refusals of an MCP OAuth consent request.
+        The value static_client is the refusal of a delete of a static MCP OAuth client.
   additionalProperties: false
 
 ApproveConflict:
@@ -254,6 +255,93 @@ OAuthDenial:
   properties:
     nonce:
       type: string
+  additionalProperties: false
+
+OAuthGrant:
+  type: object
+  description: >
+    An MCP OAuth grant. It holds no token and no token hash. expiresAt is the
+    absolute end of the grant. An unused grant also ends after the idle
+    lifetime of its refresh token.
+  required: [id, ownerKind, clientId, clientName, clientKind, verified, scope, createdAt, expiresAt]
+  properties:
+    id:
+      type: string
+    ownerKind:
+      type: string
+      enum: [user, ldap]
+    clientId:
+      type: string
+    clientName:
+      type: string
+    clientKind:
+      type: string
+      enum: [metadataDocument, dynamic, static]
+    verified:
+      type: boolean
+    scope:
+      type: string
+      description: Space-separated words of mcp:read, mcp:write, and offline_access.
+    createdAt:
+      type: string
+      format: date-time
+    lastUsedAt:
+      type: string
+      format: date-time
+      description: Absent while no token of the grant was used.
+    expiresAt:
+      type: string
+      format: date-time
+  additionalProperties: false
+
+OAuthGrantList:
+  type: object
+  required: [items]
+  properties:
+    items:
+      type: array
+      items:
+        $ref: '#/OAuthGrant'
+  additionalProperties: false
+
+OAuthClient:
+  type: object
+  description: An MCP OAuth client.
+  required: [key, id, name, kind, state, grantCount]
+  properties:
+    key:
+      type: string
+      description: The first 32 hex characters of the SHA-256 of the client ID.
+    id:
+      type: string
+    name:
+      type: string
+    kind:
+      type: string
+      enum: [metadataDocument, dynamic, static]
+    state:
+      type: string
+      enum: [active, pending, static]
+    createdAt:
+      type: string
+      format: date-time
+      description: Absent for a static client and a metadata document client.
+    lastUsedAt:
+      type: string
+      format: date-time
+    grantCount:
+      type: integer
+      description: The live grants of the client.
+  additionalProperties: false
+
+OAuthClientList:
+  type: object
+  required: [items]
+  properties:
+    items:
+      type: array
+      items:
+        $ref: '#/OAuthClient'
   additionalProperties: false
 
 OAuthDecisionResult:

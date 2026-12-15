@@ -1,5 +1,6 @@
-# oauth — the OAuth routes of the MCP endpoint: the protocol routes and the
-# consent request routes. With MCP OAuth off each route answers 404.
+# oauth — the OAuth routes of the MCP endpoint: the protocol routes, the
+# consent request routes, and the grant and client routes. With MCP OAuth off
+# each route answers 404.
 /api/v1/oauth/authorize:
   get:
     operationId: oauthAuthorize
@@ -388,6 +389,201 @@
         $ref: '../components/responses.yaml#/MethodNotAllowed'
       "409":
         description: The request expired, is not pending, or changed.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'
+
+/api/v1/me/oauth/grants:
+  get:
+    operationId: listMyOAuthGrants
+    tags: [oauth]
+    summary: Lists the live MCP OAuth grants of the caller.
+    description: >
+      A session or an API key of the caller. A grant of a User object belongs
+      to a caller that is not an ldap caller and whose present User object
+      carries the UID of the grant. An ldap grant belongs to an ldap session
+      or an ldap API key with the subject of the grant. A revoked grant is
+      not listed. No item holds a token or a token hash. With MCP OAuth off
+      the route answers 404.
+    responses:
+      "200":
+        description: The grants.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/OAuthGrantList'
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "403":
+        $ref: '../components/responses.yaml#/Forbidden'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "405":
+        $ref: '../components/responses.yaml#/MethodNotAllowed'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'
+
+/api/v1/me/oauth/grants/{id}:
+  delete:
+    operationId: revokeMyOAuthGrant
+    tags: [oauth]
+    summary: Revokes an MCP OAuth grant of the caller.
+    description: >
+      A grant that the caller does not own answers 404. Each replica drops
+      the access tokens of the grant. A revocation that loses its write five
+      times answers 503 and leaves the grant unchanged; send the request
+      again. With MCP OAuth off the route answers 404.
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The grant ID, 32 lowercase hex characters.
+        schema:
+          type: string
+          pattern: '^[0-9a-f]{32}$'
+    responses:
+      "204":
+        description: The grant is revoked.
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "403":
+        $ref: '../components/responses.yaml#/Forbidden'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "405":
+        $ref: '../components/responses.yaml#/MethodNotAllowed'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'
+
+/api/v1/users/{name}/oauth/grants:
+  get:
+    operationId: listUserOAuthGrants
+    tags: [oauth]
+    summary: Lists the live MCP OAuth grants of a user (admin).
+    description: >
+      A grant of a User object matches when its stored owner is the key owner
+      of the name, as for API keys (local:<name> for a local account beside
+      OIDC). An ldap grant matches when its stored owner is the bare name, in
+      each auth mode. The route answers 404 unless a live grant matches. With
+      MCP OAuth off the route answers 404.
+    parameters:
+      - $ref: '../components/parameters.yaml#/name'
+    responses:
+      "200":
+        description: The grants.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/OAuthGrantList'
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "403":
+        $ref: '../components/responses.yaml#/Forbidden'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "405":
+        $ref: '../components/responses.yaml#/MethodNotAllowed'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'
+
+/api/v1/users/{name}/oauth/grants/{id}:
+  delete:
+    operationId: revokeUserOAuthGrant
+    tags: [oauth]
+    summary: Revokes an MCP OAuth grant of a user (admin).
+    description: >
+      The grant must match the name, as for the list. The revocation has the
+      reason admin and names the administrator in its activity event. A
+      revocation that loses its write five times answers 503 and leaves the
+      grant unchanged. With MCP OAuth off the route answers 404.
+    parameters:
+      - $ref: '../components/parameters.yaml#/name'
+      - name: id
+        in: path
+        required: true
+        description: The grant ID, 32 lowercase hex characters.
+        schema:
+          type: string
+          pattern: '^[0-9a-f]{32}$'
+    responses:
+      "204":
+        description: The grant is revoked.
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "403":
+        $ref: '../components/responses.yaml#/Forbidden'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "405":
+        $ref: '../components/responses.yaml#/MethodNotAllowed'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'
+
+/api/v1/oauth/clients:
+  get:
+    operationId: listOAuthClients
+    tags: [oauth]
+    summary: Lists the MCP OAuth clients (admin).
+    description: >
+      The pending and the active dynamic clients, the static clients, and the
+      metadata document clients that live grants name. A deleted dynamic
+      client is not listed. With MCP OAuth off the route answers 404.
+    responses:
+      "200":
+        description: The clients.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/OAuthClientList'
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "403":
+        $ref: '../components/responses.yaml#/Forbidden'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "405":
+        $ref: '../components/responses.yaml#/MethodNotAllowed'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'
+
+/api/v1/oauth/clients/{key}:
+  delete:
+    operationId: deleteOAuthClient
+    tags: [oauth]
+    summary: Deletes an MCP OAuth client and revokes each of its grants (admin).
+    description: >
+      A dynamic client gets a tombstone, so no new grant and no token of it
+      works. A metadata document client has no record; its grants are
+      revoked. A static client answers 409 with the code static_client. A
+      revocation that loses its write five times answers 503; the tombstone
+      stays, and a repeat of the request revokes the rest. With MCP OAuth off
+      the route answers 404.
+    parameters:
+      - name: key
+        in: path
+        required: true
+        description: The first 32 hex characters of the SHA-256 of the client ID.
+        schema:
+          type: string
+          pattern: '^[0-9a-f]{32}$'
+    responses:
+      "204":
+        description: The client is deleted and its grants are revoked.
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "403":
+        $ref: '../components/responses.yaml#/Forbidden'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "405":
+        $ref: '../components/responses.yaml#/MethodNotAllowed'
+      "409":
+        description: >
+          A static client. The body is {"error":"remove the client from
+          auth.mcp.oauth.staticClients","code":"static_client"}.
         content:
           application/json:
             schema:

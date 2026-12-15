@@ -94,6 +94,11 @@
     operationId: deleteUser
     tags: [users]
     summary: Deletes a user and deprovisions their access (admin).
+    description: >
+      The delete revokes the MCP OAuth grants of the User object first, then
+      strips its bindings, revokes its API keys, and deletes the object only
+      while it holds the UID and the resourceVersion that the delete read.
+      Each step can run again, so a repeat of a failed delete completes it.
     parameters:
       - $ref: '../components/parameters.yaml#/name'
     responses:
@@ -107,6 +112,24 @@
         $ref: '../components/responses.yaml#/Forbidden'
       "404":
         $ref: '../components/responses.yaml#/NotFound'
+      "409":
+        description: >
+          Another User object of the same name took the place of the object
+          that the delete read, or the object changed in each delete attempt.
+          The grants and the keys of the read object are revoked.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
+      "503":
+        description: >
+          A revocation of an OAuth grant lost its write five times. Nothing
+          else changed. Send the request again. The body is
+          {"error":"temporarily_unavailable"}.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
 
 /api/v1/users/{name}/password:
   put:

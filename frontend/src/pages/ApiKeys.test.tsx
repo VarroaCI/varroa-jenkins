@@ -14,6 +14,8 @@ vi.mock("../api/client", () => ({
   listApiKeys: (...args: unknown[]) => mockList(...args),
   revokeApiKey: (...args: unknown[]) => mockRevoke(...args),
   rotateApiKey: (...args: unknown[]) => mockRotate(...args),
+  listMyOAuthGrants: vi.fn(),
+  revokeMyOAuthGrant: vi.fn(),
 }));
 
 const toastSpy = vi.fn();

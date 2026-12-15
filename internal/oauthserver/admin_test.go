@@ -48,6 +48,8 @@ func adminPending() store.VarroaRequest {
 func TestAdmin(t *testing.T) {
 	t.Run("requests", adminRequests)
 	t.Run("callback", adminCallback)
+	t.Run("revoke", adminRevoke)
+	t.Run("clients", adminClients)
 }
 
 func adminRequests(t *testing.T) {

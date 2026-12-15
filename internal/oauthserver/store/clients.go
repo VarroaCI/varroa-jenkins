@@ -176,3 +176,85 @@ func (s *Store) Touch(ctx context.Context, id string, now time.Time) {
 	}
 	_, _ = s.update(ctx, s.clients, clientKey(id), value, rev)
 }
+
+// ErrStaticClient is the answer of a delete of a static client. A static
+// client leaves only through the chart value auth.mcp.oauth.staticClients.
+var ErrStaticClient = errors.New("oauth store: static client")
+
+// pendingDeleteRounds is the most deletes of one pending record.
+const pendingDeleteRounds = 3
+
+// ListPending gives each pending client record. A failed scan gives no list.
+func (s *Store) ListPending(ctx context.Context) ([]ClientRecord, error) {
+	return s.listClients(ctx, s.pending)
+}
+
+// ListActive gives each active client record. A tombstone is in the list
+// with Deleted true. A failed scan gives no list.
+func (s *Store) ListActive(ctx context.Context) ([]ClientRecord, error) {
+	return s.listClients(ctx, s.clients)
+}
+
+// listClients scans the client records of one bucket. A record that does not
+// decode is left out and logged at level Warn.
+func (s *Store) listClients(ctx context.Context, b *bucket) ([]ClientRecord, error) {
+	entries, err := b.kv.EntriesMatching(ctx, "client.*")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ClientRecord, 0, len(entries))
+	for _, e := range entries {
+		var rec ClientRecord
+		if err := json.Unmarshal(e.Value, &rec); err != nil {
+			s.log.Warn("oauth store skipped a client that does not decode", "bucket", b.name, "key", e.Key, "error", err)
+			continue
+		}
+		out = append(out, rec)
+	}
+	return out, nil
+}
+
+// ListGrants gives each grant of the grants bucket with its key and its
+// revision. A failed scan gives no list, so no caller counts or revokes from
+// a partial scan.
+func (s *Store) ListGrants(ctx context.Context) ([]StoredGrant, error) {
+	entries, err := s.grants.kv.EntriesMatching(ctx, "grant.>")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]StoredGrant, 0, len(entries))
+	for _, e := range entries {
+		var rec GrantRecord
+		if err := json.Unmarshal(e.Value, &rec); err != nil {
+			s.log.Warn("oauth store skipped a grant that does not decode", "key", e.Key, "error", err)
+			continue
+		}
+		out = append(out, StoredGrant{Key: e.Key, Revision: e.Revision, Record: rec})
+	}
+	return out, nil
+}
+
+// DeletePending deletes the pending record of a dynamic client at the
+// revision of a leader read. A missing record gives nil. A delete that loses
+// reads again, in pendingDeleteRounds rounds at most, and then gives
+// ErrConflict.
+func (s *Store) DeletePending(ctx context.Context, id string) error {
+	key := clientKey(id)
+	for range pendingDeleteRounds {
+		_, rev, err := s.pending.kv.EntryFromLeader(ctx, key)
+		if err != nil {
+			return err
+		}
+		if rev == 0 {
+			return nil
+		}
+		err = s.pending.kv.DeleteContext(ctx, key, rev)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, bus.ErrKVRevisionMismatch) {
+			return err
+		}
+	}
+	return ErrConflict
+}

@@ -16,6 +16,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	"github.com/varroaci/varroa-jenkins/internal/auth/identity"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
+	"github.com/varroaci/varroa-jenkins/internal/oauthserver/store"
 )
 
 // ErrNotLocalAccount is returned by UpdateLocalUser when the stored User is
@@ -315,12 +316,19 @@ func (s *Server) HandleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := DeleteUser(r.Context(), s.deps.Store, s.deps.KeyVerifier, s.deps.OperatorNamespace, name, s.deps.IdentityConfig.Mode); err != nil {
-		if errors.Is(err, ErrUserNotFound) {
+	// A nil OAuthAdmin converts to a nil revoker while OAuth is off.
+	revoker := OAuthUserRevoker(s.deps.OAuthAdmin)
+	if err := DeleteUser(r.Context(), s.deps.Store, s.deps.KeyVerifier, revoker, s.deps.OperatorNamespace, name, s.deps.IdentityConfig.Mode, ActorFrom(claims)); err != nil {
+		switch {
+		case errors.Is(err, ErrUserNotFound):
 			s.writeJSONError(w, http.StatusNotFound, "user not found")
-			return
+		case errors.Is(err, ErrUserChanged):
+			s.writeJSONError(w, http.StatusConflict, ErrUserChanged.Error())
+		case errors.Is(err, store.ErrRevokeConflict):
+			s.writeJSONError(w, http.StatusServiceUnavailable, "temporarily_unavailable")
+		default:
+			s.writeJSONError(w, http.StatusInternalServerError, err.Error())
 		}
-		s.writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 

@@ -1,8 +1,9 @@
 # OAuth consent and connected apps
 
 An MCP client that signs in with OAuth sends the user to the consent page of the
-dashboard. The user allows or denies the client there. The setup and the protocol are
-in [OAuth for MCP clients](mcp-oauth.md).
+dashboard. The user allows or denies the client there. Later the user manages the grant
+under "Connected apps" on the API keys page. The setup and the protocol are in
+[OAuth for MCP clients](mcp-oauth.md).
 
 ## Sign-in on the consent page
 
@@ -85,3 +86,55 @@ Approval follows the rule of API key creation.
   expires or is revoked. An LDAP API key follows the same rule.
 - In `ldap` mode, a local session from before the mode change gets 401.
 - An account with 50 live grants gets 409 with the code `grant_limit`.
+
+## Grants and clients
+
+| Method and path | Use |
+|---|---|
+| `GET /api/v1/me/oauth/grants` | lists your live grants |
+| `DELETE /api/v1/me/oauth/grants/<grant ID>` | revokes one of your grants |
+| `GET /api/v1/users/<name>/oauth/grants` | lists the live grants of a user (administrator) |
+| `DELETE /api/v1/users/<name>/oauth/grants/<grant ID>` | revokes a grant of a user (administrator) |
+| `GET /api/v1/oauth/clients` | lists the clients (administrator) |
+| `DELETE /api/v1/oauth/clients/<key>` | deletes a client and revokes its grants (administrator) |
+
+With OAuth off, each route answers 404.
+
+A grant list holds no token and no token hash. A session or an API key reads the
+grants of its own user. An LDAP session and an LDAP API key read the LDAP grants of
+their user name. For an administrator, `<name>` selects grants as it selects API keys:
+the grants of `local:<name>` for a local account beside OIDC, and the LDAP grants of the
+bare name in each auth mode. For an IdP user, name the preferred username, in each auth mode. When a local account and an IdP user have the same name, the list holds the grants of both. The client
+key is the first 32 hex characters of the SHA-256 of the client ID.
+
+A client delete depends on the kind of client:
+
+- A dynamic client gets a tombstone. Each token of the client stops, and the client
+  gets no new grant.
+- A client with a client ID metadata document loses its grants. Varroa stores no
+  record of it.
+- A static client answers 409 with the code `static_client`. Remove the client from
+  `auth.mcp.oauth.staticClients`.
+
+## Revocation
+
+Each BFF replica gets each revocation at once on the NATS subject
+`bff.oauth.revoked`. A replica that misses the message refuses the token after 60
+seconds at most.
+
+A user delete revokes each grant of that user, on each delete path: the dashboard,
+`varroactl`, the MCP tool `delete_user`, and `kubectl delete`. An LDAP grant belongs to
+no `User` object, so it stays. A client delete revokes each grant of the client.
+
+When a revocation loses its write five times, the route answers 503 with
+`{"error":"temporarily_unavailable"}`, and the grant does not change. Send the request
+again. A user delete then also answers 503. A client delete keeps its tombstone, and a
+repeat of the request revokes the other grants.
+
+## Events
+
+The activity feed shows `oauth.grant.created` when a user connects an app, and
+`oauth.grant.revoked` when a grant ends. A revoked event names the account that revoked
+the grant. When Varroa revoked it, for example after a reuse or a user delete, the event
+names Varroa. The reason of the event is `user`, `admin`, `client`, `reuse`,
+`code-reuse`, `user-deleted`, or `client-deleted`.

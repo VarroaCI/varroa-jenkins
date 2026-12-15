@@ -1046,6 +1046,87 @@ func (e OAuthApprovalScope) Valid() bool {
 	}
 }
 
+// Defines values for OAuthClientKind.
+const (
+	OAuthClientKindDynamic          OAuthClientKind = "dynamic"
+	OAuthClientKindMetadataDocument OAuthClientKind = "metadataDocument"
+	OAuthClientKindStatic           OAuthClientKind = "static"
+)
+
+// Valid indicates whether the value is a known member of the OAuthClientKind enum.
+func (e OAuthClientKind) Valid() bool {
+	switch e {
+	case OAuthClientKindDynamic:
+		return true
+	case OAuthClientKindMetadataDocument:
+		return true
+	case OAuthClientKindStatic:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OAuthClientState.
+const (
+	OAuthClientStateActive  OAuthClientState = "active"
+	OAuthClientStatePending OAuthClientState = "pending"
+	OAuthClientStateStatic  OAuthClientState = "static"
+)
+
+// Valid indicates whether the value is a known member of the OAuthClientState enum.
+func (e OAuthClientState) Valid() bool {
+	switch e {
+	case OAuthClientStateActive:
+		return true
+	case OAuthClientStatePending:
+		return true
+	case OAuthClientStateStatic:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OAuthGrantClientKind.
+const (
+	OAuthGrantClientKindDynamic          OAuthGrantClientKind = "dynamic"
+	OAuthGrantClientKindMetadataDocument OAuthGrantClientKind = "metadataDocument"
+	OAuthGrantClientKindStatic           OAuthGrantClientKind = "static"
+)
+
+// Valid indicates whether the value is a known member of the OAuthGrantClientKind enum.
+func (e OAuthGrantClientKind) Valid() bool {
+	switch e {
+	case OAuthGrantClientKindDynamic:
+		return true
+	case OAuthGrantClientKindMetadataDocument:
+		return true
+	case OAuthGrantClientKindStatic:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OAuthGrantOwnerKind.
+const (
+	OAuthGrantOwnerKindLdap OAuthGrantOwnerKind = "ldap"
+	OAuthGrantOwnerKindUser OAuthGrantOwnerKind = "user"
+)
+
+// Valid indicates whether the value is a known member of the OAuthGrantOwnerKind enum.
+func (e OAuthGrantOwnerKind) Valid() bool {
+	switch e {
+	case OAuthGrantOwnerKindLdap:
+		return true
+	case OAuthGrantOwnerKindUser:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for OAuthRequestCeiling.
 const (
 	OAuthRequestCeilingMcpRead  OAuthRequestCeiling = "mcp:read"
@@ -1096,19 +1177,19 @@ func (e OAuthRequestState) Valid() bool {
 
 // Defines values for OAuthRequestClientKind.
 const (
-	Dynamic          OAuthRequestClientKind = "dynamic"
-	MetadataDocument OAuthRequestClientKind = "metadataDocument"
-	Static           OAuthRequestClientKind = "static"
+	OAuthRequestClientKindDynamic          OAuthRequestClientKind = "dynamic"
+	OAuthRequestClientKindMetadataDocument OAuthRequestClientKind = "metadataDocument"
+	OAuthRequestClientKindStatic           OAuthRequestClientKind = "static"
 )
 
 // Valid indicates whether the value is a known member of the OAuthRequestClientKind enum.
 func (e OAuthRequestClientKind) Valid() bool {
 	switch e {
-	case Dynamic:
+	case OAuthRequestClientKindDynamic:
 		return true
-	case MetadataDocument:
+	case OAuthRequestClientKindMetadataDocument:
 		return true
-	case Static:
+	case OAuthRequestClientKindStatic:
 		return true
 	default:
 		return false
@@ -4123,7 +4204,7 @@ type DeployableNamespaces struct {
 
 // Error defines model for Error.
 type Error struct {
-	// Code Stable machine-readable reason, present only where a client branches on it. The value record_store_unreachable means the record store did not answer; the response is 503 and a retry can succeed. The value federated_copy means that the object is a federated copy. The response is 409, and a retry does not succeed. The value federated_label means that the request body sets the label varroa.dev/federated-from. The response is 400, and a repeat of the same body does not succeed. The value operator_unavailable means that no operator of the target cluster received the request. The response is 503, nothing changed, and a retry can succeed. The values wrong_browser, wrong_account, session_stale, no_user_object, and grant_limit are the refusals of an MCP OAuth consent request.
+	// Code Stable machine-readable reason, present only where a client branches on it. The value record_store_unreachable means the record store did not answer; the response is 503 and a retry can succeed. The value federated_copy means that the object is a federated copy. The response is 409, and a retry does not succeed. The value federated_label means that the request body sets the label varroa.dev/federated-from. The response is 400, and a repeat of the same body does not succeed. The value operator_unavailable means that no operator of the target cluster received the request. The response is 503, nothing changed, and a retry can succeed. The values wrong_browser, wrong_account, session_stale, no_user_object, and grant_limit are the refusals of an MCP OAuth consent request. The value static_client is the refusal of a delete of a static MCP OAuth client.
 	Code *string `json:"code,omitempty"`
 
 	// Error Human-readable error message.
@@ -4469,6 +4550,34 @@ type OAuthApproval struct {
 // OAuthApprovalScope defines model for OAuthApproval.Scope.
 type OAuthApprovalScope string
 
+// OAuthClient An MCP OAuth client.
+type OAuthClient struct {
+	// CreatedAt Absent for a static client and a metadata document client.
+	CreatedAt *time.Time `json:"createdAt,omitempty"`
+
+	// GrantCount The live grants of the client.
+	GrantCount int    `json:"grantCount"`
+	Id         string `json:"id"`
+
+	// Key The first 32 hex characters of the SHA-256 of the client ID.
+	Key        string           `json:"key"`
+	Kind       OAuthClientKind  `json:"kind"`
+	LastUsedAt *time.Time       `json:"lastUsedAt,omitempty"`
+	Name       string           `json:"name"`
+	State      OAuthClientState `json:"state"`
+}
+
+// OAuthClientKind defines model for OAuthClient.Kind.
+type OAuthClientKind string
+
+// OAuthClientState defines model for OAuthClient.State.
+type OAuthClientState string
+
+// OAuthClientList defines model for OAuthClientList.
+type OAuthClientList struct {
+	Items []OAuthClient `json:"items"`
+}
+
 // OAuthDecisionResult The answer of an approve or a deny.
 type OAuthDecisionResult struct {
 	// Next The callback route /api/v1/oauth/authorize/<request id>.
@@ -4478,6 +4587,35 @@ type OAuthDecisionResult struct {
 // OAuthDenial The denial of a consent request.
 type OAuthDenial struct {
 	Nonce string `json:"nonce"`
+}
+
+// OAuthGrant An MCP OAuth grant. It holds no token and no token hash. expiresAt is the absolute end of the grant. An unused grant also ends after the idle lifetime of its refresh token.
+type OAuthGrant struct {
+	ClientId   string               `json:"clientId"`
+	ClientKind OAuthGrantClientKind `json:"clientKind"`
+	ClientName string               `json:"clientName"`
+	CreatedAt  time.Time            `json:"createdAt"`
+	ExpiresAt  time.Time            `json:"expiresAt"`
+	Id         string               `json:"id"`
+
+	// LastUsedAt Absent while no token of the grant was used.
+	LastUsedAt *time.Time          `json:"lastUsedAt,omitempty"`
+	OwnerKind  OAuthGrantOwnerKind `json:"ownerKind"`
+
+	// Scope Space-separated words of mcp:read, mcp:write, and offline_access.
+	Scope    string `json:"scope"`
+	Verified bool   `json:"verified"`
+}
+
+// OAuthGrantClientKind defines model for OAuthGrant.ClientKind.
+type OAuthGrantClientKind string
+
+// OAuthGrantOwnerKind defines model for OAuthGrant.OwnerKind.
+type OAuthGrantOwnerKind string
+
+// OAuthGrantList defines model for OAuthGrantList.
+type OAuthGrantList struct {
+	Items []OAuthGrant `json:"items"`
 }
 
 // OAuthRequest A consent request of an MCP OAuth sign-in, from the snapshot that the authorize route stored.
@@ -11231,6 +11369,20 @@ type ClientInterface interface {
 	// Corresponds with PUT /api/v1/me/assistant/key (the `PutMyAssistantKey` operationId).
 	PutMyAssistantKey(ctx context.Context, body PutMyAssistantKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListMyOAuthGrants Lists the live MCP OAuth grants of the caller.
+	//
+	// A session or an API key of the caller. A grant of a User object belongs to a caller that is not an ldap caller and whose present User object carries the UID of the grant. An ldap grant belongs to an ldap session or an ldap API key with the subject of the grant. A revoked grant is not listed. No item holds a token or a token hash. With MCP OAuth off the route answers 404.
+	//
+	// Corresponds with GET /api/v1/me/oauth/grants (the `ListMyOAuthGrants` operationId).
+	ListMyOAuthGrants(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RevokeMyOAuthGrant Revokes an MCP OAuth grant of the caller.
+	//
+	// A grant that the caller does not own answers 404. Each replica drops the access tokens of the grant. A revocation that loses its write five times answers 503 and leaves the grant unchanged; send the request again. With MCP OAuth off the route answers 404.
+	//
+	// Corresponds with DELETE /api/v1/me/oauth/grants/{id} (the `RevokeMyOAuthGrant` operationId).
+	RevokeMyOAuthGrant(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ChangeMyPasswordWithBody Changes the current user's password (local auth only).
 	//
 	// Takes any type of body and a specified content type.
@@ -11267,6 +11419,20 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /api/v1/me/preferences (the `UpdateMyPreferences` operationId).
 	UpdateMyPreferences(ctx context.Context, body UpdateMyPreferencesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListOAuthClients Lists the MCP OAuth clients (admin).
+	//
+	// The pending and the active dynamic clients, the static clients, and the metadata document clients that live grants name. A deleted dynamic client is not listed. With MCP OAuth off the route answers 404.
+	//
+	// Corresponds with GET /api/v1/oauth/clients (the `ListOAuthClients` operationId).
+	ListOAuthClients(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteOAuthClient Deletes an MCP OAuth client and revokes each of its grants (admin).
+	//
+	// A dynamic client gets a tombstone, so no new grant and no token of it works. A metadata document client has no record; its grants are revoked. A static client answers 409 with the code static_client. A revocation that loses its write five times answers 503; the tombstone stays, and a repeat of the request revokes the rest. With MCP OAuth off the route answers 404.
+	//
+	// Corresponds with DELETE /api/v1/oauth/clients/{key} (the `DeleteOAuthClient` operationId).
+	DeleteOAuthClient(ctx context.Context, key string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetOAuthRequest Reads a consent request of an MCP OAuth sign-in.
 	//
@@ -11993,6 +12159,8 @@ type ClientInterface interface {
 
 	// DeleteUser Deletes a user and deprovisions their access (admin).
 	//
+	// The delete revokes the MCP OAuth grants of the User object first, then strips its bindings, revokes its API keys, and deletes the object only while it holds the UID and the resourceVersion that the delete read. Each step can run again, so a repeat of a failed delete completes it.
+	//
 	// Corresponds with DELETE /api/v1/users/{name} (the `DeleteUser` operationId).
 	DeleteUser(ctx context.Context, name Name, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -12019,6 +12187,20 @@ type ClientInterface interface {
 	//
 	// Corresponds with DELETE /api/v1/users/{name}/apikeys/{prefix} (the `RevokeUserApiKey` operationId).
 	RevokeUserApiKey(ctx context.Context, name Name, prefix Prefix, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListUserOAuthGrants Lists the live MCP OAuth grants of a user (admin).
+	//
+	// A grant of a User object matches when its stored owner is the key owner of the name, as for API keys (local:<name> for a local account beside OIDC). An ldap grant matches when its stored owner is the bare name, in each auth mode. The route answers 404 unless a live grant matches. With MCP OAuth off the route answers 404.
+	//
+	// Corresponds with GET /api/v1/users/{name}/oauth/grants (the `ListUserOAuthGrants` operationId).
+	ListUserOAuthGrants(ctx context.Context, name Name, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RevokeUserOAuthGrant Revokes an MCP OAuth grant of a user (admin).
+	//
+	// The grant must match the name, as for the list. The revocation has the reason admin and names the administrator in its activity event. A revocation that loses its write five times answers 503 and leaves the grant unchanged. With MCP OAuth off the route answers 404.
+	//
+	// Corresponds with DELETE /api/v1/users/{name}/oauth/grants/{id} (the `RevokeUserOAuthGrant` operationId).
+	RevokeUserOAuthGrant(ctx context.Context, name Name, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SetUserPasswordWithBody Sets a user's password (admin, local auth only).
 	//
@@ -14901,6 +15083,40 @@ func (c *Client) PutMyAssistantKey(ctx context.Context, body PutMyAssistantKeyJS
 	return c.Client.Do(req)
 }
 
+// ListMyOAuthGrants Lists the live MCP OAuth grants of the caller.
+//
+// A session or an API key of the caller. A grant of a User object belongs to a caller that is not an ldap caller and whose present User object carries the UID of the grant. An ldap grant belongs to an ldap session or an ldap API key with the subject of the grant. A revoked grant is not listed. No item holds a token or a token hash. With MCP OAuth off the route answers 404.
+//
+// Corresponds with GET /api/v1/me/oauth/grants (the `ListMyOAuthGrants` operationId).
+func (c *Client) ListMyOAuthGrants(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListMyOAuthGrantsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RevokeMyOAuthGrant Revokes an MCP OAuth grant of the caller.
+//
+// A grant that the caller does not own answers 404. Each replica drops the access tokens of the grant. A revocation that loses its write five times answers 503 and leaves the grant unchanged; send the request again. With MCP OAuth off the route answers 404.
+//
+// Corresponds with DELETE /api/v1/me/oauth/grants/{id} (the `RevokeMyOAuthGrant` operationId).
+func (c *Client) RevokeMyOAuthGrant(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRevokeMyOAuthGrantRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ChangeMyPasswordWithBody Changes the current user's password (local auth only).
 //
 // Takes any type of body and a specified content type.
@@ -14978,6 +15194,40 @@ func (c *Client) UpdateMyPreferencesWithBody(ctx context.Context, contentType st
 // Corresponds with PUT /api/v1/me/preferences (the `UpdateMyPreferences` operationId).
 func (c *Client) UpdateMyPreferences(ctx context.Context, body UpdateMyPreferencesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateMyPreferencesRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListOAuthClients Lists the MCP OAuth clients (admin).
+//
+// The pending and the active dynamic clients, the static clients, and the metadata document clients that live grants name. A deleted dynamic client is not listed. With MCP OAuth off the route answers 404.
+//
+// Corresponds with GET /api/v1/oauth/clients (the `ListOAuthClients` operationId).
+func (c *Client) ListOAuthClients(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListOAuthClientsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteOAuthClient Deletes an MCP OAuth client and revokes each of its grants (admin).
+//
+// A dynamic client gets a tombstone, so no new grant and no token of it works. A metadata document client has no record; its grants are revoked. A static client answers 409 with the code static_client. A revocation that loses its write five times answers 503; the tombstone stays, and a repeat of the request revokes the rest. With MCP OAuth off the route answers 404.
+//
+// Corresponds with DELETE /api/v1/oauth/clients/{key} (the `DeleteOAuthClient` operationId).
+func (c *Client) DeleteOAuthClient(ctx context.Context, key string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteOAuthClientRequest(c.Server, key)
 	if err != nil {
 		return nil, err
 	}
@@ -16685,6 +16935,8 @@ func (c *Client) CreateUser(ctx context.Context, body CreateUserJSONRequestBody,
 
 // DeleteUser Deletes a user and deprovisions their access (admin).
 //
+// The delete revokes the MCP OAuth grants of the User object first, then strips its bindings, revokes its API keys, and deletes the object only while it holds the UID and the resourceVersion that the delete read. Each step can run again, so a repeat of a failed delete completes it.
+//
 // Corresponds with DELETE /api/v1/users/{name} (the `DeleteUser` operationId).
 func (c *Client) DeleteUser(ctx context.Context, name Name, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewDeleteUserRequest(c.Server, name)
@@ -16752,6 +17004,40 @@ func (c *Client) ListUserApiKeys(ctx context.Context, name Name, reqEditors ...R
 // Corresponds with DELETE /api/v1/users/{name}/apikeys/{prefix} (the `RevokeUserApiKey` operationId).
 func (c *Client) RevokeUserApiKey(ctx context.Context, name Name, prefix Prefix, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRevokeUserApiKeyRequest(c.Server, name, prefix)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListUserOAuthGrants Lists the live MCP OAuth grants of a user (admin).
+//
+// A grant of a User object matches when its stored owner is the key owner of the name, as for API keys (local:<name> for a local account beside OIDC). An ldap grant matches when its stored owner is the bare name, in each auth mode. The route answers 404 unless a live grant matches. With MCP OAuth off the route answers 404.
+//
+// Corresponds with GET /api/v1/users/{name}/oauth/grants (the `ListUserOAuthGrants` operationId).
+func (c *Client) ListUserOAuthGrants(ctx context.Context, name Name, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListUserOAuthGrantsRequest(c.Server, name)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RevokeUserOAuthGrant Revokes an MCP OAuth grant of a user (admin).
+//
+// The grant must match the name, as for the list. The revocation has the reason admin and names the administrator in its activity event. A revocation that loses its write five times answers 503 and leaves the grant unchanged. With MCP OAuth off the route answers 404.
+//
+// Corresponds with DELETE /api/v1/users/{name}/oauth/grants/{id} (the `RevokeUserOAuthGrant` operationId).
+func (c *Client) RevokeUserOAuthGrant(ctx context.Context, name Name, id string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRevokeUserOAuthGrantRequest(c.Server, name, id)
 	if err != nil {
 		return nil, err
 	}
@@ -23141,6 +23427,67 @@ func NewPutMyAssistantKeyRequestWithBody(server string, contentType string, body
 	return req, nil
 }
 
+// NewListMyOAuthGrantsRequest constructs an http.Request for the ListMyOAuthGrants method
+func NewListMyOAuthGrantsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/v1/me/oauth/grants"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRevokeMyOAuthGrantRequest constructs an http.Request for the RevokeMyOAuthGrant method
+func NewRevokeMyOAuthGrantRequest(server string, id string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/v1/me/oauth/grants/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewChangeMyPasswordRequest calls the generic ChangeMyPassword builder with application/json body
 func NewChangeMyPasswordRequest(server string, body ChangeMyPasswordJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -23244,6 +23591,67 @@ func NewUpdateMyPreferencesRequestWithBody(server string, contentType string, bo
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewListOAuthClientsRequest constructs an http.Request for the ListOAuthClients method
+func NewListOAuthClientsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/v1/oauth/clients"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewDeleteOAuthClientRequest constructs an http.Request for the DeleteOAuthClient method
+func NewDeleteOAuthClientRequest(server string, key string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "key", key, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/v1/oauth/clients/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	return req, nil
 }
@@ -26784,6 +27192,81 @@ func NewRevokeUserApiKeyRequest(server string, name Name, prefix Prefix) (*http.
 	return req, nil
 }
 
+// NewListUserOAuthGrantsRequest constructs an http.Request for the ListUserOAuthGrants method
+func NewListUserOAuthGrantsRequest(server string, name Name) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/v1/users/" + pathParam0 + "/oauth/grants"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRevokeUserOAuthGrantRequest constructs an http.Request for the RevokeUserOAuthGrant method
+func NewRevokeUserOAuthGrantRequest(server string, name Name, id string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/v1/users/" + pathParam0 + "/oauth/grants/" + pathParam1
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewSetUserPasswordRequest calls the generic SetUserPassword builder with application/json body
 func NewSetUserPasswordRequest(server string, name Name, body SetUserPasswordJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -28345,6 +28828,24 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PUT /api/v1/me/assistant/key (the `PutMyAssistantKey` operationId).
 	PutMyAssistantKeyWithResponse(ctx context.Context, body PutMyAssistantKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*PutMyAssistantKeyResponse, error)
 
+	// ListMyOAuthGrantsWithResponse Lists the live MCP OAuth grants of the caller.
+	//
+	// A session or an API key of the caller. A grant of a User object belongs to a caller that is not an ldap caller and whose present User object carries the UID of the grant. An ldap grant belongs to an ldap session or an ldap API key with the subject of the grant. A revoked grant is not listed. No item holds a token or a token hash. With MCP OAuth off the route answers 404.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /api/v1/me/oauth/grants (the `ListMyOAuthGrants` operationId).
+	ListMyOAuthGrantsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListMyOAuthGrantsResponse, error)
+
+	// RevokeMyOAuthGrantWithResponse Revokes an MCP OAuth grant of the caller.
+	//
+	// A grant that the caller does not own answers 404. Each replica drops the access tokens of the grant. A revocation that loses its write five times answers 503 and leaves the grant unchanged; send the request again. With MCP OAuth off the route answers 404.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /api/v1/me/oauth/grants/{id} (the `RevokeMyOAuthGrant` operationId).
+	RevokeMyOAuthGrantWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*RevokeMyOAuthGrantResponse, error)
+
 	// ChangeMyPasswordWithBodyWithResponse Changes the current user's password (local auth only).
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -28383,6 +28884,24 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PUT /api/v1/me/preferences (the `UpdateMyPreferences` operationId).
 	UpdateMyPreferencesWithResponse(ctx context.Context, body UpdateMyPreferencesJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateMyPreferencesResponse, error)
+
+	// ListOAuthClientsWithResponse Lists the MCP OAuth clients (admin).
+	//
+	// The pending and the active dynamic clients, the static clients, and the metadata document clients that live grants name. A deleted dynamic client is not listed. With MCP OAuth off the route answers 404.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /api/v1/oauth/clients (the `ListOAuthClients` operationId).
+	ListOAuthClientsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListOAuthClientsResponse, error)
+
+	// DeleteOAuthClientWithResponse Deletes an MCP OAuth client and revokes each of its grants (admin).
+	//
+	// A dynamic client gets a tombstone, so no new grant and no token of it works. A metadata document client has no record; its grants are revoked. A static client answers 409 with the code static_client. A revocation that loses its write five times answers 503; the tombstone stays, and a repeat of the request revokes the rest. With MCP OAuth off the route answers 404.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /api/v1/oauth/clients/{key} (the `DeleteOAuthClient` operationId).
+	DeleteOAuthClientWithResponse(ctx context.Context, key string, reqEditors ...RequestEditorFn) (*DeleteOAuthClientResponse, error)
 
 	// GetOAuthRequestWithResponse Reads a consent request of an MCP OAuth sign-in.
 	//
@@ -29213,6 +29732,8 @@ type ClientWithResponsesInterface interface {
 
 	// DeleteUserWithResponse Deletes a user and deprovisions their access (admin).
 	//
+	// The delete revokes the MCP OAuth grants of the User object first, then strips its bindings, revokes its API keys, and deletes the object only while it holds the UID and the resourceVersion that the delete read. Each step can run again, so a repeat of a failed delete completes it.
+	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with DELETE /api/v1/users/{name} (the `DeleteUser` operationId).
@@ -29245,6 +29766,24 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with DELETE /api/v1/users/{name}/apikeys/{prefix} (the `RevokeUserApiKey` operationId).
 	RevokeUserApiKeyWithResponse(ctx context.Context, name Name, prefix Prefix, reqEditors ...RequestEditorFn) (*RevokeUserApiKeyResponse, error)
+
+	// ListUserOAuthGrantsWithResponse Lists the live MCP OAuth grants of a user (admin).
+	//
+	// A grant of a User object matches when its stored owner is the key owner of the name, as for API keys (local:<name> for a local account beside OIDC). An ldap grant matches when its stored owner is the bare name, in each auth mode. The route answers 404 unless a live grant matches. With MCP OAuth off the route answers 404.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /api/v1/users/{name}/oauth/grants (the `ListUserOAuthGrants` operationId).
+	ListUserOAuthGrantsWithResponse(ctx context.Context, name Name, reqEditors ...RequestEditorFn) (*ListUserOAuthGrantsResponse, error)
+
+	// RevokeUserOAuthGrantWithResponse Revokes an MCP OAuth grant of a user (admin).
+	//
+	// The grant must match the name, as for the list. The revocation has the reason admin and names the administrator in its activity event. A revocation that loses its write five times answers 503 and leaves the grant unchanged. With MCP OAuth off the route answers 404.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /api/v1/users/{name}/oauth/grants/{id} (the `RevokeUserOAuthGrant` operationId).
+	RevokeUserOAuthGrantWithResponse(ctx context.Context, name Name, id string, reqEditors ...RequestEditorFn) (*RevokeUserOAuthGrantResponse, error)
 
 	// SetUserPasswordWithBodyWithResponse Sets a user's password (admin, local auth only).
 	//
@@ -37889,6 +38428,151 @@ func (r PutMyAssistantKeyResponse) ContentType() string {
 	return ""
 }
 
+type ListMyOAuthGrantsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *OAuthGrantList
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON405 the response for an HTTP 405 `application/json` response
+	JSON405 *MethodNotAllowed
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ComponentsResponsesServiceUnavailable
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListMyOAuthGrantsResponse) GetJSON200() *OAuthGrantList {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListMyOAuthGrantsResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListMyOAuthGrantsResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListMyOAuthGrantsResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON405 returns the response for an HTTP 405 `application/json` response
+func (r ListMyOAuthGrantsResponse) GetJSON405() *MethodNotAllowed {
+	return r.JSON405
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r ListMyOAuthGrantsResponse) GetJSON503() *ComponentsResponsesServiceUnavailable {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r ListMyOAuthGrantsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListMyOAuthGrantsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListMyOAuthGrantsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListMyOAuthGrantsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RevokeMyOAuthGrantResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON405 the response for an HTTP 405 `application/json` response
+	JSON405 *MethodNotAllowed
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ComponentsResponsesServiceUnavailable
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r RevokeMyOAuthGrantResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r RevokeMyOAuthGrantResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r RevokeMyOAuthGrantResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON405 returns the response for an HTTP 405 `application/json` response
+func (r RevokeMyOAuthGrantResponse) GetJSON405() *MethodNotAllowed {
+	return r.JSON405
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r RevokeMyOAuthGrantResponse) GetJSON503() *ComponentsResponsesServiceUnavailable {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r RevokeMyOAuthGrantResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RevokeMyOAuthGrantResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RevokeMyOAuthGrantResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RevokeMyOAuthGrantResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ChangeMyPasswordResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -38048,6 +38732,158 @@ func (r UpdateMyPreferencesResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UpdateMyPreferencesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListOAuthClientsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *OAuthClientList
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON405 the response for an HTTP 405 `application/json` response
+	JSON405 *MethodNotAllowed
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ComponentsResponsesServiceUnavailable
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListOAuthClientsResponse) GetJSON200() *OAuthClientList {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListOAuthClientsResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListOAuthClientsResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListOAuthClientsResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON405 returns the response for an HTTP 405 `application/json` response
+func (r ListOAuthClientsResponse) GetJSON405() *MethodNotAllowed {
+	return r.JSON405
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r ListOAuthClientsResponse) GetJSON503() *ComponentsResponsesServiceUnavailable {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r ListOAuthClientsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListOAuthClientsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListOAuthClientsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListOAuthClientsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeleteOAuthClientResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON405 the response for an HTTP 405 `application/json` response
+	JSON405 *MethodNotAllowed
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ComponentsResponsesServiceUnavailable
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r DeleteOAuthClientResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r DeleteOAuthClientResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r DeleteOAuthClientResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON405 returns the response for an HTTP 405 `application/json` response
+func (r DeleteOAuthClientResponse) GetJSON405() *MethodNotAllowed {
+	return r.JSON405
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r DeleteOAuthClientResponse) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r DeleteOAuthClientResponse) GetJSON503() *ComponentsResponsesServiceUnavailable {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteOAuthClientResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteOAuthClientResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteOAuthClientResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteOAuthClientResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -43213,6 +44049,10 @@ type DeleteUserResponse struct {
 	JSON403 *Forbidden
 	// JSON404 the response for an HTTP 404 `application/json` response
 	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
 }
 
 // GetJSON400 returns the response for an HTTP 400 `application/json` response
@@ -43233,6 +44073,16 @@ func (r DeleteUserResponse) GetJSON403() *Forbidden {
 // GetJSON404 returns the response for an HTTP 404 `application/json` response
 func (r DeleteUserResponse) GetJSON404() *NotFound {
 	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r DeleteUserResponse) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r DeleteUserResponse) GetJSON503() *Error {
+	return r.JSON503
 }
 
 // GetBody returns the raw response body bytes
@@ -43452,6 +44302,151 @@ func (r RevokeUserApiKeyResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r RevokeUserApiKeyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListUserOAuthGrantsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *OAuthGrantList
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON405 the response for an HTTP 405 `application/json` response
+	JSON405 *MethodNotAllowed
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ComponentsResponsesServiceUnavailable
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListUserOAuthGrantsResponse) GetJSON200() *OAuthGrantList {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListUserOAuthGrantsResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListUserOAuthGrantsResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListUserOAuthGrantsResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON405 returns the response for an HTTP 405 `application/json` response
+func (r ListUserOAuthGrantsResponse) GetJSON405() *MethodNotAllowed {
+	return r.JSON405
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r ListUserOAuthGrantsResponse) GetJSON503() *ComponentsResponsesServiceUnavailable {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r ListUserOAuthGrantsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListUserOAuthGrantsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListUserOAuthGrantsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListUserOAuthGrantsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RevokeUserOAuthGrantResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON405 the response for an HTTP 405 `application/json` response
+	JSON405 *MethodNotAllowed
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ComponentsResponsesServiceUnavailable
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r RevokeUserOAuthGrantResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r RevokeUserOAuthGrantResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r RevokeUserOAuthGrantResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON405 returns the response for an HTTP 405 `application/json` response
+func (r RevokeUserOAuthGrantResponse) GetJSON405() *MethodNotAllowed {
+	return r.JSON405
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r RevokeUserOAuthGrantResponse) GetJSON503() *ComponentsResponsesServiceUnavailable {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r RevokeUserOAuthGrantResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RevokeUserOAuthGrantResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RevokeUserOAuthGrantResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RevokeUserOAuthGrantResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -46155,6 +47150,36 @@ func (c *ClientWithResponses) PutMyAssistantKeyWithResponse(ctx context.Context,
 	return ParsePutMyAssistantKeyResponse(rsp)
 }
 
+// ListMyOAuthGrantsWithResponse Lists the live MCP OAuth grants of the caller.
+//
+// A session or an API key of the caller. A grant of a User object belongs to a caller that is not an ldap caller and whose present User object carries the UID of the grant. An ldap grant belongs to an ldap session or an ldap API key with the subject of the grant. A revoked grant is not listed. No item holds a token or a token hash. With MCP OAuth off the route answers 404.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /api/v1/me/oauth/grants (the `ListMyOAuthGrants` operationId).
+func (c *ClientWithResponses) ListMyOAuthGrantsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListMyOAuthGrantsResponse, error) {
+	rsp, err := c.ListMyOAuthGrants(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListMyOAuthGrantsResponse(rsp)
+}
+
+// RevokeMyOAuthGrantWithResponse Revokes an MCP OAuth grant of the caller.
+//
+// A grant that the caller does not own answers 404. Each replica drops the access tokens of the grant. A revocation that loses its write five times answers 503 and leaves the grant unchanged; send the request again. With MCP OAuth off the route answers 404.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /api/v1/me/oauth/grants/{id} (the `RevokeMyOAuthGrant` operationId).
+func (c *ClientWithResponses) RevokeMyOAuthGrantWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*RevokeMyOAuthGrantResponse, error) {
+	rsp, err := c.RevokeMyOAuthGrant(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRevokeMyOAuthGrantResponse(rsp)
+}
+
 // ChangeMyPasswordWithBodyWithResponse Changes the current user's password (local auth only).
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -46222,6 +47247,36 @@ func (c *ClientWithResponses) UpdateMyPreferencesWithResponse(ctx context.Contex
 		return nil, err
 	}
 	return ParseUpdateMyPreferencesResponse(rsp)
+}
+
+// ListOAuthClientsWithResponse Lists the MCP OAuth clients (admin).
+//
+// The pending and the active dynamic clients, the static clients, and the metadata document clients that live grants name. A deleted dynamic client is not listed. With MCP OAuth off the route answers 404.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /api/v1/oauth/clients (the `ListOAuthClients` operationId).
+func (c *ClientWithResponses) ListOAuthClientsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListOAuthClientsResponse, error) {
+	rsp, err := c.ListOAuthClients(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListOAuthClientsResponse(rsp)
+}
+
+// DeleteOAuthClientWithResponse Deletes an MCP OAuth client and revokes each of its grants (admin).
+//
+// A dynamic client gets a tombstone, so no new grant and no token of it works. A metadata document client has no record; its grants are revoked. A static client answers 409 with the code static_client. A revocation that loses its write five times answers 503; the tombstone stays, and a repeat of the request revokes the rest. With MCP OAuth off the route answers 404.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /api/v1/oauth/clients/{key} (the `DeleteOAuthClient` operationId).
+func (c *ClientWithResponses) DeleteOAuthClientWithResponse(ctx context.Context, key string, reqEditors ...RequestEditorFn) (*DeleteOAuthClientResponse, error) {
+	rsp, err := c.DeleteOAuthClient(ctx, key, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteOAuthClientResponse(rsp)
 }
 
 // GetOAuthRequestWithResponse Reads a consent request of an MCP OAuth sign-in.
@@ -47637,6 +48692,8 @@ func (c *ClientWithResponses) CreateUserWithResponse(ctx context.Context, body C
 
 // DeleteUserWithResponse Deletes a user and deprovisions their access (admin).
 //
+// The delete revokes the MCP OAuth grants of the User object first, then strips its bindings, revokes its API keys, and deletes the object only while it holds the UID and the resourceVersion that the delete read. Each step can run again, so a repeat of a failed delete completes it.
+//
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with DELETE /api/v1/users/{name} (the `DeleteUser` operationId).
@@ -47698,6 +48755,36 @@ func (c *ClientWithResponses) RevokeUserApiKeyWithResponse(ctx context.Context, 
 		return nil, err
 	}
 	return ParseRevokeUserApiKeyResponse(rsp)
+}
+
+// ListUserOAuthGrantsWithResponse Lists the live MCP OAuth grants of a user (admin).
+//
+// A grant of a User object matches when its stored owner is the key owner of the name, as for API keys (local:<name> for a local account beside OIDC). An ldap grant matches when its stored owner is the bare name, in each auth mode. The route answers 404 unless a live grant matches. With MCP OAuth off the route answers 404.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /api/v1/users/{name}/oauth/grants (the `ListUserOAuthGrants` operationId).
+func (c *ClientWithResponses) ListUserOAuthGrantsWithResponse(ctx context.Context, name Name, reqEditors ...RequestEditorFn) (*ListUserOAuthGrantsResponse, error) {
+	rsp, err := c.ListUserOAuthGrants(ctx, name, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListUserOAuthGrantsResponse(rsp)
+}
+
+// RevokeUserOAuthGrantWithResponse Revokes an MCP OAuth grant of a user (admin).
+//
+// The grant must match the name, as for the list. The revocation has the reason admin and names the administrator in its activity event. A revocation that loses its write five times answers 503 and leaves the grant unchanged. With MCP OAuth off the route answers 404.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /api/v1/users/{name}/oauth/grants/{id} (the `RevokeUserOAuthGrant` operationId).
+func (c *ClientWithResponses) RevokeUserOAuthGrantWithResponse(ctx context.Context, name Name, id string, reqEditors ...RequestEditorFn) (*RevokeUserOAuthGrantResponse, error) {
+	rsp, err := c.RevokeUserOAuthGrant(ctx, name, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRevokeUserOAuthGrantResponse(rsp)
 }
 
 // SetUserPasswordWithBodyWithResponse Sets a user's password (admin, local auth only).
@@ -54471,6 +55558,124 @@ func ParsePutMyAssistantKeyResponse(rsp *http.Response) (*PutMyAssistantKeyRespo
 	return response, nil
 }
 
+// ParseListMyOAuthGrantsResponse parses an HTTP response from a ListMyOAuthGrantsWithResponse call
+func ParseListMyOAuthGrantsResponse(rsp *http.Response) (*ListMyOAuthGrantsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListMyOAuthGrantsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest OAuthGrantList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 405:
+		var dest MethodNotAllowed
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON405 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRevokeMyOAuthGrantResponse parses an HTTP response from a RevokeMyOAuthGrantWithResponse call
+func ParseRevokeMyOAuthGrantResponse(rsp *http.Response) (*RevokeMyOAuthGrantResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RevokeMyOAuthGrantResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 405:
+		var dest MethodNotAllowed
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON405 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseChangeMyPasswordResponse parses an HTTP response from a ChangeMyPasswordWithResponse call
 func ParseChangeMyPasswordResponse(rsp *http.Response) (*ChangeMyPasswordResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -54585,6 +55790,131 @@ func ParseUpdateMyPreferencesResponse(rsp *http.Response) (*UpdateMyPreferencesR
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListOAuthClientsResponse parses an HTTP response from a ListOAuthClientsWithResponse call
+func ParseListOAuthClientsResponse(rsp *http.Response) (*ListOAuthClientsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListOAuthClientsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest OAuthClientList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 405:
+		var dest MethodNotAllowed
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON405 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteOAuthClientResponse parses an HTTP response from a DeleteOAuthClientWithResponse call
+func ParseDeleteOAuthClientResponse(rsp *http.Response) (*DeleteOAuthClientResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteOAuthClientResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 405:
+		var dest MethodNotAllowed
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON405 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 
@@ -58646,6 +59976,20 @@ func ParseDeleteUserResponse(rsp *http.Response) (*DeleteUserResponse, error) {
 		}
 		response.JSON404 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
 	}
 
 	return response, nil
@@ -58793,6 +60137,124 @@ func ParseRevokeUserApiKeyResponse(rsp *http.Response) (*RevokeUserApiKeyRespons
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListUserOAuthGrantsResponse parses an HTTP response from a ListUserOAuthGrantsWithResponse call
+func ParseListUserOAuthGrantsResponse(rsp *http.Response) (*ListUserOAuthGrantsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListUserOAuthGrantsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest OAuthGrantList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 405:
+		var dest MethodNotAllowed
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON405 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRevokeUserOAuthGrantResponse parses an HTTP response from a RevokeUserOAuthGrantWithResponse call
+func ParseRevokeUserOAuthGrantResponse(rsp *http.Response) (*RevokeUserOAuthGrantResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RevokeUserOAuthGrantResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 405:
+		var dest MethodNotAllowed
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON405 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 

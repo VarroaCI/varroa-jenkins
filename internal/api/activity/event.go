@@ -171,3 +171,11 @@ func IsRoutineEvent(e Event) bool {
 	}
 	return slices.Contains(routineItemTypes, e.Type) && slices.Contains(machineActors, e.Actor)
 }
+
+// OAuth grant event types. The OAuth server writes one for each committed
+// grant create and each committed revocation. An event names no controller,
+// so a reader of the global feed reads it.
+const (
+	OAuthGrantCreatedType = "oauth.grant.created"
+	OAuthGrantRevokedType = "oauth.grant.revoked"
+)
