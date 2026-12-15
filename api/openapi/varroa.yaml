@@ -2582,6 +2582,40 @@ components:
         provider:
           type: string
       type: object
+    OAuthError:
+      description: The OAuth error form of RFC 6749 section 5.2.
+      properties:
+        error:
+          type: string
+        error_description:
+          type: string
+      required:
+      - error
+      type: object
+    OAuthTokenResponse:
+      description: The token answer of the OAuth token route.
+      properties:
+        access_token:
+          description: An opaque token of the form vma_<grant id>_<43 characters>.
+          type: string
+        expires_in:
+          description: The lifetime of the access token, in seconds.
+          type: integer
+        refresh_token:
+          description: |
+            An opaque token of the form vmr_<grant id>_<43 characters>. Only a client that declares the refresh_token grant type gets one.
+          type: string
+        scope:
+          type: string
+        token_type:
+          enum:
+          - Bearer
+          type: string
+      required:
+      - access_token
+      - token_type
+      - expires_in
+      type: object
     ObjectMeta:
       description: Slim Kubernetes ObjectMeta for CRD-shaped request/response bodies.
       properties:
@@ -11144,6 +11178,9 @@ paths:
                     type: string
                   localAccounts:
                     type: boolean
+                  mcpOAuth:
+                    description: True when OAuth for the MCP endpoint is on.
+                    type: boolean
                   mode:
                     enum:
                     - local
@@ -11154,9 +11191,10 @@ paths:
                 - mode
                 - localAccounts
                 - cookieDomain
+                - mcpOAuth
                 type: object
-          description: Auth mode, and whether declared local accounts sign in beside
-            OIDC.
+          description: Auth mode, whether declared local accounts sign in beside OIDC,
+            and whether OAuth for the MCP endpoint is on.
       security: []
       summary: Returns the configured authentication mode.
       tags:
@@ -14822,6 +14860,220 @@ paths:
       summary: Updates the current user's UI preferences.
       tags:
       - auth
+  /api/v1/oauth/authorize:
+    get:
+      description: |
+        The browser of the user opens this route. A failed check redirects to /oauth/error?code=<code> and makes no sign-in request. A valid request sets the binding cookie varroa_oauth_<request id> and redirects to the consent page /oauth/consent?request=<request id>. An error that can go back to the client redirects to the client redirect URI with error, state, and iss. Each method other than GET answers 405.
+      operationId: oauthAuthorize
+      parameters:
+      - in: query
+        name: response_type
+        required: true
+        schema:
+          enum:
+          - code
+          type: string
+      - in: query
+        name: client_id
+        required: true
+        schema:
+          type: string
+      - in: query
+        name: redirect_uri
+        required: true
+        schema:
+          type: string
+      - in: query
+        name: code_challenge
+        required: true
+        schema:
+          type: string
+      - in: query
+        name: code_challenge_method
+        required: true
+        schema:
+          enum:
+          - S256
+          type: string
+      - description: Space-separated words of mcp:read, mcp:write, and offline_access.
+        in: query
+        name: scope
+        schema:
+          type: string
+      - in: query
+        name: state
+        schema:
+          type: string
+      - description: The canonical resource <issuer>/api/v1/mcp.
+        in: query
+        name: resource
+        schema:
+          type: string
+      - in: query
+        name: response_mode
+        schema:
+          enum:
+          - query
+          type: string
+      responses:
+        "302":
+          description: Redirect to the consent page or to the dashboard error page.
+        "303":
+          description: Redirect to the client redirect URI with error, state, and
+            iss.
+        "405":
+          $ref: '#/components/responses/MethodNotAllowed'
+      security: []
+      summary: Starts an OAuth sign-in for an MCP client.
+      tags:
+      - oauth
+  /api/v1/oauth/authorize/{callback}:
+    get:
+      description: |
+        The consent page sends the browser here after a decision. The route reads an optional session: the bearer header, else the varroa_token cookie. It needs the binding cookie varroa_oauth_<request id> of the browser that started the request, and the session of the account that decided. A failed check redirects to /oauth/error?code=<code>. An approval redirects to the client redirect URI with code, state, and iss; a denial redirects there with error=access_denied and iss. Each method other than GET answers 405.
+      operationId: oauthAuthorizeCallback
+      parameters:
+      - description: The request ID.
+        in: path
+        name: callback
+        required: true
+        schema:
+          type: string
+      responses:
+        "302":
+          description: Redirect to the consent page or to the dashboard error page.
+        "303":
+          description: Redirect to the client redirect URI.
+        "405":
+          $ref: '#/components/responses/MethodNotAllowed'
+      security: []
+      summary: Completes an OAuth sign-in after the user decides.
+      tags:
+      - oauth
+  /api/v1/oauth/revoke:
+    post:
+      description: |
+        A token of the same client revokes its grant. An unknown token answers 200 and changes nothing. A revocation that the store cannot complete answers 503 and leaves the grant unchanged, and the client repeats the request.
+      operationId: oauthRevoke
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              properties:
+                client_id:
+                  type: string
+                token:
+                  type: string
+                token_type_hint:
+                  enum:
+                  - access_token
+                  - refresh_token
+                  type: string
+              required:
+              - token
+              - client_id
+              type: object
+        required: true
+      responses:
+        "200":
+          description: The grant of the token is revoked, or the token is unknown.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
+          description: An OAuth error of RFC 6749 section 5.2.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
+          description: The client is unknown.
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
+          description: The token belongs to another client, or the Origin is not allowed.
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
+          description: The OAuth store did not answer. The body is {"error":"temporarily_unavailable"}.
+      security: []
+      summary: Revokes the grant of an access token or a refresh token.
+      tags:
+      - oauth
+  /api/v1/oauth/token:
+    post:
+      description: |
+        A public client with no secret. A browser call needs an Origin of the dashboard or of auth.mcp.oauth.allowedOrigins. The tokens leave the BFF only after the grant commit. A store fault answers 503, and the client repeats the request.
+      operationId: oauthToken
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              properties:
+                client_id:
+                  type: string
+                code:
+                  type: string
+                code_verifier:
+                  type: string
+                grant_type:
+                  enum:
+                  - authorization_code
+                  - refresh_token
+                  type: string
+                redirect_uri:
+                  type: string
+                refresh_token:
+                  type: string
+                resource:
+                  type: string
+                scope:
+                  type: string
+              required:
+              - grant_type
+              - client_id
+              type: object
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthTokenResponse'
+          description: The tokens.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
+          description: An OAuth error of RFC 6749 section 5.2.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
+          description: The client is unknown.
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The Origin is not allowed.
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
+          description: The OAuth store did not answer. The body is {"error":"temporarily_unavailable"}.
+      security: []
+      summary: Redeems an authorization code or rotates a refresh token.
+      tags:
+      - oauth
   /api/v1/openapi.json:
     get:
       operationId: getOpenAPISpec
@@ -17570,6 +17822,9 @@ tags:
   name: auth
 - description: Long-lived API key management.
   name: apikeys
+- description: The OAuth protocol routes of the MCP endpoint. They answer 404 while
+    MCP OAuth is off.
+  name: oauth
 - description: User management (admin).
   name: users
 - description: Group management (admin).

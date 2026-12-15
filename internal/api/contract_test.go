@@ -65,6 +65,12 @@ var routeManifest = []route{
 	// Auth OIDC endpoints (registered on top-level mux, not in router.go).
 	{Method: "GET", Path: "/api/v1/auth/login"},
 	{Method: "GET", Path: "/api/v1/callback"},
+	// OAuth protocol routes (registered on the top-level mux by the OAuth
+	// server, only while MCP OAuth is on).
+	{Method: "GET", Path: "/api/v1/oauth/authorize"},
+	{Method: "GET", Path: "/api/v1/oauth/authorize/{callback}"},
+	{Method: "POST", Path: "/api/v1/oauth/token"},
+	{Method: "POST", Path: "/api/v1/oauth/revoke"},
 	{Method: "GET", Path: "/api/v1/me/apikeys"},
 	{Method: "POST", Path: "/api/v1/me/apikeys"},
 	{Method: "DELETE", Path: "/api/v1/me/apikeys/{prefix}"},
@@ -926,6 +932,10 @@ func TestContract(t *testing.T) {
 			"authLogin":              true,
 			"authCallback":           true,
 			"browserLogin":           true,
+			"oauthAuthorize":         true,
+			"oauthAuthorizeCallback": true,
+			"oauthToken":             true,
+			"oauthRevoke":            true,
 			// Registered here so the manifest gate passes, but it answers
 			// 501 until section 5 (the log stream) replaces the stub. A case
 			// belongs here only until that section replaces the stub.

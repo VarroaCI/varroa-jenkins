@@ -17,8 +17,13 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/oauthserver/store"
 )
 
-// pathAuthorize is the authorize route. The callback is one more segment.
-const pathAuthorize = "/api/v1/oauth/authorize"
+// The OAuth routes. The callback is one more segment below pathAuthorize.
+const (
+	pathAuthorize = "/api/v1/oauth/authorize"
+	pathToken     = "/api/v1/oauth/token"
+	pathRevoke    = "/api/v1/oauth/revoke"
+	pathRegister  = "/api/v1/oauth/register"
+)
 
 // maxAuthorizeQuery is the longest authorize query, in bytes.
 const maxAuthorizeQuery = 4096
@@ -42,6 +47,52 @@ type txHandler func(w http.ResponseWriter, r *http.Request, tx *store.Tx)
 func (s *Server) Register(mux *http.ServeMux) {
 	mux.Handle(pathAuthorize, s.wrap(route{name: "authorize", method: http.MethodGet}, s.authorize))
 	mux.Handle(pathAuthorize+"/{callback}", s.wrap(route{name: "callback", method: http.MethodGet}, s.callback))
+	mux.Handle(pathToken, s.wrap(route{name: "token", method: http.MethodPost, protocol: true}, s.token))
+	mux.Handle(pathRevoke, s.wrap(route{name: "revoke", method: http.MethodPost, protocol: true}, s.revoke))
+	mux.Handle(pathRegister, s.wrap(route{name: "register", method: http.MethodPost, protocol: true}, s.register))
+}
+
+// token parses the form and sends each grant type to its handler. The
+// handler sets the route kind of the Tx before the library runs.
+func (s *Server) token(w http.ResponseWriter, r *http.Request, tx *store.Tx) {
+	if err := r.ParseForm(); err != nil {
+		oauthError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	switch r.PostForm.Get("grant_type") {
+	case "authorization_code":
+		tx.Route = "code"
+		s.codeCommit(w, r, tx)
+	case "refresh_token":
+		tx.Route = "refresh"
+		s.refreshGate(w, r, tx)
+	default:
+		oauthError(w, http.StatusBadRequest, "unsupported_grant_type")
+	}
+}
+
+// register serves dynamic client registration. The wrapper answers 404
+// while s.registrar is nil, so this handler runs only with a registrar.
+func (s *Server) register(w http.ResponseWriter, r *http.Request, _ *store.Tx) {
+	s.registrar.ServeHTTP(w, r)
+}
+
+// oauthError writes the OAuth error form of RFC 6749 section 5.2 with no
+// error_description: the headers first, then the status, then the body.
+func oauthError(w http.ResponseWriter, status int, code string) {
+	writeJSON(w, status, `{"error":"`+code+`"}`, true)
+}
+
+// canonicalForm replaces each accepted form of the canonical resource in
+// the form values with the canonical value, because the library compares
+// the exact string. Each other value stays, and the library answers
+// invalid_target for it.
+func canonicalForm(form url.Values, canonical string) {
+	for i, v := range form["resource"] {
+		if cv, ok := CanonicalResource(v, canonical); ok {
+			form["resource"][i] = cv
+		}
+	}
 }
 
 // wrap applies the checks of each OAuth route before the handler: for a

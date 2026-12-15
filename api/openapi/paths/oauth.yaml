@@ -1,0 +1,221 @@
+# oauth — the OAuth protocol routes of the MCP endpoint. The BFF mounts them
+# only when MCP OAuth is effective; with OAuth off each route answers 404.
+/api/v1/oauth/authorize:
+  get:
+    operationId: oauthAuthorize
+    tags: [oauth]
+    summary: Starts an OAuth sign-in for an MCP client.
+    description: >
+      The browser of the user opens this route. A failed check redirects to
+      /oauth/error?code=<code> and makes no sign-in request. A valid request
+      sets the binding cookie varroa_oauth_<request id> and redirects to the
+      consent page /oauth/consent?request=<request id>. An error that can go
+      back to the client redirects to the client redirect URI with error,
+      state, and iss. Each method other than GET answers 405.
+    security: []
+    parameters:
+      - name: response_type
+        in: query
+        required: true
+        schema:
+          type: string
+          enum: [code]
+      - name: client_id
+        in: query
+        required: true
+        schema:
+          type: string
+      - name: redirect_uri
+        in: query
+        required: true
+        schema:
+          type: string
+      - name: code_challenge
+        in: query
+        required: true
+        schema:
+          type: string
+      - name: code_challenge_method
+        in: query
+        required: true
+        schema:
+          type: string
+          enum: [S256]
+      - name: scope
+        in: query
+        schema:
+          type: string
+        description: Space-separated words of mcp:read, mcp:write, and offline_access.
+      - name: state
+        in: query
+        schema:
+          type: string
+      - name: resource
+        in: query
+        schema:
+          type: string
+        description: The canonical resource <issuer>/api/v1/mcp.
+      - name: response_mode
+        in: query
+        schema:
+          type: string
+          enum: [query]
+    responses:
+      "302":
+        description: Redirect to the consent page or to the dashboard error page.
+      "303":
+        description: Redirect to the client redirect URI with error, state, and iss.
+      "405":
+        $ref: '../components/responses.yaml#/MethodNotAllowed'
+
+/api/v1/oauth/authorize/{callback}:
+  get:
+    operationId: oauthAuthorizeCallback
+    tags: [oauth]
+    summary: Completes an OAuth sign-in after the user decides.
+    description: >
+      The consent page sends the browser here after a decision. The route
+      reads an optional session: the bearer header, else the varroa_token
+      cookie. It needs the binding cookie varroa_oauth_<request id> of the
+      browser that started the request, and the session of the account that
+      decided. A failed check redirects to /oauth/error?code=<code>. An
+      approval redirects to the client redirect URI with code, state, and
+      iss; a denial redirects there with error=access_denied and iss. Each
+      method other than GET answers 405.
+    security: []
+    parameters:
+      - name: callback
+        in: path
+        required: true
+        description: The request ID.
+        schema:
+          type: string
+    responses:
+      "302":
+        description: Redirect to the consent page or to the dashboard error page.
+      "303":
+        description: Redirect to the client redirect URI.
+      "405":
+        $ref: '../components/responses.yaml#/MethodNotAllowed'
+
+/api/v1/oauth/token:
+  post:
+    operationId: oauthToken
+    tags: [oauth]
+    summary: Redeems an authorization code or rotates a refresh token.
+    description: >
+      A public client with no secret. A browser call needs an Origin of the
+      dashboard or of auth.mcp.oauth.allowedOrigins. The tokens leave the BFF
+      only after the grant commit. A store fault answers 503, and the client
+      repeats the request.
+    security: []
+    requestBody:
+      required: true
+      content:
+        application/x-www-form-urlencoded:
+          schema:
+            type: object
+            required: [grant_type, client_id]
+            properties:
+              grant_type:
+                type: string
+                enum: [authorization_code, refresh_token]
+              code:
+                type: string
+              redirect_uri:
+                type: string
+              code_verifier:
+                type: string
+              client_id:
+                type: string
+              resource:
+                type: string
+              refresh_token:
+                type: string
+              scope:
+                type: string
+    responses:
+      "200":
+        description: The tokens.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/OAuthTokenResponse'
+      "400":
+        description: An OAuth error of RFC 6749 section 5.2.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/OAuthError'
+      "401":
+        description: The client is unknown.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/OAuthError'
+      "403":
+        description: The Origin is not allowed.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
+      "503":
+        description: The OAuth store did not answer. The body is {"error":"temporarily_unavailable"}.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/OAuthError'
+
+/api/v1/oauth/revoke:
+  post:
+    operationId: oauthRevoke
+    tags: [oauth]
+    summary: Revokes the grant of an access token or a refresh token.
+    description: >
+      A token of the same client revokes its grant. An unknown token answers
+      200 and changes nothing. A revocation that the store cannot complete
+      answers 503 and leaves the grant unchanged, and the client repeats the
+      request.
+    security: []
+    requestBody:
+      required: true
+      content:
+        application/x-www-form-urlencoded:
+          schema:
+            type: object
+            required: [token, client_id]
+            properties:
+              token:
+                type: string
+              token_type_hint:
+                type: string
+                enum: [access_token, refresh_token]
+              client_id:
+                type: string
+    responses:
+      "200":
+        description: The grant of the token is revoked, or the token is unknown.
+      "400":
+        description: An OAuth error of RFC 6749 section 5.2.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/OAuthError'
+      "401":
+        description: The client is unknown.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/OAuthError'
+      "403":
+        description: The token belongs to another client, or the Origin is not allowed.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/OAuthError'
+      "503":
+        description: The OAuth store did not answer. The body is {"error":"temporarily_unavailable"}.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/OAuthError'

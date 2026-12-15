@@ -140,6 +140,38 @@ Me:
       description: Issue time of the session token. Absent for an API key caller.
   additionalProperties: false
 
+OAuthTokenResponse:
+  type: object
+  description: The token answer of the OAuth token route.
+  required: [access_token, token_type, expires_in]
+  properties:
+    access_token:
+      type: string
+      description: An opaque token of the form vma_<grant id>_<43 characters>.
+    token_type:
+      type: string
+      enum: [Bearer]
+    expires_in:
+      type: integer
+      description: The lifetime of the access token, in seconds.
+    refresh_token:
+      type: string
+      description: >
+        An opaque token of the form vmr_<grant id>_<43 characters>. Only a
+        client that declares the refresh_token grant type gets one.
+    scope:
+      type: string
+
+OAuthError:
+  type: object
+  description: The OAuth error form of RFC 6749 section 5.2.
+  required: [error]
+  properties:
+    error:
+      type: string
+    error_description:
+      type: string
+
 LocalSessionCheck:
   type: object
   description: >

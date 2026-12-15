@@ -62,11 +62,18 @@ type flow struct {
 // newFlow builds a flow over st with the static clients of the flow tests.
 func newFlow(t *testing.T, st *store.Store, mode auth.AuthMode, tokens map[string]auth.Claims) *flow {
 	t.Helper()
+	return newFlowWith(t, st, mode, tokens)
+}
+
+// newFlowWith is newFlow with more static clients.
+func newFlowWith(t *testing.T, st *store.Store, mode auth.AuthMode, tokens map[string]auth.Claims, extra ...StaticClient) *flow {
+	t.Helper()
 	cfg := testConfig()
 	cfg.StaticClients = []StaticClient{
 		{ClientID: "static1", ClientName: "Static", RedirectURIs: []string{"http://127.0.0.1/cb"}},
 		{ClientID: "mixed", ClientName: "Mixed", RedirectURIs: []string{"https://c.example/cb", "http://127.0.0.1/cb"}, GrantTypes: []string{"authorization_code"}},
 	}
+	cfg.StaticClients = append(cfg.StaticClients, extra...)
 	users := newFakeUsers()
 	s, err := NewServer(cfg, "https://app.example.com", st, users, "ns", mode, slog.Default())
 	if err != nil {
