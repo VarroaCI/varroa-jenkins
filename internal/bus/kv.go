@@ -1,8 +1,10 @@
 package bus
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -252,4 +254,222 @@ func PluginInventoryKey(cluster, ns, name string) string {
 // plugin inventory: "invc/<cluster>/<ns>/<name>". Uses the snapshot KV bucket.
 func PluginClassificationKey(cluster, ns, name string) string {
 	return "invc/" + cluster + "/" + ns + "/" + name
+}
+
+// defaultWait bounds a KV call whose context has no deadline. It is the
+// nats.go JetStream default wait.
+const defaultWait = 5 * time.Second
+
+// errScanIncomplete is the error of a watcher that ends before its first
+// pass. A partial scan is never a success.
+var errScanIncomplete = errors.New("bus: kv scan ended before its first pass")
+
+// Entry is one live key of a scan and the revision of its value.
+type Entry struct {
+	Key      string
+	Value    []byte
+	Revision uint64
+}
+
+// EnsureKVWithLimits creates a bucket as EnsureKV does, with a value TTL, a
+// byte cap for the stream, and a size limit for one value. When the stream
+// KV_<bucket> exists with another TTL, byte cap, or value limit, it updates
+// the stream to the given values. It does not change the replica count of a
+// stream that exists.
+func (c *Conn) EnsureKVWithLimits(bucket string, ttl time.Duration, maxBytes int64, maxValueSize int32) (*KV, error) {
+	cfg := keyValueConfig(bucket, ttl, c.Replicas())
+	cfg.MaxBytes = maxBytes
+	cfg.MaxValueSize = maxValueSize
+	kv, err := c.js.CreateKeyValue(cfg)
+	if err != nil {
+		// CreateKeyValue refuses a stream that exists with other limits.
+		si, ierr := c.js.StreamInfo("KV_" + bucket)
+		if ierr != nil {
+			return nil, fmt.Errorf("ensure kv %s: %w", bucket, err)
+		}
+		if si.Config.MaxAge != ttl || si.Config.MaxBytes != maxBytes || si.Config.MaxMsgSize != maxValueSize {
+			sc := si.Config
+			sc.MaxAge = ttl
+			sc.MaxBytes = maxBytes
+			sc.MaxMsgSize = maxValueSize
+			// The server refuses a duplicate window above the TTL.
+			if ttl > 0 && sc.Duplicates > ttl {
+				sc.Duplicates = ttl
+			}
+			if _, uerr := c.js.UpdateStream(&sc); uerr != nil {
+				return nil, fmt.Errorf("ensure kv %s: update: %w", bucket, uerr)
+			}
+		}
+		kv, err = c.js.KeyValue(bucket)
+		if err != nil {
+			return nil, fmt.Errorf("ensure kv %s: %w", bucket, err)
+		}
+	}
+	return &KV{
+		bucket:        kv,
+		js:            c.js,
+		stream:        "KV_" + bucket,
+		subjectPrefix: "$KV." + bucket + ".",
+	}, nil
+}
+
+// bounded gives ctx a deadline of defaultWait when ctx has none, so no call
+// of this file waits without a bound.
+func bounded(ctx context.Context) (context.Context, context.CancelFunc) {
+	if _, ok := ctx.Deadline(); ok {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, defaultWait)
+}
+
+// EntryFromLeader reads the latest value of key and its revision from the
+// stream leader. The read ends at the first of the deadline of ctx and
+// leaderReadWait. A missing, deleted, or purged key gives a nil value,
+// revision zero, and a nil error. Do not fall back to a direct get on an
+// error.
+func (kv *KV) EntryFromLeader(ctx context.Context, key string) ([]byte, uint64, error) {
+	rctx, cancel := context.WithTimeout(ctx, leaderReadWait)
+	defer cancel()
+	msg, err := kv.js.GetLastMsg(kv.stream, kv.subjectPrefix+key, nats.Context(rctx))
+	if errors.Is(err, nats.ErrMsgNotFound) {
+		return nil, 0, nil
+	}
+	if err != nil {
+		return nil, 0, fmt.Errorf("kv leader get %s: %w", key, err)
+	}
+	switch msg.Header.Get(kvOperationHeader) {
+	case kvOperationDelete, kvOperationPurge:
+		return nil, 0, nil
+	}
+	return msg.Data, msg.Sequence, nil
+}
+
+// Count gives the message count of the bucket stream from the stream state.
+// Delete markers count as messages. It reads no cache.
+func (kv *KV) Count(ctx context.Context) (uint64, error) {
+	bctx, cancel := bounded(ctx)
+	defer cancel()
+	info, err := kv.js.StreamInfo(kv.stream, nats.Context(bctx))
+	if err != nil {
+		return 0, fmt.Errorf("kv count %s: %w", kv.stream, err)
+	}
+	return info.State.Msgs, nil
+}
+
+// EntriesMatching gives each live key that matches filter, a NATS subject
+// pattern below the bucket. It gives a list only after the first pass of the
+// watcher ends. A watcher timeout, a watcher that closes before its first
+// pass ends, and an ended context each give an error and no list.
+func (kv *KV) EntriesMatching(ctx context.Context, filter string) ([]Entry, error) {
+	bctx, cancel := bounded(ctx)
+	defer cancel()
+	w, err := kv.bucket.Watch(filter, nats.IgnoreDeletes(), nats.Context(bctx))
+	if err != nil {
+		return nil, fmt.Errorf("kv scan %s: %w", filter, err)
+	}
+	defer func() {
+		_ = w.Stop()
+		go drain(w.Updates())
+	}()
+	var out []Entry
+	for {
+		select {
+		case <-bctx.Done():
+			return nil, bctx.Err()
+		case e, ok := <-w.Updates():
+			if !ok {
+				return nil, errScanIncomplete
+			}
+			if e == nil {
+				// The watcher puts its timeout error before the nil
+				// marker, so the error is visible here.
+				select {
+				case werr, ok := <-w.Error():
+					if ok && werr != nil {
+						return nil, werr
+					}
+				default:
+				}
+				return out, nil
+			}
+			out = append(out, Entry{Key: e.Key(), Value: e.Value(), Revision: e.Revision()})
+		}
+	}
+}
+
+// UpdateContext writes value under key only when last is the revision of
+// the latest message of the key, and gives the revision of the write. Last
+// zero means that the key has no message. It gives ErrKVRevisionMismatch when
+// another write came first. Another error, an ended context included, leaves
+// the result unknown.
+func (kv *KV) UpdateContext(ctx context.Context, key string, value []byte, last uint64) (uint64, error) {
+	bctx, cancel := bounded(ctx)
+	defer cancel()
+	m := &nats.Msg{Subject: kv.subjectPrefix + key, Header: nats.Header{}, Data: value}
+	m.Header.Set(nats.ExpectedLastSubjSeqHdr, strconv.FormatUint(last, 10))
+	pa, err := kv.js.PublishMsg(m, nats.Context(bctx))
+	var apiErr *nats.APIError
+	if errors.As(err, &apiErr) && apiErr.ErrorCode == nats.JSErrCodeStreamWrongLastSequence {
+		return 0, ErrKVRevisionMismatch
+	}
+	if err != nil {
+		return 0, fmt.Errorf("kv update %s: %w", key, err)
+	}
+	return pa.Sequence, nil
+}
+
+// CreateContext writes value under key when the key has no live value, and
+// gives the revision of the write. It writes over a delete marker. It gives
+// ErrKVRevisionMismatch, not ErrKVKeyExists, when a live value holds the key.
+// It sends up to three requests: a create, a read that finds the delete
+// marker, and an update at that marker.
+func (kv *KV) CreateContext(ctx context.Context, key string, value []byte) (uint64, error) {
+	rev, err := kv.UpdateContext(ctx, key, value, 0)
+	if !errors.Is(err, ErrKVRevisionMismatch) {
+		return rev, err
+	}
+	bctx, cancel := bounded(ctx)
+	defer cancel()
+	msg, gerr := kv.js.GetLastMsg(kv.stream, kv.subjectPrefix+key, nats.Context(bctx))
+	if errors.Is(gerr, nats.ErrMsgNotFound) {
+		// The key went away after the first try.
+		return kv.UpdateContext(ctx, key, value, 0)
+	}
+	if gerr != nil {
+		return 0, fmt.Errorf("kv create %s: %w", key, gerr)
+	}
+	switch msg.Header.Get(kvOperationHeader) {
+	case kvOperationDelete, kvOperationPurge:
+		return kv.UpdateContext(ctx, key, value, msg.Sequence)
+	}
+	return 0, ErrKVRevisionMismatch
+}
+
+// DeleteContext writes a delete marker for key only when last is the
+// revision of the latest message of the key. It gives ErrKVRevisionMismatch
+// when another write came first.
+func (kv *KV) DeleteContext(ctx context.Context, key string, last uint64) error {
+	bctx, cancel := bounded(ctx)
+	defer cancel()
+	m := &nats.Msg{Subject: kv.subjectPrefix + key, Header: nats.Header{}}
+	m.Header.Set(kvOperationHeader, kvOperationDelete)
+	m.Header.Set(nats.ExpectedLastSubjSeqHdr, strconv.FormatUint(last, 10))
+	_, err := kv.js.PublishMsg(m, nats.Context(bctx))
+	var apiErr *nats.APIError
+	if errors.As(err, &apiErr) && apiErr.ErrorCode == nats.JSErrCodeStreamWrongLastSequence {
+		return ErrKVRevisionMismatch
+	}
+	if err != nil {
+		return fmt.Errorf("kv delete %s: %w", key, err)
+	}
+	return nil
+}
+
+// drain reads a stopped watcher until nats.go closes its channel. The watcher
+// callback blocks on a full channel while it holds its lock, so a stop with no
+// reader leaves that goroutine blocked.
+func drain(ch <-chan nats.KeyValueEntry) {
+	for e := range ch {
+		_ = e
+	}
 }

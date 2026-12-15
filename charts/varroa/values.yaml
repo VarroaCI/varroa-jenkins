@@ -494,6 +494,8 @@ auth:
   # -- MCP endpoint settings.
   mcp:
     oauth:
+      # -- OAuth for the MCP endpoint. The bff NATS user gets the OAuth grants only when this is true.
+      enabled: false
       # -- Browser origins that may call /api/v1/mcp, beside the dashboard origin.
       # Each entry is scheme://host[:port]. A request with another Origin gets 403.
       allowedOrigins: []

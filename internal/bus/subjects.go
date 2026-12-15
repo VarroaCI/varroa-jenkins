@@ -25,6 +25,7 @@
 // Run note post subject:       varroa.recordstore.notes.post (core NATS, request-reply)
 // Run dismiss subject:         varroa.recordstore.runs.dismiss (core NATS, request-reply)
 // Run note dismiss subject:    varroa.recordstore.notes.dismiss (core NATS, request-reply)
+// OAuth revocation subject:   bff.oauth.revoked (core NATS, BFF to each BFF replica)
 // KV keys:                    <cluster>/<ns>/<name>
 package bus
 
@@ -330,3 +331,22 @@ func ParseWakeSubject(subject string) (ns, ctrl string, ok bool) {
 	}
 	return parts[2], parts[3], true
 }
+
+// The OAuth buckets and the revocation subject. Only the BFF holds a grant on
+// them, and only with auth.mcp.oauth.enabled.
+const (
+	// OAuthFlowsBucket holds the authorize requests, the code index, and the
+	// replay records of a lost refresh answer.
+	OAuthFlowsBucket = "varroa_oauth_flows"
+	// OAuthGrantsBucket holds the grant records, the only authoritative OAuth
+	// records.
+	OAuthGrantsBucket = "varroa_oauth_grants"
+	// OAuthClientsBucket holds the active dynamic clients and their tombstones.
+	OAuthClientsBucket = "varroa_oauth_clients"
+	// OAuthPendingClientsBucket holds the dynamic clients before their first
+	// grant.
+	OAuthPendingClientsBucket = "varroa_oauth_pending_clients"
+	// OAuthRevokedSubject is the core NATS subject that carries a revoked
+	// grant ID to each BFF replica. No stream captures it.
+	OAuthRevokedSubject = "bff.oauth.revoked"
+)
