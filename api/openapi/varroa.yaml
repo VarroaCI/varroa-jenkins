@@ -2743,6 +2743,50 @@ components:
       required:
       - items
       type: object
+    OAuthRegistrationResponse:
+      additionalProperties: false
+      description: |
+        The answer of a dynamic client registration (RFC 7591). It holds no registration access token and no client secret.
+      properties:
+        client_id:
+          description: dcr_ and 26 lowercase base32 characters.
+          type: string
+        client_id_issued_at:
+          description: The registration time, in seconds since the Unix epoch.
+          format: int64
+          type: integer
+        client_name:
+          type: string
+        grant_types:
+          items:
+            enum:
+            - authorization_code
+            - refresh_token
+            type: string
+          type: array
+        redirect_uris:
+          items:
+            type: string
+          type: array
+        response_types:
+          items:
+            enum:
+            - code
+            type: string
+          type: array
+        token_endpoint_auth_method:
+          enum:
+          - none
+          type: string
+      required:
+      - client_id
+      - client_id_issued_at
+      - client_name
+      - redirect_uris
+      - grant_types
+      - response_types
+      - token_endpoint_auth_method
+      type: object
     OAuthRequest:
       additionalProperties: false
       description: |
@@ -15329,6 +15373,98 @@ paths:
         "503":
           $ref: '#/components/responses/components_responses_ServiceUnavailable'
       summary: Deletes an MCP OAuth client and revokes each of its grants (admin).
+      tags:
+      - oauth
+  /api/v1/oauth/register:
+    post:
+      description: |
+        Dynamic client registration with no credential. The client is public: it gets no secret and no registration access token. The server stores the client as pending. A pending client expires 24 hours after its registration, unless the first grant of a user makes it active. The server ignores each other field of the body and does not store it. A browser call needs an Origin of the dashboard or of auth.mcp.oauth.allowedOrigins. The route answers 404 while dynamic client registration is off.
+      operationId: oauthRegister
+      requestBody:
+        content:
+          application/json:
+            schema:
+              properties:
+                client_name:
+                  maxLength: 100
+                  minLength: 1
+                  type: string
+                grant_types:
+                  description: Absent means authorization_code only.
+                  items:
+                    enum:
+                    - authorization_code
+                    - refresh_token
+                    type: string
+                  type: array
+                redirect_uris:
+                  items:
+                    maxLength: 2048
+                    type: string
+                  maxItems: 10
+                  minItems: 1
+                  type: array
+                response_types:
+                  items:
+                    enum:
+                    - code
+                    type: string
+                  type: array
+                token_endpoint_auth_method:
+                  enum:
+                  - none
+                  type: string
+              required:
+              - redirect_uris
+              - client_name
+              type: object
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthRegistrationResponse'
+          description: The client is registered and pending.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
+          description: |
+            The error invalid_client_metadata or invalid_redirect_uri of RFC 7591 section 3.2.2.
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The Origin is not allowed.
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Dynamic client registration is off.
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
+          description: The registration rate limit of this BFF replica is reached.
+          headers:
+            Retry-After:
+              description: Seconds to wait before the next registration.
+              schema:
+                type: integer
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
+          description: |
+            The pending clients are at their limit, or the OAuth store did not answer.
+      security: []
+      summary: Registers a public MCP client (RFC 7591).
       tags:
       - oauth
   /api/v1/oauth/requests/{id}:

@@ -104,6 +104,12 @@ spec:
               value: {{ join "," .Values.auth.mcp.oauth.allowedOrigins | quote }}
             - name: VARROA_MCP_OAUTH_ENABLED
               value: {{ .Values.auth.mcp.oauth.enabled | quote }}
+            - name: VARROA_MCP_OAUTH_DCR_ENABLED
+              value: {{ .Values.auth.mcp.oauth.dynamicRegistration.enabled | quote }}
+            - name: VARROA_MCP_OAUTH_DCR_RATE
+              value: {{ .Values.auth.mcp.oauth.dynamicRegistration.perMinute | int64 | quote }}
+            - name: VARROA_MCP_OAUTH_DCR_MAX_PENDING
+              value: {{ .Values.auth.mcp.oauth.dynamicRegistration.maxPending | int64 | quote }}
             - name: VARROA_MCP_OAUTH_STATIC_CLIENTS
               value: {{ .Values.auth.mcp.oauth.staticClients | toJson | quote }}
             - name: VARROA_MCP_OAUTH_REDIRECT_SCHEMES

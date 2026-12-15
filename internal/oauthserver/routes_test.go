@@ -128,10 +128,10 @@ func TestRoutesAllowList(t *testing.T) {
 		}
 	})
 
-	t.Run("register answers 404 while no registrar is set", func(t *testing.T) {
+	t.Run("register answers 404 while DCR is off", func(t *testing.T) {
 		s, _ := routesServer(t)
 		if s.registrar != nil {
-			t.Fatal("registrar set before group 5")
+			t.Fatal("a registrar exists while DCR is off")
 		}
 		rec := httptest.NewRecorder()
 		s.wrap(route{name: "register", method: http.MethodPost, protocol: true}, func(http.ResponseWriter, *http.Request, *store.Tx) {
