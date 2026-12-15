@@ -30,7 +30,10 @@ const ownerGrantLimit = 50
 // replica.
 const authorizeLimit = 60
 
-var errNoDial = errors.New("oauthserver: outbound connections are off")
+var (
+	errNoDial = errors.New("oauthserver: outbound connections are off")
+	errNoJTI  = errors.New("oauthserver: no route accepts a JWT ID")
+)
 
 // Server is the OAuth authorization server of the MCP endpoint. The BFF
 // builds it only when OAuth is effective.
@@ -54,6 +57,13 @@ type Server struct {
 	// client is the HTTP client of the library. Its dialer refuses each dial,
 	// so the library makes no outbound call.
 	client *http.Client
+	// now is the clock of this replica. The refresh gate takes the time T of
+	// a rotation from it and compares T with it. Tests set another clock for
+	// each replica.
+	now func() time.Time
+	// commit writes a staged grant: store.Commit in production. Tests wrap it
+	// to delay or to fail a commit.
+	commit func(ctx context.Context, key string, oldRev uint64, old, staged *store.GrantRecord, deadline time.Duration) (store.Outcome, *store.GrantRecord, error)
 	// loopback is true for an http issuer on a loopback host. The binding
 	// cookie of such an issuer has no Secure attribute.
 	loopback bool
@@ -79,6 +89,8 @@ func NewServer(cfg Config, issuer string, st *store.Store, users identity.UserRe
 		allowed:         mcp.AllowedOrigins(issuer, cfg.AllowedOrigins),
 		authorizeWindow: newFixedWindow(time.Now),
 		loopback:        loopbackOrigin.MatchString(issuer),
+		now:             time.Now,
+		commit:          st.Commit,
 	}
 	static, err := parseStatic(cfg.StaticClients, cfg.RedirectSchemes)
 	if err != nil {
@@ -154,6 +166,10 @@ func NewServer(cfg Config, issuer string, st *store.Store, users identity.UserRe
 			logger.Warn("oauth error", "error", err)
 		}),
 		provider.WithHTTPClientFunc(func(context.Context) *http.Client { return s.client }),
+		// No route of this server reads a JWT ID: no client assertion, no
+		// DPoP, no request object, and no CIBA. The consumer refuses each ID,
+		// so a route that starts to read one fails closed.
+		provider.WithJTIConsumer(func(context.Context, string) error { return errNoJTI }),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("oauth provider: %w", err)

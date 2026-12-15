@@ -1,0 +1,299 @@
+# OAuth for MCP clients
+
+An MCP client can sign in to Varroa with OAuth. The user approves the client in the
+dashboard. The client then gets an access token for the MCP endpoint, `/api/v1/mcp`.
+The token acts with the identity and the roles of the user who approved it.
+
+## State in this release
+
+OAuth is off by default: `auth.mcp.oauth.enabled` is `false`.
+
+When OAuth is on, the BFF serves the authorize route, the callback, the token route,
+the revoke route, and the two metadata documents. `GET /api/v1/auth-config` then holds
+`"mcpOAuth": true`.
+
+These parts are not in this release yet:
+
+- The consent page, `/oauth/consent`. No user can approve a client, so no sign-in
+  completes.
+- Dynamic client registration. `POST /api/v1/oauth/register` answers 404.
+- Client ID metadata documents. Varroa does not know a client ID that is an `https` URL.
+- The token check on the MCP endpoint. `/api/v1/mcp` refuses each OAuth access token.
+
+Keep `auth.mcp.oauth.enabled: false` until the release that turns OAuth on.
+
+## When OAuth takes effect
+
+OAuth takes effect only when all of these conditions are true:
+
+- `auth.mcp.oauth.enabled` is `true`.
+- The full value of `auth.dashboardUrl` is an `https` origin, or an `http` origin on a
+  loopback host.
+- The BFF has an authentication provider. In `oidc` mode, this needs an OIDC issuer.
+
+An `https` origin is `https://`, a DNS host name, an optional port from 1 to 65535, and
+an optional final `/`. An `http` origin on a loopback host uses `localhost`,
+`127.0.0.1`, or `[::1]`, with the same optional port and final `/`. The compare ignores
+the case of the letters.
+
+| `auth.dashboardUrl` | OAuth |
+|---|---|
+| `https://app.example.com`, `https://app.example.com/`, `https://APP.example.com:8443` | on |
+| `http://localhost:3000`, `http://127.0.0.1`, `http://[::1]:8080/` | on |
+| `https://app.example.com/path`, `https://app.example.com?x`, `https://user@app.example.com` | off |
+| `https://app_x.example.com`, `https://a.example:0`, `https://a.example:080` | off |
+| `http://app.example.com`, `http://127.0.0.2`, `ftp://app.example.com`, empty | off |
+
+When `enabled` is `true` and a condition is false, OAuth stays off. The BFF writes the
+line `MCP OAuth is off` one time at start, at level Warn. Its `reason` names the
+condition:
+
+- `auth.dashboardUrl must be an https origin, or an http origin on a loopback host`
+- `the BFF has no authentication provider`
+
+The release notes of `helm install` and `helm upgrade` show the dashboard URL case:
+
+```text
+MCP OAuth is off: auth.dashboardUrl must be an https origin, or an http origin on a loopback host. The OAuth issuer is the dashboard origin.
+```
+
+The chart cannot see the provider case, so the release notes do not show it. With
+`enabled: true`, the BFF NATS user gets the OAuth grants also when OAuth stays off. An
+unused grant does no harm.
+
+## Issuer and resource
+
+The OAuth issuer is the dashboard URL without its final `/`. The MCP endpoint is the
+one protected resource. Its name is `<issuer>/api/v1/mcp`.
+
+A client can send the resource with an upper-case host or with a final `/`. Varroa
+accepts these forms. Another path, host, or port, a query, and a fragment are refused
+with `invalid_target`.
+
+## Metadata documents
+
+`GET /.well-known/oauth-protected-resource/api/v1/mcp` and
+`GET /.well-known/oauth-protected-resource` give the same document:
+
+```json
+{"resource":"<issuer>/api/v1/mcp","authorization_servers":["<issuer>"],
+ "scopes_supported":["mcp:read","mcp:write"],"bearer_methods_supported":["header"],
+ "resource_name":"Varroa"}
+```
+
+`GET /.well-known/oauth-authorization-server` gives this document:
+
+```json
+{"issuer":"<issuer>","authorization_endpoint":"<issuer>/api/v1/oauth/authorize",
+ "token_endpoint":"<issuer>/api/v1/oauth/token",
+ "revocation_endpoint":"<issuer>/api/v1/oauth/revoke",
+ "response_types_supported":["code"],"response_modes_supported":["query"],
+ "grant_types_supported":["authorization_code","refresh_token"],
+ "token_endpoint_auth_methods_supported":["none"],
+ "revocation_endpoint_auth_methods_supported":["none"],
+ "code_challenge_methods_supported":["S256"],
+ "scopes_supported":["mcp:read","mcp:write","offline_access"],
+ "authorization_response_iss_parameter_supported":true}
+```
+
+Both documents send `Access-Control-Allow-Origin: *` and `Cache-Control: no-store`.
+With OAuth off, both documents answer 404.
+
+## Routes
+
+| Method and path | Use |
+|---|---|
+| `GET /api/v1/oauth/authorize` | starts a sign-in in the browser |
+| `GET /api/v1/oauth/authorize/<request ID>` | the callback after the decision |
+| `POST /api/v1/oauth/token` | redeems a code, or rotates a refresh token |
+| `POST /api/v1/oauth/revoke` | revokes the grant of a token |
+
+Each other method on these paths answers 405. With OAuth off, each path answers 404.
+
+The token and revoke routes accept a browser call only from the dashboard origin or
+from an origin in `auth.mcp.oauth.allowedOrigins`. Another `Origin` gets 403. A CORS
+preflight with the method `POST` gets 204. No answer allows credentials.
+
+## Sign-in flow
+
+1. The client opens `<issuer>/api/v1/oauth/authorize` in the browser of the user. The
+   request uses PKCE with the method `S256`.
+2. Varroa checks the request. A failed check opens the dashboard error page,
+   `/oauth/error`, and makes no sign-in request.
+3. Varroa sets the binding cookie `varroa_oauth_<request ID>` and opens the consent page,
+   `/oauth/consent`. The request and the cookie expire after 10 minutes.
+4. The user signs in when necessary. Then the user allows or denies the client.
+5. The browser opens the callback. The callback accepts only the browser that started
+   the request and the account that made the decision.
+6. Varroa sends the browser back to the client. After an approval, the redirect holds
+   `code`, `state`, and `iss`. After a denial, it holds `error=access_denied` and `iss`.
+
+The authorize route makes these checks, in this order:
+
+- The query is at most 4 KiB.
+- One BFF replica starts at most 60 new requests in one minute.
+- The OAuth store has space for a new request.
+- `response_mode` is absent or `query`.
+- Varroa knows the client.
+- The redirect URI matches a registered redirect URI of the client.
+
+Before Varroa sends the code, it reads the User object of the approver again. When the
+object is gone or has a new UID, Varroa revokes the new grant. The client gets no code.
+
+One user can have at most 50 live grants. The callback refuses a new grant above this
+limit.
+
+## Error page codes
+
+A failed sign-in sends the browser to `/oauth/error?code=<code>`. No text from the
+request reaches this page.
+
+| Code | Cause |
+|---|---|
+| `invalid_client` | Varroa does not know the client. |
+| `invalid_redirect_uri` | The redirect URI does not match a registered redirect URI. |
+| `invalid_request` | The query is too long, or `response_mode` is not `query`. |
+| `request_expired` | The sign-in request is gone or expired. |
+| `request_used` | The sign-in request is complete. |
+| `wrong_browser` | The callback came from another browser. |
+| `wrong_account` | The callback came from another account. |
+| `temporarily_unavailable` | The rate limit, a full store, or a store fault stopped the request. |
+| `account_removed` | The User object of the approver is gone. |
+| `grant_limit` | The user has 50 live grants. |
+| `server_error` | Each other error. |
+
+## Tokens
+
+| Item | Form | Life |
+|---|---|---|
+| Code | 43 base64url characters | 60 seconds, one use |
+| Access token | `vma_<grant ID>_<43 characters>` | `accessTokenLifetime`, default 1 hour |
+| Refresh token | `vmr_<grant ID>_<43 characters>` | rotates at each use; idle `refreshIdleLifetime`, default 30 days |
+| Grant | | at most `refreshMaxLifetime`, default 90 days |
+
+Only a client that declares the `refresh_token` grant type gets a refresh token. A
+grant without a refresh token ends when its access token expires. Varroa stores no
+token in clear text.
+
+**Code redemption.** The token route writes the change of the grant one time, after
+the check of the code. The tokens leave the BFF only after that write. When the store
+does not answer, the route answers 503 with `{"error":"temporarily_unavailable"}`. The
+client can then send the same code again in its 60 seconds. A second use of a code
+revokes the grant. A code of an account that is gone gets `invalid_grant`.
+
+**Refresh rotation.** Each refresh gives a new refresh token and replaces the old one.
+When the answer of a refresh is lost, the client can send the old token again. For 10
+seconds after the rotation, Varroa sends the same answer again. The client must send
+the same client ID, scope, and resource; another value gets `invalid_request`. The
+checking BFF replica allows 13 seconds by its own clock. With a clock difference of 1
+second between replicas, the limit is 14 seconds of real time.
+
+After this window, a second use of a replaced refresh token revokes the grant. Varroa
+keeps the last 200 replaced tokens of a grant. An older token gets `invalid_grant` and
+revokes nothing.
+
+## Revoke route
+
+`POST /api/v1/oauth/revoke` with `token` and `client_id` revokes the grant of an
+access token or of a refresh token of that client:
+
+- A token of another client gets 403.
+- An unknown token gets 200 and changes nothing.
+- When the store cannot complete the revocation, the route answers 503 with
+  `{"error":"temporarily_unavailable"}` and the grant does not change. Send the request
+  again.
+
+## Static clients
+
+An administrator can configure a client in `auth.mcp.oauth.staticClients`:
+
+```yaml
+auth:
+  mcp:
+    oauth:
+      staticClients:
+        - clientId: ops-cli
+          clientName: Ops CLI
+          redirectUris:
+            - http://127.0.0.1/callback
+          grantTypes: [authorization_code, refresh_token]
+```
+
+`grantTypes` is optional. When it is absent, the client gets `authorization_code` and
+`refresh_token`.
+
+The BFF checks each static client at start. An empty or repeated `clientId`, an unknown
+grant type, and a redirect URI that fails the rules below stop the BFF. The log names the
+client.
+
+## Redirect URI rules
+
+One rule applies to each kind of client.
+
+| Redirect URI | Accepted | Match at sign-in |
+|---|---|---|
+| `https://` with a host | yes | exact |
+| `http://127.0.0.1`, `http://[::1]`, or `http://localhost` | yes | same scheme, host, path, and query; any port |
+| `http://` to another host | no | |
+| a scheme in `auth.mcp.oauth.extraRedirectSchemes` | yes | exact |
+| another scheme, a fragment, userinfo, or more than 2048 bytes | no | |
+
+`extraRedirectSchemes` holds scheme names with no `://`, such as `com.example.app`.
+
+## Values
+
+| Value below `auth.mcp.oauth` | Default | BFF environment variable |
+|---|---|---|
+| `enabled` | `false` | `VARROA_MCP_OAUTH_ENABLED` |
+| `allowedOrigins` | `[]` | `VARROA_MCP_ALLOWED_ORIGINS` (comma list) |
+| `staticClients` | `[]` | `VARROA_MCP_OAUTH_STATIC_CLIENTS` (JSON) |
+| `extraRedirectSchemes` | `[]` | `VARROA_MCP_OAUTH_REDIRECT_SCHEMES` (comma list) |
+| `accessTokenLifetime` | `1h` | `VARROA_MCP_OAUTH_ACCESS_TTL` |
+| `refreshIdleLifetime` | `720h` | `VARROA_MCP_OAUTH_REFRESH_IDLE_TTL` |
+| `refreshMaxLifetime` | `2160h` | `VARROA_MCP_OAUTH_REFRESH_MAX_TTL` |
+
+Set each lifetime to more than 1 minute, because an authorization code lasts 60 seconds.
+
+A lifetime is a Go duration, such as `30m` or `240h`. A value that does not parse stops
+the BFF, and the log names the variable. `refreshIdleLifetime` is also the time that
+the OAuth store keeps an unused grant.
+
+## NATS
+
+The BFF keeps the OAuth records in four NATS KV buckets: `varroa_oauth_flows`,
+`varroa_oauth_grants`, `varroa_oauth_clients`, and `varroa_oauth_pending_clients`. It
+creates them at start when OAuth is on.
+
+With `enabled: true`, the chart gives the `bff` NATS user the grants of the OAuth
+store. An install with an external NATS server must add the same grants. For each
+bucket `<B>`, the user can publish to these subjects:
+
+```text
+$KV.<B>.>
+$JS.API.STREAM.CREATE.KV_<B>
+$JS.API.STREAM.UPDATE.KV_<B>
+$JS.API.STREAM.INFO.KV_<B>
+$JS.API.STREAM.MSG.GET.KV_<B>
+$JS.API.DIRECT.GET.KV_<B>
+$JS.API.DIRECT.GET.KV_<B>.>
+$JS.API.CONSUMER.CREATE.KV_<B>
+$JS.API.CONSUMER.CREATE.KV_<B>.>
+$JS.API.CONSUMER.DELETE.KV_<B>.>
+$JS.FC.KV_<B>.>
+```
+
+The user can also publish to and subscribe to `bff.oauth.revoked`. Replies arrive on
+the `_INBOX_bff.>` grant that the BFF has already. No grant permits a stream delete, a
+stream purge, or a message delete.
+
+## Limits
+
+- When the NATS volume is lost and the BFF keeps running, each OAuth request gets 503
+  until the BFF restarts. Restart the BFF pods. The BFF then creates the buckets again,
+  and each OAuth client signs in again. A loss never makes a revoked token valid again.
+
+## Turn OAuth off
+
+Set `auth.mcp.oauth.enabled: false` and upgrade the release. Each route and each
+metadata document then answers 404. The buckets stay until their records expire. API
+keys keep working.

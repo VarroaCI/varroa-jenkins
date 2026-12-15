@@ -29,6 +29,8 @@ interface AuthState {
   authMode?: "oidc" | "local" | "ldap";
   /** True when declared local accounts sign in beside OIDC. */
   localAccounts: boolean;
+  /** True when OAuth for the MCP endpoint is on. A missing field is false. */
+  mcpOAuth: boolean;
   /** OIDC error description from provider callback. */
   authError?: string;
   login: (username?: string, password?: string) => Promise<void>;
@@ -90,6 +92,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const mode = authConfig?.mode;
   const localAccounts = authConfig?.localAccounts === true;
+  const mcpOAuth = authConfig?.mcpOAuth === true;
   const prevMode = prevModeRef.current;
   prevModeRef.current = mode;
 
@@ -200,6 +203,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       retryPermissions,
       authMode: mode,
       localAccounts,
+      mcpOAuth,
       authError,
       login,
       logout,

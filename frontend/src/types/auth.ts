@@ -63,4 +63,6 @@ export interface AuthConfig {
   localAccounts: boolean;
   /** Domain of the dashboard cookies. Empty when the cookies are host-only. */
   cookieDomain: string;
+  /** True when OAuth for the MCP endpoint is on. */
+  mcpOAuth?: boolean;
 }

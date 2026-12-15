@@ -29,6 +29,7 @@ function renderWithAuth(overrideAuth: Partial<ReturnType<typeof useAuth>> = {}) 
     retryPermissions: vi.fn(),
     authMode: "local",
     localAccounts: false,
+    mcpOAuth: false,
     login: vi.fn(),
     logout: vi.fn(),
     authError: undefined,

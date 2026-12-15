@@ -184,6 +184,10 @@ type Dependencies struct {
 	// from VARROA_JENKINS_UPSTREAM_URL. The zero value means the built-in
 	// host, the same rule as an absent env var.
 	JenkinsUpstream controller.JenkinsUpstreamState
+
+	// MCPOAuth is the effective OAuth state of the MCP endpoint. GET
+	// /api/v1/auth-config answers it as mcpOAuth.
+	MCPOAuth bool
 }
 
 // IdentityConfig holds the identity/OIDC configuration surfaced to the admin

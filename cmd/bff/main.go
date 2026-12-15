@@ -60,6 +60,8 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/forgerelay"
 	"github.com/varroaci/varroa-jenkins/internal/logging"
 	mcp "github.com/varroaci/varroa-jenkins/internal/mcp"
+	"github.com/varroaci/varroa-jenkins/internal/oauthserver"
+	oauthstore "github.com/varroaci/varroa-jenkins/internal/oauthserver/store"
 	rbac "github.com/varroaci/varroa-jenkins/internal/rbac"
 	"github.com/varroaci/varroa-jenkins/internal/recordstore"
 	"github.com/varroaci/varroa-jenkins/internal/recordstore/blob"
@@ -139,15 +141,12 @@ func main() {
 
 	// Validate dashboard URL.
 	if *dashboardURL != "" {
-		du, err := url.Parse(*dashboardURL)
-		if err != nil || du.Scheme == "" || du.Host == "" || du.Path != "" || (du.Scheme != "https" && du.Scheme != "http") {
-			logger.Error("invalid --dashboard-url: must be an absolute origin (scheme://host) without a path; use HTTPS in production", "url", *dashboardURL)
+		v, err := validateDashboardURL(*dashboardURL)
+		if err != nil {
+			logger.Error(err.Error(), "url", *dashboardURL)
 			os.Exit(1)
 		}
-		if du.Scheme != "https" && !strings.HasPrefix(du.Host, "localhost") && !strings.HasSuffix(du.Host, ".localtest.me") {
-			logger.Error("insecure --dashboard-url: non-HTTPS origin is only allowed for local development (localhost or *.localtest.me)", "url", *dashboardURL)
-			os.Exit(1)
-		}
+		*dashboardURL = v
 	} else if *authMode == "oidc" {
 		logger.Error("--dashboard-url is required in OIDC auth mode")
 		os.Exit(1)
@@ -1072,6 +1071,44 @@ func main() {
 
 	apiDeps.Auth = provider
 
+	// --- MCP OAuth ---
+	// The server is built only when OAuth is effective. A BFF with no
+	// authentication provider runs every route with no middleware, so OAuth
+	// stays off there too.
+	oauthCfg, err := oauthserver.LoadConfig()
+	if err != nil {
+		logger.Error("invalid MCP OAuth configuration", "error", err)
+		os.Exit(1)
+	}
+	oauthOn, oauthIssuer, oauthReason := oauthserver.Effective(oauthCfg.Enabled, *dashboardURL)
+	if oauthOn && provider == nil {
+		oauthOn, oauthIssuer, oauthReason = false, "", "the BFF has no authentication provider"
+	}
+	if oauthCfg.Enabled && !oauthOn {
+		logger.Warn("MCP OAuth is off", "reason", oauthReason)
+	}
+	var oauthSrv *oauthserver.Server
+	if oauthOn {
+		oauthStore, err := oauthstore.New(busConn, oauthstore.Config{
+			RefreshIdleTTL: oauthCfg.RefreshIdleTTL,
+			MaxPending:     oauthCfg.DCRMaxPending,
+			Logger:         logger,
+		})
+		if err != nil {
+			logger.Error("failed to open the MCP OAuth store", "error", err)
+			os.Exit(1)
+		}
+		oauthSrv, err = oauthserver.NewServer(oauthCfg, oauthIssuer, oauthStore, clientsetClient, operatorNamespace, auth.AuthMode(*authMode), logger)
+		if err != nil {
+			logger.Error("failed to build the MCP OAuth server", "error", err)
+			os.Exit(1)
+		}
+		oauthSrv.Register(mux)
+		oauthSrv.RegisterMetadata(mux)
+		logger.Info("MCP OAuth is on", "issuer", oauthIssuer)
+	}
+	apiDeps.MCPOAuth = oauthOn
+
 	// Populate identity configuration for the identity-settings endpoint.
 	apiDeps.IdentityConfig = api.IdentityConfig{
 		Mode:          *authMode,
@@ -1111,17 +1148,28 @@ func main() {
 		tenantAgentVerifier = tav
 	}
 
+	authCfg := auth.MiddlewareConfig{
+		Provider:            provider,
+		KeyVerifier:         keyVerifier,
+		TicketVerifier:      ticketVerifier,
+		ScheduleVerifier:    scheduleVerifier,
+		TenantAgentVerifier: tenantAgentVerifier,
+		OAuthEnabled:        oauthOn,
+	}
+	if oauthOn {
+		authCfg.ResourceMetadataURL = oauthIssuer + "/.well-known/oauth-protected-resource/api/v1/mcp"
+	}
 	var authHandler http.Handler
 	if !telemetryDisabled {
 		otelHandler := otelhttp.NewHandler(mux, "varroa-bff")
 		if provider != nil {
-			authHandler = auth.AuthMiddleware(provider, keyVerifier, ticketVerifier, scheduleVerifier, tenantAgentVerifier, otelHandler, logger)
+			authHandler = auth.AuthMiddlewareWith(authCfg, otelHandler, logger)
 		} else {
 			authHandler = otelHandler
 		}
 	} else {
 		if provider != nil {
-			authHandler = auth.AuthMiddleware(provider, keyVerifier, ticketVerifier, scheduleVerifier, tenantAgentVerifier, mux, logger)
+			authHandler = auth.AuthMiddlewareWith(authCfg, mux, logger)
 		} else {
 			authHandler = mux
 		}

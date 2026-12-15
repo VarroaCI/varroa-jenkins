@@ -54,10 +54,11 @@ type authConfigResponse struct {
 	Mode          string `json:"mode"`
 	LocalAccounts bool   `json:"localAccounts"`
 	CookieDomain  string `json:"cookieDomain"`
+	MCPOAuth      bool   `json:"mcpOAuth"`
 }
 
-// HandleAuthConfig returns the configured auth mode and whether declared
-// local accounts sign in beside OIDC.
+// HandleAuthConfig returns the configured auth mode, whether declared local
+// accounts sign in beside OIDC, and whether OAuth for the MCP endpoint is on.
 // GET /api/v1/auth-config (unauthenticated).
 func (s *Server) HandleAuthConfig(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
@@ -75,6 +76,7 @@ func (s *Server) HandleAuthConfig(w http.ResponseWriter, r *http.Request) {
 		Mode:          mode,
 		LocalAccounts: s.deps.IdentityConfig.LocalAccounts,
 		CookieDomain:  s.deps.IdentityConfig.CookieDomain,
+		MCPOAuth:      s.deps.MCPOAuth,
 	})
 }
 

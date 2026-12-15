@@ -78,6 +78,33 @@ func TestMethods(t *testing.T) {
 			t.Fatalf("code %d, Location %q; want request_expired", rec.Code, rec.Header().Get("Location"))
 		}
 	})
+
+	t.Run("token, revoke, and register answer POST and refuse each other method", func(t *testing.T) {
+		_, mux := routesServer(t)
+		for _, path := range []string{"/api/v1/oauth/token", "/api/v1/oauth/revoke", "/api/v1/oauth/register"} {
+			for _, m := range []string{http.MethodGet, http.MethodPut, http.MethodDelete, http.MethodHead} {
+				rec := httptest.NewRecorder()
+				mux.ServeHTTP(rec, httptest.NewRequest(m, path, nil))
+				if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != http.MethodPost {
+					t.Fatalf("%s %s: code %d, Allow %q; want 405 with Allow POST", m, path, rec.Code, rec.Header().Get("Allow"))
+				}
+				if rec.Header().Get("Cache-Control") != "no-store" {
+					t.Fatalf("%s %s: Cache-Control %q; want no-store", m, path, rec.Header().Get("Cache-Control"))
+				}
+			}
+		}
+	})
+
+	t.Run("the token route answers an unsupported grant type with 400", func(t *testing.T) {
+		_, mux := routesServer(t)
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/oauth/token", strings.NewReader("grant_type=password"))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest || rec.Body.String() != `{"error":"unsupported_grant_type"}` {
+			t.Fatalf("code %d, body %s; want 400 unsupported_grant_type", rec.Code, rec.Body.String())
+		}
+	})
 }
 
 // TestRoutesAllowList checks that no path below the OAuth prefix reaches
@@ -178,6 +205,17 @@ func TestRoutesAllowList(t *testing.T) {
 		}
 		if rec := serve(http.MethodGet, origin, nil); rec.Code != http.StatusMethodNotAllowed {
 			t.Fatalf("GET on a POST route: code %d, want 405", rec.Code)
+		}
+	})
+
+	t.Run("the protocol routes are mounted at their exact paths only", func(t *testing.T) {
+		_, mux := routesServer(t)
+		for _, p := range []string{"/api/v1/oauth/token/x", "/api/v1/oauth/revoke/x", "/api/v1/oauth/tokens"} {
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, p, nil))
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("POST %s: code %d, want 404", p, rec.Code)
+			}
 		}
 	})
 }

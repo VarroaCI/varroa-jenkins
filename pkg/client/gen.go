@@ -30173,18 +30173,24 @@ type GetAuthConfigResponse struct {
 	// JSON200 the response for an HTTP 200 `application/json` response
 	JSON200 *struct {
 		// CookieDomain Domain of the dashboard cookies. Empty when the cookies are host-only.
-		CookieDomain  string                               `json:"cookieDomain"`
-		LocalAccounts bool                                 `json:"localAccounts"`
-		Mode          GetAuthConfig200JSONResponseBodyMode `json:"mode"`
+		CookieDomain  string `json:"cookieDomain"`
+		LocalAccounts bool   `json:"localAccounts"`
+
+		// McpOAuth True when OAuth for the MCP endpoint is on.
+		McpOAuth bool                                 `json:"mcpOAuth"`
+		Mode     GetAuthConfig200JSONResponseBodyMode `json:"mode"`
 	}
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
 func (r GetAuthConfigResponse) GetJSON200() *struct {
 	// CookieDomain Domain of the dashboard cookies. Empty when the cookies are host-only.
-	CookieDomain  string                               `json:"cookieDomain"`
-	LocalAccounts bool                                 `json:"localAccounts"`
-	Mode          GetAuthConfig200JSONResponseBodyMode `json:"mode"`
+	CookieDomain  string `json:"cookieDomain"`
+	LocalAccounts bool   `json:"localAccounts"`
+
+	// McpOAuth True when OAuth for the MCP endpoint is on.
+	McpOAuth bool                                 `json:"mcpOAuth"`
+	Mode     GetAuthConfig200JSONResponseBodyMode `json:"mode"`
 } {
 	return r.JSON200
 }
@@ -48059,9 +48065,12 @@ func ParseGetAuthConfigResponse(rsp *http.Response) (*GetAuthConfigResponse, err
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest struct {
 			// CookieDomain Domain of the dashboard cookies. Empty when the cookies are host-only.
-			CookieDomain  string                               `json:"cookieDomain"`
-			LocalAccounts bool                                 `json:"localAccounts"`
-			Mode          GetAuthConfig200JSONResponseBodyMode `json:"mode"`
+			CookieDomain  string `json:"cookieDomain"`
+			LocalAccounts bool   `json:"localAccounts"`
+
+			// McpOAuth True when OAuth for the MCP endpoint is on.
+			McpOAuth bool                                 `json:"mcpOAuth"`
+			Mode     GetAuthConfig200JSONResponseBodyMode `json:"mode"`
 		}
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err

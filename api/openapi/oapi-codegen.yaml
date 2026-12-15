@@ -15,5 +15,9 @@ output-options:
     - getDocs
     - getDocsAsset
     - getOpenAPISpec
+    - oauthAuthorize
+    - oauthAuthorizeCallback
+    - oauthToken
+    - oauthRevoke
   overlay:
     path: api/openapi/oapi-codegen-overlay.yaml

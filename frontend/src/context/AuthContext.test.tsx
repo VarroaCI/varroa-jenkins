@@ -24,6 +24,7 @@ function AuthTestComponent() {
       <span data-testid="user-name">{auth.user?.name ?? "null"}</span>
       <span data-testid="auth-mode">{auth.authMode ?? "null"}</span>
       <span data-testid="local-accounts">{String(auth.localAccounts)}</span>
+      <span data-testid="mcp-oauth">{String(auth.mcpOAuth)}</span>
       <span data-testid="permissions-loading">{String(auth.permissionsLoading)}</span>
       <span data-testid="permissions-error">{auth.permissionsError?.message ?? "null"}</span>
       <button data-testid="login-btn" onClick={() => auth.login("testuser", "testpass")}>
@@ -216,6 +217,33 @@ describe("AuthContext", () => {
       );
     });
     expect(localStorage.getItem("varroa_id_token")).toBe("token456");
+  });
+
+  it("mcpOAuth is false when auth-config holds no mcpOAuth field", async () => {
+    mockBffFetch.mockImplementation((path: string) => {
+      if (path === "/auth-config") return Promise.resolve({ mode: "oidc", localAccounts: false, cookieDomain: "" });
+      if (path === "/me") return Promise.resolve(createMeResponse());
+      return Promise.resolve({});
+    });
+
+    renderWithProviders(<AuthTestComponent />);
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-mode")).toHaveTextContent("oidc");
+    });
+    expect(screen.getByTestId("mcp-oauth")).toHaveTextContent("false");
+  });
+
+  it("mcpOAuth is true when auth-config holds mcpOAuth true", async () => {
+    mockBffFetch.mockImplementation((path: string) => {
+      if (path === "/auth-config") return Promise.resolve({ mode: "oidc", localAccounts: false, cookieDomain: "", mcpOAuth: true });
+      if (path === "/me") return Promise.resolve(createMeResponse());
+      return Promise.resolve({});
+    });
+
+    renderWithProviders(<AuthTestComponent />);
+    await waitFor(() => {
+      expect(screen.getByTestId("mcp-oauth")).toHaveTextContent("true");
+    });
   });
 
   it("logout() clears localStorage and sets me query data to null", async () => {
