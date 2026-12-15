@@ -4,16 +4,27 @@ An MCP client can sign in to Varroa with OAuth. The user approves the client in 
 dashboard. The client then gets an access token for the MCP endpoint, `/api/v1/mcp`.
 The token acts with the identity and the roles of the user who approved it.
 
-## State in this release
+## On by default
 
-OAuth is off by default: `auth.mcp.oauth.enabled` is `false`.
+OAuth is on by default: `auth.mcp.oauth.enabled` is `true`. Dynamic client registration
+and client ID metadata documents are on too. OAuth takes effect only under the
+conditions of [When OAuth takes effect](#when-oauth-takes-effect).
 
-When OAuth is on, the BFF serves the authorize route, the callback, the consent request
-routes, the token route, the revoke route, the registration route, and the two metadata
-documents. `GET /api/v1/auth-config` then holds `"mcpOAuth": true`. A user can approve a
-static client on the consent page.
+An upgrade from a release with OAuth off has these effects:
 
-Keep `auth.mcp.oauth.enabled: false` until the release that turns OAuth on.
+- With `networkPolicy.enabled: true`, the render fails until you set
+  `networkPolicy.clientMetadataEgress.cidrs`, or turn off client ID metadata documents.
+  See [network policies](../install/network-policies.md#client-id-metadata-documents).
+- With an external NATS server, the `bff` user needs the grants of [NATS](#nats) before
+  the upgrade. Without them, a new BFF pod cannot open the OAuth store and does not
+  start. The old pods keep serving.
+- With the NATS server of the chart, the NATS pods load the new `bff` grants some
+  seconds after the upgrade. A BFF pod that starts before that tries again for up to
+  90 seconds. During this time, it logs `nats permission violation` at level Error and
+  `the MCP OAuth store is not ready; trying again` at level Warn.
+
+To keep OAuth off, set `auth.mcp.oauth.enabled: false`. See
+[Turn OAuth off](#turn-oauth-off).
 
 ## When OAuth takes effect
 
@@ -390,7 +401,7 @@ The host holds only ASCII letters, digits, hyphens, and dots, or is an IP addres
 
 | Value below `auth.mcp.oauth` | Default | BFF environment variable |
 |---|---|---|
-| `enabled` | `false` | `VARROA_MCP_OAUTH_ENABLED` |
+| `enabled` | `true` | `VARROA_MCP_OAUTH_ENABLED` |
 | `allowedOrigins` | `[]` | `VARROA_MCP_ALLOWED_ORIGINS` (comma list) |
 | `clientMetadataDocuments.enabled` | `true` | `VARROA_MCP_OAUTH_CIMD_ENABLED` |
 | `clientMetadataDocuments.allowedHosts` | `[]` | `VARROA_MCP_OAUTH_CIMD_ALLOWED_HOSTS` (comma list) |
@@ -419,8 +430,10 @@ The BFF keeps the OAuth records in four NATS KV buckets: `varroa_oauth_flows`,
 `varroa_oauth_grants`, `varroa_oauth_clients`, and `varroa_oauth_pending_clients`. It
 creates them at start when OAuth is on.
 
-With `enabled: true`, the chart gives the `bff` NATS user the grants of the OAuth
-store. An install with an external NATS server must add the same grants. For each
+With `enabled: true`, the default, the chart gives the `bff` NATS user the grants of
+the OAuth store. An install with an external NATS server must add the same grants. The
+four buckets reserve 1,600 MiB of JetStream file storage on each NATS server. A server
+with less free storage refuses them, and the BFF does not start. For each
 bucket `<B>`, the user can publish to these subjects:
 
 ```text
@@ -441,11 +454,23 @@ The user can also publish to and subscribe to `bff.oauth.revoked`. Replies arriv
 the `_INBOX_bff.>` grant that the BFF has already. No grant permits a stream delete, a
 stream purge, or a message delete.
 
-## Limits
+Without the grant on `bff.oauth.revoked`, the BFF starts and logs a permission error of NATS. A revocation then reaches only the replica that made it, and each other replica refuses the token within 60 seconds.
 
-- When the NATS volume is lost and the BFF keeps running, each OAuth request gets 503
-  until the BFF restarts. Restart the BFF pods. The BFF then creates the buckets again,
-  and each OAuth client signs in again. A loss never makes a revoked token valid again.
+## Loss of the NATS state
+
+A loss of the JetStream state never makes a revoked token valid again, because each
+token needs its grant record. The BFF creates the four buckets again at its next start.
+Nothing restores the old records.
+
+| Client or user | Sees | Recovery |
+|---|---|---|
+| Static client, client with a metadata document | 401 `invalid_token`, then `invalid_grant` | The client signs in again, and the user approves it again. |
+| Dynamic client | `/oauth/error?code=invalid_client` | Remove the Varroa server from the app and add it again. |
+| User on the consent page | 404 | Start the sign-in again in the app. |
+| API key, Tenant agent token, dashboard session | No change | None. |
+
+When the NATS volume is lost and the BFF keeps running, each OAuth request gets 503
+until the BFF restarts. Restart the BFF pods.
 
 ## Turn OAuth off
 

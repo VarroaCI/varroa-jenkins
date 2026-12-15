@@ -14,7 +14,8 @@
 #   - Bus passwords reach the components as a mounted file, never an env var
 #   - Operator readiness probe hits /readyz (the bus-aware check)
 #   - Every bus client has a startup probe outlasting the bus startup wait
-#   - With auth.mcp.oauth.enabled, the bff holds exactly the OAuth fixture grants
+#   - By default (auth.mcp.oauth.enabled is true), the bff holds exactly the
+#     OAuth fixture grants; with the value false, no identity holds one
 # =============================================================================
 set -euo pipefail
 
@@ -599,15 +600,13 @@ for u in operator gateway bff recorder; do
   check "$u publishes the bus health probe \$JS.API.INFO" $?
 done
 
-# 21. MCP OAuth (control-bus-security, D12): with auth.mcp.oauth.enabled the
-# bff holds exactly the grants of internal/bus/testdata/bff-oauth-acl.txt and
-# no grant that covers a stream delete, a stream purge, or a message delete.
-# Without the setting, no identity holds an OAuth grant.
+# 21. MCP OAuth (control-bus-security, D12): auth.mcp.oauth.enabled is true by
+# default, so the default render gives the bff exactly the grants of
+# internal/bus/testdata/bff-oauth-acl.txt and no grant that covers a stream
+# delete, a stream purge, or a message delete. With the value false, no
+# identity holds an OAuth grant.
 OAUTH_FIXTURE="$ROOT/../../internal/bus/testdata/bff-oauth-acl.txt"
-OAUTH_RENDER=$(helm template "$ROOT" --set auth.oidc.clientSecret=test --set auth.dashboardUrl=https://varroa.test --set recordStore.enabled=true --set agentRunner.enabled=true --set assistant.enabled=true --set auth.mcp.oauth.enabled=true -s templates/nats-auth-config.yaml 2>/dev/null) || {
-  echo "FAIL: helm template (auth.mcp.oauth.enabled) failed"
-  exit 1
-}
+OAUTH_RENDER="$AGENTRUNNER_RENDER"
 oauth_bff_block=$(awk 'index($0, "user: \"bff\""){capture=1} capture{print} capture && $0 == "        }"{exit}' <<<"$OAUTH_RENDER")
 oauth_subjects=$(grep -oE '"[^"]*(varroa_oauth_|bff\.oauth\.revoked)[^"]*"' <<<"$oauth_bff_block" | tr -d '"' | sort || true)
 if diff <(printf '%s\n' "$oauth_subjects") <(sort "$OAUTH_FIXTURE") >/dev/null; then
@@ -633,10 +632,24 @@ for u in operator gateway recorder agentrunner; do
   fi
 done
 check "no identity outside the bff holds an OAuth bucket or bff.oauth.revoked" "$oauth_leak"
-if grep -qE 'varroa_oauth_|bff\.oauth\.revoked' <<<"$RS_RENDER$AGENTRUNNER_RENDER$RENDER"; then
-  check "the default render holds no OAuth grant" 1
+if grep -qE 'varroa_oauth_|bff\.oauth\.revoked' <<<"$RENDER"; then
+  check "the default render gives the bff the OAuth grants" 0
 else
-  check "the default render holds no OAuth grant" 0
+  check "the default render gives the bff the OAuth grants" 1
+fi
+OFF_RENDER=""
+for extra in "" "--set recordStore.enabled=true" "--set recordStore.enabled=true --set agentRunner.enabled=true --set assistant.enabled=true"; do
+  # shellcheck disable=SC2086 # extra holds whole flags
+  r=$(helm template "$ROOT" --set auth.oidc.clientSecret=test --set auth.dashboardUrl=https://varroa.test $extra --set auth.mcp.oauth.enabled=false -s templates/nats-auth-config.yaml 2>/dev/null) || {
+    echo "FAIL: helm template (auth.mcp.oauth.enabled=false $extra) failed"
+    exit 1
+  }
+  OFF_RENDER+="$r"
+done
+if grep -qE 'varroa_oauth_|bff\.oauth\.revoked' <<<"$OFF_RENDER"; then
+  check "with auth.mcp.oauth.enabled=false no identity holds an OAuth grant" 1
+else
+  check "with auth.mcp.oauth.enabled=false no identity holds an OAuth grant" 0
 fi
 
 echo ""

@@ -1087,11 +1087,13 @@ func main() {
 	var oauthSrv *oauthserver.Server
 	var oauthVerifier *oauthserver.Verifier
 	if oauthOn {
-		oauthStore, err := oauthstore.New(busConn, oauthstore.Config{
-			RefreshIdleTTL: oauthCfg.RefreshIdleTTL,
-			MaxPending:     oauthCfg.DCRMaxPending,
-			Logger:         logger,
-		})
+		oauthStore, err := openOAuthStore(ctx, func() (*oauthstore.Store, error) {
+			return oauthstore.New(busConn, oauthstore.Config{
+				RefreshIdleTTL: oauthCfg.RefreshIdleTTL,
+				MaxPending:     oauthCfg.DCRMaxPending,
+				Logger:         logger,
+			})
+		}, oauthStoreWait, oauthStorePause, logger)
 		if err != nil {
 			logger.Error("failed to open the MCP OAuth store", "error", err)
 			os.Exit(1)

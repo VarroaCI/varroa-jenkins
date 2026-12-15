@@ -12,7 +12,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 COMMON="--set auth.oidc.clientSecret=test --set auth.dashboardUrl=https://varroa.example.test"
-ON="$COMMON --set networkPolicy.enabled=true --set recordStore.enabled=true --set assistant.enabled=true"
+ON="$COMMON --set networkPolicy.enabled=true --set-string networkPolicy.clientMetadataEgress.cidrs={0.0.0.0/0} --set recordStore.enabled=true --set assistant.enabled=true"
 
 failures=0
 

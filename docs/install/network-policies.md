@@ -220,7 +220,7 @@ With `networkPolicy.enabled: true`, an upgrade fails the render until you set th
 8. Record store with `recordStore.blobs.mode: s3`: set `networkPolicy.recordStoreBlobEgress.cidrs`.
 9. `networkPolicy.recorderWebhookEgress.enabled: true`: set `cidrs`, or set `["0.0.0.0/0"]` to allow every address.
 10. `pullThroughEgress`: no change.
-11. MCP OAuth in effect with client ID metadata documents on: set `networkPolicy.clientMetadataEgress.cidrs`, or set `auth.mcp.oauth.clientMetadataDocuments.enabled` to false.
+11. MCP OAuth is on by default, with client ID metadata documents. When it takes effect, set `networkPolicy.clientMetadataEgress.cidrs`, or set `auth.mcp.oauth.clientMetadataDocuments.enabled` to false. See [MCP OAuth](../security/mcp-oauth.md#when-oauth-takes-effect).
 
 ## Isolate Cells
 

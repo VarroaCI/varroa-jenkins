@@ -1,28 +1,50 @@
 # Connect an MCP client
 
 Varroa serves stateless Streamable HTTP MCP at
-`https://<dashboard-host>/api/v1/mcp`. Authenticate with a Varroa API key that
-belongs to the person or service account the client represents.
+`https://<dashboard-host>/api/v1/mcp`. A client that supports OAuth needs only
+this URL: it opens the dashboard, and you approve it there. Another client sends
+a Varroa API key that belongs to the person or service account the client
+represents.
 
 ## Create a credential
 
-Create a key as described in [API keys](../security/api-keys.md). The key uses
-its owner's current Varroa and Jenkins permissions. Do not create it from an
-administrator account unless the client requires administrator access.
+An OAuth client needs no key. It signs in when it first connects, and you
+choose "Read and change" or "Read only" on the consent page. See
+[OAuth for MCP clients](../security/mcp-oauth.md).
+
+For another client, create a key as described in [API keys](../security/api-keys.md).
+The key uses its owner's current Varroa and Jenkins permissions. Do not create
+it from an administrator account unless the client requires administrator
+access.
 
 ## Credentials and origins
 
-`/api/v1/mcp` accepts an API key and a Tenant agent token. It reads them from
-the `Authorization` header only. It refuses the session cookie, a session
-token, and a schedule token, and it answers 401 for each of them.
+`/api/v1/mcp` accepts an API key, a Tenant agent token, and an OAuth access
+token. It reads them from the `Authorization` header only. It refuses the
+session cookie, a session token, and a schedule token, and it answers 401 for
+each of them.
 
 A request with an `Origin` header must name the dashboard origin or an entry of
 `auth.mcp.oauth.allowedOrigins`. Any other origin gets 403.
 
 ## Configure a client
 
-Each block below reads the key from the environment or from a client prompt.
-No block holds a key. Replace `<dashboard-host>` with your dashboard address.
+Replace `<dashboard-host>` with your dashboard address. No block holds a key.
+
+### URL only
+
+A client that supports OAuth reads this shape. It needs MCP OAuth, which is on
+by default. The client opens the dashboard sign-in and the consent page.
+
+```json
+{
+  "mcpServers": {
+    "varroa": {
+      "url": "https://<dashboard-host>/api/v1/mcp"
+    }
+  }
+}
+```
 
 ### Cursor
 
@@ -244,7 +266,7 @@ Use [Varroa RBAC](../security/varroa-rbac.md) for control-plane access and
 
 ## From the Overview page
 
-The **Overview** page shows a card named "Connect an MCP client" below its panels. It shows the card to a user who has no API key and has not turned on the assistant. The card shows the MCP address with a copy button and a link to the API keys page. It shows the three blocks of [Configure a client](#configure-a-client), with your dashboard address in place of `<dashboard-host>`. The card never shows or holds a key.
+The **Overview** page shows a card named "Connect an MCP client" below its panels. It shows the card to a user who has no API key and has not turned on the assistant. The card shows the MCP address with a copy button and a link to the API keys page. It shows the blocks of [Configure a client](#configure-a-client), with your dashboard address in place of `<dashboard-host>`. It shows the "URL only" block first, and only when MCP OAuth is in effect. The card never shows or holds a key.
 
 ## Hosts that render views
 

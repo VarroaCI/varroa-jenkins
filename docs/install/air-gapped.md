@@ -209,8 +209,7 @@ The hosts named in `updateCenter.pullThrough.upstreamURL`, `downloadURL`, and `a
 
 ## Turn Off Client Metadata Fetches
 
-MCP OAuth fetches the document of a client ID that is an `https` URL. An offline BFF
-cannot reach that host. Turn off this method:
+MCP OAuth is on by default. It fetches the document of a client ID that is an `https` URL. An offline BFF cannot reach that host, and with network policies on, the render fails. Turn off this method:
 
 ```yaml
 auth:
@@ -222,6 +221,7 @@ auth:
 
 MCP clients then sign in with dynamic client registration or as a static client. See
 [MCP OAuth](../security/mcp-oauth.md#client-id-metadata-documents).
+`examples/air-gapped/values-airgap.yaml` sets this value.
 
 ## Enforce the Offline Boundary
 

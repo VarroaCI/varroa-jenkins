@@ -47,6 +47,15 @@ updateCenter:
       ref: registry.internal.example.com/varroa/updatecenter-store:latest
       existingSecret: registry-cred   # kubernetes.io/dockerconfigjson Secret
 
+# MCP OAuth is on by default. An offline BFF cannot fetch the metadata
+# document of a client ID that is an https URL, so turn off that method.
+# Dynamic and static clients still sign in.
+auth:
+  mcp:
+    oauth:
+      clientMetadataDocuments:
+        enabled: false
+
 networkPolicy:
   enabled: true
   # The defaults of the next three groups allow every address. Pin them.
