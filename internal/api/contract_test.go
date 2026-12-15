@@ -76,6 +76,14 @@ var routeManifest = []route{
 	{Method: "GET", Path: "/api/v1/oauth/requests/{id}"},
 	{Method: "POST", Path: "/api/v1/oauth/requests/{id}/approve"},
 	{Method: "POST", Path: "/api/v1/oauth/requests/{id}/deny"},
+	// OAuth grant and client routes (router.go and handleUsersDispatch).
+	// Each answers 404 while the OAuthAdmin dependency is nil.
+	{Method: "GET", Path: "/api/v1/me/oauth/grants"},
+	{Method: "DELETE", Path: "/api/v1/me/oauth/grants/{id}"},
+	{Method: "GET", Path: "/api/v1/users/{name}/oauth/grants"},
+	{Method: "DELETE", Path: "/api/v1/users/{name}/oauth/grants/{id}"},
+	{Method: "GET", Path: "/api/v1/oauth/clients"},
+	{Method: "DELETE", Path: "/api/v1/oauth/clients/{key}"},
 	{Method: "GET", Path: "/api/v1/me/apikeys"},
 	{Method: "POST", Path: "/api/v1/me/apikeys"},
 	{Method: "DELETE", Path: "/api/v1/me/apikeys/{prefix}"},
@@ -292,8 +300,9 @@ var routeManifest = []route{
 
 func init() {
 	// newContractServer wires no OAuthAdmin, as a BFF with MCP OAuth off
-	// does, so each consent request route answers 404.
+	// does, so each consent request, grant, and client route answers 404.
 	const id = "abcdefghijklmnopqrstuvwxyz"
+	const grantID = "0123456789abcdef0123456789abcdef"
 	registerContractCases(
 		contractCase{
 			Name:       "getOAuthRequest-oauthOff",
@@ -307,6 +316,48 @@ func init() {
 			Method:     "POST",
 			Path:       "/api/v1/oauth/requests/" + id + "/approve",
 			Body:       map[string]string{"nonce": "n", "scope": "mcp:read"},
+			Claims:     adminClaims,
+			WantStatus: http.StatusNotFound,
+		},
+		contractCase{
+			Name:       "listMyOAuthGrants-oauthOff",
+			Method:     "GET",
+			Path:       "/api/v1/me/oauth/grants",
+			Claims:     adminClaims,
+			WantStatus: http.StatusNotFound,
+		},
+		contractCase{
+			Name:       "revokeMyOAuthGrant-oauthOff",
+			Method:     "DELETE",
+			Path:       "/api/v1/me/oauth/grants/" + grantID,
+			Claims:     adminClaims,
+			WantStatus: http.StatusNotFound,
+		},
+		contractCase{
+			Name:       "listUserOAuthGrants-oauthOff",
+			Method:     "GET",
+			Path:       "/api/v1/users/alice/oauth/grants",
+			Claims:     adminClaims,
+			WantStatus: http.StatusNotFound,
+		},
+		contractCase{
+			Name:       "revokeUserOAuthGrant-oauthOff",
+			Method:     "DELETE",
+			Path:       "/api/v1/users/alice/oauth/grants/" + grantID,
+			Claims:     adminClaims,
+			WantStatus: http.StatusNotFound,
+		},
+		contractCase{
+			Name:       "listOAuthClients-oauthOff",
+			Method:     "GET",
+			Path:       "/api/v1/oauth/clients",
+			Claims:     adminClaims,
+			WantStatus: http.StatusNotFound,
+		},
+		contractCase{
+			Name:       "deleteOAuthClient-oauthOff",
+			Method:     "DELETE",
+			Path:       "/api/v1/oauth/clients/" + grantID,
 			Claims:     adminClaims,
 			WantStatus: http.StatusNotFound,
 		},

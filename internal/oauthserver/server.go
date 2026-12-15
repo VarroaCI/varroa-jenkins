@@ -67,6 +67,9 @@ type Server struct {
 	// loopback is true for an http issuer on a loopback host. The binding
 	// cookie of such an issuer has no Secure attribute.
 	loopback bool
+	// userDeleteTimeout bounds one run of the User delete handler. Zero
+	// means defaultUserDeleteTimeout. Only a test sets another value.
+	userDeleteTimeout time.Duration
 }
 
 // NewServer builds the provider over the store. issuer is the effective

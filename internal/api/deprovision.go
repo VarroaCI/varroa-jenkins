@@ -19,13 +19,34 @@ import (
 // ErrUserNotFound reports that the User to delete does not exist.
 var ErrUserNotFound = errors.New("user not found")
 
-// DeleteUser strips the user from every role binding and, for a local
-// account, from every group. It revokes the API keys of the User object
-// through keys, which may be nil. Then it deletes the User object. Every
-// delete surface calls this function, so no surface leaves a binding or a
-// key behind. The revoke runs before the delete, so a failed revoke leaves a
-// User object that a repeated delete finds.
-func DeleteUser(ctx context.Context, store crdstore.Backend, keys *apikey.Verifier, namespace, name, mode string) error {
+// ErrUserChanged reports that another User object of the same name took the
+// place of the one that the delete read, or that the object changed in each
+// of the delete attempts. The answer is 409.
+var ErrUserChanged = errors.New("the user object changed during the delete")
+
+// userDeleteRepeats is the most repeats of the conditional delete after a
+// conflict. A sign-in patches the object, so a delete can lose to it.
+const userDeleteRepeats = 3
+
+// DeleteUser deletes a User object and everything that it owns, in this
+// order:
+//  1. It reads the object and keeps its UID and resourceVersion.
+//  2. It revokes the OAuth grants of that UID through oauth, which may be
+//     nil. An error stops it before any binding, key, or object changes.
+//  3. It reads the object again. Another UID answers ErrUserChanged, so a
+//     name cleanup never strips the bindings of a new account.
+//  4. It strips the user from every role binding and, for a local account,
+//     from every group.
+//  5. It revokes the API keys of the object through keys, which may be nil.
+//  6. It deletes the object only while it still carries the UID and the
+//     resourceVersion. A conflict reads again: the same UID repeats with the
+//     new resourceVersion, userDeleteRepeats times at most; another UID
+//     answers ErrUserChanged; a missing object is success.
+//
+// Every delete surface calls this function, so no surface leaves a binding,
+// a key, or a grant behind. Each step can run again, so a repeat of a failed
+// delete completes it.
+func DeleteUser(ctx context.Context, store crdstore.Backend, keys *apikey.Verifier, oauth OAuthUserRevoker, namespace, name, mode, actor string) error {
 	user, err := crdstore.Get[v1alpha1.User](ctx, store, name, namespace)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
@@ -33,16 +54,51 @@ func DeleteUser(ctx context.Context, store crdstore.Backend, keys *apikey.Verifi
 		}
 		return fmt.Errorf("get user: %w", err)
 	}
+	uid, rv := string(user.UID), user.ResourceVersion
+	if oauth != nil {
+		if err := oauth.RevokeUser(ctx, user, "user-deleted", actor); err != nil {
+			return fmt.Errorf("revoke oauth grants: %w", err)
+		}
+	}
+	again, err := crdstore.Get[v1alpha1.User](ctx, store, name, namespace)
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			return fmt.Errorf("%w: %v", ErrUserNotFound, err)
+		}
+		return fmt.Errorf("get user: %w", err)
+	}
+	if string(again.UID) != uid {
+		return ErrUserChanged
+	}
 	if err := deprovisionUser(ctx, store, user, mode); err != nil {
 		return fmt.Errorf("deprovision failed: %w", err)
 	}
 	if _, err := keys.RevokeUserKeys(ctx, user); err != nil {
 		return fmt.Errorf("revoke api keys: %w", err)
 	}
-	if err := crdstore.Delete[v1alpha1.User](ctx, store, name, namespace); err != nil {
-		return fmt.Errorf("delete user: %w", err)
+	for attempt := 0; ; attempt++ {
+		err := crdstore.DeleteIfUnchanged[v1alpha1.User](ctx, store, name, namespace, uid, rv)
+		if err == nil || apierrors.IsNotFound(err) {
+			return nil
+		}
+		if !apierrors.IsConflict(err) {
+			return fmt.Errorf("delete user: %w", err)
+		}
+		if attempt == userDeleteRepeats {
+			return ErrUserChanged
+		}
+		again, err := crdstore.Get[v1alpha1.User](ctx, store, name, namespace)
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("get user: %w", err)
+		}
+		if string(again.UID) != uid {
+			return ErrUserChanged
+		}
+		rv = again.ResourceVersion
 	}
-	return nil
 }
 
 // deprovisionUser strips a user from all VarroaRoleBindings and

@@ -2671,7 +2671,7 @@
         "additionalProperties": false,
         "properties": {
           "code": {
-            "description": "Stable machine-readable reason, present only where a client branches on it. The value record_store_unreachable means the record store did not answer; the response is 503 and a retry can succeed. The value federated_copy means that the object is a federated copy. The response is 409, and a retry does not succeed. The value federated_label means that the request body sets the label varroa.dev/federated-from. The response is 400, and a repeat of the same body does not succeed. The value operator_unavailable means that no operator of the target cluster received the request. The response is 503, nothing changed, and a retry can succeed. The values wrong_browser, wrong_account, session_stale, no_user_object, and grant_limit are the refusals of an MCP OAuth consent request.\n",
+            "description": "Stable machine-readable reason, present only where a client branches on it. The value record_store_unreachable means the record store did not answer; the response is 503 and a retry can succeed. The value federated_copy means that the object is a federated copy. The response is 409, and a retry does not succeed. The value federated_label means that the request body sets the label varroa.dev/federated-from. The response is 400, and a repeat of the same body does not succeed. The value operator_unavailable means that no operator of the target cluster received the request. The response is 503, nothing changed, and a retry can succeed. The values wrong_browser, wrong_account, session_stale, no_user_object, and grant_limit are the refusals of an MCP OAuth consent request. The value static_client is the refusal of a delete of a static MCP OAuth client.\n",
             "type": "string"
           },
           "error": {
@@ -3511,6 +3511,75 @@
         ],
         "type": "object"
       },
+      "OAuthClient": {
+        "additionalProperties": false,
+        "description": "An MCP OAuth client.",
+        "properties": {
+          "createdAt": {
+            "description": "Absent for a static client and a metadata document client.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "grantCount": {
+            "description": "The live grants of the client.",
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "key": {
+            "description": "The first 32 hex characters of the SHA-256 of the client ID.",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "metadataDocument",
+              "dynamic",
+              "static"
+            ],
+            "type": "string"
+          },
+          "lastUsedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "active",
+              "pending",
+              "static"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "id",
+          "name",
+          "kind",
+          "state",
+          "grantCount"
+        ],
+        "type": "object"
+      },
+      "OAuthClientList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OAuthClient"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "OAuthDecisionResult": {
         "additionalProperties": false,
         "description": "The answer of an approve or a deny.",
@@ -3550,6 +3619,83 @@
         },
         "required": [
           "error"
+        ],
+        "type": "object"
+      },
+      "OAuthGrant": {
+        "additionalProperties": false,
+        "description": "An MCP OAuth grant. It holds no token and no token hash. expiresAt is the absolute end of the grant. An unused grant also ends after the idle lifetime of its refresh token.\n",
+        "properties": {
+          "clientId": {
+            "type": "string"
+          },
+          "clientKind": {
+            "enum": [
+              "metadataDocument",
+              "dynamic",
+              "static"
+            ],
+            "type": "string"
+          },
+          "clientName": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "lastUsedAt": {
+            "description": "Absent while no token of the grant was used.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "ownerKind": {
+            "enum": [
+              "user",
+              "ldap"
+            ],
+            "type": "string"
+          },
+          "scope": {
+            "description": "Space-separated words of mcp:read, mcp:write, and offline_access.",
+            "type": "string"
+          },
+          "verified": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "ownerKind",
+          "clientId",
+          "clientName",
+          "clientKind",
+          "verified",
+          "scope",
+          "createdAt",
+          "expiresAt"
+        ],
+        "type": "object"
+      },
+      "OAuthGrantList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OAuthGrant"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -20723,6 +20869,85 @@
         ]
       }
     },
+    "/api/v1/me/oauth/grants": {
+      "get": {
+        "description": "A session or an API key of the caller. A grant of a User object belongs to a caller that is not an ldap caller and whose present User object carries the UID of the grant. An ldap grant belongs to an ldap session or an ldap API key with the subject of the grant. A revoked grant is not listed. No item holds a token or a token hash. With MCP OAuth off the route answers 404.\n",
+        "operationId": "listMyOAuthGrants",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthGrantList"
+                }
+              }
+            },
+            "description": "The grants."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_ServiceUnavailable"
+          }
+        },
+        "summary": "Lists the live MCP OAuth grants of the caller.",
+        "tags": [
+          "oauth"
+        ]
+      }
+    },
+    "/api/v1/me/oauth/grants/{id}": {
+      "delete": {
+        "description": "A grant that the caller does not own answers 404. Each replica drops the access tokens of the grant. A revocation that loses its write five times answers 503 and leaves the grant unchanged; send the request again. With MCP OAuth off the route answers 404.\n",
+        "operationId": "revokeMyOAuthGrant",
+        "parameters": [
+          {
+            "description": "The grant ID, 32 lowercase hex characters.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The grant is revoked."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_ServiceUnavailable"
+          }
+        },
+        "summary": "Revokes an MCP OAuth grant of the caller.",
+        "tags": [
+          "oauth"
+        ]
+      }
+    },
     "/api/v1/me/password": {
       "put": {
         "operationId": "changeMyPassword",
@@ -20969,6 +21194,95 @@
         },
         "security": [],
         "summary": "Completes an OAuth sign-in after the user decides.",
+        "tags": [
+          "oauth"
+        ]
+      }
+    },
+    "/api/v1/oauth/clients": {
+      "get": {
+        "description": "The pending and the active dynamic clients, the static clients, and the metadata document clients that live grants name. A deleted dynamic client is not listed. With MCP OAuth off the route answers 404.\n",
+        "operationId": "listOAuthClients",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthClientList"
+                }
+              }
+            },
+            "description": "The clients."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_ServiceUnavailable"
+          }
+        },
+        "summary": "Lists the MCP OAuth clients (admin).",
+        "tags": [
+          "oauth"
+        ]
+      }
+    },
+    "/api/v1/oauth/clients/{key}": {
+      "delete": {
+        "description": "A dynamic client gets a tombstone, so no new grant and no token of it works. A metadata document client has no record; its grants are revoked. A static client answers 409 with the code static_client. A revocation that loses its write five times answers 503; the tombstone stays, and a repeat of the request revokes the rest. With MCP OAuth off the route answers 404.\n",
+        "operationId": "deleteOAuthClient",
+        "parameters": [
+          {
+            "description": "The first 32 hex characters of the SHA-256 of the client ID.",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The client is deleted and its grants are revoked."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A static client. The body is {\"error\":\"remove the client from auth.mcp.oauth.staticClients\",\"code\":\"static_client\"}.\n"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_ServiceUnavailable"
+          }
+        },
+        "summary": "Deletes an MCP OAuth client and revokes each of its grants (admin).",
         "tags": [
           "oauth"
         ]
@@ -25208,6 +25522,7 @@
     },
     "/api/v1/users/{name}": {
       "delete": {
+        "description": "The delete revokes the MCP OAuth grants of the User object first, then strips its bindings, revokes its API keys, and deletes the object only while it holds the UID and the resourceVersion that the delete read. Each step can run again, so a repeat of a failed delete completes it.\n",
         "operationId": "deleteUser",
         "parameters": [
           {
@@ -25229,6 +25544,26 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Another User object of the same name took the place of the object that the delete read, or the object changed in each delete attempt. The grants and the keys of the read object are revoked.\n"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "A revocation of an OAuth grant lost its write five times. Nothing else changed. Send the request again. The body is {\"error\":\"temporarily_unavailable\"}.\n"
           }
         },
         "summary": "Deletes a user and deprovisions their access (admin).",
@@ -25367,6 +25702,93 @@
         "summary": "Revokes another user's API key (admin only).",
         "tags": [
           "apikeys"
+        ]
+      }
+    },
+    "/api/v1/users/{name}/oauth/grants": {
+      "get": {
+        "description": "A grant of a User object matches when its stored owner is the key owner of the name, as for API keys (local:\u003cname\u003e for a local account beside OIDC). An ldap grant matches when its stored owner is the bare name, in each auth mode. The route answers 404 unless a live grant matches. With MCP OAuth off the route answers 404.\n",
+        "operationId": "listUserOAuthGrants",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/name"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthGrantList"
+                }
+              }
+            },
+            "description": "The grants."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_ServiceUnavailable"
+          }
+        },
+        "summary": "Lists the live MCP OAuth grants of a user (admin).",
+        "tags": [
+          "oauth"
+        ]
+      }
+    },
+    "/api/v1/users/{name}/oauth/grants/{id}": {
+      "delete": {
+        "description": "The grant must match the name, as for the list. The revocation has the reason admin and names the administrator in its activity event. A revocation that loses its write five times answers 503 and leaves the grant unchanged. With MCP OAuth off the route answers 404.\n",
+        "operationId": "revokeUserOAuthGrant",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/name"
+          },
+          {
+            "description": "The grant ID, 32 lowercase hex characters.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The grant is revoked."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_ServiceUnavailable"
+          }
+        },
+        "summary": "Revokes an MCP OAuth grant of a user (admin).",
+        "tags": [
+          "oauth"
         ]
       }
     },

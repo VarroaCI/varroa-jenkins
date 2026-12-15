@@ -290,6 +290,12 @@ func (s *Server) handleUsersDispatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// GET /users/{name}/oauth/grants and DELETE /users/{name}/oauth/grants/{id}.
+	if len(parts) >= 3 && parts[1] == "oauth" && parts[2] == "grants" {
+		s.handleUserOAuthGrants(w, r, parts[0], parts[3:])
+		return
+	}
+
 	s.writeJSONError(w, http.StatusNotFound, "not found")
 }
 

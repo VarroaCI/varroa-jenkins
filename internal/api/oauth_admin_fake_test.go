@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 
+	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/oauthserver/store"
 )
 
@@ -24,6 +25,22 @@ type fakeOAuthAdmin struct {
 	beforeWrite func()
 
 	binds, decisions int
+
+	// clients answers ListClients. revokeErr answers each RevokeGrant and
+	// RevokeUser, and clientErr answers each ListClients and DeleteClient.
+	clients              []OAuthClientView
+	revokeErr, clientErr error
+	// revocations records each RevokeGrant call, userRevocations each
+	// RevokeUser call, and deletedClients each DeleteClient call.
+	revocations     []fakeRevocation
+	userRevocations []fakeRevocation
+	deletedClients  []fakeRevocation
+}
+
+// fakeRevocation is one recorded revocation: the grant key, the UID of a
+// user, or the key of a client, with its reason and actor.
+type fakeRevocation struct {
+	target, reason, actor string
 }
 
 func newFakeOAuthAdmin() *fakeOAuthAdmin {
@@ -130,4 +147,81 @@ func (f *fakeOAuthAdmin) ListGrantsByOwner(_ context.Context, owner string) ([]s
 		return nil, f.listErr
 	}
 	return append([]store.GrantRecord(nil), f.grants[owner]...), nil
+}
+
+// RevokeGrant sets the revocation of the grant with the key key, as the
+// store commits it. A revoked grant stays revoked and records no call.
+func (f *fakeOAuthAdmin) RevokeGrant(_ context.Context, key, reason, actor string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.revokeErr != nil {
+		return f.revokeErr
+	}
+	for owner, list := range f.grants {
+		for i := range list {
+			k, _ := store.GrantKey(list[i].Grant.ID)
+			if k != key {
+				continue
+			}
+			if list[i].Grant.RevokedAt == 0 {
+				list[i].Grant.RevokedAt = 1
+				list[i].RevokedReason = reason
+				f.revocations = append(f.revocations, fakeRevocation{key, reason, actor})
+			}
+			f.grants[owner] = list
+			return nil
+		}
+	}
+	return store.ErrNotFound
+}
+
+// RevokeUser revokes each live grant of the user kind with the UID of user,
+// and records the call.
+func (f *fakeOAuthAdmin) RevokeUser(_ context.Context, user *v1alpha1.User, reason, actor string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.userRevocations = append(f.userRevocations, fakeRevocation{string(user.UID), reason, actor})
+	if f.revokeErr != nil {
+		return f.revokeErr
+	}
+	for owner, list := range f.grants {
+		for i := range list {
+			if list[i].OwnerKind == "user" && list[i].UserUID == string(user.UID) && list[i].Grant.RevokedAt == 0 {
+				list[i].Grant.RevokedAt = 1
+				list[i].RevokedReason = reason
+			}
+		}
+		f.grants[owner] = list
+	}
+	return nil
+}
+
+func (f *fakeOAuthAdmin) ListClients(context.Context) ([]OAuthClientView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.clientErr != nil {
+		return nil, f.clientErr
+	}
+	return append([]OAuthClientView(nil), f.clients...), nil
+}
+
+// DeleteClient records the call. A key of no client gives
+// store.ErrNotFound, and a static client gives store.ErrStaticClient.
+func (f *fakeOAuthAdmin) DeleteClient(_ context.Context, key, actor string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.clientErr != nil {
+		return f.clientErr
+	}
+	for _, c := range f.clients {
+		if c.Key != key {
+			continue
+		}
+		if c.Kind == "static" {
+			return store.ErrStaticClient
+		}
+		f.deletedClients = append(f.deletedClients, fakeRevocation{key, "client-deleted", actor})
+		return nil
+	}
+	return store.ErrNotFound
 }

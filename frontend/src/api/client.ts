@@ -47,6 +47,7 @@ import type {
   JenkinsRoleBindingList,
   KeyMeta,
   OAuthDecisionResult,
+  OAuthGrant,
   OAuthRequest,
   OAuthScope,
   PreviewRequest,
@@ -682,6 +683,14 @@ export function denyOAuthRequest(id: string, nonce: string): Promise<OAuthDecisi
     method: "POST",
     body: JSON.stringify({ nonce }),
   });
+}
+
+export function listMyOAuthGrants(): Promise<{ items: OAuthGrant[] }> {
+  return bffFetch<{ items: OAuthGrant[] }>("/me/oauth/grants");
+}
+
+export function revokeMyOAuthGrant(id: string): Promise<void> {
+  return bffFetch(`/me/oauth/grants/${enc(id)}`, { method: "DELETE" });
 }
 
 export function rotateApiKey(

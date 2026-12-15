@@ -271,7 +271,8 @@ func registerUserTools(mcpServer *server.MCPServer, deps *api.Dependencies) {
 			return mcp.NewToolResultError(msg), nil
 		}
 		ns, name := deps.OperatorNamespace, strArg(args, "name")
-		if err := api.DeleteUser(ctx, deps.Store, deps.KeyVerifier, ns, name, deps.IdentityConfig.Mode); err != nil {
+		revoker := api.OAuthUserRevoker(deps.OAuthAdmin)
+		if err := api.DeleteUser(ctx, deps.Store, deps.KeyVerifier, revoker, ns, name, deps.IdentityConfig.Mode, api.ActorFrom(claims)); err != nil {
 			if errors.Is(err, api.ErrUserNotFound) {
 				return mcp.NewToolResultError("user not found"), nil
 			}

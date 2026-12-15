@@ -1056,6 +1056,20 @@ export interface OAuthDecisionResult {
   next: string;
 }
 
+/** OAuthGrant is one MCP OAuth grant of the caller (GET /me/oauth/grants). It holds no token. */
+export interface OAuthGrant {
+  id: string;
+  ownerKind: "user" | "ldap";
+  clientId: string;
+  clientName: string;
+  clientKind: "metadataDocument" | "dynamic" | "static";
+  verified: boolean;
+  scope: string;
+  createdAt: string;
+  lastUsedAt?: string;
+  expiresAt: string;
+}
+
 // ---- Observability ----
 
 export type ObservabilityProvider = "jenkins-api" | "prometheus" | "opentelemetry";

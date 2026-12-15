@@ -1104,6 +1104,14 @@ func main() {
 		// Set only here, so a nil server never becomes a non-nil interface.
 		// The handlers read the field at request time.
 		apiDeps.OAuthAdmin = oauthSrv
+		// Each committed revocation publishes its grant ID to every replica
+		// and writes its event. A User delete through any path, kubectl
+		// included, revokes the grants of that object.
+		oauthSrv.SetEvents(apiDeps.ActivityPublisher, busConn.Publish)
+		if _, err := userInformer.AddEventHandler(oauthSrv.UserDeleteHandler(logger)); err != nil {
+			logger.Error("failed to add the MCP OAuth handler on the user informer", "error", err)
+			os.Exit(1)
+		}
 		oauthSrv.Register(mux)
 		oauthSrv.RegisterMetadata(mux)
 		oauthVerifier = oauthSrv.Verifier()

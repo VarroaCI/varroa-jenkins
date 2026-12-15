@@ -7,6 +7,7 @@ import (
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/api/logbuffer"
 	"github.com/varroaci/varroa-jenkins/internal/api/sse"
@@ -212,8 +213,46 @@ type OAuthAdmin interface {
 	// store.ErrConflict.
 	Decide(ctx context.Context, id string, d store.Decision, rev uint64) error
 	// ListGrantsByOwner gives each grant under the owner hash of owner,
-	// revoked and expired grants included. Each caller filters.
+	// revoked and expired grants included. Each caller filters, also on the
+	// stored owner: another owner can have the same owner hash.
 	ListGrantsByOwner(ctx context.Context, owner string) ([]store.GrantRecord, error)
+	// RevokeGrant revokes the grant with the key key. A missing grant gives
+	// store.ErrNotFound. A fifth lost write gives store.ErrRevokeConflict and
+	// leaves the grant unchanged.
+	RevokeGrant(ctx context.Context, key, reason, actor string) error
+	OAuthUserRevoker
+	// ListClients gives the pending and the active dynamic clients, the
+	// static clients, and the metadata document clients that live grants
+	// name.
+	ListClients(ctx context.Context) ([]OAuthClientView, error)
+	// DeleteClient deletes the client whose key is key and revokes each of
+	// its grants. It gives store.ErrNotFound, store.ErrStaticClient, or
+	// store.ErrRevokeConflict.
+	DeleteClient(ctx context.Context, key, actor string) error
+}
+
+// OAuthUserRevoker revokes the OAuth grants of a User object. DeleteUser
+// takes it, and it may be nil while OAuth is off.
+type OAuthUserRevoker interface {
+	// RevokeUser revokes each live grant whose User UID is the UID of user,
+	// under each owner key that user names. An ldap grant stays. The first
+	// error stops it, and a repeat revokes the rest.
+	RevokeUser(ctx context.Context, user *v1alpha1.User, reason, actor string) error
+}
+
+// OAuthClientView is one OAuth client of the client list. Key is the first
+// 32 hex characters of the SHA-256 of the client ID. Kind is dynamic,
+// static, or metadataDocument. State is pending, active, or static.
+// GrantCount counts the live grants of the client.
+type OAuthClientView struct {
+	Key        string
+	ID         string
+	Name       string
+	Kind       string
+	State      string
+	CreatedAt  time.Time
+	LastUsedAt time.Time
+	GrantCount int
 }
 
 // IdentityConfig holds the identity/OIDC configuration surfaced to the admin

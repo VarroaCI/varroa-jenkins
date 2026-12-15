@@ -2,15 +2,26 @@ package api
 
 import (
 	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/apikey"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	"github.com/varroaci/varroa-jenkins/internal/auth/identity"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
+	"github.com/varroaci/varroa-jenkins/internal/oauthserver/store"
 )
 
 func subj(kind, name string) v1alpha1.SubjectRef { return v1alpha1.SubjectRef{Kind: kind, Name: name} }
@@ -317,7 +328,7 @@ func TestDeleteUser_RevokesAPIKeys(t *testing.T) {
 				t.Fatalf("generate bob: %v", err)
 			}
 
-			if err := DeleteUser(ctx, store, kv, "varroa-system", tc.user, string(tc.mode)); err != nil {
+			if err := DeleteUser(ctx, store, kv, nil, "varroa-system", tc.user, string(tc.mode), ""); err != nil {
 				t.Fatalf("DeleteUser: %v", err)
 			}
 			if _, ok := keyStore.secrets["apikey-"+prefix]; ok {
@@ -334,4 +345,208 @@ func TestDeleteUser_RevokesAPIKeys(t *testing.T) {
 			}
 		})
 	}
+}
+
+// deleteFixture is a store with the local account alice (UID uid-1) in
+// varroa-system, one role binding that names her, and a fake revoker that
+// holds a grant of her UID, a grant of another UID, and an ldap grant.
+type deleteFixture struct {
+	store   *crdstore.Fake
+	revoker *fakeOAuthAdmin
+	gvr     schema.GroupVersionResource
+	// logins counts the sign-ins that patchAlice writes.
+	logins int
+}
+
+func newDeleteFixture(t *testing.T) *deleteFixture {
+	t.Helper()
+	f := &deleteFixture{store: crdstore.NewFake(), revoker: newFakeOAuthAdmin()}
+	gvr, err := crdstore.GVRFor[v1alpha1.User]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.gvr = gvr
+	crdstore.MustSeed(f.store,
+		&v1alpha1.User{ObjectMeta: metav1.ObjectMeta{Name: "alice", Namespace: "varroa-system", UID: "uid-1"}},
+		&v1alpha1.VarroaRoleBinding{
+			ObjectMeta: metav1.ObjectMeta{Name: "vrb-alice"},
+			Spec:       v1alpha1.VarroaRoleBindingSpec{Subjects: []v1alpha1.SubjectRef{subj("User", "alice"), subj("User", "bob")}},
+		},
+	)
+	f.revoker.grants["alice"] = []store.GrantRecord{
+		testGrant("alice", "user", "uid-1", "alice", 1),
+		testGrant("alice", "user", "uid-2", "alice", 2),
+		testGrant("alice", "ldap", "", "alice", 3),
+	}
+	return f
+}
+
+func (f *deleteFixture) delete(ctx context.Context, revoker OAuthUserRevoker) error {
+	return DeleteUser(ctx, f.store, nil, revoker, "varroa-system", "alice", string(auth.AuthModeLocal), "root")
+}
+
+// userUID gives the UID of the stored alice, or "" when she is gone.
+func (f *deleteFixture) userUID(t *testing.T) string {
+	t.Helper()
+	u, err := crdstore.Get[v1alpha1.User](context.Background(), f.store, "alice", "varroa-system")
+	if apierrors.IsNotFound(err) {
+		return ""
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(u.UID)
+}
+
+// bindingNamesAlice reports whether the role binding still names alice.
+func (f *deleteFixture) bindingNamesAlice(t *testing.T) bool {
+	t.Helper()
+	b, err := crdstore.Get[v1alpha1.VarroaRoleBinding](context.Background(), f.store, "vrb-alice", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return slices.ContainsFunc(b.Spec.Subjects, func(s v1alpha1.SubjectRef) bool { return s.Name == "alice" })
+}
+
+// revokedUIDs gives the UIDs of the revoked grants of the fake revoker.
+func (f *deleteFixture) revokedUIDs() []string {
+	var out []string
+	for _, g := range f.revoker.grants["alice"] {
+		if g.Grant.RevokedAt != 0 {
+			out = append(out, g.OwnerKind+":"+g.UserUID)
+		}
+	}
+	return out
+}
+
+// replaceAlice deletes alice and creates her again with the UID uid.
+func (f *deleteFixture) replaceAlice(t *testing.T, uid string) {
+	t.Helper()
+	if err := f.store.DeleteObject(context.Background(), f.gvr, "varroa-system", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	f.seedAlice(uid)
+}
+
+// seedAlice creates alice with the UID uid.
+func (f *deleteFixture) seedAlice(uid string) {
+	crdstore.MustSeed(f.store, &v1alpha1.User{ObjectMeta: metav1.ObjectMeta{Name: "alice", Namespace: "varroa-system", UID: types.UID(uid)}})
+}
+
+// TestDeleteUser checks the order of DeleteUser: revoke the grants of the
+// UID, read again, strip the bindings, revoke the keys, and delete with the
+// UID and the resourceVersion of the read (R45).
+func TestDeleteUser(t *testing.T) {
+	t.Run("revoke", deleteUserRevoke)
+	t.Run("conflict", deleteUserConflict)
+}
+
+func deleteUserRevoke(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("revokes the grants of the UID and leaves the ldap grant", func(t *testing.T) {
+		f := newDeleteFixture(t)
+		if err := f.delete(ctx, f.revoker); err != nil {
+			t.Fatalf("DeleteUser: %v", err)
+		}
+		if want := []fakeRevocation{{"uid-1", "user-deleted", "root"}}; !slices.Equal(f.revoker.userRevocations, want) {
+			t.Fatalf("revocations %v, want %v", f.revoker.userRevocations, want)
+		}
+		if got := f.revokedUIDs(); !slices.Equal(got, []string{"user:uid-1"}) {
+			t.Fatalf("revoked grants %v, want only the grant of uid-1", got)
+		}
+		if f.userUID(t) != "" || f.bindingNamesAlice(t) {
+			t.Fatal("the user or her binding survived")
+		}
+	})
+
+	t.Run("another UID at the second read answers ErrUserChanged before any binding changes", func(t *testing.T) {
+		f := newDeleteFixture(t)
+		reads := 0
+		f.store.SetAfterGet(f.gvr, func(_, _ string) {
+			reads++
+			if reads == 1 {
+				f.replaceAlice(t, "uid-9")
+			}
+		})
+		if err := f.delete(ctx, f.revoker); !errors.Is(err, ErrUserChanged) {
+			t.Fatalf("DeleteUser = %v, want ErrUserChanged", err)
+		}
+		f.store.SetAfterGet(f.gvr, nil)
+		if f.userUID(t) != "uid-9" || !f.bindingNamesAlice(t) {
+			t.Fatal("the delete changed the new account or its binding")
+		}
+		if want := []fakeRevocation{{"uid-1", "user-deleted", "root"}}; !slices.Equal(f.revoker.userRevocations, want) {
+			t.Fatalf("revocations %v, want only uid-1", f.revoker.userRevocations)
+		}
+	})
+
+	t.Run("a revocation error stops before any binding, key, or object changes, and a retry revokes again", func(t *testing.T) {
+		f := newDeleteFixture(t)
+		f.revoker.revokeErr = errors.New("store down")
+		if err := f.delete(ctx, f.revoker); err == nil {
+			t.Fatal("DeleteUser with a failed revocation gave no error")
+		}
+		if f.userUID(t) != "uid-1" || !f.bindingNamesAlice(t) {
+			t.Fatal("a failed revocation changed the user or her binding")
+		}
+		f.revoker.revokeErr = nil
+		if err := f.delete(ctx, f.revoker); err != nil {
+			t.Fatalf("retry: %v", err)
+		}
+		if len(f.revoker.userRevocations) != 2 || f.userUID(t) != "" {
+			t.Fatalf("retry revocations %v, user %q", f.revoker.userRevocations, f.userUID(t))
+		}
+	})
+
+	t.Run("a nil revoker revokes no grant", func(t *testing.T) {
+		f := newDeleteFixture(t)
+		if err := f.delete(ctx, nil); err != nil {
+			t.Fatalf("DeleteUser: %v", err)
+		}
+		if len(f.revoker.userRevocations) != 0 || len(f.revokedUIDs()) != 0 {
+			t.Fatal("a nil revoker revoked a grant")
+		}
+		if f.userUID(t) != "" {
+			t.Fatal("the user survived")
+		}
+	})
+
+	t.Run("the route maps a fifth revocation conflict to 503 and a changed object to 409", func(t *testing.T) {
+		for _, c := range []struct {
+			name   string
+			setup  func(f *deleteFixture)
+			status int
+			body   string
+		}{
+			{"conflict", func(f *deleteFixture) { f.revoker.revokeErr = store.ErrRevokeConflict }, http.StatusServiceUnavailable, `{"error":"temporarily_unavailable"}`},
+			{"changed", func(f *deleteFixture) {
+				reads := 0
+				f.store.SetAfterGet(f.gvr, func(_, _ string) {
+					reads++
+					if reads == 1 {
+						f.replaceAlice(t, "uid-9")
+					}
+				})
+			}, http.StatusConflict, `{"error":"the user object changed during the delete"}`},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				f := newDeleteFixture(t)
+				c.setup(f)
+				s := &Server{deps: &Dependencies{
+					Store:             f.store,
+					OperatorNamespace: "varroa-system",
+					Authorizer:        adminTestAuthorizer(),
+					IdentityConfig:    IdentityConfig{Mode: string(auth.AuthModeLocal)},
+					Logger:            slog.New(slog.NewTextHandler(io.Discard, nil)),
+					OAuthAdmin:        f.revoker,
+				}}
+				w := httptest.NewRecorder()
+				s.HandleDeleteUser(w, reqWithClaims(http.MethodDelete, "/users/alice", "", adminClaims))
+				if w.Code != c.status || strings.TrimSpace(w.Body.String()) != c.body {
+					t.Fatalf("answer %d %s, want %d %s", w.Code, w.Body.String(), c.status, c.body)
+				}
+			})
+		}
+	})
 }

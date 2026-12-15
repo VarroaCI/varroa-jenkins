@@ -17,7 +17,6 @@ These parts are not in this release yet:
 
 - Dynamic client registration. `POST /api/v1/oauth/register` answers 404.
 - Client ID metadata documents. Varroa does not know a client ID that is an `https` URL.
-- The revocation message. After a revocation, a BFF replica accepts a cached access token for up to 60 seconds.
 
 Keep `auth.mcp.oauth.enabled: false` until the release that turns OAuth on.
 
@@ -216,9 +215,8 @@ NATS does not answer, the endpoint answers 503 with `Retry-After: 2`. The token 
 valid, so send the request again. A token check that takes more than 30 seconds answers 503.
 
 **Cache.** A replica keeps a checked token for at most 60 seconds after its read of
-the grant. The entry never lives past the expiry of the token or of the grant. In
-this release, a revocation does not drop a cached token on any replica. A replica
-refuses a revoked token at most 60 seconds after its last read of the grant.
+the grant. The entry never lives past the expiry of the token or of the grant. A
+revocation sends a message to each replica, and each replica drops its cached tokens of the grant at once. A replica that misses the message refuses the token at most 60 seconds after its last read of the grant.
 
 **Challenge.** With OAuth on, each 401 of `/api/v1/mcp` holds a `WWW-Authenticate`
 header. An MCP client reads it and starts the sign-in. `<R>` is

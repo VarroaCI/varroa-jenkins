@@ -6,6 +6,7 @@ import { Card } from "../components/Card";
 import LoadingSpinner from "../components/LoadingSpinner";
 import { useToast } from "../components/Toast";
 import type { KeyMeta } from "../types";
+import ConnectedApps from "./ConnectedApps";
 import styles from "./ApiKeys.module.css";
 
 const dateFormatter = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric" });
@@ -161,6 +162,8 @@ export default function ApiKeys({ now = Date.now }: { now?: () => number }) {
           {rotateMutation.isError && <p className={styles.error} role="alert">Failed to rotate key. The existing key remains active.</p>}
         </div>
       )}
+
+      <ConnectedApps />
 
       {revokeTarget && (
         <div className={styles.backdrop} onMouseDown={(event) => { if (event.target === event.currentTarget && !revokeMutation.isPending) closeRevoke(); }}>

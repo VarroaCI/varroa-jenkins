@@ -49,6 +49,22 @@ Previously accepted credentials can remain valid in a validation cache for up
 to about 60 seconds. Remove the owner's role grants as well when access must be
 withdrawn across all keys immediately.
 
+## Connected apps
+
+When MCP OAuth is on, the API keys page also lists the MCP clients that you allowed.
+Each row shows the app, its access ("Read and change" or "Read only"), the date that you
+connected it, its last use, and the end of its grant.
+
+- Select **Revoke** to end the access of an app. The app loses access within one
+  minute, and it must ask you again to connect.
+- An MCP client that you point at the MCP URL asks you to sign in. After you allow it,
+  it shows in the list.
+- An administrator can list and revoke the apps of a user under
+  `/api/v1/users/<name>/oauth/grants`.
+- A user delete revokes the apps of that user, as it revokes the keys.
+
+See [OAuth consent and connected apps](mcp-oauth-consent.md) for the rules of a grant.
+
 ## Open event streams
 
 An event stream checks its key every 15 seconds. This applies to a key in the

@@ -178,6 +178,18 @@ paths:
     $ref: './paths/oauth.yaml#/~1api~1v1~1oauth~1requests~1{id}~1approve'
   /api/v1/oauth/requests/{id}/deny:
     $ref: './paths/oauth.yaml#/~1api~1v1~1oauth~1requests~1{id}~1deny'
+  /api/v1/oauth/clients:
+    $ref: './paths/oauth.yaml#/~1api~1v1~1oauth~1clients'
+  /api/v1/oauth/clients/{key}:
+    $ref: './paths/oauth.yaml#/~1api~1v1~1oauth~1clients~1{key}'
+  /api/v1/me/oauth/grants:
+    $ref: './paths/oauth.yaml#/~1api~1v1~1me~1oauth~1grants'
+  /api/v1/me/oauth/grants/{id}:
+    $ref: './paths/oauth.yaml#/~1api~1v1~1me~1oauth~1grants~1{id}'
+  /api/v1/users/{name}/oauth/grants:
+    $ref: './paths/oauth.yaml#/~1api~1v1~1users~1{name}~1oauth~1grants'
+  /api/v1/users/{name}/oauth/grants/{id}:
+    $ref: './paths/oauth.yaml#/~1api~1v1~1users~1{name}~1oauth~1grants~1{id}'
   /api/v1/me/apikeys:
     $ref: './paths/apikeys.yaml#/~1api~1v1~1me~1apikeys'
   /api/v1/me/apikeys/{prefix}:
@@ -604,6 +616,14 @@ components:
       $ref: './components/schemas.yaml#/OAuthDenial'
     OAuthDecisionResult:
       $ref: './components/schemas.yaml#/OAuthDecisionResult'
+    OAuthGrant:
+      $ref: './components/schemas.yaml#/OAuthGrant'
+    OAuthGrantList:
+      $ref: './components/schemas.yaml#/OAuthGrantList'
+    OAuthClient:
+      $ref: './components/schemas.yaml#/OAuthClient'
+    OAuthClientList:
+      $ref: './components/schemas.yaml#/OAuthClientList'
     LogEntry:
       $ref: './components/schemas.yaml#/LogEntry'
     LoginRequest:
