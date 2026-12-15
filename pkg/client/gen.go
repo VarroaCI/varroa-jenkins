@@ -3165,8 +3165,14 @@ type APIRule struct {
 type ActivityEvent struct {
 	Actor       *string `json:"actor,omitempty"`
 	BuildNumber *int64  `json:"buildNumber,omitempty"`
-	Cluster     *string `json:"cluster,omitempty"`
-	Controller  *string `json:"controller,omitempty"`
+
+	// ClientId The client ID of the OAuth client of an MCP call through an OAuth access token. An event of another credential does not carry it.
+	ClientId *string `json:"clientId,omitempty"`
+
+	// ClientName The name of the OAuth client of an MCP call through an OAuth access token. The activity timeline shows the actor as "<actor> via <clientName>".
+	ClientName *string `json:"clientName,omitempty"`
+	Cluster    *string `json:"cluster,omitempty"`
+	Controller *string `json:"controller,omitempty"`
 
 	// Instance The metadata.uid of the pod that the event is about. The operator sets it on a cell.rolled or pod.replaced event: the pod that it deleted.
 	Instance  *string               `json:"instance,omitempty"`

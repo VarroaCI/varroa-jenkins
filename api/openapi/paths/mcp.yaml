@@ -26,15 +26,67 @@
       "400":
         $ref: '../components/responses.yaml#/BadRequest'
       "401":
-        $ref: '../components/responses.yaml#/Unauthorized'
+        description: >
+          No accepted credential. The body is {"error":"not authenticated"}
+          with no bearer token, {"error":"invalid token"} for a wrong,
+          expired, or revoked API key, OAuth access token, or Tenant agent
+          token, and {"error":"credential not accepted on the MCP endpoint"}
+          for a session JWT or a schedule token. With MCP OAuth on, the
+          answer carries the WWW-Authenticate challenge.
+        headers:
+          WWW-Authenticate:
+            description: >
+              Only with MCP OAuth on. With no bearer token:
+              Bearer resource_metadata="<R>", scope="mcp:write". For a
+              refused token: Bearer error="invalid_token",
+              error_description="The access token is not valid.",
+              resource_metadata="<R>", scope="mcp:write". For a session JWT
+              or a schedule token, error_description is "Use an OAuth access
+              token or an API key.". <R> is
+              <issuer>/.well-known/oauth-protected-resource/api/v1/mcp.
+            schema:
+              type: string
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
       "403":
         description: >
-          The Origin header is not allowed. The header names an origin that
-          is not the dashboard origin or an entry of
+          One of two refusals. The Origin header is not allowed: the header
+          names an origin that is not the dashboard origin or an entry of
           auth.mcp.oauth.allowedOrigins, it occurs more than once, or it is
           not an http or https origin. The body is
-          {"error":"origin not allowed"}. A request with no Origin header
-          passes this check.
+          {"error":"origin not allowed"}, with no WWW-Authenticate header. A
+          request with no Origin header passes this check. Or an OAuth access
+          token without the scope mcp:write calls a write tool on protocol
+          2026-07-28 or later. The body is {"error":"insufficient scope"}.
+          On the earlier protocol, the same call gets the tool error
+          "insufficient scope: this grant holds mcp:read" in a 200 answer.
+        headers:
+          WWW-Authenticate:
+            description: >
+              Only on the insufficient scope answer:
+              Bearer error="insufficient_scope", scope="mcp:write",
+              resource_metadata="<R>", error_description="This grant holds
+              mcp:read."
+            schema:
+              type: string
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
+      "503":
+        description: >
+          The OAuth store does not answer during the check of an OAuth
+          access token. The body is
+          {"error":"authorization store unavailable"}, with no
+          WWW-Authenticate header. Send the request again; the token stays
+          valid.
+        headers:
+          Retry-After:
+            description: The seconds to wait before the next request. Always 2.
+            schema:
+              type: string
         content:
           application/json:
             schema:

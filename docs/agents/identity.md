@@ -53,6 +53,16 @@ spec:
 Use [Jenkins RBAC](../security/jenkins-rbac.md) for folder, pattern, or agent
 scope.
 
+## Connect with OAuth
+
+An OAuth access token acts as the user who approved the client, with the roles and
+groups of that user. A role change reaches the token within 60 seconds. A token of an
+`ldap` user gets no group, as an `ldap` API key does. A grant without `mcp:write`
+sees only the read tools. Read [OAuth for MCP clients](../security/mcp-oauth.md).
+
+A tool call through an OAuth access token also names its client. The activity row
+shows `<actor> via <client name>`, and the event holds `clientId` and `clientName`.
+
 ## Audit mutations
 
 Successful mutating MCP tools publish activity with `source: mcp` and an actor

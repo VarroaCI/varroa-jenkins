@@ -71,6 +71,11 @@ function EventSubject({ event, coreName }: { event: ActivityEvent; coreName?: st
  * streamLabel names the stream state. A paused view that has lost its stream
  * still says so, so the reader learns that events are not arriving.
  */
+// viaClient names the OAuth client of an MCP call after the actor.
+function viaClient(event: ActivityEvent): string {
+  return event.clientName ? ` via ${event.clientName}` : "";
+}
+
 function streamLabel(readyState: string, paused: boolean): string {
   const base = readyState === "open" ? "Live" : readyState === "connecting" ? "Connecting…" : "Disconnected";
   if (!paused) return base;
@@ -237,6 +242,7 @@ export default function ActivityTimeline({ feed }: ActivityTimelineProps) {
             {event.actor && (
               <span className={styles.actor}>
                 {event.source === "assistant" ? `approved by ${event.actor}` : event.actor}
+                {viaClient(event)}
               </span>
             )}
           </div>
@@ -339,7 +345,12 @@ export default function ActivityTimeline({ feed }: ActivityTimelineProps) {
             >
               {sourceLabel}
             </span>
-            {row.newest.actor && <span className={styles.actor}>{row.newest.actor}</span>}
+            {row.newest.actor && (
+              <span className={styles.actor}>
+                {row.newest.actor}
+                {viaClient(row.newest)}
+              </span>
+            )}
             <span className={styles.groupCount}>× {row.members.length}</span>
             <span className={styles.repeatMessage}>{row.newest.message}</span>
             <span className={styles.groupTime}>{age(row.newest.timestamp)}</span>

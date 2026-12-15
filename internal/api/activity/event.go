@@ -40,6 +40,10 @@ type Event struct {
 	// event of a cell that names no tenant or more than one tenant. Set it
 	// through PipelinesTenant.
 	Tenant string `json:"tenant,omitempty"`
+	// ClientID and ClientName name the OAuth client of an MCP call through
+	// an OAuth access token. An event of another credential carries neither.
+	ClientID   string `json:"clientId,omitempty"`
+	ClientName string `json:"clientName,omitempty"`
 }
 
 // PipelinesTenant returns v when v names a pipelines tenant, and "" for

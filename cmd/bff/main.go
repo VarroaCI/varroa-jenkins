@@ -885,9 +885,6 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]string{"component": "bff", "version": version})
 	})
-	// MCP endpoint for AI agent tool discovery and invocation.
-	// Registered before /api/v1/ to take priority as a more specific pattern.
-	mux.Handle("/api/v1/mcp", mcp.HTTPHandler(mcpSrv))
 	// OIDC auth endpoints (registered before /api/v1/ catch-all for priority).
 	mux.HandleFunc("/api/v1/auth/login", apiServer.HandleOIDCLogin)
 	mux.HandleFunc("/api/v1/callback", apiServer.HandleOIDCCallback)
@@ -1088,6 +1085,7 @@ func main() {
 		logger.Warn("MCP OAuth is off", "reason", oauthReason)
 	}
 	var oauthSrv *oauthserver.Server
+	var oauthVerifier *oauthserver.Verifier
 	if oauthOn {
 		oauthStore, err := oauthstore.New(busConn, oauthstore.Config{
 			RefreshIdleTTL: oauthCfg.RefreshIdleTTL,
@@ -1108,6 +1106,11 @@ func main() {
 		apiDeps.OAuthAdmin = oauthSrv
 		oauthSrv.Register(mux)
 		oauthSrv.RegisterMetadata(mux)
+		oauthVerifier = oauthSrv.Verifier()
+		if err := oauthVerifier.Start(ctx, busConn); err != nil {
+			logger.Error("failed to subscribe to the MCP OAuth revocations", "error", err)
+			os.Exit(1)
+		}
 		logger.Info("MCP OAuth is on", "issuer", oauthIssuer)
 	}
 	apiDeps.MCPOAuth = oauthOn
@@ -1161,7 +1164,12 @@ func main() {
 	}
 	if oauthOn {
 		authCfg.ResourceMetadataURL = oauthIssuer + "/.well-known/oauth-protected-resource/api/v1/mcp"
+		authCfg.OAuthVerifier = oauthVerifier
 	}
+	// MCP endpoint for AI agent tool discovery and invocation. The exact path
+	// wins over the /api/v1/ subtree in any order of registration. The scope
+	// gate refuses a write tool call of a read-only OAuth grant.
+	mux.Handle("/api/v1/mcp", mcp.ScopeGate(mcpSrv, authCfg.ResourceMetadataURL, mcp.HTTPHandler(mcpSrv)))
 	var authHandler http.Handler
 	if !telemetryDisabled {
 		otelHandler := otelhttp.NewHandler(mux, "varroa-bff")

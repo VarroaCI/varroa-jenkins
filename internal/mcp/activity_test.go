@@ -2,6 +2,8 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/varroaci/varroa-jenkins/internal/api"
@@ -110,5 +112,54 @@ func TestStoreOnlyFallback_DoesNotStampCallerCluster(t *testing.T) {
 	}
 	if got := sink.events[0].Cluster; got != "" {
 		t.Errorf("Cluster = %q, want empty so Publish stamps the local identity", got)
+	}
+}
+
+// TestActivityClientFields checks that an event of an OAuth call names its
+// client and that an event of another credential names none (R52, D17).
+func TestActivityClientFields(t *testing.T) {
+	claims := &auth.Claims{PreferredUsername: "alice", Subject: "uuid-1"}
+	oauth := auth.Credential{Kind: auth.CredentialOAuth, ClientID: "https://app.example.com/client.json", ClientName: "Example Client", GrantID: "g", Scopes: []string{"mcp:write"}}
+	cases := []struct {
+		name     string
+		cred     *auth.Credential
+		in       activity.Event
+		wantID   string
+		wantName string
+	}{
+		{name: "oauth", cred: &oauth, wantID: oauth.ClientID, wantName: "Example Client"},
+		{name: "api key", cred: &auth.Credential{Kind: auth.CredentialAPIKey, KeyPrefix: "abc"}},
+		{name: "tenant agent", cred: &auth.Credential{Kind: auth.CredentialTenantAgent}},
+		{name: "no credential"},
+		{name: "a caller value is dropped", cred: &auth.Credential{Kind: auth.CredentialAPIKey},
+			in: activity.Event{ClientID: "forged", ClientName: "Forged"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sink := &recordingSink{}
+			deps := &api.Dependencies{ActivityPublisher: sink}
+			ctx := context.Background()
+			if tc.cred != nil {
+				ctx = auth.ContextWithCredential(ctx, *tc.cred)
+			}
+			in := tc.in
+			in.Type, in.Message = "group.deleted", "Group admins deleted"
+			emitActivity(ctx, deps, claims, in)
+			if len(sink.events) != 1 {
+				t.Fatalf("got %d events, want 1", len(sink.events))
+			}
+			e := sink.events[0]
+			if e.ClientID != tc.wantID || e.ClientName != tc.wantName || e.Source != "mcp" || e.Actor != "alice" {
+				t.Fatalf("event client %q %q source %q actor %q; want %q %q mcp alice", e.ClientID, e.ClientName, e.Source, e.Actor, tc.wantID, tc.wantName)
+			}
+			raw, err := json.Marshal(e)
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			hasFields := strings.Contains(string(raw), `"clientId"`) || strings.Contains(string(raw), `"clientName"`)
+			if hasFields != (tc.wantID != "") {
+				t.Fatalf("payload %s: client fields present %v, want %v", raw, hasFields, tc.wantID != "")
+			}
+		})
 	}
 }

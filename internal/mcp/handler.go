@@ -14,6 +14,10 @@ import (
 // NewServer builds the MCP server that exposes Varroa's full CRUD surface as
 // MCP tools. The HTTP endpoint and the in-process tool host both serve it.
 func NewServer(deps *api.Dependencies) *server.MCPServer {
+	// The scope gate leaves the write tools out of the tool list of a
+	// read-only OAuth caller.
+	hooks := &server.Hooks{}
+	hooks.AddAfterListTools(dropWriteTools)
 	mcpServer := server.NewMCPServer("varroa", "0.0.0-dev",
 		server.WithToolCapabilities(false),
 		// Validation checks each call against the tool schema before the
@@ -23,7 +27,10 @@ func NewServer(deps *api.Dependencies) *server.MCPServer {
 		server.WithInputSchemaValidation(),
 		server.WithStrictInputSchemaDefault(),
 		server.WithInstructions(guide.Text),
+		server.WithHooks(hooks),
 	)
+	// The scope gate checks the tool of each call on both protocols.
+	mcpServer.Use(scopeMiddleware(mcpServer))
 
 	registerAllTools(mcpServer, deps)
 	registerGuideResource(mcpServer)

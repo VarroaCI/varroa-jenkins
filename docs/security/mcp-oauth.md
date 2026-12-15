@@ -17,7 +17,7 @@ These parts are not in this release yet:
 
 - Dynamic client registration. `POST /api/v1/oauth/register` answers 404.
 - Client ID metadata documents. Varroa does not know a client ID that is an `https` URL.
-- The token check on the MCP endpoint. `/api/v1/mcp` refuses each OAuth access token.
+- The revocation message. After a revocation, a BFF replica accepts a cached access token for up to 60 seconds.
 
 Keep `auth.mcp.oauth.enabled: false` until the release that turns OAuth on.
 
@@ -203,6 +203,43 @@ access token or of a refresh token of that client:
   `{"error":"temporarily_unavailable"}` and the grant does not change. Send the request
   again.
 
+## MCP endpoint
+
+`/api/v1/mcp` accepts an OAuth access token in the `Authorization: Bearer` header. The
+call acts as the user who approved the client, with the roles of that user.
+
+**Token check.** A BFF replica reads the grant of a token from NATS. It refuses a
+revoked or expired grant, an expired access token, and a token for another resource.
+It refuses a grant of a deleted dynamic client. It refuses a grant whose User object
+is gone or has another UID. A role change reaches the token within 60 seconds. When
+NATS does not answer, the endpoint answers 503 with `Retry-After: 2`. The token stays
+valid, so send the request again. A token check that takes more than 30 seconds answers 503.
+
+**Cache.** A replica keeps a checked token for at most 60 seconds after its read of
+the grant. The entry never lives past the expiry of the token or of the grant. In
+this release, a revocation does not drop a cached token on any replica. A replica
+refuses a revoked token at most 60 seconds after its last read of the grant.
+
+**Challenge.** With OAuth on, each 401 of `/api/v1/mcp` holds a `WWW-Authenticate`
+header. An MCP client reads it and starts the sign-in. `<R>` is
+`<issuer>/.well-known/oauth-protected-resource/api/v1/mcp`.
+
+| Request | `WWW-Authenticate` |
+|---|---|
+| No bearer token | `Bearer resource_metadata="<R>", scope="mcp:write"` |
+| A refused token | `Bearer error="invalid_token", error_description="The access token is not valid.", resource_metadata="<R>", scope="mcp:write"` |
+| A session JWT or a schedule token | `Bearer error="invalid_token", error_description="Use an OAuth access token or an API key.", resource_metadata="<R>", scope="mcp:write"` |
+
+With OAuth off, no answer holds the header. A 503 and an `Origin` refusal never hold it.
+
+**Read-only grant.** A grant without `mcp:write` lists only the read tools. The list
+holds no write tool and no Jenkins proxy tool (`call_jenkins_tool`). On protocol
+2026-07-28 or later, a call to a write tool gets 403 with
+`{"error":"insufficient scope"}` and this header:
+`Bearer error="insufficient_scope", scope="mcp:write", resource_metadata="<R>", error_description="This grant holds mcp:read."`
+On an earlier protocol, the call gets the tool error "insufficient scope: this grant
+holds mcp:read". Varroa sends no request to Jenkins for such a call.
+
 ## Static clients
 
 An administrator can configure a client in `auth.mcp.oauth.staticClients`:
@@ -225,6 +262,10 @@ auth:
 The BFF checks each static client at start. An empty or repeated `clientId`, an unknown
 grant type, and a redirect URI that fails the rules below stop the BFF. The log names the
 client.
+
+When an administrator removes a static client, each access token of that client stays valid
+until it expires, at most the access token lifetime. A refresh fails at once. Revoke the
+grants of the client to stop them sooner.
 
 ## Redirect URI rules
 
