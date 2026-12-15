@@ -54,6 +54,8 @@ var (
 	ErrInvalidCredentials = errors.New("invalid credentials")
 	ErrRateLimited        = errors.New("rate limited")
 	ErrExpiredToken       = errors.New("token expired")
+	// ErrLocalSession refuses a session token of the local provider.
+	ErrLocalSession = errors.New("token is a local account session")
 )
 
 // UserSearchConfig configures search-then-bind user lookup.
@@ -395,12 +397,19 @@ type ldapClaims struct {
 	Name              string   `json:"name"`
 	PreferredUsername string   `json:"preferred_username"`
 	Groups            []string `json:"groups"`
+	// LocalUID holds the raw varroa_uid claim. Only the local provider
+	// writes it.
+	LocalUID json.RawMessage `json:"varroa_uid"`
 }
 
 // Verify validates an LDAP-issued RS256 JWT.
 //
 // It checks the signature, then rejects unless iss == issuerURL,
-// aud == clientID, and exp > now.
+// aud == clientID, and exp > now. It also rejects a token that holds the
+// varroa_uid claim with any value. The local provider writes that claim
+// into each token, and it uses the same signer, issuer, and audience. So a
+// local session that outlives a change to ldap mode is never an ldap
+// session.
 func (p *Provider) Verify(_ context.Context, rawToken string) (*auth.Claims, error) {
 	parts := strings.Split(rawToken, ".")
 	if len(parts) != 3 {
@@ -450,6 +459,9 @@ func (p *Provider) Verify(_ context.Context, rawToken string) (*auth.Claims, err
 	}
 	if time.Now().Unix() > lc.Exp {
 		return nil, ErrExpiredToken
+	}
+	if len(lc.LocalUID) != 0 {
+		return nil, ErrLocalSession
 	}
 
 	claims := &auth.Claims{

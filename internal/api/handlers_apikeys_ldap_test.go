@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -17,6 +18,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	"github.com/varroaci/varroa-jenkins/internal/auth/identity"
 	"github.com/varroaci/varroa-jenkins/internal/auth/ldap"
+	"github.com/varroaci/varroa-jenkins/internal/auth/local"
 	"github.com/varroaci/varroa-jenkins/internal/signing"
 )
 
@@ -47,6 +49,14 @@ func ldapTestServer(t *testing.T) (*Server, *fakeKeyStore, *signing.Signer) {
 // aud as its bearer value, and with the claims that the auth middleware sets.
 func ldapRequest(t *testing.T, signer *signing.Signer, aud, sub, body string, claims *auth.Claims) *http.Request {
 	t.Helper()
+	r := reqWithClaims(http.MethodPost, "/api/v1/me/apikeys", body, claims)
+	r.Header.Set("Authorization", "Bearer "+ldapSessionToken(t, signer, aud, sub))
+	return r
+}
+
+// ldapSessionToken signs an ldap-shaped session token for sub and aud.
+func ldapSessionToken(t *testing.T, signer *signing.Signer, aud, sub string) string {
+	t.Helper()
 	now := time.Now()
 	token, err := signer.SignJWT(map[string]any{
 		"iss":                ldapTestIssuer,
@@ -60,9 +70,26 @@ func ldapRequest(t *testing.T, signer *signing.Signer, aud, sub, body string, cl
 	if err != nil {
 		t.Fatalf("SignJWT: %v", err)
 	}
-	r := reqWithClaims(http.MethodPost, "/api/v1/me/apikeys", body, claims)
-	r.Header.Set("Authorization", "Bearer "+token)
-	return r
+	return token
+}
+
+// localProviderToken renders a session token of the local provider, which
+// shares the signer, issuer, and audience of the ldap provider in these tests.
+func localProviderToken(t *testing.T, signer *signing.Signer) string {
+	t.Helper()
+	lp := local.New(signer, nil, nil, "ns", ldapTestIssuer, ldapTestClientID, time.Hour, "")
+	now := time.Now()
+	token, _, err := lp.RenewSession(&auth.Claims{
+		Subject:           "alex",
+		PreferredUsername: "alex",
+		Groups:            []string{"varroa-admins"},
+		UserUID:           "uid-alex",
+		IssuedAt:          now,
+	}, now)
+	if err != nil {
+		t.Fatalf("RenewSession: %v", err)
+	}
+	return token
 }
 
 func tokenOf(t *testing.T, w *httptest.ResponseRecorder) string {
@@ -326,5 +353,86 @@ func TestLDAPKeyCredentialOutsideLDAPMode(t *testing.T) {
 	}
 	if len(store.secrets) != before {
 		t.Errorf("keys = %d, want %d", len(store.secrets), before)
+	}
+}
+
+// A local session token never makes an ldap key, so create answers 409 and
+// stores nothing.
+func TestCreateKeyLDAPModeLocalSessionToken(t *testing.T) {
+	s, store, signer := ldapTestServer(t)
+	alex := &auth.Claims{Subject: "alex", PreferredUsername: "alex", UserUID: "uid-alex"}
+
+	r := reqWithClaims(http.MethodPost, "/api/v1/me/apikeys", `{"name":"ci"}`, alex)
+	r.Header.Set("Authorization", "Bearer "+localProviderToken(t, signer))
+	w := httptest.NewRecorder()
+	s.handleCreateKey(w, r)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("create = %d, want 409; body=%s", w.Code, w.Body.String())
+	}
+	if len(store.secrets) != 0 {
+		t.Errorf("stored %d keys, want none", len(store.secrets))
+	}
+}
+
+// TestLDAPModeRefusesLocalSessionToken sends each credential through the auth
+// middleware of the production router in ldap mode.
+func TestLDAPModeRefusesLocalSessionToken(t *testing.T) {
+	s, store, signer := ldapTestServer(t)
+	srv := httptest.NewServer(auth.AuthMiddleware(s.deps.LDAP, s.deps.KeyVerifier, nil, nil, nil, NewRouter(s.deps), s.deps.Logger))
+	t.Cleanup(srv.Close)
+
+	send := func(method, path, token, body string) (int, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(method, srv.URL+path, bytes.NewBufferString(body))
+		if err != nil {
+			t.Fatalf("NewRequest: %v", err)
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("Do: %v", err)
+		}
+		defer resp.Body.Close()
+		out, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, out
+	}
+
+	_, _, key, err := s.deps.KeyVerifier.GenerateLDAPKey(context.Background(), &auth.Claims{Subject: "alex", PreferredUsername: "alex"}, 0, "")
+	if err != nil {
+		t.Fatalf("GenerateLDAPKey: %v", err)
+	}
+	localToken := localProviderToken(t, signer)
+	ldapSession := ldapSessionToken(t, signer, ldapTestClientID, "alex")
+
+	if code, body := send(http.MethodGet, "/api/v1/me", localToken, ""); code != http.StatusUnauthorized {
+		t.Errorf("local token GET /me = %d, want 401; body=%s", code, body)
+	}
+	before := len(store.secrets)
+	if code, body := send(http.MethodPost, "/api/v1/me/apikeys", localToken, `{"name":"ci"}`); code != http.StatusUnauthorized {
+		t.Errorf("local token create key = %d, want 401; body=%s", code, body)
+	}
+	if len(store.secrets) != before {
+		t.Errorf("keys = %d, want %d", len(store.secrets), before)
+	}
+
+	if code, body := send(http.MethodGet, "/api/v1/me", ldapSession, ""); code != http.StatusOK {
+		t.Errorf("ldap token GET /me = %d, want 200; body=%s", code, body)
+	}
+	if code, body := send(http.MethodPost, "/api/v1/me/apikeys", ldapSession, `{"name":"ci"}`); code != http.StatusCreated {
+		t.Errorf("ldap token create key = %d, want 201; body=%s", code, body)
+	} else {
+		var resp map[string]string
+		if err := json.Unmarshal(body, &resp); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		prefix, _, _ := apikey.Parse(resp["token"])
+		if got := string(store.secrets["apikey-"+prefix]["ownerKind"]); got != "ldap" {
+			t.Errorf("ownerKind = %q, want ldap", got)
+		}
+	}
+	if code, body := send(http.MethodPost, "/api/v1/me/apikeys", key, `{"name":"ci2"}`); code != http.StatusCreated {
+		t.Errorf("ldap key create = %d, want 201; body=%s", code, body)
 	}
 }
