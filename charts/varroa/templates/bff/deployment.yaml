@@ -104,6 +104,12 @@ spec:
               value: {{ join "," .Values.auth.mcp.oauth.allowedOrigins | quote }}
             - name: VARROA_MCP_OAUTH_ENABLED
               value: {{ .Values.auth.mcp.oauth.enabled | quote }}
+            - name: VARROA_MCP_OAUTH_CIMD_ENABLED
+              value: {{ .Values.auth.mcp.oauth.clientMetadataDocuments.enabled | quote }}
+            - name: VARROA_MCP_OAUTH_CIMD_ALLOWED_HOSTS
+              value: {{ join "," .Values.auth.mcp.oauth.clientMetadataDocuments.allowedHosts | quote }}
+            - name: VARROA_MCP_OAUTH_CIMD_DENIED_CIDRS
+              value: {{ join "," .Values.auth.mcp.oauth.clientMetadataDocuments.deniedCidrs | quote }}
             - name: VARROA_MCP_OAUTH_DCR_ENABLED
               value: {{ .Values.auth.mcp.oauth.dynamicRegistration.enabled | quote }}
             - name: VARROA_MCP_OAUTH_DCR_RATE

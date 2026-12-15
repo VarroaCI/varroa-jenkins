@@ -1,0 +1,27 @@
+{{- /*
+mcp-oauth-guard.yaml
+The BFF egress rule of the MCP OAuth Client ID Metadata Document fetch
+renders in full mode with bff.enabled and networkPolicy.enabled, while MCP
+OAuth is in effect (varroa.mcpOAuthEffective) and
+auth.mcp.oauth.clientMetadataDocuments.enabled is true. Under the same
+conditions this file fails the render when networkPolicy.clientMetadataEgress
+has no CIDR or no port: an empty CIDR list blocks each fetch, and an empty
+port list allows each port. There is no guard for auth.dashboardUrl: a URL
+that is not an issuer turns OAuth off. Renders no objects.
+*/ -}}
+
+{{- define "varroa.mcpOAuthMetadataEgress" -}}
+{{- if and .Values.networkPolicy.enabled .Values.bff.enabled (not (include "varroa.isHive" .)) (include "varroa.mcpOAuthEffective" .) .Values.auth.mcp.oauth.clientMetadataDocuments.enabled -}}
+true
+{{- end -}}
+{{- end -}}
+
+{{- if include "varroa.mcpOAuthMetadataEgress" . }}
+{{- $cme := .Values.networkPolicy.clientMetadataEgress }}
+{{- if empty (default list $cme.cidrs) }}
+{{- fail "networkPolicy.clientMetadataEgress.cidrs must not be empty while client ID metadata documents are on. Set [\"0.0.0.0/0\"]; clientMetadataEgress.except removes the private ranges. Or set auth.mcp.oauth.clientMetadataDocuments.enabled to false." }}
+{{- end }}
+{{- if empty (default list $cme.ports) }}
+{{- fail "networkPolicy.clientMetadataEgress.ports must not be empty." }}
+{{- end }}
+{{- end }}

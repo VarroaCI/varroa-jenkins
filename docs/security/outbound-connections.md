@@ -35,6 +35,7 @@ A build check fails when a source adds a host that this page does not list.
 | --- | --- | --- | --- | --- |
 | OIDC issuer (auth.oidc.issuer) | Discover the sign-in provider keys and endpoints. | HTTPS 443 | auth.oidc.issuer | Yes, with a local issuer (auth.mode local or ldap). Set the mode in the chart. |
 | Record store (external Postgres) | Read build history from the record store. | PostgreSQL 5432 | recordStore.postgres.mode and host | Yes. Leave recordStore.enabled false. |
+| Client ID Metadata Document URLs (any public HTTPS host) | Fetch the metadata document of an MCP OAuth client whose client ID is an https URL. | HTTPS 443 | auth.mcp.oauth.clientMetadataDocuments.enabled, allowedHosts, and deniedCidrs | Yes. Set auth.mcp.oauth.clientMetadataDocuments.enabled to false. |
 | api.anthropic.com | Send assistant requests to the Anthropic Messages API when a provider of kind anthropic leaves baseURL empty. | HTTPS 443 | AssistantConfig spec.providers[].baseURL (the adapter default when it is empty) | Yes. Keep assistant.enabled false. |
 | Configured assistant provider base URLs | Send assistant requests to the configured model provider. | HTTPS 443, or the port in the base URL | AssistantConfig spec.providers[].baseURL | Yes. Keep assistant.enabled false. |
 

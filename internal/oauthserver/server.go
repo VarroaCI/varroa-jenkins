@@ -20,6 +20,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	"github.com/varroaci/varroa-jenkins/internal/auth/identity"
 	"github.com/varroaci/varroa-jenkins/internal/mcp"
+	"github.com/varroaci/varroa-jenkins/internal/oauthserver/cimd"
 	"github.com/varroaci/varroa-jenkins/internal/oauthserver/store"
 )
 
@@ -107,6 +108,12 @@ func NewServer(cfg Config, issuer string, st *store.Store, users identity.UserRe
 			return nil, errors.New("dynamic client registration needs a rate of at least 1 a minute")
 		}
 		s.registrar = newRegistrar(st, cfg.RedirectSchemes, cfg.DCRRate, func() time.Time { return s.now() }, logger)
+	}
+	// The fetcher and client_id_metadata_document_supported switch together.
+	// The fetcher has its own guarded client; s.client still refuses each
+	// dial of the library.
+	if cfg.CIMDEnabled {
+		s.lookup.fetcher = cimd.New(cfg.CIMDAllowedHosts, cfg.CIMDDeniedCIDRs, cfg.RedirectSchemes)
 	}
 	m := &store.Managers{
 		S:         st,

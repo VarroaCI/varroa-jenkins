@@ -13,10 +13,6 @@ routes, the token route, the revoke route, the registration route, and the two m
 documents. `GET /api/v1/auth-config` then holds `"mcpOAuth": true`. A user can approve a
 static client on the consent page.
 
-These parts are not in this release yet:
-
-- Client ID metadata documents. Varroa does not know a client ID that is an `https` URL.
-
 Keep `auth.mcp.oauth.enabled: false` until the release that turns OAuth on.
 
 ## When OAuth takes effect
@@ -91,10 +87,13 @@ with `invalid_target`.
  "revocation_endpoint_auth_methods_supported":["none"],
  "code_challenge_methods_supported":["S256"],
  "scopes_supported":["mcp:read","mcp:write","offline_access"],
- "authorization_response_iss_parameter_supported":true}
+ "authorization_response_iss_parameter_supported":true,
+ "client_id_metadata_document_supported":true}
 ```
 
 With `dynamicRegistration.enabled: false`, the document has no `registration_endpoint`.
+With `clientMetadataDocuments.enabled: false`, it has no
+`client_id_metadata_document_supported`.
 
 Both documents send `Access-Control-Allow-Origin: *` and `Cache-Control: no-store`.
 With OAuth off, both documents answer 404.
@@ -309,6 +308,68 @@ To turn off registration, set `auth.mcp.oauth.dynamicRegistration.enabled: false
 route then answers 404, and the metadata document has no `registration_endpoint`. A
 client that registered before keeps working.
 
+## Client ID metadata documents
+
+A client can use an `https` URL as its client ID. Varroa fetches the JSON document at
+that URL and reads the client from it. The consent page shows the host of the URL as the
+verified domain of the client. This method is on by default while OAuth is on.
+
+```json
+{"client_id":"https://tool.example.com/oauth/client.json","client_name":"My tool",
+ "redirect_uris":["http://127.0.0.1/callback"],
+ "grant_types":["authorization_code","refresh_token"]}
+```
+
+**The URL.** The URL uses `https`, a DNS host name, and port 443 or no port. It has a
+path other than `/`. It has no fragment, no userinfo, no `.` or `..` segment, and at most
+2048 bytes. An IP address is not a DNS host name. When `allowedHosts` is not empty, the
+host must be in that list.
+
+**The document.** `client_id` equals the URL exactly. `client_name` holds 1 to 100
+characters, no control character, and no format character. `redirect_uris` holds 1 to
+10 URIs that pass the redirect rules. `response_types` is absent or `["code"]`.
+Varroa reads `authorization_code` and `refresh_token` from `grant_types` and ignores each
+other value. A list with no `authorization_code` is refused. Without `grant_types`, the
+client gets `authorization_code` only.
+`token_endpoint_auth_method` is absent or `none`. Varroa ignores each other field.
+
+**The fetch.** Varroa sends `GET` with `Accept: application/json`. It uses no proxy and
+follows no redirect. It accepts only status 200, the content type `application/json`,
+and a body of at most 16 KiB. The fetch ends after 5 seconds in total. One BFF replica
+starts at most 60 new fetches a minute. It runs at most 8 fetches at once and holds at
+most 32 more in a queue. A sign-in above these limits gets `temporarily_unavailable`.
+A document from the cache counts toward no limit. A failed fetch makes the client
+unknown, and the sign-in gets `invalid_client`.
+
+**The cache.** Each BFF replica keeps at most 1000 documents. The life of a document
+comes from `Cache-Control: max-age`, from 5 minutes to 24 hours. `no-store` and
+`no-cache` give 5 minutes. No header gives 1 hour. A failed fetch is kept for 60
+seconds. A change to a document takes effect when its cache life ends.
+
+**The addresses.** The fetch dials only port 443. It resolves the host as an absolute DNS
+name, so the search domains of the pod do not apply. It checks each address that it
+dials, after DNS, and refuses these addresses:
+
+- IPv4: 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16 (this holds
+  the cloud metadata address 169.254.169.254), 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24,
+  192.31.196.0/24, 192.52.193.0/24, 192.88.99.0/24, 192.168.0.0/16, 192.175.48.0/24,
+  198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/4, and 240.0.0.0/4.
+- IPv6: each address outside 2000::/3, and 2001::/23, 2001:db8::/32, 2002::/16, and
+  3fff::/20. An IPv4-mapped IPv6 address gets the IPv4 rules.
+- Each CIDR in `deniedCidrs`.
+
+When the pod or service ranges of your cluster are public addresses, add them to
+`deniedCidrs`. Any caller can make a BFF replica fetch a public URL, at most 60 new URLs
+a minute. When a service trusts the egress address of the BFF, set `allowedHosts` or turn
+off this method.
+
+With `networkPolicy.enabled: true`, the BFF also needs an egress rule for the fetch. See
+[network policies](../install/network-policies.md#client-id-metadata-documents).
+
+To turn off this method, set `auth.mcp.oauth.clientMetadataDocuments.enabled: false`. A
+client ID that is an `https` URL is then unknown. Static clients and dynamic clients
+still sign in.
+
 ## Redirect URI rules
 
 One rule applies to each kind of client.
@@ -331,6 +392,9 @@ The host holds only ASCII letters, digits, hyphens, and dots, or is an IP addres
 |---|---|---|
 | `enabled` | `false` | `VARROA_MCP_OAUTH_ENABLED` |
 | `allowedOrigins` | `[]` | `VARROA_MCP_ALLOWED_ORIGINS` (comma list) |
+| `clientMetadataDocuments.enabled` | `true` | `VARROA_MCP_OAUTH_CIMD_ENABLED` |
+| `clientMetadataDocuments.allowedHosts` | `[]` | `VARROA_MCP_OAUTH_CIMD_ALLOWED_HOSTS` (comma list) |
+| `clientMetadataDocuments.deniedCidrs` | `[]` | `VARROA_MCP_OAUTH_CIMD_DENIED_CIDRS` (comma list) |
 | `dynamicRegistration.enabled` | `true` | `VARROA_MCP_OAUTH_DCR_ENABLED` |
 | `dynamicRegistration.perMinute` | `30` | `VARROA_MCP_OAUTH_DCR_RATE` |
 | `dynamicRegistration.maxPending` | `500` | `VARROA_MCP_OAUTH_DCR_MAX_PENDING` |
@@ -346,7 +410,8 @@ A lifetime is a Go duration, such as `30m` or `240h`. A value that does not pars
 the BFF, and the log names the variable. `refreshIdleLifetime` is also the time that
 the OAuth store keeps an unused grant.
 
-`perMinute` and `maxPending` are whole numbers of at least 1.
+`perMinute` and `maxPending` are whole numbers of at least 1. A `deniedCidrs` entry is a
+CIDR, such as `198.51.99.0/24`.
 
 ## NATS
 
