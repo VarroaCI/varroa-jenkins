@@ -92,6 +92,7 @@ An empty `coreNatsEgress` `ports` list takes the port of each `bus.url` entry. A
 | `ingressControllerEgress` | Off, on 443 and 8443 | `enabled` is true | No `cidrs`. An empty selector fails the render. |
 | `telemetryEgress` | `[]` on 4317 and 4318 | `telemetry.endpoint` is set | Fails the render while the endpoint is set. |
 | `pullThroughEgress` | `["0.0.0.0/0"]` on 443 | `updateCenter.pullThrough.enabled` is true | Fails the render while pull-through is on. |
+| `clientMetadataEgress` | `[]` on 443 | MCP OAuth is in effect and `auth.mcp.oauth.clientMetadataDocuments.enabled` is true | Fails the render. See [Client ID Metadata Documents](#client-id-metadata-documents). |
 | `updateCenterRegistryEgress` | `[]` on 443 | `updateCenter.storage.type` is `oci` | Fails the render. |
 | `ociRegistryEgress` | Off, `[]` on 443 | `enabled` is true | Fails the render. |
 | `coreNatsEgress` | `[]` | Hive mode, or `nats.enabled` is false | Fails the render. |
@@ -160,6 +161,31 @@ The rule allows every pod of the ingress controller namespace on the listed port
 
 Every group in the table except `coreNatsEgress` refuses `ports: []` while it is on. Set the TCP ports that the group needs.
 
+### Client ID Metadata Documents
+
+MCP OAuth fetches the document of a client ID that is an `https` URL. The BFF needs an
+egress rule for that fetch. The rule renders when MCP OAuth is in effect and
+`auth.mcp.oauth.clientMetadataDocuments.enabled` is true. An empty
+`networkPolicy.clientMetadataEgress.cidrs` list then fails the render. The usual setting
+allows each public IPv4 address:
+
+```yaml
+networkPolicy:
+  clientMetadataEgress:
+    cidrs: ["0.0.0.0/0"]   # add "::/0" for IPv6
+    ports: [443]
+```
+
+`clientMetadataEgress.except` removes ranges from the rule. `0.0.0.0/0` gets its IPv4
+entries, and `::/0` gets its IPv6 entries. Another CIDR gets no entry, because Kubernetes
+refuses an `except` entry outside its CIDR. The default list is 10.0.0.0/8,
+172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, fc00::/7, and fe80::/10.
+The BFF also refuses each private address before it connects, so the rule is a second
+fence. See [MCP OAuth](../security/mcp-oauth.md#client-id-metadata-documents).
+
+To render no rule and no guard, set `auth.mcp.oauth.clientMetadataDocuments.enabled` to
+false.
+
 ### External NATS Bus
 
 With `nats.enabled: false`, the release deploys no NATS. The bus clients dial the NATS that `bus.url` names. Hive mode works the same way. The operator, gateway, BFF, recorder, and agent runner policies then allow `coreNatsEgress.cidrs` on the `bus.url` ports. Set the NATS endpoint addresses:
@@ -194,6 +220,7 @@ With `networkPolicy.enabled: true`, an upgrade fails the render until you set th
 8. Record store with `recordStore.blobs.mode: s3`: set `networkPolicy.recordStoreBlobEgress.cidrs`.
 9. `networkPolicy.recorderWebhookEgress.enabled: true`: set `cidrs`, or set `["0.0.0.0/0"]` to allow every address.
 10. `pullThroughEgress`: no change.
+11. MCP OAuth in effect with client ID metadata documents on: set `networkPolicy.clientMetadataEgress.cidrs`, or set `auth.mcp.oauth.clientMetadataDocuments.enabled` to false.
 
 ## Isolate Cells
 

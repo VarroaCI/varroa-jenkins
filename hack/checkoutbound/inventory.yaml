@@ -112,6 +112,14 @@ connections:
     disable: "Yes. Leave recordStore.enabled false."
 
   - component: bff
+    destination: Client ID Metadata Document URLs (any public HTTPS host)
+    hosts: []
+    purpose: Fetch the metadata document of an MCP OAuth client whose client ID is an https URL.
+    protocol: HTTPS 443
+    control: auth.mcp.oauth.clientMetadataDocuments.enabled, allowedHosts, and deniedCidrs
+    disable: "Yes. Set auth.mcp.oauth.clientMetadataDocuments.enabled to false."
+
+  - component: bff
     destination: api.anthropic.com
     hosts: [api.anthropic.com]
     purpose: "Send assistant requests to the Anthropic Messages API when a provider of kind anthropic leaves baseURL empty."

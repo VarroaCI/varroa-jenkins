@@ -465,6 +465,34 @@ spec:
           port: {{ . }}
 {{- end }}
 {{- end }}
+{{- if include "varroa.mcpOAuthMetadataEgress" . }}
+{{- $cme := .Values.networkPolicy.clientMetadataEgress }}
+    # MCP OAuth: the Client ID Metadata Document fetch. 0.0.0.0/0 gets the
+    # IPv4 except entries and ::/0 the IPv6 ones. Kubernetes refuses an
+    # except entry outside its CIDR, so another CIDR gets none.
+    - to:
+{{- range $cidr := $cme.cidrs }}
+        - ipBlock:
+            cidr: {{ $cidr }}
+{{- $except := list }}
+{{- range $cme.except }}
+{{- if or (and (eq $cidr "0.0.0.0/0") (not (contains ":" .))) (and (eq $cidr "::/0") (contains ":" .)) }}
+{{- $except = append $except . }}
+{{- end }}
+{{- end }}
+{{- if $except }}
+            except:
+{{- range $except }}
+              - {{ . }}
+{{- end }}
+{{- end }}
+{{- end }}
+      ports:
+{{- range $cme.ports }}
+        - protocol: TCP
+          port: {{ . }}
+{{- end }}
+{{- end }}
 {{ include "varroa.np.telemetryEgress" . | nindent 4 }}
 {{- if .Values.recordStore.enabled }}
 {{ include "varroa.np.recordStorePostgresEgress" . | nindent 4 }}

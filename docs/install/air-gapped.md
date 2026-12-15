@@ -207,6 +207,22 @@ Prefetch fetches every declared plugin that pull-through can serve. Use it to fi
 
 The hosts named in `updateCenter.pullThrough.upstreamURL`, `downloadURL`, and `archiveURL` must stay reachable until step 2 completes. A plugin whose host is blocked stays a gap.
 
+## Turn Off Client Metadata Fetches
+
+MCP OAuth fetches the document of a client ID that is an `https` URL. An offline BFF
+cannot reach that host. Turn off this method:
+
+```yaml
+auth:
+  mcp:
+    oauth:
+      clientMetadataDocuments:
+        enabled: false
+```
+
+MCP clients then sign in with dynamic client registration or as a static client. See
+[MCP OAuth](../security/mcp-oauth.md#client-id-metadata-documents).
+
 ## Enforce the Offline Boundary
 
 The chart isolates only `varroa-system`. Pin `networkPolicy.apiServerEgress`, `networkPolicy.gitEgress`, and `networkPolicy.dexConnectorEgress` to internal addresses too. Their defaults allow every address on 443. Use `examples/air-gapped/values-airgap.yaml` as the model, and the [egress table](network-policies.md#restrict-external-egress).
