@@ -2,8 +2,10 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strings"
 )
 
@@ -34,12 +36,122 @@ func jsonError(w http.ResponseWriter, msg string) {
 	_, _ = w.Write([]byte(`{"error":"` + msg + `"}`))
 }
 
+// OAuthVerifier verifies an OAuth access token.
+type OAuthVerifier interface {
+	Verify(ctx context.Context, token string) (*Claims, Credential, error)
+}
+
+// MiddlewareConfig holds the verifiers of AuthMiddlewareWith.
+type MiddlewareConfig struct {
+	Provider            Provider
+	KeyVerifier         APIKeyVerifier
+	TicketVerifier      *TicketVerifier
+	ScheduleVerifier    ScheduleVerifier
+	TenantAgentVerifier TenantAgentVerifier
+	OAuthVerifier       OAuthVerifier
+	OAuthEnabled        bool
+	ResourceMetadataURL string
+}
+
 //nolint:revive // AuthMiddleware is the canonical name, stutter is acceptable
 func AuthMiddleware(p Provider, kv APIKeyVerifier, tv *TicketVerifier, sv ScheduleVerifier, av TenantAgentVerifier, next http.Handler, logger *slog.Logger) http.Handler {
+	return AuthMiddlewareWith(MiddlewareConfig{Provider: p, KeyVerifier: kv, TicketVerifier: tv, ScheduleVerifier: sv, TenantAgentVerifier: av}, next, logger)
+}
+
+const mcpPath = "/api/v1/mcp"
+
+var jwtShape = regexp.MustCompile(`^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$`)
+
+func bearerToken(r *http.Request) string {
+	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
+		return h[7:]
+	}
+	return ""
+}
+
+func keyPrefix(token string) string {
+	body := strings.TrimPrefix(token, "vk_")
+	prefix, _, _ := strings.Cut(body, ".")
+	return prefix
+}
+
+func serveMCP(cfg MiddlewareConfig, w http.ResponseWriter, r *http.Request, next http.Handler, logger *slog.Logger) {
+	tok := bearerToken(r)
+	ctx := r.Context()
+	switch {
+	case tok == "":
+		jsonError(w, "not authenticated")
+		return
+	case strings.HasPrefix(tok, "vk_"):
+		if cfg.KeyVerifier == nil {
+			jsonError(w, "invalid token")
+			return
+		}
+		claims, err := cfg.KeyVerifier.Verify(ctx, tok)
+		if err != nil || ReservedSubject(claims) {
+			logger.Warn("api key verification failed", "error", err)
+			jsonError(w, "invalid token")
+			return
+		}
+		ctx = context.WithValue(ctx, claimsKey, claims)
+		ctx = ContextWithCredential(ctx, Credential{Kind: CredentialAPIKey, KeyPrefix: keyPrefix(tok)})
+	case strings.HasPrefix(tok, "vma_"):
+		if cfg.OAuthVerifier == nil || !cfg.OAuthEnabled {
+			jsonError(w, "invalid token")
+			return
+		}
+		claims, cred, err := cfg.OAuthVerifier.Verify(ctx, tok)
+		if errors.Is(err, ErrUnavailable) {
+			w.Header().Set("Retry-After", "2")
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":"authorization store unavailable"}`))
+			return
+		}
+		if err != nil || ReservedSubject(claims) {
+			jsonError(w, "invalid token")
+			return
+		}
+		ctx = context.WithValue(ctx, claimsKey, claims)
+		ctx = ContextWithCredential(ctx, cred)
+	default:
+		if cfg.TenantAgentVerifier != nil {
+			if aClaims, sid, matched, verr := cfg.TenantAgentVerifier.Verify(r, tok); matched {
+				if verr != nil {
+					jsonError(w, "invalid token")
+					return
+				}
+				ctx = context.WithValue(ctx, claimsKey, aClaims)
+				ctx = ContextWithAgentSession(ctx, sid)
+				ctx = ContextWithCredential(ctx, Credential{Kind: CredentialTenantAgent})
+				next.ServeHTTP(w, r.WithContext(ctx))
+				return
+			}
+		}
+		if jwtShape.MatchString(tok) {
+			jsonError(w, "credential not accepted on the MCP endpoint")
+			return
+		}
+		jsonError(w, "invalid token")
+		return
+	}
+	next.ServeHTTP(w, r.WithContext(ctx))
+}
+
+// AuthMiddlewareWith returns the HTTP middleware that validates tokens on
+// /api/ routes with the verifiers of cfg.
+//
+//nolint:revive // the name pairs with AuthMiddleware
+func AuthMiddlewareWith(cfg MiddlewareConfig, next http.Handler, logger *slog.Logger) http.Handler {
+	p, kv, tv, sv, av := cfg.Provider, cfg.KeyVerifier, cfg.TicketVerifier, cfg.ScheduleVerifier, cfg.TenantAgentVerifier
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Only require auth for /api/ routes.
 		if !strings.HasPrefix(r.URL.Path, "/api/") {
 			next.ServeHTTP(w, r)
+			return
+		}
+		if r.URL.Path == mcpPath {
+			serveMCP(cfg, w, r, next, logger)
 			return
 		}
 
@@ -78,6 +190,11 @@ func AuthMiddleware(p Provider, kv APIKeyVerifier, tv *TicketVerifier, sv Schedu
 			return
 		}
 
+		if strings.HasPrefix(bearerToken(r), "vma_") {
+			jsonError(w, "invalid token")
+			return
+		}
+
 		// SSE routes: a stream ticket in the query is the header-less auth path for
 		// EventSource. It is scoped to exactly this stream and carries the caller's
 		// identity. A full session token in the query is never accepted.
@@ -107,6 +224,7 @@ func AuthMiddleware(p Provider, kv APIKeyVerifier, tv *TicketVerifier, sv Schedu
 				ctx, cancel := watchStream(r.Context(), check, claims, logger)
 				defer cancel()
 				ctx = context.WithValue(ctx, claimsKey, claims)
+				ctx = ContextWithCredential(ctx, Credential{Kind: CredentialTicket})
 				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}
@@ -119,6 +237,7 @@ func AuthMiddleware(p Provider, kv APIKeyVerifier, tv *TicketVerifier, sv Schedu
 		}
 
 		var claims *Claims
+		cred := Credential{Kind: CredentialSession}
 
 		// Route vk_ API keys to the key verifier, JWT tokens to the provider.
 		if strings.HasPrefix(token, "vk_") && kv != nil {
@@ -129,6 +248,7 @@ func AuthMiddleware(p Provider, kv APIKeyVerifier, tv *TicketVerifier, sv Schedu
 				jsonError(w, "invalid token")
 				return
 			}
+			cred = Credential{Kind: CredentialAPIKey, KeyPrefix: keyPrefix(token)}
 		} else {
 			// Check for a BroodSchedule-triggered token before falling through
 			// to the provider. The schedule verifier disambiguates on the aud
@@ -145,6 +265,7 @@ func AuthMiddleware(p Provider, kv APIKeyVerifier, tv *TicketVerifier, sv Schedu
 						return
 					}
 					ctx := context.WithValue(r.Context(), claimsKey, sClaims)
+					ctx = ContextWithCredential(ctx, Credential{Kind: CredentialSchedule})
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}
@@ -160,6 +281,7 @@ func AuthMiddleware(p Provider, kv APIKeyVerifier, tv *TicketVerifier, sv Schedu
 					}
 					ctx := context.WithValue(r.Context(), claimsKey, aClaims)
 					ctx = ContextWithAgentSession(ctx, sid)
+					ctx = ContextWithCredential(ctx, Credential{Kind: CredentialTenantAgent})
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}
@@ -186,6 +308,7 @@ func AuthMiddleware(p Provider, kv APIKeyVerifier, tv *TicketVerifier, sv Schedu
 			defer cancel()
 		}
 		ctx = context.WithValue(ctx, claimsKey, claims)
+		ctx = ContextWithCredential(ctx, cred)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
@@ -270,14 +393,15 @@ func ContextWithClaims(ctx context.Context, claims *Claims) context.Context {
 func optionalSession(r *http.Request, p Provider) context.Context {
 	ctx := r.Context()
 	token := extractToken(r)
-	if p == nil || token == "" || strings.HasPrefix(token, "vk_") {
+	if p == nil || token == "" || strings.HasPrefix(token, "vk_") || strings.HasPrefix(token, "vma_") {
 		return ctx
 	}
 	claims, err := p.Verify(ctx, token)
 	if err != nil || ReservedSubject(claims) {
 		return ctx
 	}
-	return context.WithValue(ctx, claimsKey, claims)
+	ctx = context.WithValue(ctx, claimsKey, claims)
+	return ContextWithCredential(ctx, Credential{Kind: CredentialSession})
 }
 
 // RequestToken answers the credential that AuthMiddleware reads from r: the

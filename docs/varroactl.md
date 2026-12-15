@@ -140,6 +140,12 @@ Use [Controller lifecycle operations](operations/lifecycle.md) for state changes
 
 `get rolebindings` prints `NAME`, `ROLE`, `SUBJECTS`, `SCOPE`, and `OWNER`. `SCOPE` uses the words of the dashboard Varroa Role Bindings page. `ns:<a>,<b>` shows the namespaces. `sel:<key>=<value>` shows the controller labels. A label with an empty value shows as `<key>=`. `Selector` shows a selector with only match expressions. `tenant:<name>` shows a tenant, followed by `jobs:<glob>` when the grant names jobs. A binding with no scope shows `Cluster-wide`. A scope that names no namespace, label, expression, or tenant shows `All controllers`. See [Restrict the binding](security/varroa-rbac.md#restrict-the-binding). `OWNER` shows the `TenantAgent` or `BroodSchedule` that writes the binding, as `<kind>/<namespace>/<name>`. It shows `-` for every other binding. See [Read a role binding that the operator writes](security/varroa-rbac.md#read-a-role-binding-that-the-operator-writes).
 
+## Serve MCP over HTTP
+
+`varroactl mcp` is a stdio bridge. `varroactl mcp serve` starts an HTTP proxy on a loopback address. Both send the API key of the context to `/api/v1/mcp`. The proxy accepts a request with no `Origin` header. It also accepts one `Origin` of the form `http://127.0.0.1:<port>`, `http://[::1]:<port>`, or `http://localhost:<port>`. It answers HTTP 403 for any other `Origin` and for two or more `Origin` headers. It removes the `Origin` header before it forwards a request. A `--listen` value with no host, such as `:8811`, binds `127.0.0.1`.
+
+The endpoint refuses a session token, so store an API key with `varroactl login --api-key` or `varroactl set-context --api-key`, or set `VARROACTL_API_KEY`.
+
 ## Work across clusters
 
 Set a context default with `varroactl config set-cluster <name>`, or pass `--cluster <name>` to commands that target a cluster. List membership with:

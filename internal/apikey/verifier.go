@@ -16,6 +16,7 @@ import (
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
+	"github.com/varroaci/varroa-jenkins/internal/auth/identity"
 )
 
 const (
@@ -608,69 +609,19 @@ func keyOwner(ctx context.Context, store keyStore, ns string, data map[string][]
 		}
 		created = c
 	}
-	for _, name := range ownerNames(data) {
-		u, err := store.GetUserCRD(ctx, name, ns)
-		if err != nil {
-			if apierrors.IsNotFound(err) {
-				continue
-			}
-			return nil, fmt.Errorf("%w: get user CRD: %v", ErrUnavailable, err)
-		}
-		if u == nil {
-			continue
-		}
-		if uid != "" {
-			if string(u.UID) != uid {
-				return nil, fmt.Errorf("%w: %s has another UID", ErrNoOwner, u.Name)
-			}
-			return u, nil
-		}
-		if u.CreationTimestamp.After(created) {
-			continue
-		}
-		return u, nil
+	u, err := identity.OwnerByNames(ctx, store, ns, ownerNames(data), uid, created)
+	if errors.Is(err, identity.ErrNoOwner) {
+		return nil, fmt.Errorf("%w: %v", ErrNoOwner, err)
 	}
-	return nil, fmt.Errorf("%w: %s", ErrNoOwner, keyIdentity(data))
+	if err != nil {
+		return nil, err
+	}
+	return u, nil
 }
 
-// ownerGroups answers the groups of the owner User object of a key:
-//   - managed-by=local → the Group objects that list the owner as a member
-//   - any other managed-by → User.Status.ObservedGroups
+// ownerGroups answers the groups of the owner User object of a key.
 func ownerGroups(ctx context.Context, store keyStore, user *v1alpha1.User, data map[string][]byte) ([]string, error) {
-	resolveFor := keyIdentity(data)
-
-	managedBy := user.Labels[v1alpha1.LabelManagedBy]
-	if managedBy == v1alpha1.ManagedByLocal {
-		// Scan Group CRD members for preferredUsername-or-subject (the same
-		// identity the login path matches on — see auth/local resolveGroups).
-		// A local account beside OIDC carries "local:<name>"; group members
-		// name the bare username.
-		memberName := strings.TrimPrefix(resolveFor, auth.LocalSubjectPrefix)
-		all, err := store.ListGroupCRDs(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("%w: list groups: %v", ErrUnavailable, err)
-		}
-		var groups []string
-		for _, g := range all {
-			for _, m := range g.Spec.Members {
-				if m == memberName {
-					groups = append(groups, g.Name)
-					break
-				}
-			}
-		}
-		if groups == nil {
-			groups = []string{}
-		}
-		return groups, nil
-	}
-
-	// IdP-managed (or any other non-local) → return ObservedGroups verbatim.
-	groups := user.Status.ObservedGroups
-	if groups == nil {
-		groups = []string{}
-	}
-	return groups, nil
+	return identity.OwnerGroups(ctx, store, user, keyIdentity(data))
 }
 
 // KeyMeta is the non-secret metadata returned by list endpoints.

@@ -10,6 +10,15 @@ Create a key as described in [API keys](../security/api-keys.md). The key uses
 its owner's current Varroa and Jenkins permissions. Do not create it from an
 administrator account unless the client requires administrator access.
 
+## Credentials and origins
+
+`/api/v1/mcp` accepts an API key and a Tenant agent token. It reads them from
+the `Authorization` header only. It refuses the session cookie, a session
+token, and a schedule token, and it answers 401 for each of them.
+
+A request with an `Origin` header must name the dashboard origin or an entry of
+`auth.mcp.oauth.allowedOrigins`. Any other origin gets 403.
+
 ## Configure a client
 
 Each block below reads the key from the environment or from a client prompt.
@@ -197,6 +206,9 @@ varroactl mcp serve --listen 127.0.0.1:8811 --context production
 
 Connect the client to `http://127.0.0.1:8811/`. Keep the listener on loopback
 unless you provide separate transport security and access controls.
+
+`varroactl mcp serve` refuses an `Origin` that is not a loopback origin. See
+[Credentials and origins](#credentials-and-origins).
 
 A client can also connect directly:
 

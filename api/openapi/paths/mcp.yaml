@@ -27,6 +27,18 @@
         $ref: '../components/responses.yaml#/BadRequest'
       "401":
         $ref: '../components/responses.yaml#/Unauthorized'
+      "403":
+        description: >
+          The Origin header is not allowed. The header names an origin that
+          is not the dashboard origin or an entry of
+          auth.mcp.oauth.allowedOrigins, it occurs more than once, or it is
+          not an http or https origin. The body is
+          {"error":"origin not allowed"}. A request with no Origin header
+          passes this check.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
   get:
     operationId: mcpGet
     tags: [mcp]

@@ -241,20 +241,30 @@ func n1Message(body []byte) string {
 // 9.2 mcp serve --listen ADDR
 // ---------------------------------------------------------------------------
 
+// mcpListenAddr returns the address that mcp serve binds. An empty host
+// becomes 127.0.0.1, because an empty host listens on every interface.
+func mcpListenAddr(listenAddr string) (string, error) {
+	host, port, err := net.SplitHostPort(listenAddr)
+	if err != nil {
+		host = listenAddr
+	} else if host == "" {
+		host = "127.0.0.1"
+		listenAddr = net.JoinHostPort(host, port)
+	}
+	if !isLoopback(host) {
+		return "", usagef("--listen host %q must resolve to a loopback address (127.0.0.1, ::1, or localhost)", host)
+	}
+	return listenAddr, nil
+}
+
 func runMCPServe(cmd *cobra.Command, args []string) error {
 	listenAddr, _ := cmd.Flags().GetString("listen")
 
-	// Validate host resolves to loopback
-	host, _, err := net.SplitHostPort(listenAddr)
+	addr, err := mcpListenAddr(listenAddr)
 	if err != nil {
-		host = listenAddr
+		return err
 	}
-	if host == "" {
-		host = "127.0.0.1"
-	}
-	if !isLoopback(host) {
-		return usagef("--listen host %q must resolve to a loopback address (127.0.0.1, ::1, or localhost)", host)
-	}
+	listenAddr = addr
 
 	server, token, err := resolveMCPServer(cmd)
 	if err != nil {
@@ -264,22 +274,6 @@ func runMCPServe(cmd *cobra.Command, args []string) error {
 	targetURL, err := url.Parse(server + "/api/v1/mcp")
 	if err != nil {
 		return fmt.Errorf("invalid server URL: %w", err)
-	}
-
-	proxy := &httputil.ReverseProxy{
-		Director: func(req *http.Request) {
-			req.URL.Scheme = targetURL.Scheme
-			req.URL.Host = targetURL.Host
-			req.URL.Path = targetURL.Path
-			// Keep original query
-			req.Host = targetURL.Host
-			// Strip client auth, inject our own
-			req.Header.Del("Authorization")
-			req.Header.Del("Cookie")
-			req.Header.Set("Authorization", "Bearer "+token)
-			req.Header.Set("User-Agent", "varroactl/"+version)
-		},
-		FlushInterval: -1, // SSE-style responses stream through unbuffered
 	}
 
 	l, err := net.Listen("tcp", listenAddr)
@@ -300,7 +294,7 @@ func runMCPServe(cmd *cobra.Command, args []string) error {
 		_ = l.Close()
 	}()
 
-	if err := http.Serve(l, proxy); err != nil {
+	if err := http.Serve(l, mcpServeHandler(targetURL, token)); err != nil {
 		select {
 		case <-ctx.Done():
 			return nil
@@ -309,6 +303,49 @@ func runMCPServe(cmd *cobra.Command, args []string) error {
 		}
 	}
 	return nil
+}
+
+// mcpServeHandler answers the handler of mcp serve.
+func mcpServeHandler(targetURL *url.URL, token string) http.Handler {
+	proxy := &httputil.ReverseProxy{
+		Director: func(req *http.Request) {
+			req.URL.Scheme = targetURL.Scheme
+			req.URL.Host = targetURL.Host
+			req.URL.Path = targetURL.Path
+			req.Host = targetURL.Host
+			req.Header.Del("Authorization")
+			req.Header.Del("Cookie")
+			req.Header.Del("Origin")
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("User-Agent", "varroactl/"+version)
+		},
+		FlushInterval: -1,
+	}
+	return loopbackOrigin(proxy)
+}
+
+// loopbackOrigin forwards a request with no Origin or one loopback Origin.
+func loopbackOrigin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		vals := r.Header.Values("Origin")
+		if len(vals) > 1 || (len(vals) == 1 && !isLoopbackOrigin(vals[0])) {
+			http.Error(w, "origin not allowed", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func isLoopbackOrigin(v string) bool {
+	u, err := url.Parse(v)
+	if err != nil || u.Scheme != "http" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || strings.ContainsAny(v, "?#") || u.Port() == "" {
+		return false
+	}
+	switch strings.ToLower(u.Hostname()) {
+	case "127.0.0.1", "::1", "localhost":
+		return true
+	}
+	return false
 }
 
 // isLoopback checks if the host resolves to a loopback address.

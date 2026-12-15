@@ -491,6 +491,12 @@ auth:
   # Must be an absolute HTTPS origin (HTTP only for local development).
   # e.g. https://app.example.com
   dashboardUrl: ""
+  # -- MCP endpoint settings.
+  mcp:
+    oauth:
+      # -- Browser origins that may call /api/v1/mcp, beside the dashboard origin.
+      # Each entry is scheme://host[:port]. A request with another Origin gets 403.
+      allowedOrigins: []
 
   # -- OIDC provider configuration (used when mode=oidc).
   # All fields default to "" — empty means use Go-level built-in defaults
