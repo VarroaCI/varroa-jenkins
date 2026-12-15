@@ -499,6 +499,17 @@ auth:
       # -- Browser origins that may call /api/v1/mcp, beside the dashboard origin.
       # Each entry is scheme://host[:port]. A request with another Origin gets 403.
       allowedOrigins: []
+      # Dynamic Client Registration (RFC 7591) at POST /api/v1/oauth/register.
+      # A client registers with no credential and gets a dcr_ client ID. The
+      # consent page shows it as unverified. A client that no user approves
+      # expires after 24 hours.
+      dynamicRegistration:
+        # -- Serve the registration route. With false, the route answers 404.
+        enabled: true
+        # -- Registrations a minute on one BFF replica. The burst is the same number.
+        perMinute: 30
+        # -- Most pending clients. A registration above this number gets 503.
+        maxPending: 500
       # -- OAuth clients that the administrator configures. Each entry is
       # {clientId, clientName, redirectUris, grantTypes}. grantTypes is optional;
       # the default is authorization_code and refresh_token. A redirect URI that

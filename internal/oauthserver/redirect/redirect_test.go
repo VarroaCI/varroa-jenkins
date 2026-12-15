@@ -35,6 +35,8 @@ func TestRedirect(t *testing.T) {
 		{"custom scheme host with a soft hyphen", "myapp://c%C2%ADb/x", false},
 		{"punycode host", "https://xn--e1afmkfd.example/cb", true},
 		{"IPv6 literal host", "https://[2001:db8::1]/cb", true},
+		{"IPv6 literal with a zone", "https://[fe80::1%25eth0]/cb", false},
+		{"IPv6 literal with a zone that is not ASCII", "https://[fe80::1%25é]/cb", false},
 		{"https with a port", "https://example.com:8443/cb", true},
 		{"loopback IPv6 with a port", "http://[::1]:5000/cb", true},
 		{"custom scheme with a host", "myapp://callback", true},

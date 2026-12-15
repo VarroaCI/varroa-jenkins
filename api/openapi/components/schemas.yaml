@@ -164,6 +164,48 @@ OAuthTokenResponse:
     scope:
       type: string
 
+OAuthRegistrationResponse:
+  type: object
+  description: >
+    The answer of a dynamic client registration (RFC 7591). It holds no
+    registration access token and no client secret.
+  required:
+    - client_id
+    - client_id_issued_at
+    - client_name
+    - redirect_uris
+    - grant_types
+    - response_types
+    - token_endpoint_auth_method
+  properties:
+    client_id:
+      type: string
+      description: dcr_ and 26 lowercase base32 characters.
+    client_id_issued_at:
+      type: integer
+      format: int64
+      description: The registration time, in seconds since the Unix epoch.
+    client_name:
+      type: string
+    redirect_uris:
+      type: array
+      items:
+        type: string
+    grant_types:
+      type: array
+      items:
+        type: string
+        enum: [authorization_code, refresh_token]
+    response_types:
+      type: array
+      items:
+        type: string
+        enum: [code]
+    token_endpoint_auth_method:
+      type: string
+      enum: [none]
+  additionalProperties: false
+
 OAuthError:
   type: object
   description: The OAuth error form of RFC 6749 section 5.2.

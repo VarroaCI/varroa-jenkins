@@ -9,13 +9,12 @@ The token acts with the identity and the roles of the user who approved it.
 OAuth is off by default: `auth.mcp.oauth.enabled` is `false`.
 
 When OAuth is on, the BFF serves the authorize route, the callback, the consent request
-routes, the token route, the revoke route, and the two metadata documents.
-`GET /api/v1/auth-config` then holds `"mcpOAuth": true`. A user can approve a static
-client on the consent page.
+routes, the token route, the revoke route, the registration route, and the two metadata
+documents. `GET /api/v1/auth-config` then holds `"mcpOAuth": true`. A user can approve a
+static client on the consent page.
 
 These parts are not in this release yet:
 
-- Dynamic client registration. `POST /api/v1/oauth/register` answers 404.
 - Client ID metadata documents. Varroa does not know a client ID that is an `https` URL.
 
 Keep `auth.mcp.oauth.enabled: false` until the release that turns OAuth on.
@@ -84,6 +83,7 @@ with `invalid_target`.
 ```json
 {"issuer":"<issuer>","authorization_endpoint":"<issuer>/api/v1/oauth/authorize",
  "token_endpoint":"<issuer>/api/v1/oauth/token",
+ "registration_endpoint":"<issuer>/api/v1/oauth/register",
  "revocation_endpoint":"<issuer>/api/v1/oauth/revoke",
  "response_types_supported":["code"],"response_modes_supported":["query"],
  "grant_types_supported":["authorization_code","refresh_token"],
@@ -93,6 +93,8 @@ with `invalid_target`.
  "scopes_supported":["mcp:read","mcp:write","offline_access"],
  "authorization_response_iss_parameter_supported":true}
 ```
+
+With `dynamicRegistration.enabled: false`, the document has no `registration_endpoint`.
 
 Both documents send `Access-Control-Allow-Origin: *` and `Cache-Control: no-store`.
 With OAuth off, both documents answer 404.
@@ -105,11 +107,12 @@ With OAuth off, both documents answer 404.
 | `GET /api/v1/oauth/authorize/<request ID>` | the callback after the decision |
 | `POST /api/v1/oauth/token` | redeems a code, or rotates a refresh token |
 | `POST /api/v1/oauth/revoke` | revokes the grant of a token |
+| `POST /api/v1/oauth/register` | registers a client (dynamic client registration) |
 
 Each other method on these paths answers 405. With OAuth off, each path answers 404.
 
-The token and revoke routes accept a browser call only from the dashboard origin or
-from an origin in `auth.mcp.oauth.allowedOrigins`. Another `Origin` gets 403. A CORS
+The token, revoke, and registration routes accept a browser call only from the dashboard
+origin or from an origin in `auth.mcp.oauth.allowedOrigins`. Another `Origin` gets 403. A CORS
 preflight with the method `POST` gets 204. No answer allows credentials.
 
 ## Sign-in flow
@@ -265,6 +268,47 @@ When an administrator removes a static client, each access token of that client 
 until it expires, at most the access token lifetime. A refresh fails at once. Revoke the
 grants of the client to stop them sooner.
 
+## Dynamic client registration
+
+A client can register itself with `POST /api/v1/oauth/register` (RFC 7591). The request
+needs no credential. Registration is on by default while OAuth is on.
+
+```json
+{"client_name":"My tool","redirect_uris":["http://127.0.0.1/callback"],
+ "grant_types":["authorization_code","refresh_token"]}
+```
+
+The answer is 201 with `client_id`, `client_id_issued_at`, `client_name`,
+`redirect_uris`, `grant_types`, `response_types`, and `token_endpoint_auth_method`. The
+client ID is `dcr_` and 26 characters. The client is public: it gets no secret and no
+registration access token. Varroa ignores each other field and does not store it.
+Without `grant_types`, the client gets `authorization_code` only, so it gets no refresh
+token.
+
+| Check | Answer |
+|---|---|
+| More than `perMinute` registrations on one BFF replica | 429 with `Retry-After: 2` |
+| `maxPending` pending clients, or a full store | 503, `registration capacity reached` |
+| A body over 32 KiB, or not a JSON object | 400 `invalid_client_metadata` |
+| `token_endpoint_auth_method` other than `none` | 400 `invalid_client_metadata` |
+| `grant_types` other than `authorization_code` and `refresh_token`, no `authorization_code`, or `response_types` other than `["code"]` | 400 `invalid_client_metadata` |
+| No `redirect_uris`, more than 10, or one that fails the redirect rules | 400 `invalid_redirect_uri` |
+| No `client_name`, more than 100 characters, or a control or format character | 400 `invalid_client_metadata` |
+| A client record of more than 22 KiB | 400 `invalid_client_metadata` |
+
+A new client is pending. A pending client that no user approves expires 24 hours after
+its registration. The first approval makes the client active. An active client expires
+30 days after its last recorded use. Varroa records a use at most once a day. The consent
+page shows a dynamic client as "Unverified: the app named itself", because the client chose its own
+name. A format character is a character of Unicode category Cf, such as U+202E, which
+changes the order of the text.
+
+The routes of RFC 7592 below `/api/v1/oauth/register/` do not exist.
+
+To turn off registration, set `auth.mcp.oauth.dynamicRegistration.enabled: false`. The
+route then answers 404, and the metadata document has no `registration_endpoint`. A
+client that registered before keeps working.
+
 ## Redirect URI rules
 
 One rule applies to each kind of client.
@@ -279,12 +323,17 @@ One rule applies to each kind of client.
 
 `extraRedirectSchemes` holds scheme names with no `://`, such as `com.example.app`.
 
+The host holds only ASCII letters, digits, hyphens, and dots, or is an IP address with no zone.
+
 ## Values
 
 | Value below `auth.mcp.oauth` | Default | BFF environment variable |
 |---|---|---|
 | `enabled` | `false` | `VARROA_MCP_OAUTH_ENABLED` |
 | `allowedOrigins` | `[]` | `VARROA_MCP_ALLOWED_ORIGINS` (comma list) |
+| `dynamicRegistration.enabled` | `true` | `VARROA_MCP_OAUTH_DCR_ENABLED` |
+| `dynamicRegistration.perMinute` | `30` | `VARROA_MCP_OAUTH_DCR_RATE` |
+| `dynamicRegistration.maxPending` | `500` | `VARROA_MCP_OAUTH_DCR_MAX_PENDING` |
 | `staticClients` | `[]` | `VARROA_MCP_OAUTH_STATIC_CLIENTS` (JSON) |
 | `extraRedirectSchemes` | `[]` | `VARROA_MCP_OAUTH_REDIRECT_SCHEMES` (comma list) |
 | `accessTokenLifetime` | `1h` | `VARROA_MCP_OAUTH_ACCESS_TTL` |
@@ -296,6 +345,8 @@ Set each lifetime to more than 1 minute, because an authorization code lasts 60 
 A lifetime is a Go duration, such as `30m` or `240h`. A value that does not parse stops
 the BFF, and the log names the variable. `refreshIdleLifetime` is also the time that
 the OAuth store keeps an unused grant.
+
+`perMinute` and `maxPending` are whole numbers of at least 1.
 
 ## NATS
 

@@ -20,7 +20,7 @@ const maxURILen = 2048
 // fragment, userinfo, a port outside 1 to 65535, http to a host that is not a
 // loopback host, https with no host, and a scheme that is not https, http, or
 // one of extraSchemes. An entry of extraSchemes may hold upper case. A host
-// holds only ASCII letters, digits, hyphens, and dots, or is an IP literal,
+// holds only ASCII letters, digits, hyphens, and dots, or is an IP literal with no zone,
 // because the consent page shows the host to the user as written.
 func Check(uri string, extraSchemes []string) error {
 	if len(uri) > maxURILen {
@@ -100,11 +100,10 @@ func upperScheme(uri string) bool {
 	return i > 0 && uri[:i] != strings.ToLower(uri[:i])
 }
 
-// asciiHost reports whether h is an IP literal or a name of ASCII letters,
-// digits, hyphens, and dots.
+// asciiHost reports whether h is an IP literal with no zone or a name of ASCII letters, digits, hyphens, and dots.
 func asciiHost(h string) bool {
-	if _, err := netip.ParseAddr(h); err == nil {
-		return true
+	if a, err := netip.ParseAddr(h); err == nil {
+		return a.Zone() == ""
 	}
 	for i := 0; i < len(h); i++ {
 		c := h[i]

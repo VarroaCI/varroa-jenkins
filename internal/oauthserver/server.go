@@ -100,6 +100,14 @@ func NewServer(cfg Config, issuer string, st *store.Store, users identity.UserRe
 		return nil, err
 	}
 	s.lookup = &clientLookup{st: st, static: static}
+	// The registrar and registration_endpoint switch together: the metadata
+	// document names the route only while the registrar exists.
+	if cfg.DCREnabled {
+		if cfg.DCRRate < 1 {
+			return nil, errors.New("dynamic client registration needs a rate of at least 1 a minute")
+		}
+		s.registrar = newRegistrar(st, cfg.RedirectSchemes, cfg.DCRRate, func() time.Time { return s.now() }, logger)
+	}
 	m := &store.Managers{
 		S:         st,
 		Canonical: s.canonical,

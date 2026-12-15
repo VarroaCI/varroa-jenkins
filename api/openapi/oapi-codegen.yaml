@@ -19,5 +19,6 @@ output-options:
     - oauthAuthorizeCallback
     - oauthToken
     - oauthRevoke
+    - oauthRegister
   overlay:
     path: api/openapi/oapi-codegen-overlay.yaml

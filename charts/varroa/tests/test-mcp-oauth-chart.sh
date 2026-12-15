@@ -47,6 +47,9 @@ grep -A1 "name: VARROA_MCP_ALLOWED_ORIGINS" <<< "$R2" | grep -q 'value: "https:/
 
 echo "=== 3. OAuth variable defaults ==="
 check_eq "VARROA_MCP_OAUTH_ENABLED is \"false\"" "$(env_value "$R" VARROA_MCP_OAUTH_ENABLED)" '"false"'
+check_eq "VARROA_MCP_OAUTH_DCR_ENABLED is \"true\"" "$(env_value "$R" VARROA_MCP_OAUTH_DCR_ENABLED)" '"true"'
+check_eq "VARROA_MCP_OAUTH_DCR_RATE is \"30\"" "$(env_value "$R" VARROA_MCP_OAUTH_DCR_RATE)" '"30"'
+check_eq "VARROA_MCP_OAUTH_DCR_MAX_PENDING is \"500\"" "$(env_value "$R" VARROA_MCP_OAUTH_DCR_MAX_PENDING)" '"500"'
 check_eq "VARROA_MCP_OAUTH_STATIC_CLIENTS is \"[]\"" "$(env_value "$R" VARROA_MCP_OAUTH_STATIC_CLIENTS)" '"[]"'
 check_eq "VARROA_MCP_OAUTH_REDIRECT_SCHEMES is empty" "$(env_value "$R" VARROA_MCP_OAUTH_REDIRECT_SCHEMES)" '""'
 check_eq "VARROA_MCP_OAUTH_ACCESS_TTL is \"1h\"" "$(env_value "$R" VARROA_MCP_OAUTH_ACCESS_TTL)" '"1h"'
@@ -61,6 +64,10 @@ auth:
   mcp:
     oauth:
       enabled: true
+      dynamicRegistration:
+        enabled: false
+        perMinute: 5
+        maxPending: 2000000
       staticClients:
         - clientId: cli
           clientName: CLI
@@ -72,6 +79,9 @@ auth:
 YAML
 R4=$(helm template t "$ROOT" "${AUTH[@]}" -f "$TMP/override.yaml")
 check_eq "enabled renders \"true\"" "$(env_value "$R4" VARROA_MCP_OAUTH_ENABLED)" '"true"'
+check_eq "dynamicRegistration.enabled reaches the BFF" "$(env_value "$R4" VARROA_MCP_OAUTH_DCR_ENABLED)" '"false"'
+check_eq "dynamicRegistration.perMinute reaches the BFF" "$(env_value "$R4" VARROA_MCP_OAUTH_DCR_RATE)" '"5"'
+check_eq "dynamicRegistration.maxPending renders a whole number" "$(env_value "$R4" VARROA_MCP_OAUTH_DCR_MAX_PENDING)" '"2000000"'
 check_eq "staticClients renders as JSON" "$(env_value "$R4" VARROA_MCP_OAUTH_STATIC_CLIENTS)" '"[{\"clientId\":\"cli\",\"clientName\":\"CLI\",\"redirectUris\":[\"http://127.0.0.1/cb\"]}]"'
 check_eq "extraRedirectSchemes renders as a comma list" "$(env_value "$R4" VARROA_MCP_OAUTH_REDIRECT_SCHEMES)" '"com.example.app,vscode"'
 check_eq "accessTokenLifetime reaches the BFF" "$(env_value "$R4" VARROA_MCP_OAUTH_ACCESS_TTL)" '"30m"'
