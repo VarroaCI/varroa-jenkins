@@ -60,6 +60,38 @@ func AuthMiddleware(p Provider, kv APIKeyVerifier, tv *TicketVerifier, sv Schedu
 
 const mcpPath = "/api/v1/mcp"
 
+// oauthPrefix holds the OAuth routes of the MCP endpoint.
+const oauthPrefix = "/api/v1/oauth/"
+
+// The classes of a path below oauthPrefix.
+const (
+	oauthChecked  = iota // the normal check
+	oauthPass            // no credential; the route needs none, or OAuth is off
+	oauthOptional        // an optional session
+)
+
+// oauthRoute classifies a path below oauthPrefix. With OAuth off the BFF
+// mounts no OAuth route, so each path passes to a 404. With OAuth on, the
+// authorize route and its one-segment callback read an optional session,
+// the token, register, and revoke routes need no credential, and each other
+// path gets the normal check.
+func oauthRoute(enabled bool, path string) int {
+	if !enabled {
+		return oauthPass
+	}
+	rest := strings.TrimPrefix(path, oauthPrefix)
+	switch rest {
+	case "token", "register", "revoke":
+		return oauthPass
+	case "authorize":
+		return oauthOptional
+	}
+	if cb, ok := strings.CutPrefix(rest, "authorize/"); ok && cb != "" && !strings.Contains(cb, "/") {
+		return oauthOptional
+	}
+	return oauthChecked
+}
+
 var jwtShape = regexp.MustCompile(`^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$`)
 
 func bearerToken(r *http.Request) string {
@@ -188,6 +220,22 @@ func AuthMiddlewareWith(cfg MiddlewareConfig, next http.Handler, logger *slog.Lo
 		if r.Method == http.MethodGet && (r.URL.Path == "/api/v1/auth/login" || r.URL.Path == "/api/v1/callback") {
 			next.ServeHTTP(w, r)
 			return
+		}
+
+		if strings.HasPrefix(r.URL.Path, oauthPrefix) {
+			switch oauthRoute(cfg.OAuthEnabled, r.URL.Path) {
+			case oauthPass:
+				next.ServeHTTP(w, r)
+				return
+			case oauthOptional:
+				// The wrapper answers 405 for another method, so only GET
+				// reads a session.
+				if r.Method == http.MethodGet {
+					r = r.WithContext(optionalSession(r, p))
+				}
+				next.ServeHTTP(w, r)
+				return
+			}
 		}
 
 		if strings.HasPrefix(bearerToken(r), "vma_") {

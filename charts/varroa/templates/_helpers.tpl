@@ -327,6 +327,21 @@ auth-mode and local-accounts guards make auth.bffUrl a requirement here.
 {{- end -}}
 
 {{/*
+varroa.mcpOAuthEffective gives "true" when OAuth for the MCP endpoint takes
+effect: auth.mcp.oauth.enabled is true and the whole auth.dashboardUrl is an
+https origin, or an http origin on a loopback host. The two expressions are
+the bytes of HTTPSOriginExpr and LoopbackOriginExpr in
+internal/oauthserver/effective.go; TestEffectiveExpressionsMatchChart compares
+them.
+Usage: {{ include "varroa.mcpOAuthEffective" . }}
+*/}}
+{{- define "varroa.mcpOAuthEffective" -}}
+{{- $u := .Values.auth.dashboardUrl | default "" -}}
+{{- if and .Values.auth.mcp.oauth.enabled
+      (or (regexMatch `(?i)^https://[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?/?$` $u) (regexMatch `(?i)^http://(localhost|127\.0\.0\.1|\[::1\])(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?/?$` $u)) -}}true{{- end -}}
+{{- end -}}
+
+{{/*
 varroa.busURL gives the NATS bus URL of every bus client: bus.url, else the
 in-cluster default nats://<release>-nats:4222. No component has its own bus
 URL value, because the core NATS egress rule reads only bus.url. The default

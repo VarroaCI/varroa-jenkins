@@ -146,6 +146,7 @@ func mcpRouteCredentialSet(t *testing.T) {
 // TestMCPRoute checks the credential set of /api/v1/mcp (R5, R6).
 func TestMCPRoute(t *testing.T) {
 	t.Run("credential-set", mcpRouteCredentialSet)
+	t.Run("oauth-paths", mcpRouteOAuthPaths)
 }
 
 // TestVMAOtherRoutes checks that an OAuth access token is valid on the MCP

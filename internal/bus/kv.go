@@ -4,11 +4,27 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/nats-io/nats.go"
 )
+
+// ErrInvalidKey is returned by a write that names a key which is not a key-value key.
+var ErrInvalidKey = errors.New("kv: invalid key")
+
+// keyPattern is the character set of a key-value key.
+var keyPattern = regexp.MustCompile(`^[-/_=.a-zA-Z0-9]+$`)
+
+// validKey reports whether key is a key-value key. A `*` or `>` token is a NATS wildcard, so a read with one would answer the newest entry of another key.
+func validKey(key string) bool {
+	if !keyPattern.MatchString(key) {
+		return false
+	}
+	return key[0] != '.' && key[len(key)-1] != '.' && !strings.Contains(key, "..")
+}
 
 // ErrKVKeyExists is returned by Create when the key is already present.
 var ErrKVKeyExists = errors.New("bus: kv key exists")
@@ -325,9 +341,13 @@ func bounded(ctx context.Context) (context.Context, context.CancelFunc) {
 // EntryFromLeader reads the latest value of key and its revision from the
 // stream leader. The read ends at the first of the deadline of ctx and
 // leaderReadWait. A missing, deleted, or purged key gives a nil value,
-// revision zero, and a nil error. Do not fall back to a direct get on an
+// revision zero, and a nil error. A key that is not valid names no entry,
+// because no write accepts it. Do not fall back to a direct get on an
 // error.
 func (kv *KV) EntryFromLeader(ctx context.Context, key string) ([]byte, uint64, error) {
+	if !validKey(key) {
+		return nil, 0, nil
+	}
 	rctx, cancel := context.WithTimeout(ctx, leaderReadWait)
 	defer cancel()
 	msg, err := kv.js.GetLastMsg(kv.stream, kv.subjectPrefix+key, nats.Context(rctx))
@@ -403,6 +423,9 @@ func (kv *KV) EntriesMatching(ctx context.Context, filter string) ([]Entry, erro
 // another write came first. Another error, an ended context included, leaves
 // the result unknown.
 func (kv *KV) UpdateContext(ctx context.Context, key string, value []byte, last uint64) (uint64, error) {
+	if !validKey(key) {
+		return 0, fmt.Errorf("kv update %s: %w", key, ErrInvalidKey)
+	}
 	bctx, cancel := bounded(ctx)
 	defer cancel()
 	m := &nats.Msg{Subject: kv.subjectPrefix + key, Header: nats.Header{}, Data: value}
@@ -424,6 +447,9 @@ func (kv *KV) UpdateContext(ctx context.Context, key string, value []byte, last 
 // It sends up to three requests: a create, a read that finds the delete
 // marker, and an update at that marker.
 func (kv *KV) CreateContext(ctx context.Context, key string, value []byte) (uint64, error) {
+	if !validKey(key) {
+		return 0, fmt.Errorf("kv create %s: %w", key, ErrInvalidKey)
+	}
 	rev, err := kv.UpdateContext(ctx, key, value, 0)
 	if !errors.Is(err, ErrKVRevisionMismatch) {
 		return rev, err
@@ -449,6 +475,9 @@ func (kv *KV) CreateContext(ctx context.Context, key string, value []byte) (uint
 // revision of the latest message of the key. It gives ErrKVRevisionMismatch
 // when another write came first.
 func (kv *KV) DeleteContext(ctx context.Context, key string, last uint64) error {
+	if !validKey(key) {
+		return fmt.Errorf("kv delete %s: %w", key, ErrInvalidKey)
+	}
 	bctx, cancel := bounded(ctx)
 	defer cancel()
 	m := &nats.Msg{Subject: kv.subjectPrefix + key, Header: nats.Header{}}

@@ -102,6 +102,18 @@ spec:
               value: {{ .Values.auth.oidc.groupClaim | default "groups" | quote }}
             - name: VARROA_MCP_ALLOWED_ORIGINS
               value: {{ join "," .Values.auth.mcp.oauth.allowedOrigins | quote }}
+            - name: VARROA_MCP_OAUTH_ENABLED
+              value: {{ .Values.auth.mcp.oauth.enabled | quote }}
+            - name: VARROA_MCP_OAUTH_STATIC_CLIENTS
+              value: {{ .Values.auth.mcp.oauth.staticClients | toJson | quote }}
+            - name: VARROA_MCP_OAUTH_REDIRECT_SCHEMES
+              value: {{ join "," .Values.auth.mcp.oauth.extraRedirectSchemes | quote }}
+            - name: VARROA_MCP_OAUTH_ACCESS_TTL
+              value: {{ .Values.auth.mcp.oauth.accessTokenLifetime | quote }}
+            - name: VARROA_MCP_OAUTH_REFRESH_IDLE_TTL
+              value: {{ .Values.auth.mcp.oauth.refreshIdleLifetime | quote }}
+            - name: VARROA_MCP_OAUTH_REFRESH_MAX_TTL
+              value: {{ .Values.auth.mcp.oauth.refreshMaxLifetime | quote }}
             - name: VARROA_DASHBOARD_URL
               {{- if eq .Values.auth.mode "oidc" }}
               value: {{ required "auth.dashboardUrl must be set for OIDC mode" .Values.auth.dashboardUrl | quote }}

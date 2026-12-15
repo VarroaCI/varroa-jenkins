@@ -499,6 +499,21 @@ auth:
       # -- Browser origins that may call /api/v1/mcp, beside the dashboard origin.
       # Each entry is scheme://host[:port]. A request with another Origin gets 403.
       allowedOrigins: []
+      # -- OAuth clients that the administrator configures. Each entry is
+      # {clientId, clientName, redirectUris, grantTypes}. grantTypes is optional;
+      # the default is authorization_code and refresh_token. A redirect URI that
+      # fails the redirect rules stops the BFF at start.
+      staticClients: []
+      # -- Custom redirect URI schemes beside https and loopback http, such as a
+      # desktop app scheme. Each entry is a scheme name with no "://".
+      extraRedirectSchemes: []
+      # -- Lifetime of an OAuth access token (a Go duration).
+      accessTokenLifetime: 1h
+      # -- Idle lifetime of an OAuth refresh token (a Go duration). It is also the
+      # TTL of the OAuth grants bucket.
+      refreshIdleLifetime: 720h
+      # -- Absolute lifetime of an OAuth grant (a Go duration).
+      refreshMaxLifetime: 2160h
 
   # -- OIDC provider configuration (used when mode=oidc).
   # All fields default to "" — empty means use Go-level built-in defaults

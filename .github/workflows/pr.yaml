@@ -70,6 +70,7 @@ jobs:
           filters: |
             goextra:
               - 'charts/varroa/values.yaml'
+              - 'charts/varroa/templates/_helpers.tpl'
               - 'charts/varroa/crds/**'
               - 'docs/security/outbound-connections.md'
               - 'docs/agents/guide.md'
@@ -80,6 +81,7 @@ jobs:
               - 'charts/**'
               - 'frontend/nginx.conf'
               - 'internal/bus/testdata/bff-oauth-acl.txt'
+              - 'internal/oauthserver/testdata/effective_cases.txt'
               - 'Makefile'
               - '.github/actions/**'
               - '.github/workflows/pr.yaml'

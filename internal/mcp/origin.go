@@ -70,19 +70,38 @@ func OriginGuard(allowed []string, next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		h := w.Header()
-		if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") == http.MethodPost && preflightHeadersAllowed(r) {
-			h.Set("Access-Control-Allow-Origin", origin)
-			h.Set("Access-Control-Allow-Methods", "POST")
-			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Mcp-Protocol-Version, Mcp-Method, Mcp-Name")
-			h.Set("Access-Control-Max-Age", "600")
-			h.Add("Vary", "Origin")
-			w.WriteHeader(http.StatusNoContent)
+		if ValidPreflight(r) {
+			WritePreflight(w, origin)
 			return
 		}
-		h.Set("Access-Control-Allow-Origin", origin)
-		h.Set("Access-Control-Expose-Headers", "WWW-Authenticate")
-		h.Add("Vary", "Origin")
+		SetCORS(w.Header(), origin)
 		next.ServeHTTP(w, r)
 	})
+}
+
+// ValidPreflight reports whether r is a valid CORS preflight: OPTIONS, the
+// requested method POST, and only allowed request headers. The caller checks
+// the origin first.
+func ValidPreflight(r *http.Request) bool {
+	return r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") == http.MethodPost && preflightHeadersAllowed(r)
+}
+
+// WritePreflight answers a valid preflight from a listed origin with 204.
+func WritePreflight(w http.ResponseWriter, origin string) {
+	h := w.Header()
+	h.Set("Access-Control-Allow-Origin", origin)
+	h.Set("Access-Control-Allow-Methods", "POST")
+	h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Mcp-Protocol-Version, Mcp-Method, Mcp-Name")
+	h.Set("Access-Control-Max-Age", "600")
+	h.Add("Vary", "Origin")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// SetCORS sets the CORS headers of a real answer to a listed origin. The
+// caller sets them before the handler runs, so a 401 and a 403 carry them
+// too. No answer carries Access-Control-Allow-Credentials.
+func SetCORS(h http.Header, origin string) {
+	h.Set("Access-Control-Allow-Origin", origin)
+	h.Set("Access-Control-Expose-Headers", "WWW-Authenticate")
+	h.Add("Vary", "Origin")
 }
