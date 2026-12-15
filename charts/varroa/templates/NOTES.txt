@@ -289,3 +289,7 @@ Set global.domain in values.yaml to see external URLs.
   (see values.yaml for details).
 {{- end }}
 {{- end }}
+{{- if and .Values.auth.mcp.oauth.enabled (not (include "varroa.mcpOAuthEffective" .)) }}
+
+MCP OAuth is off: auth.dashboardUrl must be an https origin, or an http origin on a loopback host. The OAuth issuer is the dashboard origin.
+{{- end }}

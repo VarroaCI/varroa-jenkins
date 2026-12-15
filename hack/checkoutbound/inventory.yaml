@@ -456,5 +456,7 @@ identifiers:
     reason: SAX feature identifier in the changelog parser. Never dialed.
   - host: apache.org
     reason: XML feature identifier in the changelog parser. Never dialed.
+  - host: '(localhost|127\.0\.0\.1|\['
+    reason: Part of the loopback origin expression of MCP OAuth (internal/oauthserver/effective.go and the chart helper varroa.mcpOAuthEffective). No component dials it.
 
 excludePaths: []

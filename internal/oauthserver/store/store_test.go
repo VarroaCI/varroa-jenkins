@@ -29,6 +29,7 @@ func TestStore(t *testing.T) {
 	t.Run("flows", testFlows)
 	t.Run("managers-read", testManagersRead)
 	t.Run("managers-write", testManagersWrite)
+	t.Run("wildcard-keys", testWildcardKeys)
 }
 
 // startServer starts an embedded NATS server with JetStream. It shuts the
