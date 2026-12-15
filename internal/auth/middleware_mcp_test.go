@@ -117,14 +117,16 @@ func mcpRouteCredentialSet(t *testing.T) {
 				req.AddCookie(&http.Cookie{Name: "varroa_token", Value: tc.cookie})
 			}
 			rec := httptest.NewRecorder()
-			AuthMiddlewareWith(tc.cfg(c, s), next, slog.Default()).ServeHTTP(rec, req)
+			cfg := tc.cfg(c, s)
+			AuthMiddlewareWith(cfg, next, slog.Default()).ServeHTTP(rec, req)
 			if rec.Code != tc.wantCode {
 				t.Fatalf("code %d, want %d; body %s", rec.Code, tc.wantCode, rec.Body.String())
 			}
 			if tc.wantBody != "" && strings.TrimSpace(rec.Body.String()) != tc.wantBody {
 				t.Fatalf("body %s, want %s", rec.Body.String(), tc.wantBody)
 			}
-			if rec.Header().Get("WWW-Authenticate") != "" {
+			// TestChallenge checks the header with OAuth on.
+			if !cfg.OAuthEnabled && rec.Header().Get("WWW-Authenticate") != "" {
 				t.Fatal("the 401 carries WWW-Authenticate with OAuth off")
 			}
 			if c.calls != 0 || s.calls != 0 {

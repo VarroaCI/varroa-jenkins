@@ -107,33 +107,56 @@ func keyPrefix(token string) string {
 	return prefix
 }
 
+// The error descriptions of the MCP challenge.
+const (
+	challengeInvalid = "The access token is not valid."
+	challengeJWT     = "Use an OAuth access token or an API key."
+)
+
+// mcpUnauthorized writes a 401 of the MCP endpoint. With OAuth on, it first
+// sets the challenge: an empty description gives the challenge with no
+// error, which a request with no bearer token gets. With OAuth off, it sets
+// no challenge.
+func mcpUnauthorized(cfg MiddlewareConfig, w http.ResponseWriter, msg, description string) {
+	if cfg.OAuthEnabled {
+		v := "Bearer "
+		if description != "" {
+			v += `error="invalid_token", error_description="` + description + `", `
+		}
+		v += `resource_metadata="` + cfg.ResourceMetadataURL + `", scope="mcp:write"`
+		w.Header().Set("WWW-Authenticate", v)
+	}
+	jsonError(w, msg)
+}
+
 func serveMCP(cfg MiddlewareConfig, w http.ResponseWriter, r *http.Request, next http.Handler, logger *slog.Logger) {
 	tok := bearerToken(r)
 	ctx := r.Context()
 	switch {
 	case tok == "":
-		jsonError(w, "not authenticated")
+		mcpUnauthorized(cfg, w, "not authenticated", "")
 		return
 	case strings.HasPrefix(tok, "vk_"):
 		if cfg.KeyVerifier == nil {
-			jsonError(w, "invalid token")
+			mcpUnauthorized(cfg, w, "invalid token", challengeInvalid)
 			return
 		}
 		claims, err := cfg.KeyVerifier.Verify(ctx, tok)
 		if err != nil || ReservedSubject(claims) {
 			logger.Warn("api key verification failed", "error", err)
-			jsonError(w, "invalid token")
+			mcpUnauthorized(cfg, w, "invalid token", challengeInvalid)
 			return
 		}
 		ctx = context.WithValue(ctx, claimsKey, claims)
 		ctx = ContextWithCredential(ctx, Credential{Kind: CredentialAPIKey, KeyPrefix: keyPrefix(tok)})
 	case strings.HasPrefix(tok, "vma_"):
 		if cfg.OAuthVerifier == nil || !cfg.OAuthEnabled {
-			jsonError(w, "invalid token")
+			mcpUnauthorized(cfg, w, "invalid token", challengeInvalid)
 			return
 		}
 		claims, cred, err := cfg.OAuthVerifier.Verify(ctx, tok)
 		if errors.Is(err, ErrUnavailable) {
+			logger.Warn("oauth token verification unavailable", "error", err)
 			w.Header().Set("Retry-After", "2")
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -141,7 +164,7 @@ func serveMCP(cfg MiddlewareConfig, w http.ResponseWriter, r *http.Request, next
 			return
 		}
 		if err != nil || ReservedSubject(claims) {
-			jsonError(w, "invalid token")
+			mcpUnauthorized(cfg, w, "invalid token", challengeInvalid)
 			return
 		}
 		ctx = context.WithValue(ctx, claimsKey, claims)
@@ -150,7 +173,7 @@ func serveMCP(cfg MiddlewareConfig, w http.ResponseWriter, r *http.Request, next
 		if cfg.TenantAgentVerifier != nil {
 			if aClaims, sid, matched, verr := cfg.TenantAgentVerifier.Verify(r, tok); matched {
 				if verr != nil {
-					jsonError(w, "invalid token")
+					mcpUnauthorized(cfg, w, "invalid token", challengeInvalid)
 					return
 				}
 				ctx = context.WithValue(ctx, claimsKey, aClaims)
@@ -161,10 +184,10 @@ func serveMCP(cfg MiddlewareConfig, w http.ResponseWriter, r *http.Request, next
 			}
 		}
 		if jwtShape.MatchString(tok) {
-			jsonError(w, "credential not accepted on the MCP endpoint")
+			mcpUnauthorized(cfg, w, "credential not accepted on the MCP endpoint", challengeJWT)
 			return
 		}
-		jsonError(w, "invalid token")
+		mcpUnauthorized(cfg, w, "invalid token", challengeInvalid)
 		return
 	}
 	next.ServeHTTP(w, r.WithContext(ctx))

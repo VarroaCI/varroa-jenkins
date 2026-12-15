@@ -133,10 +133,11 @@ export function groupKey(e: ActivityEvent): string {
 
 /**
  * repeatKey names a run of control events that fold into one row. The key
- * holds the message too, so two distinct failures never share a row.
+ * holds the message and the OAuth client too, so two distinct failures, or
+ * two clients of one actor, never share a row.
  */
 export function repeatKey(e: ActivityEvent): string {
-  return [e.source, e.type, e.actor ?? "", groupKey(e), e.message].join(SEP);
+  return [e.source, e.type, e.actor ?? "", groupKey(e), e.message, e.clientId ?? ""].join(SEP);
 }
 
 /**

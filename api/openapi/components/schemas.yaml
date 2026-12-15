@@ -3325,6 +3325,17 @@ ActivityEvent:
         data of one tenant and of its cell carries it, and its itemPath is a
         path in the tenant folder. A caller who may read that path in the
         tenant reads the event, also without a controller grant.
+    clientId:
+      type: string
+      description: >-
+        The client ID of the OAuth client of an MCP call through an OAuth
+        access token. An event of another credential does not carry it.
+    clientName:
+      type: string
+      description: >-
+        The name of the OAuth client of an MCP call through an OAuth access
+        token. The activity timeline shows the actor as "<actor> via
+        <clientName>".
   additionalProperties: false
 
 # --- 3.5 Streams schemas ---

@@ -330,6 +330,84 @@ describe("ActivityTimeline", () => {
     expect(screen.getAllByText("signed in with a local service account")).toHaveLength(6);
   });
 
+  it("names the OAuth client of an MCP call after the actor", async () => {
+    mockBffFetch.mockResolvedValue({
+      items: [
+        createEvent({
+          type: "group.deleted",
+          source: "mcp",
+          actor: "alice",
+          controller: undefined,
+          message: "Group admins deleted",
+          clientId: "https://app.example.com/client.json",
+          clientName: "Example Client",
+        }),
+        createEvent({
+          type: "controller.updated",
+          source: "mcp",
+          actor: "bob",
+          message: "Controller ctrl updated",
+        }),
+      ],
+    });
+    renderTimeline();
+
+    expect(await screen.findByText("alice via Example Client")).toBeInTheDocument();
+    expect(screen.getByText("bob")).toBeInTheDocument();
+    expect(screen.queryByText(/bob via/)).not.toBeInTheDocument();
+  });
+
+  it("names the OAuth client on a folded row", async () => {
+    const ts = (sec: number) => {
+      const d = new Date("2024-01-01T00:00:00Z");
+      d.setUTCSeconds(d.getUTCSeconds() + sec);
+      return d.toISOString();
+    };
+    const events = [3, 2, 1].map((n) =>
+      createEvent({
+        timestamp: ts(n),
+        type: "run.cancelled",
+        source: "mcp",
+        actor: "alice",
+        controller: undefined,
+        message: "cancelled a run",
+        clientName: "Example Client",
+      }),
+    );
+    mockBffFetch.mockResolvedValue({ items: events });
+    renderTimeline();
+
+    await screen.findByText("× 3");
+    expect(screen.getByText("alice via Example Client")).toBeInTheDocument();
+  });
+
+  it("does not fold repeated calls from two OAuth clients into one row", async () => {
+    const ts = (sec: number) => {
+      const d = new Date("2024-01-01T00:00:00Z");
+      d.setUTCSeconds(d.getUTCSeconds() + sec);
+      return d.toISOString();
+    };
+    const call = (sec: number, clientId: string, clientName: string) =>
+      createEvent({
+        timestamp: ts(sec),
+        type: "run.cancelled",
+        source: "mcp",
+        actor: "alice",
+        controller: undefined,
+        message: "cancelled a run",
+        clientId,
+        clientName,
+      });
+    mockBffFetch.mockResolvedValue({
+      items: [call(2, "a-client", "Client A"), call(1, "b-client", "Client B")],
+    });
+    renderTimeline();
+
+    expect(await screen.findByText("alice via Client A")).toBeInTheDocument();
+    expect(screen.getByText("alice via Client B")).toBeInTheDocument();
+    expect(screen.queryByText("× 2")).not.toBeInTheDocument();
+  });
+
   it("keeps a lost stream visible while the view is paused", async () => {
     mockSSEReadyState = "closed";
     mockBffFetch.mockResolvedValue({ items: [] });

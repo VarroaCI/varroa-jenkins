@@ -983,6 +983,9 @@ export interface ActivityEvent {
   instance?: string;
   // pipelines tenant the event is about; a reader of the tenant job in itemPath reads the event
   tenant?: string;
+  // OAuth client of an MCP call through an OAuth access token; absent for each other credential
+  clientId?: string;
+  clientName?: string;
 }
 
 export interface ActivityPage {

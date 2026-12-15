@@ -66,6 +66,11 @@ func emitActivity(ctx context.Context, deps *api.Dependencies, claims *auth.Clai
 	if e.Severity == "" {
 		e.Severity = "info"
 	}
+	// Only a call through an OAuth access token names its client.
+	e.ClientID, e.ClientName = "", ""
+	if c, ok := auth.CredentialFrom(ctx); ok && c.Kind == auth.CredentialOAuth {
+		e.ClientID, e.ClientName = c.ClientID, c.ClientName
+	}
 	deps.ActivityPublisher.Publish(e)
 }
 
