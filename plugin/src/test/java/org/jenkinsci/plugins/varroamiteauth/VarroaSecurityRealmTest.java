@@ -1236,6 +1236,21 @@ public class VarroaSecurityRealmTest {
     }
 
     @Test
+    public void oidcIssuerTokenWithLocalUidRejected() {
+        VarroaSecurityRealm realm = new VarroaSecurityRealm();
+        realm.setLocalJwtValidatorForTest(null);
+        Map<String, Object> claims = claimsFor("alice");
+        claims.put("varroa_uid", "uid-alice");
+        realm.setJwtValidatorForTest(new FixedValidator("https://varroa.example", claims));
+        assertNull("a local account session must never pass the OIDC issuer",
+                realm.validateSession(tokenWithIssuer("https://varroa.example")));
+
+        realm.setJwtValidatorForTest(new FixedValidator("https://varroa.example", claimsFor("alice")));
+        assertNotNull("an ldap session without the claim still passes",
+                realm.validateSession(tokenWithIssuer("https://varroa.example")));
+    }
+
+    @Test
     public void unknownIssuerGoesToOidcValidator() {
         VarroaSecurityRealm realm = new VarroaSecurityRealm();
         FixedValidator oidc = new FixedValidator("https://dex.example", null);

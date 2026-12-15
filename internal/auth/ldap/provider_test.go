@@ -11,6 +11,8 @@ import (
 
 	goldap "github.com/go-ldap/ldap/v3"
 
+	"github.com/varroaci/varroa-jenkins/internal/auth"
+	"github.com/varroaci/varroa-jenkins/internal/auth/local"
 	"github.com/varroaci/varroa-jenkins/internal/signing"
 )
 
@@ -458,5 +460,57 @@ func TestLogin_RefusesLocalPrefix(t *testing.T) {
 
 	if _, _, err := p.Login(context.Background(), "local:rescue", "secret"); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("expected ErrInvalidCredentials, got %v", err)
+	}
+}
+
+// TestVerify_RefusesLocalSessionToken checks that a real local session token,
+// signed with the same signer, issuer, and audience, is refused.
+func TestVerify_RefusesLocalSessionToken(t *testing.T) {
+	p := newTestProvider(t, Config{BindDNTemplate: "uid=%s,dc=test"}, newMockConn())
+	lp := local.New(p.signer, nil, nil, "ns", p.issuerURL, p.clientID, 8*time.Hour, "")
+	now := time.Now()
+	tok, _, err := lp.RenewSession(&auth.Claims{
+		Subject:           "alice",
+		PreferredUsername: "alice",
+		UserUID:           "uid-alice",
+		IssuedAt:          now,
+	}, now)
+	if err != nil {
+		t.Fatalf("RenewSession: %v", err)
+	}
+	if _, err := p.Verify(context.Background(), tok); !errors.Is(err, ErrLocalSession) {
+		t.Fatalf("Verify err = %v, want ErrLocalSession", err)
+	}
+}
+
+// TestVerify_RefusesAnyLocalUIDValue checks that the varroa_uid claim alone
+// marks a local session, whatever its value.
+func TestVerify_RefusesAnyLocalUIDValue(t *testing.T) {
+	p := newTestProvider(t, Config{BindDNTemplate: "uid=%s,dc=test"}, newMockConn())
+	now := time.Now()
+	cases := map[string]any{
+		"uid":    "uid-alice",
+		"empty":  "",
+		"null":   nil,
+		"object": map[string]any{"uid": "uid-alice"},
+		"array":  []any{"uid-alice"},
+	}
+	for name, value := range cases {
+		t.Run(name, func(t *testing.T) {
+			tok, err := p.signer.SignJWT(map[string]any{
+				"iss":        p.issuerURL,
+				"aud":        p.clientID,
+				"sub":        "alice",
+				"iat":        now.Unix(),
+				"exp":        now.Add(time.Hour).Unix(),
+				"varroa_uid": value,
+			})
+			if err != nil {
+				t.Fatalf("SignJWT: %v", err)
+			}
+			if _, err := p.Verify(context.Background(), tok); !errors.Is(err, ErrLocalSession) {
+				t.Fatalf("Verify err = %v, want ErrLocalSession", err)
+			}
+		})
 	}
 }

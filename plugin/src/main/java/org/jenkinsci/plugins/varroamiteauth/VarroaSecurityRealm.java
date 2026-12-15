@@ -213,7 +213,9 @@ public class VarroaSecurityRealm extends SecurityRealm {
      * selected validator checks the signature, the issuer, the audience, and
      * the expiry. A local session must then pass the BFF check, and its
      * groups become the present groups of the account. A token from the OIDC
-     * issuer whose subject uses the local prefix is refused.
+     * issuer whose subject uses the local prefix is refused. A token from the
+     * OIDC issuer that holds the {@code varroa_uid} claim is refused too: only
+     * the local account issuer writes that claim.
      *
      * @return the claims, or {@code null} when the token is invalid.
      */
@@ -225,6 +227,10 @@ public class VarroaSecurityRealm extends SecurityRealm {
             return claims == null ? null : checkLocalSession(token, claims);
         }
         Map<String, Object> claims = jwtValidator.validate(token);
+        if (claims != null && claims.containsKey("varroa_uid")) {
+            LOGGER.warning("varroa-mite-auth: a local account session is not accepted from the OIDC issuer");
+            return null;
+        }
         if (claims != null && usesLocalPrefix(claims)) {
             LOGGER.warning("varroa-mite-auth: OIDC token uses the reserved local: subject prefix");
             return null;

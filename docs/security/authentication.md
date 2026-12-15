@@ -155,6 +155,8 @@ dex:
 
 The BFF signs LDAP sessions, so the chart requires `auth.bffUrl`.
 Controllers verify the sessions with the BFF keys at that URL.
+A change to `ldap` mode ends each session of a local account.
+The dashboard refuses such a session at once, and each controller refuses it within 30 seconds.
 
 Set these BFF environment variables:
 
