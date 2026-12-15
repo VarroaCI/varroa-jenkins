@@ -283,6 +283,15 @@ Controllers must reach the discovery and JWKS endpoints of each issuer.
 With local accounts, they must also reach `/api/v1/auth/session` on `auth.bffUrl`.
 A member cluster has no BFF, so set its `auth.bffUrl` to the public dashboard origin.
 
+## Return to a page after the sign-in
+
+A dashboard page that needs a session shows the sign-in in place.
+
+- In OIDC mode, the sign-in sends the path and the query of the page to the BFF. After the identity provider sign-in, the browser opens that page with its query.
+- In local and LDAP mode, and for a local account beside OIDC, the page loads again after the sign-in.
+- A sign-in on `/login` opens the dashboard root, `/`.
+- The dashboard does not go to an address that it reads from the URL. A path that starts with `//` or `/\` returns to `/`.
+
 ## Open a Jenkins URL without a session
 
 A Jenkins controller sends a browser without a valid session to the dashboard path `/api/v1/login`.

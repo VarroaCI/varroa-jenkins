@@ -1023,6 +1023,36 @@ export interface KeyMeta {
   name?: string;
 }
 
+// ---- MCP OAuth consent requests ----
+
+/** OAuthScope is the scope that an approval of a consent request names. */
+export type OAuthScope = "mcp:read" | "mcp:write";
+
+/** OAuthRequest is a consent request of an MCP OAuth sign-in (GET /oauth/requests/{id}). */
+export interface OAuthRequest {
+  id: string;
+  state: "pending" | "approved" | "denied" | "consuming" | "used" | "expired";
+  expiresAt: string;
+  nonce: string;
+  signedInAs: string;
+  client: {
+    id: string;
+    name: string;
+    kind: "metadataDocument" | "dynamic" | "static";
+    verified: boolean;
+    idHost: string;
+    loopbackOnly: boolean;
+  };
+  redirectUri: string;
+  redirectHost: string;
+  ceiling: OAuthScope;
+}
+
+/** OAuthDecisionResult names the route where the browser goes after a decision. */
+export interface OAuthDecisionResult {
+  next: string;
+}
+
 // ---- Observability ----
 
 export type ObservabilityProvider = "jenkins-api" | "prometheus" | "opentelemetry";

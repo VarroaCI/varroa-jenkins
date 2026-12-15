@@ -62,6 +62,8 @@ function BuildPageRoute() {
   return <BuildPage key={run} />;
 }
 import CliAuth from "./pages/CliAuth";
+import OAuthConsent from "./pages/OAuthConsent";
+import OAuthError from "./pages/OAuthError";
 import { LoginPage } from "./pages/LoginPage";
 import NoAccessibleClusters from "./components/NoAccessibleClusters";
 import { useConfigurationCluster } from "./hooks/useConfigurationCluster";
@@ -122,7 +124,9 @@ function AppRoutes() {
             <Routes>
               <Route path="cli-auth" element={<CliAuth />} />
               <Route path="login" element={<LoginPage />} />
+              <Route path="oauth/error" element={<OAuthError />} />
               <Route element={<ProtectedRoute />}>
+                <Route path="oauth/consent" element={<OAuthConsent />} />
                 <Route element={<Layout />}>
                   <Route index element={<Dashboard />} />
                   <Route path="controllers" element={<Controllers />} />

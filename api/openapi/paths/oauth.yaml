@@ -1,5 +1,5 @@
-# oauth — the OAuth protocol routes of the MCP endpoint. The BFF mounts them
-# only when MCP OAuth is effective; with OAuth off each route answers 404.
+# oauth — the OAuth routes of the MCP endpoint: the protocol routes and the
+# consent request routes. With MCP OAuth off each route answers 404.
 /api/v1/oauth/authorize:
   get:
     operationId: oauthAuthorize
@@ -219,3 +219,178 @@
           application/json:
             schema:
               $ref: '../components/schemas.yaml#/OAuthError'
+
+/api/v1/oauth/requests/{id}:
+  get:
+    operationId: getOAuthRequest
+    tags: [oauth]
+    summary: Reads a consent request of an MCP OAuth sign-in.
+    description: >
+      The consent page reads the request. The route needs a session: the
+      bearer header, else the varroa_token cookie. It also needs the binding
+      cookie varroa_oauth_<request id> of the browser that started the
+      request. The first reader binds the request to its account. The answer
+      comes from the snapshot of the request, never from a new client lookup.
+      A request past its expiry answers 200 with the state expired while its
+      record exists. After the 10-minute record lifetime the route answers
+      404. With MCP OAuth off the route answers 404.
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The request ID from the consent page URL.
+        schema:
+          type: string
+          pattern: '^[a-z2-7]{26}$'
+    responses:
+      "200":
+        description: The consent request.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/OAuthRequest'
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "403":
+        description: >
+          The credential is not a session (no code), the binding cookie is
+          missing or of another browser (code wrong_browser), or another
+          account opened the request (code wrong_account).
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "405":
+        $ref: '../components/responses.yaml#/MethodNotAllowed'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'
+
+/api/v1/oauth/requests/{id}/approve:
+  post:
+    operationId: approveOAuthRequest
+    tags: [oauth]
+    summary: Approves a consent request.
+    description: >
+      The route needs a session (the bearer header, else the varroa_token
+      cookie), the binding cookie varroa_oauth_<request id>, an Origin equal
+      to the dashboard origin, the account that read the request first, the
+      nonce of the request, and the state pending. The scope must be at or
+      below the ceiling of the request. An ldap session approves with no
+      User object. Each other session needs its User object. The decision is
+      written at the read revision. The answer names the callback route,
+      where the browser goes next. With MCP OAuth off the route answers 404.
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The request ID from the consent page URL.
+        schema:
+          type: string
+          pattern: '^[a-z2-7]{26}$'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/schemas.yaml#/OAuthApproval'
+    responses:
+      "200":
+        description: The decision is stored.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/OAuthDecisionResult'
+      "400":
+        $ref: '../components/responses.yaml#/BadRequest'
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "403":
+        description: >
+          The credential is not a session, or the Origin is wrong or missing
+          (no code); the binding cookie is missing or of another browser (code
+          wrong_browser); another account opened the request (code
+          wrong_account); or the UID of a local account session differs from
+          its User object (code session_stale).
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "405":
+        $ref: '../components/responses.yaml#/MethodNotAllowed'
+      "409":
+        description: >
+          The request expired, is not pending, or changed (no code); the
+          session has no User object (code no_user_object); or the account
+          has 50 live grants (code grant_limit).
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'
+
+/api/v1/oauth/requests/{id}/deny:
+  post:
+    operationId: denyOAuthRequest
+    tags: [oauth]
+    summary: Denies a consent request.
+    description: >
+      The route needs a session (the bearer header, else the varroa_token
+      cookie), the binding cookie varroa_oauth_<request id>, an Origin equal
+      to the dashboard origin, the account that read the request first, the
+      nonce of the request, and the state pending. The decision is written
+      at the read revision. The answer names the callback route, which sends
+      access_denied to the client. With MCP OAuth off the route answers 404.
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The request ID from the consent page URL.
+        schema:
+          type: string
+          pattern: '^[a-z2-7]{26}$'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/schemas.yaml#/OAuthDenial'
+    responses:
+      "200":
+        description: The decision is stored.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/OAuthDecisionResult'
+      "400":
+        $ref: '../components/responses.yaml#/BadRequest'
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "403":
+        description: >
+          The credential is not a session, or the Origin is wrong or missing
+          (no code); the binding cookie is missing or of another browser (code
+          wrong_browser); or another account opened the request (code
+          wrong_account).
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "405":
+        $ref: '../components/responses.yaml#/MethodNotAllowed'
+      "409":
+        description: The request expired, is not pending, or changed.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'

@@ -1103,6 +1103,9 @@ func main() {
 			logger.Error("failed to build the MCP OAuth server", "error", err)
 			os.Exit(1)
 		}
+		// Set only here, so a nil server never becomes a non-nil interface.
+		// The handlers read the field at request time.
+		apiDeps.OAuthAdmin = oauthSrv
 		oauthSrv.Register(mux)
 		oauthSrv.RegisterMetadata(mux)
 		logger.Info("MCP OAuth is on", "issuer", oauthIssuer)

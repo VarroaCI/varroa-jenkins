@@ -71,6 +71,11 @@ var routeManifest = []route{
 	{Method: "GET", Path: "/api/v1/oauth/authorize/{callback}"},
 	{Method: "POST", Path: "/api/v1/oauth/token"},
 	{Method: "POST", Path: "/api/v1/oauth/revoke"},
+	// OAuth consent request routes (router.go). Each answers 404 while the
+	// OAuthAdmin dependency is nil.
+	{Method: "GET", Path: "/api/v1/oauth/requests/{id}"},
+	{Method: "POST", Path: "/api/v1/oauth/requests/{id}/approve"},
+	{Method: "POST", Path: "/api/v1/oauth/requests/{id}/deny"},
 	{Method: "GET", Path: "/api/v1/me/apikeys"},
 	{Method: "POST", Path: "/api/v1/me/apikeys"},
 	{Method: "DELETE", Path: "/api/v1/me/apikeys/{prefix}"},
@@ -283,6 +288,37 @@ var routeManifest = []route{
 	{Method: "POST", Path: "/api/v1/runs/{run}/notes"},
 	{Method: "POST", Path: "/api/v1/runs/{run}/inputs/{input}/proceed"},
 	{Method: "POST", Path: "/api/v1/runs/{run}/inputs/{input}/abort"},
+}
+
+func init() {
+	// newContractServer wires no OAuthAdmin, as a BFF with MCP OAuth off
+	// does, so each consent request route answers 404.
+	const id = "abcdefghijklmnopqrstuvwxyz"
+	registerContractCases(
+		contractCase{
+			Name:       "getOAuthRequest-oauthOff",
+			Method:     "GET",
+			Path:       "/api/v1/oauth/requests/" + id,
+			Claims:     adminClaims,
+			WantStatus: http.StatusNotFound,
+		},
+		contractCase{
+			Name:       "approveOAuthRequest-oauthOff",
+			Method:     "POST",
+			Path:       "/api/v1/oauth/requests/" + id + "/approve",
+			Body:       map[string]string{"nonce": "n", "scope": "mcp:read"},
+			Claims:     adminClaims,
+			WantStatus: http.StatusNotFound,
+		},
+		contractCase{
+			Name:       "denyOAuthRequest-oauthOff",
+			Method:     "POST",
+			Path:       "/api/v1/oauth/requests/" + id + "/deny",
+			Body:       map[string]string{"nonce": "n"},
+			Claims:     adminClaims,
+			WantStatus: http.StatusNotFound,
+		},
+	)
 }
 
 // contractCase represents one golden exchange to validate against the spec.

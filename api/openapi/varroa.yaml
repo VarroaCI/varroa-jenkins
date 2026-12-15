@@ -1965,7 +1965,7 @@ components:
       properties:
         code:
           description: |
-            Stable machine-readable reason, present only where a client branches on it. The value record_store_unreachable means the record store did not answer; the response is 503 and a retry can succeed. The value federated_copy means that the object is a federated copy. The response is 409, and a retry does not succeed. The value federated_label means that the request body sets the label varroa.dev/federated-from. The response is 400, and a repeat of the same body does not succeed. The value operator_unavailable means that no operator of the target cluster received the request. The response is 503, nothing changed, and a retry can succeed.
+            Stable machine-readable reason, present only where a client branches on it. The value record_store_unreachable means the record store did not answer; the response is 503 and a retry can succeed. The value federated_copy means that the object is a federated copy. The response is 409, and a retry does not succeed. The value federated_label means that the request body sets the label varroa.dev/federated-from. The response is 400, and a repeat of the same body does not succeed. The value operator_unavailable means that no operator of the target cluster received the request. The response is 503, nothing changed, and a retry can succeed. The values wrong_browser, wrong_account, session_stale, no_user_object, and grant_limit are the refusals of an MCP OAuth consent request.
           type: string
         error:
           description: Human-readable error message.
@@ -2582,6 +2582,40 @@ components:
         provider:
           type: string
       type: object
+    OAuthApproval:
+      additionalProperties: false
+      description: The approval of a consent request.
+      properties:
+        nonce:
+          type: string
+        scope:
+          enum:
+          - mcp:read
+          - mcp:write
+          type: string
+      required:
+      - nonce
+      - scope
+      type: object
+    OAuthDecisionResult:
+      additionalProperties: false
+      description: The answer of an approve or a deny.
+      properties:
+        next:
+          description: The callback route /api/v1/oauth/authorize/<request id>.
+          type: string
+      required:
+      - next
+      type: object
+    OAuthDenial:
+      additionalProperties: false
+      description: The denial of a consent request.
+      properties:
+        nonce:
+          type: string
+      required:
+      - nonce
+      type: object
     OAuthError:
       description: The OAuth error form of RFC 6749 section 5.2.
       properties:
@@ -2591,6 +2625,92 @@ components:
           type: string
       required:
       - error
+      type: object
+    OAuthRequest:
+      additionalProperties: false
+      description: |
+        A consent request of an MCP OAuth sign-in, from the snapshot that the authorize route stored.
+      properties:
+        ceiling:
+          description: The highest scope that an approval can name.
+          enum:
+          - mcp:read
+          - mcp:write
+          type: string
+        client:
+          $ref: '#/components/schemas/OAuthRequestClient'
+        expiresAt:
+          format: date-time
+          type: string
+        id:
+          type: string
+        nonce:
+          description: The value that an approve or a deny sends back.
+          type: string
+        redirectHost:
+          description: |
+            The host and port of an http or https redirect URI. For another scheme, the scheme and its host.
+          type: string
+        redirectUri:
+          type: string
+        signedInAs:
+          description: The owner of the session, its preferred username or else its
+            subject.
+          type: string
+        state:
+          description: |
+            consuming means that a callback runs. used means that the callback completed. expired means that expiresAt is past.
+          enum:
+          - pending
+          - approved
+          - denied
+          - consuming
+          - used
+          - expired
+          type: string
+      required:
+      - id
+      - state
+      - expiresAt
+      - nonce
+      - signedInAs
+      - client
+      - redirectUri
+      - redirectHost
+      - ceiling
+      type: object
+    OAuthRequestClient:
+      additionalProperties: false
+      description: The client of a consent request.
+      properties:
+        id:
+          type: string
+        idHost:
+          description: The host of a metadata document client ID. Empty for each other
+            kind.
+          type: string
+        kind:
+          enum:
+          - metadataDocument
+          - dynamic
+          - static
+          type: string
+        loopbackOnly:
+          description: True when each registered redirect URI is http on a loopback
+            host.
+          type: boolean
+        name:
+          type: string
+        verified:
+          description: True for a metadata document client and a static client.
+          type: boolean
+      required:
+      - id
+      - name
+      - kind
+      - verified
+      - idHost
+      - loopbackOnly
       type: object
     OAuthTokenResponse:
       description: The token answer of the OAuth token route.
@@ -14948,6 +15068,151 @@ paths:
           $ref: '#/components/responses/MethodNotAllowed'
       security: []
       summary: Completes an OAuth sign-in after the user decides.
+      tags:
+      - oauth
+  /api/v1/oauth/requests/{id}:
+    get:
+      description: |
+        The consent page reads the request. The route needs a session: the bearer header, else the varroa_token cookie. It also needs the binding cookie varroa_oauth_<request id> of the browser that started the request. The first reader binds the request to its account. The answer comes from the snapshot of the request, never from a new client lookup. A request past its expiry answers 200 with the state expired while its record exists. After the 10-minute record lifetime the route answers 404. With MCP OAuth off the route answers 404.
+      operationId: getOAuthRequest
+      parameters:
+      - description: The request ID from the consent page URL.
+        in: path
+        name: id
+        required: true
+        schema:
+          pattern: ^[a-z2-7]{26}$
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthRequest'
+          description: The consent request.
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: |
+            The credential is not a session (no code), the binding cookie is missing or of another browser (code wrong_browser), or another account opened the request (code wrong_account).
+        "404":
+          $ref: '#/components/responses/NotFound'
+        "405":
+          $ref: '#/components/responses/MethodNotAllowed'
+        "503":
+          $ref: '#/components/responses/components_responses_ServiceUnavailable'
+      summary: Reads a consent request of an MCP OAuth sign-in.
+      tags:
+      - oauth
+  /api/v1/oauth/requests/{id}/approve:
+    post:
+      description: |
+        The route needs a session (the bearer header, else the varroa_token cookie), the binding cookie varroa_oauth_<request id>, an Origin equal to the dashboard origin, the account that read the request first, the nonce of the request, and the state pending. The scope must be at or below the ceiling of the request. An ldap session approves with no User object. Each other session needs its User object. The decision is written at the read revision. The answer names the callback route, where the browser goes next. With MCP OAuth off the route answers 404.
+      operationId: approveOAuthRequest
+      parameters:
+      - description: The request ID from the consent page URL.
+        in: path
+        name: id
+        required: true
+        schema:
+          pattern: ^[a-z2-7]{26}$
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OAuthApproval'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthDecisionResult'
+          description: The decision is stored.
+        "400":
+          $ref: '#/components/responses/BadRequest'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: |
+            The credential is not a session, or the Origin is wrong or missing (no code); the binding cookie is missing or of another browser (code wrong_browser); another account opened the request (code wrong_account); or the UID of a local account session differs from its User object (code session_stale).
+        "404":
+          $ref: '#/components/responses/NotFound'
+        "405":
+          $ref: '#/components/responses/MethodNotAllowed'
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: |
+            The request expired, is not pending, or changed (no code); the session has no User object (code no_user_object); or the account has 50 live grants (code grant_limit).
+        "500":
+          $ref: '#/components/responses/Internal'
+        "503":
+          $ref: '#/components/responses/components_responses_ServiceUnavailable'
+      summary: Approves a consent request.
+      tags:
+      - oauth
+  /api/v1/oauth/requests/{id}/deny:
+    post:
+      description: |
+        The route needs a session (the bearer header, else the varroa_token cookie), the binding cookie varroa_oauth_<request id>, an Origin equal to the dashboard origin, the account that read the request first, the nonce of the request, and the state pending. The decision is written at the read revision. The answer names the callback route, which sends access_denied to the client. With MCP OAuth off the route answers 404.
+      operationId: denyOAuthRequest
+      parameters:
+      - description: The request ID from the consent page URL.
+        in: path
+        name: id
+        required: true
+        schema:
+          pattern: ^[a-z2-7]{26}$
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OAuthDenial'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthDecisionResult'
+          description: The decision is stored.
+        "400":
+          $ref: '#/components/responses/BadRequest'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: |
+            The credential is not a session, or the Origin is wrong or missing (no code); the binding cookie is missing or of another browser (code wrong_browser); or another account opened the request (code wrong_account).
+        "404":
+          $ref: '#/components/responses/NotFound'
+        "405":
+          $ref: '#/components/responses/MethodNotAllowed'
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The request expired, is not pending, or changed.
+        "503":
+          $ref: '#/components/responses/components_responses_ServiceUnavailable'
+      summary: Denies a consent request.
       tags:
       - oauth
   /api/v1/oauth/revoke:

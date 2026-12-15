@@ -18,6 +18,7 @@ Error:
         The value federated_copy means that the object is a federated copy. The response is 409, and a retry does not succeed.
         The value federated_label means that the request body sets the label varroa.dev/federated-from. The response is 400, and a repeat of the same body does not succeed.
         The value operator_unavailable means that no operator of the target cluster received the request. The response is 503, nothing changed, and a retry can succeed.
+        The values wrong_browser, wrong_account, session_stale, no_user_object, and grant_limit are the refusals of an MCP OAuth consent request.
   additionalProperties: false
 
 ApproveConflict:
@@ -171,6 +172,99 @@ OAuthError:
       type: string
     error_description:
       type: string
+
+OAuthRequest:
+  type: object
+  description: >
+    A consent request of an MCP OAuth sign-in, from the snapshot that the
+    authorize route stored.
+  required: [id, state, expiresAt, nonce, signedInAs, client, redirectUri, redirectHost, ceiling]
+  properties:
+    id:
+      type: string
+    state:
+      type: string
+      enum: [pending, approved, denied, consuming, used, expired]
+      description: >
+        consuming means that a callback runs. used means that the callback
+        completed. expired means that expiresAt is past.
+    expiresAt:
+      type: string
+      format: date-time
+    nonce:
+      type: string
+      description: The value that an approve or a deny sends back.
+    signedInAs:
+      type: string
+      description: The owner of the session, its preferred username or else its subject.
+    client:
+      $ref: '#/OAuthRequestClient'
+    redirectUri:
+      type: string
+    redirectHost:
+      type: string
+      description: >
+        The host and port of an http or https redirect URI. For another
+        scheme, the scheme and its host.
+    ceiling:
+      type: string
+      enum: ["mcp:read", "mcp:write"]
+      description: The highest scope that an approval can name.
+  additionalProperties: false
+
+OAuthRequestClient:
+  type: object
+  description: The client of a consent request.
+  required: [id, name, kind, verified, idHost, loopbackOnly]
+  properties:
+    id:
+      type: string
+    name:
+      type: string
+    kind:
+      type: string
+      enum: [metadataDocument, dynamic, static]
+    verified:
+      type: boolean
+      description: True for a metadata document client and a static client.
+    idHost:
+      type: string
+      description: The host of a metadata document client ID. Empty for each other kind.
+    loopbackOnly:
+      type: boolean
+      description: True when each registered redirect URI is http on a loopback host.
+  additionalProperties: false
+
+OAuthApproval:
+  type: object
+  description: The approval of a consent request.
+  required: [nonce, scope]
+  properties:
+    nonce:
+      type: string
+    scope:
+      type: string
+      enum: ["mcp:read", "mcp:write"]
+  additionalProperties: false
+
+OAuthDenial:
+  type: object
+  description: The denial of a consent request.
+  required: [nonce]
+  properties:
+    nonce:
+      type: string
+  additionalProperties: false
+
+OAuthDecisionResult:
+  type: object
+  description: The answer of an approve or a deny.
+  required: [next]
+  properties:
+    next:
+      type: string
+      description: The callback route /api/v1/oauth/authorize/<request id>.
+  additionalProperties: false
 
 LocalSessionCheck:
   type: object

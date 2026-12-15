@@ -46,6 +46,9 @@ import type {
   JenkinsRoleBinding,
   JenkinsRoleBindingList,
   KeyMeta,
+  OAuthDecisionResult,
+  OAuthRequest,
+  OAuthScope,
   PreviewRequest,
   PreviewResponse,
   VersionProfileDetail,
@@ -659,6 +662,26 @@ export function listApiKeys(): Promise<{ items: KeyMeta[] }> {
 
 export function revokeApiKey(prefix: string): Promise<void> {
   return bffFetch(`/me/apikeys/${encodeURIComponent(prefix)}`, { method: "DELETE" });
+}
+
+// ---- MCP OAuth consent requests ----
+
+export function getOAuthRequest(id: string): Promise<OAuthRequest> {
+  return bffFetch<OAuthRequest>(`/oauth/requests/${enc(id)}`);
+}
+
+export function approveOAuthRequest(id: string, nonce: string, scope: OAuthScope): Promise<OAuthDecisionResult> {
+  return bffFetch<OAuthDecisionResult>(`/oauth/requests/${enc(id)}/approve`, {
+    method: "POST",
+    body: JSON.stringify({ nonce, scope }),
+  });
+}
+
+export function denyOAuthRequest(id: string, nonce: string): Promise<OAuthDecisionResult> {
+  return bffFetch<OAuthDecisionResult>(`/oauth/requests/${enc(id)}/deny`, {
+    method: "POST",
+    body: JSON.stringify({ nonce }),
+  });
 }
 
 export function rotateApiKey(
