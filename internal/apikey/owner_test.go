@@ -436,6 +436,44 @@ func TestVerify_LegacyKeyWithoutUserRef(t *testing.T) {
 	}
 }
 
+// A key with a UID and no userRef reads its names in the present order, and
+// the UID decides the object.
+func TestKeyOwner_UIDWithoutUserRef(t *testing.T) {
+	store := newMockStore()
+	store.addUser("jdoe")
+	data := map[string][]byte{
+		"userUID":           []byte("uid-jdoe"),
+		"preferredUsername": []byte("jdoe"),
+		"subject":           []byte("jdoe"),
+	}
+	u, err := keyOwner(context.Background(), store, "ns", data)
+	if err != nil || u.Name != "jdoe" {
+		t.Fatalf("keyOwner = %v, %v; want jdoe", u, err)
+	}
+	data["userUID"] = []byte("uid-other")
+	if _, err := keyOwner(context.Background(), store, "ns", data); !errors.Is(err, ErrNoOwner) {
+		t.Fatalf("keyOwner with another UID: %v, want ErrNoOwner", err)
+	}
+}
+
+// A store error answers the same value through both names.
+func TestKeyOwner_StoreErrorIsUnavailable(t *testing.T) {
+	store := &errorStore{mockStore: newMockStore()}
+	store.users["jdoe"] = &v1alpha1.User{ObjectMeta: metav1.ObjectMeta{Name: "jdoe", UID: types.UID("uid-jdoe")}}
+	data := map[string][]byte{
+		"userUID":           []byte("uid-jdoe"),
+		"preferredUsername": []byte("jdoe"),
+		"subject":           []byte("jdoe"),
+	}
+	_, err := keyOwner(context.Background(), store, "ns", data)
+	if !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("error %v does not match apikey.ErrUnavailable", err)
+	}
+	if !errors.Is(err, auth.ErrUnavailable) {
+		t.Fatalf("error %v does not match auth.ErrUnavailable", err)
+	}
+}
+
 func TestLDAPKeyClaims(t *testing.T) {
 	store := newMockStore()
 	store.addUser("alex")

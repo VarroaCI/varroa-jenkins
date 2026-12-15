@@ -1127,6 +1127,10 @@ func main() {
 		}
 	}
 
+	// The Origin guard of /api/v1/mcp runs before authentication, also with
+	// OAuth off.
+	authHandler = mcp.OriginGuard(mcp.AllowedOrigins(*dashboardURL, parseScopes(os.Getenv("VARROA_MCP_ALLOWED_ORIGINS"))), authHandler)
+
 	// --- Start HTTP ---
 	addr := fmt.Sprintf(":%d", *port)
 	srv := &http.Server{

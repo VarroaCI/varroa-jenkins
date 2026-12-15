@@ -20093,6 +20093,16 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The Origin header is not allowed. The header names an origin that is not the dashboard origin or an entry of auth.mcp.oauth.allowedOrigins, it occurs more than once, or it is not an http or https origin. The body is {\"error\":\"origin not allowed\"}. A request with no Origin header passes this check.\n"
           }
         },
         "summary": "MCP JSON-RPC pass-through (POST).",

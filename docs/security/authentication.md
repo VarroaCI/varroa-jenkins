@@ -297,6 +297,13 @@ The `state` query parameter holds the Jenkins URL.
 A controller on a member cluster refuses a local account by default.
 It accepts one when the member release sets `auth.localAccounts.enabled` and the same `auth.bffUrl` as the core.
 
+## Credentials of the MCP endpoint
+
+`/api/v1/mcp` refuses each session credential. It refuses the session cookie,
+a session token in the `Authorization` header, and a schedule token. Use an API
+key or a Tenant agent token. See
+[Credentials and origins](../agents/connecting.md#credentials-and-origins).
+
 ## Troubleshoot
 
 | Symptom | Check |

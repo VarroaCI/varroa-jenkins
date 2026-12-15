@@ -100,6 +100,8 @@ spec:
               value: {{ .Values.auth.oidc.userClaim | default "preferred_username,sub" | quote }}
             - name: VARROA_OIDC_GROUP_CLAIM
               value: {{ .Values.auth.oidc.groupClaim | default "groups" | quote }}
+            - name: VARROA_MCP_ALLOWED_ORIGINS
+              value: {{ join "," .Values.auth.mcp.oauth.allowedOrigins | quote }}
             - name: VARROA_DASHBOARD_URL
               {{- if eq .Values.auth.mode "oidc" }}
               value: {{ required "auth.dashboardUrl must be set for OIDC mode" .Values.auth.dashboardUrl | quote }}

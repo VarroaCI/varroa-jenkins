@@ -3,6 +3,8 @@ package apikey
 import (
 	"errors"
 	"fmt"
+
+	"github.com/varroaci/varroa-jenkins/internal/auth"
 )
 
 // RotateError is returned when rotation partially completes (new key created
@@ -30,4 +32,4 @@ var ErrNoOwner = errors.New("the account has no User object")
 // infrastructure failure (e.g., Kubernetes API error). It is distinct from
 // credential errors so callers can distinguish "try again later" from
 // "definitively rejected".
-var ErrUnavailable = errors.New("verification temporarily unavailable")
+var ErrUnavailable = auth.ErrUnavailable
