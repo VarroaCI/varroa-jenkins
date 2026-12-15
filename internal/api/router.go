@@ -17,6 +17,9 @@ func NewRouter(deps *Dependencies) http.Handler {
 	// API key self-service.
 	mux.HandleFunc("/me/apikeys", srv.handleMeApiKeys)
 	mux.HandleFunc("/me/apikeys/", srv.handleMeApiKeyDispatch)
+
+	// MCP OAuth consent requests. Each route answers 404 while OAuth is off.
+	mux.HandleFunc(oauthRequestsPath, srv.handleOAuthRequestDispatch)
 	// Auth config (unauthenticated) + local login.
 	mux.HandleFunc("/auth-config", srv.HandleAuthConfig)
 	mux.HandleFunc("/login", srv.HandleLogin)

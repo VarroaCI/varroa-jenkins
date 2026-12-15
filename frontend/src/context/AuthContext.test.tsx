@@ -1,8 +1,8 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "../test/render-utils";
-import { useAuth } from "./AuthContext";
+import { oidcReturnTarget, useAuth } from "./AuthContext";
 import { createMeResponse } from "../test/factories";
 
 // ---- Mocks ----
@@ -277,5 +277,72 @@ describe("AuthContext", () => {
 
     // "me" query data should be null.
     expect(queryClient.getQueryData(["me"])).toBeNull();
+  });
+});
+
+describe("login return", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  // stubLocation stands in for window.location at pathname and search.
+  function stubLocation(pathname: string, search = "") {
+    const loc = { href: "", pathname, search, assign: vi.fn(), reload: vi.fn() };
+    vi.stubGlobal("location", loc);
+    return loc;
+  }
+
+  async function loginWith(config: Record<string, unknown>) {
+    const user = userEvent.setup();
+    mockBffFetch.mockImplementation((path: string) => {
+      if (path === "/auth-config") return Promise.resolve(config);
+      if (path === "/me") return Promise.reject(new Error("401"));
+      if (path === "/login") return Promise.resolve({ id_token: "token789", expires_in: 3600 });
+      return Promise.resolve({});
+    });
+    renderWithProviders(<AuthTestComponent />);
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-mode")).toHaveTextContent(String(config.mode));
+    });
+    await user.click(screen.getByTestId("login-btn"));
+  }
+
+  it.each([
+    ["/oauth/consent", "?request=abc", "/oauth/consent?request=abc"],
+    ["/controllers", "", "/controllers"],
+    ["//evil.example", "", "/"],
+    ["/\\evil.example", "", "/"],
+    ["/login", "?state=%2Fcli-auth", "/"],
+    ["/login/", "", "/"],
+  ])("an OIDC login on %s%s sends return=%s", async (pathname, search, want) => {
+    const loc = stubLocation(pathname, search);
+    await loginWith({ mode: "oidc", localAccounts: false });
+    await waitFor(() => {
+      expect(loc.href).toBe(`/api/v1/auth/login?return=${encodeURIComponent(want)}`);
+    });
+    expect(oidcReturnTarget({ pathname, search })).toBe(want);
+  });
+
+  it.each([
+    ["local", { mode: "local" }],
+    ["ldap", { mode: "ldap" }],
+    ["a local account beside OIDC", { mode: "oidc", localAccounts: true }],
+  ])("a %s login loads the page again", async (_name, config) => {
+    const loc = stubLocation("/oauth/consent", "?request=abc");
+    await loginWith(config);
+    await waitFor(() => {
+      expect(loc.reload).toHaveBeenCalledTimes(1);
+    });
+    expect(loc.assign).not.toHaveBeenCalled();
+    expect(loc.href).toBe("");
+  });
+
+  it("a local login on /login goes to the root", async () => {
+    const loc = stubLocation("/login", "?next=//evil.example");
+    await loginWith({ mode: "local" });
+    await waitFor(() => {
+      expect(loc.assign).toHaveBeenCalledWith("/");
+    });
+    expect(loc.reload).not.toHaveBeenCalled();
   });
 });

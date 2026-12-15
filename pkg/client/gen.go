@@ -1028,6 +1028,93 @@ func (e MyAssistantUpdateDataSharing) Valid() bool {
 	}
 }
 
+// Defines values for OAuthApprovalScope.
+const (
+	OAuthApprovalScopeMcpRead  OAuthApprovalScope = "mcp:read"
+	OAuthApprovalScopeMcpWrite OAuthApprovalScope = "mcp:write"
+)
+
+// Valid indicates whether the value is a known member of the OAuthApprovalScope enum.
+func (e OAuthApprovalScope) Valid() bool {
+	switch e {
+	case OAuthApprovalScopeMcpRead:
+		return true
+	case OAuthApprovalScopeMcpWrite:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OAuthRequestCeiling.
+const (
+	OAuthRequestCeilingMcpRead  OAuthRequestCeiling = "mcp:read"
+	OAuthRequestCeilingMcpWrite OAuthRequestCeiling = "mcp:write"
+)
+
+// Valid indicates whether the value is a known member of the OAuthRequestCeiling enum.
+func (e OAuthRequestCeiling) Valid() bool {
+	switch e {
+	case OAuthRequestCeilingMcpRead:
+		return true
+	case OAuthRequestCeilingMcpWrite:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OAuthRequestState.
+const (
+	OAuthRequestStateApproved  OAuthRequestState = "approved"
+	OAuthRequestStateConsuming OAuthRequestState = "consuming"
+	OAuthRequestStateDenied    OAuthRequestState = "denied"
+	OAuthRequestStateExpired   OAuthRequestState = "expired"
+	OAuthRequestStatePending   OAuthRequestState = "pending"
+	OAuthRequestStateUsed      OAuthRequestState = "used"
+)
+
+// Valid indicates whether the value is a known member of the OAuthRequestState enum.
+func (e OAuthRequestState) Valid() bool {
+	switch e {
+	case OAuthRequestStateApproved:
+		return true
+	case OAuthRequestStateConsuming:
+		return true
+	case OAuthRequestStateDenied:
+		return true
+	case OAuthRequestStateExpired:
+		return true
+	case OAuthRequestStatePending:
+		return true
+	case OAuthRequestStateUsed:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OAuthRequestClientKind.
+const (
+	Dynamic          OAuthRequestClientKind = "dynamic"
+	MetadataDocument OAuthRequestClientKind = "metadataDocument"
+	Static           OAuthRequestClientKind = "static"
+)
+
+// Valid indicates whether the value is a known member of the OAuthRequestClientKind enum.
+func (e OAuthRequestClientKind) Valid() bool {
+	switch e {
+	case Dynamic:
+		return true
+	case MetadataDocument:
+		return true
+	case Static:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PipelineDefinitionJenkinsfileForge.
 const (
 	PipelineDefinitionJenkinsfileForgeGitea  PipelineDefinitionJenkinsfileForge = "gitea"
@@ -4030,7 +4117,7 @@ type DeployableNamespaces struct {
 
 // Error defines model for Error.
 type Error struct {
-	// Code Stable machine-readable reason, present only where a client branches on it. The value record_store_unreachable means the record store did not answer; the response is 503 and a retry can succeed. The value federated_copy means that the object is a federated copy. The response is 409, and a retry does not succeed. The value federated_label means that the request body sets the label varroa.dev/federated-from. The response is 400, and a repeat of the same body does not succeed. The value operator_unavailable means that no operator of the target cluster received the request. The response is 503, nothing changed, and a retry can succeed.
+	// Code Stable machine-readable reason, present only where a client branches on it. The value record_store_unreachable means the record store did not answer; the response is 503 and a retry can succeed. The value federated_copy means that the object is a federated copy. The response is 409, and a retry does not succeed. The value federated_label means that the request body sets the label varroa.dev/federated-from. The response is 400, and a repeat of the same body does not succeed. The value operator_unavailable means that no operator of the target cluster received the request. The response is 503, nothing changed, and a retry can succeed. The values wrong_browser, wrong_account, session_stale, no_user_object, and grant_limit are the refusals of an MCP OAuth consent request.
 	Code *string `json:"code,omitempty"`
 
 	// Error Human-readable error message.
@@ -4366,6 +4453,75 @@ type MyAssistantUpdate struct {
 
 // MyAssistantUpdateDataSharing defines model for MyAssistantUpdate.DataSharing.
 type MyAssistantUpdateDataSharing string
+
+// OAuthApproval The approval of a consent request.
+type OAuthApproval struct {
+	Nonce string             `json:"nonce"`
+	Scope OAuthApprovalScope `json:"scope"`
+}
+
+// OAuthApprovalScope defines model for OAuthApproval.Scope.
+type OAuthApprovalScope string
+
+// OAuthDecisionResult The answer of an approve or a deny.
+type OAuthDecisionResult struct {
+	// Next The callback route /api/v1/oauth/authorize/<request id>.
+	Next string `json:"next"`
+}
+
+// OAuthDenial The denial of a consent request.
+type OAuthDenial struct {
+	Nonce string `json:"nonce"`
+}
+
+// OAuthRequest A consent request of an MCP OAuth sign-in, from the snapshot that the authorize route stored.
+type OAuthRequest struct {
+	// Ceiling The highest scope that an approval can name.
+	Ceiling OAuthRequestCeiling `json:"ceiling"`
+
+	// Client The client of a consent request.
+	Client    OAuthRequestClient `json:"client"`
+	ExpiresAt time.Time          `json:"expiresAt"`
+	Id        string             `json:"id"`
+
+	// Nonce The value that an approve or a deny sends back.
+	Nonce string `json:"nonce"`
+
+	// RedirectHost The host and port of an http or https redirect URI. For another scheme, the scheme and its host.
+	RedirectHost string `json:"redirectHost"`
+	RedirectUri  string `json:"redirectUri"`
+
+	// SignedInAs The owner of the session, its preferred username or else its subject.
+	SignedInAs string `json:"signedInAs"`
+
+	// State consuming means that a callback runs. used means that the callback completed. expired means that expiresAt is past.
+	State OAuthRequestState `json:"state"`
+}
+
+// OAuthRequestCeiling The highest scope that an approval can name.
+type OAuthRequestCeiling string
+
+// OAuthRequestState consuming means that a callback runs. used means that the callback completed. expired means that expiresAt is past.
+type OAuthRequestState string
+
+// OAuthRequestClient The client of a consent request.
+type OAuthRequestClient struct {
+	Id string `json:"id"`
+
+	// IdHost The host of a metadata document client ID. Empty for each other kind.
+	IdHost string                 `json:"idHost"`
+	Kind   OAuthRequestClientKind `json:"kind"`
+
+	// LoopbackOnly True when each registered redirect URI is http on a loopback host.
+	LoopbackOnly bool   `json:"loopbackOnly"`
+	Name         string `json:"name"`
+
+	// Verified True for a metadata document client and a static client.
+	Verified bool `json:"verified"`
+}
+
+// OAuthRequestClientKind defines model for OAuthRequestClient.Kind.
+type OAuthRequestClientKind string
 
 // ObjectMeta Slim Kubernetes ObjectMeta for CRD-shaped request/response bodies.
 type ObjectMeta struct {
@@ -9199,6 +9355,12 @@ type ChangeMyPasswordJSONRequestBody ChangeMyPasswordJSONBody
 // UpdateMyPreferencesJSONRequestBody defines body for UpdateMyPreferences for application/json ContentType.
 type UpdateMyPreferencesJSONRequestBody = Preferences
 
+// ApproveOAuthRequestJSONRequestBody defines body for ApproveOAuthRequest for application/json ContentType.
+type ApproveOAuthRequestJSONRequestBody = OAuthApproval
+
+// DenyOAuthRequestJSONRequestBody defines body for DenyOAuthRequest for application/json ContentType.
+type DenyOAuthRequestJSONRequestBody = OAuthDenial
+
 // RunTenantAgentJSONRequestBody defines body for RunTenantAgent for application/json ContentType.
 type RunTenantAgentJSONRequestBody = ComponentsSchemasTenantAgentRunRequest
 
@@ -11099,6 +11261,49 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /api/v1/me/preferences (the `UpdateMyPreferences` operationId).
 	UpdateMyPreferences(ctx context.Context, body UpdateMyPreferencesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetOAuthRequest Reads a consent request of an MCP OAuth sign-in.
+	//
+	// The consent page reads the request. The route needs a session: the bearer header, else the varroa_token cookie. It also needs the binding cookie varroa_oauth_<request id> of the browser that started the request. The first reader binds the request to its account. The answer comes from the snapshot of the request, never from a new client lookup. A request past its expiry answers 200 with the state expired while its record exists. After the 10-minute record lifetime the route answers 404. With MCP OAuth off the route answers 404.
+	//
+	// Corresponds with GET /api/v1/oauth/requests/{id} (the `GetOAuthRequest` operationId).
+	GetOAuthRequest(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ApproveOAuthRequestWithBody Approves a consent request.
+	//
+	// The route needs a session (the bearer header, else the varroa_token cookie), the binding cookie varroa_oauth_<request id>, an Origin equal to the dashboard origin, the account that read the request first, the nonce of the request, and the state pending. The scope must be at or below the ceiling of the request. An ldap session approves with no User object. Each other session needs its User object. The decision is written at the read revision. The answer names the callback route, where the browser goes next. With MCP OAuth off the route answers 404.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /api/v1/oauth/requests/{id}/approve (the `ApproveOAuthRequest` operationId).
+	ApproveOAuthRequestWithBody(ctx context.Context, id string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ApproveOAuthRequest Approves a consent request.
+	//
+	// The route needs a session (the bearer header, else the varroa_token cookie), the binding cookie varroa_oauth_<request id>, an Origin equal to the dashboard origin, the account that read the request first, the nonce of the request, and the state pending. The scope must be at or below the ceiling of the request. An ldap session approves with no User object. Each other session needs its User object. The decision is written at the read revision. The answer names the callback route, where the browser goes next. With MCP OAuth off the route answers 404.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /api/v1/oauth/requests/{id}/approve (the `ApproveOAuthRequest` operationId).
+	ApproveOAuthRequest(ctx context.Context, id string, body ApproveOAuthRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DenyOAuthRequestWithBody Denies a consent request.
+	//
+	// The route needs a session (the bearer header, else the varroa_token cookie), the binding cookie varroa_oauth_<request id>, an Origin equal to the dashboard origin, the account that read the request first, the nonce of the request, and the state pending. The decision is written at the read revision. The answer names the callback route, which sends access_denied to the client. With MCP OAuth off the route answers 404.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /api/v1/oauth/requests/{id}/deny (the `DenyOAuthRequest` operationId).
+	DenyOAuthRequestWithBody(ctx context.Context, id string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DenyOAuthRequest Denies a consent request.
+	//
+	// The route needs a session (the bearer header, else the varroa_token cookie), the binding cookie varroa_oauth_<request id>, an Origin equal to the dashboard origin, the account that read the request first, the nonce of the request, and the state pending. The decision is written at the read revision. The answer names the callback route, which sends access_denied to the client. With MCP OAuth off the route answers 404.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /api/v1/oauth/requests/{id}/deny (the `DenyOAuthRequest` operationId).
+	DenyOAuthRequest(ctx context.Context, id string, body DenyOAuthRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListPipelineTenants Lists the pipelines Tenants the caller may read.
 	//
@@ -14767,6 +14972,99 @@ func (c *Client) UpdateMyPreferencesWithBody(ctx context.Context, contentType st
 // Corresponds with PUT /api/v1/me/preferences (the `UpdateMyPreferences` operationId).
 func (c *Client) UpdateMyPreferences(ctx context.Context, body UpdateMyPreferencesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateMyPreferencesRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetOAuthRequest Reads a consent request of an MCP OAuth sign-in.
+//
+// The consent page reads the request. The route needs a session: the bearer header, else the varroa_token cookie. It also needs the binding cookie varroa_oauth_<request id> of the browser that started the request. The first reader binds the request to its account. The answer comes from the snapshot of the request, never from a new client lookup. A request past its expiry answers 200 with the state expired while its record exists. After the 10-minute record lifetime the route answers 404. With MCP OAuth off the route answers 404.
+//
+// Corresponds with GET /api/v1/oauth/requests/{id} (the `GetOAuthRequest` operationId).
+func (c *Client) GetOAuthRequest(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetOAuthRequestRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ApproveOAuthRequestWithBody Approves a consent request.
+//
+// The route needs a session (the bearer header, else the varroa_token cookie), the binding cookie varroa_oauth_<request id>, an Origin equal to the dashboard origin, the account that read the request first, the nonce of the request, and the state pending. The scope must be at or below the ceiling of the request. An ldap session approves with no User object. Each other session needs its User object. The decision is written at the read revision. The answer names the callback route, where the browser goes next. With MCP OAuth off the route answers 404.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /api/v1/oauth/requests/{id}/approve (the `ApproveOAuthRequest` operationId).
+func (c *Client) ApproveOAuthRequestWithBody(ctx context.Context, id string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewApproveOAuthRequestRequestWithBody(c.Server, id, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ApproveOAuthRequest Approves a consent request.
+//
+// The route needs a session (the bearer header, else the varroa_token cookie), the binding cookie varroa_oauth_<request id>, an Origin equal to the dashboard origin, the account that read the request first, the nonce of the request, and the state pending. The scope must be at or below the ceiling of the request. An ldap session approves with no User object. Each other session needs its User object. The decision is written at the read revision. The answer names the callback route, where the browser goes next. With MCP OAuth off the route answers 404.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /api/v1/oauth/requests/{id}/approve (the `ApproveOAuthRequest` operationId).
+func (c *Client) ApproveOAuthRequest(ctx context.Context, id string, body ApproveOAuthRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewApproveOAuthRequestRequest(c.Server, id, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DenyOAuthRequestWithBody Denies a consent request.
+//
+// The route needs a session (the bearer header, else the varroa_token cookie), the binding cookie varroa_oauth_<request id>, an Origin equal to the dashboard origin, the account that read the request first, the nonce of the request, and the state pending. The decision is written at the read revision. The answer names the callback route, which sends access_denied to the client. With MCP OAuth off the route answers 404.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /api/v1/oauth/requests/{id}/deny (the `DenyOAuthRequest` operationId).
+func (c *Client) DenyOAuthRequestWithBody(ctx context.Context, id string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDenyOAuthRequestRequestWithBody(c.Server, id, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DenyOAuthRequest Denies a consent request.
+//
+// The route needs a session (the bearer header, else the varroa_token cookie), the binding cookie varroa_oauth_<request id>, an Origin equal to the dashboard origin, the account that read the request first, the nonce of the request, and the state pending. The decision is written at the read revision. The answer names the callback route, which sends access_denied to the client. With MCP OAuth off the route answers 404.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /api/v1/oauth/requests/{id}/deny (the `DenyOAuthRequest` operationId).
+func (c *Client) DenyOAuthRequest(ctx context.Context, id string, body DenyOAuthRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDenyOAuthRequestRequest(c.Server, id, body)
 	if err != nil {
 		return nil, err
 	}
@@ -22944,6 +23242,134 @@ func NewUpdateMyPreferencesRequestWithBody(server string, contentType string, bo
 	return req, nil
 }
 
+// NewGetOAuthRequestRequest constructs an http.Request for the GetOAuthRequest method
+func NewGetOAuthRequestRequest(server string, id string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/v1/oauth/requests/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewApproveOAuthRequestRequest calls the generic ApproveOAuthRequest builder with application/json body
+func NewApproveOAuthRequestRequest(server string, id string, body ApproveOAuthRequestJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewApproveOAuthRequestRequestWithBody(server, id, "application/json", bodyReader)
+}
+
+// NewApproveOAuthRequestRequestWithBody constructs an http.Request for the ApproveOAuthRequest method, with any body, and a specified content type
+func NewApproveOAuthRequestRequestWithBody(server string, id string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/v1/oauth/requests/" + pathParam0 + "/approve"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewDenyOAuthRequestRequest calls the generic DenyOAuthRequest builder with application/json body
+func NewDenyOAuthRequestRequest(server string, id string, body DenyOAuthRequestJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewDenyOAuthRequestRequestWithBody(server, id, "application/json", bodyReader)
+}
+
+// NewDenyOAuthRequestRequestWithBody constructs an http.Request for the DenyOAuthRequest method, with any body, and a specified content type
+func NewDenyOAuthRequestRequestWithBody(server string, id string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/v1/oauth/requests/" + pathParam0 + "/deny"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewListPipelineTenantsRequest constructs an http.Request for the ListPipelineTenants method
 func NewListPipelineTenantsRequest(server string) (*http.Request, error) {
 	var err error
@@ -27951,6 +28377,51 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PUT /api/v1/me/preferences (the `UpdateMyPreferences` operationId).
 	UpdateMyPreferencesWithResponse(ctx context.Context, body UpdateMyPreferencesJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateMyPreferencesResponse, error)
+
+	// GetOAuthRequestWithResponse Reads a consent request of an MCP OAuth sign-in.
+	//
+	// The consent page reads the request. The route needs a session: the bearer header, else the varroa_token cookie. It also needs the binding cookie varroa_oauth_<request id> of the browser that started the request. The first reader binds the request to its account. The answer comes from the snapshot of the request, never from a new client lookup. A request past its expiry answers 200 with the state expired while its record exists. After the 10-minute record lifetime the route answers 404. With MCP OAuth off the route answers 404.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /api/v1/oauth/requests/{id} (the `GetOAuthRequest` operationId).
+	GetOAuthRequestWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*GetOAuthRequestResponse, error)
+
+	// ApproveOAuthRequestWithBodyWithResponse Approves a consent request.
+	//
+	// The route needs a session (the bearer header, else the varroa_token cookie), the binding cookie varroa_oauth_<request id>, an Origin equal to the dashboard origin, the account that read the request first, the nonce of the request, and the state pending. The scope must be at or below the ceiling of the request. An ldap session approves with no User object. Each other session needs its User object. The decision is written at the read revision. The answer names the callback route, where the browser goes next. With MCP OAuth off the route answers 404.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /api/v1/oauth/requests/{id}/approve (the `ApproveOAuthRequest` operationId).
+	ApproveOAuthRequestWithBodyWithResponse(ctx context.Context, id string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ApproveOAuthRequestResponse, error)
+
+	// ApproveOAuthRequestWithResponse Approves a consent request.
+	//
+	// The route needs a session (the bearer header, else the varroa_token cookie), the binding cookie varroa_oauth_<request id>, an Origin equal to the dashboard origin, the account that read the request first, the nonce of the request, and the state pending. The scope must be at or below the ceiling of the request. An ldap session approves with no User object. Each other session needs its User object. The decision is written at the read revision. The answer names the callback route, where the browser goes next. With MCP OAuth off the route answers 404.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /api/v1/oauth/requests/{id}/approve (the `ApproveOAuthRequest` operationId).
+	ApproveOAuthRequestWithResponse(ctx context.Context, id string, body ApproveOAuthRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*ApproveOAuthRequestResponse, error)
+
+	// DenyOAuthRequestWithBodyWithResponse Denies a consent request.
+	//
+	// The route needs a session (the bearer header, else the varroa_token cookie), the binding cookie varroa_oauth_<request id>, an Origin equal to the dashboard origin, the account that read the request first, the nonce of the request, and the state pending. The decision is written at the read revision. The answer names the callback route, which sends access_denied to the client. With MCP OAuth off the route answers 404.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /api/v1/oauth/requests/{id}/deny (the `DenyOAuthRequest` operationId).
+	DenyOAuthRequestWithBodyWithResponse(ctx context.Context, id string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DenyOAuthRequestResponse, error)
+
+	// DenyOAuthRequestWithResponse Denies a consent request.
+	//
+	// The route needs a session (the bearer header, else the varroa_token cookie), the binding cookie varroa_oauth_<request id>, an Origin equal to the dashboard origin, the account that read the request first, the nonce of the request, and the state pending. The decision is written at the read revision. The answer names the callback route, which sends access_denied to the client. With MCP OAuth off the route answers 404.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /api/v1/oauth/requests/{id}/deny (the `DenyOAuthRequest` operationId).
+	DenyOAuthRequestWithResponse(ctx context.Context, id string, body DenyOAuthRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*DenyOAuthRequestResponse, error)
 
 	// ListPipelineTenantsWithResponse Lists the pipelines Tenants the caller may read.
 	//
@@ -37577,6 +38048,269 @@ func (r UpdateMyPreferencesResponse) ContentType() string {
 	return ""
 }
 
+type GetOAuthRequestResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *OAuthRequest
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON405 the response for an HTTP 405 `application/json` response
+	JSON405 *MethodNotAllowed
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ComponentsResponsesServiceUnavailable
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetOAuthRequestResponse) GetJSON200() *OAuthRequest {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetOAuthRequestResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetOAuthRequestResponse) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetOAuthRequestResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON405 returns the response for an HTTP 405 `application/json` response
+func (r GetOAuthRequestResponse) GetJSON405() *MethodNotAllowed {
+	return r.JSON405
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetOAuthRequestResponse) GetJSON503() *ComponentsResponsesServiceUnavailable {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r GetOAuthRequestResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetOAuthRequestResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetOAuthRequestResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetOAuthRequestResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ApproveOAuthRequestResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *OAuthDecisionResult
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON405 the response for an HTTP 405 `application/json` response
+	JSON405 *MethodNotAllowed
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Internal
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ComponentsResponsesServiceUnavailable
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ApproveOAuthRequestResponse) GetJSON200() *OAuthDecisionResult {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ApproveOAuthRequestResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ApproveOAuthRequestResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ApproveOAuthRequestResponse) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ApproveOAuthRequestResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON405 returns the response for an HTTP 405 `application/json` response
+func (r ApproveOAuthRequestResponse) GetJSON405() *MethodNotAllowed {
+	return r.JSON405
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r ApproveOAuthRequestResponse) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r ApproveOAuthRequestResponse) GetJSON500() *Internal {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r ApproveOAuthRequestResponse) GetJSON503() *ComponentsResponsesServiceUnavailable {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r ApproveOAuthRequestResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ApproveOAuthRequestResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ApproveOAuthRequestResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ApproveOAuthRequestResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DenyOAuthRequestResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *OAuthDecisionResult
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON405 the response for an HTTP 405 `application/json` response
+	JSON405 *MethodNotAllowed
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ComponentsResponsesServiceUnavailable
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DenyOAuthRequestResponse) GetJSON200() *OAuthDecisionResult {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r DenyOAuthRequestResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r DenyOAuthRequestResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r DenyOAuthRequestResponse) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r DenyOAuthRequestResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON405 returns the response for an HTTP 405 `application/json` response
+func (r DenyOAuthRequestResponse) GetJSON405() *MethodNotAllowed {
+	return r.JSON405
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r DenyOAuthRequestResponse) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r DenyOAuthRequestResponse) GetJSON503() *ComponentsResponsesServiceUnavailable {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r DenyOAuthRequestResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DenyOAuthRequestResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DenyOAuthRequestResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DenyOAuthRequestResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListPipelineTenantsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -45482,6 +46216,81 @@ func (c *ClientWithResponses) UpdateMyPreferencesWithResponse(ctx context.Contex
 		return nil, err
 	}
 	return ParseUpdateMyPreferencesResponse(rsp)
+}
+
+// GetOAuthRequestWithResponse Reads a consent request of an MCP OAuth sign-in.
+//
+// The consent page reads the request. The route needs a session: the bearer header, else the varroa_token cookie. It also needs the binding cookie varroa_oauth_<request id> of the browser that started the request. The first reader binds the request to its account. The answer comes from the snapshot of the request, never from a new client lookup. A request past its expiry answers 200 with the state expired while its record exists. After the 10-minute record lifetime the route answers 404. With MCP OAuth off the route answers 404.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /api/v1/oauth/requests/{id} (the `GetOAuthRequest` operationId).
+func (c *ClientWithResponses) GetOAuthRequestWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*GetOAuthRequestResponse, error) {
+	rsp, err := c.GetOAuthRequest(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetOAuthRequestResponse(rsp)
+}
+
+// ApproveOAuthRequestWithBodyWithResponse Approves a consent request.
+//
+// The route needs a session (the bearer header, else the varroa_token cookie), the binding cookie varroa_oauth_<request id>, an Origin equal to the dashboard origin, the account that read the request first, the nonce of the request, and the state pending. The scope must be at or below the ceiling of the request. An ldap session approves with no User object. Each other session needs its User object. The decision is written at the read revision. The answer names the callback route, where the browser goes next. With MCP OAuth off the route answers 404.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /api/v1/oauth/requests/{id}/approve (the `ApproveOAuthRequest` operationId).
+func (c *ClientWithResponses) ApproveOAuthRequestWithBodyWithResponse(ctx context.Context, id string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ApproveOAuthRequestResponse, error) {
+	rsp, err := c.ApproveOAuthRequestWithBody(ctx, id, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseApproveOAuthRequestResponse(rsp)
+}
+
+// ApproveOAuthRequestWithResponse Approves a consent request.
+//
+// The route needs a session (the bearer header, else the varroa_token cookie), the binding cookie varroa_oauth_<request id>, an Origin equal to the dashboard origin, the account that read the request first, the nonce of the request, and the state pending. The scope must be at or below the ceiling of the request. An ldap session approves with no User object. Each other session needs its User object. The decision is written at the read revision. The answer names the callback route, where the browser goes next. With MCP OAuth off the route answers 404.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /api/v1/oauth/requests/{id}/approve (the `ApproveOAuthRequest` operationId).
+func (c *ClientWithResponses) ApproveOAuthRequestWithResponse(ctx context.Context, id string, body ApproveOAuthRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*ApproveOAuthRequestResponse, error) {
+	rsp, err := c.ApproveOAuthRequest(ctx, id, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseApproveOAuthRequestResponse(rsp)
+}
+
+// DenyOAuthRequestWithBodyWithResponse Denies a consent request.
+//
+// The route needs a session (the bearer header, else the varroa_token cookie), the binding cookie varroa_oauth_<request id>, an Origin equal to the dashboard origin, the account that read the request first, the nonce of the request, and the state pending. The decision is written at the read revision. The answer names the callback route, which sends access_denied to the client. With MCP OAuth off the route answers 404.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /api/v1/oauth/requests/{id}/deny (the `DenyOAuthRequest` operationId).
+func (c *ClientWithResponses) DenyOAuthRequestWithBodyWithResponse(ctx context.Context, id string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DenyOAuthRequestResponse, error) {
+	rsp, err := c.DenyOAuthRequestWithBody(ctx, id, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDenyOAuthRequestResponse(rsp)
+}
+
+// DenyOAuthRequestWithResponse Denies a consent request.
+//
+// The route needs a session (the bearer header, else the varroa_token cookie), the binding cookie varroa_oauth_<request id>, an Origin equal to the dashboard origin, the account that read the request first, the nonce of the request, and the state pending. The decision is written at the read revision. The answer names the callback route, which sends access_denied to the client. With MCP OAuth off the route answers 404.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /api/v1/oauth/requests/{id}/deny (the `DenyOAuthRequest` operationId).
+func (c *ClientWithResponses) DenyOAuthRequestWithResponse(ctx context.Context, id string, body DenyOAuthRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*DenyOAuthRequestResponse, error) {
+	rsp, err := c.DenyOAuthRequest(ctx, id, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDenyOAuthRequestResponse(rsp)
 }
 
 // ListPipelineTenantsWithResponse Lists the pipelines Tenants the caller may read.
@@ -53770,6 +54579,224 @@ func ParseUpdateMyPreferencesResponse(rsp *http.Response) (*UpdateMyPreferencesR
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetOAuthRequestResponse parses an HTTP response from a GetOAuthRequestWithResponse call
+func ParseGetOAuthRequestResponse(rsp *http.Response) (*GetOAuthRequestResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetOAuthRequestResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest OAuthRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 405:
+		var dest MethodNotAllowed
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON405 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseApproveOAuthRequestResponse parses an HTTP response from a ApproveOAuthRequestWithResponse call
+func ParseApproveOAuthRequestResponse(rsp *http.Response) (*ApproveOAuthRequestResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ApproveOAuthRequestResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest OAuthDecisionResult
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 405:
+		var dest MethodNotAllowed
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON405 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Internal
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDenyOAuthRequestResponse parses an HTTP response from a DenyOAuthRequestWithResponse call
+func ParseDenyOAuthRequestResponse(rsp *http.Response) (*DenyOAuthRequestResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DenyOAuthRequestResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest OAuthDecisionResult
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 405:
+		var dest MethodNotAllowed
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON405 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 

@@ -57,6 +57,23 @@ const PROGRESS_COPY: Record<string, string> = {
 
 export { PROGRESS_COPY };
 
+/** isLoginRoute reports whether pathname is the login route /login. */
+function isLoginRoute(pathname: string): boolean {
+  return pathname.replace(/\/+$/, "") === "/login";
+}
+
+/**
+ * oidcReturnTarget is the return value of an OIDC login: the path and the
+ * query of the page, when they start with one "/" that no "/" or "\" follows.
+ * Each other value, and the login route, is "/". The BFF checks the value
+ * again (normalizeReturn).
+ */
+export function oidcReturnTarget(loc: Pick<Location, "pathname" | "search">): string {
+  if (isLoginRoute(loc.pathname)) return "/";
+  const v = loc.pathname + loc.search;
+  return /^\/(?![/\\])/.test(v) ? v : "/";
+}
+
 /** Follow a JSON redirect response by navigating to the returned location. */
 async function followJSONRedirect(path: string): Promise<void> {
   try {
@@ -168,13 +185,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       localStorage.setItem("varroa_user", username);
       await queryClient.invalidateQueries({ queryKey: ["me"] });
       queryClient.refetchQueries({ queryKey: ["me"] });
-      window.location.href = "/";
+      // The page that asked for the login loads again with the new session.
+      // The login route goes to the root. No location comes from the URL.
+      if (isLoginRoute(window.location.pathname)) {
+        window.location.assign("/");
+      } else {
+        window.location.reload();
+      }
       return;
     }
     // OIDC: navigate to the BFF authorization endpoint.
-    const returnPath = window.location.pathname !== "/login" ? window.location.pathname : "/";
     setPhase("redirecting");
-    window.location.href = `/api/v1/auth/login?return=${encodeURIComponent(returnPath)}`;
+    window.location.href = `/api/v1/auth/login?return=${encodeURIComponent(oidcReturnTarget(window.location))}`;
   }, [mode, localAccounts, queryClient]);
 
   const logout = useCallback(async () => {

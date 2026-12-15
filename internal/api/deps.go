@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"log/slog"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/controller"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 	mitesrv "github.com/varroaci/varroa-jenkins/internal/mite"
+	"github.com/varroaci/varroa-jenkins/internal/oauthserver/store"
 	"github.com/varroaci/varroa-jenkins/internal/recordstore"
 	"github.com/varroaci/varroa-jenkins/internal/recordstore/blob"
 	"github.com/varroaci/varroa-jenkins/internal/transport"
@@ -188,6 +190,30 @@ type Dependencies struct {
 	// MCPOAuth is the effective OAuth state of the MCP endpoint. GET
 	// /api/v1/auth-config answers it as mcpOAuth.
 	MCPOAuth bool
+
+	// OAuthAdmin reads and decides the consent requests of MCP OAuth. It is
+	// nil while OAuth is off, and each OAuth route of this router then
+	// answers 404 before any other step.
+	OAuthAdmin OAuthAdmin
+}
+
+// OAuthAdmin is the part of the OAuth server that the consent and
+// management routes call. Each write is at the revision of a read.
+type OAuthAdmin interface {
+	// GetRequest reads a consent request from the stream leader and gives its
+	// revision. A missing request, or an ID of another form, gives
+	// store.ErrNotFound. A request that the library completed has the state
+	// "used".
+	GetRequest(ctx context.Context, id string) (store.RequestView, uint64, error)
+	// BindRequest binds the request to owner at revision rev and gives the
+	// new revision. A lost write gives store.ErrConflict.
+	BindRequest(ctx context.Context, id, owner string, rev uint64) (uint64, error)
+	// Decide writes the decision at revision rev. A lost write gives
+	// store.ErrConflict.
+	Decide(ctx context.Context, id string, d store.Decision, rev uint64) error
+	// ListGrantsByOwner gives each grant under the owner hash of owner,
+	// revoked and expired grants included. Each caller filters.
+	ListGrantsByOwner(ctx context.Context, owner string) ([]store.GrantRecord, error)
 }
 
 // IdentityConfig holds the identity/OIDC configuration surfaced to the admin

@@ -181,6 +181,11 @@ func Hash32(v string) string {
 	return hex.EncodeToString(sum[:])[:32]
 }
 
+// BindingCookiePrefix starts the name of the binding cookie of a request:
+// varroa_oauth_<request id>. The authorize route sets the cookie. The
+// callback and the consent request routes read it.
+const BindingCookiePrefix = "varroa_oauth_"
+
 // BrowserHash gives the hex SHA-256 of a binding cookie value, as the
 // browser sends it.
 func BrowserHash(cookieValue string) string {

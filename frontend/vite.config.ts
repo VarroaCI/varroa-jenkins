@@ -15,6 +15,11 @@ export default defineConfig({
         target: process.env.VARROA_API_URL || "http://localhost:8080",
         changeOrigin: true,
       },
+      // The OAuth metadata documents of the MCP endpoint.
+      "/.well-known": {
+        target: process.env.VARROA_API_URL || "http://localhost:8080",
+        changeOrigin: true,
+      },
     },
   },
   test: {

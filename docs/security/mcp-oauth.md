@@ -8,14 +8,13 @@ The token acts with the identity and the roles of the user who approved it.
 
 OAuth is off by default: `auth.mcp.oauth.enabled` is `false`.
 
-When OAuth is on, the BFF serves the authorize route, the callback, the token route,
-the revoke route, and the two metadata documents. `GET /api/v1/auth-config` then holds
-`"mcpOAuth": true`.
+When OAuth is on, the BFF serves the authorize route, the callback, the consent request
+routes, the token route, the revoke route, and the two metadata documents.
+`GET /api/v1/auth-config` then holds `"mcpOAuth": true`. A user can approve a static
+client on the consent page.
 
 These parts are not in this release yet:
 
-- The consent page, `/oauth/consent`. No user can approve a client, so no sign-in
-  completes.
 - Dynamic client registration. `POST /api/v1/oauth/register` answers 404.
 - Client ID metadata documents. Varroa does not know a client ID that is an `https` URL.
 - The token check on the MCP endpoint. `/api/v1/mcp` refuses each OAuth access token.
@@ -122,7 +121,8 @@ preflight with the method `POST` gets 204. No answer allows credentials.
    `/oauth/error`, and makes no sign-in request.
 3. Varroa sets the binding cookie `varroa_oauth_<request ID>` and opens the consent page,
    `/oauth/consent`. The request and the cookie expire after 10 minutes.
-4. The user signs in when necessary. Then the user allows or denies the client.
+4. The user signs in when necessary. Then the user allows or denies the client on the
+   consent page. See [OAuth consent and connected apps](mcp-oauth-consent.md).
 5. The browser opens the callback. The callback accepts only the browser that started
    the request and the account that made the decision.
 6. Varroa sends the browser back to the client. After an approval, the redirect holds
@@ -148,19 +148,19 @@ limit.
 A failed sign-in sends the browser to `/oauth/error?code=<code>`. No text from the
 request reaches this page.
 
-| Code | Cause |
-|---|---|
-| `invalid_client` | Varroa does not know the client. |
-| `invalid_redirect_uri` | The redirect URI does not match a registered redirect URI. |
-| `invalid_request` | The query is too long, or `response_mode` is not `query`. |
-| `request_expired` | The sign-in request is gone or expired. |
-| `request_used` | The sign-in request is complete. |
-| `wrong_browser` | The callback came from another browser. |
-| `wrong_account` | The callback came from another account. |
-| `temporarily_unavailable` | The rate limit, a full store, or a store fault stopped the request. |
-| `account_removed` | The User object of the approver is gone. |
-| `grant_limit` | The user has 50 live grants. |
-| `server_error` | Each other error. |
+| Code | Cause | Text on the page |
+|---|---|---|
+| `invalid_client` | Varroa does not know the client. | "This app's registration is gone. Remove the Varroa server from the app and add it again." |
+| `invalid_redirect_uri` | The redirect URI does not match a registered redirect URI. | "The app asked to return to an address that it did not register. Varroa stopped the sign-in." |
+| `invalid_request` | The query is too long, or `response_mode` is not `query`. | "The sign-in request from the app is not valid. Start the sign-in again in the app." |
+| `request_expired` | The sign-in request is gone or expired. | "This sign-in request expired. Start the sign-in again in the app." |
+| `request_used` | The sign-in request is complete. | "This sign-in request is already complete. Return to the app." |
+| `wrong_browser` | The callback came from another browser. | "This sign-in request started in another browser. Start the sign-in again in the app, in this browser." |
+| `wrong_account` | The callback came from another account. | "Another account approved this sign-in request. Start the sign-in again in the app." |
+| `temporarily_unavailable` | The rate limit, a full store, or a store fault stopped the request. | "Varroa cannot complete the sign-in now. Try again in a minute." |
+| `account_removed` | The User object of the approver is gone. | "Your account no longer exists. Ask an administrator." |
+| `grant_limit` | The user has 50 live grants. | "You have 50 connected apps. Revoke one on the API keys page, then try again." |
+| `server_error` | Each other error, and an unknown code. | "The sign-in failed. Start the sign-in again in the app." |
 
 ## Tokens
 

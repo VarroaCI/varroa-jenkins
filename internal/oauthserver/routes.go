@@ -229,6 +229,10 @@ func loopbackOnly(uris []string) bool {
 func (s *Server) callback(w http.ResponseWriter, r *http.Request, tx *store.Tx) {
 	ctx := r.Context()
 	id := r.PathValue("callback")
+	if !requestIDPattern.MatchString(id) {
+		errorPage(w, "request_expired")
+		return
+	}
 	view, raw, rev, err := s.st.ReadRequest(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
 		errorPage(w, "request_expired")

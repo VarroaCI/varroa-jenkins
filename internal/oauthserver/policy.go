@@ -15,7 +15,7 @@ import (
 
 // bindingCookiePrefix names the binding cookie of a request:
 // varroa_oauth_<request id>.
-const bindingCookiePrefix = "varroa_oauth_"
+const bindingCookiePrefix = store.BindingCookiePrefix
 
 // bindingCookiePath is the path of the binding cookie. Only the OAuth routes
 // read it.

@@ -60,6 +60,7 @@ Commands use `kubectl` and `helm`. Replace values in `<angle-brackets>` before r
 - [Jenkins RBAC](security/jenkins-rbac.md)
 - [API keys](security/api-keys.md)
 - [MCP OAuth](security/mcp-oauth.md)
+- [OAuth consent and connected apps](security/mcp-oauth-consent.md)
 - [Runner tokens](security/runner-tokens.md)
 - [executeGroovy controls](security/execute-groovy.md)
 - [Headless controllers](security/headless-controllers.md)
