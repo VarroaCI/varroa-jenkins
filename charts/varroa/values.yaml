@@ -490,7 +490,7 @@ dex:
 # to reconstruct the Dex issuer URL internally.
 # ---------------------------------------------------------------------------
 auth:
-  # -- Auth mode: "oidc", "ldap", or "local".
+  # -- Auth mode: "oidc", "ldap", or "local". The render fails for another value.
   mode: oidc
   # -- BFF URL, required when mode=local, mode=ldap, or localAccounts.enabled
   # (the issuer URL for local JWT validation).
@@ -562,8 +562,8 @@ auth:
 
   # -- OIDC provider configuration (used when mode=oidc).
   # All fields default to "" — empty means use Go-level built-in defaults
-  # for scopes, userClaim, and groupClaim. The issuer field must be set for
-  # OIDC mode to function.
+  # for scopes, userClaim, and groupClaim. With dex.enabled false, the render
+  # fails in oidc mode without the issuer.
   oidc:
     # -- OIDC issuer URL. Any RFC-compliant issuer works (Auth0, Okta, Azure AD,
     # Keycloak, Google, Dex, etc.). Example: https://dev-<tenant>.us.auth0.com/

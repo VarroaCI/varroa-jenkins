@@ -43,7 +43,7 @@ spec:
             {{- if $cookieDomain }}
             - "-oidc-cookie-domain={{ $cookieDomain }}"
             {{- end }}
-            {{- $oidcIssuer := .Values.auth.oidc.issuer | default .Values.bff.oidcIssuer | default (and .Values.dex.enabled (.Values.dex.config.issuer | default (printf "https://dex.%s" .Values.global.domain))) }}
+            {{- $oidcIssuer := include "varroa.oidcIssuer" . }}
             {{- if $oidcIssuer }}
             - "-oidc-issuer={{ $oidcIssuer }}"
             - "-oidc-client-id={{ .Values.auth.oidc.clientId | default .Values.bff.oidcClientId }}"

@@ -91,7 +91,7 @@ spec:
                   fieldPath: status.podIP
             - name: VARROA_OPERATOR_ENDPOINT
               value: {{ printf "%s.%s.svc.cluster.local:%d" (include "varroa.fullname" (dict "Release" .Release "name" "varroa-gateway")) .Release.Namespace (int .Values.gateway.service.grpcPort) | quote }}
-            {{- $oidcIssuer := .Values.auth.oidc.issuer | default .Values.bff.oidcIssuer | default (and .Values.dex.enabled (.Values.dex.config.issuer | default (printf "https://dex.%s" .Values.global.domain))) | default "" }}
+            {{- $oidcIssuer := include "varroa.oidcIssuer" . }}
             - name: VARROA_OIDC_ISSUER
               value: {{ $oidcIssuer | quote }}
             - name: VARROA_OIDC_CLIENT_ID
