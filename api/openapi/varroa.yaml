@@ -9159,6 +9159,15 @@ components:
           type: integer
         status:
           properties:
+            boundTenant:
+              description: The Tenant object that the agent belongs to. The agent
+                is not accepted when this object is gone.
+              properties:
+                name:
+                  type: string
+                uid:
+                  type: string
+              type: object
             conditions:
               items:
                 $ref: '#/components/schemas/components_schemas_Condition'

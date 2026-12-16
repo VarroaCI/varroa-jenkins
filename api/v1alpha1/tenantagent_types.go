@@ -4,6 +4,7 @@ import (
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 //go:generate go run ../../hack/gen-tenantagent-enum -file tenantagent_types.go
@@ -77,6 +78,7 @@ const (
 	TenantAgentReasonTenantNotFound    = "TenantNotFound"
 	TenantAgentReasonNamespaceNotOwned = "NamespaceNotOwned"
 	TenantAgentReasonDuplicate         = "Duplicate"
+	TenantAgentReasonTenantDeleted     = "TenantDeleted"
 )
 
 // Labels that the operator writes on each VarroaRoleBinding of a TenantAgent.
@@ -239,6 +241,12 @@ type TenantAgentStatus struct {
 	// LastSession names the most recent session.
 	// +optional
 	LastSession *TenantAgentLastSession `json:"lastSession,omitempty"`
+	// BoundTenant names the Tenant object that the agent belongs to: the first
+	// core Tenant of spec.tenantRef.name that owns the object's namespace. The
+	// status ticker writes it once and never clears it. When that object is
+	// gone, the agent is not accepted, also for a new Tenant of the same name.
+	// +optional
+	BoundTenant *TenantAgentBoundTenant `json:"boundTenant,omitempty"`
 	// SpendToday is the tokens the agent spent on the current UTC day.
 	// +optional
 	SpendToday int64 `json:"spendToday,omitempty"`
@@ -253,6 +261,12 @@ type TenantAgentLastSession struct {
 	Trigger string      `json:"trigger"`
 	State   string      `json:"state"`
 	At      metav1.Time `json:"at"`
+}
+
+// TenantAgentBoundTenant names one Tenant object by its name and its UID.
+type TenantAgentBoundTenant struct {
+	Name string    `json:"name"`
+	UID  types.UID `json:"uid"`
 }
 
 // TenantAgentList contains a list of TenantAgent objects.

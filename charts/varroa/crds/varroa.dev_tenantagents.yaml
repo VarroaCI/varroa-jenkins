@@ -211,6 +211,25 @@ spec:
               TenantAgentStatus reports the state of one Tenant agent. The operator and the
               recorder write it; the spec is the only input a person edits.
             properties:
+              boundTenant:
+                description: |-
+                  BoundTenant names the Tenant object that the agent belongs to: the first
+                  core Tenant of spec.tenantRef.name that owns the object's namespace. The
+                  status ticker writes it once and never clears it. When that object is
+                  gone, the agent is not accepted, also for a new Tenant of the same name.
+                properties:
+                  name:
+                    type: string
+                  uid:
+                    description: |-
+                      UID is a type that holds unique ID values, including UUIDs.  Because we
+                      don't ONLY use UUIDs, this is an alias to string.  Being a type captures
+                      intent and helps make sure that UIDs and names do not get conflated.
+                    type: string
+                required:
+                - name
+                - uid
+                type: object
               conditions:
                 items:
                   description: Condition contains details for one aspect of the current

@@ -8098,6 +8098,11 @@ type ComponentsSchemasTenantAgent struct {
 	Spec       ComponentsSchemasTenantAgentSpec `json:"spec"`
 	SpendToday int64                            `json:"spendToday"`
 	Status     struct {
+		// BoundTenant The Tenant object that the agent belongs to. The agent is not accepted when this object is gone.
+		BoundTenant *struct {
+			Name *string `json:"name,omitempty"`
+			Uid  *string `json:"uid,omitempty"`
+		} `json:"boundTenant,omitempty"`
 		Conditions      *[]ComponentsSchemasCondition `json:"conditions,omitempty"`
 		InstructionsSHA *string                       `json:"instructionsSHA,omitempty"`
 		LastSession     *struct {
