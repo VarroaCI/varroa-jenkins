@@ -8,6 +8,8 @@ Set `auth.mode` in Helm values.
 | `ldap` | LDAP directory | LDAP group search |
 | `local` | Varroa `User` resources | Varroa groups |
 
+The chart refuses any other `auth.mode` value. The BFF does not start without the settings of its mode. It then logs one Error line that names the missing setting.
+
 Configure authorization with [Varroa RBAC](varroa-rbac.md).
 
 ## Use direct OIDC
@@ -31,6 +33,8 @@ dex:
 
 Register the exact redirect URL with the provider. `dashboardUrl` must be an
 absolute HTTPS origin. Check the username and groups in `/api/v1/me`.
+
+Set `oidc.issuer` when `dex.enabled` is `false`. The chart refuses to render a release in `oidc` mode without an issuer.
 
 ## Map token claims to users and groups
 
@@ -324,3 +328,4 @@ OAuth access token after you approve it on the consent page. See
 | Group binding fails | Resolved claims or LDAP groups in `/api/v1/me` |
 | One replica fails callback | Shared state secret |
 | Jenkins shows "Jenkins did not accept your session" | Local accounts on the member release, cookie domain, and controller issuer |
+| The BFF pod restarts, and its log holds `invalid auth configuration` | The setting that the log line names |

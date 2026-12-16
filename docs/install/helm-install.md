@@ -40,6 +40,8 @@ ingress:
 
 Create every namespace in `managedNamespaces` before creating controllers. An empty list allows the operator and BFF to manage workloads in any namespace. Register the exact redirect URL with the identity provider and protect the values file because it contains credentials.
 
+Set `auth.oidc.issuer` when `dex.enabled` is `false`. The render fails without it, and the error names the value.
+
 See [Ingress](ingress.md) and [Authentication](../security/authentication.md) for other routing and identity modes.
 
 ## Install

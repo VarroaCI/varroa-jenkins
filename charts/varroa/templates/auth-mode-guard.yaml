@@ -1,10 +1,18 @@
 {{- /*
 auth-mode-guard.yaml
-Validates auth.bffUrl for the local and ldap modes. In these modes the BFF
-signs the dashboard sessions, and each Jenkins controller fetches their keys
-from auth.bffUrl. The operator also stops at startup without it. Renders no
-objects.
+Validates auth.mode. The value must be oidc, ldap, or local. In the local
+and ldap modes the BFF signs the dashboard sessions, and each Jenkins
+controller fetches their keys from auth.bffUrl. The operator also stops at
+startup without it. In the oidc mode a full-mode release with the BFF needs
+an OIDC issuer (varroa.oidcIssuer), because the BFF builds no
+authentication provider without one and does not start. Renders no objects.
 */}}
+{{- if not (has .Values.auth.mode (list "oidc" "ldap" "local")) }}
+{{- fail (printf "auth.mode must be \"oidc\", \"ldap\", or \"local\", got %q" (toString .Values.auth.mode)) }}
+{{- end }}
 {{- if and (or (eq .Values.auth.mode "local") (eq .Values.auth.mode "ldap")) (not .Values.auth.bffUrl) }}
 {{- fail (printf "auth.mode %q needs auth.bffUrl: the BFF issues the sessions and controllers fetch their keys from it" .Values.auth.mode) }}
+{{- end }}
+{{- if and (eq .Values.auth.mode "oidc") .Values.bff.enabled (not (include "varroa.isHive" .)) (not (include "varroa.oidcIssuer" .)) }}
+{{- fail "auth.oidc.issuer must be set while auth.mode is \"oidc\" and dex.enabled is false. Set auth.oidc.issuer to the issuer URL of the identity provider. Or set dex.enabled to true." }}
 {{- end }}

@@ -318,6 +318,17 @@ Hive-mode helper: returns "true" when .Values.mode is "hive".
 {{- define "varroa.isHive" -}}{{- if eq (.Values.mode | default "full") "hive" -}}true{{- end -}}{{- end -}}
 
 {{/*
+varroa.oidcIssuer gives the OIDC issuer that the BFF and the operator get:
+auth.oidc.issuer, else bff.oidcIssuer, else the Dex issuer when dex.enabled
+is true. It gives "" when no issuer applies. auth-mode-guard.yaml fails an
+oidc-mode render with a BFF when it gives "".
+Usage: {{ include "varroa.oidcIssuer" . }}
+*/}}
+{{- define "varroa.oidcIssuer" -}}
+{{- .Values.auth.oidc.issuer | default .Values.bff.oidcIssuer | default (and .Values.dex.enabled (.Values.dex.config.issuer | default (printf "https://dex.%s" .Values.global.domain))) | default "" -}}
+{{- end -}}
+
+{{/*
 Local issuer: true when the BFF issues sessions that Jenkins controllers
 verify. Each controller then fetches the BFF's JWKS from auth.bffUrl. The
 auth-mode and local-accounts guards make auth.bffUrl a requirement here.

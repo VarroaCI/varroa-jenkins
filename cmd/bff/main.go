@@ -37,7 +37,6 @@ import (
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
-	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
 	"golang.org/x/time/rate"
@@ -195,6 +194,13 @@ func main() {
 	}
 	if *oidcRedirectURL == "" {
 		*oidcRedirectURL = os.Getenv("VARROA_OIDC_REDIRECT_URL")
+	}
+
+	// Each /api/ route needs the authentication middleware, and the
+	// middleware needs a provider. Stop when the mode cannot build one.
+	if err := checkAuthConfig(*authMode, *oidcIssuer, *bffURL, *ldapURL, *localAccounts); err != nil {
+		logger.Error("invalid auth configuration; the BFF does not start", "authMode", *authMode, "error", err)
+		os.Exit(1)
 	}
 
 	// --- Bus connection ---
@@ -932,10 +938,6 @@ func main() {
 	scheduleVerifier := schedule.NewVerifier(signer)
 	switch *authMode {
 	case "local":
-		if *bffURL == "" {
-			logger.Error("--bff-url is required in local auth mode")
-			os.Exit(1)
-		}
 		lp := localpkg.New(signer, bffUserStore{clientsetClient, client}, localDirectory, operatorNamespace, *bffURL, *oidcClientID, 8*time.Hour, *oidcCookieDomain)
 		apiDeps.Local = lp
 		provider = lp
@@ -954,14 +956,6 @@ func main() {
 		}
 
 	case "ldap":
-		if *bffURL == "" {
-			logger.Error("--bff-url is required in ldap auth mode")
-			os.Exit(1)
-		}
-		if *ldapURL == "" {
-			logger.Error("--ldap-url is required in ldap auth mode")
-			os.Exit(1)
-		}
 		if *ldapCACertFile != "" && *ldapInsecureSkipVerify {
 			logger.Error("--ldap-ca-cert-file and --ldap-insecure-skip-verify are mutually exclusive (a CA means 'verify against this')")
 			os.Exit(1)
@@ -1017,61 +1011,50 @@ func main() {
 			})
 		}
 
-	default: // oidc
-		if *oidcIssuer != "" {
-			stateSecretStr := os.Getenv("OIDC_STATE_SECRET")
-			if len(stateSecretStr) < 32 {
-				logger.Error("OIDC_STATE_SECRET must be at least 32 bytes in OIDC mode", "length", len(stateSecretStr))
-				os.Exit(1)
-			}
-			apiDeps.OIDCStateSecret = []byte(stateSecretStr)
-
-			validator, err := auth.NewValidator(context.Background(), *oidcIssuer, *oidcClientID, *oidcClientSecret, *oidcRedirectURL, *oidcScopes)
-			if err != nil {
-				logger.Error("failed to create OIDC validator", "error", err)
-				os.Exit(1)
-			}
-			validator.SetCookieDomain(*oidcCookieDomain)
-			validator.SetClaimNames(userClaims, groupClaims)
-			provider = validator
-
-			logger.Info("OIDC auth enabled", "issuer", *oidcIssuer, "endSessionSupported", validator.EndSessionEndpoint() != "")
-
-			if *localAccounts {
-				if *bffURL == "" {
-					logger.Error("--bff-url is required with --local-accounts")
-					os.Exit(1)
-				}
-				lp := localpkg.New(signer, bffUserStore{clientsetClient, client}, localDirectory, operatorNamespace, *bffURL, *oidcClientID, 8*time.Hour, *oidcCookieDomain)
-				lp.SetBesideOIDC(true)
-				apiDeps.Local = lp
-				provider = auth.NewMultiProvider(validator, lp, *bffURL)
-				logger.Info("local accounts enabled beside OIDC", "localIssuer", *bffURL, "kid", signer.KID())
-
-				// Controllers fetch the local issuer keys from these endpoints.
-				if cfg, jwks, ok2 := lp.Discovery(); ok2 {
-					mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
-						w.Header().Set("Content-Type", "application/json")
-						w.Write(cfg)
-					})
-					mux.HandleFunc("/.well-known/jwks.json", func(w http.ResponseWriter, _ *http.Request) {
-						w.Header().Set("Content-Type", "application/json")
-						w.Write(jwks)
-					})
-				}
-			}
-		} else if *localAccounts {
-			logger.Error("--local-accounts needs an OIDC issuer")
+	case "oidc":
+		stateSecretStr := os.Getenv("OIDC_STATE_SECRET")
+		if len(stateSecretStr) < 32 {
+			logger.Error("OIDC_STATE_SECRET must be at least 32 bytes in OIDC mode", "length", len(stateSecretStr))
 			os.Exit(1)
+		}
+		apiDeps.OIDCStateSecret = []byte(stateSecretStr)
+
+		validator, err := auth.NewValidator(context.Background(), *oidcIssuer, *oidcClientID, *oidcClientSecret, *oidcRedirectURL, *oidcScopes)
+		if err != nil {
+			logger.Error("failed to create OIDC validator", "error", err)
+			os.Exit(1)
+		}
+		validator.SetCookieDomain(*oidcCookieDomain)
+		validator.SetClaimNames(userClaims, groupClaims)
+		provider = validator
+
+		logger.Info("OIDC auth enabled", "issuer", *oidcIssuer, "endSessionSupported", validator.EndSessionEndpoint() != "")
+
+		if *localAccounts {
+			lp := localpkg.New(signer, bffUserStore{clientsetClient, client}, localDirectory, operatorNamespace, *bffURL, *oidcClientID, 8*time.Hour, *oidcCookieDomain)
+			lp.SetBesideOIDC(true)
+			apiDeps.Local = lp
+			provider = auth.NewMultiProvider(validator, lp, *bffURL)
+			logger.Info("local accounts enabled beside OIDC", "localIssuer", *bffURL, "kid", signer.KID())
+
+			// Controllers fetch the local issuer keys from these endpoints.
+			if cfg, jwks, ok2 := lp.Discovery(); ok2 {
+				mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					w.Write(cfg)
+				})
+				mux.HandleFunc("/.well-known/jwks.json", func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					w.Write(jwks)
+				})
+			}
 		}
 	}
 
 	apiDeps.Auth = provider
 
 	// --- MCP OAuth ---
-	// The server is built only when OAuth is effective. A BFF with no
-	// authentication provider runs every route with no middleware, so OAuth
-	// stays off there too.
+	// The server is built only when OAuth is effective and a provider exists.
 	oauthCfg, err := oauthserver.LoadConfig()
 	if err != nil {
 		logger.Error("invalid MCP OAuth configuration", "error", err)
@@ -1180,20 +1163,10 @@ func main() {
 	// wins over the /api/v1/ subtree in any order of registration. The scope
 	// gate refuses a write tool call of a read-only OAuth grant.
 	mux.Handle("/api/v1/mcp", mcp.ScopeGate(mcpSrv, authCfg.ResourceMetadataURL, mcp.HTTPHandler(mcpSrv)))
-	var authHandler http.Handler
-	if !telemetryDisabled {
-		otelHandler := otelhttp.NewHandler(mux, "varroa-bff")
-		if provider != nil {
-			authHandler = auth.AuthMiddlewareWith(authCfg, otelHandler, logger)
-		} else {
-			authHandler = otelHandler
-		}
-	} else {
-		if provider != nil {
-			authHandler = auth.AuthMiddlewareWith(authCfg, mux, logger)
-		} else {
-			authHandler = mux
-		}
+	authHandler, err := apiHandler(mux, authCfg, !telemetryDisabled, logger)
+	if err != nil {
+		logger.Error("the BFF does not start", "authMode", *authMode, "error", err)
+		os.Exit(1)
 	}
 
 	// The Origin guard of /api/v1/mcp runs before authentication, also with
