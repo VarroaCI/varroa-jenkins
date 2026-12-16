@@ -4315,6 +4315,10 @@ func (in *TenantAgentStatus) DeepCopyInto(out *TenantAgentStatus) {
 		in.LastSession.At.DeepCopyInto(&v.At)
 		out.LastSession = &v
 	}
+	if in.BoundTenant != nil {
+		v := *in.BoundTenant
+		out.BoundTenant = &v
+	}
 }
 
 // DeepCopy creates a new TenantAgentStatus, copied from the receiver.
@@ -4438,6 +4442,21 @@ func (in *TenantAgentLastSession) DeepCopy() *TenantAgentLastSession {
 		return nil
 	}
 	out := new(TenantAgentLastSession)
+	in.DeepCopyInto(out)
+	return out
+}
+
+// DeepCopyInto copies the receiver into out. in must be non-nil.
+func (in *TenantAgentBoundTenant) DeepCopyInto(out *TenantAgentBoundTenant) {
+	*out = *in
+}
+
+// DeepCopy creates a new TenantAgentBoundTenant, copied from the receiver.
+func (in *TenantAgentBoundTenant) DeepCopy() *TenantAgentBoundTenant {
+	if in == nil {
+		return nil
+	}
+	out := new(TenantAgentBoundTenant)
 	in.DeepCopyInto(out)
 	return out
 }

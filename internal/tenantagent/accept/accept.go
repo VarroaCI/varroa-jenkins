@@ -35,6 +35,7 @@ const (
 const (
 	ReasonNamespaceNotOwned = v1alpha1.TenantAgentReasonNamespaceNotOwned
 	ReasonDuplicate         = v1alpha1.TenantAgentReasonDuplicate
+	ReasonTenantDeleted     = v1alpha1.TenantAgentReasonTenantDeleted
 )
 
 // Input is the state that Decide reads.
@@ -57,13 +58,19 @@ type Verdict struct {
 }
 
 // Decide returns a verdict for every object in in. Decide ignores
-// spec.enabled. A disabled object stays accepted, so its binding stays.
+// spec.enabled. A disabled object stays accepted, so its binding stays. An
+// object whose bound Tenant object is gone reads TenantDeleted, and it does not
+// compete with the other objects of its Tenant.
 func Decide(in Input) map[types.NamespacedName]Verdict {
 	out := make(map[types.NamespacedName]Verdict, len(in.TenantAgents))
 	candidates := map[string][]*v1alpha1.TenantAgent{}
 	for i := range in.TenantAgents {
 		ta := &in.TenantAgents[i]
 		key := types.NamespacedName{Namespace: ta.Namespace, Name: ta.Name}
+		if !boundToPresent(in, ta) {
+			out[key] = Verdict{Reason: ReasonTenantDeleted}
+			continue
+		}
 		if !owns(in, ta) {
 			out[key] = Verdict{Reason: ReasonNamespaceNotOwned}
 			continue
@@ -91,6 +98,34 @@ func owns(in Input, ta *v1alpha1.TenantAgent) bool {
 		return slices.Contains(tenant.Spec.Namespaces, ta.Namespace)
 	}
 	return ta.Namespace == in.ReleaseNamespace
+}
+
+// boundToPresent reports whether the Tenant object that ta belongs to is the
+// present core Tenant of that name. An object that has no bound Tenant for its
+// spec name passes, because no Tenant object has bound it yet.
+func boundToPresent(in Input, ta *v1alpha1.TenantAgent) bool {
+	b := ta.Status.BoundTenant
+	if b == nil || b.UID == "" || b.Name != ta.Spec.TenantRef.Name {
+		return true
+	}
+	tenant := in.Tenants[b.Name]
+	return tenant != nil && tenant.UID == b.UID
+}
+
+// BoundTenant returns the Tenant object that ta belongs to. A bound Tenant of
+// the spec name stays. Otherwise the core Tenant of the spec name binds the
+// object when it owns the object's namespace. With no such Tenant the stored
+// value stays, so a status write never clears it. The result is a copy.
+func BoundTenant(in Input, ta *v1alpha1.TenantAgent) *v1alpha1.TenantAgentBoundTenant {
+	name := ta.Spec.TenantRef.Name
+	prev := ta.Status.BoundTenant
+	if prev != nil && prev.Name == name && prev.UID != "" {
+		return prev.DeepCopy()
+	}
+	if tenant := in.Tenants[name]; tenant != nil && tenant.UID != "" && slices.Contains(tenant.Spec.Namespaces, ta.Namespace) {
+		return &v1alpha1.TenantAgentBoundTenant{Name: name, UID: tenant.UID}
+	}
+	return prev.DeepCopy()
 }
 
 // byAge orders objects oldest first. A tie goes to the lower namespace/name.

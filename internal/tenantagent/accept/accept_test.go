@@ -26,12 +26,21 @@ func key(ns, name string) types.NamespacedName {
 	return types.NamespacedName{Namespace: ns, Name: name}
 }
 
+// stamped returns ta with its bound Tenant object set.
+func stamped(ta v1alpha1.TenantAgent, tenant string, uid types.UID) v1alpha1.TenantAgent {
+	ta.Status.BoundTenant = &v1alpha1.TenantAgentBoundTenant{Name: tenant, UID: uid}
+	return ta
+}
+
 func TestDecide(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	t1 := t0.Add(time.Hour)
 	tenants := map[string]*v1alpha1.Tenant{
 		"team-a": {Spec: v1alpha1.TenantSpec{Namespaces: []string{"team-a-ns"}}},
 		"team-b": {Spec: v1alpha1.TenantSpec{Namespaces: []string{"team-b-ns"}}},
+	}
+	tenantsNew := map[string]*v1alpha1.Tenant{
+		"team-a": {ObjectMeta: metav1.ObjectMeta{Name: "team-a", UID: "tenant-new"}, Spec: v1alpha1.TenantSpec{Namespaces: []string{"team-a-ns"}}},
 	}
 	cases := []struct {
 		name    string
@@ -98,6 +107,42 @@ func TestDecide(t *testing.T) {
 				key("team-b-ns", "b"): {Accepted: true},
 			},
 		},
+		{
+			name:    "bound to the present Tenant object accepted",
+			in:      []v1alpha1.TenantAgent{stamped(agent("team-a-ns", "a", "team-a", t0), "team-a", "tenant-new")},
+			tenants: tenantsNew,
+			want:    map[types.NamespacedName]Verdict{key("team-a-ns", "a"): {Accepted: true}},
+		},
+		{
+			name:    "bound to a deleted Tenant object refused under a new object of the name",
+			in:      []v1alpha1.TenantAgent{stamped(agent("team-a-ns", "a", "team-a", t0), "team-a", "tenant-old")},
+			tenants: tenantsNew,
+			want:    map[types.NamespacedName]Verdict{key("team-a-ns", "a"): {Reason: ReasonTenantDeleted}},
+		},
+		{
+			name:    "bound Tenant absent refused, also in the release namespace",
+			in:      []v1alpha1.TenantAgent{stamped(agent(release, "a", "team-x", t0), "team-x", "tenant-old")},
+			tenants: tenants,
+			want:    map[types.NamespacedName]Verdict{key(release, "a"): {Reason: ReasonTenantDeleted}},
+		},
+		{
+			name:    "a bound Tenant of another name does not apply",
+			in:      []v1alpha1.TenantAgent{stamped(agent("team-a-ns", "a", "team-a", t0), "other", "tenant-other")},
+			tenants: tenantsNew,
+			want:    map[types.NamespacedName]Verdict{key("team-a-ns", "a"): {Accepted: true}},
+		},
+		{
+			name: "the refused old object leaves the new object accepted",
+			in: []v1alpha1.TenantAgent{
+				stamped(agent("team-a-ns", "old", "team-a", t0), "team-a", "tenant-old"),
+				agent("team-a-ns", "new", "team-a", t1),
+			},
+			tenants: tenantsNew,
+			want: map[types.NamespacedName]Verdict{
+				key("team-a-ns", "old"): {Reason: ReasonTenantDeleted},
+				key("team-a-ns", "new"): {Accepted: true},
+			},
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -107,6 +152,52 @@ func TestDecide(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBoundTenant(t *testing.T) {
+	base := agent("team-a-ns", "a", "team-a", time.Time{})
+	owning := func(uid types.UID) *v1alpha1.Tenant {
+		return &v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: "team-a", UID: uid},
+			Spec: v1alpha1.TenantSpec{Namespaces: []string{"team-a-ns"}}}
+	}
+	cases := []struct {
+		name   string
+		ta     v1alpha1.TenantAgent
+		tenant *v1alpha1.Tenant
+		want   *v1alpha1.TenantAgentBoundTenant
+	}{
+		{"no stamp, owning Tenant", base, owning("tenant-new"), &v1alpha1.TenantAgentBoundTenant{Name: "team-a", UID: "tenant-new"}},
+		{"no stamp, no Tenant", base, nil, nil},
+		{"no stamp, Tenant that does not own the namespace", base, &v1alpha1.Tenant{
+			ObjectMeta: metav1.ObjectMeta{Name: "team-a", UID: "tenant-new"},
+			Spec:       v1alpha1.TenantSpec{Namespaces: []string{"other-ns"}}}, nil},
+		{"no stamp, owning Tenant with an empty UID", base, owning(""), nil},
+		{"stamp kept while the Tenant is the same name", stamped(base, "team-a", "tenant-old"), owning("tenant-new"),
+			&v1alpha1.TenantAgentBoundTenant{Name: "team-a", UID: "tenant-old"}},
+		{"stamp of another name is replaced", stamped(base, "other", "tenant-other"), owning("tenant-new"),
+			&v1alpha1.TenantAgentBoundTenant{Name: "team-a", UID: "tenant-new"}},
+		{"stamp of another name kept with no Tenant", stamped(base, "other", "tenant-other"), nil,
+			&v1alpha1.TenantAgentBoundTenant{Name: "other", UID: "tenant-other"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			in := Input{Tenants: map[string]*v1alpha1.Tenant{}, ReleaseNamespace: release}
+			if c.tenant != nil {
+				in.Tenants["team-a"] = c.tenant
+			}
+			if got := BoundTenant(in, &c.ta); !reflect.DeepEqual(got, c.want) {
+				t.Fatalf("BoundTenant() = %v, want %v", got, c.want)
+			}
+		})
+	}
+	t.Run("the result is a copy", func(t *testing.T) {
+		ta := stamped(base, "team-a", "tenant-old")
+		got := BoundTenant(Input{}, &ta)
+		got.UID = "changed"
+		if ta.Status.BoundTenant.UID != "tenant-old" {
+			t.Fatal("changing the result changed the object")
+		}
+	})
 }
 
 func TestPrincipal(t *testing.T) {

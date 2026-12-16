@@ -15,6 +15,13 @@ A Tenant agent is a `TenantAgent` object in a namespace that the Tenant owns or 
 release namespace. The acceptance rule selects one object for each Tenant. A
 second object for the same Tenant answers `Duplicate` and does not run.
 
+A Tenant agent belongs to one `Tenant` object. The first `Tenant` of its name
+that owns its namespace binds it, and `status.boundTenant` records the name and
+the UID of that object. When an operator deletes that `Tenant`, the agent stops
+and reads `Paused` with the reason `TenantDeleted`. A new `Tenant` of the same
+name does not get the agent. To give the agent to the new `Tenant`, delete the
+`TenantAgent` and create it again. The new object needs a new allowlist grant.
+
 | Field | Meaning |
 |---|---|
 | `spec.tenantRef.name` | The pipelines Tenant that the agent serves. |
@@ -211,7 +218,7 @@ A tenant reader sees each tool result of a session. An admin who is not a tenant
 reader sees the tool calls, but not their results. The API marks each such
 result as withheld.
 
-When a new `Tenant` gets the name of a deleted one, its readers and writers see no session of the deleted object. See [Use a tenant name again](../security/varroa-rbac.md#use-a-tenant-name-again). The day spend and the day limit still count the sessions of the deleted object until the end of that UTC day.
+When a new `Tenant` gets the name of a deleted one, its readers and writers see no session of the deleted object. A Tenant agent of the deleted object does not act for the new `Tenant`. See [Use a tenant name again](../security/varroa-rbac.md#use-a-tenant-name-again). The day spend and the day limit still count the sessions of the deleted object until the end of that UTC day.
 
 ## Member clusters
 
@@ -222,6 +229,11 @@ carries that cluster.
 On the core cluster, the instructions read and the `open_issue` tool answer
 `no_matching_credential` for a member-placed Tenant. The core operator holds no
 Tenant object for that Tenant, so it cannot choose a credential. Sessions still start.
+
+A member-placed `Tenant` has no object on the core cluster, so its agent binds
+to no `Tenant` object. If a member deletes that `Tenant` and creates a new one
+of the same name, the agent serves the new `Tenant`. Delete the `TenantAgent`
+when you delete its `Tenant`.
 
 ## Troubleshooting by condition
 
@@ -243,6 +255,7 @@ Read the conditions in the Settings tab or on `/agents`.
 | `Paused` | `Disabled` | Set `spec.enabled` to `true`. |
 | `Paused` | `KillSwitch` | An administrator turns the kill switch off. |
 | `Paused` | `BudgetDay` | Wait for the next UTC day, or raise the day limit. |
+| `Paused` | `TenantDeleted` | Delete the `TenantAgent` and create it again. Then grant the allowlist again. |
 | `Paused` | `TenantNotFound` | Create the Tenant, or fix `spec.tenantRef.name`. |
 | `Paused` | `NamespaceNotOwned` | Move the object to a namespace that the Tenant owns. |
 | `Paused` | `Duplicate` | Delete the other object for the Tenant. |

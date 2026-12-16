@@ -35,6 +35,8 @@ type Source interface {
 	List() []v1alpha1.TenantAgent
 	AcceptInput() accept.Input
 	CatalogSource(ns, name string) (*v1alpha1.CatalogSource, bool)
+	// Synced reports whether the cache has listed every resource once.
+	Synced() bool
 }
 
 // Writer patches the status of one TenantAgent.
@@ -87,6 +89,11 @@ func (t *Ticker) Tick(ctx context.Context) error {
 	if t.attempts == nil {
 		t.attempts = map[types.UID]attempt{}
 	}
+	// A partial cache can lack a Tenant that exists, and then a bound object
+	// reads TenantDeleted. The ticker writes nothing until the cache has synced.
+	if !t.Src.Synced() {
+		return nil
+	}
 	now := t.Now()
 	settings, err := t.Settings(ctx)
 	if err != nil {
@@ -127,7 +134,8 @@ func (t *Ticker) Tick(ctx context.Context) error {
 // statusOf computes the full status of one TenantAgent.
 func (t *Ticker) statusOf(ctx context.Context, ta *v1alpha1.TenantAgent, v accept.Verdict, in accept.Input,
 	settings agent.Settings, now time.Time) (v1alpha1.TenantAgentStatus, error) {
-	st := v1alpha1.TenantAgentStatus{ObservedGeneration: ta.Generation, InstructionsSHA: ta.Status.InstructionsSHA}
+	st := v1alpha1.TenantAgentStatus{ObservedGeneration: ta.Generation, InstructionsSHA: ta.Status.InstructionsSHA,
+		BoundTenant: accept.BoundTenant(in, ta)}
 	var conds []metav1.Condition
 
 	snap := t.Live.Load()
@@ -232,10 +240,14 @@ func unattendedOf(ta *v1alpha1.TenantAgent, settings agent.Settings, now time.Ti
 }
 
 // pausedReason returns the first reason that holds the TenantAgent paused, in
-// the order of the design: Duplicate, NamespaceNotOwned, TenantNotFound,
-// Disabled, KillSwitch, BudgetDay. It returns reasonActive when none holds.
+// the order of the design: TenantDeleted, Duplicate, NamespaceNotOwned,
+// TenantNotFound, Disabled, KillSwitch, BudgetDay. It returns reasonActive when
+// none holds.
 func (t *Ticker) pausedReason(ta *v1alpha1.TenantAgent, v accept.Verdict, in accept.Input,
 	settings agent.Settings, spendToday int64, snap *assistantconfig.Snapshot) (string, string) {
+	if !v.Accepted && v.Reason == accept.ReasonTenantDeleted {
+		return v1alpha1.TenantAgentReasonTenantDeleted, "the tenant object that this agent belongs to is deleted"
+	}
 	if !v.Accepted && v.Reason == accept.ReasonDuplicate {
 		return v1alpha1.TenantAgentReasonDuplicate, "another TenantAgent holds this tenant"
 	}
@@ -311,6 +323,9 @@ func sameStatus(a, b v1alpha1.TenantAgentStatus) bool {
 			return false
 		}
 	}
+	if !sameBound(a.BoundTenant, b.BoundTenant) {
+		return false
+	}
 	switch {
 	case a.LastSession == nil && b.LastSession == nil:
 		return true
@@ -318,6 +333,14 @@ func sameStatus(a, b v1alpha1.TenantAgentStatus) bool {
 		return false
 	}
 	return *a.LastSession == *b.LastSession
+}
+
+// sameBound reports whether two bound Tenant values name the same object.
+func sameBound(a, b *v1alpha1.TenantAgentBoundTenant) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 func nsName(ta *v1alpha1.TenantAgent) types.NamespacedName {

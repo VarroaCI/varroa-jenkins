@@ -421,6 +421,13 @@ func (d *runnerDeps) runSession(ctx context.Context, writer agentstore.Store, se
 		endFailed(ctx, writer, sess)
 		return
 	}
+	// A session runs only for an accepted object. A refused object, such as one
+	// whose Tenant object is deleted, ends its session before any provider call.
+	if v := accept.Decide(d.objs.AcceptInput())[types.NamespacedName{Namespace: ta.Namespace, Name: ta.Name}]; !v.Accepted {
+		d.logger.Warn("tenant agent session object is not accepted", "session", sess.ID.String(), "reason", v.Reason)
+		endFailed(ctx, writer, sess)
+		return
+	}
 	snap := d.live.Load()
 	if snap.Err != nil {
 		// The assistant configuration did not load, so no session can run.

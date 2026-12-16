@@ -226,3 +226,46 @@ func TestTickPrunesOnlyOwnedBindings(t *testing.T) {
 		})
 	}
 }
+
+// TestTickPrunesTheAgentOfADeletedTenantObject proves that an agent bound to a
+// deleted Tenant object loses its binding, and that a new agent of the same
+// Tenant name gets one.
+func TestTickPrunesTheAgentOfADeletedTenantObject(t *testing.T) {
+	f := crdstore.NewFake()
+	ctx := context.Background()
+	old := tenantAgent("ns-a", "agent-old", "team-a")
+	old.Status.BoundTenant = &v1alpha1.TenantAgentBoundTenant{Name: "team-a", UID: "tenant-a"}
+	crdstore.MustSeed(f,
+		&v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: "team-a", UID: "tenant-a"}, Spec: v1alpha1.TenantSpec{Namespaces: []string{"ns-a"}}},
+		old,
+	)
+	r := newReconciler(f)
+	if err := r.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(bindings(t, f)); n != 1 {
+		t.Fatalf("bindings before the replacement = %d, want 1", n)
+	}
+
+	if err := crdstore.Delete[v1alpha1.Tenant](ctx, f, "team-a", ""); err != nil {
+		t.Fatal(err)
+	}
+	crdstore.MustSeed(f,
+		&v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: "team-a", UID: "tenant-b"}, Spec: v1alpha1.TenantSpec{Namespaces: []string{"ns-a"}}},
+	)
+	if err := r.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(bindings(t, f)); n != 0 {
+		t.Fatalf("bindings after the replacement = %d, want 0", n)
+	}
+
+	crdstore.MustSeed(f, tenantAgent("ns-a", "agent-new", "team-a"))
+	if err := r.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := bindings(t, f)
+	if len(got) != 1 || got[0].Name != v1alpha1.TenantAgentBindingName("ns-a", "agent-new") {
+		t.Fatalf("bindings for the new agent = %d, want exactly agent-new", len(got))
+	}
+}

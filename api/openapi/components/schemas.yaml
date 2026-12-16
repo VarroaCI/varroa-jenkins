@@ -8338,6 +8338,12 @@ TenantAgent:
             trigger: {type: string}
             state: {type: string}
             at: {type: string, format: date-time}
+        boundTenant:
+          type: object
+          description: The Tenant object that the agent belongs to. The agent is not accepted when this object is gone.
+          properties:
+            name: {type: string}
+            uid: {type: string}
         spendToday: {type: integer, format: int64}
         observedGeneration: {type: integer, format: int64}
     accepted: {type: boolean}

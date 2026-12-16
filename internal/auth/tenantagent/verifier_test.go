@@ -249,3 +249,22 @@ func TestNewVerifierRejectsMissingKey(t *testing.T) {
 		t.Fatalf("NewVerifier on a missing key = %v", err)
 	}
 }
+
+// TestVerify_RefusesAnObjectOfADeletedTenant proves that a token of an object
+// bound to a deleted Tenant is refused, and that the same object is accepted
+// once it is bound to the present Tenant.
+func TestVerify_RefusesAnObjectOfADeletedTenant(t *testing.T) {
+	objs := baseObjects()
+	objs.tenant.UID = "tenant-new"
+	objs.ta.Status.BoundTenant = &v1alpha1.TenantAgentBoundTenant{Name: "team-a", UID: "tenant-old"}
+	v := newTestVerifier(t, objs, sessionsOK(testPrin))
+	r := httptest.NewRequest("POST", "/api/v1/mcp", nil)
+	_, _, matched, err := v.Verify(r, build(t, testKey, goodHeader(), goodPayload()))
+	if !matched || err == nil || !strings.Contains(err.Error(), accept.ReasonTenantDeleted) {
+		t.Fatalf("matched %v, err %v; want a TenantDeleted refusal", matched, err)
+	}
+	objs.ta.Status.BoundTenant.UID = "tenant-new"
+	if _, _, _, err := v.Verify(r, build(t, testKey, goodHeader(), goodPayload())); err != nil {
+		t.Fatalf("an object bound to the present Tenant is refused: %v", err)
+	}
+}

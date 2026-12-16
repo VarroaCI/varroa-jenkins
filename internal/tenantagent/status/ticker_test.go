@@ -2,12 +2,14 @@ package status
 
 import (
 	"context"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
 
 	coordinationv1 "k8s.io/api/coordination/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
@@ -24,12 +26,15 @@ var testNow = time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC)
 // fakeSource is the cache view: one TenantAgent, one CatalogSource, and the
 // Tenants that exist in the core.
 type fakeSource struct {
-	ta      v1alpha1.TenantAgent
-	cs      *v1alpha1.CatalogSource
-	tenants map[string]*v1alpha1.Tenant
+	ta       v1alpha1.TenantAgent
+	cs       *v1alpha1.CatalogSource
+	tenants  map[string]*v1alpha1.Tenant
+	unsynced bool
 }
 
 func (f *fakeSource) List() []v1alpha1.TenantAgent { return []v1alpha1.TenantAgent{f.ta} }
+
+func (f *fakeSource) Synced() bool { return !f.unsynced }
 
 func (f *fakeSource) AcceptInput() accept.Input {
 	return accept.Input{TenantAgents: f.List(), Tenants: f.tenants, ReleaseNamespace: "team-a"}
@@ -177,6 +182,7 @@ func TestConditions_Reasons(t *testing.T) {
 		spend  int64
 		reason string
 	}{
+		{"tenant deleted", nil, accept.Verdict{Reason: accept.ReasonTenantDeleted}, 0, v1alpha1.TenantAgentReasonTenantDeleted},
 		{"duplicate", nil, accept.Verdict{Reason: accept.ReasonDuplicate}, 0, v1alpha1.TenantAgentReasonDuplicate},
 		{"namespace not owned", nil, accept.Verdict{Reason: accept.ReasonNamespaceNotOwned}, 0, v1alpha1.TenantAgentReasonNamespaceNotOwned},
 		{"tenant not found", func(_ *v1alpha1.TenantAgent, in *accept.Input, _ *agent.Settings) {
@@ -353,5 +359,112 @@ func TestTicker_LastSessionNamesTheObjectUID(t *testing.T) {
 	if rec.principal != "agent:team-a/obj/triage" || rec.agentUID != "uid-triage" {
 		t.Fatalf("LastSession read principal %q uid %q, want agent:team-a/obj/triage and uid-triage",
 			rec.principal, rec.agentUID)
+	}
+}
+
+// pausedOf returns the reason of the Paused condition, or "".
+func pausedOf(st v1alpha1.TenantAgentStatus) string {
+	if c := findCondition(st.Conditions, v1alpha1.TenantAgentCondPaused); c != nil {
+		return c.Reason
+	}
+	return ""
+}
+
+// owningTenant returns a core Tenant that owns the namespace of baseTA.
+func owningTenant(name string, uid types.UID) *v1alpha1.Tenant {
+	return &v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: name, UID: uid}, Spec: v1alpha1.TenantSpec{Namespaces: []string{"team-a"}}}
+}
+
+// TestTicker_WritesNothingBeforeSync proves that an unsynced cache writes no status.
+func TestTicker_WritesNothingBeforeSync(t *testing.T) {
+	now := testNow
+	src := baseSource()
+	src.unsynced = true
+	out := &fakeWriter{src: src}
+	tk := baseTicker(src, &fakeRelay{}, out, &now)
+	if err := tk.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if out.count() != 0 {
+		t.Fatalf("an unsynced cache wrote %d statuses", out.count())
+	}
+	src.unsynced = false
+	if err := tk.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if out.count() != 1 {
+		t.Fatalf("a synced cache wrote %d statuses, want 1", out.count())
+	}
+}
+
+// TestTicker_BindsAndRefusesAReplacedTenant proves that the ticker binds an
+// agent to its Tenant object, and refuses it when that object is replaced.
+func TestTicker_BindsAndRefusesAReplacedTenant(t *testing.T) {
+	now := testNow
+	src := baseSource()
+	src.tenants = map[string]*v1alpha1.Tenant{"obj": owningTenant("obj", "tenant-a")}
+	out := &fakeWriter{src: src}
+	relay := &fakeRelay{reply: forgeapi.ReadReply{Status: forgeapi.Status{OK: true}}}
+	tk := baseTicker(src, relay, out, &now)
+
+	if err := tk.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if want := (&v1alpha1.TenantAgentBoundTenant{Name: "obj", UID: "tenant-a"}); !reflect.DeepEqual(src.ta.Status.BoundTenant, want) {
+		t.Fatalf("bound tenant = %v, want %v", src.ta.Status.BoundTenant, want)
+	}
+	if got := pausedOf(src.ta.Status); got != reasonActive {
+		t.Fatalf("paused = %s, want %s", got, reasonActive)
+	}
+
+	before := out.count()
+	if err := tk.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if out.count() != before {
+		t.Fatal("a pass with a carried bound tenant wrote again")
+	}
+
+	src.tenants["obj"] = owningTenant("obj", "tenant-b")
+	if err := tk.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if want := (&v1alpha1.TenantAgentBoundTenant{Name: "obj", UID: "tenant-a"}); !reflect.DeepEqual(src.ta.Status.BoundTenant, want) {
+		t.Fatalf("after replacement, bound tenant = %v, want %v", src.ta.Status.BoundTenant, want)
+	}
+	if got := pausedOf(src.ta.Status); got != v1alpha1.TenantAgentReasonTenantDeleted {
+		t.Fatalf("after replacement, paused = %s, want TenantDeleted", got)
+	}
+
+	delete(src.tenants, "obj")
+	if err := tk.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if want := (&v1alpha1.TenantAgentBoundTenant{Name: "obj", UID: "tenant-a"}); !reflect.DeepEqual(src.ta.Status.BoundTenant, want) {
+		t.Fatalf("after deletion, bound tenant = %v, want %v", src.ta.Status.BoundTenant, want)
+	}
+	if got := pausedOf(src.ta.Status); got != v1alpha1.TenantAgentReasonTenantDeleted {
+		t.Fatalf("after deletion, paused = %s, want TenantDeleted", got)
+	}
+}
+
+// TestTicker_TenantRefEditBindsTheNewTenant proves that a spec edit of the
+// tenant name binds the object to the Tenant of the new name.
+func TestTicker_TenantRefEditBindsTheNewTenant(t *testing.T) {
+	now := testNow
+	src := baseSource()
+	src.ta.Status.BoundTenant = &v1alpha1.TenantAgentBoundTenant{Name: "obj", UID: "tenant-a"}
+	src.ta.Spec.TenantRef.Name = "other"
+	src.tenants = map[string]*v1alpha1.Tenant{"other": owningTenant("other", "tenant-c")}
+	out := &fakeWriter{src: src}
+	tk := baseTicker(src, &fakeRelay{reply: forgeapi.ReadReply{Status: forgeapi.Status{OK: true}}}, out, &now)
+	if err := tk.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if want := (&v1alpha1.TenantAgentBoundTenant{Name: "other", UID: "tenant-c"}); !reflect.DeepEqual(src.ta.Status.BoundTenant, want) {
+		t.Fatalf("bound tenant = %v, want %v", src.ta.Status.BoundTenant, want)
+	}
+	if got := pausedOf(src.ta.Status); got != reasonActive {
+		t.Fatalf("paused = %s, want %s", got, reasonActive)
 	}
 }

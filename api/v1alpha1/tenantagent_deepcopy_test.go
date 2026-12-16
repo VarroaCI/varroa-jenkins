@@ -35,6 +35,7 @@ func fullTenantAgent() *TenantAgent {
 			Conditions:         []metav1.Condition{{Type: "Paused", Status: metav1.ConditionFalse, Reason: "Resolved"}},
 			InstructionsSHA:    "abc",
 			LastSession:        &TenantAgentLastSession{ID: "s1", Trigger: "manual", State: "done", At: metav1.NewTime(time.Unix(1700000000, 0))},
+			BoundTenant:        &TenantAgentBoundTenant{Name: "team-a", UID: "tenant-uid"},
 			SpendToday:         7,
 			ObservedGeneration: 2,
 		},
@@ -58,6 +59,7 @@ func TestTenantAgentDeepCopy(t *testing.T) {
 		*cp.Spec.Budgets.Session = 1
 		cp.Status.Conditions[0].Reason = "changed"
 		cp.Status.LastSession.ID = "changed"
+		cp.Status.BoundTenant.UID = "changed"
 		cp.Labels["k"] = "changed"
 		if !reflect.DeepEqual(src, fullTenantAgent()) {
 			t.Fatal("mutating the copy changed the source")
@@ -95,8 +97,27 @@ func TestTenantAgentDeepCopy(t *testing.T) {
 			t.Fatal("copy differs from source")
 		}
 		cp.LastSession.State = "changed"
+		cp.BoundTenant.UID = "changed"
 		if src.LastSession.State != "done" {
 			t.Fatal("mutating the copy changed the source")
+		}
+		if src.BoundTenant.UID != "tenant-uid" {
+			t.Fatal("mutating the copy changed the bound tenant of the source")
+		}
+	})
+	t.Run("TenantAgentBoundTenant", func(t *testing.T) {
+		src := fullTenantAgent().Status.BoundTenant
+		cp := src.DeepCopy()
+		if !reflect.DeepEqual(src, cp) {
+			t.Fatal("copy differs from source")
+		}
+		cp.Name = "changed"
+		if src.Name != "team-a" {
+			t.Fatal("mutating the copy changed the source")
+		}
+		var nilBound *TenantAgentBoundTenant
+		if nilBound.DeepCopy() != nil {
+			t.Fatal("a nil bound tenant must copy to nil")
 		}
 	})
 	t.Run("TenantAgentInstructions", func(t *testing.T) {

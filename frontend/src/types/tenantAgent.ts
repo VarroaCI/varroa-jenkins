@@ -38,6 +38,7 @@ export interface TenantAgent {
     conditions?: TenantAgentCondition[];
     instructionsSHA?: string;
     lastSession?: { id: string; trigger: string; state: string; at: string };
+    boundTenant?: { name: string; uid: string };
     spendToday?: number;
     observedGeneration?: number;
   };
