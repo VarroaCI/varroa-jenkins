@@ -57,6 +57,7 @@ func TestNormalizeReturn(t *testing.T) {
 		{"/job/x?from=https://a/b", "/job/x?from=https://a/b"},
 		{"/a?b=/./c", "/a?b=/./c"},
 		{"/?a=b", "/?a=b"},
+		{"/cli-auth?port=49152&state=AbC_-09xyz&name=varroactl%40box", "/cli-auth?port=49152&state=AbC_-09xyz&name=varroactl%40box"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.input, func(t *testing.T) {
@@ -925,6 +926,7 @@ func TestReturnTarget(t *testing.T) {
 		{"empty", "", dash, cd, "/"},
 		{"relative", "/controllers", dash, cd, "/controllers"},
 		{"relative backslash", `/\evil.com`, dash, cd, "/"},
+		{"cli-auth path and query", "/cli-auth?port=49152&state=AbC_-09xyz&name=varroactl%40box", dash, cd, "/cli-auth?port=49152&state=AbC_-09xyz&name=varroactl%40box"},
 		{"dashboard origin path", "https://varroa.example.com/jenkins/ns/ci/job/x/", dash, cd, "/jenkins/ns/ci/job/x"},
 		{"dashboard origin query", "https://varroa.example.com/jenkins/ns/ci/job/x/?a=b", dash, cd, "/jenkins/ns/ci/job/x?a=b"},
 		{"dashboard origin nested URL query", "https://varroa.example.com/x?next=https://evil.com", dash, cd, "/x?next=https://evil.com"},
@@ -1087,6 +1089,59 @@ func TestHandleOIDCCallback_AbsoluteReturn(t *testing.T) {
 				t.Errorf("callback page lacks the framing headers: %v", w.Header())
 			}
 		})
+	}
+}
+
+// TestHandleOIDCSignIn_CLIAuthReturnRoundTrip proves that an OIDC sign-in
+// keeps the path and the query of the varroactl login page.
+func TestHandleOIDCSignIn_CLIAuthReturnRoundTrip(t *testing.T) {
+	const cliReturn = "/cli-auth?port=49152&state=AbC_-09xyz&name=varroactl%40box"
+	s := oidcTestServer(t)
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodGet, "/api/v1/auth/login?return="+url.QueryEscape(cliReturn), nil)
+	s.HandleOIDCLogin(w, r)
+	if w.Code != http.StatusFound {
+		t.Fatalf("login status = %d, want 302", w.Code)
+	}
+	loc, err := url.Parse(w.Header().Get("Location"))
+	if err != nil {
+		t.Fatalf("parse Location: %v", err)
+	}
+	nonce := loc.Query().Get("state")
+	var stateCookie *http.Cookie
+	for _, c := range w.Result().Cookies() {
+		if c.Name == stateCookieName {
+			stateCookie = c
+		}
+	}
+	if stateCookie == nil {
+		t.Fatal("expected oidc_state cookie")
+	}
+	p, err := decodeStateCookie(s.deps.OIDCStateSecret, stateCookie.Value)
+	if err != nil {
+		t.Fatalf("decode state cookie: %v", err)
+	}
+	if p.Return != cliReturn {
+		t.Fatalf("state return = %q, want %q", p.Return, cliReturn)
+	}
+
+	w2 := httptest.NewRecorder()
+	r2 := httptest.NewRequest(http.MethodGet, "/api/v1/callback?code=valid_code&state="+url.QueryEscape(nonce), nil)
+	r2.AddCookie(&http.Cookie{Name: stateCookieName, Value: stateCookie.Value})
+	s.HandleOIDCCallback(w2, r2)
+	if w2.Code != http.StatusOK {
+		t.Fatalf("callback status = %d, want 200", w2.Code)
+	}
+	body := w2.Body.String()
+	// The JS string context escapes "&" as \u0026. The meta content is a URL attribute.
+	for _, want := range []string{
+		`window.location.replace('\/cli-auth?port=49152\u0026state=AbC_-09xyz\u0026name=varroactl%40box')`,
+		`content="0;url=/cli-auth?port=49152&amp;state=AbC_-09xyz&amp;name=varroactl%40box"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("callback page does not hold %s", want)
+		}
 	}
 }
 

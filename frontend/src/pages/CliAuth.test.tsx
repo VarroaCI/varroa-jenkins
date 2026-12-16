@@ -8,12 +8,15 @@ import CliAuth from "./CliAuth";
 vi.mock("../context/AuthContext", () => ({
   useAuth: vi.fn(),
   AuthProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  PROGRESS_COPY: { redirecting: "Redirecting to sign in" },
 }));
 
 import { useAuth } from "../context/AuthContext";
+import { ApiError } from "../hooks/useApi";
 
 const mockBffFetch = vi.fn();
-vi.mock("../hooks/useApi", () => ({
+vi.mock("../hooks/useApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../hooks/useApi")>()),
   bffFetch: (...args: unknown[]) => mockBffFetch(...args),
 }));
 
@@ -100,13 +103,23 @@ describe("CliAuth", () => {
     expect(loc.replace).not.toHaveBeenCalled();
   });
 
-  it("redirects to /login with encoded state for unauth oidc", () => {
+  it("renders the sign-in page at /cli-auth for unauth oidc and does not navigate", () => {
     mockLocation("?port=12345&state=abc123");
     renderWithAuth({ isAuthenticated: false, authMode: "oidc", isLoading: false });
+    expect(screen.getByRole("heading", { name: "Sign in to Varroa" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign in with SSO" })).toBeInTheDocument();
     const loc = (globalThis as any).location;
-    expect(loc.href).toBe(
-      "/login?state=" + encodeURIComponent("/cli-auth?port=12345&state=abc123"),
-    );
+    expect(loc.href).toBe("");
+    expect(loc.replace).not.toHaveBeenCalled();
+  });
+
+  it("the SSO button on /cli-auth calls login with no credentials", async () => {
+    mockLocation("?port=12345&state=abc123");
+    const login = vi.fn().mockResolvedValue(undefined);
+    renderWithAuth({ isAuthenticated: false, authMode: "oidc", isLoading: false, login });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in with SSO" }));
+    await waitFor(() => expect(login).toHaveBeenCalledWith());
+    expect((globalThis as any).location.href).toBe("");
   });
 
   it("does not redirect when auth config is still loading (oidc)", () => {
@@ -114,6 +127,28 @@ describe("CliAuth", () => {
     renderWithAuth({ isAuthenticated: false, authMode: "oidc", isLoading: true });
     const loc = (globalThis as any).location;
     expect(loc.href).toBe("");
+    expect(screen.queryByRole("button", { name: "Sign in with SSO" })).toBeNull();
+  });
+
+  it("shows inline login form for unauth ldap auth", () => {
+    mockLocation("?port=12345&state=abc123");
+    renderWithAuth({ isAuthenticated: false, authMode: "ldap", isLoading: false });
+    expect(screen.getByText(/Sign in to authorize the CLI/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sign in with SSO" })).toBeNull();
+    const loc = (globalThis as any).location;
+    expect(loc.href).toBe("");
+    expect(loc.replace).not.toHaveBeenCalled();
+  });
+
+  it("inline login shows Invalid credentials. for a 401", async () => {
+    mockLocation("?port=12345&state=abc123");
+    mockBffFetch.mockRejectedValue(new ApiError(401, "Your session has expired."));
+    renderWithAuth({ isAuthenticated: false, authMode: "local", isLoading: false });
+    fireEvent.change(screen.getByPlaceholderText("Username"), { target: { value: "alice" } });
+    fireEvent.change(screen.getByPlaceholderText("Password"), { target: { value: "wrong" } });
+    fireEvent.click(screen.getByText("Sign in"));
+    expect(await screen.findByText("Invalid credentials.")).toBeInTheDocument();
+    expect(screen.queryByText("Your session has expired.")).toBeNull();
   });
 
   it("shows inline login form for unauth local auth", () => {

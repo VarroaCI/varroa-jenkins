@@ -310,6 +310,7 @@ describe("login return", () => {
   it.each([
     ["/oauth/consent", "?request=abc", "/oauth/consent?request=abc"],
     ["/controllers", "", "/controllers"],
+    ["/cli-auth", "?port=49152&state=AbC_-09xyz&name=varroactl%40box", "/cli-auth?port=49152&state=AbC_-09xyz&name=varroactl%40box"],
     ["//evil.example", "", "/"],
     ["/\\evil.example", "", "/"],
     ["/login", "?state=%2Fcli-auth", "/"],
