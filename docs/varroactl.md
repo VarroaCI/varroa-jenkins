@@ -64,6 +64,10 @@ varroactl prints the login URL before it starts the browser. If no browser windo
 
 The login waits for the browser callback or the timeout, not for the browser launcher.
 
+The login page names the loopback port, the key name, and your account. Select **Approve** to send a new API key to varroactl. Select **Deny** to stop the login. With no dashboard session, the page asks you to sign in first. After the sign-in, the browser comes back to the same page.
+
+The wait stops after `--timeout` (default `5m`). After the timeout, the login URL does not work. Run `varroactl login` again.
+
 A `--server` value without a scheme gets `https://`, so `--server varroa.example.com` also works. Write `http://` in full for a server without TLS.
 
 For automation, pass an API key through standard input:

@@ -1,10 +1,11 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../context/AuthContext";
-import { bffFetch } from "../hooks/useApi";
+import { ApiError, bffFetch } from "../hooks/useApi";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
 import LoadingSpinner from "../components/LoadingSpinner";
+import { LoginPage } from "./LoginPage";
 import styles from "./CliAuth.module.css";
 
 export default function CliAuth() {
@@ -33,16 +34,6 @@ export default function CliAuth() {
     [port, state],
   );
 
-  // OIDC redirect: done via useEffect to avoid side-effects in render.
-  useEffect(() => {
-    if (!valid) return;
-    if (isLoading) return;
-    if (!isAuthenticated && authMode === "oidc") {
-      window.location.href =
-        "/login?state=" + encodeURIComponent(location.pathname + location.search);
-    }
-  }, [valid, isLoading, isAuthenticated, authMode]);
-
   // Invalid query params — error card, NEVER redirect.
   if (!valid) {
     return (
@@ -62,9 +53,12 @@ export default function CliAuth() {
     return <LoadingSpinner />;
   }
 
-  // OIDC redirect (the effect has already fired; render nothing while navigating).
+  // With no session in oidc mode, the sign-in page renders at this URL. An
+  // SSO sign-in returns to this path and query, and a local account sign-in
+  // loads this URL again. Do not send the browser to /login: a sign-in there
+  // returns to /.
   if (!isAuthenticated && authMode === "oidc") {
-    return null;
+    return <LoginPage />;
   }
 
   // Inline login form for local/ldap auth.
@@ -88,7 +82,11 @@ export default function CliAuth() {
         // Stay on page — do NOT navigate away (would lose the query params).
         // The component will re-render with isAuthenticated=true once /me refetches.
       } catch (err) {
-        setLoginError(err instanceof Error ? err.message : "Login failed");
+        setLoginError(
+          err instanceof ApiError && err.status === 401
+            ? "Invalid credentials."
+            : err instanceof Error ? err.message : "Login failed",
+        );
         setInlineSubmitted(false);
       }
     };
