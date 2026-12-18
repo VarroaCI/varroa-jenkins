@@ -76,6 +76,7 @@ Wait for all control-plane pods to become `Ready`. NATS cannot start until its v
 | Authentication | `auth.*`, `dex.*` |
 | Dashboard routing | `global.domain`, `frontend.host`, `ingress.*` |
 | Control-plane capacity | `operator.*`, `gateway.hpa.*`, `bff.hpa.*` |
+| Control-plane node spread | `operator.affinity`, `gateway.affinity`, `bff.affinity`, `recorder.affinity`, `agentRunner.affinity` |
 | NATS server and storage | `nats.container.image`, `nats.config.cluster.*`, `nats.config.jetstream.fileStore.pvc.*`, `nats.config.merge.ping_interval`, `nats.config.merge.ping_max`, `jetStreamReplicas` |
 | NATS bus address | `bus.url` |
 | Activity retention | `recordStore.retention.activity` |
@@ -90,6 +91,8 @@ Wait for all control-plane pods to become `Ready`. NATS cannot start until its v
 | Telemetry | `telemetry.*` |
 
 Gateway and BFF HPAs require the Kubernetes metrics API. Telemetry export remains inactive until `telemetry.endpoint` is set.
+
+The operator, gateway, BFF, recorder, and Tenant agent runner pods prefer separate nodes by default. See [Node Spread](../architecture/scaling.md#node-spread).
 
 Every bus client reads `bus.url`. An empty value uses the in-cluster NATS Service. No component has its own bus address value. Helm refuses `operator.busURL`, `gateway.busURL`, and `bff.busURL` at render time. With `nats.enabled: false`, set `bus.url` to your external NATS. Helm refuses an empty `bus.url` in this configuration, because the release has no NATS Service. With network policies on, also set `networkPolicy.coreNatsEgress.cidrs`. See [External NATS bus](network-policies.md#external-nats-bus).
 

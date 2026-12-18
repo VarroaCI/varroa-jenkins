@@ -604,8 +604,21 @@ operator:
   nodeSelector: {}
   # -- Tolerations for the operator pod.
   tolerations: []
-  # -- Affinity rules for the operator pod.
-  affinity: {}
+  # -- Affinity rules for the operator pod. The default prefers a node with
+  # no other operator pod. Helm merges your map into this default, so an
+  # added nodeAffinity keeps the term. Set affinity.podAntiAffinity: null to
+  # remove the term, or affinity: null to remove all affinity. An empty map
+  # keeps the default.
+  affinity:
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: varroa
+                app.kubernetes.io/component: varroa-operator
   service:
     port: 8080
   wake:
@@ -690,8 +703,18 @@ gateway:
   nodeSelector: {}
   # -- Tolerations for the gateway pod.
   tolerations: []
-  # -- Affinity rules for the gateway pod.
-  affinity: {}
+  # -- Affinity rules for the gateway pod. The default prefers a node with
+  # no other gateway pod. operator.affinity tells how to change it.
+  affinity:
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: varroa
+                app.kubernetes.io/component: varroa-gateway
   service:
     type: ClusterIP
     grpcPort: 9090
@@ -733,8 +756,18 @@ bff:
   nodeSelector: {}
   # -- Tolerations for the bff pod.
   tolerations: []
-  # -- Affinity rules for the bff pod.
-  affinity: {}
+  # -- Affinity rules for the bff pod. The default prefers a node with no
+  # other bff pod. operator.affinity tells how to change it.
+  affinity:
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: varroa
+                app.kubernetes.io/component: varroa-bff
   service:
     type: ClusterIP
     port: 8080
@@ -1236,8 +1269,18 @@ recorder:
   nodeSelector: {}
   # -- Tolerations for the recorder pod.
   tolerations: []
-  # -- Affinity rules for the recorder pod.
-  affinity: {}
+  # -- Affinity rules for the recorder pod. The default prefers a node with
+  # no other recorder pod. operator.affinity tells how to change it.
+  affinity:
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: varroa
+                app.kubernetes.io/component: varroa-recorder
   resources:
     requests:
       cpu: 100m
@@ -1302,4 +1345,15 @@ agentRunner:
   # -- Node placement for the varroa-agent pods.
   nodeSelector: {}
   tolerations: []
-  affinity: {}
+  # The default affinity prefers a node with no other varroa-agent pod.
+  # operator.affinity tells how to change it.
+  affinity:
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: varroa
+                app.kubernetes.io/component: varroa-agent

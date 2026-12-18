@@ -22,6 +22,32 @@ One operator replica holds the leader lease. That replica serves the operator co
 
 Operator replicas divide controllers through virtual shards. A replica that loses a shard stops listening to its mites. A replica gives up a shard after its work ends. It waits at most 5 seconds, or 12 seconds at shutdown. A shard lease lasts 60 seconds, and a replica renews it about every 20 seconds. A replica drops its shards after 55 seconds without a renewal. It keeps them through a Kubernetes API outage of about 35 seconds. After a crash, other replicas take its shards within about 70 seconds. A long rebalance pass renews the due shards between its claims, oldest first. Each lease call times out after 30 seconds. A replica deletes its presence lease when it shuts down. A rebalance pass deletes a presence lease that expired more than 10 minutes before. That removes the lease of a pod that stopped without a clean shutdown. Tick writes are conditional, so a stalled replica cannot overwrite newer status. Increase `operator.maxConcurrentReconciles` only when the Kubernetes API and NATS can absorb more work. `operator.shardCount` must match across every replica. Changing it requires restarting all replicas together.
 
+## Node Spread
+
+The operator, gateway, BFF, recorder, and Tenant agent runner pods prefer a node that runs no other pod of the same component. Each of these components has one preferred pod anti-affinity term on `kubernetes.io/hostname` in its `affinity` value. The term is a preference, so a one-node cluster still schedules every replica. The scheduler reads the term only when it places a pod, and it does not move a running pod. Dex, the dashboard, and the update center have no default term.
+
+The spread sets the cost of a node loss:
+
+| Placement | Effect of one node loss |
+|---|---|
+| All operator replicas on the lost node | No operator runs until Kubernetes evicts the pods and starts new ones. With the default eviction timings of Kubernetes, that takes about 6 minutes. |
+| Operator replicas on two or more nodes | The other replicas take the shards of the lost replica within about 70 seconds, and the leader lease within about 50 seconds. The other shards continue. |
+| Gateway or BFF replicas on two or more nodes | The Service stops sending traffic to the lost pods when Kubernetes marks them not ready. Mites and clients connect again to the other replicas. |
+
+Helm merges your `affinity` map into the default. Use these values to change the default of one component:
+
+| Value | Result |
+|---|---|
+| `operator.affinity.nodeAffinity: {...}` | The node affinity and the default term both apply. |
+| `operator.affinity.podAntiAffinity.preferredDuringSchedulingIgnoredDuringExecution: [...]` | Your list replaces the default term. |
+| `operator.affinity.podAntiAffinity: null` | The pod has no pod anti-affinity. Other affinity keys stay. |
+| `operator.affinity: null` | The pod has no affinity. |
+| `operator.affinity: {}` | No change. The default term stays. |
+
+Use `gateway`, `bff`, `recorder`, or `agentRunner` in place of `operator` for another component.
+
+An upgrade with `--reuse-values` keeps the values of the earlier chart and adds no term. Upgrade with `--reset-then-reuse-values` to get the default.
+
 ## Jenkins Capacity
 
 Plan per controller for:

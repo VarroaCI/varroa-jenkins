@@ -289,12 +289,12 @@ Usage: {{ include "varroa.np.recorderWebhookEgress" $ | nindent 4 }}
 
 {{/*
 Pod placement (nodeSelector/tolerations/affinity) for a component.
-Renders nothing when all three are unset/empty (the default), so a bare
-`{{- include "varroa.podPlacement" .Values.<component> }}` call is a
-byte-identical no-op against a render without it. Indentation is baked in
-for the 6-space `spec.template.spec.*` level shared by every Deployment
-this is wired into (operator, gateway, bff, dex) —
-callers place it immediately before `containers:`.
+It renders each of the three keys only when its value is set and not empty.
+The operator, gateway, bff, recorder, and agentRunner values carry a default
+affinity, so their Deployments render one unless a user removes it. The
+helper writes the 6-space `spec.template.spec.*` indentation of each
+Deployment that calls it (operator, gateway, bff, dex, recorder,
+agentrunner). Put the call immediately before `containers:`.
 Usage: {{- include "varroa.podPlacement" .Values.operator }}
 */}}
 {{- define "varroa.podPlacement" -}}
