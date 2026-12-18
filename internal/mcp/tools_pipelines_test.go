@@ -28,6 +28,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/recordstore"
 	"github.com/varroaci/varroa-jenkins/internal/recordstore/blob"
 	"github.com/varroaci/varroa-jenkins/internal/transport"
+	"github.com/varroaci/varroa-jenkins/internal/triggerwait"
 )
 
 // --- fakePipelineReader: a minimal recordstore.Reader for the pipeline
@@ -1286,4 +1287,22 @@ func (f *fakePipelineReader) RunGroups(context.Context, recordstore.RunGroupsQue
 // NextCronRun answers no scheduled run.
 func (f *fakePipelineReader) NextCronRun(context.Context, []recordstore.RunScope, time.Time) (recordstore.ScheduledRun, bool, error) {
 	return recordstore.ScheduledRun{}, false, nil
+}
+
+// TestRunPipelineDescriptionNamesTheRecordBound pins the run_pipeline text
+// that tells an agent why get_run answers run not found at first.
+func TestRunPipelineDescriptionNamesTheRecordBound(t *testing.T) {
+	st, ok := NewServer(newTestDeps()).ListTools()["run_pipeline"]
+	if !ok {
+		t.Fatal("run_pipeline is not registered")
+	}
+	for _, want := range []string{
+		"Until the controller answers the trigger, get_run answers run not found.",
+		triggerwait.RecordBound.String(),
+		triggerwait.NotFoundWait.String(),
+	} {
+		if !strings.Contains(st.Tool.Description, want) {
+			t.Errorf("run_pipeline description lacks %q: %s", want, st.Tool.Description)
+		}
+	}
 }

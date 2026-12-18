@@ -14,6 +14,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/api"
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
+	"github.com/varroaci/varroa-jenkins/internal/triggerwait"
 )
 
 // =============================================================================
@@ -260,8 +261,10 @@ func registerRunPipelineTool(mcpServer *server.MCPServer, deps *api.Dependencies
 		mcp.WithDescription("Start a build of a pipeline job. The BFF mints a fresh run "+
 			"identifier for every call and publishes a TRIGGER_BUILD command; it does not "+
 			"wait for the build to start. Use get_run or get_run_log to follow it. "+
+			"Until the controller answers the trigger, get_run answers run not found. "+
+			fmt.Sprintf("A connected controller answers within %s when no other command holds it; a controller that starts takes longer. ", triggerwait.RecordBound)+
 			"A refused trigger ends the run with status COMPLETED, result TRIGGER_FAILED, and a triggerReasonCode in get_run. "+
-			"A trigger for a job the cell does not hold yet waits up to 90 seconds."),
+			fmt.Sprintf("A trigger for a job the cell does not hold yet waits up to %s.", triggerwait.NotFoundWait)),
 		mcp.WithString("tenant", mcp.Required(), mcp.Description("Tenant, or the controller name for a single-controller tenant")),
 		mcp.WithString("job", mcp.Required(), mcp.Description(jobArgDescription)),
 		mcp.WithObject("parameters", mcp.Description("Build parameters, as name to string value")),
