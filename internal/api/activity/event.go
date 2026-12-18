@@ -106,12 +106,22 @@ const (
 	BuildFailedType    = "build.failed"
 )
 
-// Run request types. The MCP tools run_pipeline, replay_run, and restart_run
-// write one each after the BFF sends the command. The new run has its own run row.
+// Run request types. The BFF writes one after it sends the command, for a
+// route request and for an MCP tool call. The new run has its own run row.
 const (
 	RunRequestedType        = "pipeline.run_requested"
 	RunReplayRequestedType  = "pipeline.run_replay_requested"
 	RunRestartRequestedType = "pipeline.run_restart_requested"
+)
+
+// Other request types. The BFF writes one after it sends the command, for a
+// route request and for an MCP tool call. No run row repeats them, so a run
+// feed keeps them.
+const (
+	RunCancelRequestedType  = "pipeline.run_cancel_requested"
+	RunInputProceededType   = "pipeline.run_input_proceeded"
+	RunInputAbortedType     = "pipeline.run_input_aborted"
+	BranchScanRequestedType = "pipeline.branch_scan_requested"
 )
 
 // buildRepeatTypes lists the event types that repeat a run row: the three

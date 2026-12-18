@@ -21,6 +21,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	mitev1 "github.com/varroaci/varroa-jenkins/internal/mite/proto/mitev1"
 	"github.com/varroaci/varroa-jenkins/internal/recordstore"
@@ -304,8 +305,8 @@ func (s *Server) resolveRunForWrite(w http.ResponseWriter, r *http.Request, clai
 // one TRIGGER_BUILD command. It is shared by handleCreateRun and the
 // run_pipeline MCP tool, which supplies an empty clientToken (design
 // D3a: an MCP call carries no client token, so the BFF mints a fresh
-// run identifier every time). target names the selected tenant, the
-// folder-qualified job path, and the cluster, for the tool's audit event.
+// run identifier every time). target carries the request event that the
+// route and the tool publish.
 func (s *Server) createRun(ctx context.Context, claims *auth.Claims, tenant, jobPath, clientToken, cluster string, parameters map[string]string) (runID, intentKey string, target RequestTarget, serr *ServiceError) {
 	if s.deps.RecordStore == nil {
 		return "", "", RequestTarget{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: "record store not configured"}
@@ -347,7 +348,8 @@ func (s *Server) createRun(ctx context.Context, claims *auth.Claims, tenant, job
 		return "", "", RequestTarget{}, &ServiceError{Status: http.StatusInternalServerError, Message: "publish trigger build failed"}
 	}
 
-	return runID, intentKey, requestTarget(ref.Cluster, ref, jobPath), nil
+	return runID, intentKey, requestTarget(home, ref, jobPath, activity.RunRequestedType,
+		fmt.Sprintf("Pipeline run requested for %s (run %s)", jobPath, runID)), nil
 }
 
 func (s *Server) handleCreateRun(w http.ResponseWriter, r *http.Request) {
@@ -366,11 +368,12 @@ func (s *Server) handleCreateRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	runID, intentKey, _, serr := s.createRun(ctx, claims, tenant, jobPath, req.ClientToken, req.Cluster, req.Parameters)
+	runID, intentKey, target, serr := s.createRun(ctx, claims, tenant, jobPath, req.ClientToken, req.Cluster, req.Parameters)
 	if serr != nil {
 		s.writeServiceError(w, serr)
 		return
 	}
+	s.notifyRequestActivity(claims, target)
 
 	s.writeJSON(w, http.StatusAccepted, runActionResponse{RunID: runID, IntentKey: intentKey, State: "requested"})
 }
@@ -416,7 +419,8 @@ func (s *Server) cancelRun(ctx context.Context, claims *auth.Claims, runID strin
 		s.deps.Logger.Error("publish cancel build", "error", err)
 		return RequestTarget{}, &ServiceError{Status: http.StatusInternalServerError, Message: "publish cancel build failed"}
 	}
-	return requestTarget(ref.Cluster, ref, run.JobPath), nil
+	return requestTarget(ref, ref, run.JobPath, activity.RunCancelRequestedType,
+		fmt.Sprintf("Cancel of run %s requested", run.RunID)), nil
 }
 
 // handleCancelRun answers POST /runs/{run}/cancel. The route takes no
@@ -427,10 +431,12 @@ func (s *Server) handleCancelRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	claims := auth.ClaimsFromContext(r.Context())
-	if _, serr := s.cancelRun(r.Context(), claims, r.PathValue("run")); serr != nil {
+	target, serr := s.cancelRun(r.Context(), claims, r.PathValue("run"))
+	if serr != nil {
 		s.writeServiceError(w, serr)
 		return
 	}
+	s.notifyRequestActivity(claims, target)
 	s.writeJSON(w, http.StatusAccepted, map[string]string{"state": "requested"})
 }
 
@@ -492,16 +498,18 @@ func (s *Server) handleRerunRun(w http.ResponseWriter, r *http.Request) {
 			Actor:      ActorFrom(claims),
 		},
 	}
-	target, homeErr := s.homeRef(ctx, ref, sourceRun.JobPath)
+	home, homeErr := s.homeRef(ctx, ref, sourceRun.JobPath)
 	if homeErr != nil {
 		s.writeServiceError(w, homeErr)
 		return
 	}
-	if err := s.publishImperative(ctx, target, cmd); err != nil {
+	if err := s.publishImperative(ctx, home, cmd); err != nil {
 		s.deps.Logger.Error("publish rerun", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "publish trigger build failed")
 		return
 	}
+	s.notifyRequestActivity(claims, requestTarget(home, ref, sourceRun.JobPath, activity.RunRequestedType,
+		fmt.Sprintf("Rerun of run %s requested for %s (run %s)", sourceRun.RunID, sourceRun.JobPath, runID)))
 	s.writeJSON(w, http.StatusAccepted, runActionResponse{RunID: runID, IntentKey: intentKey, State: "requested"})
 }
 
@@ -587,7 +595,8 @@ func (s *Server) replayRun(ctx context.Context, claims *auth.Claims, runID, scri
 		s.deps.Logger.Error("publish replay", "runId", sourceRun.RunID, "error", err)
 		return "", "", RequestTarget{}, &ServiceError{Status: http.StatusInternalServerError, Message: "publish replay build failed"}
 	}
-	return newRunID, intentKey, requestTarget(home.Cluster, ref, sourceRun.JobPath), nil
+	return newRunID, intentKey, requestTarget(home, ref, sourceRun.JobPath, activity.RunReplayRequestedType,
+		fmt.Sprintf("Replay of run %s requested (run %s)", sourceRun.RunID, newRunID)), nil
 }
 
 // handleReplayRun answers POST /runs/{run}/replay: it decodes the body
@@ -609,11 +618,12 @@ func (s *Server) handleReplayRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	claims := auth.ClaimsFromContext(r.Context())
-	runID, intentKey, _, serr := s.replayRun(r.Context(), claims, r.PathValue("run"), req.Script)
+	runID, intentKey, target, serr := s.replayRun(r.Context(), claims, r.PathValue("run"), req.Script)
 	if serr != nil {
 		s.writeServiceError(w, serr)
 		return
 	}
+	s.notifyRequestActivity(claims, target)
 	s.writeJSON(w, http.StatusAccepted, runActionResponse{RunID: runID, IntentKey: intentKey, State: "requested"})
 }
 
@@ -686,7 +696,8 @@ func (s *Server) scanMultibranch(ctx context.Context, claims *auth.Claims, tenan
 		s.deps.Logger.Error("publish scan multibranch", "job_path", jobPath, "error", err)
 		return "", RequestTarget{}, &ServiceError{Status: http.StatusInternalServerError, Message: "publish scan multibranch failed"}
 	}
-	return scanID, requestTarget(home.Cluster, ref, jobPath), nil
+	return scanID, requestTarget(home, ref, jobPath, activity.BranchScanRequestedType,
+		fmt.Sprintf("Scan of %s requested (scan %s)", jobPath, scanID)), nil
 }
 
 // scanTargetError answers the refusal for a job a scan cannot run on, or nil
@@ -735,11 +746,12 @@ func (s *Server) handleScanMultibranch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	claims := auth.ClaimsFromContext(r.Context())
-	scanID, _, serr := s.scanMultibranch(r.Context(), claims, r.PathValue("tenant"), r.PathValue("job"), req.Cluster)
+	scanID, target, serr := s.scanMultibranch(r.Context(), claims, r.PathValue("tenant"), r.PathValue("job"), req.Cluster)
 	if serr != nil {
 		s.writeServiceError(w, serr)
 		return
 	}
+	s.notifyRequestActivity(claims, target)
 	s.writeJSON(w, http.StatusAccepted, scanRequestedResponse{ScanID: scanID, State: "requested"})
 }
 
@@ -818,7 +830,12 @@ func (s *Server) answerRunInput(ctx context.Context, claims *auth.Claims, runID,
 		s.deps.Logger.Error("publish run input", "run", run.RunID, "input", inputID, "error", err)
 		return RequestTarget{}, &ServiceError{Status: http.StatusInternalServerError, Message: "publish run input failed"}
 	}
-	return requestTarget(ref.Cluster, ref, run.JobPath), nil
+	eventType, verb := activity.RunInputProceededType, "proceed"
+	if commandType == mitev1.CommandTypeAbortInput {
+		eventType, verb = activity.RunInputAbortedType, "abort"
+	}
+	return requestTarget(ref, ref, run.JobPath, eventType,
+		fmt.Sprintf("Run %s input %s %s requested", run.RunID, inputID, verb)), nil
 }
 
 // handleProceedRunInput answers POST /runs/{run}/inputs/{input}/proceed:
@@ -834,11 +851,12 @@ func (s *Server) handleProceedRunInput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	claims := auth.ClaimsFromContext(r.Context())
-	_, serr := s.answerRunInput(r.Context(), claims, r.PathValue("run"), r.PathValue("input"), mitev1.CommandTypeProceedInput, req.Parameters)
+	target, serr := s.answerRunInput(r.Context(), claims, r.PathValue("run"), r.PathValue("input"), mitev1.CommandTypeProceedInput, req.Parameters)
 	if serr != nil {
 		s.writeServiceError(w, serr)
 		return
 	}
+	s.notifyRequestActivity(claims, target)
 	s.writeJSON(w, http.StatusAccepted, map[string]string{"state": "requested"})
 }
 
@@ -850,10 +868,11 @@ func (s *Server) handleAbortRunInput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	claims := auth.ClaimsFromContext(r.Context())
-	_, serr := s.answerRunInput(r.Context(), claims, r.PathValue("run"), r.PathValue("input"), mitev1.CommandTypeAbortInput, nil)
+	target, serr := s.answerRunInput(r.Context(), claims, r.PathValue("run"), r.PathValue("input"), mitev1.CommandTypeAbortInput, nil)
 	if serr != nil {
 		s.writeServiceError(w, serr)
 		return
 	}
+	s.notifyRequestActivity(claims, target)
 	s.writeJSON(w, http.StatusAccepted, map[string]string{"state": "requested"})
 }

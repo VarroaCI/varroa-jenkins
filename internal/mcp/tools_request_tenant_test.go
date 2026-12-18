@@ -1,6 +1,8 @@
 package mcp
 
 import (
+	"context"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -90,6 +92,9 @@ func TestPipelineRequestEventsNameTheResolvedTenant(t *testing.T) {
 			if e.Tenant != "payments" || e.ItemPath != "payments/app" || e.Cluster != "core" {
 				t.Fatalf("event = %+v, want tenant payments, item path payments/app, cluster core", e)
 			}
+			if e.Namespace != "cells" || e.Controller != "cell-1" {
+				t.Errorf("event controller = %s/%s, want the cell cells/cell-1", e.Namespace, e.Controller)
+			}
 			if !strings.Contains(e.Message, tc.wantMessage) {
 				t.Errorf("message = %q, want it to name %q", e.Message, tc.wantMessage)
 			}
@@ -98,6 +103,52 @@ func TestPipelineRequestEventsNameTheResolvedTenant(t *testing.T) {
 			}
 			if billingReader.CanReadActivityEvent(reader, e, "core") {
 				t.Errorf("a reader of billing reads %+v", e)
+			}
+		})
+	}
+}
+
+// TestPipelineRequestToolsPublishTheServiceEvent asserts that a request tool
+// publishes the event that its service builds. The tool adds only the source,
+// the actor, and the severity.
+func TestPipelineRequestToolsPublishTheServiceEvent(t *testing.T) {
+	cases := []struct {
+		tool    string
+		args    map[string]interface{}
+		service func(*api.Server) (api.RequestTarget, *api.ServiceError)
+	}{
+		{"cancel_run", map[string]interface{}{"run": "run-p"}, func(s *api.Server) (api.RequestTarget, *api.ServiceError) {
+			return s.CancelRun(context.Background(), pipelinesTestClaims, "run-p")
+		}},
+		{"proceed_run_input", map[string]interface{}{"run": "run-p", "input": "in-1"}, func(s *api.Server) (api.RequestTarget, *api.ServiceError) {
+			return s.ProceedRunInput(context.Background(), pipelinesTestClaims, "run-p", "in-1", nil)
+		}},
+		{"abort_run_input", map[string]interface{}{"run": "run-p", "input": "in-1"}, func(s *api.Server) (api.RequestTarget, *api.ServiceError) {
+			return s.AbortRunInput(context.Background(), pipelinesTestClaims, "run-p", "in-1")
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.tool, func(t *testing.T) {
+			sink := &recordingSink{}
+			deps := paymentsRequestDeps(sink)
+			target, serr := tc.service(api.NewServer(deps))
+			if serr != nil {
+				t.Fatalf("service: %v", serr)
+			}
+			tr := callPipelineTool(t, deps, tc.tool, tc.args)
+			if tr.IsError {
+				t.Fatalf("%s returned error: %v", tc.tool, tr.Content)
+			}
+			if len(sink.events) != 1 {
+				t.Fatalf("published %d events, want 1", len(sink.events))
+			}
+			got := sink.events[0]
+			if got.Source != mcpSource || got.Actor == "" || got.Severity != "info" {
+				t.Fatalf("caller fields = %q/%q/%q, want mcp, an actor, and info", got.Source, got.Actor, got.Severity)
+			}
+			got.Source, got.Actor, got.Severity = "", "", ""
+			if want := target.Event(); !reflect.DeepEqual(got, want) {
+				t.Fatalf("tool event = %+v, want the service event %+v", got, want)
 			}
 		})
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/agent"
 	"github.com/varroaci/varroa-jenkins/internal/agent/policy"
 	"github.com/varroaci/varroa-jenkins/internal/api"
+	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	mitev1 "github.com/varroaci/varroa-jenkins/internal/mite/proto/mitev1"
 	"github.com/varroaci/varroa-jenkins/internal/recordstore"
@@ -219,11 +220,14 @@ func TestCancelRunToolReachesAMemberRunAndAuditsItsCluster(t *testing.T) {
 		t.Fatalf("published %d events, want 1", len(sink.events))
 	}
 	e := sink.events[0]
-	if e.Type != runCancelRequestedType || e.Cluster != "member-b" || e.Source != mcpSource {
-		t.Errorf("event = %+v, want type %s on member-b from %s", e, runCancelRequestedType, mcpSource)
+	if e.Type != activity.RunCancelRequestedType || e.Cluster != "member-b" || e.Source != mcpSource {
+		t.Errorf("event = %+v, want type %s on member-b from %s", e, activity.RunCancelRequestedType, mcpSource)
 	}
 	if e.Tenant != "team-a" || e.ItemPath != "team-a/build" {
 		t.Errorf("event tenant/item path = %q/%q, want the run's tenant and job path", e.Tenant, e.ItemPath)
+	}
+	if e.Namespace != "cell-ns" || e.Controller != "cell-a" {
+		t.Errorf("event controller = %s/%s, want the run's cell cell-ns/cell-a", e.Namespace, e.Controller)
 	}
 }
 

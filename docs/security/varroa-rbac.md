@@ -294,8 +294,10 @@ named, also a lock that another tenant exports. It names no holder of the lock.
 A force release event names the tenant and the job of the run that held the
 lock. The tenant that exports the lock does not read it.
 
-An MCP tool, the assistant, or a Tenant agent writes the `pipeline.*` request
-events. A request on the dashboard writes no activity event. The run shows who
+Each request on a run or a job writes one `pipeline.*` request event. The
+dashboard, `varroactl`, an MCP tool, the assistant, and a Tenant agent all
+write it. A **Rerun** writes `pipeline.run_requested`. The event names the cell
+that got the command, so a reader of that cell reads it too. The run shows who
 started or cancelled it. Varroa takes the tenant of a request event from the
 tenant or the run that it resolved, never from the text of the request.
 `tenant.purge_failed` names no tenant, because Varroa writes it when it
