@@ -3,6 +3,7 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import Tenants from "./Tenants";
 import { renderWithProviders } from "../test/render-utils";
+import { ApiError } from "../hooks/useApi";
 
 const mockNavigate = vi.fn();
 vi.mock("react-router-dom", async () => {
@@ -142,5 +143,25 @@ describe("Tenants", () => {
 
     await screen.findByText("alpha-team");
     expect(screen.getByRole("table").parentElement?.className).toMatch(/tableWrap/);
+  });
+
+  it("a delete answered 404 removes the row and says the tenant does not exist", async () => {
+    mockDeleteTenant.mockRejectedValueOnce(new ApiError(404, "This page does not exist.", { error: "tenant not found" }));
+    renderWithProviders(<Tenants />);
+    await waitFor(() => {
+      expect(screen.getByText("alpha-team")).toBeInTheDocument();
+    });
+
+    await userEvent.click(screen.getAllByText("Delete")[0]);
+    await waitFor(() => {
+      expect(screen.getByText(/Delete tenant "alpha-team"/)).toBeInTheDocument();
+    });
+    const confirmButtons = screen.getAllByText("Delete");
+    await userEvent.click(confirmButtons[confirmButtons.length - 1]);
+
+    await waitFor(() => {
+      expect(screen.queryByText("alpha-team")).not.toBeInTheDocument();
+      expect(screen.getByText('Tenant "alpha-team" does not exist. Another user or process deleted it.')).toBeInTheDocument();
+    });
   });
 });

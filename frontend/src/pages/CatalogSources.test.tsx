@@ -489,6 +489,25 @@ describe("CatalogSources", () => {
     });
   });
 
+  it("a delete answered 404 closes the dialog and says the catalog source does not exist", async () => {
+    mockDeleteCatalogSource.mockRejectedValueOnce(new ApiError(404, "This page does not exist.", { error: "catalogsource not found" }));
+    const user = userEvent.setup();
+    mockUseCatalogSources.mockReturnValue({
+      data: { items: [sourceFixture("source-a")] },
+      isLoading: false,
+      error: null,
+    });
+    renderPage();
+
+    await user.click(screen.getByText("Delete"));
+    await user.click(screen.getAllByRole("button", { name: "Delete" })[1]);
+
+    await waitFor(() => {
+      expect(mockToast).toHaveBeenCalledWith('Catalog source "source-a" does not exist. Another user or process deleted it.');
+      expect(screen.queryByText("Delete catalog source")).not.toBeInTheDocument();
+    });
+  });
+
   describe("Sync action", () => {
     it("triggers sync when Sync button is clicked", async () => {
       mockSyncCatalogSource.mockResolvedValueOnce(undefined);

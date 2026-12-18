@@ -8,6 +8,7 @@ import { FederationSummary } from "../components/FederationStatus";
 import { useAuth } from "../context/AuthContext";
 import { canDoGlobal } from "../hooks/usePermissions";
 import styles from "./Roles.module.css";
+import { deleteRefusalText, isMissingOnDelete } from "../lib/deleteRefusal";
 
 const FILTERS = ["All", "Built-in", "Custom"] as const;
 
@@ -54,8 +55,12 @@ export default function Roles() {
       setRoles((prev) => prev.filter((r) => r.metadata.name !== deleteTarget));
       setDeleteTarget(null);
       setActionError("");
-    } catch (err: any) {
-      setActionError(err.message);
+    } catch (err: unknown) {
+      if (isMissingOnDelete(err)) {
+        setRoles((prev) => prev.filter((r) => r.metadata.name !== deleteTarget));
+        setDeleteTarget(null);
+      }
+      setActionError(deleteRefusalText(err, "Role", deleteTarget));
     }
     setDeleting(false);
   };

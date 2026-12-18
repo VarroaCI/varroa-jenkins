@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import Roles from "./Roles";
 import { renderWithProviders } from "../test/render-utils";
 import { createRole } from "../test/factories";
+import { ApiError } from "../hooks/useApi";
 
 const mockNavigate = vi.fn();
 vi.mock("react-router-dom", async () => {
@@ -203,5 +204,23 @@ describe("Roles", () => {
     await user.click(screen.getByRole("button", { name: /Built-in/ }));
     expect(screen.getByText("varroa:admin")).toBeInTheDocument();
     expect(screen.queryByText("my-role")).not.toBeInTheDocument();
+  });
+
+  it("a delete answered 404 removes the row and says the Role does not exist", async () => {
+    const user = userEvent.setup();
+    mockDeleteRole.mockRejectedValueOnce(new ApiError(404, "This page does not exist.", { error: "role not found" }));
+    renderWithProviders(<Roles />);
+    await waitFor(() => {
+      expect(screen.getByText("varroa:admin")).toBeInTheDocument();
+    });
+
+    await user.click(screen.getAllByText("Delete")[0]);
+    const cancelBtn = screen.getByRole("button", { name: "Cancel" });
+    await user.click(within(cancelBtn.parentElement!).getByText("Delete"));
+
+    await waitFor(() => {
+      expect(screen.queryByText("varroa:admin")).not.toBeInTheDocument();
+      expect(screen.getByText('Role "varroa:admin" does not exist. Another user or process deleted it.')).toBeInTheDocument();
+    });
   });
 });

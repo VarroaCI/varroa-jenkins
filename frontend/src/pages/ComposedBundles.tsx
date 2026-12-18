@@ -12,6 +12,7 @@ import NoAccessibleClusters from "../components/NoAccessibleClusters";
 import { useConfigurationCluster } from "../hooks/useConfigurationCluster";
 import type { ComposedBundle, ComposedBundlePhase } from "../types";
 import styles from "./ComposedBundles.module.css";
+import { deleteRefusalText, isMissingOnDelete } from "../lib/deleteRefusal";
 
 function PhasePill({ phase }: { phase?: ComposedBundlePhase }) {
   if (!phase) return null;
@@ -48,7 +49,12 @@ export default function ComposedBundles() {
       queryClient.invalidateQueries({ queryKey: ["composed-bundles"] });
       toast("Bundle deleted");
     } catch (e: unknown) {
-      toast(e instanceof Error ? e.message : "Failed to delete");
+      if (isMissingOnDelete(e)) {
+        queryClient.invalidateQueries({ queryKey: ["composed-bundles"] });
+        toast(deleteRefusalText(e, "Bundle", name));
+      } else {
+        toast(e instanceof Error ? e.message : "Failed to delete");
+      }
     } finally {
       setDeleting(null);
     }

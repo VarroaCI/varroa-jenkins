@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -70,8 +71,7 @@ func TestRESTGroupWrites_PublishActivity(t *testing.T) {
 }
 
 // TestRESTGroupDelete_RefusedWriteNoActivity pins that a refused delete
-// publishes no event. The fake store deletes a missing name without error,
-// so the refusal comes from the authorizer.
+// publishes no event. The refusal comes from the authorizer.
 func TestRESTGroupDelete_RefusedWriteNoActivity(t *testing.T) {
 	srv, sink := publishTestServer(t)
 	srv.deps.IdentityConfig = IdentityConfig{Mode: "oidc", LocalAccounts: true}
@@ -134,5 +134,44 @@ func assertAccessEvents(t *testing.T, events []activity.Event, kind AccessKind, 
 		if got.Source != "user" || got.Severity != "info" {
 			t.Errorf("event %d Source/Severity = %q/%q, want user/info", i, got.Source, got.Severity)
 		}
+	}
+}
+
+// TestRESTDeleteMissingObject_404NoActivity pins that a REST delete of a
+// name that does not exist answers 404 and publishes no event.
+func TestRESTDeleteMissingObject_404NoActivity(t *testing.T) {
+	cases := []struct {
+		name    string
+		path    string
+		handle  func(*Server, http.ResponseWriter, *http.Request)
+		wantErr string
+	}{
+		{"group", "/groups/nope", func(s *Server, w http.ResponseWriter, r *http.Request) { s.HandleGroupDispatch(w, r) }, "group not found"},
+		{"role", "/roles/nope", func(s *Server, w http.ResponseWriter, r *http.Request) { s.handleVarroaRoleDispatch(w, r) }, "role not found"},
+		{"rolebinding", "/rolebindings/nope", func(s *Server, w http.ResponseWriter, r *http.Request) { s.handleVarroaRoleBindingDispatch(w, r) }, "role binding not found"},
+		{"tenant", "/tenants/nope", func(s *Server, w http.ResponseWriter, r *http.Request) { s.HandleTenantDispatch(w, r) }, "tenant not found"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, sink := publishTestServer(t)
+			srv.deps.IdentityConfig = IdentityConfig{Mode: "oidc", LocalAccounts: true}
+			w := httptest.NewRecorder()
+			tc.handle(srv, w, withClaims(httptest.NewRequest(http.MethodDelete, tc.path, nil)))
+			if w.Code != http.StatusNotFound {
+				t.Fatalf("status = %d, want 404", w.Code)
+			}
+			var body struct {
+				Error string `json:"error"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+				t.Fatalf("decode body %q: %v", w.Body.String(), err)
+			}
+			if body.Error != tc.wantErr {
+				t.Errorf("error = %q, want %q", body.Error, tc.wantErr)
+			}
+			if len(sink.events) != 0 {
+				t.Errorf("events = %+v, want none", sink.events)
+			}
+		})
 	}
 }

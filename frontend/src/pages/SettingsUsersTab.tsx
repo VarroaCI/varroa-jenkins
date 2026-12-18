@@ -9,6 +9,7 @@ import {
 } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { ApiError } from "../hooks/useApi";
+import { deleteRefusalText, isMissingOnDelete } from "../lib/deleteRefusal";
 import { Card } from "../components/Card";
 import { Button } from "../components/Button";
 import LoadingSpinner from "../components/LoadingSpinner";
@@ -53,6 +54,7 @@ export default function SettingsUsersTab() {
   const [deleteTarget, setDeleteTarget] = useState<UserEntry | null>(null);
   const [deletePreview, setDeletePreview] = useState<{ removedFrom: string[]; empty: string[] } | null>(null);
   const [selectedUser, setSelectedUser] = useState<UserEntry | null>(null);
+  const [deleteNotice, setDeleteNotice] = useState("");
 
   if (isLoading) return <LoadingSpinner />;
   if (error) return <div className={styles.errorMsg}>Failed to load users</div>;
@@ -67,6 +69,7 @@ export default function SettingsUsersTab() {
         </p>
         {isLocal && <Button onClick={() => setShowCreate(true)}>+ New user</Button>}
       </div>
+      {deleteNotice && <div className={styles.errorMsg}>{deleteNotice}</div>}
 
       {showCreate && isLocal && (
         <CreateUserForm
@@ -82,9 +85,10 @@ export default function SettingsUsersTab() {
           user={deleteTarget}
           preview={deletePreview}
           onClose={() => { setDeleteTarget(null); setDeletePreview(null); }}
-          onConfirmed={() => {
+          onConfirmed={(notice) => {
             qc.invalidateQueries({ queryKey: ["admin-users"] });
             setDeleteTarget(null); setDeletePreview(null);
+            setDeleteNotice(notice ?? "");
           }}
         />
       )}
@@ -111,6 +115,7 @@ export default function SettingsUsersTab() {
                     size="sm"
                     className={`${styles.linkBtn} ${styles.dangerLink}`}
                     onClick={async () => {
+                      setDeleteNotice("");
                       setDeleteTarget(u);
                       try {
                         const vrbs = await listRoleBindings();
@@ -336,11 +341,14 @@ function EditUserForm({ user, groups, requirePurpose, onSaved }: { user: UserEnt
 // ---- Delete Confirm Dialog ----
 
 function DeleteConfirmDialog({ user, preview, onClose, onConfirmed }: {
-  user: UserEntry; preview: { removedFrom: string[]; empty: string[] } | null; onClose: () => void; onConfirmed: () => void;
+  user: UserEntry; preview: { removedFrom: string[]; empty: string[] } | null; onClose: () => void; onConfirmed: (notice?: string) => void;
 }) {
   const mutation = useMutation({
     mutationFn: () => deleteUser(user.name),
-    onSuccess: onConfirmed,
+    onSuccess: () => onConfirmed(),
+    onError: (e: unknown) => {
+      if (isMissingOnDelete(e)) onConfirmed(deleteRefusalText(e, "User", user.name));
+    },
   });
 
   return (
@@ -369,6 +377,9 @@ function DeleteConfirmDialog({ user, preview, onClose, onConfirmed }: {
           </Button>
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
         </div>
+        {mutation.isError && !isMissingOnDelete(mutation.error) && (
+          <div className={styles.errorMsg}>{deleteRefusalText(mutation.error, "User", user.name)}</div>
+        )}
       </Card>
     </div>
   );

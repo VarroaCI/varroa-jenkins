@@ -29,6 +29,8 @@ The API base path is `/api/v1`. The interactive reference is at `/api/v1/docs`; 
 
 A create request for a name that already exists answers `409`. Use the update route to change the object.
 
+A delete of a name that does not exist answers `404`. It writes no activity event. An MCP delete tool answers a tool error for such a name. This applies on every cluster.
+
 ## Update a configuration object
 
 The update routes of composed bundles, catalog sources, Jenkins roles, Jenkins role bindings, version profiles, and provisioning defaults use the version of your read. Each `PUT` body replaces the stored object. Start from your read. The update routes of roles and role bindings follow the same rules.

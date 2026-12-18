@@ -13,6 +13,7 @@ import { useConfigurationCluster } from "../hooks/useConfigurationCluster";
 import { federatedCopySource, federatedCopySummary } from "../lib/federatedCopy";
 import styles from "./JenkinsRoles.module.css";
 import tableStyles from "./JenkinsRBACTable.module.css";
+import { deleteRefusalText, isMissingOnDelete } from "../lib/deleteRefusal";
 
 const FILTERS = ["All", "Global", "Item", "Agent"] as const;
 
@@ -78,8 +79,12 @@ export default function JenkinsRoles() {
       setRoles((prev) => prev.filter((r) => r.metadata.name !== deleteTarget));
       setDeleteTarget(null);
       setActionError("");
-    } catch (err: any) {
-      setActionError(err.message);
+    } catch (err: unknown) {
+      if (isMissingOnDelete(err)) {
+        setRoles((prev) => prev.filter((r) => r.metadata.name !== deleteTarget));
+        setDeleteTarget(null);
+      }
+      setActionError(deleteRefusalText(err, "Jenkins role", deleteTarget));
     }
     setDeleting(false);
   };

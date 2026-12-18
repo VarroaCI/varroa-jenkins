@@ -3191,7 +3191,9 @@ func (s *Server) handleDeleteController(w http.ResponseWriter, r *http.Request, 
 	}
 
 	if err := s.deps.Brood.Delete(ctx, cluster, namespace, name); err != nil {
-		s.deps.Logger.Error("delete controller failed", "cluster", cluster, "namespace", namespace, "name", name, "error", err)
+		if !isNotFound(err) {
+			s.deps.Logger.Error("delete controller failed", "cluster", cluster, "namespace", namespace, "name", name, "error", err)
+		}
 		writeBroodError(w, err)
 		return
 	}
@@ -3660,7 +3662,11 @@ func (s *Server) handleVarroaRoleDispatch(w http.ResponseWriter, r *http.Request
 			s.writeJSONError(w, http.StatusForbidden, "forbidden")
 			return
 		}
-		if err := crdstore.Delete[v1alpha1.VarroaRole](r.Context(), s.deps.Store, name, ""); err != nil {
+		if err := crdstore.DeleteExisting[v1alpha1.VarroaRole](r.Context(), s.deps.Store, name, ""); err != nil {
+			if k8serrors.IsNotFound(err) {
+				s.writeJSONError(w, http.StatusNotFound, "role not found")
+				return
+			}
 			s.writeK8sError(w, err)
 			return
 		}
@@ -3781,7 +3787,11 @@ func (s *Server) handleVarroaRoleBindingDispatch(w http.ResponseWriter, r *http.
 			s.writeJSONError(w, http.StatusForbidden, "forbidden")
 			return
 		}
-		if err := crdstore.Delete[v1alpha1.VarroaRoleBinding](r.Context(), s.deps.Store, name, ""); err != nil {
+		if err := crdstore.DeleteExisting[v1alpha1.VarroaRoleBinding](r.Context(), s.deps.Store, name, ""); err != nil {
+			if k8serrors.IsNotFound(err) {
+				s.writeJSONError(w, http.StatusNotFound, "role binding not found")
+				return
+			}
 			s.writeK8sError(w, err)
 			return
 		}

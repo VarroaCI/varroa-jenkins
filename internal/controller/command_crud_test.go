@@ -1015,8 +1015,11 @@ func TestCommandCRUD_DeleteNotFound(t *testing.T) {
 	if err := json.Unmarshal(resp, &delResp); err != nil {
 		t.Fatalf("unmarshal response: %v", err)
 	}
-	if delResp.Code != "" {
-		t.Fatalf("expected empty code (idempotent delete), got %q", delResp.Code)
+	if delResp.Code != bus.CodeNotFound {
+		t.Fatalf("code = %q, want %q for a missing controller", delResp.Code, bus.CodeNotFound)
+	}
+	if delResp.Error != "controller not found" {
+		t.Errorf("error = %q, want %q", delResp.Error, "controller not found")
 	}
 }
 

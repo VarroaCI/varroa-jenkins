@@ -5,6 +5,7 @@ import JenkinsRoleBindings from "./JenkinsRoleBindings";
 import { renderWithProviders } from "../test/render-utils";
 import { createJenkinsRoleBinding } from "../test/factories";
 import type { JenkinsRoleBinding } from "../types";
+import { ApiError } from "../hooks/useApi";
 
 const mockNavigate = vi.fn();
 vi.mock("react-router-dom", async () => {
@@ -178,6 +179,24 @@ describe("JenkinsRoleBindings", () => {
 
     await waitFor(() => {
       expect(mockDeleteJenkinsRoleBinding).toHaveBeenCalledWith("core", "jenkins-binding-folder");
+    });
+  });
+
+  it("a delete answered 404 removes the row and says the Jenkins role binding does not exist", async () => {
+    const user = userEvent.setup();
+    mockDeleteJenkinsRoleBinding.mockRejectedValueOnce(new ApiError(404, "This page does not exist.", { error: "jenkins role binding not found" }));
+    renderWithProviders(<JenkinsRoleBindings />);
+    await waitFor(() => {
+      expect(screen.getByText("jenkins-binding-folder")).toBeInTheDocument();
+    });
+
+    await user.click(screen.getAllByText("Delete")[0]);
+    const cancelBtn = screen.getByRole("button", { name: "Cancel" });
+    await user.click(within(cancelBtn.parentElement!).getByText("Delete"));
+
+    await waitFor(() => {
+      expect(screen.queryByText("jenkins-binding-folder")).not.toBeInTheDocument();
+      expect(screen.getByText('Jenkins role binding "jenkins-binding-folder" does not exist. Another user or process deleted it.')).toBeInTheDocument();
     });
   });
 });

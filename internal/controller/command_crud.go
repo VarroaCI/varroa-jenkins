@@ -774,7 +774,10 @@ func (c *CommandCRUD) HandleDelete(data []byte) []byte {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	if err := crdstore.Delete[v1alpha1.Controller](ctx, c.Store, req.Name, req.Namespace); err != nil {
+	if err := crdstore.DeleteExisting[v1alpha1.Controller](ctx, c.Store, req.Name, req.Namespace); err != nil {
+		if k8serrors.IsNotFound(err) {
+			return c.crudReply(bus.ControllersDeleteResponse{Error: "controller not found", Code: bus.CodeNotFound})
+		}
 		return c.crudReply(bus.ControllersDeleteResponse{
 			Error: fmt.Sprintf("failed to delete controller: %s", err.Error()),
 			Code:  k8sErrToCode(err),

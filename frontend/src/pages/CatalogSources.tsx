@@ -14,6 +14,7 @@ import { UPDATE_CENTER_SOURCE } from "../lib/compat";
 import type { CatalogSource, CatalogSourceSpec, CatalogSyncPhase } from "../types";
 import type { Permissions } from "../types/auth";
 import styles from "./CatalogSources.module.css";
+import { deleteRefusalText, isMissingOnDelete } from "../lib/deleteRefusal";
 
 // Where a CatalogSource is published when the caller holds a global (not
 // namespace-scoped) catalogsources:create capability — the "publish to the
@@ -313,14 +314,21 @@ export default function CatalogSources() {
   async function handleDelete() {
     if (!dialog || dialog.open !== "delete" || !dialog.source) return;
     setSaving(true);
+    const name = dialog.source.metadata.name;
     try {
       const ns = dialog.source.metadata.namespace || "default";
-      await deleteCatalogSource(cluster!, ns, dialog.source.metadata.name);
+      await deleteCatalogSource(cluster!, ns, name);
       queryClient.invalidateQueries({ queryKey: ["catalog-sources"] });
       toast("Catalog source deleted");
       setDialog(null);
     } catch (e: unknown) {
-      toast(e instanceof Error ? e.message : "Failed to delete");
+      if (isMissingOnDelete(e)) {
+        queryClient.invalidateQueries({ queryKey: ["catalog-sources"] });
+        toast(deleteRefusalText(e, "Catalog source", name));
+        setDialog(null);
+      } else {
+        toast(e instanceof Error ? e.message : "Failed to delete");
+      }
     } finally {
       setSaving(false);
     }

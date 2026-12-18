@@ -177,7 +177,7 @@ func TestRequestHandlersPassRequestContext(t *testing.T) {
 		},
 		{
 			name: "group delete", method: http.MethodDelete, path: "/groups/g1",
-			seed: []any{&v1alpha1.Group{ObjectMeta: metav1.ObjectMeta{Name: "g1", Namespace: "test-ns"}}},
+			seed: []any{&v1alpha1.Group{ObjectMeta: metav1.ObjectMeta{Name: "g1"}}},
 			call: func(s *Server, w http.ResponseWriter, r *http.Request) { s.HandleGroupDispatch(w, r) },
 		},
 		{

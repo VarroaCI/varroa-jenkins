@@ -387,9 +387,9 @@ func (guardRunDismisser) DismissRun(context.Context, recordstore.RunDismissReque
 
 // seedGuardObjects seeds the target object for every store-based update tool,
 // each of which does a crdstore.Get and fails "not found" before reaching its
-// emit call. Deletes need no seeding — crdstore.Delete treats a missing object
-// as success. update_provisioning_defaults also needs none: it substitutes a
-// fresh object when the Get misses.
+// emit call. A store-backed delete tool needs its seeded object too, because it
+// answers an error for a missing name. update_provisioning_defaults also needs
+// none: it substitutes a fresh object when the Get misses.
 func seedGuardObjects(t *testing.T, stub *guardStub) {
 	t.Helper()
 	const ns, name = "team-a", "obj"

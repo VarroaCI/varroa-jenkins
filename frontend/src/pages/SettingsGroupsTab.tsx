@@ -8,6 +8,7 @@ import { Card } from "../components/Card";
 import { Button } from "../components/Button";
 import LoadingSpinner from "../components/LoadingSpinner";
 import styles from "./settings.module.css";
+import { deleteRefusalText, isMissingOnDelete } from "../lib/deleteRefusal";
 
 export default function SettingsGroupsTab() {
   const { authMode, localAccounts } = useAuth();
@@ -25,6 +26,7 @@ function LocalGroupsView() {
   const qc = useQueryClient();
   const [showCreate, setShowCreate] = useState(false);
   const [editGroup, setEditGroup] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState("");
   const [searchParams] = useSearchParams();
   const query = (searchParams.get("query") || "").toLowerCase();
   const filteredGroups = groups?.filter((group) => group.name.toLowerCase().includes(query));
@@ -40,6 +42,7 @@ function LocalGroupsView() {
         <p className={styles.muted}>{groups?.length || 0} group{groups?.length !== 1 ? "s" : ""}</p>
         <Button onClick={() => setShowCreate(true)}>+ New group</Button>
       </div>
+      {deleteError && <div className={styles.errorMsg}>{deleteError}</div>}
 
       {showCreate && (
         <GroupForm
@@ -65,10 +68,15 @@ function LocalGroupsView() {
                   size="sm"
                   className={`${styles.linkBtn} ${styles.dangerLink}`}
                   onClick={async () => {
-                    if (confirm(`Delete group "${g.name}"?`)) {
+                    if (!confirm(`Delete group "${g.name}"?`)) return;
+                    setDeleteError("");
+                    try {
                       await deleteGroup(g.name);
-                      invalidate();
+                    } catch (e: unknown) {
+                      setDeleteError(deleteRefusalText(e, "Group", g.name));
+                      if (!isMissingOnDelete(e)) return;
                     }
+                    invalidate();
                   }}
                 >
                   Delete
