@@ -4,6 +4,7 @@ import (
 	"path"
 
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
+	"github.com/varroaci/varroa-jenkins/internal/auth"
 )
 
 // TenantTag names the pipelines tenant and the item path of one activity
@@ -48,15 +49,54 @@ func (t TenantTag) Apply(e activity.Event) activity.Event {
 	return e
 }
 
-// RequestTarget names the cluster that the command of a pipelines request
-// reached, and the tenant tag of the activity event of that request.
+// RequestTarget names the cluster and the controller that the command of a
+// pipelines request reached, the tenant tag, and the type and the message
+// of the activity event of that request. The service of the request builds
+// it, so the route and the MCP tool publish the same event.
 type RequestTarget struct {
-	Cluster string
+	Cluster    string
+	Namespace  string
+	Controller string
+	Type       string
+	Message    string
 	TenantTag
 }
 
-// requestTarget answers the target of a request about itemPath in ref, on
-// the cluster that the command reached.
-func requestTarget(cluster string, ref TenantRef, itemPath string) RequestTarget {
-	return RequestTarget{Cluster: cluster, TenantTag: tenantTag(ref, itemPath)}
+// requestTarget answers the target of a request about itemPath. reached is
+// the reference that the command went to: it names the cluster and the
+// controller of the event. owner is the resolved tenant, or the run's own
+// tenant, and gives the tenant tag.
+func requestTarget(reached, owner TenantRef, itemPath, eventType, message string) RequestTarget {
+	return RequestTarget{
+		Cluster:    reached.Cluster,
+		Namespace:  reached.Namespace,
+		Controller: reached.Controller,
+		Type:       eventType,
+		Message:    message,
+		TenantTag:  tenantTag(owner, itemPath),
+	}
+}
+
+// Event returns the activity event of the request. Source, Actor,
+// Severity, and the client fields stay empty, because the surface that
+// served the request sets them.
+func (t RequestTarget) Event() activity.Event {
+	return t.Apply(activity.Event{
+		Type:       t.Type,
+		Message:    t.Message,
+		Cluster:    t.Cluster,
+		Namespace:  t.Namespace,
+		Controller: t.Controller,
+	})
+}
+
+// notifyRequestActivity publishes the request event of a pipelines route
+// with the user source. A dashboard request and a varroactl request both
+// take this path.
+func (s *Server) notifyRequestActivity(claims *auth.Claims, target RequestTarget) {
+	e := target.Event()
+	e.Source = "user"
+	e.Actor = ActorFrom(claims)
+	e.Severity = "info"
+	s.notifyActivity(e)
 }

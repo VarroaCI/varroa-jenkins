@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 
 	"github.com/google/uuid"
 
+	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	"github.com/varroaci/varroa-jenkins/internal/mite/proto/mitev1"
 	"github.com/varroaci/varroa-jenkins/internal/recordstore"
@@ -200,7 +202,8 @@ func (s *Server) restartRun(ctx context.Context, claims *auth.Claims, runID, sta
 		s.deps.Logger.Error("publish restart", "runId", sourceRun.RunID, "error", err)
 		return "", "", RequestTarget{}, &ServiceError{Status: http.StatusInternalServerError, Message: "publish restart build failed"}
 	}
-	return newRunID, intentKey, requestTarget(home.Cluster, ref, sourceRun.JobPath), nil
+	return newRunID, intentKey, requestTarget(home, ref, sourceRun.JobPath, activity.RunRestartRequestedType,
+		fmt.Sprintf("Restart of run %s requested (run %s)", sourceRun.RunID, newRunID)), nil
 }
 
 // RestartRun is the restart_run MCP tool's entry into POST
@@ -247,10 +250,11 @@ func (s *Server) handleRestartRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	claims := auth.ClaimsFromContext(r.Context())
-	runID, intentKey, _, serr := s.restartRun(r.Context(), claims, r.PathValue("run"), req.Stage)
+	runID, intentKey, target, serr := s.restartRun(r.Context(), claims, r.PathValue("run"), req.Stage)
 	if serr != nil {
 		s.writeServiceError(w, serr)
 		return
 	}
+	s.notifyRequestActivity(claims, target)
 	s.writeJSON(w, http.StatusAccepted, runActionResponse{RunID: runID, IntentKey: intentKey, State: "requested"})
 }

@@ -594,7 +594,7 @@ func TestActivityRetentionDays(t *testing.T) {
 }
 
 // TestListActivityExcludeBuildEvents asserts the SQL exclusion drops the build
-// events and the MCP run requests that repeat a run row, and keeps every
+// events and the run requests that repeat a run row, and keeps every
 // other event.
 func TestListActivityExcludeBuildEvents(t *testing.T) {
 	t.Parallel()
@@ -606,7 +606,7 @@ func TestListActivityExcludeBuildEvents(t *testing.T) {
 		{Timestamp: base.Add(2 * time.Second), Cluster: "c1", Namespace: "ns", Controller: "ctrl", Source: "recorder", Type: activity.BuildFailedType, Severity: "error", Message: "failed"},
 		{Timestamp: base.Add(3 * time.Second), Cluster: "c1", Namespace: "ns", Controller: "ctrl", Source: "recorder", Type: "build.interrupted", Severity: "warning", Message: "interrupted"},
 		{Timestamp: base.Add(4 * time.Second), Cluster: "c1", Namespace: "ns", Controller: "ctrl", Source: "api", Type: "settings.updated", Severity: "info", Message: "settings"},
-		// The MCP run requests carry no namespace or controller.
+		// These run requests name no controller. The exclusion reads the type alone.
 		{Timestamp: base.Add(5 * time.Second), Cluster: "c1", Source: "mcp", Type: activity.RunRequestedType, Severity: "info", Message: "run"},
 		{Timestamp: base.Add(6 * time.Second), Cluster: "c1", Source: "mcp", Type: activity.RunReplayRequestedType, Severity: "info", Message: "replay"},
 		{Timestamp: base.Add(7 * time.Second), Cluster: "c1", Source: "mcp", Type: activity.RunRestartRequestedType, Severity: "info", Message: "restart"},

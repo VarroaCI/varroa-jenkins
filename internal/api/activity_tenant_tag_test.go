@@ -131,3 +131,22 @@ func TestReleaseFleetLock_TagsTheHolderTenant(t *testing.T) {
 		})
 	}
 }
+
+// TestRequestTargetEvent asserts that Event copies the request fields and
+// leaves the caller fields empty.
+func TestRequestTargetEvent(t *testing.T) {
+	reached := TenantRef{Cluster: "core", Namespace: "cells", Controller: "cell-b"}
+	payments := TenantRef{Cluster: "core", Namespace: "cells", Controller: "cell-1", Tenant: "payments", TenantName: "payments", Folder: "payments"}
+	got := requestTarget(reached, payments, "payments/app", activity.RunRequestedType, "m").Event()
+	want := activity.Event{
+		Type: activity.RunRequestedType, Message: "m", Cluster: "core",
+		Namespace: "cells", Controller: "cell-b", Tenant: "payments", ItemPath: "payments/app",
+	}
+	if got != want {
+		t.Fatalf("Event() = %+v, want %+v", got, want)
+	}
+	controller := TenantRef{Cluster: "core", Namespace: "ns-a", Controller: "ctrl-a", Tenant: "ns-a/ctrl-a", TenantName: "ctrl-a"}
+	if e := requestTarget(controller, controller, "svc/main", activity.RunCancelRequestedType, "m").Event(); e.Tenant != "" || e.Controller != "ctrl-a" {
+		t.Fatalf("controller tenant event = %+v, want no tenant and controller ctrl-a", e)
+	}
+}

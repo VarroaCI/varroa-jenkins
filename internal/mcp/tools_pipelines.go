@@ -12,7 +12,6 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 
 	"github.com/varroaci/varroa-jenkins/internal/api"
-	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	"github.com/varroaci/varroa-jenkins/internal/triggerwait"
 )
@@ -155,10 +154,7 @@ func registerRestartRunTool(mcpServer *server.MCPServer, deps *api.Dependencies)
 		}
 		// One activity event records the request, on the cluster the
 		// command reached, which can differ from the cluster this BFF serves.
-		emitActivityForCluster(ctx, deps, claims, target.Cluster, target.Apply(activity.Event{
-			Type:    activity.RunRestartRequestedType,
-			Message: fmt.Sprintf("Restart of run %s requested (run %s)", run, runID),
-		}))
+		emitActivityForCluster(ctx, deps, claims, target.Cluster, target.Event())
 		return resultJSON(map[string]any{"runId": runID, "intentKey": intentKey, "state": "requested"})
 	})
 }
@@ -191,10 +187,7 @@ func registerReplayRunTool(mcpServer *server.MCPServer, deps *api.Dependencies) 
 		}
 		// One activity event records the request, on the cluster the
 		// command reached, which can differ from the cluster this BFF serves.
-		emitActivityForCluster(ctx, deps, claims, target.Cluster, target.Apply(activity.Event{
-			Type:    activity.RunReplayRequestedType,
-			Message: fmt.Sprintf("Replay of run %s requested (run %s)", run, runID),
-		}))
+		emitActivityForCluster(ctx, deps, claims, target.Cluster, target.Event())
 		return resultJSON(map[string]any{"runId": runID, "intentKey": intentKey, "state": "requested"})
 	})
 }
@@ -232,11 +225,7 @@ func registerScanMultibranchTool(mcpServer *server.MCPServer, deps *api.Dependen
 		}
 		// One activity event records the request, on the cluster the
 		// command reached, which can differ from the cluster this BFF serves.
-		// The message names the resolved job path, not the argument text.
-		emitActivityForCluster(ctx, deps, claims, target.Cluster, target.Apply(activity.Event{
-			Type:    "pipeline.branch_scan_requested",
-			Message: fmt.Sprintf("Scan of %s requested (scan %s)", target.ItemPath, scanID),
-		}))
+		emitActivityForCluster(ctx, deps, claims, target.Cluster, target.Event())
 		return resultJSON(map[string]any{"scanId": scanID, "state": "requested"})
 	})
 }
@@ -291,11 +280,7 @@ func registerRunPipelineTool(mcpServer *server.MCPServer, deps *api.Dependencies
 		if serr != nil {
 			return mcp.NewToolResultError(serr.Error()), nil
 		}
-		// The message names the resolved job path, not the argument text.
-		emitActivityForCluster(ctx, deps, claims, target.Cluster, target.Apply(activity.Event{
-			Type:    activity.RunRequestedType,
-			Message: fmt.Sprintf("Pipeline run requested for %s (run %s)", target.ItemPath, runID),
-		}))
+		emitActivityForCluster(ctx, deps, claims, target.Cluster, target.Event())
 		return resultJSON(map[string]any{"runId": runID, "intentKey": intentKey, "state": "requested"})
 	})
 }
@@ -336,10 +321,7 @@ func registerProceedRunInputTool(mcpServer *server.MCPServer, deps *api.Dependen
 		}
 		// One activity event records the request, on the run's own
 		// cluster, which can differ from the cluster this BFF serves.
-		emitActivityForCluster(ctx, deps, claims, target.Cluster, target.Apply(activity.Event{
-			Type:    "pipeline.run_input_proceeded",
-			Message: fmt.Sprintf("Run %s input %s proceed requested", run, input),
-		}))
+		emitActivityForCluster(ctx, deps, claims, target.Cluster, target.Event())
 		return resultJSON(map[string]any{"state": "requested"})
 	})
 }
@@ -370,18 +352,10 @@ func registerAbortRunInputTool(mcpServer *server.MCPServer, deps *api.Dependenci
 		if serr != nil {
 			return mcp.NewToolResultError(serr.Error()), nil
 		}
-		emitActivityForCluster(ctx, deps, claims, target.Cluster, target.Apply(activity.Event{
-			Type:    "pipeline.run_input_aborted",
-			Message: fmt.Sprintf("Run %s input %s abort requested", run, input),
-		}))
+		emitActivityForCluster(ctx, deps, claims, target.Cluster, target.Event())
 		return resultJSON(map[string]any{"state": "requested"})
 	})
 }
-
-// runCancelRequestedType is the activity type cancel_run writes after the
-// BFF sends the command. The operator's command.succeeded row records the
-// outcome.
-const runCancelRequestedType = "pipeline.run_cancel_requested"
 
 // registerCancelRunTool registers cancel_run: it cancels a queued or
 // running build as the calling user, publishes one CANCEL_BUILD command,
@@ -412,10 +386,7 @@ func registerCancelRunTool(mcpServer *server.MCPServer, deps *api.Dependencies) 
 		}
 		// One activity event records the request, on the run's own
 		// cluster, which can differ from the cluster this BFF serves.
-		emitActivityForCluster(ctx, deps, claims, target.Cluster, target.Apply(activity.Event{
-			Type:    runCancelRequestedType,
-			Message: fmt.Sprintf("Cancel of run %s requested", run),
-		}))
+		emitActivityForCluster(ctx, deps, claims, target.Cluster, target.Event())
 		return resultJSON(map[string]any{"state": "requested"})
 	})
 }

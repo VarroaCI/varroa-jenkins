@@ -161,8 +161,9 @@ that started just before the cancel arrived stops as a running build.
 The build log of a stopped build reads `Aborted by <name> through Varroa`. The build page shows
 `Cancelled by <name>`, and `GET /runs/{run}` and the `get_run` tool carry the name in `cancelledBy`.
 The name is the person, the API key owner, or the Tenant agent that sent the cancel. The name
-`varroa-recorder` marks a cancel that the record store decided. The `command.succeeded` activity
-row names the person too. A cancelled queued run names its canceller in the same way.
+`varroa-recorder` marks a cancel that the record store decided. The `pipeline.run_cancel_requested`
+and `command.succeeded` activity rows name the person too. A cancelled queued run names its
+canceller in the same way.
 
 ## Answer a paused input
 
