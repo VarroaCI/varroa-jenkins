@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"strconv"
@@ -20,15 +21,20 @@ import (
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
+	"github.com/varroaci/varroa-jenkins/internal/triggerwait"
 	"github.com/varroaci/varroa-jenkins/pkg/client"
 	"github.com/varroaci/varroa-jenkins/pkg/client/stream"
 )
 
-// waitForRunPollInterval and waitForRunTimeout bound how long `run --follow`
-// waits for the run to appear (varroa-cli). Tests override both.
+// waitForRunPollInterval, waitForRunNoticeAfter, and waitForRunTimeout
+// time the wait of a run follow for the run record. The record appears
+// when the controller answers the trigger, and triggerwait.RecordBound is
+// the longest such answer from a connected controller. Tests override all
+// three.
 var (
 	waitForRunPollInterval = time.Second
-	waitForRunTimeout      = 60 * time.Second
+	waitForRunNoticeAfter  = 10 * time.Second
+	waitForRunTimeout      = triggerwait.RecordBound
 )
 
 func init() {
@@ -44,9 +50,10 @@ func registerPipelineCommands(root *cobra.Command) {
 <tenant>/<job> splits on the first slash. <job> may hold further slashes.
 <job> may omit the tenant's own folder segment; the server adds it. <job>
 may also repeat the folder segment; both forms name the same job.
---param is repeatable. It takes key=value. --follow waits for the run to
-appear. It then streams the log until the run ends. It exits non-zero
-when the result is not a success.`,
+--param is repeatable. It takes key=value. --follow waits for the run record,
+which appears when the controller answers the trigger. It then streams
+the log until the run ends. It exits non-zero when the result is not a
+success, or when the wait ends with no record.`,
 		Args: cobra.ExactArgs(1),
 		RunE: runTriggerRun,
 	}
@@ -173,33 +180,58 @@ func runTriggerRun(cmd *cobra.Command, args []string) error {
 	if !follow {
 		return nil
 	}
-
-	if err := waitForRunToAppear(cmd.Context(), c, runID); err != nil {
-		return err
-	}
 	return followRunLog(cmd, runID)
 }
 
-// waitForRunToAppear polls GetRun until the run row exists or the deadline
-// passes. The log stream answers a terminal 404 for a run that does not yet
-// exist. `run --follow` cannot hand off to it until the row is there.
+// waitForRunToAppear polls GetRun until the run record exists. The log
+// stream answers a terminal 404 for a run with no record, so a follow
+// cannot open it before the record is there. A 404, a 5xx answer, and a
+// transport error keep the wait going, because the record appears only
+// when the controller answers the trigger. Any other answer ends the wait
+// with that error. After waitForRunNoticeAfter with no record, the wait
+// prints one line on stderr. At waitForRunTimeout it returns the last read
+// error, or, after a 404, an error that names the follow-later command.
 func waitForRunToAppear(ctx context.Context, c *client.ClientWithResponses, runID string) error {
 	parsed, err := uuid.Parse(runID)
 	if err != nil {
 		return usagef("invalid run id %q", runID)
 	}
 
-	deadline := time.Now().Add(waitForRunTimeout)
+	start := time.Now()
+	deadline := start.Add(waitForRunTimeout)
+	noticed := false
 	for {
+		var readErr error
 		resp, err := c.GetRunWithResponse(ctx, parsed)
-		if err != nil {
-			return err
-		}
-		if resp.JSON200 != nil {
+		switch {
+		case err != nil:
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			readErr = err
+		case resp.StatusCode() == http.StatusOK:
 			return nil
+		case resp.StatusCode() == http.StatusNotFound:
+			// No record yet: the wait goes on.
+		case resp.StatusCode() >= http.StatusInternalServerError:
+			readErr = errFromResponse(resp.Body, resp.StatusCode())
+		default:
+			return errFromResponse(resp.Body, resp.StatusCode())
 		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("run %s did not appear within %s", runID, waitForRunTimeout)
+
+		now := time.Now()
+		if !now.Before(deadline) {
+			if readErr != nil {
+				return fmt.Errorf("read run %s: %w", runID, readErr)
+			}
+			return fmt.Errorf("run %s has no record after %s. The controller has not answered the trigger, "+
+				"and the run can still start. To follow it later, run: varroactl logs %s -f",
+				runID, waitForRunTimeout, runID)
+		}
+		if !noticed && readErr == nil && now.Sub(start) >= waitForRunNoticeAfter {
+			noticed = true
+			_, _ = fmt.Fprintf(os.Stderr, "run %s has no record yet. The command waits up to %s for the controller to answer the trigger.\n",
+				runID, waitForRunTimeout)
 		}
 		select {
 		case <-ctx.Done():
@@ -425,9 +457,12 @@ func runRunLogsFollow(cmd *cobra.Command, args []string) error {
 }
 
 // followRunLog streams a run's log to stdout, copying runLogsFollow's
-// stream.Config and signalCtx shape, until the run ends. It returns a
-// non-nil error when the run's result is not a success (varroa-cli).
-// An end with the result TRIGGER_FAILED returns the trigger error.
+// stream.Config and signalCtx shape, until the run ends. It first waits
+// for the run record (waitForRunToAppear). The wait runs inside the
+// signal context, so an interrupt during the wait exits 0, as an
+// interrupt during the stream does. It returns a non-nil error when the
+// run's result is not a success (varroa-cli). An end with the result
+// TRIGGER_FAILED returns the trigger error.
 func followRunLog(cmd *cobra.Command, runID string) error {
 	if _, err := uuid.Parse(runID); err != nil {
 		return usagef("invalid run id %q", runID)
@@ -435,6 +470,18 @@ func followRunLog(cmd *cobra.Command, runID string) error {
 
 	ctx, cancel := signalCtx(cmd.Context())
 	defer cancel()
+
+	c, err := apiClient(cmd)
+	if err != nil {
+		return err
+	}
+	if err := waitForRunToAppear(ctx, c, runID); err != nil {
+		if ctx.Err() != nil {
+			// An interrupt during the wait is not a build failure.
+			return nil
+		}
+		return err
+	}
 
 	cfg, err := streamConfigFromCmd(cmd, "/runs/"+runID+"/log")
 	if err != nil {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -265,11 +266,36 @@ func sseRunLogHandler(result string) http.HandlerFunc {
 	}
 }
 
+// overrideRunWait sets the run wait timings for one test. The poll
+// interval is 5 ms in every test.
+func overrideRunWait(t *testing.T, notice, timeout time.Duration) {
+	t.Helper()
+	origPoll, origNotice, origTimeout := waitForRunPollInterval, waitForRunNoticeAfter, waitForRunTimeout
+	waitForRunPollInterval, waitForRunNoticeAfter, waitForRunTimeout = 5*time.Millisecond, notice, timeout
+	t.Cleanup(func() {
+		waitForRunPollInterval, waitForRunNoticeAfter, waitForRunTimeout = origPoll, origNotice, origTimeout
+	})
+}
+
+// runReadThen answers GET /api/v1/runs/<runID> with a run record and
+// passes every other request to next. A run-log follow reads the record
+// before it opens the stream.
+func runReadThen(runID string, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/api/v1/runs/"+runID) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"runId": runID, "jobPath": "checkout-api", "status": "RUNNING"})
+			return
+		}
+		next(w, r)
+	}
+}
+
 func TestLogsFollowRun_ExitNonZeroOnFailure(t *testing.T) {
 	defer overrideSignalCtx()()
 	testSetup(t)
 	runID := uuid.Must(uuid.NewV7()).String()
-	srv := testServer(t, sseRunLogHandler("FAILURE"))
+	srv := testServer(t, runReadThen(runID, sseRunLogHandler("FAILURE")))
 	defer srv.Close()
 
 	code := run([]string{"logs", runID, "-f", "--server", srv.URL})
@@ -282,7 +308,7 @@ func TestLogsFollowRun_ExitZeroOnSuccess(t *testing.T) {
 	defer overrideSignalCtx()()
 	testSetup(t)
 	runID := uuid.Must(uuid.NewV7()).String()
-	srv := testServer(t, sseRunLogHandler("SUCCESS"))
+	srv := testServer(t, runReadThen(runID, sseRunLogHandler("SUCCESS")))
 	defer srv.Close()
 
 	code := run([]string{"logs", runID, "-f", "--server", srv.URL})
@@ -298,7 +324,7 @@ func TestLogsFollowRun_EmptyResultNamesNoResult(t *testing.T) {
 	defer overrideSignalCtx()()
 	testSetup(t)
 	runID := uuid.Must(uuid.NewV7()).String()
-	srv := testServer(t, sseRunLogHandler(""))
+	srv := testServer(t, runReadThen(runID, sseRunLogHandler("")))
 	defer srv.Close()
 
 	var code int
@@ -364,7 +390,7 @@ func TestLogsFollowRun_ReconnectResumesWithoutRepeat(t *testing.T) {
 
 	var requests atomic.Int32
 	queries := make(chan string, 4)
-	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+	srv := testServer(t, runReadThen(runID, func(w http.ResponseWriter, r *http.Request) {
 		queries <- r.URL.RawQuery
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
@@ -381,7 +407,7 @@ func TestLogsFollowRun_ReconnectResumesWithoutRepeat(t *testing.T) {
 		_, _ = fmt.Fprintf(w, "event: end\ndata: {\"result\":\"SUCCESS\",\"logComplete\":true}\n\n")
 		flusher.Flush()
 		<-r.Context().Done()
-	})
+	}))
 	defer srv.Close()
 
 	old := os.Stdout
@@ -452,9 +478,9 @@ func TestLogsFollowRun_TriggerFailedNamesTheTriggerError(t *testing.T) {
 	defer overrideSignalCtx()()
 	testSetup(t)
 	runID := uuid.Must(uuid.NewV7()).String()
-	srv := testServer(t, sseRunLogEndHandler(`{"result":"TRIGGER_FAILED","logComplete":true,`+
+	srv := testServer(t, runReadThen(runID, sseRunLogEndHandler(`{"result":"TRIGGER_FAILED","logComplete":true,`+
 		`"triggerError":"trigger build t/j: HTTP 409: Conflict: the queue refused to schedule t/j",`+
-		`"triggerReasonCode":"JOB_NOT_BUILDABLE"}`))
+		`"triggerReasonCode":"JOB_NOT_BUILDABLE"}`)))
 	defer srv.Close()
 
 	var code int
@@ -475,7 +501,7 @@ func TestLogsFollowRun_TriggerFailedWithoutErrorText(t *testing.T) {
 	defer overrideSignalCtx()()
 	testSetup(t)
 	runID := uuid.Must(uuid.NewV7()).String()
-	srv := testServer(t, sseRunLogEndHandler(`{"result":"TRIGGER_FAILED","logComplete":true}`))
+	srv := testServer(t, runReadThen(runID, sseRunLogEndHandler(`{"result":"TRIGGER_FAILED","logComplete":true}`)))
 	defer srv.Close()
 
 	var code int
@@ -538,5 +564,271 @@ func TestPipelinesRunFollow_TriggerFailed(t *testing.T) {
 	}
 	if !strings.Contains(stderr, "was not started (JOB_NOT_BUILDABLE)") {
 		t.Fatalf("stderr = %q, want the not-started reason", stderr)
+	}
+}
+
+// TestPipelinesRunFollow_WaitsForLateTriggerFailed proves a follow waits
+// past the first reads with no record, prints the notice once, and then
+// prints the reason of a trigger refused late.
+func TestPipelinesRunFollow_WaitsForLateTriggerFailed(t *testing.T) {
+	defer overrideSignalCtx()()
+	testSetup(t)
+	overrideRunWait(t, 20*time.Millisecond, 5*time.Second)
+
+	runID := "0192f0a1-1c2d-7abc-9def-0123456789ab"
+	var reads atomic.Int32
+
+	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/runs"):
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"runId": runID, "intentKey": "manual:" + runID, "state": "requested",
+			})
+		case strings.HasSuffix(r.URL.Path, "/api/v1/runs/"+runID):
+			w.Header().Set("Content-Type", "application/json")
+			if reads.Add(1) <= 10 {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = fmt.Fprint(w, `{"error":"run not found"}`)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"runId": runID, "jobPath": "checkout-api", "status": "COMPLETED", "result": "TRIGGER_FAILED",
+			})
+		case strings.Contains(r.URL.Path, "/log"):
+			sseRunLogEndHandler(`{"result":"TRIGGER_FAILED","logComplete":true,"triggerReasonCode":"JOB_NOT_FOUND",`+
+				`"triggerError":"trigger build payments/checkout-api: HTTP 404: no such job"}`)(w, r)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+	})
+	defer srv.Close()
+
+	var code int
+	stderr := captureStderrOf(t, func() {
+		code = run([]string{"run", "payments/checkout-api", "--follow", "--server", srv.URL})
+	})
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1 for a refused trigger", code)
+	}
+	if n := strings.Count(stderr, "has no record yet"); n != 1 {
+		t.Fatalf("notice count = %d, want 1; stderr = %q", n, stderr)
+	}
+	if want := "was not started (JOB_NOT_FOUND): trigger build payments/checkout-api: HTTP 404"; !strings.Contains(stderr, want) {
+		t.Fatalf("stderr = %q, want it to contain %q", stderr, want)
+	}
+}
+
+// TestPipelinesRunFollow_NoRecordAtBound proves a wait that ends with no
+// record exits 1, names the run, and names the follow-later command. The
+// log stream must not open.
+func TestPipelinesRunFollow_NoRecordAtBound(t *testing.T) {
+	defer overrideSignalCtx()()
+	testSetup(t)
+	overrideRunWait(t, 10*time.Millisecond, 60*time.Millisecond)
+
+	runID := "0192f0a1-1c2d-7abc-9def-0123456789ab"
+	var logOpened atomic.Bool
+
+	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/runs"):
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"runId": runID, "intentKey": "manual:" + runID, "state": "requested",
+			})
+		case strings.HasSuffix(r.URL.Path, "/api/v1/runs/"+runID):
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = fmt.Fprint(w, `{"error":"run not found"}`)
+		case strings.Contains(r.URL.Path, "/log"):
+			logOpened.Store(true)
+			t.Errorf("the log stream must not open before the record exists")
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+	})
+	defer srv.Close()
+
+	var code int
+	stderr := captureStderrOf(t, func() {
+		code = run([]string{"run", "payments/checkout-api", "--follow", "--server", srv.URL})
+	})
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1 for a wait with no record", code)
+	}
+	for _, want := range []string{
+		"has no record yet",
+		"run " + runID + " has no record after",
+		"varroactl logs " + runID + " -f",
+	} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr = %q, want it to contain %q", stderr, want)
+		}
+	}
+	if logOpened.Load() {
+		t.Error("log stream was opened")
+	}
+}
+
+// TestPipelinesRunFollow_ServerErrorAtBound proves a record read that keeps
+// failing with 5xx ends the wait with that error, not with the no-record text.
+func TestPipelinesRunFollow_ServerErrorAtBound(t *testing.T) {
+	defer overrideSignalCtx()()
+	testSetup(t)
+	overrideRunWait(t, 10*time.Millisecond, 60*time.Millisecond)
+
+	runID := "0192f0a1-1c2d-7abc-9def-0123456789ab"
+
+	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/runs"):
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"runId": runID, "intentKey": "manual:" + runID, "state": "requested",
+			})
+		case strings.HasSuffix(r.URL.Path, "/api/v1/runs/"+runID):
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = fmt.Fprint(w, `{"error":"record store unreachable"}`)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+	})
+	defer srv.Close()
+
+	var code int
+	stderr := captureStderrOf(t, func() {
+		code = run([]string{"run", "payments/checkout-api", "--follow", "--server", srv.URL})
+	})
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1 for a failing record read", code)
+	}
+	if !strings.Contains(stderr, "record store unreachable") {
+		t.Fatalf("stderr = %q, want the server error", stderr)
+	}
+	if strings.Contains(stderr, "has no record") {
+		t.Fatalf("stderr = %q, must not report a missing record", stderr)
+	}
+}
+
+// TestPipelinesRunFollow_ForbiddenStopsWait proves a 403 on the record read
+// ends the wait at once, with the server error.
+func TestPipelinesRunFollow_ForbiddenStopsWait(t *testing.T) {
+	defer overrideSignalCtx()()
+	testSetup(t)
+	overrideRunWait(t, 10*time.Millisecond, 5*time.Second)
+
+	runID := "0192f0a1-1c2d-7abc-9def-0123456789ab"
+	var reads atomic.Int32
+
+	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/runs"):
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"runId": runID, "intentKey": "manual:" + runID, "state": "requested",
+			})
+		case strings.HasSuffix(r.URL.Path, "/api/v1/runs/"+runID):
+			reads.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = fmt.Fprint(w, `{"error":"forbidden"}`)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+	})
+	defer srv.Close()
+
+	var code int
+	stderr := captureStderrOf(t, func() {
+		code = run([]string{"run", "payments/checkout-api", "--follow", "--server", srv.URL})
+	})
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1 for a forbidden read", code)
+	}
+	if got := reads.Load(); got != 1 {
+		t.Fatalf("record reads = %d, want 1", got)
+	}
+	if strings.Contains(stderr, "has no record") {
+		t.Fatalf("stderr = %q, must not wait for the record", stderr)
+	}
+}
+
+// TestLogsFollowRun_WaitsForRecord proves logs RUN -f waits for a record
+// that appears late, and opens the log stream only after it.
+func TestLogsFollowRun_WaitsForRecord(t *testing.T) {
+	defer overrideSignalCtx()()
+	testSetup(t)
+	overrideRunWait(t, time.Second, 5*time.Second)
+
+	runID := uuid.Must(uuid.NewV7()).String()
+	var reads atomic.Int32
+	var readsAtLog atomic.Int32
+
+	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/api/v1/runs/"+runID):
+			w.Header().Set("Content-Type", "application/json")
+			if reads.Add(1) <= 3 {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = fmt.Fprint(w, `{"error":"run not found"}`)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"runId": runID, "jobPath": "checkout-api", "status": "COMPLETED", "result": "SUCCESS"})
+		case strings.Contains(r.URL.Path, "/log"):
+			readsAtLog.Store(reads.Load())
+			sseRunLogHandler("SUCCESS")(w, r)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+	})
+	defer srv.Close()
+
+	code := run([]string{"logs", runID, "-f", "--server", srv.URL})
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0 for a run that succeeds after its record appears", code)
+	}
+	if got := readsAtLog.Load(); got < 4 {
+		t.Fatalf("log opened after %d record reads, want at least 4", got)
+	}
+}
+
+// TestLogsFollowRun_InterruptDuringWaitExitsZero proves an interrupt during
+// the record wait exits 0 and prints no no-record error.
+func TestLogsFollowRun_InterruptDuringWaitExitsZero(t *testing.T) {
+	testSetup(t)
+	origSignal := signalCtx
+	signalCtx = func(ctx context.Context) (context.Context, context.CancelFunc) {
+		return context.WithTimeout(ctx, 50*time.Millisecond)
+	}
+	t.Cleanup(func() { signalCtx = origSignal })
+	overrideRunWait(t, time.Second, 5*time.Second)
+
+	runID := uuid.Must(uuid.NewV7()).String()
+	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/api/v1/runs/"+runID) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = fmt.Fprint(w, `{"error":"run not found"}`)
+			return
+		}
+		t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+	})
+	defer srv.Close()
+
+	var code int
+	stderr := captureStderrOf(t, func() {
+		code = run([]string{"logs", runID, "-f", "--server", srv.URL})
+	})
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0 for an interrupt during the wait", code)
+	}
+	if strings.Contains(stderr, "has no record after") {
+		t.Fatalf("stderr = %q, an interrupt must not report the bound", stderr)
 	}
 }

@@ -47,6 +47,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/plugininv"
 	"github.com/varroaci/varroa-jenkins/internal/secretredact"
 	"github.com/varroaci/varroa-jenkins/internal/telemetry"
+	"github.com/varroaci/varroa-jenkins/internal/triggerwait"
 )
 
 const (
@@ -1304,13 +1305,15 @@ const defaultCommandDeadline = 20 * time.Minute
 
 // triggerReadyWaitDefault is the readiness wait of one TRIGGER_BUILD
 // command. It stays below defaultCommandDeadline, so the trigger call
-// still has time after a full wait.
-const triggerReadyWaitDefault = 5 * time.Minute
-
-// triggerNotFoundWaitDefault bounds the retry of a trigger that the plugin
-// refuses with 404. The cell can hold a stale items set for one operator
-// tick plus one apply after the bundle declares the job.
-const triggerNotFoundWaitDefault = 90 * time.Second
+// still has time after a full wait. triggerNotFoundWaitDefault bounds the
+// retry of a trigger that the plugin refuses with 404: the cell can hold
+// a stale items set for one operator tick plus one apply after the bundle
+// declares the job. internal/triggerwait holds both values, because
+// varroactl derives its wait for a new run record from them.
+const (
+	triggerReadyWaitDefault    = triggerwait.ReadyWait
+	triggerNotFoundWaitDefault = triggerwait.NotFoundWait
+)
 
 // triggerNotFoundRecheckDefault is the interval between two trigger calls
 // while no desired state is pending.
