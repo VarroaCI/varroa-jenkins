@@ -78,6 +78,16 @@ func memberGet[T any](ctx context.Context, store *crdstore.Fake, name, namespace
 	return json.Marshal(obj)
 }
 
+// memberDelete deletes as the operator delete reply does: a missing name
+// answers not_found.
+func memberDelete[T any](ctx context.Context, store *crdstore.Fake, name, namespace string) error {
+	err := crdstore.DeleteExisting[T](ctx, store, name, namespace)
+	if apierrors.IsNotFound(err) {
+		return &api.BroodError{Code: bus.CodeNotFound, Msg: err.Error()}
+	}
+	return err
+}
+
 func memberUpdate[T any](ctx context.Context, store *crdstore.Fake, body json.RawMessage) (json.RawMessage, error) {
 	var obj T
 	if err := json.Unmarshal(body, &obj); err != nil {

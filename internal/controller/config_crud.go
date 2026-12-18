@@ -279,7 +279,10 @@ func (c *ConfigCRUD) HandleBundlesDelete(data []byte) []byte {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	if err := crdstore.Delete[v1alpha1.ComposedBundle](ctx, c.Store, req.Name, req.Namespace); err != nil {
+	if err := crdstore.DeleteExisting[v1alpha1.ComposedBundle](ctx, c.Store, req.Name, req.Namespace); err != nil {
+		if apierrors.IsNotFound(err) {
+			return c.configReply(bus.ConfigDeleteResponse{Error: "bundle not found", Code: bus.CodeNotFound})
+		}
 		return c.configReply(bus.ConfigDeleteResponse{
 			Error: fmt.Sprintf("failed to delete bundle: %s", err.Error()),
 			Code:  k8sConfigErrToCode(err),
@@ -360,7 +363,10 @@ func (c *ConfigCRUD) HandleSourcesDelete(data []byte) []byte {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	if err := crdstore.Delete[v1alpha1.CatalogSource](ctx, c.Store, req.Name, req.Namespace); err != nil {
+	if err := crdstore.DeleteExisting[v1alpha1.CatalogSource](ctx, c.Store, req.Name, req.Namespace); err != nil {
+		if apierrors.IsNotFound(err) {
+			return c.configReply(bus.ConfigDeleteResponse{Error: "catalogsource not found", Code: bus.CodeNotFound})
+		}
 		return c.configReply(bus.ConfigDeleteResponse{
 			Error: fmt.Sprintf("failed to delete catalogsource: %s", err.Error()),
 			Code:  k8sConfigErrToCode(err),
@@ -502,7 +508,10 @@ func (c *ConfigCRUD) HandleRolesDelete(data []byte) []byte {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	if err := crdstore.Delete[v1alpha1.JenkinsRole](ctx, c.Store, req.Name, ""); err != nil {
+	if err := crdstore.DeleteExisting[v1alpha1.JenkinsRole](ctx, c.Store, req.Name, ""); err != nil {
+		if apierrors.IsNotFound(err) {
+			return c.configReply(bus.ConfigDeleteResponse{Error: "jenkinsrole not found", Code: bus.CodeNotFound})
+		}
 		return c.configReply(bus.ConfigDeleteResponse{
 			Error: fmt.Sprintf("failed to delete jenkinsrole: %s", err.Error()),
 			Code:  k8sConfigErrToCode(err),
@@ -583,7 +592,10 @@ func (c *ConfigCRUD) HandleBindingsDelete(data []byte) []byte {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	if err := crdstore.Delete[v1alpha1.JenkinsRoleBinding](ctx, c.Store, req.Name, ""); err != nil {
+	if err := crdstore.DeleteExisting[v1alpha1.JenkinsRoleBinding](ctx, c.Store, req.Name, ""); err != nil {
+		if apierrors.IsNotFound(err) {
+			return c.configReply(bus.ConfigDeleteResponse{Error: "jenkinsrolebinding not found", Code: bus.CodeNotFound})
+		}
 		return c.configReply(bus.ConfigDeleteResponse{
 			Error: fmt.Sprintf("failed to delete jenkinsrolebinding: %s", err.Error()),
 			Code:  k8sConfigErrToCode(err),
@@ -754,7 +766,10 @@ func (c *ConfigCRUD) HandleVersionProfilesDelete(data []byte) []byte {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := crdstore.Delete[v1alpha1.JenkinsVersionProfile](ctx, c.Store, req.Name, ""); err != nil {
+	if err := crdstore.DeleteExisting[v1alpha1.JenkinsVersionProfile](ctx, c.Store, req.Name, ""); err != nil {
+		if apierrors.IsNotFound(err) {
+			return c.configReply(bus.ConfigDeleteResponse{Error: "jenkinsversionprofile not found", Code: bus.CodeNotFound})
+		}
 		return c.configReply(bus.ConfigDeleteResponse{Error: err.Error(), Code: k8sConfigErrToCode(err)})
 	}
 	return c.configReply(bus.ConfigDeleteResponse{})

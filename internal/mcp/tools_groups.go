@@ -146,7 +146,10 @@ func registerGroupTools(mcpServer *server.MCPServer, deps *api.Dependencies) {
 			return mcp.NewToolResultError("group management is only available with local accounts"), nil
 		}
 		name, _ := getArgs(req)["name"].(string)
-		if err := crdstore.Delete[v1alpha1.Group](ctx, deps.Store, name, ""); err != nil {
+		if err := crdstore.DeleteExisting[v1alpha1.Group](ctx, deps.Store, name, ""); err != nil {
+			if apierrors.IsNotFound(err) {
+				return mcp.NewToolResultError("group " + name + " not found"), nil
+			}
 			return mcp.NewToolResultError("failed to delete group: " + err.Error()), nil
 		}
 		emitActivity(ctx, deps, claims, api.AccessActivityEvent(api.AccessGroup, api.AccessDeleted, name))

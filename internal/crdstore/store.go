@@ -476,11 +476,32 @@ func ApplyAtConflictMessage(kind, name string, createOnly bool) string {
 }
 
 // Delete deletes a typed CRD by name and namespace. namespace "" for
-// cluster-scoped kinds. A missing object is not an error.
+// cluster-scoped kinds. A missing object is not an error. A request surface
+// that must report a missing name calls DeleteExisting.
 func Delete[T any](ctx context.Context, b Backend, name, namespace string) error {
 	info, err := gvrInfo[T]()
 	if err != nil {
 		return err
+	}
+	if err := b.DeleteObject(ctx, info.gvr, namespace, name); err != nil {
+		return fmt.Errorf("delete %s: %w", info.gvr.Resource, err)
+	}
+	return nil
+}
+
+// DeleteExisting deletes a typed CRD by name and namespace. A missing object
+// is an error: the function reads the object first and returns the NotFound
+// error of that read, wrapped with %w, so apierrors.IsNotFound reads it. A
+// request surface calls it, so a delete of a missing name answers not found
+// and records no event. A reconciler or a cleanup path calls Delete. A delete
+// by another writer between the read and the delete answers nil.
+func DeleteExisting[T any](ctx context.Context, b Backend, name, namespace string) error {
+	info, err := gvrInfo[T]()
+	if err != nil {
+		return err
+	}
+	if _, err := b.GetObject(ctx, info.gvr, namespace, name); err != nil {
+		return fmt.Errorf("get %s: %w", info.gvr.Resource, err)
 	}
 	if err := b.DeleteObject(ctx, info.gvr, namespace, name); err != nil {
 		return fmt.Errorf("delete %s: %w", info.gvr.Resource, err)

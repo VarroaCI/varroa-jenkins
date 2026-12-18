@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/nats-io/nats.go"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
@@ -96,7 +97,11 @@ func (b *controllerBrood) Delete(ctx context.Context, cluster, ns, name string) 
 	if err != nil {
 		return err
 	}
-	return crdstore.Delete[v1alpha1.Controller](ctx, store, name, ns)
+	err = crdstore.DeleteExisting[v1alpha1.Controller](ctx, store, name, ns)
+	if apierrors.IsNotFound(err) {
+		return &api.BroodError{Code: bus.CodeNotFound, Msg: "controller not found"}
+	}
+	return err
 }
 
 // withControllerBrood wires a controllerBrood into deps. Its local cluster core

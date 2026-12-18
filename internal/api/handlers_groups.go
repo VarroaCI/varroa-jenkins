@@ -254,7 +254,11 @@ func (s *Server) handleDeleteGroup(w http.ResponseWriter, r *http.Request, name 
 	}
 
 	ctx := r.Context()
-	if err := crdstore.Delete[v1alpha1.Group](ctx, s.deps.Store, name, ""); err != nil {
+	if err := crdstore.DeleteExisting[v1alpha1.Group](ctx, s.deps.Store, name, ""); err != nil {
+		if apierrors.IsNotFound(err) {
+			s.writeJSONError(w, http.StatusNotFound, "group not found")
+			return
+		}
 		s.writeJSONError(w, http.StatusInternalServerError, "failed to delete group")
 		return
 	}

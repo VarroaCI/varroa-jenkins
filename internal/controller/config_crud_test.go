@@ -1811,3 +1811,33 @@ func TestHandleConfigUpdatesCurrentVersionWrites(t *testing.T) {
 		})
 	}
 }
+
+func TestConfigDeleteHandlers_MissingAnswersNotFound(t *testing.T) {
+	cases := []struct {
+		name    string
+		call    func(*ConfigCRUD, []byte) []byte
+		req     bus.ConfigDeleteRequest
+		wantErr string
+	}{
+		{"bundle", (*ConfigCRUD).HandleBundlesDelete, bus.ConfigDeleteRequest{Namespace: "ns-a", Name: "nope"}, "bundle not found"},
+		{"catalogsource", (*ConfigCRUD).HandleSourcesDelete, bus.ConfigDeleteRequest{Namespace: "ns-a", Name: "nope"}, "catalogsource not found"},
+		{"jenkinsrole", (*ConfigCRUD).HandleRolesDelete, bus.ConfigDeleteRequest{Name: "nope"}, "jenkinsrole not found"},
+		{"jenkinsrolebinding", (*ConfigCRUD).HandleBindingsDelete, bus.ConfigDeleteRequest{Name: "nope"}, "jenkinsrolebinding not found"},
+		{"versionprofile", (*ConfigCRUD).HandleVersionProfilesDelete, bus.ConfigDeleteRequest{Name: "nope"}, "jenkinsversionprofile not found"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cr, _ := newTestConfigCRUD(newFakeClient(), "", nil)
+			var resp bus.ConfigDeleteResponse
+			if err := json.Unmarshal(tc.call(cr, jsonMarshal(t, tc.req)), &resp); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			if resp.Code != bus.CodeNotFound {
+				t.Errorf("code = %q, want %q", resp.Code, bus.CodeNotFound)
+			}
+			if resp.Error != tc.wantErr {
+				t.Errorf("error = %q, want %q", resp.Error, tc.wantErr)
+			}
+		})
+	}
+}

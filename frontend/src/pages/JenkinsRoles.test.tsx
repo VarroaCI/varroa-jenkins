@@ -5,6 +5,7 @@ import JenkinsRoles from "./JenkinsRoles";
 import { renderWithProviders } from "../test/render-utils";
 import { createJenkinsRole } from "../test/factories";
 import type { JenkinsRole } from "../types";
+import { ApiError } from "../hooks/useApi";
 
 const mockNavigate = vi.fn();
 vi.mock("react-router-dom", async () => {
@@ -191,6 +192,24 @@ describe("JenkinsRoles", () => {
 
     await user.click(screen.getByRole("button", { name: /^Agent/ }));
     expect(screen.getByText(/No Jenkins roles match the current filters/)).toBeInTheDocument();
+  });
+
+  it("a delete answered 404 removes the row and says the Jenkins role does not exist", async () => {
+    const user = userEvent.setup();
+    mockDeleteJenkinsRole.mockRejectedValueOnce(new ApiError(404, "This page does not exist.", { error: "jenkins role not found" }));
+    renderWithProviders(<JenkinsRoles />);
+    await waitFor(() => {
+      expect(screen.getByText("jenkins-global-reader")).toBeInTheDocument();
+    });
+
+    await user.click(screen.getAllByText("Delete")[0]);
+    const cancelBtn = screen.getByRole("button", { name: "Cancel" });
+    await user.click(within(cancelBtn.parentElement!).getByText("Delete"));
+
+    await waitFor(() => {
+      expect(screen.queryByText("jenkins-global-reader")).not.toBeInTheDocument();
+      expect(screen.getByText('Jenkins role "jenkins-global-reader" does not exist. Another user or process deleted it.')).toBeInTheDocument();
+    });
   });
 });
 

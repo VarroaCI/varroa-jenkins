@@ -8,6 +8,7 @@ import { useAuth } from "../context/AuthContext";
 import { canDoGlobal } from "../hooks/usePermissions";
 import { tenantMemberLabel } from "../types";
 import styles from "./Tenants.module.css";
+import { deleteRefusalText, isMissingOnDelete } from "../lib/deleteRefusal";
 
 /**
  * exportSummaryRows renders one line per spec.pipelines.exports entry, its
@@ -62,7 +63,11 @@ export default function Tenants() {
       setTenants((prev) => prev.filter((t) => t.name !== deleteTarget));
       setDeleteTarget(null);
     } catch (err: unknown) {
-      setActionError(err instanceof Error ? err.message : "delete failed");
+      if (isMissingOnDelete(err)) {
+        setTenants((prev) => prev.filter((t) => t.name !== deleteTarget));
+        setDeleteTarget(null);
+      }
+      setActionError(deleteRefusalText(err, "Tenant", deleteTarget));
     } finally {
       setDeleting(false);
     }

@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import ComposedBundles from "./ComposedBundles";
+import { ApiError } from "../hooks/useApi";
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },
@@ -41,8 +42,9 @@ vi.mock("../hooks/usePermissions", () => ({
   canDoAnywhere: () => true,
 }));
 
+const { mockToast } = vi.hoisted(() => ({ mockToast: vi.fn() }));
 vi.mock("../components/Toast", () => ({
-  useToast: () => ({ toast: vi.fn() }),
+  useToast: () => ({ toast: mockToast }),
 }));
 
 const bundleFixture = (name: string, overrides?: Record<string, unknown>) => ({
@@ -212,6 +214,22 @@ describe("ComposedBundles", () => {
 
       await waitFor(() => {
         expect(mockDeleteComposedBundle).toHaveBeenCalledWith("core", "default", "my-bundle");
+      });
+    });
+    it("a delete answered 404 says the bundle does not exist and refreshes the list", async () => {
+      mockDeleteComposedBundle.mockRejectedValueOnce(new ApiError(404, "This page does not exist.", { error: "bundle not found" }));
+      const user = userEvent.setup();
+      mockUseComposedBundles.mockReturnValue({
+        data: { items: [bundleFixture("my-bundle")] },
+        isLoading: false,
+        error: null,
+      });
+      renderPage();
+
+      await user.click(screen.getByText("Delete"));
+
+      await waitFor(() => {
+        expect(mockToast).toHaveBeenCalledWith('Bundle "my-bundle" does not exist. Another user or process deleted it.');
       });
     });
   });

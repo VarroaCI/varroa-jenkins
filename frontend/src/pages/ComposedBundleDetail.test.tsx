@@ -80,8 +80,9 @@ vi.mock("../hooks/usePermissions", () => ({
 }));
 
 // Mock useToast
+const { mockToast } = vi.hoisted(() => ({ mockToast: vi.fn() }));
 vi.mock("../components/Toast", () => ({
-  useToast: () => ({ toast: vi.fn() }),
+  useToast: () => ({ toast: mockToast }),
 }));
 
 // Mock BundleHealthBadge
@@ -217,6 +218,22 @@ describe("ComposedBundleDetail", () => {
       await waitFor(() => {
         expect(screen.getByText("Edit in composer")).toBeInTheDocument();
         expect(screen.getByText("Delete")).toBeInTheDocument();
+      });
+    });
+
+    it("a delete answered 404 says the bundle does not exist and goes back to the list", async () => {
+      mockDeleteComposedBundle.mockRejectedValueOnce(new ApiError(404, "This page does not exist.", { error: "bundle not found" }));
+      mockGetComposedBundle.mockResolvedValue(bundleFixture());
+      renderWithProviders(<ComposedBundleDetail />);
+
+      await waitFor(() => {
+        expect(screen.getByText("Delete")).toBeInTheDocument();
+      });
+      await userEvent.click(screen.getByText("Delete"));
+
+      await waitFor(() => {
+        expect(mockToast).toHaveBeenCalledWith('Bundle "test-bundle" does not exist. Another user or process deleted it.');
+        expect(mockNavigate).toHaveBeenCalledWith(expect.stringContaining("/catalog/bundles"));
       });
     });
   });

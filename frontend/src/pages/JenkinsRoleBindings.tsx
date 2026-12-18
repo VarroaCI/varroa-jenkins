@@ -14,6 +14,7 @@ import { federatedCopySource, federatedCopySummary } from "../lib/federatedCopy"
 import { rbacSpecOwner, rbacSpecOwnerLabel, rbacSpecOwnerSummary } from "../lib/rbacSpecBinding";
 import styles from "./JenkinsRoleBindings.module.css";
 import tableStyles from "./JenkinsRBACTable.module.css";
+import { deleteRefusalText, isMissingOnDelete } from "../lib/deleteRefusal";
 
 // formatJenkinsScope returns the Jenkins scope text. jenkinsRoleBindingScope in
 // cmd/varroactl/rbac.go prints the same words. Change both together.
@@ -109,8 +110,12 @@ export default function JenkinsRoleBindings() {
       setBindings((prev) => prev.filter((b) => b.metadata.name !== deleteTarget));
       setDeleteTarget(null);
       setActionError("");
-    } catch (err: any) {
-      setActionError(err.message);
+    } catch (err: unknown) {
+      if (isMissingOnDelete(err)) {
+        setBindings((prev) => prev.filter((b) => b.metadata.name !== deleteTarget));
+        setDeleteTarget(null);
+      }
+      setActionError(deleteRefusalText(err, "Jenkins role binding", deleteTarget));
     }
     setDeleting(false);
   };

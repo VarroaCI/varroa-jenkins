@@ -1151,3 +1151,64 @@ func TestUpdateRequiresResourceVersion(t *testing.T) {
 		t.Errorf("repoURL = %q, want the stored value", got.Spec.RepoURL)
 	}
 }
+
+func TestDeleteExisting_MissingIsNotFound(t *testing.T) {
+	f := NewFake()
+	err := DeleteExisting[v1alpha1.Group](context.Background(), f, "g1", "")
+	if !apierrors.IsNotFound(err) {
+		t.Fatalf("DeleteExisting on a missing name: err = %v, want NotFound", err)
+	}
+}
+
+func TestDeleteExisting_DeletesExisting(t *testing.T) {
+	ctx := context.Background()
+	f := NewFake()
+	MustSeed(f, &v1alpha1.Group{ObjectMeta: metav1.ObjectMeta{Name: "g1"}})
+	if err := DeleteExisting[v1alpha1.Group](ctx, f, "g1", ""); err != nil {
+		t.Fatalf("DeleteExisting: %v", err)
+	}
+	gvr, err := GVRFor[v1alpha1.Group]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.GetObject(ctx, gvr, "", "g1"); !apierrors.IsNotFound(err) {
+		t.Fatalf("after delete: Get err = %v, want NotFound", err)
+	}
+}
+
+func TestDeleteExisting_DeletedAfterReadIsSuccess(t *testing.T) {
+	f := NewFake()
+	MustSeed(f, &v1alpha1.Group{ObjectMeta: metav1.ObjectMeta{Name: "g1"}})
+	gvr, err := GVRFor[v1alpha1.Group]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	deleteOnceAfterGet(f, gvr)
+	if err := DeleteExisting[v1alpha1.Group](context.Background(), f, "g1", ""); err != nil {
+		t.Fatalf("DeleteExisting when a writer deletes after the read: err = %v, want nil", err)
+	}
+}
+
+func TestDeleteExisting_ReadFailureKeepsObject(t *testing.T) {
+	ctx := context.Background()
+	f := NewFake()
+	MustSeed(f, &v1alpha1.Group{ObjectMeta: metav1.ObjectMeta{Name: "g1"}})
+	gvr, err := GVRFor[v1alpha1.Group]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.FailNext("get", gvr, errors.New("boom"))
+	err = DeleteExisting[v1alpha1.Group](ctx, f, "g1", "")
+	if err == nil || apierrors.IsNotFound(err) {
+		t.Fatalf("DeleteExisting with a failing read: err = %v, want a non-NotFound error", err)
+	}
+	if _, err := f.GetObject(ctx, gvr, "", "g1"); err != nil {
+		t.Fatalf("object after a failed read: Get err = %v, want it kept", err)
+	}
+}
+
+func TestDelete_MissingIsNotAnError(t *testing.T) {
+	if err := Delete[v1alpha1.Group](context.Background(), NewFake(), "g1", ""); err != nil {
+		t.Fatalf("Delete on a missing name: err = %v, want nil", err)
+	}
+}

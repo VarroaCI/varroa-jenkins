@@ -71,7 +71,7 @@ func (m *memberConfig) DeleteComposedBundle(ctx context.Context, cluster, ns, na
 		return err
 	}
 	*writes = append(*writes, "delete composedbundle")
-	return crdstore.Delete[v1alpha1.ComposedBundle](ctx, store, name, ns)
+	return memberDelete[v1alpha1.ComposedBundle](ctx, store, name, ns)
 }
 
 func (m *memberConfig) ComposeBundle(_ context.Context, cluster, _ string, _ json.RawMessage) (*bus.BundleComposePreview, error) {
@@ -130,7 +130,7 @@ func (m *memberConfig) DeleteCatalogSource(ctx context.Context, cluster, ns, nam
 		return err
 	}
 	*writes = append(*writes, "delete catalogsource")
-	return crdstore.Delete[v1alpha1.CatalogSource](ctx, store, name, ns)
+	return memberDelete[v1alpha1.CatalogSource](ctx, store, name, ns)
 }
 
 func (m *memberConfig) SyncCatalogSource(_ context.Context, cluster, ns, name string) error {
@@ -163,7 +163,7 @@ func (m *memberConfig) DeleteJenkinsRole(ctx context.Context, cluster, name stri
 		return err
 	}
 	*writes = append(*writes, "delete jenkinsrole")
-	return crdstore.Delete[v1alpha1.JenkinsRole](ctx, store, name, "")
+	return memberDelete[v1alpha1.JenkinsRole](ctx, store, name, "")
 }
 
 func (m *memberConfig) ListJenkinsRoleBindings(ctx context.Context, _ string) ([]json.RawMessage, error) {
@@ -188,7 +188,7 @@ func (m *memberConfig) DeleteJenkinsRoleBinding(ctx context.Context, cluster, na
 		return err
 	}
 	*writes = append(*writes, "delete jenkinsrolebinding")
-	return crdstore.Delete[v1alpha1.JenkinsRoleBinding](ctx, store, name, "")
+	return memberDelete[v1alpha1.JenkinsRoleBinding](ctx, store, name, "")
 }
 
 // listedNames returns the name of each row of a list result, for a list that
@@ -577,4 +577,32 @@ func TestConfigWriteTools_MemberEmitsOneEventOnTheMember(t *testing.T) {
 		res := callToolAs(t, deps, mcpAdminClaims, "sync_catalog_source", map[string]any{"namespace": "team-a", "name": "obj", "cluster": "member-b"})
 		check(t, res, member, sink)
 	})
+}
+
+// TestConfigDeleteTools_MissingNameAnswersErrorAndNoEvent checks that a config
+// delete of a name that does not exist answers a tool error and publishes no
+// event, on the local cluster and on a member.
+func TestConfigDeleteTools_MissingNameAnswersErrorAndNoEvent(t *testing.T) {
+	for _, kind := range writeKinds() {
+		for _, cluster := range []string{"", "member-b"} {
+			t.Run(kind.label+" "+cluster, func(t *testing.T) {
+				deps, _, _, sink := memberDeps(t)
+				args := map[string]any{}
+				if cluster != "" {
+					args["cluster"] = cluster
+				}
+				res := callToolAs(t, deps, mcpAdminClaims, kind.del, kind.delArgs(args))
+				text := contentText(res)
+				if !res.IsError || !strings.Contains(text, "not found") {
+					t.Fatalf("result = %q (error %v), want a not found error", text, res.IsError)
+				}
+				if cluster != "" && !strings.Contains(text, " on cluster member-b: ") {
+					t.Errorf("result = %q, want the cluster named", text)
+				}
+				if len(sink.events) != 0 {
+					t.Errorf("events = %+v, want none", sink.events)
+				}
+			})
+		}
+	}
 }

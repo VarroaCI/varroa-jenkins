@@ -14,6 +14,7 @@ import {
   roleBindingOwnerSummary,
 } from "../lib/roleBindingOwner";
 import styles from "./RoleBindings.module.css";
+import { deleteRefusalText, isMissingOnDelete } from "../lib/deleteRefusal";
 
 const SCOPE_FILTERS = ["All", "Cluster-wide", "Scoped"] as const;
 
@@ -102,8 +103,12 @@ export default function RoleBindings() {
       setBindings((prev) => prev.filter((b) => b.metadata.name !== deleteTarget));
       setDeleteTarget(null);
       setActionError("");
-    } catch (err: any) {
-      setActionError(err.message);
+    } catch (err: unknown) {
+      if (isMissingOnDelete(err)) {
+        setBindings((prev) => prev.filter((b) => b.metadata.name !== deleteTarget));
+        setDeleteTarget(null);
+      }
+      setActionError(deleteRefusalText(err, "Role binding", deleteTarget));
     }
     setDeleting(false);
   };

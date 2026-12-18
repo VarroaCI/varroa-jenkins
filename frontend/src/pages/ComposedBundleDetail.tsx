@@ -18,6 +18,7 @@ import { BundleHealthBadge } from "../components/BundleSelector";
 import { pauseBundleRollout, resumeBundleRollout } from "../api/client";
 import type { ComposedBundle, ComposedItemRef } from "../types";
 import styles from "./ComposedBundleDetail.module.css";
+import { deleteRefusalText, isMissingOnDelete } from "../lib/deleteRefusal";
 
 /** Extract displayable items from spec.inputs (unified model). */
 function specItems(spec: ComposedBundle["spec"]): ComposedItemRef[] {
@@ -151,7 +152,13 @@ export default function ComposedBundleDetail() {
       toast("Bundle deleted");
       navigate(`/catalog/bundles${clusterQuery(cluster)}`);
     } catch (e: unknown) {
-      toast(e instanceof Error ? e.message : "Failed to delete");
+      if (isMissingOnDelete(e)) {
+        queryClient.invalidateQueries({ queryKey: ["composed-bundles"] });
+        toast(deleteRefusalText(e, "Bundle", name));
+        navigate(`/catalog/bundles${clusterQuery(cluster)}`);
+      } else {
+        toast(e instanceof Error ? e.message : "Failed to delete");
+      }
     } finally {
       setDeleting(false);
     }

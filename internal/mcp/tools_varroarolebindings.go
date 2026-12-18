@@ -199,7 +199,10 @@ func registerVarroaRoleBindingTools(mcpServer *server.MCPServer, deps *api.Depen
 		if !deps.Authorizer.CanDeleteRoleBinding(claims) {
 			return mcp.NewToolResultError("access denied: missing rolebindings:delete permission"), nil
 		}
-		if err := crdstore.Delete[v1alpha1.VarroaRoleBinding](ctx, deps.Store, name, ""); err != nil {
+		if err := crdstore.DeleteExisting[v1alpha1.VarroaRoleBinding](ctx, deps.Store, name, ""); err != nil {
+			if apierrors.IsNotFound(err) {
+				return mcp.NewToolResultError("role binding " + name + " not found"), nil
+			}
 			return mcp.NewToolResultError(fmt.Sprintf("failed to delete role binding: %v", err)), nil
 		}
 		emitActivity(ctx, deps, claims, api.AccessActivityEvent(api.AccessVarroaRoleBinding, api.AccessDeleted, name))

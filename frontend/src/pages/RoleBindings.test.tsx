@@ -5,6 +5,7 @@ import RoleBindings from "./RoleBindings";
 import { renderWithProviders } from "../test/render-utils";
 import { createRoleBinding } from "../test/factories";
 import type { VarroaRoleBindingScope } from "../types";
+import { ApiError } from "../hooks/useApi";
 
 const mockNavigate = vi.fn();
 vi.mock("react-router-dom", async () => {
@@ -148,6 +149,24 @@ describe("RoleBindings", () => {
     await user.click(screen.getByText("Scoped"));
     expect(screen.queryByText("cluster-binding")).not.toBeInTheDocument();
     expect(screen.getByText("ns-binding")).toBeInTheDocument();
+  });
+
+  it("a delete answered 404 removes the row and says the Role binding does not exist", async () => {
+    const user = userEvent.setup();
+    mockDeleteRoleBinding.mockRejectedValueOnce(new ApiError(404, "This page does not exist.", { error: "role binding not found" }));
+    renderWithProviders(<RoleBindings />);
+    await waitFor(() => {
+      expect(screen.getByText("cluster-binding")).toBeInTheDocument();
+    });
+
+    await user.click(screen.getAllByText("Delete")[0]);
+    const cancelBtn = screen.getByRole("button", { name: "Cancel" });
+    await user.click(within(cancelBtn.parentElement!).getByText("Delete"));
+
+    await waitFor(() => {
+      expect(screen.queryByText("cluster-binding")).not.toBeInTheDocument();
+      expect(screen.getByText('Role binding "cluster-binding" does not exist. Another user or process deleted it.')).toBeInTheDocument();
+    });
   });
 });
 

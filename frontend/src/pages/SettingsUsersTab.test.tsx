@@ -119,6 +119,28 @@ describe("SettingsUsersTab", () => {
     await waitFor(() => expect(client.deleteUser).toHaveBeenCalledWith("alice"));
   });
 
+  it("a delete answered 404 closes the dialog and says the user does not exist", async () => {
+    mockUseAuth.mockReturnValue({ authMode: "local" });
+    m(client.listUsers).mockResolvedValue([
+      { name: "alice", email: "alice@example.com", displayName: "Alice", groups: [], managedBy: "local" },
+    ]);
+    m(client.listRoleBindings).mockResolvedValue({ items: [] });
+    m(client.deleteUser).mockRejectedValueOnce(new ApiError(404, "This page does not exist.", { error: "user not found" }));
+    renderTab();
+
+    await screen.findByText("alice");
+    await userEvent.click(screen.getByText("Delete"));
+    await screen.findByText("Delete alice?");
+    await waitFor(() => expect(client.listRoleBindings).toHaveBeenCalled());
+    const deletes = screen.getAllByRole("button", { name: /Delete/ });
+    await userEvent.click(deletes[0]);
+
+    await waitFor(() => {
+      expect(screen.queryByText("Delete alice?")).not.toBeInTheDocument();
+      expect(screen.getByText('User "alice" does not exist. Another user or process deleted it.')).toBeInTheDocument();
+    });
+  });
+
   it("local mode: lists and revokes a user's API key", async () => {
     mockUseAuth.mockReturnValue({ authMode: "local" });
     m(client.listUsers).mockResolvedValue([

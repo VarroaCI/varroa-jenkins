@@ -282,6 +282,7 @@ func TestNotifyActivity_VarroaRoleUpdate(t *testing.T) {
 
 func TestNotifyActivity_VarroaRoleDelete(t *testing.T) {
 	srv, sink := publishTestServer(t)
+	crdstore.MustSeed(srv.deps.Store.(*crdstore.Fake), &v1alpha1.VarroaRole{ObjectMeta: metav1.ObjectMeta{Name: "role-a"}})
 	r := withClaims(httptest.NewRequest(http.MethodDelete, "/roles/role-a", nil))
 	srv.handleVarroaRoleDispatch(httptest.NewRecorder(), r)
 	assertPublished(t, sink, "varroarole.deleted")
@@ -305,6 +306,7 @@ func TestNotifyActivity_VarroaRoleBindingUpdate(t *testing.T) {
 
 func TestNotifyActivity_VarroaRoleBindingDelete(t *testing.T) {
 	srv, sink := publishTestServer(t)
+	crdstore.MustSeed(srv.deps.Store.(*crdstore.Fake), &v1alpha1.VarroaRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "binding-a"}})
 	r := withClaims(httptest.NewRequest(http.MethodDelete, "/rolebindings/binding-a", nil))
 	srv.handleVarroaRoleBindingDispatch(httptest.NewRecorder(), r)
 	assertPublished(t, sink, "varroarolebinding.deleted")

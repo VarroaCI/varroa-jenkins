@@ -197,7 +197,10 @@ func registerVarroaRoleTools(mcpServer *server.MCPServer, deps *api.Dependencies
 		if !deps.Authorizer.CanDeleteRole(claims) {
 			return mcp.NewToolResultError("access denied: missing roles:delete permission"), nil
 		}
-		if err := crdstore.Delete[v1alpha1.VarroaRole](ctx, deps.Store, name, ""); err != nil {
+		if err := crdstore.DeleteExisting[v1alpha1.VarroaRole](ctx, deps.Store, name, ""); err != nil {
+			if apierrors.IsNotFound(err) {
+				return mcp.NewToolResultError("role " + name + " not found"), nil
+			}
 			return mcp.NewToolResultError(fmt.Sprintf("failed to delete role: %v", err)), nil
 		}
 		emitActivity(ctx, deps, claims, api.AccessActivityEvent(api.AccessVarroaRole, api.AccessDeleted, name))

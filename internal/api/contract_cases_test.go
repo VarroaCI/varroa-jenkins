@@ -56,7 +56,8 @@ func init() {
 		contractCase{Name: "listGroups-403-nonadmin", Method: "GET", Path: "/api/v1/groups", Claims: operatorClaims, WantStatus: http.StatusForbidden},
 		contractCase{Name: "createGroup", Method: "POST", Path: "/api/v1/groups", Claims: adminClaims, Body: map[string]string{"name": "test-group"}, WantStatus: http.StatusCreated},
 		contractCase{Name: "updateGroup-404-missing", Method: "PUT", Path: "/api/v1/groups/any-group", Claims: adminClaims, Body: map[string]any{"members": []string{}}, WantStatus: http.StatusNotFound},
-		contractCase{Name: "zz-deleteGroup", Method: "DELETE", Path: "/api/v1/groups/any-group", Claims: adminClaims, WantStatus: http.StatusNoContent},
+		contractCase{Name: "deleteGroup-404-missing", Method: "DELETE", Path: "/api/v1/groups/any-group", Claims: adminClaims, WantStatus: http.StatusNotFound},
+		contractCase{Name: "zz-deleteGroup", Method: "DELETE", Path: "/api/v1/groups/test-group", Claims: adminClaims, WantStatus: http.StatusNoContent},
 	)
 
 	// ── tenants (8 cases) ──────────────────────────────────────────────────
@@ -64,12 +65,13 @@ func init() {
 		contractCase{Name: "listTenants", Method: "GET", Path: "/api/v1/tenants", Claims: adminClaims, WantStatus: http.StatusOK},
 		contractCase{Name: "listTenants-403-nonadmin", Method: "GET", Path: "/api/v1/tenants", Claims: operatorClaims, WantStatus: http.StatusForbidden},
 		contractCase{Name: "createTenant-400-validation", Method: "POST", Path: "/api/v1/tenants", Claims: adminClaims, Body: map[string]interface{}{"name": "test-tenant", "namespaces": []string{"ns1"}}, WantStatus: http.StatusBadRequest},
-		contractCase{Name: "zz-deleteTenant", Method: "DELETE", Path: "/api/v1/tenants/any-tenant", Claims: adminClaims, WantStatus: http.StatusNoContent},
+		contractCase{Name: "deleteTenant-404-missing", Method: "DELETE", Path: "/api/v1/tenants/any-tenant", Claims: adminClaims, WantStatus: http.StatusNotFound},
 		contractCase{Name: "getTenant-404", Method: "GET", Path: "/api/v1/tenants/nonexistent", Claims: adminClaims, WantStatus: http.StatusNotFound},
 		contractCase{Name: "updateTenant", Method: "PUT", Path: "/api/v1/tenants/new-tenant", Claims: adminClaims, Body: map[string]interface{}{"name": "new-tenant", "members": []string{"user"}, "namespaces": []string{"ns"}}, WantStatus: http.StatusOK},
 		contractCase{Name: "updateTenant-existing", Method: "PUT", Path: "/api/v1/tenants/contract-put-tenant", Claims: adminClaims, Body: map[string]interface{}{"name": "contract-put-tenant", "metadata": map[string]string{"resourceVersion": contractTenantVersion}, "members": []string{"user"}, "namespaces": []string{"ns"}}, WantStatus: http.StatusOK},
 		contractCase{Name: "updateTenant-409-stale", Method: "PUT", Path: "/api/v1/tenants/contract-put-tenant", Claims: adminClaims, Body: map[string]interface{}{"name": "contract-put-tenant", "metadata": map[string]string{"resourceVersion": "1"}, "members": []string{"user"}, "namespaces": []string{"ns"}}, WantStatus: http.StatusConflict},
 		contractCase{Name: "updateTenant-409-exists", Method: "PUT", Path: "/api/v1/tenants/contract-put-tenant", Claims: adminClaims, Body: map[string]interface{}{"name": "contract-put-tenant", "members": []string{"user"}, "namespaces": []string{"ns"}}, WantStatus: http.StatusConflict},
+		contractCase{Name: "zz-deleteTenant", Method: "DELETE", Path: "/api/v1/tenants/new-tenant", Claims: adminClaims, WantStatus: http.StatusNoContent},
 	)
 
 	// ── runners (5 cases) ────────────────────────────────────────────────
@@ -124,14 +126,14 @@ func init() {
 		contractCase{Name: "updateVarroaRole", Method: "PUT", Path: "/api/v1/roles/admin", Claims: adminClaims, Body: map[string]interface{}{"metadata": map[string]interface{}{"resourceVersion": contractAdminRoleVersion}, "spec": map[string]interface{}{"jenkinsPermissions": []string{"Overall.Administer"}}}, WantStatus: http.StatusOK},
 		contractCase{Name: "updateVarroaRole-409-stale", Method: "PUT", Path: "/api/v1/roles/admin", Claims: adminClaims, Body: map[string]interface{}{"metadata": map[string]interface{}{"resourceVersion": "1"}, "spec": map[string]interface{}{"jenkinsPermissions": []string{"Overall.Administer"}}}, WantStatus: http.StatusConflict},
 		contractCase{Name: "updateVarroaRole-409-exists", Method: "PUT", Path: "/api/v1/roles/admin", Claims: adminClaims, Body: map[string]interface{}{"spec": map[string]interface{}{"jenkinsPermissions": []string{"Overall.Administer"}}}, WantStatus: http.StatusConflict},
-		contractCase{Name: "zz-deleteVarroaRole", Method: "DELETE", Path: "/api/v1/roles/unknown", Claims: adminClaims, WantStatus: http.StatusNoContent},
+		contractCase{Name: "deleteVarroaRole-404-missing", Method: "DELETE", Path: "/api/v1/roles/unknown", Claims: adminClaims, WantStatus: http.StatusNotFound},
 		contractCase{Name: "listVarroaRoleBindings", Method: "GET", Path: "/api/v1/rolebindings", Claims: adminClaims, WantStatus: http.StatusOK},
 		contractCase{Name: "createVarroaRoleBinding", Method: "POST", Path: "/api/v1/rolebindings", Claims: adminClaims, Body: map[string]interface{}{"spec": map[string]interface{}{"subjects": []map[string]string{{"kind": "User", "name": "test"}}, "roleRef": "admin"}}, WantStatus: http.StatusCreated},
 		contractCase{Name: "getVarroaRoleBinding", Method: "GET", Path: "/api/v1/rolebindings/admin-binding", Claims: adminClaims, WantStatus: http.StatusOK},
 		contractCase{Name: "updateVarroaRoleBinding", Method: "PUT", Path: "/api/v1/rolebindings/admin-binding", Claims: adminClaims, Body: map[string]interface{}{"metadata": map[string]interface{}{"resourceVersion": contractAdminBindingVersion}, "spec": map[string]interface{}{"subjects": []map[string]string{{"kind": "User", "name": "test"}}, "roleRef": "operator"}}, WantStatus: http.StatusOK},
 		contractCase{Name: "updateVarroaRoleBinding-409-stale", Method: "PUT", Path: "/api/v1/rolebindings/admin-binding", Claims: adminClaims, Body: map[string]interface{}{"metadata": map[string]interface{}{"resourceVersion": "1"}, "spec": map[string]interface{}{"subjects": []map[string]string{{"kind": "User", "name": "test"}}, "roleRef": "operator"}}, WantStatus: http.StatusConflict},
 		contractCase{Name: "updateVarroaRoleBinding-409-exists", Method: "PUT", Path: "/api/v1/rolebindings/admin-binding", Claims: adminClaims, Body: map[string]interface{}{"spec": map[string]interface{}{"subjects": []map[string]string{{"kind": "User", "name": "test"}}, "roleRef": "operator"}}, WantStatus: http.StatusConflict},
-		contractCase{Name: "zz-deleteVarroaRoleBinding", Method: "DELETE", Path: "/api/v1/rolebindings/unknown", Claims: adminClaims, WantStatus: http.StatusNoContent},
+		contractCase{Name: "deleteVarroaRoleBinding-404-missing", Method: "DELETE", Path: "/api/v1/rolebindings/unknown", Claims: adminClaims, WantStatus: http.StatusNotFound},
 		contractCase{Name: "listJenkinsRoles", Method: "GET", Path: "/api/v1/clusters/core/jenkinsroles", Claims: adminClaims, WantStatus: http.StatusOK},
 		contractCase{Name: "createJenkinsRole", Method: "POST", Path: "/api/v1/clusters/core/jenkinsroles", Claims: adminClaims, Body: map[string]interface{}{"spec": map[string]interface{}{"permissions": []string{"Overall.Administer"}}}, WantStatus: http.StatusCreated},
 		contractCase{Name: "getJenkinsRole", Method: "GET", Path: "/api/v1/clusters/core/jenkinsroles/global-admin", Claims: adminClaims, WantStatus: http.StatusOK},

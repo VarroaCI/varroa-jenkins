@@ -711,7 +711,11 @@ func (s *Server) handleDeleteTenant(w http.ResponseWriter, r *http.Request, name
 	}
 
 	ctx := r.Context()
-	if err := crdstore.Delete[v1alpha1.Tenant](ctx, s.deps.Store, name, ""); err != nil {
+	if err := crdstore.DeleteExisting[v1alpha1.Tenant](ctx, s.deps.Store, name, ""); err != nil {
+		if apierrors.IsNotFound(err) {
+			s.writeJSONError(w, http.StatusNotFound, "tenant not found")
+			return
+		}
 		s.writeJSONError(w, http.StatusInternalServerError, "failed to delete tenant")
 		return
 	}

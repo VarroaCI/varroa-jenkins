@@ -91,6 +91,24 @@ describe("SettingsGroupsTab", () => {
     expect(mockUpdateGroup).not.toHaveBeenCalled();
   });
 
+  it("a delete answered 404 says the group does not exist and lists the groups again", async () => {
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    mockUseAuth.mockReturnValue({ authMode: "local" });
+    mockListGroups.mockResolvedValue([{ name: "devs", displayName: "Developers", members: ["alice"] }]);
+    mockDeleteGroup.mockRejectedValueOnce(new ApiError(404, "This page does not exist.", { error: "group not found" }));
+    renderTab();
+
+    await screen.findByText("Developers");
+    const listCalls = mockListGroups.mock.calls.length;
+    await userEvent.click(screen.getByText("Delete"));
+
+    await waitFor(() => {
+      expect(screen.getByText('Group "devs" does not exist. Another user or process deleted it.')).toBeInTheDocument();
+      expect(mockListGroups.mock.calls.length).toBeGreaterThan(listCalls);
+    });
+    vi.unstubAllGlobals();
+  });
+
   it("local mode: edits members and deletes a group", async () => {
     vi.stubGlobal("confirm", vi.fn(() => true));
     mockUseAuth.mockReturnValue({ authMode: "local" });
