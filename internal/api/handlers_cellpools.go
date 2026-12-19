@@ -266,10 +266,8 @@ func (s *Server) handlePatchCellPool(w http.ResponseWriter, r *http.Request, nam
 		s.writeServiceError(w, serr)
 		return
 	}
-	s.notifyActivity(activity.Event{
+	s.notifyWriteActivity(claims, pool.Cluster, activity.Event{
 		Type:    "cellpool.updated",
-		Actor:   ActorFrom(claims),
-		Cluster: pool.Cluster,
 		Message: "CellPool " + name + " scaled on cluster " + pool.Cluster,
 	})
 	s.writeJSON(w, http.StatusOK, cellPoolEntryForCluster(pool))

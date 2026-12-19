@@ -16,7 +16,6 @@ import (
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/api"
-	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	"github.com/varroaci/varroa-jenkins/internal/bus"
 )
@@ -98,10 +97,7 @@ func registerProvisioningDefaultsTools(mcpServer *server.MCPServer, deps *api.De
 				return mcp.NewToolResultError(fmt.Sprintf("provisioning defaults %s on cluster %s changed during each of %d attempts: call update_provisioning_defaults again", name, cluster, updateWriteAttempts)), nil
 			}
 		}
-		emitActivityForCluster(ctx, deps, claims, cluster, activity.Event{
-			Type:    "provisioningdefaults.updated",
-			Message: "ProvisioningDefaults " + name + " updated",
-		})
+		emitActivityForCluster(ctx, deps, claims, cluster, api.ObjectActivityEvent(api.ObjectProvisioningDefaults, api.AccessUpdated, name))
 		return resultJSON(out)
 	})
 
@@ -170,7 +166,7 @@ func registerProvisioningDefaultsTools(mcpServer *server.MCPServer, deps *api.De
 		return resultJSON(raw)
 	})
 
-	writeProfile := func(verb string, authz func(*auth.Claims) bool, call func(context.Context, string, string, json.RawMessage) (json.RawMessage, error)) server.ToolHandlerFunc {
+	writeProfile := func(verb string, change api.AccessChange, authz func(*auth.Claims) bool, call func(context.Context, string, string, json.RawMessage) (json.RawMessage, error)) server.ToolHandlerFunc {
 		return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			if deps.ConfigBrood == nil {
 				return mcp.NewToolResultError("config brood not configured"), nil
@@ -201,26 +197,25 @@ func registerProvisioningDefaultsTools(mcpServer *server.MCPServer, deps *api.De
 			if err != nil {
 				return mcp.NewToolResultError("failed to " + verb + " version profile: " + err.Error()), nil
 			}
-			emitActivityForCluster(ctx, deps, claims, cl.name, activity.Event{
-				Type:    "versionprofile." + verb + "d",
-				Message: "JenkinsVersionProfile " + name + " " + verb + "d",
-			})
+			emitActivityForCluster(ctx, deps, claims, cl.name, api.ObjectActivityEvent(api.ObjectVersionProfile, change, name))
 			return resultJSON(out)
 		}
 	}
 
 	for _, spec := range []struct {
-		name string
-		kind toolKind
-		desc string
-		auth func(*auth.Claims) bool
-		call func(context.Context, string, string, json.RawMessage) (json.RawMessage, error)
+		name   string
+		kind   toolKind
+		change api.AccessChange
+		desc   string
+		auth   func(*auth.Claims) bool
+		call   func(context.Context, string, string, json.RawMessage) (json.RawMessage, error)
 	}{
 		{
 			"create_jenkins_version_profile",
 			// Reaches the operator's crdstore.Create with no Apply fallback, so
 			// unlike every other create here it cannot overwrite.
 			kindCreateStrict,
+			api.AccessCreated,
 			"Create a JenkinsVersionProfile CRD",
 			func(claims *auth.Claims) bool {
 				return deps.Authorizer != nil && deps.Authorizer.CanCreateVersionProfile(claims)
@@ -234,7 +229,7 @@ func registerProvisioningDefaultsTools(mcpServer *server.MCPServer, deps *api.De
 		},
 	} {
 		tool := mcp.NewTool(spec.name, mcp.WithDescription(spec.desc), mcp.WithString("name", mcp.Required()), mcp.WithString("object"), mcp.WithString("cluster", mcp.Description(clusterArgDescription)))
-		addTool(mcpServer, spec.kind, tool, writeProfile(strings.TrimSuffix(spec.name, "_jenkins_version_profile"), spec.auth, spec.call))
+		addTool(mcpServer, spec.kind, tool, writeProfile(strings.TrimSuffix(spec.name, "_jenkins_version_profile"), spec.change, spec.auth, spec.call))
 	}
 
 	updateJVP := mcp.NewTool("update_jenkins_version_profile",
@@ -303,10 +298,7 @@ func registerProvisioningDefaultsTools(mcpServer *server.MCPServer, deps *api.De
 				return mcp.NewToolResultError(fmt.Sprintf("version profile %s on cluster %s changed during each of %d attempts: call update_jenkins_version_profile again", name, cluster, updateWriteAttempts)), nil
 			}
 		}
-		emitActivityForCluster(ctx, deps, claims, cluster, activity.Event{
-			Type:    "versionprofile.updated",
-			Message: "JenkinsVersionProfile " + name + " updated",
-		})
+		emitActivityForCluster(ctx, deps, claims, cluster, api.ObjectActivityEvent(api.ObjectVersionProfile, api.AccessUpdated, name))
 		return resultJSON(out)
 	})
 
@@ -332,10 +324,7 @@ func registerProvisioningDefaultsTools(mcpServer *server.MCPServer, deps *api.De
 		if err := deps.ConfigBrood.DeleteVersionProfile(ctx, cluster, name); err != nil {
 			return mcp.NewToolResultError("failed to delete version profile: " + err.Error()), nil
 		}
-		emitActivityForCluster(ctx, deps, claims, cluster, activity.Event{
-			Type:    "versionprofile.deleted",
-			Message: "JenkinsVersionProfile " + name + " deleted",
-		})
+		emitActivityForCluster(ctx, deps, claims, cluster, api.ObjectActivityEvent(api.ObjectVersionProfile, api.AccessDeleted, name))
 		return mcp.NewToolResultText("version profile " + name + " deleted"), nil
 	})
 }

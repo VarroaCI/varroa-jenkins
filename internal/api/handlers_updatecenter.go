@@ -331,7 +331,7 @@ func (s *Server) HandleUpdateCenterUpload(w http.ResponseWriter, r *http.Request
 
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		if event, ok := uploadActivityEvent(actor, dryRun, resp.Body); ok {
-			s.notifyActivity(event)
+			s.notifyWriteActivity(claims, "", event)
 		}
 	}
 }

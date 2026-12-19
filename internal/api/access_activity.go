@@ -52,10 +52,21 @@ func AccessActivityEvent(kind AccessKind, change AccessChange, name string) acti
 // write made through the REST API. An empty cluster lets the publisher
 // stamp its own identity.
 func (s *Server) notifyAccessActivity(claims *auth.Claims, cluster string, kind AccessKind, change AccessChange, name string) {
-	e := AccessActivityEvent(kind, change, name)
+	s.notifyWriteActivity(claims, cluster, AccessActivityEvent(kind, change, name))
+}
+
+// notifyWriteActivity publishes e for a write made through the REST API,
+// with source user and the caller as actor. The user write routes that
+// publish through this helper set source user. Other user write routes
+// build their own event. An empty severity becomes info. A severity that e
+// already sets stays. An empty cluster lets the publisher stamp its own
+// identity.
+func (s *Server) notifyWriteActivity(claims *auth.Claims, cluster string, e activity.Event) {
 	e.Source = "user"
 	e.Actor = ActorFrom(claims)
-	e.Severity = "info"
+	if e.Severity == "" {
+		e.Severity = "info"
+	}
 	e.Cluster = cluster
 	s.notifyActivity(e)
 }

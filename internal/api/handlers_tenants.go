@@ -524,6 +524,7 @@ func (s *Server) handleCreateTenant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.notifyObjectActivity(claims, "", ObjectTenant, AccessCreated, req.Name)
 	s.writeJSON(w, http.StatusCreated, map[string]string{"name": req.Name})
 }
 
@@ -700,6 +701,7 @@ func (s *Server) handleUpdateTenant(w http.ResponseWriter, r *http.Request, name
 		return
 	}
 
+	s.notifyObjectActivity(claims, "", ObjectTenant, AccessUpdated, name)
 	s.writeJSON(w, http.StatusOK, map[string]string{"name": name})
 }
 
@@ -720,6 +722,7 @@ func (s *Server) handleDeleteTenant(w http.ResponseWriter, r *http.Request, name
 		return
 	}
 
+	s.notifyObjectActivity(claims, "", ObjectTenant, AccessDeleted, name)
 	w.WriteHeader(http.StatusNoContent)
 }
 

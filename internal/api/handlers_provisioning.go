@@ -423,6 +423,11 @@ func (s *Server) handleVersionProfilesCollection(w http.ResponseWriter, r *http.
 		}
 		var created v1alpha1.JenkinsVersionProfile
 		_ = json.Unmarshal(item, &created)
+		name := cr.Name
+		if created.Name != "" {
+			name = created.Name
+		}
+		s.notifyObjectActivity(claims, cluster, ObjectVersionProfile, AccessCreated, name)
 		s.writeJSON(w, http.StatusCreated, created)
 	default:
 		s.writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -466,6 +471,7 @@ func (s *Server) handleVersionProfileResource(w http.ResponseWriter, r *http.Req
 		}
 		var updated v1alpha1.JenkinsVersionProfile
 		_ = json.Unmarshal(item, &updated)
+		s.notifyObjectActivity(claims, cluster, ObjectVersionProfile, AccessUpdated, name)
 		s.writeJSON(w, http.StatusOK, updated)
 	case http.MethodDelete:
 		claims := auth.ClaimsFromContext(r.Context())
@@ -477,6 +483,7 @@ func (s *Server) handleVersionProfileResource(w http.ResponseWriter, r *http.Req
 			writeConfigBroodError(w, err, cluster)
 			return
 		}
+		s.notifyObjectActivity(claims, cluster, ObjectVersionProfile, AccessDeleted, name)
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		s.writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -525,6 +532,7 @@ func (s *Server) dispatchProvisioningDefaults(w http.ResponseWriter, r *http.Req
 		}
 		var updated v1alpha1.ProvisioningDefaults
 		_ = json.Unmarshal(item, &updated)
+		s.notifyObjectActivity(claims, cluster, ObjectProvisioningDefaults, AccessUpdated, name)
 		s.writeJSON(w, http.StatusOK, updated)
 	default:
 		s.writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
