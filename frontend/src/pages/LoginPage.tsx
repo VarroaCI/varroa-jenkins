@@ -2,16 +2,38 @@ import { Fragment, useState, type FormEvent } from "react";
 import { useAuth, PROGRESS_COPY } from "../context/AuthContext";
 import styles from "./LoginPage.module.css";
 
-interface LoginPageProps {
-  /** Optional OIDC error description from provider callback. */
-  authError?: string;
-}
-
 const PHASES = ["Pending", "Provisioning", "Running", "Connected"] as const;
 const CURRENT_PHASE = "Connected";
 
-export function LoginPage({ authError }: LoginPageProps) {
-  const { login, authMode, localAccounts } = useAuth();
+const SIGN_IN_AGAIN = "The identity provider needs you to sign in again.";
+const PROVIDER_DOWN = "The identity provider is not available. Try again later.";
+
+/**
+ * PROVIDER_ERROR_TEXT holds the fixed text of each error code of an identity
+ * provider callback. The code comes from the URL, so the page never shows it.
+ */
+const PROVIDER_ERROR_TEXT: Record<string, string> = {
+  access_denied: "The sign-in did not complete. You canceled it, or the identity provider refused it.",
+  login_required: SIGN_IN_AGAIN,
+  interaction_required: SIGN_IN_AGAIN,
+  consent_required: SIGN_IN_AGAIN,
+  account_selection_required: SIGN_IN_AGAIN,
+  temporarily_unavailable: PROVIDER_DOWN,
+  server_error: PROVIDER_DOWN,
+};
+
+/** PROVIDER_ERROR_DEFAULT is the text of each other code. */
+const PROVIDER_ERROR_DEFAULT = "The sign-in failed at the identity provider. Sign in again.";
+
+/** providerErrorText maps an identity provider error code to its fixed text. */
+export function providerErrorText(code: string): string {
+  return Object.prototype.hasOwnProperty.call(PROVIDER_ERROR_TEXT, code)
+    ? PROVIDER_ERROR_TEXT[code]
+    : PROVIDER_ERROR_DEFAULT;
+}
+
+export function LoginPage() {
+  const { login, authMode, localAccounts, authError } = useAuth();
   // Beside OIDC, the local form stays behind a secondary control.
   const [showLocal, setShowLocal] = useState(false);
   const [username, setUsername] = useState("");
@@ -53,9 +75,7 @@ export function LoginPage({ authError }: LoginPageProps) {
     }
   };
 
-  const oidcError = authError
-    ? `Authentication failed: ${authError}. Sign in again.`
-    : "";
+  const oidcError = authError ? providerErrorText(authError) : "";
 
   // Prefer the live interactive error over a stale callback error: `authError`
   // comes from a `?error=` query param that fires in any auth mode, so it must

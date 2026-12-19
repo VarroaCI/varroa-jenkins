@@ -186,6 +186,24 @@ func returnTarget(raw, dashboardURL, cookieDomain string) string {
 	return u.String()
 }
 
+// providerErrorLocation answers the location after an identity provider
+// error: the login page with the error code. When target is a dashboard path
+// other than the root and the login page, the location also holds target as
+// return, so the next sign-in on the login page goes back to it. An absolute
+// target never goes into the location, because the login page sends a path
+// only. target must be a value that returnTarget answered.
+func providerErrorLocation(code, target string) string {
+	loc := "/login?error=" + url.QueryEscape(code)
+	if !strings.HasPrefix(target, "/") {
+		return loc
+	}
+	path, _, _ := strings.Cut(target, "?")
+	if path == "/" || strings.EqualFold(path, "/login") {
+		return loc
+	}
+	return loc + "&return=" + url.QueryEscape(target)
+}
+
 // returnTarget applies the package returnTarget with the dashboard origin
 // and the session cookie domain of this server.
 func (s *Server) returnTarget(raw string) string {
@@ -403,7 +421,7 @@ func (s *Server) HandleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	if errParam := r.URL.Query().Get("error"); errParam != "" {
 		errDesc := r.URL.Query().Get("error_description")
 		s.deps.Logger.Warn("OIDC provider returned error", "error", errParam, "description", errDesc)
-		http.Redirect(w, r, "/login?error="+url.QueryEscape(errParam), http.StatusFound)
+		http.Redirect(w, r, providerErrorLocation(errParam, s.returnTarget(returnPath)), http.StatusFound)
 		return
 	}
 

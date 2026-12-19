@@ -1,12 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { LoginPage } from "./LoginPage";
+import { LoginPage, providerErrorText } from "./LoginPage";
 
 // login() is provided by AuthContext; mock it so the page can be tested
 // in isolation without the react-query / router providers.
 const login = vi.fn();
-const authState: { authMode?: "oidc" | "local" | "ldap"; localAccounts?: boolean } = {};
+const authState: { authMode?: "oidc" | "local" | "ldap"; localAccounts?: boolean; authError?: string } = {};
 vi.mock("../context/AuthContext", () => ({
   useAuth: () => ({ login, ...authState }),
   PROGRESS_COPY: { redirecting: "Redirecting to sign in" },
@@ -17,6 +17,7 @@ describe("LoginPage", () => {
     login.mockReset();
     delete authState.authMode;
     delete authState.localAccounts;
+    delete authState.authError;
   });
 
   it("renders the sign-in form", () => {
@@ -98,15 +99,43 @@ describe("LoginPage", () => {
 
   it("shows a callback error but lets a live validation error take over", async () => {
     const user = userEvent.setup();
-    render(<LoginPage authError="access_denied" />);
+    authState.authError = "access_denied";
+    render(<LoginPage />);
     // the callback error is surfaced on first render
-    expect(screen.getByRole("alert")).toHaveTextContent(/access_denied/i);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The sign-in did not complete. You canceled it, or the identity provider refused it.",
+    );
 
     // a live validation error must not be masked by the stale callback error
     await user.click(screen.getByRole("button", { name: /sign in/i }));
     expect(screen.getByRole("alert")).toHaveTextContent(
       /username and password are required/i,
     );
+  });
+
+  it.each([
+    ["access_denied", "The sign-in did not complete. You canceled it, or the identity provider refused it."],
+    ["login_required", "The identity provider needs you to sign in again."],
+    ["interaction_required", "The identity provider needs you to sign in again."],
+    ["consent_required", "The identity provider needs you to sign in again."],
+    ["account_selection_required", "The identity provider needs you to sign in again."],
+    ["temporarily_unavailable", "The identity provider is not available. Try again later."],
+    ["server_error", "The identity provider is not available. Try again later."],
+    ["invalid_scope", "The sign-in failed at the identity provider. Sign in again."],
+    ["constructor", "The sign-in failed at the identity provider. Sign in again."],
+    ["__proto__", "The sign-in failed at the identity provider. Sign in again."],
+  ])("maps the provider code %s to a fixed text", (code, want) => {
+    expect(providerErrorText(code)).toBe(want);
+  });
+
+  it("never shows the provider code from the URL", () => {
+    authState.authMode = "oidc";
+    authState.authError = "Your account is locked. Call 555-0100";
+    render(<LoginPage />);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The sign-in failed at the identity provider. Sign in again.",
+    );
+    expect(screen.queryByText(/555-0100/)).not.toBeInTheDocument();
   });
 
   it("flags both fields aria-invalid when login rejects", async () => {
