@@ -88,7 +88,7 @@ func TestTenantAgentSessions_SessionRoutesFenceAnEarlierTenantObject(t *testing.
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req = req.WithContext(auth.ContextWithClaims(req.Context(), f.reader))
-	if ok := srv.mintAssistantTicketAuthorized(rec, req, f.reader, oldID); ok || rec.Code != http.StatusNotFound {
+	if _, _, ok := srv.assistantStreamSession(rec, req, f.reader, oldID); ok || rec.Code != http.StatusNotFound {
 		t.Errorf("reader ticket for the old session = %v/%d, want refused with 404", ok, rec.Code)
 	}
 

@@ -69,7 +69,7 @@ func HandleMiteStream(b EventSource, cluster, namespace, name string) http.Handl
 				flusher.Flush()
 
 			case record, ok := <-ch:
-				if !ok {
+				if !ok || r.Context().Err() != nil {
 					return
 				}
 				sendSSE(w, flusher, record.Event, record.Data)
@@ -112,7 +112,7 @@ func HandleBroodStream(b EventSource) http.HandlerFunc {
 				flusher.Flush()
 
 			case record, ok := <-ch:
-				if !ok {
+				if !ok || r.Context().Err() != nil {
 					return
 				}
 				sendSSE(w, flusher, record.Event, record.Data)
@@ -122,7 +122,9 @@ func HandleBroodStream(b EventSource) http.HandlerFunc {
 }
 
 // HandleControllerStream serves a per-controller SSE stream of brood events
-// filtered to the given key (format: "namespace/name").
+// filtered to the given key (format: "namespace/name"). Each stream handler of
+// this file writes no record after the request context ends, also for a
+// record that waits in its channel.
 func HandleControllerStream(b EventSource, key string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		tracer := otel.Tracer("varroa-bff")
@@ -157,7 +159,7 @@ func HandleControllerStream(b EventSource, key string) http.HandlerFunc {
 				flusher.Flush()
 
 			case record, ok := <-ch:
-				if !ok {
+				if !ok || r.Context().Err() != nil {
 					return
 				}
 				sendSSEMessage(w, flusher, record.Data)

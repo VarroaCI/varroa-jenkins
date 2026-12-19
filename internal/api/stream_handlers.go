@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/varroaci/varroa-jenkins/internal/auth"
-	"github.com/varroaci/varroa-jenkins/internal/rbac"
 	"github.com/varroaci/varroa-jenkins/internal/recordstore"
 )
 
@@ -40,8 +39,8 @@ func (s *Server) handleStreamTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Mint-time per-scope authorization: fail fast before issuing a ticket
-	// that the endpoint-side gate would reject at connect time.
+	// Mint-time per-scope authorization. Each scope calls the one gate of its
+	// stream, so the mint refuses exactly the caller that the stream refuses.
 	if s.deps.Authorizer == nil {
 		s.writeJSONError(w, http.StatusForbidden, "forbidden")
 		return
@@ -66,16 +65,14 @@ func (s *Server) handleStreamTicket(w http.ResponseWriter, r *http.Request) {
 			s.writeClusterRefusal(w, err)
 			return
 		}
-		if !s.deps.Authorizer.CanReadController(claims, s.deps.ControllerTarget(r.Context(), cluster, parts[1], parts[2])) {
-			s.writeJSONError(w, http.StatusForbidden, "forbidden")
+		if s.writeGateRefusal(w, s.controllerStreamDecision(r.Context(), claims, cluster, parts[1], parts[2])) {
 			return
 		}
 	case strings.HasPrefix(scope, "broodop:"):
 		ns, _, _ := strings.Cut(strings.TrimPrefix(scope, "broodop:"), "/")
-		// Mirrors handleBroodStreamWithPoll's own gate exactly:
-		// namespace-level CanReadController with an empty name, since a
-		// BroodOperation name is not a Controller name.
-		if !s.deps.Authorizer.CanReadController(claims, rbac.NamespaceTarget(ns)) {
+		// The gate of handleBroodStreamWithPoll: the operator namespace needs
+		// an admin, and every namespace needs the namespace-level read.
+		if !s.broodOpAccess(claims, ns, false) {
 			s.writeJSONError(w, http.StatusForbidden, "forbidden")
 			return
 		}
@@ -84,16 +81,17 @@ func (s *Server) handleStreamTicket(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case scope == "pipelines-runs":
-		if s.deps.RecordStore == nil {
-			s.pipelinesUnavailable(w)
+		if _, _, serr := s.fleetStreamRefs(r.Context(), claims); serr != nil {
+			s.writeServiceError(w, serr)
 			return
 		}
 	case strings.HasPrefix(scope, "pipelines:"):
-		if !s.mintPipelinesTicketAuthorized(w, r, claims, strings.TrimPrefix(scope, "pipelines:")) {
+		if _, _, serr := s.tenantStreamRefs(r.Context(), claims, strings.TrimPrefix(scope, "pipelines:")); serr != nil {
+			s.writeServiceError(w, serr)
 			return
 		}
 	case strings.HasPrefix(scope, "assistant:"):
-		if !s.mintAssistantTicketAuthorized(w, r, claims, strings.TrimPrefix(scope, "assistant:")) {
+		if _, _, ok := s.assistantStreamSession(w, r, claims, strings.TrimPrefix(scope, "assistant:")); !ok {
 			return
 		}
 	}
@@ -168,49 +166,6 @@ func (s *Server) mintRunTicketAuthorized(w http.ResponseWriter, r *http.Request,
 	}
 	if !s.canReadRun(claims, run.Tenant, run.JobPath, run.CreatedAt) {
 		s.writeJSONError(w, http.StatusForbidden, "forbidden")
-		return false
-	}
-	return true
-}
-
-// mintAssistantTicketAuthorized checks that the caller may view the session
-// before an "assistant:" ticket mints. An assistant session needs its owner or
-// an admin. A Tenant agent session needs the tenant read check. Any other
-// caller gets not found, so the answer does not reveal the session.
-func (s *Server) mintAssistantTicketAuthorized(w http.ResponseWriter, r *http.Request, claims *auth.Claims, sessionID string) bool {
-	rt, ok := s.assistantOrDisabled(w)
-	if !ok {
-		return false
-	}
-	id, ok := sessionUUID(sessionID)
-	if !ok {
-		s.writeJSONError(w, http.StatusNotFound, "not found")
-		return false
-	}
-	sess, err := rt.Store.GetSession(r.Context(), id)
-	if err != nil || !s.sessionAllowed(r.Context(), claims, sess, sessionView) {
-		s.writeJSONError(w, http.StatusNotFound, "not found")
-		return false
-	}
-	return true
-}
-
-// mintPipelinesTicketAuthorized resolves tenant before a "pipelines:" ticket
-// mints. It answers 503 through pipelinesUnavailable when the record store
-// is absent. It writes the resolution error unchanged, so a tenant the caller
-// may not read answers 404, exactly as the tenant read does.
-func (s *Server) mintPipelinesTicketAuthorized(w http.ResponseWriter, r *http.Request, claims *auth.Claims, tenant string) bool {
-	if s.deps.RecordStore == nil {
-		s.pipelinesUnavailable(w)
-		return false
-	}
-	refs, serr := s.resolveTenantTenants(r.Context(), claims, tenant)
-	if serr != nil {
-		s.writeServiceError(w, serr)
-		return false
-	}
-	if len(refs) == 0 {
-		s.writeJSONError(w, http.StatusNotFound, "not found")
 		return false
 	}
 	return true

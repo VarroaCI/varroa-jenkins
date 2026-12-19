@@ -69,6 +69,11 @@ type Server struct {
 	// podLogRetry is the wait before the controller log stream reads a container log again.
 	// Zero means podLogRetryDefault. A test sets a short wait.
 	podLogRetry time.Duration
+
+	// grantTicker answers the ticks of each grant check loop of an open event
+	// stream and a function that stops them. Nil means a ticker of
+	// grantRecheckInterval. A test sends each tick by hand.
+	grantTicker func() (<-chan time.Time, func())
 }
 
 // NewServer creates a new API server with the given dependencies.
@@ -1413,8 +1418,7 @@ func (s *Server) mergeMiteTelemetry(name, namespace string, cr *controllerDetail
 // cluster (Brood.ControllerLog).
 func (s *Server) handleControllerLogs(w http.ResponseWriter, r *http.Request, cluster, namespace, name string) {
 	claims := auth.ClaimsFromContext(r.Context())
-	if s.deps.Authorizer == nil || !s.deps.Authorizer.CanReadController(claims, s.deps.ControllerTarget(r.Context(), cluster, namespace, name)) {
-		s.writeJSONError(w, http.StatusForbidden, "forbidden")
+	if s.writeGateRefusal(w, s.controllerStreamDecision(r.Context(), claims, cluster, namespace, name)) {
 		return
 	}
 	follow := r.URL.Query().Get("follow") == "true"
@@ -1500,6 +1504,12 @@ func (s *Server) handleControllerLogs(w http.ResponseWriter, r *http.Request, cl
 		return
 	}
 
+	// A follow stream closes when the gate of the controller refuses.
+	w, r, stop := s.watchGrant(w, r, "controller logs", func(ctx context.Context) grantDecision {
+		return s.controllerStreamDecision(ctx, claims, cluster, namespace, name)
+	})
+	defer stop()
+
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		s.writeJSONError(w, http.StatusInternalServerError, "streaming not supported")
@@ -1530,10 +1540,14 @@ func (s *Server) handleControllerLogs(w http.ResponseWriter, r *http.Request, cl
 // streamFromLogBuffer polls the LogBuffer for new entries and writes them as SSE
 // data events. Used when tests or local wiring inject an in-memory buffer.
 func (s *Server) streamFromLogBuffer(w http.ResponseWriter, r *http.Request, flusher http.Flusher, key string) {
+	ctx := r.Context()
 	var lastSent time.Time
 	if s.deps.LogBuffer != nil {
 		entries := s.deps.LogBuffer.Since(key, time.Time{})
 		for _, e := range entries {
+			if ctx.Err() != nil {
+				return
+			}
 			fmt.Fprintf(w, "data: %s\n\n", mustMarshalLog(e))
 			flusher.Flush()
 			if e.Timestamp.After(lastSent) {
@@ -1547,7 +1561,7 @@ func (s *Server) streamFromLogBuffer(w http.ResponseWriter, r *http.Request, flu
 
 	for {
 		select {
-		case <-r.Context().Done():
+		case <-ctx.Done():
 			return
 		case <-ticker.C:
 			if s.deps.LogBuffer == nil {
@@ -1555,6 +1569,9 @@ func (s *Server) streamFromLogBuffer(w http.ResponseWriter, r *http.Request, flu
 			}
 			entries := s.deps.LogBuffer.Since(key, lastSent)
 			for _, e := range entries {
+				if ctx.Err() != nil {
+					return
+				}
 				fmt.Fprintf(w, "data: %s\n\n", mustMarshalLog(e))
 				flusher.Flush()
 				if e.Timestamp.After(lastSent) {
@@ -1598,7 +1615,8 @@ func (s *Server) streamPodLogsSSE(w http.ResponseWriter, r *http.Request, flushe
 // streamLogFrames runs follow for the jenkins and mite containers and writes
 // each entry as an SSE data frame until the request ends. A status frame
 // (event "status") carries a change of a container's read state. A keepalive
-// comment goes out every 30 seconds.
+// comment goes out every 30 seconds. After the request context ends, it
+// writes no frame, also for an entry that waits in a channel.
 func (s *Server) streamLogFrames(w http.ResponseWriter, r *http.Request, flusher http.Flusher,
 	follow func(ctx context.Context, container string, out chan<- logbuffer.LogEntry, status chan<- logStatus)) {
 	ctx := r.Context()
@@ -1628,8 +1646,10 @@ func (s *Server) streamLogFrames(w http.ResponseWriter, r *http.Request, flusher
 
 	for {
 		select {
+		case <-ctx.Done():
+			return
 		case entry, ok := <-lineCh:
-			if !ok {
+			if !ok || ctx.Err() != nil {
 				return
 			}
 			if _, err := fmt.Fprintf(w, "data: %s\n\n", mustMarshalLog(entry)); err != nil {
@@ -1637,6 +1657,9 @@ func (s *Server) streamLogFrames(w http.ResponseWriter, r *http.Request, flusher
 			}
 			flusher.Flush()
 		case st := <-statusCh:
+			if ctx.Err() != nil {
+				return
+			}
 			js, err := json.Marshal(st)
 			if err != nil {
 				continue
@@ -2830,7 +2853,8 @@ func parseActivityQuery(r *http.Request) (activity.Query, error) {
 // handleBroodStreamSSE serves the brood-wide SSE stream (mite connect/
 // disconnect/heartbeat/snapshot plus the global activity feed across every
 // controller in every namespace). Gated on CanReadGlobalActivity, the
-// "no-controller-scope, global feed" rule. The activity stream
+// "no-controller-scope, global feed" rule. The stream closes when the reader
+// loses that grant. The activity stream
 // (handleActivityStream) carries only activity events, so brood telemetry
 // is reachable only through this stream.
 func (s *Server) handleBroodStreamSSE(w http.ResponseWriter, r *http.Request) {
@@ -2843,6 +2867,10 @@ func (s *Server) handleBroodStreamSSE(w http.ResponseWriter, r *http.Request) {
 		s.writeJSONError(w, http.StatusServiceUnavailable, "SSE not available")
 		return
 	}
+	w, r, stop := s.watchGrant(w, r, "brood stream", func(context.Context) grantDecision {
+		return grantOf(s.deps.Authorizer.CanReadGlobalActivity(claims))
+	})
+	defer stop()
 	sse.HandleBroodStream(s.deps.Broadcaster)(w, r)
 }
 

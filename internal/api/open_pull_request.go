@@ -63,6 +63,13 @@ func (s *Server) OpenPullRequest(ctx context.Context, claims *auth.Claims, a Ope
 		return OpenPullRequestResult{}, toolErr(http.StatusServiceUnavailable, forgeapi.CodeForgeUnreachable, "the forge relay is not configured")
 	}
 	refs, serr := s.resolveTenantTenants(ctx, claims, a.Tenant)
+	if fault := resolveFault(serr); fault != nil {
+		code := "internal"
+		if fault.Code != "" {
+			code = fault.Code
+		}
+		return OpenPullRequestResult{}, toolErr(fault.Status, code, "%s", fault.Message)
+	}
 	ref, ok := tenantPipelinesTenant(refs, a.Tenant)
 	if serr != nil || !ok || !s.canReadPipeline(claims, ref, "") {
 		return OpenPullRequestResult{}, toolErr(http.StatusNotFound, "not_found", "tenant not found")

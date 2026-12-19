@@ -1,9 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, waitFor, act } from "@testing-library/react";
-import { useEventStream, type SSEEvent } from "./useEventStream";
-import { bffFetch } from "./useApi";
+import { MAX_MINT_REFUSALS, useEventStream, type SSEEvent } from "./useEventStream";
+import { ApiError, bffFetch } from "./useApi";
 
-vi.mock("./useApi", () => ({ bffFetch: vi.fn() }));
+vi.mock("./useApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./useApi")>()),
+  bffFetch: vi.fn(),
+}));
 const mockBffFetch = vi.mocked(bffFetch);
 
 // ---- Mock EventSource aligned with the hook's property-handler usage ----
@@ -155,6 +158,169 @@ describe("useEventStream", () => {
     await waitFor(() => expect(result.current.error?.message).toBe("403 Forbidden"));
     expect(MockEventSource.instances).toHaveLength(0);
     expect(result.current.readyState).not.toBe("open");
+  });
+
+  it("stops after MAX_MINT_REFUSALS refused mints in a row", async () => {
+    for (const status of [403, 404]) {
+      mockBffFetch.mockReset();
+      mockBffFetch.mockRejectedValue(new ApiError(status, "refused"));
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const { result, unmount } = renderHook(() => useEventStream("/u", "controller:core/ns-a/ctrl1"));
+        await waitFor(() => expect(result.current.error).toBeInstanceOf(ApiError));
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(300_000);
+        });
+        expect(mockBffFetch).toHaveBeenCalledTimes(MAX_MINT_REFUSALS);
+        expect(MockEventSource.instances).toHaveLength(0);
+        expect(result.current.readyState).toBe("closed");
+        expect(result.current.error).toBeInstanceOf(ApiError);
+        unmount();
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  });
+
+  it("gets the stream back when the refusals end before the limit", async () => {
+    mockBffFetch.mockReset();
+    for (let i = 0; i < MAX_MINT_REFUSALS - 1; i++) {
+      mockBffFetch.mockRejectedValueOnce(new ApiError(403, "refused"));
+    }
+    mockBffFetch.mockResolvedValue({ ticket: "vst_abc", expiresInSeconds: 30 });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderHook(() => useEventStream("/u", "controller:core/ns-a/ctrl1"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300_000);
+      });
+      expect(mockBffFetch).toHaveBeenCalledTimes(MAX_MINT_REFUSALS);
+      expect(MockEventSource.instances).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("counts refusals in a row, so a 503 between refusals starts the count again", async () => {
+    mockBffFetch.mockReset();
+    for (let i = 0; i < MAX_MINT_REFUSALS - 1; i++) {
+      mockBffFetch.mockRejectedValueOnce(new ApiError(403, "refused"));
+    }
+    mockBffFetch.mockRejectedValueOnce(new ApiError(503, "unavailable"));
+    for (let i = 0; i < MAX_MINT_REFUSALS - 1; i++) {
+      mockBffFetch.mockRejectedValueOnce(new ApiError(403, "refused"));
+    }
+    mockBffFetch.mockResolvedValue({ ticket: "vst_abc", expiresInSeconds: 30 });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { result } = renderHook(() => useEventStream("/u", "controller:core/ns-a/ctrl1"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(600_000);
+      });
+      expect(MockEventSource.instances).toHaveLength(1);
+      expect(result.current.readyState).not.toBe("closed");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps minting past the refusal limit while the mint answers 503", async () => {
+    mockBffFetch.mockReset();
+    for (let i = 0; i < MAX_MINT_REFUSALS + 2; i++) {
+      mockBffFetch.mockRejectedValueOnce(new ApiError(503, "unavailable"));
+    }
+    mockBffFetch.mockResolvedValue({ ticket: "vst_abc", expiresInSeconds: 30 });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderHook(() => useEventStream("/u", "brood"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(600_000);
+      });
+      expect(mockBffFetch).toHaveBeenCalledTimes(MAX_MINT_REFUSALS + 3);
+      expect(MockEventSource.instances).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("starts the refusal count again after a minted ticket", async () => {
+    mockBffFetch.mockReset();
+    const refuseAFewTimes = () => {
+      for (let i = 0; i < MAX_MINT_REFUSALS - 1; i++) {
+        mockBffFetch.mockRejectedValueOnce(new ApiError(404, "refused"));
+      }
+    };
+    refuseAFewTimes();
+    mockBffFetch.mockResolvedValueOnce({ ticket: "vst_abc", expiresInSeconds: 30 });
+    refuseAFewTimes();
+    mockBffFetch.mockResolvedValue({ ticket: "vst_def", expiresInSeconds: 30 });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderHook(() => useEventStream("/u", "pipelines:alpha"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300_000);
+      });
+      expect(MockEventSource.instances).toHaveLength(1);
+      act(() => {
+        MockEventSource.instances[0].emitError();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300_000);
+      });
+      expect(MockEventSource.instances).toHaveLength(2);
+      expect(MockEventSource.instances[1].url).toContain("ticket=vst_def");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops after the server closes the stream and the new mints are refused", async () => {
+    const { result } = renderHook(() => useEventStream("/u", "controller:core/ns-a/ctrl1"));
+    await waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
+    act(() => {
+      MockEventSource.instances[0].emitOpen();
+    });
+
+    mockBffFetch.mockRejectedValue(new ApiError(403, "refused"));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      act(() => {
+        MockEventSource.instances[0].emitError();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300_000);
+      });
+      expect(mockBffFetch).toHaveBeenCalledTimes(1 + MAX_MINT_REFUSALS);
+      expect(MockEventSource.instances).toHaveLength(1);
+      expect(result.current.readyState).toBe("closed");
+      expect(result.current.error).toBeInstanceOf(ApiError);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ignores a refused mint of a scope that changed while the mint was pending", async () => {
+    let refuseFirstMint: (err: unknown) => void = () => {};
+    mockBffFetch.mockImplementationOnce(
+      () => new Promise((_, reject) => { refuseFirstMint = reject; }),
+    );
+    const { result, rerender } = renderHook(
+      ({ scope }: { scope: string }) => useEventStream("/u", scope),
+      { initialProps: { scope: "controller:core/ns-a/ctrl1" } },
+    );
+    rerender({ scope: "controller:core/ns-a/ctrl2" });
+    await waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
+    act(() => {
+      MockEventSource.instances[0].emitOpen();
+    });
+    expect(result.current.readyState).toBe("open");
+
+    await act(async () => {
+      refuseFirstMint(new ApiError(403, "refused"));
+    });
+    expect(result.current.readyState).toBe("open");
+    expect(result.current.error).toBeNull();
+    expect(MockEventSource.instances).toHaveLength(1);
   });
 
   it("sets `error` on an EventSource-level failure and clears it once the connection opens", async () => {

@@ -176,6 +176,11 @@ func (l assistantTenantLookup) RunTenant(ctx context.Context, runID string) (str
 
 func (l assistantTenantLookup) TenantTenant(ctx context.Context, tenant string) (string, error) {
 	refs, serr := l.s.resolveTenantTenants(ctx, l.claims, tenant)
+	if fault := resolveFault(serr); fault != nil {
+		// A tenant that the resolver cannot read now can hold a lower data
+		// level, so the check fails and does not use the session level.
+		return "", fault
+	}
 	if serr != nil || len(refs) == 0 {
 		return "", nil //nolint:nilerr // an unresolved tenant has no tenant to share data with
 	}

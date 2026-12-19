@@ -174,6 +174,9 @@ func (s *Server) ReadRepoFile(ctx context.Context, claims *auth.Claims, a ReadRe
 		return nil, &ServiceError{Status: http.StatusServiceUnavailable, Message: "forge relay not configured"}
 	}
 	refs, serr := s.resolveTenantTenants(ctx, claims, a.Tenant)
+	if fault := resolveFault(serr); fault != nil {
+		return nil, fault
+	}
 	if serr != nil || len(refs) == 0 || !s.canReadPipeline(claims, refs[0], "") {
 		return nil, &ServiceError{Status: http.StatusNotFound, Message: "tenant not found"}
 	}
@@ -345,6 +348,9 @@ func (s *Server) PostNote(ctx context.Context, claims *auth.Claims, a PostNoteAr
 			return recordstore.RunNotePostResponse{}, TenantTag{}, serr
 		}
 		refs, serr := s.resolveTenantTenants(ctx, claims, run.Tenant)
+		if fault := resolveFault(serr); fault != nil {
+			return recordstore.RunNotePostResponse{}, TenantTag{}, fault
+		}
 		if serr != nil || len(refs) == 0 || !s.canWritePipeline(claims, refs[0], run.JobPath) {
 			return recordstore.RunNotePostResponse{}, TenantTag{}, &ServiceError{Status: http.StatusForbidden, Message: "the tenant write check refused the note"}
 		}
@@ -355,6 +361,9 @@ func (s *Server) PostNote(ctx context.Context, claims *auth.Claims, a PostNoteAr
 			return recordstore.RunNotePostResponse{}, TenantTag{}, &ServiceError{Status: http.StatusBadRequest, Message: "a note names a run, or a tenant and a job"}
 		}
 		refs, serr := s.resolveTenantTenants(ctx, claims, a.Tenant)
+		if fault := resolveFault(serr); fault != nil {
+			return recordstore.RunNotePostResponse{}, TenantTag{}, fault
+		}
 		if serr != nil || len(refs) == 0 {
 			return recordstore.RunNotePostResponse{}, TenantTag{}, &ServiceError{Status: http.StatusNotFound, Message: "tenant not found"}
 		}
@@ -413,6 +422,9 @@ func (s *Server) OpenIssue(ctx context.Context, claims *auth.Claims, a OpenIssue
 		}
 	} else {
 		refs, serr := s.resolveTenantTenants(ctx, claims, a.Tenant)
+		if fault := resolveFault(serr); fault != nil {
+			return forgeapi.IssueReply{}, TenantTag{}, fault
+		}
 		if serr != nil || len(refs) == 0 || !s.canWritePipeline(claims, refs[0], "") {
 			return forgeapi.IssueReply{}, TenantTag{}, &ServiceError{Status: http.StatusForbidden, Message: "the tenant write check refused the issue"}
 		}
@@ -474,6 +486,9 @@ func (s *Server) SendWebhook(ctx context.Context, claims *auth.Claims, a SendWeb
 		return "", TenantTag{}, &ServiceError{Status: http.StatusBadRequest, Message: "no webhook is set for this tenant"}
 	}
 	refs, serr := s.resolveTenantTenants(ctx, claims, a.Tenant)
+	if fault := resolveFault(serr); fault != nil {
+		return "", TenantTag{}, fault
+	}
 	if serr != nil || len(refs) == 0 {
 		return "", TenantTag{}, &ServiceError{Status: http.StatusNotFound, Message: "tenant not found"}
 	}

@@ -387,31 +387,39 @@ func (s *Server) handleControllerResource(w http.ResponseWriter, r *http.Request
 	}
 }
 
-// handleControllerEvents serves the per-controller SSE event stream.
+// handleControllerEvents serves the per-controller SSE event stream. Its gate
+// is controllerStreamDecision, and the stream closes when that gate refuses.
 func (s *Server) handleControllerEvents(w http.ResponseWriter, r *http.Request, cluster, ns, name string) {
 	claims := auth.ClaimsFromContext(r.Context())
-	if s.deps.Authorizer == nil || !s.deps.Authorizer.CanReadController(claims, s.deps.ControllerTarget(r.Context(), cluster, ns, name)) {
-		s.writeJSONError(w, http.StatusForbidden, "forbidden")
+	if s.writeGateRefusal(w, s.controllerStreamDecision(r.Context(), claims, cluster, ns, name)) {
 		return
 	}
 	if s.deps.Broadcaster == nil {
 		s.writeJSONError(w, http.StatusServiceUnavailable, "SSE not available")
 		return
 	}
+	w, r, stop := s.watchGrant(w, r, "controller events", func(ctx context.Context) grantDecision {
+		return s.controllerStreamDecision(ctx, claims, cluster, ns, name)
+	})
+	defer stop()
 	sse.HandleControllerStream(s.deps.Broadcaster, cluster+"/"+ns+"/"+name)(w, r)
 }
 
-// handleMiteStreamSSE serves the per-controller mite SSE stream.
+// handleMiteStreamSSE serves the per-controller mite SSE stream. Its gate is
+// controllerStreamDecision, and the stream closes when that gate refuses.
 func (s *Server) handleMiteStreamSSE(w http.ResponseWriter, r *http.Request, cluster, ns, name string) {
 	claims := auth.ClaimsFromContext(r.Context())
-	if s.deps.Authorizer == nil || !s.deps.Authorizer.CanReadController(claims, s.deps.ControllerTarget(r.Context(), cluster, ns, name)) {
-		s.writeJSONError(w, http.StatusForbidden, "forbidden")
+	if s.writeGateRefusal(w, s.controllerStreamDecision(r.Context(), claims, cluster, ns, name)) {
 		return
 	}
 	if s.deps.Broadcaster == nil {
 		s.writeJSONError(w, http.StatusServiceUnavailable, "SSE not available")
 		return
 	}
+	w, r, stop := s.watchGrant(w, r, "mite stream", func(ctx context.Context) grantDecision {
+		return s.controllerStreamDecision(ctx, claims, cluster, ns, name)
+	})
+	defer stop()
 	sse.HandleMiteStream(s.deps.Broadcaster, cluster, ns, name)(w, r)
 }
 

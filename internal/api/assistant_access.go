@@ -29,58 +29,76 @@ const (
 // assistant:use. A Tenant agent session needs no assistant grant, because its
 // tenant table decides. It writes the refusal and returns false.
 func (s *Server) assistantGate(w http.ResponseWriter, claims *auth.Claims, sess agent.Session) bool {
-	if sess.Kind == agent.KindTenantAgent || s.assistantCanUse(claims) {
+	if s.assistantGateAllows(claims, sess) {
 		return true
 	}
 	s.writeJSONError(w, http.StatusForbidden, "forbidden")
 	return false
 }
 
+// assistantGateAllows is the decision of assistantGate. It writes nothing.
+func (s *Server) assistantGateAllows(claims *auth.Claims, sess agent.Session) bool {
+	return sess.Kind == agent.KindTenantAgent || s.assistantCanUse(claims)
+}
+
 // sessionAllowed applies the rule of verb to sess. An assistant session keeps
 // the A1 owner rules. A Tenant agent session follows the tenant table: a
 // reader views it, a writer decides or cancels it, and an admin views and
-// cancels every session.
+// cancels every session. A decision that cannot be read refuses.
 func (s *Server) sessionAllowed(ctx context.Context, claims *auth.Claims, sess agent.Session, verb sessionVerb) bool {
+	return s.sessionDecision(ctx, claims, sess, verb) == grantAllowed
+}
+
+// sessionDecision is the decision of sessionAllowed. It answers grantUnknown
+// only for a Tenant agent session whose tenant cannot be resolved now.
+func (s *Server) sessionDecision(ctx context.Context, claims *auth.Claims, sess agent.Session, verb sessionVerb) grantDecision {
 	if sess.Kind == agent.KindTenantAgent {
-		return s.tenantAgentSessionAllowed(ctx, claims, sess, verb)
+		return s.tenantAgentSessionDecision(ctx, claims, sess, verb)
 	}
 	if verb == sessionDecide {
-		return sess.Principal == claims.Subject
+		return grantOf(sess.Principal == claims.Subject)
 	}
-	return sess.Principal == claims.Subject || s.assistantIsAdmin(claims)
+	return grantOf(sess.Principal == claims.Subject || s.assistantIsAdmin(claims))
 }
 
-// tenantAgentSessionAllowed applies the Tenant agent rows of the access table.
-// A Tenant agent subject never decides an approval, so an agent cannot approve
-// its own write.
-func (s *Server) tenantAgentSessionAllowed(ctx context.Context, claims *auth.Claims, sess agent.Session, verb sessionVerb) bool {
+// tenantAgentSessionDecision applies the Tenant agent rows of the access
+// table. A Tenant agent subject never decides an approval, so an agent cannot
+// approve its own write.
+func (s *Server) tenantAgentSessionDecision(ctx context.Context, claims *auth.Claims, sess agent.Session, verb sessionVerb) grantDecision {
 	if verb == sessionDecide && accept.IsPrincipal(claims.Subject) {
-		return false
+		return grantRefused
 	}
 	if verb != sessionDecide && s.assistantIsAdmin(claims) {
-		return true
+		return grantAllowed
 	}
-	return s.tenantAgentTenantAllows(ctx, claims, sess, verb)
+	return s.tenantAgentTenantDecision(ctx, claims, sess, verb)
 }
 
-// tenantAgentTenantAllows applies the tenant rows of the access table to a Tenant
-// agent session. A view needs a tenant read grant, and any other verb needs a
-// tenant write grant on one of the Tenant's tenants. After the grant, the run
-// fence refuses a session of an earlier Tenant object of the name.
-func (s *Server) tenantAgentTenantAllows(ctx context.Context, claims *auth.Claims, sess agent.Session, verb sessionVerb) bool {
+// tenantAgentTenantDecision applies the tenant rows of the access table to a
+// Tenant agent session. A view needs a tenant read grant, and any other verb
+// needs a tenant write grant on one of the Tenant's tenants. After the grant,
+// the run fence refuses a session of an earlier Tenant object of the name.
+//
+// A resolve error with a 5xx status is grantUnknown: the store or a member
+// operator did not answer. A Tenant object that the BFF cannot read answers a
+// 5xx, so that case is cannot decide. Any other resolve error is a refusal.
+func (s *Server) tenantAgentTenantDecision(ctx context.Context, claims *auth.Claims, sess agent.Session, verb sessionVerb) grantDecision {
 	refs, serr := s.resolveTenantTenants(ctx, claims, sess.Tenant)
 	if serr != nil {
-		return false
+		if serr.Status >= http.StatusInternalServerError {
+			return grantUnknown
+		}
+		return grantRefused
 	}
 	for _, ref := range refs {
 		if verb == sessionView && s.canReadPipeline(claims, ref, "") {
-			return !s.tenantAgentSessionFenced(claims, sess, verb)
+			return grantOf(!s.tenantAgentSessionFenced(claims, sess, verb))
 		}
 		if verb != sessionView && s.canWritePipeline(claims, ref, "") {
-			return !s.tenantAgentSessionFenced(claims, sess, verb)
+			return grantOf(!s.tenantAgentSessionFenced(claims, sess, verb))
 		}
 	}
-	return false
+	return grantRefused
 }
 
 // tenantAgentSessionFenced reports whether the run fence refuses sess to claims.
@@ -101,21 +119,29 @@ func (s *Server) tenantAgentSessionFenced(claims *auth.Claims, sess agent.Sessio
 // A tool result holds data that the owner's grants fetched, so only the
 // principal, or a tenant reader of a Tenant agent session, reads it.
 func (s *Server) transcriptFull(ctx context.Context, claims *auth.Claims, sess agent.Session) bool {
+	return s.transcriptFullDecision(ctx, claims, sess) == grantAllowed
+}
+
+// transcriptFullDecision is the decision of transcriptFull. It answers
+// grantUnknown when the tenant of a Tenant agent session cannot be resolved
+// now.
+func (s *Server) transcriptFullDecision(ctx context.Context, claims *auth.Claims, sess agent.Session) grantDecision {
 	if claims == nil {
-		return false
+		return grantRefused
 	}
 	if sess.Principal == claims.Subject {
-		return true
+		return grantAllowed
 	}
 	if sess.Kind == agent.KindTenantAgent {
-		return s.tenantAgentTenantAllows(ctx, claims, sess, sessionView)
+		return s.tenantAgentTenantDecision(ctx, claims, sess, sessionView)
 	}
-	return false
+	return grantRefused
 }
 
 // sessionFor loads the session id and applies the rule of verb. A refusal
 // answers 404, as the A1 visibility rule does. The assistant gate answers
-// 403. It writes the refusal and returns false.
+// 403. A decision that cannot be read now answers 503. It writes the refusal
+// and returns false.
 func (s *Server) sessionFor(w http.ResponseWriter, r *http.Request, rt *AssistantRuntime, claims *auth.Claims, id uuid.UUID, verb sessionVerb) (agent.Session, bool) {
 	sess, err := rt.Store.GetSession(r.Context(), id)
 	if err != nil {
@@ -125,11 +151,15 @@ func (s *Server) sessionFor(w http.ResponseWriter, r *http.Request, rt *Assistan
 	if !s.assistantGate(w, claims, sess) {
 		return agent.Session{}, false
 	}
-	if !s.sessionAllowed(r.Context(), claims, sess, verb) {
+	switch s.sessionDecision(r.Context(), claims, sess, verb) {
+	case grantAllowed:
+		return sess, true
+	case grantUnknown:
+		s.writeJSONError(w, http.StatusServiceUnavailable, "cannot check the session access now; try again")
+	default:
 		s.writeJSONError(w, http.StatusNotFound, "not found")
-		return agent.Session{}, false
 	}
-	return sess, true
+	return agent.Session{}, false
 }
 
 // hostForSession returns the tool host that acts as claims for sess. A Tenant

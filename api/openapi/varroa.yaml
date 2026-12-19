@@ -11338,7 +11338,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AssistantError'
-          description: The assistant is not enabled.
+          description: |
+            The assistant is not enabled, the record store does not answer, or the access check of a Tenant agent session cannot resolve its tenant now.
       summary: Streams the transcript of one session as server-sent events.
       tags:
       - Assistant
@@ -13218,6 +13219,13 @@ paths:
           $ref: '#/components/responses/Forbidden'
         "404":
           $ref: '#/components/responses/NotFound'
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: |
+            The grant check cannot read a source of the decision now, such as the labels of a member controller whose operator does not answer, or the event stream is not configured.
       summary: Streams controller events via Server-Sent Events.
       tags:
       - controllers
@@ -13391,6 +13399,13 @@ paths:
           $ref: '#/components/responses/Forbidden'
         "404":
           $ref: '#/components/responses/NotFound'
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: |
+            The grant check cannot read a source of the decision now, such as the labels of a member controller whose operator does not answer, or the event stream is not configured.
       summary: Streams mite telemetry via Server-Sent Events.
       tags:
       - controllers
@@ -17864,7 +17879,7 @@ paths:
               properties:
                 scope:
                   description: |
-                    The one stream the ticket opens. One of brood, activity, controller:{cluster}/{ns}/{name}, broodop:{ns}/{name}, run:{run_id}, or pipelines:{tenant}. A ticket opens the stream whose path maps onto the same scope, and no other.
+                    The one stream the ticket opens. One of brood, activity, controller:{cluster}/{ns}/{name}, broodop:{ns}/{name}, run:{run_id}, pipelines:{tenant}, pipelines-runs, or assistant:{session_id}. A ticket opens the stream whose path maps onto the same scope, and no other. The mint calls the gate of that stream.
                   type: string
               required:
               - scope
@@ -17881,6 +17896,17 @@ paths:
           $ref: '#/components/responses/BadRequest'
         "401":
           $ref: '#/components/responses/Unauthorized'
+        "403":
+          $ref: '#/components/responses/Forbidden'
+        "404":
+          $ref: '#/components/responses/NotFound'
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: |
+            The gate of the stream cannot decide now: the record store does not answer, a member operator does not answer a label read, or the assistant is not enabled.
       summary: Creates a short-lived SSE stream ticket.
       tags:
       - streams

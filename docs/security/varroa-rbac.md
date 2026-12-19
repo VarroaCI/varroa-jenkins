@@ -404,6 +404,19 @@ The dashboard role and binding editors send the version of their read. Save stop
 
 The binding editor edits `controllerSelector.matchLabels` only. It lists stored `controllerSelector.matchExpressions` entries read-only, and a save keeps them. Use the API or `kubectl` to change them.
 
+## Open event streams after a grant change
+
+An open event stream checks the grant of its reader every 15 seconds. A role edit, a binding change, a Tenant membership change, and a controller label change all apply.
+
+- A controller stream, a log stream, a brood operation stream, or an assistant transcript closes within 20 seconds after the BFF sees that the reader lost the grant. After that, the stream sends no frame, except a frame that it was writing at that moment.
+- The dashboard then asks for a new stream ticket. A `403` or `404` answer can come from an object that is new, so the dashboard asks up to five times, with a longer wait each time. Then it stops and shows the error.
+- A run stream of a pipelines tenant stays open. Within 20 seconds, it stops sending the runs that the reader can no longer read.
+- The activity stream checks each event.
+
+When the BFF cannot read a source of the grant, the stream stays open, and the next check tries again. An example is the labels of a controller on a member cluster whose operator does not answer. A new stream ticket for such a stream gets `503`, and the dashboard tries again until the source answers.
+
+The groups of an IdP session do not change until the next sign-in. A group change of a local account closes its streams, as [Authentication](authentication.md) describes.
+
 ## Verify access
 
 ```bash

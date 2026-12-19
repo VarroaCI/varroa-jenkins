@@ -24,12 +24,8 @@ const assistantKeepalive = 15 * time.Second
 // server-sent events. Each event carries its sequence number as its id, so a
 // reconnect with Last-Event-ID resumes after the last event the client read.
 func (s *Server) handleStreamAssistantEvents(w http.ResponseWriter, r *http.Request) {
-	rt, ok := s.assistantOrDisabled(w)
-	if !ok {
-		return
-	}
 	claims := auth.ClaimsFromContext(r.Context())
-	sess, ok := s.visibleSession(w, r, rt, claims, sessionView)
+	rt, sess, ok := s.assistantStreamSession(w, r, claims, r.PathValue("id"))
 	if !ok {
 		return
 	}
@@ -42,6 +38,12 @@ func (s *Server) handleStreamAssistantEvents(w http.ResponseWriter, r *http.Requ
 		writeAssistantError(s, w, http.StatusServiceUnavailable, assistantErrDisabled, "the event stream is not configured")
 		return
 	}
+
+	full := s.transcriptFull(r.Context(), claims, sess)
+	w, r, stop := s.watchGrant(w, r, "assistant events", s.assistantStreamCheck(claims, sess, full))
+	defer stop()
+	ctx := r.Context()
+
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		s.writeJSONError(w, http.StatusInternalServerError, "streaming unsupported")
@@ -58,8 +60,6 @@ func (s *Server) handleStreamAssistantEvents(w http.ResponseWriter, r *http.Requ
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 
-	ctx := r.Context()
-	full := s.transcriptFull(ctx, claims, sess)
 	last, done, err := writeAssistantEvents(ctx, rt, w, sess.ID, after, full)
 	if err != nil {
 		return
@@ -85,6 +85,68 @@ func (s *Server) handleStreamAssistantEvents(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		flusher.Flush()
+	}
+}
+
+// assistantStreamSession is the one gate of the assistant: stream scope. The
+// ticket mint and GET /assistant/sessions/{id}/events call it, so the two
+// answer the same. It applies the assistant gate and the view rule of
+// sessionDecision. It answers 503 when the assistant is off, the store
+// answers the error of assistantStoreError, and a view that cannot be
+// decided now answers 503. Every refusal answers 404, so the answer never
+// confirms that another user's session exists. It writes the refusal and
+// returns false.
+func (s *Server) assistantStreamSession(w http.ResponseWriter, r *http.Request, claims *auth.Claims, rawID string) (*AssistantRuntime, agent.Session, bool) {
+	rt, ok := s.assistantOrDisabled(w)
+	if !ok {
+		return nil, agent.Session{}, false
+	}
+	id, ok := sessionUUID(rawID)
+	if !ok {
+		s.writeJSONError(w, http.StatusNotFound, "not found")
+		return nil, agent.Session{}, false
+	}
+	sess, err := rt.Store.GetSession(r.Context(), id)
+	if err != nil {
+		s.assistantStoreError(w, err)
+		return nil, agent.Session{}, false
+	}
+	d := grantRefused
+	if s.assistantGateAllows(claims, sess) {
+		d = s.sessionDecision(r.Context(), claims, sess, sessionView)
+	}
+	switch d {
+	case grantAllowed:
+		return rt, sess, true
+	case grantUnknown:
+		s.writeJSONError(w, http.StatusServiceUnavailable, "cannot check the session access now; try again")
+	default:
+		s.writeJSONError(w, http.StatusNotFound, "not found")
+	}
+	return nil, agent.Session{}, false
+}
+
+// assistantStreamCheck is the grant check of an open transcript stream. It
+// applies the gate of assistantStreamSession to the session read at open.
+// It also refuses when the view of tool result content differs from full,
+// the view of the stream, so the client opens the stream again with the
+// present view.
+func (s *Server) assistantStreamCheck(claims *auth.Claims, sess agent.Session, full bool) func(context.Context) grantDecision {
+	return func(ctx context.Context) grantDecision {
+		if !s.assistantGateAllows(claims, sess) {
+			return grantRefused
+		}
+		if d := s.sessionDecision(ctx, claims, sess, sessionView); d != grantAllowed {
+			return d
+		}
+		d := s.transcriptFullDecision(ctx, claims, sess)
+		if d == grantUnknown {
+			return grantUnknown
+		}
+		if (d == grantAllowed) != full {
+			return grantRefused
+		}
+		return grantAllowed
 	}
 }
 

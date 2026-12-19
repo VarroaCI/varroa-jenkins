@@ -106,6 +106,15 @@ func (s *Server) handleStreamRunLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The stream closes when the reader loses the run read grant. The
+	// tenant, the job path, and the creation time of a run do not change,
+	// and the check reads only the watch caches, so it always decides.
+	w, r, stop := s.watchGrant(w, r, "run log", func(context.Context) grantDecision {
+		return grantOf(s.canReadRun(claims, run.Tenant, run.JobPath, run.CreatedAt))
+	})
+	defer stop()
+	ctx = r.Context()
+
 	flusher, flushOK := w.(http.Flusher)
 	if !flushOK {
 		s.writeJSONError(w, http.StatusInternalServerError, "streaming not supported")
@@ -281,10 +290,16 @@ func (s *Server) runLogStreamLoop(
 				live = nil
 				continue
 			}
+			if ctx.Err() != nil {
+				return
+			}
 			if s.emitRunLogLiveChunk(ctx, w, flusher, run, assembler, raw) {
 				return
 			}
 		case <-ticks:
+			if ctx.Err() != nil {
+				return
+			}
 			if s.pollRunLogOnce(ctx, w, flusher, run, &known, assembler) {
 				return
 			}

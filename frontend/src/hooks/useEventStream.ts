@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { bffFetch } from "./useApi";
+import { ApiError, bffFetch } from "./useApi";
 
 export interface SSEEvent<T> {
   type: string;
@@ -34,6 +34,16 @@ export interface UseEventStreamOptions<T = unknown> {
   onEvent?: (ev: SSEEvent<T>) => void;
 }
 
+/**
+ * MAX_MINT_REFUSALS is the number of 403 or 404 mint answers in a row after
+ * which useEventStream stops. The back-off doubles between two mints. On a
+ * first connect the waits are 1, 2, 4, and 8 seconds, and after a closed
+ * stream they are 2, 4, 8, and 16 seconds. So the last mint starts 15 to 30
+ * seconds after the first refusal, or later when earlier faults raised the
+ * back-off.
+ */
+export const MAX_MINT_REFUSALS = 5;
+
 interface StreamTicket {
   ticket: string;
   expiresInSeconds: number;
@@ -47,6 +57,17 @@ interface StreamTicket {
  *   2. new EventSource(url + "?ticket=" + ticket), url = baseUrl, or
  *      options.resumeUrl() on a reconnect when it returns one
  *   3. on error: close, back off, mint a FRESH ticket, reconnect
+ *   4. a mint that answers 403 or 404 is a refusal. The hook backs off and
+ *      mints again, as in step 3. After MAX_MINT_REFUSALS refusals in a row
+ *      it stops: `error` holds the ApiError, readyState stays "closed", and
+ *      the hook does not reconnect. A minted ticket resets the count. Any
+ *      other mint failure, a 5xx included, retries with no limit.
+ *
+ * The BFF closes an open stream when the reader loses the grant of its
+ * scope. The reconnect then meets the refusals of step 4. A refusal can also
+ * come from an object that is new, such as a controller that the BFF watch
+ * cache does not hold yet, so the retries of step 4 let such a stream open
+ * when the object appears.
  *
  * EventSource's built-in auto-reconnect reuses the original URL, which would
  * replay an already-expired ticket, so it is disabled by closing the stream on
@@ -111,6 +132,7 @@ export function useEventStream<T>(
     let es: EventSource | null = null;
     let cancelled = false;
     let backoff = 1000;
+    let refusals = 0;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
     // Every parsed frame reaches lastEvent first, and the caller's onEvent
@@ -146,6 +168,7 @@ export function useEventStream<T>(
           body: JSON.stringify({ scope }),
         });
         if (cancelled) return;
+        refusals = 0;
 
         // On a reconnect only (never the first connect), a resumeUrl that
         // returns a URL replaces baseUrl for this attempt.
@@ -183,7 +206,24 @@ export function useEventStream<T>(
           scheduleReconnect();
         };
       } catch (err) {
+        // A mint that fails after the scope changed belongs to a stream that
+        // no longer exists. It must not set the state of the new stream.
+        if (cancelled) return;
         setError(err instanceof Error ? err : new Error("failed to open stream"));
+        // A 403 or 404 from the mint is a refusal. A few refusals in a row can
+        // come from an object that is new, so the hook mints again. After
+        // MAX_MINT_REFUSALS refusals in a row the reader holds no grant, and
+        // the hook stops.
+        if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
+          refusals += 1;
+          if (refusals >= MAX_MINT_REFUSALS) {
+            setReadyState("closed");
+            return;
+          }
+        } else {
+          // Any other failure breaks the run of refusals.
+          refusals = 0;
+        }
         scheduleReconnect();
       }
     }
