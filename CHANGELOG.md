@@ -1,5 +1,56 @@
 # Changelog
 
+## [0.12.0](https://github.com/VarroaCI/varroa-jenkins/compare/v0.11.0...v0.12.0) (2026-12-19)
+
+
+### Features
+
+* **activity:** show a tenant reader the activity events of the tenant ([56e0cae](https://github.com/VarroaCI/varroa-jenkins/commit/56e0caeaf2c58207bf4dcd8bdce8e84abafe715a))
+* **activity:** tag the request events of a tenant ([295364a](https://github.com/VarroaCI/varroa-jenkins/commit/295364a457e421d5d7844dbaa74d837ac3240e11))
+* **activity:** write the request event of a dashboard request ([ad801d3](https://github.com/VarroaCI/varroa-jenkins/commit/ad801d38d2b245c5418caf2f32a50a6a780c666f))
+* **auth:** accept an OAuth access token on the MCP endpoint, with the scope gate ([59ad4d0](https://github.com/VarroaCI/varroa-jenkins/commit/59ad4d0aa5697498a0a59913ac746d7c55127ea2))
+* **auth:** accept only bearer credentials on the MCP endpoint and check its Origin ([ecbb4da](https://github.com/VarroaCI/varroa-jenkins/commit/ecbb4da0d5c5ad8db1c24cb5ea0ccb7311742246))
+* **auth:** add the OAuth consent page and the consent request routes, off by default ([56cb318](https://github.com/VarroaCI/varroa-jenkins/commit/56cb31892057aea8939c293ed67ca8d6acee3d95))
+* **auth:** add the OAuth grant and client routes, the revocation on user deletion, and Connected apps ([dcd1d14](https://github.com/VarroaCI/varroa-jenkins/commit/dcd1d149b070739e35f488e2a92f5b1c863bca01))
+* **auth:** add the OAuth token and revoke routes and the metadata documents, off by default ([5df9e69](https://github.com/VarroaCI/varroa-jenkins/commit/5df9e694424700bccb045e51b0f9190a4ccfb147))
+* **auth:** turn MCP OAuth on by default ([7f390f5](https://github.com/VarroaCI/varroa-jenkins/commit/7f390f56e591536a57fc470a63fa93a66d065d67))
+* **chart:** spread the control-plane pods across nodes by default ([1b42e29](https://github.com/VarroaCI/varroa-jenkins/commit/1b42e29b8dc1071e0757687206620bd31183d649))
+* **oauthserver:** add dynamic client registration, off by default ([bd77052](https://github.com/VarroaCI/varroa-jenkins/commit/bd770528d8146d65d9ec7f1fc6b9586c73daf625))
+* **oauthserver:** add the client ID metadata document fetch and its egress rule, off by default ([1370f1e](https://github.com/VarroaCI/varroa-jenkins/commit/1370f1e0e9fecd643eb206f96bff8ee11e0fe327))
+* **oauthserver:** add the provider and the authorize and callback routes, with no caller ([a71c6bc](https://github.com/VarroaCI/varroa-jenkins/commit/a71c6bc4c95bc7860631e82cb09d913f6d15e3e5))
+* **oauthserver:** add the record store and its NATS grants ([981453c](https://github.com/VarroaCI/varroa-jenkins/commit/981453cbaf863766651fc8cc685c4ac9f9825727))
+
+
+### Bug Fixes
+
+* **activity:** write a user event for each route write ([b4e2850](https://github.com/VarroaCI/varroa-jenkins/commit/b4e2850331e2f23ff0b7437242bc79e21c2f0dd3))
+* **api,plugin:** link the Jenkinsfile of a multibranch item and name the item of a branch job ([fe6d070](https://github.com/VarroaCI/varroa-jenkins/commit/fe6d0702f5653a20dd82b200dad6b388ddc5ed61))
+* **api:** answer not found for a delete of a missing object ([253c09f](https://github.com/VarroaCI/varroa-jenkins/commit/253c09f75afe4026a48a5d21b104a020a226c5f2))
+* **api:** end the log stream of a refused trigger ([a56df7f](https://github.com/VarroaCI/varroa-jenkins/commit/a56df7fb949b8314e3c43a100320ce995bb3a94b))
+* **api:** fence runs of an earlier member-placed Tenant ([7bfe47e](https://github.com/VarroaCI/varroa-jenkins/commit/7bfe47e015223e1057093529acb47decc9119433))
+* **api:** fence the runs of an earlier Tenant object of a reused name ([a655035](https://github.com/VarroaCI/varroa-jenkins/commit/a655035a044480480b865bf391a6687028d7fd97))
+* **api:** fence the Tenant agent sessions of an earlier Tenant ([57f46d0](https://github.com/VarroaCI/varroa-jenkins/commit/57f46d019f490f7a989e8f4c4b31b94b6840bf00))
+* **apikey:** refuse the API keys of a deleted user ([f98e259](https://github.com/VarroaCI/varroa-jenkins/commit/f98e259e76847ac1950c1e76327895331c19cc15))
+* **api:** wake the host of a start request ([aba4187](https://github.com/VarroaCI/varroa-jenkins/commit/aba4187989918a71cdedf83b4a528cbe0ab94691))
+* **auth:** close an event stream at the session expiry ([e987773](https://github.com/VarroaCI/varroa-jenkins/commit/e9877736c8ce7edd8a1fc391698f7b9fc9e04a14))
+* **auth:** end a local session when its account changes ([207566f](https://github.com/VarroaCI/varroa-jenkins/commit/207566f666a5ad4e63a766461d7b1de5bdca386e))
+* **auth:** end other sessions when a local password changes ([99d0053](https://github.com/VarroaCI/varroa-jenkins/commit/99d0053423e90f7a80d9feddb6d79a8e1aba3427))
+* **auth:** end the event stream of a revoked API key ([18081fc](https://github.com/VarroaCI/varroa-jenkins/commit/18081fc7b0856840983f4f1e3502b0e0726b3af6))
+* **auth:** keep the first page and show the reason after a failed sign-in ([a37cf8c](https://github.com/VarroaCI/varroa-jenkins/commit/a37cf8cabbc916be60cb74d1aa6aca20d72bd807))
+* **auth:** recheck the grant of an open event stream ([94b2145](https://github.com/VarroaCI/varroa-jenkins/commit/94b2145b20fb0764b847027228beb5e707dfec3f))
+* **auth:** refuse a local session token in ldap mode ([91a26bf](https://github.com/VarroaCI/varroa-jenkins/commit/91a26bf0ec42e0d2030fac8f87d014b1d83c4180))
+* **bff:** refuse to start without an authentication provider ([f882cdf](https://github.com/VarroaCI/varroa-jenkins/commit/f882cdf0c32f35851dba91e85fc234dbd0bb3db8))
+* **chart,operator:** allow egress to the in-cluster ingress controller ([054d147](https://github.com/VarroaCI/varroa-jenkins/commit/054d1479aa7bbc180da794b43eb2624afb9181e4))
+* **ci:** replace the public contributor agreement action with a script step ([86c6dd5](https://github.com/VarroaCI/varroa-jenkins/commit/86c6dd583e665ffed4dcfa334be764a296b87555))
+* **controller:** wake a hibernated cell for a tenant webhook ([60f7f16](https://github.com/VarroaCI/varroa-jenkins/commit/60f7f16040a369a3a6f67c23f8dbc484e0f119c6))
+* **frontend:** keep the varroactl login request through a dashboard sign-in ([bd6fdb7](https://github.com/VarroaCI/varroa-jenkins/commit/bd6fdb74b908fb6da3f5f8bab0e54e2e915838e5))
+* **plugin:** check each local session with the BFF ([c1b20ab](https://github.com/VarroaCI/varroa-jenkins/commit/c1b20ab7697a520399378fadb5bccc87837d82a8))
+* **recorder:** finalize the empty log of a duplicate run that never built ([d3c543d](https://github.com/VarroaCI/varroa-jenkins/commit/d3c543d255e953b292895a04a93efbb052f1c786))
+* **recorder:** finalize the empty log of a run that a cancel ends in the queue ([b0a6525](https://github.com/VarroaCI/varroa-jenkins/commit/b0a65257706923ac9d8169c6bbe904fb9ab163c6))
+* **recordstore:** store a NUL in activity text and end a refused message ([233d677](https://github.com/VarroaCI/varroa-jenkins/commit/233d6779c9b6116282f330c8d43474db168cbc18))
+* **tenantagent:** bind each TenantAgent to its Tenant object ([250019e](https://github.com/VarroaCI/varroa-jenkins/commit/250019e8ee00a7b9710491361a900d6eeb5d54ab))
+* **varroactl:** wait for the run record up to the trigger bound ([4b97c9b](https://github.com/VarroaCI/varroa-jenkins/commit/4b97c9ba2b0fd35386de00bca1032cfd6e951c2d))
+
 ## [0.11.0](https://github.com/VarroaCI/varroa-jenkins/compare/v0.10.1...v0.11.0) (2026-12-12)
 
 
