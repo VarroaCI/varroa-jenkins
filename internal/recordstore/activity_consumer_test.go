@@ -1,9 +1,15 @@
 package recordstore
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"log/slog"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -502,6 +508,398 @@ func TestActivityConsumerInsertFailureNotAcked(t *testing.T) {
 		_ = db.QueryRowContext(ctx, "SELECT count(*) FROM varroa.activity WHERE controller = 'insert-fail'").Scan(&c)
 		return c == 1
 	})
+}
+
+// TestActivityConsumerStoresAnEventWithANULCharacter asserts that an event
+// whose text holds a NUL character is stored and acknowledged. Postgres
+// refuses a NUL in text and in jsonb, so the recorder stores U+FFFD in its
+// place, in the typed columns and in the payload.
+func TestActivityConsumerStoresAnEventWithANULCharacter(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+
+	s := startIngestTestServer(t)
+	conn, err := bus.Connect(s.ClientURL())
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(conn.Close)
+	if err := EnsureActivityStream(conn, 1); err != nil {
+		t.Fatalf("ensure activity stream: %v", err)
+	}
+	metrics, err := NewActivityMetrics(noop.NewMeterProvider(), conn, bus.ActivityStreamName, ActivityRecorderConsumerName)
+	if err != nil {
+		t.Fatalf("new activity metrics: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go func() {
+		_ = RunActivityIngestConsumer(ctx, conn, NewActivityIngester(pool), metrics, 30*24*time.Hour, nil)
+	}()
+
+	e := activity.Event{
+		Cluster: "core", Namespace: "jenkins", Controller: "nul-text", Source: "user", Actor: "alice",
+		Type: activity.RunInputAbortedType, Message: "Run r1 input \x00x abort requested",
+		ItemPath: "acme/app\x00", Timestamp: time.Now().UTC(),
+	}
+	publishActivityEvent(t, conn, "nul-text", e)
+
+	const wantMessage = "Run r1 input \uFFFDx abort requested"
+	waitForRow(t, func() bool {
+		var message, itemPath, payloadMessage string
+		err := db.QueryRowContext(ctx, `
+			SELECT message, item_path, payload->>'message'
+			  FROM varroa.activity WHERE controller = 'nul-text'`).Scan(&message, &itemPath, &payloadMessage)
+		return err == nil && message == wantMessage && itemPath == "acme/app\uFFFD" && payloadMessage == wantMessage
+	})
+	waitForRow(t, func() bool {
+		info, err := conn.JetStream().ConsumerInfo(bus.ActivityStreamName, ActivityRecorderConsumerName)
+		return err == nil && info.NumPending == 0 && info.NumAckPending == 0
+	})
+}
+
+// TestActivityConsumerTerminatesAnEventTheDatabaseRefuses asserts that an
+// event that Postgres refuses for its data leaves the stream. The cluster
+// value is too large for the btree index on that column, so Postgres answers
+// SQLSTATE 54000 on every attempt. A redelivery cannot store the event, so
+// the recorder terminates the message and does not redeliver it.
+func TestActivityConsumerTerminatesAnEventTheDatabaseRefuses(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+
+	s := startIngestTestServer(t)
+	conn, err := bus.Connect(s.ClientURL())
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(conn.Close)
+	if err := EnsureActivityStream(conn, 1); err != nil {
+		t.Fatalf("ensure activity stream: %v", err)
+	}
+	if err := conn.EnsureConsumer(bus.ActivityStreamName, ActivityRecorderConsumerName, activityRecorderConsumerConfig()); err != nil {
+		t.Fatalf("ensure consumer: %v", err)
+	}
+	metrics, err := NewActivityMetrics(noop.NewMeterProvider(), conn, bus.ActivityStreamName, ActivityRecorderConsumerName)
+	if err != nil {
+		t.Fatalf("new activity metrics: %v", err)
+	}
+
+	// Random bytes do not compress, so the index entry stays above the
+	// btree row limit.
+	raw := make([]byte, 6000)
+	if _, err := rand.Read(raw); err != nil {
+		t.Fatalf("read random bytes: %v", err)
+	}
+	e := activity.Event{
+		Cluster: base64.StdEncoding.EncodeToString(raw), Namespace: "jenkins", Controller: "refused",
+		Source: "operator", Type: "controller.created", Message: "created", Timestamp: time.Now().UTC(),
+	}
+	publishActivityEvent(t, conn, "refused", e)
+
+	sub, err := conn.PullSubscribe(bus.ActivityWildcard, bus.ActivityStreamName, ActivityRecorderConsumerName)
+	if err != nil {
+		t.Fatalf("pull subscribe: %v", err)
+	}
+	t.Cleanup(func() { _ = sub.Unsubscribe() })
+
+	var msg *nats.Msg
+	waitForRow(t, func() bool {
+		msgs, ferr := sub.Fetch(1, nats.MaxWait(time.Second))
+		if ferr != nil || len(msgs) != 1 {
+			return false
+		}
+		msg = msgs[0]
+		return true
+	})
+
+	terminated := terminatedAdvisories(t, conn, bus.ActivityStreamName, ActivityRecorderConsumerName)
+
+	ctx := context.Background()
+	logger, logs := newLogCapture()
+	handleActivityMessage(ctx, NewActivityIngester(pool), metrics, 30*24*time.Hour, logger, msg)
+	awaitTerminated(t, terminated)
+	assertErrorLogged(t, logs.String(), "activity event refused by the database; message terminated", "54000")
+
+	var count int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM varroa.activity WHERE controller = 'refused'").Scan(&count); err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("count = %d, want 0", count)
+	}
+
+	// A negative acknowledgement redelivers after the one-second backoff
+	// floor. A terminated message never comes back.
+	msgs, ferr := sub.Fetch(1, nats.MaxWait(3*time.Second))
+	if ferr == nil && len(msgs) > 0 {
+		t.Fatalf("the refused event was delivered again (%d deliveries), want it terminated", deliveries(t, msgs[0]))
+	}
+	info, err := conn.JetStream().ConsumerInfo(bus.ActivityStreamName, ActivityRecorderConsumerName)
+	if err != nil {
+		t.Fatalf("consumer info: %v", err)
+	}
+	if info.NumAckPending != 0 || info.NumPending != 0 {
+		t.Fatalf("consumer holds %d pending and %d ack-pending messages, want 0 and 0", info.NumPending, info.NumAckPending)
+	}
+}
+
+// terminatedAdvisories subscribes to the advisory that the server
+// publishes when a consumer terminates a message. Ack and Term both
+// remove a message from the pending set, so only this advisory tells
+// a termination from an acknowledgement. The subscription is flushed
+// before the answer returns, so a later termination is not missed.
+func terminatedAdvisories(t *testing.T, conn *bus.Conn, stream, consumer string) <-chan struct{} {
+	t.Helper()
+	ch := make(chan struct{}, 8)
+	sub, err := conn.Subscribe("$JS.EVENT.ADVISORY.CONSUMER.MSG_TERMINATED."+stream+"."+consumer, func(*nats.Msg) {
+		ch <- struct{}{}
+	})
+	if err != nil {
+		t.Fatalf("subscribe to terminated advisories: %v", err)
+	}
+	t.Cleanup(func() { _ = sub.Unsubscribe() })
+	if err := conn.NATSConn().Flush(); err != nil {
+		t.Fatalf("flush advisory subscription: %v", err)
+	}
+	return ch
+}
+
+// awaitTerminated fails the test unless a termination advisory arrives.
+// An acknowledgement publishes none.
+func awaitTerminated(t *testing.T, terminated <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-terminated:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no terminated advisory: the refused event was acknowledged, not terminated")
+	}
+}
+
+// logCapture holds every line a consumer logs, for assertions. It is
+// safe for the consumer goroutine and the test goroutine to share.
+type logCapture struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (c *logCapture) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.buf.Write(p)
+}
+
+func (c *logCapture) String() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.buf.String()
+}
+
+// newLogCapture returns a logger that writes to a logCapture.
+func newLogCapture() (*slog.Logger, *logCapture) {
+	c := &logCapture{}
+	return slog.New(slog.NewTextHandler(c, &slog.HandlerOptions{Level: slog.LevelDebug})), c
+}
+
+// ackReplies subscribes to the reply subject of msg, which the handler
+// answers with its acknowledgement. The server reads the same subject, so
+// each payload is the disposition that the server applies. Call it before
+// the handler runs.
+func ackReplies(t *testing.T, conn *bus.Conn, msg *nats.Msg) <-chan []byte {
+	t.Helper()
+	ch := make(chan []byte, 4)
+	sub, err := conn.Subscribe(msg.Reply, func(m *nats.Msg) { ch <- m.Data })
+	if err != nil {
+		t.Fatalf("subscribe to the reply subject: %v", err)
+	}
+	t.Cleanup(func() { _ = sub.Unsubscribe() })
+	if err := conn.NATSConn().Flush(); err != nil {
+		t.Fatalf("flush the reply subscription: %v", err)
+	}
+	return ch
+}
+
+// assertNakBackoff fails unless the handler answered with a negative
+// acknowledgement whose delay is the backoff floor. A bare Nak and a Nak
+// with a zero delay send "-NAK" with no delay. The check reads the payload,
+// not a clock, so a step of the wall clock cannot fail it.
+func assertNakBackoff(t *testing.T, replies <-chan []byte, code string) {
+	t.Helper()
+	var data []byte
+	select {
+	case data = <-replies:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("SQLSTATE %s: the handler sent no acknowledgement", code)
+	}
+	rest, ok := bytes.CutPrefix(data, []byte("-NAK"))
+	var opts struct {
+		Delay time.Duration `json:"delay"`
+	}
+	if !ok || json.Unmarshal(bytes.TrimSpace(rest), &opts) != nil || opts.Delay != backoffFloor {
+		t.Fatalf("SQLSTATE %s: acknowledgement %q, want -NAK with a delay of %v", code, data, backoffFloor)
+	}
+}
+
+// assertErrorLogged fails the test unless exactly one line of out is an
+// Error line with msg, and that line carries the given SQLSTATE.
+func assertErrorLogged(t *testing.T, out, msg, sqlstate string) {
+	t.Helper()
+	marker := "level=ERROR msg=\"" + msg + "\""
+	var found []string
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, marker) {
+			found = append(found, line)
+		}
+	}
+	field := " sqlstate=" + sqlstate
+	if len(found) != 1 || !strings.Contains(found[0], field+" ") && !strings.HasSuffix(found[0], field) {
+		t.Fatalf("want exactly one Error line %q with sqlstate=%s; log:\n%s", msg, sqlstate, out)
+	}
+}
+
+// TestActivityConsumerClassifiesRaisedSQLStates raises a real Postgres error
+// of each class in the insert. A class 23, 08, or 40 error gets a negative
+// acknowledgement, and the message comes back. A class 22 error terminates
+// the message.
+func TestActivityConsumerClassifiesRaisedSQLStates(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+	installRaiseTrigger(t, db, "activity", "reason")
+
+	s := startIngestTestServer(t)
+	conn, err := bus.Connect(s.ClientURL())
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(conn.Close)
+	if err := EnsureActivityStream(conn, 1); err != nil {
+		t.Fatalf("ensure activity stream: %v", err)
+	}
+	if err := conn.EnsureConsumer(bus.ActivityStreamName, ActivityRecorderConsumerName, activityRecorderConsumerConfig()); err != nil {
+		t.Fatalf("ensure consumer: %v", err)
+	}
+	metrics, err := NewActivityMetrics(noop.NewMeterProvider(), conn, bus.ActivityStreamName, ActivityRecorderConsumerName)
+	if err != nil {
+		t.Fatalf("new activity metrics: %v", err)
+	}
+	sub, err := conn.PullSubscribe(bus.ActivityWildcard, bus.ActivityStreamName, ActivityRecorderConsumerName)
+	if err != nil {
+		t.Fatalf("pull subscribe: %v", err)
+	}
+	t.Cleanup(func() { _ = sub.Unsubscribe() })
+	terminated := terminatedAdvisories(t, conn, bus.ActivityStreamName, ActivityRecorderConsumerName)
+	ingester := NewActivityIngester(pool)
+	ctx := context.Background()
+
+	for _, code := range []string{"23505", "08006", "40001"} {
+		e := activity.Event{
+			Cluster: "core", Namespace: "jenkins", Controller: "raise", Source: "operator",
+			Type: "controller.created", Message: "retry " + code, Reason: "raise:" + code, Timestamp: time.Now().UTC(),
+		}
+		publishActivityEvent(t, conn, "raise", e)
+		msg := fetchOne(t, sub)
+		logger, logs := newLogCapture()
+		replies := ackReplies(t, conn, msg)
+		handleActivityMessage(ctx, ingester, metrics, 30*24*time.Hour, logger, msg)
+		assertNakBackoff(t, replies, code)
+
+		// A negative acknowledgement redelivers after the one-second floor.
+		again := fetchOne(t, sub)
+		if n := deliveries(t, again); n != 2 {
+			t.Fatalf("SQLSTATE %s: delivery %d, want the second delivery of the same message", code, n)
+		}
+		assertNotTerminated(t, terminated, code)
+		if !strings.Contains(logs.String(), "retryable activity ingest failure") || !strings.Contains(logs.String(), code) {
+			t.Fatalf("SQLSTATE %s: want the retry line with the code; log:\n%s", code, logs.String())
+		}
+		_ = again.Ack()
+	}
+
+	e := activity.Event{
+		Cluster: "core", Namespace: "jenkins", Controller: "raise", Source: "operator",
+		Type: "controller.created", Message: "refuse", Reason: "raise:22P05", Timestamp: time.Now().UTC(),
+	}
+	publishActivityEvent(t, conn, "raise", e)
+	msg := fetchOne(t, sub)
+	logger, logs := newLogCapture()
+	handleActivityMessage(ctx, ingester, metrics, 30*24*time.Hour, logger, msg)
+	awaitTerminated(t, terminated)
+	assertErrorLogged(t, logs.String(), "activity event refused by the database; message terminated", "22P05")
+}
+
+// TestActivityConsumerTerminatesARefusedRetryAfterThePartitionCreate sends
+// an event for a month that has no partition yet. The consumer creates the
+// partition and tries the insert once more. That retry meets an index row
+// that is too large (SQLSTATE 54000), so the consumer terminates the
+// message and does not retry it.
+func TestActivityConsumerTerminatesARefusedRetryAfterThePartitionCreate(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+
+	s := startIngestTestServer(t)
+	conn, err := bus.Connect(s.ClientURL())
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(conn.Close)
+	if err := EnsureActivityStream(conn, 1); err != nil {
+		t.Fatalf("ensure activity stream: %v", err)
+	}
+	if err := conn.EnsureConsumer(bus.ActivityStreamName, ActivityRecorderConsumerName, activityRecorderConsumerConfig()); err != nil {
+		t.Fatalf("ensure consumer: %v", err)
+	}
+	metrics, err := NewActivityMetrics(noop.NewMeterProvider(), conn, bus.ActivityStreamName, ActivityRecorderConsumerName)
+	if err != nil {
+		t.Fatalf("new activity metrics: %v", err)
+	}
+	sub, err := conn.PullSubscribe(bus.ActivityWildcard, bus.ActivityStreamName, ActivityRecorderConsumerName)
+	if err != nil {
+		t.Fatalf("pull subscribe: %v", err)
+	}
+	t.Cleanup(func() { _ = sub.Unsubscribe() })
+	terminated := terminatedAdvisories(t, conn, bus.ActivityStreamName, ActivityRecorderConsumerName)
+
+	// The migration creates partitions up to two months ahead. Six months
+	// ahead has none.
+	ts := time.Now().UTC().AddDate(0, 6, 0)
+	partition := "varroa.activity_p" + ts.Format("200601")
+	raw := make([]byte, 6000)
+	if _, err := rand.Read(raw); err != nil {
+		t.Fatalf("read random bytes: %v", err)
+	}
+	e := activity.Event{
+		Cluster: base64.StdEncoding.EncodeToString(raw), Namespace: "jenkins", Controller: "future",
+		Source: "operator", Type: "controller.created", Message: "created", Timestamp: ts,
+	}
+	publishActivityEvent(t, conn, "future", e)
+	msg := fetchOne(t, sub)
+
+	ctx := context.Background()
+	logger, logs := newLogCapture()
+	handleActivityMessage(ctx, NewActivityIngester(pool), metrics, 30*24*time.Hour, logger, msg)
+	awaitTerminated(t, terminated)
+	assertErrorLogged(t, logs.String(), "activity event refused by the database; message terminated", "54000")
+
+	var created sql.NullString
+	if err := db.QueryRowContext(ctx, `SELECT to_regclass($1)::text`, partition).Scan(&created); err != nil {
+		t.Fatalf("read partition: %v", err)
+	}
+	if !created.Valid {
+		t.Fatalf("partition %s is missing, want the consumer to create it before the retry", partition)
+	}
+}
+
+// deliveries answers the delivery count of msg.
+func deliveries(t *testing.T, msg *nats.Msg) uint64 {
+	t.Helper()
+	meta, err := msg.Metadata()
+	if err != nil {
+		t.Fatalf("message metadata: %v", err)
+	}
+	return meta.NumDelivered
 }
 
 // publishActivityEvent marshals e and publishes it as a core,

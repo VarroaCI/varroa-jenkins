@@ -365,3 +365,41 @@ func TestRecorderActivityWritersPublish(t *testing.T) {
 		}
 	}
 }
+
+// TestInsertActivityForPublishStoresANULCharacter writes a recorder event
+// whose text holds a NUL character. Postgres refuses a NUL in text and in
+// jsonb, so the helper stores U+FFFD in its place. The queued event carries
+// the same text, so the bytes it publishes match the row.
+func TestInsertActivityForPublishStoresANULCharacter(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+	ctx := context.Background()
+	e := activity.Event{
+		Cluster: "core", Timestamp: time.Now().UTC(), Source: "recorder",
+		Type: "fleetlock.wait_exceeded", Namespace: "jenkins", Controller: "cell-x",
+		Message: "lock deploy\x00x waits", ItemPath: "acme/app\x00",
+	}
+
+	var out activityOutbox
+	if err := insertActivityForPublish(ctx, pool, e, &out); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	if len(out.events) != 1 {
+		t.Fatalf("outbox holds %d events, want 1", len(out.events))
+	}
+	const wantMessage = "lock deploy\uFFFDx waits"
+	if got := out.events[0].Message; got != wantMessage {
+		t.Fatalf("queued message = %q, want %q", got, wantMessage)
+	}
+
+	var message, itemPath, payloadMessage string
+	if err := db.QueryRowContext(ctx, `
+		SELECT message, item_path, payload->>'message' FROM varroa.activity WHERE controller = 'cell-x'
+	`).Scan(&message, &itemPath, &payloadMessage); err != nil {
+		t.Fatalf("read row: %v", err)
+	}
+	if message != wantMessage || payloadMessage != wantMessage || itemPath != "acme/app\uFFFD" {
+		t.Fatalf("row = (%q, %q, %q), want U+FFFD in place of each NUL", message, itemPath, payloadMessage)
+	}
+}

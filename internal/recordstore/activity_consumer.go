@@ -74,8 +74,10 @@ func RunActivityIngestConsumer(ctx context.Context, conn *bus.Conn, ingester *Ac
 }
 
 // handleActivityMessage applies D3's disposition table to one delivered
-// message. It never calls a bare Nak and never terminates a decodable
-// event.
+// message. It never calls a bare Nak. It terminates a decodable event only
+// when Postgres refuses its data (isPermanentDataError). A redelivery then
+// fails the same way and holds one ack-pending slot for the 72 hours of the
+// stream.
 func handleActivityMessage(ctx context.Context, ingester *ActivityIngester, metrics *ActivityMetrics, retentionActivity time.Duration, logger *slog.Logger, msg *nats.Msg) {
 	var e activity.Event
 	if err := json.Unmarshal(msg.Data, &e); err != nil {
@@ -109,28 +111,26 @@ func handleActivityMessage(ctx context.Context, ingester *ActivityIngester, metr
 
 	key := activity.EventKey(e)
 	inserted, err := ingester.Insert(ctx, e, key)
-	switch {
-	case err == nil:
-		if !inserted {
-			metrics.addDuplicate(ctx)
-		}
-		_ = msg.Ack()
-	case isNoActivityPartition(err):
+	if isNoActivityPartition(err) {
 		if perr := ensureActivityPartitionForTime(ctx, ingester.pool, e.Timestamp); perr != nil {
 			logger.Warn("create activity partition failed; retrying", "error", perr)
 			_ = msg.NakWithDelay(backoffDelay(msg))
 			return
 		}
 		inserted, err = ingester.Insert(ctx, e, key)
-		if err != nil {
-			logger.Warn("retryable activity ingest failure after partition create", "error", err)
-			_ = msg.NakWithDelay(backoffDelay(msg))
-			return
-		}
+	}
+	switch {
+	case err == nil:
 		if !inserted {
 			metrics.addDuplicate(ctx)
 		}
 		_ = msg.Ack()
+	case isPermanentDataError(err):
+		logger.Error("activity event refused by the database; message terminated",
+			"type", e.Type, "source", e.Source, "actor", e.Actor, "cluster", e.Cluster,
+			"namespace", e.Namespace, "controller", e.Controller, "tenant", e.Tenant,
+			"timestamp", e.Timestamp, "eventKey", key, "sqlstate", sqlState(err), "error", err)
+		_ = msg.Term()
 	default:
 		logger.Warn("retryable activity ingest failure", "error", err)
 		_ = msg.NakWithDelay(backoffDelay(msg))
