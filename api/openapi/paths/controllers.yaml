@@ -792,6 +792,15 @@
         $ref: '../components/responses.yaml#/Forbidden'
       "404":
         $ref: '../components/responses.yaml#/NotFound'
+      "503":
+        description: >
+          The grant check cannot read a source of the decision now, such
+          as the labels of a member controller whose operator does not
+          answer, or the event stream is not configured.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
 
 /api/v1/clusters/{cluster}/controllers/{ns}/{name}/mite/stream:
   get:
@@ -817,6 +826,15 @@
         $ref: '../components/responses.yaml#/Forbidden'
       "404":
         $ref: '../components/responses.yaml#/NotFound'
+      "503":
+        description: >
+          The grant check cannot read a source of the decision now, such
+          as the labels of a member controller whose operator does not
+          answer, or the event stream is not configured.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
 
 /api/v1/clusters/{cluster}/controllers/{ns}/{name}/diff:
   get:

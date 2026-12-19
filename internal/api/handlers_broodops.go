@@ -860,6 +860,13 @@ func (s *Server) handleBroodStreamWithPoll(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	// The stream closes when the gate of the namespace refuses. The ticket
+	// mint calls the same gate.
+	w, r, stop := s.watchGrant(w, r, "brood operation stream", func(context.Context) grantDecision {
+		return grantOf(s.broodOpAccess(claims, ns, false))
+	})
+	defer stop()
+
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		s.writeJSONError(w, http.StatusInternalServerError, "streaming not supported")
@@ -910,6 +917,11 @@ func (s *Server) handleBroodStreamWithPoll(w http.ResponseWriter, r *http.Reques
 			flusher.Flush()
 		case <-poll.C:
 			children, statuses, err := broodOps.Get(r.Context(), ns, name)
+			if r.Context().Err() != nil {
+				// The client left, or the reader lost the grant. A closed
+				// event would tell the client that the operation ended.
+				return
+			}
 			if err != nil {
 				sendSSEClosed(w, flusher, "", "")
 				return

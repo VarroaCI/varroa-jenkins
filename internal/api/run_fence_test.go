@@ -267,17 +267,17 @@ func TestRunStreamFilter_DropsRunsOfAnEarlierTenantObject(t *testing.T) {
 		return recordstore.RunNotification{Kind: "run", Cluster: "core", Tenant: "payments", JobPath: "payments/app", RunID: runID}
 	}
 
-	member := srv.runStreamFilter(&auth.Claims{Subject: "member"}, refs)
-	if member(note(uuidv7At(created.Add(-time.Hour)))) {
+	member := srv.runStreamTenants(&auth.Claims{Subject: "member"}, refs)
+	if allowRunNotification(member, note(uuidv7At(created.Add(-time.Hour)))) {
 		t.Error("the member stream passes a run of the earlier Tenant object")
 	}
-	if !member(note(uuidv7At(created.Add(time.Minute)))) {
+	if !allowRunNotification(member, note(uuidv7At(created.Add(time.Minute)))) {
 		t.Error("the member stream drops a run of the present Tenant object")
 	}
-	if member(note("")) {
+	if allowRunNotification(member, note("")) {
 		t.Error("the member stream passes a notification with no run id")
 	}
-	if admin := srv.runStreamFilter(&auth.Claims{Subject: "admin"}, refs); !admin(note(uuidv7At(created.Add(-time.Hour)))) {
+	if admin := srv.runStreamTenants(&auth.Claims{Subject: "admin"}, refs); !allowRunNotification(admin, note(uuidv7At(created.Add(-time.Hour)))) {
 		t.Error("the admin stream drops a run of the earlier Tenant object")
 	}
 }

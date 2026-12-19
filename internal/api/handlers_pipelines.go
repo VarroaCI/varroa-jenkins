@@ -341,6 +341,17 @@ func (s *Server) resolveTenantTenants(ctx context.Context, claims *auth.Claims, 
 	return refs, nil
 }
 
+// resolveFault answers serr when it is a fault of resolveTenantTenants, a 5xx,
+// and nil otherwise. A caller that answers one refusal for every resolver
+// error passes a fault on unchanged, so the client tries again and reads no
+// refusal.
+func resolveFault(serr *ServiceError) *ServiceError {
+	if serr != nil && serr.Status >= http.StatusInternalServerError {
+		return serr
+	}
+	return nil
+}
+
 // qualifyJobPath answers the folder-qualified form of jobPath for refs. A
 // path inside a ref's folder is the long form and stays as it is. A path
 // outside every folder is the short form: the ref whose folder equals tenant

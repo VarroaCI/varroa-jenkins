@@ -30,7 +30,8 @@ type TenantResolver interface {
 	// answers a *ServiceError for every other refusal: 409 for an
 	// ambiguous controller name, 422 for a tenant that fans out past the
 	// tenant ceiling, and 404 when nothing matches or nothing survives
-	// the check.
+	// the check. A read of the Tenant object that fails for a reason other
+	// than not found answers 503: the resolver cannot decide.
 	Resolve(ctx context.Context, claims *auth.Claims, tenant string) ([]TenantRef, error)
 
 	// ResolveRun builds the TenantRef a stored run belongs to, from the
@@ -134,8 +135,10 @@ func (t *tenantTenantResolver) candidates(ctx context.Context, tenant string) ([
 		// ambiguous across clusters.
 		return t.syntheticTenant(ctx, tenant)
 	default:
-		// An unreadable Tenant is indistinguishable from an absent one.
-		return nil, nil
+		// The BFF reads the Tenant with its own identity, so a failed read
+		// tells the caller nothing about the tenant. The resolver cannot
+		// decide, and it answers 503 so the client tries again.
+		return nil, &ServiceError{Status: http.StatusServiceUnavailable, Message: "cannot read the tenant now; try again"}
 	}
 }
 

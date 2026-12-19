@@ -284,24 +284,27 @@ func TestTenantResolver_Step5_UnreadableTenantIs404(t *testing.T) {
 	assertNotFound(t, err)
 }
 
-func TestTenantResolver_Step5_UnreadableTenantObjectIs404(t *testing.T) {
+func TestTenantResolver_FailedTenantReadIs503(t *testing.T) {
 	store := crdstore.NewFake()
 	gvr, err := crdstore.GVRFor[v1alpha1.Tenant]()
 	if err != nil {
 		t.Fatalf("GVRFor[Tenant]: %v", err)
 	}
-	// A non-NotFound GetObject error must not fall through to the
-	// synthetic-controller path: it merges into the same 404 an absent
-	// tenant gets, so a caller cannot tell a Tenant it may not read from one
-	// that does not exist.
+	// A GetObject error other than NotFound must not fall through to the
+	// synthetic-controller path, and it must not read as an absent tenant.
+	// The BFF reads with its own identity, so the error says nothing about
+	// the tenant, and the resolver cannot decide.
 	store.FailNext("get", gvr, errors.New("forbidden"))
 	brood := fakeResolverBrood{controllers: []ClusterController{
 		clusterController("core", "default", "payments"),
 	}}
 	resolver := NewTenantTenantResolver(store, brood, namespaceAuthorizer("default"))
 
-	_, rerr := resolver.Resolve(context.Background(), resolverClaims, "payments")
-	assertNotFound(t, rerr)
+	refs, rerr := resolver.Resolve(context.Background(), resolverClaims, "payments")
+	var serr *ServiceError
+	if !errors.As(rerr, &serr) || serr.Status != http.StatusServiceUnavailable {
+		t.Fatalf("Resolve = %v, %v; want a 503 ServiceError", refs, rerr)
+	}
 }
 
 // --------------------------------------------------------------------------

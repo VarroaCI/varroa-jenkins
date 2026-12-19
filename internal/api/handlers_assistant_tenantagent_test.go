@@ -89,7 +89,7 @@ func TestTenantAgentSession_TicketTenantReader(t *testing.T) {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
 		req = req.WithContext(auth.ContextWithClaims(req.Context(), claims))
-		ok := srv.mintAssistantTicketAuthorized(rec, req, claims, sess.ID.String())
+		_, _, ok := srv.assistantStreamSession(rec, req, claims, sess.ID.String())
 		return ok, rec.Code
 	}
 	if ok, _ := mint(f.reader); !ok {

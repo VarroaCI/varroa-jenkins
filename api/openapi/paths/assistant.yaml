@@ -196,7 +196,10 @@
       "404":
         $ref: '../components/responses.yaml#/NotFound'
       "503":
-        description: The assistant is not enabled.
+        description: >
+          The assistant is not enabled, the record store does not answer,
+          or the access check of a Tenant agent session cannot resolve its
+          tenant now.
         content:
           application/json:
             schema:

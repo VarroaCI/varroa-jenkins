@@ -76,8 +76,10 @@
                 description: >
                   The one stream the ticket opens. One of brood, activity,
                   controller:{cluster}/{ns}/{name}, broodop:{ns}/{name},
-                  run:{run_id}, or pipelines:{tenant}. A ticket opens the
-                  stream whose path maps onto the same scope, and no other.
+                  run:{run_id}, pipelines:{tenant}, pipelines-runs, or
+                  assistant:{session_id}. A ticket opens the stream whose
+                  path maps onto the same scope, and no other. The mint
+                  calls the gate of that stream.
             additionalProperties: false
     responses:
       "200":
@@ -90,3 +92,16 @@
         $ref: '../components/responses.yaml#/BadRequest'
       "401":
         $ref: '../components/responses.yaml#/Unauthorized'
+      "403":
+        $ref: '../components/responses.yaml#/Forbidden'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "503":
+        description: >
+          The gate of the stream cannot decide now: the record store does
+          not answer, a member operator does not answer a label read, or
+          the assistant is not enabled.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'

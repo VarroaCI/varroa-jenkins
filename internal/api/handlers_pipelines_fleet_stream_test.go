@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -75,14 +76,27 @@ func TestFleetRunStreamNoTenant404(t *testing.T) {
 	}
 }
 
+// TestFleetRunStreamDegradedWalk503 proves the stream answers 503 when the
+// placement read of its walk fails, as the mint does. A stream that opened
+// on the local rows alone would leave out the member tenants for its whole
+// life.
+func TestFleetRunStreamDegradedWalk503(t *testing.T) {
+	srv := fleetServer(t, pipelineGrantAuthorizer([]string{"read"}, "pay"),
+		&fakeRecordReader{placementsErr: fmt.Errorf("%w: x", recordstore.ErrUnavailable)},
+		pipelinesTenant("pay", true, "core", "ns", "c1"))
+	srv.deps.RunFanout = &runFanoutStub{}
+	// The request has ended, so a stream that opens returns at once with 200.
+	if code := openStatus(t, resolverClaims, "/pipelines/runs/stream", srv.handleFleetRunStream); code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d; want 503", code)
+	}
+}
+
+// TestStreamTicketPipelinesRunsScope proves the pipelines-runs mint runs the
+// readable-tenant walk of the stream: a reader of one tenant mints, a caller
+// who reads no tenant gets the 404 of the stream, and no record store is 503.
 func TestStreamTicketPipelinesRunsScope(t *testing.T) {
-	mint := func(store recordstore.Reader) int {
-		srv := NewServer(&Dependencies{
-			Authorizer:   NewAuthorizer(testResolver(nil, nil), false),
-			TicketIssuer: newTicketIssuerForTest(t),
-			RecordStore:  store,
-			Logger:       slog.Default(),
-		})
+	mint := func(srv *Server) int {
+		srv.deps.TicketIssuer = newTicketIssuerForTest(t)
 		req := httptest.NewRequest(http.MethodPost, "/stream/ticket", strings.NewReader(`{"scope":"pipelines-runs"}`))
 		req.Header.Set("Content-Type", "application/json")
 		req = req.WithContext(authContext(resolverClaims))
@@ -90,10 +104,22 @@ func TestStreamTicketPipelinesRunsScope(t *testing.T) {
 		srv.handleStreamTicket(w, req)
 		return w.Code
 	}
-	if code := mint(&fakeRecordReader{}); code != http.StatusOK {
-		t.Errorf("with a record store: status = %d; want 200", code)
+	readable := fleetServer(t, pipelineGrantAuthorizer([]string{"read"}, "pay"), &fakeRecordReader{},
+		pipelinesTenant("pay", true, "core", "ns", "c1"))
+	if code := mint(readable); code != http.StatusOK {
+		t.Errorf("a reader of one tenant: status = %d; want 200", code)
 	}
-	if code := mint(nil); code != http.StatusServiceUnavailable {
+	if code := mint(fleetServer(t, pipelineGrantAuthorizer([]string{"read"}, "pay"), &fakeRecordReader{})); code != http.StatusNotFound {
+		t.Errorf("a caller who reads no tenant: status = %d; want 404", code)
+	}
+	degraded := fleetServer(t, pipelineGrantAuthorizer([]string{"read"}, "pay"),
+		&fakeRecordReader{placementsErr: fmt.Errorf("%w: x", recordstore.ErrUnavailable)},
+		pipelinesTenant("pay", true, "core", "ns", "c1"))
+	if code := mint(degraded); code != http.StatusServiceUnavailable {
+		t.Errorf("a degraded placement read: status = %d; want 503", code)
+	}
+	noStore := NewServer(&Dependencies{Authorizer: NewAuthorizer(testResolver(nil, nil), false), Logger: slog.Default()})
+	if code := mint(noStore); code != http.StatusServiceUnavailable {
 		t.Errorf("without a record store: status = %d; want 503", code)
 	}
 }
