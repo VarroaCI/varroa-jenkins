@@ -17,7 +17,7 @@ function AuthProgress({ phase }: { phase: string }) {
 }
 
 export function ProtectedRoute() {
-  const { phase, authMode, authError } = useAuth();
+  const { phase, authMode } = useAuth();
 
   // Local/LDAP modes: show login form on checkingSession or loggedOut.
   if ((authMode === "local" || authMode === "ldap") && (phase === "checkingSession" || phase === "loggedOut")) {
@@ -32,9 +32,10 @@ export function ProtectedRoute() {
     return <AuthProgress phase={phase} />;
   }
 
-  // Error phase: show LoginPage with safe error message.
+  // Error phase: LoginPage reads the error code from the context and shows
+  // its fixed text.
   if (phase === "error") {
-    return <LoginPage authError={authError} />;
+    return <LoginPage />;
   }
 
   // Logged out (OIDC): always show LoginPage, never auto-start OIDC.

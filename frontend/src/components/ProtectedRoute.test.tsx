@@ -89,7 +89,10 @@ describe("ProtectedRoute", () => {
 
   it("renders LoginPage with error when phase is error", () => {
     renderProtectedRoute({ phase: "error", authError: "access_denied", isAuthenticated: false, authMode: "oidc" });
-    expect(screen.getByText(/Authentication failed/)).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The sign-in did not complete. You canceled it, or the identity provider refused it.",
+    );
+    expect(screen.queryByText(/access_denied/)).not.toBeInTheDocument();
   });
 
   it("renders LoginPage when local mode and not authenticated", () => {

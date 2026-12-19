@@ -296,6 +296,13 @@ A dashboard page that needs a session shows the sign-in in place.
 - A sign-in on `/login` opens the dashboard root, `/`.
 - The dashboard does not go to an address that it reads from the URL. A path that starts with `//` or `/\` returns to `/`.
 
+When you cancel the sign-in at the identity provider, or the provider refuses it, the browser opens `/login`. The page shows the reason as a fixed message. It never shows text from the provider.
+
+- When the sign-in started on a dashboard page, `/login` keeps the path and the query of that page. The next SSO sign-in opens that page again.
+- A local account sign-in on `/login` opens `/`.
+- A Jenkins URL on another host is not kept. The next sign-in opens `/`.
+- A sign-in that takes more than five minutes at the identity provider also opens `/login`. That page shows no reason and keeps no return page.
+
 ## Open a Jenkins URL without a session
 
 A Jenkins controller sends a browser without a valid session to the dashboard path `/api/v1/login`.

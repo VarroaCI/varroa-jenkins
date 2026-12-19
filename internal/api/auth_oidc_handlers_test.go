@@ -427,8 +427,79 @@ func TestHandleOIDCCallback_ProviderError(t *testing.T) {
 	if w.Code != http.StatusFound {
 		t.Errorf("expected 302 on provider error, got %d", w.Code)
 	}
-	if loc := w.Header().Get("Location"); !strings.Contains(loc, "/login?error=access_denied") {
-		t.Errorf("expected /login?error=..., got %q", loc)
+	if loc := w.Header().Get("Location"); loc != "/login?error=access_denied" {
+		t.Errorf("Location = %q, want /login?error=access_denied", loc)
+	}
+}
+
+// TestHandleOIDCCallback_ProviderErrorKeepsReturn proves that a provider
+// error with a valid state sends the browser to the login page with the
+// error code, and with the return target when it is a dashboard path.
+func TestHandleOIDCCallback_ProviderErrorKeepsReturn(t *testing.T) {
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
+		t.Fatal(err)
+	}
+	const cliReturn = "/cli-auth?port=49152&state=AbC_-09xyz&name=varroactl%40box"
+	cases := []struct {
+		name       string
+		stored     string
+		code       string
+		wantReturn string
+	}{
+		{"consent request", "/oauth/consent?request=abc", "access_denied", "/oauth/consent?request=abc"},
+		{"cli login", cliReturn, "access_denied", cliReturn},
+		{"deep link", "/controllers/c1/ns/ctrl?tab=cell", "login_required", "/controllers/c1/ns/ctrl?tab=cell"},
+		{"dashboard origin URL", "https://varroa.example.com/headless/c1/ns/ctrl/", "access_denied", "/headless/c1/ns/ctrl"},
+		{"root", "/", "access_denied", ""},
+		{"login page", "/login?x=1", "access_denied", ""},
+		{"cookie domain URL", "https://ci.example.com/job/x/", "access_denied", ""},
+		{"foreign URL", "https://evil.com/", "access_denied", ""},
+		{"code with a separator", "/oauth/consent?request=abc", "a b&return=//evil.com", "/oauth/consent?request=abc"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewServer(&Dependencies{
+				OIDCStateSecret: secret,
+				Logger:          testLoggerOIDC(t),
+				Auth:            &mockOIDCProvider{},
+				SecureCookies:   true,
+				DashboardURL:    "https://varroa.example.com",
+				IdentityConfig:  IdentityConfig{CookieDomain: ".example.com"},
+			})
+			nonce, _ := newStateNonce()
+			payload, err := encodeStateCookie(secret, nonce, tc.stored, time.Now().Unix()+300)
+			if err != nil {
+				t.Fatal(err)
+			}
+			q := url.Values{"error": {tc.code}, "error_description": {"Call 555-0100"}, "state": {nonce}}
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest(http.MethodGet, "/api/v1/callback?"+q.Encode(), nil)
+			r.AddCookie(&http.Cookie{Name: stateCookieName, Value: payload})
+			s.HandleOIDCCallback(w, r)
+
+			if w.Code != http.StatusFound {
+				t.Fatalf("status = %d, want 302", w.Code)
+			}
+			raw := w.Header().Get("Location")
+			loc, err := url.Parse(raw)
+			if err != nil {
+				t.Fatalf("parse Location %q: %v", raw, err)
+			}
+			if loc.Path != "/login" || loc.Host != "" || loc.Scheme != "" {
+				t.Errorf("Location = %q, want the login page", raw)
+			}
+			got := loc.Query()
+			if got.Get("error") != tc.code || len(got["error"]) != 1 {
+				t.Errorf("error = %q, want %q", got["error"], tc.code)
+			}
+			if len(got["return"]) > 1 || got.Get("return") != tc.wantReturn {
+				t.Errorf("return = %q, want %q", got["return"], tc.wantReturn)
+			}
+			if strings.Contains(raw, "555") {
+				t.Errorf("Location %q holds the provider description", raw)
+			}
+		})
 	}
 }
 

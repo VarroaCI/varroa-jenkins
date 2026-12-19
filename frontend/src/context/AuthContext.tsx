@@ -65,12 +65,17 @@ function isLoginRoute(pathname: string): boolean {
 /**
  * oidcReturnTarget is the return value of an OIDC login: the path and the
  * query of the page, when they start with one "/" that no "/" or "\" follows.
- * Each other value, and the login route, is "/". The BFF checks the value
- * again (normalizeReturn).
+ * On the login route, the value is the return query parameter that the BFF
+ * sets after an identity provider error, under the same rule. A value that
+ * names the login route, and each other value, is "/". The BFF checks the
+ * value again (returnTarget).
  */
 export function oidcReturnTarget(loc: Pick<Location, "pathname" | "search">): string {
-  if (isLoginRoute(loc.pathname)) return "/";
-  const v = loc.pathname + loc.search;
+  let v = loc.pathname + loc.search;
+  if (isLoginRoute(loc.pathname)) {
+    v = new URLSearchParams(loc.search).get("return") ?? "";
+    if (isLoginRoute(v.split("?", 1)[0])) return "/";
+  }
   return /^\/(?![/\\])/.test(v) ? v : "/";
 }
 
@@ -134,8 +139,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (err) {
       setAuthError(err);
       setPhase("error");
-      // Clean the URL without reload.
-      window.history.replaceState({}, "", window.location.pathname);
+      // Remove only the error code without a reload. The other parameters
+      // stay, because the next sign-in reads return and the page reads its
+      // own request.
+      params.delete("error");
+      const rest = params.toString();
+      window.history.replaceState({}, "", window.location.pathname + (rest ? `?${rest}` : ""));
     }
   }, []);
 
@@ -176,11 +185,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // Local/LDAP auth, or a local account beside OIDC: POST to /api/v1/login
     // with credentials.
     if ((mode === "local" || mode === "ldap" || localAccounts) && username && password) {
-      setPhase("checkingSession");
+      // Set the phase only after the post succeeds. In oidc mode,
+      // ProtectedRoute shows progress for checkingSession. That progress
+      // replaces the form, and a refused post then shows no message.
       const res = await bffFetch<{ id_token: string; expires_in: number }>("/login", {
         method: "POST",
         body: JSON.stringify({ username, password }),
       });
+      setPhase("checkingSession");
       localStorage.setItem("varroa_id_token", res.id_token);
       localStorage.setItem("varroa_user", username);
       await queryClient.invalidateQueries({ queryKey: ["me"] });

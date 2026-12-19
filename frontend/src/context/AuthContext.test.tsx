@@ -27,6 +27,8 @@ function AuthTestComponent() {
       <span data-testid="mcp-oauth">{String(auth.mcpOAuth)}</span>
       <span data-testid="permissions-loading">{String(auth.permissionsLoading)}</span>
       <span data-testid="permissions-error">{auth.permissionsError?.message ?? "null"}</span>
+      <span data-testid="auth-error">{auth.authError ?? "null"}</span>
+      <span data-testid="phase">{auth.phase}</span>
       <button data-testid="login-btn" onClick={() => auth.login("testuser", "testpass")}>
         Login
       </button>
@@ -315,6 +317,15 @@ describe("login return", () => {
     ["/\\evil.example", "", "/"],
     ["/login", "?state=%2Fcli-auth", "/"],
     ["/login/", "", "/"],
+    ["/login", "?return=%2Foauth%2Fconsent%3Frequest%3Dabc", "/oauth/consent?request=abc"],
+    ["/login", "?error=access_denied&return=%2Fcontrollers", "/controllers"],
+    ["/login", "?return=%2Fcli-auth%3Fport%3D49152%26state%3DAbC_-09xyz%26name%3Dvarroactl%2540box", "/cli-auth?port=49152&state=AbC_-09xyz&name=varroactl%40box"],
+    ["/login", "?return=%2F%2Fevil.example", "/"],
+    ["/login", "?return=%2F%5Cevil.example", "/"],
+    ["/login", "?return=https%3A%2F%2Fevil.example%2F", "/"],
+    ["/login", "?return=%2Flogin%3Freturn%3D%252Fcontrollers", "/"],
+    ["/login/", "?return=%2Flogin%2F", "/"],
+    ["/login", "?return=", "/"],
   ])("an OIDC login on %s%s sends return=%s", async (pathname, search, want) => {
     const loc = stubLocation(pathname, search);
     await loginWith({ mode: "oidc", localAccounts: false });
@@ -345,5 +356,42 @@ describe("login return", () => {
       expect(loc.assign).toHaveBeenCalledWith("/");
     });
     expect(loc.reload).not.toHaveBeenCalled();
+  });
+
+  it("a local account login on /login goes to the root and not to the return value", async () => {
+    const loc = stubLocation("/login", "?return=%2Foauth%2Fconsent%3Frequest%3Dabc");
+    await loginWith({ mode: "oidc", localAccounts: true });
+    await waitFor(() => {
+      expect(loc.assign).toHaveBeenCalledWith("/");
+    });
+    expect(loc.reload).not.toHaveBeenCalled();
+    expect(loc.href).toBe("");
+  });
+});
+
+describe("provider callback error", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["/login", "?error=access_denied&return=%2Foauth%2Fconsent%3Frequest%3Dabc", "/login?return=%2Foauth%2Fconsent%3Frequest%3Dabc"],
+    ["/oauth/consent", "?request=abc&error=access_denied", "/oauth/consent?request=abc"],
+    ["/login", "?error=access_denied", "/login"],
+  ])("on %s%s keeps the other parameters", async (pathname, search, want) => {
+    vi.stubGlobal("location", { href: "", pathname, search, assign: vi.fn(), reload: vi.fn() });
+    const replace = vi.spyOn(window.history, "replaceState").mockImplementation(() => {});
+    mockBffFetch.mockImplementation((path: string) => {
+      if (path === "/auth-config") return Promise.resolve({ mode: "oidc", localAccounts: false });
+      if (path === "/me") return Promise.reject(new Error("401"));
+      return Promise.resolve({});
+    });
+    renderWithProviders(<AuthTestComponent />);
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-error")).toHaveTextContent("access_denied");
+    });
+    expect(screen.getByTestId("phase")).toHaveTextContent("error");
+    expect(replace).toHaveBeenCalledWith({}, "", want);
   });
 });
