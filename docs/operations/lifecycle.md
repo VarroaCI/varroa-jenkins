@@ -26,6 +26,8 @@ The grace period defaults to 60 minutes and cannot be below 5. Automatic hiberna
 
 Use Varroa's queue URL for supported SCM webhooks. Direct requests to sleeping Jenkins can be lost. A hibernated controller cannot run timer-triggered jobs.
 
+A pipeline request that starts new work wakes the hibernated controller or cell that holds the job. These requests are a run, a re-run, a replay, a restart from a stage, a branch scan, and a GitHub re-run event. The run record appears after the controller starts and answers the trigger. A cancel and an input answer wake nothing. A stopped controller does not wake. Varroa keeps the command of such a run for 24 hours. After that time, the run does not start.
+
 On a dedicated controller, a GitLab delivery to the queue URL's `generic-webhook-trigger/invoke` path can carry the job token in the GitLab **Secret token** field (`X-Gitlab-Token`) or as `?token=`. The query value wins when both are present. A delivery with no token starts only jobs whose `genericTrigger` has no token. The tenant door requires `?token=<tenant>:<name>` and strips `X-Gitlab-Token`, so a tenant replay carries no GitLab token header.
 
 After a wake, a generic trigger delivery waits until the controller applies its items.
