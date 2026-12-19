@@ -1012,6 +1012,9 @@ type StatefulSetRollout struct {
 	// unset) and rollingUpdate.partition is nil or 0. Under OnDelete or a
 	// partition the user or the partition owns pod recycling.
 	RollingUpdate bool
+	// ScaledToZero is true when spec.replicas is 0. It is false when the
+	// StatefulSet does not exist.
+	ScaledToZero bool
 }
 
 // ContentReadGrant describes one name-scoped ConfigMap read grant: the
@@ -1051,8 +1054,9 @@ type ResourceClient interface {
 	// GetStatefulSetPluginsChecksum returns the plugins-checksum annotation from the
 	// live StatefulSet's pod template, or "" if the StatefulSet does not exist.
 	GetStatefulSetPluginsChecksum(ctx context.Context, name, namespace string) (string, error)
-	// GetStatefulSetRollout returns the update revision and rollout strategy
-	// of the named StatefulSet. A missing StatefulSet returns the zero value.
+	// GetStatefulSetRollout returns the update revision, the rollout strategy,
+	// and the zero replica count of the named StatefulSet. A missing
+	// StatefulSet returns the zero value.
 	GetStatefulSetRollout(ctx context.Context, name, namespace string) (StatefulSetRollout, error)
 	// GetStatefulSetImages returns the varroa.dev/computed-images stamp (nil when
 	// absent/unparseable) and the live container images (containers + initContainers,
@@ -2868,11 +2872,27 @@ func (r *Reconciler) reconcileController(ctx context.Context, cr *v1alpha1.Contr
 	// Stopped branch above except the reason and phase names differ. Gated on
 	// status.hibernated — hard power (Stopped) beats hibernation.
 	if cr.Status.Hibernated && cr.Spec.PowerState != "Stopped" {
+		// The phase and the Ready condition are set before the scale. The
+		// scale fence writes the status of the tick, so it stores phase
+		// Hibernated. A wake that clears status.hibernated after the fence
+		// makes the end write of this tick conflict. The next tick then
+		// reads phase Hibernated with the flag cleared, and it moves the
+		// controller to Pending, which scales the StatefulSet up again.
+		clearMiteConnection(cr)
+		if oldPhase != v1alpha1.ControllerPhaseHibernated {
+			cr.Status.Phase = v1alpha1.ControllerPhaseHibernated
+			cr.Status.Conditions = setCondition(cr.Status.Conditions, v1alpha1.ControllerCondition{
+				Type:    v1alpha1.ConditionReady,
+				Status:  metav1.ConditionFalse,
+				Reason:  v1alpha1.ReasonHibernated,
+				Message: "controller is hibernated (status.hibernated=true)",
+			})
+		}
 		if serr := r.scaleTickToZero(ctx, cr); serr != nil {
 			if ctx.Err() != nil {
 				return context.Cause(ctx)
 			}
-			r.markReconcileBlocked(ctx, cr, v1alpha1.ReasonReconcileBlockedScaleDownFailed, fmt.Sprintf("scale down statefulset for hibernation (phase %s, status.hibernated): %v", cr.Status.Phase, serr))
+			r.markReconcileBlocked(ctx, cr, v1alpha1.ReasonReconcileBlockedScaleDownFailed, fmt.Sprintf("scale down statefulset for hibernation (phase %s, status.hibernated): %v", oldPhase, serr))
 			return fmt.Errorf("scale down statefulset for hibernation: %w", serr)
 		}
 		// Mint wake token if missing (D5).
@@ -2883,16 +2903,6 @@ func (r *Reconciler) reconcileController(ctx context.Context, cr *v1alpha1.Contr
 			} else if newToken != "" {
 				cr.Status.WakeToken = newToken
 			}
-		}
-		clearMiteConnection(cr)
-		if oldPhase != v1alpha1.ControllerPhaseHibernated {
-			cr.Status.Phase = v1alpha1.ControllerPhaseHibernated
-			cr.Status.Conditions = setCondition(cr.Status.Conditions, v1alpha1.ControllerCondition{
-				Type:    v1alpha1.ConditionReady,
-				Status:  metav1.ConditionFalse,
-				Reason:  v1alpha1.ReasonHibernated,
-				Message: "controller is hibernated (status.hibernated=true)",
-			})
 		}
 		// A headless controller has no Ingress, so the wake slice serves nobody
 		// (D5): skip the publish and remove any slice an earlier reconcile left
@@ -5369,6 +5379,37 @@ func (r *Reconciler) runConnectedAfterRunning(ctx context.Context, cr *v1alpha1.
 	return err
 }
 
+// restartScaledDownController moves a Running controller back to Pending
+// when its pod is absent and its StatefulSet holds 0 replicas, while neither
+// spec.powerState Stopped nor status.hibernated asks for 0. A power-on that
+// lands between the scale-down fence and the end write of a tick leaves this
+// state, and only handleProvisioning scales a StatefulSet up. The
+// StatefulSet read runs only when the pod is absent, so a pod that boots
+// costs no extra read.
+func (r *Reconciler) restartScaledDownController(ctx context.Context, cr *v1alpha1.Controller, pod *corev1.Pod, podErr error) {
+	if podErr != nil || pod != nil || cr.Status.Hibernated || cr.Spec.PowerState == "Stopped" {
+		return
+	}
+	rollout, err := r.client.GetStatefulSetRollout(ctx, controllerPrefix(cr), cr.Namespace)
+	if err != nil {
+		r.Logger.Warn("read statefulset replicas of a disconnected controller",
+			"controller", cr.Namespace+"/"+cr.Name, "error", err)
+		return
+	}
+	if !rollout.ScaledToZero {
+		return
+	}
+	r.Logger.Warn("statefulset has 0 replicas while the controller is not stopped or hibernated; provisioning again",
+		"controller", cr.Namespace+"/"+cr.Name)
+	cr.Status.Phase = v1alpha1.ControllerPhasePending
+	cr.Status.Conditions = setCondition(cr.Status.Conditions, v1alpha1.ControllerCondition{
+		Type:    v1alpha1.ConditionReady,
+		Status:  metav1.ConditionFalse,
+		Reason:  "ScaledDownWhileAwake",
+		Message: "the StatefulSet has 0 replicas while the controller is not stopped or hibernated; provisioning again",
+	})
+}
+
 func (r *Reconciler) handleRunning(ctx context.Context, cr *v1alpha1.Controller) error {
 	tracer := otel.Tracer("varroa-operator")
 	_, span := tracer.Start(ctx, "reconcile.handleRunning")
@@ -5441,6 +5482,8 @@ func (r *Reconciler) handleRunning(ctx context.Context, cr *v1alpha1.Controller)
 		// Pending. Reprovisioning an unchanged pod does not reconnect it.
 		// reconcileMiteTransportEnvRoll rolls the pod when its transport env
 		// is stale, and provisioningTimeout fails a pod that never connects.
+		// The one exception is a StatefulSet at 0 replicas.
+		r.restartScaledDownController(ctx, cr, pod, podErr)
 		return nil
 	}
 	r.resetPresenceMisses(cr.Namespace + "/" + cr.Name)

@@ -246,6 +246,181 @@ func TestHandleQueuedWebhook_TenantNakControllerNotConnected(t *testing.T) {
 	if len(rt.calls()) != 0 {
 		t.Fatalf("SendImperative called %d times, want 0 for a not-Connected Controller", len(rt.calls()))
 	}
+	if writes := rec.client.(*testClient).hibernatedWrites; len(writes) != 0 {
+		t.Fatalf("hibernation writes = %+v, want none for a cell that is not hibernated", writes)
+	}
+}
+
+// wakeReplayClient returns the test client of rec, set to write
+// status.hibernated to the store, so a test reads each wake from the store.
+func wakeReplayClient(rec *Reconciler) *testClient {
+	tc := rec.client.(*testClient)
+	tc.statusToStore = true
+	return tc
+}
+
+// hibernatedFlag reads status.hibernated of ns/name from the store.
+func hibernatedFlag(t *testing.T, store *crdstore.Fake, ns, name string) bool {
+	t.Helper()
+	cr, err := crdstore.Get[v1alpha1.Controller](context.Background(), store, name, ns)
+	if err != nil {
+		t.Fatalf("get controller %s/%s: %v", ns, name, err)
+	}
+	return cr.Status.Hibernated
+}
+
+func TestHandleQueuedWebhook_TenantWakesHibernatedCell(t *testing.T) {
+	rec, store, rt := newTenantWebhookTestReconciler(t)
+	tc := wakeReplayClient(rec)
+	crdstore.MustSeed(store, &v1alpha1.Tenant{
+		ObjectMeta: metav1.ObjectMeta{Name: "payments"},
+		Spec:       v1alpha1.TenantSpec{Namespaces: []string{"ns1"}},
+		Status: v1alpha1.TenantStatus{
+			Placement: &v1alpha1.TenantPlacementStatus{Cluster: "core", Cell: "cell-a", CellNamespace: "ns1"},
+		},
+	})
+	crdstore.MustSeed(store, &v1alpha1.Controller{
+		ObjectMeta: metav1.ObjectMeta{Name: "cell-a", Namespace: "ns1"},
+		Spec:       v1alpha1.ControllerSpec{Cell: &v1alpha1.CellSpec{Enabled: true}},
+		Status:     v1alpha1.ControllerStatus{Phase: v1alpha1.ControllerPhaseHibernated, Hibernated: true},
+	})
+
+	env := webhookEnvelope{Cluster: "core", Tenant: "payments", Path: "github-webhook/", Forge: "github", DeliveryID: "d1"}
+	rec.handleQueuedWebhook(context.Background(), "core", tenantEnvelopeMsg(t, env), newReplayWaiters())
+	// The redelivery reads the cleared flag and wakes nothing again.
+	rec.handleQueuedWebhook(context.Background(), "core", tenantEnvelopeMsg(t, env), newReplayWaiters())
+
+	if len(rt.calls()) != 0 {
+		t.Fatalf("SendImperative called %d times, want 0 before the cell connects", len(rt.calls()))
+	}
+	if len(tc.hibernatedWrites) != 1 {
+		t.Fatalf("hibernation writes = %+v, want one wake", tc.hibernatedWrites)
+	}
+	if w := tc.hibernatedWrites[0]; w.namespace != "ns1" || w.name != "cell-a" || w.want {
+		t.Fatalf("hibernation write = %+v, want a clear of ns1/cell-a", w)
+	}
+	if hibernatedFlag(t, store, "ns1", "cell-a") {
+		t.Fatal("status.hibernated is still set after the wake")
+	}
+}
+
+// TestHandleQueuedWebhook_TenantWakesFlaggedConnectedCellBeforeSend covers the
+// gap after a hibernate: status.hibernated is set and the phase still reads
+// Connected. The consumer sends nothing to the stopping pod. It wakes the cell
+// and naks, and the redelivery sends the replay.
+func TestHandleQueuedWebhook_TenantWakesFlaggedConnectedCellBeforeSend(t *testing.T) {
+	rec, store, rt := newTenantWebhookTestReconciler(t)
+	tc := wakeReplayClient(rec)
+	crdstore.MustSeed(store, &v1alpha1.Tenant{
+		ObjectMeta: metav1.ObjectMeta{Name: "payments"},
+		Spec:       v1alpha1.TenantSpec{Namespaces: []string{"ns1"}},
+		Status: v1alpha1.TenantStatus{
+			Placement: &v1alpha1.TenantPlacementStatus{Cluster: "core", Cell: "cell-a", CellNamespace: "ns1"},
+		},
+	})
+	crdstore.MustSeed(store, &v1alpha1.Controller{
+		ObjectMeta: metav1.ObjectMeta{Name: "cell-a", Namespace: "ns1"},
+		Spec:       v1alpha1.ControllerSpec{Cell: &v1alpha1.CellSpec{Enabled: true}},
+		Status:     v1alpha1.ControllerStatus{Phase: v1alpha1.ControllerPhaseConnected, Hibernated: true},
+	})
+
+	env := webhookEnvelope{
+		Cluster: "core", Tenant: "payments", Path: "github-webhook/",
+		BodyB64: base64.StdEncoding.EncodeToString([]byte("payload")),
+		Forge:   "github", DeliveryID: "d1",
+	}
+	rec.handleQueuedWebhook(context.Background(), "core", tenantEnvelopeMsg(t, env), newReplayWaiters())
+
+	if len(rt.calls()) != 0 {
+		t.Fatalf("SendImperative called %d times, want 0 while status.hibernated is set", len(rt.calls()))
+	}
+	if len(tc.hibernatedWrites) != 1 || tc.hibernatedWrites[0].want {
+		t.Fatalf("hibernation writes = %+v, want one wake", tc.hibernatedWrites)
+	}
+
+	rec.handleQueuedWebhook(context.Background(), "core", tenantEnvelopeMsg(t, env), newReplayWaiters())
+
+	calls := rt.calls()
+	if len(calls) != 1 || calls[0].ns != "ns1" || calls[0].name != "cell-a" {
+		t.Fatalf("sends after the wake = %+v, want one send to ns1/cell-a", calls)
+	}
+	if len(tc.hibernatedWrites) != 1 {
+		t.Fatalf("hibernation writes after the redelivery = %+v, want still one wake", tc.hibernatedWrites)
+	}
+}
+
+func TestHandleQueuedWebhook_ControllerWakesFlaggedConnectedTargetBeforeSend(t *testing.T) {
+	rec, store, rt := newTenantWebhookTestReconciler(t)
+	tc := wakeReplayClient(rec)
+	crdstore.MustSeed(store, &v1alpha1.Controller{
+		ObjectMeta: metav1.ObjectMeta{Name: "ctrl", Namespace: "ns1"},
+		Status:     v1alpha1.ControllerStatus{Phase: v1alpha1.ControllerPhaseConnected, Hibernated: true},
+	})
+
+	env := webhookEnvelope{
+		Cluster: "core", Namespace: "ns1", Controller: "ctrl", Path: "github-webhook/",
+		BodyB64: base64.StdEncoding.EncodeToString([]byte("payload")),
+	}
+	rec.handleQueuedWebhook(context.Background(), "core", tenantEnvelopeMsg(t, env), newReplayWaiters())
+
+	if len(rt.calls()) != 0 {
+		t.Fatalf("SendImperative called %d times, want 0 while status.hibernated is set", len(rt.calls()))
+	}
+	if len(tc.hibernatedWrites) != 1 || tc.hibernatedWrites[0].want {
+		t.Fatalf("hibernation writes = %+v, want one wake", tc.hibernatedWrites)
+	}
+}
+
+func TestHandleQueuedWebhook_TenantKeepsStoppedCellDown(t *testing.T) {
+	rec, store, rt := newTenantWebhookTestReconciler(t)
+	tc := wakeReplayClient(rec)
+	crdstore.MustSeed(store, &v1alpha1.Tenant{
+		ObjectMeta: metav1.ObjectMeta{Name: "payments"},
+		Spec:       v1alpha1.TenantSpec{Namespaces: []string{"ns1"}},
+		Status: v1alpha1.TenantStatus{
+			Placement: &v1alpha1.TenantPlacementStatus{Cluster: "core", Cell: "cell-a", CellNamespace: "ns1"},
+		},
+	})
+	crdstore.MustSeed(store, &v1alpha1.Controller{
+		ObjectMeta: metav1.ObjectMeta{Name: "cell-a", Namespace: "ns1"},
+		Spec:       v1alpha1.ControllerSpec{Cell: &v1alpha1.CellSpec{Enabled: true}, PowerState: "Stopped"},
+		Status:     v1alpha1.ControllerStatus{Phase: v1alpha1.ControllerPhaseStopped, Hibernated: true},
+	})
+
+	env := webhookEnvelope{Cluster: "core", Tenant: "payments", Path: "github-webhook/", Forge: "github", DeliveryID: "d1"}
+	rec.handleQueuedWebhook(context.Background(), "core", tenantEnvelopeMsg(t, env), newReplayWaiters())
+
+	if len(rt.calls()) != 0 {
+		t.Fatalf("SendImperative called %d times, want 0 for a stopped cell", len(rt.calls()))
+	}
+	if len(tc.hibernatedWrites) != 0 {
+		t.Fatalf("hibernation writes = %+v, want none for a stopped cell", tc.hibernatedWrites)
+	}
+}
+
+func TestHandleQueuedWebhook_ControllerWakesHibernatedTarget(t *testing.T) {
+	rec, store, rt := newTenantWebhookTestReconciler(t)
+	tc := wakeReplayClient(rec)
+	crdstore.MustSeed(store, &v1alpha1.Controller{
+		ObjectMeta: metav1.ObjectMeta{Name: "ctrl", Namespace: "ns1"},
+		Status:     v1alpha1.ControllerStatus{Phase: v1alpha1.ControllerPhaseHibernated, Hibernated: true},
+	})
+
+	env := webhookEnvelope{
+		Cluster: "core", Namespace: "ns1", Controller: "ctrl", Path: "github-webhook/",
+		BodyB64: base64.StdEncoding.EncodeToString([]byte("payload")),
+	}
+	rec.handleQueuedWebhook(context.Background(), "core", tenantEnvelopeMsg(t, env), newReplayWaiters())
+
+	if len(rt.calls()) != 0 {
+		t.Fatalf("SendImperative called %d times, want 0 for a hibernated controller", len(rt.calls()))
+	}
+	if len(tc.hibernatedWrites) != 1 {
+		t.Fatalf("hibernation writes = %+v, want one wake", tc.hibernatedWrites)
+	}
+	if hibernatedFlag(t, store, "ns1", "ctrl") {
+		t.Fatal("status.hibernated is still set after the wake")
+	}
 }
 
 func TestHandleQueuedWebhook_TenantTermDeletedTenant(t *testing.T) {

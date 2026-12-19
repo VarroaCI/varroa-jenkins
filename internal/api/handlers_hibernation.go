@@ -249,9 +249,12 @@ func (s *Server) handleHibernationQueue(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	// Step 6: publish wake command (skipped if already Running/Connected).
-	if cr.Status.Phase != v1alpha1.ControllerPhaseRunning &&
-		cr.Status.Phase != v1alpha1.ControllerPhaseConnected {
+	// Step 6: publish wake command. It is skipped for a Running or Connected
+	// controller, unless status.hibernated is set: a hibernate sets the flag
+	// before the next reconcile changes the phase.
+	if cr.Status.Hibernated ||
+		(cr.Status.Phase != v1alpha1.ControllerPhaseRunning &&
+			cr.Status.Phase != v1alpha1.ControllerPhaseConnected) {
 		wakeSubject := bus.WakeSubject(cluster, ns, ctrl)
 		if pubErr := busConn.Publish(wakeSubject, nil); pubErr != nil {
 			// Wake is at-most-once; log and continue (D8).
@@ -395,7 +398,9 @@ func (s *Server) handleTenantHibernationQueue(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	// Step 9: no wake publish — a cell never hibernates.
+	// Step 9: no wake publish. The door does not resolve the placement. The
+	// operator's replay consumer reads it at delivery time and wakes a
+	// hibernated cell.
 
 	// Step 10: 202 Accepted.
 	w.WriteHeader(http.StatusAccepted)

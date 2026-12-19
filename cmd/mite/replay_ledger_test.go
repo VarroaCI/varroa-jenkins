@@ -137,8 +137,18 @@ func replayRepeatCmd() *mitev1.ImperativeCommand {
 }
 
 // newReplayRepeatAgent returns an agent whose replays reach the upstream at
-// jenkinsURL, and the stream that captures results.
+// jenkinsURL, and the stream that captures results. Its items gate is open,
+// so a replay posts at once.
 func newReplayRepeatAgent(t *testing.T, jenkinsURL string) (*Agent, func() *mitev1.CommandResult) {
+	t.Helper()
+	agent, result := newClosedGateReplayAgent(t, jenkinsURL)
+	agent.markItemsApplied()
+	return agent, result
+}
+
+// newClosedGateReplayAgent is newReplayRepeatAgent with its items gate
+// closed.
+func newClosedGateReplayAgent(t *testing.T, jenkinsURL string) (*Agent, func() *mitev1.CommandResult) {
 	t.Helper()
 	stream, captured := testReplayStream(t)
 	agent := mustNewAgent(t, Config{ControllerName: "test", Namespace: "ns", JenkinsURL: "http://localhost:1"})

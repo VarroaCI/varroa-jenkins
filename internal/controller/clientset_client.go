@@ -493,8 +493,9 @@ func (c *ClientsetClient) GetStatefulSetPluginsChecksum(ctx context.Context, nam
 	return "", nil
 }
 
-// GetStatefulSetRollout returns the update revision and rollout strategy
-// of the named StatefulSet. A missing StatefulSet returns the zero value.
+// GetStatefulSetRollout returns the update revision, the rollout strategy,
+// and the zero replica count of the named StatefulSet. A missing
+// StatefulSet returns the zero value.
 func (c *ClientsetClient) GetStatefulSetRollout(ctx context.Context, name, namespace string) (StatefulSetRollout, error) {
 	sts, err := c.clientset.AppsV1().StatefulSets(namespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
@@ -508,7 +509,11 @@ func (c *ClientsetClient) GetStatefulSetRollout(ctx context.Context, name, names
 	if rolling && strategy.RollingUpdate != nil && strategy.RollingUpdate.Partition != nil && *strategy.RollingUpdate.Partition > 0 {
 		rolling = false
 	}
-	return StatefulSetRollout{UpdateRevision: sts.Status.UpdateRevision, RollingUpdate: rolling}, nil
+	return StatefulSetRollout{
+		UpdateRevision: sts.Status.UpdateRevision,
+		RollingUpdate:  rolling,
+		ScaledToZero:   sts.Spec.Replicas != nil && *sts.Spec.Replicas == 0,
+	}, nil
 }
 
 // GetStatefulSetImages returns the varroa.dev/computed-images stamp (nil when
