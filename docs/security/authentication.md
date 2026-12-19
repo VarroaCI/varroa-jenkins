@@ -303,6 +303,17 @@ When you cancel the sign-in at the identity provider, or the provider refuses it
 - A Jenkins URL on another host is not kept. The next sign-in opens `/`.
 - A sign-in that takes more than five minutes at the identity provider also opens `/login`. That page shows no reason and keeps no return page.
 
+## End of a session
+
+A dashboard session ends at the expiry of its session token.
+
+- An OIDC session uses the `exp` claim of the ID token from the identity provider. The browser drops the `varroa_token` cookie after 24 hours, and that also ends the session. The session ends at the earlier of the two times. An identity provider that gives a short ID token lifetime, for example 5 minutes, gives a session of that length.
+- A local or LDAP session expires 8 hours after the sign-in.
+
+The dashboard does not renew a session. After the expiry, each request gets `401`, and the dashboard shows the sign-in page.
+
+An open event stream closes at the `exp` time of the session token that opened it. The dashboard then asks for a new stream ticket. That request gets `401`, and the dashboard shows the sign-in page.
+
 ## Open a Jenkins URL without a session
 
 A Jenkins controller sends a browser without a valid session to the dashboard path `/api/v1/login`.

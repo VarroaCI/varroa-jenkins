@@ -79,6 +79,20 @@ func TestValidatorVerify_GroupClaimRoles(t *testing.T) {
 	}
 }
 
+// TestValidatorVerify_ExpiresAtFromIDToken pins that an IdP session carries
+// the exp time of its ID token, so an open event stream closes at that time.
+func TestValidatorVerify_ExpiresAtFromIDToken(t *testing.T) {
+	v, sign := newTestIssuer(t)
+	exp := time.Now().Add(time.Hour).Unix()
+	c, err := v.Verify(context.Background(), sign(map[string]any{"exp": exp}))
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if want := time.Unix(exp, 0); !c.ExpiresAt.Equal(want) {
+		t.Errorf("ExpiresAt = %v, want the exp claim %v", c.ExpiresAt, want)
+	}
+}
+
 func TestValidatorVerify_GroupClaimColonName(t *testing.T) {
 	v, sign := newTestIssuer(t)
 	v.SetClaimNames(nil, []string{"cognito:groups"})

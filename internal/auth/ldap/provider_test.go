@@ -131,6 +131,32 @@ func TestVerify_CarriesIssuedAt(t *testing.T) {
 	}
 }
 
+// TestVerify_CarriesExpiresAt pins that an LDAP session carries the exp time
+// of its token, so an open event stream closes at that time.
+func TestVerify_CarriesExpiresAt(t *testing.T) {
+	conn := newMockConn()
+	conn.binds["uid=alice,ou=people,dc=test:secret"] = nil
+
+	cfg := Config{BindDNTemplate: "uid=%s,ou=people,dc=test"}
+	p := newTestProvider(t, cfg, conn)
+
+	tok, _, err := p.Login(context.Background(), "alice", "secret")
+	if err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+	claims, err := p.Verify(context.Background(), tok)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	exp, ok := jwtPayload(t, tok)["exp"].(float64)
+	if !ok {
+		t.Fatal("token has no exp claim")
+	}
+	if want := time.Unix(int64(exp), 0); !claims.ExpiresAt.Equal(want) {
+		t.Errorf("ExpiresAt = %v, want the exp claim %v", claims.ExpiresAt, want)
+	}
+}
+
 func TestLogin_DirectBind_WrongPassword(t *testing.T) {
 	conn := newMockConn()
 

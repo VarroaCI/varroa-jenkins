@@ -38,6 +38,7 @@ type ticketClaims struct {
 	UserUID           string            `json:"varroa_uid,omitempty"`
 	PasswordAt        int64             `json:"varroa_pwd_at,omitempty"`
 	APIKeyPrefix      string            `json:"varroa_key,omitempty"`
+	SessionExp        int64             `json:"varroa_session_exp,omitempty"`
 	Scope             string            `json:"scope"`
 	Iat               int64             `json:"iat"`
 	Exp               int64             `json:"exp"`
@@ -89,6 +90,9 @@ func (i *TicketIssuer) Mint(c *Claims, scope string) (string, int, error) {
 	if !c.PasswordAt.IsZero() {
 		tc.PasswordAt = c.PasswordAt.Unix()
 	}
+	if !c.ExpiresAt.IsZero() {
+		tc.SessionExp = c.ExpiresAt.Unix()
+	}
 	jws, err := i.signer.SignJWT(tc)
 	if err != nil {
 		return "", 0, fmt.Errorf("sign ticket: %w", err)
@@ -109,8 +113,9 @@ func NewTicketVerifier(pub *rsa.PublicKey, iss string) *TicketVerifier {
 }
 
 // Verify validates a ticket's signature, audience, issuer, and expiry, checks that it
-// was minted for requiredScope, and enforces best-effort single use. On success it
-// returns the caller's claims carried inside the ticket.
+// was minted for requiredScope, and enforces best-effort single use. It refuses a
+// ticket whose session expired after the mint. On success it returns the caller's
+// claims carried inside the ticket.
 func (v *TicketVerifier) Verify(_ context.Context, wire, requiredScope string) (*Claims, error) {
 	if !strings.HasPrefix(wire, ticketPrefix) {
 		return nil, fmt.Errorf("not a stream ticket")
@@ -150,6 +155,13 @@ func (v *TicketVerifier) Verify(_ context.Context, wire, requiredScope string) (
 	if time.Now().Unix() > tc.Exp {
 		return nil, fmt.Errorf("ticket expired")
 	}
+	var sessionExp time.Time
+	if tc.SessionExp != 0 {
+		sessionExp = time.Unix(tc.SessionExp, 0)
+		if sessionExpired(sessionExp, time.Now()) {
+			return nil, fmt.Errorf("ticket session expired")
+		}
+	}
 	if tc.Scope != requiredScope {
 		return nil, fmt.Errorf("ticket scope %q does not match stream %q", tc.Scope, requiredScope)
 	}
@@ -166,6 +178,7 @@ func (v *TicketVerifier) Verify(_ context.Context, wire, requiredScope string) (
 		Extra:             tc.Extra,
 		UserUID:           tc.UserUID,
 		APIKeyPrefix:      tc.APIKeyPrefix,
+		ExpiresAt:         sessionExp,
 	}
 	if tc.PasswordAt != 0 {
 		claims.PasswordAt = time.Unix(tc.PasswordAt, 0)

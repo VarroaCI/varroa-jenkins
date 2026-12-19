@@ -69,6 +69,57 @@ func TestTicket_NoPasswordTimeStaysZero(t *testing.T) {
 	}
 }
 
+// TestTicket_CarriesSessionExpiry pins that a ticket carries the expiry of
+// the session that minted it, in whole seconds, so the stream it opens closes
+// at that time.
+func TestTicket_CarriesSessionExpiry(t *testing.T) {
+	signer := newTestSigner(t)
+	iss := NewTicketIssuer(signer, "iss", 30*time.Second)
+	ver := NewTicketVerifier(signer.PublicKey(), "iss")
+
+	exp := time.Unix(time.Now().Unix()+3600, 0)
+	ticket, _, err := iss.Mint(&Claims{Subject: "idp-user", ExpiresAt: exp}, "brood")
+	if err != nil {
+		t.Fatalf("Mint: %v", err)
+	}
+	got, err := ver.Verify(context.Background(), ticket, "brood")
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if !got.ExpiresAt.Equal(exp) {
+		t.Errorf("ExpiresAt = %v, want the session expiry %v", got.ExpiresAt, exp)
+	}
+
+	ticket, _, err = iss.Mint(&Claims{Subject: "bot", APIKeyPrefix: "p1"}, "brood")
+	if err != nil {
+		t.Fatalf("Mint: %v", err)
+	}
+	got, err = ver.Verify(context.Background(), ticket, "brood")
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if !got.ExpiresAt.IsZero() {
+		t.Errorf("ExpiresAt = %v, want zero for a credential without a session expiry", got.ExpiresAt)
+	}
+}
+
+// TestTicket_SessionExpiredRejected pins that a ticket minted shortly before
+// the session expiry opens no stream after that expiry, while the ticket
+// itself is still valid.
+func TestTicket_SessionExpiredRejected(t *testing.T) {
+	signer := newTestSigner(t)
+	iss := NewTicketIssuer(signer, "iss", 30*time.Second)
+	ver := NewTicketVerifier(signer.PublicKey(), "iss")
+
+	ticket, _, err := iss.Mint(&Claims{Subject: "idp-user", ExpiresAt: time.Now().Add(-2 * time.Second)}, "brood")
+	if err != nil {
+		t.Fatalf("Mint: %v", err)
+	}
+	if _, err := ver.Verify(context.Background(), ticket, "brood"); err == nil {
+		t.Error("Verify accepted a ticket of an expired session")
+	}
+}
+
 func TestTicket_ScopeMismatchRejected(t *testing.T) {
 	signer := newTestSigner(t)
 	iss := NewTicketIssuer(signer, "iss", 30*time.Second)

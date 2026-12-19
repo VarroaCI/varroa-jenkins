@@ -407,6 +407,7 @@ func (p *Provider) Verify(ctx context.Context, rawToken string) (*auth.Claims, e
 		PreferredUsername: lc.PreferredUsername,
 		Groups:            lc.Groups,
 		UserUID:           lc.UID,
+		ExpiresAt:         time.Unix(lc.Exp, 0),
 	}
 	if lc.Iat > 0 {
 		claims.IssuedAt = time.Unix(lc.Iat, 0)
