@@ -929,11 +929,15 @@ func (t *testClient) ListIngressHosts(_ context.Context) (map[string][]string, e
 func (t *testClient) GetStatefulSetPluginsChecksum(_ context.Context, _, _ string) (string, error) {
 	return "", nil
 }
-func (t *testClient) GetStatefulSetRollout(_ context.Context, _, _ string) (StatefulSetRollout, error) {
+func (t *testClient) GetStatefulSetRollout(_ context.Context, name, _ string) (StatefulSetRollout, error) {
 	if t.statefulSetRolloutErr != nil {
 		return StatefulSetRollout{}, t.statefulSetRolloutErr
 	}
-	return t.statefulSetRollout, nil
+	rollout := t.statefulSetRollout
+	if replicas, found := t.stsReplicas[name]; found && replicas == 0 {
+		rollout.ScaledToZero = true
+	}
+	return rollout, nil
 }
 func (t *testClient) GetStatefulSetImages(_ context.Context, _, _ string) (map[string]string, map[string]string, error) {
 	return t.stsComputedImages, t.stsLiveImages, t.stsImagesErr

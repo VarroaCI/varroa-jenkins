@@ -74,7 +74,7 @@ func githubReplayCmd(id string) *mitev1.ImperativeCommand {
 // Its items gate starts closed.
 func newReplayGateAgent(t *testing.T, jenkinsURL string) (*Agent, func() *mitev1.CommandResult) {
 	t.Helper()
-	agent, result := newReplayRepeatAgent(t, jenkinsURL)
+	agent, result := newClosedGateReplayAgent(t, jenkinsURL)
 	agent.Logger = slog.Default()
 	agent.triggerReadyWait = 200 * time.Millisecond
 	return agent, result
@@ -169,18 +169,66 @@ func TestReplayGenericWaitsForTheItemsGateWithoutATenant(t *testing.T) {
 	}
 }
 
-// TestReplayGitHubDoesNotWaitForTheItemsGate verifies that a GitHub replay
-// posts at once. The plugin registry covers an early push, so no gate applies.
-func TestReplayGitHubDoesNotWaitForTheItemsGate(t *testing.T) {
+// pushReplayCmd returns one replay on path with the given identifiers.
+func pushReplayCmd(id, path string) *mitev1.ImperativeCommand {
+	cmd := githubReplayCmd(id)
+	cmd.ReplayWebhook.Path = path
+	return cmd
+}
+
+// TestReplayPushWaitsForTheItemsGate verifies that a GitHub or Gitea replay
+// waits until all items apply. Jenkins accepts a push that no job matches, so
+// a push posted before the items apply can start no build.
+func TestReplayPushWaitsForTheItemsGate(t *testing.T) {
+	for _, path := range []string{"github-webhook/", "gitea-webhook/post"} {
+		t.Run(path, func(t *testing.T) {
+			posts, jenkinsURL := startReplayUpstream(t, func(int32) int { return http.StatusOK })
+			agent, result := newReplayGateAgent(t, jenkinsURL)
+
+			agent.runCommand(context.Background(), commandWork{
+				imperativeCmd: pushReplayCmd("replay-push-1", path),
+				ctx:           context.Background(),
+			})
+			r := result()
+			if r == nil || r.Success || r.HttpStatus != 0 {
+				t.Fatalf("want a held replay with status 0, got %+v", r)
+			}
+			if !strings.Contains(r.Error, "items not applied") {
+				t.Errorf("error = %q, want it to name the items gate", r.Error)
+			}
+			if got := posts.Load(); got != 0 {
+				t.Fatalf("upstream POSTs while the items gate is closed = %d, want 0", got)
+			}
+
+			agent.markItemsApplied()
+			agent.runCommand(context.Background(), commandWork{
+				imperativeCmd: pushReplayCmd("replay-push-2", path),
+				ctx:           context.Background(),
+			})
+			if r := result(); r == nil || !r.Success || r.HttpStatus != http.StatusOK {
+				t.Fatalf("want success with status 200 once the items apply, got %+v", r)
+			}
+			if got := posts.Load(); got != 1 {
+				t.Errorf("upstream POSTs = %d, want 1", got)
+			}
+		})
+	}
+}
+
+// TestReplayPushIgnoresTheTenantGate verifies that a push replay waits for
+// the items gate alone. Its path names no tenant.
+func TestReplayPushIgnoresTheTenantGate(t *testing.T) {
 	posts, jenkinsURL := startReplayUpstream(t, func(int32) int { return http.StatusOK })
 	agent, result := newReplayGateAgent(t, jenkinsURL)
+	agent.markItemsApplied()
+	agent.setAppliedTenants(true, []string{"other"})
 
 	agent.runCommand(context.Background(), commandWork{
 		imperativeCmd: githubReplayCmd("replay-github-1"),
 		ctx:           context.Background(),
 	})
 	if r := result(); r == nil || !r.Success || r.HttpStatus != http.StatusOK {
-		t.Fatalf("want success with status 200 with the items gate closed, got %+v", r)
+		t.Fatalf("want success with status 200 with the items gate open, got %+v", r)
 	}
 	if got := posts.Load(); got != 1 {
 		t.Errorf("upstream POSTs = %d, want 1", got)

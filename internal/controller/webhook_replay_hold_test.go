@@ -154,6 +154,73 @@ func TestHandleQueuedWebhook_HeldReplaySkipsResendWhileNotConnected(t *testing.T
 	awaitDone(t, done)
 }
 
+func TestHandleQueuedWebhook_HeldReplayWakesHibernatedTarget(t *testing.T) {
+	rec, store, rt, waiters := holdSetup(t)
+	tc := wakeReplayClient(rec)
+	rec.replayResultWait = 10 * time.Millisecond
+	rec.replayProbeEvery = 10 * time.Millisecond
+	rt.onSend = func(n int) {
+		if n == 1 {
+			crdstore.MustSeed(store, &v1alpha1.Controller{
+				ObjectMeta: metav1.ObjectMeta{Name: "ctrl", Namespace: "ns1"},
+				Status:     v1alpha1.ControllerStatus{Phase: v1alpha1.ControllerPhaseHibernated, Hibernated: true},
+			})
+		}
+	}
+
+	done := runHeldHandler(context.Background(), rec, holdControllerMsg(t, ""), waiters)
+	time.Sleep(200 * time.Millisecond)
+	requireNotDone(t, done)
+	answerHeld(waiters)
+	awaitDone(t, done)
+
+	if got := len(rt.calls()); got != 1 {
+		t.Fatalf("sends = %d, want 1 while the controller is not Connected", got)
+	}
+	if len(tc.hibernatedWrites) != 1 {
+		t.Fatalf("hibernation writes = %+v, want one wake", tc.hibernatedWrites)
+	}
+	if hibernatedFlag(t, store, "ns1", "ctrl") {
+		t.Fatal("status.hibernated is still set after the wake")
+	}
+}
+
+// TestHandleQueuedWebhook_HeldReplaySendsNothingToFlaggedTarget covers a hold
+// whose target is hibernated while its phase still reads Connected. No probe
+// sends to the stopping pod before the wake clears the flag.
+func TestHandleQueuedWebhook_HeldReplaySendsNothingToFlaggedTarget(t *testing.T) {
+	rec, store, rt, waiters := holdSetup(t)
+	tc := wakeReplayClient(rec)
+	rec.replayResultWait = 10 * time.Millisecond
+	rec.replayProbeEvery = 10 * time.Millisecond
+	// The handler goroutine runs onSend and every wake, so these reads need
+	// no lock.
+	var wakesAtSend []int
+	rt.onSend = func(n int) {
+		wakesAtSend = append(wakesAtSend, len(tc.hibernatedWrites))
+		if n == 1 {
+			crdstore.MustSeed(store, &v1alpha1.Controller{
+				ObjectMeta: metav1.ObjectMeta{Name: "ctrl", Namespace: "ns1"},
+				Status:     v1alpha1.ControllerStatus{Phase: v1alpha1.ControllerPhaseConnected, Hibernated: true},
+			})
+		}
+	}
+
+	done := runHeldHandler(context.Background(), rec, holdControllerMsg(t, ""), waiters)
+	awaitSends(t, rt, 2)
+	answerHeld(waiters)
+	awaitDone(t, done)
+
+	if len(tc.hibernatedWrites) != 1 {
+		t.Fatalf("hibernation writes = %+v, want one wake", tc.hibernatedWrites)
+	}
+	for i, wakes := range wakesAtSend[1:] {
+		if wakes != 1 {
+			t.Fatalf("resend %d went out after %d wakes, want every resend after the wake", i+1, wakes)
+		}
+	}
+}
+
 func TestHandleQueuedWebhook_HeldTenantReplayReleasesOnMove(t *testing.T) {
 	rec, store, rt, waiters := holdSetup(t)
 	rec.replayResultWait = 10 * time.Millisecond

@@ -1871,22 +1871,23 @@ func (a *Agent) runCommand(_ context.Context, w commandWork) {
 				errStr = "the cell pod is stopping; the operator sends the replay to the next pod"
 				break
 			}
-			// A generic 404 is dropped for good, and a new pod holds no job
-			// until its items apply. A generic delivery therefore waits for
-			// the tenant named by its token. A timed-out wait answers status
-			// 0, and the operator retries.
-			if tenant, generic := genericReplayTenant(payload.Path, payload.Query); generic {
-				if readyErr := a.awaitReplayReady(cctx, w.mailbox, tenant); readyErr != nil {
-					errStr = fmt.Sprintf("replay %s: %v", payload.Path, readyErr)
-					break
-				}
-				// The drain can start during the wait. Refuse again before the
-				// post, because a build queued after this point dies with the pod.
-				if a.stopping.Load() && a.tenantGateIsCell() {
-					httpStatus = http.StatusServiceUnavailable
-					errStr = "the cell pod is stopping; the operator sends the replay to the next pod"
-					break
-				}
+			// A new pod holds no job until its items apply. A generic 404 is
+			// dropped for good, so a generic delivery waits for the tenant
+			// named by its token. A push path names no tenant, and Jenkins
+			// accepts a push that no job matches, so a push delivery waits
+			// for all items. A timed-out wait answers status 0, and the
+			// operator retries.
+			tenant, _ := genericReplayTenant(payload.Path, payload.Query)
+			if readyErr := a.awaitReplayReady(cctx, w.mailbox, tenant); readyErr != nil {
+				errStr = fmt.Sprintf("replay %s: %v", payload.Path, readyErr)
+				break
+			}
+			// The drain can start during the wait. Refuse again before the
+			// post, because a build queued after this point dies with the pod.
+			if a.stopping.Load() && a.tenantGateIsCell() {
+				httpStatus = http.StatusServiceUnavailable
+				errStr = "the cell pod is stopping; the operator sends the replay to the next pod"
+				break
 			}
 			// Build the upstream URL. The mite always replays to the local
 			// Jenkins process in its own pod.
@@ -2165,11 +2166,11 @@ func (a *Agent) awaitScanReady(ctx context.Context, mb *commandMailbox) error {
 	return a.awaitRunReady(ctx, mb, "", false, true)
 }
 
-// awaitReplayReady waits for a generic webhook replay. The tenant names the
-// gate, as the first segment of the token. An empty tenant waits for the
-// items gate alone. The wait does not poll Jenkins, because a generic
-// trigger answers 404 for a token that no job holds yet, and the operator
-// drops a 404 for good.
+// awaitReplayReady waits for a webhook replay. The tenant names the gate, as
+// the first segment of the token of a generic trigger. An empty tenant, and
+// every push path, waits for the items gate alone. The wait does not poll
+// Jenkins, because a generic trigger answers 404 for a token that no job
+// holds yet, and the operator drops a 404 for good.
 func (a *Agent) awaitReplayReady(ctx context.Context, mb *commandMailbox, tenant string) error {
 	return a.awaitRunReady(ctx, mb, tenant, tenant != "", false)
 }

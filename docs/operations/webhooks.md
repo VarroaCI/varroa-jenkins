@@ -267,11 +267,14 @@ Here `comment.json` holds an `issue_comment` payload with `action` set to `creat
 ## Buffering
 
 The door answers `202` when it stores the delivery. It does not wait for the cell. The operator
-then sends the delivery to the cell of the tenant. The operator sends the deliveries of one cell
+then sends the delivery to the cell of the tenant. A hibernated cell wakes first. The operator
+wakes it when it reads the delivery, and sends the delivery when the cell is `Connected`. A stopped
+cell does not wake. The operator sends the deliveries of one cell
 in order, one at a time. When a cell does not answer a delivery in 30 seconds, the operator holds
 the deliveries of that cell. It sends no other delivery to that cell until the answer arrives. Then
 it sends the next delivery at once. Every 5 minutes, while the cell is `Connected`, it sends the
-held delivery again. While the cell is not `Connected`, it sends nothing and waits. A cell that does
+held delivery again. While the cell is not `Connected`, it sends nothing, wakes a hibernated cell,
+and waits. A cell that does
 not answer delays only its own deliveries. A tenant that moves cells receives the delivery on its
 new cell. The operator stops 50 minutes after the door stored the delivery. It then drops the
 delivery and records a `webhook.replay.rejected` activity event that names the tenant and the
@@ -290,7 +293,7 @@ mite answers the earlier result and does not post again. The mite keeps the newe
 replays in memory, for up to 24 hours. A mite restart clears them. A resend to another cell, after a tenant move, can
 post a second time.
 
-A cell roll keeps a delivery that the door stores during the roll. While the old pod stops, its mite refuses each new delivery, and the operator sends the delivery again later. The new pod receives it. There, a generic trigger delivery waits until the cell applies the tenant's items. A push delivery builds the pushed commit once, also when the first scan of the new pod found that commit first.
+A cell roll keeps a delivery that the door stores during the roll. While the old pod stops, its mite refuses each new delivery, and the operator sends the delivery again later. The new pod receives it. There, a generic trigger delivery waits until the cell applies the tenant's items, and a push delivery waits until the cell applies all items. A push delivery builds the pushed commit once, also when the first scan of the new pod found that commit first. A cell that wakes from hibernation starts a new pod too, so the same rules apply to the deliveries that wake it.
 
 A roll can still lose a build that Jenkins accepted before the old pod started to stop. Jenkins keeps such a build in memory until the build claims its number. For example, a build waits while an earlier build of the same job runs. A pull request can then show a pending status that no build ends. Push again, or start the run from its job page.
 

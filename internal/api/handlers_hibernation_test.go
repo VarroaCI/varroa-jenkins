@@ -242,6 +242,66 @@ func TestHibernationQueueHeadlessStillAccepts202(t *testing.T) {
 	}
 }
 
+// TestHibernationQueueWakeFollowsHibernatedFlag asserts step 6 of the
+// controller door: a Connected controller gets a wake only while its
+// status.hibernated is set, because a hibernate sets the flag before the
+// reconcile changes the phase.
+func TestHibernationQueueWakeFollowsHibernatedFlag(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		hibernated bool
+		wantWake   bool
+	}{
+		{name: "flag set before the phase changes", hibernated: true, wantWake: true},
+		{name: "awake controller", hibernated: false, wantWake: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client := newFakeResourceClient()
+			client.controllers = map[string]*v1alpha1.Controller{
+				"jenkins": {
+					ObjectMeta: metav1.ObjectMeta{Name: "jenkins", Namespace: "apps"},
+					Status: v1alpha1.ControllerStatus{
+						WakeToken:  "wake-token",
+						Phase:      v1alpha1.ControllerPhaseConnected,
+						Hibernated: tt.hibernated,
+					},
+				},
+			}
+			conn := tenantQueueTestBus(t)
+			srv := NewServer(&Dependencies{Brood: newFakeBrood(client), BusConn: conn, Logger: slog.Default()})
+
+			woke := make(chan struct{}, 1)
+			sub, err := conn.Subscribe(bus.WakeSubject("core", "apps", "jenkins"), func(*nats.Msg) {
+				woke <- struct{}{}
+			})
+			if err != nil {
+				t.Fatalf("subscribe: %v", err)
+			}
+			defer func() { _ = sub.Unsubscribe() }()
+
+			req := httptest.NewRequest(http.MethodPost, "/hibernation/wake-token/clusters/core/ns/apps/queue/jenkins/github-webhook/",
+				bytes.NewReader([]byte(`{"ref":"refs/heads/main"}`)))
+			rec := httptest.NewRecorder()
+
+			srv.HandleHibernationDispatch(rec, req)
+
+			if rec.Code != http.StatusAccepted {
+				t.Fatalf("status = %d, want 202; body=%s", rec.Code, rec.Body.String())
+			}
+			select {
+			case <-woke:
+				if !tt.wantWake {
+					t.Fatal("wake published for an awake controller")
+				}
+			case <-time.After(500 * time.Millisecond):
+				if tt.wantWake {
+					t.Fatal("no wake published for a controller whose status.hibernated is set")
+				}
+			}
+		})
+	}
+}
+
 // --- 11.1: the replaced guard routes both shapes ---
 
 // TestHibernationWebhookDispatch_ControllerShapeStillRoutesEveryURL is task 11.1's

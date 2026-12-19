@@ -98,15 +98,17 @@ func (env webhookEnvelope) isTenantEnvelope() bool {
 }
 
 // RunWebhookReplay drains the cluster's queued webhooks and replays them to
-// awake controllers, blocking until ctx is cancelled. It is leader-gated: only
+// awake controllers, and wakes a hibernated target, blocking until ctx is
+// cancelled. It is leader-gated: only
 // the operator leader runs it (JetStream durable consumer state survives leader
 // failover). Each message is delivered to the controller's mite as a
 // REPLAY_WEBHOOK imperative command; the mite's result — routed to the
 // dedicated whreply.* subject so it never enters the reconciler's shared
 // command-result buffer — drives the ack/nak/term decision (design D8):
 //
-//   - controller Connected and mite returns 2xx  → Ack
-//   - controller not Connected, 5xx, 429         → Nak (redeliver after delay)
+//   - controller ready and mite returns 2xx      → Ack
+//   - controller not ready, 5xx, 429             → Nak (redeliver after delay)
+//   - controller hibernated (also if Connected)  → wake it, then Nak
 //   - no result within replayResultTimeout       → hold the lane (awaitReplayResult)
 //   - controller CR deleted, or Jenkins 4xx≠429   → Term + rejected activity event
 //   - delivery older than replayGiveUpAge         → Term + rejected activity event
@@ -320,8 +322,9 @@ func (r *Reconciler) handleQueuedControllerWebhook(ctx context.Context, env webh
 		return
 	}
 
-	if cr.Status.Phase != v1alpha1.ControllerPhaseConnected {
+	if !replayTargetReady(cr) {
 		// Not ready yet (hibernated/waking/provisioning) — redeliver later.
+		r.wakeReplayTarget(ctx, cr)
 		_ = msg.NakWithDelay(replayResultTimeout)
 		return
 	}
@@ -366,8 +369,10 @@ func (r *Reconciler) handleQueuedControllerWebhook(ctx context.Context, env webh
 // delivery time, from the Tenant's current placement, so a tenant that
 // moves between ingest and delivery lands on its new cell. It naks with
 // the standard delay in four cases — an empty placement, a moving tenant,
-// an absent or unreadable Controller, and a Controller that is not
-// Connected — and terms only when the Tenant no longer exists. A move
+// an absent or unreadable Controller, and a Controller that is not ready
+// (replayTargetReady) — and terms only when the Tenant no longer exists. A
+// hibernated cell is woken before the nak of the fourth case, because the
+// door publishes no wake: only this consumer resolves the placement. A move
 // drains nothing. It re-reads the placement once more immediately before
 // the send and naks when that target changed since the checks ran, so a
 // move landing in that gap never dispatches to the cell the tenant left.
@@ -406,8 +411,10 @@ func (r *Reconciler) handleQueuedTenantWebhook(ctx context.Context, env webhookE
 		_ = msg.NakWithDelay(replayResultTimeout)
 		return
 	}
-	if cr.Status.Phase != v1alpha1.ControllerPhaseConnected {
-		// Nak case 4: the named Controller is not Connected.
+	if !replayTargetReady(cr) {
+		// Nak case 4: the named Controller is not ready. A hibernated cell
+		// is woken first.
+		r.wakeReplayTarget(ctx, cr)
 		_ = msg.NakWithDelay(replayResultTimeout)
 		return
 	}
@@ -574,7 +581,9 @@ const (
 
 // heldReplayCheck decides what a held replay does at a probe. A tenant envelope
 // follows its Tenant's current placement, so a move releases the hold. The
-// target cell must be Connected before a probe is sent.
+// target cell must be ready (replayTargetReady) before a probe is sent. A
+// hibernated target is woken, because the held message keeps every later
+// delivery of that cell out of the handler that wakes it.
 func (r *Reconciler) heldReplayCheck(ctx context.Context, env webhookEnvelope, ns, name string) heldReplayAction {
 	if env.isTenantEnvelope() {
 		tenant, err := crdstore.Get[v1alpha1.Tenant](ctx, r.store, env.Tenant, "")
@@ -596,11 +605,36 @@ func (r *Reconciler) heldReplayCheck(ctx context.Context, env webhookEnvelope, n
 		}
 		return holdWait
 	}
-	if cr.Status.Phase != v1alpha1.ControllerPhaseConnected {
+	if !replayTargetReady(cr) {
 		// The gateway delivers the command again when the mite reconnects.
+		r.wakeReplayTarget(ctx, cr)
 		return holdWait
 	}
 	return holdResend
+}
+
+// replayTargetReady reports whether the consumer may send a replay to cr. A
+// hibernate sets status.hibernated before the reconcile changes the phase, and
+// the pod then stops. A replay sent in that gap can start a build that dies
+// with the pod, so a hibernated target is not ready while its phase still
+// reads Connected.
+func replayTargetReady(cr *v1alpha1.Controller) bool {
+	return cr.Status.Phase == v1alpha1.ControllerPhaseConnected && !cr.Status.Hibernated
+}
+
+// wakeReplayTarget wakes cr when it is the hibernated target of a delivery
+// that cannot be sent yet. A stopped controller is never woken by traffic.
+// The consumer calls it before the nak of a target that is not ready, and at
+// each probe of a held replay whose target is not ready, so a wake that fails
+// is sent again at the next redelivery. Other naks wake nothing. The first wake
+// clears status.hibernated, and a later call then does nothing.
+func (r *Reconciler) wakeReplayTarget(ctx context.Context, cr *v1alpha1.Controller) {
+	if !cr.Status.Hibernated || cr.Spec.PowerState == "Stopped" {
+		return
+	}
+	r.Logger.Info("waking the hibernated target of a queued webhook",
+		"controller", cr.Namespace+"/"+cr.Name)
+	r.WakeHibernatedController(ctx, cr.Namespace, cr.Name)
 }
 
 // giveUpWaitingReplay drops a held message past the replay bound. It is the

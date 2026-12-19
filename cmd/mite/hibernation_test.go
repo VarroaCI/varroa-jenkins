@@ -261,6 +261,8 @@ func TestReplayWebhook200(t *testing.T) {
 	agent.jenkinsTokenMu.Lock()
 	agent.jenkinsToken = "test-token"
 	agent.jenkinsTokenMu.Unlock()
+	// The items gate is open, so the replay posts at once.
+	agent.markItemsApplied()
 
 	cmd := &mitev1.ImperativeCommand{
 		CommandId: replayCmdID,
@@ -317,6 +319,8 @@ func TestReplayWebhookSetsDeliveryHeaderAfterOverwritingForgery(t *testing.T) {
 	agent.jenkinsTokenMu.Lock()
 	agent.jenkinsToken = "test-token"
 	agent.jenkinsTokenMu.Unlock()
+	// The items gate is open, so the replay posts at once.
+	agent.markItemsApplied()
 
 	cmd := &mitev1.ImperativeCommand{
 		CommandId: replayCmdID,
@@ -367,6 +371,8 @@ func TestReplayWebhookSkipsDeliveryHeaderWhenEmpty(t *testing.T) {
 	agent.jenkinsTokenMu.Lock()
 	agent.jenkinsToken = "test-token"
 	agent.jenkinsTokenMu.Unlock()
+	// The items gate is open, so the replay posts at once.
+	agent.markItemsApplied()
 
 	cmd := &mitev1.ImperativeCommand{
 		CommandId: replayCmdID,
@@ -489,6 +495,8 @@ func TestReplayWebhookConnectionRefused(t *testing.T) {
 	agent.jenkinsTokenMu.Lock()
 	agent.jenkinsToken = "test-token"
 	agent.jenkinsTokenMu.Unlock()
+	// The items gate is open, so the replay posts at once.
+	agent.markItemsApplied()
 
 	cmd := &mitev1.ImperativeCommand{
 		CommandId: replayCmdID,
