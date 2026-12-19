@@ -155,8 +155,8 @@ func jobPathFromExternalID(externalID, tenant string) (string, bool) {
 }
 
 // triggerDoorRun publishes one TRIGGER_BUILD for jobPath to the job's home
-// member. The run carries the forge actor and the cause text. It uses the
-// same intent key shape as a manual run.
+// member, and wakes that member. The run carries the forge actor and the
+// cause text. It uses the same intent key shape as a manual run.
 func (s *Server) triggerDoorRun(ctx context.Context, ref TenantRef, jobPath, actor, cause string) error {
 	id, err := uuid.NewV7()
 	if err != nil {
@@ -178,7 +178,7 @@ func (s *Server) triggerDoorRun(ctx context.Context, ref TenantRef, jobPath, act
 	if serr != nil {
 		return fmt.Errorf("resolve the job home: %s", serr.Message)
 	}
-	return s.publishImperative(ctx, target, cmd)
+	return s.publishStartCommand(ctx, target, cmd)
 }
 
 // acceptRerunEvent starts the work of one re-run event in the background.

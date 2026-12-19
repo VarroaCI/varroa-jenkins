@@ -198,7 +198,7 @@ func (s *Server) restartRun(ctx context.Context, claims *auth.Claims, runID, sta
 			SourceFiles:       sourceFiles,
 		},
 	}
-	if err := s.publishImperative(ctx, home, cmd); err != nil {
+	if err := s.publishStartCommand(ctx, home, cmd); err != nil {
 		s.deps.Logger.Error("publish restart", "runId", sourceRun.RunID, "error", err)
 		return "", "", RequestTarget{}, &ServiceError{Status: http.StatusInternalServerError, Message: "publish restart build failed"}
 	}

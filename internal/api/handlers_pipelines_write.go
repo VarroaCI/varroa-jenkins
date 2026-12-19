@@ -23,6 +23,7 @@ import (
 
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
+	"github.com/varroaci/varroa-jenkins/internal/bus"
 	mitev1 "github.com/varroaci/varroa-jenkins/internal/mite/proto/mitev1"
 	"github.com/varroaci/varroa-jenkins/internal/recordstore"
 )
@@ -205,6 +206,46 @@ func (s *Server) publishImperative(ctx context.Context, ref TenantRef, cmd *mite
 	return sender.SendImperativeToCluster(ctx, ref.Cluster, ref.Namespace, ref.Controller, cmd)
 }
 
+// publishStartCommand sends cmd through publishImperative, and then wakes
+// the controller of ref through publishHostWake. A command that starts new
+// work uses it: a run, a rerun, a replay, a restart, a branch scan, and a
+// forge re-run. A hibernated host holds no mite stream, so no gateway takes
+// the command until the host wakes. A cancel and an input answer act on
+// work that runs already, so they use publishImperative alone.
+func (s *Server) publishStartCommand(ctx context.Context, ref TenantRef, cmd *mitev1.ImperativeCommand) error {
+	if err := s.publishImperative(ctx, ref, cmd); err != nil {
+		return err
+	}
+	s.publishHostWake(ref)
+	return nil
+}
+
+// publishHostWake publishes one wake for the controller of ref on
+// wake.<cluster>.<namespace>.<controller>. Only the operator of that cluster
+// subscribes there, also for a member cluster. The operator clears
+// status.hibernated, and it does nothing for a controller that is not
+// hibernated, so the BFF reads no phase first. The publish is at most once.
+// A failure is logged and does not fail the request, because the command is
+// in the stream already. A ref with no cluster names the local cluster.
+func (s *Server) publishHostWake(ref TenantRef) {
+	if s.deps.BusConn == nil {
+		return
+	}
+	cluster := ref.Cluster
+	if cluster == "" && s.deps.Brood != nil {
+		cluster = s.deps.Brood.LocalCluster()
+	}
+	if cluster == "" || ref.Namespace == "" || ref.Controller == "" {
+		s.deps.Logger.Warn("host wake not published, the host name is incomplete",
+			"cluster", cluster, "namespace", ref.Namespace, "controller", ref.Controller)
+		return
+	}
+	subject := bus.WakeSubject(cluster, ref.Namespace, ref.Controller)
+	if err := s.deps.BusConn.Publish(subject, nil); err != nil {
+		s.deps.Logger.Warn("host wake publish failed", "subject", subject, "error", err)
+	}
+}
+
 // homeRef answers the tenant reference of the member that holds jobPath's
 // home slot. A job homed on slot 1 therefore reaches slot 1's holder, and
 // not slot 0's, which the TenantRef alone names.
@@ -343,7 +384,7 @@ func (s *Server) createRun(ctx context.Context, claims *auth.Claims, tenant, job
 	if homeErr != nil {
 		return "", "", RequestTarget{}, homeErr
 	}
-	if err := s.publishImperative(ctx, home, cmd); err != nil {
+	if err := s.publishStartCommand(ctx, home, cmd); err != nil {
 		s.deps.Logger.Error("publish trigger build", "error", err)
 		return "", "", RequestTarget{}, &ServiceError{Status: http.StatusInternalServerError, Message: "publish trigger build failed"}
 	}
@@ -503,7 +544,7 @@ func (s *Server) handleRerunRun(w http.ResponseWriter, r *http.Request) {
 		s.writeServiceError(w, homeErr)
 		return
 	}
-	if err := s.publishImperative(ctx, home, cmd); err != nil {
+	if err := s.publishStartCommand(ctx, home, cmd); err != nil {
 		s.deps.Logger.Error("publish rerun", "error", err)
 		s.writeJSONError(w, http.StatusInternalServerError, "publish trigger build failed")
 		return
@@ -591,7 +632,7 @@ func (s *Server) replayRun(ctx context.Context, claims *auth.Claims, runID, scri
 			Parameters:  runParams(sourceRun.Params),
 		},
 	}
-	if err := s.publishImperative(ctx, home, cmd); err != nil {
+	if err := s.publishStartCommand(ctx, home, cmd); err != nil {
 		s.deps.Logger.Error("publish replay", "runId", sourceRun.RunID, "error", err)
 		return "", "", RequestTarget{}, &ServiceError{Status: http.StatusInternalServerError, Message: "publish replay build failed"}
 	}
@@ -692,7 +733,7 @@ func (s *Server) scanMultibranch(ctx context.Context, claims *auth.Claims, tenan
 			ActingUser: actingUserFrom(claims),
 		},
 	}
-	if err := s.publishImperative(ctx, home, cmd); err != nil {
+	if err := s.publishStartCommand(ctx, home, cmd); err != nil {
 		s.deps.Logger.Error("publish scan multibranch", "job_path", jobPath, "error", err)
 		return "", RequestTarget{}, &ServiceError{Status: http.StatusInternalServerError, Message: "publish scan multibranch failed"}
 	}
