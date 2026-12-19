@@ -300,3 +300,57 @@ func TestIngestConsumerUnknownKindAndSchemaVersion(t *testing.T) {
 		return err == nil && info.State.Msgs == 1
 	})
 }
+
+// TestIngestConsumerTerminatesAnEventTheDatabaseRefuses asserts that a build
+// event that Postgres refuses for its data leaves the stream. The job path of
+// the schedule row is too large for the btree index of the primary key, so
+// Postgres answers SQLSTATE 54000 on every attempt. The recorder terminates
+// the message, and a later event is still stored.
+func TestIngestConsumerTerminatesAnEventTheDatabaseRefuses(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+
+	s := startIngestTestServer(t)
+	conn, err := bus.Connect(s.ClientURL())
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(conn.Close)
+	if err := EnsureBuildsStream(conn, 1); err != nil {
+		t.Fatalf("ensure stream: %v", err)
+	}
+
+	ingester := NewIngester(pool, conn, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	logger, logs := newLogCapture()
+	go func() {
+		_ = RunIngestConsumer(ctx, conn, ingester, nil, time.Hour, logger)
+	}()
+
+	refused := newJobScheduleEnvelope(t, jsTestCell, time.Now().UTC(), JobSchedulesPayload{
+		Hash: "h1",
+		Rows: []JobScheduleRowInput{{Tenant: "acme", JobPath: randomHex(t, 3000), TriggerType: "cron"}},
+	})
+	terminated := terminatedAdvisories(t, conn, bus.BuildsStreamName, RecorderConsumerName)
+	publishBuildEvent(t, conn, refused)
+
+	// A negative acknowledgement keeps a message in the work-queue stream.
+	// A terminated message leaves it, and the server publishes an advisory.
+	waitForRow(t, func() bool {
+		info, err := conn.JetStream().StreamInfo(bus.BuildsStreamName)
+		return err == nil && info.State.Msgs == 0
+	})
+	awaitTerminated(t, terminated)
+	assertErrorLogged(t, logs.String(), "build event refused by the database; message terminated", "54000")
+
+	youngRunID := seedGrantedIntent(t, pool, "manual:after-refused")
+	buildNumber := int64(1)
+	publishBuildEvent(t, conn, newTestEnvelope(t, youngRunID, "manual:after-refused", KindRunStarted, RunStartedPayload{BuildNumber: &buildNumber}))
+	waitForRow(t, func() bool {
+		var status string
+		err := db.QueryRow(`SELECT status FROM varroa.runs WHERE run_id = $1`, youngRunID).Scan(&status)
+		return err == nil && status == StatusRunning
+	})
+}

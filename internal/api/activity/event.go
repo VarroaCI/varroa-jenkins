@@ -63,7 +63,10 @@ var errorSeverityTokens = []string{"failed", "failure", "error", "denied", "unhe
 var warningSeverityTokens = []string{"warning", "retry", "drift", "pending", "paused", "hibernated"}
 
 // Normalize applies the canonical wire representation to producer and retained events.
+// It replaces each NUL character in a text field with U+FFFD, because Postgres
+// stores no NUL in text or jsonb. The recorder calls Normalize before each insert.
 func (e *Event) Normalize() {
+	e.replaceNUL()
 	e.Actor = strings.TrimSpace(e.Actor)
 	e.Severity = strings.ToLower(strings.TrimSpace(e.Severity))
 	if e.Severity == "info" || e.Severity == "warning" || e.Severity == "error" {
@@ -82,6 +85,19 @@ func (e *Event) Normalize() {
 			e.Severity = "error"
 			break
 		}
+	}
+}
+
+// replaceNUL replaces each NUL character in every text field of e with
+// U+FFFD. Each new text field of Event must be added to this list.
+// TestNormalizeReplacesNULInEveryTextField fails for a field that is not in it.
+func (e *Event) replaceNUL() {
+	for _, field := range []*string{
+		&e.Type, &e.Source, &e.Actor, &e.Controller, &e.Namespace, &e.Cluster,
+		&e.Message, &e.Phase, &e.Reason, &e.Severity, &e.ItemPath, &e.Result,
+		&e.URL, &e.Instance, &e.Tenant, &e.ClientID, &e.ClientName,
+	} {
+		*field = strings.ReplaceAll(*field, "\x00", "\uFFFD")
 	}
 }
 

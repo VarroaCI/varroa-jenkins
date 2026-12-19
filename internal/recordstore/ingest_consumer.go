@@ -87,10 +87,12 @@ func RunIngestConsumer(ctx context.Context, conn *bus.Conn, ingester *Ingester, 
 }
 
 // handleIngestMessage applies the D4 disposition table to one delivered
-// message.
+// message. It replaces each NUL escape before the decode
+// (replaceNULEscapes), so every kind and every field of an envelope stores
+// U+FFFD in place of a NUL character.
 func handleIngestMessage(ctx context.Context, ingester *Ingester, metrics *IngestMetrics, retentionRuns time.Duration, logger *slog.Logger, msg *nats.Msg) {
 	var env IngestEnvelope
-	if err := json.Unmarshal(msg.Data, &env); err != nil {
+	if err := json.Unmarshal(replaceNULEscapes(msg.Data), &env); err != nil {
 		metrics.addUnknown(ctx, UnknownCauseDecode)
 		logger.Warn("undecodable build event acknowledged", "error", err)
 		_ = msg.Ack()
@@ -234,6 +236,15 @@ func handleIngestMessage(ctx context.Context, ingester *Ingester, metrics *Inges
 		metrics.addUnknown(ctx, UnknownCauseDecode)
 		logger.Warn("malformed ingest envelope acknowledged", "runID", env.RunID, "kind", env.Kind, "error", err)
 		_ = msg.Ack()
+	case isPermanentDataError(err):
+		// A redelivery fails the same way. The stream has no age limit,
+		// so a retried message holds one ack-pending slot of the consumer
+		// with no end.
+		logger.Error("build event refused by the database; message terminated",
+			"runID", env.RunID, "kind", env.Kind, "cluster", env.Cluster, "namespace", env.Namespace,
+			"cell", env.Cell, "tenant", env.Tenant, "jobPath", env.JobPath,
+			"sqlstate", sqlState(err), "error", err)
+		_ = msg.Term()
 	default:
 		logger.Warn("retryable ingest failure", "runID", env.RunID, "kind", env.Kind, "error", err)
 		_ = msg.NakWithDelay(backoffDelay(msg))
