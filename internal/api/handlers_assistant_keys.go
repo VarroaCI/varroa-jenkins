@@ -61,10 +61,8 @@ func (s *Server) handlePutAssistantProviderKey(w http.ResponseWriter, r *http.Re
 		writeAssistantConfigError(s, w, serr)
 		return
 	}
-	s.notifyActivity(activity.Event{
+	s.notifyWriteActivity(claims, rt.Cluster, activity.Event{
 		Type:    "assistant.key.set",
-		Actor:   ActorFrom(claims),
-		Cluster: rt.Cluster,
 		Message: "Assistant key set for provider " + name,
 	})
 	w.WriteHeader(http.StatusNoContent)
@@ -91,10 +89,8 @@ func (s *Server) handleDeleteAssistantProviderKey(w http.ResponseWriter, r *http
 		writeAssistantConfigError(s, w, assistantConfigFailure(err))
 		return
 	}
-	s.notifyActivity(activity.Event{
+	s.notifyWriteActivity(claims, rt.Cluster, activity.Event{
 		Type:    "assistant.key.cleared",
-		Actor:   ActorFrom(claims),
-		Cluster: rt.Cluster,
 		Message: "Assistant key cleared for provider " + name,
 	})
 	w.WriteHeader(http.StatusNoContent)

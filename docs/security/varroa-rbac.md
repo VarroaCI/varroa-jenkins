@@ -283,6 +283,7 @@ to `itemPath`.
 | `tenantagent.run_requested` | Reads it for the job that the request names. A request with no job is a tenant folder event. |
 | `tenant.placement_moved`, `tenant.placed`, `tenant.moved`, `pipeline.proposal.opened`, `tenant_agent.issue_opened`, `tenant_agent.webhook_sent`, `webhook.replay.rejected` | Reads it with a grant that has no `jobs` glob. A `*` or `**` glob does not count. |
 | `tenant.purge_failed` | Does not read it |
+| `tenant.created`, `tenant.updated`, `tenant.deleted`, `runner.created`, `runner.updated`, `runner.deleted` | Does not read it |
 | An event of the cell that names no tenant, such as `connected` or `phase` | Does not read it |
 | An event whose `itemPath` is in another tenant folder | Does not read it |
 
@@ -302,6 +303,10 @@ started or cancelled it. Varroa takes the tenant of a request event from the
 tenant or the run that it resolved, never from the text of the request.
 `tenant.purge_failed` names no tenant, because Varroa writes it when it
 deletes the `Tenant`.
+
+A write to a `Tenant` or a `Runner` writes a global event that names no
+tenant, as a group or a role write does. A reader with the `controllers`
+`read` verb in a binding with no scope reads it.
 
 A tenant reader reads no event from before the end of the creation second of
 the present `Tenant` object. Kubernetes stores that time in whole seconds, so

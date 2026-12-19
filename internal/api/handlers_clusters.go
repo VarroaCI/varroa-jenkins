@@ -631,12 +631,14 @@ func (s *Server) dispatchComposedBundles(w http.ResponseWriter, r *http.Request,
 		}
 		var created v1alpha1.ComposedBundle
 		_ = json.Unmarshal(item, &created)
-		s.notifyActivity(activity.Event{
+		name := cb.Name
+		if created.Name != "" {
+			name = created.Name
+		}
+		s.notifyWriteActivity(claims, cluster, activity.Event{
 			Type:      "composedbundle.created",
-			Actor:     ActorFrom(claims),
 			Namespace: ns,
-			Cluster:   cluster,
-			Message:   "ComposedBundle " + cb.Name + " created in " + ns,
+			Message:   "ComposedBundle " + name + " created in " + ns,
 		})
 		s.writeJSON(w, http.StatusCreated, created)
 		return
@@ -802,11 +804,9 @@ func (s *Server) dispatchComposedBundles(w http.ResponseWriter, r *http.Request,
 			}
 			var updated v1alpha1.ComposedBundle
 			_ = json.Unmarshal(item, &updated)
-			s.notifyActivity(activity.Event{
+			s.notifyWriteActivity(claims, cluster, activity.Event{
 				Type:      "composedbundle.updated",
-				Actor:     ActorFrom(claims),
 				Namespace: ns,
-				Cluster:   cluster,
 				Message:   "ComposedBundle " + name + " updated in " + ns,
 			})
 			s.writeJSON(w, http.StatusOK, updated)
@@ -819,11 +819,9 @@ func (s *Server) dispatchComposedBundles(w http.ResponseWriter, r *http.Request,
 				writeConfigBroodError(w, err, cluster)
 				return
 			}
-			s.notifyActivity(activity.Event{
+			s.notifyWriteActivity(claims, cluster, activity.Event{
 				Type:      "composedbundle.deleted",
-				Actor:     ActorFrom(claims),
 				Namespace: ns,
-				Cluster:   cluster,
 				Message:   "ComposedBundle " + name + " deleted from " + ns,
 			})
 			w.WriteHeader(http.StatusNoContent)
@@ -1043,11 +1041,9 @@ func (s *Server) dispatchCatalogSources(w http.ResponseWriter, r *http.Request, 
 		}
 		var updated v1alpha1.CatalogSource
 		_ = json.Unmarshal(item, &updated)
-		s.notifyActivity(activity.Event{
+		s.notifyWriteActivity(claims, cluster, activity.Event{
 			Type:      "catalogsource.updated",
-			Actor:     ActorFrom(claims),
 			Namespace: ns,
-			Cluster:   cluster,
 			Message:   "CatalogSource " + name + " updated in " + ns,
 		})
 		s.writeJSON(w, http.StatusOK, updated)
@@ -1064,11 +1060,9 @@ func (s *Server) dispatchCatalogSources(w http.ResponseWriter, r *http.Request, 
 			writeConfigBroodError(w, err, cluster)
 			return
 		}
-		s.notifyActivity(activity.Event{
+		s.notifyWriteActivity(claims, cluster, activity.Event{
 			Type:      "catalogsource.deleted",
-			Actor:     ActorFrom(claims),
 			Namespace: ns,
-			Cluster:   cluster,
 			Message:   "CatalogSource " + name + " deleted from " + ns,
 		})
 		w.WriteHeader(http.StatusNoContent)
@@ -1104,12 +1098,14 @@ func (s *Server) createCatalogSource(w http.ResponseWriter, r *http.Request, cla
 	}
 	var created v1alpha1.CatalogSource
 	_ = json.Unmarshal(item, &created)
-	s.notifyActivity(activity.Event{
+	name := src.Name
+	if created.Name != "" {
+		name = created.Name
+	}
+	s.notifyWriteActivity(claims, cluster, activity.Event{
 		Type:      "catalogsource.created",
-		Actor:     ActorFrom(claims),
 		Namespace: ns,
-		Cluster:   cluster,
-		Message:   "CatalogSource " + src.Name + " created in " + ns,
+		Message:   "CatalogSource " + name + " created in " + ns,
 	})
 	s.writeJSON(w, http.StatusCreated, created)
 }

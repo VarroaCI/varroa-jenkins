@@ -65,10 +65,8 @@ func (s *Server) handlePutAssistantConfig(w http.ResponseWriter, r *http.Request
 		writeAssistantConfigError(s, w, serr)
 		return
 	}
-	s.notifyActivity(activity.Event{
+	s.notifyWriteActivity(claims, rt.Cluster, activity.Event{
 		Type:    "assistantconfig.updated",
-		Actor:   ActorFrom(claims),
-		Cluster: rt.Cluster,
 		Message: "AssistantConfig " + v1alpha1.AssistantConfigName + " updated",
 	})
 	s.writeJSON(w, http.StatusOK, out)

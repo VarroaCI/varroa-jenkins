@@ -395,9 +395,11 @@ const BACKEND_EMITTED_TYPES = [
   "varroarole.created", "varroarole.updated", "varroarole.deleted",
   "varroarolebinding.created", "varroarolebinding.updated", "varroarolebinding.deleted",
   "user.created", "user.updated", "user.deleted", "user.password_set",
-  "group.created", "group.deleted",
+  "group.created", "group.updated", "group.deleted",
   "versionprofile.created", "versionprofile.updated", "versionprofile.deleted",
   "provisioningdefaults.updated",
+  "tenant.created", "tenant.updated", "tenant.deleted",
+  "runner.created", "runner.updated", "runner.deleted",
   // Auth, controller lifecycle, approvals, and cells.
   "auth.local.login", "auth.local.login_failed",
   "controller.breakglass.granted", "controller.hibernated", "controller.woken",

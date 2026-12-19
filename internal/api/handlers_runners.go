@@ -292,6 +292,7 @@ func (s *Server) handleCreateRunner(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.notifyObjectActivity(claims, "", ObjectRunner, AccessCreated, req.Name)
 	s.writeJSON(w, http.StatusCreated, map[string]string{"name": req.Name})
 }
 
@@ -423,6 +424,7 @@ func (s *Server) handlePatchRunner(w http.ResponseWriter, r *http.Request, name 
 		return
 	}
 
+	s.notifyObjectActivity(claims, "", ObjectRunner, AccessUpdated, name)
 	s.writeJSON(w, http.StatusOK, map[string]string{"name": name})
 }
 
@@ -448,5 +450,6 @@ func (s *Server) handleDeleteRunner(w http.ResponseWriter, r *http.Request, name
 		s.writeJSONError(w, http.StatusInternalServerError, "failed to delete runner")
 		return
 	}
+	s.notifyObjectActivity(claims, "", ObjectRunner, AccessDeleted, name)
 	w.WriteHeader(http.StatusNoContent)
 }
