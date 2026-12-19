@@ -29,6 +29,11 @@ type Claims struct {
 	// IssuedAt is the session token issue time. It is zero when the credential has no session token.
 	IssuedAt time.Time `json:"-"`
 
+	// ExpiresAt is the exp time of a session token: an IdP, local, or LDAP
+	// session, and a stream ticket minted from one. It is zero for every
+	// other credential. An open event stream closes at this time.
+	ExpiresAt time.Time `json:"-"`
+
 	// UserUID is the UID of the User object of a local session, from the
 	// varroa_uid claim. Only a local session and a ticket minted from one
 	// carry it. A non-empty value makes CheckSession read the account again.
@@ -287,6 +292,7 @@ func (v *Validator) claimsFrom(idToken *oidc.IDToken) (*Claims, error) {
 		}
 	}
 	claims.IssuedAt = idToken.IssuedAt
+	claims.ExpiresAt = idToken.Expiry
 	return claims, nil
 }
 

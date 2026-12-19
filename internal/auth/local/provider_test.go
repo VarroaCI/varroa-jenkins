@@ -248,6 +248,25 @@ func TestProvider_Login_Success(t *testing.T) {
 	}
 }
 
+// TestProvider_Verify_CarriesExpiresAt pins that a local session carries the
+// exp time of its token, so an open event stream closes at that time. The
+// token expires one ttl after its iat.
+func TestProvider_Verify_CarriesExpiresAt(t *testing.T) {
+	p, _ := newTestProvider(t)
+	p.store.(*mockStore).addUser("alice", "correct", "alice@example.com", "Alice")
+	res, err := p.Login(context.Background(), "alice", "correct")
+	if err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+	claims, err := p.Verify(context.Background(), res.IDToken)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if want := claims.IssuedAt.Add(p.ttl); !claims.ExpiresAt.Equal(want) {
+		t.Errorf("ExpiresAt = %v, want iat + ttl = %v", claims.ExpiresAt, want)
+	}
+}
+
 func TestProvider_Login_WithGroups(t *testing.T) {
 	p, _ := newTestProvider(t)
 	p.store.(*mockStore).addUser("alice", "correct", "alice@example.com", "Alice")

@@ -151,12 +151,12 @@ func openStream(t *testing.T, p Provider, kv APIKeyVerifier, tv *TicketVerifier,
 }
 
 // waitEnded checks the stream state. An open stream is checked for 100 ms,
-// about twenty account checks. A close is awaited for up to 5 seconds.
+// about twenty account checks. A close is awaited for up to 8 seconds.
 func waitEnded(t *testing.T, ended chan struct{}, want bool) {
 	t.Helper()
 	wait := 100 * time.Millisecond
 	if want {
-		wait = 5 * time.Second
+		wait = 8 * time.Second
 	}
 	select {
 	case <-ended:

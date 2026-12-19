@@ -194,3 +194,105 @@ func TestStreamCheck_KeyWithoutVerifierRefused(t *testing.T) {
 		t.Error("streamCheck of an IdP session answered a check, want nil")
 	}
 }
+
+// expiringProvider verifies "idp-jwt" as an IdP session that expires at exp.
+type expiringProvider struct{ exp time.Time }
+
+func (e *expiringProvider) Mode() AuthMode { return AuthModeOIDC }
+func (e *expiringProvider) Verify(_ context.Context, token string) (*Claims, error) {
+	if token != "idp-jwt" {
+		return nil, errors.New("invalid")
+	}
+	return &Claims{Subject: "idp-user", Groups: []string{"viewers"}, ExpiresAt: e.exp}, nil
+}
+func (e *expiringProvider) CookieDomain() string              { return "" }
+func (e *expiringProvider) Discovery() ([]byte, []byte, bool) { return nil, nil, false }
+
+// TestAuthMiddleware_SessionStreamClosesAtExpiry pins that an open stream of
+// an IdP session closes at the session expiry on every route. An IdP session
+// has no check, so only the expiry ends the stream. A ticket carries the
+// expiry in whole seconds.
+func TestAuthMiddleware_SessionStreamClosesAtExpiry(t *testing.T) {
+	signer := newTestSigner(t)
+	iss := NewTicketIssuer(signer, "iss", 30*time.Second)
+	tv := NewTicketVerifier(signer.PublicKey(), "iss")
+
+	for _, path := range eventStreamPaths {
+		t.Run(path+" with a header", func(t *testing.T) {
+			t.Parallel()
+			p := &expiringProvider{exp: time.Now().Add(3 * time.Second)}
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req.Header.Set("Authorization", "Bearer idp-jwt")
+			ended := openStream(t, p, nil, tv, req)
+			waitEnded(t, ended, false)
+			waitEnded(t, ended, true)
+		})
+		t.Run(path+" with a ticket", func(t *testing.T) {
+			t.Parallel()
+			exp := time.Unix(time.Now().Unix()+4, 0)
+			ticket, _, err := iss.Mint(&Claims{Subject: "idp-user", Groups: []string{"viewers"}, ExpiresAt: exp}, sseScope(path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ended := openStream(t, &mockProvider{}, nil, tv, httptest.NewRequest(http.MethodGet, path+"?ticket="+ticket, nil))
+			waitEnded(t, ended, false)
+			waitEnded(t, ended, true)
+		})
+	}
+}
+
+// TestAuthMiddleware_LocalSessionStreamClosesAtExpiry pins that the account
+// check keeps the session expiry, so a local session stream closes at the
+// expiry before the next check.
+func TestAuthMiddleware_LocalSessionStreamClosesAtExpiry(t *testing.T) {
+	signer := newTestSigner(t)
+	iss := NewTicketIssuer(signer, "iss", 30*time.Second)
+	tv := NewTicketVerifier(signer.PublicKey(), "iss")
+	p := &checkingProvider{}
+	p.set(false, "viewers")
+
+	exp := time.Unix(time.Now().Unix()+4, 0)
+	ticket, _, err := iss.Mint(&Claims{Subject: "alice", UserUID: "uid-alice", ExpiresAt: exp}, "activity")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := openStream(t, p, nil, tv, httptest.NewRequest(http.MethodGet, "/api/v1/activity/stream?ticket="+ticket, nil))
+	waitEnded(t, ended, false)
+	waitEnded(t, ended, true)
+	if got := p.checkCount(); got != 1 {
+		t.Errorf("account checks = %d, want 1: the expiry, not a check, closes the stream", got)
+	}
+}
+
+// TestAuthMiddleware_TicketOfExpiredSessionRefused pins that a ticket minted
+// before the session expiry and used after it gets 401, so the dashboard
+// shows the sign-in page.
+func TestAuthMiddleware_TicketOfExpiredSessionRefused(t *testing.T) {
+	signer := newTestSigner(t)
+	iss := NewTicketIssuer(signer, "iss", 30*time.Second)
+	tv := NewTicketVerifier(signer.PublicKey(), "iss")
+
+	ticket, _, err := iss.Mint(&Claims{Subject: "idp-user", ExpiresAt: time.Now().Add(-2 * time.Second)}, "activity")
+	if err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true })
+	rec := httptest.NewRecorder()
+	AuthMiddleware(&mockProvider{}, nil, tv, nil, nil, next, slog.Default()).
+		ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/activity/stream?ticket="+ticket, nil))
+	if rec.Code != http.StatusUnauthorized || called {
+		t.Fatalf("status %d, handler called %v; want 401 and no handler call", rec.Code, called)
+	}
+}
+
+// TestWatchStream_NoCheckNoExpiryKeepsContext pins that a credential with no
+// check and no session expiry gets the request context unchanged.
+func TestWatchStream_NoCheckNoExpiryKeepsContext(t *testing.T) {
+	ctx := context.Background()
+	got, stop := watchStream(ctx, nil, &Claims{Subject: "bot"}, slog.Default())
+	defer stop()
+	if got != ctx {
+		t.Error("watchStream wrapped the context, want it unchanged")
+	}
+}
