@@ -28,7 +28,7 @@ func registerVarroaRoleBindingTools(mcpServer *server.MCPServer, deps *api.Depen
 			"summary per binding (name, roleRef, subjectCount, scopeNamespaces, owner, and per-state hive "+
 			"federation counts) \u2014 enough to "+
 			"survey a fleet and see who is bound to which role and how broadly. A row with owner comes "+
-			"from the operator: the reconciler of that TenantAgent or BroodSchedule writes it. Use "+
+			"from the operator: the reconciler of that TenantAgent, AgentTask, or BroodSchedule writes it. Use "+
 			"get_varroa_role_binding for the full resource."),
 		mcp.WithBoolean("verbose", mcp.Description("Return full VarroaRoleBinding resources instead "+
 			"of summaries. Expensive: full resources carry spec.subjects and the scope "+
@@ -457,7 +457,7 @@ var varroaRoleBindingListOutputSchema = listOutputSchema("Default summary projec
 	{Name: "roleRef", Type: "string", Desc: "VarroaRole name this binding grants."},
 	{Name: "subjectCount", Type: "integer", Desc: "Number of bound subjects."},
 	{Name: "scopeNamespaces", Type: "integer", Desc: "Number of namespaces the binding names; 0 means no namespace limit. A controllerSelector or tenants entry can still narrow the binding."},
-	{Name: "owner", Type: "object", Desc: "The object whose reconciler writes this binding: kind (TenantAgent or BroodSchedule), namespace, and name. Absent for every other binding."},
+	{Name: "owner", Type: "object", Desc: "The object whose reconciler writes this binding: kind (TenantAgent, AgentTask, or BroodSchedule), namespace, and name. Absent for every other binding."},
 	{Name: "hivesFederated", Type: "integer", Desc: "Number of hive clusters that hold the binding's federated Jenkins grant."},
 	{Name: "hivesSkipped", Type: "integer", Desc: "Number of hive clusters where federation skips the binding on purpose."},
 	{Name: "hivesFailed", Type: "integer", Desc: "Number of hive clusters where federation of the binding failed. get_varroa_role_binding gives the reason in status.federation."},

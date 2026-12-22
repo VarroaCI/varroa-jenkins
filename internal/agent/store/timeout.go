@@ -165,6 +165,14 @@ func (t *timeoutStore) Events(ctx context.Context, id uuid.UUID, after, limit in
 	return v0, classify(ctx, err)
 }
 
+// ErrorCodes bounds the inner call with the per-call deadline.
+func (t *timeoutStore) ErrorCodes(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]agent.ErrorCode, error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)
+	defer cancel()
+	v0, err := t.inner.ErrorCodes(ctx, ids)
+	return v0, classify(ctx, err)
+}
+
 // CreateApprovals bounds the inner call with the per-call deadline.
 func (t *timeoutStore) CreateApprovals(ctx context.Context, sessionID uuid.UUID, owner string, approvals []agent.Approval, events []agent.EventInput) ([]agent.Approval, []agent.Event, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)
@@ -242,5 +250,13 @@ func (t *timeoutStore) PutTenantAgentUnattended(ctx context.Context, key string,
 	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)
 	defer cancel()
 	err := t.inner.PutTenantAgentUnattended(ctx, key, grant, by)
+	return classify(ctx, err)
+}
+
+// PutAgentTaskUnattended bounds the inner call with the per-call deadline.
+func (t *timeoutStore) PutAgentTaskUnattended(ctx context.Context, key string, grant *agent.TaskGrant, by string) error {
+	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)
+	defer cancel()
+	err := t.inner.PutAgentTaskUnattended(ctx, key, grant, by)
 	return classify(ctx, err)
 }

@@ -177,8 +177,7 @@ spec:
               value: /etc/varroa/tenant-agent-key/key
 {{- end }}
 {{- if .Values.agentTasks.enabled }}
-            - name: VARROA_AGENT_TASKS
-              value: "1"
+            {{- include "varroa.agentTasks.env" . | nindent 12 }}
 {{- end }}
 {{- if .Values.recordStore.enabled }}
             - name: VARROA_ACTIVITY_ACK

@@ -19,6 +19,23 @@
           "type": "string"
         }
       },
+      "components_parameters_agentTask": {
+        "description": "AgentTask name.",
+        "in": "path",
+        "name": "task",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      },
+      "components_parameters_agentTaskNamespace": {
+        "description": "A namespace of the Tenant. It selects one task when two namespaces hold the name.",
+        "in": "query",
+        "name": "namespace",
+        "schema": {
+          "type": "string"
+        }
+      },
       "components_parameters_artifactPath": {
         "description": "Multi-segment artifact path, exactly as run_artifacts.path stored it.\n",
         "in": "path",
@@ -7084,6 +7101,532 @@
           "type": "object"
         },
         "description": "Resource-to-verb-to-allowed capability map.",
+        "type": "object"
+      },
+      "components_schemas_AgentTask": {
+        "properties": {
+          "acceptance": {
+            "description": "The acceptance of the task now. The reason is empty for an accepted task.",
+            "properties": {
+              "accepted": {
+                "type": "boolean"
+              },
+              "message": {
+                "type": "string"
+              },
+              "reason": {
+                "enum": [
+                  "",
+                  "TenantDeleted",
+                  "NamespaceNotOwned",
+                  "NameConflict",
+                  "OverLimit"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "accepted",
+              "reason",
+              "message"
+            ],
+            "type": "object"
+          },
+          "name": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "principal": {
+            "description": "The subject that a run acts as.",
+            "type": "string"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/components_schemas_AgentTaskSpec"
+          },
+          "specHash": {
+            "description": "The hash that a grant of unattended writes names. It covers the task fields and the present Tenant object.",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/components_schemas_AgentTaskStatus"
+          },
+          "tenant": {
+            "type": "string"
+          },
+          "unattended": {
+            "description": "The requested unattended writes and the ones that have effect.",
+            "properties": {
+              "granted": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "reason": {
+                "enum": [
+                  "NotRequested",
+                  "NotGranted",
+                  "SpecChanged",
+                  "PartiallyGranted",
+                  "Granted"
+                ],
+                "type": "string"
+              },
+              "requested": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "requested",
+              "granted",
+              "reason"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "namespace",
+          "name",
+          "tenant",
+          "principal",
+          "spec",
+          "status",
+          "specHash",
+          "acceptance",
+          "unattended"
+        ],
+        "type": "object"
+      },
+      "components_schemas_AgentTaskList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/components_schemas_AgentTask"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "components_schemas_AgentTaskRun": {
+        "description": "One run of an agent task. A skipped start is a run in the state skipped.",
+        "properties": {
+          "endedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "errorCode": {
+            "description": "The code of the last error event of the run.",
+            "nullable": true,
+            "type": "string"
+          },
+          "exitCode": {
+            "description": "The exit code of the command.",
+            "nullable": true,
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "reportedAt": {
+            "description": "The time of the last report of the sandbox.",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "skipReason": {
+            "nullable": true,
+            "type": "string"
+          },
+          "startedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "waiting_approval",
+              "completed",
+              "failed",
+              "cancelled",
+              "skipped",
+              "expired"
+            ],
+            "type": "string"
+          },
+          "trigger": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "trigger",
+          "state",
+          "skipReason",
+          "errorCode",
+          "exitCode",
+          "startedAt",
+          "reportedAt",
+          "endedAt"
+        ],
+        "type": "object"
+      },
+      "components_schemas_AgentTaskRunList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/components_schemas_AgentTaskRun"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
+      "components_schemas_AgentTaskSpec": {
+        "description": "The desired state of one AgentTask.",
+        "properties": {
+          "command": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "dataSharing": {
+            "enum": [
+              "none",
+              "metadata",
+              "logs"
+            ],
+            "type": "string"
+          },
+          "enabled": {
+            "description": "Absent means enabled.",
+            "type": "boolean"
+          },
+          "env": {
+            "items": {
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "goal": {
+            "type": "string"
+          },
+          "image": {
+            "description": "The container image of a run. It names a digest.",
+            "type": "string"
+          },
+          "limits": {
+            "properties": {
+              "concurrency": {
+                "format": "int32",
+                "type": "integer"
+              },
+              "concurrencyPolicy": {
+                "enum": [
+                  "Skip",
+                  "Replace"
+                ],
+                "type": "string"
+              },
+              "cpu": {
+                "type": "string"
+              },
+              "memory": {
+                "type": "string"
+              },
+              "runsPerDay": {
+                "format": "int32",
+                "type": "integer"
+              },
+              "timeout": {
+                "description": "A Go duration, such as 30m0s.",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "model": {
+            "type": "string"
+          },
+          "outputs": {
+            "properties": {
+              "issues": {
+                "properties": {
+                  "forge": {
+                    "type": "string"
+                  },
+                  "labels": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "repo": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "repo",
+                  "forge"
+                ],
+                "type": "object"
+              },
+              "notes": {
+                "type": "boolean"
+              },
+              "pullRequest": {
+                "properties": {
+                  "base": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "review": {
+                "type": "boolean"
+              },
+              "webhook": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "reach": {
+            "items": {
+              "properties": {
+                "allowForks": {
+                  "type": "boolean"
+                },
+                "credential": {
+                  "description": "The Secret key and the header that carries it. It never holds the value.",
+                  "properties": {
+                    "header": {
+                      "type": "string"
+                    },
+                    "prefix": {
+                      "type": "string"
+                    },
+                    "secretRef": {
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "key"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "secretRef"
+                  ],
+                  "type": "object"
+                },
+                "env": {
+                  "type": "string"
+                },
+                "host": {
+                  "type": "string"
+                },
+                "passthrough": {
+                  "type": "boolean"
+                },
+                "port": {
+                  "format": "int32",
+                  "type": "integer"
+                },
+                "scheme": {
+                  "enum": [
+                    "https",
+                    "http"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "host"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "tenantRef": {
+            "properties": {
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "triggers": {
+            "items": {
+              "properties": {
+                "debounce": {
+                  "description": "A Go duration, such as 10m.",
+                  "type": "string"
+                },
+                "events": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "repository": {
+                  "type": "string"
+                },
+                "schedule": {
+                  "type": "string"
+                },
+                "timeZone": {
+                  "type": "string"
+                },
+                "type": {
+                  "enum": [
+                    "manual",
+                    "cron",
+                    "webhook",
+                    "forge",
+                    "platform"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "unattended": {
+            "items": {
+              "enum": [
+                "pull_request",
+                "run_pipeline",
+                "restart_run",
+                "scan_multibranch"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "workspace": {
+            "properties": {
+              "ref": {
+                "type": "string"
+              },
+              "repository": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "repository"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "tenantRef",
+          "image",
+          "command",
+          "outputs"
+        ],
+        "type": "object"
+      },
+      "components_schemas_AgentTaskStatus": {
+        "description": "The status that the agent runner writes.",
+        "properties": {
+          "boundTenant": {
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "uid": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "uid"
+            ],
+            "type": "object"
+          },
+          "conditions": {
+            "items": {
+              "$ref": "#/components/schemas/components_schemas_Condition"
+            },
+            "type": "array"
+          },
+          "lastRun": {
+            "properties": {
+              "at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              },
+              "trigger": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "trigger",
+              "state",
+              "at"
+            ],
+            "type": "object"
+          },
+          "nextFire": {
+            "description": "The next fire time of the cron triggers.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "observedGeneration": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
         "type": "object"
       },
       "components_schemas_AssistantConfig": {
@@ -14163,6 +14706,44 @@
           "TenantAgents"
         ]
       }
+    },
+    "/api/v1/agents/tasks": {
+      "get": {
+        "description": "The cluster-wide view for the review of unattended writes. It needs agentsessions:read. Answers 404 when the feature agentTasks is off.\n",
+        "operationId": "listAllAgentTasks",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/components_schemas_AgentTaskList"
+                }
+              }
+            },
+            "description": "Each task."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_ServiceUnavailable"
+          }
+        },
+        "summary": "Lists each agent task of each Tenant with its grant state.",
+        "tags": [
+          "AgentTasks"
+        ]
+      },
+      "x-varroa-feature": "agentTasks"
     },
     "/api/v1/agents/{namespace}/{name}/unattended": {
       "put": {
@@ -23348,6 +23929,166 @@
         "x-sse": true
       }
     },
+    "/api/v1/pipelines/{tenant}/tasks": {
+      "get": {
+        "description": "Answers each AgentTask of the Tenant in a namespace of the Tenant, in the order of namespace and name. A task that is not accepted is in the list with its reason. Answers 404 when the feature agentTasks is off, or when the caller may not read the Tenant.\n",
+        "operationId": "listAgentTasks",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/components_parameters_tenant"
+          },
+          {
+            "$ref": "#/components/parameters/components_parameters_agentTaskNamespace"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/components_schemas_AgentTaskList"
+                }
+              }
+            },
+            "description": "The tasks of the Tenant."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_ServiceUnavailable"
+          }
+        },
+        "summary": "Lists the agent tasks of a pipelines tenant.",
+        "tags": [
+          "AgentTasks"
+        ]
+      },
+      "x-varroa-feature": "agentTasks"
+    },
+    "/api/v1/pipelines/{tenant}/tasks/{task}": {
+      "get": {
+        "description": "Answers one AgentTask, accepted or not. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.\n",
+        "operationId": "getAgentTask",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/components_parameters_tenant"
+          },
+          {
+            "$ref": "#/components/parameters/components_parameters_agentTask"
+          },
+          {
+            "$ref": "#/components/parameters/components_parameters_agentTaskNamespace"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/components_schemas_AgentTask"
+                }
+              }
+            },
+            "description": "The task."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_ServiceUnavailable"
+          }
+        },
+        "summary": "Returns one agent task of a pipelines tenant.",
+        "tags": [
+          "AgentTasks"
+        ]
+      },
+      "x-varroa-feature": "agentTasks"
+    },
+    "/api/v1/pipelines/{tenant}/tasks/{task}/runs": {
+      "get": {
+        "description": "Pages the runs of one task. A skipped start is a run with a skipReason. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.\n",
+        "operationId": "listAgentTaskRuns",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/components_parameters_tenant"
+          },
+          {
+            "$ref": "#/components/parameters/components_parameters_agentTask"
+          },
+          {
+            "$ref": "#/components/parameters/components_parameters_agentTaskNamespace"
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/components_schemas_AgentTaskRunList"
+                }
+              }
+            },
+            "description": "One page of runs."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_ServiceUnavailable"
+          }
+        },
+        "summary": "Lists the runs of an agent task, newest first.",
+        "tags": [
+          "AgentTasks"
+        ]
+      },
+      "x-varroa-feature": "agentTasks"
+    },
     "/api/v1/rolebindings": {
       "get": {
         "operationId": "listVarroaRoleBindings",
@@ -26363,6 +27104,10 @@
     {
       "description": "The Tenant agent of a pipelines tenant, its sessions, capabilities, and unattended grants.",
       "name": "TenantAgents"
+    },
+    {
+      "description": "The agent tasks of a pipelines tenant and their runs.",
+      "name": "AgentTasks"
     },
     {
       "description": "Identity settings and built-in roles (admin).",

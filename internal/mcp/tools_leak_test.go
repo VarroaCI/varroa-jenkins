@@ -76,6 +76,7 @@ func adminDeps() *api.Dependencies {
 		Client:     &stubClient{},
 		Authorizer: adminTestAuthorizer(),
 		Store:      store,
+		AgentTasks: true,
 	}
 }
 

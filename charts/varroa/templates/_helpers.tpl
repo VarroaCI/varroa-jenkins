@@ -444,3 +444,23 @@ imagePullSecrets:
 {{- end }}
 {{- end }}
 {{- end -}}
+
+{{/*
+Environment of the agent task rules. The BFF, the agent runner, and the
+operator apply one rule set, so each gets the same values. A Helm integer can
+be a float, so the limit goes through int64.
+*/}}
+{{- define "varroa.agentTasks.env" -}}
+- name: VARROA_AGENT_TASKS
+  value: "1"
+- name: VARROA_AGENT_TASKS_MAX_PER_TENANT
+  value: {{ .Values.agentTasks.maxTasksPerTenant | int64 | quote }}
+- name: VARROA_AGENT_TASKS_MAX_TIMEOUT
+  value: {{ .Values.agentTasks.maxTimeout | quote }}
+- name: VARROA_AGENT_TASKS_MAX_CPU
+  value: {{ .Values.agentTasks.limits.cpu | quote }}
+- name: VARROA_AGENT_TASKS_MAX_MEMORY
+  value: {{ .Values.agentTasks.limits.memory | quote }}
+- name: VARROA_AGENT_TASKS_ALLOWED_INTERNAL_HOSTS
+  value: {{ join "," .Values.agentTasks.reach.allowedInternalHosts | quote }}
+{{- end -}}

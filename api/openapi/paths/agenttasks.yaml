@@ -1,0 +1,139 @@
+# agenttasks: the agent tasks of a pipelines tenant, the runs of a task, and the
+# cluster-wide list. The routes under /pipelines need the tenant read check, and
+# /agents/tasks needs agentsessions:read. The routes exist only while the
+# feature agentTasks is on.
+
+/api/v1/pipelines/{tenant}/tasks:
+  x-varroa-feature: agentTasks
+  get:
+    operationId: listAgentTasks
+    tags: [AgentTasks]
+    summary: Lists the agent tasks of a pipelines tenant.
+    description: >
+      Answers each AgentTask of the Tenant in a namespace of the Tenant, in the
+      order of namespace and name. A task that is not accepted is in the list
+      with its reason. Answers 404 when the feature agentTasks is off, or when the caller may not read the Tenant.
+    parameters:
+      - $ref: '../components/parameters.yaml#/tenant'
+      - $ref: '../components/parameters.yaml#/agentTaskNamespace'
+    responses:
+      "200":
+        description: The tasks of the Tenant.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/AgentTaskList'
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'
+
+/api/v1/pipelines/{tenant}/tasks/{task}:
+  x-varroa-feature: agentTasks
+  get:
+    operationId: getAgentTask
+    tags: [AgentTasks]
+    summary: Returns one agent task of a pipelines tenant.
+    description: >
+      Answers one AgentTask, accepted or not. Answers 409 when two namespaces of
+      the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no
+      task matches, or when the caller may not read the Tenant.
+    parameters:
+      - $ref: '../components/parameters.yaml#/tenant'
+      - $ref: '../components/parameters.yaml#/agentTask'
+      - $ref: '../components/parameters.yaml#/agentTaskNamespace'
+    responses:
+      "200":
+        description: The task.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/AgentTask'
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "409":
+        $ref: '../components/responses.yaml#/Conflict'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'
+
+/api/v1/pipelines/{tenant}/tasks/{task}/runs:
+  x-varroa-feature: agentTasks
+  get:
+    operationId: listAgentTaskRuns
+    tags: [AgentTasks]
+    summary: Lists the runs of an agent task, newest first.
+    description: >
+      Pages the runs of one task. A skipped start is a run with a skipReason.
+      Answers 409 when two namespaces of the Tenant hold the name and the query
+      names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may
+      not read the Tenant.
+    parameters:
+      - $ref: '../components/parameters.yaml#/tenant'
+      - $ref: '../components/parameters.yaml#/agentTask'
+      - $ref: '../components/parameters.yaml#/agentTaskNamespace'
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+    responses:
+      "200":
+        description: One page of runs.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/AgentTaskRunList'
+      "400":
+        $ref: '../components/responses.yaml#/BadRequest'
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "409":
+        $ref: '../components/responses.yaml#/Conflict'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'
+
+/api/v1/agents/tasks:
+  x-varroa-feature: agentTasks
+  get:
+    operationId: listAllAgentTasks
+    tags: [AgentTasks]
+    summary: Lists each agent task of each Tenant with its grant state.
+    description: >
+      The cluster-wide view for the review of unattended writes. It needs
+      agentsessions:read. Answers 404 when the feature agentTasks is off.
+    responses:
+      "200":
+        description: Each task.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/AgentTaskList'
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "403":
+        $ref: '../components/responses.yaml#/Forbidden'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'

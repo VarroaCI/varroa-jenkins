@@ -201,27 +201,31 @@ func writeAssistantError(s *Server, w http.ResponseWriter, status int, code, msg
 	s.writeJSONErrorStatus(w, status, msg, map[string]any{"code": code})
 }
 
-// assistantStoreError answers a store error. A missing row is 404, an expired
+// assistantStoreError writes the answer of a store error.
+func (s *Server) assistantStoreError(w http.ResponseWriter, err error) {
+	s.writeServiceError(w, s.assistantStoreFault(err))
+}
+
+// assistantStoreFault maps a store error. A missing row is 404, an expired
 // approval is 409 approval_expired, a state conflict is 409 assistant_busy,
 // an old schema is 503 assistant_disabled, a database that does not answer is
 // 503 record_store_unreachable, and anything else is 500. The schema case
 // comes first, so an old schema never reads as an outage.
-func (s *Server) assistantStoreError(w http.ResponseWriter, err error) {
+func (s *Server) assistantStoreFault(err error) *ServiceError {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		s.writeJSONError(w, http.StatusNotFound, "not found")
+		return &ServiceError{Status: http.StatusNotFound, Message: "not found"}
 	case errors.Is(err, store.ErrExpired):
-		writeAssistantError(s, w, http.StatusConflict, assistantErrApprovalExpired, "the approval expired")
+		return &ServiceError{Status: http.StatusConflict, Code: assistantErrApprovalExpired, Message: "the approval expired"}
 	case errors.Is(err, store.ErrConflict):
-		writeAssistantError(s, w, http.StatusConflict, assistantErrBusy, "the session changed; reload and try again")
+		return &ServiceError{Status: http.StatusConflict, Code: assistantErrBusy, Message: "the session changed; reload and try again"}
 	case errors.Is(err, recordstore.ErrSchemaTooOld), errors.Is(err, store.ErrSchemaTooOld):
-		writeAssistantError(s, w, http.StatusServiceUnavailable, assistantErrDisabled, "the record store schema is too old for the assistant")
+		return &ServiceError{Status: http.StatusServiceUnavailable, Code: assistantErrDisabled, Message: "the record store schema is too old for the assistant"}
 	case errors.Is(err, store.ErrUnavailable), errors.Is(err, recordstore.ErrUnavailable), pgdial.IsUnreachable(err):
-		writeAssistantError(s, w, http.StatusServiceUnavailable, codeRecordStoreUnreachable, "record store unreachable")
-	default:
-		s.deps.Logger.Error("assistant store", "error", err)
-		s.writeJSONError(w, http.StatusInternalServerError, "assistant store failed")
+		return &ServiceError{Status: http.StatusServiceUnavailable, Code: codeRecordStoreUnreachable, Message: "record store unreachable"}
 	}
+	s.deps.Logger.Error("assistant store", "error", err)
+	return &ServiceError{Status: http.StatusInternalServerError, Message: "assistant store failed"}
 }
 
 // assistantSessionJSON is the session shape of the API.

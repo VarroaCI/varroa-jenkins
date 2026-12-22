@@ -127,6 +127,8 @@ var expectedToolKinds = map[string]toolKind{
 	"get_run":                kindRead,
 	"get_run_log":            kindRead,
 	"list_job_branches":      kindRead,
+	"list_agent_tasks":       kindRead,
+	"get_agent_task":         kindRead,
 	"get_job_health":         kindRead,
 	"list_fleet_locks":       kindRead,
 	"release_fleet_lock":     kindDelete,
@@ -163,9 +165,12 @@ type listedTool struct {
 	OutputSchema json.RawMessage `json:"outputSchema"`
 }
 
+// liveTools lists the tools with each opt-in feature on.
 func liveTools(t *testing.T) []listedTool {
 	t.Helper()
-	handler := NewHandler(newTestDeps())
+	deps := newTestDeps()
+	deps.AgentTasks = true
+	handler := NewHandler(deps)
 	resp := mcpRequest(t, handler, "tools/list", map[string]interface{}{}, nil)
 	b, err := json.Marshal(resp.Result)
 	if err != nil {

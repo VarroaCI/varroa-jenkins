@@ -4,6 +4,7 @@ import (
 	"context"
 	"reflect"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -162,6 +163,56 @@ func TestTicker_NonLeaderWritesNothing(t *testing.T) {
 	_ = RunElected(ctx, kube, "team-a", "me", tk, nil)
 	if got := out.count(); got != 0 {
 		t.Fatalf("a non-leader wrote %d statuses", got)
+	}
+}
+
+// TestRunElectedExtras proves that an extra function starts when the replica
+// leads, that its context ends with the lead context, that RunElected waits for
+// it, and that it never starts on a replica that does not lead.
+func TestRunElectedExtras(t *testing.T) {
+	now := testNow
+	newTicker := func() *Ticker { return baseTicker(baseSource(), &fakeRelay{}, &fakeWriter{}, &now) }
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	started := make(chan struct{}, 2)
+	var ended atomic.Int32
+	extra := func(lead context.Context) {
+		started <- struct{}{}
+		<-lead.Done()
+		time.Sleep(50 * time.Millisecond)
+		ended.Add(1)
+	}
+	kube := fake.NewSimpleClientset()
+	done := make(chan error, 1)
+	go func() { done <- RunElected(ctx, kube, "ns-a", "me", newTicker(), nil, extra, extra) }()
+	for range 2 {
+		select {
+		case <-started:
+		case <-time.After(10 * time.Second):
+			t.Fatal("an extra function did not start")
+		}
+	}
+	if n := ended.Load(); n != 0 {
+		t.Fatalf("%d extra functions ended while the replica leads", n)
+	}
+
+	// The Lease of the first replica is fresh, so the second one never leads.
+	other, stop := context.WithTimeout(context.Background(), time.Second)
+	defer stop()
+	_ = RunElected(other, kube, "ns-a", "other", newTicker(), nil, func(context.Context) { t.Error("an extra function ran on a replica that does not lead") })
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("RunElected did not return")
+	}
+	if n := ended.Load(); n != 2 {
+		t.Errorf("ended = %d when RunElected returned, want 2", n)
 	}
 }
 

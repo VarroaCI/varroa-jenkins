@@ -41,11 +41,13 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	taskaccept "github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	"github.com/varroaci/varroa-jenkins/internal/bundle"
 	"github.com/varroaci/varroa-jenkins/internal/bus"
 	"github.com/varroaci/varroa-jenkins/internal/controller"
+	"github.com/varroaci/varroa-jenkins/internal/controller/agenttasks"
 	"github.com/varroaci/varroa-jenkins/internal/controller/cells"
 	"github.com/varroaci/varroa-jenkins/internal/controller/forgeops"
 	"github.com/varroaci/varroa-jenkins/internal/controller/runners"
@@ -85,6 +87,7 @@ func main() {
 	oidcGroupClaim := flag.String("oidc-group-claim", envDefault("VARROA_OIDC_GROUP_CLAIM", "groups"), "comma-separated JWT claims for kind:Group bindings inside Jenkins")
 	defaultRead := flag.Bool("default-read", false, "Allow any authenticated user to read controllers without explicit binding")
 	tenantAgents := flag.Bool("tenant-agents", envBool("VARROA_TENANT_AGENTS", false), "Reconcile Tenant agent role bindings (core install only)")
+	agentTasks := flag.Bool("agent-tasks", envBool("VARROA_AGENT_TASKS", false), "Reconcile agent task role bindings (core install only)")
 	assistantConfig := flag.Bool("assistant", envBool("VARROA_ASSISTANT", false), "Serve the AssistantConfig write route and reconcile its keys and egress (core install only)")
 	logLevel := flag.String("log-level", "info", "Log level: debug, info, warn, error")
 	logFormat := flag.String("log-format", "text", "Log format: text, json")
@@ -1240,6 +1243,32 @@ func main() {
 			logger: logger,
 		}); err != nil {
 			logger.Error("failed to add tenantagent runnable", "error", err)
+			os.Exit(1)
+		}
+	}
+
+	// 3e. Agent task bindings (60s, immediate, leader-elected), behind
+	// --agent-tasks. The bindings grant the principal of each accepted AgentTask
+	// its developer role on its Tenant.
+	if *agentTasks {
+		maxPerTenant, err := taskaccept.MaxPerTenantFromEnv()
+		if err != nil {
+			logger.Error("agent tasks", "error", err)
+			os.Exit(1)
+		}
+		agentTaskReconciler := &agenttasks.Reconciler{Backend: clientsetClient, MaxPerTenant: maxPerTenant, Logger: logger}
+		if err := mgr.Add(&tickerRunnable{
+			name:      "agenttask",
+			interval:  60 * time.Second,
+			immediate: true,
+			tick: func(ctx context.Context) {
+				if err := agentTaskReconciler.Tick(ctx); err != nil {
+					logger.Warn("agent task binding reconcile failed", "error", err)
+				}
+			},
+			logger: logger,
+		}); err != nil {
+			logger.Error("failed to add agenttask runnable", "error", err)
 			os.Exit(1)
 		}
 	}

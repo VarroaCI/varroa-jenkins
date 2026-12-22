@@ -66,6 +66,15 @@ func TestSummarizeVarroaRoleBinding_Owner(t *testing.T) {
 	if ta.Owner == nil || *ta.Owner != (varroaRoleBindingOwner{Kind: "TenantAgent", Namespace: "ns-a", Name: "agent-a"}) {
 		t.Errorf("TenantAgent owner = %+v", ta.Owner)
 	}
+	task := summarizeVarroaRoleBinding(&v1alpha1.VarroaRoleBinding{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:   v1alpha1.AgentTaskBindingName("ns-a", "review"),
+			Labels: map[string]string{v1alpha1.LabelAgentTask: "true", v1alpha1.LabelAgentTaskNamespace: "ns-a", v1alpha1.LabelAgentTaskName: "review"},
+		},
+	})
+	if task.Owner == nil || *task.Owner != (varroaRoleBindingOwner{Kind: "AgentTask", Namespace: "ns-a", Name: "review"}) {
+		t.Errorf("AgentTask owner = %+v", task.Owner)
+	}
 	bs := summarizeVarroaRoleBinding(&v1alpha1.VarroaRoleBinding{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        v1alpha1.BroodScheduleBindingName("ns-a", "nightly"),

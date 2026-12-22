@@ -37,7 +37,7 @@ type tenantAgentTenants struct {
 func (r tenantAgentTenants) Resolve(_ context.Context, _ *auth.Claims, tenant string) ([]TenantRef, error) {
 	refs, ok := r.refs[tenant]
 	if !ok {
-		return nil, &ServiceError{Status: http.StatusNotFound, Message: "not found"}
+		return nil, &ServiceError{Status: http.StatusNotFound, Message: "tenant not found"}
 	}
 	return refs, nil
 }

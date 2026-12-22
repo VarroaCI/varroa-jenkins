@@ -196,8 +196,12 @@ func run(logger *slog.Logger, busURL, caFile, passFile string, port int) error {
 		Cluster:   cfg.Cluster,
 		Now:       time.Now,
 	}
+	extra, err := startAgentTasks(ctx, dyn, st, logger)
+	if err != nil {
+		return err
+	}
 	go func() {
-		if err := status.RunElected(ctx, kube, releaseNS, cfg.PodName, ticker, changed); err != nil {
+		if err := status.RunElected(ctx, kube, releaseNS, cfg.PodName, ticker, changed, extra...); err != nil {
 			logger.Error("status election", "error", err.Error())
 		}
 	}()

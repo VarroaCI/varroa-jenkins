@@ -31,19 +31,22 @@ const AgentTaskUnattendedPullRequest = "pull_request"
 // Condition types of an AgentTask.
 const (
 	AgentTaskCondAccepted          = "Accepted"
+	AgentTaskCondSpecValid         = "SpecValid"
 	AgentTaskCondSandboxReady      = "SandboxReady"
 	AgentTaskCondReachResolved     = "ReachResolved"
 	AgentTaskCondUnattendedAllowed = "UnattendedAllowed"
 	AgentTaskCondPaused            = "Paused"
 )
 
-// Condition reasons of an AgentTask. The first four belong to Accepted, and
-// the others belong to UnattendedAllowed.
+// Condition reasons of an AgentTask. The first four belong to Accepted, the
+// next two belong to SpecValid, and the others belong to UnattendedAllowed.
 const (
 	AgentTaskReasonTenantDeleted     = "TenantDeleted"
 	AgentTaskReasonNamespaceNotOwned = "NamespaceNotOwned"
 	AgentTaskReasonNameConflict      = "NameConflict"
 	AgentTaskReasonOverLimit         = "OverLimit"
+	AgentTaskReasonValid             = "Valid"
+	AgentTaskReasonInvalid           = "Invalid"
 	AgentTaskReasonSpecChanged       = "SpecChanged"
 	AgentTaskReasonGranted           = "Granted"
 	AgentTaskReasonPartiallyGranted  = "PartiallyGranted"

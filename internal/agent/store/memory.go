@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"sort"
@@ -436,6 +437,26 @@ func (m *Memory) Events(_ context.Context, id uuid.UUID, after, limit int) ([]ag
 	return copyEvents(out), nil
 }
 
+// ErrorCodes returns the code of the last error event of each session.
+func (m *Memory) ErrorCodes(_ context.Context, ids []uuid.UUID) (map[uuid.UUID]agent.ErrorCode, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[uuid.UUID]agent.ErrorCode{}
+	for _, id := range ids {
+		for _, e := range m.events[id] {
+			if e.Type != agent.EventError {
+				continue
+			}
+			var p agent.ErrorPayload
+			if err := json.Unmarshal(e.Payload, &p); err != nil {
+				return nil, fmt.Errorf("decode error event: %w", err)
+			}
+			out[id] = p.Code
+		}
+	}
+	return out, nil
+}
+
 // CreateApprovals stores approval requests of a running session held by
 // owner, and appends events.
 func (m *Memory) CreateApprovals(_ context.Context, sessionID uuid.UUID, owner string, approvals []agent.Approval, events []agent.EventInput) ([]agent.Approval, []agent.Event, error) {
@@ -787,6 +808,27 @@ func (m *Memory) PutTenantAgentUnattended(_ context.Context, key string, grant *
 	return nil
 }
 
+// PutAgentTaskUnattended sets or removes one AgentTask's unattended grant on the
+// global scope.
+func (m *Memory) PutAgentTaskUnattended(_ context.Context, key string, grant *agent.TaskGrant, by string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st := m.settings[agent.ScopeGlobal]
+	if grant == nil {
+		delete(st.AgentTaskUnattended, key)
+	} else {
+		if st.AgentTaskUnattended == nil {
+			st.AgentTaskUnattended = map[string]agent.TaskGrant{}
+		}
+		g := *grant
+		g.Tools = append([]string(nil), grant.Tools...)
+		st.AgentTaskUnattended[key] = g
+	}
+	st.UpdatedAt = m.now()
+	st.UpdatedBy = by
+	return nil
+}
+
 // PutSettings applies a patch to one scope and returns the result.
 func (m *Memory) PutSettings(_ context.Context, scope string, p SettingsPatch, by string) (agent.Settings, error) {
 	m.mu.Lock()
@@ -835,6 +877,13 @@ func cloneSettings(s agent.Settings) agent.Settings {
 		for k, g := range s.TenantAgentUnattended {
 			g.Tools = append([]string(nil), g.Tools...)
 			out.TenantAgentUnattended[k] = g
+		}
+	}
+	if s.AgentTaskUnattended != nil {
+		out.AgentTaskUnattended = make(map[string]agent.TaskGrant, len(s.AgentTaskUnattended))
+		for k, g := range s.AgentTaskUnattended {
+			g.Tools = append([]string(nil), g.Tools...)
+			out.AgentTaskUnattended[k] = g
 		}
 	}
 	return out

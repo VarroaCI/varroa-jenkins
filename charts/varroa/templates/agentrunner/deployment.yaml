@@ -59,8 +59,9 @@ spec:
             - name: VARROA_TENANT_AGENT_KEY_FILE
               value: /etc/varroa/tenant-agent-key/key
 {{- if .Values.agentTasks.enabled }}
-            - name: VARROA_AGENT_TASKS
-              value: "1"
+            {{- include "varroa.agentTasks.env" $ | nindent 12 }}
+            - name: VARROA_DASHBOARD_URL
+              value: {{ .Values.auth.dashboardUrl | default "" | quote }}
 {{- end }}
             - name: POD_NAME
               valueFrom:

@@ -82,8 +82,9 @@ spec:
             - name: VARROA_CLAIM_GATE
               value: {{ .Values.recordStore.enabled | ternary "1" "0" | quote }}
 {{- if .Values.agentTasks.enabled }}
-            - name: VARROA_AGENT_TASKS
-              value: "1"
+            {{- include "varroa.agentTasks.env" . | nindent 12 }}
+            - name: VARROA_DASHBOARD_URL
+              value: {{ .Values.auth.dashboardUrl | default "" | quote }}
 {{- end }}
             - name: VARROA_WAKE_PORT
               value: {{ .Values.operator.wake.port | quote }}

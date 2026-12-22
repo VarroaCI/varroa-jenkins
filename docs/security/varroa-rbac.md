@@ -379,16 +379,17 @@ A binding with another name stays, also when it carries these labels. Do not giv
 
 ## Read a role binding that the operator writes
 
-The operator writes two kinds of VarroaRoleBinding. Do not edit them.
+The operator writes three kinds of VarroaRoleBinding. Do not edit them.
 
 | Owner | Binding name | Role | Scope |
 |---|---|---|---|
 | `TenantAgent` | `tenantagent-<hash>` | `developer` | The Tenant of the agent |
+| `AgentTask` | `agenttask-<hash>` | `developer` | The Tenant of the task |
 | `BroodSchedule` | `broodschedule-<hash>` | `operator` | The schedule namespace. In the operator namespace: `admin`, no scope. |
 
-The hash is the start of the SHA-256 of `<namespace>/<name>`. The labels `varroa.dev/tenant-agent-*` name a Tenant agent. The annotations `varroa.dev/broodschedule-*` name a schedule.
+The hash is the start of the SHA-256 of `<namespace>/<name>`. The labels `varroa.dev/tenant-agent-*` name a Tenant agent. The labels `varroa.dev/agent-task-*` name an agent task. The annotations `varroa.dev/broodschedule-*` name a schedule.
 
-The operator removes a Tenant agent binding when the agent is gone or not accepted. It removes only a binding whose name is the `tenantagent-<hash>` name of the agent that its labels name. A copy under another name stays, also when it carries these labels.
+The operator removes a Tenant agent binding when the agent is gone or not accepted. It removes only a binding whose name is the `tenantagent-<hash>` name of the agent that its labels name. A copy under another name stays, also when it carries these labels. The same rules apply to the binding of an [agent task](../agents/agent-tasks.md).
 
 The dashboard shows a `Tenant agent: <ns>/<name>` or `Brood schedule: <ns>/<name>` badge that links to the owner. The filter matches the binding name or the owner. The row action reads View, and the form is read-only. The operator replaces each change on its next pass. Delete stays.
 

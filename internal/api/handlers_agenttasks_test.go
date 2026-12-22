@@ -1,0 +1,372 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/getkin/kin-openapi/openapi3"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+
+	"github.com/varroaci/varroa-jenkins/api/openapi"
+	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/agent"
+	"github.com/varroaci/varroa-jenkins/internal/agent/store"
+	taskaccept "github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/grant"
+	"github.com/varroaci/varroa-jenkins/internal/auth"
+)
+
+type fakeAgentTaskSource struct {
+	in       taskaccept.Input
+	unsynced bool
+}
+
+func (f *fakeAgentTaskSource) Snapshot() taskaccept.Input { return f.in }
+func (f *fakeAgentTaskSource) Synced() bool               { return !f.unsynced }
+
+const reviewPrincipal = "agent:ns-a/team-a/tasks/review"
+
+func agentTaskObject(ns, name, tenant string, age int) v1alpha1.AgentTask {
+	return v1alpha1.AgentTask{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: ns, Name: name, UID: types.UID("uid-" + ns + "-" + name),
+			CreationTimestamp: metav1.NewTime(time.Unix(1700000000+int64(age), 0)),
+		},
+		Spec: v1alpha1.AgentTaskSpec{
+			TenantRef:  v1alpha1.AgentTaskTenantRef{Name: tenant},
+			Image:      "registry.example.com/agent@sha256:" + strings.Repeat("a", 64),
+			Command:    []string{"run"},
+			Unattended: []string{"pull_request", "run_pipeline"},
+			Triggers:   []v1alpha1.AgentTaskTrigger{{Type: "cron", Schedule: "0 1 * * *"}},
+			Limits:     &v1alpha1.AgentTaskLimits{Timeout: &metav1.Duration{Duration: time.Hour}},
+		},
+	}
+}
+
+// newAgentTaskFixture is the Tenant agent fixture with the feature on, two
+// Tenants, and a task of each acceptance result. The Tenant objects tenants
+// give the authorizer its run fence. Nil applies no fence.
+func newAgentTaskFixture(t *testing.T, tenants []*v1alpha1.Tenant) (*tenantAgentFixture, *fakeAgentTaskSource) {
+	t.Helper()
+	f := newTenantAgentFixtureWith(t, tenants)
+	object := func(name string, namespaces ...string) v1alpha1.Tenant {
+		return v1alpha1.Tenant{
+			ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID("tenant-uid-" + name)},
+			Spec:       v1alpha1.TenantSpec{Namespaces: namespaces, Pipelines: &v1alpha1.TenantPipelinesSpec{}},
+		}
+	}
+	review := agentTaskObject("ns-a", "review", "team-a", 0)
+	review.Status = v1alpha1.AgentTaskStatus{
+		Conditions: []metav1.Condition{{Type: "Accepted", Status: "True", Reason: "Accepted", LastTransitionTime: metav1.Unix(1700000000, 0)}},
+		LastRun:    &v1alpha1.AgentTaskLastRun{ID: "run-1", Trigger: "cron", State: "completed", At: metav1.Unix(1700000000, 0)},
+	}
+	source := &fakeAgentTaskSource{in: taskaccept.Input{
+		MaxPerTenant: 2,
+		Tenants:      []v1alpha1.Tenant{object("team-a", "ns-a", "ns-b"), object("team-m", "ns-m")},
+		Tasks: []v1alpha1.AgentTask{
+			agentTaskObject("ns-a", "third", "team-a", 3), agentTaskObject("ns-b", "triage", "team-a", 2),
+			agentTaskObject("ns-a", "triage", "team-a", 1), review,
+			agentTaskObject("ns-x", "foreign", "team-a", 0), agentTaskObject("ns-m", "member", "team-m", 0),
+		},
+	}}
+	f.deps.AgentTasks = true
+	f.deps.AgentTaskSource = source
+	f.deps.RecordStore = &fakeRecordReader{}
+	f.router = NewRouter(f.deps)
+	return f, source
+}
+
+// taskNames returns namespace/name and the acceptance reason of each item.
+func taskNames(t *testing.T, body []byte) []string {
+	t.Helper()
+	var got struct{ Items []AgentTaskView }
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatal(err)
+	}
+	out := make([]string, 0, len(got.Items))
+	for _, i := range got.Items {
+		out = append(out, i.Namespace+"/"+i.Name+" "+i.Acceptance.Reason)
+	}
+	return out
+}
+
+// TestAgentTaskRoutesFollowTheFeature proves that no route exists with the
+// feature off.
+func TestAgentTaskRoutesFollowTheFeature(t *testing.T) {
+	f, _ := newAgentTaskFixture(t, nil)
+	f.deps.AgentTasks = false
+	off := NewRouter(f.deps)
+	for _, path := range []string{"/pipelines/team-a/tasks", "/pipelines/team-a/tasks/review", "/pipelines/team-a/tasks/review/runs", "/agents/tasks"} {
+		claims := f.reader
+		if path == "/agents/tasks" {
+			claims = f.ops
+		}
+		if rec := f.do(t, claims, http.MethodGet, path, nil); rec.Code != http.StatusOK {
+			t.Errorf("%s with the feature on = %d: %s", path, rec.Code, rec.Body)
+		}
+		on := f.router
+		f.router = off
+		if rec := f.do(t, claims, http.MethodGet, path, nil); rec.Code != http.StatusNotFound {
+			t.Errorf("%s with the feature off = %d, want 404", path, rec.Code)
+		}
+		f.router = on
+	}
+}
+
+func TestListAgentTasks(t *testing.T) {
+	f, _ := newAgentTaskFixture(t, nil)
+	rec := f.do(t, f.reader, http.MethodGet, "/pipelines/team-a/tasks", nil)
+	want := []string{"ns-a/review ", "ns-a/third OverLimit", "ns-a/triage ", "ns-b/triage NameConflict"}
+	if got := taskNames(t, rec.Body.Bytes()); rec.Code != http.StatusOK || !slices.Equal(got, want) {
+		t.Fatalf("status = %d, tasks = %q, want %q", rec.Code, got, want)
+	}
+	first := decodeMap(t, rec)["items"].([]any)[0].(map[string]any)
+	status := first["status"].(map[string]any)
+	if first["principal"] != reviewPrincipal || len(status["conditions"].([]any)) != 1 || status["lastRun"].(map[string]any)["id"] != "run-1" {
+		t.Errorf("item = %v, want the principal, the conditions, and the last run", first)
+	}
+	rec = f.do(t, f.reader, http.MethodGet, "/pipelines/team-a/tasks?namespace=ns-b", nil)
+	if got := taskNames(t, rec.Body.Bytes()); !slices.Equal(got, []string{"ns-b/triage NameConflict"}) {
+		t.Errorf("tasks of ns-b = %q", got)
+	}
+}
+
+// TestAgentTaskRoutesRefusals proves that a caller with no grant gets the answer
+// of a Tenant that does not exist, and that each absent source answers 503.
+func TestAgentTaskRoutesRefusals(t *testing.T) {
+	f, source := newAgentTaskFixture(t, nil)
+	paths := []string{"/pipelines/%/tasks", "/pipelines/%/tasks/review", "/pipelines/%/tasks/review/runs"}
+	get := func(claims *auth.Claims, path, tenant string) (int, string) {
+		rec := f.do(t, claims, http.MethodGet, strings.Replace(path, "%", tenant, 1), nil)
+		return rec.Code, rec.Body.String()
+	}
+	for _, path := range paths {
+		code, body := get(f.stranger, path, "team-a")
+		if wantCode, wantBody := get(f.stranger, path, "absent"); code != http.StatusNotFound || code != wantCode || body != wantBody {
+			t.Errorf("%s = %d %s, want the answer of an absent tenant, %d %s", path, code, body, wantCode, wantBody)
+		}
+	}
+	for _, claims := range []*auth.Claims{f.reader, f.writer, f.stranger} {
+		if rec := f.do(t, claims, http.MethodGet, "/agents/tasks", nil); rec.Code != http.StatusForbidden {
+			t.Errorf("/agents/tasks for %s = %d, want 403", claims.Subject, rec.Code)
+		}
+	}
+	for name, broken := range map[string]func(){
+		"record store": func() { f.deps.RecordStore = nil },
+		"assistant":    func() { f.deps.Assistant = nil },
+		"cache":        func() { f.deps.AgentTaskSource = nil },
+		"cache sync":   func() { source.unsynced = true },
+	} {
+		saved := *f.deps
+		broken()
+		for _, path := range paths {
+			if code, body := get(f.reader, path, "team-a"); code != http.StatusServiceUnavailable {
+				t.Errorf("%s without the %s = %d %s, want 503", path, name, code, body)
+			}
+		}
+		*f.deps = saved
+		source.unsynced = false
+	}
+}
+
+func TestGetAgentTaskSelectsOne(t *testing.T) {
+	f, _ := newAgentTaskFixture(t, nil)
+	for _, tc := range []struct {
+		path string
+		want int
+		text string
+	}{
+		{"/pipelines/team-a/tasks/review", 200, `"accepted":true`},
+		{"/pipelines/team-a/tasks/third", 200, `"reason":"OverLimit"`},
+		{"/pipelines/team-a/tasks/triage", 409, "ns-a, ns-b"},
+		{"/pipelines/team-a/tasks/triage/runs", 409, "ns-a, ns-b"},
+		{"/pipelines/team-a/tasks/triage?namespace=ns-b", 200, `"reason":"NameConflict"`},
+		{"/pipelines/team-a/tasks/triage/runs?namespace=ns-b", 200, `"items":[]`},
+		{"/pipelines/team-a/tasks/review?namespace=ns-b", 404, "agent task not found"},
+		{"/pipelines/team-a/tasks/member", 404, "agent task not found"},
+		{"/pipelines/team-a/tasks/foreign", 404, "agent task not found"},
+		{"/pipelines/team-a/tasks/member/runs", 404, "agent task not found"},
+	} {
+		rec := f.do(t, f.reader, http.MethodGet, tc.path, nil)
+		if rec.Code != tc.want || !strings.Contains(rec.Body.String(), tc.text) {
+			t.Errorf("%s = %d %s, want %d with %q", tc.path, rec.Code, rec.Body, tc.want, tc.text)
+		}
+	}
+}
+
+// addTaskRun stores one run of principal.
+func addTaskRun(t *testing.T, f *tenantAgentFixture, kind agent.SessionKind, principal string, at time.Time, edit func(*agent.Session)) string {
+	t.Helper()
+	sess := agent.Session{
+		Kind: kind, Principal: principal, Tenant: "team-a", Cluster: "core", Trigger: "cron",
+		KeySource: agent.KeySourceTenant, DataSharing: agent.DataMetadata, State: agent.StateRunning, LeaseOwner: "a", StartedAt: at,
+	}
+	if edit != nil {
+		edit(&sess)
+	}
+	created, _, err := f.mem.CreateSession(context.Background(), sess, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return created.ID.String()
+}
+
+func TestListAgentTaskRuns(t *testing.T) {
+	f, _ := newAgentTaskFixture(t, nil)
+	at := time.Unix(1700000000, 0).UTC()
+	exit := 3
+	failed := addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, at, func(s *agent.Session) { s.ExitCode, s.ReportedAt = &exit, &at })
+	failure, err := agent.NewEvent(agent.EventError, agent.ErrorPayload{Code: agent.CodeExitNonzero, Message: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := f.mem.ListSessions(context.Background(), store.SessionQuery{Principal: reviewPrincipal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.mem.EndSession(context.Background(), page.Items[0].ID, store.EndInput{
+		From: []agent.SessionState{agent.StateRunning}, State: agent.StateFailed, Events: []agent.EventInput{failure},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	skipped := addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, at.Add(time.Minute), func(s *agent.Session) {
+		s.State, s.SkipReason, s.LeaseOwner, s.Trigger = agent.StateSkipped, agent.SkipConcurrency, "", "manual"
+	})
+	addTaskRun(t, f, agent.KindAgentTask, "agent:ns-a/team-a/tasks/other", at, nil)
+	addTaskRun(t, f, agent.KindTenantAgent, tenantAgentPrincipal, at, nil)
+
+	const path = "/pipelines/team-a/tasks/review/runs"
+	var first, second AgentTaskRunPage
+	decodeBody(t, f.do(t, f.reader, http.MethodGet, path+"?limit=1", nil), &first)
+	if len(first.Items) != 1 || first.NextCursor == "" {
+		t.Fatalf("first page = %+v, want one run and a cursor", first)
+	}
+	if r := first.Items[0]; r.ID != skipped || r.State != "skipped" || r.Trigger != "manual" || r.SkipReason == nil || *r.SkipReason != "concurrency" || r.ErrorCode != nil || r.ExitCode != nil {
+		t.Errorf("newest run = %+v, want the skipped run", r)
+	}
+	decodeBody(t, f.do(t, f.reader, http.MethodGet, path+"?limit=1&cursor="+first.NextCursor, nil), &second)
+	if len(second.Items) != 1 || second.NextCursor != "" {
+		t.Fatalf("second page = %+v, want the last run", second)
+	}
+	if r := second.Items[0]; r.ID != failed || r.State != "failed" || r.ErrorCode == nil || *r.ErrorCode != "exit_nonzero" || r.ExitCode == nil || *r.ExitCode != 3 || r.ReportedAt == nil || r.EndedAt == nil || r.SkipReason != nil {
+		t.Errorf("oldest run = %+v, want the failed run", r)
+	}
+	for _, q := range []string{"?limit=0", "?limit=201", "?limit=x", "?cursor=bad"} {
+		if rec := f.do(t, f.reader, http.MethodGet, path+q, nil); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s = %d, want 400", q, rec.Code)
+		}
+	}
+}
+
+// TestListAgentTaskRunsFence hides a run that is older than the Tenant object
+// from a caller with a tenant-scoped grant.
+func TestListAgentTaskRunsFence(t *testing.T) {
+	created := time.Unix(1700000000, 0)
+	f, _ := newAgentTaskFixture(t, []*v1alpha1.Tenant{{
+		ObjectMeta: metav1.ObjectMeta{Name: "team-a", CreationTimestamp: metav1.NewTime(created)},
+		Spec:       v1alpha1.TenantSpec{Namespaces: []string{"ns-a"}, Pipelines: &v1alpha1.TenantPipelinesSpec{}},
+	}})
+	old := addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, created.Add(-time.Hour), nil)
+	now := addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, created.Add(time.Hour), nil)
+	for _, tc := range []struct {
+		claims *auth.Claims
+		want   []string
+	}{{f.reader, []string{now}}, {f.auditor, []string{now, old}}} {
+		var page AgentTaskRunPage
+		decodeBody(t, f.do(t, tc.claims, http.MethodGet, "/pipelines/team-a/tasks/review/runs", nil), &page)
+		got := make([]string, 0, len(page.Items))
+		for _, r := range page.Items {
+			got = append(got, r.ID)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("runs for %s = %q, want %q", tc.claims.Subject, got, tc.want)
+		}
+	}
+}
+
+// TestListAllAgentTasks shows each task, also one in a namespace that its Tenant
+// does not own, with its request, its grant, and the hash that a grant names.
+func TestListAllAgentTasks(t *testing.T) {
+	f, source := newAgentTaskFixture(t, nil)
+	review := &source.in.Tasks[3]
+	hash := grant.Hash(&review.Spec, "tenant-uid-team-a")
+	if err := f.mem.PutAgentTaskUnattended(context.Background(), grant.Key(review), &agent.TaskGrant{
+		Tools: []string{"pull_request"}, UID: string(review.UID), Hash: hash,
+	}, "ops"); err != nil {
+		t.Fatal(err)
+	}
+	rec := f.do(t, f.ops, http.MethodGet, "/agents/tasks", nil)
+	want := []string{"ns-a/review ", "ns-a/third OverLimit", "ns-a/triage ", "ns-b/triage NameConflict", "ns-m/member ", "ns-x/foreign NamespaceNotOwned"}
+	if got := taskNames(t, rec.Body.Bytes()); rec.Code != http.StatusOK || !slices.Equal(got, want) {
+		t.Fatalf("status = %d, tasks = %q, want %q", rec.Code, got, want)
+	}
+	var got struct{ Items []AgentTaskView }
+	decodeBody(t, rec, &got)
+	u := got.Items[0].Unattended
+	if got.Items[0].SpecHash != hash || u.Reason != "PartiallyGranted" || !slices.Equal(u.Granted, []string{"pull_request"}) || len(u.Requested) != 2 {
+		t.Errorf("review = %+v with hash %s, want a partial grant", u, got.Items[0].SpecHash)
+	}
+	if u := got.Items[1].Unattended; u.Reason != "NotGranted" || u.Granted == nil || len(u.Granted) != 0 {
+		t.Errorf("third = %+v, want an empty grant list", u)
+	}
+}
+
+// TestAgentTaskGrantOfADeletedTenant covers a Tenant that is deleted and created
+// again under the same name: the task is accepted, and its grant has no effect.
+func TestAgentTaskGrantOfADeletedTenant(t *testing.T) {
+	f, source := newAgentTaskFixture(t, nil)
+	review := &source.in.Tasks[3]
+	old := grant.Hash(&review.Spec, source.in.Tenants[0].UID)
+	if err := f.mem.PutAgentTaskUnattended(context.Background(), grant.Key(review), &agent.TaskGrant{
+		Tools: []string{"pull_request", "run_pipeline"}, UID: string(review.UID), Hash: old,
+	}, "ops"); err != nil {
+		t.Fatal(err)
+	}
+	read := func() AgentTaskView {
+		t.Helper()
+		var v AgentTaskView
+		decodeBody(t, f.do(t, f.reader, http.MethodGet, "/pipelines/team-a/tasks/review", nil), &v)
+		return v
+	}
+	if v := read(); v.SpecHash != old || v.Unattended.Reason != "Granted" {
+		t.Fatalf("before: hash = %s, unattended = %+v", v.SpecHash, v.Unattended)
+	}
+	source.in.Tenants[0].UID = "tenant-uid-new"
+	if v := read(); !v.Acceptance.Accepted || v.SpecHash == old || v.Unattended.Reason != "SpecChanged" || len(v.Unattended.Granted) != 0 {
+		t.Errorf("after: accepted = %v, hash = %s, unattended = %+v", v.Acceptance.Accepted, v.SpecHash, v.Unattended)
+	}
+}
+
+// TestAgentTaskAnswersMatchTheContract checks the 200 bodies against the schemas.
+func TestAgentTaskAnswersMatchTheContract(t *testing.T) {
+	doc, err := (&openapi3.Loader{IsExternalRefsAllowed: false}).LoadFromData(openapi.SpecJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, _ := newAgentTaskFixture(t, nil)
+	addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, time.Now(), nil)
+	for path, schema := range map[string]string{
+		"/pipelines/team-a/tasks":             "AgentTaskList",
+		"/pipelines/team-a/tasks/review":      "AgentTask",
+		"/pipelines/team-a/tasks/review/runs": "AgentTaskRunList",
+	} {
+		var body any
+		decodeBody(t, f.do(t, f.reader, http.MethodGet, path, nil), &body)
+		ref := doc.Components.Schemas["components_schemas_"+schema]
+		if ref == nil {
+			t.Fatalf("no schema %s", schema)
+		}
+		if err := ref.Value.VisitJSON(body, openapi3.MultiErrors()); err != nil {
+			var se *openapi3.SchemaError
+			errors.As(err, &se)
+			t.Errorf("%s does not match %s: %v", path, schema, err)
+		}
+	}
+}

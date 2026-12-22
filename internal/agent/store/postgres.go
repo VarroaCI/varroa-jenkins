@@ -427,6 +427,31 @@ func (p *Postgres) AppendEvent(ctx context.Context, id uuid.UUID, g Guard, event
 	return out, err
 }
 
+// ErrorCodes returns the code of the last error event of each session.
+func (p *Postgres) ErrorCodes(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]agent.ErrorCode, error) {
+	if err := p.requireSchema(ctx); err != nil {
+		return nil, err
+	}
+	rows, err := p.pool.Query(ctx, `
+		SELECT DISTINCT ON (session_id) session_id, COALESCE(payload->>'code', '')
+		FROM varroa.agent_session_events
+		WHERE session_id = ANY($1) AND type = 'error' ORDER BY session_id, seq DESC`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("query error codes: %w", err)
+	}
+	defer rows.Close()
+	out := map[uuid.UUID]agent.ErrorCode{}
+	for rows.Next() {
+		var id uuid.UUID
+		var code string
+		if err := rows.Scan(&id, &code); err != nil {
+			return nil, fmt.Errorf("scan error code: %w", err)
+		}
+		out[id] = agent.ErrorCode(code)
+	}
+	return out, rows.Err()
+}
+
 // Events returns the events of a session after the sequence number.
 func (p *Postgres) Events(ctx context.Context, id uuid.UUID, after, limit int) ([]agent.Event, error) {
 	if err := p.requireSchema(ctx); err != nil {
