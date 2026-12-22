@@ -63,6 +63,7 @@ func TestMigrationsFSListsEveryFile(t *testing.T) {
 		"00050_runs_duplicate_unbuilt_log_final.sql":       false,
 		"00051_activity_tenant.sql":                        false,
 		"00052_tenant_placements_tenant_created_at.sql":    false,
+		"00053_agent_tasks.sql":                            false,
 	}
 	for _, entry := range entries {
 		if _, ok := want[entry.Name()]; !ok {

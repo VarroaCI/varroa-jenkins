@@ -43,6 +43,7 @@ func addKnownTypes(scheme *runtime.Scheme) error {
 		&Tenant{}, &TenantList{},
 		&Runner{}, &RunnerList{},
 		&TenantAgent{}, &TenantAgentList{},
+		&AgentTask{}, &AgentTaskList{},
 		&CellPool{}, &CellPoolList{},
 		&AssistantConfig{}, &AssistantConfigList{},
 		&BroodOperation{}, &BroodOperationList{},

@@ -164,6 +164,8 @@ paths:
     $ref: './paths/auth.yaml#/~1api~1v1~1me~1password'
   /api/v1/me/permissions:
     $ref: './paths/auth.yaml#/~1api~1v1~1me~1permissions'
+  /api/v1/features:
+    $ref: './paths/features.yaml#/~1api~1v1~1features'
   /api/v1/oauth/authorize:
     $ref: './paths/oauth.yaml#/~1api~1v1~1oauth~1authorize'
   /api/v1/oauth/authorize/{callback}:
@@ -476,6 +478,8 @@ components:
         long-lived vk_ API key. The server routes vk_-prefixed tokens
         to the API-key verifier and everything else to the JWT provider.
   schemas:
+    Features:
+      $ref: './components/schemas.yaml#/Features'
     AssistantError:
       $ref: './components/schemas.yaml#/AssistantError'
     AssistantSessionContext:

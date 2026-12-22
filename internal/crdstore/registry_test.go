@@ -373,6 +373,33 @@ func TestRegistryTenantAgent(t *testing.T) {
 	}
 }
 
+// TestRegistryAgentTask proves the AgentTask kind resolves as a namespaced
+// kind and clears its status fields on an apply.
+func TestRegistryAgentTask(t *testing.T) {
+	gvr, err := GVRFor[v1alpha1.AgentTask]()
+	if err != nil {
+		t.Fatalf("GVRFor[AgentTask]: %v", err)
+	}
+	if gvr.Group != "varroa.dev" || gvr.Version != "v1alpha1" || gvr.Resource != "agenttasks" {
+		t.Errorf("unexpected GVR: %+v", gvr)
+	}
+	info, err := gvrInfo[v1alpha1.AgentTask]()
+	if err != nil {
+		t.Fatalf("gvrInfo[AgentTask]: %v", err)
+	}
+	if !info.namespaced || info.kind != "AgentTask" {
+		t.Errorf("info = %+v, want the namespaced kind AgentTask", info)
+	}
+	for _, key := range []string{"lastRun", "nextFire"} {
+		if _, ok := clearStatusFields[gvr][key]; !ok {
+			t.Errorf("%s must be a cleared status field", key)
+		}
+	}
+	if _, ok := clearStatusFields[gvr]["boundTenant"]; ok {
+		t.Error("an apply must not clear boundTenant")
+	}
+}
+
 // TestRegistry_StatusSubresourceMatchesCRD pins each registry entry to its
 // CRD in charts/varroa/crds. The Fake reads statusSubresource to decide
 // whether .status is kept, so a drift here changes what the tests see.

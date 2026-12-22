@@ -4564,3 +4564,370 @@ func (in *AssistantConfigStatus) DeepCopyInto(out *AssistantConfigStatus) {
 		}
 	}
 }
+
+// DeepCopyInto copies the receiver into out. in must be non-nil.
+func (in *AgentTask) DeepCopyInto(out *AgentTask) {
+	*out = *in
+	out.TypeMeta = in.TypeMeta
+	in.ObjectMeta.DeepCopyInto(&out.ObjectMeta)
+	in.Spec.DeepCopyInto(&out.Spec)
+	in.Status.DeepCopyInto(&out.Status)
+}
+
+// DeepCopy creates a new AgentTask, copied from the receiver.
+func (in *AgentTask) DeepCopy() *AgentTask {
+	if in == nil {
+		return nil
+	}
+	out := new(AgentTask)
+	in.DeepCopyInto(out)
+	return out
+}
+
+// DeepCopyObject implements runtime.Object.
+func (in *AgentTask) DeepCopyObject() runtime.Object {
+	if c := in.DeepCopy(); c != nil {
+		return c
+	}
+	return nil
+}
+
+// DeepCopyInto copies the receiver into out. in must be non-nil.
+func (in *AgentTaskList) DeepCopyInto(out *AgentTaskList) {
+	*out = *in
+	out.TypeMeta = in.TypeMeta
+	in.ListMeta.DeepCopyInto(&out.ListMeta)
+	if in.Items != nil {
+		out.Items = make([]AgentTask, len(in.Items))
+		for i := range in.Items {
+			in.Items[i].DeepCopyInto(&out.Items[i])
+		}
+	}
+}
+
+// DeepCopy creates a new AgentTaskList, copied from the receiver.
+func (in *AgentTaskList) DeepCopy() *AgentTaskList {
+	if in == nil {
+		return nil
+	}
+	out := new(AgentTaskList)
+	in.DeepCopyInto(out)
+	return out
+}
+
+// DeepCopyObject implements runtime.Object.
+func (in *AgentTaskList) DeepCopyObject() runtime.Object {
+	if c := in.DeepCopy(); c != nil {
+		return c
+	}
+	return nil
+}
+
+// DeepCopyInto copies the receiver into out. in must be non-nil.
+func (in *AgentTaskSpec) DeepCopyInto(out *AgentTaskSpec) {
+	*out = *in
+	out.TenantRef = in.TenantRef
+	if in.Enabled != nil {
+		out.Enabled = new(bool)
+		*out.Enabled = *in.Enabled
+	}
+	if in.Command != nil {
+		out.Command = make([]string, len(in.Command))
+		copy(out.Command, in.Command)
+	}
+	if in.Env != nil {
+		out.Env = make([]AgentTaskEnv, len(in.Env))
+		copy(out.Env, in.Env)
+	}
+	if in.Triggers != nil {
+		out.Triggers = make([]AgentTaskTrigger, len(in.Triggers))
+		for i := range in.Triggers {
+			in.Triggers[i].DeepCopyInto(&out.Triggers[i])
+		}
+	}
+	if in.Workspace != nil {
+		out.Workspace = in.Workspace.DeepCopy()
+	}
+	if in.Reach != nil {
+		out.Reach = make([]AgentTaskReach, len(in.Reach))
+		for i := range in.Reach {
+			in.Reach[i].DeepCopyInto(&out.Reach[i])
+		}
+	}
+	in.Outputs.DeepCopyInto(&out.Outputs)
+	if in.Limits != nil {
+		out.Limits = in.Limits.DeepCopy()
+	}
+	if in.Unattended != nil {
+		out.Unattended = make([]string, len(in.Unattended))
+		copy(out.Unattended, in.Unattended)
+	}
+}
+
+// DeepCopy creates a new AgentTaskSpec, copied from the receiver.
+func (in *AgentTaskSpec) DeepCopy() *AgentTaskSpec {
+	if in == nil {
+		return nil
+	}
+	out := new(AgentTaskSpec)
+	in.DeepCopyInto(out)
+	return out
+}
+
+// DeepCopyInto copies the receiver into out. in must be non-nil.
+func (in *AgentTaskTenantRef) DeepCopyInto(out *AgentTaskTenantRef) {
+	*out = *in
+}
+
+// DeepCopy creates a new AgentTaskTenantRef, copied from the receiver.
+func (in *AgentTaskTenantRef) DeepCopy() *AgentTaskTenantRef {
+	if in == nil {
+		return nil
+	}
+	out := new(AgentTaskTenantRef)
+	in.DeepCopyInto(out)
+	return out
+}
+
+// DeepCopyInto copies the receiver into out. in must be non-nil.
+func (in *AgentTaskEnv) DeepCopyInto(out *AgentTaskEnv) {
+	*out = *in
+}
+
+// DeepCopy creates a new AgentTaskEnv, copied from the receiver.
+func (in *AgentTaskEnv) DeepCopy() *AgentTaskEnv {
+	if in == nil {
+		return nil
+	}
+	out := new(AgentTaskEnv)
+	in.DeepCopyInto(out)
+	return out
+}
+
+// DeepCopyInto copies the receiver into out. in must be non-nil.
+func (in *AgentTaskTrigger) DeepCopyInto(out *AgentTaskTrigger) {
+	*out = *in
+	if in.Events != nil {
+		out.Events = make([]string, len(in.Events))
+		copy(out.Events, in.Events)
+	}
+	if in.Debounce != nil {
+		out.Debounce = new(metav1.Duration)
+		*out.Debounce = *in.Debounce
+	}
+}
+
+// DeepCopy creates a new AgentTaskTrigger, copied from the receiver.
+func (in *AgentTaskTrigger) DeepCopy() *AgentTaskTrigger {
+	if in == nil {
+		return nil
+	}
+	out := new(AgentTaskTrigger)
+	in.DeepCopyInto(out)
+	return out
+}
+
+// DeepCopyInto copies the receiver into out. in must be non-nil.
+func (in *AgentTaskWorkspace) DeepCopyInto(out *AgentTaskWorkspace) {
+	*out = *in
+}
+
+// DeepCopy creates a new AgentTaskWorkspace, copied from the receiver.
+func (in *AgentTaskWorkspace) DeepCopy() *AgentTaskWorkspace {
+	if in == nil {
+		return nil
+	}
+	out := new(AgentTaskWorkspace)
+	in.DeepCopyInto(out)
+	return out
+}
+
+// DeepCopyInto copies the receiver into out. in must be non-nil.
+func (in *AgentTaskReach) DeepCopyInto(out *AgentTaskReach) {
+	*out = *in
+	if in.Credential != nil {
+		out.Credential = in.Credential.DeepCopy()
+	}
+}
+
+// DeepCopy creates a new AgentTaskReach, copied from the receiver.
+func (in *AgentTaskReach) DeepCopy() *AgentTaskReach {
+	if in == nil {
+		return nil
+	}
+	out := new(AgentTaskReach)
+	in.DeepCopyInto(out)
+	return out
+}
+
+// DeepCopyInto copies the receiver into out. in must be non-nil.
+func (in *AgentTaskReachCredential) DeepCopyInto(out *AgentTaskReachCredential) {
+	*out = *in
+	out.SecretRef = in.SecretRef
+	if in.Prefix != nil {
+		out.Prefix = new(string)
+		*out.Prefix = *in.Prefix
+	}
+}
+
+// DeepCopy creates a new AgentTaskReachCredential, copied from the receiver.
+func (in *AgentTaskReachCredential) DeepCopy() *AgentTaskReachCredential {
+	if in == nil {
+		return nil
+	}
+	out := new(AgentTaskReachCredential)
+	in.DeepCopyInto(out)
+	return out
+}
+
+// DeepCopyInto copies the receiver into out. in must be non-nil.
+func (in *AgentTaskSecretRef) DeepCopyInto(out *AgentTaskSecretRef) {
+	*out = *in
+}
+
+// DeepCopy creates a new AgentTaskSecretRef, copied from the receiver.
+func (in *AgentTaskSecretRef) DeepCopy() *AgentTaskSecretRef {
+	if in == nil {
+		return nil
+	}
+	out := new(AgentTaskSecretRef)
+	in.DeepCopyInto(out)
+	return out
+}
+
+// DeepCopyInto copies the receiver into out. in must be non-nil.
+func (in *AgentTaskOutputs) DeepCopyInto(out *AgentTaskOutputs) {
+	*out = *in
+	if in.Issues != nil {
+		out.Issues = in.Issues.DeepCopy()
+	}
+	if in.PullRequest != nil {
+		out.PullRequest = in.PullRequest.DeepCopy()
+	}
+}
+
+// DeepCopy creates a new AgentTaskOutputs, copied from the receiver.
+func (in *AgentTaskOutputs) DeepCopy() *AgentTaskOutputs {
+	if in == nil {
+		return nil
+	}
+	out := new(AgentTaskOutputs)
+	in.DeepCopyInto(out)
+	return out
+}
+
+// DeepCopyInto copies the receiver into out. in must be non-nil.
+func (in *AgentTaskIssues) DeepCopyInto(out *AgentTaskIssues) {
+	*out = *in
+	if in.Labels != nil {
+		out.Labels = make([]string, len(in.Labels))
+		copy(out.Labels, in.Labels)
+	}
+}
+
+// DeepCopy creates a new AgentTaskIssues, copied from the receiver.
+func (in *AgentTaskIssues) DeepCopy() *AgentTaskIssues {
+	if in == nil {
+		return nil
+	}
+	out := new(AgentTaskIssues)
+	in.DeepCopyInto(out)
+	return out
+}
+
+// DeepCopyInto copies the receiver into out. in must be non-nil.
+func (in *AgentTaskPullRequest) DeepCopyInto(out *AgentTaskPullRequest) {
+	*out = *in
+}
+
+// DeepCopy creates a new AgentTaskPullRequest, copied from the receiver.
+func (in *AgentTaskPullRequest) DeepCopy() *AgentTaskPullRequest {
+	if in == nil {
+		return nil
+	}
+	out := new(AgentTaskPullRequest)
+	in.DeepCopyInto(out)
+	return out
+}
+
+// DeepCopyInto copies the receiver into out. in must be non-nil.
+func (in *AgentTaskLimits) DeepCopyInto(out *AgentTaskLimits) {
+	*out = *in
+	if in.Timeout != nil {
+		out.Timeout = new(metav1.Duration)
+		*out.Timeout = *in.Timeout
+	}
+	out.CPU = in.CPU.DeepCopy()
+	out.Memory = in.Memory.DeepCopy()
+}
+
+// DeepCopy creates a new AgentTaskLimits, copied from the receiver.
+func (in *AgentTaskLimits) DeepCopy() *AgentTaskLimits {
+	if in == nil {
+		return nil
+	}
+	out := new(AgentTaskLimits)
+	in.DeepCopyInto(out)
+	return out
+}
+
+// DeepCopyInto copies the receiver into out. in must be non-nil.
+func (in *AgentTaskStatus) DeepCopyInto(out *AgentTaskStatus) {
+	*out = *in
+	if in.Conditions != nil {
+		out.Conditions = make([]metav1.Condition, len(in.Conditions))
+		for i := range in.Conditions {
+			in.Conditions[i].DeepCopyInto(&out.Conditions[i])
+		}
+	}
+	if in.LastRun != nil {
+		out.LastRun = in.LastRun.DeepCopy()
+	}
+	if in.NextFire != nil {
+		out.NextFire = in.NextFire.DeepCopy()
+	}
+	if in.BoundTenant != nil {
+		out.BoundTenant = in.BoundTenant.DeepCopy()
+	}
+}
+
+// DeepCopy creates a new AgentTaskStatus, copied from the receiver.
+func (in *AgentTaskStatus) DeepCopy() *AgentTaskStatus {
+	if in == nil {
+		return nil
+	}
+	out := new(AgentTaskStatus)
+	in.DeepCopyInto(out)
+	return out
+}
+
+// DeepCopyInto copies the receiver into out. in must be non-nil.
+func (in *AgentTaskLastRun) DeepCopyInto(out *AgentTaskLastRun) {
+	*out = *in
+	in.At.DeepCopyInto(&out.At)
+}
+
+// DeepCopy creates a new AgentTaskLastRun, copied from the receiver.
+func (in *AgentTaskLastRun) DeepCopy() *AgentTaskLastRun {
+	if in == nil {
+		return nil
+	}
+	out := new(AgentTaskLastRun)
+	in.DeepCopyInto(out)
+	return out
+}
+
+// DeepCopyInto copies the receiver into out. in must be non-nil.
+func (in *AgentTaskBoundTenant) DeepCopyInto(out *AgentTaskBoundTenant) {
+	*out = *in
+}
+
+// DeepCopy creates a new AgentTaskBoundTenant, copied from the receiver.
+func (in *AgentTaskBoundTenant) DeepCopy() *AgentTaskBoundTenant {
+	if in == nil {
+		return nil
+	}
+	out := new(AgentTaskBoundTenant)
+	in.DeepCopyInto(out)
+	return out
+}

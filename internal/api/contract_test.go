@@ -131,6 +131,7 @@ var routeManifest = []route{
 	{Method: "GET", Path: "/api/v1/activity"},
 	{Method: "GET", Path: "/api/v1/search"},
 	{Method: "GET", Path: "/api/v1/me/permissions"},
+	{Method: "GET", Path: "/api/v1/features"},
 	// Users sub-routes (dispatch-based)
 	{Method: "PUT", Path: "/api/v1/users/{name}"},
 	{Method: "DELETE", Path: "/api/v1/users/{name}"},

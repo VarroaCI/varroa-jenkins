@@ -31,6 +31,8 @@ func init() {
 		contractCase{Name: "updateMyPreferences-404", Method: "PUT", Path: "/api/v1/me/preferences", Claims: operatorClaims, Body: map[string]string{}, WantStatus: http.StatusNotFound},
 		contractCase{Name: "changeMyPassword-501", Method: "PUT", Path: "/api/v1/me/password", Claims: adminClaims, Body: map[string]string{"oldPassword": "x", "newPassword": "short"}, WantStatus: http.StatusNotImplemented},
 		contractCase{Name: "getMyPermissions", Method: "GET", Path: "/api/v1/me/permissions", Claims: adminClaims, WantStatus: http.StatusOK},
+		contractCase{Name: "getFeatures", Method: "GET", Path: "/api/v1/features", Claims: operatorClaims, WantStatus: http.StatusOK},
+		contractCase{Name: "getFeatures-401", Method: "GET", Path: "/api/v1/features", WantStatus: http.StatusUnauthorized},
 	)
 
 	// ── users (5 cases) ──────────────────────────────────────────────────

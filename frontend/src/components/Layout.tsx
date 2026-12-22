@@ -2,6 +2,7 @@ import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 import { AssistantProvider, useAssistant } from "./assistant/AssistantProvider";
 import { routeContext } from "./assistant/routeContext";
+import { FeaturesProvider } from "../context/FeaturesContext";
 
 const AssistantDrawer = lazy(() => import("./assistant/AssistantDrawer"));
 import { Sidebar } from "./Sidebar";
@@ -12,9 +13,11 @@ import styles from "./Layout.module.css";
 
 export default function Layout() {
   return (
-    <AssistantProvider>
-      <LayoutShell />
-    </AssistantProvider>
+    <FeaturesProvider>
+      <AssistantProvider>
+        <LayoutShell />
+      </AssistantProvider>
+    </FeaturesProvider>
   );
 }
 

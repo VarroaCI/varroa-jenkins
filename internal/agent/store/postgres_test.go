@@ -102,10 +102,10 @@ func TestSchemaGateRefusesSchema37UntilMigrated(t *testing.T) {
 // TestCheckSchemaVersion is pure: it checks the version gate only.
 func TestCheckSchemaVersion(t *testing.T) {
 	t.Parallel()
-	if err := checkSchemaVersion(37); !errors.Is(err, ErrSchemaTooOld) {
-		t.Fatalf("version 37 = %v, want ErrSchemaTooOld", err)
+	if err := checkSchemaVersion(MinSchemaVersion - 1); !errors.Is(err, ErrSchemaTooOld) {
+		t.Fatalf("version %d = %v, want ErrSchemaTooOld", MinSchemaVersion-1, err)
 	}
-	for _, v := range []int64{38, 39} {
+	for _, v := range []int64{MinSchemaVersion, MinSchemaVersion + 1} {
 		if err := checkSchemaVersion(v); err != nil {
 			t.Fatalf("version %d = %v, want nil", v, err)
 		}

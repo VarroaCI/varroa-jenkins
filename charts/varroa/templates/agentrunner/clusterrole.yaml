@@ -19,4 +19,13 @@ rules:
   - apiGroups: ["varroa.dev"]
     resources: ["assistantconfigs"]
     verbs: ["get", "list", "watch"]
+{{- if .Values.agentTasks.enabled }}
+  # The task status ticker writes only the AgentTask status.
+  - apiGroups: ["varroa.dev"]
+    resources: ["agenttasks"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["varroa.dev"]
+    resources: ["agenttasks/status"]
+    verbs: ["update", "patch"]
+{{- end }}
 {{- end }}

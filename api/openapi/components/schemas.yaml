@@ -9191,3 +9191,11 @@ AssistantProviderStatus:
     keySet:
       type: boolean
       description: True when the key Secret holds the key of the provider.
+Features:
+  type: object
+  required: [agentTasks]
+  description: One boolean for each opt-in feature.
+  properties:
+    agentTasks:
+      type: boolean
+      description: True when agent tasks are on (agentTasks.enabled of the chart).

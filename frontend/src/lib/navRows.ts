@@ -1,5 +1,6 @@
 import { Activity, Bot, Boxes, CircleUserRound, Clock3, Hexagon, LayoutDashboard, Network, PlugZap, Server, Shield, Waypoints, Workflow, type LucideIcon } from "lucide-react";
 import { canSeePipelines } from "../hooks/usePermissions";
+import type { Features } from "../types";
 import type { Permissions } from "../types/auth";
 import { canAdminArea, canAgentsRow, canCatalogArea, canCellsRow, canControllersRow } from "./navPermissions";
 
@@ -14,6 +15,8 @@ export interface NavRow {
   /** The row opens an area shell. The sidebar shows a chevron on it. */
   door?: boolean;
   gate?: NavGate;
+  /** The opt-in feature that owns the row. The row is absent while the feature is off. */
+  feature?: keyof Features;
   /** The phone tab bar carries the row, so the More sheet leaves it out. */
   tab?: boolean;
   /** The row shows the live controllers count. */
@@ -57,7 +60,8 @@ export const PROFILE_ROW: NavRow = { to: "/profile", label: "My profile", icon: 
 export const TAB_ROWS: readonly NavRow[] = NAV_GROUPS.flatMap((group) => group.rows.filter((row) => row.tab));
 
 /** navRowVisible is the only visibility check of a navigation row. */
-export function navRowVisible(row: NavRow, perms: Permissions | undefined): boolean {
+export function navRowVisible(row: NavRow, perms: Permissions | undefined, features: Features): boolean {
+  if (row.feature && !features[row.feature]) return false;
   switch (row.gate) {
     case undefined:
       return true;
@@ -85,8 +89,8 @@ export function navRowVisible(row: NavRow, perms: Permissions | undefined): bool
  * leaves out a group with no visible row, so no surface shows an empty group
  * label. A caller who holds the grant of one row alone still gets its group.
  */
-export function visibleNavGroups(groups: readonly NavRowGroup[], perms: Permissions | undefined): NavRowGroup[] {
+export function visibleNavGroups(groups: readonly NavRowGroup[], perms: Permissions | undefined, features: Features): NavRowGroup[] {
   return groups
-    .map((group) => ({ label: group.label, rows: group.rows.filter((row) => navRowVisible(row, perms)) }))
+    .map((group) => ({ label: group.label, rows: group.rows.filter((row) => navRowVisible(row, perms, features)) }))
     .filter((group) => group.rows.length > 0);
 }

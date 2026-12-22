@@ -1,0 +1,235 @@
+# CEL cases for charts/varroa/crds/varroa.dev_agenttasks.yaml.
+base:
+  apiVersion: varroa.dev/v1alpha1
+  kind: AgentTask
+  metadata:
+    name: review
+  spec:
+    tenantRef: {name: tenant-a}
+    image: registry.example.com/agent@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    command: [/agent]
+cases:
+  - name: name of 41 characters refused
+    rule: |-
+      self.metadata.name.size() <= 40
+    field: ""
+    new: {metadata: {name: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}}
+    want: reject
+  - name: name of 40 characters accepted
+    rule: |-
+      self.metadata.name.size() <= 40
+    field: ""
+    new: {metadata: {name: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}}
+    want: accept
+  - name: name with a dot refused
+    rule: |-
+      self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')
+    field: ""
+    new: {metadata: {name: review.fix}}
+    want: reject
+  - name: name with a hyphen accepted
+    rule: |-
+      self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')
+    field: ""
+    new: {metadata: {name: review-2}}
+    want: accept
+  - name: tenantRef changed
+    rule: |-
+      self.spec.tenantRef == oldSelf.spec.tenantRef
+    field: ""
+    old: {}
+    new: {spec: {tenantRef: {name: tenant-b}}}
+    want: reject
+  - name: goal changed with tenantRef unchanged
+    rule: |-
+      self.spec.tenantRef == oldSelf.spec.tenantRef
+    field: ""
+    old: {}
+    new: {spec: {goal: Fix the build.}}
+    want: accept
+  - name: pullRequest without a workspace refused
+    rule: |-
+      !has(self.outputs) || !has(self.outputs.pullRequest) || has(self.workspace)
+    field: spec
+    new: {spec: {outputs: {pullRequest: {base: main}}}}
+    want: reject
+  - name: pullRequest with a workspace accepted
+    rule: |-
+      !has(self.outputs) || !has(self.outputs.pullRequest) || has(self.workspace)
+    field: spec
+    new: {spec: {outputs: {pullRequest: {}}, workspace: {repository: "https://git.example.com/o/r"}}}
+    want: accept
+  - name: image with a tag refused
+    rule: |-
+      self.matches('^[^@ ]+@sha256:[a-f0-9]{64}$')
+    field: spec.image
+    new: {spec: {image: "ghcr.io/acme/agent:latest"}}
+    want: reject
+  - name: image with a short digest refused
+    rule: |-
+      self.matches('^[^@ ]+@sha256:[a-f0-9]{64}$')
+    field: spec.image
+    new: {spec: {image: "ghcr.io/acme/agent@sha256:abc"}}
+    want: reject
+  - name: image with a tag and a digest accepted
+    rule: |-
+      self.matches('^[^@ ]+@sha256:[a-f0-9]{64}$')
+    field: spec.image
+    new: {spec: {image: "ghcr.io/acme/agent:v1@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}}
+    want: accept
+  - name: goal of 8193 two-byte characters refused
+    rule: |-
+      bytes(self).size() <= 16384
+    field: spec.goal
+    new: {spec: {goal: "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"}}
+    want: reject
+  - name: short goal accepted
+    rule: |-
+      bytes(self).size() <= 16384
+    field: spec.goal
+    new: {spec: {goal: Fix the build.}}
+    want: accept
+  - name: reserved env name refused
+    rule: |-
+      !self.startsWith('VARROA_')
+    field: spec.env[0].name
+    new: {spec: {env: [{name: VARROA_RUN_ID, value: x}]}}
+    want: reject
+  - name: plain env name accepted
+    rule: |-
+      !self.startsWith('VARROA_')
+    field: spec.env[0].name
+    new: {spec: {env: [{name: LOG_LEVEL, value: debug}]}}
+    want: accept
+  - name: cron trigger without a schedule refused
+    rule: |-
+      self.type != 'cron' || has(self.schedule)
+    field: spec.triggers[0]
+    new: {spec: {triggers: [{type: cron}]}}
+    want: reject
+  - name: cron trigger with a schedule accepted
+    rule: |-
+      self.type != 'cron' || has(self.schedule)
+    field: spec.triggers[0]
+    new: {spec: {triggers: [{type: cron, schedule: "0 3 * * *", timeZone: Europe/Berlin}]}}
+    want: accept
+  - name: forge trigger without a repository refused
+    rule: |-
+      self.type != 'forge' || (has(self.events) && self.events.size() > 0 && has(self.repository))
+    field: spec.triggers[0]
+    new: {spec: {triggers: [{type: forge, events: [push]}]}}
+    want: reject
+  - name: forge trigger without events refused
+    rule: |-
+      self.type != 'forge' || (has(self.events) && self.events.size() > 0 && has(self.repository))
+    field: spec.triggers[0]
+    new: {spec: {triggers: [{type: forge, repository: "https://git.example.com/o/r"}]}}
+    want: reject
+  - name: forge trigger with an empty event list refused
+    rule: |-
+      self.type != 'forge' || (has(self.events) && self.events.size() > 0 && has(self.repository))
+    field: spec.triggers[0]
+    new: {spec: {triggers: [{type: forge, events: [], repository: "https://git.example.com/o/r"}]}}
+    want: reject
+  - name: forge trigger with events and a repository accepted
+    rule: |-
+      self.type != 'forge' || (has(self.events) && self.events.size() > 0 && has(self.repository))
+    field: spec.triggers[0]
+    new: {spec: {triggers: [{type: forge, events: [push], repository: "https://git.example.com/o/r"}]}}
+    want: accept
+  - name: platform trigger without events refused
+    rule: |-
+      self.type != 'platform' || (has(self.events) && self.events.size() > 0 && self.events.all(e, e in ['run.failed', 'run.interrupted', 'cron.missed', 'signature.refused', 'scan.failed', 'lock.held', 'placement.moved']))
+    field: spec.triggers[0]
+    new: {spec: {triggers: [{type: platform}]}}
+    want: reject
+  - name: platform trigger with an unknown event refused
+    rule: |-
+      self.type != 'platform' || (has(self.events) && self.events.size() > 0 && self.events.all(e, e in ['run.failed', 'run.interrupted', 'cron.missed', 'signature.refused', 'scan.failed', 'lock.held', 'placement.moved']))
+    field: spec.triggers[0]
+    new: {spec: {triggers: [{type: platform, events: [run.failed, run.started]}]}}
+    want: reject
+  - name: platform trigger with every event accepted
+    rule: |-
+      self.type != 'platform' || (has(self.events) && self.events.size() > 0 && self.events.all(e, e in ['run.failed', 'run.interrupted', 'cron.missed', 'signature.refused', 'scan.failed', 'lock.held', 'placement.moved']))
+    field: spec.triggers[0]
+    new: {spec: {triggers: [{type: platform, events: [run.failed, run.interrupted, cron.missed, signature.refused, scan.failed, lock.held, placement.moved]}]}}
+    want: accept
+  - name: debounce on a webhook trigger refused
+    rule: |-
+      !has(self.debounce) || self.type == 'platform'
+    field: spec.triggers[0]
+    new: {spec: {triggers: [{type: webhook, debounce: 5m}]}}
+    want: reject
+  - name: debounce on a platform trigger accepted
+    rule: |-
+      !has(self.debounce) || self.type == 'platform'
+    field: spec.triggers[0]
+    new: {spec: {triggers: [{type: platform, events: [run.failed], debounce: 5m}]}}
+    want: accept
+  - name: debounce under 1m refused
+    rule: |-
+      !has(self.debounce) || (duration(self.debounce) >= duration('1m') && duration(self.debounce) <= duration('24h'))
+    field: spec.triggers[0]
+    new: {spec: {triggers: [{type: platform, events: [run.failed], debounce: 59s}]}}
+    want: reject
+  - name: debounce over 24h refused
+    rule: |-
+      !has(self.debounce) || (duration(self.debounce) >= duration('1m') && duration(self.debounce) <= duration('24h'))
+    field: spec.triggers[0]
+    new: {spec: {triggers: [{type: platform, events: [run.failed], debounce: 24h1s}]}}
+    want: reject
+  - name: debounce of 1m accepted
+    rule: |-
+      !has(self.debounce) || (duration(self.debounce) >= duration('1m') && duration(self.debounce) <= duration('24h'))
+    field: spec.triggers[0]
+    new: {spec: {triggers: [{type: platform, events: [run.failed], debounce: 1m}]}}
+    want: accept
+  - name: debounce of 24h accepted
+    rule: |-
+      !has(self.debounce) || (duration(self.debounce) >= duration('1m') && duration(self.debounce) <= duration('24h'))
+    field: spec.triggers[0]
+    new: {spec: {triggers: [{type: platform, events: [run.failed], debounce: 24h}]}}
+    want: accept
+  - name: passthrough with a credential refused
+    rule: |-
+      !has(self.passthrough) || !self.passthrough || !has(self.credential)
+    field: spec.reach[0]
+    new: {spec: {reach: [{host: api.example.com, passthrough: true, credential: {secretRef: {name: s, key: k}}}]}}
+    want: reject
+  - name: passthrough without a credential accepted
+    rule: |-
+      !has(self.passthrough) || !self.passthrough || !has(self.credential)
+    field: spec.reach[0]
+    new: {spec: {reach: [{host: api.example.com, passthrough: true}]}}
+    want: accept
+  - name: credential without passthrough accepted
+    rule: |-
+      !has(self.passthrough) || !self.passthrough || !has(self.credential)
+    field: spec.reach[0]
+    new: {spec: {reach: [{host: api.example.com, credential: {secretRef: {name: s, key: k}, header: x-api-key, prefix: ""}}]}}
+    want: accept
+  - name: timeout of 0s refused
+    rule: |-
+      !has(self.timeout) || duration(self.timeout) > duration('0s')
+    field: spec.limits
+    new: {spec: {limits: {timeout: 0s}}}
+    want: reject
+  - name: timeout of 1h30m accepted
+    rule: |-
+      !has(self.timeout) || duration(self.timeout) > duration('0s')
+    field: spec.limits
+    new: {spec: {limits: {timeout: 1h30m, cpu: 500m, memory: 1Gi}}}
+    want: accept
+  - name: reserved reach env name refused
+    rule: |-
+      !self.startsWith('VARROA_')
+    field: spec.reach[0].env
+    new: {spec: {reach: [{host: api.example.com, env: VARROA_TOKEN}]}}
+    want: reject
+  - name: plain reach env name accepted
+    rule: |-
+      !self.startsWith('VARROA_')
+    field: spec.reach[0].env
+    new: {spec: {reach: [{host: api.example.com, env: OPENAI_API_KEY}]}}
+    want: accept

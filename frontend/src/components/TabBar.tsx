@@ -3,6 +3,7 @@ import { NavLink } from "react-router-dom";
 import { MoreHorizontal } from "lucide-react";
 import { NavIcon } from "./NavIcon";
 import { useControllers } from "../hooks/useControllers";
+import { useFeatures } from "../context/FeaturesContext";
 import { usePermissions } from "../hooks/usePermissions";
 import { canControllersRow } from "../lib/navPermissions";
 import { TAB_ROWS, navRowVisible } from "../lib/navRows";
@@ -11,6 +12,7 @@ import styles from "./TabBar.module.css";
 
 export function TabBar() {
   const { data: permissions } = usePermissions();
+  const features = useFeatures();
   const showControllers = canControllersRow(permissions);
   const { data: controllers } = useControllers(showControllers);
   const controllersCount = controllers?.length;
@@ -26,7 +28,7 @@ export function TabBar() {
   return (
     <>
       <nav className={styles.tabBar} aria-label="Primary">
-        {TAB_ROWS.filter((row) => navRowVisible(row, permissions)).map((row) => (
+        {TAB_ROWS.filter((row) => navRowVisible(row, permissions, features)).map((row) => (
           <NavLink key={row.to} to={row.to} end={row.end} aria-label={row.label} className={({ isActive }) => `${styles.tab} ${isActive ? styles.active : ""}`}>
             <span className={styles.tabIcon}><NavIcon icon={row.icon} /></span>
             <span className={styles.tabLabel}>{row.label}</span>

@@ -19,8 +19,9 @@ import (
 )
 
 // MinSchemaVersion is the lowest record-store migration that this store
-// reads. Migration 00038 adds the agent tables.
-const MinSchemaVersion = 38
+// reads. Migration 00053 adds the last columns that sessionCols and
+// approvalCols name.
+const MinSchemaVersion = 53
 
 // Lease timing. A lease holder renews its lease every LeaseRenewEvery. A lease
 // that is not renewed for LeaseTTL is expired. A waiting session with no
@@ -276,6 +277,8 @@ func sweepBoth(ctx context.Context, s Store) ([]SweptSession, []SweptSession, er
 
 // Validation helpers shared by both stores.
 
+// validateSession checks a new session row. An empty provider is valid: a run
+// of the kind agent_task holds none, because Varroa calls no model for it.
 func validateSession(s agent.Session) error {
 	if !containsKind(agent.SessionKinds(), s.Kind) {
 		return fmt.Errorf("%w: kind %q", ErrInvalid, s.Kind)

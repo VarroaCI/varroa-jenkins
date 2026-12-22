@@ -40,12 +40,14 @@ func createSessionTx(ctx context.Context, tx pgx.Tx, s agent.Session, evs []agen
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO varroa.agent_sessions (id, kind, principal, tenant, cluster, trigger, context,
 		  provider, model, key_source, data_sharing, instructions_sha, tenant_agent_generation,
-		  state, skip_reason, lease_owner, lease_expires_at, started_at, ended_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
+		  state, skip_reason, lease_owner, lease_expires_at, started_at, ended_at,
+		  reported_at, exit_code)
+		VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
 		s.ID, string(s.Kind), s.Principal, s.Tenant, s.Cluster, s.Trigger, string(ctxRaw),
 		s.Provider, s.Model, string(s.KeySource), string(s.DataSharing), s.InstructionsSHA,
 		s.TenantAgentGeneration, string(s.State), nullable(string(s.SkipReason)),
 		nullable(s.LeaseOwner), s.LeaseExpiresAt, s.StartedAt, s.EndedAt,
+		s.ReportedAt, s.ExitCode,
 	); err != nil {
 		return agent.Session{}, nil, fmt.Errorf("insert session: %w", err)
 	}

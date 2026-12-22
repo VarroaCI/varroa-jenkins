@@ -88,6 +88,7 @@ Wait for all control-plane pods to become `Ready`. NATS cannot start until its v
 | Build recorder component | `recorder.*` |
 | Build record store network isolation | `networkPolicy.recordStore*` |
 | Cell pools | `cells.*` |
+| Agent tasks | `agentTasks.*` |
 | Telemetry | `telemetry.*` |
 
 Gateway and BFF HPAs require the Kubernetes metrics API. Telemetry export remains inactive until `telemetry.endpoint` is set.
@@ -106,6 +107,21 @@ of the two must be a whole number that fits a 32-bit integer.
 
 `cells.cellTemplate` seeds the resources and node spread of the cells in a new pool. See
 [Default template](../operations/cell-pools.md#default-template).
+
+Agent tasks are off by default. `agentTasks.enabled: true` needs `agentRunner.enabled: true` and an
+`agentTasks.shim.image` with a digest (`@sha256:`). Helm refuses the render without them. Helm also
+refuses `agentTasks.enabled: true` in hive mode. These values set the limits and the sandbox:
+
+| Value | Default | Meaning |
+|---|---|---|
+| `agentTasks.maxTasksPerTenant` | `20` | Accepted `AgentTask` objects of one Tenant. |
+| `agentTasks.maxTimeout` | `4h` | Maximum of `spec.limits.timeout`. |
+| `agentTasks.limits.cpu`, `agentTasks.limits.memory` | `2`, `4Gi` | Maximum of the task limits. |
+| `agentTasks.maxBundleBytes` | `33554432` | Maximum size of the git bundle of one run. |
+| `agentTasks.bundles.maxBytes` | `1073741824` | Maximum size of the bucket that holds the git bundles. |
+| `agentTasks.substrate.*` | | Namespaces, worker selection, and network policy of the Agent Substrate install. |
+| `agentTasks.reach.allowedInternalHosts` | `[]` | Internal host names that a task may reach. |
+| `agentTasks.probe.privateCanaryHost` | | Private host name that a probe run must not reach. |
 
 ### BFF ConfigMap Access
 

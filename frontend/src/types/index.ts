@@ -18,6 +18,11 @@ export interface ControllerAttention {
   since?: string;
 }
 
+/** The opt-in features of the install, from GET /features. */
+export interface Features {
+  agentTasks: boolean;
+}
+
 // ---- K8s-style types (matches CRD structure) ----
 
 export interface ObjectMeta {

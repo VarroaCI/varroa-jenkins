@@ -1,0 +1,20 @@
+# features: which opt-in features of this install are on.
+
+/api/v1/features:
+  get:
+    operationId: getFeatures
+    tags: [ops]
+    summary: Returns which opt-in features are on.
+    description: >
+      Answers one boolean for each opt-in feature. The route needs a signed-in
+      caller and no grant, and it exists in both states of each feature. A path
+      that carries x-varroa-feature answers 404 when its feature is off.
+    responses:
+      "200":
+        description: The state of each opt-in feature.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Features'
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'

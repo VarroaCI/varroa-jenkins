@@ -33,6 +33,7 @@ var registry = map[reflect.Type]kindInfo{
 	reflect.TypeOf(v1alpha1.ComposedBundle{}): {composedBundleGVR, "ComposedBundle", true, true},
 	reflect.TypeOf(v1alpha1.BroodOperation{}): {broodOperationGVR, "BroodOperation", true, true},
 	reflect.TypeOf(v1alpha1.TenantAgent{}):    {tenantAgentGVR, "TenantAgent", true, true},
+	reflect.TypeOf(v1alpha1.AgentTask{}):      {agentTaskGVR, "AgentTask", true, true},
 	reflect.TypeOf(v1alpha1.User{}):           {userGVR, "User", true, true},
 
 	// Cluster-scoped kinds.
@@ -134,6 +135,9 @@ var clearStatusFields = map[schema.GroupVersionResource]map[string]any{
 	// instructions read that drops its commit must clear them, or a merge patch
 	// keeps the stale value.
 	tenantAgentGVR: {"lastSession": nil, "instructionsSHA": ""},
+	// lastRun and nextFire are omitempty. A task that loses its cron trigger or
+	// is disabled must clear nextFire, or a merge patch keeps the stale time.
+	agentTaskGVR: {"lastRun": nil, "nextFire": nil},
 	// tenants is omitempty. A pool whose last tenant leaves must report an
 	// empty list, or a merge patch leaves the stale names in etcd.
 	cellPoolGVR: {"tenants": nil},
@@ -253,6 +257,7 @@ var (
 	tenantGVR                = gvr("tenants")
 	runnerGVR                = gvr("runners")
 	tenantAgentGVR           = gvr("tenantagents")
+	agentTaskGVR             = gvr("agenttasks")
 	jenkinsVersionProfileGVR = gvr("jenkinsversionprofiles")
 	controllerClassGVR       = gvr("controllerclasses")
 	updateCentersGVR         = gvr("updatecenters")

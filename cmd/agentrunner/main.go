@@ -54,9 +54,10 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/tenantagent/triggers"
 )
 
-// minSchemaVersion is the first record-store schema that holds the Tenant agent
-// spend table.
-const minSchemaVersion = 40
+// minSchemaVersion is the first record-store schema that holds every table and
+// column the runner reads. It is not below store.MinSchemaVersion of the
+// session store.
+const minSchemaVersion = 53
 
 // consumerPending is the number of rows the trigger consumer has not read yet.
 var consumerPending = prometheus.NewGauge(prometheus.GaugeOpts{

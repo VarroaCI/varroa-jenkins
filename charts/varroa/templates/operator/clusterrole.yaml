@@ -82,6 +82,13 @@ rules:
     resources: ["tenantagents"]
     verbs: ["get", "list", "watch"]
 {{- end }}
+{{- if .Values.agentTasks.enabled }}
+  # The operator writes AgentTask objects for the BFF write routes. The agent
+  # runner is the one writer of the status, so no status rule is here.
+  - apiGroups: ["varroa.dev"]
+    resources: ["agenttasks"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+{{- end }}
 {{- if and .Values.assistant.enabled (not (include "varroa.isHive" .)) }}
   # The operator applies the AssistantConfig singleton for the BFF write route.
   - apiGroups: ["varroa.dev"]

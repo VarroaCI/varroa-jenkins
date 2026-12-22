@@ -4211,6 +4211,12 @@ type Error struct {
 	Error string `json:"error"`
 }
 
+// Features One boolean for each opt-in feature.
+type Features struct {
+	// AgentTasks True when agent tasks are on (agentTasks.enabled of the chart).
+	AgentTasks bool `json:"agentTasks"`
+}
+
 // FleetRunGroup The finished runs of one job in the window, except the held run.
 type FleetRunGroup struct {
 	Cluster string    `json:"cluster"`
@@ -11181,6 +11187,13 @@ type ClientInterface interface {
 	// Corresponds with GET /api/v1/controllers (the `ListControllers` operationId).
 	ListControllers(ctx context.Context, params *ListControllersParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetFeatures Returns which opt-in features are on.
+	//
+	// Answers one boolean for each opt-in feature. The route needs a signed-in caller and no grant, and it exists in both states of each feature. A path that carries x-varroa-feature answers 404 when its feature is off.
+	//
+	// Corresponds with GET /api/v1/features (the `GetFeatures` operationId).
+	GetFeatures(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListFleetPlugins Lists plugins installed across the fleet, one item per plugin name.
 	//
 	// Corresponds with GET /api/v1/fleet/plugins (the `ListFleetPlugins` operationId).
@@ -14595,6 +14608,23 @@ func (c *Client) UpdateVersionProfile(ctx context.Context, cluster Cluster, name
 // Corresponds with GET /api/v1/controllers (the `ListControllers` operationId).
 func (c *Client) ListControllers(ctx context.Context, params *ListControllersParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListControllersRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetFeatures Returns which opt-in features are on.
+//
+// Answers one boolean for each opt-in feature. The route needs a signed-in caller and no grant, and it exists in both states of each feature. A path that carries x-varroa-feature answers 404 when its feature is off.
+//
+// Corresponds with GET /api/v1/features (the `GetFeatures` operationId).
+func (c *Client) GetFeatures(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetFeaturesRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -22587,6 +22617,33 @@ func NewListControllersRequest(server string, params *ListControllersParams) (*h
 	return req, nil
 }
 
+// NewGetFeaturesRequest constructs an http.Request for the GetFeatures method
+func NewGetFeaturesRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/v1/features"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewListFleetPluginsRequest constructs an http.Request for the ListFleetPlugins method
 func NewListFleetPluginsRequest(server string, params *ListFleetPluginsParams) (*http.Request, error) {
 	var err error
@@ -28613,6 +28670,15 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /api/v1/controllers (the `ListControllers` operationId).
 	ListControllersWithResponse(ctx context.Context, params *ListControllersParams, reqEditors ...RequestEditorFn) (*ListControllersResponse, error)
+
+	// GetFeaturesWithResponse Returns which opt-in features are on.
+	//
+	// Answers one boolean for each opt-in feature. The route needs a signed-in caller and no grant, and it exists in both states of each feature. A path that carries x-varroa-feature answers 404 when its feature is off.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /api/v1/features (the `GetFeatures` operationId).
+	GetFeaturesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetFeaturesResponse, error)
 
 	// ListFleetPluginsWithResponse Lists plugins installed across the fleet, one item per plugin name.
 	//
@@ -37107,6 +37173,54 @@ func (r ListControllersResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListControllersResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetFeaturesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Features
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetFeaturesResponse) GetJSON200() *Features {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetFeaturesResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetBody returns the raw response body bytes
+func (r GetFeaturesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetFeaturesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetFeaturesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetFeaturesResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -46783,6 +46897,21 @@ func (c *ClientWithResponses) ListControllersWithResponse(ctx context.Context, p
 	return ParseListControllersResponse(rsp)
 }
 
+// GetFeaturesWithResponse Returns which opt-in features are on.
+//
+// Answers one boolean for each opt-in feature. The route needs a signed-in caller and no grant, and it exists in both states of each feature. A path that carries x-varroa-feature answers 404 when its feature is off.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /api/v1/features (the `GetFeatures` operationId).
+func (c *ClientWithResponses) GetFeaturesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetFeaturesResponse, error) {
+	rsp, err := c.GetFeatures(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetFeaturesResponse(rsp)
+}
+
 // ListFleetPluginsWithResponse Lists plugins installed across the fleet, one item per plugin name.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -54574,6 +54703,39 @@ func ParseListControllersResponse(rsp *http.Response) (*ListControllersResponse,
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetFeaturesResponse parses an HTTP response from a GetFeaturesWithResponse call
+func ParseGetFeaturesResponse(rsp *http.Response) (*GetFeaturesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetFeaturesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Features
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
 
 	}
 

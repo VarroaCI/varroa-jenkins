@@ -28,6 +28,8 @@ type SessionKind string
 const (
 	KindAssistant   SessionKind = "assistant"
 	KindTenantAgent SessionKind = "tenant_agent"
+	// KindAgentTask is one run of an AgentTask. Its row holds no provider.
+	KindAgentTask SessionKind = "agent_task"
 )
 
 // EventType is the type of one session event.
@@ -43,6 +45,10 @@ const (
 	EventApprovalResolved  EventType = "approval_resolved"
 	EventError             EventType = "error"
 	EventDone              EventType = "done"
+	// EventTaskStatus, EventOutput, and EventResult occur only in a run of an AgentTask.
+	EventTaskStatus EventType = "task_status"
+	EventOutput     EventType = "output"
+	EventResult     EventType = "result"
 )
 
 // ApprovalState is the state of one approval request.
@@ -65,6 +71,12 @@ const (
 	SkipKillSwitch          SkipReason = "kill_switch"
 	SkipDataSharingNone     SkipReason = "data_sharing_none"
 	SkipProviderUnavailable SkipReason = "provider_unavailable"
+	// The other reasons occur only in a run of an AgentTask.
+	SkipSandboxUnavailable SkipReason = "sandbox_unavailable"
+	SkipConcurrency        SkipReason = "concurrency"
+	SkipRunsDay            SkipReason = "runs_day"
+	SkipFork               SkipReason = "fork"
+	SkipNotPermitted       SkipReason = "not_permitted"
 )
 
 // ErrorCode is the code of an error event.
@@ -83,6 +95,12 @@ const (
 	// CodeDataLevelUnchecked ends a session whose data level could not be read. No provider call ran.
 	CodeDataLevelUnchecked ErrorCode = "data_level_unchecked"
 	CodeLeaseLost          ErrorCode = "lease_lost"
+	// The other codes end only a run of an AgentTask.
+	CodeDeadline      ErrorCode = "deadline"
+	CodeExitNonzero   ErrorCode = "exit_nonzero"
+	CodeSandboxLost   ErrorCode = "sandbox_lost"
+	CodeStartFailed   ErrorCode = "start_failed"
+	CodeBundleRefused ErrorCode = "bundle_refused"
 )
 
 // KeySource says where a session's provider key came from.
@@ -92,6 +110,8 @@ type KeySource string
 const (
 	KeySourceChart KeySource = "chart"
 	KeySourceUser  KeySource = "user"
+	// KeySourceTenant means that the key is a Secret of the tenant. Varroa makes no provider call with it.
+	KeySourceTenant KeySource = "tenant"
 )
 
 // TargetKind is the kind of object a write tool call acts on.
@@ -204,12 +224,15 @@ func SessionStates() []SessionState {
 }
 
 // SessionKinds lists every session kind in registry order.
-func SessionKinds() []SessionKind { return []SessionKind{KindAssistant, KindTenantAgent} }
+func SessionKinds() []SessionKind {
+	return []SessionKind{KindAssistant, KindTenantAgent, KindAgentTask}
+}
 
 // EventTypes lists every event type in registry order.
 func EventTypes() []EventType {
 	return []EventType{EventUser, EventAssistant, EventToolCall, EventToolResult,
-		EventApprovalRequested, EventApprovalResolved, EventError, EventDone}
+		EventApprovalRequested, EventApprovalResolved, EventError, EventDone,
+		EventTaskStatus, EventOutput, EventResult}
 }
 
 // ApprovalStates lists every approval state in registry order.
@@ -219,17 +242,19 @@ func ApprovalStates() []ApprovalState {
 
 // SkipReasons lists every skip reason in registry order.
 func SkipReasons() []SkipReason {
-	return []SkipReason{SkipBudgetDay, SkipKillSwitch, SkipDataSharingNone, SkipProviderUnavailable}
+	return []SkipReason{SkipBudgetDay, SkipKillSwitch, SkipDataSharingNone, SkipProviderUnavailable,
+		SkipSandboxUnavailable, SkipConcurrency, SkipRunsDay, SkipFork, SkipNotPermitted}
 }
 
 // ErrorCodes lists every error code in registry order.
 func ErrorCodes() []ErrorCode {
 	return []ErrorCode{CodeBudgetSession, CodeBudgetDay, CodeSteps, CodeKillSwitch,
-		CodeProviderError, CodeSessionKeyMissing, CodeLeaseLost, CodeDataLevelLowered, CodeDataLevelUnchecked}
+		CodeProviderError, CodeSessionKeyMissing, CodeLeaseLost, CodeDataLevelLowered, CodeDataLevelUnchecked,
+		CodeDeadline, CodeExitNonzero, CodeSandboxLost, CodeStartFailed, CodeBundleRefused}
 }
 
 // KeySources lists every key source in registry order.
-func KeySources() []KeySource { return []KeySource{KeySourceChart, KeySourceUser} }
+func KeySources() []KeySource { return []KeySource{KeySourceChart, KeySourceUser, KeySourceTenant} }
 
 // TargetKinds lists every target kind in registry order.
 func TargetKinds() []TargetKind {
@@ -297,6 +322,10 @@ type Session struct {
 	LeaseExpiresAt        *time.Time
 	StartedAt             time.Time
 	EndedAt               *time.Time
+	// ReportedAt is the time of the last report of the sandbox of an agent task run.
+	ReportedAt *time.Time
+	// ExitCode is the exit code of the command of an agent task run.
+	ExitCode *int
 	// FirstMessage is the first user text in its list form (TrimFirstMessage).
 	// The store reads it from the events. No column holds it, and a write ignores it.
 	FirstMessage string
@@ -335,6 +364,8 @@ type Approval struct {
 	ResolvedBy  string
 	ResolvedAt  *time.Time
 	Reason      string
+	// ClaimedAt is the time when an approver claimed the push of an agent task run.
+	ClaimedAt *time.Time
 }
 
 // TenantLevel is one tenant's data-sharing level.
