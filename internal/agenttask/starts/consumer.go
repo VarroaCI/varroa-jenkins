@@ -1,0 +1,128 @@
+package starts
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"time"
+
+	"github.com/nats-io/nats.go"
+
+	"github.com/varroaci/varroa-jenkins/internal/agent"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/startreq"
+	"github.com/varroaci/varroa-jenkins/internal/bus"
+)
+
+const (
+	// ConsumerName is the durable consumer of the start stream.
+	ConsumerName = "agent-task-starts"
+	// retryDelay is the wait before a redelivery after an error.
+	retryDelay = 60 * time.Second
+	// ensureDelay is the wait before a new attempt to bind the consumer.
+	ensureDelay = 30 * time.Second
+)
+
+// ConsumerConfig returns the config of the durable consumer. Each agent runner
+// replica pulls from the one consumer.
+func ConsumerConfig() *nats.ConsumerConfig {
+	return &nats.ConsumerConfig{
+		Durable:       ConsumerName,
+		FilterSubject: startreq.SubjectWildcard,
+		DeliverPolicy: nats.DeliverAllPolicy,
+		AckPolicy:     nats.AckExplicitPolicy,
+		AckWait:       60 * time.Second,
+		MaxDeliver:    -1,
+		MaxAckPending: 256,
+	}
+}
+
+// Message is the acknowledgement surface of one start request.
+type Message interface {
+	Ack() error
+	NakWithDelay(delay time.Duration) error
+	Term() error
+}
+
+// RowCreator runs the start check of one request.
+type RowCreator interface {
+	Create(ctx context.Context, r startreq.StartRequest, f Facts) (agent.Session, Outcome, error)
+}
+
+// Handler takes a start request from the stream to a row.
+type Handler struct {
+	Creator RowCreator
+	Logger  *slog.Logger
+}
+
+// Handle processes one message. The log holds no input of the request.
+func (h Handler) Handle(ctx context.Context, msg Message, data []byte) {
+	var r startreq.StartRequest
+	if err := json.Unmarshal(data, &r); err != nil {
+		h.Logger.Warn("agent task start: the request does not decode")
+		_ = msg.Term()
+		return
+	}
+	_, outcome, err := h.Creator.Create(ctx, r, Facts{})
+	if err != nil {
+		h.Logger.Warn("agent task start", "task", r.Namespace+"/"+r.Name, "trigger", r.TriggerType, "error", err.Error())
+		_ = msg.NakWithDelay(retryDelay)
+		return
+	}
+	h.Logger.Info("agent task start", "task", r.Namespace+"/"+r.Name, "trigger", r.TriggerType, "outcome", string(outcome))
+	_ = msg.Ack()
+}
+
+// Run pulls the start requests until ctx ends. The BFF owns the stream, so Run
+// tries again while the stream is absent.
+func Run(ctx context.Context, conn *bus.Conn, h Handler) {
+	var sub *nats.Subscription
+	for ctx.Err() == nil {
+		if sub == nil {
+			s, err := bind(conn)
+			if err != nil {
+				h.Logger.Warn("agent task start consumer: waiting for the stream", "error", err.Error())
+				select {
+				case <-ctx.Done():
+				case <-time.After(ensureDelay):
+				}
+				continue
+			}
+			sub = s
+		}
+		msgs, err := sub.Fetch(16, nats.MaxWait(5*time.Second))
+		if err != nil {
+			if errors.Is(err, nats.ErrTimeout) {
+				continue
+			}
+			h.Logger.Warn("agent task start consumer: fetch", "error", err.Error())
+			_ = sub.Unsubscribe()
+			sub = nil
+			// A lost connection can fail each fetch at once.
+			select {
+			case <-ctx.Done():
+			case <-time.After(time.Second):
+			}
+			continue
+		}
+		for _, m := range msgs {
+			h.Handle(ctx, natsMsg{m}, m.Data)
+		}
+	}
+}
+
+func bind(conn *bus.Conn) (*nats.Subscription, error) {
+	if _, err := conn.StreamInfo(startreq.StreamName); err != nil {
+		return nil, err
+	}
+	if err := conn.EnsureConsumer(startreq.StreamName, ConsumerName, ConsumerConfig()); err != nil {
+		return nil, err
+	}
+	return conn.PullSubscribe(startreq.SubjectWildcard, startreq.StreamName, ConsumerName)
+}
+
+type natsMsg struct{ m *nats.Msg }
+
+func (n natsMsg) Ack() error                         { return n.m.Ack() }
+func (n natsMsg) NakWithDelay(d time.Duration) error { return n.m.NakWithDelay(d) }
+func (n natsMsg) Term() error                        { return n.m.Term() }

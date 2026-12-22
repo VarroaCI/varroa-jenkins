@@ -667,6 +667,7 @@
               "kill_switch",
               "approval_expired",
               "tenant_agent_session",
+              "agent_task_session",
               "record_store_unreachable"
             ],
             "type": "string"
@@ -7313,6 +7314,11 @@
             "nullable": true,
             "type": "string"
           },
+          "requestId": {
+            "description": "The requestId that a manual start answered. Null for each other trigger.",
+            "nullable": true,
+            "type": "string"
+          },
           "skipReason": {
             "nullable": true,
             "type": "string"
@@ -7339,6 +7345,7 @@
         },
         "required": [
           "id",
+          "requestId",
           "trigger",
           "state",
           "skipReason",
@@ -7348,6 +7355,21 @@
           "reportedAt",
           "endedAt"
         ],
+        "type": "object"
+      },
+      "components_schemas_AgentTaskRunInput": {
+        "additionalProperties": false,
+        "properties": {
+          "inputs": {
+            "additionalProperties": true,
+            "description": "The inputs of the run, at most 16 keys and 4 KiB.",
+            "type": "object"
+          },
+          "probe": {
+            "description": "Marks the run as a check of the task.",
+            "type": "boolean"
+          }
+        },
         "type": "object"
       },
       "components_schemas_AgentTaskRunList": {
@@ -7365,6 +7387,19 @@
         "required": [
           "items",
           "nextCursor"
+        ],
+        "type": "object"
+      },
+      "components_schemas_AgentTaskRunRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "requestId": {
+            "description": "The id of the start request. The run holds the same requestId in the list of runs.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "requestId"
         ],
         "type": "object"
       },
@@ -15764,6 +15799,7 @@
     },
     "/api/v1/assistant/sessions/{id}/cancel": {
       "post": {
+        "description": "The owner cancels an assistant session. A caller with the tenant write check cancels a Tenant agent session or a running run of an agent task. No agent cancels a run of an agent task.\n",
         "operationId": "cancelAssistantSession",
         "parameters": [
           {
@@ -15796,7 +15832,7 @@
                 }
               }
             },
-            "description": "The session already ended."
+            "description": "The session already ended, or it is a run of an agent task that waits for an approval."
           },
           "503": {
             "content": {
@@ -15817,7 +15853,7 @@
     },
     "/api/v1/assistant/sessions/{id}/events": {
       "get": {
-        "description": "Sends every event after the cursor, then each new event. Each frame carries its sequence number as its id. The stream closes when the last event it wrote is a done event. The stream reads the ticket of the session scope, because a browser EventSource cannot set headers. A caller who is neither the session owner nor, for a Tenant agent session, a tenant reader, receives each tool_result frame with an empty content and withheld set to true. The frame keeps call_id and name.\n",
+        "description": "Sends every event after the cursor, then each new event. Each frame carries its sequence number as its id. The stream closes when the last event it wrote is a done event. The stream reads the ticket of the session scope, because a browser EventSource cannot set headers. A caller who is neither the session owner nor, for a Tenant agent session or a run of an agent task, a tenant reader, receives each tool_result frame with an empty content and withheld set to true. The frame keeps call_id and name.\n",
         "operationId": "streamAssistantEvents",
         "parameters": [
           {
@@ -15883,7 +15919,10 @@
           "approval_requested",
           "approval_resolved",
           "error",
-          "done"
+          "done",
+          "task_status",
+          "output",
+          "result"
         ]
       }
     },
@@ -15941,7 +15980,7 @@
                 }
               }
             },
-            "description": "The session is not waiting, its budget is spent, or its key is not available."
+            "description": "The session is not waiting, its budget is spent, its key is not available, or it is a run of an agent task, which takes no message."
           },
           "503": {
             "content": {
@@ -24487,6 +24526,80 @@
       },
       "x-varroa-feature": "agentTasks"
     },
+    "/api/v1/pipelines/{tenant}/tasks/{task}/run": {
+      "post": {
+        "description": "Stores a start request and answers its id. The run appears in the list of runs after the start check, which can also skip the run. It needs the tenant write check. Answers 409 when the task is not accepted, is disabled, or has as many running runs as its limit with the policy Skip. Answers 404 when the feature agentTasks is off or when no task matches.\n",
+        "operationId": "runAgentTask",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/components_parameters_tenant"
+          },
+          {
+            "$ref": "#/components/parameters/components_parameters_agentTask"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/components_schemas_AgentTaskRunInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/components_schemas_AgentTaskRunRequest"
+                }
+              }
+            },
+            "description": "The start request is stored."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/components_responses_PayloadTooLarge"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The inputs hold more than 16 keys or 4 KiB."
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_ServiceUnavailable"
+          }
+        },
+        "summary": "Requests one run of an accepted agent task.",
+        "tags": [
+          "AgentTasks"
+        ]
+      },
+      "x-varroa-feature": "agentTasks"
+    },
     "/api/v1/pipelines/{tenant}/tasks/{task}/runs": {
       "get": {
         "description": "Pages the runs of one task. A skipped start is a run with a skipReason. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.\n",
@@ -24549,6 +24662,59 @@
           }
         },
         "summary": "Lists the runs of an agent task, newest first.",
+        "tags": [
+          "AgentTasks"
+        ]
+      },
+      "x-varroa-feature": "agentTasks"
+    },
+    "/api/v1/pipelines/{tenant}/tasks/{task}/runs/{run}/cancel": {
+      "post": {
+        "description": "Ends a running run as cancelled. It needs the tenant write check, and it refuses an agent session. The task can be accepted or not. Answers 409 when the run is not running or waits for an approval, or when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, or when the task has no such run.\n",
+        "operationId": "cancelAgentTaskRun",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/components_parameters_tenant"
+          },
+          {
+            "$ref": "#/components/parameters/components_parameters_agentTask"
+          },
+          {
+            "in": "path",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/components_parameters_agentTaskNamespace"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The run is cancelled."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_ServiceUnavailable"
+          }
+        },
+        "summary": "Cancels one running run of an agent task.",
         "tags": [
           "AgentTasks"
         ]

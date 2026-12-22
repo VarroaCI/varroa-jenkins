@@ -18,6 +18,7 @@ var classes = map[string]DataClass{
 	"get_tenant_cell":              ClassMetadata,
 	"list_agent_tasks":             ClassMetadata,
 	"get_agent_task":               ClassMetadata,
+	"list_agent_task_runs":         ClassMetadata,
 	"lint_jenkinsfile":             ClassMetadata,
 	"read_repo_file":               ClassMetadata,
 	"get_controller_logs":          ClassLogs,

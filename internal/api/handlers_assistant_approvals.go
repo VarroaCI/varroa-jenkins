@@ -36,14 +36,14 @@ func (s *Server) handleListAssistantApprovals(w http.ResponseWriter, r *http.Req
 			s.writeJSONError(w, http.StatusBadRequest, "session must be an id")
 			return
 		}
-		// A Tenant agent session names its approvals by session alone, so a
-		// tenant reader sees them without being the Tenant agent's principal.
+		// A Tenant agent session and a task run name their approvals by session
+		// alone, so a tenant reader sees them without being the principal.
 		sess, ok := s.sessionFor(w, r, rt, claims, id, sessionView)
 		if !ok {
 			return
 		}
 		query.SessionID = id
-		if sess.Kind == agent.KindTenantAgent {
+		if sess.Kind == agent.KindTenantAgent || s.isTaskRun(sess) {
 			query.Principal = ""
 		}
 	} else if !s.assistantCanUse(claims) {
@@ -193,8 +193,9 @@ func (s *Server) resolveAssistantApproval(w http.ResponseWriter, r *http.Request
 	// Every decision checks whether the session can resume. A sibling
 	// approver may have written its result after this one counted pending
 	// approvals, so the check does not rely on PendingLeft. A Tenant agent
-	// session resumes through the runner's resume scan, not here.
-	if sess.Kind != agent.KindTenantAgent {
+	// session resumes through the runner's resume scan, not here. A task run has
+	// no loop to resume.
+	if sess.Kind != agent.KindTenantAgent && sess.Kind != agent.KindAgentTask {
 		s.resumeIfComplete(r, rt, claims, sess)
 	}
 

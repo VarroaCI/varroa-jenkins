@@ -175,21 +175,9 @@ func (s *Server) writableAgentTasks(ctx context.Context, claims *auth.Claims, te
 	if !directCaller(ctx, claims) {
 		return none(&ServiceError{Status: http.StatusForbidden, Message: "only a person or an API key can define an agent task"})
 	}
-	if s.deps.RecordStore == nil {
-		return none(&ServiceError{Status: http.StatusServiceUnavailable, Message: "record store not configured"})
-	}
-	refs, serr := s.resolveTenantTenants(ctx, claims, tenant)
+	ref, serr := s.agentTaskWriter(ctx, claims, tenant)
 	if serr != nil {
 		return none(serr)
-	}
-	// Another ref can share the folder name, so only the ref of the pipelines
-	// Tenant itself decides a write of its tasks.
-	ref, ok := tenantPipelinesTenant(refs, tenant)
-	if !ok || !s.canWritePipeline(claims, ref, "") {
-		if ok && s.canReadPipeline(claims, ref, "") {
-			return none(&ServiceError{Status: http.StatusForbidden, Message: "forbidden"})
-		}
-		return none(&ServiceError{Status: http.StatusNotFound, Message: "tenant not found"})
 	}
 	if s.deps.AgentTaskRelay == nil {
 		return none(&ServiceError{Status: http.StatusServiceUnavailable, Message: "the operator connection is not configured"})
@@ -199,6 +187,29 @@ func (s *Server) writableAgentTasks(ctx context.Context, claims *auth.Claims, te
 		return none(serr)
 	}
 	return in, ref, nil
+}
+
+// agentTaskWriter applies the tenant write check of the task routes. A caller
+// with only the read grant gets 403, and a caller with no grant gets the answer
+// of a Tenant that does not exist.
+func (s *Server) agentTaskWriter(ctx context.Context, claims *auth.Claims, tenant string) (TenantRef, *ServiceError) {
+	if s.deps.RecordStore == nil {
+		return TenantRef{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: "record store not configured"}
+	}
+	refs, serr := s.resolveTenantTenants(ctx, claims, tenant)
+	if serr != nil {
+		return TenantRef{}, serr
+	}
+	// Another ref can share the folder name, so only the ref of the pipelines
+	// Tenant itself decides a write of its tasks.
+	ref, ok := tenantPipelinesTenant(refs, tenant)
+	if !ok || !s.canWritePipeline(claims, ref, "") {
+		if ok && s.canReadPipeline(claims, ref, "") {
+			return TenantRef{}, &ServiceError{Status: http.StatusForbidden, Message: "forbidden"}
+		}
+		return TenantRef{}, &ServiceError{Status: http.StatusNotFound, Message: "tenant not found"}
+	}
+	return ref, nil
 }
 
 // directCaller reports whether the call comes from a person or an API key. It

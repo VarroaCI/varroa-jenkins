@@ -1,6 +1,6 @@
 # Agent tasks
 
-This feature is in development. A release before the run engine accepts a task and starts no run.
+This feature is in development. A release before the run engine starts no command. It records each start as a skipped run with the reason `sandbox_unavailable`.
 
 An agent task runs a command of your own container image for a pipelines Tenant.
 The command runs in a sandbox. Varroa gives the run a goal, a work directory,
@@ -70,6 +70,8 @@ task with a higher value uses the maximum.
 | `cron` | `schedule` has five fields. `timeZone` is an IANA name. The default is `UTC`. |
 | `forge` | `repository` and `events`: `pull_request.opened`, `pull_request.synchronize`, `pull_request.reopened`, `issue_comment.created`, `push`. |
 | `platform` | `events` and `debounce`. The default debounce is 10 minutes. |
+
+A person starts each accepted task by hand, also without a `manual` trigger. See [Start a run](#start-a-run).
 
 A cron schedule with no fire time in the next five years, such as 30 February, is not valid.
 
@@ -167,7 +169,91 @@ without the build record store.
 | `list_agent_tasks` | `tenant`, optional `namespace` | A summary of each task: acceptance, triggers, conditions, last run, and next cron time. |
 | `get_agent_task` | `tenant`, `task`, optional `namespace` | The spec, the status, the acceptance, and the grant state. |
 
-Both tools need read on the Tenant and apply the rules of the routes.
+| `list_agent_task_runs` | `tenant`, `task`, optional `namespace`, `limit`, `cursor` | One page of the runs, newest first: `requestId`, trigger, state, skip reason, error code, exit code, and times. |
+
+Each tool needs read on the Tenant and applies the rules of the routes.
+
+## Start a run
+
+Each trigger sends a start request. The start check then writes one run. The
+check starts at most one run for each request, also when a request comes twice.
+A request waits for at most one hour while the agent runner is down.
+A request that waits when you turn off the feature can still start a run if you turn on
+the feature again in that hour.
+
+### By hand
+
+Send `POST /api/v1/pipelines/{tenant}/tasks/{task}/run`, or use the MCP tool
+`run_agent_task` with `tenant`, `task`, and the optional `inputs` and `probe`.
+You need write on the Tenant.
+
+```json
+{"inputs": {"path": "docs"}, "probe": false}
+```
+
+The body is optional. `inputs` is an object with at most 16 keys and 4 KiB. The
+answer is 202 with a `requestId`. The run appears in the list of runs some
+seconds later. Find it by its `requestId`, which is null for each other trigger. An agent session needs an approval for the tool.
+
+| Answer | Cause |
+|---|---|
+| 409 | The task is not accepted, is disabled, or has its limit of running runs with the policy `Skip`. |
+| 422 | `inputs` is too large. |
+| 503 | The request was not stored. Send it again. |
+
+### On a schedule
+
+A `cron` trigger starts one run for each fire time. A new agent runner looks back
+10 minutes at most, and starts only the newest fire time of that window. A fire
+time during a longer outage is lost. The input `fire_time` holds the time.
+
+### From a webhook
+
+A task with a `webhook` trigger has its own path on the
+[tenant door](../operations/webhooks.md#start-an-agent-task). The input `body`
+holds the JSON value or the text of the request.
+
+### From a platform event
+
+A `platform` trigger names one or more of these events: `run.failed`,
+`run.interrupted`, `cron.missed`, `signature.refused`, `scan.failed`, `lock.held`,
+and `placement.moved`. [Tenant agents](tenant-agents.md#triggers) use the same
+events, and that page gives the source of each one.
+
+A task and a Tenant agent that name one event both start. The debounce holds back a new run of the
+same trigger for the same job. The default is 10 minutes. The inputs are `event`,
+`message`, `cell`, and `item_key`, and for a job or a run also `job`, `build`, and `run`.
+
+### Limits and skipped runs
+
+A start that a limit stops is a run in the state `skipped`. Its `skipReason`
+gives the cause.
+
+| Reason | Cause |
+|---|---|
+| `kill_switch` | The [kill switch](assistant.md#budgets-and-the-kill-switch) of the assistant is on. |
+| `runs_day` | The task has `runsPerDay` runs in this UTC day. A skipped run does not count. |
+| `sandbox_unavailable` | No sandbox can start for the Tenant. |
+| `concurrency` | The task has `concurrency` running runs, and the policy is `Skip`. |
+
+With the policy `Replace`, the new run cancels the oldest running run. A run that
+waits for an approval does not count as a running run.
+
+A task that is disabled or not accepted at the check gets no run and no skipped run.
+
+## Cancel a run
+
+Send `POST /api/v1/pipelines/{tenant}/tasks/{task}/runs/{run}/cancel`, or use the
+MCP tool `cancel_agent_task_run` with `tenant`, `task`, `run`, and the optional
+`namespace`. You need write on the Tenant. The route also cancels a run of a task
+that is not accepted. It answers 409 for a run that ended or that waits for an
+approval.
+
+Only a person or an API key can cancel a run. No agent session can use the tool,
+also with an approval.
+
+Each start by hand and each cancel adds one `agent_task.run_requested` event to
+the activity feed. The other triggers add none.
 
 ## Write a task
 

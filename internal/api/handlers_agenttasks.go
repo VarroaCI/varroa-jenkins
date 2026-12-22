@@ -17,6 +17,8 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/agent/store"
 	taskaccept "github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/grant"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/snapshot"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/startreq"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 )
 
@@ -59,7 +61,10 @@ type AgentTaskUnattendedView struct {
 
 // AgentTaskRunView is one run of an agent task.
 type AgentTaskRunView struct {
-	ID         string     `json:"id"`
+	ID string `json:"id"`
+	// RequestID is the id that a manual start answered. It is nil for each other
+	// trigger.
+	RequestID  *string    `json:"requestId"`
 	Trigger    string     `json:"trigger"`
 	State      string     `json:"state"`
 	SkipReason *string    `json:"skipReason"`
@@ -128,6 +133,10 @@ func (s *Server) ListAgentTaskRuns(ctx context.Context, claims *auth.Claims, ten
 	if err != nil {
 		return out, s.assistantStoreFault(err)
 	}
+	// The fence reads a time, and the UID in the row is exact. A
+	// page can therefore hold fewer runs than its limit.
+	present := taskaccept.TenantOf(in, t)
+	page.Items = slices.DeleteFunc(page.Items, func(sess agent.Session) bool { return !snapshot.RunOf(sess, present) })
 	ids := make([]uuid.UUID, 0, len(page.Items))
 	for _, sess := range page.Items {
 		ids = append(ids, sess.ID)
@@ -137,8 +146,13 @@ func (s *Server) ListAgentTaskRuns(ctx context.Context, claims *auth.Claims, ten
 		return out, s.assistantStoreFault(err)
 	}
 	for _, sess := range page.Items {
+		snap, err := snapshot.Read(sess)
+		if err != nil {
+			s.deps.Logger.Error("agent task runs", "run", sess.ID, "error", err)
+			return out, &ServiceError{Status: http.StatusInternalServerError, Message: "read the run failed"}
+		}
 		out.Items = append(out.Items, AgentTaskRunView{
-			ID: sess.ID.String(), Trigger: sess.Trigger, State: string(sess.State),
+			ID: sess.ID.String(), RequestID: textOrNil(startreq.ManualID(snap.Trigger.Key)), Trigger: sess.Trigger, State: string(sess.State),
 			SkipReason: textOrNil(sess.SkipReason), ErrorCode: textOrNil(codes[sess.ID]), ExitCode: sess.ExitCode,
 			StartedAt: sess.StartedAt, ReportedAt: sess.ReportedAt, EndedAt: sess.EndedAt,
 		})

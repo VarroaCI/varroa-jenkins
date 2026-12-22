@@ -39,6 +39,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/agent/provider/factories"
 	"github.com/varroaci/varroa-jenkins/internal/agent/sandbox/sandboxrelay"
 	agentstore "github.com/varroaci/varroa-jenkins/internal/agent/store"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/starts"
 	"github.com/varroaci/varroa-jenkins/internal/assistantconfig"
 	"github.com/varroaci/varroa-jenkins/internal/bus"
 	"github.com/varroaci/varroa-jenkins/internal/forgerelay"
@@ -175,7 +176,15 @@ func run(logger *slog.Logger, busURL, caFile, passFile string, port int) error {
 	}
 	go serveHTTP(ctx, port, pool, conn, objs, &ready, &consumerReady, logger)
 
-	deps.startConsumer(ctx, &consumerReady)
+	sandboxes := &sandboxrelay.Ready{Relay: &sandboxrelay.Relay{Conn: conn}, Cluster: cfg.Cluster}
+	tasks, err := startAgentTasks(ctx, dyn, st, conn, deps.tenants, sandboxes, cfg.Cluster, logger)
+	if err != nil {
+		return err
+	}
+	deps.startConsumer(ctx, &consumerReady, tasks.platform)
+	if tasks.creator != nil {
+		go starts.Run(ctx, conn, starts.Handler{Creator: tasks.creator, Logger: logger})
+	}
 	objs.OnChange(wake)
 	// Every replica hears the kill switch. The settings are read per call, so
 	// the signal wakes the status ticker, which shows the new state at once.
@@ -197,13 +206,8 @@ func run(logger *slog.Logger, busURL, caFile, passFile string, port int) error {
 		Cluster:   cfg.Cluster,
 		Now:       time.Now,
 	}
-	sandboxes := &sandboxrelay.Ready{Relay: &sandboxrelay.Relay{Conn: conn}, Cluster: cfg.Cluster}
-	extra, err := startAgentTasks(ctx, dyn, st, sandboxes, logger)
-	if err != nil {
-		return err
-	}
 	go func() {
-		if err := status.RunElected(ctx, kube, releaseNS, cfg.PodName, ticker, changed, extra...); err != nil {
+		if err := status.RunElected(ctx, kube, releaseNS, cfg.PodName, ticker, changed, tasks.elected...); err != nil {
 			logger.Error("status election", "error", err.Error())
 		}
 	}()
@@ -249,8 +253,9 @@ type runnerDeps struct {
 	pool    *sessions.Pool
 }
 
-// startConsumer wires the trigger path and runs it until ctx ends.
-func (d *runnerDeps) startConsumer(ctx context.Context, consumerReady *atomic.Bool) {
+// startConsumer wires the trigger path and runs it until ctx ends. tasks is nil
+// with agent tasks off.
+func (d *runnerDeps) startConsumer(ctx context.Context, consumerReady *atomic.Bool, tasks *triggers.TaskStarter) {
 	writer := agentstore.WithNotify(d.st, d.conn.Publish, d.logger)
 	pool := sessions.NewPool(ctx, sessions.DefaultPoolSize, func(runCtx context.Context, sess agent.Session, trigger loop.Trigger) {
 		d.runSession(runCtx, writer, sess, trigger)
@@ -316,6 +321,7 @@ func (d *runnerDeps) startConsumer(ctx context.Context, consumerReady *atomic.Bo
 	}()
 	handoff := &triggers.Handoff{
 		Matcher: matcher,
+		Tasks:   tasks,
 		Creator: creator,
 		Pool:    pool,
 		Publish: d.conn.Publish,

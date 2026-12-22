@@ -1,10 +1,14 @@
 package triggers
 
 import (
+	"slices"
 	"strings"
 	"time"
 
+	"k8s.io/apimachinery/pkg/types"
+
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	taskaccept "github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/tenantagent/accept"
 )
@@ -96,6 +100,53 @@ func (m *Matcher) Match(e activity.Event, now time.Time) (Match, Outcome) {
 		key = evKey
 	}
 	return Match{TA: ta, Trigger: trigger, Tenant: tenant, ItemKey: key, EventKey: evKey, Event: e}, OutcomeCreate
+}
+
+// TaskMatch is one agent task that an activity row starts.
+type TaskMatch struct {
+	Task *v1alpha1.AgentTask
+	// TenantUID is the UID of the Tenant object that the match used.
+	TenantUID types.UID
+	// Event is the platform event name, such as run.failed.
+	Event        string
+	TriggerIndex int
+	// ItemKey names the work the row concerns: the job path, or the tenant for a
+	// tenant-wide row.
+	ItemKey string
+}
+
+// MatchTasks returns each accepted, enabled task of the tenant of e with a
+// platform trigger that holds the event. A task matches with its first such
+// trigger. A row from before the Tenant object of the task matches nothing, because
+// it holds data of an earlier Tenant of the name. The caller checks the age and the
+// cluster of e.
+func MatchTasks(in taskaccept.Input, e activity.Event) []TaskMatch {
+	event, known := typeToTrigger[e.Type]
+	if !known || event == ManualTrigger || e.ItemPath == "" {
+		return nil
+	}
+	tenant, _, _ := strings.Cut(e.ItemPath, "/")
+	verdicts := taskaccept.Decide(in)
+	var out []TaskMatch
+	for _, t := range taskaccept.Find(in, tenant, "", "") {
+		if !verdicts[taskaccept.KeyOf(t)].Accepted || !taskaccept.Enabled(t) {
+			continue
+		}
+		index := slices.IndexFunc(t.Spec.Triggers, func(tr v1alpha1.AgentTaskTrigger) bool {
+			return tr.Type == v1alpha1.AgentTaskTriggerPlatform && slices.Contains(tr.Events, event)
+		})
+		if index < 0 {
+			continue
+		}
+		present := taskaccept.TenantOf(in, t)
+		if e.Timestamp.Before(activity.TenantFence(present.CreationTimestamp.Time)) {
+			continue
+		}
+		out = append(out, TaskMatch{
+			Task: t, TenantUID: present.UID, Event: event, TriggerIndex: index, ItemKey: e.ItemPath,
+		})
+	}
+	return out
 }
 
 // hasTrigger reports whether the TenantAgent enables trigger.

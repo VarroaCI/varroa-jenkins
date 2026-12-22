@@ -7912,7 +7912,7 @@ AssistantError:
       type: string
     code:
       type: string
-      enum: [assistant_disabled, assistant_key_unavailable, assistant_off, assistant_busy, prompt_not_startable, kill_switch, approval_expired, tenant_agent_session, record_store_unreachable]
+      enum: [assistant_disabled, assistant_key_unavailable, assistant_off, assistant_busy, prompt_not_startable, kill_switch, approval_expired, tenant_agent_session, agent_task_session, record_store_unreachable]
   additionalProperties: false
 
 ProposePipelineRequest:
@@ -8647,6 +8647,23 @@ AgentTaskInvalid:
           message: {type: string}
   additionalProperties: false
 
+AgentTaskRunInput:
+  type: object
+  properties:
+    inputs:
+      type: object
+      description: The inputs of the run, at most 16 keys and 4 KiB.
+      additionalProperties: true
+    probe: {type: boolean, description: Marks the run as a check of the task.}
+  additionalProperties: false
+
+AgentTaskRunRequest:
+  type: object
+  required: [requestId]
+  properties:
+    requestId: {type: string, description: The id of the start request. The run holds the same requestId in the list of runs.}
+  additionalProperties: false
+
 AgentTaskGrantRequest:
   type: object
   required: [tools, specHash]
@@ -8671,9 +8688,10 @@ AgentTaskGrantResult:
 AgentTaskRun:
   type: object
   description: One run of an agent task. A skipped start is a run in the state skipped.
-  required: [id, trigger, state, skipReason, errorCode, exitCode, startedAt, reportedAt, endedAt]
+  required: [id, requestId, trigger, state, skipReason, errorCode, exitCode, startedAt, reportedAt, endedAt]
   properties:
     id: {type: string}
+    requestId: {type: string, nullable: true, description: The requestId that a manual start answered. Null for each other trigger.}
     trigger: {type: string}
     state:
       type: string

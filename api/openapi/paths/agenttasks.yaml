@@ -266,6 +266,90 @@
       "503":
         $ref: '../components/responses.yaml#/ServiceUnavailable'
 
+/api/v1/pipelines/{tenant}/tasks/{task}/run:
+  x-varroa-feature: agentTasks
+  post:
+    operationId: runAgentTask
+    tags: [AgentTasks]
+    summary: Requests one run of an accepted agent task.
+    description: >
+      Stores a start request and answers its id. The run appears in the list of
+      runs after the start check, which can also skip the run. It needs the
+      tenant write check. Answers 409 when the task is not accepted, is disabled,
+      or has as many running runs as its limit with the policy Skip. Answers 404
+      when the feature agentTasks is off or when no task matches.
+    parameters:
+      - $ref: '../components/parameters.yaml#/tenant'
+      - $ref: '../components/parameters.yaml#/agentTask'
+    requestBody:
+      required: false
+      content:
+        application/json:
+          schema:
+            $ref: '../components/schemas.yaml#/AgentTaskRunInput'
+    responses:
+      "202":
+        description: The start request is stored.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/AgentTaskRunRequest'
+      "400":
+        $ref: '../components/responses.yaml#/BadRequest'
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "403":
+        $ref: '../components/responses.yaml#/Forbidden'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "409":
+        $ref: '../components/responses.yaml#/Conflict'
+      "413":
+        $ref: '../components/responses.yaml#/PayloadTooLarge'
+      "422":
+        description: The inputs hold more than 16 keys or 4 KiB.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'
+
+/api/v1/pipelines/{tenant}/tasks/{task}/runs/{run}/cancel:
+  x-varroa-feature: agentTasks
+  post:
+    operationId: cancelAgentTaskRun
+    tags: [AgentTasks]
+    summary: Cancels one running run of an agent task.
+    description: >
+      Ends a running run as cancelled. It needs the tenant write check, and it
+      refuses an agent session. The task can be accepted or not. Answers 409 when
+      the run is not running or waits for an approval, or when two namespaces of
+      the Tenant hold the name and the query names no namespace. Answers 404 when
+      the feature agentTasks is off, or when the task has no such run.
+    parameters:
+      - $ref: '../components/parameters.yaml#/tenant'
+      - $ref: '../components/parameters.yaml#/agentTask'
+      - {name: run, in: path, required: true, schema: {type: string}}
+      - $ref: '../components/parameters.yaml#/agentTaskNamespace'
+    responses:
+      "202":
+        description: The run is cancelled.
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "403":
+        $ref: '../components/responses.yaml#/Forbidden'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "409":
+        $ref: '../components/responses.yaml#/Conflict'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'
+
 /api/v1/agents/tasks:
   x-varroa-feature: agentTasks
   get:

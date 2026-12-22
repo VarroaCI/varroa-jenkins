@@ -39,6 +39,8 @@ type SessionCreator interface {
 // broker redelivers it after retryDelay.
 type Handoff struct {
 	Matcher *Matcher
+	// Tasks starts the agent tasks of a row. Nil means that the feature is off.
+	Tasks   *TaskStarter
 	Creator SessionCreator
 	Pool    Starter
 	// Publish sends a content-free session notice on the bus.
@@ -61,9 +63,18 @@ func (h *Handoff) Handle(ctx context.Context, msg Message, data []byte) {
 		_ = msg.Ack()
 		return
 	}
+	// A failure of the tasks does not stop the Tenant agent. The row then comes
+	// again for the tasks, and each side holds back a second start of one event.
+	settle := func() { _ = msg.Ack() }
+	if h.Tasks != nil {
+		if err := h.startTasks(ctx, e); err != nil {
+			logger.Warn("agent task platform trigger", "type", e.Type, "error", err.Error())
+			settle = func() { _ = msg.NakWithDelay(retryDelay) }
+		}
+	}
 	m, outcome := h.Matcher.Match(e, h.Now())
 	if outcome == OutcomeAck {
-		_ = msg.Ack()
+		settle()
 		return
 	}
 	if !h.Pool.TryReserve() {
@@ -85,7 +96,7 @@ func (h *Handoff) Handle(ctx context.Context, msg Message, data []byte) {
 		_ = msg.NakWithDelay(retryDelay)
 		return
 	}
-	_ = msg.Ack()
+	settle()
 	if result == Created || result == Skipped {
 		h.notify(sess)
 	}

@@ -499,6 +499,10 @@ func (s *Server) handlePostAssistantMessage(w http.ResponseWriter, r *http.Reque
 		writeAssistantError(s, w, http.StatusConflict, assistantErrTenantAgent, "a Tenant agent session takes no messages")
 		return
 	}
+	if s.isTaskRun(sess) {
+		writeAssistantError(s, w, http.StatusConflict, assistantErrAgentTask, "a run of an agent task takes no messages")
+		return
+	}
 	if sess.Principal != claims.Subject {
 		s.writeJSONError(w, http.StatusNotFound, "not found")
 		return
@@ -572,6 +576,16 @@ func (s *Server) handleCancelAssistantSession(w http.ResponseWriter, r *http.Req
 	claims := auth.ClaimsFromContext(r.Context())
 	sess, ok := s.visibleSession(w, r, rt, claims, sessionCancel)
 	if !ok {
+		return
+	}
+	if s.isTaskRun(sess) {
+		event, serr := s.cancelTaskRun(r.Context(), claims, sess)
+		if serr != nil {
+			s.writeServiceError(w, serr)
+			return
+		}
+		s.publishAgentTaskWrite(claims, event)
+		w.WriteHeader(http.StatusAccepted)
 		return
 	}
 	done, err := agent.NewEvent(agent.EventDone, agent.DonePayload{State: agent.StateCancelled})

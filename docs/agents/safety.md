@@ -16,7 +16,8 @@ wording of the prompt.
   write goes through the operator.
 - **Approval.** A write waits for a person, unless the grant names the tool.
 - **Task definition.** No agent session can create, change, or delete an
-  [agent task](agent-tasks.md#write-with-mcp-tools), also with an approval.
+  [agent task](agent-tasks.md#write-with-mcp-tools), also with an approval. No
+  agent session can cancel a run of a task.
 
 ## Never without an approval
 

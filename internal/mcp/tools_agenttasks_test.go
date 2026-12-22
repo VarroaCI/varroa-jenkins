@@ -19,6 +19,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/agent/policy"
 	"github.com/varroaci/varroa-jenkins/internal/agent/store"
 	taskaccept "github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/startreq"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/taskapi"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/validate"
 	"github.com/varroaci/varroa-jenkins/internal/api"
@@ -50,7 +51,7 @@ func agentTaskDeps(verb string) *api.Dependencies {
 		AgentTaskSource: fakeTaskSource{in: taskaccept.Input{
 			MaxPerTenant: 5,
 			Tenants: []v1alpha1.Tenant{{
-				ObjectMeta: metav1.ObjectMeta{Name: "team-a"},
+				ObjectMeta: metav1.ObjectMeta{Name: "team-a", UID: "tenant-uid"},
 				Spec:       v1alpha1.TenantSpec{Namespaces: []string{"ns-a", "ns-b"}, Pipelines: &v1alpha1.TenantPipelinesSpec{}},
 			}},
 			Tasks: []v1alpha1.AgentTask{task("ns-a", "review", 1), task("ns-b", "review", 2), task("ns-a", "triage", 3)},
@@ -105,6 +106,7 @@ func TestAgentTaskToolsNeedTenantRead(t *testing.T) {
 	deps := agentTaskDeps("write")
 	for name, args := range map[string]map[string]any{
 		"list_agent_tasks": {"tenant": "team-a"}, "get_agent_task": {"tenant": "team-a", "task": "triage"},
+		"list_agent_task_runs": {"tenant": "team-a", "task": "triage"},
 	} {
 		if tr := callPipelineTool(t, deps, name, args); !tr.IsError || toolText(tr) != "tenant not found" {
 			t.Errorf("%s = %s, want tenant not found", name, toolText(tr))
@@ -147,6 +149,9 @@ func agentTaskWriteArgs() map[string]map[string]any {
 		"create_agent_task": {"tenant": "team-a", "name": "fresh", "namespace": "ns-b", "spec": agentTaskSpecArg()},
 		"update_agent_task": {"tenant": "team-a", "task": "review", "namespace": "ns-b", "spec": agentTaskSpecArg()},
 		"delete_agent_task": {"tenant": "team-a", "task": "triage"},
+		"cancel_agent_task_run": {
+			"tenant": "team-a", "task": "triage", "run": "019a0000-0000-7000-8000-000000000001",
+		},
 	}
 }
 
@@ -251,7 +256,7 @@ func TestNoSessionDefinesAnAgentTask(t *testing.T) {
 	if !listed["get_agent_task"] {
 		t.Error("the host does not list get_agent_task")
 	}
-	if len(policy.DirectCallerOnly) != 3 {
+	if len(policy.DirectCallerOnly) != 4 {
 		t.Errorf("DirectCallerOnly = %q", policy.DirectCallerOnly)
 	}
 	for _, name := range policy.DirectCallerOnly {
@@ -279,6 +284,145 @@ func TestNoSessionDefinesAnAgentTask(t *testing.T) {
 	}
 	if relay.writes() != 0 {
 		t.Errorf("a session wrote: %+v", relay)
+	}
+}
+
+// addToolRun stores one run of the task triage and returns its id.
+func addToolRun(t *testing.T, deps *api.Dependencies, state agent.SessionState, at time.Time) string {
+	t.Helper()
+	s, _, err := deps.Assistant.Store.CreateSession(context.Background(), agent.Session{
+		Kind: agent.KindAgentTask, Principal: "agent:ns-a/team-a/tasks/triage", Tenant: "team-a", Cluster: "core", Trigger: "manual",
+		KeySource: agent.KeySourceTenant, DataSharing: agent.DataMetadata, State: state, StartedAt: at,
+		Context: map[string]any{"tenantUID": "tenant-uid", "task": map[string]any{"namespace": "ns-a", "name": "triage"},
+			"trigger": map[string]any{"type": "manual", "key": "manual:request-1"}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.ID.String()
+}
+
+func TestListAgentTaskRunsTool(t *testing.T) {
+	deps := agentTaskDeps("read")
+	// The limit of zero accepted tasks leaves triage in the list as not accepted.
+	source := deps.AgentTaskSource.(fakeTaskSource)
+	source.in.MaxPerTenant = 0
+	deps.AgentTaskSource = source
+	at := time.Unix(1700000000, 0)
+	old := addToolRun(t, deps, agent.StateRunning, at)
+	newest := addToolRun(t, deps, agent.StateRunning, at.Add(time.Minute))
+	page := func(args map[string]any) (ids []string, cursor string) {
+		t.Helper()
+		tr := callPipelineTool(t, deps, "list_agent_task_runs", args)
+		if tr.IsError {
+			t.Fatalf("list_agent_task_runs: %s", toolText(tr))
+		}
+		var got struct {
+			Items      []api.AgentTaskRunView
+			Count      int
+			NextCursor string
+		}
+		if err := json.Unmarshal(tr.StructuredContent, &got); err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range got.Items {
+			ids = append(ids, r.ID)
+			if r.RequestID == nil || *r.RequestID != "request-1" {
+				t.Errorf("requestId = %v, want request-1", r.RequestID)
+			}
+		}
+		if got.Count != len(ids) {
+			t.Errorf("count = %d, want %d", got.Count, len(ids))
+		}
+		return ids, got.NextCursor
+	}
+	ids, cursor := page(map[string]any{"tenant": "team-a", "task": "triage", "limit": 1})
+	if !slices.Equal(ids, []string{newest}) || cursor == "" {
+		t.Fatalf("first page = %q, cursor %q; want the newest run and a cursor", ids, cursor)
+	}
+	if ids, cursor = page(map[string]any{"tenant": "team-a", "task": "triage", "limit": 1, "cursor": cursor}); !slices.Equal(ids, []string{old}) || cursor != "" {
+		t.Errorf("second page = %q, cursor %q; want the old run", ids, cursor)
+	}
+	for text, args := range map[string]map[string]any{
+		"missing property": {"tenant": "team-a"}, "between 1 and 200": {"tenant": "team-a", "task": "triage", "limit": 201},
+		"invalid cursor": {"tenant": "team-a", "task": "triage", "cursor": "bad"},
+	} {
+		if tr := callPipelineTool(t, deps, "list_agent_task_runs", args); !tr.IsError || !strings.Contains(toolText(tr), text) {
+			t.Errorf("%v = %s, want %q", args, toolText(tr), text)
+		}
+	}
+}
+
+func TestRunAgentTaskTool(t *testing.T) {
+	deps, _, sink := agentTaskWriteDeps()
+	var sent []startreq.StartRequest
+	deps.AgentTaskStart = func(_ context.Context, r startreq.StartRequest) error {
+		sent = append(sent, r)
+		return nil
+	}
+	tr := callPipelineTool(t, deps, "run_agent_task", map[string]any{
+		"tenant": "team-a", "task": "triage", "inputs": map[string]any{"path": "docs"}, "probe": true,
+	})
+	if tr.IsError || len(sent) != 1 || !strings.Contains(string(tr.StructuredContent)+toolText(tr), "requestId") {
+		t.Fatalf("run_agent_task = %s, requests = %+v", toolText(tr), sent)
+	}
+	if r := sent[0]; r.Name != "triage" || r.TenantUID != "tenant-uid" || r.TriggerType != "manual" || !r.Probe || r.Inputs["path"] != "docs" {
+		t.Errorf("request = %+v", r)
+	}
+	if len(sink.events) != 1 || sink.events[0].Type != "agent_task.run_requested" || sink.events[0].Reason != "requested" {
+		t.Errorf("events = %+v", sink.events)
+	}
+	for text, args := range map[string]map[string]any{
+		"want object": {"tenant": "team-a", "task": "triage", "inputs": "x"},
+		"not found":   {"tenant": "team-a", "task": "none"},
+	} {
+		if tr := callPipelineTool(t, deps, "run_agent_task", args); !tr.IsError || !strings.Contains(toolText(tr), text) {
+			t.Errorf("%v = %s, want %q", args, toolText(tr), text)
+		}
+	}
+	reader := agentTaskDeps("read")
+	if tr := callPipelineTool(t, reader, "run_agent_task", map[string]any{"tenant": "team-a", "task": "triage"}); !tr.IsError || toolText(tr) != "forbidden" {
+		t.Errorf("a reader started a run: %s", toolText(tr))
+	}
+	if len(sent) != 1 {
+		t.Errorf("a refused call sent a request: %+v", sent)
+	}
+	markup := strings.Repeat("<&>", 1300)
+	tr = callPipelineTool(t, deps, "run_agent_task", map[string]any{
+		"tenant": "team-a", "task": "triage", "inputs": map[string]any{"html": markup},
+	})
+	if tr.IsError || len(sent) != 2 || sent[1].Inputs["html"] != markup {
+		t.Errorf("inputs below 4 KiB with HTML characters = %s", toolText(tr))
+	}
+}
+
+func TestCancelAgentTaskRunTool(t *testing.T) {
+	deps, _, sink := agentTaskWriteDeps()
+	running := addToolRun(t, deps, agent.StateRunning, time.Now())
+	waiting := addToolRun(t, deps, agent.StateWaitingApproval, time.Now())
+	args := func(run string) map[string]any {
+		return map[string]any{"tenant": "team-a", "task": "triage", "run": run}
+	}
+	reader := *deps
+	reader.Authorizer = pipelinesTestAuthorizer("read")
+	if tr := callPipelineTool(t, &reader, "cancel_agent_task_run", args(running)); !tr.IsError || toolText(tr) != "forbidden" {
+		t.Errorf("a reader cancelled a run: %s", toolText(tr))
+	}
+	if tr := callPipelineTool(t, deps, "cancel_agent_task_run", args(waiting)); !tr.IsError || !strings.Contains(toolText(tr), "waits for an approval") {
+		t.Errorf("a waiting run = %s", toolText(tr))
+	}
+	if tr := callPipelineTool(t, deps, "cancel_agent_task_run", args(running)); tr.IsError {
+		t.Fatalf("cancel_agent_task_run: %s", toolText(tr))
+	}
+	s, err := deps.Assistant.Store.GetSession(context.Background(), uuid.MustParse(running))
+	if err != nil || s.State != agent.StateCancelled {
+		t.Errorf("state = %s, %v; want cancelled", s.State, err)
+	}
+	if tr := callPipelineTool(t, deps, "cancel_agent_task_run", args(running)); !tr.IsError || !strings.Contains(toolText(tr), "not running") {
+		t.Errorf("a second cancel = %s", toolText(tr))
+	}
+	if len(sink.events) != 1 || sink.events[0].Reason != "cancelled" {
+		t.Errorf("events = %+v, want one cancel", sink.events)
 	}
 }
 

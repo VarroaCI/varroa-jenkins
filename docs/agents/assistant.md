@@ -274,6 +274,16 @@ result holds data that the owner's grants fetched. The API marks each such
 result as withheld, and the transcript shows a notice. The assistant text of
 each turn stays visible to every reader who may view the session.
 
+### Runs of agent tasks
+
+A run of an [agent task](agent-tasks.md) uses the session routes with other rules:
+
+- Read on the Tenant shows the full transcript. Write on the Tenant decides an approval and cancels the run.
+- The permissions `assistant:use` and `assistant:admin` give no access to a run.
+- A run takes no message. The route answers 409.
+- A run that waits for an approval cannot be cancelled. The route answers 409.
+- A run of a deleted Tenant is not visible, also when a new Tenant has the same name.
+
 ## Keys
 
 A user may store a provider key for the browser session. The key is sealed
@@ -311,3 +321,4 @@ with `session_key_missing`.
 | `kill_switch` | HTTP 409 | The kill switch blocks an approval. |
 | `approval_expired` | HTTP 409 | The approval expired before the decision. Ask again in a new session. |
 | `tenant_agent_session` | HTTP 409 | A Tenant agent session takes no messages. |
+| `agent_task_session` | HTTP 409 | A run of an agent task takes no messages. |

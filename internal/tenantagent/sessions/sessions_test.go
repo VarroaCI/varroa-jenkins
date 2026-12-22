@@ -63,6 +63,7 @@ func (m *recordingMCP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			`{"name":"create_agent_task","annotations":{}},`+
 			`{"name":"update_agent_task","annotations":{}},`+
 			`{"name":"delete_agent_task","annotations":{}},`+
+			`{"name":"cancel_agent_task_run","annotations":{}},`+
 			`{"name":"post_note","annotations":{}},`+
 			`{"name":"open_issue","annotations":{}}]}}`)
 	case "tools/call":

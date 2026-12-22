@@ -201,12 +201,20 @@ func TestGetAgentTaskSelectsOne(t *testing.T) {
 	}
 }
 
+// taskRunContext is the part of a run snapshot that the routes read.
+func taskRunContext(tenantUID string) map[string]any {
+	return map[string]any{"tenantUID": tenantUID, "task": map[string]any{"namespace": "ns-a", "name": "review"}}
+}
+
 // addTaskRun stores one run of principal.
 func addTaskRun(t *testing.T, f *tenantAgentFixture, kind agent.SessionKind, principal string, at time.Time, edit func(*agent.Session)) string {
 	t.Helper()
 	sess := agent.Session{
 		Kind: kind, Principal: principal, Tenant: "team-a", Cluster: "core", Trigger: "cron",
 		KeySource: agent.KeySourceTenant, DataSharing: agent.DataMetadata, State: agent.StateRunning, LeaseOwner: "a", StartedAt: at,
+	}
+	if kind == agent.KindAgentTask {
+		sess.Context = taskRunContext("tenant-uid-team-a")
 	}
 	if edit != nil {
 		edit(&sess)
@@ -266,19 +274,21 @@ func TestListAgentTaskRuns(t *testing.T) {
 }
 
 // TestListAgentTaskRunsFence hides a run that is older than the Tenant object
-// from a caller with a tenant-scoped grant.
+// from each caller, a caller with a cluster-wide grant included.
 func TestListAgentTaskRunsFence(t *testing.T) {
 	created := time.Unix(1700000000, 0)
 	f, _ := newAgentTaskFixture(t, []*v1alpha1.Tenant{{
 		ObjectMeta: metav1.ObjectMeta{Name: "team-a", CreationTimestamp: metav1.NewTime(created)},
 		Spec:       v1alpha1.TenantSpec{Namespaces: []string{"ns-a"}, Pipelines: &v1alpha1.TenantPipelinesSpec{}},
 	}})
-	old := addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, created.Add(-time.Hour), nil)
+	addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, created.Add(-time.Hour), func(s *agent.Session) {
+		s.Context = taskRunContext("tenant-uid-old")
+	})
 	now := addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, created.Add(time.Hour), nil)
 	for _, tc := range []struct {
 		claims *auth.Claims
 		want   []string
-	}{{f.reader, []string{now}}, {f.auditor, []string{now, old}}} {
+	}{{f.reader, []string{now}}, {f.auditor, []string{now}}} {
 		var page AgentTaskRunPage
 		decodeBody(t, f.do(t, tc.claims, http.MethodGet, "/pipelines/team-a/tasks/review/runs", nil), &page)
 		got := make([]string, 0, len(page.Items))
@@ -287,6 +297,35 @@ func TestListAgentTaskRunsFence(t *testing.T) {
 		}
 		if !slices.Equal(got, tc.want) {
 			t.Errorf("runs for %s = %q, want %q", tc.claims.Subject, got, tc.want)
+		}
+	}
+}
+
+// TestAgentTaskRunOfAnEarlierTenant covers a run that started in the second in
+// which a new Tenant object of the same name was created. The time fence passes
+// it, and the UID hides it from each caller.
+func TestAgentTaskRunOfAnEarlierTenant(t *testing.T) {
+	created := time.Unix(1700000000, 0)
+	f, _ := newAgentTaskFixture(t, []*v1alpha1.Tenant{{
+		ObjectMeta: metav1.ObjectMeta{Name: "team-a", CreationTimestamp: metav1.NewTime(created)},
+		Spec:       v1alpha1.TenantSpec{Namespaces: []string{"ns-a"}, Pipelines: &v1alpha1.TenantPipelinesSpec{}},
+	}})
+	old := addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, created.Add(time.Millisecond), func(s *agent.Session) {
+		s.Context = taskRunContext("tenant-uid-old")
+	})
+	for _, claims := range []*auth.Claims{f.writer, f.auditor} {
+		var page AgentTaskRunPage
+		decodeBody(t, f.do(t, claims, http.MethodGet, "/pipelines/team-a/tasks/review/runs", nil), &page)
+		if len(page.Items) != 0 {
+			t.Errorf("runs for %s = %+v, want none", claims.Subject, page.Items)
+		}
+		if rec := f.do(t, claims, http.MethodGet, "/assistant/sessions/"+old, nil); rec.Code != http.StatusNotFound {
+			t.Errorf("the session for %s = %d, want 404", claims.Subject, rec.Code)
+		}
+	}
+	for _, path := range []string{"/pipelines/team-a/tasks/review/runs/" + old + "/cancel", "/assistant/sessions/" + old + "/cancel"} {
+		if rec := f.do(t, f.writer, http.MethodPost, path, nil); rec.Code != http.StatusNotFound {
+			t.Errorf("%s = %d, want 404", path, rec.Code)
 		}
 	}
 }
@@ -352,6 +391,9 @@ func TestAgentTaskAnswersMatchTheContract(t *testing.T) {
 	}
 	f, _ := newAgentTaskFixture(t, nil)
 	addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, time.Now(), nil)
+	addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, time.Now(), func(s *agent.Session) {
+		s.Context["trigger"] = map[string]any{"type": "manual", "key": "manual:0198f000-0000-7000-8000-000000000001"}
+	})
 	for path, schema := range map[string]string{
 		"/pipelines/team-a/tasks":             "AgentTaskList",
 		"/pipelines/team-a/tasks/review":      "AgentTask",

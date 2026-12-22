@@ -48,13 +48,20 @@ func (n notifyingStore) notify(ctx context.Context, id uuid.UUID, seq int) {
 		n.logger.Warn("session notify: read session", "error", err.Error())
 		return
 	}
-	body, err := json.Marshal(notice{SessionID: id.String(), Kind: string(s.Kind), State: string(s.State), Seq: seq})
-	if err != nil {
-		return
-	}
-	if err := n.pub(bus.AgentSessionSubject(s.Cluster, s.Tenant), body); err != nil {
+	if err := PublishNotice(n.pub, s, seq); err != nil {
 		n.logger.Warn("session notify: publish", "error", err.Error())
 	}
+}
+
+// PublishNotice publishes the content-free notice of a session. A writer that
+// uses CreateUnderLock calls it after the commit, because WithNotify does not
+// wrap that call.
+func PublishNotice(publish func(subject string, data []byte) error, s agent.Session, seq int) error {
+	body, err := json.Marshal(notice{SessionID: s.ID.String(), Kind: string(s.Kind), State: string(s.State), Seq: seq})
+	if err != nil {
+		return err
+	}
+	return publish(bus.AgentSessionSubject(s.Cluster, s.Tenant), body)
 }
 
 func lastSeq(evs []agent.Event) int {

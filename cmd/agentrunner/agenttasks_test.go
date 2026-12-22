@@ -10,11 +10,11 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
 	dynfake "k8s.io/client-go/dynamic/fake"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/agent/sandbox/sandboxrelay"
-	agentstore "github.com/varroaci/varroa-jenkins/internal/agent/store"
 	taskaccept "github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/validate"
 )
@@ -32,23 +32,27 @@ func fakeTaskClient(objs ...runtime.Object) *dynfake.FakeDynamicClient {
 func TestStartAgentTasksFollowsTheSignal(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	st := agentstore.NewMemory(agentstore.Options{})
-
+	// The loops do not run here, so no store and no connection is used.
+	start := func(dyn dynamic.Interface) (agentTasks, error) {
+		return startAgentTasks(ctx, dyn, nil, nil, nil, &sandboxrelay.Ready{Relay: &sandboxrelay.Relay{}}, "core", slog.Default())
+	}
 	dyn := fakeTaskClient()
 	t.Setenv("VARROA_AGENT_TASKS", "")
-	loops, err := startAgentTasks(ctx, dyn, st, &sandboxrelay.Ready{Relay: &sandboxrelay.Relay{}}, slog.Default())
-	if err != nil || len(loops) != 0 || len(dyn.Actions()) != 0 {
-		t.Errorf("signal off: loops = %d, API calls = %d, error = %v", len(loops), len(dyn.Actions()), err)
+	tasks, err := start(dyn)
+	if err != nil || len(tasks.elected) != 0 || tasks.platform != nil || tasks.creator != nil || len(dyn.Actions()) != 0 {
+		t.Errorf("signal off: tasks = %+v, API calls = %d, error = %v", tasks, len(dyn.Actions()), err)
 	}
 
 	t.Setenv("VARROA_AGENT_TASKS", "1")
-	if loops, err = startAgentTasks(ctx, dyn, st, &sandboxrelay.Ready{Relay: &sandboxrelay.Relay{}}, slog.Default()); err != nil || len(loops) != 1 {
-		t.Errorf("signal on: loops = %d, error = %v; want 1 loop", len(loops), err)
+	if tasks, err = start(dyn); err != nil || len(tasks.elected) != 2 || tasks.platform == nil || tasks.creator == nil {
+		t.Errorf("signal on: tasks = %+v, error = %v; want the status loop and the cron loop", tasks, err)
+	} else if ready, _ := tasks.creator.SandboxReady(ctx, "tenant-a"); ready {
+		t.Error("the start check accepts a run that no engine can run")
 	}
 	for _, name := range []string{taskaccept.EnvMaxPerTenant, validate.EnvMaxTimeout} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(name, "many")
-			if _, err := startAgentTasks(ctx, dyn, st, &sandboxrelay.Ready{Relay: &sandboxrelay.Relay{}}, slog.Default()); err == nil {
+			if _, err := start(dyn); err == nil {
 				t.Errorf("%s=many gave no error", name)
 			}
 		})
