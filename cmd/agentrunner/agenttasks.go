@@ -13,6 +13,7 @@ import (
 	"k8s.io/client-go/dynamic"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/agent/sandbox/sandboxrelay"
 	agentstore "github.com/varroaci/varroa-jenkins/internal/agent/store"
 	taskaccept "github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
 	taskcache "github.com/varroaci/varroa-jenkins/internal/agenttask/cache"
@@ -25,7 +26,7 @@ import (
 // startAgentTasks starts the task cache and returns the loops that run under
 // the status Lease. It starts nothing and returns no loop when the feature
 // signal is off.
-func startAgentTasks(ctx context.Context, dyn dynamic.Interface, st agentstore.Store, logger *slog.Logger) ([]func(context.Context), error) {
+func startAgentTasks(ctx context.Context, dyn dynamic.Interface, st agentstore.Store, ready *sandboxrelay.Ready, logger *slog.Logger) ([]func(context.Context), error) {
 	if os.Getenv("VARROA_AGENT_TASKS") != "1" {
 		return nil, nil
 	}
@@ -40,16 +41,14 @@ func startAgentTasks(ctx context.Context, dyn dynamic.Interface, st agentstore.S
 	tasks := taskcache.New(dyn, limit, logger)
 	go tasks.Run(ctx)
 	ticker := &taskstatus.Ticker{
-		Cache:  tasks,
-		Writer: taskWriter{dyn: dyn},
-		Store:  st,
-		SandboxStatus: func(context.Context, string) (bool, string, string) {
-			return false, "SubstrateUnreachable", "the sandbox relay is not wired"
-		},
-		Validate: options,
-		Fence:    activity.TenantFence,
-		Now:      time.Now,
-		Logger:   logger,
+		Cache:         tasks,
+		Writer:        taskWriter{dyn: dyn},
+		Store:         st,
+		SandboxStatus: ready.Status,
+		Validate:      options,
+		Fence:         activity.TenantFence,
+		Now:           time.Now,
+		Logger:        logger,
 	}
 	return []func(context.Context){ticker.Run}, nil
 }

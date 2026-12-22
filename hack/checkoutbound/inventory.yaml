@@ -83,6 +83,14 @@ connections:
     control: CatalogSource spec.repoURL and the repo argument of read_repo_file
     disable: "Yes. Leave TenantAgent spec.instructions unset and keep agentRunner.enabled false."
 
+  - component: operator
+    destination: Agent Substrate API and identity service
+    hosts: []
+    purpose: Start, read, and stop the sandboxes of agent tasks. Both Services run in the cluster.
+    protocol: gRPC with TLS 443 and HTTPS 443
+    control: agentTasks.enabled and agentTasks.substrate.namespace
+    disable: "Yes. Agent tasks are off by default. Keep agentTasks.enabled false."
+
   # Gateway
 
   - component: gateway

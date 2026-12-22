@@ -34,7 +34,10 @@ type SecretReader interface {
 type Credential struct {
 	ID         string
 	SecretName string
-	Token      forge.Token
+	// User is the user name of a usernamePassword credential. It is empty for a
+	// secretText credential.
+	User  string
+	Token forge.Token
 }
 
 // Ops answers the forge verbs for one operator.
@@ -305,19 +308,43 @@ func trimPartialRune(b []byte) []byte {
 // A credential that reads but cannot push is not a writer, and it still
 // counts as authenticated.
 func (o *Ops) pickWriter(ctx context.Context, host string, repo forge.Repo, creds []Credential) (writer, error) {
-	return o.pickCredential(ctx, host, repo, creds, true)
+	return o.pickCredential(ctx, host, repo, creds, modePush)
 }
 
 // pickReader returns the first credential that may read the repository. A
 // read-only credential serves a read, so a read does not need push access.
 func (o *Ops) pickReader(ctx context.Context, host string, repo forge.Repo, creds []Credential) (writer, error) {
-	return o.pickCredential(ctx, host, repo, creds, false)
+	return o.pickCredential(ctx, host, repo, creds, modeRead)
 }
 
-// pickCredential returns the first credential that answers the repository
-// read. When needPush is set, the credential must also be allowed to push. A
-// probe error skips its credential, as in candidates.
-func (o *Ops) pickCredential(ctx context.Context, host string, repo forge.Repo, creds []Credential, needPush bool) (writer, error) {
+// credentialMode is the push permission that a verb accepts.
+type credentialMode int
+
+const (
+	// modeRead accepts each credential that reads the repository.
+	modeRead credentialMode = iota
+	// modePush accepts only a credential that may push.
+	modePush
+	// modeReadOnly accepts only a credential that reads and may not push.
+	modeReadOnly
+)
+
+func (m credentialMode) accepts(info forge.Info) bool {
+	switch m {
+	case modePush:
+		return info.Push
+	case modeReadOnly:
+		return !info.Push
+	default:
+		return true
+	}
+}
+
+// pickCredential returns the first credential that answers the repository read
+// and that the mode accepts. A probe error skips its credential, as in
+// candidates. With modeReadOnly, a refusal that no retry can change is
+// ErrNoReadOnlyCredential.
+func (o *Ops) pickCredential(ctx context.Context, host string, repo forge.Repo, creds []Credential, mode credentialMode) (writer, error) {
 	kind, err := o.detect(ctx, o.http, host)
 	if errors.Is(err, forge.ErrUnsupported) {
 		return writer{}, replyErr(forgeapi.CodeForgeUnsupported, "host %q is not a supported forge", host)
@@ -334,15 +361,18 @@ func (o *Ops) pickCredential(ctx context.Context, host string, repo forge.Repo, 
 		}
 		info, err := cl.Repository(ctx, repo)
 		switch {
-		case err == nil && (info.Push || !needPush):
-			return writer{Kind: kind, Client: cl, CredentialID: c.ID, Info: info}, nil
+		case err == nil && mode.accepts(info):
+			return writer{Kind: kind, Client: cl, CredentialID: c.ID, Info: info, credential: c}, nil
 		case err == nil:
 			probe.authed = true
 		default:
 			probe.note(o.logger, host, c.ID, err)
 		}
 	}
-	return writer{}, probe.refusal(needPush)
+	if mode == modeReadOnly && probe.firstErr == nil {
+		return writer{}, ErrNoReadOnlyCredential
+	}
+	return writer{}, probe.refusal(mode == modePush)
 }
 
 // candidates returns the credentials that may serve a write, in order. The
@@ -446,6 +476,8 @@ type writer struct {
 	Client       forge.Client
 	CredentialID string
 	Info         forge.Info
+	// credential is the credential of Client. Only pickCredential sets it.
+	credential Credential
 }
 
 // encodeReply returns the JSON form of a reply. HTML escaping is off, so a

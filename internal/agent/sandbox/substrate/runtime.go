@@ -287,6 +287,19 @@ func (r *Runtime) Stop(ctx context.Context, runID string) error {
 	return nil
 }
 
+// BaseCommit reads the base commit from the template of a run. Start creates the
+// template first, so it exists for each start that made an object.
+func (r *Runtime) BaseCommit(ctx context.Context, runID string) (commit string, found bool, err error) {
+	tmpl, err := r.client.api.GetActorTemplate(ctx, &ateapi.GetActorTemplateRequest{ActorTemplate: r.ref(runID)})
+	if status.Code(err) == codes.NotFound {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("substrate: get template of run %s: %w", runID, err)
+	}
+	return templateEnv(tmpl, envBaseCommit), true, nil
+}
+
 func (r *Runtime) ref(runID string) *ateapi.ObjectRef {
 	return &ateapi.ObjectRef{Atespace: r.cfg.Atespace, Name: runID}
 }

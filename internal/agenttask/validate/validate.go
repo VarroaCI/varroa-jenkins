@@ -207,8 +207,8 @@ func Spec(spec *v1alpha1.AgentTaskSpec, o Options) []Problem {
 		repo, err := forgeurl.NormalizeRepoURL(w.Repository)
 		if err != nil {
 			add("workspace.repository", "%v", err)
-		} else {
-			workspaceHost = normalizeHost(repo.Host)
+		} else if workspaceHost, err = WorkspaceHost(repo.Host, o); err != nil {
+			add("workspace.repository", "the forge host %q: %v", repo.Host, err)
 		}
 	}
 	checkReach(add, spec.Reach, workspaceHost, o)

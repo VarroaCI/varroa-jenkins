@@ -334,6 +334,12 @@ func OperatorAgentTasksSubject(cluster, verb string) string {
 	return "operator." + cluster + ".agenttasks." + verb
 }
 
+// OperatorSandboxSubject returns operator.<cluster>.sandbox.<verb>. The verbs
+// and the request and reply types are in internal/agent/sandbox/sandboxapi.
+func OperatorSandboxSubject(cluster, verb string) string {
+	return "operator." + cluster + ".sandbox." + verb
+}
+
 // OperatorAssistantKeysSubject returns operator.<cluster>.assistantkeys.<verb>.
 // verb is set or clear. Both take AssistantKeyRequest and answer
 // AssistantKeyResponse. The subject is core NATS only: no stream and no KV

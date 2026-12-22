@@ -13,6 +13,7 @@ import (
 	dynfake "k8s.io/client-go/dynamic/fake"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/agent/sandbox/sandboxrelay"
 	agentstore "github.com/varroaci/varroa-jenkins/internal/agent/store"
 	taskaccept "github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/validate"
@@ -35,19 +36,19 @@ func TestStartAgentTasksFollowsTheSignal(t *testing.T) {
 
 	dyn := fakeTaskClient()
 	t.Setenv("VARROA_AGENT_TASKS", "")
-	loops, err := startAgentTasks(ctx, dyn, st, slog.Default())
+	loops, err := startAgentTasks(ctx, dyn, st, &sandboxrelay.Ready{Relay: &sandboxrelay.Relay{}}, slog.Default())
 	if err != nil || len(loops) != 0 || len(dyn.Actions()) != 0 {
 		t.Errorf("signal off: loops = %d, API calls = %d, error = %v", len(loops), len(dyn.Actions()), err)
 	}
 
 	t.Setenv("VARROA_AGENT_TASKS", "1")
-	if loops, err = startAgentTasks(ctx, dyn, st, slog.Default()); err != nil || len(loops) != 1 {
+	if loops, err = startAgentTasks(ctx, dyn, st, &sandboxrelay.Ready{Relay: &sandboxrelay.Relay{}}, slog.Default()); err != nil || len(loops) != 1 {
 		t.Errorf("signal on: loops = %d, error = %v; want 1 loop", len(loops), err)
 	}
 	for _, name := range []string{taskaccept.EnvMaxPerTenant, validate.EnvMaxTimeout} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(name, "many")
-			if _, err := startAgentTasks(ctx, dyn, st, slog.Default()); err == nil {
+			if _, err := startAgentTasks(ctx, dyn, st, &sandboxrelay.Ready{Relay: &sandboxrelay.Relay{}}, slog.Default()); err == nil {
 				t.Errorf("%s=many gave no error", name)
 			}
 		})

@@ -2,8 +2,9 @@
 # =============================================================================
 # Golden render test: the agentTasks feature
 # =============================================================================
-# Verifies the guard, the feature signal on the three Deployments, and the
-# agenttasks rules of the three ClusterRoles in both namespace modes.
+# Verifies the guard, the feature signal on the three Deployments, the
+# agenttasks rules of the three ClusterRoles in both namespace modes, and the
+# operator's path to Agent Substrate with the sandbox grants on the bus.
 # =============================================================================
 set -euo pipefail
 
@@ -135,6 +136,46 @@ done
 for component in operator bff agentrunner; do
   equals "$component has no agenttasks rule with the feature off" "$(verbs "$component" agenttasks "${RUNNER[@]}")" ""
 done
+
+echo ""
+echo "=== Agent Substrate ==="
+SUBSTRATE=(--set agentTasks.substrate.namespace=sandbox-system --set agentTasks.substrate.atespace=tasks
+  --set agentTasks.substrate.workerSelector.pool=varroa)
+out=$(helm template rel "$ROOT" --namespace varroa-ns "${COMMON[@]}" "${ENABLED[@]}" "${SUBSTRATE[@]}" -s templates/operator/deployment.yaml)
+equals "operator gets the shim image" "$(env "$out" VARROA_AGENT_TASKS_SHIM_IMAGE)" "\"registry.example.test/shim@$DIGEST\""
+equals "operator gets the Substrate namespace" "$(env "$out" VARROA_AGENT_TASKS_SUBSTRATE_NAMESPACE)" '"sandbox-system"'
+equals "operator gets the atespace" "$(env "$out" VARROA_AGENT_TASKS_SUBSTRATE_ATESPACE)" '"tasks"'
+equals "operator gets the worker selector" "$(env "$out" VARROA_AGENT_TASKS_SUBSTRATE_WORKER_SELECTOR)" '"{\"pool\":\"varroa\"}"'
+equals "operator gets the token URL" "$(env "$out" VARROA_AGENT_TASKS_TOKEN_URL)" '"https://rel-operator-tasks.varroa-ns.svc:8444/v1/token"'
+equals "the token audience is the API name" "$(grep 'audience:' <<< "$out" | tr -d ' ')" 'audience:"api.sandbox-system.svc"'
+rc=0; grep -A5 'signerName: servicedns.podcert.ate.dev/identity' <<< "$out" | grep -q 'optional: true' || rc=1
+check "the trust bundle is optional" "$rc"
+rc=0; grep -q 'mountPath: /var/run/varroa/substrate' <<< "$out" || rc=1
+check "operator mounts the Substrate volume" "$rc"
+
+# egress prints the peers and the ports of one Substrate workload.
+egress() {
+  helm template "$ROOT" "${COMMON[@]}" "$@" --set networkPolicy.enabled=true --set "networkPolicy.clientMetadataEgress.cidrs={0.0.0.0/0}" -s templates/networkpolicy.yaml |
+    awk '/^---/ { op=0 } /name: release-name-np-operator$/ { op=1 } op' | grep -B4 -A4 "app: ate-" | tr -d ' ' || true
+}
+out=$(egress "${ENABLED[@]}" "${SUBSTRATE[@]}")
+for want in app:ate-api-server port:443 app:ate-idp-server port:8443 kubernetes.io/metadata.name:sandbox-system; do
+  rc=0; grep -qx -- "$want" <<< "$out" || rc=1
+  check "operator egress holds $want" "$rc"
+done
+equals "no Substrate egress with the feature off" "$(egress "${RUNNER[@]}")" ""
+out=$(helm template "$ROOT" "${COMMON[@]}" "${RUNNER[@]}" -s templates/operator/deployment.yaml)
+rc=0; grep -q 'podcert.ate.dev\|varroa/substrate' <<< "$out" && rc=1 || true
+check "no Substrate volume with the feature off" "$rc"
+
+# natsUsers prints the users that may use a sandbox subject by name.
+natsUsers() {
+  helm template "$ROOT" "${COMMON[@]}" "$@" -s templates/nats-auth-config.yaml |
+    awk -F'"' '/^ *user: "/ { user=$2 } /\.sandbox\./ { print user, $2 }'
+}
+equals "only the agent runner publishes the sandbox verbs" "$(natsUsers "${ENABLED[@]}")" \
+  "$(printf 'agentrunner operator.*.sandbox.%s\n' status start get stop)"
+equals "no sandbox grant with the feature off" "$(natsUsers "${RUNNER[@]}")" ""
 
 echo ""
 if [[ "$failures" -gt 0 ]]; then

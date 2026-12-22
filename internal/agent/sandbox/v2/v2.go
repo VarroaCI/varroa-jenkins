@@ -31,6 +31,10 @@ type Runtime interface {
 	// Stop removes the sandbox of a run id. A run id with no sandbox returns
 	// nil.
 	Stop(ctx context.Context, runID string) error
+	// BaseCommit returns the base commit that Start recorded for a run id. It is
+	// empty for a run with no workspace. found is false only when no record
+	// exists. An error says nothing about the record.
+	BaseCommit(ctx context.Context, runID string) (commit string, found bool, err error)
 }
 
 // Status is the readiness of a runtime.

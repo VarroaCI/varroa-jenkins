@@ -79,6 +79,7 @@ Commands use `kubectl` and `helm`. Replace values in `<angle-brackets>` before r
 - [Write through MCP](agents/writing.md)
 - [Operator guide for agents](agents/guide.md)
 - [Agent tasks](agents/agent-tasks.md)
+- [Install the agent task sandbox](agents/agent-task-install.md)
 
 ## Operations
 

@@ -23,6 +23,7 @@ External egress depends on enabled features:
 |---|---|---:|---|
 | Operator, BFF | Git | 443, 22/TCP | Bundles |
 | Operator | OCI registry | 443/TCP | Artifacts |
+| Operator, with `agentTasks.enabled` | Agent Substrate API and identity pods | 443, 8443/TCP | Agent task sandboxes |
 | Dex or BFF | Identity provider | Provider ports | Login |
 | Components | OTLP collector | 4317, 4318/TCP | Telemetry |
 | Jenkins, control plane | Update center | 8080/TCP | Plugins |

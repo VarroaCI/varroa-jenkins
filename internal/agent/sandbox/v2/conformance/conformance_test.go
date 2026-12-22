@@ -34,6 +34,14 @@ func (f *fakeRuntime) Stop(_ context.Context, runID string) error {
 	return nil
 }
 
+func (f *fakeRuntime) BaseCommit(_ context.Context, runID string) (string, bool, error) {
+	spec, ok := f.runs[runID]
+	if !ok || spec.Workspace == nil {
+		return "", ok, nil
+	}
+	return spec.Workspace.BaseCommit, true, nil
+}
+
 // TestRunAcceptsStartingRuntime runs the checks against a runtime that starts
 // sandboxes and honours the contract.
 func TestRunAcceptsStartingRuntime(t *testing.T) {

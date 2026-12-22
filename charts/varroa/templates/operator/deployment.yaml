@@ -85,6 +85,16 @@ spec:
             {{- include "varroa.agentTasks.env" . | nindent 12 }}
             - name: VARROA_DASHBOARD_URL
               value: {{ .Values.auth.dashboardUrl | default "" | quote }}
+            - name: VARROA_AGENT_TASKS_SHIM_IMAGE
+              value: {{ .Values.agentTasks.shim.image | quote }}
+            - name: VARROA_AGENT_TASKS_SUBSTRATE_NAMESPACE
+              value: {{ .Values.agentTasks.substrate.namespace | quote }}
+            - name: VARROA_AGENT_TASKS_SUBSTRATE_ATESPACE
+              value: {{ .Values.agentTasks.substrate.atespace | quote }}
+            - name: VARROA_AGENT_TASKS_SUBSTRATE_WORKER_SELECTOR
+              value: {{ .Values.agentTasks.substrate.workerSelector | default dict | toJson | quote }}
+            - name: VARROA_AGENT_TASKS_TOKEN_URL
+              value: {{ printf "https://%s.%s.svc:8444/v1/token" (include "varroa.fullname" (dict "Release" .Release "name" "operator-tasks")) .Release.Namespace | quote }}
 {{- end }}
             - name: VARROA_WAKE_PORT
               value: {{ .Values.operator.wake.port | quote }}
@@ -233,6 +243,11 @@ spec:
             - name: git-cache
               mountPath: {{ .Values.operator.gitCache.dir }}
             {{- end }}
+            {{- if .Values.agentTasks.enabled }}
+            - name: substrate
+              mountPath: /var/run/varroa/substrate
+              readOnly: true
+            {{- end }}
             {{- with .Values.operator.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -267,6 +282,25 @@ spec:
         - name: git-cache
           emptyDir:
             sizeLimit: {{ .Values.operator.gitCache.volumeSizeLimit }}
+        {{- end }}
+        {{- if .Values.agentTasks.enabled }}
+        # The token and the roots of the Agent Substrate API. The trust bundle is
+        # optional, so the operator starts before Agent Substrate is installed.
+        # The task status then shows SubstrateNotInstalled.
+        - name: substrate
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: {{ printf "api.%s.svc" .Values.agentTasks.substrate.namespace | quote }}
+                  expirationSeconds: 3600
+                  path: token
+              - clusterTrustBundle:
+                  signerName: servicedns.podcert.ate.dev/identity
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  optional: true
+                  path: ca.pem
         {{- end }}
         {{- with .Values.operator.extraVolumes }}
         {{- toYaml . | nindent 8 }}
