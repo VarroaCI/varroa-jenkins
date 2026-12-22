@@ -302,9 +302,9 @@ func TestIngestConsumerUnknownKindAndSchemaVersion(t *testing.T) {
 }
 
 // TestIngestConsumerTerminatesAnEventTheDatabaseRefuses asserts that a build
-// event that Postgres refuses for its data leaves the stream. The job path of
-// the schedule row is too large for the btree index of the primary key, so
-// Postgres answers SQLSTATE 54000 on every attempt. The recorder terminates
+// event that Postgres refuses for its data leaves the stream. The cell name is
+// too large for the primary key of the watermark row, which is no inventory
+// row, so Postgres answers SQLSTATE 54000 on every attempt. The recorder terminates
 // the message, and a later event is still stored.
 func TestIngestConsumerTerminatesAnEventTheDatabaseRefuses(t *testing.T) {
 	t.Parallel()
@@ -331,10 +331,18 @@ func TestIngestConsumerTerminatesAnEventTheDatabaseRefuses(t *testing.T) {
 
 	refused := newJobScheduleEnvelope(t, jsTestCell, time.Now().UTC(), JobSchedulesPayload{
 		Hash: "h1",
-		Rows: []JobScheduleRowInput{{Tenant: "acme", JobPath: randomHex(t, 3000), TriggerType: "cron"}},
+		Rows: []JobScheduleRowInput{{Tenant: "acme", JobPath: "acme/app", TriggerType: "cron"}},
 	})
+	subject := bus.BuildSubject(refused.Cluster, refused.Namespace, refused.Cell)
+	refused.Cell = randomHex(t, 3000)
+	data, err := json.Marshal(refused)
+	if err != nil {
+		t.Fatalf("marshal envelope: %v", err)
+	}
 	terminated := terminatedAdvisories(t, conn, bus.BuildsStreamName, RecorderConsumerName)
-	publishBuildEvent(t, conn, refused)
+	if _, err := conn.PublishJetStream(subject, data); err != nil {
+		t.Fatalf("publish build event: %v", err)
+	}
 
 	// A negative acknowledgement keeps a message in the work-queue stream.
 	// A terminated message leaves it, and the server publishes an advisory.

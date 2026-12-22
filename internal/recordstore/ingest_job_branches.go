@@ -77,29 +77,24 @@ type BranchScanHeadInput struct {
 // applyJobBranches applies one job.branches envelope in its own
 // transaction. It follows applyJobSchedules: it row-locks the cell's
 // watermark, applies only a newer envelope, and deletes what the cell
-// stopped exporting unless the envelope is truncated.
+// stopped exporting unless the envelope is truncated. A project that Postgres
+// refuses for its data is left out, as for a schedule row.
 func (g *Ingester) applyJobBranches(ctx context.Context, env IngestEnvelope) (ApplyResult, error) {
 	var payload JobBranchesPayload
 	if err := json.Unmarshal(env.Payload, &payload); err != nil {
 		return ApplyResult{}, fmt.Errorf("%w: decode job.branches payload: %v", ErrMalformedEnvelope, err)
 	}
 
-	tx, err := g.pool.Begin(ctx)
-	if err != nil {
-		return ApplyResult{}, fmt.Errorf("begin job.branches transaction: %w", err)
-	}
-	defer func() {
-		_ = tx.Rollback(ctx)
-	}()
-
 	var out activityOutbox
-	result, err := applyJobBranchesTx(ctx, tx, env, payload, &out, time.Now())
+	now := time.Now()
+	result, err := applyInventorySet(ctx, g.pool, env.Kind, func(tx pgx.Tx, rows *inventoryRowWriter) (ApplyResult, error) {
+		// A second attempt starts with an empty outbox, because the
+		// rollback of the first one removed its activity rows.
+		out = activityOutbox{}
+		return applyJobBranchesTx(ctx, tx, env, payload, rows, &out, now)
+	})
 	if err != nil {
 		return ApplyResult{}, err
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return ApplyResult{}, fmt.Errorf("commit job.branches transaction: %w", err)
 	}
 	publishActivityAfterCommit(g.activityPub, &out)
 	return result, nil
@@ -111,7 +106,9 @@ func (g *Ingester) applyJobBranches(ctx context.Context, env IngestEnvelope) (Ap
 // watermark is its own column, so the two kinds never reject each other.
 // A set taken more than jobInventoryMaxSkew ahead of now is refused, as
 // for job.schedules, and a stored watermark past that limit is replaced.
-func applyJobBranchesTx(ctx context.Context, tx pgx.Tx, env IngestEnvelope, payload JobBranchesPayload, out *activityOutbox, now time.Time) (ApplyResult, error) {
+// Each project write goes through rows. It holds the scan failure event too,
+// so a refused project stores no event and queues none.
+func applyJobBranchesTx(ctx context.Context, tx pgx.Tx, env IngestEnvelope, payload JobBranchesPayload, rows *inventoryRowWriter, out *activityOutbox, now time.Time) (ApplyResult, error) {
 	ceiling := now.Add(jobInventoryMaxSkew)
 	if env.OccurredAt.After(ceiling) {
 		// The cell clock is ahead. The set changes no row, so the
@@ -176,35 +173,43 @@ func applyJobBranchesTx(ctx context.Context, tx pgx.Tx, env IngestEnvelope, payl
 			s := string(b)
 			lastScanJSON = &s
 		}
-		if project.LastScan != nil && isBranchScanFailure(project.LastScan) {
-			if err := recordBranchScanFailure(ctx, tx, env, project, out); err != nil {
-				return ApplyResult{}, err
+		id := RefusedInventoryRow{Tenant: project.Tenant, JobPath: project.JobPath}
+		if err := rows.write(ctx, tx, id, func(rowTx pgx.Tx) error {
+			var rowOut activityOutbox
+			if project.LastScan != nil && isBranchScanFailure(project.LastScan) {
+				if err := recordBranchScanFailure(ctx, rowTx, env, project, &rowOut); err != nil {
+					return err
+				}
 			}
-		}
-		// A repeat envelope carries last_scan as null until the scan path
-		// fills it, so COALESCE keeps the last scan that was stored.
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO varroa.job_branch_projects AS jb (
-				cluster, namespace, cell, tenant, job_path, placement_generation,
-				observed_at, indexed_at, index_result, heads, heads_truncated, last_scan
-			) VALUES (
-				$1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12::jsonb
-			)
-			ON CONFLICT (cluster, tenant, job_path) DO UPDATE SET
-				namespace            = EXCLUDED.namespace,
-				cell                 = EXCLUDED.cell,
-				placement_generation = EXCLUDED.placement_generation,
-				observed_at          = EXCLUDED.observed_at,
-				indexed_at           = EXCLUDED.indexed_at,
-				index_result         = EXCLUDED.index_result,
-				heads                = EXCLUDED.heads,
-				heads_truncated      = EXCLUDED.heads_truncated,
-				last_scan            = COALESCE(EXCLUDED.last_scan, jb.last_scan)
-		`,
-			env.Cluster, env.Namespace, env.Cell, project.Tenant, project.JobPath,
-			project.PlacementGeneration, env.OccurredAt, indexedAt, project.IndexResult,
-			string(headsJSON), project.HeadsTruncated, lastScanJSON,
-		); err != nil {
+			// A repeat envelope carries last_scan as null until the scan path
+			// fills it, so COALESCE keeps the last scan that was stored.
+			if _, err := rowTx.Exec(ctx, `
+				INSERT INTO varroa.job_branch_projects AS jb (
+					cluster, namespace, cell, tenant, job_path, placement_generation,
+					observed_at, indexed_at, index_result, heads, heads_truncated, last_scan
+				) VALUES (
+					$1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12::jsonb
+				)
+				ON CONFLICT (cluster, tenant, job_path) DO UPDATE SET
+					namespace            = EXCLUDED.namespace,
+					cell                 = EXCLUDED.cell,
+					placement_generation = EXCLUDED.placement_generation,
+					observed_at          = EXCLUDED.observed_at,
+					indexed_at           = EXCLUDED.indexed_at,
+					index_result         = EXCLUDED.index_result,
+					heads                = EXCLUDED.heads,
+					heads_truncated      = EXCLUDED.heads_truncated,
+					last_scan            = COALESCE(EXCLUDED.last_scan, jb.last_scan)
+			`,
+				env.Cluster, env.Namespace, env.Cell, project.Tenant, project.JobPath,
+				project.PlacementGeneration, env.OccurredAt, indexedAt, project.IndexResult,
+				string(headsJSON), project.HeadsTruncated, lastScanJSON,
+			); err != nil {
+				return err
+			}
+			out.events = append(out.events, rowOut.events...)
+			return nil
+		}); err != nil {
 			return ApplyResult{}, fmt.Errorf("upsert job branch project: %w", err)
 		}
 	}
