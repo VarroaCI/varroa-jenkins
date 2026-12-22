@@ -146,7 +146,8 @@ type Dependencies struct {
 	ForgePermission ForgePermissionChecker
 	// WebhookEnqueuer queues a signed tenant webhook through the recorder.
 	WebhookEnqueuer WebhookEnqueuer
-	// CoreCluster names the core cluster, which answers every forge request.
+	// CoreCluster names the core cluster. It answers every forge request of a
+	// Tenant agent. The tenant door asks the cluster that holds the Tenant.
 	CoreCluster string
 
 	// RecordStore reads build records the recorder wrote. Nil when

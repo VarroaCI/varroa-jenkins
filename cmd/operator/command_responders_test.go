@@ -109,6 +109,7 @@ func TestCommandResponders_OnlyComposeRowsAreConcurrent(t *testing.T) {
 	}{
 		"bundles.preview":  {composeConcurrency, bus.OperatorBundlesSubject("core", "preview")},
 		"cells.lint":       {cellLintConcurrency, bus.OperatorCellsSubject("core", "lint")},
+		"tenants.door":     {tenantDoorConcurrency, bus.OperatorTenantsSubject("core", "door")},
 		"controllers.logs": {controllerLogsConcurrency, bus.OperatorControllersSubject("core", "logs")},
 	}
 	seen := map[string]bool{}

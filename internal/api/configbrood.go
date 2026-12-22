@@ -107,6 +107,12 @@ type ConfigBrood interface {
 	// It refuses the local cluster, whose Tenants the caller reads on its own store.
 	// held is true while the member cell holds the Tenant's items.
 	GetTenantBundleContent(ctx context.Context, cluster, tenant string) (cb *v1alpha1.ComposedBundle, content map[string]string, held bool, err error)
+
+	// --- Member-placed Tenant webhook door (member clusters only) ---
+	// TenantDoor asks a member's operator to check a door token and to answer
+	// what the door needs for one delivery. It refuses the local cluster. A
+	// wrong token and an unknown Tenant both answer a not_found BroodError.
+	TenantDoor(ctx context.Context, cluster, tenant, token string) (bus.TenantDoorResponse, error)
 }
 
 // busConfigBrood implements ConfigBrood over the NATS bus (with direct k8s
