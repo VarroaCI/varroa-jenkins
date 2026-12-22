@@ -67,10 +67,12 @@ const maxWebhookBodyBytes = 1 << 20 // 1 MiB
 //	/hibernation/{token}/clusters/{cluster}/ns/{ns}/redirect/{ctrl}/{path...}
 //	/hibernation/{token}/clusters/{cluster}/ns/{ns}/status/{ctrl}
 //	/hibernation/{token}/tenants/{tenant}/queue/{path...}
+//	/hibernation/{token}/tenants/{tenant}/tasks/{task}  (only with agent tasks on)
 //
 // The controller shape needs at least six segments naming the literal
 // "clusters" and "ns" tokens; the tenant shape needs at least five naming
-// the literal "tenants" and "queue" tokens. Any other shape is 404 (design.md
+// the literal "tenants" and "queue" tokens, and the task shape exactly five
+// naming "tenants" and "tasks". Any other shape is 404 (design.md
 // D13). The literal-segment checks stop a malformed URL from routing with
 // arbitrary segments read as a cluster, a namespace, or a tenant.
 func (s *Server) HandleHibernationDispatch(w http.ResponseWriter, r *http.Request) {
@@ -80,6 +82,8 @@ func (s *Server) HandleHibernationDispatch(w http.ResponseWriter, r *http.Reques
 	switch {
 	case len(parts) >= 6 && parts[1] == "clusters" && parts[3] == "ns":
 		s.handleControllerHibernationDispatch(w, r, parts)
+	case s.deps.AgentTasks && len(parts) == 5 && parts[1] == "tenants" && parts[3] == "tasks":
+		s.handleTaskWebhook(w, r, parts[0], parts[2], parts[4])
 	case len(parts) >= 5 && parts[1] == "tenants" && parts[3] == "queue":
 		s.handleTenantHibernationDispatch(w, r, parts)
 	default:

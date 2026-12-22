@@ -3,8 +3,9 @@
 # Golden render test: the agentTasks feature
 # =============================================================================
 # Verifies the guard, the feature signal on the three Deployments, the
-# agenttasks rules of the three ClusterRoles in both namespace modes, and the
-# operator's path to Agent Substrate with the sandbox grants on the bus.
+# agenttasks rules of the three ClusterRoles in both namespace modes, the
+# NATS grants of the start stream and of the sandbox verbs, and the operator's
+# path to Agent Substrate.
 # =============================================================================
 set -euo pipefail
 
@@ -136,6 +137,35 @@ done
 for component in operator bff agentrunner; do
   equals "$component has no agenttasks rule with the feature off" "$(verbs "$component" agenttasks "${RUNNER[@]}")" ""
 done
+
+echo ""
+echo "=== NATS grants ==="
+# grants prints the agent task subjects that one NATS user can publish.
+grants() {
+  local user="$1"
+  shift
+  helm template "$ROOT" "${COMMON[@]}" "$@" -s templates/nats-auth-config.yaml |
+    awk -v want="user: \"$user\"" '/^ *user: "/ { on = index($0, want) } on && /subscribe: \[/ { on = 0 } on' |
+    grep -o '"[^"]*agent_\{0,1\}tasks[^"]*"' | tr -d '"' | sort || true
+}
+# shellcheck disable=SC2016 # the subjects hold a literal dollar sign
+BFF_GRANTS='$JS.API.STREAM.CREATE.varroa_agent_tasks
+$JS.API.STREAM.INFO.varroa_agent_tasks
+$JS.API.STREAM.UPDATE.varroa_agent_tasks
+agenttasks.start.>'
+# shellcheck disable=SC2016 # the subjects hold a literal dollar sign
+RUNNER_GRANTS='$JS.ACK.varroa_agent_tasks.>
+$JS.API.CONSUMER.CREATE.varroa_agent_tasks.>
+$JS.API.CONSUMER.DURABLE.CREATE.varroa_agent_tasks.>
+$JS.API.CONSUMER.INFO.varroa_agent_tasks.>
+$JS.API.CONSUMER.MSG.NEXT.varroa_agent_tasks.>
+$JS.API.STREAM.INFO.varroa_agent_tasks
+agenttasks.start.>'
+equals "bff owns the start stream" "$(grants bff "${ENABLED[@]}" | LC_ALL=C sort)" "$(LC_ALL=C sort <<< "$BFF_GRANTS")"
+equals "agent runner reads the start stream" "$(grants agentrunner "${ENABLED[@]}" | LC_ALL=C sort)" "$(LC_ALL=C sort <<< "$RUNNER_GRANTS")"
+out=$(helm template "$ROOT" "${COMMON[@]}" "${RUNNER[@]}" -s templates/nats-auth-config.yaml)
+rc=0; grep -q 'agenttasks.start\|varroa_agent_tasks' <<< "$out" && rc=1 || true
+check "no start stream grant with the feature off" "$rc"
 
 echo ""
 echo "=== Agent Substrate ==="

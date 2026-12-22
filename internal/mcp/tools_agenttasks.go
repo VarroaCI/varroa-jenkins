@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 
@@ -54,6 +55,19 @@ var agentTaskListOutputSchema = listOutputSchema("Agent task summary.", []schema
 	{Name: "conditions", Type: "array", Desc: "Status conditions. Absent before the first status pass."},
 	{Name: "lastRun", Type: "object", Desc: "Newest run: id, trigger, state, at. Absent before the first run."},
 	{Name: "nextFire", Type: "string", Desc: "Next fire time of the cron triggers, RFC3339. Absent without a cron trigger."},
+})
+
+var agentTaskRunListOutputSchema = listOutputSchema("Run of an agent task.", []schemaField{
+	{Name: "id", Type: "string", Desc: "Run id. cancel_agent_task_run takes it as run."},
+	{Name: "requestId", Type: "string", Desc: "The requestId that run_agent_task answered. Null for each other trigger."},
+	{Name: "trigger", Type: "string", Desc: "Trigger type: manual, cron, webhook, forge, or platform."},
+	{Name: "state", Type: "string", Desc: "running, waiting_approval, completed, failed, cancelled, or skipped."},
+	{Name: "skipReason", Type: "string", Desc: "Why the run was skipped. Null for each other state."},
+	{Name: "errorCode", Type: "string", Desc: "Error code of a failed run. Null without an error."},
+	{Name: "exitCode", Type: "integer", Desc: "Exit code of the command. Null before the command ends."},
+	{Name: "startedAt", Type: "string", Desc: "Start time, RFC3339."},
+	{Name: "reportedAt", Type: "string", Desc: "Time of the first report of the sandbox. Null before it."},
+	{Name: "endedAt", Type: "string", Desc: "End time, RFC3339. Null while the run is open."},
 })
 
 // registerAgentTaskTools registers the tools of agent tasks. Each tool calls the
@@ -112,11 +126,119 @@ func registerAgentTaskTools(mcpServer *server.MCPServer, deps *api.Dependencies)
 		}
 		return resultJSON(view)
 	})
+	registerAgentTaskRunTools(mcpServer, deps)
 	registerAgentTaskWriteTools(mcpServer, deps)
 }
 
-// registerAgentTaskWriteTools registers the three direct-only tools
-// (policy.DirectCallerOnly). The service refuses each agent session.
+// registerAgentTaskRunTools registers the tools that list, start, and cancel the
+// runs of a task. The cancel is direct-only (policy.DirectCallerOnly).
+func registerAgentTaskRunTools(mcpServer *server.MCPServer, deps *api.Dependencies) {
+	const selectDesc = "A namespace of the Tenant. Set it when two namespaces hold the name"
+	tenantArg := mcp.WithString("tenant", mcp.Required(), mcp.Description("The tenant name"))
+	taskArg := mcp.WithString("task", mcp.Required(), mcp.Description("The AgentTask name"))
+
+	list := mcp.NewTool("list_agent_task_runs",
+		mcp.WithDescription("List the runs of one agent task, newest first: trigger, state, skip reason, error code, exit code, and times. "+
+			"It serves a task that is not accepted too. A page can hold fewer runs than limit; nextCursor is empty on the last page."),
+		tenantArg, taskArg,
+		mcp.WithString("namespace", mcp.Description(selectDesc)),
+		mcp.WithNumber("limit", mcp.Description("Maximum number of runs to return (default 50, max 200)")),
+		mcp.WithString("cursor", mcp.Description("Opaque cursor from a previous call's nextCursor")),
+		withListOutput(agentTaskRunListOutputSchema),
+	)
+	addTool(mcpServer, kindRead, list, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		claims, toolErr := requirePipelineCaller(ctx, deps)
+		if toolErr != nil {
+			return toolErr, nil
+		}
+		args := getArgs(req)
+		tenant, task := strArg(args, "tenant"), strArg(args, "task")
+		if tenant == "" || task == "" {
+			return mcp.NewToolResultError("tenant and task are required"), nil
+		}
+		limit, set, err := intArg(args, "limit")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		if set && (limit < 1 || limit > 200) {
+			return mcp.NewToolResultError("limit must be between 1 and 200"), nil
+		}
+		page, serr := api.NewServer(deps).ListAgentTaskRuns(ctx, claims, tenant, task, strArg(args, "namespace"), strArg(args, "cursor"), limit)
+		if serr != nil {
+			return mcp.NewToolResultError(serr.Error()), nil
+		}
+		return resultJSON(map[string]any{"items": page.Items, "count": len(page.Items), "nextCursor": page.NextCursor})
+	})
+
+	run := mcp.NewTool("run_agent_task",
+		mcp.WithDescription("Request one run of an accepted agent task. The answer holds a requestId. "+
+			"The start check can still skip the run; list_agent_task_runs shows the run with the same requestId, and its skip reason."),
+		tenantArg, taskArg,
+		mcp.WithObject("inputs", mcp.Description("Inputs of the run: an object with at most 16 keys and 4 KiB")),
+		mcp.WithBoolean("probe", mcp.Description("Mark the run as a check of the task")),
+	)
+	addTool(mcpServer, kindAction, run, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		claims, toolErr := requirePipelineCaller(ctx, deps)
+		if toolErr != nil {
+			return toolErr, nil
+		}
+		args := getArgs(req)
+		tenant, task := strArg(args, "tenant"), strArg(args, "task")
+		if tenant == "" || task == "" {
+			return mcp.NewToolResultError("tenant and task are required"), nil
+		}
+		var raw []byte
+		if _, present := args["inputs"]; present {
+			inputs, ok := mapArg(args, "inputs")
+			if !ok {
+				return mcp.NewToolResultError("inputs must be an object"), nil
+			}
+			// The service counts bytes. The HTML escape writes six bytes for "<".
+			var buf bytes.Buffer
+			enc := json.NewEncoder(&buf)
+			enc.SetEscapeHTML(false)
+			if err := enc.Encode(inputs); err != nil {
+				return mcp.NewToolResultError("inputs must be a JSON object"), nil //nolint:nilerr // a bad argument is a tool error, not a Go error
+			}
+			raw = buf.Bytes()
+		}
+		probe, _ := boolArg(args, "probe")
+		out, serr := api.NewServer(deps).RunAgentTask(ctx, claims, tenant, task, raw, probe)
+		if serr != nil {
+			return mcp.NewToolResultError(serr.Error()), nil
+		}
+		emitActivityForCluster(ctx, deps, claims, out.Event.Cluster, out.Event)
+		return resultJSON(out)
+	})
+
+	cancel := mcp.NewTool("cancel_agent_task_run",
+		mcp.WithDescription("Cancel one running run of an agent task. A run that waits for an approval cannot be cancelled. "+
+			"Only a person or an API key can call it, never an agent session."),
+		tenantArg, taskArg,
+		mcp.WithString("run", mcp.Required(), mcp.Description("The run id from list_agent_task_runs")),
+		mcp.WithString("namespace", mcp.Description(selectDesc)),
+	)
+	addTool(mcpServer, kindAction, cancel, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		claims, toolErr := requirePipelineCaller(ctx, deps)
+		if toolErr != nil {
+			return toolErr, nil
+		}
+		args := getArgs(req)
+		tenant, task, id := strArg(args, "tenant"), strArg(args, "task"), strArg(args, "run")
+		if tenant == "" || task == "" || id == "" {
+			return mcp.NewToolResultError("tenant, task, and run are required"), nil
+		}
+		out, serr := api.NewServer(deps).CancelAgentTaskRun(ctx, claims, tenant, task, strArg(args, "namespace"), id)
+		if serr != nil {
+			return mcp.NewToolResultError(serr.Error()), nil
+		}
+		emitActivityForCluster(ctx, deps, claims, out.Event.Cluster, out.Event)
+		return resultJSON(out)
+	})
+}
+
+// registerAgentTaskWriteTools registers the three tools that define a task. They
+// are direct-only (policy.DirectCallerOnly). The service refuses each agent session.
 func registerAgentTaskWriteTools(mcpServer *server.MCPServer, deps *api.Dependencies) {
 	const (
 		callerDesc = " Only a person or an API key can call it, never an agent session."

@@ -8,49 +8,91 @@ import (
 	"os"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/agent"
 	"github.com/varroaci/varroa-jenkins/internal/agent/sandbox/sandboxrelay"
 	agentstore "github.com/varroaci/varroa-jenkins/internal/agent/store"
 	taskaccept "github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
 	taskcache "github.com/varroaci/varroa-jenkins/internal/agenttask/cache"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/cron"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/startreq"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/starts"
 	taskstatus "github.com/varroaci/varroa-jenkins/internal/agenttask/status"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/validate"
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
+	"github.com/varroaci/varroa-jenkins/internal/bus"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
+	tenantstore "github.com/varroaci/varroa-jenkins/internal/tenantagent/store"
+	"github.com/varroaci/varroa-jenkins/internal/tenantagent/triggers"
 )
 
-// startAgentTasks starts the task cache and returns the loops that run under
-// the status Lease. It starts nothing and returns no loop when the feature
-// signal is off.
-func startAgentTasks(ctx context.Context, dyn dynamic.Interface, st agentstore.Store, ready *sandboxrelay.Ready, logger *slog.Logger) ([]func(context.Context), error) {
+// agentTasks holds the parts of the feature that other loops of the runner use.
+// The zero value means that the feature is off.
+type agentTasks struct {
+	// elected holds the loops that run under the status Lease.
+	elected []func(context.Context)
+	// platform starts the tasks of an activity row.
+	platform *triggers.TaskStarter
+	creator  *starts.Creator
+}
+
+// startAgentTasks starts the task cache and builds the start check. It starts
+// nothing when the feature signal is off.
+func startAgentTasks(ctx context.Context, dyn dynamic.Interface, pg *agentstore.Postgres, conn *bus.Conn, tenants *tenantstore.Store, ready *sandboxrelay.Ready, cluster string, logger *slog.Logger) (agentTasks, error) {
 	if os.Getenv("VARROA_AGENT_TASKS") != "1" {
-		return nil, nil
+		return agentTasks{}, nil
 	}
 	options, err := validate.OptionsFromEnv()
 	if err != nil {
-		return nil, fmt.Errorf("agent tasks: %w", err)
+		return agentTasks{}, fmt.Errorf("agent tasks: %w", err)
 	}
 	limit, err := taskaccept.MaxPerTenantFromEnv()
 	if err != nil {
-		return nil, fmt.Errorf("agent tasks: %w", err)
+		return agentTasks{}, fmt.Errorf("agent tasks: %w", err)
 	}
 	tasks := taskcache.New(dyn, limit, logger)
 	go tasks.Run(ctx)
 	ticker := &taskstatus.Ticker{
 		Cache:         tasks,
 		Writer:        taskWriter{dyn: dyn},
-		Store:         st,
+		Store:         pg,
 		SandboxStatus: ready.Status,
 		Validate:      options,
 		Fence:         activity.TenantFence,
 		Now:           time.Now,
 		Logger:        logger,
 	}
-	return []func(context.Context){ticker.Run}, nil
+	fires := &cron.Ticker{
+		Cache:   tasks,
+		Publish: func(ctx context.Context, r startreq.StartRequest) error { return startreq.Publish(ctx, conn, r) },
+		Now:     time.Now,
+		Logger:  logger,
+	}
+	creator := &starts.Creator{
+		PG:    pg,
+		Cache: tasks,
+		Settings: func(ctx context.Context, tx pgx.Tx) (agent.Settings, error) {
+			return pg.GetSettingsTx(ctx, tx, agent.ScopeGlobal)
+		},
+		// The runner has no run engine. A running row would keep its state and hold
+		// a slot of the concurrency limit, also with a sandbox that is ready.
+		SandboxReady: func(context.Context, string) (bool, string) { return false, "NoRunEngine" },
+		Validate:     options,
+		Cluster:      cluster,
+		Now:          time.Now,
+		Publish:      func(subject string, data []byte) error { return conn.Publish(subject, data) },
+		Logger:       logger,
+	}
+	return agentTasks{
+		elected:  []func(context.Context){ticker.Run, fires.Run},
+		platform: &triggers.TaskStarter{Cache: tasks, Creator: creator, RunID: tenants.RunID},
+		creator:  creator,
+	}, nil
 }
 
 // taskWriter writes the status of an AgentTask through the status subresource.

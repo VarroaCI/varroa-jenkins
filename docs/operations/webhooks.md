@@ -148,6 +148,44 @@ curl -i -X POST \
 Expect `202 Accepted`. Then the `payments` folder starts the job, if its `genericTrigger`
 matches the request.
 
+## Start an agent task
+
+An [agent task](../agents/agent-tasks.md) with a `webhook` trigger has its own path.
+The path exists only while the agent tasks feature is on.
+
+```
+/hibernation/<token>/tenants/<tenant>/tasks/<task>
+```
+
+Send the webhook secret of the tenant in `X-Varroa-Token`:
+
+```bash
+curl -X POST \
+  -H "X-Varroa-Token: $SECRET" \
+  -H "X-Varroa-Delivery: alert-4711" \
+  -H "Content-Type: application/json" \
+  -d '{"alert": "disk full"}' \
+  "https://<host>/hibernation/<token>/tenants/payments/tasks/triage"
+```
+
+`X-Varroa-Delivery` names the delivery. A second request with the same value starts no second run
+for 24 hours. Without the header, the door uses a hash of the body, so two equal bodies are one
+delivery.
+
+The run gets the body in its input `body`: the JSON value, or the text of another body. A JSON
+number above 2^53 loses precision. Send it as text.
+
+| Answer | Cause |
+|---|---|
+| `202` | The request is stored. The run can still be skipped. |
+| `401` | The token or the secret is wrong. |
+| `404` | The tenant has no accepted, enabled task of this name with a `webhook` trigger. |
+| `413` | The body is larger than 64 KiB. |
+| `429` | The task got 60 requests in the last minute. Each BFF replica counts its own requests. |
+| `503` | The request was not stored. Send it again. |
+
+The request wakes no cell. A tenant on a member cluster has no agent tasks, so its path answers `404`.
+
 ## Declare a generic trigger in items
 
 A job starts on a generic delivery when its `items.yaml` declares a `genericTrigger`. The

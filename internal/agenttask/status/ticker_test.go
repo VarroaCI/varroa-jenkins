@@ -273,6 +273,7 @@ func TestTickLastRunAndIdle(t *testing.T) {
 		s, _, err := st.CreateSession(context.Background(), agent.Session{
 			Kind: agent.KindAgentTask, Principal: principal, Cluster: "core", Tenant: "tenant-a", Trigger: trigger,
 			KeySource: agent.KeySourceTenant, DataSharing: agent.DataMetadata, State: agent.StateRunning, LeaseOwner: "a", StartedAt: at,
+			Context: map[string]any{"tenantUID": "tenant-uid"},
 		}, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -317,11 +318,12 @@ func TestTickLastRunAndIdle(t *testing.T) {
 func TestTickFollowsANewTenant(t *testing.T) {
 	f := newFakeCache(t, baseTask("review"))
 	st := memory()
-	run := func(at time.Time) string {
+	run := func(uid string, at time.Time) string {
 		t.Helper()
 		s, _, err := st.CreateSession(context.Background(), agent.Session{
 			Kind: agent.KindAgentTask, Principal: "agent:ns-a/tenant-a/tasks/review", Cluster: "core", Tenant: "tenant-a", Trigger: "cron",
 			KeySource: agent.KeySourceTenant, DataSharing: agent.DataMetadata, State: agent.StateRunning, LeaseOwner: "a", StartedAt: at,
+			Context: map[string]any{"tenantUID": uid},
 		}, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -345,11 +347,16 @@ func TestTickFollowsANewTenant(t *testing.T) {
 			t.Errorf("lastRun = %q, want %q", id, lastRun)
 		}
 	}
-	check("tenant-uid", run(testNow.Add(-time.Hour)))
+	check("tenant-uid", run("tenant-uid", testNow.Add(-time.Hour)))
 	f.tenants[0].UID = "tenant-new"
 	f.tenants[0].CreationTimestamp = metav1.NewTime(testNow.Add(-time.Minute))
 	check("tenant-new", "")
-	check("tenant-new", run(testNow))
+	newest := run("tenant-new", testNow)
+	check("tenant-new", newest)
+	// A run of the old Tenant can start in the second of the new object, or later
+	// from a late cache.
+	run("tenant-uid", testNow.Add(time.Second))
+	check("tenant-new", newest)
 }
 
 // TestTickKeepsTheTransitionTime proves that a new message keeps the time of a

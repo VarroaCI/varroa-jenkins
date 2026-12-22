@@ -364,6 +364,18 @@ func (p *Postgres) EndSession(ctx context.Context, id uuid.UUID, in EndInput) ([
 	if err := p.requireSchema(ctx); err != nil {
 		return nil, err
 	}
+	var out []agent.Event
+	err := pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		var err error
+		out, err = p.EndSessionTx(ctx, tx, id, in)
+		return err
+	})
+	return out, err
+}
+
+// EndSessionTx is EndSession inside the transaction of the caller, such as the
+// function of CreateUnderLock. It publishes no notice.
+func (p *Postgres) EndSessionTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in EndInput) ([]agent.Event, error) {
 	if !endable(in.State) {
 		return nil, fmt.Errorf("%w: end state %q", ErrInvalid, in.State)
 	}
@@ -372,37 +384,32 @@ func (p *Postgres) EndSession(ctx context.Context, id uuid.UUID, in EndInput) ([
 		return nil, err
 	}
 	now := p.now()
-	var out []agent.Event
-	err = pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
-		state, owner, _, err := lockSession(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		if state.Terminal() || (len(in.From) > 0 && !containsState(in.From, state)) {
-			return fmt.Errorf("%w: session state %s", ErrConflict, state)
-		}
-		if in.LeaseOwner != "" && owner != in.LeaseOwner {
-			return fmt.Errorf("%w: lease owner changed", ErrConflict)
-		}
-		if err := update(ctx, tx, `
-			UPDATE varroa.agent_sessions
-			SET state = $2, ended_at = $3, lease_owner = NULL, lease_expires_at = NULL
-			WHERE id = $1 AND state NOT IN ('completed','failed','cancelled','skipped','expired')`,
-			id, string(in.State), now); err != nil {
-			return err
-		}
-		ids, err := denyPendingApprovals(ctx, tx, id, in.By, endedApprovalReason(in.State), now)
-		if err != nil {
-			return err
-		}
-		pre, err := deniedEvents(ids, in.By)
-		if err != nil {
-			return err
-		}
-		out, err = appendEvents(ctx, tx, id, append(pre, evs...), now)
-		return err
-	})
-	return out, err
+	state, owner, _, err := lockSession(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	if state.Terminal() || (len(in.From) > 0 && !containsState(in.From, state)) {
+		return nil, fmt.Errorf("%w: session state %s", ErrConflict, state)
+	}
+	if in.LeaseOwner != "" && owner != in.LeaseOwner {
+		return nil, fmt.Errorf("%w: lease owner changed", ErrConflict)
+	}
+	if err := update(ctx, tx, `
+		UPDATE varroa.agent_sessions
+		SET state = $2, ended_at = $3, lease_owner = NULL, lease_expires_at = NULL
+		WHERE id = $1 AND state NOT IN ('completed','failed','cancelled','skipped','expired')`,
+		id, string(in.State), now); err != nil {
+		return nil, err
+	}
+	ids, err := denyPendingApprovals(ctx, tx, id, in.By, endedApprovalReason(in.State), now)
+	if err != nil {
+		return nil, err
+	}
+	pre, err := deniedEvents(ids, in.By)
+	if err != nil {
+		return nil, err
+	}
+	return appendEvents(ctx, tx, id, append(pre, evs...), now)
 }
 
 // AppendEvent appends events to a session when the guard passes.

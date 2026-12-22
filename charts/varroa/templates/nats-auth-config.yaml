@@ -231,6 +231,13 @@ stringData:
               "$JS.API.STREAM.CREATE.varroa_webhooks"
               "$JS.API.STREAM.UPDATE.varroa_webhooks"
               "$JS.API.STREAM.INFO.varroa_webhooks"
+{{- if .Values.agentTasks.enabled }}
+              // Agent tasks: publish start requests and ensure their stream.
+              "agenttasks.start.>"
+              "$JS.API.STREAM.CREATE.varroa_agent_tasks"
+              "$JS.API.STREAM.UPDATE.varroa_agent_tasks"
+              "$JS.API.STREAM.INFO.varroa_agent_tasks"
+{{- end }}
 {{- if .Values.recordStore.enabled }}
               // Live tail: ask the gateway to start or stop a tail lease on
               // a connected cell's console log.
@@ -353,6 +360,17 @@ stringData:
               "$JS.API.CONSUMER.INFO.varroa_activity.>"
               "$JS.API.CONSUMER.MSG.NEXT.varroa_activity.>"
               "$JS.ACK.varroa_activity.>"
+{{- if .Values.agentTasks.enabled }}
+              // Agent tasks: publish cron start requests, and read the durable
+              // consumer agent-task-starts. It holds no stream write.
+              "agenttasks.start.>"
+              "$JS.API.STREAM.INFO.varroa_agent_tasks"
+              "$JS.API.CONSUMER.CREATE.varroa_agent_tasks.>"
+              "$JS.API.CONSUMER.DURABLE.CREATE.varroa_agent_tasks.>"
+              "$JS.API.CONSUMER.INFO.varroa_agent_tasks.>"
+              "$JS.API.CONSUMER.MSG.NEXT.varroa_agent_tasks.>"
+              "$JS.ACK.varroa_agent_tasks.>"
+{{- end }}
             ]
             subscribe: [
               // The kill switch, and the replies to the runner's requests.

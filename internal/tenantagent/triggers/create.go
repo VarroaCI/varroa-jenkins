@@ -103,10 +103,16 @@ func (c *Creator) decide(ctx context.Context, tx pgx.Tx, m Match, settings agent
 		return Deduped, agent.Session{}, nil, false, nil
 	}
 	if m.Trigger != ManualTrigger {
+		// The window ends at the event. A held event that the broker sends again
+		// after the window then starts no session.
+		end := now
+		if m.Event.Timestamp.Before(now) {
+			end = m.Event.Timestamp
+		}
 		window := debounceOf(m.TA, m.Trigger)
 		if n, err := countWhere(ctx, tx,
 			`principal = $1 AND trigger = $2 AND context->>'item_key' = $3 AND started_at >= $4`,
-			principal, m.Trigger, m.ItemKey, now.Add(-window)); err != nil {
+			principal, m.Trigger, m.ItemKey, end.Add(-window)); err != nil {
 			return "", agent.Session{}, nil, false, err
 		} else if n > 0 {
 			return Debounced, agent.Session{}, nil, false, nil

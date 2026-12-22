@@ -144,7 +144,7 @@
       "404":
         $ref: '../components/responses.yaml#/NotFound'
       "409":
-        description: The session is not waiting, its budget is spent, or its key is not available.
+        description: The session is not waiting, its budget is spent, its key is not available, or it is a run of an agent task, which takes no message.
         content:
           application/json:
             schema:
@@ -166,7 +166,7 @@
       carries its sequence number as its id. The stream closes when the last
       event it wrote is a done event. The stream reads the ticket of the session scope, because a
       browser EventSource cannot set headers. A caller who is neither the session
-      owner nor, for a Tenant agent session, a tenant reader, receives each
+      owner nor, for a Tenant agent session or a run of an agent task, a tenant reader, receives each
       tool_result frame with an empty content and withheld set to true. The
       frame keeps call_id and name.
     x-sse: true
@@ -179,6 +179,9 @@
       - approval_resolved
       - error
       - done
+      - task_status
+      - output
+      - result
     parameters:
       - {name: id, in: path, required: true, schema: {type: string}}
       - {name: after, in: query, description: 'The last sequence number that the client read.', schema: {type: integer, minimum: 0, default: 0}}
@@ -210,6 +213,10 @@
     operationId: cancelAssistantSession
     tags: [Assistant]
     summary: Cancels a running or waiting session.
+    description: >
+      The owner cancels an assistant session. A caller with the tenant write
+      check cancels a Tenant agent session or a running run of an agent task. No
+      agent cancels a run of an agent task.
     parameters:
       - {name: id, in: path, required: true, schema: {type: string}}
     responses:
@@ -222,7 +229,7 @@
       "404":
         $ref: '../components/responses.yaml#/NotFound'
       "409":
-        description: The session already ended.
+        description: The session already ended, or it is a run of an agent task that waits for an approval.
         content:
           application/json:
             schema:

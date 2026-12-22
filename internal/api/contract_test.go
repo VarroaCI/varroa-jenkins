@@ -283,6 +283,8 @@ var routeManifest = []route{
 	{Method: "PUT", Path: "/api/v1/pipelines/{tenant}/tasks/{task}"},
 	{Method: "DELETE", Path: "/api/v1/pipelines/{tenant}/tasks/{task}"},
 	{Method: "PUT", Path: "/api/v1/agents/tasks/{namespace}/{name}/unattended"},
+	{Method: "POST", Path: "/api/v1/pipelines/{tenant}/tasks/{task}/run"},
+	{Method: "POST", Path: "/api/v1/pipelines/{tenant}/tasks/{task}/runs/{run}/cancel"},
 	{Method: "GET", Path: "/api/v1/cells/usage"},
 	{Method: "GET", Path: "/api/v1/cells/{namespace}/{name}/usage"},
 	{Method: "GET", Path: "/api/v1/cells/{namespace}/{name}/grants"},

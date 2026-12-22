@@ -1,0 +1,312 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/agent"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/startreq"
+	"github.com/varroaci/varroa-jenkins/internal/auth"
+)
+
+// newTaskRunFixture is the task write fixture with a start seam that records
+// each request and returns *fail.
+func newTaskRunFixture(t *testing.T) (f *tenantAgentFixture, source *fakeAgentTaskSource, sent *[]startreq.StartRequest, fail *error) {
+	t.Helper()
+	f, source, _ = newTaskWriteFixture(t)
+	sent, fail = new([]startreq.StartRequest), new(error)
+	f.deps.AgentTaskStart = func(_ context.Context, r startreq.StartRequest) error {
+		if *fail != nil {
+			return *fail
+		}
+		*sent = append(*sent, r)
+		return nil
+	}
+	return f, source, sent, fail
+}
+
+func TestRunAgentTask(t *testing.T) {
+	f, _, sent, _ := newTaskRunFixture(t)
+	rec := f.do(t, f.writer, http.MethodPost, "/pipelines/team-a/tasks/review/run", map[string]any{"inputs": map[string]any{"path": "docs"}, "probe": true})
+	if rec.Code != http.StatusAccepted || len(*sent) != 1 {
+		t.Fatalf("run = %d %s, requests = %d", rec.Code, rec.Body, len(*sent))
+	}
+	id := decodeMap(t, rec)["requestId"]
+	r := (*sent)[0]
+	if r.TriggerKey != fmt.Sprintf("manual:%s", id) || r.TriggerType != "manual" || r.Namespace != "ns-a" || r.Name != "review" ||
+		r.Tenant != "team-a" || r.TenantUID != "tenant-uid-team-a" || r.RequestedBy != "writer" || !r.Probe || r.Inputs["path"] != "docs" {
+		t.Errorf("request = %+v for the id %v", r, id)
+	}
+	if len(f.events.events) != 1 {
+		t.Fatalf("events = %+v, want one", f.events.events)
+	}
+	if e := f.events.events[0]; e.Type != "agent_task.run_requested" || e.Reason != "requested" || e.Tenant != "team-a" || e.Actor != "writer" {
+		t.Errorf("event = %+v", e)
+	}
+	// The list joins the run to its request, and a cron run has no request.
+	at := time.Now()
+	for i, key := range []string{r.TriggerKey, startreq.CronKey("uid", 0, at)} {
+		addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, at.Add(time.Duration(i)*time.Second), func(s *agent.Session) {
+			s.Context["trigger"] = map[string]any{"key": key}
+			s.State, s.SkipReason, s.LeaseOwner = agent.StateSkipped, agent.SkipSandboxUnavailable, ""
+		})
+	}
+	items := decodeMap(t, f.do(t, f.reader, http.MethodGet, "/pipelines/team-a/tasks/review/runs", nil))["items"].([]any)
+	if len(items) != 2 {
+		t.Fatalf("runs = %v, want two", items)
+	}
+	cron := items[0].(map[string]any)
+	if got, present := cron["requestId"]; !present || got != nil {
+		t.Errorf("requestId of the cron run = %v, present = %v; want null", got, present)
+	}
+	if got := items[1].(map[string]any)["requestId"]; got != id {
+		t.Errorf("requestId of the manual run = %v, want %v", got, id)
+	}
+	// A body is optional.
+	if rec := f.do(t, f.writer, http.MethodPost, "/pipelines/team-a/tasks/review/run", nil); rec.Code != http.StatusAccepted {
+		t.Errorf("run with no body = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestRunAgentTaskRefusals(t *testing.T) {
+	f, source, sent, fail := newTaskRunFixture(t)
+	off := false
+	source.in.Tasks[2].Spec.Enabled = &off // ns-a/triage
+	many := map[string]any{}
+	for i := range 17 {
+		many[fmt.Sprint(i)] = i
+	}
+	run := func(claims *auth.Claims, task string, inputs any) (int, string) {
+		t.Helper()
+		var body any
+		if inputs != nil {
+			body = map[string]any{"inputs": inputs}
+		}
+		rec := f.do(t, claims, http.MethodPost, "/pipelines/team-a/tasks/"+task+"/run", body)
+		return rec.Code, rec.Body.String()
+	}
+	for _, tc := range []struct {
+		name   string
+		claims *auth.Claims
+		task   string
+		inputs any
+		want   int
+	}{
+		{"a reader", f.reader, "review", nil, 403},
+		{"a stranger", f.stranger, "review", nil, 404},
+		{"an absent task", f.writer, "none", nil, 404},
+		{"a disabled task", f.writer, "triage", nil, 409},
+		{"17 keys", f.writer, "review", many, 422},
+		{"5 KiB", f.writer, "review", map[string]any{"a": strings.Repeat("x", 5<<10)}, 422},
+		{"a list", f.writer, "review", []int{1}, 400},
+	} {
+		if code, body := run(tc.claims, tc.task, tc.inputs); code != tc.want {
+			t.Errorf("%s = %d %s, want %d", tc.name, code, body, tc.want)
+		}
+	}
+	source.in.MaxPerTenant = 0
+	if code, body := run(f.writer, "review", nil); code != 409 || !strings.Contains(body, "not accepted") {
+		t.Errorf("a task that is not accepted = %d %s, want 409", code, body)
+	}
+	source.in.MaxPerTenant = 4
+
+	// The default policy is Skip with one run.
+	addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, time.Now(), nil)
+	if code, body := run(f.writer, "review", nil); code != 409 || !strings.Contains(body, "limit of 1") {
+		t.Errorf("a task at its limit = %d %s, want 409", code, body)
+	}
+	if len(*sent) != 0 || len(f.events.events) != 0 {
+		t.Errorf("a refused run sent %+v and published %+v", *sent, f.events.events)
+	}
+	source.in.Tasks[3].Spec.Limits.ConcurrencyPolicy = v1alpha1.AgentTaskConcurrencyReplace
+	if code, body := run(f.writer, "review", nil); code != 202 {
+		t.Errorf("Replace at the limit = %d %s, want 202", code, body)
+	}
+	*fail = errors.New("no stream")
+	if code, body := run(f.writer, "review", nil); code != 503 {
+		t.Errorf("a failed publish = %d %s, want 503", code, body)
+	}
+	if len(f.events.events) != 1 {
+		t.Errorf("events = %+v, want the event of the stored request only", f.events.events)
+	}
+}
+
+func sessionState(t *testing.T, f *tenantAgentFixture, id string) agent.SessionState {
+	t.Helper()
+	s, err := f.mem.GetSession(context.Background(), uuid.MustParse(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.State
+}
+
+// TestCancelTaskRun covers the task route and the assistant route, which give the
+// same answers.
+func TestCancelTaskRun(t *testing.T) {
+	f, source, _, _ := newTaskRunFixture(t)
+	source.in.MaxPerTenant = 0 // A task that is not accepted can still have a run.
+	waiting := addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, time.Now(), func(s *agent.Session) {
+		s.State, s.LeaseOwner = agent.StateWaitingApproval, ""
+	})
+	other := addTaskRun(t, f, agent.KindAgentTask, "agent:ns-a/team-a/tasks/third", time.Now(), nil)
+	tenantAgent := addTaskRun(t, f, agent.KindTenantAgent, tenantAgentPrincipal, time.Now(), nil)
+	const runs = "/pipelines/team-a/tasks/review/runs/"
+	for _, run := range []string{other, tenantAgent, "bad", uuid.NewString()} {
+		if rec := f.do(t, f.writer, http.MethodPost, runs+run+"/cancel", nil); rec.Code != http.StatusNotFound {
+			t.Errorf("cancel of %s = %d, want 404", run, rec.Code)
+		}
+	}
+	for i, path := range []string{runs + "%/cancel", "/assistant/sessions/%/cancel"} {
+		running := addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, time.Now(), nil)
+		cancel := func(claims *auth.Claims, id string) int {
+			return f.do(t, claims, http.MethodPost, strings.Replace(path, "%", id, 1), nil).Code
+		}
+		if code := cancel(f.writer, waiting); code != http.StatusConflict {
+			t.Errorf("%s of a waiting run = %d, want 409", path, code)
+		}
+		for name, claims := range map[string]*auth.Claims{
+			"a reader": f.reader, "a stranger": f.stranger, "the task": {Subject: reviewPrincipal, IssuedAt: time.Now()},
+		} {
+			if code := cancel(claims, running); code != http.StatusForbidden && code != http.StatusNotFound {
+				t.Errorf("%s for %s = %d, want a refusal", path, name, code)
+			}
+		}
+		if state := sessionState(t, f, running); state != agent.StateRunning {
+			t.Fatalf("a refused cancel left the state %s", state)
+		}
+		if code := cancel(f.writer, running); code != http.StatusAccepted {
+			t.Fatalf("%s = %d, want 202", path, code)
+		}
+		if state := sessionState(t, f, running); state != agent.StateCancelled {
+			t.Errorf("state = %s, want cancelled", state)
+		}
+		events, err := f.mem.Events(context.Background(), uuid.MustParse(running), 0, 10)
+		if err != nil || len(events) != 1 || events[0].Type != agent.EventDone {
+			t.Errorf("events = %+v, %v; want one done event", events, err)
+		}
+		if code := cancel(f.writer, running); code != http.StatusConflict {
+			t.Errorf("%s of an ended run = %d, want 409", path, code)
+		}
+		if len(f.events.events) != i+1 || f.events.events[i].Reason != "cancelled" || f.events.events[i].Tenant != "team-a" {
+			t.Errorf("activity = %+v, want one cancel for each route", f.events.events)
+		}
+	}
+	if state := sessionState(t, f, waiting); state != agent.StateWaitingApproval {
+		t.Errorf("the waiting run is %s", state)
+	}
+}
+
+// TestTaskSessionOnTheAssistantRoutes proves that the tenant grants alone decide
+// on a task run.
+func TestTaskSessionOnTheAssistantRoutes(t *testing.T) {
+	f, source, _, _ := newTaskRunFixture(t)
+	id := addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, time.Now(), nil)
+	path := "/assistant/sessions/" + id
+	srv := NewServer(f.deps)
+	sess, err := f.mem.GetSession(context.Background(), uuid.MustParse(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !srv.assistantGateAllows(f.stranger, sess) {
+		t.Error("the assistant gate applies to a task run")
+	}
+	agentClaims := &auth.Claims{Subject: reviewPrincipal, IssuedAt: time.Now()}
+	for _, tc := range []struct {
+		name               string
+		claims             *auth.Claims
+		view, decide, full grantDecision
+	}{
+		{"reader", f.reader, grantAllowed, grantRefused, grantAllowed},
+		{"writer", f.writer, grantAllowed, grantAllowed, grantAllowed},
+		{"stranger", f.stranger, grantRefused, grantRefused, grantRefused},
+		{"assistant admin", f.admin, grantRefused, grantRefused, grantRefused},
+		{"the task itself", agentClaims, grantRefused, grantRefused, grantAllowed},
+	} {
+		ctx := context.Background()
+		view, decide := srv.sessionDecision(ctx, tc.claims, sess, sessionView), srv.sessionDecision(ctx, tc.claims, sess, sessionDecide)
+		full := srv.transcriptFullDecision(ctx, tc.claims, sess)
+		if view != tc.view || decide != tc.decide || full != tc.full {
+			t.Errorf("%s: view = %v, decide = %v, full = %v; want %v, %v, %v", tc.name, view, decide, full, tc.view, tc.decide, tc.full)
+		}
+	}
+
+	rec := f.do(t, f.writer, http.MethodPost, path+"/messages", map[string]any{"message": "hello"})
+	if rec.Code != http.StatusConflict || decodeMap(t, rec)["code"] != assistantErrAgentTask {
+		t.Errorf("message = %d %s, want 409 %s", rec.Code, rec.Body, assistantErrAgentTask)
+	}
+	if events, err := f.mem.Events(context.Background(), sess.ID, 0, 10); err != nil || len(events) != 0 {
+		t.Errorf("a refused message wrote %+v, %v", events, err)
+	}
+
+	// The list holds the sessions of the caller only.
+	if rec := f.do(t, f.writer, http.MethodGet, "/assistant/sessions", nil); strings.Contains(rec.Body.String(), id) {
+		t.Error("the assistant list holds a task run")
+	}
+
+	source.unsynced = true
+	if got := srv.sessionDecision(context.Background(), f.reader, sess, sessionView); got != grantUnknown {
+		t.Errorf("decision with no cache = %v, want unknown", got)
+	}
+	source.unsynced = false
+
+	// With the feature off, the rules of an assistant session apply.
+	f.deps.AgentTasks = false
+	if srv.assistantGateAllows(f.stranger, sess) || srv.sessionDecision(context.Background(), f.reader, sess, sessionView) != grantRefused {
+		t.Error("the task rules apply with the feature off")
+	}
+}
+
+// TestTaskSessionFence hides a run that is older than the Tenant object.
+func TestTaskSessionFence(t *testing.T) {
+	created := time.Unix(1700000000, 0)
+	f, _ := newAgentTaskFixture(t, []*v1alpha1.Tenant{{
+		ObjectMeta: metav1.ObjectMeta{Name: "team-a", CreationTimestamp: metav1.NewTime(created)},
+		Spec:       v1alpha1.TenantSpec{Namespaces: []string{"ns-a"}, Pipelines: &v1alpha1.TenantPipelinesSpec{}},
+	}})
+	for age, want := range map[time.Duration]int{-time.Hour: http.StatusNotFound, time.Hour: http.StatusOK} {
+		id := addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, created.Add(age), nil)
+		if rec := f.do(t, f.reader, http.MethodGet, "/assistant/sessions/"+id, nil); rec.Code != want {
+			t.Errorf("a run %s after the Tenant = %d, want %d", age, rec.Code, want)
+		}
+	}
+}
+
+// TestApproveTaskRunDecision proves that a writer approves a call of a run, and
+// that the approval path starts no assistant loop for it.
+func TestApproveTaskRunDecision(t *testing.T) {
+	f, _, _, _ := newTaskRunFixture(t)
+	id := addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, time.Now(), nil)
+	sid := uuid.MustParse(id)
+	approvals, _, err := f.mem.CreateApprovals(context.Background(), sid, "a", []agent.Approval{{
+		ID: uuid.New(), CallID: "call-1", Tool: "restart_run", Arguments: []byte(`{}`),
+		TargetKind: agent.TargetNone, ExpiresAt: time.Now().Add(time.Hour),
+	}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.do(t, f.reader, http.MethodGet, "/assistant/approvals?session="+id, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "restart_run") {
+		t.Errorf("approvals for a reader = %d %s", rec.Code, rec.Body)
+	}
+	if _, err := f.mem.ClearLease(context.Background(), sid, "a", nil); err != nil {
+		t.Fatal(err)
+	}
+	path := "/assistant/approvals/" + approvals[0].ID.String() + "/approve"
+	if rec := f.do(t, f.reader, http.MethodPost, path, nil); rec.Code == http.StatusOK || len(f.calls.calls) != 0 {
+		t.Errorf("a reader approved: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do(t, f.writer, http.MethodPost, path, nil); rec.Code != http.StatusOK {
+		t.Fatalf("approve = %d %s", rec.Code, rec.Body)
+	}
+	if len(f.calls.calls) != 1 || !strings.Contains(f.calls.calls[0], "tenant_agent") {
+		t.Errorf("calls = %q, want one with the origin of an agent", f.calls.calls)
+	}
+}

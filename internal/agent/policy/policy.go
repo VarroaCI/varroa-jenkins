@@ -25,8 +25,8 @@ var NeverUnattended = []string{
 // DirectCallerOnly lists the tools that no agent session may call. A person or
 // an API key calls them. Each tool host leaves them out of its list and refuses
 // a call, with an approval too: a session can otherwise give an agent task a new
-// command or a new grant scope.
-var DirectCallerOnly = []string{"create_agent_task", "update_agent_task", "delete_agent_task"}
+// command or a new grant scope, or end the run that checks its work.
+var DirectCallerOnly = []string{"create_agent_task", "update_agent_task", "delete_agent_task", "cancel_agent_task_run"}
 
 // IsDirectCallerOnly reports whether no agent session may call the tool.
 func IsDirectCallerOnly(name string) bool { return slices.Contains(DirectCallerOnly, name) }

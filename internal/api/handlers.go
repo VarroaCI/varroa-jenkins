@@ -49,6 +49,9 @@ import (
 type Server struct {
 	deps *Dependencies
 
+	// taskWebhooks bounds the accepted webhook requests of each agent task.
+	taskWebhooks taskWebhookLimiter
+
 	// runLogTailReg is the run log stream's live-tail lease registry
 	// (design D5, log-live-tail): one per process, shared across every
 	// request, so many viewers of one run share one lease. Nil when

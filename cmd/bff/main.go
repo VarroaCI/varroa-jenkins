@@ -45,6 +45,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/agent/loop"
 	taskaccept "github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
 	taskcache "github.com/varroaci/varroa-jenkins/internal/agenttask/cache"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/startreq"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/taskrelay"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/validate"
 	"github.com/varroaci/varroa-jenkins/internal/api"
@@ -343,6 +344,13 @@ func main() {
 	)); err != nil {
 		logger.Error("failed to ensure webhook stream", "error", err)
 		os.Exit(1)
+	}
+	agentTasksOn := os.Getenv("VARROA_AGENT_TASKS") == "1"
+	if agentTasksOn {
+		if err := busConn.EnsureStream(startreq.StreamConfig(busConn.Replicas())); err != nil {
+			logger.Error("failed to ensure the agent task start stream", "error", err)
+			os.Exit(1)
+		}
 	}
 
 	// Construct the activity Publisher (always present; publishes to bus
@@ -728,7 +736,7 @@ func main() {
 		BroodSchedules:    api.NewBusBroodSchedules(cluster, busConn, clusterDir, logger),
 		ConfigBrood:       configBrood,
 		RunnerTokenIndex:  runnerTokenIndex,
-		AgentTasks:        os.Getenv("VARROA_AGENT_TASKS") == "1",
+		AgentTasks:        agentTasksOn,
 	}
 	// Fleet plugin inventory reader: the classified accessor T2.1 publishes
 	// through the transport. Always wired when the transport exists.
@@ -858,6 +866,9 @@ func main() {
 		}
 		if busConn != nil {
 			apiDeps.AgentTaskRelay = taskrelay.Relay{Conn: busConn}
+			apiDeps.AgentTaskStart = func(ctx context.Context, r startreq.StartRequest) error {
+				return startreq.Publish(ctx, busConn, r)
+			}
 		}
 	}
 

@@ -17,11 +17,11 @@ export const A1_VALUES = {
   skipReasons: ["budget_day", "kill_switch", "data_sharing_none", "provider_unavailable"] as AssistantSkipReason[],
   errorCodes: [
     "assistant_disabled", "assistant_key_unavailable", "assistant_off", "assistant_busy", "prompt_not_startable", "kill_switch",
-    "approval_expired", "tenant_agent_session", "record_store_unreachable",
+    "approval_expired", "tenant_agent_session", "agent_task_session", "record_store_unreachable",
   ] as AssistantErrorCode[],
   httpCodes: [
     "assistant_disabled", "assistant_key_unavailable", "assistant_off", "assistant_busy", "prompt_not_startable", "kill_switch",
-    "approval_expired", "tenant_agent_session", "record_store_unreachable", "note_too_long", "note_session_invalid",
+    "approval_expired", "tenant_agent_session", "agent_task_session", "record_store_unreachable", "note_too_long", "note_session_invalid",
   ] as (AssistantErrorCode | RunNoteErrorCode)[],
   streamErrorCodes: [
     "budget_session", "budget_day", "steps", "kill_switch", "provider_error", "session_key_missing", "lease_lost", "data_level_lowered", "data_level_unchecked",
@@ -55,6 +55,7 @@ export const ERROR_LABELS: Record<AssistantErrorCode, string> = {
   kill_switch: "The assistant is paused by an administrator.",
   approval_expired: "This approval expired. Ask the assistant again.",
   tenant_agent_session: "A Tenant agent session takes no messages.",
+  agent_task_session: "A run of an agent task takes no messages.",
   record_store_unreachable: "The record store does not answer. Try again when it answers.",
 };
 

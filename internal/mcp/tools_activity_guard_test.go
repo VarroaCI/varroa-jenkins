@@ -7,11 +7,17 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/google/uuid"
+
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/agent"
+	agentstore "github.com/varroaci/varroa-jenkins/internal/agent/store"
 	taskaccept "github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/startreq"
 	"github.com/varroaci/varroa-jenkins/internal/api"
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
@@ -260,6 +266,23 @@ func (g *guardReconciler) Wake(_ context.Context, _, _, _ string) error {
 	return nil
 }
 
+// guardTaskRun is the running run that cancel_agent_task_run ends.
+var guardTaskRun = uuid.MustParse("019a0000-0000-7000-8000-000000000001")
+
+// guardTaskStore returns a session store that holds guardTaskRun.
+func guardTaskStore(t *testing.T) agentstore.Store {
+	t.Helper()
+	st := agentstore.NewMemory(agentstore.Options{Now: time.Now})
+	if _, _, err := st.CreateSession(context.Background(), agent.Session{
+		ID: guardTaskRun, Kind: agent.KindAgentTask, Principal: "agent:ns-a/proposal-team/tasks/review", Tenant: "proposal-team",
+		Cluster: "core", Trigger: "manual", KeySource: agent.KeySourceTenant, DataSharing: agent.DataMetadata, State: agent.StateRunning,
+		Context: map[string]any{"tenantUID": "tenant-uid", "task": map[string]any{"namespace": "ns-a", "name": "review"}},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
 // guardEmitDeps wires every dependency a mutating tool can reach, plus the
 // recording sink. Tools are driven through recordingBrood rather than the
 // store fallback, which means preflight.Run is skipped for the controller
@@ -279,7 +302,7 @@ func guardEmitDeps(t *testing.T, sink activity.EventSink) *api.Dependencies {
 		VersionProfileReconciler: controller.NewJenkinsVersionProfileReconciler(
 			stub, stub, "varroa-system", slog.New(slog.DiscardHandler)),
 		ActivityPublisher: sink,
-		Assistant:         &api.AssistantRuntime{Operator: guardAssistantOperator{}, Cluster: "core"},
+		Assistant:         &api.AssistantRuntime{Operator: guardAssistantOperator{}, Cluster: "core", Store: guardTaskStore(t)},
 		OperatorNamespace: "varroa-system",
 		// run_pipeline's dependencies: a non-nil RecordStore (checked but
 		// never called), a fixed tenant, and a transport that accepts the
@@ -305,17 +328,22 @@ func guardEmitDeps(t *testing.T, sink activity.EventSink) *api.Dependencies {
 		AgentTasks:       true,
 		AgentTaskRelay:   &fakeTaskRelay{},
 		AgentTaskOptions: agentTaskTestOptions(),
+		AgentTaskStart:   func(context.Context, startreq.StartRequest) error { return nil },
 		AgentTaskSource: fakeTaskSource{in: taskaccept.Input{
 			MaxPerTenant: 5,
 			Tenants: []v1alpha1.Tenant{{
-				ObjectMeta: metav1.ObjectMeta{Name: "proposal-team"},
+				ObjectMeta: metav1.ObjectMeta{Name: "proposal-team", UID: "tenant-uid"},
 				Spec: v1alpha1.TenantSpec{
 					Namespaces: []string{"ns-a"}, Pipelines: &v1alpha1.TenantPipelinesSpec{AgentNamespace: "ns-a"},
 				},
 			}},
 			Tasks: []v1alpha1.AgentTask{{
 				ObjectMeta: metav1.ObjectMeta{Namespace: "ns-a", Name: "review"},
-				Spec:       v1alpha1.AgentTaskSpec{TenantRef: v1alpha1.AgentTaskTenantRef{Name: "proposal-team"}},
+				Spec: v1alpha1.AgentTaskSpec{
+					TenantRef: v1alpha1.AgentTaskTenantRef{Name: "proposal-team"},
+					// guardTaskRun is running, so the policy Skip would refuse a run.
+					Limits: &v1alpha1.AgentTaskLimits{ConcurrencyPolicy: v1alpha1.AgentTaskConcurrencyReplace},
+				},
 			}},
 		}},
 	}
@@ -546,6 +574,10 @@ func guardArgsFor(name string) map[string]interface{} {
 		"create_agent_task": {"tenant": "proposal-team", "name": "triage", "spec": agentTaskSpecArg()},
 		"update_agent_task": {"tenant": "proposal-team", "task": "review", "spec": agentTaskSpecArg()},
 		"delete_agent_task": {"tenant": "proposal-team", "task": "review"},
+		"run_agent_task":    {"tenant": "proposal-team", "task": "review"},
+		"cancel_agent_task_run": {
+			"tenant": "proposal-team", "task": "review", "run": guardTaskRun.String(),
+		},
 	}
 	args, ok := byName[name]
 	if !ok {

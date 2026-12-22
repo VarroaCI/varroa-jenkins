@@ -8,6 +8,7 @@ import (
 
 	"github.com/varroaci/varroa-jenkins/internal/agent"
 	"github.com/varroaci/varroa-jenkins/internal/agent/loop"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/snapshot"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	"github.com/varroaci/varroa-jenkins/internal/tenantagent/accept"
 )
@@ -26,8 +27,8 @@ const (
 )
 
 // assistantGate refuses an assistant session to a caller without
-// assistant:use. A Tenant agent session needs no assistant grant, because its
-// tenant table decides. It writes the refusal and returns false.
+// assistant:use. A Tenant agent session and a task run need no assistant grant,
+// because the tenant grants decide. It writes the refusal and returns false.
 func (s *Server) assistantGate(w http.ResponseWriter, claims *auth.Claims, sess agent.Session) bool {
 	if s.assistantGateAllows(claims, sess) {
 		return true
@@ -38,7 +39,7 @@ func (s *Server) assistantGate(w http.ResponseWriter, claims *auth.Claims, sess 
 
 // assistantGateAllows is the decision of assistantGate. It writes nothing.
 func (s *Server) assistantGateAllows(claims *auth.Claims, sess agent.Session) bool {
-	return sess.Kind == agent.KindTenantAgent || s.assistantCanUse(claims)
+	return sess.Kind == agent.KindTenantAgent || s.isTaskRun(sess) || s.assistantCanUse(claims)
 }
 
 // sessionAllowed applies the rule of verb to sess. An assistant session keeps
@@ -50,10 +51,14 @@ func (s *Server) sessionAllowed(ctx context.Context, claims *auth.Claims, sess a
 }
 
 // sessionDecision is the decision of sessionAllowed. It answers grantUnknown
-// only for a Tenant agent session whose tenant cannot be resolved now.
+// only for a Tenant agent session or a task run whose tenant cannot be resolved
+// now.
 func (s *Server) sessionDecision(ctx context.Context, claims *auth.Claims, sess agent.Session, verb sessionVerb) grantDecision {
 	if sess.Kind == agent.KindTenantAgent {
 		return s.tenantAgentSessionDecision(ctx, claims, sess, verb)
+	}
+	if s.isTaskRun(sess) {
+		return s.agentTaskSessionDecision(ctx, claims, sess, verb)
 	}
 	if verb == sessionDecide {
 		return grantOf(sess.Principal == claims.Subject)
@@ -135,7 +140,46 @@ func (s *Server) transcriptFullDecision(ctx context.Context, claims *auth.Claims
 	if sess.Kind == agent.KindTenantAgent {
 		return s.tenantAgentTenantDecision(ctx, claims, sess, sessionView)
 	}
+	if s.isTaskRun(sess) {
+		return s.agentTaskSessionDecision(ctx, claims, sess, sessionView)
+	}
 	return grantRefused
+}
+
+// isTaskRun reports whether the tenant rules of a task run apply to sess. With
+// the feature off, a leftover row keeps the rules of an assistant session.
+func (s *Server) isTaskRun(sess agent.Session) bool {
+	return s.deps.AgentTasks && sess.Kind == agent.KindAgentTask
+}
+
+// agentTaskSessionDecision applies the tenant read check to a view of a task run,
+// and the tenant write check to each other verb. No agent decides or cancels a
+// run, so a run cannot approve its own write. After the grant, the run fence and
+// the UID of the Tenant object refuse a run of an earlier Tenant of the name.
+func (s *Server) agentTaskSessionDecision(ctx context.Context, claims *auth.Claims, sess agent.Session, verb sessionVerb) grantDecision {
+	if verb != sessionView && !directCaller(ctx, claims) {
+		return grantRefused
+	}
+	refs, serr := s.resolveTenantTenants(ctx, claims, sess.Tenant)
+	if serr != nil {
+		if serr.Status >= http.StatusInternalServerError {
+			return grantUnknown
+		}
+		return grantRefused
+	}
+	ref, ok := tenantPipelinesTenant(refs, sess.Tenant)
+	allowed := s.canReadPipeline
+	if verb != sessionView {
+		allowed = s.canWritePipeline
+	}
+	if !ok || !allowed(claims, ref, "") || s.tenantAgentSessionFenced(claims, sess, verb) {
+		return grantRefused
+	}
+	in, serr := s.agentTaskInput()
+	if serr != nil {
+		return grantUnknown
+	}
+	return grantOf(snapshot.RunOf(sess, pipelinesTenantObject(in, sess.Tenant)))
 }
 
 // sessionFor loads the session id and applies the rule of verb. A refusal
@@ -162,11 +206,11 @@ func (s *Server) sessionFor(w http.ResponseWriter, r *http.Request, rt *Assistan
 	return agent.Session{}, false
 }
 
-// hostForSession returns the tool host that acts as claims for sess. A Tenant
-// agent approval runs with the tenant_agent origin, so its activity is stamped
-// as the Tenant agent's.
+// hostForSession returns the tool host that acts as claims for sess. An approval
+// of a Tenant agent or of a task run has the tenant_agent origin, so its activity
+// names the agent.
 func (rt *AssistantRuntime) hostForSession(claims *auth.Claims, sess agent.Session) loop.ToolHost {
-	if sess.Kind == agent.KindTenantAgent && rt.HostForOrigin != nil {
+	if (sess.Kind == agent.KindTenantAgent || sess.Kind == agent.KindAgentTask) && rt.HostForOrigin != nil {
 		return rt.HostForOrigin(claims, agent.ActivitySourceTenantAgent)
 	}
 	return rt.HostFor(claims)

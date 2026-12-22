@@ -26,6 +26,7 @@ export type AssistantErrorCode =
   | "kill_switch"
   | "approval_expired"
   | "tenant_agent_session"
+  | "agent_task_session"
   | "record_store_unreachable";
 
 /** The codes a note refusal carries. */

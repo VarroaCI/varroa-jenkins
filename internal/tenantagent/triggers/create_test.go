@@ -167,6 +167,31 @@ func TestCreate_TwoGoroutinesOneSession(t *testing.T) {
 	}
 }
 
+// TestCreate_HeldEventStaysHeld proves that an event inside the debounce window
+// starts no session when it comes again after the window.
+func TestCreate_HeldEventStaysHeld(t *testing.T) {
+	c := testCreator(t, false)
+	now := testNow
+	c.Now = func() time.Time { return now }
+	for _, step := range []struct {
+		event      string
+		at, handle time.Duration
+		want       CreateOutcome
+	}{
+		{"evt-1", 0, 0, Created},
+		{"evt-2", 5 * time.Minute, 5 * time.Minute, Debounced},
+		{"evt-2", 5 * time.Minute, 30 * time.Minute, Debounced},
+		{"evt-3", 30 * time.Minute, 30 * time.Minute, Created},
+	} {
+		now = testNow.Add(step.handle)
+		m := testFor(step.event, nil)
+		m.Event.Timestamp = testNow.Add(step.at)
+		if _, out, err := c.Create(context.Background(), m); err != nil || out != step.want {
+			t.Errorf("%s at %s = %q, %v; want %q", step.event, step.handle, out, err, step.want)
+		}
+	}
+}
+
 func TestCreate_DedupeOnTriggerEvent(t *testing.T) {
 	c := testCreator(t, false)
 	ctx := context.Background()

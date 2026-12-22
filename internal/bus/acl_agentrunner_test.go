@@ -10,8 +10,9 @@ import (
 )
 
 // startAgentRunnerACLServer starts an embedded nats-server with the agentrunner
-// and gateway grants that the chart renders with agentTasks.enabled, plus an admin user that creates the
-// activity stream. The grants match charts/varroa/templates/nats-auth-config.yaml.
+// and gateway grants that the chart renders with agentTasks.enabled, the agent
+// task grants of the bff, and an admin user that creates the activity stream. The
+// grants match charts/varroa/templates/nats-auth-config.yaml.
 func startAgentRunnerACLServer(t *testing.T) *server.Server {
 	t.Helper()
 	perms := func(pub, sub []string) *server.Permissions {
@@ -50,8 +51,29 @@ func startAgentRunnerACLServer(t *testing.T) *server.Server {
 						"$JS.API.CONSUMER.INFO.varroa_activity.>",
 						"$JS.API.CONSUMER.MSG.NEXT.varroa_activity.>",
 						"$JS.ACK.varroa_activity.>",
+						"agenttasks.start.>",
+						"$JS.API.STREAM.INFO.varroa_agent_tasks",
+						"$JS.API.CONSUMER.CREATE.varroa_agent_tasks.>",
+						"$JS.API.CONSUMER.DURABLE.CREATE.varroa_agent_tasks.>",
+						"$JS.API.CONSUMER.INFO.varroa_agent_tasks.>",
+						"$JS.API.CONSUMER.MSG.NEXT.varroa_agent_tasks.>",
+						"$JS.ACK.varroa_agent_tasks.>",
 					},
 					[]string{"varroa.assistant.control", "_INBOX_agentrunner.>"},
+				),
+			},
+			{
+				Username: "bff",
+				Password: "bff_pass",
+				Permissions: perms(
+					[]string{
+						"$JS.API.INFO",
+						"agenttasks.start.>",
+						"$JS.API.STREAM.CREATE.varroa_agent_tasks",
+						"$JS.API.STREAM.UPDATE.varroa_agent_tasks",
+						"$JS.API.STREAM.INFO.varroa_agent_tasks",
+					},
+					[]string{"_INBOX_bff.>"},
 				),
 			},
 			{
@@ -193,6 +215,66 @@ func TestACL_AgentRunner(t *testing.T) {
 			t.Fatal("agentrunner created a stream")
 		}
 	})
+}
+
+// TestACL_AgentTaskStarts proves that the bff creates and updates the start
+// stream, and that the agentrunner publishes to it and reads it but cannot
+// create it.
+func TestACL_AgentTaskStarts(t *testing.T) {
+	url := startAgentRunnerACLServer(t).ClientURL()
+	const stream, consumer, subject = "varroa_agent_tasks", "agent-task-starts", "agenttasks.start.tenant-a.review"
+	config := &nats.StreamConfig{Name: stream, Subjects: []string{"agenttasks.start.>"}, Retention: nats.WorkQueuePolicy}
+
+	nc, err := nats.Connect(url, nats.UserInfo("agentrunner", "ar_pass"), nats.CustomInboxPrefix("_INBOX_agentrunner"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nc.Close)
+	js, err := nc.JetStream(nats.MaxWait(2 * time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := js.AddStream(config); err == nil {
+		t.Fatal("agentrunner created the start stream")
+	}
+
+	bff := connectAgentACL(t, url, "bff", "bff_pass", "_INBOX_bff")
+	if err := bff.EnsureStream(config); err != nil {
+		t.Fatalf("bff creates the stream: %v", err)
+	}
+	config.MaxAge = time.Hour
+	if err := bff.EnsureStream(config); err != nil {
+		t.Fatalf("bff updates the stream: %v", err)
+	}
+	if _, err := bff.PublishJetStream(subject, []byte("{}")); err != nil {
+		t.Fatalf("bff publishes: %v", err)
+	}
+
+	ar := connectAgentACL(t, url, "agentrunner", "ar_pass", "_INBOX_agentrunner")
+	if _, err := ar.PublishJetStream(subject, []byte("{}")); err != nil {
+		t.Fatalf("agentrunner publishes: %v", err)
+	}
+	if _, err := ar.StreamInfo(stream); err != nil {
+		t.Fatalf("agentrunner reads the stream state: %v", err)
+	}
+	if err := ar.EnsureConsumer(stream, consumer, &nats.ConsumerConfig{
+		Durable: consumer, FilterSubject: "agenttasks.start.>", AckPolicy: nats.AckExplicitPolicy, AckWait: time.Minute, MaxDeliver: -1,
+	}); err != nil {
+		t.Fatalf("EnsureConsumer: %v", err)
+	}
+	sub, err := ar.PullSubscribe("agenttasks.start.>", stream, consumer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		msgs, err := sub.Fetch(1, nats.MaxWait(5*time.Second))
+		if err != nil || len(msgs) != 1 {
+			t.Fatalf("Fetch = %d, %v; want one message", len(msgs), err)
+		}
+		if err := msgs[0].AckSync(); err != nil {
+			t.Fatalf("Ack: %v", err)
+		}
+	}
 }
 
 // TestACL_GatewayCannotPublishForgeIssue proves the gateway holds no grant on

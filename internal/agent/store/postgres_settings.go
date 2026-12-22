@@ -33,10 +33,21 @@ func (p *Postgres) GetSettings(ctx context.Context, scope string) (agent.Setting
 	if err := p.requireSchema(ctx); err != nil {
 		return agent.Settings{}, err
 	}
+	return getSettings(ctx, p.pool, scope)
+}
+
+// GetSettingsTx is GetSettings on a transaction of the caller. A check inside
+// CreateUnderLock uses it, because a second connection of the pool there can
+// deadlock the pool.
+func (p *Postgres) GetSettingsTx(ctx context.Context, tx pgx.Tx, scope string) (agent.Settings, error) {
+	return getSettings(ctx, tx, scope)
+}
+
+func getSettings(ctx context.Context, q rowQuerier, scope string) (agent.Settings, error) {
 	if !scopeValid(scope) {
 		return agent.Settings{}, fmt.Errorf("%w: scope %q", ErrInvalid, scope)
 	}
-	st, found, err := readSettings(ctx, p.pool, scope, false)
+	st, found, err := readSettings(ctx, q, scope, false)
 	if err != nil {
 		return agent.Settings{}, err
 	}

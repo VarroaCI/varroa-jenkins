@@ -41,6 +41,9 @@ const (
 	// assistantErrTenantAgent answers a message to a Tenant agent session. Its
 	// turns come from the runner, so a person cannot add one.
 	assistantErrTenantAgent = "tenant_agent_session"
+	// assistantErrAgentTask answers a message to a task run. Its task alone
+	// writes to it.
+	assistantErrAgentTask = "agent_task_session"
 	// assistantErrDataLevel refuses a continuation whose data level dropped since the session started.
 	assistantErrDataLevel = "data_level_lowered"
 )

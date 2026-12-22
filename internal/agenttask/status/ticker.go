@@ -20,6 +20,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/agent/store"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/grant"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/snapshot"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/validate"
 )
 
@@ -40,6 +41,9 @@ const (
 	// changeGap is the minimum time between the end of a pass and a pass that a
 	// cache change triggers.
 	changeGap = 5 * time.Second
+	// lastRunScan is the number of the newest rows in which a pass looks for a run
+	// of the present Tenant object.
+	lastRunScan = 20
 )
 
 // Cache is the view of the AgentTask and Tenant objects that the ticker reads.
@@ -222,18 +226,23 @@ func (p *pass) statusOf(ctx context.Context, t *v1alpha1.AgentTask) (v1alpha1.Ag
 		return st, nil
 	}
 	page, err := p.ticker.Store.ListSessions(ctx, store.SessionQuery{
-		Kind: agent.KindAgentTask, Principal: accept.Principal(t), Limit: 1,
+		// A late cache can start a run of an earlier Tenant object after the fence,
+		// so the newest row is not always a run of the present object.
+		Kind: agent.KindAgentTask, Principal: accept.Principal(t), Limit: lastRunScan,
 		// The principal holds no UID, so a run of an earlier Tenant of the name matches it.
 		Since: p.ticker.Fence(tenant.CreationTimestamp.Time),
 	})
 	if err != nil {
 		return st, fmt.Errorf("read last run: %w", err)
 	}
-	if len(page.Items) > 0 {
-		run := page.Items[0]
+	for _, run := range page.Items {
+		if !snapshot.RunOf(run, tenant) {
+			continue
+		}
 		st.LastRun = &v1alpha1.AgentTaskLastRun{
 			ID: run.ID.String(), Trigger: run.Trigger, State: string(run.State), At: metav1.NewTime(run.StartedAt),
 		}
+		break
 	}
 	return st, nil
 }
