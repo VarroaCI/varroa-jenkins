@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
@@ -19,14 +20,16 @@ import (
 // assistantKeyMaxBytes is the longest provider key the operator accepts.
 const assistantKeyMaxBytes = 4096
 
-// AssistantSecretStore is the Secret and NetworkPolicy access of the assistant
-// key and egress code. ClientsetClient implements it.
+// AssistantSecretStore is the Secret, Service, and NetworkPolicy access of the
+// assistant key and egress code. ClientsetClient implements it.
 type AssistantSecretStore interface {
 	// ReadSecretMeta answers the labels and data of a Secret. found is false
 	// when the Secret is absent.
 	ReadSecretMeta(ctx context.Context, name, namespace string) (labels map[string]string, data map[string][]byte, found bool, err error)
 	// WriteSecretKeys changes the named data keys and the labels of a Secret.
 	WriteSecretKeys(ctx context.Context, name, namespace string, labels map[string]string, set map[string][]byte, remove []string) error
+	// ReadService reads a Service. An absent Service is a NotFound error.
+	ReadService(ctx context.Context, name, namespace string) (*corev1.Service, error)
 	// ApplyNetworkPolicy creates or updates a NetworkPolicy.
 	ApplyNetworkPolicy(ctx context.Context, np *networkingv1.NetworkPolicy) error
 	// DeleteNetworkPolicy deletes a NetworkPolicy. A missing policy is not an error.

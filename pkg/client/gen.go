@@ -6008,15 +6008,17 @@ type ComponentsSchemasAssistantConfigProvider struct {
 	Auth *ComponentsSchemasAssistantConfigProviderAuth `json:"auth,omitempty"`
 
 	// BaseURL The endpoint root. It is required for openai-compatible.
-	BaseURL *string                                      `json:"baseURL,omitempty"`
-	Cidrs   *[]string                                    `json:"cidrs,omitempty"`
-	Kind    ComponentsSchemasAssistantConfigProviderKind `json:"kind"`
-	Models  []string                                     `json:"models"`
+	BaseURL *string `json:"baseURL,omitempty"`
+
+	// Cidrs The address ranges that the egress policy allows. A baseURL host <service>.<namespace>.svc needs no range.
+	Cidrs  *[]string                                    `json:"cidrs,omitempty"`
+	Kind   ComponentsSchemasAssistantConfigProviderKind `json:"kind"`
+	Models []string                                     `json:"models"`
 
 	// Name The DNS label of the provider. It also names the key in the key Secret.
 	Name string `json:"name"`
 
-	// Port The TCP port of the egress rule. Zero takes the port of baseURL.
+	// Port The TCP port of the cidrs rule. Zero takes the port of baseURL.
 	Port  *int                                          `json:"port,omitempty"`
 	Trust ComponentsSchemasAssistantConfigProviderTrust `json:"trust"`
 }

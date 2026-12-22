@@ -19,6 +19,7 @@ import (
 // AssistantConfig object. It runs on the leader. Each tick it:
 //   - prunes the key Secret: every key that no listed provider with auth apiKey
 //     owns is removed, and an unlabelled Secret is adopted;
+//   - reads the Service of each provider whose base URL names one;
 //   - applies the egress policy, or deletes it when no rule remains or when
 //     network policy is off;
 //   - writes the status: each provider's key state and the EgressReady
@@ -72,10 +73,14 @@ func (r *AssistantReconciler) Tick(ctx context.Context) error {
 			return err
 		}
 		if obj != nil {
-			_, missing = buildAssistantEgressPolicy(r.Namespace, obj.Spec.Providers)
+			_, missing = buildAssistantEgressPolicy(r.Namespace, obj.Spec.Providers, nil)
 		}
 	} else {
-		np, miss := buildAssistantEgressPolicy(r.Namespace, obj.Spec.Providers)
+		services, err := r.serviceEgress(ctx, obj.Spec.Providers)
+		if err != nil {
+			return err
+		}
+		np, miss := buildAssistantEgressPolicy(r.Namespace, obj.Spec.Providers, services)
 		missing = miss
 		if np == nil {
 			if err := r.Secrets.DeleteNetworkPolicy(ctx, assistantEgressPolicyName, r.Namespace); err != nil {
@@ -134,13 +139,13 @@ func (r *AssistantReconciler) writeStatus(ctx context.Context, obj *v1alpha1.Ass
 		Type:               v1alpha1.AssistantConfigCondEgressReady,
 		Status:             metav1.ConditionTrue,
 		Reason:             v1alpha1.AssistantEgressReasonReady,
-		Message:            "every provider has an egress rule",
+		Message:            "every provider has an egress rule; the operator does not test the connection",
 		ObservedGeneration: obj.Generation,
 	}
 	if len(missing) > 0 {
 		cond.Status = metav1.ConditionFalse
 		cond.Reason = v1alpha1.AssistantEgressReasonMissing
-		cond.Message = "no CIDRs for provider(s): " + strings.Join(missing, ", ")
+		cond.Message = "no egress rule for provider(s): " + strings.Join(missing, ", ")
 	}
 	meta.SetStatusCondition(&status.Conditions, cond)
 	if reflect.DeepEqual(status, obj.Status) {

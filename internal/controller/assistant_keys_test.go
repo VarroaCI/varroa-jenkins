@@ -8,6 +8,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
@@ -20,7 +21,10 @@ import (
 type fakeAssistantSecrets struct {
 	secrets  map[string]*corev1.Secret
 	policies map[string]*networkingv1.NetworkPolicy
-	writes   int
+	services map[string]*corev1.Service
+	// serviceErr, when set, is the answer of every ReadService call.
+	serviceErr error
+	writes     int
 	// beforeRead, when set, runs at the start of ReadSecretMeta. A test uses it
 	// to place a concurrent write between two reads.
 	beforeRead func()
@@ -30,6 +34,7 @@ func newFakeAssistantSecrets() *fakeAssistantSecrets {
 	return &fakeAssistantSecrets{
 		secrets:  map[string]*corev1.Secret{},
 		policies: map[string]*networkingv1.NetworkPolicy{},
+		services: map[string]*corev1.Service{},
 	}
 }
 
@@ -70,6 +75,17 @@ func (f *fakeAssistantSecrets) WriteSecretKeys(_ context.Context, name, namespac
 		delete(s.Data, k)
 	}
 	return nil
+}
+
+func (f *fakeAssistantSecrets) ReadService(_ context.Context, name, namespace string) (*corev1.Service, error) {
+	if f.serviceErr != nil {
+		return nil, f.serviceErr
+	}
+	svc, ok := f.services[namespace+"/"+name]
+	if !ok {
+		return nil, apierrors.NewNotFound(corev1.Resource("services"), name)
+	}
+	return svc.DeepCopy(), nil
 }
 
 func (f *fakeAssistantSecrets) ApplyNetworkPolicy(_ context.Context, np *networkingv1.NetworkPolicy) error {

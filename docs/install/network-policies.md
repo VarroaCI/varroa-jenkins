@@ -291,6 +291,7 @@ Every running controller should return to `Connected`. Confirm dashboard login, 
 | Bundle fetch times out | Git or OCI egress blocked. |
 | Login fails | Identity-provider egress blocked. |
 | Issuer or Git timeouts | Host behind the in-cluster ingress. Set `ingressControllerEgress`. |
+| Assistant provider times out | `cidrs` holds a Service address. Use the Service DNS name. See [Egress](../agents/assistant.md#egress). |
 | Update center is degraded | Registry or pull-through egress blocked. |
 
 See [Air-gapped installation](air-gapped.md) for an offline allowlist.

@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"regexp"
+	"strconv"
 	"time"
 )
 
@@ -98,6 +100,15 @@ func validateAssistantProvider(i int, p *AssistantProvider) error {
 	if p.BaseURL != "" {
 		if len(p.BaseURL) > assistantMaxBaseURLLen || !assistantBaseRE.MatchString(p.BaseURL) {
 			return fmt.Errorf("assistantconfig: providers[%d].baseURL must start with http:// or https://", i)
+		}
+		u, err := url.Parse(p.BaseURL)
+		if err != nil {
+			return fmt.Errorf("assistantconfig: providers[%d].baseURL is not a valid URL", i)
+		}
+		if u.Port() != "" {
+			if n, err := strconv.Atoi(u.Port()); err != nil || n < 1 || n > 65535 {
+				return fmt.Errorf("assistantconfig: providers[%d].baseURL port %s is out of range", i, u.Port())
+			}
 		}
 	}
 	switch p.Trust {

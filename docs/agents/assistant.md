@@ -38,8 +38,8 @@ networkPolicy:
   enabled: true
 ```
 
-Then set the providers in the object. Each provider with `cidrs` gets an egress
-rule. See "Egress" below.
+Then set the providers in the object. Each provider needs an egress rule. See
+"Egress" below.
 
 Then write the object `varroa-assistant`:
 
@@ -72,13 +72,13 @@ Each provider has these fields:
 
 - `name` is a lowercase DNS label. It must be unique.
 - `kind` is the wire protocol: `anthropic` or `openai-compatible`.
-- `baseURL` is required for `openai-compatible`. It starts with `http://` or `https://`.
+- `baseURL` is required for `openai-compatible`. It starts with `http://` or `https://`. A port in the URL is from 1 to 65535.
 - `models` lists the model ids that a user may choose. It needs at least one.
 - `trust` is `internal` when the endpoint runs inside your network, and `external` otherwise.
 - `auth` is `apiKey` (the default) when the provider needs a key, and `none` when it does not.
-- `cidrs` lists the address ranges of the provider. The operator opens egress to
-  these ranges only.
-- `port` is the TCP port of the egress rule. Zero takes the port of `baseURL`.
+- `cidrs` lists the address ranges of a provider outside the cluster. A provider
+  that is a Service in the cluster needs none.
+- `port` is the TCP port of the `cidrs` rule. Zero takes the port of `baseURL`.
 
 Exactly one provider is the default. `defaultProvider` names it, and
 `defaultModel` must be one of its models. A new session uses your saved
@@ -142,12 +142,28 @@ object instead.
 With `networkPolicy.enabled` true, the operator renders the policy
 `varroa-assistant-egress` in the release namespace. The policy selects the BFF
 and the Tenant agent runner. It allows egress to each provider `cidrs` on the
-provider port, and nothing else. It holds no rule for a provider with no
-`cidrs`.
+provider port.
 
-The condition `EgressReady` on the object shows the result. It is `False` with
-the reason `ProviderEgressMissing` when a provider has no `cidrs`. The
-Administration page shows each provider's rule and the condition.
+For a provider in the same cluster, set `baseURL` to the Service DNS name:
+`http://<service>.<namespace>.svc:<port>/v1`. The name can also end in
+`.svc.cluster.local`. The operator reads the Service and allows its pods on the
+target port. Leave `cidrs` empty.
+
+Do not use `cidrs` for a Service address or a load balancer address of the same
+cluster. Calico matches a rule after kube-proxy changes that address to a pod
+address, so the range never matches. A `baseURL` behind the in-cluster ingress has
+the same limit. Use the Service DNS name instead.
+
+The Service needs a pod selector. It must not have the type `ExternalName`, because Kubernetes ignores its selector. With `managedNamespaces` set, the operator reads
+a Service only in a managed namespace or in the release namespace. For any other
+destination in the cluster, add your own NetworkPolicy. A policy in the namespace
+of the provider can still refuse the traffic.
+
+The condition `EgressReady` shows whether each provider has its rule. It is
+`False` with the reason `ProviderEgressMissing` when a rule is missing, and the
+message gives the cause. `True` does not mean that the connection works. The
+operator does not test it. The Administration page shows the `cidrs` of each
+provider and the condition.
 
 The defaults of the object are: `externalDataSharing` `metadata`, `budgets.session`
 `200000`, `budgets.userDay` `1000000`, `budgets.tenantDay` `2000000`,

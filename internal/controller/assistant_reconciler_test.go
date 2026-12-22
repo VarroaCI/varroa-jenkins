@@ -2,10 +2,13 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
@@ -215,5 +218,132 @@ func TestReconcileConditionNamesProviderWithoutCIDRs(t *testing.T) {
 	// The policy still renders for the provider that has CIDRs.
 	if secrets.policies[egressPolicyKey()] == nil {
 		t.Fatalf("policy for the provider with CIDRs was not applied")
+	}
+}
+
+func egressCondition(t *testing.T, store crdstore.Backend) metav1.Condition {
+	t.Helper()
+	for _, c := range storedStatus(t, store).Conditions {
+		if c.Type == v1alpha1.AssistantConfigCondEgressReady {
+			return c
+		}
+	}
+	t.Fatal("no EgressReady condition")
+	return metav1.Condition{}
+}
+
+func serviceProvider(cidrs ...string) v1alpha1.AssistantProvider {
+	p := keyProvider("local")
+	p.BaseURL = "http://gateway.models.svc/v1"
+	p.CIDRs = cidrs
+	return p
+}
+
+// TestReconcileOpensServiceProvider pins that a provider whose base URL names a
+// Service needs no CIDRs, and that its CIDRs still give their own rule.
+func TestReconcileOpensServiceProvider(t *testing.T) {
+	for _, cidrs := range [][]string{nil, {"10.96.0.20/32"}} {
+		store := crdstore.NewFake()
+		assistantObject(t, store, serviceProvider(cidrs...))
+		secrets := newFakeAssistantSecrets()
+		secrets.services["models/gateway"] = modelService(nil)
+		if err := reconcilerFor(store, secrets, true).Tick(context.Background()); err != nil {
+			t.Fatalf("tick: %v", err)
+		}
+		np := secrets.policies[egressPolicyKey()]
+		if np == nil || len(np.Spec.Egress) != 1+len(cidrs) {
+			t.Fatalf("cidrs %v: policy %+v, want the Service rule and one rule for the CIDRs", cidrs, np)
+		}
+		last := np.Spec.Egress[len(np.Spec.Egress)-1]
+		if last.To[0].PodSelector == nil || last.Ports[0].Port.IntValue() != 8080 {
+			t.Fatalf("cidrs %v: rule %+v, want the pods of the Service on 8080", cidrs, last)
+		}
+		cond := egressCondition(t, store)
+		if cond.Status != metav1.ConditionTrue || !strings.Contains(cond.Message, "does not test the connection") {
+			t.Fatalf("cidrs %v: condition %+v", cidrs, cond)
+		}
+	}
+}
+
+// TestReconcileNamesUnresolvedService pins that CIDRs do not hide a Service that
+// gives no rule, and that another provider keeps its rule.
+func TestReconcileNamesUnresolvedService(t *testing.T) {
+	cases := map[string]error{
+		"Service models/gateway does not exist":            nil,
+		"the operator may not read Service models/gateway": apierrors.NewForbidden(corev1.Resource("services"), "gateway", errors.New("denied")),
+	}
+	for want, serviceErr := range cases {
+		store := crdstore.NewFake()
+		assistantObject(t, store, keyProvider("smoke"), serviceProvider("10.96.0.20/32"))
+		secrets := newFakeAssistantSecrets()
+		secrets.serviceErr = serviceErr
+		if err := reconcilerFor(store, secrets, true).Tick(context.Background()); err != nil {
+			t.Fatalf("tick: %v", err)
+		}
+		cond := egressCondition(t, store)
+		if cond.Status != metav1.ConditionFalse || cond.Reason != v1alpha1.AssistantEgressReasonMissing ||
+			cond.Message != "no egress rule for provider(s): local ("+want+")" {
+			t.Fatalf("condition %+v, want local with %q", cond, want)
+		}
+		if np := secrets.policies[egressPolicyKey()]; np == nil || len(np.Spec.Egress) != 2 {
+			t.Fatalf("policy %+v, want the two CIDR rules", np)
+		}
+	}
+}
+
+// TestReconcileNamesExternalNameService pins that an ExternalName Service gives
+// a missing-rule status that names the Service and its type, and that the
+// CIDR rules stay in the policy.
+func TestReconcileNamesExternalNameService(t *testing.T) {
+	store := crdstore.NewFake()
+	assistantObject(t, store, keyProvider("smoke"), serviceProvider("10.96.0.20/32"))
+	secrets := newFakeAssistantSecrets()
+	secrets.services["models/gateway"] = modelService(func(s *corev1.Service) {
+		s.Spec.Type = corev1.ServiceTypeExternalName
+		s.Spec.ExternalName = "llm.example.test"
+		s.Spec.ClusterIP = ""
+	})
+	if err := reconcilerFor(store, secrets, true).Tick(context.Background()); err != nil {
+		t.Fatalf("tick: %v", err)
+	}
+	cond := egressCondition(t, store)
+	want := "no egress rule for provider(s): local (Service models/gateway has type ExternalName)"
+	if cond.Status != metav1.ConditionFalse || cond.Reason != v1alpha1.AssistantEgressReasonMissing || cond.Message != want {
+		t.Fatalf("condition %+v, want %q", cond, want)
+	}
+	if np := secrets.policies[egressPolicyKey()]; np == nil || len(np.Spec.Egress) != 2 {
+		t.Fatalf("policy %+v, want the two CIDR rules", np)
+	}
+}
+
+// TestReconcileKeepsPolicyOnServiceReadFault pins that a short API fault leaves
+// the live policy as it is.
+func TestReconcileKeepsPolicyOnServiceReadFault(t *testing.T) {
+	store := crdstore.NewFake()
+	assistantObject(t, store, serviceProvider())
+	secrets := newFakeAssistantSecrets()
+	live := &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: assistantEgressPolicyName, Namespace: testNamespace}}
+	secrets.policies[egressPolicyKey()] = live
+	secrets.serviceErr = apierrors.NewServiceUnavailable("down")
+	if err := reconcilerFor(store, secrets, true).Tick(context.Background()); err == nil {
+		t.Fatal("tick hid the read fault")
+	}
+	if secrets.policies[egressPolicyKey()] != live {
+		t.Fatal("the read fault changed the live policy")
+	}
+}
+
+func TestReconcileDeletesPolicyWhenDisabledDespiteServiceReadFault(t *testing.T) {
+	store := crdstore.NewFake()
+	assistantObject(t, store, serviceProvider())
+	secrets := newFakeAssistantSecrets()
+	live := &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: assistantEgressPolicyName, Namespace: testNamespace}}
+	secrets.policies[egressPolicyKey()] = live
+	secrets.serviceErr = apierrors.NewServiceUnavailable("down")
+	if err := reconcilerFor(store, secrets, false).Tick(context.Background()); err != nil {
+		t.Fatalf("a disabled policy read a Service: %v", err)
+	}
+	if _, ok := secrets.policies[egressPolicyKey()]; ok {
+		t.Fatal("the disabled policy stayed in place after a Service read fault")
 	}
 }
