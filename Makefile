@@ -8,7 +8,7 @@ FRONTEND_IMAGE_NAME=varroa-frontend
 # Keep this version in step with the workflow pins (see AGENTS.md > Linting).
 # `latest-alpine` here would let the documented local gate drift past CI and
 # report failures nobody can reproduce in Actions, or miss ones CI will catch.
-GOLANGCI_LINT_VERSION=v2.12.2
+GOLANGCI_LINT_VERSION=v2.14.0
 # The client generator runs from its own module graph. The module kin-openapi version moves on its own.
 # Bump it together with github.com/oapi-codegen/runtime in go.mod. See api/AGENTS.md.
 OAPI_CODEGEN_VERSION ?= v2.9.0
@@ -24,7 +24,7 @@ lint:
 
 test:
 	docker run --rm -v "$(CURDIR):/workspace" -w /workspace \
-		golang:1.26 go test -v -race -count=1 ./...
+		golang:1.27 go test -v -race -count=1 ./...
 
 build:
 	CGO_ENABLED=0 go build -ldflags="-s -w -X main.version=$(shell git rev-parse --short HEAD)" -o bin/varroa-operator ./cmd/operator/

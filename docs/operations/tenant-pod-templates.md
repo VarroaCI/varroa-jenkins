@@ -363,7 +363,7 @@ Set an environment variable in the pod template:
         value: http://athens.tenant-payments.svc:3000
   containers:
     - name: golang
-      image: golang:1.26-bookworm
+      image: golang:1.27-bookworm
       command: sleep
       args: 99d
       ttyEnabled: true

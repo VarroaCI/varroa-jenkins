@@ -31,7 +31,10 @@ import (
 const (
 	scheduleFinalizer = "varroa.dev/broodschedule-rbac"
 	scheduleRequeue   = 15 * time.Minute
-	tokenSecretSuffix = "-schedule-token"
+	// scheduleFinalizerRequeue is the delay after the finalizer write. The
+	// watch event of that write usually starts the next pass earlier.
+	scheduleFinalizerRequeue = 1 * time.Second
+	tokenSecretSuffix        = "-schedule-token"
 	// These bound each fired Kubernetes Job; the BroodOperation has its own
 	// TTL and garbage-collection policy, which is independent of Job cleanup.
 	scheduleJobActiveDeadlineSeconds int64 = 3600
@@ -113,7 +116,7 @@ func (r *BroodScheduleReconciler) Reconcile(ctx context.Context, req reconcile.R
 		}); err != nil {
 			return reconcile.Result{}, err
 		}
-		return reconcile.Result{Requeue: true}, nil
+		return reconcile.Result{RequeueAfter: scheduleFinalizerRequeue}, nil
 	}
 
 	// Step 3: Tenancy check (task 3.9) — run before mint/binding/cronjob.

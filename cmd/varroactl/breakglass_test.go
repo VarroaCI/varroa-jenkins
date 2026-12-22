@@ -280,6 +280,40 @@ func TestBreakGlassProxy_StripsCredentialsInjectsToken(t *testing.T) {
 	}
 }
 
+// TestBreakGlassProxy_KeepsRawQuery checks that a query that Go cannot parse
+// reaches Jenkins unchanged, and that the proxy adds no forwarding header.
+func TestBreakGlassProxy_KeepsRawQuery(t *testing.T) {
+	const rawQuery = "b=2;c=3&a=100%"
+	var gotPath, gotQuery string
+	var gotForwarded []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotQuery = r.URL.Path, r.URL.RawQuery
+		gotForwarded = r.Header.Values("X-Forwarded-For")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	targetURL, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatalf("parse upstream URL: %v", err)
+	}
+	proxySrv := httptest.NewServer(newBreakGlassProxy(targetURL, "granted-token", "", ""))
+	defer proxySrv.Close()
+
+	resp, err := http.Get(proxySrv.URL + "/search?" + rawQuery)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	_ = resp.Body.Close()
+
+	if gotPath != "/search" || gotQuery != rawQuery {
+		t.Errorf("upstream got %q with query %q, want %q with query %q", gotPath, gotQuery, "/search", rawQuery)
+	}
+	if len(gotForwarded) != 0 {
+		t.Errorf("X-Forwarded-For = %v, want none", gotForwarded)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // 11.5 response header rewriting
 // ---------------------------------------------------------------------------

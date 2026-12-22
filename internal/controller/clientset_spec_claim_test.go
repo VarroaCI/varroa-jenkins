@@ -104,7 +104,7 @@ func specClaimEntry(manager string, op metav1.ManagedFieldsOperationType, fields
 		Operation:  op,
 		APIVersion: "varroa.dev/v1alpha1",
 		FieldsType: "FieldsV1",
-		FieldsV1:   &metav1.FieldsV1{Raw: []byte(fields)},
+		FieldsV1:   metav1.NewFieldsV1(fields),
 	}
 }
 
