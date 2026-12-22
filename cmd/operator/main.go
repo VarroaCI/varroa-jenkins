@@ -42,6 +42,7 @@ import (
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	taskaccept "github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/taskapi"
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	"github.com/varroaci/varroa-jenkins/internal/bundle"
@@ -87,7 +88,7 @@ func main() {
 	oidcGroupClaim := flag.String("oidc-group-claim", envDefault("VARROA_OIDC_GROUP_CLAIM", "groups"), "comma-separated JWT claims for kind:Group bindings inside Jenkins")
 	defaultRead := flag.Bool("default-read", false, "Allow any authenticated user to read controllers without explicit binding")
 	tenantAgents := flag.Bool("tenant-agents", envBool("VARROA_TENANT_AGENTS", false), "Reconcile Tenant agent role bindings (core install only)")
-	agentTasks := flag.Bool("agent-tasks", envBool("VARROA_AGENT_TASKS", false), "Reconcile agent task role bindings (core install only)")
+	agentTasks := flag.Bool("agent-tasks", envBool("VARROA_AGENT_TASKS", false), "Reconcile agent task role bindings and serve the agent task writes (core install only)")
 	assistantConfig := flag.Bool("assistant", envBool("VARROA_ASSISTANT", false), "Serve the AssistantConfig write route and reconcile its keys and egress (core install only)")
 	logLevel := flag.String("log-level", "info", "Log level: debug, info, warn, error")
 	logFormat := flag.String("log-format", "text", "Log format: text, json")
@@ -916,6 +917,26 @@ func main() {
 		if err := mgr.Add(r); err != nil {
 			logger.Error("failed to add forge runner", "verb", r.verb, "error", err)
 			os.Exit(1)
+		}
+	}
+
+	// Agent task writes run on every replica; only the Tenant's shard owner replies.
+	if *agentTasks {
+		taskOps := agentTaskOps{store: clientsetClient, cluster: clientsetClient, logger: logger.With("component", "agenttask_ops")}
+		for _, r := range []*agentTaskRunner{
+			{busConn: busConn, cluster: cluster, verb: taskapi.VerbApply, logger: logger,
+				handle: func(ctx context.Context, d []byte) []byte {
+					return handleAgentTaskApply(ctx, taskOps, enterTenant, d)
+				}},
+			{busConn: busConn, cluster: cluster, verb: taskapi.VerbDelete, logger: logger,
+				handle: func(ctx context.Context, d []byte) []byte {
+					return handleAgentTaskDelete(ctx, taskOps, enterTenant, d)
+				}},
+		} {
+			if err := mgr.Add(r); err != nil {
+				logger.Error("failed to add agent task runner", "verb", r.verb, "error", err)
+				os.Exit(1)
+			}
 		}
 	}
 

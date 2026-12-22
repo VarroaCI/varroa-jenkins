@@ -151,3 +151,76 @@ without the build record store.
 | `get_agent_task` | `tenant`, `task`, optional `namespace` | The spec, the status, the acceptance, and the grant state. |
 
 Both tools need read on the Tenant and apply the rules of the routes.
+
+## Write a task
+
+A person or an API key with write on the Tenant can define a task. You can also
+apply the object with `kubectl` or a GitOps tool.
+
+| Route | Result |
+|---|---|
+| `POST /api/v1/pipelines/{tenant}/tasks` | Creates a task. Body: `name`, `spec`, and an optional `namespace`. |
+| `PUT /api/v1/pipelines/{tenant}/tasks/{task}` | Replaces the whole `spec`. Body: `spec`. |
+| `DELETE /api/v1/pipelines/{tenant}/tasks/{task}` | Deletes the task. |
+
+Leave `tenantRef` out of `spec`. The route sets it to the Tenant of the path. A
+create without `namespace` uses `spec.pipelines.agentNamespace` of the Tenant. An
+update and a delete take the query parameter `namespace`, as the read routes do.
+They also change a task that is not accepted.
+
+A read can show the change some seconds after the write.
+
+| Answer | Cause |
+|---|---|
+| 400 | The body is not valid JSON, or it holds an unknown field. |
+| 403 | You can read the Tenant but not write it, or an agent session sent the request. |
+| 404 | No task of the Tenant has the name. |
+| 409 | On a create, the name is in use. On a change, two namespaces hold the name and the request names none. |
+| 413 | The body is larger than 256 KiB. |
+| 422 | A field or the namespace is not valid, or the Tenant is at its task limit. For a refused field, `problems` lists each `field` and `message`. |
+| 503 | No operator received the request. Nothing changed. |
+| 504 | The operator did not answer in time. Read the task before you try again. |
+
+A reach entry cannot use a forge credential of the Tenant. The create and the
+update answer 422 for one.
+
+Each write adds one `agent_task.run_requested` event to the activity feed.
+
+### Write with MCP tools
+
+| Tool | Arguments |
+|---|---|
+| `create_agent_task` | `tenant`, `name`, `spec`, optional `namespace` |
+| `update_agent_task` | `tenant`, `task`, `spec`, optional `namespace` |
+| `delete_agent_task` | `tenant`, `task`, optional `namespace` |
+
+The tools apply the rules of the routes. No assistant session, Tenant agent, or
+agent task can use them, and an approval does not change that.
+
+## Grant unattended writes
+
+A task requests writes without an approval in `spec.unattended`. A request alone
+has no effect. An administrator with `agenttasks:unattended` on the cluster
+grants it.
+
+1. Read the task and its `specHash`.
+2. Review the image, the command, the triggers, and the other fields.
+3. Send `PUT /api/v1/agents/tasks/{namespace}/{name}/unattended`.
+
+```json
+{"tools": ["pull_request"], "specHash": "<specHash from the read>"}
+```
+
+The list replaces the earlier grant. An empty list removes the grant. The route
+answers 409 when the task or its Tenant changed after the read. It answers 422 for
+a value that the task does not request.
+
+The grant is for the task that you reviewed. It has no effect after one of these
+changes:
+
+- A change of the image, the command, the env values, the goal, the model, the
+  workspace, the triggers, the reach, the outputs, `dataSharing`, or `unattended`.
+- A new task or a new Tenant with the same name.
+
+The grant state is then `SpecChanged`. Review the task and grant it again. A
+change of `limits` or `enabled` keeps the grant.

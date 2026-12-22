@@ -1,18 +1,28 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
+	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/agent"
+	"github.com/varroaci/varroa-jenkins/internal/agent/policy"
 	"github.com/varroaci/varroa-jenkins/internal/agent/store"
 	taskaccept "github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/taskapi"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/validate"
 	"github.com/varroaci/varroa-jenkins/internal/api"
+	"github.com/varroaci/varroa-jenkins/internal/auth"
 )
 
 type fakeTaskSource struct{ in taskaccept.Input }
@@ -99,5 +109,209 @@ func TestAgentTaskToolsNeedTenantRead(t *testing.T) {
 		if tr := callPipelineTool(t, deps, name, args); !tr.IsError || toolText(tr) != "tenant not found" {
 			t.Errorf("%s = %s, want tenant not found", name, toolText(tr))
 		}
+	}
+}
+
+// fakeTaskRelay records each write and accepts it.
+type fakeTaskRelay struct {
+	applies []taskapi.ApplyRequest
+	deletes []taskapi.DeleteRequest
+}
+
+func (f *fakeTaskRelay) Apply(_ context.Context, _ string, req taskapi.ApplyRequest) (taskapi.Reply, error) {
+	f.applies = append(f.applies, req)
+	return taskapi.Reply{OK: true}, nil
+}
+
+func (f *fakeTaskRelay) Delete(_ context.Context, _ string, req taskapi.DeleteRequest) (taskapi.Reply, error) {
+	f.deletes = append(f.deletes, req)
+	return taskapi.Reply{OK: true}, nil
+}
+
+func (f *fakeTaskRelay) writes() int { return len(f.applies) + len(f.deletes) }
+
+func agentTaskTestOptions() validate.Options {
+	return validate.Options{MaxTimeout: time.Hour, MaxCPU: resource.MustParse("2"), MaxMemory: resource.MustParse("4Gi")}
+}
+
+func agentTaskSpecArg() map[string]any {
+	return map[string]any{
+		"image": "registry.example.com/agent@sha256:" + strings.Repeat("a", 64), "command": []any{"run"},
+		"goal": "review", "outputs": map[string]any{},
+	}
+}
+
+// agentTaskWriteArgs returns valid arguments of each write tool for team-a.
+func agentTaskWriteArgs() map[string]map[string]any {
+	return map[string]map[string]any{
+		"create_agent_task": {"tenant": "team-a", "name": "fresh", "namespace": "ns-b", "spec": agentTaskSpecArg()},
+		"update_agent_task": {"tenant": "team-a", "task": "review", "namespace": "ns-b", "spec": agentTaskSpecArg()},
+		"delete_agent_task": {"tenant": "team-a", "task": "triage"},
+	}
+}
+
+func agentTaskWriteDeps() (*api.Dependencies, *fakeTaskRelay, *recordingSink) {
+	deps, relay, sink := agentTaskDeps("write"), &fakeTaskRelay{}, &recordingSink{}
+	deps.AgentTaskRelay, deps.ActivityPublisher, deps.CoreCluster = relay, sink, "core"
+	deps.AgentTaskOptions = agentTaskTestOptions()
+	return deps, relay, sink
+}
+
+// callToolWith runs one tool call with a context that edit changes.
+func callToolWith(t *testing.T, deps *api.Dependencies, name string, args map[string]any, edit func(context.Context) context.Context) toolResult {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": args},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, err := json.Marshal(NewServer(deps).HandleMessage(edit(auth.ContextWithClaims(context.Background(), pipelinesTestClaims)), raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var env struct{ Result json.RawMessage }
+	if err := json.Unmarshal(reply, &env); err != nil {
+		t.Fatal(err)
+	}
+	return parseToolResult(t, env.Result)
+}
+
+// TestAgentTaskWriteTools proves that an API key of a user with tenant write
+// defines a task, and that each write emits the event of its route.
+func TestAgentTaskWriteTools(t *testing.T) {
+	apiKey := func(ctx context.Context) context.Context {
+		return auth.ContextWithCredential(ctx, auth.Credential{Kind: auth.CredentialAPIKey})
+	}
+	for name, reason := range map[string]string{"create_agent_task": "created", "update_agent_task": "updated", "delete_agent_task": "deleted"} {
+		deps, relay, sink := agentTaskWriteDeps()
+		tr := callToolWith(t, deps, name, agentTaskWriteArgs()[name], apiKey)
+		if tr.IsError || relay.writes() != 1 {
+			t.Fatalf("%s: %s, writes = %d", name, toolText(tr), relay.writes())
+		}
+		if len(sink.events) != 1 {
+			t.Fatalf("%s: events = %+v", name, sink.events)
+		}
+		e := sink.events[0]
+		if e.Type != "agent_task.run_requested" || e.Reason != reason || e.Tenant != "team-a" || e.ItemPath != "team-a" || e.Cluster != "core" || e.Source != "mcp" {
+			t.Errorf("%s: event = %+v", name, e)
+		}
+		switch name {
+		case "delete_agent_task":
+			if d := relay.deletes[0]; d.Namespace != "ns-a" || d.Name != "triage" {
+				t.Errorf("delete = %+v", d)
+			}
+		default:
+			a := relay.applies[0]
+			if a.Tenant != "team-a" || a.Namespace != "ns-b" || a.Spec.TenantRef.Name != "team-a" || a.Spec.Goal != "review" || a.Create != (reason == "created") {
+				t.Errorf("%s = %+v", name, a)
+			}
+		}
+	}
+}
+
+func TestAgentTaskWriteToolRefusals(t *testing.T) {
+	deps, relay, sink := agentTaskWriteDeps()
+	badSpec := agentTaskSpecArg()
+	badSpec["limits"] = map[string]any{"cpu": "64"}
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+		text string
+	}{
+		{"create_agent_task", map[string]any{"tenant": "team-a", "name": "fresh", "namespace": "ns-a"}, "spec"},
+		{"create_agent_task", map[string]any{"tenant": "team-a", "name": "review", "namespace": "ns-a", "spec": agentTaskSpecArg()}, "already has"},
+		{"create_agent_task", map[string]any{"tenant": "team-a", "name": "fresh", "namespace": "ns-a", "spec": badSpec}, "limits.cpu"},
+		{"update_agent_task", map[string]any{"tenant": "team-a", "task": "review", "spec": agentTaskSpecArg()}, "Set namespace"},
+		{"delete_agent_task", map[string]any{"tenant": "team-a", "task": "none"}, "agent task not found"},
+	} {
+		if tr := callPipelineTool(t, deps, tc.name, tc.args); !tr.IsError || !strings.Contains(toolText(tr), tc.text) {
+			t.Errorf("%s %v = %s, want %q", tc.name, tc.args, toolText(tr), tc.text)
+		}
+	}
+	if relay.writes() != 0 || len(sink.events) != 0 {
+		t.Errorf("a refused call wrote: %+v %+v", relay, sink.events)
+	}
+}
+
+// TestNoSessionDefinesAnAgentTask covers the token of an agent session, the
+// context of the assistant loop, and the tool host, which the approve path uses.
+func TestNoSessionDefinesAnAgentTask(t *testing.T) {
+	deps, relay, _ := agentTaskWriteDeps()
+	sid := uuid.Must(uuid.NewV7())
+	host := NewInProcessHost(NewServer(deps), pipelinesTestClaims)
+	tools, err := host.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]bool{}
+	for _, tool := range tools {
+		listed[tool.Name] = true
+	}
+	if !listed["get_agent_task"] {
+		t.Error("the host does not list get_agent_task")
+	}
+	if len(policy.DirectCallerOnly) != 3 {
+		t.Errorf("DirectCallerOnly = %q", policy.DirectCallerOnly)
+	}
+	for _, name := range policy.DirectCallerOnly {
+		args := agentTaskWriteArgs()[name]
+		for kind, edit := range map[string]func(context.Context) context.Context{
+			"agent token": func(ctx context.Context) context.Context { return auth.ContextWithAgentSession(ctx, sid.String()) },
+			"loop": func(ctx context.Context) context.Context {
+				return agent.WithSessionContext(ctx, agent.SessionContext{SessionID: sid})
+			},
+		} {
+			if tr := callToolWith(t, deps, name, args, edit); !tr.IsError || !strings.Contains(toolText(tr), "only a person or an API key") {
+				t.Errorf("%s from the %s = %s", name, kind, toolText(tr))
+			}
+		}
+		if listed[name] {
+			t.Errorf("the host lists %s", name)
+		}
+		raw, err := json.Marshal(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res, err := host.Call(context.Background(), name, raw); err != nil || !res.IsError || res.Content != policy.DirectCallerRefusal {
+			t.Errorf("host call of %s = %+v, %v", name, res, err)
+		}
+	}
+	if relay.writes() != 0 {
+		t.Errorf("a session wrote: %+v", relay)
+	}
+}
+
+// TestDirectOnlyToolCreatesNoApproval runs an assistant loop whose model calls a
+// direct-only tool.
+func TestDirectOnlyToolCreatesNoApproval(t *testing.T) {
+	deps, relay := guardEmitDeps(t, &recordingSink{}), &fakeTaskRelay{}
+	deps.AgentTaskRelay = relay
+	args, err := json.Marshal(guardArgsFor("create_agent_task"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := loopRuntime(t, deps, loopCall("create_agent_task", string(args)), loopText("I cannot do that"))
+	deps.Assistant = rt
+	router := api.NewRouter(deps)
+	rec := loopDo(t, router, guardClaims, http.MethodPost, "/assistant/sessions", map[string]any{"message": "define a task"})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("start = %d %s", rec.Code, rec.Body)
+	}
+	var started struct{ ID string }
+	if err := json.Unmarshal(rec.Body.Bytes(), &started); err != nil {
+		t.Fatal(err)
+	}
+	rt.Wait()
+	sess := readSession(t, deps, started.ID)
+	if sess.Session.State != "completed" || len(sess.Approvals) != 0 || relay.writes() != 0 {
+		t.Errorf("session = %+v, writes = %d; want no approval and no write", sess, relay.writes())
+	}
+	events, err := rt.Store.Events(context.Background(), uuid.MustParse(started.ID), 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(events, func(e agent.Event) bool { return strings.Contains(string(e.Payload), "unknown tool") }) {
+		t.Errorf("events = %+v, want the result unknown tool", events)
 	}
 }

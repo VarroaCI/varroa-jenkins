@@ -70,8 +70,8 @@ func (h *InProcessHost) send(ctx context.Context, method string, params any) (rp
 	return env, nil
 }
 
-// List returns the tools of the server, each with the class and visibility
-// that its MCP hints give.
+// List returns the tools that a session may call, each with the class and
+// visibility that its MCP hints give.
 func (h *InProcessHost) List(ctx context.Context) ([]agent.ToolDef, error) {
 	return listTools(ctx, h.send)
 }
@@ -104,6 +104,9 @@ func listTools(ctx context.Context, send rpcSender) ([]agent.ToolDef, error) {
 	}
 	out := make([]agent.ToolDef, 0, len(result.Tools))
 	for _, t := range result.Tools {
+		if policy.IsDirectCallerOnly(t.Name) {
+			continue
+		}
 		class, hidden := policy.ClassFromHints(t.Annotations.ReadOnlyHint, t.Annotations.OpenWorldHint)
 		out = append(out, agent.ToolDef{
 			Name:        t.Name,
@@ -123,8 +126,12 @@ func (h *InProcessHost) Call(ctx context.Context, name string, args json.RawMess
 	return callTool(ctx, h.send, name, args)
 }
 
-// callTool runs one tool through tools/call.
+// callTool runs one tool through tools/call. It refuses a direct-only tool
+// here, so the approve path refuses it too.
 func callTool(ctx context.Context, send rpcSender, name string, args json.RawMessage) (agent.ToolResult, error) {
+	if policy.IsDirectCallerOnly(name) {
+		return agent.ToolResult{Content: policy.DirectCallerRefusal, IsError: true}, nil
+	}
 	if len(args) == 0 {
 		args = json.RawMessage("{}")
 	}

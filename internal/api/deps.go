@@ -8,6 +8,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/validate"
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/api/logbuffer"
 	"github.com/varroaci/varroa-jenkins/internal/api/sse"
@@ -165,6 +166,12 @@ type Dependencies struct {
 	// AgentTaskSource is the cached view of the AgentTask and Tenant objects.
 	// A route of the feature answers 503 when it is nil or has not synced.
 	AgentTaskSource AgentTaskSource
+	// AgentTaskRelay sends the task writes to the operator. A write route
+	// answers 503 when it is nil.
+	AgentTaskRelay AgentTaskRelay
+	// AgentTaskOptions holds the limits and the host rules of a task spec, from
+	// validate.OptionsFromEnv. The zero value refuses each explicit limit.
+	AgentTaskOptions validate.Options
 
 	// RecordStoreRunRetention is the store-wide runs window, from
 	// VARROA_RETENTION_RUNS. It caps every tenant and job window. Zero

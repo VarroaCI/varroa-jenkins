@@ -129,13 +129,13 @@ func TestToolsListReturnsAllTools(t *testing.T) {
 
 	// Each tool of the agent tasks feature is absent while the feature is off.
 	withTasks := list(true)
-	for _, name := range []string{"list_agent_tasks", "get_agent_task"} {
+	for _, name := range []string{"list_agent_tasks", "get_agent_task", "create_agent_task", "update_agent_task", "delete_agent_task"} {
 		if names[name] || !withTasks[name] {
 			t.Errorf("%s: listed with the feature off = %v, on = %v; want only on", name, names[name], withTasks[name])
 		}
 	}
-	if len(withTasks) != len(names)+2 {
-		t.Errorf("the feature adds %d tools, want 2", len(withTasks)-len(names))
+	if len(withTasks) != len(names)+5 {
+		t.Errorf("the feature adds %d tools, want 5", len(withTasks)-len(names))
 	}
 }
 

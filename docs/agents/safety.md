@@ -15,6 +15,8 @@ wording of the prompt.
 - **Egress.** The runner renders no egress rule to a git host. A forge read or
   write goes through the operator.
 - **Approval.** A write waits for a person, unless the grant names the tool.
+- **Task definition.** No agent session can create, change, or delete an
+  [agent task](agent-tasks.md#write-with-mcp-tools), also with an approval.
 
 ## Never without an approval
 

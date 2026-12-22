@@ -41,6 +41,8 @@ type ServiceError struct {
 	// HolderCell names the cell that still runs a fleet lock's holder,
 	// for the 409 a force release answers on holder_live.
 	HolderCell *FleetLockHolderCell
+	// Problems lists the refused fields of an agent task, for a 422 answer.
+	Problems []AgentTaskProblem
 	// Code is a stable machine-readable reason, set only where a client
 	// branches on the reason. It is written as the "code" body field.
 	Code string
@@ -179,6 +181,12 @@ func (s *Server) writeServiceError(w http.ResponseWriter, serr *ServiceError) {
 		s.writeJSON(w, serr.Status, map[string]interface{}{
 			"error":      serr.Message,
 			"holderCell": serr.HolderCell,
+		})
+	case serr.Problems != nil:
+		s.writeJSON(w, serr.Status, map[string]any{
+			"error":    serr.Message,
+			"code":     serr.Code,
+			"problems": serr.Problems,
 		})
 	case serr.Code != "":
 		s.writeJSON(w, serr.Status, map[string]string{

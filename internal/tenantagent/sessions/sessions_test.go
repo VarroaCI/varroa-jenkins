@@ -18,6 +18,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/agent"
 	"github.com/varroaci/varroa-jenkins/internal/agent/loop"
+	"github.com/varroaci/varroa-jenkins/internal/agent/policy"
 )
 
 func TestSystemBase_NamesTenantAgent(t *testing.T) {
@@ -59,6 +60,9 @@ func (m *recordingMCP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "tools/list":
 		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"tools":[`+
 			`{"name":"read_thing","annotations":{"readOnlyHint":true}},`+
+			`{"name":"create_agent_task","annotations":{}},`+
+			`{"name":"update_agent_task","annotations":{}},`+
+			`{"name":"delete_agent_task","annotations":{}},`+
 			`{"name":"post_note","annotations":{}},`+
 			`{"name":"open_issue","annotations":{}}]}}`)
 	case "tools/call":
@@ -103,6 +107,34 @@ func TestHTTPHost_NoBodyHoldsToken(t *testing.T) {
 				t.Fatalf("a request body holds the bearer token")
 			}
 		}
+	}
+}
+
+// TestHTTPHost_RefusesDirectOnlyTools proves that the host neither lists nor
+// sends a direct-only tool.
+func TestHTTPHost_RefusesDirectOnlyTools(t *testing.T) {
+	srv := &recordingMCP{}
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+	h := NewHTTPHost(ts.URL, testKey, "agent:team-a/obj/triage", types.UID("uid-1"), uuid.Must(uuid.NewV7()), nil, nil)
+	tools, err := h.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tl := range tools {
+		if policy.IsDirectCallerOnly(tl.Name) {
+			t.Errorf("the host lists %s", tl.Name)
+		}
+	}
+	for _, name := range policy.DirectCallerOnly {
+		if res, err := h.Call(context.Background(), name, json.RawMessage(`{}`)); err != nil || !res.IsError || res.Content != policy.DirectCallerRefusal {
+			t.Errorf("call of %s = %+v, %v", name, res, err)
+		}
+	}
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	if len(srv.bodies) != 1 {
+		t.Errorf("requests = %d, want the list request only", len(srv.bodies))
 	}
 }
 

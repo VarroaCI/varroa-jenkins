@@ -1697,27 +1697,15 @@ func (e ComponentsSchemasAgentTaskAcceptanceReason) Valid() bool {
 	}
 }
 
-// Defines values for ComponentsSchemasAgentTaskUnattendedReason.
+// Defines values for ComponentsSchemasAgentTaskInvalidCode.
 const (
-	Granted          ComponentsSchemasAgentTaskUnattendedReason = "Granted"
-	NotGranted       ComponentsSchemasAgentTaskUnattendedReason = "NotGranted"
-	NotRequested     ComponentsSchemasAgentTaskUnattendedReason = "NotRequested"
-	PartiallyGranted ComponentsSchemasAgentTaskUnattendedReason = "PartiallyGranted"
-	SpecChanged      ComponentsSchemasAgentTaskUnattendedReason = "SpecChanged"
+	InvalidSpec ComponentsSchemasAgentTaskInvalidCode = "invalid_spec"
 )
 
-// Valid indicates whether the value is a known member of the ComponentsSchemasAgentTaskUnattendedReason enum.
-func (e ComponentsSchemasAgentTaskUnattendedReason) Valid() bool {
+// Valid indicates whether the value is a known member of the ComponentsSchemasAgentTaskInvalidCode enum.
+func (e ComponentsSchemasAgentTaskInvalidCode) Valid() bool {
 	switch e {
-	case Granted:
-		return true
-	case NotGranted:
-		return true
-	case NotRequested:
-		return true
-	case PartiallyGranted:
-		return true
-	case SpecChanged:
+	case InvalidSpec:
 		return true
 	default:
 		return false
@@ -1798,16 +1786,16 @@ func (e ComponentsSchemasAgentTaskSpecLimitsConcurrencyPolicy) Valid() bool {
 
 // Defines values for ComponentsSchemasAgentTaskSpecReachScheme.
 const (
-	Http  ComponentsSchemasAgentTaskSpecReachScheme = "http"
-	Https ComponentsSchemasAgentTaskSpecReachScheme = "https"
+	ComponentsSchemasAgentTaskSpecReachSchemeHttp  ComponentsSchemasAgentTaskSpecReachScheme = "http"
+	ComponentsSchemasAgentTaskSpecReachSchemeHttps ComponentsSchemasAgentTaskSpecReachScheme = "https"
 )
 
 // Valid indicates whether the value is a known member of the ComponentsSchemasAgentTaskSpecReachScheme enum.
 func (e ComponentsSchemasAgentTaskSpecReachScheme) Valid() bool {
 	switch e {
-	case Http:
+	case ComponentsSchemasAgentTaskSpecReachSchemeHttp:
 		return true
-	case Https:
+	case ComponentsSchemasAgentTaskSpecReachSchemeHttps:
 		return true
 	default:
 		return false
@@ -1859,6 +1847,141 @@ func (e ComponentsSchemasAgentTaskSpecUnattended) Valid() bool {
 	case ComponentsSchemasAgentTaskSpecUnattendedRunPipeline:
 		return true
 	case ComponentsSchemasAgentTaskSpecUnattendedScanMultibranch:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ComponentsSchemasAgentTaskSpecInputDataSharing.
+const (
+	ComponentsSchemasAgentTaskSpecInputDataSharingLogs     ComponentsSchemasAgentTaskSpecInputDataSharing = "logs"
+	ComponentsSchemasAgentTaskSpecInputDataSharingMetadata ComponentsSchemasAgentTaskSpecInputDataSharing = "metadata"
+	ComponentsSchemasAgentTaskSpecInputDataSharingNone     ComponentsSchemasAgentTaskSpecInputDataSharing = "none"
+)
+
+// Valid indicates whether the value is a known member of the ComponentsSchemasAgentTaskSpecInputDataSharing enum.
+func (e ComponentsSchemasAgentTaskSpecInputDataSharing) Valid() bool {
+	switch e {
+	case ComponentsSchemasAgentTaskSpecInputDataSharingLogs:
+		return true
+	case ComponentsSchemasAgentTaskSpecInputDataSharingMetadata:
+		return true
+	case ComponentsSchemasAgentTaskSpecInputDataSharingNone:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ComponentsSchemasAgentTaskSpecInputLimitsConcurrencyPolicy.
+const (
+	ComponentsSchemasAgentTaskSpecInputLimitsConcurrencyPolicyReplace ComponentsSchemasAgentTaskSpecInputLimitsConcurrencyPolicy = "Replace"
+	ComponentsSchemasAgentTaskSpecInputLimitsConcurrencyPolicySkip    ComponentsSchemasAgentTaskSpecInputLimitsConcurrencyPolicy = "Skip"
+)
+
+// Valid indicates whether the value is a known member of the ComponentsSchemasAgentTaskSpecInputLimitsConcurrencyPolicy enum.
+func (e ComponentsSchemasAgentTaskSpecInputLimitsConcurrencyPolicy) Valid() bool {
+	switch e {
+	case ComponentsSchemasAgentTaskSpecInputLimitsConcurrencyPolicyReplace:
+		return true
+	case ComponentsSchemasAgentTaskSpecInputLimitsConcurrencyPolicySkip:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ComponentsSchemasAgentTaskSpecInputReachScheme.
+const (
+	ComponentsSchemasAgentTaskSpecInputReachSchemeHttp  ComponentsSchemasAgentTaskSpecInputReachScheme = "http"
+	ComponentsSchemasAgentTaskSpecInputReachSchemeHttps ComponentsSchemasAgentTaskSpecInputReachScheme = "https"
+)
+
+// Valid indicates whether the value is a known member of the ComponentsSchemasAgentTaskSpecInputReachScheme enum.
+func (e ComponentsSchemasAgentTaskSpecInputReachScheme) Valid() bool {
+	switch e {
+	case ComponentsSchemasAgentTaskSpecInputReachSchemeHttp:
+		return true
+	case ComponentsSchemasAgentTaskSpecInputReachSchemeHttps:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ComponentsSchemasAgentTaskSpecInputTriggersType.
+const (
+	ComponentsSchemasAgentTaskSpecInputTriggersTypeCron     ComponentsSchemasAgentTaskSpecInputTriggersType = "cron"
+	ComponentsSchemasAgentTaskSpecInputTriggersTypeForge    ComponentsSchemasAgentTaskSpecInputTriggersType = "forge"
+	ComponentsSchemasAgentTaskSpecInputTriggersTypeManual   ComponentsSchemasAgentTaskSpecInputTriggersType = "manual"
+	ComponentsSchemasAgentTaskSpecInputTriggersTypePlatform ComponentsSchemasAgentTaskSpecInputTriggersType = "platform"
+	ComponentsSchemasAgentTaskSpecInputTriggersTypeWebhook  ComponentsSchemasAgentTaskSpecInputTriggersType = "webhook"
+)
+
+// Valid indicates whether the value is a known member of the ComponentsSchemasAgentTaskSpecInputTriggersType enum.
+func (e ComponentsSchemasAgentTaskSpecInputTriggersType) Valid() bool {
+	switch e {
+	case ComponentsSchemasAgentTaskSpecInputTriggersTypeCron:
+		return true
+	case ComponentsSchemasAgentTaskSpecInputTriggersTypeForge:
+		return true
+	case ComponentsSchemasAgentTaskSpecInputTriggersTypeManual:
+		return true
+	case ComponentsSchemasAgentTaskSpecInputTriggersTypePlatform:
+		return true
+	case ComponentsSchemasAgentTaskSpecInputTriggersTypeWebhook:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ComponentsSchemasAgentTaskSpecInputUnattended.
+const (
+	ComponentsSchemasAgentTaskSpecInputUnattendedPullRequest     ComponentsSchemasAgentTaskSpecInputUnattended = "pull_request"
+	ComponentsSchemasAgentTaskSpecInputUnattendedRestartRun      ComponentsSchemasAgentTaskSpecInputUnattended = "restart_run"
+	ComponentsSchemasAgentTaskSpecInputUnattendedRunPipeline     ComponentsSchemasAgentTaskSpecInputUnattended = "run_pipeline"
+	ComponentsSchemasAgentTaskSpecInputUnattendedScanMultibranch ComponentsSchemasAgentTaskSpecInputUnattended = "scan_multibranch"
+)
+
+// Valid indicates whether the value is a known member of the ComponentsSchemasAgentTaskSpecInputUnattended enum.
+func (e ComponentsSchemasAgentTaskSpecInputUnattended) Valid() bool {
+	switch e {
+	case ComponentsSchemasAgentTaskSpecInputUnattendedPullRequest:
+		return true
+	case ComponentsSchemasAgentTaskSpecInputUnattendedRestartRun:
+		return true
+	case ComponentsSchemasAgentTaskSpecInputUnattendedRunPipeline:
+		return true
+	case ComponentsSchemasAgentTaskSpecInputUnattendedScanMultibranch:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ComponentsSchemasAgentTaskUnattendedReason.
+const (
+	Granted          ComponentsSchemasAgentTaskUnattendedReason = "Granted"
+	NotGranted       ComponentsSchemasAgentTaskUnattendedReason = "NotGranted"
+	NotRequested     ComponentsSchemasAgentTaskUnattendedReason = "NotRequested"
+	PartiallyGranted ComponentsSchemasAgentTaskUnattendedReason = "PartiallyGranted"
+	SpecChanged      ComponentsSchemasAgentTaskUnattendedReason = "SpecChanged"
+)
+
+// Valid indicates whether the value is a known member of the ComponentsSchemasAgentTaskUnattendedReason enum.
+func (e ComponentsSchemasAgentTaskUnattendedReason) Valid() bool {
+	switch e {
+	case Granted:
+		return true
+	case NotGranted:
+		return true
+	case NotRequested:
+		return true
+	case PartiallyGranted:
+		return true
+	case SpecChanged:
 		return true
 	default:
 		return false
@@ -6208,18 +6331,56 @@ type ComponentsSchemasAgentTask struct {
 	Tenant string                           `json:"tenant"`
 
 	// Unattended The requested unattended writes and the ones that have effect.
-	Unattended struct {
-		Granted   []string                                   `json:"granted"`
-		Reason    ComponentsSchemasAgentTaskUnattendedReason `json:"reason"`
-		Requested []string                                   `json:"requested"`
-	} `json:"unattended"`
+	Unattended ComponentsSchemasAgentTaskUnattended `json:"unattended"`
 }
 
 // ComponentsSchemasAgentTaskAcceptanceReason defines model for ComponentsSchemasAgentTask.Acceptance.Reason.
 type ComponentsSchemasAgentTaskAcceptanceReason string
 
-// ComponentsSchemasAgentTaskUnattendedReason defines model for ComponentsSchemasAgentTask.Unattended.Reason.
-type ComponentsSchemasAgentTaskUnattendedReason string
+// ComponentsSchemasAgentTaskCreateRequest defines model for components_schemas_AgentTaskCreateRequest.
+type ComponentsSchemasAgentTaskCreateRequest struct {
+	// Name A DNS label.
+	Name string `json:"name"`
+
+	// Namespace A namespace of the Tenant. Absent selects spec.pipelines.agentNamespace of the Tenant.
+	Namespace *string `json:"namespace,omitempty"`
+
+	// Spec The spec that a write route takes. It holds no tenantRef, because the path names the Tenant.
+	Spec ComponentsSchemasAgentTaskSpecInput `json:"spec"`
+}
+
+// ComponentsSchemasAgentTaskGrantRequest defines model for components_schemas_AgentTaskGrantRequest.
+type ComponentsSchemasAgentTaskGrantRequest struct {
+	// SpecHash The specHash that the caller read with the task.
+	SpecHash string `json:"specHash"`
+
+	// Tools The complete list of granted tools. An empty list removes the grant.
+	Tools []string `json:"tools"`
+}
+
+// ComponentsSchemasAgentTaskGrantResult defines model for components_schemas_AgentTaskGrantResult.
+type ComponentsSchemasAgentTaskGrantResult struct {
+	Name      string `json:"name"`
+	Namespace string `json:"namespace"`
+
+	// Unattended The requested unattended writes and the ones that have effect.
+	Unattended ComponentsSchemasAgentTaskUnattended `json:"unattended"`
+}
+
+// ComponentsSchemasAgentTaskInvalid defines model for components_schemas_AgentTaskInvalid.
+type ComponentsSchemasAgentTaskInvalid struct {
+	Code  *ComponentsSchemasAgentTaskInvalidCode `json:"code,omitempty"`
+	Error string                                 `json:"error"`
+
+	// Problems Each refused field. Present with the code invalid_spec.
+	Problems *[]struct {
+		Field   string `json:"field"`
+		Message string `json:"message"`
+	} `json:"problems,omitempty"`
+}
+
+// ComponentsSchemasAgentTaskInvalidCode defines model for ComponentsSchemasAgentTaskInvalid.Code.
+type ComponentsSchemasAgentTaskInvalidCode string
 
 // ComponentsSchemasAgentTaskList defines model for components_schemas_AgentTaskList.
 type ComponentsSchemasAgentTaskList struct {
@@ -6345,6 +6506,94 @@ type ComponentsSchemasAgentTaskSpecTriggersType string
 // ComponentsSchemasAgentTaskSpecUnattended defines model for ComponentsSchemasAgentTaskSpec.Unattended.
 type ComponentsSchemasAgentTaskSpecUnattended string
 
+// ComponentsSchemasAgentTaskSpecInput The spec that a write route takes. It holds no tenantRef, because the path names the Tenant.
+type ComponentsSchemasAgentTaskSpecInput struct {
+	Command     []string                                        `json:"command"`
+	DataSharing *ComponentsSchemasAgentTaskSpecInputDataSharing `json:"dataSharing,omitempty"`
+
+	// Enabled Absent means enabled.
+	Enabled *bool `json:"enabled,omitempty"`
+	Env     *[]struct {
+		Name  string  `json:"name"`
+		Value *string `json:"value,omitempty"`
+	} `json:"env,omitempty"`
+	Goal *string `json:"goal,omitempty"`
+
+	// Image The container image of a run. It names a digest.
+	Image  string `json:"image"`
+	Limits *struct {
+		Concurrency       *int32                                                      `json:"concurrency,omitempty"`
+		ConcurrencyPolicy *ComponentsSchemasAgentTaskSpecInputLimitsConcurrencyPolicy `json:"concurrencyPolicy,omitempty"`
+		Cpu               *string                                                     `json:"cpu,omitempty"`
+		Memory            *string                                                     `json:"memory,omitempty"`
+		RunsPerDay        *int32                                                      `json:"runsPerDay,omitempty"`
+
+		// Timeout A Go duration, such as 30m0s.
+		Timeout *string `json:"timeout,omitempty"`
+	} `json:"limits,omitempty"`
+	Model   *string `json:"model,omitempty"`
+	Outputs struct {
+		Issues *struct {
+			Forge  string    `json:"forge"`
+			Labels *[]string `json:"labels,omitempty"`
+			Repo   string    `json:"repo"`
+		} `json:"issues,omitempty"`
+		Notes       *bool `json:"notes,omitempty"`
+		PullRequest *struct {
+			Base *string `json:"base,omitempty"`
+		} `json:"pullRequest,omitempty"`
+		Review  *bool `json:"review,omitempty"`
+		Webhook *bool `json:"webhook,omitempty"`
+	} `json:"outputs"`
+	Reach *[]struct {
+		AllowForks *bool `json:"allowForks,omitempty"`
+
+		// Credential The Secret key and the header that carries it. It never holds the value.
+		Credential *struct {
+			Header    *string `json:"header,omitempty"`
+			Prefix    *string `json:"prefix,omitempty"`
+			SecretRef struct {
+				Key  string `json:"key"`
+				Name string `json:"name"`
+			} `json:"secretRef"`
+		} `json:"credential,omitempty"`
+		Env         *string                                         `json:"env,omitempty"`
+		Host        string                                          `json:"host"`
+		Passthrough *bool                                           `json:"passthrough,omitempty"`
+		Port        *int32                                          `json:"port,omitempty"`
+		Scheme      *ComponentsSchemasAgentTaskSpecInputReachScheme `json:"scheme,omitempty"`
+	} `json:"reach,omitempty"`
+	Triggers *[]struct {
+		// Debounce A Go duration, such as 10m.
+		Debounce   *string                                         `json:"debounce,omitempty"`
+		Events     *[]string                                       `json:"events,omitempty"`
+		Repository *string                                         `json:"repository,omitempty"`
+		Schedule   *string                                         `json:"schedule,omitempty"`
+		TimeZone   *string                                         `json:"timeZone,omitempty"`
+		Type       ComponentsSchemasAgentTaskSpecInputTriggersType `json:"type"`
+	} `json:"triggers,omitempty"`
+	Unattended *[]ComponentsSchemasAgentTaskSpecInputUnattended `json:"unattended,omitempty"`
+	Workspace  *struct {
+		Ref        *string `json:"ref,omitempty"`
+		Repository string  `json:"repository"`
+	} `json:"workspace,omitempty"`
+}
+
+// ComponentsSchemasAgentTaskSpecInputDataSharing defines model for ComponentsSchemasAgentTaskSpecInput.DataSharing.
+type ComponentsSchemasAgentTaskSpecInputDataSharing string
+
+// ComponentsSchemasAgentTaskSpecInputLimitsConcurrencyPolicy defines model for ComponentsSchemasAgentTaskSpecInput.Limits.ConcurrencyPolicy.
+type ComponentsSchemasAgentTaskSpecInputLimitsConcurrencyPolicy string
+
+// ComponentsSchemasAgentTaskSpecInputReachScheme defines model for ComponentsSchemasAgentTaskSpecInput.Reach.Scheme.
+type ComponentsSchemasAgentTaskSpecInputReachScheme string
+
+// ComponentsSchemasAgentTaskSpecInputTriggersType defines model for ComponentsSchemasAgentTaskSpecInput.Triggers.Type.
+type ComponentsSchemasAgentTaskSpecInputTriggersType string
+
+// ComponentsSchemasAgentTaskSpecInputUnattended defines model for ComponentsSchemasAgentTaskSpecInput.Unattended.
+type ComponentsSchemasAgentTaskSpecInputUnattended string
+
 // ComponentsSchemasAgentTaskStatus The status that the agent runner writes.
 type ComponentsSchemasAgentTaskStatus struct {
 	BoundTenant *struct {
@@ -6362,6 +6611,29 @@ type ComponentsSchemasAgentTaskStatus struct {
 	// NextFire The next fire time of the cron triggers.
 	NextFire           *time.Time `json:"nextFire,omitempty"`
 	ObservedGeneration *int64     `json:"observedGeneration,omitempty"`
+}
+
+// ComponentsSchemasAgentTaskUnattended The requested unattended writes and the ones that have effect.
+type ComponentsSchemasAgentTaskUnattended struct {
+	Granted   []string                                   `json:"granted"`
+	Reason    ComponentsSchemasAgentTaskUnattendedReason `json:"reason"`
+	Requested []string                                   `json:"requested"`
+}
+
+// ComponentsSchemasAgentTaskUnattendedReason defines model for ComponentsSchemasAgentTaskUnattended.Reason.
+type ComponentsSchemasAgentTaskUnattendedReason string
+
+// ComponentsSchemasAgentTaskUpdateRequest defines model for components_schemas_AgentTaskUpdateRequest.
+type ComponentsSchemasAgentTaskUpdateRequest struct {
+	// Spec The spec that a write route takes. It holds no tenantRef, because the path names the Tenant.
+	Spec ComponentsSchemasAgentTaskSpecInput `json:"spec"`
+}
+
+// ComponentsSchemasAgentTaskWrite The task of an accepted write. A read can show the change some seconds later.
+type ComponentsSchemasAgentTaskWrite struct {
+	Name      string `json:"name"`
+	Namespace string `json:"namespace"`
+	Tenant    string `json:"tenant"`
 }
 
 // ComponentsSchemasAssistantConfig The AssistantConfig object (cluster-scoped singleton named varroa-assistant). The stored object carries metadata.resourceVersion.
@@ -9680,8 +9952,20 @@ type ListAgentTasksParams struct {
 	Namespace *ComponentsParametersAgentTaskNamespace `form:"namespace,omitempty" json:"namespace,omitempty"`
 }
 
+// DeleteAgentTaskParams defines parameters for DeleteAgentTask.
+type DeleteAgentTaskParams struct {
+	// Namespace A namespace of the Tenant. It selects one task when two namespaces hold the name.
+	Namespace *ComponentsParametersAgentTaskNamespace `form:"namespace,omitempty" json:"namespace,omitempty"`
+}
+
 // GetAgentTaskParams defines parameters for GetAgentTask.
 type GetAgentTaskParams struct {
+	// Namespace A namespace of the Tenant. It selects one task when two namespaces hold the name.
+	Namespace *ComponentsParametersAgentTaskNamespace `form:"namespace,omitempty" json:"namespace,omitempty"`
+}
+
+// UpdateAgentTaskParams defines parameters for UpdateAgentTask.
+type UpdateAgentTaskParams struct {
 	// Namespace A namespace of the Tenant. It selects one task when two namespaces hold the name.
 	Namespace *ComponentsParametersAgentTaskNamespace `form:"namespace,omitempty" json:"namespace,omitempty"`
 }
@@ -9778,6 +10062,9 @@ type SetUserPasswordJSONBody struct {
 
 // ListVersionCandidates200JSONResponseBodyUpstreamMetadata defines model for ListVersionCandidates200JSONResponseBody.UpstreamMetadata.
 type ListVersionCandidates200JSONResponseBodyUpstreamMetadata string
+
+// PutAgentTaskUnattendedJSONRequestBody defines body for PutAgentTaskUnattended for application/json ContentType.
+type PutAgentTaskUnattendedJSONRequestBody = ComponentsSchemasAgentTaskGrantRequest
 
 // PutAgentUnattendedJSONRequestBody defines body for PutAgentUnattended for application/json ContentType.
 type PutAgentUnattendedJSONRequestBody = ComponentsSchemasTenantAgentUnattendedRequest
@@ -9937,6 +10224,12 @@ type ValidatePipelineMarkerJSONRequestBody = ComponentsSchemasPipelineMarkerVali
 
 // ProposePipelineJSONRequestBody defines body for ProposePipeline for application/json ContentType.
 type ProposePipelineJSONRequestBody = ComponentsSchemasProposePipelineRequest
+
+// CreateAgentTaskJSONRequestBody defines body for CreateAgentTask for application/json ContentType.
+type CreateAgentTaskJSONRequestBody = ComponentsSchemasAgentTaskCreateRequest
+
+// UpdateAgentTaskJSONRequestBody defines body for UpdateAgentTask for application/json ContentType.
+type UpdateAgentTaskJSONRequestBody = ComponentsSchemasAgentTaskUpdateRequest
 
 // CreateVarroaRoleBindingJSONRequestBody defines body for CreateVarroaRoleBinding for application/json ContentType.
 type CreateVarroaRoleBindingJSONRequestBody = ComponentsSchemasVarroaRoleBinding
@@ -10647,6 +10940,24 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /api/v1/agents/tasks (the `ListAllAgentTasks` operationId).
 	ListAllAgentTasks(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutAgentTaskUnattendedWithBody Grants or removes the unattended writes of one agent task.
+	//
+	// Stores the grant for the reviewed task. It needs agenttasks:unattended on the cluster. specHash is the value that the caller read. Answers 409 when the task or its Tenant changed after that read, or when the Tenant does not exist. Answers 422 for a tool that the task does not request. An empty list removes the grant. Answers 404 when the feature agentTasks is off.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /api/v1/agents/tasks/{namespace}/{name}/unattended (the `PutAgentTaskUnattended` operationId).
+	PutAgentTaskUnattendedWithBody(ctx context.Context, namespace string, name Name, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutAgentTaskUnattended Grants or removes the unattended writes of one agent task.
+	//
+	// Stores the grant for the reviewed task. It needs agenttasks:unattended on the cluster. specHash is the value that the caller read. Answers 409 when the task or its Tenant changed after that read, or when the Tenant does not exist. Answers 422 for a tool that the task does not request. An empty list removes the grant. Answers 404 when the feature agentTasks is off.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /api/v1/agents/tasks/{namespace}/{name}/unattended (the `PutAgentTaskUnattended` operationId).
+	PutAgentTaskUnattended(ctx context.Context, namespace string, name Name, body PutAgentTaskUnattendedJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// PutAgentUnattendedWithBody Grants or revokes the unattended writes of one TenantAgent.
 	//
@@ -12163,12 +12474,55 @@ type ClientInterface interface {
 	// Corresponds with GET /api/v1/pipelines/{tenant}/tasks (the `ListAgentTasks` operationId).
 	ListAgentTasks(ctx context.Context, tenant ComponentsParametersTenant, params *ListAgentTasksParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// CreateAgentTaskWithBody Creates one agent task of a pipelines tenant.
+	//
+	// Creates an AgentTask with tenantRef set to the Tenant of the path. It needs the tenant write check, and it refuses an agent session. Answers 409 when a namespace of the Tenant holds a task of the name, or when the target namespace holds an object of the name. Answers 422 when the Tenant is at its limit of accepted tasks. Answers 404 when the feature agentTasks is off.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /api/v1/pipelines/{tenant}/tasks (the `CreateAgentTask` operationId).
+	CreateAgentTaskWithBody(ctx context.Context, tenant ComponentsParametersTenant, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateAgentTask Creates one agent task of a pipelines tenant.
+	//
+	// Creates an AgentTask with tenantRef set to the Tenant of the path. It needs the tenant write check, and it refuses an agent session. Answers 409 when a namespace of the Tenant holds a task of the name, or when the target namespace holds an object of the name. Answers 422 when the Tenant is at its limit of accepted tasks. Answers 404 when the feature agentTasks is off.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /api/v1/pipelines/{tenant}/tasks (the `CreateAgentTask` operationId).
+	CreateAgentTask(ctx context.Context, tenant ComponentsParametersTenant, body CreateAgentTaskJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteAgentTask Deletes one agent task.
+	//
+	// Deletes an AgentTask, accepted or not. It needs the tenant write check, and it refuses an agent session. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off.
+	//
+	// Corresponds with DELETE /api/v1/pipelines/{tenant}/tasks/{task} (the `DeleteAgentTask` operationId).
+	DeleteAgentTask(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *DeleteAgentTaskParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetAgentTask Returns one agent task of a pipelines tenant.
 	//
 	// Answers one AgentTask, accepted or not. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.
 	//
 	// Corresponds with GET /api/v1/pipelines/{tenant}/tasks/{task} (the `GetAgentTask` operationId).
 	GetAgentTask(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *GetAgentTaskParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateAgentTaskWithBody Replaces the spec of one agent task.
+	//
+	// Replaces the whole spec of an AgentTask, accepted or not. It needs the tenant write check, and it refuses an agent session. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /api/v1/pipelines/{tenant}/tasks/{task} (the `UpdateAgentTask` operationId).
+	UpdateAgentTaskWithBody(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *UpdateAgentTaskParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateAgentTask Replaces the spec of one agent task.
+	//
+	// Replaces the whole spec of an AgentTask, accepted or not. It needs the tenant write check, and it refuses an agent session. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /api/v1/pipelines/{tenant}/tasks/{task} (the `UpdateAgentTask` operationId).
+	UpdateAgentTask(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *UpdateAgentTaskParams, body UpdateAgentTaskJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListAgentTaskRuns Lists the runs of an agent task, newest first.
 	//
@@ -12737,6 +13091,44 @@ func (c *Client) ListAgents(ctx context.Context, reqEditors ...RequestEditorFn) 
 // Corresponds with GET /api/v1/agents/tasks (the `ListAllAgentTasks` operationId).
 func (c *Client) ListAllAgentTasks(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListAllAgentTasksRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutAgentTaskUnattendedWithBody Grants or removes the unattended writes of one agent task.
+//
+// Stores the grant for the reviewed task. It needs agenttasks:unattended on the cluster. specHash is the value that the caller read. Answers 409 when the task or its Tenant changed after that read, or when the Tenant does not exist. Answers 422 for a tool that the task does not request. An empty list removes the grant. Answers 404 when the feature agentTasks is off.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /api/v1/agents/tasks/{namespace}/{name}/unattended (the `PutAgentTaskUnattended` operationId).
+func (c *Client) PutAgentTaskUnattendedWithBody(ctx context.Context, namespace string, name Name, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutAgentTaskUnattendedRequestWithBody(c.Server, namespace, name, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutAgentTaskUnattended Grants or removes the unattended writes of one agent task.
+//
+// Stores the grant for the reviewed task. It needs agenttasks:unattended on the cluster. specHash is the value that the caller read. Answers 409 when the task or its Tenant changed after that read, or when the Tenant does not exist. Answers 422 for a tool that the task does not request. An empty list removes the grant. Answers 404 when the feature agentTasks is off.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /api/v1/agents/tasks/{namespace}/{name}/unattended (the `PutAgentTaskUnattended` operationId).
+func (c *Client) PutAgentTaskUnattended(ctx context.Context, namespace string, name Name, body PutAgentTaskUnattendedJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutAgentTaskUnattendedRequest(c.Server, namespace, name, body)
 	if err != nil {
 		return nil, err
 	}
@@ -16384,6 +16776,61 @@ func (c *Client) ListAgentTasks(ctx context.Context, tenant ComponentsParameters
 	return c.Client.Do(req)
 }
 
+// CreateAgentTaskWithBody Creates one agent task of a pipelines tenant.
+//
+// Creates an AgentTask with tenantRef set to the Tenant of the path. It needs the tenant write check, and it refuses an agent session. Answers 409 when a namespace of the Tenant holds a task of the name, or when the target namespace holds an object of the name. Answers 422 when the Tenant is at its limit of accepted tasks. Answers 404 when the feature agentTasks is off.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /api/v1/pipelines/{tenant}/tasks (the `CreateAgentTask` operationId).
+func (c *Client) CreateAgentTaskWithBody(ctx context.Context, tenant ComponentsParametersTenant, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateAgentTaskRequestWithBody(c.Server, tenant, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateAgentTask Creates one agent task of a pipelines tenant.
+//
+// Creates an AgentTask with tenantRef set to the Tenant of the path. It needs the tenant write check, and it refuses an agent session. Answers 409 when a namespace of the Tenant holds a task of the name, or when the target namespace holds an object of the name. Answers 422 when the Tenant is at its limit of accepted tasks. Answers 404 when the feature agentTasks is off.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /api/v1/pipelines/{tenant}/tasks (the `CreateAgentTask` operationId).
+func (c *Client) CreateAgentTask(ctx context.Context, tenant ComponentsParametersTenant, body CreateAgentTaskJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateAgentTaskRequest(c.Server, tenant, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteAgentTask Deletes one agent task.
+//
+// Deletes an AgentTask, accepted or not. It needs the tenant write check, and it refuses an agent session. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off.
+//
+// Corresponds with DELETE /api/v1/pipelines/{tenant}/tasks/{task} (the `DeleteAgentTask` operationId).
+func (c *Client) DeleteAgentTask(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *DeleteAgentTaskParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteAgentTaskRequest(c.Server, tenant, task, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetAgentTask Returns one agent task of a pipelines tenant.
 //
 // Answers one AgentTask, accepted or not. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.
@@ -16391,6 +16838,44 @@ func (c *Client) ListAgentTasks(ctx context.Context, tenant ComponentsParameters
 // Corresponds with GET /api/v1/pipelines/{tenant}/tasks/{task} (the `GetAgentTask` operationId).
 func (c *Client) GetAgentTask(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *GetAgentTaskParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetAgentTaskRequest(c.Server, tenant, task, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateAgentTaskWithBody Replaces the spec of one agent task.
+//
+// Replaces the whole spec of an AgentTask, accepted or not. It needs the tenant write check, and it refuses an agent session. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /api/v1/pipelines/{tenant}/tasks/{task} (the `UpdateAgentTask` operationId).
+func (c *Client) UpdateAgentTaskWithBody(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *UpdateAgentTaskParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateAgentTaskRequestWithBody(c.Server, tenant, task, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateAgentTask Replaces the spec of one agent task.
+//
+// Replaces the whole spec of an AgentTask, accepted or not. It needs the tenant write check, and it refuses an agent session. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /api/v1/pipelines/{tenant}/tasks/{task} (the `UpdateAgentTask` operationId).
+func (c *Client) UpdateAgentTask(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *UpdateAgentTaskParams, body UpdateAgentTaskJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateAgentTaskRequest(c.Server, tenant, task, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -17956,6 +18441,60 @@ func NewListAllAgentTasksRequest(server string) (*http.Request, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewPutAgentTaskUnattendedRequest calls the generic PutAgentTaskUnattended builder with application/json body
+func NewPutAgentTaskUnattendedRequest(server string, namespace string, name Name, body PutAgentTaskUnattendedJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPutAgentTaskUnattendedRequestWithBody(server, namespace, name, "application/json", bodyReader)
+}
+
+// NewPutAgentTaskUnattendedRequestWithBody constructs an http.Request for the PutAgentTaskUnattended method, with any body, and a specified content type
+func NewPutAgentTaskUnattendedRequestWithBody(server string, namespace string, name Name, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "namespace", namespace, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/v1/agents/tasks/" + pathParam0 + "/" + pathParam1 + "/unattended"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -25731,6 +26270,121 @@ func NewListAgentTasksRequest(server string, tenant ComponentsParametersTenant, 
 	return req, nil
 }
 
+// NewCreateAgentTaskRequest calls the generic CreateAgentTask builder with application/json body
+func NewCreateAgentTaskRequest(server string, tenant ComponentsParametersTenant, body CreateAgentTaskJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateAgentTaskRequestWithBody(server, tenant, "application/json", bodyReader)
+}
+
+// NewCreateAgentTaskRequestWithBody constructs an http.Request for the CreateAgentTask method, with any body, and a specified content type
+func NewCreateAgentTaskRequestWithBody(server string, tenant ComponentsParametersTenant, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "tenant", tenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/v1/pipelines/" + pathParam0 + "/tasks"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewDeleteAgentTaskRequest constructs an http.Request for the DeleteAgentTask method
+func NewDeleteAgentTaskRequest(server string, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *DeleteAgentTaskParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "tenant", tenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "task", task, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/v1/pipelines/" + pathParam0 + "/tasks/" + pathParam1
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Namespace != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "namespace", *params.Namespace, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetAgentTaskRequest constructs an http.Request for the GetAgentTask method
 func NewGetAgentTaskRequest(server string, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *GetAgentTaskParams) (*http.Request, error) {
 	var err error
@@ -25795,6 +26449,87 @@ func NewGetAgentTaskRequest(server string, tenant ComponentsParametersTenant, ta
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewUpdateAgentTaskRequest calls the generic UpdateAgentTask builder with application/json body
+func NewUpdateAgentTaskRequest(server string, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *UpdateAgentTaskParams, body UpdateAgentTaskJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateAgentTaskRequestWithBody(server, tenant, task, params, "application/json", bodyReader)
+}
+
+// NewUpdateAgentTaskRequestWithBody constructs an http.Request for the UpdateAgentTask method, with any body, and a specified content type
+func NewUpdateAgentTaskRequestWithBody(server string, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *UpdateAgentTaskParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "tenant", tenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "task", task, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/v1/pipelines/" + pathParam0 + "/tasks/" + pathParam1
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Namespace != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "namespace", *params.Namespace, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -28344,6 +29079,24 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /api/v1/agents/tasks (the `ListAllAgentTasks` operationId).
 	ListAllAgentTasksWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListAllAgentTasksResponse, error)
 
+	// PutAgentTaskUnattendedWithBodyWithResponse Grants or removes the unattended writes of one agent task.
+	//
+	// Stores the grant for the reviewed task. It needs agenttasks:unattended on the cluster. specHash is the value that the caller read. Answers 409 when the task or its Tenant changed after that read, or when the Tenant does not exist. Answers 422 for a tool that the task does not request. An empty list removes the grant. Answers 404 when the feature agentTasks is off.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /api/v1/agents/tasks/{namespace}/{name}/unattended (the `PutAgentTaskUnattended` operationId).
+	PutAgentTaskUnattendedWithBodyWithResponse(ctx context.Context, namespace string, name Name, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutAgentTaskUnattendedResponse, error)
+
+	// PutAgentTaskUnattendedWithResponse Grants or removes the unattended writes of one agent task.
+	//
+	// Stores the grant for the reviewed task. It needs agenttasks:unattended on the cluster. specHash is the value that the caller read. Answers 409 when the task or its Tenant changed after that read, or when the Tenant does not exist. Answers 422 for a tool that the task does not request. An empty list removes the grant. Answers 404 when the feature agentTasks is off.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /api/v1/agents/tasks/{namespace}/{name}/unattended (the `PutAgentTaskUnattended` operationId).
+	PutAgentTaskUnattendedWithResponse(ctx context.Context, namespace string, name Name, body PutAgentTaskUnattendedJSONRequestBody, reqEditors ...RequestEditorFn) (*PutAgentTaskUnattendedResponse, error)
+
 	// PutAgentUnattendedWithBodyWithResponse Grants or revokes the unattended writes of one TenantAgent.
 	//
 	// A true grant copies the object's current unattendedWrites, pinned to its UID. A later spec edit does not extend the grant. It needs tenantagents:unattended.
@@ -30071,6 +30824,33 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /api/v1/pipelines/{tenant}/tasks (the `ListAgentTasks` operationId).
 	ListAgentTasksWithResponse(ctx context.Context, tenant ComponentsParametersTenant, params *ListAgentTasksParams, reqEditors ...RequestEditorFn) (*ListAgentTasksResponse, error)
 
+	// CreateAgentTaskWithBodyWithResponse Creates one agent task of a pipelines tenant.
+	//
+	// Creates an AgentTask with tenantRef set to the Tenant of the path. It needs the tenant write check, and it refuses an agent session. Answers 409 when a namespace of the Tenant holds a task of the name, or when the target namespace holds an object of the name. Answers 422 when the Tenant is at its limit of accepted tasks. Answers 404 when the feature agentTasks is off.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /api/v1/pipelines/{tenant}/tasks (the `CreateAgentTask` operationId).
+	CreateAgentTaskWithBodyWithResponse(ctx context.Context, tenant ComponentsParametersTenant, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateAgentTaskResponse, error)
+
+	// CreateAgentTaskWithResponse Creates one agent task of a pipelines tenant.
+	//
+	// Creates an AgentTask with tenantRef set to the Tenant of the path. It needs the tenant write check, and it refuses an agent session. Answers 409 when a namespace of the Tenant holds a task of the name, or when the target namespace holds an object of the name. Answers 422 when the Tenant is at its limit of accepted tasks. Answers 404 when the feature agentTasks is off.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /api/v1/pipelines/{tenant}/tasks (the `CreateAgentTask` operationId).
+	CreateAgentTaskWithResponse(ctx context.Context, tenant ComponentsParametersTenant, body CreateAgentTaskJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateAgentTaskResponse, error)
+
+	// DeleteAgentTaskWithResponse Deletes one agent task.
+	//
+	// Deletes an AgentTask, accepted or not. It needs the tenant write check, and it refuses an agent session. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /api/v1/pipelines/{tenant}/tasks/{task} (the `DeleteAgentTask` operationId).
+	DeleteAgentTaskWithResponse(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *DeleteAgentTaskParams, reqEditors ...RequestEditorFn) (*DeleteAgentTaskResponse, error)
+
 	// GetAgentTaskWithResponse Returns one agent task of a pipelines tenant.
 	//
 	// Answers one AgentTask, accepted or not. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.
@@ -30079,6 +30859,24 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /api/v1/pipelines/{tenant}/tasks/{task} (the `GetAgentTask` operationId).
 	GetAgentTaskWithResponse(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *GetAgentTaskParams, reqEditors ...RequestEditorFn) (*GetAgentTaskResponse, error)
+
+	// UpdateAgentTaskWithBodyWithResponse Replaces the spec of one agent task.
+	//
+	// Replaces the whole spec of an AgentTask, accepted or not. It needs the tenant write check, and it refuses an agent session. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /api/v1/pipelines/{tenant}/tasks/{task} (the `UpdateAgentTask` operationId).
+	UpdateAgentTaskWithBodyWithResponse(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *UpdateAgentTaskParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateAgentTaskResponse, error)
+
+	// UpdateAgentTaskWithResponse Replaces the spec of one agent task.
+	//
+	// Replaces the whole spec of an AgentTask, accepted or not. It needs the tenant write check, and it refuses an agent session. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /api/v1/pipelines/{tenant}/tasks/{task} (the `UpdateAgentTask` operationId).
+	UpdateAgentTaskWithResponse(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *UpdateAgentTaskParams, body UpdateAgentTaskJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateAgentTaskResponse, error)
 
 	// ListAgentTaskRunsWithResponse Lists the runs of an agent task, newest first.
 	//
@@ -30886,6 +31684,110 @@ func (r ListAllAgentTasksResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListAllAgentTasksResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type PutAgentTaskUnattendedResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ComponentsSchemasAgentTaskGrantResult
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
+	// JSON413 the response for an HTTP 413 `application/json` response
+	JSON413 *ComponentsResponsesPayloadTooLarge
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *Error
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Internal
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ComponentsResponsesServiceUnavailable
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PutAgentTaskUnattendedResponse) GetJSON200() *ComponentsSchemasAgentTaskGrantResult {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r PutAgentTaskUnattendedResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r PutAgentTaskUnattendedResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r PutAgentTaskUnattendedResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r PutAgentTaskUnattendedResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r PutAgentTaskUnattendedResponse) GetJSON409() *Conflict {
+	return r.JSON409
+}
+
+// GetJSON413 returns the response for an HTTP 413 `application/json` response
+func (r PutAgentTaskUnattendedResponse) GetJSON413() *ComponentsResponsesPayloadTooLarge {
+	return r.JSON413
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r PutAgentTaskUnattendedResponse) GetJSON422() *Error {
+	return r.JSON422
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r PutAgentTaskUnattendedResponse) GetJSON500() *Internal {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r PutAgentTaskUnattendedResponse) GetJSON503() *ComponentsResponsesServiceUnavailable {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r PutAgentTaskUnattendedResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PutAgentTaskUnattendedResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PutAgentTaskUnattendedResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PutAgentTaskUnattendedResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -41868,6 +42770,221 @@ func (r ListAgentTasksResponse) ContentType() string {
 	return ""
 }
 
+type CreateAgentTaskResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *ComponentsSchemasAgentTaskWrite
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
+	// JSON413 the response for an HTTP 413 `application/json` response
+	JSON413 *ComponentsResponsesPayloadTooLarge
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *ComponentsSchemasAgentTaskInvalid
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Internal
+	// JSON502 the response for an HTTP 502 `application/json` response
+	JSON502 *ComponentsResponsesBadGateway
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ComponentsResponsesServiceUnavailable
+	// JSON504 the response for an HTTP 504 `application/json` response
+	JSON504 *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateAgentTaskResponse) GetJSON201() *ComponentsSchemasAgentTaskWrite {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CreateAgentTaskResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CreateAgentTaskResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CreateAgentTaskResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r CreateAgentTaskResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r CreateAgentTaskResponse) GetJSON409() *Conflict {
+	return r.JSON409
+}
+
+// GetJSON413 returns the response for an HTTP 413 `application/json` response
+func (r CreateAgentTaskResponse) GetJSON413() *ComponentsResponsesPayloadTooLarge {
+	return r.JSON413
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r CreateAgentTaskResponse) GetJSON422() *ComponentsSchemasAgentTaskInvalid {
+	return r.JSON422
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r CreateAgentTaskResponse) GetJSON500() *Internal {
+	return r.JSON500
+}
+
+// GetJSON502 returns the response for an HTTP 502 `application/json` response
+func (r CreateAgentTaskResponse) GetJSON502() *ComponentsResponsesBadGateway {
+	return r.JSON502
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r CreateAgentTaskResponse) GetJSON503() *ComponentsResponsesServiceUnavailable {
+	return r.JSON503
+}
+
+// GetJSON504 returns the response for an HTTP 504 `application/json` response
+func (r CreateAgentTaskResponse) GetJSON504() *Error {
+	return r.JSON504
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateAgentTaskResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateAgentTaskResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateAgentTaskResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateAgentTaskResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeleteAgentTaskResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *ComponentsSchemasAgentTaskInvalid
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Internal
+	// JSON502 the response for an HTTP 502 `application/json` response
+	JSON502 *ComponentsResponsesBadGateway
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ComponentsResponsesServiceUnavailable
+	// JSON504 the response for an HTTP 504 `application/json` response
+	JSON504 *Error
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r DeleteAgentTaskResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r DeleteAgentTaskResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r DeleteAgentTaskResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r DeleteAgentTaskResponse) GetJSON409() *Conflict {
+	return r.JSON409
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r DeleteAgentTaskResponse) GetJSON422() *ComponentsSchemasAgentTaskInvalid {
+	return r.JSON422
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r DeleteAgentTaskResponse) GetJSON500() *Internal {
+	return r.JSON500
+}
+
+// GetJSON502 returns the response for an HTTP 502 `application/json` response
+func (r DeleteAgentTaskResponse) GetJSON502() *ComponentsResponsesBadGateway {
+	return r.JSON502
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r DeleteAgentTaskResponse) GetJSON503() *ComponentsResponsesServiceUnavailable {
+	return r.JSON503
+}
+
+// GetJSON504 returns the response for an HTTP 504 `application/json` response
+func (r DeleteAgentTaskResponse) GetJSON504() *Error {
+	return r.JSON504
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteAgentTaskResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteAgentTaskResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteAgentTaskResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteAgentTaskResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetAgentTaskResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -41938,6 +43055,124 @@ func (r GetAgentTaskResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetAgentTaskResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateAgentTaskResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ComponentsSchemasAgentTaskWrite
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
+	// JSON413 the response for an HTTP 413 `application/json` response
+	JSON413 *ComponentsResponsesPayloadTooLarge
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *ComponentsSchemasAgentTaskInvalid
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Internal
+	// JSON502 the response for an HTTP 502 `application/json` response
+	JSON502 *ComponentsResponsesBadGateway
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ComponentsResponsesServiceUnavailable
+	// JSON504 the response for an HTTP 504 `application/json` response
+	JSON504 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateAgentTaskResponse) GetJSON200() *ComponentsSchemasAgentTaskWrite {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r UpdateAgentTaskResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r UpdateAgentTaskResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r UpdateAgentTaskResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r UpdateAgentTaskResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r UpdateAgentTaskResponse) GetJSON409() *Conflict {
+	return r.JSON409
+}
+
+// GetJSON413 returns the response for an HTTP 413 `application/json` response
+func (r UpdateAgentTaskResponse) GetJSON413() *ComponentsResponsesPayloadTooLarge {
+	return r.JSON413
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r UpdateAgentTaskResponse) GetJSON422() *ComponentsSchemasAgentTaskInvalid {
+	return r.JSON422
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r UpdateAgentTaskResponse) GetJSON500() *Internal {
+	return r.JSON500
+}
+
+// GetJSON502 returns the response for an HTTP 502 `application/json` response
+func (r UpdateAgentTaskResponse) GetJSON502() *ComponentsResponsesBadGateway {
+	return r.JSON502
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r UpdateAgentTaskResponse) GetJSON503() *ComponentsResponsesServiceUnavailable {
+	return r.JSON503
+}
+
+// GetJSON504 returns the response for an HTTP 504 `application/json` response
+func (r UpdateAgentTaskResponse) GetJSON504() *Error {
+	return r.JSON504
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateAgentTaskResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateAgentTaskResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateAgentTaskResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateAgentTaskResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -46094,6 +47329,36 @@ func (c *ClientWithResponses) ListAllAgentTasksWithResponse(ctx context.Context,
 	return ParseListAllAgentTasksResponse(rsp)
 }
 
+// PutAgentTaskUnattendedWithBodyWithResponse Grants or removes the unattended writes of one agent task.
+//
+// Stores the grant for the reviewed task. It needs agenttasks:unattended on the cluster. specHash is the value that the caller read. Answers 409 when the task or its Tenant changed after that read, or when the Tenant does not exist. Answers 422 for a tool that the task does not request. An empty list removes the grant. Answers 404 when the feature agentTasks is off.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /api/v1/agents/tasks/{namespace}/{name}/unattended (the `PutAgentTaskUnattended` operationId).
+func (c *ClientWithResponses) PutAgentTaskUnattendedWithBodyWithResponse(ctx context.Context, namespace string, name Name, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutAgentTaskUnattendedResponse, error) {
+	rsp, err := c.PutAgentTaskUnattendedWithBody(ctx, namespace, name, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutAgentTaskUnattendedResponse(rsp)
+}
+
+// PutAgentTaskUnattendedWithResponse Grants or removes the unattended writes of one agent task.
+//
+// Stores the grant for the reviewed task. It needs agenttasks:unattended on the cluster. specHash is the value that the caller read. Answers 409 when the task or its Tenant changed after that read, or when the Tenant does not exist. Answers 422 for a tool that the task does not request. An empty list removes the grant. Answers 404 when the feature agentTasks is off.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /api/v1/agents/tasks/{namespace}/{name}/unattended (the `PutAgentTaskUnattended` operationId).
+func (c *ClientWithResponses) PutAgentTaskUnattendedWithResponse(ctx context.Context, namespace string, name Name, body PutAgentTaskUnattendedJSONRequestBody, reqEditors ...RequestEditorFn) (*PutAgentTaskUnattendedResponse, error) {
+	rsp, err := c.PutAgentTaskUnattended(ctx, namespace, name, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutAgentTaskUnattendedResponse(rsp)
+}
+
 // PutAgentUnattendedWithBodyWithResponse Grants or revokes the unattended writes of one TenantAgent.
 //
 // A true grant copies the object's current unattendedWrites, pinned to its UID. A later spec edit does not extend the grant. It needs tenantagents:unattended.
@@ -49095,6 +50360,51 @@ func (c *ClientWithResponses) ListAgentTasksWithResponse(ctx context.Context, te
 	return ParseListAgentTasksResponse(rsp)
 }
 
+// CreateAgentTaskWithBodyWithResponse Creates one agent task of a pipelines tenant.
+//
+// Creates an AgentTask with tenantRef set to the Tenant of the path. It needs the tenant write check, and it refuses an agent session. Answers 409 when a namespace of the Tenant holds a task of the name, or when the target namespace holds an object of the name. Answers 422 when the Tenant is at its limit of accepted tasks. Answers 404 when the feature agentTasks is off.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /api/v1/pipelines/{tenant}/tasks (the `CreateAgentTask` operationId).
+func (c *ClientWithResponses) CreateAgentTaskWithBodyWithResponse(ctx context.Context, tenant ComponentsParametersTenant, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateAgentTaskResponse, error) {
+	rsp, err := c.CreateAgentTaskWithBody(ctx, tenant, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateAgentTaskResponse(rsp)
+}
+
+// CreateAgentTaskWithResponse Creates one agent task of a pipelines tenant.
+//
+// Creates an AgentTask with tenantRef set to the Tenant of the path. It needs the tenant write check, and it refuses an agent session. Answers 409 when a namespace of the Tenant holds a task of the name, or when the target namespace holds an object of the name. Answers 422 when the Tenant is at its limit of accepted tasks. Answers 404 when the feature agentTasks is off.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /api/v1/pipelines/{tenant}/tasks (the `CreateAgentTask` operationId).
+func (c *ClientWithResponses) CreateAgentTaskWithResponse(ctx context.Context, tenant ComponentsParametersTenant, body CreateAgentTaskJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateAgentTaskResponse, error) {
+	rsp, err := c.CreateAgentTask(ctx, tenant, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateAgentTaskResponse(rsp)
+}
+
+// DeleteAgentTaskWithResponse Deletes one agent task.
+//
+// Deletes an AgentTask, accepted or not. It needs the tenant write check, and it refuses an agent session. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /api/v1/pipelines/{tenant}/tasks/{task} (the `DeleteAgentTask` operationId).
+func (c *ClientWithResponses) DeleteAgentTaskWithResponse(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *DeleteAgentTaskParams, reqEditors ...RequestEditorFn) (*DeleteAgentTaskResponse, error) {
+	rsp, err := c.DeleteAgentTask(ctx, tenant, task, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteAgentTaskResponse(rsp)
+}
+
 // GetAgentTaskWithResponse Returns one agent task of a pipelines tenant.
 //
 // Answers one AgentTask, accepted or not. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.
@@ -49108,6 +50418,36 @@ func (c *ClientWithResponses) GetAgentTaskWithResponse(ctx context.Context, tena
 		return nil, err
 	}
 	return ParseGetAgentTaskResponse(rsp)
+}
+
+// UpdateAgentTaskWithBodyWithResponse Replaces the spec of one agent task.
+//
+// Replaces the whole spec of an AgentTask, accepted or not. It needs the tenant write check, and it refuses an agent session. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /api/v1/pipelines/{tenant}/tasks/{task} (the `UpdateAgentTask` operationId).
+func (c *ClientWithResponses) UpdateAgentTaskWithBodyWithResponse(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *UpdateAgentTaskParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateAgentTaskResponse, error) {
+	rsp, err := c.UpdateAgentTaskWithBody(ctx, tenant, task, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateAgentTaskResponse(rsp)
+}
+
+// UpdateAgentTaskWithResponse Replaces the spec of one agent task.
+//
+// Replaces the whole spec of an AgentTask, accepted or not. It needs the tenant write check, and it refuses an agent session. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /api/v1/pipelines/{tenant}/tasks/{task} (the `UpdateAgentTask` operationId).
+func (c *ClientWithResponses) UpdateAgentTaskWithResponse(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *UpdateAgentTaskParams, body UpdateAgentTaskJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateAgentTaskResponse, error) {
+	rsp, err := c.UpdateAgentTask(ctx, tenant, task, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateAgentTaskResponse(rsp)
 }
 
 // ListAgentTaskRunsWithResponse Lists the runs of an agent task, newest first.
@@ -50318,6 +51658,95 @@ func ParseListAllAgentTasksResponse(rsp *http.Response) (*ListAllAgentTasksRespo
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Internal
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePutAgentTaskUnattendedResponse parses an HTTP response from a PutAgentTaskUnattendedWithResponse call
+func ParsePutAgentTaskUnattendedResponse(rsp *http.Response) (*PutAgentTaskUnattendedResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PutAgentTaskUnattendedResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ComponentsSchemasAgentTaskGrantResult
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest ComponentsResponsesPayloadTooLarge
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON413 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
 		var dest Internal
@@ -58895,6 +60324,194 @@ func ParseListAgentTasksResponse(rsp *http.Response) (*ListAgentTasksResponse, e
 	return response, nil
 }
 
+// ParseCreateAgentTaskResponse parses an HTTP response from a CreateAgentTaskWithResponse call
+func ParseCreateAgentTaskResponse(rsp *http.Response) (*CreateAgentTaskResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateAgentTaskResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest ComponentsSchemasAgentTaskWrite
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest ComponentsResponsesPayloadTooLarge
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON413 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest ComponentsSchemasAgentTaskInvalid
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Internal
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest ComponentsResponsesBadGateway
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 504:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON504 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteAgentTaskResponse parses an HTTP response from a DeleteAgentTaskWithResponse call
+func ParseDeleteAgentTaskResponse(rsp *http.Response) (*DeleteAgentTaskResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteAgentTaskResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest ComponentsSchemasAgentTaskInvalid
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Internal
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest ComponentsResponsesBadGateway
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 504:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON504 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetAgentTaskResponse parses an HTTP response from a GetAgentTaskWithResponse call
 func ParseGetAgentTaskResponse(rsp *http.Response) (*GetAgentTaskResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -58950,6 +60567,109 @@ func ParseGetAgentTaskResponse(rsp *http.Response) (*GetAgentTaskResponse, error
 			return nil, err
 		}
 		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateAgentTaskResponse parses an HTTP response from a UpdateAgentTaskWithResponse call
+func ParseUpdateAgentTaskResponse(rsp *http.Response) (*UpdateAgentTaskResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateAgentTaskResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ComponentsSchemasAgentTaskWrite
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest ComponentsResponsesPayloadTooLarge
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON413 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest ComponentsSchemasAgentTaskInvalid
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Internal
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest ComponentsResponsesBadGateway
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 504:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON504 = &dest
 
 	}
 

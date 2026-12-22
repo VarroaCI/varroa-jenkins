@@ -175,7 +175,8 @@ func readRPC(r io.Reader, contentType string) ([]byte, error) {
 }
 
 // List returns the tools the session may call. An output tool that the
-// TenantAgent does not turn on is dropped, so the model never sees it.
+// TenantAgent does not turn on is dropped, and so is a direct-only tool, so the
+// model never sees either.
 func (h *HTTPHost) List(ctx context.Context) ([]agent.ToolDef, error) {
 	raw, err := h.post(ctx, "tools/list", map[string]any{})
 	if err != nil {
@@ -198,6 +199,9 @@ func (h *HTTPHost) List(ctx context.Context) ([]agent.ToolDef, error) {
 	enabled := accept.OutputToolNames(h.outputs)
 	var out []agent.ToolDef
 	for _, t := range list.Tools {
+		if policy.IsDirectCallerOnly(t.Name) {
+			continue
+		}
 		if isOutputTool(t.Name) && !contains(enabled, t.Name) {
 			continue
 		}
@@ -249,6 +253,9 @@ func (h *HTTPHost) Call(ctx context.Context, name string, args json.RawMessage) 
 
 // call runs one tool call without the metric.
 func (h *HTTPHost) call(ctx context.Context, name string, args json.RawMessage) (agent.ToolResult, error) {
+	if policy.IsDirectCallerOnly(name) {
+		return agent.ToolResult{Content: policy.DirectCallerRefusal, IsError: true}, nil
+	}
 	var arguments map[string]any
 	if len(args) > 0 {
 		if err := json.Unmarshal(args, &arguments); err != nil {

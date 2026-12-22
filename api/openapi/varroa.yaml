@@ -5394,29 +5394,7 @@ components:
         tenant:
           type: string
         unattended:
-          description: The requested unattended writes and the ones that have effect.
-          properties:
-            granted:
-              items:
-                type: string
-              type: array
-            reason:
-              enum:
-              - NotRequested
-              - NotGranted
-              - SpecChanged
-              - PartiallyGranted
-              - Granted
-              type: string
-            requested:
-              items:
-                type: string
-              type: array
-          required:
-          - requested
-          - granted
-          - reason
-          type: object
+          $ref: '#/components/schemas/components_schemas_AgentTaskUnattended'
       required:
       - namespace
       - name
@@ -5427,6 +5405,78 @@ components:
       - specHash
       - acceptance
       - unattended
+      type: object
+    components_schemas_AgentTaskCreateRequest:
+      additionalProperties: false
+      properties:
+        name:
+          description: A DNS label.
+          maxLength: 40
+          type: string
+        namespace:
+          description: A namespace of the Tenant. Absent selects spec.pipelines.agentNamespace
+            of the Tenant.
+          type: string
+        spec:
+          $ref: '#/components/schemas/components_schemas_AgentTaskSpecInput'
+      required:
+      - name
+      - spec
+      type: object
+    components_schemas_AgentTaskGrantRequest:
+      additionalProperties: false
+      properties:
+        specHash:
+          description: The specHash that the caller read with the task.
+          type: string
+        tools:
+          description: The complete list of granted tools. An empty list removes the
+            grant.
+          items:
+            type: string
+          type: array
+      required:
+      - tools
+      - specHash
+      type: object
+    components_schemas_AgentTaskGrantResult:
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+        namespace:
+          type: string
+        unattended:
+          $ref: '#/components/schemas/components_schemas_AgentTaskUnattended'
+      required:
+      - namespace
+      - name
+      - unattended
+      type: object
+    components_schemas_AgentTaskInvalid:
+      additionalProperties: false
+      properties:
+        code:
+          enum:
+          - invalid_spec
+          type: string
+        error:
+          type: string
+        problems:
+          description: Each refused field. Present with the code invalid_spec.
+          items:
+            properties:
+              field:
+                type: string
+              message:
+                type: string
+            required:
+            - field
+            - message
+            type: object
+          type: array
+      required:
+      - error
       type: object
     components_schemas_AgentTaskList:
       properties:
@@ -5502,7 +5552,23 @@ components:
       - nextCursor
       type: object
     components_schemas_AgentTaskSpec:
+      allOf:
+      - $ref: '#/components/schemas/components_schemas_AgentTaskSpecInput'
+      - properties:
+          tenantRef:
+            properties:
+              name:
+                type: string
+            required:
+            - name
+            type: object
+        required:
+        - tenantRef
+        type: object
       description: The desired state of one AgentTask.
+    components_schemas_AgentTaskSpecInput:
+      description: The spec that a write route takes. It holds no tenantRef, because
+        the path names the Tenant.
       properties:
         command:
           items:
@@ -5628,13 +5694,6 @@ components:
             - host
             type: object
           type: array
-        tenantRef:
-          properties:
-            name:
-              type: string
-          required:
-          - name
-          type: object
         triggers:
           items:
             properties:
@@ -5682,7 +5741,6 @@ components:
           - repository
           type: object
       required:
-      - tenantRef
       - image
       - command
       - outputs
@@ -5728,6 +5786,54 @@ components:
         observedGeneration:
           format: int64
           type: integer
+      type: object
+    components_schemas_AgentTaskUnattended:
+      description: The requested unattended writes and the ones that have effect.
+      properties:
+        granted:
+          items:
+            type: string
+          type: array
+        reason:
+          enum:
+          - NotRequested
+          - NotGranted
+          - SpecChanged
+          - PartiallyGranted
+          - Granted
+          type: string
+        requested:
+          items:
+            type: string
+          type: array
+      required:
+      - requested
+      - granted
+      - reason
+      type: object
+    components_schemas_AgentTaskUpdateRequest:
+      additionalProperties: false
+      properties:
+        spec:
+          $ref: '#/components/schemas/components_schemas_AgentTaskSpecInput'
+      required:
+      - spec
+      type: object
+    components_schemas_AgentTaskWrite:
+      additionalProperties: false
+      description: The task of an accepted write. A read can show the change some
+        seconds later.
+      properties:
+        name:
+          type: string
+        namespace:
+          type: string
+        tenant:
+          type: string
+      required:
+      - tenant
+      - namespace
+      - name
       type: object
     components_schemas_AssistantConfig:
       description: The AssistantConfig object (cluster-scoped singleton named varroa-assistant).
@@ -11244,6 +11350,57 @@ paths:
         "503":
           $ref: '#/components/responses/components_responses_ServiceUnavailable'
       summary: Lists each agent task of each Tenant with its grant state.
+      tags:
+      - AgentTasks
+    x-varroa-feature: agentTasks
+  /api/v1/agents/tasks/{namespace}/{name}/unattended:
+    put:
+      description: |
+        Stores the grant for the reviewed task. It needs agenttasks:unattended on the cluster. specHash is the value that the caller read. Answers 409 when the task or its Tenant changed after that read, or when the Tenant does not exist. Answers 422 for a tool that the task does not request. An empty list removes the grant. Answers 404 when the feature agentTasks is off.
+      operationId: putAgentTaskUnattended
+      parameters:
+      - in: path
+        name: namespace
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/name'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/components_schemas_AgentTaskGrantRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/components_schemas_AgentTaskGrantResult'
+          description: The grant state of the task.
+        "400":
+          $ref: '#/components/responses/BadRequest'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "403":
+          $ref: '#/components/responses/Forbidden'
+        "404":
+          $ref: '#/components/responses/NotFound'
+        "409":
+          $ref: '#/components/responses/Conflict'
+        "413":
+          $ref: '#/components/responses/components_responses_PayloadTooLarge'
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The task does not request a tool of the list.
+        "500":
+          $ref: '#/components/responses/Internal'
+        "503":
+          $ref: '#/components/responses/components_responses_ServiceUnavailable'
+      summary: Grants or removes the unattended writes of one agent task.
       tags:
       - AgentTasks
     x-varroa-feature: agentTasks
@@ -16941,8 +17098,104 @@ paths:
       summary: Lists the agent tasks of a pipelines tenant.
       tags:
       - AgentTasks
+    post:
+      description: |
+        Creates an AgentTask with tenantRef set to the Tenant of the path. It needs the tenant write check, and it refuses an agent session. Answers 409 when a namespace of the Tenant holds a task of the name, or when the target namespace holds an object of the name. Answers 422 when the Tenant is at its limit of accepted tasks. Answers 404 when the feature agentTasks is off.
+      operationId: createAgentTask
+      parameters:
+      - $ref: '#/components/parameters/components_parameters_tenant'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/components_schemas_AgentTaskCreateRequest'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/components_schemas_AgentTaskWrite'
+          description: The task is written.
+        "400":
+          $ref: '#/components/responses/BadRequest'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "403":
+          $ref: '#/components/responses/Forbidden'
+        "404":
+          $ref: '#/components/responses/NotFound'
+        "409":
+          $ref: '#/components/responses/Conflict'
+        "413":
+          $ref: '#/components/responses/components_responses_PayloadTooLarge'
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/components_schemas_AgentTaskInvalid'
+          description: The namespace or a field of the spec is not valid. For an invalid
+            field, the body lists each problem.
+        "500":
+          $ref: '#/components/responses/Internal'
+        "502":
+          $ref: '#/components/responses/components_responses_BadGateway'
+        "503":
+          $ref: '#/components/responses/components_responses_ServiceUnavailable'
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The operator did not answer in time (operator_timeout). The
+            change can exist.
+      summary: Creates one agent task of a pipelines tenant.
+      tags:
+      - AgentTasks
     x-varroa-feature: agentTasks
   /api/v1/pipelines/{tenant}/tasks/{task}:
+    delete:
+      description: |
+        Deletes an AgentTask, accepted or not. It needs the tenant write check, and it refuses an agent session. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off.
+      operationId: deleteAgentTask
+      parameters:
+      - $ref: '#/components/parameters/components_parameters_tenant'
+      - $ref: '#/components/parameters/components_parameters_agentTask'
+      - $ref: '#/components/parameters/components_parameters_agentTaskNamespace'
+      responses:
+        "204":
+          description: The task is deleted.
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "403":
+          $ref: '#/components/responses/Forbidden'
+        "404":
+          $ref: '#/components/responses/NotFound'
+        "409":
+          $ref: '#/components/responses/Conflict'
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/components_schemas_AgentTaskInvalid'
+          description: The namespace or a field of the spec is not valid. For an invalid
+            field, the body lists each problem.
+        "500":
+          $ref: '#/components/responses/Internal'
+        "502":
+          $ref: '#/components/responses/components_responses_BadGateway'
+        "503":
+          $ref: '#/components/responses/components_responses_ServiceUnavailable'
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The operator did not answer in time (operator_timeout). The
+            change can exist.
+      summary: Deletes one agent task.
+      tags:
+      - AgentTasks
     get:
       description: |
         Answers one AgentTask, accepted or not. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.
@@ -16969,6 +17222,62 @@ paths:
         "503":
           $ref: '#/components/responses/components_responses_ServiceUnavailable'
       summary: Returns one agent task of a pipelines tenant.
+      tags:
+      - AgentTasks
+    put:
+      description: |
+        Replaces the whole spec of an AgentTask, accepted or not. It needs the tenant write check, and it refuses an agent session. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off.
+      operationId: updateAgentTask
+      parameters:
+      - $ref: '#/components/parameters/components_parameters_tenant'
+      - $ref: '#/components/parameters/components_parameters_agentTask'
+      - $ref: '#/components/parameters/components_parameters_agentTaskNamespace'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/components_schemas_AgentTaskUpdateRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/components_schemas_AgentTaskWrite'
+          description: The task is written.
+        "400":
+          $ref: '#/components/responses/BadRequest'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "403":
+          $ref: '#/components/responses/Forbidden'
+        "404":
+          $ref: '#/components/responses/NotFound'
+        "409":
+          $ref: '#/components/responses/Conflict'
+        "413":
+          $ref: '#/components/responses/components_responses_PayloadTooLarge'
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/components_schemas_AgentTaskInvalid'
+          description: The namespace or a field of the spec is not valid. For an invalid
+            field, the body lists each problem.
+        "500":
+          $ref: '#/components/responses/Internal'
+        "502":
+          $ref: '#/components/responses/components_responses_BadGateway'
+        "503":
+          $ref: '#/components/responses/components_responses_ServiceUnavailable'
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The operator did not answer in time (operator_timeout). The
+            change can exist.
+      summary: Replaces the spec of one agent task.
       tags:
       - AgentTasks
     x-varroa-feature: agentTasks

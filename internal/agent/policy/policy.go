@@ -22,6 +22,18 @@ var NeverUnattended = []string{
 	"open_pull_request",
 }
 
+// DirectCallerOnly lists the tools that no agent session may call. A person or
+// an API key calls them. Each tool host leaves them out of its list and refuses
+// a call, with an approval too: a session can otherwise give an agent task a new
+// command or a new grant scope.
+var DirectCallerOnly = []string{"create_agent_task", "update_agent_task", "delete_agent_task"}
+
+// IsDirectCallerOnly reports whether no agent session may call the tool.
+func IsDirectCallerOnly(name string) bool { return slices.Contains(DirectCallerOnly, name) }
+
+// DirectCallerRefusal is the tool error of a refused call of such a tool.
+const DirectCallerRefusal = "an agent session cannot call this tool; only a person or an API key can"
+
 // ClassFromHints maps the MCP read-only and open-world hints to a tool
 // class and a visibility flag. A tool is read only when readOnly is set to
 // true. A tool is hidden from the model when openWorld is set to true.

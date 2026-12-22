@@ -1,7 +1,9 @@
-# agenttasks: the agent tasks of a pipelines tenant, the runs of a task, and the
-# cluster-wide list. The routes under /pipelines need the tenant read check, and
-# /agents/tasks needs agentsessions:read. The routes exist only while the
-# feature agentTasks is on.
+# agenttasks: the agent tasks of a pipelines tenant, the runs of a task, the
+# cluster-wide list, and the grant of unattended writes. A read under /pipelines
+# needs the tenant read check, and a write needs the tenant write check of a
+# person or an API key. /agents/tasks needs agentsessions:read, and the grant
+# needs agenttasks:unattended. The routes exist only while the feature agentTasks
+# is on.
 
 /api/v1/pipelines/{tenant}/tasks:
   x-varroa-feature: agentTasks
@@ -31,6 +33,61 @@
         $ref: '../components/responses.yaml#/Internal'
       "503":
         $ref: '../components/responses.yaml#/ServiceUnavailable'
+  post:
+    operationId: createAgentTask
+    tags: [AgentTasks]
+    summary: Creates one agent task of a pipelines tenant.
+    description: >
+      Creates an AgentTask with tenantRef set to the Tenant of the path. It
+      needs the tenant write check, and it refuses an agent session. Answers 409
+      when a namespace of the Tenant holds a task of the name, or when the target
+      namespace holds an object of the name. Answers 422 when the Tenant is at
+      its limit of accepted tasks. Answers 404 when the feature agentTasks is off.
+    parameters:
+      - $ref: '../components/parameters.yaml#/tenant'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/schemas.yaml#/AgentTaskCreateRequest'
+    responses:
+      "201":
+        description: The task is written.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/AgentTaskWrite'
+      "400":
+        $ref: '../components/responses.yaml#/BadRequest'
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "403":
+        $ref: '../components/responses.yaml#/Forbidden'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "409":
+        $ref: '../components/responses.yaml#/Conflict'
+      "413":
+        $ref: '../components/responses.yaml#/PayloadTooLarge'
+      "422":
+        description: The namespace or a field of the spec is not valid. For an invalid field, the body lists each problem.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/AgentTaskInvalid'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "502":
+        $ref: '../components/responses.yaml#/BadGateway'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'
+      "504":
+        description: The operator did not answer in time (operator_timeout). The change can exist.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
 
 /api/v1/pipelines/{tenant}/tasks/{task}:
   x-varroa-feature: agentTasks
@@ -63,6 +120,104 @@
         $ref: '../components/responses.yaml#/Internal'
       "503":
         $ref: '../components/responses.yaml#/ServiceUnavailable'
+  put:
+    operationId: updateAgentTask
+    tags: [AgentTasks]
+    summary: Replaces the spec of one agent task.
+    description: >
+      Replaces the whole spec of an AgentTask, accepted or not. It needs the
+      tenant write check, and it refuses an agent session. Answers 409 when two
+      namespaces of the Tenant hold the name and the query names no namespace.
+      Answers 404 when the feature agentTasks is off.
+    parameters:
+      - $ref: '../components/parameters.yaml#/tenant'
+      - $ref: '../components/parameters.yaml#/agentTask'
+      - $ref: '../components/parameters.yaml#/agentTaskNamespace'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/schemas.yaml#/AgentTaskUpdateRequest'
+    responses:
+      "200":
+        description: The task is written.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/AgentTaskWrite'
+      "400":
+        $ref: '../components/responses.yaml#/BadRequest'
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "403":
+        $ref: '../components/responses.yaml#/Forbidden'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "409":
+        $ref: '../components/responses.yaml#/Conflict'
+      "413":
+        $ref: '../components/responses.yaml#/PayloadTooLarge'
+      "422":
+        description: The namespace or a field of the spec is not valid. For an invalid field, the body lists each problem.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/AgentTaskInvalid'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "502":
+        $ref: '../components/responses.yaml#/BadGateway'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'
+      "504":
+        description: The operator did not answer in time (operator_timeout). The change can exist.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
+  delete:
+    operationId: deleteAgentTask
+    tags: [AgentTasks]
+    summary: Deletes one agent task.
+    description: >
+      Deletes an AgentTask, accepted or not. It needs the tenant write check, and
+      it refuses an agent session. Answers 409 when two namespaces of the Tenant
+      hold the name and the query names no namespace. Answers 404 when the
+      feature agentTasks is off.
+    parameters:
+      - $ref: '../components/parameters.yaml#/tenant'
+      - $ref: '../components/parameters.yaml#/agentTask'
+      - $ref: '../components/parameters.yaml#/agentTaskNamespace'
+    responses:
+      "204":
+        description: The task is deleted.
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "403":
+        $ref: '../components/responses.yaml#/Forbidden'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "409":
+        $ref: '../components/responses.yaml#/Conflict'
+      "422":
+        description: The namespace or a field of the spec is not valid. For an invalid field, the body lists each problem.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/AgentTaskInvalid'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "502":
+        $ref: '../components/responses.yaml#/BadGateway'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'
+      "504":
+        description: The operator did not answer in time (operator_timeout). The change can exist.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
 
 /api/v1/pipelines/{tenant}/tasks/{task}/runs:
   x-varroa-feature: agentTasks
@@ -133,6 +288,61 @@
         $ref: '../components/responses.yaml#/Forbidden'
       "404":
         $ref: '../components/responses.yaml#/NotFound'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'
+
+/api/v1/agents/tasks/{namespace}/{name}/unattended:
+  x-varroa-feature: agentTasks
+  put:
+    operationId: putAgentTaskUnattended
+    tags: [AgentTasks]
+    summary: Grants or removes the unattended writes of one agent task.
+    description: >
+      Stores the grant for the reviewed task. It needs agenttasks:unattended on
+      the cluster. specHash is the value that the caller read. Answers 409 when
+      the task or its Tenant changed after that read, or when the Tenant does not
+      exist. Answers 422 for a tool that the task does not request. An empty
+      list removes the grant. Answers 404 when the feature agentTasks is off.
+    parameters:
+      - name: namespace
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '../components/parameters.yaml#/name'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/schemas.yaml#/AgentTaskGrantRequest'
+    responses:
+      "200":
+        description: The grant state of the task.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/AgentTaskGrantResult'
+      "400":
+        $ref: '../components/responses.yaml#/BadRequest'
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "403":
+        $ref: '../components/responses.yaml#/Forbidden'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "409":
+        $ref: '../components/responses.yaml#/Conflict'
+      "413":
+        $ref: '../components/responses.yaml#/PayloadTooLarge'
+      "422":
+        description: The task does not request a tool of the list.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
       "500":
         $ref: '../components/responses.yaml#/Internal'
       "503":
