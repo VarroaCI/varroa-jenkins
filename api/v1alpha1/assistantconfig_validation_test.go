@@ -45,6 +45,12 @@ func TestValidateAssistantConfig(t *testing.T) {
 			c.Spec.Providers[0].BaseURL = ""
 		}},
 		{name: "base URL without scheme", mutate: func(c *AssistantConfig) { c.Spec.Providers[0].BaseURL = "llm.test" }, wantErr: "http"},
+		{name: "base URL port above range refused", mutate: func(c *AssistantConfig) { c.Spec.Providers[0].BaseURL = "https://llm.test:65536/v1" }, wantErr: "port 65536 is out of range"},
+		{name: "base URL with malformed port refused", mutate: func(c *AssistantConfig) { c.Spec.Providers[0].BaseURL = "https://llm.test:-1/v1" }, wantErr: "is not a valid URL"},
+		{name: "base URL port zero refused", mutate: func(c *AssistantConfig) { c.Spec.Providers[0].BaseURL = "https://llm.test:0/v1" }, wantErr: "port 0 is out of range"},
+		{name: "base URL port 65535 accepted", mutate: func(c *AssistantConfig) { c.Spec.Providers[0].BaseURL = "https://llm.test:65535/v1" }},
+		{name: "base URL port 443 accepted", mutate: func(c *AssistantConfig) { c.Spec.Providers[0].BaseURL = "https://llm.test:443/v1" }},
+		{name: "base URL without port accepted", mutate: func(c *AssistantConfig) { c.Spec.Providers[0].BaseURL = "https://llm.test/v1" }},
 		{name: "duplicate provider name", mutate: func(c *AssistantConfig) {
 			c.Spec.Providers = append(c.Spec.Providers, c.Spec.Providers[0])
 		}, wantErr: "not unique"},

@@ -5382,6 +5382,8 @@ components:
           pattern: ^https?://
           type: string
         cidrs:
+          description: The address ranges that the egress policy allows. A baseURL
+            host <service>.<namespace>.svc needs no range.
           items:
             maxLength: 43
             type: string
@@ -5406,7 +5408,7 @@ components:
           pattern: ^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$
           type: string
         port:
-          description: The TCP port of the egress rule. Zero takes the port of baseURL.
+          description: The TCP port of the cidrs rule. Zero takes the port of baseURL.
           maximum: 65535
           minimum: 0
           type: integer
@@ -5458,7 +5460,7 @@ components:
         conditions:
           items:
             description: A status condition. EgressReady reports whether every provider
-              with a network path has CIDRs.
+              has an egress rule. It does not report that a connection works.
             properties:
               lastTransitionTime:
                 format: date-time

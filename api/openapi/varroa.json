@@ -7140,6 +7140,7 @@
             "type": "string"
           },
           "cidrs": {
+            "description": "The address ranges that the egress policy allows. A baseURL host \u003cservice\u003e.\u003cnamespace\u003e.svc needs no range.",
             "items": {
               "maxLength": 43,
               "type": "string"
@@ -7170,7 +7171,7 @@
             "type": "string"
           },
           "port": {
-            "description": "The TCP port of the egress rule. Zero takes the port of baseURL.",
+            "description": "The TCP port of the cidrs rule. Zero takes the port of baseURL.",
             "maximum": 65535,
             "minimum": 0,
             "type": "integer"
@@ -7236,7 +7237,7 @@
         "properties": {
           "conditions": {
             "items": {
-              "description": "A status condition. EgressReady reports whether every provider with a network path has CIDRs.",
+              "description": "A status condition. EgressReady reports whether every provider has an egress rule. It does not report that a connection works.",
               "properties": {
                 "lastTransitionTime": {
                   "format": "date-time",

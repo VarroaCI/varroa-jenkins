@@ -43,12 +43,12 @@ const (
 
 // Condition type and reasons of AssistantConfig status.
 const (
-	// AssistantConfigCondEgressReady reports whether every provider that
-	// needs network egress has CIDRs to render.
+	// AssistantConfigCondEgressReady reports whether every provider has an
+	// egress rule. It never reports that a connection works.
 	AssistantConfigCondEgressReady = "EgressReady"
 	// AssistantEgressReasonReady means the egress policy covers every provider.
 	AssistantEgressReasonReady = "EgressRendered"
-	// AssistantEgressReasonMissing means at least one provider has no CIDRs.
+	// AssistantEgressReasonMissing means at least one provider lacks an egress rule.
 	AssistantEgressReasonMissing = "ProviderEgressMissing"
 )
 
@@ -113,7 +113,8 @@ type AssistantProvider struct {
 	// Kind is the wire protocol of the provider.
 	// +kubebuilder:validation:Enum=anthropic;openai-compatible
 	Kind string `json:"kind"`
-	// BaseURL is the endpoint root. It is required for openai-compatible.
+	// BaseURL is the endpoint root. It is required for openai-compatible. A port
+	// in the URL is from 1 to 65535.
 	// +optional
 	// +kubebuilder:validation:MaxLength=2048
 	// +kubebuilder:validation:Pattern=`^https?://`
@@ -134,12 +135,14 @@ type AssistantProvider struct {
 	// +kubebuilder:validation:Enum=apiKey;none
 	Auth string `json:"auth,omitempty"`
 	// CIDRs lists the address ranges that the egress policy allows for this provider.
+	// A BaseURL host <service>.<namespace>.svc needs no range: the operator allows the pods of that Service.
+	// A range that holds a Service or load balancer address of this cluster may not match.
 	// +optional
 	// +kubebuilder:validation:MaxItems=16
 	// +kubebuilder:validation:items:MaxLength=43
 	// +listType=set
 	CIDRs []string `json:"cidrs,omitempty"`
-	// Port is the TCP port of the egress rule. Zero takes the port of BaseURL.
+	// Port is the TCP port of the CIDRs rule. Zero takes the port of BaseURL.
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:validation:Maximum=65535

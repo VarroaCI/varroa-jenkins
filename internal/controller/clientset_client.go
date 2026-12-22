@@ -1569,6 +1569,11 @@ func (c *ClientsetClient) DeleteCellNetworkPolicy(ctx context.Context, name, nam
 	return c.DeleteNetworkPolicy(ctx, name, namespace)
 }
 
+// ReadService reads a Service. An absent Service is a NotFound error.
+func (c *ClientsetClient) ReadService(ctx context.Context, name, namespace string) (*corev1.Service, error) {
+	return c.clientset.CoreV1().Services(namespace).Get(ctx, name, metav1.GetOptions{})
+}
+
 // DeleteNetworkPolicy deletes a NetworkPolicy by name. A missing policy is not
 // an error.
 func (c *ClientsetClient) DeleteNetworkPolicy(ctx context.Context, name, namespace string) error {

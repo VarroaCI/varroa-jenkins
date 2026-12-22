@@ -1,9 +1,13 @@
 package controller
 
 import (
+	"strings"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 )
@@ -13,7 +17,7 @@ func TestBuildAssistantEgressPolicyOneRulePerProvider(t *testing.T) {
 	a.CIDRs = []string{"192.0.2.10/32", "192.0.2.0/24"}
 	b := keyProvider("beta")
 	b.CIDRs = []string{"198.51.100.7/32"}
-	np, missing := buildAssistantEgressPolicy(testNamespace, []v1alpha1.AssistantProvider{b, a})
+	np, missing := buildAssistantEgressPolicy(testNamespace, []v1alpha1.AssistantProvider{b, a}, nil)
 	if np == nil || len(missing) != 0 {
 		t.Fatalf("policy %v, missing %v", np, missing)
 	}
@@ -31,14 +35,14 @@ func TestBuildAssistantEgressPolicyOneRulePerProvider(t *testing.T) {
 func TestBuildAssistantEgressPolicySkipsProviderWithoutCIDRs(t *testing.T) {
 	bare := keyProvider("bare")
 	bare.CIDRs = nil
-	np, missing := buildAssistantEgressPolicy(testNamespace, []v1alpha1.AssistantProvider{keyProvider("smoke"), bare})
+	np, missing := buildAssistantEgressPolicy(testNamespace, []v1alpha1.AssistantProvider{keyProvider("smoke"), bare}, nil)
 	if np == nil || len(np.Spec.Egress) != 1 {
 		t.Fatalf("want one rule for the provider with CIDRs, got %v", np)
 	}
-	if len(missing) != 1 || missing[0] != "bare" {
-		t.Fatalf("missing %v, want [bare]", missing)
+	if len(missing) != 1 || missing[0] != "bare (no CIDRs)" {
+		t.Fatalf("missing %v, want [bare (no CIDRs)]", missing)
 	}
-	if np, missing := buildAssistantEgressPolicy(testNamespace, []v1alpha1.AssistantProvider{bare}); np != nil || len(missing) != 1 {
+	if np, missing := buildAssistantEgressPolicy(testNamespace, []v1alpha1.AssistantProvider{bare}, nil); np != nil || len(missing) != 1 {
 		t.Fatalf("no rule must give no policy, got %v and %v", np, missing)
 	}
 }
@@ -59,7 +63,7 @@ func TestBuildAssistantEgressPolicyUsesEffectivePort(t *testing.T) {
 		p := keyProvider("p")
 		p.BaseURL = tc.baseURL
 		p.Port = tc.port
-		np, _ := buildAssistantEgressPolicy(testNamespace, []v1alpha1.AssistantProvider{p})
+		np, _ := buildAssistantEgressPolicy(testNamespace, []v1alpha1.AssistantProvider{p}, nil)
 		if np == nil {
 			t.Fatalf("%s: no policy", tc.name)
 		}
@@ -71,7 +75,7 @@ func TestBuildAssistantEgressPolicyUsesEffectivePort(t *testing.T) {
 }
 
 func TestBuildAssistantEgressPolicySelectsBFFAndAgent(t *testing.T) {
-	np, _ := buildAssistantEgressPolicy(testNamespace, []v1alpha1.AssistantProvider{keyProvider("smoke")})
+	np, _ := buildAssistantEgressPolicy(testNamespace, []v1alpha1.AssistantProvider{keyProvider("smoke")}, nil)
 	if np == nil {
 		t.Fatal("no policy")
 	}
@@ -97,17 +101,150 @@ func TestBuildAssistantEgressPolicySelectsBFFAndAgent(t *testing.T) {
 func TestBuildAssistantEgressPolicySkipsInvalidCIDR(t *testing.T) {
 	bad := keyProvider("bad")
 	bad.CIDRs = []string{"not-a-cidr", "192.0.2.300/24"}
-	np, missing := buildAssistantEgressPolicy(testNamespace, []v1alpha1.AssistantProvider{bad})
+	np, missing := buildAssistantEgressPolicy(testNamespace, []v1alpha1.AssistantProvider{bad}, nil)
 	if np != nil {
 		t.Fatalf("a provider with only invalid CIDRs opened a rule: %+v", np.Spec.Egress)
 	}
-	if len(missing) != 1 || missing[0] != "bad" {
-		t.Fatalf("missing %v, want [bad]", missing)
+	if len(missing) != 1 || missing[0] != "bad (no CIDRs)" {
+		t.Fatalf("missing %v, want [bad (no CIDRs)]", missing)
 	}
 	mixed := keyProvider("mixed")
 	mixed.CIDRs = []string{"not-a-cidr", "192.0.2.0/24"}
-	np, _ = buildAssistantEgressPolicy(testNamespace, []v1alpha1.AssistantProvider{mixed})
+	np, _ = buildAssistantEgressPolicy(testNamespace, []v1alpha1.AssistantProvider{mixed}, nil)
 	if np == nil || len(np.Spec.Egress[0].To) != 1 {
 		t.Fatalf("the valid CIDR of a mixed list was dropped")
+	}
+}
+
+func modelService(mutate func(*corev1.Service)) *corev1.Service {
+	svc := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: "gateway", Namespace: "models"},
+		Spec: corev1.ServiceSpec{
+			ClusterIP: "10.96.0.20",
+			Selector:  map[string]string{"app": "gateway"},
+			Ports: []corev1.ServicePort{
+				{Name: "udp", Protocol: corev1.ProtocolUDP, Port: 80, TargetPort: intstr.FromInt32(9999)},
+				{Name: "http", Protocol: corev1.ProtocolTCP, Port: 80, TargetPort: intstr.FromInt32(8080)},
+			},
+		},
+	}
+	if mutate != nil {
+		mutate(svc)
+	}
+	return svc
+}
+
+func TestAssistantServiceRef(t *testing.T) {
+	cases := []struct {
+		baseURL string
+		port    int32
+		want    string
+		dial    int32
+	}{
+		{"http://gateway.models.svc/v1", 0, "models/gateway", 80},
+		{"https://gateway.models.svc.cluster.local/v1", 0, "models/gateway", 443},
+		{"http://Gateway.models.svc.cluster.local.:8000/v1", 0, "models/gateway", 8000},
+		{"http://gateway.models.svc:8000", 9000, "models/gateway", 8000},
+		{"http://gateway.models/v1", 0, "", 0},
+		{"http://gateway/v1", 0, "", 0},
+		{"https://gateway.models.svc.example.test/v1", 0, "", 0},
+		{"http://pod-0.gateway.models.svc/v1", 0, "", 0},
+		{"http://.models.svc/v1", 0, "", 0},
+		{"http://192.0.2.7:8000/v1", 0, "", 0},
+		{"", 0, "", 0},
+	}
+	for _, tc := range cases {
+		namespace, name, port, ok := assistantServiceRef(v1alpha1.AssistantProvider{BaseURL: tc.baseURL, Port: tc.port})
+		if ok != (tc.want != "") {
+			t.Errorf("%q: ok %v, want Service %q", tc.baseURL, ok, tc.want)
+			continue
+		}
+		if ok && (namespace+"/"+name != tc.want || port != tc.dial) {
+			t.Errorf("%q: %s/%s port %d, want %s port %d", tc.baseURL, namespace, name, port, tc.want, tc.dial)
+		}
+	}
+}
+
+func TestAssistantServiceRulePort(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*corev1.Service)
+		want   intstr.IntOrString
+	}{
+		{"numeric target port", nil, intstr.FromInt32(8080)},
+		{"named target port", func(s *corev1.Service) { s.Spec.Ports[1].TargetPort = intstr.FromString("http") }, intstr.FromString("http")},
+		{"unset target port", func(s *corev1.Service) { s.Spec.Ports[1].TargetPort = intstr.IntOrString{} }, intstr.FromInt32(80)},
+		{"headless", func(s *corev1.Service) { s.Spec.ClusterIP = corev1.ClusterIPNone }, intstr.FromInt32(80)},
+	}
+	for _, tc := range cases {
+		got := assistantServiceRule(modelService(tc.mutate), 80)
+		if got.rule == nil {
+			t.Errorf("%s: no rule: %s", tc.name, got.problem)
+			continue
+		}
+		if len(got.rule.Ports) != 1 || *got.rule.Ports[0].Port != tc.want || *got.rule.Ports[0].Protocol != corev1.ProtocolTCP {
+			t.Errorf("%s: ports %+v, want TCP %s", tc.name, got.rule.Ports, tc.want.String())
+		}
+		// One peer carries both selectors. Two peers would open every pod of the
+		// namespace.
+		if len(got.rule.To) != 1 || got.rule.To[0].NamespaceSelector == nil || got.rule.To[0].PodSelector == nil ||
+			got.rule.To[0].NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != "models" ||
+			got.rule.To[0].PodSelector.MatchLabels["app"] != "gateway" {
+			t.Errorf("%s: peers %+v", tc.name, got.rule.To)
+		}
+	}
+}
+
+func TestAssistantServiceRuleRefusesUnusableService(t *testing.T) {
+	noSelector := assistantServiceRule(modelService(func(s *corev1.Service) { s.Spec.Selector = nil }), 80)
+	if noSelector.rule != nil || noSelector.problem != "Service models/gateway has no pod selector" {
+		t.Errorf("no selector: %+v", noSelector)
+	}
+	noPort := assistantServiceRule(modelService(nil), 8080)
+	if noPort.rule != nil || noPort.problem != "Service models/gateway has no TCP port 8080" {
+		t.Errorf("no port: %+v", noPort)
+	}
+}
+
+// TestAssistantServiceRuleRefusesExternalName pins that an ExternalName Service
+// gives no pod rule, even with a selector and a TCP port. Kubernetes ignores the
+// selector, so the rule would open egress to pods that the provider never uses.
+func TestAssistantServiceRuleRefusesExternalName(t *testing.T) {
+	ext := assistantServiceRule(modelService(func(s *corev1.Service) {
+		s.Spec.Type = corev1.ServiceTypeExternalName
+		s.Spec.ExternalName = "llm.example.test"
+		s.Spec.ClusterIP = ""
+	}), 8080)
+	if ext.rule != nil || ext.problem != "Service models/gateway has type ExternalName" {
+		t.Errorf("external name: %+v", ext)
+	}
+}
+
+// TestBuildAssistantEgressPolicyRefusesPortOutOfRange pins that no rule carries
+// a port outside 1 to 65535. An object applied without validation reaches the
+// builder, and the API server rejects the whole policy for one bad port.
+func TestBuildAssistantEgressPolicyRefusesPortOutOfRange(t *testing.T) {
+	bad := keyProvider("bad")
+	bad.BaseURL = "https://model.test:65536/v1"
+	explicit := keyProvider("explicit")
+	explicit.Port = 70000
+	zero := keyProvider("zero")
+	zero.BaseURL = "http://model.test:0/v1"
+	good := keyProvider("good")
+	good.BaseURL = "https://model.test:8443/v1"
+	np, missing := buildAssistantEgressPolicy(testNamespace, []v1alpha1.AssistantProvider{bad, explicit, zero, good}, nil)
+	if np == nil || len(np.Spec.Egress) != 1 {
+		t.Fatalf("want one rule for the valid provider, got %+v", np)
+	}
+	if got := np.Spec.Egress[0].Ports[0].Port.IntVal; got != 8443 {
+		t.Fatalf("valid provider port %d, want 8443", got)
+	}
+	if len(missing) != 3 {
+		t.Fatalf("missing %v, want three port out-of-range entries", missing)
+	}
+	for _, m := range missing {
+		if !strings.Contains(m, "port out of range") {
+			t.Fatalf("missing entry %q lacks the cause", m)
+		}
 	}
 }

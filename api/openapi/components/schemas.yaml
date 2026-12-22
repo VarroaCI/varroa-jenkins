@@ -9121,11 +9121,12 @@ AssistantConfigProvider:
       items:
         type: string
         maxLength: 43
+      description: The address ranges that the egress policy allows. A baseURL host <service>.<namespace>.svc needs no range.
     port:
       type: integer
       minimum: 0
       maximum: 65535
-      description: The TCP port of the egress rule. Zero takes the port of baseURL.
+      description: The TCP port of the cidrs rule. Zero takes the port of baseURL.
 AssistantConfigBudgets:
   type: object
   description: The spend limits. A zero or absent value takes its default.
@@ -9165,7 +9166,7 @@ AssistantConfigStatus:
       items:
         type: object
         required: [type, status]
-        description: A status condition. EgressReady reports whether every provider with a network path has CIDRs.
+        description: A status condition. EgressReady reports whether every provider has an egress rule. It does not report that a connection works.
         properties:
           type:
             type: string
