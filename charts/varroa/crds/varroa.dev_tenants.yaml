@@ -634,10 +634,11 @@ spec:
                   deferred:
                     description: |-
                       Deferred lists the job paths the mite could not seed on the last
-                      apply, because the job did not exist yet.
+                      apply, because the job did not exist yet. The list holds the first
+                      paths when the apply deferred more.
                     items:
                       type: string
-                    maxItems: 50
+                    maxItems: 256
                     type: array
                   generation:
                     description: Generation is the placement generation this state

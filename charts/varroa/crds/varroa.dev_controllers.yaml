@@ -4259,18 +4259,25 @@ spec:
                           type: string
                         deadlineExceeded:
                           description: |-
-                            DeadlineExceeded is true only on an entry that the deadline give-up
-                            wrote, or on a resend that carries that give-up. A released give-up
-                            answers no pending jobs. A mite result clears it.
+                            DeadlineExceeded is true past the deadline. An applied entry is a
+                            released give-up and answers no pending jobs. An entry that is not
+                            applied holds the tenant, and the operator keeps sending the bundle. A
+                            mite result clears the flag.
                           type: boolean
                         deferred:
                           description: |-
                             Deferred lists the job paths the mite could not seed, because the
-                            job did not exist yet.
+                            job did not exist yet. An entry whose DeferredJobs is above the length
+                            of this list holds the whole tenant until rehydrateDeadline.
                           items:
                             type: string
-                          maxItems: 50
+                          maxItems: 256
                           type: array
+                        deferredJobs:
+                          description: DeferredJobs counts the jobs the mite could
+                            not seed on the last apply.
+                          format: int32
+                          type: integer
                         error:
                           description: |-
                             Error is the rehydration failure the mite reported for this tenant: a

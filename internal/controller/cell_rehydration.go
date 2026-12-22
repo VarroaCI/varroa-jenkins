@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/controller/rehydrate"
 	mitev1 "github.com/varroaci/varroa-jenkins/internal/mite/proto/mitev1"
@@ -136,8 +138,13 @@ type rehydrationTenantState struct {
 	existing  *v1alpha1.CellRehydrationEntry
 	placement rehydrationPlacement
 	applied   bool
-	expired   bool
-	builds    int32
+	// expired is true past the deadline when the bundle applied earlier on
+	// this placement. The give-up releases the deferred jobs.
+	expired bool
+	// resting is true when the tenant is past its deadline, no bundle ever
+	// applied, and the next bundle is not due yet.
+	resting bool
+	builds  int32
 }
 
 // attachCellRehydration builds and attaches this cell's rehydration
@@ -178,9 +185,11 @@ func (r *Reconciler) attachCellRehydration(ctx context.Context, cr *v1alpha1.Con
 	}
 	opts := rehydrate.Options{HasArtifactManagerS3: hasArtifactManagerS3}
 
-	// First pass: decide for each tenant whether it is applied, past its
-	// deadline, or pending. The pending set decides whether the tenants
-	// of an in-flight push still hold it.
+	// First pass: decide for each tenant whether it is applied, released
+	// past its deadline, or pending. A tenant past its deadline whose bundle
+	// never applied stays pending, because only an apply ends its hold. The
+	// pending set decides whether the tenants of an in-flight push still
+	// hold it.
 	states := make([]rehydrationTenantState, 0, len(tenants))
 	pendingSet := make(map[string]rehydrationPlacement)
 	existingByTenant := make(map[string]*v1alpha1.CellRehydrationEntry, len(tenants))
@@ -209,7 +218,15 @@ func (r *Reconciler) attachCellRehydration(ctx context.Context, cr *v1alpha1.Con
 			rehydrateDeadline = obj.Spec.Pipelines.EffectiveRehydrateDeadline()
 		}
 		pendingSince := r.rehydrationPendingSinceFor(cellKey, tenant, generation, cellInstance, now)
-		st.expired = rehydrationExpired(pendingSince, rehydrateDeadline, now)
+		if rehydrationExpired(pendingSince, rehydrateDeadline, now) {
+			if seedAppliedOn(st.existing, st.placement) {
+				st.expired = true
+			} else {
+				st.existing = overdueEntry(tenant, st.existing, st.placement, cellKey, rehydrateDeadline, now)
+				existingByTenant[tenant] = st.existing
+				st.resting = overdueResting(st.existing, now)
+			}
+		}
 		if !st.expired {
 			pendingSet[tenant] = st.placement
 		}
@@ -246,7 +263,7 @@ func (r *Reconciler) attachCellRehydration(ctx context.Context, cr *v1alpha1.Con
 	if held := heldRehydrationPlan(inFlight, pendingSet, existingByTenant, now); held != nil {
 		holds := true
 		for _, st := range states {
-			if _, covered := held.Tenants[st.tenant.Name]; covered || st.applied || st.expired {
+			if _, covered := held.Tenants[st.tenant.Name]; covered || st.applied || st.expired || st.resting {
 				continue
 			}
 			if len(outcomeFor(st).seeds) > 0 {
@@ -258,10 +275,10 @@ func (r *Reconciler) attachCellRehydration(ctx context.Context, cr *v1alpha1.Con
 			for _, st := range states {
 				_, covered := held.Tenants[st.tenant.Name]
 				switch {
-				case st.applied || covered:
+				case st.applied || covered || st.resting:
 					entries = append(entries, *st.existing)
 				case st.expired:
-					entries = append(entries, expiredEntry(st, cellInstance, now))
+					entries = append(entries, expiredEntry(st, now))
 				default:
 					entries = r.appendUnseededEntry(entries, cellKey, st, outcomeFor(st), now)
 				}
@@ -290,12 +307,12 @@ func (r *Reconciler) attachCellRehydration(ctx context.Context, cr *v1alpha1.Con
 
 	for _, st := range states {
 		tenant := st.tenant.Name
-		if st.applied {
+		if st.applied || st.resting {
 			entries = append(entries, *st.existing)
 			continue
 		}
 		if st.expired {
-			entries = append(entries, expiredEntry(st, cellInstance, now))
+			entries = append(entries, expiredEntry(st, now))
 			continue
 		}
 		o := outcomeFor(st)
@@ -528,20 +545,17 @@ func (r *Reconciler) appendUnseededEntry(entries []v1alpha1.CellRehydrationEntry
 	return entries
 }
 
-// expiredEntry answers the give-up entry of a tenant past its deadline,
-// carrying the job paths its previous entry still deferred. The give-up
-// releases those jobs only when the tenant's bundle applied earlier on
-// the same generation and cell instance.
-func expiredEntry(st rehydrationTenantState, cellInstance string, now time.Time) v1alpha1.CellRehydrationEntry {
-	var deferred []string
-	released := false
-	if st.existing != nil {
-		deferred = st.existing.Deferred
-		released = st.existing.Applied &&
-			st.existing.Generation == st.placement.Generation &&
-			st.existing.CellInstance == cellInstance
+// expiredEntry answers the released give-up of a tenant past its deadline
+// whose bundle applied earlier on this placement. It keeps Applied true and
+// the deferred job paths, so those jobs build with no seeded history.
+func expiredEntry(st rehydrationTenantState, now time.Time) v1alpha1.CellRehydrationEntry {
+	at := metav1.NewTime(now)
+	return v1alpha1.CellRehydrationEntry{
+		Tenant: st.tenant.Name, Generation: st.placement.Generation, CellInstance: st.placement.CellInstance,
+		Deferred: st.existing.Deferred, DeferredJobs: st.existing.DeferredJobs,
+		Error:            deadlineExceededMessage(st.existing.Deferred, int(st.existing.DeferredJobs)),
+		DeadlineExceeded: true, Applied: true, At: &at,
 	}
-	return deadlineEntry(st.tenant.Name, st.placement.Generation, cellInstance, deferred, released, now)
 }
 
 // keepTenants answers the tenants of a kept in-flight push, or nil.

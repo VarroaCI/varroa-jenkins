@@ -821,10 +821,14 @@ type CellRehydrationEntry struct {
 	// only after a real apply.
 	Applied bool `json:"applied,omitempty"`
 	// Deferred lists the job paths the mite could not seed, because the
-	// job did not exist yet.
-	// +kubebuilder:validation:MaxItems=50
+	// job did not exist yet. An entry whose DeferredJobs is above the length
+	// of this list holds the whole tenant until rehydrateDeadline.
+	// +kubebuilder:validation:MaxItems=256
 	// +optional
 	Deferred []string `json:"deferred,omitempty"`
+	// DeferredJobs counts the jobs the mite could not seed on the last apply.
+	// +optional
+	DeferredJobs int32 `json:"deferredJobs,omitempty"`
 	// Unseeded lists the job paths that wait for a number seed on CellInstance:
 	// the jobs no bundle covers, and the jobs of an outstanding bundle that no
 	// earlier apply covered. An entry whose UnseededJobs is above the length of
@@ -837,9 +841,10 @@ type CellRehydrationEntry struct {
 	// Empty when none.
 	// +optional
 	Error string `json:"error,omitempty"`
-	// DeadlineExceeded is true only on an entry that the deadline give-up
-	// wrote, or on a resend that carries that give-up. A released give-up
-	// answers no pending jobs. A mite result clears it.
+	// DeadlineExceeded is true past the deadline. An applied entry is a
+	// released give-up and answers no pending jobs. An entry that is not
+	// applied holds the tenant, and the operator keeps sending the bundle. A
+	// mite result clears the flag.
 	// +optional
 	DeadlineExceeded bool `json:"deadlineExceeded,omitempty"`
 	// At is when the controller reconciler last wrote this entry.
@@ -1938,8 +1943,9 @@ type TenantRehydrationStatus struct {
 	// UnseededJobs counts the jobs no bundle has covered yet.
 	UnseededJobs int32 `json:"unseededJobs,omitempty"`
 	// Deferred lists the job paths the mite could not seed on the last
-	// apply, because the job did not exist yet.
-	// +kubebuilder:validation:MaxItems=50
+	// apply, because the job did not exist yet. The list holds the first
+	// paths when the apply deferred more.
+	// +kubebuilder:validation:MaxItems=256
 	// +optional
 	Deferred []string `json:"deferred,omitempty"`
 	// Attempts counts the rehydration retries since the last applied
