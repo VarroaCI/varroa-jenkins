@@ -257,7 +257,7 @@ func (s *Server) rerunIssueComment(ctx context.Context, ref TenantRef, tenant st
 		return
 	}
 	login := p.Comment.User.Login
-	reply, err := s.deps.ForgePermission.Permission(ctx, s.deps.CoreCluster, forgeapi.PermissionRequest{
+	reply, err := s.deps.ForgePermission.Permission(ctx, ref.Cluster, forgeapi.PermissionRequest{
 		Tenant: tenant,
 		Repo:   p.Repository.HTMLURL,
 		Login:  login,

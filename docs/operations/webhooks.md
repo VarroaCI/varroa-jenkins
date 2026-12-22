@@ -23,6 +23,19 @@ Two credentials guard the door. Varroa mints each once, and never regenerates th
 - `status.pipelines.webhookSecret` proves that the forge sent the body. Set it as the signing
   secret in the forge.
 
+### A tenant on a member cluster
+
+The door of a tenant on a [member cluster](../install/multi-cluster.md#pipelines-tenant-on-a-member)
+is on the core host. A member has no door of its own. Read both credentials from the `Tenant` on
+the member, then use the URL above with the core host.
+
+The door works after Varroa places the tenant on a cell. For each delivery, the core asks the member
+operator to check the token. When the member operator does not answer, the door answers `503` and
+stores nothing. Send the delivery again from the forge when the member is healthy.
+
+Do not use one tenant name on two clusters. The door serves the tenant of the core. When only
+members hold the name, the door answers `401`.
+
 ## Forges and paths
 
 | Forge | Path | Verified by | Job trigger |

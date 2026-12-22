@@ -1826,6 +1826,10 @@ const composeConcurrency = 4
 // other lint behind it.
 const cellLintConcurrency = 4
 
+// tenantDoorConcurrency limits the tenants.door requests that run at a time. A
+// forge can send many deliveries at once, and each one waits for an API read.
+const tenantDoorConcurrency = 4
+
 // controllerLogsConcurrency limits the controllers.logs requests that run at
 // a time. One read can wait 5 seconds on the kubelet, so a single slot would
 // queue every other log read behind it.
@@ -2049,6 +2053,7 @@ func (r *operatorCommandRunner) commandResponders(ctx context.Context) []command
 		{"cellpools.scale", bus.OperatorCellPoolsSubject(r.cluster, "scale"), r.configCrud.HandleCellPoolsScale, serialResponder},
 		{"cells.grants", bus.OperatorCellsSubject(r.cluster, "grants"), r.configCrud.HandleCellGrants, serialResponder},
 		{"cells.lint", bus.OperatorCellsSubject(r.cluster, "lint"), r.configCrud.HandleCellLint, cellLintConcurrency},
+		{"tenants.door", bus.OperatorTenantsSubject(r.cluster, "door"), r.configCrud.HandleTenantDoor, tenantDoorConcurrency},
 		// Namespace discovery (F4 add-cluster-namespace-discovery).
 		{"namespaces.list", bus.OperatorNamespacesSubject(r.cluster), r.crud.HandleNamespacesList, serialResponder},
 	}

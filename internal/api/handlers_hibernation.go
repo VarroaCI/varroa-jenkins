@@ -18,7 +18,6 @@ import (
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/bus"
-	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 	"github.com/varroaci/varroa-jenkins/internal/hibernation"
 )
 
@@ -276,25 +275,18 @@ func (s *Server) handleTenantHibernationQueue(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	// Step 1: read the Tenant. An unknown Tenant answers the same 401 body as
-	// a bad token, so the response never confirms a Tenant's existence.
-	tm, err := crdstore.Get[v1alpha1.Tenant](r.Context(), s.deps.Store, tenant, "")
-	if err != nil {
-		writeWakeError(w, http.StatusUnauthorized)
+	// Steps 1 and 2: find the Tenant and check the door token. An unknown
+	// Tenant answers the same 401 body as a bad token.
+	tm, cluster, status := s.openTenantDoor(r.Context(), token, tenant)
+	if status != http.StatusOK {
+		if status == http.StatusUnauthorized {
+			writeWakeError(w, status)
+			return
+		}
+		http.Error(w, "503 service unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	var pipelines v1alpha1.TenantPipelinesStatus
-	if tm.Status.Pipelines != nil {
-		pipelines = *tm.Status.Pipelines
-	}
-
-	// Step 2: constant-time token compare against the tenant's own door
-	// token. An empty stored token — no pipelines tenancy, or one whose
-	// credentials the placement pass has not minted yet — refuses too.
-	if pipelines.WebhookToken == "" || !constantTimeEqual(token, pipelines.WebhookToken) {
-		writeWakeError(w, http.StatusUnauthorized)
-		return
-	}
+	pipelines := *tm.Status.Pipelines
 
 	// Step 3: replay-target path allowlist check.
 	if !isPathAllowlisted(path) {
@@ -361,7 +353,6 @@ func (s *Server) handleTenantHibernationQueue(w http.ResponseWriter, r *http.Req
 	}
 	delete(envHeaders, "X-Gitlab-Token")
 
-	cluster := s.deps.Brood.LocalCluster()
 	envelope := map[string]interface{}{
 		"method":     r.Method,
 		"path":       path,
@@ -384,7 +375,9 @@ func (s *Server) handleTenantHibernationQueue(w http.ResponseWriter, r *http.Req
 
 	// Step 8: publish to JetStream with ack. webhook.<cluster>.tenant.<tenant>
 	// is already captured by the existing WebhookWildcard/replay-consumer
-	// filter, so no stream or consumer configuration changes.
+	// filter, so no stream or consumer configuration changes. cluster is the
+	// cluster that holds the Tenant, so the operator of that cluster drains the
+	// message.
 	busConn := s.deps.BusConn
 	if busConn == nil {
 		s.deps.Logger.Error("bus connection not configured")

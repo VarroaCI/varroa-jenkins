@@ -91,3 +91,19 @@ func (f *fakeConfigBroodForTest) CellLint(context.Context, string, bus.CellLintR
 func (f *scopeTestConfigBrood) CellLint(context.Context, string, bus.CellLintRequest) (bus.CellLintResponse, error) {
 	return bus.CellLintResponse{}, errNoCellPools
 }
+
+func (f *stubConfigBrood) TenantDoor(context.Context, string, string, string) (bus.TenantDoorResponse, error) {
+	return bus.TenantDoorResponse{}, errNoCellPools
+}
+
+func (f *fakeConfigBrood) TenantDoor(context.Context, string, string, string) (bus.TenantDoorResponse, error) {
+	return bus.TenantDoorResponse{}, errNoCellPools
+}
+
+func (f *fakeConfigBroodForTest) TenantDoor(context.Context, string, string, string) (bus.TenantDoorResponse, error) {
+	return bus.TenantDoorResponse{}, errNoCellPools
+}
+
+func (f *scopeTestConfigBrood) TenantDoor(context.Context, string, string, string) (bus.TenantDoorResponse, error) {
+	return bus.TenantDoorResponse{}, errNoCellPools
+}
