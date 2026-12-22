@@ -71,6 +71,8 @@ jobs:
             goextra:
               - 'charts/varroa/values.yaml'
               - 'charts/varroa/templates/_helpers.tpl'
+              - 'charts/varroa/templates/bff/clusterrole.yaml'
+              - 'charts/varroa/templates/operator/clusterrole.yaml'
               - 'charts/varroa/crds/**'
               - 'docs/security/outbound-connections.md'
               - 'docs/agents/guide.md'
