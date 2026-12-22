@@ -254,7 +254,7 @@ func TestSelectWithinBudget_NumberOnlyWhenNumbersAloneOverflow(t *testing.T) {
 // overhead push its serialized size over it. A budget check that
 // summed the payloads alone would wrongly report this set as fitting.
 func TestSelectWithinBudget_MeasuresSerializedBundleNotRawPayloads(t *testing.T) {
-	const jobCount = 2000
+	const jobCount = 2050
 	seeds := make([]JobSeed, jobCount)
 	rawPayloadSum := 0
 	for i := 0; i < jobCount; i++ {

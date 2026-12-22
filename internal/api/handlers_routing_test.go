@@ -1417,7 +1417,7 @@ func BenchmarkBroodListLocal400(b *testing.B) {
 					Operation:  metav1.ManagedFieldsOperationApply,
 					APIVersion: "varroa.dev/v1alpha1",
 					FieldsType: "FieldsV1",
-					FieldsV1:   &metav1.FieldsV1{Raw: []byte(`{"f:spec":{"f:version":{}},"pad":"` + padding + `"}`)},
+					FieldsV1:   metav1.NewFieldsV1(`{"f:spec":{"f:version":{}},"pad":"` + padding + `"}`),
 				}},
 			},
 			Spec: v1alpha1.ControllerSpec{Version: "2.504.3"},

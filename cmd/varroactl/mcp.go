@@ -308,7 +308,8 @@ func runMCPServe(cmd *cobra.Command, args []string) error {
 // mcpServeHandler answers the handler of mcp serve.
 func mcpServeHandler(targetURL *url.URL, token string) http.Handler {
 	proxy := &httputil.ReverseProxy{
-		Director: func(req *http.Request) {
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			req := pr.Out
 			req.URL.Scheme = targetURL.Scheme
 			req.URL.Host = targetURL.Host
 			req.URL.Path = targetURL.Path

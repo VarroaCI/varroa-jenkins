@@ -128,7 +128,7 @@ jobs:
       # on purpose, in its own PR, with the resulting findings fixed in the same
       # change — and keep it in step with release.yaml so a push to main cannot
       # fail a check a PR just passed.
-      - run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2
+      - run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0
       - run: golangci-lint run --timeout 10m ./...
 
   checks:

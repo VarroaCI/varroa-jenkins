@@ -15,7 +15,7 @@ RUN mvn verify -DskipTests -B
 # Stage 2: Go binaries, built from source
 # This stage runs on the build platform and cross-compiles for TARGETARCH.
 # It needs no emulator for a foreign arch.
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS binaries-source
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS binaries-source
 
 RUN apk add --no-cache ca-certificates git
 

@@ -78,6 +78,29 @@ func testSchedule(name, ns string) *v1alpha1.BroodSchedule {
 	return cs
 }
 
+// TestScheduleReconciler_FinalizerWriteRequeues checks that the first pass
+// adds the finalizer and asks for a second pass.
+func TestScheduleReconciler_FinalizerWriteRequeues(t *testing.T) {
+	key := types.NamespacedName{Namespace: "tenant-ns", Name: "my-schedule"}
+	r, _ := newTestScheduleReconciler(t, testSchedule(key.Name, key.Namespace))
+
+	res, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: key})
+	if err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	if res.RequeueAfter != scheduleFinalizerRequeue {
+		t.Errorf("RequeueAfter = %s, want %s", res.RequeueAfter, scheduleFinalizerRequeue)
+	}
+
+	var got v1alpha1.BroodSchedule
+	if err := r.client.Get(context.Background(), key, &got); err != nil {
+		t.Fatalf("get schedule: %v", err)
+	}
+	if !controllerutil.ContainsFinalizer(&got, scheduleFinalizer) {
+		t.Errorf("finalizers = %v, want %q", got.Finalizers, scheduleFinalizer)
+	}
+}
+
 // --- Task 3.2: Token mint and rotation ---
 
 func TestScheduleReconciler_TokenMinted(t *testing.T) {

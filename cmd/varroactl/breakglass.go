@@ -189,15 +189,17 @@ func printBreakGlassPreflight(grant *client.ComponentsSchemasBreakGlassResponse,
 // forwards unbuffered (FlushInterval -1), and it rewrites a response
 // header that carries the controller's in-cluster location URL.
 //
-// It builds the Director as a struct literal rather than reading and
-// wrapping httputil.NewSingleHostReverseProxy's Director field, because
-// that field is deprecated.
+// ReverseProxy removes the query parameters that Go cannot parse before it
+// calls Rewrite. Jenkins parses its own query, so Rewrite restores the raw
+// query of the browser.
 func newBreakGlassProxy(target *url.URL, token, locationBase, proxyBase string) *httputil.ReverseProxy {
 	return &httputil.ReverseProxy{
-		Director: func(req *http.Request) {
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			req := pr.Out
 			req.URL.Scheme = target.Scheme
 			req.URL.Host = target.Host
 			req.URL.Path = joinTargetPath(target.Path, req.URL.Path)
+			req.URL.RawQuery = pr.In.URL.RawQuery
 			req.Host = target.Host
 			req.Header.Del("Authorization")
 			req.Header.Del("Cookie")

@@ -307,11 +307,11 @@ func main() {
 	roleGVR := schema.GroupVersionResource{Group: "varroa.dev", Version: "v1alpha1", Resource: "varroaroles"}
 	roleInformer := cache.NewSharedIndexInformer(
 		&cache.ListWatch{
-			ListFunc: func(options metav1.ListOptions) (runtime.Object, error) {
-				return dynamicClient.Resource(roleGVR).List(context.TODO(), options)
+			ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
+				return dynamicClient.Resource(roleGVR).List(ctx, options)
 			},
-			WatchFunc: func(options metav1.ListOptions) (watch.Interface, error) {
-				return dynamicClient.Resource(roleGVR).Watch(context.TODO(), options)
+			WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
+				return dynamicClient.Resource(roleGVR).Watch(ctx, options)
 			},
 		},
 		&unstructured.Unstructured{}, 0, cache.Indexers{},
@@ -334,11 +334,11 @@ func main() {
 	roleBindingGVR := schema.GroupVersionResource{Group: "varroa.dev", Version: "v1alpha1", Resource: "varroarolebindings"}
 	roleBindingInformer := cache.NewSharedIndexInformer(
 		&cache.ListWatch{
-			ListFunc: func(options metav1.ListOptions) (runtime.Object, error) {
-				return dynamicClient.Resource(roleBindingGVR).List(context.TODO(), options)
+			ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
+				return dynamicClient.Resource(roleBindingGVR).List(ctx, options)
 			},
-			WatchFunc: func(options metav1.ListOptions) (watch.Interface, error) {
-				return dynamicClient.Resource(roleBindingGVR).Watch(context.TODO(), options)
+			WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
+				return dynamicClient.Resource(roleBindingGVR).Watch(ctx, options)
 			},
 		},
 		&unstructured.Unstructured{}, 0,
@@ -362,11 +362,11 @@ func main() {
 	controllerGVR := schema.GroupVersionResource{Group: "varroa.dev", Version: "v1alpha1", Resource: "controllers"}
 	controllerInformer := cache.NewSharedIndexInformer(
 		&cache.ListWatch{
-			ListFunc: func(options metav1.ListOptions) (runtime.Object, error) {
-				return dynamicClient.Resource(controllerGVR).List(context.TODO(), options)
+			ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
+				return dynamicClient.Resource(controllerGVR).List(ctx, options)
 			},
-			WatchFunc: func(options metav1.ListOptions) (watch.Interface, error) {
-				return dynamicClient.Resource(controllerGVR).Watch(context.TODO(), options)
+			WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
+				return dynamicClient.Resource(controllerGVR).Watch(ctx, options)
 			},
 		},
 		&unstructured.Unstructured{}, 0, cache.Indexers{},
@@ -412,11 +412,11 @@ func main() {
 	cellPoolGVR := schema.GroupVersionResource{Group: "varroa.dev", Version: "v1alpha1", Resource: "cellpools"}
 	cellPoolInformer := cache.NewSharedIndexInformer(
 		&cache.ListWatch{
-			ListFunc: func(options metav1.ListOptions) (runtime.Object, error) {
-				return dynamicClient.Resource(cellPoolGVR).List(context.TODO(), options)
+			ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
+				return dynamicClient.Resource(cellPoolGVR).List(ctx, options)
 			},
-			WatchFunc: func(options metav1.ListOptions) (watch.Interface, error) {
-				return dynamicClient.Resource(cellPoolGVR).Watch(context.TODO(), options)
+			WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
+				return dynamicClient.Resource(cellPoolGVR).Watch(ctx, options)
 			},
 		},
 		&unstructured.Unstructured{}, 0, cache.Indexers{},
@@ -434,11 +434,11 @@ func main() {
 	jenkinsRoleGVR := schema.GroupVersionResource{Group: "varroa.dev", Version: "v1alpha1", Resource: "jenkinsroles"}
 	jenkinsRoleInformer := cache.NewSharedIndexInformer(
 		&cache.ListWatch{
-			ListFunc: func(options metav1.ListOptions) (runtime.Object, error) {
-				return dynamicClient.Resource(jenkinsRoleGVR).List(context.TODO(), options)
+			ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
+				return dynamicClient.Resource(jenkinsRoleGVR).List(ctx, options)
 			},
-			WatchFunc: func(options metav1.ListOptions) (watch.Interface, error) {
-				return dynamicClient.Resource(jenkinsRoleGVR).Watch(context.TODO(), options)
+			WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
+				return dynamicClient.Resource(jenkinsRoleGVR).Watch(ctx, options)
 			},
 		},
 		&unstructured.Unstructured{}, 0, cache.Indexers{},
@@ -462,11 +462,11 @@ func main() {
 	jenkinsRoleBindingGVR := schema.GroupVersionResource{Group: "varroa.dev", Version: "v1alpha1", Resource: "jenkinsrolebindings"}
 	jenkinsRoleBindingInformer := cache.NewSharedIndexInformer(
 		&cache.ListWatch{
-			ListFunc: func(options metav1.ListOptions) (runtime.Object, error) {
-				return dynamicClient.Resource(jenkinsRoleBindingGVR).List(context.TODO(), options)
+			ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
+				return dynamicClient.Resource(jenkinsRoleBindingGVR).List(ctx, options)
 			},
-			WatchFunc: func(options metav1.ListOptions) (watch.Interface, error) {
-				return dynamicClient.Resource(jenkinsRoleBindingGVR).Watch(context.TODO(), options)
+			WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
+				return dynamicClient.Resource(jenkinsRoleBindingGVR).Watch(ctx, options)
 			},
 		},
 		&unstructured.Unstructured{}, 0,
@@ -493,11 +493,11 @@ func main() {
 	tenantGVR := schema.GroupVersionResource{Group: "varroa.dev", Version: "v1alpha1", Resource: "tenants"}
 	tenantInformer := cache.NewSharedIndexInformer(
 		&cache.ListWatch{
-			ListFunc: func(options metav1.ListOptions) (runtime.Object, error) {
-				return dynamicClient.Resource(tenantGVR).List(context.TODO(), options)
+			ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
+				return dynamicClient.Resource(tenantGVR).List(ctx, options)
 			},
-			WatchFunc: func(options metav1.ListOptions) (watch.Interface, error) {
-				return dynamicClient.Resource(tenantGVR).Watch(context.TODO(), options)
+			WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
+				return dynamicClient.Resource(tenantGVR).Watch(ctx, options)
 			},
 		},
 		&unstructured.Unstructured{},
@@ -524,11 +524,11 @@ func main() {
 	userGVR := schema.GroupVersionResource{Group: "varroa.dev", Version: "v1alpha1", Resource: "users"}
 	userInformer := cache.NewSharedIndexInformer(
 		&cache.ListWatch{
-			ListFunc: func(options metav1.ListOptions) (runtime.Object, error) {
-				return dynamicClient.Resource(userGVR).Namespace(operatorNamespace).List(context.TODO(), options)
+			ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
+				return dynamicClient.Resource(userGVR).Namespace(operatorNamespace).List(ctx, options)
 			},
-			WatchFunc: func(options metav1.ListOptions) (watch.Interface, error) {
-				return dynamicClient.Resource(userGVR).Namespace(operatorNamespace).Watch(context.TODO(), options)
+			WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
+				return dynamicClient.Resource(userGVR).Namespace(operatorNamespace).Watch(ctx, options)
 			},
 		},
 		&unstructured.Unstructured{},

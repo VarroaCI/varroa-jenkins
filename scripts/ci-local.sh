@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run the CI pipeline locally for pre-push validation.
-# Requires: golangci-lint, Docker, Go 1.22+
+# Requires: golangci-lint, Docker, Go 1.27+
 # Usage: bash scripts/ci-local.sh
 set -euo pipefail
 
