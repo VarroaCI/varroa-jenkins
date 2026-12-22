@@ -43,6 +43,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	taskaccept "github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/taskapi"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/validate"
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	"github.com/varroaci/varroa-jenkins/internal/bundle"
@@ -1291,6 +1292,45 @@ func main() {
 		}); err != nil {
 			logger.Error("failed to add agenttask runnable", "error", err)
 			os.Exit(1)
+		}
+
+		// The sandbox verbs run on every replica; only the Tenant's shard owner replies.
+		taskOptions, err := validate.OptionsFromEnv()
+		if err != nil {
+			logger.Error("agent tasks", "error", err)
+			os.Exit(1)
+		}
+		sandboxRuntime, substrateRuntime := newSandboxRuntime(os.Getenv, logger)
+		sandboxes := &sandboxServer{
+			runtime: sandboxRuntime,
+			forge:   forgeAnswerer,
+			store:   clientsetClient,
+			secrets: clientsetClient,
+			enter:   enterTenant,
+			rules:   agenttasks.RuleOptions{DashboardHost: taskOptions.DashboardHost, AllowedInternalHosts: taskOptions.AllowedInternalHosts},
+			locks:   keylock.New(),
+			now:     time.Now,
+			logger:  logger.With("component", "sandbox"),
+		}
+		for _, r := range sandboxes.runners(busConn, cluster) {
+			if err := mgr.Add(r); err != nil {
+				logger.Error("failed to add sandbox runner", "verb", r.verb, "error", err)
+				os.Exit(1)
+			}
+		}
+
+		// The deadline guard stops a sandbox that no agent runner stops.
+		if substrateRuntime != nil {
+			if err := mgr.Add(&tickerRunnable{
+				name:      "agenttasksweep",
+				interval:  60 * time.Second,
+				immediate: true,
+				tick:      func(ctx context.Context) { sweepSandboxes(ctx, substrateRuntime, logger) },
+				logger:    logger,
+			}); err != nil {
+				logger.Error("failed to add agenttasksweep runnable", "error", err)
+				os.Exit(1)
+			}
 		}
 	}
 

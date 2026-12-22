@@ -18,6 +18,7 @@ const (
 	image        = "registry.invalid/conformance@sha256:0000000000000000000000000000000000000000000000000000000000000000"
 	allowedHost  = "allowed.invalid"
 	otherHost    = "other.invalid"
+	baseCommit   = "0123456789abcdef0123456789abcdef01234567"
 )
 
 // Options tells Run how to look at the sandboxes of the runtime under test.
@@ -55,6 +56,7 @@ func Run(t *testing.T, factory func() v2.Runtime, opts Options) {
 		}
 	})
 	t.Run("get of an unknown run", func(t *testing.T) { wantPhase(t, factory(), unknownRunID, v2.PhaseGone) })
+	t.Run("base commit of an unknown run", func(t *testing.T) { wantBaseCommit(t, factory(), unknownRunID, "", false) })
 
 	if opts.Unsupported {
 		t.Run("start is unsupported", func(t *testing.T) {
@@ -68,6 +70,7 @@ func Run(t *testing.T, factory func() v2.Runtime, opts Options) {
 	}
 	t.Run("start is idempotent", func(t *testing.T) { checkStart(t, factory(), opts) })
 	t.Run("stop is idempotent", func(t *testing.T) { checkStop(t, factory(), opts) })
+	t.Run("base commit is recorded", func(t *testing.T) { checkBaseCommit(t, factory()) })
 	t.Run("egress is only the rules", func(t *testing.T) { checkEgress(t, factory(), opts) })
 }
 
@@ -139,6 +142,19 @@ func checkStop(t *testing.T, rt v2.Runtime, opts Options) {
 	}
 }
 
+func checkBaseCommit(t *testing.T, rt v2.Runtime) {
+	spec := validSpec()
+	spec.Workspace = &v2.Workspace{Repository: "https://forge.invalid/a/b", BaseCommit: baseCommit}
+	if err := rt.Start(context.Background(), spec); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	wantBaseCommit(t, rt, runID, baseCommit, true)
+	if err := rt.Stop(context.Background(), runID); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	wantBaseCommit(t, rt, runID, "", false)
+}
+
 func checkEgress(t *testing.T, rt v2.Runtime, opts Options) {
 	if err := rt.Start(context.Background(), validSpec()); err != nil {
 		t.Fatalf("Start: %v", err)
@@ -162,5 +178,16 @@ func wantPhase(t *testing.T, rt v2.Runtime, id string, want v2.Phase) {
 	}
 	if st.Phase != want {
 		t.Fatalf("Get(%s) = %q, want %q", id, st.Phase, want)
+	}
+}
+
+func wantBaseCommit(t *testing.T, rt v2.Runtime, id, want string, wantFound bool) {
+	t.Helper()
+	commit, found, err := rt.BaseCommit(context.Background(), id)
+	if err != nil {
+		t.Fatalf("BaseCommit(%s): %v", id, err)
+	}
+	if commit != want || found != wantFound {
+		t.Fatalf("BaseCommit(%s) = %q, %v; want %q, %v", id, commit, found, want, wantFound)
 	}
 }

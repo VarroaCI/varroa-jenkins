@@ -250,6 +250,22 @@ spec:
     # artifactSTS: operator calls STS AssumeRole on the blob store's endpoint
 {{ include "varroa.np.recordStoreBlobEgress" . | nindent 4 }}
 {{- end }}
+{{- if .Values.agentTasks.enabled }}
+    # agentTasks: operator reaches the API and the identity service of Agent
+    # Substrate. The ports are pod ports, not Service ports.
+{{- range $app, $port := dict "ate-api-server" 443 "ate-idp-server" 8443 }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $.Values.agentTasks.substrate.namespace }}
+          podSelector:
+            matchLabels:
+              app: {{ $app }}
+      ports:
+        - protocol: TCP
+          port: {{ $port }}
+{{- end }}
+{{- end }}
     # executeGroovy: operator dispatches Groovy scripts directly to a target
     # controller's Jenkins on :8080 (bypasses the mite). Bimodal by managedNamespaces.
     - to:

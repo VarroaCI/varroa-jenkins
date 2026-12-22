@@ -9,7 +9,7 @@ image calls the model.
 
 A task is an `AgentTask` object in a namespace of the Tenant. The feature is off
 by default. The administrator turns it on with `agentTasks.enabled`. See
-[Install with Helm](../install/helm-install.md).
+[Install the agent task sandbox](agent-task-install.md).
 
 ## Example
 
@@ -50,7 +50,7 @@ The object name is a DNS label of at most 40 characters.
 | `spec.model` | Optional. The run reads it. Varroa does not use it. |
 | `spec.dataSharing` | `none`, `metadata`, or `logs`. Default `metadata`. |
 | `spec.triggers` | At most 8. The type is `manual`, `cron`, `webhook`, `forge`, or `platform`. |
-| `spec.workspace` | Optional. `repository` is an `https://` URL. `ref` is a branch, a tag, or a commit. |
+| `spec.workspace` | Optional. `repository` is an `https://` URL. The [Reach](#reach) rules for an IP address, one label, and a public suffix also apply to its host. `ref` is a branch, a tag, or a commit. |
 | `spec.reach` | At most 32 hosts that the run may connect to. |
 | `spec.outputs` | `notes`, `issues`, `webhook`, `review`, and `pullRequest`. A pull request needs `workspace`. |
 | `spec.limits.timeout` | Default 30 minutes. |
@@ -86,6 +86,23 @@ Each `reach` entry names one DNS name. A leading `*.` matches one label.
 - An entry for the forge host of `spec.workspace` on port 443, or a wildcard that covers it, is refused. The workspace already opens that host.
 - `scheme: http` needs a host in that list.
 
+### Workspace credential
+
+A run with a `workspace` needs a read-only forge credential. Varroa selects a
+tenant credential that reads the repository and cannot push to it. When each
+credential of the Tenant can push, or the read-only one is expired, the run fails
+with `start_failed`. The message says that no read-only credential works for the host.
+
+Varroa reads the role of the account from the forge. It cannot read the scope of
+the token. The token of a read account with a wide scope can still open an issue
+or a comment on some forges. Use an account with the read role, and give its token
+only the read scope.
+
+A `reach` credential cannot be a tenant credential. Create a separate Secret for it.
+
+A run keeps the commit that `spec.workspace.ref` named at its start. A later push
+to the branch does not change the run.
+
 ## Acceptance
 
 Varroa checks each task in this order. The first check that fails gives the reason.
@@ -114,7 +131,7 @@ the binding when the task is deleted or not accepted. See
 |---|---|---|
 | `Accepted` | The task can start runs. | The reasons of the acceptance table. |
 | `SpecValid` | Each field passes the content checks. A task with a problem stays accepted. | `Invalid`. The message names the first field and its problem. |
-| `SandboxReady` | A sandbox can start. | The reason of the sandbox runtime. |
+| `SandboxReady` | A sandbox can start. | The reason of the sandbox runtime. See [Check the install](agent-task-install.md#check-the-install). |
 | `ReachResolved` | Each `reach` entry and each `env` value is valid. | `InvalidEntry`. The message names the entry. |
 | `UnattendedAllowed` | Each requested unattended write is granted, or the task requests none. | `NotGranted`, `PartiallyGranted`, `SpecChanged`. |
 | `Paused` | The task starts no run. The reason is `Disabled` or `KillSwitch`. | `Active`. |

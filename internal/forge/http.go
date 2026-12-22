@@ -63,7 +63,7 @@ func (c *httpClient) do(ctx context.Context, method, p string, q url.Values, bod
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if !c.token.Empty() {
-		req.Header.Set("Authorization", c.auth+c.token.reveal())
+		req.Header.Set("Authorization", c.auth+c.token.Reveal())
 	}
 	resp, err := c.h.Do(req)
 	if err != nil {

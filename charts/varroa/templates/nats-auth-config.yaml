@@ -336,6 +336,13 @@ stringData:
               "operator.*.forge.read"
               "operator.*.forge.issue"
               "varroa.recordstore.notes.post"
+{{- if .Values.agentTasks.enabled }}
+              // Agent task sandboxes. A request holds no credential.
+              "operator.*.sandbox.status"
+              "operator.*.sandbox.start"
+              "operator.*.sandbox.get"
+              "operator.*.sandbox.stop"
+{{- end }}
               // The bus health probe: the JetStream account status.
               "$JS.API.INFO"
               // The activity consumer: create, read, fetch, and ack its own

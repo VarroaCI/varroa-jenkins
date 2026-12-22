@@ -39,3 +39,6 @@ func (Runtime) Get(context.Context, string) (v2.State, error) {
 
 // Stop returns nil, because no sandbox exists.
 func (Runtime) Stop(context.Context, string) error { return nil }
+
+// BaseCommit returns not found, because no sandbox exists.
+func (Runtime) BaseCommit(context.Context, string) (string, bool, error) { return "", false, nil }

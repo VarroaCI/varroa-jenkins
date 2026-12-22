@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"maps"
 	"math/big"
 	"net"
 	"os"
@@ -159,6 +160,30 @@ func (f *fakeAPI) GetActorTemplate(_ context.Context, req *ateapi.GetActorTempla
 		return nil, status.Error(codes.NotFound, "no template")
 	}
 	return tmpl, nil
+}
+
+// ListActorTemplates returns pages of two templates in the order of the names.
+// The page token is the index of the first template of the page.
+func (f *fakeAPI) ListActorTemplates(_ context.Context, req *ateapi.ListActorTemplatesRequest) (*ateapi.ListActorTemplatesResponse, error) {
+	if !f.atespaces[req.GetAtespace()] {
+		return nil, status.Error(codes.PermissionDenied, "no role in the atespace")
+	}
+	first := 0
+	if tok := req.GetOptions().GetPageToken(); tok != "" {
+		var err error
+		if first, err = strconv.Atoi(tok); err != nil {
+			return nil, invalid("page token")
+		}
+	}
+	names := slices.Sorted(maps.Keys(f.templates))
+	resp := &ateapi.ListActorTemplatesResponse{}
+	for i := first; i < len(names) && i < first+2; i++ {
+		resp.ActorTemplates = append(resp.ActorTemplates, f.templates[names[i]])
+	}
+	if first+2 < len(names) {
+		resp.NextPageToken = strconv.Itoa(first + 2)
+	}
+	return resp, nil
 }
 
 func admitTemplate(tmpl *ateapi.ActorTemplate) error {

@@ -110,7 +110,8 @@ of the two must be a whole number that fits a 32-bit integer.
 
 Agent tasks are off by default. `agentTasks.enabled: true` needs `agentRunner.enabled: true` and an
 `agentTasks.shim.image` with a digest (`@sha256:`). Helm refuses the render without them. Helm also
-refuses `agentTasks.enabled: true` in hive mode. These values set the limits and the sandbox:
+refuses `agentTasks.enabled: true` in hive mode. The sandbox needs
+[Agent Substrate](../agents/agent-task-install.md). These values set the limits and the sandbox:
 
 | Value | Default | Meaning |
 |---|---|---|

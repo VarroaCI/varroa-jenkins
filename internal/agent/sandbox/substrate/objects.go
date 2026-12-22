@@ -104,6 +104,22 @@ func envFor(spec v2.Spec, cfg RuntimeConfig) []*ateapi.EnvVar {
 	return out
 }
 
+// templateEnv returns one variable of the run container. It is empty for a name
+// that the container does not have.
+func templateEnv(tmpl *ateapi.ActorTemplate, name string) string {
+	for _, c := range tmpl.GetContainers() {
+		if c.GetName() != containerName {
+			continue
+		}
+		for _, e := range c.GetEnv() {
+			if e.GetName() == name {
+				return e.GetValue()
+			}
+		}
+	}
+	return ""
+}
+
 // workerSelector returns nil for an empty selector, because the API refuses a
 // selector with no label. Nil selects each worker.
 func workerSelector(labels map[string]string) *ateapi.Selector {

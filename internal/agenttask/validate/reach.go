@@ -26,28 +26,65 @@ func ReachHost(host string, o Options) (string, error) {
 		return "", errors.New("a bare * is refused")
 	case strings.Contains(name, "*"):
 		return "", errors.New("a * is allowed only as the first label")
-	case net.ParseIP(name) != nil:
-		return "", errors.New("an address is refused")
-	case len(validation.IsDNS1123Subdomain(name)) > 0:
-		return "", errors.New("the host is not a DNS name")
+	}
+	if err := checkName(name); err != nil {
+		return "", err
+	}
+	switch {
 	case o.DashboardHost != "" && normalized == normalizeHost(o.DashboardHost):
 		return "", errors.New("the dashboard host is refused, because each run already reaches it")
 	// This check is before the administrator list, so no list entry opens it.
-	case wildcardCovers(normalized, normalizeHost(o.DashboardHost)):
+	case WildcardCovers(normalized, normalizeHost(o.DashboardHost)):
 		return "", errors.New("the wildcard covers the dashboard host, and each run already reaches that host")
-	case hostAllowed(normalized, o):
-		return normalized, nil
 	}
-	labels := strings.Split(name, ".")
+	if err := publicOrAllowed(normalized, o); err != nil {
+		return "", err
+	}
+	return normalized, nil
+}
+
+// WorkspaceHost returns the normalized form of the forge host of a workspace, or
+// an error when a run must not reach it. It applies the address rule and the
+// public suffix rule of ReachHost. A repository URL names one host, so it takes
+// no wildcard.
+func WorkspaceHost(host string, o Options) (string, error) {
+	normalized := normalizeHost(host)
+	if err := checkName(normalized); err != nil {
+		return "", err
+	}
+	if err := publicOrAllowed(normalized, o); err != nil {
+		return "", err
+	}
+	return normalized, nil
+}
+
+// checkName refuses an address and a name that is not a DNS name.
+func checkName(name string) error {
+	if net.ParseIP(name) != nil {
+		return errors.New("an address is refused")
+	}
+	if len(validation.IsDNS1123Subdomain(name)) > 0 {
+		return errors.New("the host is not a DNS name")
+	}
+	return nil
+}
+
+// publicOrAllowed refuses a normalized host that has no public suffix, unless
+// the administrator list names it.
+func publicOrAllowed(normalized string, o Options) error {
+	if hostAllowed(normalized, o) {
+		return nil
+	}
+	labels := strings.Split(strings.TrimPrefix(normalized, "*."), ".")
 	if len(labels) < 2 {
-		return "", errors.New("a host with one label is refused")
+		return errors.New("a host with one label is refused")
 	}
 	// The check takes the last label alone. The whole name gives a private
 	// suffix for a host such as bucket.s3.amazonaws.com, which is public.
 	if _, icann := publicsuffix.PublicSuffix(labels[len(labels)-1]); !icann {
-		return "", errors.New("the host has no public suffix, and the administrator does not allow it")
+		return errors.New("the host has no public suffix, and the administrator does not allow it")
 	}
-	return normalized, nil
+	return nil
 }
 
 // normalizeHost returns the lower-case host with no trailing dot.
@@ -55,9 +92,9 @@ func normalizeHost(host string) string {
 	return strings.TrimSuffix(strings.ToLower(host), ".")
 }
 
-// wildcardCovers reports whether pattern is a wildcard that matches host. A
+// WildcardCovers reports whether pattern is a wildcard that matches host. A
 // leading "*." matches exactly one label. Both arguments are normalized.
-func wildcardCovers(pattern, host string) bool {
+func WildcardCovers(pattern, host string) bool {
 	base, wildcard := strings.CutPrefix(pattern, "*.")
 	_, parent, ok := strings.Cut(host, ".")
 	return wildcard && ok && parent == base
@@ -108,7 +145,7 @@ func checkReach(add func(field, format string, args ...any), reach []v1alpha1.Ag
 		if workspaceHost != "" && key == (hostPort{host: workspaceHost, port: defaultPort}) {
 			add(field+".host", "the reach entry %q repeats the forge host of the workspace", r.Host)
 		}
-		if key.port == defaultPort && wildcardCovers(host, workspaceHost) {
+		if key.port == defaultPort && WildcardCovers(host, workspaceHost) {
 			add(field+".host", "the wildcard reach entry %q covers the forge host of the workspace", r.Host)
 		}
 	}

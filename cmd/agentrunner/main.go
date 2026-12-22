@@ -37,6 +37,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/agent/loop"
 	"github.com/varroaci/varroa-jenkins/internal/agent/provider"
 	"github.com/varroaci/varroa-jenkins/internal/agent/provider/factories"
+	"github.com/varroaci/varroa-jenkins/internal/agent/sandbox/sandboxrelay"
 	agentstore "github.com/varroaci/varroa-jenkins/internal/agent/store"
 	"github.com/varroaci/varroa-jenkins/internal/assistantconfig"
 	"github.com/varroaci/varroa-jenkins/internal/bus"
@@ -196,7 +197,8 @@ func run(logger *slog.Logger, busURL, caFile, passFile string, port int) error {
 		Cluster:   cfg.Cluster,
 		Now:       time.Now,
 	}
-	extra, err := startAgentTasks(ctx, dyn, st, logger)
+	sandboxes := &sandboxrelay.Ready{Relay: &sandboxrelay.Relay{Conn: conn}, Cluster: cfg.Cluster}
+	extra, err := startAgentTasks(ctx, dyn, st, sandboxes, logger)
 	if err != nil {
 		return err
 	}

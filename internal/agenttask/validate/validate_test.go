@@ -229,6 +229,11 @@ func TestSpec(t *testing.T) {
 		{"one host on two ports", func(s *v1alpha1.AgentTaskSpec) {
 			s.Reach = []v1alpha1.AgentTaskReach{{Host: "api.example.com"}, {Host: "api.example.com", Port: 8443}}
 		}, nil},
+		{"workspace on an address", workspaceOn("10.0.0.5"), []string{"workspace.repository"}},
+		{"workspace on an IPv6 address", workspaceOn("[fd00::5]"), []string{"workspace.repository"}},
+		{"workspace on one label", workspaceOn("forgejo"), []string{"workspace.repository"}},
+		{"workspace on a wildcard", workspaceOn("*.example.com"), []string{"workspace.repository"}},
+		{"workspace on a Service", workspaceOn("forgejo.forgejo.svc.cluster.local"), []string{"workspace.repository"}},
 		{"forge host of the workspace, no port", func(s *v1alpha1.AgentTaskSpec) {
 			s.Workspace = repo
 			s.Reach = []v1alpha1.AgentTaskReach{{Host: "git.example.com"}}
@@ -270,6 +275,32 @@ func TestSpec(t *testing.T) {
 				t.Errorf("fields = %v, want %v", fields, tc.want)
 			}
 		})
+	}
+}
+
+// workspaceOn returns an edit that sets a workspace on a forge host.
+func workspaceOn(host string) func(*v1alpha1.AgentTaskSpec) {
+	return func(s *v1alpha1.AgentTaskSpec) {
+		s.Workspace = &v1alpha1.AgentTaskWorkspace{Repository: "https://" + host + "/acme/app"}
+	}
+}
+
+// TestWorkspaceHostAllowed proves that the administrator list opens a Service
+// name and no address.
+func TestWorkspaceHostAllowed(t *testing.T) {
+	o := testOptions()
+	o.AllowedInternalHosts = []string{"forgejo.forgejo.svc.cluster.local", "10.0.0.5"}
+	for host, want := range map[string]int{
+		"Forgejo.forgejo.svc.cluster.local.": 0,
+		"gitea.forgejo.svc.cluster.local":    1,
+		"10.0.0.5":                           1,
+		"git.example.com":                    0,
+	} {
+		spec := validSpec()
+		workspaceOn(host)(spec)
+		if got := Spec(spec, o); len(got) != want {
+			t.Errorf("%s: problems = %v, want %d", host, got, want)
+		}
 	}
 }
 

@@ -84,5 +84,5 @@ func credentialFrom(name string, ann map[string]string, data map[string][]byte, 
 	if err := bundle.CheckHostAllowed(ann, host); err != nil {
 		return Credential{}, false
 	}
-	return Credential{ID: id, SecretName: name, Token: forge.NewToken(tok)}, true
+	return Credential{ID: id, SecretName: name, User: string(data["username"]), Token: forge.NewToken(tok)}, true
 }

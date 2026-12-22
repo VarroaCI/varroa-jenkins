@@ -10,7 +10,7 @@ import (
 )
 
 // startAgentRunnerACLServer starts an embedded nats-server with the agentrunner
-// and gateway grants that the chart renders, plus an admin user that creates the
+// and gateway grants that the chart renders with agentTasks.enabled, plus an admin user that creates the
 // activity stream. The grants match charts/varroa/templates/nats-auth-config.yaml.
 func startAgentRunnerACLServer(t *testing.T) *server.Server {
 	t.Helper()
@@ -39,6 +39,10 @@ func startAgentRunnerACLServer(t *testing.T) *server.Server {
 						"operator.*.forge.read",
 						"operator.*.forge.issue",
 						"varroa.recordstore.notes.post",
+						"operator.*.sandbox.status",
+						"operator.*.sandbox.start",
+						"operator.*.sandbox.get",
+						"operator.*.sandbox.stop",
 						"$JS.API.INFO",
 						"$JS.API.STREAM.INFO.varroa_activity",
 						"$JS.API.CONSUMER.CREATE.varroa_activity.>",
@@ -203,5 +207,27 @@ func TestACL_GatewayCannotPublishForgeIssue(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if denied() == nil {
 		t.Fatal("gateway published operator.core.forge.issue")
+	}
+}
+
+// TestACL_Sandbox proves that the agentrunner user publishes each sandbox verb,
+// and that the gateway user, which each mite reaches, publishes none.
+func TestACL_Sandbox(t *testing.T) {
+	srv := startAgentRunnerACLServer(t)
+	for _, verb := range []string{"status", "start", "get", "stop"} {
+		for _, tc := range []struct {
+			user, pass string
+			denied     bool
+		}{{"agentrunner", "ar_pass", false}, {"gateway", "gw_pass", true}} {
+			nc, denied := asyncDenial(t, srv.ClientURL(), tc.user, tc.pass)
+			if err := nc.Publish(OperatorSandboxSubject("core", verb), []byte("{}")); err != nil {
+				t.Fatalf("Publish: %v", err)
+			}
+			nc.Flush()
+			time.Sleep(200 * time.Millisecond)
+			if got := denied() != nil; got != tc.denied {
+				t.Errorf("%s publishes sandbox.%s: denied = %v, want %v", tc.user, verb, got, tc.denied)
+			}
+		}
 	}
 }
