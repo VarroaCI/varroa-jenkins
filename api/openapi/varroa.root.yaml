@@ -69,6 +69,8 @@ tags:
     description: External agent (runner) registration for a pipelines tenant.
   - name: TenantAgents
     description: The Tenant agent of a pipelines tenant, its sessions, capabilities, and unattended grants.
+  - name: AgentTasks
+    description: The agent tasks of a pipelines tenant and their runs.
   - name: identity
     description: Identity settings and built-in roles (admin).
   - name: controllers
@@ -426,6 +428,14 @@ paths:
     $ref: './paths/tenantagents.yaml#/~1api~1v1~1agents'
   /api/v1/agents/{namespace}/{name}/unattended:
     $ref: './paths/tenantagents.yaml#/~1api~1v1~1agents~1{namespace}~1{name}~1unattended'
+  /api/v1/pipelines/{tenant}/tasks:
+    $ref: './paths/agenttasks.yaml#/~1api~1v1~1pipelines~1{tenant}~1tasks'
+  /api/v1/pipelines/{tenant}/tasks/{task}:
+    $ref: './paths/agenttasks.yaml#/~1api~1v1~1pipelines~1{tenant}~1tasks~1{task}'
+  /api/v1/pipelines/{tenant}/tasks/{task}/runs:
+    $ref: './paths/agenttasks.yaml#/~1api~1v1~1pipelines~1{tenant}~1tasks~1{task}~1runs'
+  /api/v1/agents/tasks:
+    $ref: './paths/agenttasks.yaml#/~1api~1v1~1agents~1tasks'
   /api/v1/cells/usage:
     $ref: './paths/cells.yaml#/~1api~1v1~1cells~1usage'
   /api/v1/cells/{namespace}/{name}/usage:

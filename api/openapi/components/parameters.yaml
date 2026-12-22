@@ -135,3 +135,19 @@ artifactPath:
   required: true
   schema:
     type: string
+
+agentTask:
+  name: task
+  in: path
+  required: true
+  description: AgentTask name.
+  schema:
+    type: string
+
+agentTaskNamespace:
+  name: namespace
+  in: query
+  required: false
+  description: A namespace of the Tenant. It selects one task when two namespaces hold the name.
+  schema:
+    type: string

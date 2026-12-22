@@ -59,6 +59,19 @@ func ownedTenantAgentBinding() *VarroaRoleBinding {
 	}
 }
 
+func ownedAgentTaskBinding() *VarroaRoleBinding {
+	return &VarroaRoleBinding{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: AgentTaskBindingName("ns-a", "review"),
+			Labels: map[string]string{
+				LabelAgentTask:          "true",
+				LabelAgentTaskNamespace: "ns-a",
+				LabelAgentTaskName:      "review",
+			},
+		},
+	}
+}
+
 func ownedBroodScheduleBinding() *VarroaRoleBinding {
 	return &VarroaRoleBinding{
 		ObjectMeta: metav1.ObjectMeta{
@@ -120,6 +133,12 @@ func TestVarroaRoleBindingOwner(t *testing.T) {
 		},
 	}
 
+	renamedTask := ownedAgentTaskBinding()
+	renamedTask.Name = "copy-of-task"
+
+	agentNameWithTaskLabels := ownedAgentTaskBinding()
+	agentNameWithTaskLabels.Name = TenantAgentBindingName("ns-a", "review")
+
 	cases := []struct {
 		name string
 		b    *VarroaRoleBinding
@@ -128,6 +147,9 @@ func TestVarroaRoleBindingOwner(t *testing.T) {
 	}{
 		{"owned TenantAgent", ownedTenantAgentBinding(), BindingOwner{BindingOwnerTenantAgent, "ns-a", "agent-a"}, true},
 		{"owned BroodSchedule", ownedBroodScheduleBinding(), BindingOwner{BindingOwnerBroodSchedule, "ns-a", "nightly"}, true},
+		{"owned AgentTask", ownedAgentTaskBinding(), BindingOwner{BindingOwnerAgentTask, "ns-a", "review"}, true},
+		{"renamed copy with AgentTask labels", renamedTask, BindingOwner{}, false},
+		{"TenantAgent name with AgentTask labels", agentNameWithTaskLabels, BindingOwner{}, false},
 		{"renamed copy with TenantAgent labels", renamed, BindingOwner{}, false},
 		{"renamed copy with BroodSchedule annotations", renamedBS, BindingOwner{}, false},
 		{"derived name without labels", noLabels, BindingOwner{}, false},

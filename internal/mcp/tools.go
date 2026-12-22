@@ -138,6 +138,9 @@ func registerAllTools(mcpServer *server.MCPServer, deps *api.Dependencies) {
 	registerCellTools(mcpServer, deps)
 	registerTenantAgentTools(mcpServer, deps)
 	registerForgeTools(mcpServer, deps)
+	if deps.AgentTasks {
+		registerAgentTaskTools(mcpServer, deps)
+	}
 }
 
 func requireClaims(ctx context.Context) (*auth.Claims, error) {

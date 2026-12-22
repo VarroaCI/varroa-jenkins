@@ -43,6 +43,8 @@ import (
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/agent/loop"
+	taskaccept "github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
+	taskcache "github.com/varroaci/varroa-jenkins/internal/agenttask/cache"
 	"github.com/varroaci/varroa-jenkins/internal/api"
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/api/sse"
@@ -839,6 +841,16 @@ func main() {
 	apiDeps.TenantResolver = api.NewTenantTenantResolver(apiDeps.Store, apiDeps.Brood, apiDeps.Authorizer,
 		api.WithMemberPlacements(placements))
 	apiDeps.JenkinsTokenSigner = tokenSigner
+	if apiDeps.AgentTasks {
+		maxPerTenant, err := taskaccept.MaxPerTenantFromEnv()
+		if err != nil {
+			logger.Error("agent tasks", "error", err)
+			os.Exit(1)
+		}
+		agentTasks := taskcache.New(dynamicClient, maxPerTenant, logger)
+		go agentTasks.Run(ctx)
+		apiDeps.AgentTaskSource = agentTasks
+	}
 
 	// One MCP server serves the HTTP endpoint and the assistant's in-process host.
 	mcpSrv := mcp.NewServer(apiDeps)

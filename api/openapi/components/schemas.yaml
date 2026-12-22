@@ -8418,6 +8418,206 @@ TenantAgentError:
       enum: [tenant_agent_session, not_accepted, disabled, manual_not_enabled, nothing_to_grant]
   additionalProperties: false
 
+AgentTaskSpec:
+  type: object
+  description: The desired state of one AgentTask.
+  required: [tenantRef, image, command, outputs]
+  properties:
+    tenantRef:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+    enabled: {type: boolean, description: Absent means enabled.}
+    image: {type: string, description: The container image of a run. It names a digest.}
+    command:
+      type: array
+      items: {type: string}
+    env:
+      type: array
+      items:
+        type: object
+        required: [name]
+        properties:
+          name: {type: string}
+          value: {type: string}
+    goal: {type: string}
+    model: {type: string}
+    dataSharing:
+      type: string
+      enum: [none, metadata, logs]
+    triggers:
+      type: array
+      items:
+        type: object
+        required: [type]
+        properties:
+          type: {type: string, enum: [manual, cron, webhook, forge, platform]}
+          schedule: {type: string}
+          timeZone: {type: string}
+          events:
+            type: array
+            items: {type: string}
+          repository: {type: string}
+          debounce: {type: string, description: "A Go duration, such as 10m."}
+    workspace:
+      type: object
+      required: [repository]
+      properties:
+        repository: {type: string}
+        ref: {type: string}
+    reach:
+      type: array
+      items:
+        type: object
+        required: [host]
+        properties:
+          host: {type: string}
+          port: {type: integer, format: int32}
+          scheme: {type: string, enum: [https, http]}
+          passthrough: {type: boolean}
+          env: {type: string}
+          allowForks: {type: boolean}
+          credential:
+            type: object
+            description: The Secret key and the header that carries it. It never holds the value.
+            required: [secretRef]
+            properties:
+              secretRef:
+                type: object
+                required: [name, key]
+                properties:
+                  name: {type: string}
+                  key: {type: string}
+              header: {type: string}
+              prefix: {type: string}
+    outputs:
+      type: object
+      properties:
+        notes: {type: boolean}
+        issues:
+          type: object
+          required: [repo, forge]
+          properties:
+            repo: {type: string}
+            forge: {type: string}
+            labels:
+              type: array
+              items: {type: string}
+        webhook: {type: boolean}
+        review: {type: boolean}
+        pullRequest:
+          type: object
+          properties:
+            base: {type: string}
+    limits:
+      type: object
+      properties:
+        timeout: {type: string, description: "A Go duration, such as 30m0s."}
+        cpu: {type: string}
+        memory: {type: string}
+        concurrency: {type: integer, format: int32}
+        runsPerDay: {type: integer, format: int32}
+        concurrencyPolicy: {type: string, enum: [Skip, Replace]}
+    unattended:
+      type: array
+      items: {type: string, enum: [pull_request, run_pipeline, restart_run, scan_multibranch]}
+
+AgentTaskStatus:
+  type: object
+  description: The status that the agent runner writes.
+  properties:
+    conditions:
+      type: array
+      items:
+        $ref: '#/Condition'
+    lastRun:
+      type: object
+      required: [id, trigger, state, at]
+      properties:
+        id: {type: string}
+        trigger: {type: string}
+        state: {type: string}
+        at: {type: string, format: date-time}
+    nextFire: {type: string, format: date-time, description: The next fire time of the cron triggers.}
+    boundTenant:
+      type: object
+      required: [name, uid]
+      properties:
+        name: {type: string}
+        uid: {type: string}
+    observedGeneration: {type: integer, format: int64}
+
+AgentTask:
+  type: object
+  required: [namespace, name, tenant, principal, spec, status, specHash, acceptance, unattended]
+  properties:
+    namespace: {type: string}
+    name: {type: string}
+    tenant: {type: string}
+    principal: {type: string, description: The subject that a run acts as.}
+    spec:
+      $ref: '#/AgentTaskSpec'
+    status:
+      $ref: '#/AgentTaskStatus'
+    specHash: {type: string, description: The hash that a grant of unattended writes names. It covers the task fields and the present Tenant object.}
+    acceptance:
+      type: object
+      description: The acceptance of the task now. The reason is empty for an accepted task.
+      required: [accepted, reason, message]
+      properties:
+        accepted: {type: boolean}
+        reason: {type: string, enum: ["", TenantDeleted, NamespaceNotOwned, NameConflict, OverLimit]}
+        message: {type: string}
+    unattended:
+      type: object
+      description: The requested unattended writes and the ones that have effect.
+      required: [requested, granted, reason]
+      properties:
+        requested:
+          type: array
+          items: {type: string}
+        granted:
+          type: array
+          items: {type: string}
+        reason: {type: string, enum: [NotRequested, NotGranted, SpecChanged, PartiallyGranted, Granted]}
+
+AgentTaskList:
+  type: object
+  required: [items]
+  properties:
+    items:
+      type: array
+      items:
+        $ref: '#/AgentTask'
+
+AgentTaskRun:
+  type: object
+  description: One run of an agent task. A skipped start is a run in the state skipped.
+  required: [id, trigger, state, skipReason, errorCode, exitCode, startedAt, reportedAt, endedAt]
+  properties:
+    id: {type: string}
+    trigger: {type: string}
+    state:
+      type: string
+      enum: [running, waiting_approval, completed, failed, cancelled, skipped, expired]
+    skipReason: {type: string, nullable: true}
+    errorCode: {type: string, nullable: true, description: The code of the last error event of the run.}
+    exitCode: {type: integer, nullable: true, description: The exit code of the command.}
+    startedAt: {type: string, format: date-time}
+    reportedAt: {type: string, format: date-time, nullable: true, description: The time of the last report of the sandbox.}
+    endedAt: {type: string, format: date-time, nullable: true}
+
+AgentTaskRunList:
+  type: object
+  required: [items, nextCursor]
+  properties:
+    items:
+      type: array
+      items:
+        $ref: '#/AgentTaskRun'
+    nextCursor: {type: string}
+
 TenantAgentPaused:
   type: object
   required: [reason, message]

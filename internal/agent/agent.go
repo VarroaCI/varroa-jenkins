@@ -397,6 +397,10 @@ type Settings struct {
 	// Only the global scope carries it.
 	TenantAgentUnattended map[string]UnattendedGrant
 
+	// AgentTaskUnattended maps an AgentTask's namespace/name to its grant.
+	// Only the global scope carries it.
+	AgentTaskUnattended map[string]TaskGrant
+
 	UpdatedAt time.Time
 	UpdatedBy string
 }
@@ -409,6 +413,17 @@ type UnattendedGrant struct {
 	Tools     []string  `json:"tools"`
 	GrantedBy string    `json:"granted_by"`
 	GrantedAt time.Time `json:"granted_at"`
+}
+
+// TaskGrant names the unattended values that one AgentTask may use. UID pins the
+// grant to one object, and Hash pins it to the spec that an administrator
+// reviewed.
+type TaskGrant struct {
+	Tools []string  `json:"tools"`
+	UID   string    `json:"uid"`
+	Hash  string    `json:"hash"`
+	By    string    `json:"by"`
+	At    time.Time `json:"at"`
 }
 
 // NewID returns a new UUIDv7 for a session, approval, or ticket.

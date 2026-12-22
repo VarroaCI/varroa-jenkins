@@ -2,6 +2,7 @@ package status
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -24,14 +25,22 @@ const (
 // RunElected runs the ticker while this replica holds the status Lease. A
 // replica that is not the leader writes nothing. A replica that loses the Lease
 // campaigns for it again. changed carries a signal for each cache change; a nil
-// channel disables the change trigger. RunElected returns when ctx ends.
-func RunElected(ctx context.Context, kube kubernetes.Interface, ns, id string, t *Ticker, changed <-chan struct{}) error {
+// channel disables the change trigger. Each extra function runs in its own
+// goroutine beside the ticker, under the same Lease. It must return after its
+// context ends, because the replica campaigns again only after each one
+// returns. RunElected returns when ctx ends.
+func RunElected(ctx context.Context, kube kubernetes.Interface, ns, id string, t *Ticker, changed <-chan struct{}, extra ...func(ctx context.Context)) error {
 	lock := &resourcelock.LeaseLock{
 		LeaseMeta:  metav1.ObjectMeta{Name: LeaseName, Namespace: ns},
 		Client:     kube.CoordinationV1(),
 		LockConfig: resourcelock.ResourceLockConfig{Identity: id},
 	}
 	return election.Run(ctx, lock, LeaseName, func(lead context.Context) {
+		var wg sync.WaitGroup
+		defer wg.Wait()
+		for _, fn := range extra {
+			wg.Go(func() { fn(lead) })
+		}
 		runPasses(lead, t, changed)
 	})
 }

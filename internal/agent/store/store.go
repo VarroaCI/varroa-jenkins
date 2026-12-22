@@ -237,6 +237,9 @@ type Store interface {
 	EndSession(ctx context.Context, id uuid.UUID, in EndInput) ([]agent.Event, error)
 	AppendEvent(ctx context.Context, id uuid.UUID, g Guard, events ...agent.EventInput) ([]agent.Event, error)
 	Events(ctx context.Context, id uuid.UUID, after, limit int) ([]agent.Event, error)
+	// ErrorCodes returns the code of the last error event of each session. A
+	// session with no error event has no entry.
+	ErrorCodes(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]agent.ErrorCode, error)
 	CreateApprovals(ctx context.Context, sessionID uuid.UUID, owner string, approvals []agent.Approval, events []agent.EventInput) ([]agent.Approval, []agent.Event, error)
 	ResolveApproval(ctx context.Context, id uuid.UUID, r Resolution) (ResolveResult, error)
 	ListApprovals(ctx context.Context, q ApprovalQuery) (ApprovalPage, error)
@@ -252,6 +255,9 @@ type Store interface {
 	// PutTenantAgentUnattended sets one TenantAgent's unattended grant, or removes it
 	// when grant is nil. It writes the global scope only.
 	PutTenantAgentUnattended(ctx context.Context, key string, grant *agent.UnattendedGrant, by string) error
+	// PutAgentTaskUnattended sets one AgentTask's unattended grant, or removes it
+	// when grant is nil. It writes the global scope only.
+	PutAgentTaskUnattended(ctx context.Context, key string, grant *agent.TaskGrant, by string) error
 }
 
 // SweptSession names one session that a sweep ended, and the sequence number

@@ -64,6 +64,8 @@ func runContract(t *testing.T, f factory) {
 		{"ListApprovalsSessionsSince", testListApprovalsSessionsSince},
 		{"AgentTaskRow", testAgentTaskRow},
 		{"AgentTaskSkipReasons", testAgentTaskSkipReasons},
+		{"PutAgentTaskUnattended", testPutAgentTaskUnattended},
+		{"ErrorCodes", testErrorCodes},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

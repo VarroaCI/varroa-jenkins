@@ -90,6 +90,35 @@ for component in operator bff agentrunner; do
 done
 
 echo ""
+echo "=== rule values ==="
+# env prints the value of one environment variable of a rendered Deployment.
+env() { grep -A1 "name: $2\$" <<< "$1" | sed -n 's/^ *value: //p'; }
+VALUES=(
+  --set agentTasks.maxTasksPerTenant=7 --set agentTasks.maxTimeout=90m
+  --set-string agentTasks.limits.cpu=3 --set agentTasks.limits.memory=8Gi
+  --set 'agentTasks.reach.allowedInternalHosts={models.svc,db.svc}'
+)
+for component in operator bff agentrunner; do
+  out=$(helm template "$ROOT" "${COMMON[@]}" "${ENABLED[@]}" -s "templates/$component/deployment.yaml")
+  equals "$component gets the default task limit" "$(env "$out" VARROA_AGENT_TASKS_MAX_PER_TENANT)" '"20"'
+  equals "$component gets the default timeout" "$(env "$out" VARROA_AGENT_TASKS_MAX_TIMEOUT)" '"4h"'
+  equals "$component gets the default CPU maximum" "$(env "$out" VARROA_AGENT_TASKS_MAX_CPU)" '"2"'
+  equals "$component gets the default memory maximum" "$(env "$out" VARROA_AGENT_TASKS_MAX_MEMORY)" '"4Gi"'
+  equals "$component gets no internal host by default" "$(env "$out" VARROA_AGENT_TASKS_ALLOWED_INTERNAL_HOSTS)" '""'
+  equals "$component gets one dashboard URL" "$(env "$out" VARROA_DASHBOARD_URL)" '"https://varroa.example.test"'
+  out=$(helm template "$ROOT" "${COMMON[@]}" "${ENABLED[@]}" "${VALUES[@]}" -s "templates/$component/deployment.yaml")
+  equals "$component gets the set task limit" "$(env "$out" VARROA_AGENT_TASKS_MAX_PER_TENANT)" '"7"'
+  equals "$component gets the set timeout" "$(env "$out" VARROA_AGENT_TASKS_MAX_TIMEOUT)" '"90m"'
+  equals "$component gets the set CPU maximum" "$(env "$out" VARROA_AGENT_TASKS_MAX_CPU)" '"3"'
+  equals "$component gets the set memory maximum" "$(env "$out" VARROA_AGENT_TASKS_MAX_MEMORY)" '"8Gi"'
+  equals "$component gets the set internal hosts" "$(env "$out" VARROA_AGENT_TASKS_ALLOWED_INTERNAL_HOSTS)" '"models.svc,db.svc"'
+done
+for component in operator agentrunner; do
+  out=$(helm template "$ROOT" "${COMMON[@]}" "${RUNNER[@]}" -s "templates/$component/deployment.yaml")
+  equals "$component gets no dashboard URL with the feature off" "$(env "$out" VARROA_DASHBOARD_URL)" ""
+done
+
+echo ""
 echo "=== RBAC ==="
 READ='["get", "list", "watch"]'
 WRITE='["get", "list", "watch", "create", "update", "patch", "delete"]'

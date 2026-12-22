@@ -86,6 +86,8 @@ type settingsJSON struct {
 	DataSharing       string            `json:"data_sharing"`
 	// TenantAgentUnattended holds the unattended grants, keyed namespace/name.
 	TenantAgentUnattended map[string]agent.UnattendedGrant `json:"tenant_agent_unattended"`
+	// AgentTaskUnattended holds the grants of agent tasks, keyed namespace/name.
+	AgentTaskUnattended map[string]agent.TaskGrant `json:"agent_task_unattended"`
 }
 
 // decodeSettingsJSON reads the settings column into st. A user scope takes
@@ -106,6 +108,7 @@ func decodeSettingsJSON(raw []byte, scope string, st *agent.Settings) error {
 	st.Model = w.Model
 	st.DataSharing = agent.DataLogs
 	st.TenantAgentUnattended = w.TenantAgentUnattended
+	st.AgentTaskUnattended = w.AgentTaskUnattended
 	if w.Enabled != nil {
 		st.Enabled = *w.Enabled
 	}

@@ -1670,6 +1670,201 @@ func (e UserListEntryPurpose) Valid() bool {
 	}
 }
 
+// Defines values for ComponentsSchemasAgentTaskAcceptanceReason.
+const (
+	ComponentsSchemasAgentTaskAcceptanceReasonEmpty             ComponentsSchemasAgentTaskAcceptanceReason = ""
+	ComponentsSchemasAgentTaskAcceptanceReasonNameConflict      ComponentsSchemasAgentTaskAcceptanceReason = "NameConflict"
+	ComponentsSchemasAgentTaskAcceptanceReasonNamespaceNotOwned ComponentsSchemasAgentTaskAcceptanceReason = "NamespaceNotOwned"
+	ComponentsSchemasAgentTaskAcceptanceReasonOverLimit         ComponentsSchemasAgentTaskAcceptanceReason = "OverLimit"
+	ComponentsSchemasAgentTaskAcceptanceReasonTenantDeleted     ComponentsSchemasAgentTaskAcceptanceReason = "TenantDeleted"
+)
+
+// Valid indicates whether the value is a known member of the ComponentsSchemasAgentTaskAcceptanceReason enum.
+func (e ComponentsSchemasAgentTaskAcceptanceReason) Valid() bool {
+	switch e {
+	case ComponentsSchemasAgentTaskAcceptanceReasonEmpty:
+		return true
+	case ComponentsSchemasAgentTaskAcceptanceReasonNameConflict:
+		return true
+	case ComponentsSchemasAgentTaskAcceptanceReasonNamespaceNotOwned:
+		return true
+	case ComponentsSchemasAgentTaskAcceptanceReasonOverLimit:
+		return true
+	case ComponentsSchemasAgentTaskAcceptanceReasonTenantDeleted:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ComponentsSchemasAgentTaskUnattendedReason.
+const (
+	Granted          ComponentsSchemasAgentTaskUnattendedReason = "Granted"
+	NotGranted       ComponentsSchemasAgentTaskUnattendedReason = "NotGranted"
+	NotRequested     ComponentsSchemasAgentTaskUnattendedReason = "NotRequested"
+	PartiallyGranted ComponentsSchemasAgentTaskUnattendedReason = "PartiallyGranted"
+	SpecChanged      ComponentsSchemasAgentTaskUnattendedReason = "SpecChanged"
+)
+
+// Valid indicates whether the value is a known member of the ComponentsSchemasAgentTaskUnattendedReason enum.
+func (e ComponentsSchemasAgentTaskUnattendedReason) Valid() bool {
+	switch e {
+	case Granted:
+		return true
+	case NotGranted:
+		return true
+	case NotRequested:
+		return true
+	case PartiallyGranted:
+		return true
+	case SpecChanged:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ComponentsSchemasAgentTaskRunState.
+const (
+	ComponentsSchemasAgentTaskRunStateCancelled       ComponentsSchemasAgentTaskRunState = "cancelled"
+	ComponentsSchemasAgentTaskRunStateCompleted       ComponentsSchemasAgentTaskRunState = "completed"
+	ComponentsSchemasAgentTaskRunStateExpired         ComponentsSchemasAgentTaskRunState = "expired"
+	ComponentsSchemasAgentTaskRunStateFailed          ComponentsSchemasAgentTaskRunState = "failed"
+	ComponentsSchemasAgentTaskRunStateRunning         ComponentsSchemasAgentTaskRunState = "running"
+	ComponentsSchemasAgentTaskRunStateSkipped         ComponentsSchemasAgentTaskRunState = "skipped"
+	ComponentsSchemasAgentTaskRunStateWaitingApproval ComponentsSchemasAgentTaskRunState = "waiting_approval"
+)
+
+// Valid indicates whether the value is a known member of the ComponentsSchemasAgentTaskRunState enum.
+func (e ComponentsSchemasAgentTaskRunState) Valid() bool {
+	switch e {
+	case ComponentsSchemasAgentTaskRunStateCancelled:
+		return true
+	case ComponentsSchemasAgentTaskRunStateCompleted:
+		return true
+	case ComponentsSchemasAgentTaskRunStateExpired:
+		return true
+	case ComponentsSchemasAgentTaskRunStateFailed:
+		return true
+	case ComponentsSchemasAgentTaskRunStateRunning:
+		return true
+	case ComponentsSchemasAgentTaskRunStateSkipped:
+		return true
+	case ComponentsSchemasAgentTaskRunStateWaitingApproval:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ComponentsSchemasAgentTaskSpecDataSharing.
+const (
+	ComponentsSchemasAgentTaskSpecDataSharingLogs     ComponentsSchemasAgentTaskSpecDataSharing = "logs"
+	ComponentsSchemasAgentTaskSpecDataSharingMetadata ComponentsSchemasAgentTaskSpecDataSharing = "metadata"
+	ComponentsSchemasAgentTaskSpecDataSharingNone     ComponentsSchemasAgentTaskSpecDataSharing = "none"
+)
+
+// Valid indicates whether the value is a known member of the ComponentsSchemasAgentTaskSpecDataSharing enum.
+func (e ComponentsSchemasAgentTaskSpecDataSharing) Valid() bool {
+	switch e {
+	case ComponentsSchemasAgentTaskSpecDataSharingLogs:
+		return true
+	case ComponentsSchemasAgentTaskSpecDataSharingMetadata:
+		return true
+	case ComponentsSchemasAgentTaskSpecDataSharingNone:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ComponentsSchemasAgentTaskSpecLimitsConcurrencyPolicy.
+const (
+	ComponentsSchemasAgentTaskSpecLimitsConcurrencyPolicyReplace ComponentsSchemasAgentTaskSpecLimitsConcurrencyPolicy = "Replace"
+	ComponentsSchemasAgentTaskSpecLimitsConcurrencyPolicySkip    ComponentsSchemasAgentTaskSpecLimitsConcurrencyPolicy = "Skip"
+)
+
+// Valid indicates whether the value is a known member of the ComponentsSchemasAgentTaskSpecLimitsConcurrencyPolicy enum.
+func (e ComponentsSchemasAgentTaskSpecLimitsConcurrencyPolicy) Valid() bool {
+	switch e {
+	case ComponentsSchemasAgentTaskSpecLimitsConcurrencyPolicyReplace:
+		return true
+	case ComponentsSchemasAgentTaskSpecLimitsConcurrencyPolicySkip:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ComponentsSchemasAgentTaskSpecReachScheme.
+const (
+	Http  ComponentsSchemasAgentTaskSpecReachScheme = "http"
+	Https ComponentsSchemasAgentTaskSpecReachScheme = "https"
+)
+
+// Valid indicates whether the value is a known member of the ComponentsSchemasAgentTaskSpecReachScheme enum.
+func (e ComponentsSchemasAgentTaskSpecReachScheme) Valid() bool {
+	switch e {
+	case Http:
+		return true
+	case Https:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ComponentsSchemasAgentTaskSpecTriggersType.
+const (
+	ComponentsSchemasAgentTaskSpecTriggersTypeCron     ComponentsSchemasAgentTaskSpecTriggersType = "cron"
+	ComponentsSchemasAgentTaskSpecTriggersTypeForge    ComponentsSchemasAgentTaskSpecTriggersType = "forge"
+	ComponentsSchemasAgentTaskSpecTriggersTypeManual   ComponentsSchemasAgentTaskSpecTriggersType = "manual"
+	ComponentsSchemasAgentTaskSpecTriggersTypePlatform ComponentsSchemasAgentTaskSpecTriggersType = "platform"
+	ComponentsSchemasAgentTaskSpecTriggersTypeWebhook  ComponentsSchemasAgentTaskSpecTriggersType = "webhook"
+)
+
+// Valid indicates whether the value is a known member of the ComponentsSchemasAgentTaskSpecTriggersType enum.
+func (e ComponentsSchemasAgentTaskSpecTriggersType) Valid() bool {
+	switch e {
+	case ComponentsSchemasAgentTaskSpecTriggersTypeCron:
+		return true
+	case ComponentsSchemasAgentTaskSpecTriggersTypeForge:
+		return true
+	case ComponentsSchemasAgentTaskSpecTriggersTypeManual:
+		return true
+	case ComponentsSchemasAgentTaskSpecTriggersTypePlatform:
+		return true
+	case ComponentsSchemasAgentTaskSpecTriggersTypeWebhook:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ComponentsSchemasAgentTaskSpecUnattended.
+const (
+	ComponentsSchemasAgentTaskSpecUnattendedPullRequest     ComponentsSchemasAgentTaskSpecUnattended = "pull_request"
+	ComponentsSchemasAgentTaskSpecUnattendedRestartRun      ComponentsSchemasAgentTaskSpecUnattended = "restart_run"
+	ComponentsSchemasAgentTaskSpecUnattendedRunPipeline     ComponentsSchemasAgentTaskSpecUnattended = "run_pipeline"
+	ComponentsSchemasAgentTaskSpecUnattendedScanMultibranch ComponentsSchemasAgentTaskSpecUnattended = "scan_multibranch"
+)
+
+// Valid indicates whether the value is a known member of the ComponentsSchemasAgentTaskSpecUnattended enum.
+func (e ComponentsSchemasAgentTaskSpecUnattended) Valid() bool {
+	switch e {
+	case ComponentsSchemasAgentTaskSpecUnattendedPullRequest:
+		return true
+	case ComponentsSchemasAgentTaskSpecUnattendedRestartRun:
+		return true
+	case ComponentsSchemasAgentTaskSpecUnattendedRunPipeline:
+		return true
+	case ComponentsSchemasAgentTaskSpecUnattendedScanMultibranch:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ComponentsSchemasAssistantConfigProviderAuth.
 const (
 	ComponentsSchemasAssistantConfigProviderAuthApiKey ComponentsSchemasAssistantConfigProviderAuth = "apiKey"
@@ -5988,6 +6183,187 @@ type WarningItem struct {
 // ComponentsSchemasAPICapabilitySet Resource-to-verb-to-allowed capability map.
 type ComponentsSchemasAPICapabilitySet map[string]map[string]bool
 
+// ComponentsSchemasAgentTask defines model for components_schemas_AgentTask.
+type ComponentsSchemasAgentTask struct {
+	// Acceptance The acceptance of the task now. The reason is empty for an accepted task.
+	Acceptance struct {
+		Accepted bool                                       `json:"accepted"`
+		Message  string                                     `json:"message"`
+		Reason   ComponentsSchemasAgentTaskAcceptanceReason `json:"reason"`
+	} `json:"acceptance"`
+	Name      string `json:"name"`
+	Namespace string `json:"namespace"`
+
+	// Principal The subject that a run acts as.
+	Principal string `json:"principal"`
+
+	// Spec The desired state of one AgentTask.
+	Spec ComponentsSchemasAgentTaskSpec `json:"spec"`
+
+	// SpecHash The hash that a grant of unattended writes names. It covers the task fields and the present Tenant object.
+	SpecHash string `json:"specHash"`
+
+	// Status The status that the agent runner writes.
+	Status ComponentsSchemasAgentTaskStatus `json:"status"`
+	Tenant string                           `json:"tenant"`
+
+	// Unattended The requested unattended writes and the ones that have effect.
+	Unattended struct {
+		Granted   []string                                   `json:"granted"`
+		Reason    ComponentsSchemasAgentTaskUnattendedReason `json:"reason"`
+		Requested []string                                   `json:"requested"`
+	} `json:"unattended"`
+}
+
+// ComponentsSchemasAgentTaskAcceptanceReason defines model for ComponentsSchemasAgentTask.Acceptance.Reason.
+type ComponentsSchemasAgentTaskAcceptanceReason string
+
+// ComponentsSchemasAgentTaskUnattendedReason defines model for ComponentsSchemasAgentTask.Unattended.Reason.
+type ComponentsSchemasAgentTaskUnattendedReason string
+
+// ComponentsSchemasAgentTaskList defines model for components_schemas_AgentTaskList.
+type ComponentsSchemasAgentTaskList struct {
+	Items []ComponentsSchemasAgentTask `json:"items"`
+}
+
+// ComponentsSchemasAgentTaskRun One run of an agent task. A skipped start is a run in the state skipped.
+type ComponentsSchemasAgentTaskRun struct {
+	EndedAt *time.Time `json:"endedAt"`
+
+	// ErrorCode The code of the last error event of the run.
+	ErrorCode *string `json:"errorCode"`
+
+	// ExitCode The exit code of the command.
+	ExitCode *int   `json:"exitCode"`
+	Id       string `json:"id"`
+
+	// ReportedAt The time of the last report of the sandbox.
+	ReportedAt *time.Time                         `json:"reportedAt"`
+	SkipReason *string                            `json:"skipReason"`
+	StartedAt  time.Time                          `json:"startedAt"`
+	State      ComponentsSchemasAgentTaskRunState `json:"state"`
+	Trigger    string                             `json:"trigger"`
+}
+
+// ComponentsSchemasAgentTaskRunState defines model for ComponentsSchemasAgentTaskRun.State.
+type ComponentsSchemasAgentTaskRunState string
+
+// ComponentsSchemasAgentTaskRunList defines model for components_schemas_AgentTaskRunList.
+type ComponentsSchemasAgentTaskRunList struct {
+	Items      []ComponentsSchemasAgentTaskRun `json:"items"`
+	NextCursor string                          `json:"nextCursor"`
+}
+
+// ComponentsSchemasAgentTaskSpec The desired state of one AgentTask.
+type ComponentsSchemasAgentTaskSpec struct {
+	Command     []string                                   `json:"command"`
+	DataSharing *ComponentsSchemasAgentTaskSpecDataSharing `json:"dataSharing,omitempty"`
+
+	// Enabled Absent means enabled.
+	Enabled *bool `json:"enabled,omitempty"`
+	Env     *[]struct {
+		Name  string  `json:"name"`
+		Value *string `json:"value,omitempty"`
+	} `json:"env,omitempty"`
+	Goal *string `json:"goal,omitempty"`
+
+	// Image The container image of a run. It names a digest.
+	Image  string `json:"image"`
+	Limits *struct {
+		Concurrency       *int32                                                 `json:"concurrency,omitempty"`
+		ConcurrencyPolicy *ComponentsSchemasAgentTaskSpecLimitsConcurrencyPolicy `json:"concurrencyPolicy,omitempty"`
+		Cpu               *string                                                `json:"cpu,omitempty"`
+		Memory            *string                                                `json:"memory,omitempty"`
+		RunsPerDay        *int32                                                 `json:"runsPerDay,omitempty"`
+
+		// Timeout A Go duration, such as 30m0s.
+		Timeout *string `json:"timeout,omitempty"`
+	} `json:"limits,omitempty"`
+	Model   *string `json:"model,omitempty"`
+	Outputs struct {
+		Issues *struct {
+			Forge  string    `json:"forge"`
+			Labels *[]string `json:"labels,omitempty"`
+			Repo   string    `json:"repo"`
+		} `json:"issues,omitempty"`
+		Notes       *bool `json:"notes,omitempty"`
+		PullRequest *struct {
+			Base *string `json:"base,omitempty"`
+		} `json:"pullRequest,omitempty"`
+		Review  *bool `json:"review,omitempty"`
+		Webhook *bool `json:"webhook,omitempty"`
+	} `json:"outputs"`
+	Reach *[]struct {
+		AllowForks *bool `json:"allowForks,omitempty"`
+
+		// Credential The Secret key and the header that carries it. It never holds the value.
+		Credential *struct {
+			Header    *string `json:"header,omitempty"`
+			Prefix    *string `json:"prefix,omitempty"`
+			SecretRef struct {
+				Key  string `json:"key"`
+				Name string `json:"name"`
+			} `json:"secretRef"`
+		} `json:"credential,omitempty"`
+		Env         *string                                    `json:"env,omitempty"`
+		Host        string                                     `json:"host"`
+		Passthrough *bool                                      `json:"passthrough,omitempty"`
+		Port        *int32                                     `json:"port,omitempty"`
+		Scheme      *ComponentsSchemasAgentTaskSpecReachScheme `json:"scheme,omitempty"`
+	} `json:"reach,omitempty"`
+	TenantRef struct {
+		Name string `json:"name"`
+	} `json:"tenantRef"`
+	Triggers *[]struct {
+		// Debounce A Go duration, such as 10m.
+		Debounce   *string                                    `json:"debounce,omitempty"`
+		Events     *[]string                                  `json:"events,omitempty"`
+		Repository *string                                    `json:"repository,omitempty"`
+		Schedule   *string                                    `json:"schedule,omitempty"`
+		TimeZone   *string                                    `json:"timeZone,omitempty"`
+		Type       ComponentsSchemasAgentTaskSpecTriggersType `json:"type"`
+	} `json:"triggers,omitempty"`
+	Unattended *[]ComponentsSchemasAgentTaskSpecUnattended `json:"unattended,omitempty"`
+	Workspace  *struct {
+		Ref        *string `json:"ref,omitempty"`
+		Repository string  `json:"repository"`
+	} `json:"workspace,omitempty"`
+}
+
+// ComponentsSchemasAgentTaskSpecDataSharing defines model for ComponentsSchemasAgentTaskSpec.DataSharing.
+type ComponentsSchemasAgentTaskSpecDataSharing string
+
+// ComponentsSchemasAgentTaskSpecLimitsConcurrencyPolicy defines model for ComponentsSchemasAgentTaskSpec.Limits.ConcurrencyPolicy.
+type ComponentsSchemasAgentTaskSpecLimitsConcurrencyPolicy string
+
+// ComponentsSchemasAgentTaskSpecReachScheme defines model for ComponentsSchemasAgentTaskSpec.Reach.Scheme.
+type ComponentsSchemasAgentTaskSpecReachScheme string
+
+// ComponentsSchemasAgentTaskSpecTriggersType defines model for ComponentsSchemasAgentTaskSpec.Triggers.Type.
+type ComponentsSchemasAgentTaskSpecTriggersType string
+
+// ComponentsSchemasAgentTaskSpecUnattended defines model for ComponentsSchemasAgentTaskSpec.Unattended.
+type ComponentsSchemasAgentTaskSpecUnattended string
+
+// ComponentsSchemasAgentTaskStatus The status that the agent runner writes.
+type ComponentsSchemasAgentTaskStatus struct {
+	BoundTenant *struct {
+		Name string `json:"name"`
+		Uid  string `json:"uid"`
+	} `json:"boundTenant,omitempty"`
+	Conditions *[]ComponentsSchemasCondition `json:"conditions,omitempty"`
+	LastRun    *struct {
+		At      time.Time `json:"at"`
+		Id      string    `json:"id"`
+		State   string    `json:"state"`
+		Trigger string    `json:"trigger"`
+	} `json:"lastRun,omitempty"`
+
+	// NextFire The next fire time of the cron triggers.
+	NextFire           *time.Time `json:"nextFire,omitempty"`
+	ObservedGeneration *int64     `json:"observedGeneration,omitempty"`
+}
+
 // ComponentsSchemasAssistantConfig The AssistantConfig object (cluster-scoped singleton named varroa-assistant). The stored object carries metadata.resourceVersion.
 type ComponentsSchemasAssistantConfig struct {
 	ApiVersion *string `json:"apiVersion,omitempty"`
@@ -8840,6 +9216,12 @@ type Cluster = string
 // ClusterQuery defines model for clusterQuery.
 type ClusterQuery = string
 
+// ComponentsParametersAgentTask defines model for components_parameters_agentTask.
+type ComponentsParametersAgentTask = string
+
+// ComponentsParametersAgentTaskNamespace defines model for components_parameters_agentTaskNamespace.
+type ComponentsParametersAgentTaskNamespace = string
+
 // ComponentsParametersArtifactPath defines model for components_parameters_artifactPath.
 type ComponentsParametersArtifactPath = string
 
@@ -9290,6 +9672,26 @@ type ListRunsParams struct {
 // ListJobTestCaseHistoryParams defines parameters for ListJobTestCaseHistory.
 type ListJobTestCaseHistoryParams struct {
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListAgentTasksParams defines parameters for ListAgentTasks.
+type ListAgentTasksParams struct {
+	// Namespace A namespace of the Tenant. It selects one task when two namespaces hold the name.
+	Namespace *ComponentsParametersAgentTaskNamespace `form:"namespace,omitempty" json:"namespace,omitempty"`
+}
+
+// GetAgentTaskParams defines parameters for GetAgentTask.
+type GetAgentTaskParams struct {
+	// Namespace A namespace of the Tenant. It selects one task when two namespaces hold the name.
+	Namespace *ComponentsParametersAgentTaskNamespace `form:"namespace,omitempty" json:"namespace,omitempty"`
+}
+
+// ListAgentTaskRunsParams defines parameters for ListAgentTaskRuns.
+type ListAgentTaskRunsParams struct {
+	// Namespace A namespace of the Tenant. It selects one task when two namespaces hold the name.
+	Namespace *ComponentsParametersAgentTaskNamespace `form:"namespace,omitempty" json:"namespace,omitempty"`
+	Cursor    *string                                 `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit     *int                                    `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
 // ListRunnersParams defines parameters for ListRunners.
@@ -10238,6 +10640,13 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /api/v1/agents (the `ListAgents` operationId).
 	ListAgents(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListAllAgentTasks Lists each agent task of each Tenant with its grant state.
+	//
+	// The cluster-wide view for the review of unattended writes. It needs agentsessions:read. Answers 404 when the feature agentTasks is off.
+	//
+	// Corresponds with GET /api/v1/agents/tasks (the `ListAllAgentTasks` operationId).
+	ListAllAgentTasks(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// PutAgentUnattendedWithBody Grants or revokes the unattended writes of one TenantAgent.
 	//
@@ -11747,6 +12156,27 @@ type ClientInterface interface {
 	// Corresponds with GET /api/v1/pipelines/{tenant}/stream (the `StreamTenantRuns` operationId).
 	StreamTenantRuns(ctx context.Context, tenant ComponentsParametersTenant, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListAgentTasks Lists the agent tasks of a pipelines tenant.
+	//
+	// Answers each AgentTask of the Tenant in a namespace of the Tenant, in the order of namespace and name. A task that is not accepted is in the list with its reason. Answers 404 when the feature agentTasks is off, or when the caller may not read the Tenant.
+	//
+	// Corresponds with GET /api/v1/pipelines/{tenant}/tasks (the `ListAgentTasks` operationId).
+	ListAgentTasks(ctx context.Context, tenant ComponentsParametersTenant, params *ListAgentTasksParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetAgentTask Returns one agent task of a pipelines tenant.
+	//
+	// Answers one AgentTask, accepted or not. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.
+	//
+	// Corresponds with GET /api/v1/pipelines/{tenant}/tasks/{task} (the `GetAgentTask` operationId).
+	GetAgentTask(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *GetAgentTaskParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListAgentTaskRuns Lists the runs of an agent task, newest first.
+	//
+	// Pages the runs of one task. A skipped start is a run with a skipReason. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.
+	//
+	// Corresponds with GET /api/v1/pipelines/{tenant}/tasks/{task}/runs (the `ListAgentTaskRuns` operationId).
+	ListAgentTaskRuns(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *ListAgentTaskRunsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListVarroaRoleBindings Lists VarroaRoleBindings.
 	//
 	// Corresponds with GET /api/v1/rolebindings (the `ListVarroaRoleBindings` operationId).
@@ -12290,6 +12720,23 @@ func (c *Client) ListActivity(ctx context.Context, params *ListActivityParams, r
 // Corresponds with GET /api/v1/agents (the `ListAgents` operationId).
 func (c *Client) ListAgents(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListAgentsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListAllAgentTasks Lists each agent task of each Tenant with its grant state.
+//
+// The cluster-wide view for the review of unattended writes. It needs agentsessions:read. Answers 404 when the feature agentTasks is off.
+//
+// Corresponds with GET /api/v1/agents/tasks (the `ListAllAgentTasks` operationId).
+func (c *Client) ListAllAgentTasks(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListAllAgentTasksRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -15920,6 +16367,57 @@ func (c *Client) StreamTenantRuns(ctx context.Context, tenant ComponentsParamete
 	return c.Client.Do(req)
 }
 
+// ListAgentTasks Lists the agent tasks of a pipelines tenant.
+//
+// Answers each AgentTask of the Tenant in a namespace of the Tenant, in the order of namespace and name. A task that is not accepted is in the list with its reason. Answers 404 when the feature agentTasks is off, or when the caller may not read the Tenant.
+//
+// Corresponds with GET /api/v1/pipelines/{tenant}/tasks (the `ListAgentTasks` operationId).
+func (c *Client) ListAgentTasks(ctx context.Context, tenant ComponentsParametersTenant, params *ListAgentTasksParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListAgentTasksRequest(c.Server, tenant, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetAgentTask Returns one agent task of a pipelines tenant.
+//
+// Answers one AgentTask, accepted or not. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.
+//
+// Corresponds with GET /api/v1/pipelines/{tenant}/tasks/{task} (the `GetAgentTask` operationId).
+func (c *Client) GetAgentTask(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *GetAgentTaskParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetAgentTaskRequest(c.Server, tenant, task, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListAgentTaskRuns Lists the runs of an agent task, newest first.
+//
+// Pages the runs of one task. A skipped start is a run with a skipReason. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.
+//
+// Corresponds with GET /api/v1/pipelines/{tenant}/tasks/{task}/runs (the `ListAgentTaskRuns` operationId).
+func (c *Client) ListAgentTaskRuns(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *ListAgentTaskRunsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListAgentTaskRunsRequest(c.Server, tenant, task, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListVarroaRoleBindings Lists VarroaRoleBindings.
 //
 // Corresponds with GET /api/v1/rolebindings (the `ListVarroaRoleBindings` operationId).
@@ -17418,6 +17916,33 @@ func NewListAgentsRequest(server string) (*http.Request, error) {
 	}
 
 	operationPath := "/api/v1/agents"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListAllAgentTasksRequest constructs an http.Request for the ListAllAgentTasks method
+func NewListAllAgentTasksRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/v1/agents/tasks"
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -25145,6 +25670,227 @@ func NewStreamTenantRunsRequest(server string, tenant ComponentsParametersTenant
 	return req, nil
 }
 
+// NewListAgentTasksRequest constructs an http.Request for the ListAgentTasks method
+func NewListAgentTasksRequest(server string, tenant ComponentsParametersTenant, params *ListAgentTasksParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "tenant", tenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/v1/pipelines/" + pathParam0 + "/tasks"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Namespace != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "namespace", *params.Namespace, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetAgentTaskRequest constructs an http.Request for the GetAgentTask method
+func NewGetAgentTaskRequest(server string, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *GetAgentTaskParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "tenant", tenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "task", task, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/v1/pipelines/" + pathParam0 + "/tasks/" + pathParam1
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Namespace != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "namespace", *params.Namespace, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListAgentTaskRunsRequest constructs an http.Request for the ListAgentTaskRuns method
+func NewListAgentTaskRunsRequest(server string, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *ListAgentTaskRunsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "tenant", tenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "task", task, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/v1/pipelines/" + pathParam0 + "/tasks/" + pathParam1 + "/runs"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Namespace != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "namespace", *params.Namespace, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewListVarroaRoleBindingsRequest constructs an http.Request for the ListVarroaRoleBindings method
 func NewListVarroaRoleBindingsRequest(server string) (*http.Request, error) {
 	var err error
@@ -27589,6 +28335,15 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /api/v1/agents (the `ListAgents` operationId).
 	ListAgentsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListAgentsResponse, error)
 
+	// ListAllAgentTasksWithResponse Lists each agent task of each Tenant with its grant state.
+	//
+	// The cluster-wide view for the review of unattended writes. It needs agentsessions:read. Answers 404 when the feature agentTasks is off.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /api/v1/agents/tasks (the `ListAllAgentTasks` operationId).
+	ListAllAgentTasksWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListAllAgentTasksResponse, error)
+
 	// PutAgentUnattendedWithBodyWithResponse Grants or revokes the unattended writes of one TenantAgent.
 	//
 	// A true grant copies the object's current unattendedWrites, pinned to its UID. A later spec edit does not extend the grant. It needs tenantagents:unattended.
@@ -29307,6 +30062,33 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /api/v1/pipelines/{tenant}/stream (the `StreamTenantRuns` operationId).
 	StreamTenantRunsWithResponse(ctx context.Context, tenant ComponentsParametersTenant, reqEditors ...RequestEditorFn) (*StreamTenantRunsResponse, error)
 
+	// ListAgentTasksWithResponse Lists the agent tasks of a pipelines tenant.
+	//
+	// Answers each AgentTask of the Tenant in a namespace of the Tenant, in the order of namespace and name. A task that is not accepted is in the list with its reason. Answers 404 when the feature agentTasks is off, or when the caller may not read the Tenant.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /api/v1/pipelines/{tenant}/tasks (the `ListAgentTasks` operationId).
+	ListAgentTasksWithResponse(ctx context.Context, tenant ComponentsParametersTenant, params *ListAgentTasksParams, reqEditors ...RequestEditorFn) (*ListAgentTasksResponse, error)
+
+	// GetAgentTaskWithResponse Returns one agent task of a pipelines tenant.
+	//
+	// Answers one AgentTask, accepted or not. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /api/v1/pipelines/{tenant}/tasks/{task} (the `GetAgentTask` operationId).
+	GetAgentTaskWithResponse(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *GetAgentTaskParams, reqEditors ...RequestEditorFn) (*GetAgentTaskResponse, error)
+
+	// ListAgentTaskRunsWithResponse Lists the runs of an agent task, newest first.
+	//
+	// Pages the runs of one task. A skipped start is a run with a skipReason. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /api/v1/pipelines/{tenant}/tasks/{task}/runs (the `ListAgentTaskRuns` operationId).
+	ListAgentTaskRunsWithResponse(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *ListAgentTaskRunsParams, reqEditors ...RequestEditorFn) (*ListAgentTaskRunsResponse, error)
+
 	// ListVarroaRoleBindingsWithResponse Lists VarroaRoleBindings.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -30028,6 +30810,82 @@ func (r ListAgentsResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListAgentsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListAllAgentTasksResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ComponentsSchemasAgentTaskList
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Internal
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ComponentsResponsesServiceUnavailable
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListAllAgentTasksResponse) GetJSON200() *ComponentsSchemasAgentTaskList {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListAllAgentTasksResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListAllAgentTasksResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListAllAgentTasksResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r ListAllAgentTasksResponse) GetJSON500() *Internal {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r ListAllAgentTasksResponse) GetJSON503() *ComponentsResponsesServiceUnavailable {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r ListAllAgentTasksResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListAllAgentTasksResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListAllAgentTasksResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListAllAgentTasksResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -40941,6 +41799,234 @@ func (r StreamTenantRunsResponse) ContentType() string {
 	return ""
 }
 
+type ListAgentTasksResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ComponentsSchemasAgentTaskList
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Internal
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ComponentsResponsesServiceUnavailable
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListAgentTasksResponse) GetJSON200() *ComponentsSchemasAgentTaskList {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListAgentTasksResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListAgentTasksResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r ListAgentTasksResponse) GetJSON500() *Internal {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r ListAgentTasksResponse) GetJSON503() *ComponentsResponsesServiceUnavailable {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r ListAgentTasksResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListAgentTasksResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListAgentTasksResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListAgentTasksResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetAgentTaskResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ComponentsSchemasAgentTask
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Internal
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ComponentsResponsesServiceUnavailable
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetAgentTaskResponse) GetJSON200() *ComponentsSchemasAgentTask {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetAgentTaskResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetAgentTaskResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r GetAgentTaskResponse) GetJSON409() *Conflict {
+	return r.JSON409
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r GetAgentTaskResponse) GetJSON500() *Internal {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetAgentTaskResponse) GetJSON503() *ComponentsResponsesServiceUnavailable {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r GetAgentTaskResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetAgentTaskResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetAgentTaskResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetAgentTaskResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListAgentTaskRunsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ComponentsSchemasAgentTaskRunList
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Internal
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ComponentsResponsesServiceUnavailable
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListAgentTaskRunsResponse) GetJSON200() *ComponentsSchemasAgentTaskRunList {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListAgentTaskRunsResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListAgentTaskRunsResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListAgentTaskRunsResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r ListAgentTaskRunsResponse) GetJSON409() *Conflict {
+	return r.JSON409
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r ListAgentTaskRunsResponse) GetJSON500() *Internal {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r ListAgentTaskRunsResponse) GetJSON503() *ComponentsResponsesServiceUnavailable {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r ListAgentTaskRunsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListAgentTaskRunsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListAgentTaskRunsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListAgentTaskRunsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListVarroaRoleBindingsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -44993,6 +46079,21 @@ func (c *ClientWithResponses) ListAgentsWithResponse(ctx context.Context, reqEdi
 	return ParseListAgentsResponse(rsp)
 }
 
+// ListAllAgentTasksWithResponse Lists each agent task of each Tenant with its grant state.
+//
+// The cluster-wide view for the review of unattended writes. It needs agentsessions:read. Answers 404 when the feature agentTasks is off.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /api/v1/agents/tasks (the `ListAllAgentTasks` operationId).
+func (c *ClientWithResponses) ListAllAgentTasksWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListAllAgentTasksResponse, error) {
+	rsp, err := c.ListAllAgentTasks(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListAllAgentTasksResponse(rsp)
+}
+
 // PutAgentUnattendedWithBodyWithResponse Grants or revokes the unattended writes of one TenantAgent.
 //
 // A true grant copies the object's current unattendedWrites, pinned to its UID. A later spec edit does not extend the grant. It needs tenantagents:unattended.
@@ -47979,6 +49080,51 @@ func (c *ClientWithResponses) StreamTenantRunsWithResponse(ctx context.Context, 
 	return ParseStreamTenantRunsResponse(rsp)
 }
 
+// ListAgentTasksWithResponse Lists the agent tasks of a pipelines tenant.
+//
+// Answers each AgentTask of the Tenant in a namespace of the Tenant, in the order of namespace and name. A task that is not accepted is in the list with its reason. Answers 404 when the feature agentTasks is off, or when the caller may not read the Tenant.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /api/v1/pipelines/{tenant}/tasks (the `ListAgentTasks` operationId).
+func (c *ClientWithResponses) ListAgentTasksWithResponse(ctx context.Context, tenant ComponentsParametersTenant, params *ListAgentTasksParams, reqEditors ...RequestEditorFn) (*ListAgentTasksResponse, error) {
+	rsp, err := c.ListAgentTasks(ctx, tenant, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListAgentTasksResponse(rsp)
+}
+
+// GetAgentTaskWithResponse Returns one agent task of a pipelines tenant.
+//
+// Answers one AgentTask, accepted or not. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /api/v1/pipelines/{tenant}/tasks/{task} (the `GetAgentTask` operationId).
+func (c *ClientWithResponses) GetAgentTaskWithResponse(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *GetAgentTaskParams, reqEditors ...RequestEditorFn) (*GetAgentTaskResponse, error) {
+	rsp, err := c.GetAgentTask(ctx, tenant, task, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetAgentTaskResponse(rsp)
+}
+
+// ListAgentTaskRunsWithResponse Lists the runs of an agent task, newest first.
+//
+// Pages the runs of one task. A skipped start is a run with a skipReason. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /api/v1/pipelines/{tenant}/tasks/{task}/runs (the `ListAgentTaskRuns` operationId).
+func (c *ClientWithResponses) ListAgentTaskRunsWithResponse(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *ListAgentTaskRunsParams, reqEditors ...RequestEditorFn) (*ListAgentTaskRunsResponse, error) {
+	rsp, err := c.ListAgentTaskRuns(ctx, tenant, task, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListAgentTaskRunsResponse(rsp)
+}
+
 // ListVarroaRoleBindingsWithResponse Lists VarroaRoleBindings.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -49125,6 +50271,67 @@ func ParseListAgentsResponse(rsp *http.Response) (*ListAgentsResponse, error) {
 			return nil, err
 		}
 		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListAllAgentTasksResponse parses an HTTP response from a ListAllAgentTasksWithResponse call
+func ParseListAllAgentTasksResponse(rsp *http.Response) (*ListAllAgentTasksResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListAllAgentTasksResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ComponentsSchemasAgentTaskList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Internal
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 
@@ -57621,6 +58828,189 @@ func ParseStreamTenantRunsResponse(rsp *http.Response) (*StreamTenantRunsRespons
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListAgentTasksResponse parses an HTTP response from a ListAgentTasksWithResponse call
+func ParseListAgentTasksResponse(rsp *http.Response) (*ListAgentTasksResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListAgentTasksResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ComponentsSchemasAgentTaskList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Internal
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetAgentTaskResponse parses an HTTP response from a GetAgentTaskWithResponse call
+func ParseGetAgentTaskResponse(rsp *http.Response) (*GetAgentTaskResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetAgentTaskResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ComponentsSchemasAgentTask
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Internal
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListAgentTaskRunsResponse parses an HTTP response from a ListAgentTaskRunsWithResponse call
+func ParseListAgentTaskRunsResponse(rsp *http.Response) (*ListAgentTaskRunsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListAgentTaskRunsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ComponentsSchemasAgentTaskRunList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Internal
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest ComponentsResponsesServiceUnavailable

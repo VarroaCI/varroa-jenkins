@@ -82,27 +82,29 @@ func parseToolResult(t *testing.T, raw json.RawMessage) toolResult {
 }
 
 func TestToolsListReturnsAllTools(t *testing.T) {
-	deps := newTestDeps()
-	handler := NewHandler(deps)
-
-	resp := mcpRequest(t, handler, "tools/list", nil, nil)
-	if resp.Error != nil {
-		t.Fatalf("tools/list returned error: %s", resp.Error)
+	list := func(agentTasks bool) map[string]bool {
+		deps := newTestDeps()
+		deps.AgentTasks = agentTasks
+		resp := mcpRequest(t, NewHandler(deps), "tools/list", nil, nil)
+		if resp.Error != nil {
+			t.Fatalf("tools/list returned error: %s", resp.Error)
+		}
+		var wrapper struct {
+			Tools []struct {
+				Name string `json:"name"`
+			} `json:"tools"`
+		}
+		json.Unmarshal(resp.Result, &wrapper)
+		names := map[string]bool{}
+		for _, tool := range wrapper.Tools {
+			names[tool.Name] = true
+		}
+		return names
 	}
 
-	var wrapper struct {
-		Tools []struct {
-			Name string `json:"name"`
-		} `json:"tools"`
-	}
-	json.Unmarshal(resp.Result, &wrapper)
-
-	if len(wrapper.Tools) < 50 {
-		t.Fatalf("expected at least 50 tools, got %d", len(wrapper.Tools))
-	}
-	names := map[string]bool{}
-	for _, tool := range wrapper.Tools {
-		names[tool.Name] = true
+	names := list(false)
+	if len(names) < 50 {
+		t.Fatalf("expected at least 50 tools, got %d", len(names))
 	}
 	expected := []string{
 		"list_controllers", "get_controller", "create_controller",
@@ -123,6 +125,17 @@ func TestToolsListReturnsAllTools(t *testing.T) {
 		if !names[name] {
 			t.Errorf("expected tool %q not found", name)
 		}
+	}
+
+	// Each tool of the agent tasks feature is absent while the feature is off.
+	withTasks := list(true)
+	for _, name := range []string{"list_agent_tasks", "get_agent_task"} {
+		if names[name] || !withTasks[name] {
+			t.Errorf("%s: listed with the feature off = %v, on = %v; want only on", name, names[name], withTasks[name])
+		}
+	}
+	if len(withTasks) != len(names)+2 {
+		t.Errorf("the feature adds %d tools, want 2", len(withTasks)-len(names))
 	}
 }
 

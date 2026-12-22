@@ -162,6 +162,9 @@ type Dependencies struct {
 	// VARROA_AGENT_TASKS. Each route of the feature registers only when it is
 	// true. GET /features answers it in both states.
 	AgentTasks bool
+	// AgentTaskSource is the cached view of the AgentTask and Tenant objects.
+	// A route of the feature answers 503 when it is nil or has not synced.
+	AgentTaskSource AgentTaskSource
 
 	// RecordStoreRunRetention is the store-wide runs window, from
 	// VARROA_RETENTION_RUNS. It caps every tenant and job window. Zero

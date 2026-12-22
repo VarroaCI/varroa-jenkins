@@ -2,8 +2,12 @@ package store
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/varroaci/varroa-jenkins/internal/agent"
 )
@@ -117,5 +121,89 @@ func testAgentTaskSkipReasons(t *testing.T, f factory) {
 		if got.SkipReason != reason || got.ReportedAt != nil || got.ExitCode != nil {
 			t.Errorf("row = %+v, want the skip reason %s and no report fields", got, reason)
 		}
+	}
+}
+
+// testPutAgentTaskUnattended proves that a task grant is stored whole under its
+// key, that a write of another key or another kind of grant keeps it, and that a
+// nil grant removes only its own key.
+func testPutAgentTaskUnattended(t *testing.T, f factory) {
+	clock := newTestClock()
+	s := f(t, Options{Now: clock.Now})
+	ctx := context.Background()
+	settings := func() agent.Settings {
+		t.Helper()
+		st, err := s.GetSettings(ctx, agent.ScopeGlobal)
+		if err != nil {
+			t.Fatalf("GetSettings: %v", err)
+		}
+		return st
+	}
+
+	at := clock.Now().UTC().Truncate(time.Second)
+	fix := agent.TaskGrant{Tools: []string{"pull_request", "run_pipeline"}, UID: "uid-1", Hash: "h1", By: "admin", At: at}
+	if err := s.PutAgentTaskUnattended(ctx, "ns/fix", &fix, "admin"); err != nil {
+		t.Fatalf("put fix: %v", err)
+	}
+	if err := s.PutAgentTaskUnattended(ctx, "ns/review", &agent.TaskGrant{UID: "uid-2", Hash: "h2"}, "admin"); err != nil {
+		t.Fatalf("put review: %v", err)
+	}
+	if err := s.PutTenantAgentUnattended(ctx, "ns/fix", &agent.UnattendedGrant{UID: "uid-3"}, "admin"); err != nil {
+		t.Fatalf("put tenant agent: %v", err)
+	}
+	st := settings()
+	got := st.AgentTaskUnattended["ns/fix"]
+	if got.UID != fix.UID || got.Hash != fix.Hash || got.By != fix.By || !got.At.Equal(fix.At) || !slices.Equal(got.Tools, fix.Tools) {
+		t.Errorf("fix grant = %+v, want %+v", got, fix)
+	}
+	if st.TenantAgentUnattended["ns/fix"].UID != "uid-3" {
+		t.Errorf("tenant agent grants = %+v", st.TenantAgentUnattended)
+	}
+
+	if err := s.PutAgentTaskUnattended(ctx, "ns/fix", nil, "admin"); err != nil {
+		t.Fatalf("revoke fix: %v", err)
+	}
+	st = settings()
+	if _, ok := st.AgentTaskUnattended["ns/fix"]; ok {
+		t.Error("the fix grant survived the revoke")
+	}
+	if st.AgentTaskUnattended["ns/review"].Hash != "h2" || st.TenantAgentUnattended["ns/fix"].UID != "uid-3" {
+		t.Errorf("the revoke removed another grant: %+v", st)
+	}
+}
+
+// testErrorCodes reads the last error code of each session of a list.
+func testErrorCodes(t *testing.T, f factory) {
+	clock := newTestClock()
+	s := f(t, Options{Now: clock.Now})
+	ctx := context.Background()
+	failure := func(code agent.ErrorCode) agent.EventInput {
+		e, err := agent.NewEvent(agent.EventError, agent.ErrorPayload{Code: code, Message: "m"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	run := func(events ...agent.EventInput) uuid.UUID {
+		sess, _, err := s.CreateSession(ctx, newTaskRun(agent.StateRunning, testOwner), events)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sess.ID
+	}
+	twice := run(failure(agent.CodeStartFailed), agent.EventInput{Type: agent.EventTaskStatus}, failure(agent.CodeExitNonzero))
+	once := run(failure(agent.CodeDeadline))
+	clean := run(agent.EventInput{Type: agent.EventTaskStatus})
+	run(failure(agent.CodeSandboxLost))
+
+	got, err := s.ErrorCodes(ctx, []uuid.UUID{twice, once, clean})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (map[uuid.UUID]agent.ErrorCode{twice: agent.CodeExitNonzero, once: agent.CodeDeadline}); !maps.Equal(got, want) {
+		t.Errorf("codes = %v, want %v", got, want)
+	}
+	if got, err = s.ErrorCodes(ctx, nil); err != nil || len(got) != 0 {
+		t.Errorf("no ids: codes = %v, error = %v", got, err)
 	}
 }

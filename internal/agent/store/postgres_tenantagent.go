@@ -133,6 +133,19 @@ func (p *Postgres) SetInstructionsSHA(ctx context.Context, id uuid.UUID, owner, 
 // scope, keyed namespace/name. A nil grant removes the entry. Only the key
 // named here changes; the other settings keys stay as they are.
 func (p *Postgres) PutTenantAgentUnattended(ctx context.Context, key string, grant *agent.UnattendedGrant, by string) error {
+	return putGrant(ctx, p, "tenant_agent_unattended", key, grant, by)
+}
+
+// PutAgentTaskUnattended sets one AgentTask's unattended grant on the global
+// scope, keyed namespace/name. A nil grant removes the entry.
+func (p *Postgres) PutAgentTaskUnattended(ctx context.Context, key string, grant *agent.TaskGrant, by string) error {
+	return putGrant(ctx, p, "agent_task_unattended", key, grant, by)
+}
+
+// putGrant writes one entry of the grant map that settingsKey names. A nil
+// grant removes the entry. One statement changes the entry, so two writers of
+// different entries keep both.
+func putGrant[T any](ctx context.Context, p *Postgres, settingsKey, key string, grant *T, by string) error {
 	if err := p.requireSchema(ctx); err != nil {
 		return err
 	}
@@ -142,9 +155,9 @@ func (p *Postgres) PutTenantAgentUnattended(ctx context.Context, key string, gra
 	if grant == nil {
 		tag, err = p.pool.Exec(ctx, `
 			UPDATE varroa.agent_settings
-			SET settings = settings #- ARRAY['tenant_agent_unattended', $1::text],
-			    updated_at = $2, updated_by = $3
-			WHERE scope = 'global'`, key, now, by)
+			SET settings = settings #- ARRAY[$1::text, $2::text],
+			    updated_at = $3, updated_by = $4
+			WHERE scope = 'global'`, settingsKey, key, now, by)
 	} else {
 		entry, merr := json.Marshal(grant)
 		if merr != nil {
@@ -152,13 +165,13 @@ func (p *Postgres) PutTenantAgentUnattended(ctx context.Context, key string, gra
 		}
 		tag, err = p.pool.Exec(ctx, `
 			UPDATE varroa.agent_settings
-			SET settings = jsonb_set(COALESCE(settings, '{}'::jsonb), '{tenant_agent_unattended}',
-			      COALESCE(settings->'tenant_agent_unattended', '{}'::jsonb) || jsonb_build_object($1::text, $2::jsonb)),
-			    updated_at = $3, updated_by = $4
-			WHERE scope = 'global'`, key, string(entry), now, by)
+			SET settings = jsonb_set(COALESCE(settings, '{}'::jsonb), ARRAY[$1::text],
+			      COALESCE(settings->$1::text, '{}'::jsonb) || jsonb_build_object($2::text, $3::jsonb)),
+			    updated_at = $4, updated_by = $5
+			WHERE scope = 'global'`, settingsKey, key, string(entry), now, by)
 	}
 	if err != nil {
-		return fmt.Errorf("put tenant agent grant: %w", err)
+		return fmt.Errorf("put grant %s: %w", settingsKey, err)
 	}
 	if tag.RowsAffected() != 1 {
 		return fmt.Errorf("%w: global settings row missing", ErrNotFound)

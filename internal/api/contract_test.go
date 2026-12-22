@@ -274,6 +274,11 @@ var routeManifest = []route{
 	{Method: "POST", Path: "/api/v1/pipelines/{tenant}/agent/run"},
 	{Method: "GET", Path: "/api/v1/agents"},
 	{Method: "PUT", Path: "/api/v1/agents/{namespace}/{name}/unattended"},
+	// Agent task routes (api/openapi/paths/agenttasks.yaml).
+	{Method: "GET", Path: "/api/v1/pipelines/{tenant}/tasks"},
+	{Method: "GET", Path: "/api/v1/pipelines/{tenant}/tasks/{task}"},
+	{Method: "GET", Path: "/api/v1/pipelines/{tenant}/tasks/{task}/runs"},
+	{Method: "GET", Path: "/api/v1/agents/tasks"},
 	{Method: "GET", Path: "/api/v1/cells/usage"},
 	{Method: "GET", Path: "/api/v1/cells/{namespace}/{name}/usage"},
 	{Method: "GET", Path: "/api/v1/cells/{namespace}/{name}/grants"},
@@ -597,6 +602,7 @@ func newContractServer(t *testing.T) (*httptest.Server, *openapi3.T) {
 		Logger:            slog.Default(),
 		Brood:             newFakeBrood(client),
 		BroodOps:          &stubBroodOps{},
+		AgentTasks:        true,
 		BroodSchedules:    &stubBroodSchedules{listResp: []bus.BroodScheduleResponse{{Namespace: "test-ns", Name: "test-sched"}}},
 		ConfigBrood:       &stubConfigBrood{client: client},
 		IdentityConfig: IdentityConfig{
