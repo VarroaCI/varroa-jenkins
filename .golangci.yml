@@ -53,6 +53,7 @@ linters:
       - \.cache/
       - \.claude/
       - internal/mite/proto/mitev1/
+      - internal/agent/sandbox/substrate/ateapi/
 issues:
   max-issues-per-linter: 0
   max-same-issues: 0
@@ -72,3 +73,4 @@ formatters:
       - examples$
       - \.cache/
       - internal/mite/proto/mitev1/
+      - internal/agent/sandbox/substrate/ateapi/

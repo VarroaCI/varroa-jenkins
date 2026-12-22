@@ -54,7 +54,7 @@ func skipDir(name string) bool {
 func skipFile(path string) bool {
 	base := filepath.Base(path)
 	switch {
-	case strings.HasSuffix(base, "_gen.go"):
+	case strings.HasSuffix(base, "_gen.go"), strings.HasSuffix(base, ".pb.go"):
 		return true
 	case strings.HasPrefix(base, "zz_generated."):
 		return true
