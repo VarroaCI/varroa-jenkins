@@ -343,9 +343,9 @@ child seeds only after branch indexing creates it; the operator retries until th
 | Reason | Status | Meaning | Action |
 |---|---|---|---|
 | `TenantRehydrated` | True | Every selected seed reached the cell. | None. |
-| `RehydrationPending` | False | A bundle is outstanding, or a job is deferred. Only deferred jobs and jobs with no number seed wait. Above 256 such jobs for a tenant, or past a cell-wide size limit, the largest tenants wait whole. | Wait; the operator resends after a result or a timeout. |
+| `RehydrationPending` | False | A bundle is outstanding, or a job is deferred. Only deferred jobs and jobs with no number seed wait. Above 256 jobs of either kind for a tenant, or past a cell-wide size limit, the largest tenants wait whole. | Wait; the operator resends after a result or a timeout. |
 | `RehydrationTruncated` | False | Seeds exceed one bundle. Only jobs with no build number wait. Above 256 such jobs, the whole tenant waits. | Wait; number-only bundles cover every job before full records resume. |
-| `RehydrationFailed` | False | The mite rejected the bundle, could not reload a job, or `rehydrateDeadline` passed. Past the deadline, the deferred jobs build with no seeded history. | Read the message. A bundle that never applied needs a fresh generation: move the tenant or roll the cell. See `BranchScanFailed`. |
+| `RehydrationFailed` | False | The mite rejected the bundle, could not reload a job, or `rehydrateDeadline` passed. Past the deadline, the deferred jobs build with no seeded history. A bundle that never applied holds every build of the tenant on that cell. | Read the message. The operator sends such a bundle again, and the builds start when it applies. If the hold stays, run `varroactl restart controller <namespace>/<cell>`. See `BranchScanFailed`. |
 
 A build can still wait on the claim reason `NOT_READY` while `Rehydrated` is `True`; the
 claimer retries. The operator applies a rehydration result and announces the seed within

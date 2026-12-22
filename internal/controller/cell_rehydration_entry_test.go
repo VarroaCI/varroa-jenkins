@@ -283,30 +283,20 @@ func TestCarryAppliedSeed(t *testing.T) {
 	}
 }
 
-// TestExpiredEntry_ReleasesOnlyAfterAnApply pins the give-up: the deferred
-// jobs are released only when the bundle applied earlier on this
-// generation and instance.
-func TestExpiredEntry_ReleasesOnlyAfterAnApply(t *testing.T) {
+// TestExpiredEntry_ReleasesTheDeferredJobs pins the released give-up: the
+// deferred jobs build, and the message names them.
+func TestExpiredEntry_ReleasesTheDeferredJobs(t *testing.T) {
 	st := rehydrationTenantState{
 		tenant:    &v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: "t"}},
 		placement: rehydrationPlacement{Generation: 1, CellInstance: "uid-1"},
 	}
 	st.existing = &v1alpha1.CellRehydrationEntry{Tenant: "t", Generation: 1, CellInstance: "uid-1", Applied: true, Deferred: []string{"t/x"}}
-	released := expiredEntry(st, "uid-1", rehydrationTestNow)
+	released := expiredEntry(st, rehydrationTestNow)
 	if !released.Applied || !slices.Equal(released.Deferred, []string{"t/x"}) || released.Error == "" || !released.DeadlineExceeded {
 		t.Fatalf("released give-up: want applied, deferred kept in the message, error set, give-up flag set; got %+v", released)
 	}
 	if got := seedAnswerOf(&released); got.instance != "uid-1" || len(got.pending) != 0 {
 		t.Fatalf("released give-up answers (%q, %v), want (uid-1, none)", got.instance, got.pending)
-	}
-
-	st.existing = &v1alpha1.CellRehydrationEntry{Tenant: "t", Generation: 1, CellInstance: "uid-1", Deferred: []string{"t/x"}}
-	held := expiredEntry(st, "uid-1", rehydrationTestNow)
-	if held.Applied || !held.DeadlineExceeded {
-		t.Fatalf("never-applied give-up must keep the tenant held and set the give-up flag, got %+v", held)
-	}
-	if got := seedAnswerOf(&held); got.instance != "" {
-		t.Fatalf("never-applied give-up answers instance %q, want none", got.instance)
 	}
 }
 
@@ -325,7 +315,7 @@ func TestCellRehydrationEntryDeferred_GiveUpAnswersNone(t *testing.T) {
 // replaces a give-up: the flag and the error both clear.
 func TestApplyRehydrationResult_ClearsTheDeadlineMarker(t *testing.T) {
 	entries := []v1alpha1.CellRehydrationEntry{
-		{Tenant: "t", CommandID: "c1", Applied: true, DeadlineExceeded: true, Error: deadlineExceededMessage(nil)},
+		{Tenant: "t", CommandID: "c1", Applied: true, DeadlineExceeded: true, Error: deadlineExceededMessage(nil, 0)},
 	}
 	out := applyRehydrationResult(entries, "c1", true, "", nil, nil, nil, rehydrationTestNow)
 	if out[0].DeadlineExceeded || out[0].Error != "" {
@@ -540,7 +530,7 @@ func TestSeedAnswerOf_ReloadFailureKeepsThePendingJobs(t *testing.T) {
 	}
 
 	gaveUp := e
-	gaveUp.Error = deadlineExceededMessage([]string{"team-a/new"})
+	gaveUp.Error = deadlineExceededMessage([]string{"team-a/new"}, 1)
 	gaveUp.DeadlineExceeded = true
 	if got := seedAnswerOf(&gaveUp); len(got.pending) != 0 {
 		t.Errorf("released give-up pending = %v, want none", got.pending)

@@ -23,6 +23,23 @@ const maxUnseededPaths = 256
 // quotes and a comma).
 const maxUnseededBytesPerCell = 256 << 10
 
+// maxDeferredPaths bounds CellRehydrationEntry.Deferred. It must equal the
+// MaxItems marker on that field and on TenantRehydrationStatus.Deferred. The
+// API server refuses the whole status write of the tick for a longer list.
+const maxDeferredPaths = 256
+
+// maxDeferredBytesPerCell bounds the encoded size of the Deferred lists of
+// every entry of one cell. Each entry gets an equal share. A path is
+// measured as in maxUnseededBytesPerCell.
+const maxDeferredBytesPerCell = 256 << 10
+
+// maxDeferredNames bounds the job paths that a give-up message names.
+const maxDeferredNames = 5
+
+// overdueResendInterval is the least time between a result and the next
+// bundle for a tenant past its deadline whose bundle never applied.
+const overdueResendInterval = 5 * time.Minute
+
 // emptySelectionEntry implements task 6.0a: a tenant whose enumeration
 // returns no job path is applied at once, with zero records, no
 // deferred job, and no bundleId, so its Rehydrated condition reaches
@@ -58,36 +75,67 @@ func preSendEntry(tenant, bundleID string, generation int64, cellInstance string
 // No code reads this text; seedAnswerOf reads DeadlineExceeded.
 const deadlineExceededPrefix = "rehydration deadline exceeded"
 
-// deadlineExceededMessage names the still-deferred jobs in the
-// RehydrationFailed message a give-up entry carries (design D13's
-// scenario "the message names the job").
-func deadlineExceededMessage(deferred []string) string {
+// deadlineExceededMessage names the first still-deferred jobs in the
+// RehydrationFailed message of a released give-up. total is the count of the
+// deferred jobs, which can exceed the length of the list.
+func deadlineExceededMessage(deferred []string, total int) string {
 	if len(deferred) == 0 {
 		return deadlineExceededPrefix
 	}
-	return fmt.Sprintf(deadlineExceededPrefix+" with %d job(s) still deferred: %s",
-		len(deferred), strings.Join(deferred, ", "))
+	total = max(total, len(deferred))
+	names := deferred[:min(len(deferred), maxDeferredNames)]
+	msg := fmt.Sprintf(deadlineExceededPrefix+" with %d job(s) still deferred: %s",
+		total, strings.Join(names, ", "))
+	if rest := total - len(names); rest > 0 {
+		msg += fmt.Sprintf(", and %d more", rest)
+	}
+	return msg + "; these jobs build with no seeded history"
 }
 
-// deadlineEntry implements task 6.3's give-up path: the controller
-// reconciler stops retrying once rehydrationExpired reports the
-// deadline passed, and writes that as the entry's own Error — the same
-// field a mite-reported failure uses — so cells.RehydrationPass (task
-// 6.5) surfaces both the same way, under Rehydrated=False/
-// RehydrationFailed.
-//
-// released reports whether the tenant's bundle applied earlier on this
-// generation and cell instance. A released give-up keeps Applied true,
-// so the deferred jobs build with no seeded history. A give-up of a
-// bundle that never applied keeps Applied false, so the whole tenant
-// stays held.
-func deadlineEntry(tenant string, generation int64, cellInstance string, deferred []string, released bool, now time.Time) v1alpha1.CellRehydrationEntry {
-	at := metav1.NewTime(now)
-	return v1alpha1.CellRehydrationEntry{
-		Tenant: tenant, Generation: generation, CellInstance: cellInstance,
-		Deferred: deferred, Error: deadlineExceededMessage(deferred),
-		DeadlineExceeded: true, Applied: released, At: &at,
+// deadlineHeldMessage is the RehydrationFailed message of a tenant whose
+// bundle never applied before its deadline. It names the hold, the cell, and
+// the remedy. lastError is the failure of the last result, or empty.
+func deadlineHeldMessage(cellKey string, deadline time.Duration, lastError string) string {
+	msg := fmt.Sprintf(deadlineExceededPrefix+": no bundle applied on cell %s within %s, so every build of this tenant on the cell waits; "+
+		"the operator sends the bundle again, and the builds start when it applies; if the hold stays, restart controller %s",
+		cellKey, deadline, cellKey)
+	if lastError != "" {
+		msg += "; last error: " + truncate(lastError, 512)
 	}
+	return msg
+}
+
+// seedAppliedOn reports whether the tenant's bundle applied earlier on this
+// placement. Such a tenant is released at its deadline.
+func seedAppliedOn(e *v1alpha1.CellRehydrationEntry, p rehydrationPlacement) bool {
+	return e != nil && e.Applied && e.Generation == p.Generation && e.CellInstance == p.CellInstance
+}
+
+// overdueEntry marks the entry of a tenant past its deadline whose bundle
+// never applied on this placement. The tenant stays held and pending. The
+// entry keeps its command ID, so a late result still applies, and it keeps
+// its time, which paces the resend. A marked entry stays unchanged.
+func overdueEntry(tenant string, existing *v1alpha1.CellRehydrationEntry, p rehydrationPlacement, cellKey string, deadline time.Duration, now time.Time) *v1alpha1.CellRehydrationEntry {
+	if existing == nil || existing.Generation != p.Generation || existing.CellInstance != p.CellInstance {
+		at := metav1.NewTime(now)
+		return &v1alpha1.CellRehydrationEntry{
+			Tenant: tenant, Generation: p.Generation, CellInstance: p.CellInstance,
+			Error: deadlineHeldMessage(cellKey, deadline, ""), DeadlineExceeded: true, At: &at,
+		}
+	}
+	if existing.DeadlineExceeded {
+		return existing
+	}
+	out := existing.DeepCopy()
+	out.Error = deadlineHeldMessage(cellKey, deadline, existing.Error)
+	out.DeadlineExceeded = true
+	return out
+}
+
+// overdueResting reports whether an overdue tenant waits for its next
+// bundle. The last send or result is less than overdueResendInterval old.
+func overdueResting(e *v1alpha1.CellRehydrationEntry, now time.Time) bool {
+	return e != nil && e.CommandID != "" && e.At != nil && now.Sub(e.At.Time) < overdueResendInterval
 }
 
 // carryAppliedSeed keeps the applied flag, the deferred list, and the
@@ -102,6 +150,7 @@ func carryAppliedSeed(next v1alpha1.CellRehydrationEntry, existing *v1alpha1.Cel
 	}
 	next.Applied = true
 	next.Deferred = append([]string(nil), existing.Deferred...)
+	next.DeferredJobs = existing.DeferredJobs
 	next.Unseeded = append([]string(nil), existing.Unseeded...)
 	return next
 }
@@ -134,8 +183,8 @@ type seedAnswer struct {
 // unseeded paths, so only those jobs wait. A released give-up is applied
 // with an error and answers no pending jobs, so they build with no seeded
 // history. The release reads DeadlineExceeded, never the Error text. An
-// applied entry whose unseeded list is shorter than its
-// UnseededJobs count dropped the list, so it holds the whole tenant.
+// applied entry whose unseeded or deferred list is shorter than its count
+// lost paths, so it holds the whole tenant until the deadline.
 func seedAnswerOf(e *v1alpha1.CellRehydrationEntry) seedAnswer {
 	pending := rehydrate.PendingJobPaths(e.Deferred, e.Unseeded)
 	switch {
@@ -143,7 +192,7 @@ func seedAnswerOf(e *v1alpha1.CellRehydrationEntry) seedAnswer {
 		return seedAnswer{pending: pending}
 	case e.DeadlineExceeded:
 		return seedAnswer{instance: e.CellInstance}
-	case int(e.UnseededJobs) > len(e.Unseeded):
+	case int(e.UnseededJobs) > len(e.Unseeded), int(e.DeferredJobs) > len(e.Deferred):
 		return seedAnswer{pending: pending}
 	default:
 		return seedAnswer{instance: e.CellInstance, pending: pending}
@@ -190,6 +239,24 @@ func CellSeedStateChanged(oldCR, newCR *v1alpha1.Controller) bool {
 		}
 	}
 	return false
+}
+
+// boundDeferred sets e.Deferred to the first of the paths that fit
+// maxDeferredPaths and byteLimit, and e.DeferredJobs to the full count. The
+// list keeps at least one path, so a tenant with a deferred job never reads
+// as fully applied.
+func boundDeferred(e v1alpha1.CellRehydrationEntry, paths []string, byteLimit int) v1alpha1.CellRehydrationEntry {
+	e.DeferredJobs = int32(len(paths))
+	size, n := 0, 0
+	for _, p := range paths {
+		size += len(p) + 3
+		if n == maxDeferredPaths || (n > 0 && size > byteLimit) {
+			break
+		}
+		n++
+	}
+	e.Deferred = paths[:n:n]
+	return e
 }
 
 // boundUnseeded sets e.Unseeded to the sorted, unique paths. A list above
@@ -290,8 +357,7 @@ func applyRehydrationResult(entries []v1alpha1.CellRehydrationEntry, commandID s
 			out[i] = e
 			continue
 		}
-		tenantDeferred := deferredByTenant[e.Tenant]
-		e.Deferred = tenantDeferred
+		e = boundDeferred(e, deferredByTenant[e.Tenant], maxDeferredBytesPerCell/len(entries))
 		e.Error = rehydrationError
 		// A result replaces the give-up.
 		e.DeadlineExceeded = false
