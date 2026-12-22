@@ -168,6 +168,10 @@ func NewRouter(deps *Dependencies) http.Handler {
 		mux.HandleFunc("GET /pipelines/{tenant}/tasks/{task}", srv.handleGetAgentTask)
 		mux.HandleFunc("GET /pipelines/{tenant}/tasks/{task}/runs", srv.handleListAgentTaskRuns)
 		mux.HandleFunc("GET /agents/tasks", srv.handleListAllAgentTasks)
+		mux.HandleFunc("POST /pipelines/{tenant}/tasks", srv.handleCreateAgentTask)
+		mux.HandleFunc("PUT /pipelines/{tenant}/tasks/{task}", srv.handleUpdateAgentTask)
+		mux.HandleFunc("DELETE /pipelines/{tenant}/tasks/{task}", srv.handleDeleteAgentTask)
+		mux.HandleFunc("PUT /agents/tasks/{namespace}/{name}/unattended", srv.handlePutAgentTaskUnattended)
 	}
 	// Runs: detail, log stream, artifacts, tests, changes, downstream, script, restart,
 	// cancel, rerun, replay, and the two input routes.

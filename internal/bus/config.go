@@ -327,6 +327,13 @@ func OperatorForgeSubject(cluster, verb string) string {
 	return "operator." + cluster + ".forge." + verb
 }
 
+// OperatorAgentTasksSubject returns operator.<cluster>.agenttasks.<verb>. verb
+// is apply or delete. The request and reply types live in
+// internal/agenttask/taskapi.
+func OperatorAgentTasksSubject(cluster, verb string) string {
+	return "operator." + cluster + ".agenttasks." + verb
+}
+
 // OperatorAssistantKeysSubject returns operator.<cluster>.assistantkeys.<verb>.
 // verb is set or clear. Both take AssistantKeyRequest and answer
 // AssistantKeyResponse. The subject is core NATS only: no stream and no KV

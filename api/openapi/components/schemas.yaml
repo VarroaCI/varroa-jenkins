@@ -8419,15 +8419,23 @@ TenantAgentError:
   additionalProperties: false
 
 AgentTaskSpec:
-  type: object
   description: The desired state of one AgentTask.
-  required: [tenantRef, image, command, outputs]
-  properties:
-    tenantRef:
-      type: object
-      required: [name]
+  allOf:
+    - $ref: '#/AgentTaskSpecInput'
+    - type: object
+      required: [tenantRef]
       properties:
-        name: {type: string}
+        tenantRef:
+          type: object
+          required: [name]
+          properties:
+            name: {type: string}
+
+AgentTaskSpecInput:
+  type: object
+  description: The spec that a write route takes. It holds no tenantRef, because the path names the Tenant.
+  required: [image, command, outputs]
+  properties:
     enabled: {type: boolean, description: Absent means enabled.}
     image: {type: string, description: The container image of a run. It names a digest.}
     command:
@@ -8570,17 +8578,20 @@ AgentTask:
         reason: {type: string, enum: ["", TenantDeleted, NamespaceNotOwned, NameConflict, OverLimit]}
         message: {type: string}
     unattended:
-      type: object
-      description: The requested unattended writes and the ones that have effect.
-      required: [requested, granted, reason]
-      properties:
-        requested:
-          type: array
-          items: {type: string}
-        granted:
-          type: array
-          items: {type: string}
-        reason: {type: string, enum: [NotRequested, NotGranted, SpecChanged, PartiallyGranted, Granted]}
+      $ref: '#/AgentTaskUnattended'
+
+AgentTaskUnattended:
+  type: object
+  description: The requested unattended writes and the ones that have effect.
+  required: [requested, granted, reason]
+  properties:
+    requested:
+      type: array
+      items: {type: string}
+    granted:
+      type: array
+      items: {type: string}
+    reason: {type: string, enum: [NotRequested, NotGranted, SpecChanged, PartiallyGranted, Granted]}
 
 AgentTaskList:
   type: object
@@ -8590,6 +8601,72 @@ AgentTaskList:
       type: array
       items:
         $ref: '#/AgentTask'
+
+AgentTaskCreateRequest:
+  type: object
+  required: [name, spec]
+  properties:
+    name: {type: string, maxLength: 40, description: A DNS label.}
+    namespace: {type: string, description: A namespace of the Tenant. Absent selects spec.pipelines.agentNamespace of the Tenant.}
+    spec:
+      $ref: '#/AgentTaskSpecInput'
+  additionalProperties: false
+
+AgentTaskUpdateRequest:
+  type: object
+  required: [spec]
+  properties:
+    spec:
+      $ref: '#/AgentTaskSpecInput'
+  additionalProperties: false
+
+AgentTaskWrite:
+  type: object
+  description: The task of an accepted write. A read can show the change some seconds later.
+  required: [tenant, namespace, name]
+  properties:
+    tenant: {type: string}
+    namespace: {type: string}
+    name: {type: string}
+  additionalProperties: false
+
+AgentTaskInvalid:
+  type: object
+  required: [error]
+  properties:
+    error: {type: string}
+    code: {type: string, enum: [invalid_spec]}
+    problems:
+      type: array
+      description: Each refused field. Present with the code invalid_spec.
+      items:
+        type: object
+        required: [field, message]
+        properties:
+          field: {type: string}
+          message: {type: string}
+  additionalProperties: false
+
+AgentTaskGrantRequest:
+  type: object
+  required: [tools, specHash]
+  properties:
+    tools:
+      type: array
+      description: The complete list of granted tools. An empty list removes the grant.
+      items: {type: string}
+    specHash: {type: string, description: The specHash that the caller read with the task.}
+  additionalProperties: false
+
+AgentTaskGrantResult:
+  type: object
+  required: [namespace, name, unattended]
+  properties:
+    namespace: {type: string}
+    name: {type: string}
+    unattended:
+      $ref: '#/AgentTaskUnattended'
+  additionalProperties: false
 
 AgentTaskRun:
   type: object

@@ -436,6 +436,8 @@ paths:
     $ref: './paths/agenttasks.yaml#/~1api~1v1~1pipelines~1{tenant}~1tasks~1{task}~1runs'
   /api/v1/agents/tasks:
     $ref: './paths/agenttasks.yaml#/~1api~1v1~1agents~1tasks'
+  /api/v1/agents/tasks/{namespace}/{name}/unattended:
+    $ref: './paths/agenttasks.yaml#/~1api~1v1~1agents~1tasks~1{namespace}~1{name}~1unattended'
   /api/v1/cells/usage:
     $ref: './paths/cells.yaml#/~1api~1v1~1cells~1usage'
   /api/v1/cells/{namespace}/{name}/usage:

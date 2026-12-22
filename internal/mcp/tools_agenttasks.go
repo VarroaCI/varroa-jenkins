@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -10,6 +11,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	taskaccept "github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
 	"github.com/varroaci/varroa-jenkins/internal/api"
+	"github.com/varroaci/varroa-jenkins/internal/auth"
 )
 
 // agentTaskSummary is one row of list_agent_tasks. It holds no spec, because the
@@ -54,8 +56,8 @@ var agentTaskListOutputSchema = listOutputSchema("Agent task summary.", []schema
 	{Name: "nextFire", Type: "string", Desc: "Next fire time of the cron triggers, RFC3339. Absent without a cron trigger."},
 })
 
-// registerAgentTaskTools registers the read tools of agent tasks. Each tool calls
-// the service of its route, so both surfaces share one authorization check.
+// registerAgentTaskTools registers the tools of agent tasks. Each tool calls the
+// service of its route, so both surfaces share one authorization check.
 func registerAgentTaskTools(mcpServer *server.MCPServer, deps *api.Dependencies) {
 	const namespaceDesc = "A namespace of the Tenant. Empty selects each namespace"
 
@@ -110,4 +112,87 @@ func registerAgentTaskTools(mcpServer *server.MCPServer, deps *api.Dependencies)
 		}
 		return resultJSON(view)
 	})
+	registerAgentTaskWriteTools(mcpServer, deps)
+}
+
+// registerAgentTaskWriteTools registers the three direct-only tools
+// (policy.DirectCallerOnly). The service refuses each agent session.
+func registerAgentTaskWriteTools(mcpServer *server.MCPServer, deps *api.Dependencies) {
+	const (
+		callerDesc = " Only a person or an API key can call it, never an agent session."
+		specDesc   = "The AgentTask spec as an object, without tenantRef. get_agent_task shows the shape in spec"
+		selectDesc = "A namespace of the Tenant. Set it when two namespaces hold the name"
+	)
+	tenant := mcp.WithString("tenant", mcp.Required(), mcp.Description("The tenant name"))
+	task := mcp.WithString("task", mcp.Required(), mcp.Description("The AgentTask name"))
+
+	create := mcp.NewTool("create_agent_task",
+		mcp.WithDescription("Create one agent task of a tenant. The answer names the task. The task starts runs only after it is accepted."+callerDesc),
+		tenant,
+		mcp.WithString("name", mcp.Required(), mcp.Description("The AgentTask name: a DNS label of at most 40 characters")),
+		mcp.WithString("namespace", mcp.Description("A namespace of the Tenant. Empty selects the agent namespace of the Tenant")),
+		mcp.WithObject("spec", mcp.Required(), mcp.Description(specDesc)),
+	)
+	addTool(mcpServer, kindCreateStrict, create, agentTaskWriteTool(deps, "name", true,
+		func(ctx context.Context, srv *api.Server, claims *auth.Claims, tenant, name, namespace string, spec []byte) (api.AgentTaskWrite, *api.ServiceError) {
+			return srv.CreateAgentTask(ctx, claims, tenant, name, namespace, spec)
+		}))
+
+	update := mcp.NewTool("update_agent_task",
+		mcp.WithDescription("Replace the whole spec of one agent task. A field that spec leaves out is removed. "+
+			"A change of the spec stops an unattended grant until an administrator grants it again."+callerDesc),
+		tenant, task,
+		mcp.WithString("namespace", mcp.Description(selectDesc)),
+		mcp.WithObject("spec", mcp.Required(), mcp.Description(specDesc)),
+	)
+	addTool(mcpServer, kindUpdate, update, agentTaskWriteTool(deps, "task", true,
+		func(ctx context.Context, srv *api.Server, claims *auth.Claims, tenant, name, namespace string, spec []byte) (api.AgentTaskWrite, *api.ServiceError) {
+			return srv.UpdateAgentTask(ctx, claims, tenant, name, namespace, spec)
+		}))
+
+	remove := mcp.NewTool("delete_agent_task",
+		mcp.WithDescription("Delete one agent task of a tenant, accepted or not."+callerDesc),
+		tenant, task,
+		mcp.WithString("namespace", mcp.Description(selectDesc)),
+	)
+	addTool(mcpServer, kindDelete, remove, agentTaskWriteTool(deps, "task", false,
+		func(ctx context.Context, srv *api.Server, claims *auth.Claims, tenant, name, namespace string, _ []byte) (api.AgentTaskWrite, *api.ServiceError) {
+			return srv.DeleteAgentTask(ctx, claims, tenant, name, namespace)
+		}))
+}
+
+type agentTaskWriteFunc func(ctx context.Context, srv *api.Server, claims *auth.Claims, tenant, name, namespace string, spec []byte) (api.AgentTaskWrite, *api.ServiceError)
+
+// agentTaskWriteTool returns the handler of one write tool. nameArg is the
+// argument that holds the task name. The handler emits the event that the route
+// of the same write publishes.
+func agentTaskWriteTool(deps *api.Dependencies, nameArg string, needSpec bool, write agentTaskWriteFunc) server.ToolHandlerFunc {
+	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		claims, toolErr := requirePipelineCaller(ctx, deps)
+		if toolErr != nil {
+			return toolErr, nil
+		}
+		args := getArgs(req)
+		tenant, name := strArg(args, "tenant"), strArg(args, nameArg)
+		if tenant == "" || name == "" {
+			return mcp.NewToolResultError("tenant and " + nameArg + " are required"), nil
+		}
+		var raw []byte
+		if needSpec {
+			spec, ok := mapArg(args, "spec")
+			if !ok {
+				return mcp.NewToolResultError("spec is required and must be an object"), nil
+			}
+			var err error
+			if raw, err = json.Marshal(spec); err != nil {
+				return mcp.NewToolResultError("spec must be a JSON object"), nil //nolint:nilerr // a bad argument is a tool error, not a Go error
+			}
+		}
+		out, serr := write(ctx, api.NewServer(deps), claims, tenant, name, strArg(args, "namespace"), raw)
+		if serr != nil {
+			return mcp.NewToolResultError(serr.Error()), nil
+		}
+		emitActivityForCluster(ctx, deps, claims, out.Event.Cluster, out.Event)
+		return resultJSON(out)
+	}
 }

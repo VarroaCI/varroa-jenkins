@@ -45,6 +45,8 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/agent/loop"
 	taskaccept "github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
 	taskcache "github.com/varroaci/varroa-jenkins/internal/agenttask/cache"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/taskrelay"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/validate"
 	"github.com/varroaci/varroa-jenkins/internal/api"
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/api/sse"
@@ -850,6 +852,13 @@ func main() {
 		agentTasks := taskcache.New(dynamicClient, maxPerTenant, logger)
 		go agentTasks.Run(ctx)
 		apiDeps.AgentTaskSource = agentTasks
+		if apiDeps.AgentTaskOptions, err = validate.OptionsFromEnv(); err != nil {
+			logger.Error("agent tasks", "error", err)
+			os.Exit(1)
+		}
+		if busConn != nil {
+			apiDeps.AgentTaskRelay = taskrelay.Relay{Conn: busConn}
+		}
 	}
 
 	// One MCP server serves the HTTP endpoint and the assistant's in-process host.

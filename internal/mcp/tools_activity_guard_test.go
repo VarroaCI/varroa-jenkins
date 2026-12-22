@@ -11,6 +11,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	taskaccept "github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
 	"github.com/varroaci/varroa-jenkins/internal/api"
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
@@ -300,6 +301,23 @@ func guardEmitDeps(t *testing.T, sink activity.EventSink) *api.Dependencies {
 		RunDismisser:     guardRunDismisser{},
 		RunNoteDismisser: guardRunNoteDismisser{},
 		CoreCluster:      "core",
+		// The agent task writes answer through the tenant proposal-team.
+		AgentTasks:       true,
+		AgentTaskRelay:   &fakeTaskRelay{},
+		AgentTaskOptions: agentTaskTestOptions(),
+		AgentTaskSource: fakeTaskSource{in: taskaccept.Input{
+			MaxPerTenant: 5,
+			Tenants: []v1alpha1.Tenant{{
+				ObjectMeta: metav1.ObjectMeta{Name: "proposal-team"},
+				Spec: v1alpha1.TenantSpec{
+					Namespaces: []string{"ns-a"}, Pipelines: &v1alpha1.TenantPipelinesSpec{AgentNamespace: "ns-a"},
+				},
+			}},
+			Tasks: []v1alpha1.AgentTask{{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "ns-a", Name: "review"},
+				Spec:       v1alpha1.AgentTaskSpec{TenantRef: v1alpha1.AgentTaskTenantRef{Name: "proposal-team"}},
+			}},
+		}},
 	}
 }
 
@@ -525,6 +543,9 @@ func guardArgsFor(name string) map[string]interface{} {
 		// The proposal tool answers through its own tenant (see guardTenantResolver).
 		"open_pull_request": {"tenant": "proposal-team", "repo": "https://git.example.org/x/y", "branch": "varroa/propose-pipeline",
 			"title": "t", "files": []map[string]any{{"path": "Jenkinsfile", "content": "pipeline {}"}}},
+		"create_agent_task": {"tenant": "proposal-team", "name": "triage", "spec": agentTaskSpecArg()},
+		"update_agent_task": {"tenant": "proposal-team", "task": "review", "spec": agentTaskSpecArg()},
+		"delete_agent_task": {"tenant": "proposal-team", "task": "review"},
 	}
 	args, ok := byName[name]
 	if !ok {

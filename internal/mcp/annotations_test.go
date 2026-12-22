@@ -129,6 +129,9 @@ var expectedToolKinds = map[string]toolKind{
 	"list_job_branches":      kindRead,
 	"list_agent_tasks":       kindRead,
 	"get_agent_task":         kindRead,
+	"create_agent_task":      kindCreateStrict,
+	"update_agent_task":      kindUpdate,
+	"delete_agent_task":      kindDelete,
 	"get_job_health":         kindRead,
 	"list_fleet_locks":       kindRead,
 	"release_fleet_lock":     kindDelete,
@@ -300,11 +303,12 @@ func TestStrictCreatesAreAdditiveButStillIdempotent(t *testing.T) {
 			t.Errorf("%s changes nothing when retried, so it must advertise idempotentHint=true", tool.Name)
 		}
 	}
-	// Each strict create calls crdstore.Create and refuses an existing name.
+	// Each strict create calls crdstore.Create, here or in the operator, and
+	// refuses an existing name.
 	// If this count grows, verify the new tool really cannot upsert before
 	// accepting it.
-	if found != 10 {
-		t.Errorf("expected exactly 10 strict-create tools, found %d — verify each cannot upsert", found)
+	if found != 11 {
+		t.Errorf("expected exactly 11 strict-create tools, found %d — verify each cannot upsert", found)
 	}
 }
 

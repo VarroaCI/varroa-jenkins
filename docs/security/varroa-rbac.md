@@ -112,6 +112,18 @@ The **Controllers** row and the **Plugins** row need `controllers` `read` in a b
 no tenant scope. A tenant-scoped binding grants no `controllers` verb. A caller with only
 `pipelines` verbs therefore sees neither row, and on a phone sees no **Controllers** tab.
 
+## Grant the writes of an agent task
+
+The `agenttasks` resource has one verb.
+
+| Verb | Grants |
+|---|---|
+| `unattended` | Grant or remove the unattended writes of an [agent task](../agents/agent-tasks.md#grant-unattended-writes) |
+
+The built-in roles `admin` and `operator` hold it. The binding must have no scope. A binding with a
+namespace scope or a tenant scope does not grant it. To define a task, a caller needs `pipelines`
+`write` on its Tenant.
+
 ## Read and scale a cell pool
 
 `cellpools` carries two verbs. `read` lists and gets a [cell pool](../operations/cells.md);
@@ -281,7 +293,7 @@ to `itemPath`.
 | `pipeline.run_requested`, `pipeline.run_replay_requested`, `pipeline.run_restart_requested`, `pipeline.run_cancel_requested`, `pipeline.run_input_proceeded`, `pipeline.run_input_aborted`, `pipeline.branch_scan_requested` | Reads it for a job it can read |
 | `tenant_agent.note_posted`, `fleetlock.force_released`, `fleetlock.force_release_unconfirmed` | Reads it for a job it can read |
 | `tenantagent.run_requested` | Reads it for the job that the request names. A request with no job is a tenant folder event. |
-| `tenant.placement_moved`, `tenant.placed`, `tenant.moved`, `pipeline.proposal.opened`, `tenant_agent.issue_opened`, `tenant_agent.webhook_sent`, `webhook.replay.rejected` | Reads it with a grant that has no `jobs` glob. A `*` or `**` glob does not count. |
+| `tenant.placement_moved`, `tenant.placed`, `tenant.moved`, `pipeline.proposal.opened`, `agent_task.run_requested`, `tenant_agent.issue_opened`, `tenant_agent.webhook_sent`, `webhook.replay.rejected` | Reads it with a grant that has no `jobs` glob. A `*` or `**` glob does not count. |
 | `tenant.purge_failed` | Does not read it |
 | `tenant.created`, `tenant.updated`, `tenant.deleted`, `runner.created`, `runner.updated`, `runner.deleted` | Does not read it |
 | An event of the cell that names no tenant, such as `connected` or `phase` | Does not read it |

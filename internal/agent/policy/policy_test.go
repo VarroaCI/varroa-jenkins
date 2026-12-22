@@ -2,6 +2,7 @@ package policy
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/varroaci/varroa-jenkins/internal/agent"
@@ -103,5 +104,21 @@ func TestRegistryListsAreDisjoint(t *testing.T) {
 				t.Fatalf("%s is both eligible and never unattended", name)
 			}
 		}
+	}
+}
+
+func TestDirectCallerOnly(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range DirectCallerOnly {
+		if !IsDirectCallerOnly(name) {
+			t.Errorf("%s is not direct-only", name)
+		}
+		if slices.Contains(UnattendedEligible, name) {
+			t.Errorf("%s is direct-only and may run unattended", name)
+		}
+	}
+	if IsDirectCallerOnly("get_agent_task") {
+		t.Error("a read tool is direct-only")
 	}
 }
