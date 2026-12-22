@@ -397,14 +397,15 @@ func TestApplyJobSchedules_VarroaUpstreamTruncatedSetDeletesNone(t *testing.T) {
 	}
 }
 
-// TestApplyJobSchedules_LaterRowFailureRollsBackWholeEnvelope asserts a
-// row that cannot be inserted rolls back the whole envelope: an earlier
-// row's insert, run inside the same transaction, never commits, and the
-// watermark stays at the previous envelope's value.
+// TestApplyJobSchedules_LaterRowFailureRollsBackWholeEnvelope asserts that
+// a row error that a retry can clear rolls back the whole envelope. An
+// earlier row never commits, and the watermark keeps its value. The refused
+// row before it puts the envelope on the attempt with row savepoints.
 func TestApplyJobSchedules_LaterRowFailureRollsBackWholeEnvelope(t *testing.T) {
 	t.Parallel()
 
 	pool, db := setupLedgerPool(t)
+	installRaiseTrigger(t, db, "job_schedules", "spec")
 	g := NewIngester(pool, nil, nil)
 	ctx := context.Background()
 
@@ -419,25 +420,17 @@ func TestApplyJobSchedules_LaterRowFailureRollsBackWholeEnvelope(t *testing.T) {
 		t.Fatalf("apply env1: %v", err)
 	}
 
-	// job_schedules' PRIMARY KEY (migration 00003) is a btree index over
-	// (cluster, tenant, job_path, trigger_type); a job_path long enough
-	// pushes the combined key past Postgres's per-row btree index limit
-	// (about 2704 bytes), so this row's INSERT fails at the database
-	// level after the envelope's first row already inserted. The value
-	// must resist compression, or Postgres's TOAST storage shrinks it
-	// below the limit before indexing, so it comes from crypto/rand
-	// rather than a repeated character.
-	oversizedJobPath := randomHex(t, 3000)
 	t2 := t1.Add(time.Minute)
 	env2 := newJobScheduleEnvelope(t, jsTestCell, t2, JobSchedulesPayload{
 		Hash: "h2",
 		Rows: []JobScheduleRowInput{
 			{Tenant: "acme", JobPath: "acme/new-app", TriggerType: "cron"},
-			{Tenant: "acme", JobPath: oversizedJobPath, TriggerType: "cron"},
+			{Tenant: "acme", JobPath: "acme/refused", TriggerType: "cron", Spec: "raise:22001"},
+			{Tenant: "acme", JobPath: "acme/retried", TriggerType: "cron", Spec: "raise:40001"},
 		},
 	})
-	if _, err := g.Apply(ctx, env2); err == nil {
-		t.Fatal("apply env2: want an error from the oversized primary key, got nil")
+	if _, err := g.Apply(ctx, env2); sqlState(err) != "40001" {
+		t.Fatalf("apply env2: error %v, want SQLSTATE 40001", err)
 	}
 
 	var n int

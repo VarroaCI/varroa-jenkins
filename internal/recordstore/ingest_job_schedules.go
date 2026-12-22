@@ -25,35 +25,23 @@ import (
 // ApplyResult.InventoryAhead. A set that is accepted replaces a stored
 // watermark that is past that limit. Deleting every row the envelope omits is
 // skipped when the envelope reports truncation, reported through
-// ApplyResult.Truncated.
+// ApplyResult.Truncated. A row that Postgres refuses for its data is left out
+// and reported through ApplyResult.RefusedRows (applyInventorySet).
 func (g *Ingester) applyJobSchedules(ctx context.Context, env IngestEnvelope) (ApplyResult, error) {
 	var payload JobSchedulesPayload
 	if err := json.Unmarshal(env.Payload, &payload); err != nil {
 		return ApplyResult{}, fmt.Errorf("%w: decode job.schedules payload: %v", ErrMalformedEnvelope, err)
 	}
 
-	tx, err := g.pool.Begin(ctx)
-	if err != nil {
-		return ApplyResult{}, fmt.Errorf("begin job.schedules transaction: %w", err)
-	}
-	defer func() {
-		_ = tx.Rollback(ctx)
-	}()
-
-	result, err := applyJobSchedulesTx(ctx, tx, env, payload, time.Now())
-	if err != nil {
-		return ApplyResult{}, err
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return ApplyResult{}, fmt.Errorf("commit job.schedules transaction: %w", err)
-	}
-	return result, nil
+	now := time.Now()
+	return applyInventorySet(ctx, g.pool, env.Kind, func(tx pgx.Tx, rows *inventoryRowWriter) (ApplyResult, error) {
+		return applyJobSchedulesTx(ctx, tx, env, payload, rows, now)
+	})
 }
 
 // applyJobSchedulesTx runs the guard-then-write sequence for one
-// job.schedules envelope inside tx.
-func applyJobSchedulesTx(ctx context.Context, tx pgx.Tx, env IngestEnvelope, payload JobSchedulesPayload, now time.Time) (ApplyResult, error) {
+// job.schedules envelope inside tx. Each row write goes through rows.
+func applyJobSchedulesTx(ctx context.Context, tx pgx.Tx, env IngestEnvelope, payload JobSchedulesPayload, rows *inventoryRowWriter, now time.Time) (ApplyResult, error) {
 	ceiling := now.Add(jobInventoryMaxSkew)
 	if env.OccurredAt.After(ceiling) {
 		// The cell clock is ahead. The set changes no row, so the
@@ -144,51 +132,55 @@ func applyJobSchedulesTx(ctx context.Context, tx pgx.Tx, env IngestEnvelope, pay
 		// export names future times only. A disabled-state change drops
 		// the kept times, so a re-enabled job never fires an occurrence
 		// Jenkins skipped while the job was disabled.
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO varroa.job_schedules AS js (
-				cluster, namespace, cell, tenant, job_path, trigger_type,
-				spec, timezone, disabled, next_fire_times, observed_at,
-				placement_generation, payload,
-				upstream_tenant, upstream_job, upstream_result
-			) VALUES (
-				$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14, $15, $16
+		id := RefusedInventoryRow{Tenant: row.Tenant, JobPath: row.JobPath, TriggerType: row.TriggerType}
+		if err := rows.write(ctx, tx, id, func(rowTx pgx.Tx) error {
+			_, err := rowTx.Exec(ctx, `
+				INSERT INTO varroa.job_schedules AS js (
+					cluster, namespace, cell, tenant, job_path, trigger_type,
+					spec, timezone, disabled, next_fire_times, observed_at,
+					placement_generation, payload,
+					upstream_tenant, upstream_job, upstream_result
+				) VALUES (
+					$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14, $15, $16
+				)
+				ON CONFLICT (cluster, tenant, job_path, trigger_type) DO UPDATE SET
+					namespace            = EXCLUDED.namespace,
+					cell                 = EXCLUDED.cell,
+					spec                 = EXCLUDED.spec,
+					timezone             = EXCLUDED.timezone,
+					disabled             = EXCLUDED.disabled,
+					next_fire_times      = CASE
+						WHEN js.spec = EXCLUDED.spec AND js.timezone = EXCLUDED.timezone
+							AND js.disabled = EXCLUDED.disabled THEN ARRAY(
+							SELECT DISTINCT u.t FROM (
+								SELECT p.t FROM (
+									SELECT DISTINCT s.t FROM unnest(js.next_fire_times) AS s(t)
+									WHERE s.t <= EXCLUDED.observed_at AND s.t > $17
+									ORDER BY s.t DESC
+									LIMIT $18
+								) AS p
+								UNION
+								SELECT e.t FROM unnest(EXCLUDED.next_fire_times) AS e(t)
+							) AS u
+							ORDER BY u.t
+						)
+						ELSE EXCLUDED.next_fire_times
+					END,
+					observed_at          = EXCLUDED.observed_at,
+					placement_generation = EXCLUDED.placement_generation,
+					payload              = EXCLUDED.payload,
+					upstream_tenant      = EXCLUDED.upstream_tenant,
+					upstream_job         = EXCLUDED.upstream_job,
+					upstream_result      = EXCLUDED.upstream_result
+			`,
+				env.Cluster, env.Namespace, env.Cell, row.Tenant, row.JobPath, row.TriggerType,
+				row.Spec, row.Timezone, row.Disabled, fireTimes, env.OccurredAt,
+				row.PlacementGeneration, string(rowJSON),
+				row.UpstreamTenant, row.UpstreamJob, row.UpstreamResult,
+				keepAfter, maxPassedOccurrences,
 			)
-			ON CONFLICT (cluster, tenant, job_path, trigger_type) DO UPDATE SET
-				namespace            = EXCLUDED.namespace,
-				cell                 = EXCLUDED.cell,
-				spec                 = EXCLUDED.spec,
-				timezone             = EXCLUDED.timezone,
-				disabled             = EXCLUDED.disabled,
-				next_fire_times      = CASE
-					WHEN js.spec = EXCLUDED.spec AND js.timezone = EXCLUDED.timezone
-						AND js.disabled = EXCLUDED.disabled THEN ARRAY(
-						SELECT DISTINCT u.t FROM (
-							SELECT p.t FROM (
-								SELECT DISTINCT s.t FROM unnest(js.next_fire_times) AS s(t)
-								WHERE s.t <= EXCLUDED.observed_at AND s.t > $17
-								ORDER BY s.t DESC
-								LIMIT $18
-							) AS p
-							UNION
-							SELECT e.t FROM unnest(EXCLUDED.next_fire_times) AS e(t)
-						) AS u
-						ORDER BY u.t
-					)
-					ELSE EXCLUDED.next_fire_times
-				END,
-				observed_at          = EXCLUDED.observed_at,
-				placement_generation = EXCLUDED.placement_generation,
-				payload              = EXCLUDED.payload,
-				upstream_tenant      = EXCLUDED.upstream_tenant,
-				upstream_job         = EXCLUDED.upstream_job,
-				upstream_result      = EXCLUDED.upstream_result
-		`,
-			env.Cluster, env.Namespace, env.Cell, row.Tenant, row.JobPath, row.TriggerType,
-			row.Spec, row.Timezone, row.Disabled, fireTimes, env.OccurredAt,
-			row.PlacementGeneration, string(rowJSON),
-			row.UpstreamTenant, row.UpstreamJob, row.UpstreamResult,
-			keepAfter, maxPassedOccurrences,
-		); err != nil {
+			return err
+		}); err != nil {
 			return ApplyResult{}, fmt.Errorf("upsert job schedule row: %w", err)
 		}
 	}

@@ -205,6 +205,14 @@ func handleIngestMessage(ctx context.Context, ingester *Ingester, metrics *Inges
 				"kind", env.Kind, "cluster", env.Cluster, "namespace", env.Namespace, "cell", env.Cell,
 				"cellInstance", env.CellInstance, "takenAt", env.OccurredAt, "aheadBy", result.InventoryAheadBy)
 		}
+		// The export bound of the plugin limits the refused rows, and so
+		// these lines, to a few hundred for each envelope.
+		for _, row := range result.RefusedRows {
+			logger.Error("job inventory row refused by the database; the other rows are stored",
+				"kind", env.Kind, "cluster", env.Cluster, "namespace", env.Namespace, "cell", env.Cell,
+				"tenant", row.Tenant, "jobPath", cutLogValue(row.JobPath), "jobPathBytes", len(row.JobPath),
+				"triggerType", row.TriggerType, "sqlstate", sqlState(row.Err), "error", row.Err)
+		}
 		if env.Kind == KindRunTriggerAccepted {
 			metrics.addTriggerAccepted(ctx, result.TriggerAcceptedStored)
 			if result.TriggerAcceptedStored {

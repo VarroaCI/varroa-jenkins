@@ -75,6 +75,12 @@ type ApplyResult struct {
 	InventoryAhead   bool
 	InventoryAheadBy time.Duration
 
+	// RefusedRows names each row of a job.schedules or job.branches
+	// envelope that Postgres refused for its data. The recorder stored
+	// every other row and raised the watermark. The caller acknowledges
+	// the message and logs each refused row.
+	RefusedRows []RefusedInventoryRow
+
 	// TriggerFailedReason holds the reason code of a run.trigger_failed
 	// envelope the recorder stored, or skipped because a row already
 	// exists. The caller acknowledges the message and counts
