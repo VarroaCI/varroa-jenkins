@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useCallback } from "react";
 import { NavLink } from "react-router-dom";
 import { NavIcon } from "./NavIcon";
+import { useFeatures } from "../context/FeaturesContext";
 import { usePermissions } from "../hooks/usePermissions";
 import { NAV_GROUPS, PROFILE_ROW, visibleNavGroups, type NavRowGroup } from "../lib/navRows";
 import styles from "./MoreSheet.module.css";
@@ -17,6 +18,7 @@ interface MoreSheetProps {
 
 export function MoreSheet({ onClose }: MoreSheetProps) {
   const { data: permissions } = usePermissions();
+  const features = useFeatures();
   const sheetRef = useRef<HTMLDivElement>(null);
 
   const handleNav = useCallback(() => {
@@ -73,7 +75,7 @@ export function MoreSheet({ onClose }: MoreSheetProps) {
     <>
       <div className={styles.scrim} onClick={onClose} />
       <div className={styles.sheet} role="dialog" aria-modal="true" aria-label="More navigation" ref={sheetRef}>
-        {visibleNavGroups(SHEET_GROUPS, permissions).map((group) => (
+        {visibleNavGroups(SHEET_GROUPS, permissions, features).map((group) => (
           <Fragment key={group.label}>
             <div className={styles.groupLabel}>{group.label}</div>
             {group.rows.map((row) => (

@@ -345,6 +345,8 @@ var expectedColumns = map[string][]columnSpec{
 		{"lease_expires_at", "timestamp with time zone", true},
 		{"started_at", "timestamp with time zone", false},
 		{"ended_at", "timestamp with time zone", true},
+		{"reported_at", "timestamp with time zone", true},
+		{"exit_code", "integer", true},
 	},
 	"agent_session_events": {
 		{"session_id", "uuid", false},
@@ -367,6 +369,7 @@ var expectedColumns = map[string][]columnSpec{
 		{"resolved_by", "text", true},
 		{"resolved_at", "timestamp with time zone", true},
 		{"reason", "text", true},
+		{"claimed_at", "timestamp with time zone", true},
 	},
 	"agent_settings": {
 		{"scope", "text", false},

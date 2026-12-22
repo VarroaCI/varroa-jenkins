@@ -91,6 +91,8 @@ func NewRouter(deps *Dependencies) http.Handler {
 	// VarroaRole /roles and /rolebindings stay flat (core-only).
 	// Current user permissions.
 	mux.HandleFunc("/me/permissions", srv.handleMePermissions)
+	// The opt-in features that are on. The route exists in both states.
+	mux.HandleFunc("GET /features", srv.handleFeatures)
 	// Activity feed.
 	mux.HandleFunc("/activity", srv.handleActivity)
 	mux.HandleFunc("/activity/stream", srv.handleActivityStream)

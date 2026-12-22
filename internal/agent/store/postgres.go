@@ -175,7 +175,7 @@ func update(ctx context.Context, tx pgx.Tx, sql string, args ...any) error {
 const sessionCols = `id, kind, principal, tenant, cluster, trigger, context, provider, model,
   key_source, data_sharing, instructions_sha, tenant_agent_generation, state,
   COALESCE(skip_reason, ''), prompt_tokens, completion_tokens, steps,
-  COALESCE(lease_owner, ''), lease_expires_at, started_at, ended_at,
+  COALESCE(lease_owner, ''), lease_expires_at, started_at, ended_at, reported_at, exit_code,
   COALESCE((SELECT left(e.payload->>'text', 1024) FROM varroa.agent_session_events e
     WHERE e.session_id = agent_sessions.id AND e.type = 'user' ORDER BY e.seq LIMIT 1), '')`
 
@@ -187,7 +187,7 @@ func scanSession(row pgx.Row) (agent.Session, error) {
 	err := row.Scan(&s.ID, &kind, &s.Principal, &s.Tenant, &s.Cluster, &s.Trigger, &ctxRaw,
 		&s.Provider, &s.Model, &keySource, &dataSharing, &s.InstructionsSHA,
 		&s.TenantAgentGeneration, &state, &skip, &s.PromptTokens, &s.CompletionTokens, &s.Steps,
-		&s.LeaseOwner, &s.LeaseExpiresAt, &s.StartedAt, &s.EndedAt, &first)
+		&s.LeaseOwner, &s.LeaseExpiresAt, &s.StartedAt, &s.EndedAt, &s.ReportedAt, &s.ExitCode, &first)
 	if err != nil {
 		return agent.Session{}, err
 	}

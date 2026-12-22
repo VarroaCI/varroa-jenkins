@@ -1,0 +1,105 @@
+package v1alpha1_test
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	apiservervalidation "k8s.io/apiextensions-apiserver/pkg/apiserver/validation"
+
+	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/agent"
+	"github.com/varroaci/varroa-jenkins/internal/agent/policy"
+)
+
+// TestAgentTaskCRDMatchesPolicy keeps the AgentTask schema in step with the
+// lists that it repeats: the unattended values, the platform events, and the
+// concurrency maximum.
+func TestAgentTaskCRDMatchesPolicy(t *testing.T) {
+	crd := loadCRD(t, filepath.Join(crdDir, "varroa.dev_agenttasks.yaml"))
+	spec := crd.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties["spec"]
+
+	enum := spec.Properties["unattended"].Items.Schema.Enum
+	got := make([]string, 0, len(enum))
+	for _, v := range enum {
+		var s string
+		if err := json.Unmarshal(v.Raw, &s); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, s)
+	}
+	want := append([]string{v1alpha1.AgentTaskUnattendedPullRequest}, policy.UnattendedEligible...)
+	if !slices.Equal(got, want) {
+		t.Errorf("unattended enum = %v, want %v", got, want)
+	}
+
+	var names []string
+	for _, name := range v1alpha1.TenantAgentTriggers() {
+		if name != v1alpha1.TenantAgentTriggerManual {
+			names = append(names, "'"+name+"'")
+		}
+	}
+	list := "e in [" + strings.Join(names, ", ") + "]"
+	found := false
+	for _, r := range spec.Properties["triggers"].Items.Schema.XValidations {
+		found = found || strings.Contains(r.Rule, list)
+	}
+	if !found {
+		t.Errorf("no trigger rule holds the platform event list %q", list)
+	}
+
+	limit := spec.Properties["limits"].Properties["concurrency"].Maximum
+	if limit == nil || *limit != agent.MaxRunningSessions {
+		t.Errorf("limits.concurrency maximum = %v, want %d", limit, agent.MaxRunningSessions)
+	}
+}
+
+// TestAgentTaskCommandLength checks both ends of the command list against the
+// schema. The sandbox runtime refuses a command above 64 items, and the shim
+// adds two.
+func TestAgentTaskCommandLength(t *testing.T) {
+	const file = "varroa.dev_agenttasks.yaml"
+	h, fx := newHarness(t, filepath.Join(crdDir, file)), loadFixture(t, filepath.Join("testdata", "cel", file))
+	for _, c := range []struct {
+		items int
+		want  bool
+	}{{0, false}, {1, true}, {62, true}, {63, false}} {
+		command := make([]interface{}, c.items)
+		for i := range command {
+			command[i] = "x"
+		}
+		obj := materialize(t, fx.Base, map[string]interface{}{"spec": map[string]interface{}{"command": command}})
+		errs := apiservervalidation.ValidateCustomResource(nil, obj, h.sv)
+		if got := len(errs) == 0; got != c.want {
+			t.Errorf("command of %d items: accepted = %v, want %v; errors %v", c.items, got, c.want, errs)
+		}
+		if !c.want && (len(errs) != 1 || errs[0].Field != "spec.command") {
+			t.Errorf("command of %d items: errors %v, want one error on spec.command", c.items, errs)
+		}
+	}
+}
+
+// TestAgentTaskReachHostPattern checks that the reach host pattern refuses
+// a value that is not a DNS name, and accepts a leading wildcard label.
+func TestAgentTaskReachHostPattern(t *testing.T) {
+	crd := loadCRD(t, filepath.Join(crdDir, "varroa.dev_agenttasks.yaml"))
+	spec := crd.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties["spec"]
+	host := spec.Properties["reach"].Items.Schema.Properties["host"]
+	re, err := regexp.Compile(host.Pattern)
+	if err != nil {
+		t.Fatalf("host pattern does not compile: %v", err)
+	}
+	for _, ok := range []string{"api.example.com", "*.example.com", "localhost"} {
+		if !re.MatchString(ok) {
+			t.Errorf("host %q refused, want accepted", ok)
+		}
+	}
+	for _, bad := range []string{"https://example.com", "bad host", "example.com/path", "*example.com", "-bad.example.com", ""} {
+		if re.MatchString(bad) {
+			t.Errorf("host %q accepted, want refused", bad)
+		}
+	}
+}

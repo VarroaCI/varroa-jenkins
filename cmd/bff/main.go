@@ -724,6 +724,7 @@ func main() {
 		BroodSchedules:    api.NewBusBroodSchedules(cluster, busConn, clusterDir, logger),
 		ConfigBrood:       configBrood,
 		RunnerTokenIndex:  runnerTokenIndex,
+		AgentTasks:        os.Getenv("VARROA_AGENT_TASKS") == "1",
 	}
 	// Fleet plugin inventory reader: the classified accessor T2.1 publishes
 	// through the transport. Always wired when the transport exists.

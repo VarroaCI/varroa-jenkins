@@ -106,6 +106,7 @@ import type {
   FleetRunSort,
   PipelinesOverview,
   ProposePipelineResponse,
+  Features,
 } from "../types";
 import type { ControllerDetail } from "../hooks/useControllers";
 import type {
@@ -1693,6 +1694,10 @@ export function runTenantAgent(tenant: string, body: { job?: string; run?: strin
     method: "POST",
     body: JSON.stringify(body),
   });
+}
+
+export function getFeatures(): Promise<Features> {
+  return bffFetch<Features>("/features");
 }
 
 export function listAgents(): Promise<TenantAgentItemList> {

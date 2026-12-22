@@ -1981,6 +1981,15 @@ components:
       required:
       - error
       type: object
+    Features:
+      description: One boolean for each opt-in feature.
+      properties:
+        agentTasks:
+          description: True when agent tasks are on (agentTasks.enabled of the chart).
+          type: boolean
+      required:
+      - agentTasks
+      type: object
     FleetRunGroup:
       additionalProperties: false
       description: The finished runs of one job in the window, except the held run.
@@ -14392,6 +14401,23 @@ paths:
           description: Asset file.
       security: []
       summary: RapiDoc asset (rapidoc-min.js).
+      tags:
+      - ops
+  /api/v1/features:
+    get:
+      description: |
+        Answers one boolean for each opt-in feature. The route needs a signed-in caller and no grant, and it exists in both states of each feature. A path that carries x-varroa-feature answers 404 when its feature is off.
+      operationId: getFeatures
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Features'
+          description: The state of each opt-in feature.
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+      summary: Returns which opt-in features are on.
       tags:
       - ops
   /api/v1/fleet/plugins:

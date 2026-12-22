@@ -7,6 +7,7 @@ import { createTestQueryClient } from "../test/render-utils";
 import { Sidebar } from "../components/Sidebar";
 import { TabBar } from "../components/TabBar";
 import { NAV_GROUPS, PROFILE_ROW, TAB_ROWS, navRowVisible, visibleNavGroups, type NavRow } from "./navRows";
+import { FEATURES_OFF } from "../context/FeaturesContext";
 import type { Permissions } from "../types/auth";
 
 vi.mock("../hooks/usePermissions", async () => {
@@ -102,7 +103,7 @@ describe("navigation row table", () => {
     const full: Permissions = { global: { "*": { "*": true } }, scopes: [] };
     mockPermissionsData(full);
     for (const row of [...ALL_ROWS, PROFILE_ROW]) {
-      expect(navRowVisible(row, full), row.label).toBe(true);
+      expect(navRowVisible(row, full, FEATURES_OFF), row.label).toBe(true);
     }
 
     const { sidebarRows, bar, sheet } = renderSurfaces();
@@ -116,7 +117,7 @@ describe("navigation row table", () => {
 
   it.each(PERMISSION_SETS)("shows the same rows in the same order on the sidebar and on the phone for %s", (_name, perms) => {
     mockPermissionsData(perms);
-    const visible = (row: NavRow) => navRowVisible(row, perms);
+    const visible = (row: NavRow) => navRowVisible(row, perms, FEATURES_OFF);
     const { sidebarHrefs, sidebarLabels, bar, sheet } = renderSurfaces();
 
     // The sidebar: the brand link, the visible rows in table order, then the foot row.
@@ -130,11 +131,11 @@ describe("navigation row table", () => {
 });
 
 describe("visibleNavGroups", () => {
-  const labels = (perms: Permissions | undefined) => visibleNavGroups(NAV_GROUPS, perms).map((group) => group.label);
+  const labels = (perms: Permissions | undefined) => visibleNavGroups(NAV_GROUPS, perms, FEATURES_OFF).map((group) => group.label);
 
   it("keeps every group and every row for a full-permission caller", () => {
     const full: Permissions = { global: { "*": { "*": true } }, scopes: [] };
-    expect(visibleNavGroups(NAV_GROUPS, full)).toEqual(NAV_GROUPS.map((group) => ({ label: group.label, rows: [...group.rows] })));
+    expect(visibleNavGroups(NAV_GROUPS, full, FEATURES_OFF)).toEqual(NAV_GROUPS.map((group) => ({ label: group.label, rows: [...group.rows] })));
   });
 
   it("leaves out the Manage group for a caller with neither door", () => {
@@ -146,8 +147,23 @@ describe("visibleNavGroups", () => {
   });
 
   it("keeps a group for the grant of one row alone, with that row only", () => {
-    const groups = visibleNavGroups(NAV_GROUPS, { global: { provisioningdefaults: { update: true } }, scopes: [] });
+    const groups = visibleNavGroups(NAV_GROUPS, { global: { provisioningdefaults: { update: true } }, scopes: [] }, FEATURES_OFF);
     expect(groups.map((group) => group.label)).toEqual(["Operate", "Brood", "Manage"]);
     expect(groups[2].rows.map((row) => row.label)).toEqual(["Admin & access"]);
+  });
+
+  it("leaves out a row whose feature is off, also for a full-permission caller", () => {
+    const full: Permissions = { global: { "*": { "*": true } }, scopes: [] };
+    const [plain] = ALL_ROWS;
+    const task: NavRow = { ...plain, to: "/tasks", label: "Tasks", feature: "agentTasks" };
+    const groups = [{ label: "Operate", rows: [plain, task] }, { label: "Tasks", rows: [task] }];
+    const seen = (on: boolean) => visibleNavGroups(groups, full, { agentTasks: on }).map((group) => [group.label, group.rows.map((row) => row.to)]);
+    expect(seen(false)).toEqual([["Operate", ["/"]]]);
+    expect(seen(true)).toEqual([["Operate", ["/", "/tasks"]], ["Tasks", ["/tasks"]]]);
+  });
+
+  it("applies the permission gate to a row whose feature is on", () => {
+    const row: NavRow = { ...ALL_ROWS[0], gate: "agents", feature: "agentTasks" };
+    expect(navRowVisible(row, { global: {}, scopes: [] }, { agentTasks: true })).toBe(false);
   });
 });

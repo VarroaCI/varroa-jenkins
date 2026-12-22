@@ -239,6 +239,9 @@ func builtinRoles() []*v1alpha1.VarroaRole {
 				// read answer only for the cluster-wide partition.
 				{Resources: []string{"tenantagents"}, Verbs: []string{"unattended"}},
 				{Resources: []string{"agentsessions"}, Verbs: []string{"read"}},
+				// The grant of an agent task is cluster-wide too. The rule is
+				// in the role with the feature off, where no route reads it.
+				{Resources: []string{"agenttasks"}, Verbs: []string{"unattended"}},
 			},
 			"varroa-operator"),
 		buildRole("developer",

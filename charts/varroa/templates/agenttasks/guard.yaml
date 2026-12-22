@@ -1,0 +1,11 @@
+{{- if .Values.agentTasks.enabled }}
+{{- if include "varroa.isHive" . }}
+{{- fail "agentTasks.enabled cannot be true with mode=hive. A member cluster runs no BFF and no agent runner." }}
+{{- end }}
+{{- if not .Values.agentRunner.enabled }}
+{{- fail "agentTasks.enabled needs agentRunner.enabled. The agent runner owns each run of a task." }}
+{{- end }}
+{{- if not (contains "@sha256:" (.Values.agentTasks.shim.image | default "")) }}
+{{- fail "agentTasks.enabled needs agentTasks.shim.image with a digest (@sha256:). The sandbox runtime refuses a tag." }}
+{{- end }}
+{{- end }}

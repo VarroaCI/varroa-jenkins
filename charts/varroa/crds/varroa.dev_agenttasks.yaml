@@ -1,0 +1,551 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.17.0
+  name: agenttasks.varroa.dev
+spec:
+  group: varroa.dev
+  names:
+    kind: AgentTask
+    listKind: AgentTaskList
+    plural: agenttasks
+    singular: agenttask
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.tenantRef.name
+      name: TENANT
+      type: string
+    - jsonPath: .spec.enabled
+      name: ENABLED
+      type: boolean
+    - jsonPath: .status.conditions[?(@.type=='Accepted')].status
+      name: ACCEPTED
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: AGE
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          AgentTask is the Schema for the agent tasks API. It defines one task that
+          runs a tenant image in a sandbox for one pipelines Tenant.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: AgentTaskSpec configures one agent task.
+            properties:
+              command:
+                description: |-
+                  Command is the command that a run starts in the image. It holds 1 to 62
+                  items. The sandbox runtime accepts 64 items, and the shim adds two.
+                items:
+                  type: string
+                maxItems: 62
+                minItems: 1
+                type: array
+              dataSharing:
+                default: metadata
+                description: DataSharing selects how much run data a run reads.
+                enum:
+                - none
+                - metadata
+                - logs
+                type: string
+              enabled:
+                description: Enabled lets the task start runs. A nil value means enabled.
+                type: boolean
+              env:
+                description: Env lists literal variables of a run. It holds no credential.
+                items:
+                  description: AgentTaskEnv is one literal variable of a run.
+                  properties:
+                    name:
+                      description: Name is the variable name. The prefix VARROA_ is
+                        reserved.
+                      maxLength: 256
+                      pattern: ^[A-Za-z_][A-Za-z0-9_]*$
+                      type: string
+                      x-kubernetes-validations:
+                      - message: an env name must not start with VARROA_
+                        rule: '!self.startsWith(''VARROA_'')'
+                    value:
+                      description: Value is the literal value.
+                      type: string
+                  required:
+                  - name
+                  type: object
+                maxItems: 24
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              goal:
+                description: Goal is the text of the task. It holds at most 16384
+                  bytes.
+                maxLength: 16384
+                type: string
+                x-kubernetes-validations:
+                - message: goal must be at most 16384 bytes
+                  rule: bytes(self).size() <= 16384
+              image:
+                description: Image is the container image of a run. It names a digest.
+                maxLength: 1024
+                type: string
+                x-kubernetes-validations:
+                - message: image must hold a digest (@sha256:)
+                  rule: self.matches('^[^@ ]+@sha256:[a-f0-9]{64}$')
+              limits:
+                description: Limits bounds the runs of the task.
+                properties:
+                  concurrency:
+                    default: 1
+                    description: |-
+                      Concurrency is the number of runs in the state running at one time. The
+                      maximum equals agent.MaxRunningSessions.
+                    format: int32
+                    maximum: 3
+                    minimum: 1
+                    type: integer
+                  concurrencyPolicy:
+                    default: Skip
+                    description: ConcurrencyPolicy selects what a start does at the
+                      concurrency limit.
+                    enum:
+                    - Skip
+                    - Replace
+                    type: string
+                  cpu:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: CPU is the processor limit of a run. A zero value
+                      means 1.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  memory:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: Memory is the memory limit of a run. A zero value
+                      means 1Gi.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  runsPerDay:
+                    default: 50
+                    description: RunsPerDay is the number of runs in one UTC day.
+                    format: int32
+                    minimum: 1
+                    type: integer
+                  timeout:
+                    description: Timeout ends a run. A nil value means 30 minutes.
+                    type: string
+                type: object
+                x-kubernetes-validations:
+                - message: limits.timeout must be more than 0s
+                  rule: '!has(self.timeout) || duration(self.timeout) > duration(''0s'')'
+              model:
+                description: Model is copied to the task file. Varroa calls no model
+                  for a task.
+                maxLength: 256
+                type: string
+              outputs:
+                description: Outputs turns on the outputs that a run may make.
+                properties:
+                  issues:
+                    description: Issues allows a run to open issues on a forge.
+                    properties:
+                      forge:
+                        description: Forge selects the forge kind of Repo.
+                        enum:
+                        - github
+                        - gitea
+                        type: string
+                      labels:
+                        description: Labels lists the labels of each issue.
+                        items:
+                          maxLength: 50
+                          type: string
+                        maxItems: 16
+                        type: array
+                      repo:
+                        description: Repo is the repository URL. Only https is accepted.
+                        maxLength: 2048
+                        pattern: ^https://
+                        type: string
+                    required:
+                    - forge
+                    - repo
+                    type: object
+                  notes:
+                    description: Notes allows a run to write notes on builds and jobs.
+                    type: boolean
+                  pullRequest:
+                    description: |-
+                      PullRequest lets Varroa open a pull request from the commits of a run.
+                      It needs a workspace.
+                    properties:
+                      base:
+                        description: Base is the target branch. An empty value means
+                          the default branch.
+                        maxLength: 255
+                        type: string
+                    type: object
+                  review:
+                    description: Review allows a run to review the pull request that
+                      started it.
+                    type: boolean
+                  webhook:
+                    description: Webhook allows a run to send a message to the tenant
+                      webhook.
+                    type: boolean
+                type: object
+              reach:
+                description: Reach lists the hosts that a run may connect to.
+                items:
+                  description: AgentTaskReach names one host that a run may connect
+                    to.
+                  properties:
+                    allowForks:
+                      description: AllowForks keeps the credential in a run of a fork
+                        pull request.
+                      type: boolean
+                    credential:
+                      description: |-
+                        Credential names the Secret value that the egress gateway puts in a
+                        request header.
+                      properties:
+                        header:
+                          default: Authorization
+                          description: Header is the request header that carries the
+                            value.
+                          maxLength: 128
+                          pattern: ^[A-Za-z0-9_-]+$
+                          type: string
+                        prefix:
+                          default: 'Bearer '
+                          description: |-
+                            Prefix goes before the value in the header. An empty string means no
+                            prefix. The field is a pointer, so a client can send the empty string.
+                          maxLength: 64
+                          type: string
+                        secretRef:
+                          description: SecretRef names the Secret key that holds the
+                            value.
+                          properties:
+                            key:
+                              maxLength: 253
+                              minLength: 1
+                              type: string
+                            name:
+                              maxLength: 253
+                              minLength: 1
+                              type: string
+                          required:
+                          - key
+                          - name
+                          type: object
+                      required:
+                      - secretRef
+                      type: object
+                    env:
+                      description: |-
+                        Env names a variable that gets a placeholder value, for a program that
+                        needs a key variable. The prefix VARROA_ is reserved.
+                      maxLength: 256
+                      pattern: ^[A-Za-z_][A-Za-z0-9_]*$
+                      type: string
+                      x-kubernetes-validations:
+                      - message: a reach env name must not start with VARROA_
+                        rule: '!self.startsWith(''VARROA_'')'
+                    host:
+                      description: Host is a DNS name. A leading *. matches one label.
+                      maxLength: 253
+                      minLength: 1
+                      pattern: ^(\*\.)?[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$
+                      type: string
+                    passthrough:
+                      description: Passthrough sends the TLS connection of the run
+                        to the host unchanged.
+                      type: boolean
+                    port:
+                      default: 443
+                      format: int32
+                      maximum: 65535
+                      minimum: 1
+                      type: integer
+                    scheme:
+                      default: https
+                      description: Scheme is https, or http for a host that the administrator
+                        allows.
+                      enum:
+                      - https
+                      - http
+                      type: string
+                  required:
+                  - host
+                  type: object
+                  x-kubernetes-validations:
+                  - message: a passthrough reach entry must not hold a credential
+                    rule: '!has(self.passthrough) || !self.passthrough || !has(self.credential)'
+                maxItems: 32
+                type: array
+              tenantRef:
+                description: |-
+                  TenantRef names the pipelines Tenant the task works for. It cannot
+                  change after creation.
+                properties:
+                  name:
+                    maxLength: 47
+                    minLength: 1
+                    pattern: ^[^/.]+$
+                    type: string
+                required:
+                - name
+                type: object
+              triggers:
+                description: |-
+                  Triggers lists the events that start a run. A manual start needs no
+                  entry.
+                items:
+                  description: AgentTaskTrigger starts a run when its event occurs.
+                  properties:
+                    debounce:
+                      description: |-
+                        Debounce is the minimum gap between two runs for one item of a platform
+                        trigger. A nil value means 10 minutes.
+                      type: string
+                    events:
+                      description: Events lists the event names of a forge or a platform
+                        trigger.
+                      items:
+                        maxLength: 64
+                        type: string
+                      maxItems: 16
+                      type: array
+                      x-kubernetes-list-type: set
+                    repository:
+                      description: Repository is the https URL of the repository of
+                        a forge trigger.
+                      maxLength: 2048
+                      pattern: ^https://
+                      type: string
+                    schedule:
+                      description: Schedule is the five-field cron schedule of a cron
+                        trigger.
+                      maxLength: 256
+                      minLength: 1
+                      type: string
+                    timeZone:
+                      description: TimeZone is the IANA time zone of Schedule. An
+                        empty value means UTC.
+                      maxLength: 64
+                      type: string
+                    type:
+                      enum:
+                      - manual
+                      - cron
+                      - webhook
+                      - forge
+                      - platform
+                      type: string
+                  required:
+                  - type
+                  type: object
+                  x-kubernetes-validations:
+                  - message: a cron trigger needs schedule
+                    rule: self.type != 'cron' || has(self.schedule)
+                  - message: a forge trigger needs events and repository
+                    rule: self.type != 'forge' || (has(self.events) && self.events.size()
+                      > 0 && has(self.repository))
+                  - message: a platform trigger needs events from the platform event
+                      list
+                    rule: self.type != 'platform' || (has(self.events) && self.events.size()
+                      > 0 && self.events.all(e, e in ['run.failed', 'run.interrupted',
+                      'cron.missed', 'signature.refused', 'scan.failed', 'lock.held',
+                      'placement.moved']))
+                  - message: debounce is allowed only on a platform trigger
+                    rule: '!has(self.debounce) || self.type == ''platform'''
+                  - message: debounce must be between 1m and 24h
+                    rule: '!has(self.debounce) || (duration(self.debounce) >= duration(''1m'')
+                      && duration(self.debounce) <= duration(''24h''))'
+                maxItems: 8
+                type: array
+              unattended:
+                description: |-
+                  Unattended lists the writes that the task requests to make with no
+                  approval. A request has no effect until an administrator grants it.
+                items:
+                  enum:
+                  - pull_request
+                  - run_pipeline
+                  - restart_run
+                  - scan_multibranch
+                  type: string
+                maxItems: 4
+                type: array
+                x-kubernetes-list-type: set
+              workspace:
+                description: Workspace names the repository that a run gets as its
+                  work directory.
+                properties:
+                  ref:
+                    description: |-
+                      Ref is the branch, the tag, or the commit to check out. An empty value
+                      means the default branch.
+                    maxLength: 255
+                    type: string
+                  repository:
+                    description: Repository is the repository URL. Only https is accepted.
+                    maxLength: 2048
+                    pattern: ^https://
+                    type: string
+                required:
+                - repository
+                type: object
+            required:
+            - command
+            - image
+            - tenantRef
+            type: object
+            x-kubernetes-validations:
+            - message: outputs.pullRequest needs workspace
+              rule: '!has(self.outputs) || !has(self.outputs.pullRequest) || has(self.workspace)'
+          status:
+            description: |-
+              AgentTaskStatus reports the state of one agent task. The status ticker of the
+              agent runner is its one writer.
+            properties:
+              boundTenant:
+                description: BoundTenant names the Tenant object that the task belongs
+                  to.
+                properties:
+                  name:
+                    type: string
+                  uid:
+                    description: |-
+                      UID is a type that holds unique ID values, including UUIDs.  Because we
+                      don't ONLY use UUIDs, this is an alias to string.  Being a type captures
+                      intent and helps make sure that UIDs and names do not get conflated.
+                    type: string
+                required:
+                - name
+                - uid
+                type: object
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+              lastRun:
+                description: LastRun names the most recent run.
+                properties:
+                  at:
+                    format: date-time
+                    type: string
+                  id:
+                    type: string
+                  state:
+                    type: string
+                  trigger:
+                    type: string
+                required:
+                - at
+                - id
+                - state
+                - trigger
+                type: object
+              nextFire:
+                description: NextFire is the next fire time of the cron triggers.
+                format: date-time
+                type: string
+              observedGeneration:
+                description: ObservedGeneration is the metadata.generation the last
+                  pass saw.
+                format: int64
+                type: integer
+            type: object
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: metadata.name must be at most 40 characters
+          rule: self.metadata.name.size() <= 40
+        - message: metadata.name must be a DNS label
+          rule: self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')
+        - message: spec.tenantRef is immutable
+          rule: self.spec.tenantRef == oldSelf.spec.tenantRef
+    served: true
+    storage: true
+    subresources:
+      status: {}

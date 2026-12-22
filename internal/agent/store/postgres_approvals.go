@@ -15,14 +15,14 @@ import (
 
 // approvalCols lists the columns of agent_approvals in the order scanApproval reads.
 const approvalCols = `id, session_id, call_id, tool, arguments, target_kind, target_ref, state,
-  requested_at, expires_at, COALESCE(resolved_by, ''), resolved_at, COALESCE(reason, '')`
+  requested_at, expires_at, COALESCE(resolved_by, ''), resolved_at, COALESCE(reason, ''), claimed_at`
 
 // scanApproval reads one row of approvalCols.
 func scanApproval(row pgx.Row) (agent.Approval, error) {
 	var a agent.Approval
 	var targetKind, state string
 	err := row.Scan(&a.ID, &a.SessionID, &a.CallID, &a.Tool, &a.Arguments, &targetKind, &a.TargetRef,
-		&state, &a.RequestedAt, &a.ExpiresAt, &a.ResolvedBy, &a.ResolvedAt, &a.Reason)
+		&state, &a.RequestedAt, &a.ExpiresAt, &a.ResolvedBy, &a.ResolvedAt, &a.Reason, &a.ClaimedAt)
 	if err != nil {
 		return agent.Approval{}, err
 	}
@@ -81,10 +81,10 @@ func (p *Postgres) CreateApprovals(ctx context.Context, sessionID uuid.UUID, own
 			}
 			if _, err := tx.Exec(ctx, `
 				INSERT INTO varroa.agent_approvals (id, session_id, call_id, tool, arguments, target_kind,
-				  target_ref, state, requested_at, expires_at)
-				VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, 'pending', $8, $9)`,
+				  target_ref, state, requested_at, expires_at, claimed_at)
+				VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, 'pending', $8, $9, $10)`,
 				a.ID, sessionID, a.CallID, a.Tool, string(nonEmptyJSON(a.Arguments)), string(a.TargetKind),
-				a.TargetRef, requested, a.ExpiresAt,
+				a.TargetRef, requested, a.ExpiresAt, a.ClaimedAt,
 			); err != nil {
 				return fmt.Errorf("insert approval: %w", err)
 			}
@@ -203,7 +203,7 @@ func (p *Postgres) ListApprovals(ctx context.Context, q ApprovalQuery) (Approval
 	limit := clampLimit(q.Limit, 50, 200)
 	rows, err := p.pool.Query(ctx, `
 		SELECT a.id, a.session_id, a.call_id, a.tool, a.arguments, a.target_kind, a.target_ref, a.state,
-		  a.requested_at, a.expires_at, COALESCE(a.resolved_by, ''), a.resolved_at, COALESCE(a.reason, '')
+		  a.requested_at, a.expires_at, COALESCE(a.resolved_by, ''), a.resolved_at, COALESCE(a.reason, ''), a.claimed_at
 		FROM varroa.agent_approvals a
 		JOIN varroa.agent_sessions s ON s.id = a.session_id
 		WHERE ($1 = '' OR s.principal = $1)

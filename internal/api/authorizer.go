@@ -397,6 +397,16 @@ func (a *Authorizer) CanGrantUnattended(claims *auth.Claims) bool {
 	return hasVerb(a.globalEffective(claims), "tenantagents", "unattended")
 }
 
+// CanGrantTaskUnattended reports whether the caller may grant unattended
+// writes to an agent task. AgentTask is a namespaced kind, but the decision
+// reads the cluster-wide grant only, as CanGrantUnattended does.
+func (a *Authorizer) CanGrantTaskUnattended(claims *auth.Claims) bool {
+	if claims == nil {
+		return false
+	}
+	return hasVerb(a.globalEffective(claims), "agenttasks", "unattended")
+}
+
 // CanReadAgentSessions reports whether the caller may read every Tenant agent
 // session. The decision reads the cluster-wide grant only.
 func (a *Authorizer) CanReadAgentSessions(claims *auth.Claims) bool {

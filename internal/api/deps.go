@@ -158,6 +158,11 @@ type Dependencies struct {
 	// Assistant is the assistant runtime. Nil turns every assistant route off.
 	Assistant *AssistantRuntime
 
+	// AgentTasks is the feature signal of agent tasks, from
+	// VARROA_AGENT_TASKS. Each route of the feature registers only when it is
+	// true. GET /features answers it in both states.
+	AgentTasks bool
+
 	// RecordStoreRunRetention is the store-wide runs window, from
 	// VARROA_RETENTION_RUNS. It caps every tenant and job window. Zero
 	// means the 365d default.

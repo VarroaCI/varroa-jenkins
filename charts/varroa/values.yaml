@@ -1357,3 +1357,48 @@ agentRunner:
               matchLabels:
                 app.kubernetes.io/name: varroa
                 app.kubernetes.io/component: varroa-agent
+# -- Agent tasks: runs of tenant images in a sandbox, defined by AgentTask
+# objects. Off by default. Needs agentRunner.enabled. Core install only: a
+# render with mode=hive fails.
+agentTasks:
+  # -- Turn on the agent tasks feature in the operator, the BFF, and the agent runner.
+  enabled: false
+  # -- Accepted AgentTask objects of one Tenant. The oldest objects win.
+  maxTasksPerTenant: 20
+  # -- Maximum of spec.limits.timeout of a task.
+  maxTimeout: 4h
+  # -- Maximum size in bytes of the git bundle of one run.
+  maxBundleBytes: 33554432
+  # -- Maximum of spec.limits.cpu and spec.limits.memory of a task.
+  limits:
+    cpu: "2"
+    memory: 4Gi
+  shim:
+    # -- Image of the program that starts the command in the sandbox. It must
+    # hold a digest (@sha256:). Required when agentTasks.enabled is true.
+    image: ""
+  substrate:
+    # -- Namespace of the Substrate install.
+    namespace: ate-system
+    # -- Namespace of the Substrate telemetry collector.
+    telemetryNamespace: otel-system
+    # -- Substrate atespace that holds the sandboxes.
+    atespace: varroa
+    # -- Labels that select the Substrate worker pool. Empty selects any pool.
+    workerSelector: {}
+    # -- Let the operator write the ClusterTrustBundle of its token endpoint.
+    manageTrustBundle: true
+    gatewayEgressPolicy:
+      # -- Render a Calico policy that limits the egress of the Substrate gateway pods.
+      calico: false
+      # -- Private destinations that the policy allows.
+      allow: []
+  reach:
+    # -- Internal host names that a task may reach. Each other host must have a public suffix.
+    allowedInternalHosts: []
+  probe:
+    # -- Private host name that a probe run tries to reach. The probe expects a refusal.
+    privateCanaryHost: ""
+  bundles:
+    # -- Maximum size in bytes of the bucket that holds the git bundles.
+    maxBytes: 1073741824
