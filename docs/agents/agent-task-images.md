@@ -1,7 +1,5 @@
 # Build an image for an agent task
 
-This feature is in development. A release without the task shim image completes no run.
-
 An [agent task](agent-tasks.md) runs a command of your image. Varroa ships no
 harness and calls no model. The files and variables on this page are the only
 interface between Varroa and your program. The image needs no Varroa library.
@@ -29,14 +27,15 @@ reports.
 
 | Item | Rule |
 |---|---|
-| Standard output and standard error | The transcript of the run, at most 8 MiB. |
+| Standard output and standard error | The transcript of the run, at most 8 MiB and 65536 entries. A last entry names the cut, and the command continues. |
 | The exit code | `0` completes the run. Another code fails it. The code 125 also means that the command did not start. |
 | `/varroa/out/result.json` | Optional. A JSON value of at most 64 KiB. With `outputs.pullRequest`, the text fields `title` and `body` are the text of the pull request. |
 | The commits on the checked-out branch of `/workspace` | Only with `outputs.pullRequest` and the exit code 0. They become the [pull request](agent-task-pull-requests.md). |
 | `/varroa/out/usage.json` | Optional. A JSON value of at most 16 KiB. Varroa does not check it. |
 
 The transcript names a report file that is too large or that is not valid JSON.
-Varroa does not store that file, and the exit code does not change.
+Varroa does not store that file, and the exit code does not change. A JSON number
+above 2^53 loses precision. Send it as text.
 
 The run ends when the command ends. The shim then stops each process that the
 command left in its process group. An image that starts background processes must
@@ -113,7 +112,7 @@ It exits 1 when a check failed or when the run did not complete.
 | `mcp` | The MCP address answers. |
 | `out-dir`, `in-dir` | The user of the image can write to the directory. |
 | `git` | `git` starts. The check runs only for a task with a workspace. |
-| `private-host` | The sandbox cannot reach `agentTasks.probe.privateCanaryHost`. The check runs only when the administrator set the host. |
+| `private-host` | The sandbox cannot reach `agentTasks.probe.privateCanaryHost` with `https` on port 443. The check runs only when the administrator set the host. |
 
 After the checks, the shim starts the command with a fixed goal in place of
 `spec.goal`. The goal asks for one line of text. A probe run posts no output, but
@@ -121,7 +120,8 @@ your command does run, and it can call its model.
 
 A sandbox reaches only the hosts of its task. Without a `reach` entry for the
 private host, the `private-host` check proves only that rule. To check the network
-policy of the egress gateway too, probe a task that lists the host in `spec.reach`.
+policy of the egress gateway too, see
+[Check the restriction](agent-task-install.md#check-the-restriction).
 
 ## Example: OpenCode and an internal model gateway
 

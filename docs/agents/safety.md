@@ -67,6 +67,10 @@ session token lives for 15 minutes and stops with its run. No person approves a
 write of a running task, so the [grant](agent-tasks.md#grant-unattended-writes)
 is the control.
 
+For the workspace, Varroa reads the role of the account from the forge. It cannot
+read the scope of the token. The token of a read account with a wide scope can still
+open an issue or a comment on some forges.
+
 ### The commits of a run
 
 A run cannot push. It sends its commits to Varroa as a git bundle, and Varroa does
@@ -100,6 +104,18 @@ credential that can write or that costs money.
 
 The webhook secret of the Tenant is the root of trust for a start by a forge event,
 so use it only for repositories whose administrators you trust.
+
+### A public name with a private address
+
+A task reaches only the hosts of its `reach` list. A host needs a public suffix,
+unless the administrator lists it in `agentTasks.reach.allowedInternalHosts`. A person can still point a public DNS name at an address in your network.
+Agent Substrate refuses only loopback, link-local, and metadata addresses. The
+control is a network policy on the egress gateway. The chart renders one for
+Calico. With another CNI, you write it. See
+[Restrict the egress gateway](agent-task-install.md#restrict-the-egress-gateway).
+
+An administrator allows a private target for all tasks at one time. Allow only a
+target that authenticates its callers.
 
 ## Shared namespaces
 

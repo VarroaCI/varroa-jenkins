@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
+	"strings"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -81,7 +83,13 @@ func parseToolResult(t *testing.T, raw json.RawMessage) toolResult {
 	return tr
 }
 
+// agentTaskFeatureTools lists each tool that exists only with the agent tasks
+// feature on.
+var agentTaskFeatureTools = []string{"list_agent_tasks", "get_agent_task", "create_agent_task", "update_agent_task", "delete_agent_task",
+	"list_agent_task_runs", "run_agent_task", "cancel_agent_task_run", "post_review"}
+
 func TestToolsListReturnsAllTools(t *testing.T) {
+	answers := map[bool]string{}
 	list := func(agentTasks bool) map[string]bool {
 		deps := newTestDeps()
 		deps.AgentTasks = agentTasks
@@ -89,6 +97,7 @@ func TestToolsListReturnsAllTools(t *testing.T) {
 		if resp.Error != nil {
 			t.Fatalf("tools/list returned error: %s", resp.Error)
 		}
+		answers[agentTasks] = string(resp.Result)
 		var wrapper struct {
 			Tools []struct {
 				Name string `json:"name"`
@@ -127,16 +136,46 @@ func TestToolsListReturnsAllTools(t *testing.T) {
 		}
 	}
 
-	// Each tool of the agent tasks feature is absent while the feature is off.
+	// Each tool of the agent tasks feature is absent while the feature is off. The
+	// text of another tool names none of them.
 	withTasks := list(true)
-	for _, name := range []string{"list_agent_tasks", "get_agent_task", "create_agent_task", "update_agent_task", "delete_agent_task",
-		"list_agent_task_runs", "run_agent_task", "cancel_agent_task_run", "post_review"} {
+	for _, name := range agentTaskFeatureTools {
 		if names[name] || !withTasks[name] {
 			t.Errorf("%s: listed with the feature off = %v, on = %v; want only on", name, names[name], withTasks[name])
 		}
+		if strings.Contains(answers[false], name) {
+			t.Errorf("the tool list with the feature off names %s", name)
+		}
 	}
-	if len(withTasks) != len(names)+9 {
-		t.Errorf("the feature adds %d tools, want 9", len(withTasks)-len(names))
+	// A new tool of the feature must be in the list of this test.
+	for name := range withTasks {
+		if !names[name] && !slices.Contains(agentTaskFeatureTools, name) {
+			t.Errorf("%s needs the feature and is not in agentTaskFeatureTools", name)
+		}
+	}
+}
+
+// TestAgentTaskToolsUnknownWithFeatureOff checks that a call of each tool gets the
+// answer of a tool name that never existed.
+func TestAgentTaskToolsUnknownWithFeatureOff(t *testing.T) {
+	call := func(agentTasks bool, name string) string {
+		deps := newTestDeps()
+		deps.AgentTasks = agentTasks
+		resp := mcpRequest(t, NewHandler(deps), "tools/call", map[string]any{"name": name, "arguments": map[string]any{}},
+			&auth.Claims{Subject: "admin"})
+		return strings.ReplaceAll(string(resp.Error), name, "<tool>")
+	}
+	want := call(false, "no_such_tool")
+	if want == "" {
+		t.Fatal("an unknown tool gave no error")
+	}
+	for _, name := range agentTaskFeatureTools {
+		if got := call(false, name); got != want {
+			t.Errorf("%s with the feature off = %q, want %q", name, got, want)
+		}
+		if got := call(true, name); got == want {
+			t.Errorf("%s is unknown with the feature on", name)
+		}
 	}
 }
 
