@@ -39,7 +39,8 @@ func TestBinaryIsStatic(t *testing.T) {
 		t.Skip("the binary ships for linux only")
 	}
 	path := filepath.Join(t.TempDir(), "shim")
-	cmd := exec.Command("go", "build", "-o", path, ".")
+	// Without the VCS stamp, the build also works in a checkout of another user.
+	cmd := exec.Command("go", "build", "-buildvcs=false", "-o", path, ".")
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v: %s", err, out)
