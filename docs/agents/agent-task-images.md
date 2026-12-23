@@ -127,7 +127,8 @@ policy of the egress gateway too, see
 
 [OpenCode](https://opencode.ai) is an open-source harness. In this example, it
 calls a model gateway in the internal network over `http`. The example uses the V2
-configuration format of OpenCode.
+configuration format of OpenCode, which the npm package `@opencode/cli` reads. OpenCode
+1 ignores the key `providers` and gives no error.
 
 The administrator allows the host in the chart values. See
 [Allow an internal host](agent-task-install.md#allow-an-internal-host).
