@@ -17,7 +17,8 @@ global:
 # per-namespace Roles, ONLY in these namespaces (+ the release namespace):
 #   - operator: full CRUD on secrets, pods, pods/log, pods/exec, services, configmaps,
 #     persistentvolumeclaims, serviceaccounts, deployments, statefulsets, ingresses,
-#     roles, rolebindings
+#     roles, rolebindings; "watch" on pods, pods/log, pods/exec, because the agent Role
+#     of each controller grants it
 #   - BFF: pods/log get, pods delete (hard restart), resourcequotas get/list
 # The sole remaining cluster-wide non-CRD grant is the BFF's read-only ingress access,
 # which backs the host-collision preflight (hostnames only).
