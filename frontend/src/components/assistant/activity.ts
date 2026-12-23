@@ -13,6 +13,7 @@ export const SENDING_LABEL = "Sending…";
 export const THINKING_LABEL = "Thinking…";
 export const APPROVAL_LABEL = "Waiting for approval";
 export const RUNNING_LABEL = "Running…";
+export const WAITING_WORKER_LABEL = "Waiting for a free worker";
 const THINKING: Activity = { kind: "thinking", label: THINKING_LABEL };
 
 /** unechoedPending answers pending until a user row after its afterSeq arrives. */
@@ -53,9 +54,16 @@ export function currentActivity(model: TranscriptModel, sessionState: AssistantS
   return THINKING;
 }
 
+/** waitsForWorker answers true while an agent task run waits for a sandbox worker. The start and the end of the run each add a later row. */
+export function waitsForWorker(model: TranscriptModel): boolean {
+  const last = model.rows[model.rows.length - 1];
+  return !model.state && last?.kind === "status" && last.phase === "waiting";
+}
+
 /** taskActivity answers the status line of an agent task run, or null after its end. A run has no turns, so it never thinks. */
 export function taskActivity(model: TranscriptModel, sessionState: AssistantSessionState | null): Activity | null {
   if (model.state) return null;
   if (sessionState === "waiting_approval") return { kind: "approval", label: APPROVAL_LABEL };
-  return sessionState === "running" ? { kind: "running", label: RUNNING_LABEL } : null;
+  if (sessionState !== "running") return null;
+  return { kind: "running", label: waitsForWorker(model) ? WAITING_WORKER_LABEL : RUNNING_LABEL };
 }

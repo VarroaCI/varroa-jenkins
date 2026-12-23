@@ -224,6 +224,11 @@ describe("TranscriptView of an agent task run", () => {
   it("names the state of the run, and never says that it thinks", () => {
     const { rerender } = render(<TranscriptView model={emptyModel()} sessionState="running" taskRun />);
     expect(screen.getByRole("status").textContent).toBe("Running…");
+    const waiting: TranscriptModel = { ...emptyModel(), rows: [{ kind: "status", seq: 1, phase: "waiting", message: "no worker is free, so the run waits" }] };
+    rerender(<TranscriptView model={waiting} sessionState="running" taskRun />);
+    expect(screen.getByRole("status").textContent).toBe("Waiting for a free worker");
+    rerender(<TranscriptView model={{ ...waiting, rows: [...waiting.rows, { kind: "status", seq: 2, phase: "started", message: "" }] }} sessionState="running" taskRun />);
+    expect(screen.getByRole("status").textContent).toBe("Running…");
     rerender(<TranscriptView model={emptyModel()} sessionState="waiting_approval" taskRun />);
     expect(screen.getByRole("status").textContent).toBe("Waiting for approval");
     rerender(<TranscriptView model={{ ...emptyModel(), state: "completed" }} sessionState="running" taskRun />);

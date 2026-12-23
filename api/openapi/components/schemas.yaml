@@ -8703,7 +8703,7 @@ AgentTaskGrantResult:
 AgentTaskRun:
   type: object
   description: One run of an agent task. A skipped start is a run in the state skipped.
-  required: [id, requestId, trigger, state, skipReason, errorCode, exitCode, startedAt, reportedAt, endedAt]
+  required: [id, requestId, trigger, state, skipReason, waitReason, errorCode, exitCode, startedAt, reportedAt, endedAt]
   properties:
     id: {type: string}
     requestId: {type: string, nullable: true, description: The requestId that a manual start answered. Null for each other trigger.}
@@ -8712,6 +8712,7 @@ AgentTaskRun:
       type: string
       enum: [running, waiting_approval, completed, failed, cancelled, skipped, expired]
     skipReason: {type: string, nullable: true}
+    waitReason: {type: string, nullable: true, description: The value is no_worker while a running run waits for a free sandbox worker. Else null.}
     errorCode: {type: string, nullable: true, description: The code of the last error event of the run.}
     exitCode: {type: integer, nullable: true, description: The exit code of the command.}
     startedAt: {type: string, format: date-time}

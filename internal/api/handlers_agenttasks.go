@@ -64,10 +64,12 @@ type AgentTaskRunView struct {
 	ID string `json:"id"`
 	// RequestID is the id that a manual start answered. It is nil for each other
 	// trigger.
-	RequestID  *string    `json:"requestId"`
-	Trigger    string     `json:"trigger"`
-	State      string     `json:"state"`
-	SkipReason *string    `json:"skipReason"`
+	RequestID  *string `json:"requestId"`
+	Trigger    string  `json:"trigger"`
+	State      string  `json:"state"`
+	SkipReason *string `json:"skipReason"`
+	// WaitReason is no_worker while the run waits for a free worker.
+	WaitReason *string    `json:"waitReason"`
 	ErrorCode  *string    `json:"errorCode"`
 	ExitCode   *int       `json:"exitCode"`
 	StartedAt  time.Time  `json:"startedAt"`
@@ -157,9 +159,13 @@ func (s *Server) ListAgentTaskRuns(ctx context.Context, claims *auth.Claims, ten
 			s.deps.Logger.Error("agent task runs", "run", sess.ID, "error", err)
 			return out, &ServiceError{Status: http.StatusInternalServerError, Message: "read the run failed"}
 		}
+		wait := ""
+		if sess.State == agent.StateRunning && report.WaitsForWorker() {
+			wait = agent.WaitNoWorker
+		}
 		out.Items = append(out.Items, AgentTaskRunView{
 			ID: sess.ID.String(), RequestID: textOrNil(startreq.ManualID(snap.Trigger.Key)), Trigger: sess.Trigger, State: string(sess.State),
-			SkipReason: textOrNil(sess.SkipReason), ErrorCode: textOrNil(codes[sess.ID]), ExitCode: sess.ExitCode,
+			SkipReason: textOrNil(sess.SkipReason), WaitReason: textOrNil(wait), ErrorCode: textOrNil(codes[sess.ID]), ExitCode: sess.ExitCode,
 			StartedAt: sess.StartedAt, ReportedAt: sess.ReportedAt, EndedAt: sess.EndedAt,
 			Usage: report.Usage, PullRequestURL: report.PullRequestURL,
 		})

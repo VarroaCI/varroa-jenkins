@@ -90,6 +90,10 @@ type DonePayload struct {
 // PhaseStarted is the phase of the task_status event of a started sandbox.
 const PhaseStarted = "started"
 
+// PhaseWaiting is the phase of the task_status event of a run that waits for a
+// free worker.
+const PhaseWaiting = "waiting"
+
 // PhaseForkNoPullRequest is the phase of the task_status event of a run for a fork
 // whose task declares a pull request.
 const PhaseForkNoPullRequest = "fork_no_pull_request"

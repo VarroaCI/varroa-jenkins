@@ -65,6 +65,7 @@ var agentTaskRunListOutputSchema = listOutputSchema("Run of an agent task.", []s
 	{Name: "trigger", Type: "string", Desc: "Trigger type: manual, cron, webhook, forge, or platform."},
 	{Name: "state", Type: "string", Desc: "running, waiting_approval, completed, failed, cancelled, or skipped."},
 	{Name: "skipReason", Type: "string", Desc: "Why the run was skipped. Null for each other state."},
+	{Name: "waitReason", Type: "string", Desc: "no_worker while a running run waits for a free sandbox worker. Else null."},
 	{Name: "errorCode", Type: "string", Desc: "Error code of a failed run. Null without an error."},
 	{Name: "exitCode", Type: "integer", Desc: "Exit code of the command. Null before the command ends."},
 	{Name: "startedAt", Type: "string", Desc: "Start time, RFC3339."},

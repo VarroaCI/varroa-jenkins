@@ -231,9 +231,9 @@ func runAgentTaskRuns(cmd *cobra.Command, args []string) error {
 	return renderRows(cmd, items, names, []string{"RUN", "TRIGGER", "STATE", "REASON", "EXIT", "AGE"}, rows)
 }
 
-// runReason returns the cause of a run that failed or that was skipped.
+// runReason returns the cause of a run that failed, that was skipped, or that waits.
 func runReason(r client.ComponentsSchemasAgentTaskRun) string {
-	for _, reason := range []*string{r.ErrorCode, r.SkipReason} {
+	for _, reason := range []*string{r.ErrorCode, r.SkipReason, r.WaitReason} {
 		if reason != nil && *reason != "" {
 			return *reason
 		}

@@ -5551,12 +5551,18 @@ components:
         usage:
           description: The usage report of the task image, as the image wrote it.
             Varroa does not check it. Absent without a report.
+        waitReason:
+          description: The value is no_worker while a running run waits for a free
+            sandbox worker. Else null.
+          nullable: true
+          type: string
       required:
       - id
       - requestId
       - trigger
       - state
       - skipReason
+      - waitReason
       - errorCode
       - exitCode
       - startedAt

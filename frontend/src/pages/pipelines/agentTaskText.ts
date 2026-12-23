@@ -2,6 +2,7 @@
 // page, the Tenant home card, and the Tasks tab of /agents.
 import type { AgentTask, AgentTaskGrantReason, AgentTaskRun, AgentTaskTrigger } from "../../types/agentTask";
 import { ApiError } from "../../hooks/useApi";
+import { WAITING_WORKER_LABEL } from "../../components/assistant/activity";
 import { labelFor } from "../../components/assistant/labels";
 
 /** tasksHref is the path of the task list of a tenant. */
@@ -45,8 +46,9 @@ export const GRANT_LABELS: Record<AgentTaskGrantReason, string> = {
   Granted: "Granted",
 };
 
-/** runStateText names the state of a run, and the reason of a skipped or a failed run. */
-export function runStateText(run: Pick<AgentTaskRun, "state" | "skipReason" | "errorCode">): string {
+/** runStateText names the state of a run, and the reason of a skipped or a failed run. A run that waits for a worker shows the wait. */
+export function runStateText(run: Pick<AgentTaskRun, "state" | "skipReason" | "waitReason" | "errorCode">): string {
+  if (run.waitReason) return WAITING_WORKER_LABEL;
   const state = labelFor("sessionStates", run.state);
   if (run.skipReason) return `${state} · ${labelFor("skipReasons", run.skipReason)}`;
   if (run.errorCode) return `${state} · ${labelFor("streamErrorCodes", run.errorCode)}`;

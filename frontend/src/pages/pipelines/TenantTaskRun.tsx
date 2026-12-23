@@ -11,11 +11,13 @@ import { ApiError } from "../../hooks/useApi";
 import { canAccessTenantPipeline, usePermissions } from "../../hooks/usePermissions";
 import { Button } from "../../components/Button";
 import { Card } from "../../components/Card";
+import { waitsForWorker } from "../../components/assistant/activity";
 import { labelFor, stateLine } from "../../components/assistant/labels";
 import { TranscriptStream } from "../../components/assistant/TranscriptStream";
 import { TranscriptView } from "../../components/assistant/TranscriptView";
 import { emptyModel, type TranscriptModel } from "../../components/assistant/transcript";
-import type { AgentTask } from "../../types/agentTask";
+import type { AgentTask, AgentTaskRun } from "../../types/agentTask";
+import type { AssistantSession } from "../../types/assistant";
 import { isLiveRun, refusalText, runStateText, taskHref } from "./agentTaskText";
 import { RUN_REFRESH_MS, findRun, taskRunKeys } from "./agentTaskRuns";
 import { safeWebUrl } from "./runMeta";
@@ -82,7 +84,7 @@ export function TenantTaskRun({ task, runId }: { task: AgentTask; runId: string 
       >
         <dl className={styles.facts}>
           <dt>State</dt>
-          <dd>{run && run.state === session.state ? runStateText(run) : runStateText({ ...session, errorCode: null })}</dd>
+          <dd>{stateText(session, run, model)}</dd>
           <dt>Trigger</dt>
           <dd>{session.trigger}</dd>
           <dt>Started</dt>
@@ -148,4 +150,10 @@ export function TenantTaskRun({ task, runId }: { task: AgentTask; runId: string 
 function WebLink({ url }: { url: string }) {
   const href = safeWebUrl(url);
   return href ? <a href={href} target="_blank" rel="noopener noreferrer">{url}</a> : <>{url}</>;
+}
+
+/** stateText names the state of the run. The row is read again only at a new state, so the transcript tells when a wait for a worker ends. */
+function stateText(session: AssistantSession, run: AgentTaskRun | null | undefined, model: TranscriptModel): string {
+  const facts = run && run.state === session.state ? run : { ...session, errorCode: null };
+  return runStateText({ ...facts, waitReason: session.state === "running" && waitsForWorker(model) ? "no_worker" : null });
 }

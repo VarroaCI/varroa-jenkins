@@ -198,7 +198,7 @@ page edits a task. A run shows its inputs and its transcript as plain text.
 |---|---|---|
 | `list_agent_tasks` | `tenant`, optional `namespace` | A summary of each task: acceptance, triggers, conditions, last run, and next cron time. |
 | `get_agent_task` | `tenant`, `task`, optional `namespace` | The spec, the status, the acceptance, and the grant state. |
-| `list_agent_task_runs` | `tenant`, `task`, optional `namespace`, `limit`, `cursor` | One page of the runs, newest first: `requestId`, trigger, state, skip reason, error code, exit code, times, and `pullRequestUrl`. |
+| `list_agent_task_runs` | `tenant`, `task`, optional `namespace`, `limit`, `cursor` | One page of the runs, newest first: `requestId`, trigger, state, skip reason, `waitReason`, error code, exit code, times, and `pullRequestUrl`. |
 
 Each tool needs read on the Tenant and applies the rules of the routes.
 
@@ -320,9 +320,9 @@ end. When the agent runner restarts, a replica continues the run in less than on
 
 | `errorCode` | Cause |
 |---|---|
-| `start_failed` | The sandbox did not start in 10 minutes, or the start has an error that a new try cannot repair. Examples are an image that the worker cannot pull, a sandbox that crashes at its start, and a task that is [larger than each worker](agent-task-install.md#size-the-workers). The message gives the error. |
+| `start_failed` | The sandbox did not start in 10 minutes, or [no worker was free](agent-task-install.md#size-the-workers) in that time, or a new try cannot repair the error. Examples are an image that the worker cannot pull, a sandbox that crashes, and a task larger than each worker. The message gives the error. |
 | `exit_nonzero` | The command ended with another exit code. `exitCode` holds it. |
-| `deadline` | The run reached `spec.limits.timeout`. The time counts from the start check, so it includes the start of the sandbox. |
+| `deadline` | The run reached `spec.limits.timeout`. The time counts from the start check, so it includes the wait for a worker. |
 | `bundle_refused` | Varroa refused the commits of the run. The message starts with the code. See [the rules](agent-task-pull-requests.md#the-rules-for-a-bundle). |
 | `forge_failed` | The forge, its credential, or the size of the repository stopped the pull request. |
 | `finish_failed` | A fault of Varroa stopped the pull request. |
