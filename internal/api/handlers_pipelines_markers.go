@@ -109,8 +109,8 @@ func (s *Server) handleValidatePipelineMarker(w http.ResponseWriter, r *http.Req
 // deliveredPipelineTemplatesForTenant unions every admitted tenant's
 // delivered pipeline-template set, de-duplicated by name and version. A
 // tenant ordinarily resolves to exactly one tenant (design D1 steps 1, 3,
-// and 4); the union matters only for an unplaced Tenant's multi-controller
-// fan-out (step 2).
+// and 4); the union matters only for the multi-controller fan-out of a
+// Tenant with no spec.pipelines (step 2).
 func (s *Server) deliveredPipelineTemplatesForTenant(ctx context.Context, refs []TenantRef) []pipelinetemplate.Document {
 	seen := map[string]bool{}
 	var out []pipelinetemplate.Document

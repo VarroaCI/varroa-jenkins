@@ -160,6 +160,7 @@
     description: >
       The job must be a multibranch job or an organization folder. The
       route answers 409 for any other job before it publishes the command.
+      It also answers 409 for a tenant that has no cell yet.
       The command goes to the cell that holds the job's home slot. The
       route reports no outcome. The result arrives in lastScan of the
       branch inventory, within about one minute during the fifteen
@@ -252,7 +253,7 @@
       "404":
         $ref: '../components/responses.yaml#/NotFound'
       "409":
-        description: The job path lies in two or more tenants and no cluster value breaks the tie.
+        description: The job path lies in two or more tenants and no cluster value breaks the tie, or the tenant has no cell yet.
         content:
           application/json:
             schema:

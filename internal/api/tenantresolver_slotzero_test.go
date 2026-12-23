@@ -33,7 +33,7 @@ func TestPlacedTenantReadsSlotZeroForASingleMemberTenant(t *testing.T) {
 		},
 	}}
 
-	ref, ok := placedTenant("payments", obj)
+	ref, ok := pipelinesTenantRef("payments", obj)
 	if !ok {
 		t.Fatal("a placed tenant did not resolve")
 	}
@@ -66,7 +66,7 @@ func TestPlacedTenantIgnoresTheMemberListForTheReference(t *testing.T) {
 		},
 	}}
 
-	ref, ok := placedTenant("payments", obj)
+	ref, ok := pipelinesTenantRef("payments", obj)
 	if !ok {
 		t.Fatal("a placed tenant did not resolve")
 	}

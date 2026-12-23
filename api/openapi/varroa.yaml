@@ -16945,7 +16945,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
           description: The job path lies in two or more tenants and no cluster value
-            breaks the tie.
+            breaks the tie, or the tenant has no cell yet.
         "503":
           $ref: '#/components/responses/components_responses_ServiceUnavailable'
       summary: Requests a new build. Fire and forget — the BFF does not claim the
@@ -16955,7 +16955,7 @@ paths:
   /api/v1/pipelines/{tenant}/jobs/{job}/scan:
     post:
       description: |
-        The job must be a multibranch job or an organization folder. The route answers 409 for any other job before it publishes the command. The command goes to the cell that holds the job's home slot. The route reports no outcome. The result arrives in lastScan of the branch inventory, within about one minute during the fifteen minutes after the request.
+        The job must be a multibranch job or an organization folder. The route answers 409 for any other job before it publishes the command. It also answers 409 for a tenant that has no cell yet. The command goes to the cell that holds the job's home slot. The route reports no outcome. The result arrives in lastScan of the branch inventory, within about one minute during the fifteen minutes after the request.
       operationId: scanMultibranch
       parameters:
       - $ref: '#/components/parameters/components_parameters_tenant'
