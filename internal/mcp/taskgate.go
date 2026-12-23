@@ -49,7 +49,8 @@ func taskToolAllowed(snap snapshot.Snapshot, t mcp.Tool) bool {
 		return false
 	}
 	if readTool(t) {
-		if t.Name == "read_repo_file" && snap.Workspace == nil {
+		// The transcript of a run can hold data that another task may not read.
+		if t.Name == "get_agent_task_run" || t.Name == "read_repo_file" && snap.Workspace == nil {
 			return false
 		}
 		def := agent.ToolDef{Name: t.Name, Class: agent.ClassRead}

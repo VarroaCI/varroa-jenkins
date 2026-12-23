@@ -129,6 +129,9 @@ varroactl locks release tenant-a/deploy-prod --run <run id> --reason "<why>"
 varroactl agent-tasks list tenant-a
 varroactl agent-tasks probe tenant-a nightly-review
 
+# Start a run, wait for its end, and print the end of its transcript.
+varroactl agent-tasks run tenant-a nightly-review --wait
+
 # List the Jenkins role bindings and the controller of each rbacSpec binding.
 varroactl get jenkinsrolebindings
 
@@ -174,16 +177,25 @@ Selector-based brood operations can include `--clusters <names>` or `--clusters 
 |---|---|
 | `agent-tasks list TENANT` | Lists the tasks. `ACCEPTED` shows `yes` or the reason of the refusal. |
 | `agent-tasks get TENANT TASK` | Shows one task. `-o yaml` shows the whole task. |
-| `agent-tasks run TENANT TASK` | Starts a run and prints the id of the start request. `--input key=value` is repeatable. |
+| `agent-tasks run TENANT TASK` | Starts a run and prints the id of the start request. `--input key=value` is repeatable. `--wait` waits for the end of the run and then prints the run as `show` does. |
 | `agent-tasks runs TENANT TASK` | Lists the newest runs. `--limit` takes 1 to 200. The default is 50. `REASON` shows `no_worker` while a run [waits for a worker](agents/agent-task-install.md#size-the-workers). |
+| `agent-tasks show TENANT TASK [RUN]` | Shows [one run](agents/agent-task-images.md#read-a-run) and the last lines of its transcript. Without `RUN`, it shows the newest run. `--lines` takes 1 to 500. The default is 100. `--from-line` starts at an earlier line. |
 | `agent-tasks probe TENANT TASK` | Starts a [probe run](agents/agent-task-images.md#probe-an-image), waits for its end, and prints each check. |
 
-`list`, `get`, and `runs` need read on the Tenant. `run` and `probe` need write.
+`list`, `get`, `runs`, and `show` need read on the Tenant. `run` and `probe` need write.
 When two namespaces hold the task name, add `--namespace`. The default namespace of
 the context has no effect here.
 
+`run --wait` exits 0 when the run completed. It also exits 0 at once when the run waits
+for an approval, and it prints the address where a person decides. It exits 1 when the
+run failed, was cancelled, or was skipped.
+
+`show` prints long inputs and a long result file only with `-o json` or `-o yaml`. The
+text of a run comes from the program in the sandbox. The table form drops each control
+character of that text.
+
 `probe` exits 1 when a check failed or when the run did not complete. An interrupt
-stops the wait and exits 1. The run continues. The check lines come from a run of the
+stops the wait of `probe` and of `run --wait`, and the command exits 1. The run continues. The check lines come from a run of the
 image of the tenant. They help the author of the image, and they are no proof for
 another person.
 

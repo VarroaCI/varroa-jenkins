@@ -34,6 +34,7 @@ func TestUnplacedTenantToolsUseTheTenantGrant(t *testing.T) {
 		{"list_agent_tasks", map[string]any{"tenant": "team-a"}, ""},
 		{"get_agent_task", task, ""},
 		{"list_agent_task_runs", task, ""},
+		{"get_agent_task_run", map[string]any{"tenant": "team-a", "task": "triage", "run": "none"}, "run not found"},
 		{"run_agent_task", task, ""},
 		{"list_runs", job, ""},
 		{"list_fleet_locks", map[string]any{"tenant": "team-a"}, ""},

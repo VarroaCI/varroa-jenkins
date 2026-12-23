@@ -107,37 +107,48 @@ func Visible(level agent.DataSharing, tools []agent.ToolDef) []agent.ToolDef {
 	return out
 }
 
-// Filter removes the fields that a level may not see from a tool result. A
-// get_run result below logs loses digest.logTail. Other results, and results
-// that are not JSON objects, come back unchanged.
+// Filter removes the fields that a level may not see from a tool result. Below
+// logs, a result loses each field that withheld names for its tool. Other
+// results, and results that are not JSON objects, come back unchanged.
 func Filter(tool string, level agent.DataSharing, content string) string {
-	if tool != "get_run" || Rank(level) >= 2 {
+	paths := withheld[tool]
+	if len(paths) == 0 || Rank(level) >= 2 {
 		return content
 	}
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(content), &obj); err != nil {
 		return content
 	}
-	raw, ok := obj["digest"]
-	if !ok {
+	changed := false
+	for _, path := range paths {
+		changed = dropField(obj, path) || changed
+	}
+	if !changed {
 		return content
 	}
-	var digest map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &digest); err != nil {
-		return content
-	}
-	if _, ok := digest["logTail"]; !ok {
-		return content
-	}
-	delete(digest, "logTail")
-	cleaned, err := json.Marshal(digest)
-	if err != nil {
-		return content
-	}
-	obj["digest"] = cleaned
 	out, err := json.Marshal(obj)
 	if err != nil {
 		return content
 	}
 	return string(out)
+}
+
+// dropField removes the field at path from obj. It reports false when obj has no
+// such field.
+func dropField(obj map[string]json.RawMessage, path []string) bool {
+	raw, ok := obj[path[0]]
+	if !ok {
+		return false
+	}
+	if len(path) == 1 {
+		delete(obj, path[0])
+		return true
+	}
+	var inner map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &inner); err != nil || !dropField(inner, path[1:]) {
+		return false
+	}
+	// Each value of inner comes from valid JSON, so the marshal cannot fail.
+	obj[path[0]], _ = json.Marshal(inner)
+	return true
 }

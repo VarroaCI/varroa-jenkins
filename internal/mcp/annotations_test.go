@@ -134,6 +134,7 @@ var expectedToolKinds = map[string]toolKind{
 	"update_agent_task":      kindUpdate,
 	"delete_agent_task":      kindDelete,
 	"list_agent_task_runs":   kindRead,
+	"get_agent_task_run":     kindRead,
 	"run_agent_task":         kindAction,
 	"cancel_agent_task_run":  kindAction,
 	"get_job_health":         kindRead,

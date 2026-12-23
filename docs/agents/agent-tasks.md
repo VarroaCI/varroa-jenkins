@@ -171,11 +171,11 @@ cron triggers. It is absent for a task that is disabled or not accepted.
 | `GET /api/v1/pipelines/{tenant}/tasks` | Read on the Tenant |
 | `GET /api/v1/pipelines/{tenant}/tasks/{task}` | Read on the Tenant |
 | `GET /api/v1/pipelines/{tenant}/tasks/{task}/runs` | Read on the Tenant |
+| `GET /api/v1/pipelines/{tenant}/tasks/{task}/runs/{run}` | Read on the Tenant |
 | `GET /api/v1/agents/tasks` | `agentsessions:read` |
 
-The Tenant routes also show a task that is not accepted, with its reason. They do
-not show a task with the reason `NamespaceNotOwned`. `GET /api/v1/agents/tasks`
-shows it.
+The Tenant routes also show a task that is not accepted, with its reason. Only
+`GET /api/v1/agents/tasks` shows a task with the reason `NamespaceNotOwned`.
 
 When two namespaces of the Tenant hold the same task name, set the query
 parameter `namespace`. A request for one task without it answers 409.
@@ -196,9 +196,10 @@ page edits a task. A run shows its inputs and its transcript as plain text.
 
 | Tool | Arguments | Answer |
 |---|---|---|
-| `list_agent_tasks` | `tenant`, optional `namespace` | A summary of each task: acceptance, triggers, conditions, last run, and next cron time. |
+| `list_agent_tasks` | `tenant`, optional `namespace` | Each task: acceptance, triggers, conditions, last run, and next cron time. |
 | `get_agent_task` | `tenant`, `task`, optional `namespace` | The spec, the status, the acceptance, and the grant state. |
-| `list_agent_task_runs` | `tenant`, `task`, optional `namespace`, `limit`, `cursor` | One page of the runs, newest first: `requestId`, trigger, state, skip reason, `waitReason`, error code, exit code, times, and `pullRequestUrl`. |
+| `list_agent_task_runs` | `tenant`, `task`, optional `namespace`, `limit`, `cursor` | One page of the runs, newest first: `requestId`, trigger, state, reasons, exit code, times, and `pullRequestUrl`. |
+| `get_agent_task_run` | `tenant`, `task`, `run`, optional `namespace`, `fromLine`, `lines` | [One run](agent-task-images.md#read-a-run) and its transcript. |
 
 Each tool needs read on the Tenant and applies the rules of the routes.
 
@@ -346,7 +347,7 @@ gateway adds a session token to each call. The program in the image adds none.
 
 | Tool | Condition |
 |---|---|
-| Read tools | `spec.dataSharing` shows the data. At `none`, the run gets no read tool. |
+| Read tools, except `get_agent_task_run` | `spec.dataSharing` shows the data. At `none`, the run gets none. |
 | `read_repo_file` | The task has a `workspace`. The tool reads that repository at the commit of the run. |
 | `post_note`, `open_issue`, `send_webhook`, `post_review` | `spec.outputs` declares the output. |
 | `run_pipeline`, `restart_run`, `scan_multibranch` | An administrator [granted](#grant-unattended-writes) the tool, and the run is not for a fork. |

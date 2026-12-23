@@ -434,6 +434,8 @@ paths:
     $ref: './paths/agenttasks.yaml#/~1api~1v1~1pipelines~1{tenant}~1tasks~1{task}'
   /api/v1/pipelines/{tenant}/tasks/{task}/runs:
     $ref: './paths/agenttasks.yaml#/~1api~1v1~1pipelines~1{tenant}~1tasks~1{task}~1runs'
+  /api/v1/pipelines/{tenant}/tasks/{task}/runs/{run}:
+    $ref: './paths/agenttasks.yaml#/~1api~1v1~1pipelines~1{tenant}~1tasks~1{task}~1runs~1{run}'
   /api/v1/pipelines/{tenant}/tasks/{task}/run:
     $ref: './paths/agenttasks.yaml#/~1api~1v1~1pipelines~1{tenant}~1tasks~1{task}~1run'
   /api/v1/pipelines/{tenant}/tasks/{task}/runs/{run}/cancel:

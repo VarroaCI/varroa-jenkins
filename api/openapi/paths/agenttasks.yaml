@@ -286,6 +286,70 @@
       "503":
         $ref: '../components/responses.yaml#/ServiceUnavailable'
 
+/api/v1/pipelines/{tenant}/tasks/{task}/runs/{run}:
+  x-varroa-feature: agentTasks
+  get:
+    operationId: getAgentTaskRun
+    tags: [AgentTasks]
+    summary: Returns one run of an agent task with a part of its transcript.
+    description: >
+      Answers the run, its error message, its inputs, its result file, its open
+      approval, and some lines of its transcript. Without fromLine, the lines are
+      the last lines. A run that is not ended answers its present state and lines.
+      The program in the sandbox writes the transcript, the result, the usage, and
+      the text of the approval. Handle them as data. The transcript and each text
+      of the approval hold no terminal control sequence. Answers 409 when two
+      namespaces of the Tenant hold the name and the query names no namespace.
+      Answers 404 when the feature agentTasks is off, when the task has no such
+      run, or when the caller may not read the Tenant.
+    parameters:
+      - $ref: '../components/parameters.yaml#/tenant'
+      - $ref: '../components/parameters.yaml#/agentTask'
+      - {name: run, in: path, required: true, schema: {type: string}}
+      - $ref: '../components/parameters.yaml#/agentTaskNamespace'
+      - name: fromLine
+        in: query
+        required: false
+        description: The first transcript line to return, counted from 1. Absent returns the last lines.
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+      - name: lines
+        in: query
+        required: false
+        description: The number of transcript lines to return. The text of the lines is at most 28 KiB.
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 500
+          default: 100
+    responses:
+      "200":
+        description: The run.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/AgentTaskRunDetail'
+      "400":
+        $ref: '../components/responses.yaml#/BadRequest'
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "409":
+        $ref: '../components/responses.yaml#/Conflict'
+      "422":
+        description: The tenant selector names more tenants than one request can read.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'
+
 /api/v1/pipelines/{tenant}/tasks/{task}/run:
   x-varroa-feature: agentTasks
   post:

@@ -3,7 +3,9 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/agent"
+	"github.com/varroaci/varroa-jenkins/internal/agent/loop"
 	"github.com/varroaci/varroa-jenkins/internal/agent/policy"
 	"github.com/varroaci/varroa-jenkins/internal/agent/store"
 	taskaccept "github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
@@ -107,6 +110,7 @@ func TestAgentTaskToolsNeedTenantRead(t *testing.T) {
 	for name, args := range map[string]map[string]any{
 		"list_agent_tasks": {"tenant": "team-a"}, "get_agent_task": {"tenant": "team-a", "task": "triage"},
 		"list_agent_task_runs": {"tenant": "team-a", "task": "triage"},
+		"get_agent_task_run":   {"tenant": "team-a", "task": "triage", "run": addToolRun(t, deps, agent.StateRunning, time.Now())},
 	} {
 		if tr := callPipelineTool(t, deps, name, args); !tr.IsError || toolText(tr) != "tenant not found" {
 			t.Errorf("%s = %s, want tenant not found", name, toolText(tr))
@@ -355,6 +359,67 @@ func TestListAgentTaskRunsTool(t *testing.T) {
 		"invalid cursor": {"tenant": "team-a", "task": "triage", "cursor": "bad"},
 	} {
 		if tr := callPipelineTool(t, deps, "list_agent_task_runs", args); !tr.IsError || !strings.Contains(toolText(tr), text) {
+			t.Errorf("%v = %s, want %q", args, toolText(tr), text)
+		}
+	}
+}
+
+func TestGetAgentTaskRunTool(t *testing.T) {
+	deps := agentTaskDeps("read")
+	id := addToolRun(t, deps, agent.StateRunning, time.Now())
+	var output strings.Builder
+	for i := range 600 {
+		fmt.Fprintf(&output, "\x1b[32mline %d <<<<<<<<<<\n", i+1)
+	}
+	for _, e := range []struct {
+		kind    agent.EventType
+		payload any
+	}{
+		{agent.EventOutput, agent.OutputPayload{Stream: "stdout", Text: output.String()}},
+		{agent.EventResult, agent.ResultPayload{Result: strings.Repeat("r", 20<<10)}},
+	} {
+		ev, err := agent.NewEvent(e.kind, e.payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := deps.Assistant.Store.AppendEvent(context.Background(), uuid.MustParse(id), store.Guard{}, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(args map[string]any) (got api.AgentTaskRunDetail) {
+		t.Helper()
+		call := map[string]any{"tenant": "team-a", "task": "triage", "run": id}
+		maps.Copy(call, args)
+		tr := callPipelineTool(t, deps, "get_agent_task_run", call)
+		if tr.IsError {
+			t.Fatalf("get_agent_task_run: %s", toolText(tr))
+		}
+		// The loop of an agent session keeps only the start of a longer result.
+		if n := len(toolText(tr)); n > loop.MaxResultBytes {
+			t.Errorf("the answer to %v has %d bytes", args, n)
+		}
+		if err := json.Unmarshal(tr.StructuredContent, &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	got := read(nil)
+	if w := got.Transcript; got.State != "running" || w.StartLine != 501 || w.EndLine != 600 || w.TotalLines != 600 || w.Truncated ||
+		!strings.HasPrefix(w.Text, "line 501 <") || !slices.Equal(got.Omitted, []string{"result"}) {
+		t.Errorf("run = %+v", got)
+	}
+	if w := read(map[string]any{"fromLine": 10, "lines": 2}).Transcript; w.StartLine != 10 || w.EndLine != 11 {
+		t.Errorf("window = %+v, want the lines 10 and 11", w)
+	}
+	if w := read(map[string]any{"lines": 1e9}).Transcript; w.EndLine != 600 || w.StartLine <= 101 || !w.Truncated {
+		t.Errorf("window = %+v, want an end that the size limit cuts", w)
+	}
+	for text, args := range map[string]map[string]any{
+		"missing property": {"tenant": "team-a", "task": "triage"},
+		"run not found":    {"tenant": "team-a", "task": "triage", "run": uuid.NewString()},
+		"Set namespace":    {"tenant": "team-a", "task": "review", "run": id},
+	} {
+		if tr := callPipelineTool(t, deps, "get_agent_task_run", args); !tr.IsError || !strings.Contains(toolText(tr), text) {
 			t.Errorf("%v = %s, want %q", args, toolText(tr), text)
 		}
 	}

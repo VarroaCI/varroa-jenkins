@@ -32,6 +32,11 @@ func Check(ctx context.Context, r TenantResolver, levels map[string]agent.DataSh
 	if isFleetCall(tool, a) {
 		return fleetCallLevel(session, levels), nil
 	}
+	if tool == "get_agent_task_run" {
+		// Its run is a session id, which RunTenant does not know. The tool answers
+		// 404 for a run of another tenant, so the tenant argument decides.
+		a.Run = ""
+	}
 	var tenant string
 	var err error
 	switch {

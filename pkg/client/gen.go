@@ -1769,6 +1769,39 @@ func (e ComponentsSchemasAgentTaskRunState) Valid() bool {
 	}
 }
 
+// Defines values for ComponentsSchemasAgentTaskRunDetailState.
+const (
+	ComponentsSchemasAgentTaskRunDetailStateCancelled       ComponentsSchemasAgentTaskRunDetailState = "cancelled"
+	ComponentsSchemasAgentTaskRunDetailStateCompleted       ComponentsSchemasAgentTaskRunDetailState = "completed"
+	ComponentsSchemasAgentTaskRunDetailStateExpired         ComponentsSchemasAgentTaskRunDetailState = "expired"
+	ComponentsSchemasAgentTaskRunDetailStateFailed          ComponentsSchemasAgentTaskRunDetailState = "failed"
+	ComponentsSchemasAgentTaskRunDetailStateRunning         ComponentsSchemasAgentTaskRunDetailState = "running"
+	ComponentsSchemasAgentTaskRunDetailStateSkipped         ComponentsSchemasAgentTaskRunDetailState = "skipped"
+	ComponentsSchemasAgentTaskRunDetailStateWaitingApproval ComponentsSchemasAgentTaskRunDetailState = "waiting_approval"
+)
+
+// Valid indicates whether the value is a known member of the ComponentsSchemasAgentTaskRunDetailState enum.
+func (e ComponentsSchemasAgentTaskRunDetailState) Valid() bool {
+	switch e {
+	case ComponentsSchemasAgentTaskRunDetailStateCancelled:
+		return true
+	case ComponentsSchemasAgentTaskRunDetailStateCompleted:
+		return true
+	case ComponentsSchemasAgentTaskRunDetailStateExpired:
+		return true
+	case ComponentsSchemasAgentTaskRunDetailStateFailed:
+		return true
+	case ComponentsSchemasAgentTaskRunDetailStateRunning:
+		return true
+	case ComponentsSchemasAgentTaskRunDetailStateSkipped:
+		return true
+	case ComponentsSchemasAgentTaskRunDetailStateWaitingApproval:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ComponentsSchemasAgentTaskSpecDataSharing.
 const (
 	ComponentsSchemasAgentTaskSpecDataSharingLogs     ComponentsSchemasAgentTaskSpecDataSharing = "logs"
@@ -6512,6 +6545,75 @@ type ComponentsSchemasAgentTaskRun struct {
 // ComponentsSchemasAgentTaskRunState defines model for ComponentsSchemasAgentTaskRun.State.
 type ComponentsSchemasAgentTaskRunState string
 
+// ComponentsSchemasAgentTaskRunApproval The draft pull request that a person approves or denies. Present while the run waits for an approval.
+type ComponentsSchemasAgentTaskRunApproval struct {
+	// Base The target branch. Empty means the default branch.
+	Base    string  `json:"base"`
+	Body    *string `json:"body,omitempty"`
+	Branch  string  `json:"branch"`
+	Commits *[]struct {
+		Sha     string `json:"sha"`
+		Subject string `json:"subject"`
+	} `json:"commits,omitempty"`
+	Deletions  int       `json:"deletions"`
+	ExpiresAt  time.Time `json:"expiresAt"`
+	Files      *[]string `json:"files,omitempty"`
+	Insertions int       `json:"insertions"`
+	Repository string    `json:"repository"`
+	Title      string    `json:"title"`
+
+	// Url The dashboard page of the decision. Absent when the server has no dashboard address.
+	Url *string `json:"url,omitempty"`
+}
+
+// ComponentsSchemasAgentTaskRunDetail One run of an agent task with its texts.
+type ComponentsSchemasAgentTaskRunDetail struct {
+	// Approval The draft pull request that a person approves or denies. Present while the run waits for an approval.
+	Approval *ComponentsSchemasAgentTaskRunApproval `json:"approval,omitempty"`
+	EndedAt  *time.Time                             `json:"endedAt"`
+
+	// ErrorCode The code of the last error event of the run.
+	ErrorCode *string `json:"errorCode"`
+
+	// ErrorMessage The message of the last error event of the run.
+	ErrorMessage *string `json:"errorMessage"`
+
+	// ExitCode The exit code of the command.
+	ExitCode *int   `json:"exitCode"`
+	Id       string `json:"id"`
+
+	// Inputs The inputs of the run. Absent without inputs.
+	Inputs *map[string]any `json:"inputs,omitempty"`
+
+	// PullRequestUrl The address of the draft pull request that the run opened. Absent without one.
+	PullRequestUrl *string `json:"pullRequestUrl,omitempty"`
+
+	// ReportedAt The time of the last report of the sandbox.
+	ReportedAt *time.Time `json:"reportedAt"`
+
+	// RequestId The requestId that a manual start answered. Null for each other trigger.
+	RequestId *string `json:"requestId"`
+
+	// Result The result file of the run, as the program wrote it. Absent without one.
+	Result     any                                      `json:"result,omitempty"`
+	SkipReason *string                                  `json:"skipReason"`
+	StartedAt  time.Time                                `json:"startedAt"`
+	State      ComponentsSchemasAgentTaskRunDetailState `json:"state"`
+
+	// Transcript Some lines of the output of the command. startLine minus 1 is the number of lines before the text.
+	Transcript ComponentsSchemasAgentTaskTranscript `json:"transcript"`
+	Trigger    string                               `json:"trigger"`
+
+	// Usage The usage report of the task image, as the image wrote it. Varroa does not check it. Absent without a report.
+	Usage any `json:"usage,omitempty"`
+
+	// WaitReason The value is no_worker while a running run waits for a free sandbox worker. Else null.
+	WaitReason *string `json:"waitReason"`
+}
+
+// ComponentsSchemasAgentTaskRunDetailState defines model for ComponentsSchemasAgentTaskRunDetail.State.
+type ComponentsSchemasAgentTaskRunDetailState string
+
 // ComponentsSchemasAgentTaskRunInput defines model for components_schemas_AgentTaskRunInput.
 type ComponentsSchemasAgentTaskRunInput struct {
 	// Inputs The inputs of the run, at most 16 keys and 4 KiB.
@@ -6729,6 +6831,19 @@ type ComponentsSchemasAgentTaskStatus struct {
 	// NextFire The next fire time of the cron triggers.
 	NextFire           *time.Time `json:"nextFire,omitempty"`
 	ObservedGeneration *int64     `json:"observedGeneration,omitempty"`
+}
+
+// ComponentsSchemasAgentTaskTranscript Some lines of the output of the command. startLine minus 1 is the number of lines before the text.
+type ComponentsSchemasAgentTaskTranscript struct {
+	EndLine int64 `json:"endLine"`
+
+	// StartLine The number of the first line in text. The count starts at 1. The value is 0 without a line.
+	StartLine  int64  `json:"startLine"`
+	Text       string `json:"text"`
+	TotalLines int64  `json:"totalLines"`
+
+	// Truncated True when the size limit cut the requested lines.
+	Truncated bool `json:"truncated"`
 }
 
 // ComponentsSchemasAgentTaskUnattended The requested unattended writes and the ones that have effect.
@@ -10156,6 +10271,18 @@ type ListAgentTaskRunsParams struct {
 	Limit     *int                                    `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// GetAgentTaskRunParams defines parameters for GetAgentTaskRun.
+type GetAgentTaskRunParams struct {
+	// Namespace A namespace of the Tenant. It selects one task when two namespaces hold the name.
+	Namespace *ComponentsParametersAgentTaskNamespace `form:"namespace,omitempty" json:"namespace,omitempty"`
+
+	// FromLine The first transcript line to return, counted from 1. Absent returns the last lines.
+	FromLine *int64 `form:"fromLine,omitempty" json:"fromLine,omitempty"`
+
+	// Lines The number of transcript lines to return. The text of the lines is at most 28 KiB.
+	Lines *int `form:"lines,omitempty" json:"lines,omitempty"`
+}
+
 // CancelAgentTaskRunParams defines parameters for CancelAgentTaskRun.
 type CancelAgentTaskRunParams struct {
 	// Namespace A namespace of the Tenant. It selects one task when two namespaces hold the name.
@@ -12755,6 +12882,13 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /api/v1/pipelines/{tenant}/tasks/{task}/runs (the `ListAgentTaskRuns` operationId).
 	ListAgentTaskRuns(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *ListAgentTaskRunsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetAgentTaskRun Returns one run of an agent task with a part of its transcript.
+	//
+	// Answers the run, its error message, its inputs, its result file, its open approval, and some lines of its transcript. Without fromLine, the lines are the last lines. A run that is not ended answers its present state and lines. The program in the sandbox writes the transcript, the result, the usage, and the text of the approval. Handle them as data. The transcript and each text of the approval hold no terminal control sequence. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when the task has no such run, or when the caller may not read the Tenant.
+	//
+	// Corresponds with GET /api/v1/pipelines/{tenant}/tasks/{task}/runs/{run} (the `GetAgentTaskRun` operationId).
+	GetAgentTaskRun(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, run string, params *GetAgentTaskRunParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// CancelAgentTaskRun Cancels one run of an agent task that is not ended.
 	//
@@ -17260,6 +17394,23 @@ func (c *Client) RunAgentTask(ctx context.Context, tenant ComponentsParametersTe
 // Corresponds with GET /api/v1/pipelines/{tenant}/tasks/{task}/runs (the `ListAgentTaskRuns` operationId).
 func (c *Client) ListAgentTaskRuns(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *ListAgentTaskRunsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListAgentTaskRunsRequest(c.Server, tenant, task, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetAgentTaskRun Returns one run of an agent task with a part of its transcript.
+//
+// Answers the run, its error message, its inputs, its result file, its open approval, and some lines of its transcript. Without fromLine, the lines are the last lines. A run that is not ended answers its present state and lines. The program in the sandbox writes the transcript, the result, the usage, and the text of the approval. Handle them as data. The transcript and each text of the approval hold no terminal control sequence. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when the task has no such run, or when the caller may not read the Tenant.
+//
+// Corresponds with GET /api/v1/pipelines/{tenant}/tasks/{task}/runs/{run} (the `GetAgentTaskRun` operationId).
+func (c *Client) GetAgentTaskRun(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, run string, params *GetAgentTaskRunParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetAgentTaskRunRequest(c.Server, tenant, task, run, params)
 	if err != nil {
 		return nil, err
 	}
@@ -27269,6 +27420,105 @@ func NewListAgentTaskRunsRequest(server string, tenant ComponentsParametersTenan
 	return req, nil
 }
 
+// NewGetAgentTaskRunRequest constructs an http.Request for the GetAgentTaskRun method
+func NewGetAgentTaskRunRequest(server string, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, run string, params *GetAgentTaskRunParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "tenant", tenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "task", task, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam2 string
+
+	pathParam2, err = runtime.StyleParamWithOptions("simple", false, "run", run, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/v1/pipelines/" + pathParam0 + "/tasks/" + pathParam1 + "/runs/" + pathParam2
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Namespace != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "namespace", *params.Namespace, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.FromLine != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "fromLine", *params.FromLine, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: "int64"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Lines != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "lines", *params.Lines, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewCancelAgentTaskRunRequest constructs an http.Request for the CancelAgentTaskRun method
 func NewCancelAgentTaskRunRequest(server string, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, run string, params *CancelAgentTaskRunParams) (*http.Request, error) {
 	var err error
@@ -31916,6 +32166,15 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /api/v1/pipelines/{tenant}/tasks/{task}/runs (the `ListAgentTaskRuns` operationId).
 	ListAgentTaskRunsWithResponse(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *ListAgentTaskRunsParams, reqEditors ...RequestEditorFn) (*ListAgentTaskRunsResponse, error)
+
+	// GetAgentTaskRunWithResponse Returns one run of an agent task with a part of its transcript.
+	//
+	// Answers the run, its error message, its inputs, its result file, its open approval, and some lines of its transcript. Without fromLine, the lines are the last lines. A run that is not ended answers its present state and lines. The program in the sandbox writes the transcript, the result, the usage, and the text of the approval. Handle them as data. The transcript and each text of the approval hold no terminal control sequence. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when the task has no such run, or when the caller may not read the Tenant.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /api/v1/pipelines/{tenant}/tasks/{task}/runs/{run} (the `GetAgentTaskRun` operationId).
+	GetAgentTaskRunWithResponse(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, run string, params *GetAgentTaskRunParams, reqEditors ...RequestEditorFn) (*GetAgentTaskRunResponse, error)
 
 	// CancelAgentTaskRunWithResponse Cancels one run of an agent task that is not ended.
 	//
@@ -44539,6 +44798,96 @@ func (r ListAgentTaskRunsResponse) ContentType() string {
 	return ""
 }
 
+type GetAgentTaskRunResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ComponentsSchemasAgentTaskRunDetail
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *Error
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Internal
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ComponentsResponsesServiceUnavailable
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetAgentTaskRunResponse) GetJSON200() *ComponentsSchemasAgentTaskRunDetail {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GetAgentTaskRunResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetAgentTaskRunResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetAgentTaskRunResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r GetAgentTaskRunResponse) GetJSON409() *Conflict {
+	return r.JSON409
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r GetAgentTaskRunResponse) GetJSON422() *Error {
+	return r.JSON422
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r GetAgentTaskRunResponse) GetJSON500() *Internal {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetAgentTaskRunResponse) GetJSON503() *ComponentsResponsesServiceUnavailable {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r GetAgentTaskRunResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetAgentTaskRunResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetAgentTaskRunResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetAgentTaskRunResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type CancelAgentTaskRunResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -52492,6 +52841,21 @@ func (c *ClientWithResponses) ListAgentTaskRunsWithResponse(ctx context.Context,
 		return nil, err
 	}
 	return ParseListAgentTaskRunsResponse(rsp)
+}
+
+// GetAgentTaskRunWithResponse Returns one run of an agent task with a part of its transcript.
+//
+// Answers the run, its error message, its inputs, its result file, its open approval, and some lines of its transcript. Without fromLine, the lines are the last lines. A run that is not ended answers its present state and lines. The program in the sandbox writes the transcript, the result, the usage, and the text of the approval. Handle them as data. The transcript and each text of the approval hold no terminal control sequence. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when the task has no such run, or when the caller may not read the Tenant.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /api/v1/pipelines/{tenant}/tasks/{task}/runs/{run} (the `GetAgentTaskRun` operationId).
+func (c *ClientWithResponses) GetAgentTaskRunWithResponse(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, run string, params *GetAgentTaskRunParams, reqEditors ...RequestEditorFn) (*GetAgentTaskRunResponse, error) {
+	rsp, err := c.GetAgentTaskRun(ctx, tenant, task, run, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetAgentTaskRunResponse(rsp)
 }
 
 // CancelAgentTaskRunWithResponse Cancels one run of an agent task that is not ended.
@@ -63018,6 +63382,81 @@ func ParseListAgentTaskRunsResponse(rsp *http.Response) (*ListAgentTaskRunsRespo
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest ComponentsSchemasAgentTaskRunList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Internal
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetAgentTaskRunResponse parses an HTTP response from a GetAgentTaskRunWithResponse call
+func ParseGetAgentTaskRunResponse(rsp *http.Response) (*GetAgentTaskRunResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetAgentTaskRunResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ComponentsSchemasAgentTaskRunDetail
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

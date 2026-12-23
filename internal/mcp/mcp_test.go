@@ -86,7 +86,7 @@ func parseToolResult(t *testing.T, raw json.RawMessage) toolResult {
 // agentTaskFeatureTools lists each tool that exists only with the agent tasks
 // feature on.
 var agentTaskFeatureTools = []string{"list_agent_tasks", "get_agent_task", "create_agent_task", "update_agent_task", "delete_agent_task",
-	"list_agent_task_runs", "run_agent_task", "cancel_agent_task_run", "post_review"}
+	"list_agent_task_runs", "get_agent_task_run", "run_agent_task", "cancel_agent_task_run", "post_review"}
 
 func TestToolsListReturnsAllTools(t *testing.T) {
 	answers := map[bool]string{}

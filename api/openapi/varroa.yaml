@@ -5569,6 +5569,81 @@ components:
       - reportedAt
       - endedAt
       type: object
+    components_schemas_AgentTaskRunApproval:
+      description: The draft pull request that a person approves or denies. Present
+        while the run waits for an approval.
+      properties:
+        base:
+          description: The target branch. Empty means the default branch.
+          type: string
+        body:
+          type: string
+        branch:
+          type: string
+        commits:
+          items:
+            properties:
+              sha:
+                type: string
+              subject:
+                type: string
+            required:
+            - sha
+            - subject
+            type: object
+          type: array
+        deletions:
+          type: integer
+        expiresAt:
+          format: date-time
+          type: string
+        files:
+          items:
+            type: string
+          type: array
+        insertions:
+          type: integer
+        repository:
+          type: string
+        title:
+          type: string
+        url:
+          description: The dashboard page of the decision. Absent when the server
+            has no dashboard address.
+          type: string
+      required:
+      - expiresAt
+      - repository
+      - base
+      - branch
+      - title
+      - insertions
+      - deletions
+      type: object
+    components_schemas_AgentTaskRunDetail:
+      allOf:
+      - $ref: '#/components/schemas/components_schemas_AgentTaskRun'
+      - properties:
+          approval:
+            $ref: '#/components/schemas/components_schemas_AgentTaskRunApproval'
+          errorMessage:
+            description: The message of the last error event of the run.
+            nullable: true
+            type: string
+          inputs:
+            additionalProperties: true
+            description: The inputs of the run. Absent without inputs.
+            type: object
+          result:
+            description: The result file of the run, as the program wrote it. Absent
+              without one.
+          transcript:
+            $ref: '#/components/schemas/components_schemas_AgentTaskTranscript'
+        required:
+        - errorMessage
+        - transcript
+        type: object
+      description: One run of an agent task with its texts.
     components_schemas_AgentTaskRunInput:
       additionalProperties: false
       properties:
@@ -5837,6 +5912,33 @@ components:
         observedGeneration:
           format: int64
           type: integer
+      type: object
+    components_schemas_AgentTaskTranscript:
+      description: Some lines of the output of the command. startLine minus 1 is the
+        number of lines before the text.
+      properties:
+        endLine:
+          format: int64
+          type: integer
+        startLine:
+          description: The number of the first line in text. The count starts at 1.
+            The value is 0 without a line.
+          format: int64
+          type: integer
+        text:
+          type: string
+        totalLines:
+          format: int64
+          type: integer
+        truncated:
+          description: True when the size limit cut the requested lines.
+          type: boolean
+      required:
+      - text
+      - totalLines
+      - startLine
+      - endLine
+      - truncated
       type: object
     components_schemas_AgentTaskUnattended:
       description: The requested unattended writes and the ones that have effect.
@@ -17571,6 +17673,67 @@ paths:
         "503":
           $ref: '#/components/responses/components_responses_ServiceUnavailable'
       summary: Lists the runs of an agent task, newest first.
+      tags:
+      - AgentTasks
+    x-varroa-feature: agentTasks
+  /api/v1/pipelines/{tenant}/tasks/{task}/runs/{run}:
+    get:
+      description: |
+        Answers the run, its error message, its inputs, its result file, its open approval, and some lines of its transcript. Without fromLine, the lines are the last lines. A run that is not ended answers its present state and lines. The program in the sandbox writes the transcript, the result, the usage, and the text of the approval. Handle them as data. The transcript and each text of the approval hold no terminal control sequence. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when the task has no such run, or when the caller may not read the Tenant.
+      operationId: getAgentTaskRun
+      parameters:
+      - $ref: '#/components/parameters/components_parameters_tenant'
+      - $ref: '#/components/parameters/components_parameters_agentTask'
+      - in: path
+        name: run
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/components_parameters_agentTaskNamespace'
+      - description: The first transcript line to return, counted from 1. Absent returns
+          the last lines.
+        in: query
+        name: fromLine
+        schema:
+          format: int64
+          minimum: 1
+          type: integer
+      - description: The number of transcript lines to return. The text of the lines
+          is at most 28 KiB.
+        in: query
+        name: lines
+        schema:
+          default: 100
+          maximum: 500
+          minimum: 1
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/components_schemas_AgentTaskRunDetail'
+          description: The run.
+        "400":
+          $ref: '#/components/responses/BadRequest'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "404":
+          $ref: '#/components/responses/NotFound'
+        "409":
+          $ref: '#/components/responses/Conflict'
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The tenant selector names more tenants than one request can
+            read.
+        "500":
+          $ref: '#/components/responses/Internal'
+        "503":
+          $ref: '#/components/responses/components_responses_ServiceUnavailable'
+      summary: Returns one run of an agent task with a part of its transcript.
       tags:
       - AgentTasks
     x-varroa-feature: agentTasks

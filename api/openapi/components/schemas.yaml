@@ -8730,6 +8730,62 @@ AgentTaskRun:
       description: The usage report of the task image, as the image wrote it. Varroa does not check it. Absent without a report.
     pullRequestUrl: {type: string, description: The address of the draft pull request that the run opened. Absent without one.}
 
+AgentTaskRunDetail:
+  description: One run of an agent task with its texts.
+  allOf:
+    - $ref: '#/AgentTaskRun'
+    - type: object
+      required: [errorMessage, transcript]
+      properties:
+        errorMessage: {type: string, nullable: true, description: The message of the last error event of the run.}
+        inputs:
+          type: object
+          description: The inputs of the run. Absent without inputs.
+          additionalProperties: true
+        result:
+          description: The result file of the run, as the program wrote it. Absent without one.
+        approval:
+          $ref: '#/AgentTaskRunApproval'
+        transcript:
+          $ref: '#/AgentTaskTranscript'
+
+AgentTaskRunApproval:
+  type: object
+  description: The draft pull request that a person approves or denies. Present while the run waits for an approval.
+  required: [expiresAt, repository, base, branch, title, insertions, deletions]
+  properties:
+    url: {type: string, description: The dashboard page of the decision. Absent when the server has no dashboard address.}
+    expiresAt: {type: string, format: date-time}
+    repository: {type: string}
+    base: {type: string, description: The target branch. Empty means the default branch.}
+    branch: {type: string}
+    title: {type: string}
+    body: {type: string}
+    commits:
+      type: array
+      items:
+        type: object
+        required: [sha, subject]
+        properties:
+          sha: {type: string}
+          subject: {type: string}
+    files:
+      type: array
+      items: {type: string}
+    insertions: {type: integer}
+    deletions: {type: integer}
+
+AgentTaskTranscript:
+  type: object
+  description: Some lines of the output of the command. startLine minus 1 is the number of lines before the text.
+  required: [text, totalLines, startLine, endLine, truncated]
+  properties:
+    text: {type: string}
+    totalLines: {type: integer, format: int64}
+    startLine: {type: integer, format: int64, description: The number of the first line in text. The count starts at 1. The value is 0 without a line.}
+    endLine: {type: integer, format: int64}
+    truncated: {type: boolean, description: True when the size limit cut the requested lines.}
+
 TaskFile:
   type: object
   description: The task file of a run. It holds no credential. The goal of a probe run is a fixed text.

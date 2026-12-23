@@ -88,7 +88,8 @@ func fullSnapshot() snapshot.Snapshot {
 
 // TestTaskGateList checks the tool list of a task session by its snapshot.
 func TestTaskGateList(t *testing.T) {
-	reads := toolsOfKind(true)
+	// No run reads the transcript of a run.
+	reads := without(toolsOfKind(true), "get_agent_task_run")
 	logs := []string{"get_run_log", "get_controller_logs"}
 	granted := []string{"run_pipeline", "restart_run", "scan_multibranch"}
 	outputs := []string{"post_note", "open_issue", "send_webhook", "post_review"}
@@ -144,6 +145,7 @@ func TestTaskGateCall(t *testing.T) {
 		{"pull request tool", "open_pull_request", fullSnapshot(), true},
 		{"task start", "run_agent_task", fullSnapshot(), true},
 		{"task cancel", "cancel_agent_task_run", fullSnapshot(), true},
+		{"task transcript", "get_agent_task_run", fullSnapshot(), true},
 		{"task write", "update_agent_task", fullSnapshot(), true},
 		{"administrator write", "delete_group", fullSnapshot(), true},
 		{"Jenkins proxy", "call_jenkins_tool", fullSnapshot(), true},

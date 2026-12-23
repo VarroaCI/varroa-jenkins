@@ -153,25 +153,35 @@ func (s *Server) ListAgentTaskRuns(ctx context.Context, claims *auth.Claims, ten
 		return out, s.assistantStoreFault(err)
 	}
 	for _, sess := range page.Items {
-		report := sess.TaskReport()
-		snap, err := snapshot.Read(sess)
+		view, _, err := agentTaskRunView(sess, codes[sess.ID])
 		if err != nil {
 			s.deps.Logger.Error("agent task runs", "run", sess.ID, "error", err)
 			return out, &ServiceError{Status: http.StatusInternalServerError, Message: "read the run failed"}
 		}
-		wait := ""
-		if sess.State == agent.StateRunning && report.WaitsForWorker() {
-			wait = agent.WaitNoWorker
-		}
-		out.Items = append(out.Items, AgentTaskRunView{
-			ID: sess.ID.String(), RequestID: textOrNil(startreq.ManualID(snap.Trigger.Key)), Trigger: sess.Trigger, State: string(sess.State),
-			SkipReason: textOrNil(sess.SkipReason), WaitReason: textOrNil(wait), ErrorCode: textOrNil(codes[sess.ID]), ExitCode: sess.ExitCode,
-			StartedAt: sess.StartedAt, ReportedAt: sess.ReportedAt, EndedAt: sess.EndedAt,
-			Usage: report.Usage, PullRequestURL: report.PullRequestURL,
-		})
+		out.Items = append(out.Items, view)
 	}
 	out.NextCursor = page.NextCursor
 	return out, nil
+}
+
+// agentTaskRunView builds the view of one run from its row. code is the code of
+// its last error event.
+func agentTaskRunView(sess agent.Session, code agent.ErrorCode) (AgentTaskRunView, snapshot.Snapshot, error) {
+	snap, err := snapshot.Read(sess)
+	if err != nil {
+		return AgentTaskRunView{}, snap, err
+	}
+	report := sess.TaskReport()
+	wait := ""
+	if sess.State == agent.StateRunning && report.WaitsForWorker() {
+		wait = agent.WaitNoWorker
+	}
+	return AgentTaskRunView{
+		ID: sess.ID.String(), RequestID: textOrNil(startreq.ManualID(snap.Trigger.Key)), Trigger: sess.Trigger, State: string(sess.State),
+		SkipReason: textOrNil(sess.SkipReason), WaitReason: textOrNil(wait), ErrorCode: textOrNil(code), ExitCode: sess.ExitCode,
+		StartedAt: sess.StartedAt, ReportedAt: sess.ReportedAt, EndedAt: sess.EndedAt,
+		Usage: report.Usage, PullRequestURL: report.PullRequestURL,
+	}, snap, nil
 }
 
 // readableAgentTasks applies the tenant read check to the pipelines Tenant itself
