@@ -1,0 +1,149 @@
+// Types of the agent task routes. An agent task is an AgentTask object that runs
+// a command of a tenant image in a sandbox for one pipelines Tenant. The BFF
+// writes these shapes; api/openapi/components/schemas.yaml is the contract.
+import type { AssistantSessionState, AssistantSkipReason, DataSharingLevel, StreamErrorCode } from "./assistant";
+
+/** One condition of an AgentTask. */
+export interface AgentTaskCondition {
+  type: string;
+  status: "True" | "False" | "Unknown";
+  reason: string;
+  message?: string;
+  lastTransitionTime: string;
+  observedGeneration?: number;
+}
+
+/** One trigger of an AgentTask. */
+export interface AgentTaskTrigger {
+  type: "manual" | "cron" | "webhook" | "forge" | "platform";
+  schedule?: string;
+  timeZone?: string;
+  events?: string[];
+  repository?: string;
+  debounce?: string;
+}
+
+/** One host that a run can reach. It names a Secret key and never holds a value. */
+export interface AgentTaskReach {
+  host: string;
+  port?: number;
+  scheme?: "https" | "http";
+  passthrough?: boolean;
+  env?: string;
+  allowForks?: boolean;
+  credential?: { secretRef: { name: string; key: string }; header?: string; prefix?: string };
+}
+
+/** The spec of an AgentTask. */
+export interface AgentTaskSpec {
+  tenantRef: { name: string };
+  /** Absent means enabled. */
+  enabled?: boolean;
+  image: string;
+  command: string[];
+  env?: { name: string; value?: string }[];
+  goal?: string;
+  model?: string;
+  dataSharing?: DataSharingLevel;
+  triggers?: AgentTaskTrigger[];
+  workspace?: { repository: string; ref?: string };
+  reach?: AgentTaskReach[];
+  outputs: {
+    notes?: boolean;
+    issues?: { repo: string; forge: string; labels?: string[] };
+    webhook?: boolean;
+    review?: boolean;
+    pullRequest?: { base?: string };
+  };
+  limits?: {
+    timeout?: string;
+    cpu?: string;
+    memory?: string;
+    concurrency?: number;
+    runsPerDay?: number;
+    concurrencyPolicy?: "Skip" | "Replace";
+  };
+  unattended?: string[];
+}
+
+/** Why a task is not accepted. It is empty for an accepted task. */
+export type AgentTaskAcceptanceReason = "" | "TenantDeleted" | "NamespaceNotOwned" | "NameConflict" | "OverLimit";
+
+/** The state of the unattended grant of a task. */
+export type AgentTaskGrantReason = "NotRequested" | "NotGranted" | "SpecChanged" | "PartiallyGranted" | "Granted";
+
+/** The requested unattended writes and the ones that have effect. */
+export interface AgentTaskUnattended {
+  requested: string[];
+  granted: string[];
+  reason: AgentTaskGrantReason;
+}
+
+/** One agent task. */
+export interface AgentTask {
+  namespace: string;
+  name: string;
+  tenant: string;
+  principal: string;
+  spec: AgentTaskSpec;
+  status: {
+    conditions?: AgentTaskCondition[];
+    lastRun?: { id: string; trigger: string; state: string; at: string };
+    nextFire?: string;
+    boundTenant?: { name: string; uid: string };
+    observedGeneration?: number;
+  };
+  /** The hash that a grant of unattended writes names. */
+  specHash: string;
+  acceptance: { accepted: boolean; reason: AgentTaskAcceptanceReason; message: string };
+  unattended: AgentTaskUnattended;
+}
+
+export interface AgentTaskList {
+  items: AgentTask[];
+}
+
+/** One run of an agent task. The id is the id of its session. */
+export interface AgentTaskRun {
+  id: string;
+  requestId: string | null;
+  trigger: string;
+  state: AssistantSessionState;
+  skipReason: AssistantSkipReason | null;
+  errorCode: StreamErrorCode | null;
+  exitCode: number | null;
+  startedAt: string;
+  reportedAt: string | null;
+  endedAt: string | null;
+  /** The usage file as the image wrote it. Varroa does not check it. */
+  usage?: unknown;
+  pullRequestUrl?: string;
+}
+
+export interface AgentTaskRunList {
+  items: AgentTaskRun[];
+  /** Empty on the last page. */
+  nextCursor: string;
+}
+
+export interface AgentTaskRunInput {
+  inputs?: Record<string, unknown>;
+  probe?: boolean;
+}
+
+/** The answer of a start. The run holds the same requestId in the run list. */
+export interface AgentTaskRunRequest {
+  requestId: string;
+}
+
+/** The complete list of granted tools. An empty list removes the grant. */
+export interface AgentTaskGrantRequest {
+  tools: string[];
+  specHash: string;
+}
+
+export interface AgentTaskGrantResult {
+  namespace: string;
+  name: string;
+  unattended: AgentTaskUnattended;
+}

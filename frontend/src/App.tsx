@@ -8,6 +8,8 @@ import { AuthProvider } from "./context/AuthContext";
 import { ProtectedRoute } from "./components/ProtectedRoute";
 import { ToastProvider } from "./components/Toast";
 import { defaultQueryRetry } from "./hooks/useApi";
+import { FeatureRoute } from "./components/FeatureRoute";
+import { useFeatures, useFeaturesPending } from "./context/FeaturesContext";
 import Layout from "./components/Layout";
 import ErrorBoundary from "./components/ErrorBoundary";
 import Dashboard from "./pages/Dashboard";
@@ -45,6 +47,8 @@ import FleetPlugins from "./pages/FleetPlugins";
 import Cells from "./pages/Cells";
 import Agents from "./pages/Agents";
 import TenantAgentPage from "./pages/pipelines/TenantAgentPage";
+import TenantTasksPage from "./pages/pipelines/TenantTasksPage";
+import TenantTaskPage from "./pages/pipelines/TenantTaskPage";
 import Locks from "./pages/Locks";
 import PipelinesIndex from "./pages/pipelines/PipelinesIndex";
 import TenantHome from "./pages/pipelines/TenantHome";
@@ -61,6 +65,34 @@ function BuildPageRoute() {
   const { run } = useParams<{ run: string }>();
   return <BuildPage key={run} />;
 }
+
+/**
+ * TenantRoutes holds the routes of one tenant. It is below FeaturesProvider, so
+ * the task paths exist only with agent tasks on. With the feature off, they
+ * match the job and the run routes. While the features have no answer,
+ * FeatureRoute shows the loading state on them.
+ */
+function TenantRoutes() {
+  const { agentTasks } = useFeatures();
+  const pending = useFeaturesPending();
+  return (
+    <Routes>
+      <Route index element={<TenantHome />} />
+      <Route path="agent" element={<TenantAgentPage />} />
+      {(agentTasks || pending) && (
+        <>
+          <Route path="tasks" element={<FeatureRoute feature="agentTasks"><TenantTasksPage /></FeatureRoute>} />
+          <Route path="tasks/:task" element={<FeatureRoute feature="agentTasks"><TenantTaskPage /></FeatureRoute>} />
+        </>
+      )}
+      <Route path=":job" element={<PipelinePage />} />
+      <Route path=":job/:run" element={<BuildPageRoute />} />
+      {/* The case route holds one segment more than the run route, so the two never match one URL. */}
+      <Route path=":job/tests/:case" element={<TestCaseHistory />} />
+      <Route path="*" element={<NotFoundPage />} />
+    </Routes>
+  );
+}
 import CliAuth from "./pages/CliAuth";
 import OAuthConsent from "./pages/OAuthConsent";
 import OAuthError from "./pages/OAuthError";
@@ -75,7 +107,7 @@ import { AreaShell } from "./components/AreaShell";
 import { SETTINGS_ITEMS, CATALOG_ITEMS } from "./lib/navAreas";
 import SettingsIndex from "./pages/SettingsIndex";
 
-const queryClient = new QueryClient({
+export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       retry: defaultQueryRetry,
@@ -205,8 +237,7 @@ function AppRoutes() {
                   <Route path="brood-schedules/:namespace/:name" element={<BroodScheduleDetail />} />
                   <Route path="plugins" element={<PermissionRoute resource="controllers" verb="read"><FleetPlugins /></PermissionRoute>} />
                   <Route path="pipelines" element={<PipelinesIndex />} />
-                  <Route path="pipelines/:tenant" element={<TenantHome />} />
-                  <Route path="pipelines/:tenant/agent" element={<TenantAgentPage />} />
+                  <Route path="pipelines/:tenant/*" element={<TenantRoutes />} />
                   <Route
                     path="agents"
                     element={
@@ -215,10 +246,6 @@ function AppRoutes() {
                       </PermissionRoute>
                     }
                   />
-                  <Route path="pipelines/:tenant/:job" element={<PipelinePage />} />
-                  <Route path="pipelines/:tenant/:job/:run" element={<BuildPageRoute />} />
-                  {/* The case route holds five segments and the run route four, so the two never match one URL. */}
-                  <Route path="pipelines/:tenant/:job/tests/:case" element={<TestCaseHistory />} />
                   <Route path="*" element={<NotFoundPage />} />
                 </Route>
               </Route>

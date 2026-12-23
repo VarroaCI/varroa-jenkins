@@ -11,6 +11,7 @@ import TenantScopeEditor, { validateTenantScope } from "../components/TenantScop
 import { FederationStatusTable } from "../components/FederationStatus";
 import RoleBindingOwnerNote from "../components/RoleBindingOwnerNote";
 import { roleBindingOwner, roleBindingOwnerRoute } from "../lib/roleBindingOwner";
+import { useFeatures } from "../context/FeaturesContext";
 import styles from "./RoleBindingForm.module.css";
 
 interface LabelEntry {
@@ -61,6 +62,7 @@ const BINDING_CONFLICT_NOTE =
 export default function RoleBindingForm() {
   const { name } = useParams();
   const navigate = useNavigate();
+  const features = useFeatures();
   const isEdit = !!name;
 
   const [bindingName, setBindingName] = useState("");
@@ -115,7 +117,7 @@ export default function RoleBindingForm() {
   }, [name]);
 
   // An operator-made binding is read-only: the operator replaces each change on its next pass.
-  const owner = loaded ? roleBindingOwner(loaded.metadata) : null;
+  const owner = loaded ? roleBindingOwner(loaded.metadata, features) : null;
   const readOnly = owner !== null;
   const showScope = scopeOpen || readOnly;
 

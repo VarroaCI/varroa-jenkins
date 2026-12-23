@@ -24,3 +24,25 @@
   text-align: left;
   vertical-align: top;
 }
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.stack a {
+  color: inherit;
+  text-decoration: underline;
+}
+
+.stack p {
+  margin: 0;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}

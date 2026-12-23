@@ -18,6 +18,9 @@ vi.mock("../api/client", () => ({
   deleteRoleBinding: (...args: unknown[]) => mockDeleteRoleBinding(...args),
 }));
 
+const mockFeatures = vi.fn();
+vi.mock("../context/FeaturesContext", () => ({ useFeatures: () => mockFeatures() }));
+
 vi.mock("../context/AuthContext", () => ({
   useAuth: () => ({ permissions: { global: {}, scopes: [] } }),
   AuthProvider: ({ children }: { children: React.ReactNode }) => children,
@@ -38,6 +41,22 @@ const agentBinding = createRoleBinding({
   },
   spec: {
     subjects: [{ kind: "User", name: "agent:ns-a/tenant-a/agent-a" }],
+    roleRef: "developer",
+    scope: { tenants: [{ name: "tenant-a" }] },
+  },
+});
+
+const taskBinding = createRoleBinding({
+  metadata: {
+    name: "agenttask-0eb3bb0eec318ce4",
+    labels: {
+      "varroa.dev/agent-task": "true",
+      "varroa.dev/agent-task-namespace": "ns-a",
+      "varroa.dev/agent-task-name": "update",
+    },
+  },
+  spec: {
+    subjects: [{ kind: "User", name: "agent:ns-a/tenant-a/tasks/update" }],
     roleRef: "developer",
     scope: { tenants: [{ name: "tenant-a" }] },
   },
@@ -73,6 +92,7 @@ const renamedCopy = createRoleBinding({
 describe("RoleBindings — operator-made bindings", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockFeatures.mockReturnValue({ agentTasks: false });
     mockListRoleBindings.mockResolvedValue({ items: [agentBinding, scheduleBinding, renamedCopy] });
   });
 
@@ -120,5 +140,24 @@ describe("RoleBindings — operator-made bindings", () => {
       expect(screen.queryByText("copy-of-agent")).not.toBeInTheDocument();
     });
     expect(screen.getByRole("link", { name: "Brood schedule: ns-a/nightly" })).toBeInTheDocument();
+  });
+
+  it("links the binding of an agent task to its page, and offers no edit", async () => {
+    mockFeatures.mockReturnValue({ agentTasks: true });
+    mockListRoleBindings.mockResolvedValue({ items: [taskBinding] });
+    renderWithProviders(<RoleBindings />);
+    expect(await screen.findByRole("link", { name: "Agent task: ns-a/update" })).toHaveAttribute(
+      "href",
+      "/pipelines/tenant-a/tasks/update?namespace=ns-a",
+    );
+    expect(screen.getByText("View")).toBeInTheDocument();
+    expect(screen.queryByText("Edit")).not.toBeInTheDocument();
+  });
+
+  it("names no agent task with the feature off", async () => {
+    mockListRoleBindings.mockResolvedValue({ items: [taskBinding] });
+    renderWithProviders(<RoleBindings />);
+    expect(await screen.findByText("agenttask-0eb3bb0eec318ce4")).toBeInTheDocument();
+    expect(screen.queryByText(/Agent task/)).not.toBeInTheDocument();
   });
 });

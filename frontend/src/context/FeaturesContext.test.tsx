@@ -40,10 +40,13 @@ describe("FeaturesProvider", () => {
     vi.mocked(getFeatures).mockReset();
   });
 
-  it("treats each feature as off while the read is pending", () => {
+  it("treats each feature as off while the read is pending, and a route shows a loading state", () => {
     vi.mocked(getFeatures).mockReturnValue(new Promise(() => {}));
     renderProbe();
-    expectOff();
+    expect(screen.getByTestId("features").textContent).toBe('{"agentTasks":false}');
+    expect(screen.getByRole("status").textContent).toBe("Loading…");
+    expect(screen.queryByRole("heading", { name: "Not found" })).toBeNull();
+    expect(screen.queryByText("task page")).toBeNull();
   });
 
   it("treats each feature as off when the read fails", async () => {

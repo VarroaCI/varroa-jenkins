@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { applyEvent, callDurationMs, callLabel, cutUtf8, emptyModel, type CallView } from "./transcript";
+import { applyEvent, callDurationMs, callLabel, cutUtf8, emptyModel, OUTPUT_PART_CHARS, type CallView } from "./transcript";
 import type { AssistantFrame } from "../../types/assistant";
 
 const at = "2026-10-18T10:00:00Z";
@@ -133,5 +133,53 @@ describe("cutUtf8", () => {
     const cut = cutUtf8("é".repeat(10), 5);
     expect(new TextEncoder().encode(cut).length).toBeLessThanOrEqual(5);
     expect(cut).toBe("éé");
+  });
+});
+
+describe("the events of an agent task run", () => {
+  const fold = (...frames: AssistantFrame[]) => frames.reduce(applyEvent, emptyModel());
+
+  it("joins consecutive chunks of one stream and starts a block at another stream or event", () => {
+    const m = fold(
+      frame(1, "task_status", { phase: "started" }),
+      frame(2, "output", { chunk: 1, stream: "stdout", text: "a" }),
+      frame(3, "output", { chunk: 2, stream: "stdout", text: "b\n" }),
+      frame(4, "output", { chunk: 3, stream: "stderr", text: "warn\n" }),
+      frame(5, "output", { chunk: 4, stream: "stdout", text: "c" }),
+      frame(6, "error", { code: "exit_nonzero", message: "exit code 2" }),
+      frame(7, "output", { chunk: 5, stream: "stdout", text: "d" }),
+    );
+    expect(m.rows).toEqual([
+      { kind: "status", seq: 1, phase: "started", message: "" },
+      { kind: "output", seq: 2, stream: "stdout", parts: ["ab\n"] },
+      { kind: "output", seq: 4, stream: "stderr", parts: ["warn\n"] },
+      { kind: "output", seq: 5, stream: "stdout", parts: ["c"] },
+      { kind: "error", seq: 6, code: "exit_nonzero", message: "exit code 2" },
+      { kind: "output", seq: 7, stream: "stdout", parts: ["d"] },
+    ]);
+  });
+
+  it("keeps the message of a status", () => {
+    const m = fold(frame(1, "task_status", { phase: "fork_no_pull_request", message: "a run for a fork opens no pull request" }));
+    expect(m.rows).toEqual([
+      { kind: "status", seq: 1, phase: "fork_no_pull_request", message: "a run for a fork opens no pull request" },
+    ]);
+  });
+
+  it("closes a large part only at a line end, and never changes a published model", () => {
+    const big = "x".repeat(OUTPUT_PART_CHARS);
+    const first = fold(frame(1, "output", { chunk: 1, stream: "stdout", text: big }));
+    const second = applyEvent(first, frame(2, "output", { chunk: 2, stream: "stdout", text: "y\n" }));
+    const third = applyEvent(second, frame(3, "output", { chunk: 3, stream: "stdout", text: "z" }));
+    expect(first.rows).toEqual([{ kind: "output", seq: 1, stream: "stdout", parts: [big] }]);
+    expect(third.rows).toEqual([{ kind: "output", seq: 1, stream: "stdout", parts: [`${big}y\n`, "z"] }]);
+  });
+
+  it("tells the result file from the git bundle", () => {
+    const m = fold(frame(1, "result", { result: null }), frame(2, "result", { bundle_size: 2048, bundle_sha256: "ab" }));
+    expect(m.rows).toEqual([
+      { kind: "result", seq: 1, result: null },
+      { kind: "bundle", seq: 2, size: 2048 },
+    ]);
   });
 });

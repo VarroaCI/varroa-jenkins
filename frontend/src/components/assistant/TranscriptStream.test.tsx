@@ -40,4 +40,18 @@ describe("TranscriptStream", () => {
     await waitFor(() => expect(onModel.mock.calls[onModel.mock.calls.length - 1][0].live).toBe(true));
     expect(screen.queryByText("hi")).toBeNull();
   });
+
+  it("delivers the events of an agent task run", async () => {
+    const onModel = vi.fn<(m: TranscriptModel) => void>();
+    renderWithProviders(<TranscriptStream sessionId="s2" resumeFrom={0} onModel={onModel} onDone={() => undefined} />);
+    await waitFor(() => expect(MockEventSource.instances.length).toBeGreaterThan(0));
+    const es = MockEventSource.instances[MockEventSource.instances.length - 1];
+    act(() => {
+      es.emitNamedEvent("task_status", JSON.stringify({ phase: "started" }), "1");
+      es.emitNamedEvent("output", JSON.stringify({ chunk: 1, stream: "stdout", text: "hi" }), "2");
+      es.emitNamedEvent("result", JSON.stringify({ result: { ok: true } }), "3");
+    });
+    await waitFor(() => expect(onModel).toHaveBeenCalled());
+    expect(onModel.mock.calls[0][0].rows.map((r) => r.kind)).toEqual(["status", "output", "result"]);
+  });
 });

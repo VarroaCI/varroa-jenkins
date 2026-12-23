@@ -12,6 +12,17 @@ export interface ApprovalRun {
   jobPath: string;
 }
 
+/** ApprovalTiming is the part of an approval that the kill switch, the state, and the expiry rules read. */
+type ApprovalTiming = Pick<ApprovalView, "state" | "expiresAt">;
+
+/** commonBlockReason returns the reason that blocks an approval of any session kind, or null. */
+function commonBlockReason(a: ApprovalTiming, paused: boolean, now: number): string | null {
+  if (a.state !== "pending") return "This approval is already resolved.";
+  if (Date.parse(a.expiresAt) <= now) return "This approval has expired.";
+  if (paused) return "The assistant is paused.";
+  return null;
+}
+
 /** approveBlockReason returns why approval is blocked, or null when it is allowed. */
 export function approveBlockReason(
   a: ApprovalView,
@@ -22,9 +33,8 @@ export function approveBlockReason(
   run?: ApprovalRun,
   now: number = Date.now(),
 ): string | null {
-  if (a.state !== "pending") return "This approval is already resolved.";
-  if (Date.parse(a.expiresAt) <= now) return "This approval has expired.";
-  if (paused) return "The assistant is paused.";
+  const common = commonBlockReason(a, paused, now);
+  if (common) return common;
   if (viewer !== principal) return "Only the person who started this conversation can approve it.";
   switch (a.targetKind) {
     case "run": {
@@ -57,4 +67,31 @@ export function approveBlockReason(
 /** canDeny reports whether the viewer may deny the approval. */
 export function canDeny(a: ApprovalView, viewer: string, principal: string, now: number = Date.now()): boolean {
   return a.state === "pending" && Date.parse(a.expiresAt) > now && viewer === principal;
+}
+
+/**
+ * taskApproveBlockReason returns why the approval of an agent task run is
+ * blocked, or null. A run has no owner: its principal is the task, so each
+ * viewer who can write to the tenant decides.
+ */
+export function taskApproveBlockReason(
+  a: ApprovalTiming,
+  tenant: string,
+  perms: Permissions | undefined,
+  paused: boolean,
+  now: number = Date.now(),
+): string | null {
+  const common = commonBlockReason(a, paused, now);
+  if (common) return common;
+  return canAccessTenantPipeline(perms, tenant, "write") ? null : "You cannot write to this tenant.";
+}
+
+/** canDenyTask reports whether the viewer may deny the approval of an agent task run. The pause does not block a denial. */
+export function canDenyTask(
+  a: ApprovalTiming,
+  tenant: string,
+  perms: Permissions | undefined,
+  now: number = Date.now(),
+): boolean {
+  return a.state === "pending" && Date.parse(a.expiresAt) > now && canAccessTenantPipeline(perms, tenant, "write");
 }

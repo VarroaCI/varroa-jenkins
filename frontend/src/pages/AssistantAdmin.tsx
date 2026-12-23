@@ -12,6 +12,7 @@ import {
   putAssistantSettings,
 } from "../api/client";
 import { ApiError, isRecordStoreUnreachable } from "../hooks/useApi";
+import { useFeatures } from "../context/FeaturesContext";
 import { SectionPage } from "../components/SectionPage";
 import { Card } from "../components/Card";
 import { Button } from "../components/Button";
@@ -41,6 +42,7 @@ export function pendingCountText(count: number, more: boolean): string {
 
 export function AssistantAdmin() {
   const queryClient = useQueryClient();
+  const tasksOn = useFeatures().agentTasks;
   const settings = useQuery({
     queryKey: ["assistant-settings"],
     queryFn: getAssistantSettings,
@@ -166,6 +168,7 @@ export function AssistantAdmin() {
             ) : confirming ? (
               <div role="alertdialog" aria-label="Confirm pause">
                 <p>Pausing stops every running conversation and blocks new ones for everyone.</p>
+                {tasksOn && <p>It also stops each running task run and blocks each approval of a task run.</p>}
                 <div className={styles.actions}>
                   <Button variant="primary" onClick={() => update.mutate({ paused: true })}>Confirm pause</Button>
                   <Button variant="ghost" onClick={() => setConfirming(false)}>Cancel</Button>

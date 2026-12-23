@@ -74,6 +74,15 @@ with no approval. When that push fails, the run waits for a person.
 A cancel stops each push that did not start. A push in progress goes on, and its
 pull request can open. The policy `Replace` cancels a run in the same way.
 
+### Approve in the dashboard
+
+1. Open the tab **Approvals** of the task page.
+2. Read the repository, the branches, the commits, and the changed files.
+3. Select **Approve** or **Deny**. The push can take more than one minute.
+
+The page shows a refusal next to the approval. While another person approves the
+run, it tells you so. The tab reads the newest 1000 runs of the task.
+
 ## The result
 
 An open pull request adds the event `agent_task.pull_request_opened`. The run list

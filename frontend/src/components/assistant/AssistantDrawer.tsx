@@ -26,6 +26,7 @@ import {
   readDrawerWidth,
   writeDrawerWidth,
 } from "./drawerWidth";
+import { useFeatures } from "../../context/FeaturesContext";
 import { contextLabel, contextDiffers, routeContext } from "./routeContext";
 import { Button } from "../Button";
 import { age } from "../activityTimeline.util";
@@ -45,9 +46,10 @@ const SPENT_TEXT = "This conversation cannot continue.";
 /** AssistantDrawer renders the open session panel. */
 export default function AssistantDrawer() {
   const a = useAssistant();
+  const features = useFeatures();
   const location = useLocation();
   const queryClient = useQueryClient();
-  const ctx = routeContext(location.pathname, a.hint);
+  const ctx = routeContext(location.pathname, features, a.hint);
   const [model, setModel] = useState<TranscriptModel>(emptyModel());
   const [composer, setComposer] = useState("");
   const [refusal, setRefusal] = useState("");

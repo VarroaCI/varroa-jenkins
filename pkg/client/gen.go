@@ -202,14 +202,17 @@ func (e AssistantSessionDataSharing) Valid() bool {
 
 // Defines values for AssistantSessionKeySource.
 const (
-	AssistantSessionKeySourceChart AssistantSessionKeySource = "chart"
-	AssistantSessionKeySourceUser  AssistantSessionKeySource = "user"
+	AssistantSessionKeySourceChart  AssistantSessionKeySource = "chart"
+	AssistantSessionKeySourceTenant AssistantSessionKeySource = "tenant"
+	AssistantSessionKeySourceUser   AssistantSessionKeySource = "user"
 )
 
 // Valid indicates whether the value is a known member of the AssistantSessionKeySource enum.
 func (e AssistantSessionKeySource) Valid() bool {
 	switch e {
 	case AssistantSessionKeySourceChart:
+		return true
+	case AssistantSessionKeySourceTenant:
 		return true
 	case AssistantSessionKeySourceUser:
 		return true
@@ -220,6 +223,7 @@ func (e AssistantSessionKeySource) Valid() bool {
 
 // Defines values for AssistantSessionKind.
 const (
+	AssistantSessionKindAgentTask   AssistantSessionKind = "agent_task"
 	AssistantSessionKindAssistant   AssistantSessionKind = "assistant"
 	AssistantSessionKindTenantAgent AssistantSessionKind = "tenant_agent"
 )
@@ -227,6 +231,8 @@ const (
 // Valid indicates whether the value is a known member of the AssistantSessionKind enum.
 func (e AssistantSessionKind) Valid() bool {
 	switch e {
+	case AssistantSessionKindAgentTask:
+		return true
 	case AssistantSessionKindAssistant:
 		return true
 	case AssistantSessionKindTenantAgent:
@@ -239,9 +245,14 @@ func (e AssistantSessionKind) Valid() bool {
 // Defines values for AssistantSessionSkipReason.
 const (
 	AssistantSessionSkipReasonBudgetDay           AssistantSessionSkipReason = "budget_day"
+	AssistantSessionSkipReasonConcurrency         AssistantSessionSkipReason = "concurrency"
 	AssistantSessionSkipReasonDataSharingNone     AssistantSessionSkipReason = "data_sharing_none"
+	AssistantSessionSkipReasonFork                AssistantSessionSkipReason = "fork"
 	AssistantSessionSkipReasonKillSwitch          AssistantSessionSkipReason = "kill_switch"
+	AssistantSessionSkipReasonNotPermitted        AssistantSessionSkipReason = "not_permitted"
 	AssistantSessionSkipReasonProviderUnavailable AssistantSessionSkipReason = "provider_unavailable"
+	AssistantSessionSkipReasonRunsDay             AssistantSessionSkipReason = "runs_day"
+	AssistantSessionSkipReasonSandboxUnavailable  AssistantSessionSkipReason = "sandbox_unavailable"
 )
 
 // Valid indicates whether the value is a known member of the AssistantSessionSkipReason enum.
@@ -249,11 +260,21 @@ func (e AssistantSessionSkipReason) Valid() bool {
 	switch e {
 	case AssistantSessionSkipReasonBudgetDay:
 		return true
+	case AssistantSessionSkipReasonConcurrency:
+		return true
 	case AssistantSessionSkipReasonDataSharingNone:
+		return true
+	case AssistantSessionSkipReasonFork:
 		return true
 	case AssistantSessionSkipReasonKillSwitch:
 		return true
+	case AssistantSessionSkipReasonNotPermitted:
+		return true
 	case AssistantSessionSkipReasonProviderUnavailable:
+		return true
+	case AssistantSessionSkipReasonRunsDay:
+		return true
+	case AssistantSessionSkipReasonSandboxUnavailable:
 		return true
 	default:
 		return false
@@ -2866,14 +2887,17 @@ func (e ComponentsSchemasTenantAgentSessionDataSharing) Valid() bool {
 
 // Defines values for ComponentsSchemasTenantAgentSessionKeySource.
 const (
-	ComponentsSchemasTenantAgentSessionKeySourceChart ComponentsSchemasTenantAgentSessionKeySource = "chart"
-	ComponentsSchemasTenantAgentSessionKeySourceUser  ComponentsSchemasTenantAgentSessionKeySource = "user"
+	ComponentsSchemasTenantAgentSessionKeySourceChart  ComponentsSchemasTenantAgentSessionKeySource = "chart"
+	ComponentsSchemasTenantAgentSessionKeySourceTenant ComponentsSchemasTenantAgentSessionKeySource = "tenant"
+	ComponentsSchemasTenantAgentSessionKeySourceUser   ComponentsSchemasTenantAgentSessionKeySource = "user"
 )
 
 // Valid indicates whether the value is a known member of the ComponentsSchemasTenantAgentSessionKeySource enum.
 func (e ComponentsSchemasTenantAgentSessionKeySource) Valid() bool {
 	switch e {
 	case ComponentsSchemasTenantAgentSessionKeySourceChart:
+		return true
+	case ComponentsSchemasTenantAgentSessionKeySourceTenant:
 		return true
 	case ComponentsSchemasTenantAgentSessionKeySourceUser:
 		return true
@@ -2884,6 +2908,7 @@ func (e ComponentsSchemasTenantAgentSessionKeySource) Valid() bool {
 
 // Defines values for ComponentsSchemasTenantAgentSessionKind.
 const (
+	ComponentsSchemasTenantAgentSessionKindAgentTask   ComponentsSchemasTenantAgentSessionKind = "agent_task"
 	ComponentsSchemasTenantAgentSessionKindAssistant   ComponentsSchemasTenantAgentSessionKind = "assistant"
 	ComponentsSchemasTenantAgentSessionKindTenantAgent ComponentsSchemasTenantAgentSessionKind = "tenant_agent"
 )
@@ -2891,6 +2916,8 @@ const (
 // Valid indicates whether the value is a known member of the ComponentsSchemasTenantAgentSessionKind enum.
 func (e ComponentsSchemasTenantAgentSessionKind) Valid() bool {
 	switch e {
+	case ComponentsSchemasTenantAgentSessionKindAgentTask:
+		return true
 	case ComponentsSchemasTenantAgentSessionKindAssistant:
 		return true
 	case ComponentsSchemasTenantAgentSessionKindTenantAgent:
@@ -2903,9 +2930,14 @@ func (e ComponentsSchemasTenantAgentSessionKind) Valid() bool {
 // Defines values for ComponentsSchemasTenantAgentSessionSkipReason.
 const (
 	ComponentsSchemasTenantAgentSessionSkipReasonBudgetDay           ComponentsSchemasTenantAgentSessionSkipReason = "budget_day"
+	ComponentsSchemasTenantAgentSessionSkipReasonConcurrency         ComponentsSchemasTenantAgentSessionSkipReason = "concurrency"
 	ComponentsSchemasTenantAgentSessionSkipReasonDataSharingNone     ComponentsSchemasTenantAgentSessionSkipReason = "data_sharing_none"
+	ComponentsSchemasTenantAgentSessionSkipReasonFork                ComponentsSchemasTenantAgentSessionSkipReason = "fork"
 	ComponentsSchemasTenantAgentSessionSkipReasonKillSwitch          ComponentsSchemasTenantAgentSessionSkipReason = "kill_switch"
+	ComponentsSchemasTenantAgentSessionSkipReasonNotPermitted        ComponentsSchemasTenantAgentSessionSkipReason = "not_permitted"
 	ComponentsSchemasTenantAgentSessionSkipReasonProviderUnavailable ComponentsSchemasTenantAgentSessionSkipReason = "provider_unavailable"
+	ComponentsSchemasTenantAgentSessionSkipReasonRunsDay             ComponentsSchemasTenantAgentSessionSkipReason = "runs_day"
+	ComponentsSchemasTenantAgentSessionSkipReasonSandboxUnavailable  ComponentsSchemasTenantAgentSessionSkipReason = "sandbox_unavailable"
 )
 
 // Valid indicates whether the value is a known member of the ComponentsSchemasTenantAgentSessionSkipReason enum.
@@ -2913,11 +2945,21 @@ func (e ComponentsSchemasTenantAgentSessionSkipReason) Valid() bool {
 	switch e {
 	case ComponentsSchemasTenantAgentSessionSkipReasonBudgetDay:
 		return true
+	case ComponentsSchemasTenantAgentSessionSkipReasonConcurrency:
+		return true
 	case ComponentsSchemasTenantAgentSessionSkipReasonDataSharingNone:
+		return true
+	case ComponentsSchemasTenantAgentSessionSkipReasonFork:
 		return true
 	case ComponentsSchemasTenantAgentSessionSkipReasonKillSwitch:
 		return true
+	case ComponentsSchemasTenantAgentSessionSkipReasonNotPermitted:
+		return true
 	case ComponentsSchemasTenantAgentSessionSkipReasonProviderUnavailable:
+		return true
+	case ComponentsSchemasTenantAgentSessionSkipReasonRunsDay:
+		return true
+	case ComponentsSchemasTenantAgentSessionSkipReasonSandboxUnavailable:
 		return true
 	default:
 		return false
@@ -3744,32 +3786,36 @@ type AssistantSession struct {
 	EndedAt          *time.Time                  `json:"endedAt"`
 
 	// FirstMessage The first user message as one line of plain text. Runs of white space become one space. A longer message is cut to 120 characters and ends with an ellipsis. It is empty when the session has no user message.
-	FirstMessage string                      `json:"firstMessage"`
-	Id           string                      `json:"id"`
-	KeySource    AssistantSessionKeySource   `json:"keySource"`
-	Kind         AssistantSessionKind        `json:"kind"`
-	Model        *string                     `json:"model,omitempty"`
-	Principal    string                      `json:"principal"`
-	PromptTokens int64                       `json:"promptTokens"`
-	Provider     *string                     `json:"provider,omitempty"`
-	SkipReason   *AssistantSessionSkipReason `json:"skipReason"`
-	StartedAt    time.Time                   `json:"startedAt"`
-	State        AssistantSessionState       `json:"state"`
-	Steps        int                         `json:"steps"`
-	Tenant       *string                     `json:"tenant,omitempty"`
-	Trigger      *string                     `json:"trigger,omitempty"`
+	FirstMessage string `json:"firstMessage"`
+	Id           string `json:"id"`
+
+	// KeySource The source of the model key. The value tenant is only on a run of an agent task.
+	KeySource    AssistantSessionKeySource `json:"keySource"`
+	Kind         AssistantSessionKind      `json:"kind"`
+	Model        *string                   `json:"model,omitempty"`
+	Principal    string                    `json:"principal"`
+	PromptTokens int64                     `json:"promptTokens"`
+	Provider     *string                   `json:"provider,omitempty"`
+
+	// SkipReason The last five values are only on a run of an agent task.
+	SkipReason *AssistantSessionSkipReason `json:"skipReason"`
+	StartedAt  time.Time                   `json:"startedAt"`
+	State      AssistantSessionState       `json:"state"`
+	Steps      int                         `json:"steps"`
+	Tenant     *string                     `json:"tenant,omitempty"`
+	Trigger    *string                     `json:"trigger,omitempty"`
 }
 
 // AssistantSessionDataSharing defines model for AssistantSession.DataSharing.
 type AssistantSessionDataSharing string
 
-// AssistantSessionKeySource defines model for AssistantSession.KeySource.
+// AssistantSessionKeySource The source of the model key. The value tenant is only on a run of an agent task.
 type AssistantSessionKeySource string
 
 // AssistantSessionKind defines model for AssistantSession.Kind.
 type AssistantSessionKind string
 
-// AssistantSessionSkipReason defines model for AssistantSession.SkipReason.
+// AssistantSessionSkipReason The last five values are only on a run of an agent task.
 type AssistantSessionSkipReason string
 
 // AssistantSessionState defines model for AssistantSession.State.
@@ -8941,33 +8987,37 @@ type ComponentsSchemasTenantAgentSession struct {
 	EndedAt          *time.Time                                     `json:"endedAt"`
 
 	// FirstMessage The first user message as one line of plain text. Runs of white space become one space. A longer message is cut to 120 characters and ends with an ellipsis. It is empty when the session has no user message.
-	FirstMessage     string                                         `json:"firstMessage"`
-	Id               string                                         `json:"id"`
-	KeySource        ComponentsSchemasTenantAgentSessionKeySource   `json:"keySource"`
-	Kind             ComponentsSchemasTenantAgentSessionKind        `json:"kind"`
-	Model            *string                                        `json:"model,omitempty"`
-	PendingApprovals []AssistantApproval                            `json:"pendingApprovals"`
-	Principal        string                                         `json:"principal"`
-	PromptTokens     int64                                          `json:"promptTokens"`
-	Provider         *string                                        `json:"provider,omitempty"`
-	SkipReason       *ComponentsSchemasTenantAgentSessionSkipReason `json:"skipReason"`
-	StartedAt        time.Time                                      `json:"startedAt"`
-	State            ComponentsSchemasTenantAgentSessionState       `json:"state"`
-	Steps            int                                            `json:"steps"`
-	Tenant           *string                                        `json:"tenant,omitempty"`
-	Trigger          *string                                        `json:"trigger,omitempty"`
+	FirstMessage string `json:"firstMessage"`
+	Id           string `json:"id"`
+
+	// KeySource The source of the model key. The value tenant is only on a run of an agent task.
+	KeySource        ComponentsSchemasTenantAgentSessionKeySource `json:"keySource"`
+	Kind             ComponentsSchemasTenantAgentSessionKind      `json:"kind"`
+	Model            *string                                      `json:"model,omitempty"`
+	PendingApprovals []AssistantApproval                          `json:"pendingApprovals"`
+	Principal        string                                       `json:"principal"`
+	PromptTokens     int64                                        `json:"promptTokens"`
+	Provider         *string                                      `json:"provider,omitempty"`
+
+	// SkipReason The last five values are only on a run of an agent task.
+	SkipReason *ComponentsSchemasTenantAgentSessionSkipReason `json:"skipReason"`
+	StartedAt  time.Time                                      `json:"startedAt"`
+	State      ComponentsSchemasTenantAgentSessionState       `json:"state"`
+	Steps      int                                            `json:"steps"`
+	Tenant     *string                                        `json:"tenant,omitempty"`
+	Trigger    *string                                        `json:"trigger,omitempty"`
 }
 
 // ComponentsSchemasTenantAgentSessionDataSharing defines model for ComponentsSchemasTenantAgentSession.DataSharing.
 type ComponentsSchemasTenantAgentSessionDataSharing string
 
-// ComponentsSchemasTenantAgentSessionKeySource defines model for ComponentsSchemasTenantAgentSession.KeySource.
+// ComponentsSchemasTenantAgentSessionKeySource The source of the model key. The value tenant is only on a run of an agent task.
 type ComponentsSchemasTenantAgentSessionKeySource string
 
 // ComponentsSchemasTenantAgentSessionKind defines model for ComponentsSchemasTenantAgentSession.Kind.
 type ComponentsSchemasTenantAgentSessionKind string
 
-// ComponentsSchemasTenantAgentSessionSkipReason defines model for ComponentsSchemasTenantAgentSession.SkipReason.
+// ComponentsSchemasTenantAgentSessionSkipReason The last five values are only on a run of an agent task.
 type ComponentsSchemasTenantAgentSessionSkipReason string
 
 // ComponentsSchemasTenantAgentSessionState defines model for ComponentsSchemasTenantAgentSession.State.

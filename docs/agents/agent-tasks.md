@@ -179,6 +179,16 @@ parameter `namespace`. A request for one task without it answers 409.
 Each route answers 404 while the feature is off. A Tenant route answers 503
 without the build record store.
 
+### Read in the dashboard
+
+The home page of a Tenant shows the card **Agent tasks** when the Tenant holds a
+task. The card opens the task list. A task page has the tabs **Runs**,
+**Approvals**, and **Settings**. No page edits a task.
+
+A run shows its transcript as plain text. With write on the Tenant, you can
+select **Run now** and **Cancel**. See
+[Approve in the dashboard](agent-task-pull-requests.md#approve-in-the-dashboard).
+
 ### Read with MCP tools
 
 | Tool | Arguments | Answer |
@@ -443,7 +453,7 @@ agent task can use them, and an approval does not change that.
 
 A task requests writes without an approval in `spec.unattended`. A request alone
 has no effect. An administrator with `agenttasks:unattended` on the cluster
-grants it.
+grants it, on the tab **Tasks** of `/agents` or with the API.
 
 1. Read the task and its `specHash`.
 2. Review the image, the command, the triggers, and the other fields.

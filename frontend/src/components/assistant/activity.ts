@@ -7,11 +7,12 @@ import { callLabel, type TranscriptModel } from "./transcript";
 /** PendingMessage is a sent message that the stream has not echoed yet. */
 export interface PendingMessage { text: string; afterSeq: number; sending: boolean }
 /** Activity is what the assistant does now. */
-export interface Activity { kind: "sending" | "thinking" | "tool" | "approval"; label: string }
+export interface Activity { kind: "sending" | "thinking" | "tool" | "approval" | "running"; label: string }
 
 export const SENDING_LABEL = "Sending…";
 export const THINKING_LABEL = "Thinking…";
 export const APPROVAL_LABEL = "Waiting for approval";
+export const RUNNING_LABEL = "Running…";
 const THINKING: Activity = { kind: "thinking", label: THINKING_LABEL };
 
 /** unechoedPending answers pending until a user row after its afterSeq arrives. */
@@ -50,4 +51,11 @@ export function currentActivity(model: TranscriptModel, sessionState: AssistantS
     if (c && !c.result && !ended) return { kind: "tool", label: `${c.name} · ${callLabel(c)}` };
   }
   return THINKING;
+}
+
+/** taskActivity answers the status line of an agent task run, or null after its end. A run has no turns, so it never thinks. */
+export function taskActivity(model: TranscriptModel, sessionState: AssistantSessionState | null): Activity | null {
+  if (model.state) return null;
+  if (sessionState === "waiting_approval") return { kind: "approval", label: APPROVAL_LABEL };
+  return sessionState === "running" ? { kind: "running", label: RUNNING_LABEL } : null;
 }

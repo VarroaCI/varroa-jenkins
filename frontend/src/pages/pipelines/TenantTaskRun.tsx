@@ -1,0 +1,135 @@
+// TenantTaskRun shows one run of an agent task: its facts and its transcript. The
+// output, the messages, and the usage are text of a sandbox, so each one renders
+// as a text node. The run row comes from the run list, because no route reads one
+// run. The state and the transcript come from the session routes.
+import { Fragment, useState } from "react";
+import { Link } from "react-router-dom";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { cancelAgentTaskRun, getAssistantSession } from "../../api/client";
+import { ApiError } from "../../hooks/useApi";
+import { canAccessTenantPipeline, usePermissions } from "../../hooks/usePermissions";
+import { Button } from "../../components/Button";
+import { Card } from "../../components/Card";
+import { labelFor, stateLine } from "../../components/assistant/labels";
+import { TranscriptStream } from "../../components/assistant/TranscriptStream";
+import { TranscriptView } from "../../components/assistant/TranscriptView";
+import { emptyModel, type TranscriptModel } from "../../components/assistant/transcript";
+import type { AgentTask } from "../../types/agentTask";
+import { isLiveRun, refusalText, runStateText, taskHref } from "./agentTaskText";
+import { RUN_REFRESH_MS, findRun, taskRunKeys } from "./agentTaskRuns";
+import { safeWebUrl } from "./runMeta";
+import styles from "./TenantTaskPage.module.css";
+
+/** TenantTaskRun renders one run of the task. */
+export function TenantTaskRun({ task, runId }: { task: AgentTask; runId: string }) {
+  const queryClient = useQueryClient();
+  const canWrite = canAccessTenantPipeline(usePermissions().data, task.tenant, "write");
+  const [model, setModel] = useState<TranscriptModel>(emptyModel());
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const detail = useQuery({
+    queryKey: ["assistant-session", runId],
+    queryFn: () => getAssistantSession(runId),
+    retry: false,
+    refetchInterval: (q) => (q.state.data && isLiveRun(q.state.data.session) ? RUN_REFRESH_MS : false),
+  });
+  const session = detail.data?.session;
+  // The id in the address can name a session of another task. That session is not a run of this one.
+  const ours = session?.kind === "agent_task" && session.principal === task.principal;
+  const row = useQuery({
+    // The state is a part of the key, so a new state reads the row again.
+    queryKey: [...taskRunKeys.run(task, runId), session?.state ?? ""],
+    queryFn: () => findRun(task, runId),
+    enabled: ours,
+    placeholderData: keepPreviousData,
+  });
+
+  if (detail.isPending) return <p>Loading the run…</p>;
+  if (detail.error && !(detail.error instanceof ApiError && detail.error.status === 404) && !session) {
+    return <p role="alert">The run could not be read.</p>;
+  }
+  if (!session || !ours) return <p role="status">This run is not available.</p>;
+
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ["assistant-session", runId] });
+    void queryClient.invalidateQueries({ queryKey: taskRunKeys.all(task) });
+  };
+  const cancel = async () => {
+    if (!window.confirm(`Cancel the run ${runId.slice(0, 8)} of ${task.name}?`)) return;
+    setRefusal(null);
+    try {
+      await cancelAgentTaskRun(task.tenant, task.name, runId, task.namespace);
+    } catch (err) {
+      setRefusal(refusalText(err, "The cancel was refused."));
+    }
+    refresh();
+  };
+
+  const run = row.data;
+  return (
+    <div className={styles.stack}>
+      {session.state === "waiting_approval" && (
+        <div className={styles.notice}>
+          <strong>The run waits for approval.</strong>
+          <Link to={taskHref(task, { tab: "approvals" })}>Review</Link>
+        </div>
+      )}
+      {refusal && <p role="alert">{refusal}</p>}
+      <Card
+        title="Run"
+        headerRight={canWrite && isLiveRun(session) && <Button size="sm" onClick={() => void cancel()}>Cancel</Button>}
+      >
+        <dl className={styles.facts}>
+          <dt>State</dt>
+          <dd>{run && run.state === session.state ? runStateText(run) : runStateText({ ...session, errorCode: null })}</dd>
+          <dt>Trigger</dt>
+          <dd>{session.trigger}</dd>
+          <dt>Started</dt>
+          <dd>{new Date(session.startedAt).toLocaleString()}</dd>
+          <dt>Ended</dt>
+          <dd>{session.endedAt ? new Date(session.endedAt).toLocaleString() : "Not yet"}</dd>
+          {run && (
+            <>
+              <dt>Exit code</dt>
+              <dd>{run.exitCode ?? "None"}</dd>
+            </>
+          )}
+          {run?.pullRequestUrl && (
+            <>
+              <dt>Pull request</dt>
+              <dd><WebLink url={run.pullRequestUrl} /></dd>
+            </>
+          )}
+          {(detail.data?.approvals ?? []).map((a) => (
+            <Fragment key={a.id}>
+              <dt>Approval</dt>
+              <dd>{labelFor("approvalStates", a.state)}{a.resolvedBy ? ` by ${a.resolvedBy}` : ""}</dd>
+            </Fragment>
+          ))}
+          {run?.usage !== undefined && run.usage !== null && (
+            <>
+              <dt>Usage, as reported by the image</dt>
+              <dd><pre className={styles.value}>{JSON.stringify(run.usage, null, 2)}</pre></dd>
+            </>
+          )}
+        </dl>
+        {row.error && !row.data && <p role="alert">The exit code, the usage, and the pull request could not be read.</p>}
+        {row.isSuccess && row.data === null && (
+          <p className={styles.meta}>This run is older than the runs that the page reads. Its exit code and usage do not show.</p>
+        )}
+      </Card>
+      <Card title="Transcript">
+        <div className={styles.transcript}>
+          <TranscriptStream sessionId={runId} resumeFrom={0} onModel={setModel} onDone={refresh} />
+          <TranscriptView model={model} sessionState={session.state} taskRun />
+          <p className={styles.meta}>{stateLine(session.state, session.skipReason)}</p>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+/** WebLink links to a web address of a run. A value with any other scheme shows as text. */
+function WebLink({ url }: { url: string }) {
+  const href = safeWebUrl(url);
+  return href ? <a href={href} target="_blank" rel="noopener noreferrer">{url}</a> : <>{url}</>;
+}

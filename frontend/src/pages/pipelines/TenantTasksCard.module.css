@@ -1,0 +1,24 @@
+.card {
+  margin: 0 0 1.25rem;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+}
+
+.facts dt {
+  font-weight: 600;
+}
+
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.card a {
+  color: inherit;
+  text-decoration: underline;
+}

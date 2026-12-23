@@ -1,10 +1,11 @@
 import fs from "fs";
 import path from "path";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Routes, Route, useLocation, useNavigate } from "react-router-dom";
 import { QueryClientProvider } from "@tanstack/react-query";
+import { createAgentTask } from "../../test/agentTaskFactories";
 import { createTestQueryClient } from "../../test/render-utils";
 import { ApiError } from "../../hooks/useApi";
 import { createFleetLock, createPipelineSummary, createRunningRun } from "../../test/factories";
@@ -29,6 +30,10 @@ vi.mock("../../components/assistant/AssistantProvider", async (importOriginal) =
 vi.mock("./ProposePipelineCard", () => ({
   default: () => <div>propose-card</div>,
 }));
+const mockListAgentTasks = vi.fn();
+const mockFeatures = vi.fn(() => ({ agentTasks: false }));
+vi.mock("../../context/FeaturesContext", () => ({ useFeatures: () => mockFeatures() }));
+
 vi.mock("../../api/client", () => ({
   listPipelines: (...args: unknown[]) => mockListPipelines(...args),
   getTenant: (...args: unknown[]) => mockGetTenant(...args),
@@ -36,6 +41,7 @@ vi.mock("../../api/client", () => ({
   listRunners: (...args: unknown[]) => mockListRunners(...args),
   getTenantCell: (...args: unknown[]) => mockGetTenantCell(...args),
   listFleetLocks: (...args: unknown[]) => mockListFleetLocks(...args),
+  listAgentTasks: (...args: unknown[]) => mockListAgentTasks(...args),
   listClusters: () => mockListClusters(),
   tenantRunStreamUrl: (tenant: string) => `/api/v1/pipelines/${encodeURIComponent(tenant)}/stream`,
 }));
@@ -1419,5 +1425,28 @@ describe("TenantHome — the proposal card", () => {
       ),
     );
     expect(screen.getByText("pr-*: 1 day")).toBeInTheDocument();
+  });
+});
+
+describe("the agent tasks of the tenant home", () => {
+  beforeEach(() => {
+    mockListAgentTasks.mockReset();
+    mockListAgentTasks.mockResolvedValue({ items: [createAgentTask({ tenant: "payments" })] });
+    mockListPipelines.mockResolvedValue(pipelineList("payments", []));
+  });
+  afterEach(() => mockFeatures.mockReturnValue({ agentTasks: false }));
+
+  it("shows the card while the cell disclosure is closed", async () => {
+    mockFeatures.mockReturnValue({ agentTasks: true });
+    renderPage("/pipelines/payments");
+    expect(await screen.findByText("Agent tasks")).toBeVisible();
+    expect(document.getElementById("tenant-cell-disclosure")).toHaveAttribute("hidden");
+  });
+
+  it("shows no card and reads no task with the feature off", async () => {
+    renderPage("/pipelines/payments");
+    expect(await screen.findByText("Running now")).toBeInTheDocument();
+    expect(screen.queryByText("Agent tasks")).not.toBeInTheDocument();
+    expect(mockListAgentTasks).not.toHaveBeenCalled();
   });
 });
