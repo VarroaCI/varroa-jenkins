@@ -185,13 +185,12 @@ without the build record store.
 
 ### Read in the dashboard
 
-The home page of a Tenant shows the card **Agent tasks** when the Tenant holds a
-task. The card opens the task list. A task page has the tabs **Runs**,
-**Approvals**, and **Settings**. No page edits a task.
+The home page of a Tenant with a task shows the card **Agent tasks**, which opens
+the task list. A task page has the tabs **Runs**, **Approvals**, and **Settings**. No
+page edits a task. A run shows its inputs and its transcript as plain text.
 
-A run shows its transcript as plain text. With write on the Tenant, you can
-select **Run now** and **Cancel**. See
-[Approve in the dashboard](agent-task-pull-requests.md#approve-in-the-dashboard).
+[**Run now**](#by-hand), **Cancel**, and
+[**Approve**](agent-task-pull-requests.md#approve-in-the-dashboard) need write on the Tenant.
 
 ### Read with MCP tools
 
@@ -213,12 +212,14 @@ the feature again in that hour.
 
 ### By hand
 
-Send `POST /api/v1/pipelines/{tenant}/tasks/{task}/run`, or use the MCP tool
+On the task page, select **Run now**. **Request** is the
+[input `prompt`](agent-task-images.md#the-request-of-a-person). Or send
+`POST /api/v1/pipelines/{tenant}/tasks/{task}/run`, or use the MCP tool
 `run_agent_task` with `tenant`, `task`, and the optional `inputs` and `probe`.
 You need write on the Tenant.
 
 ```json
-{"inputs": {"path": "docs"}, "probe": false}
+{"inputs": {"prompt": "Fix the rounding of the cart total.", "path": "docs"}, "probe": false}
 ```
 
 The body is optional. `inputs` is an object with at most 16 keys and 4 KiB. The

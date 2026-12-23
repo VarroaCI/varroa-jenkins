@@ -97,6 +97,8 @@ export interface AssistantSessionContext {
   prompt?: string;
   message?: string;
   repo?: string;
+  /** The inputs of the start. Only a run of an agent task holds them, and a run with no input holds none. */
+  inputs?: Record<string, unknown>;
 }
 
 /** One assistant session. */
