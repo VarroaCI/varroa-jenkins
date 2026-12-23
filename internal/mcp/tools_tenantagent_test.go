@@ -31,6 +31,9 @@ type tenantAgentFakes struct {
 	issueReply forgeapi.IssueReply
 	issueErr   error
 	issueReqs  []forgeapi.IssueRequest
+	reviewErr  error
+	review     forgeapi.ReviewReply
+	reviewReqs []forgeapi.ReviewRequest
 	checkReply forgeapi.CheckReply
 	checkReqs  []forgeapi.CheckRequest
 	prReply    forgeapi.PullRequestReply
@@ -69,6 +72,11 @@ func (f *tenantAgentFakes) Issue(_ context.Context, _ string, req forgeapi.Issue
 	return f.issueReply, f.issueErr
 }
 
+func (f *tenantAgentFakes) Review(_ context.Context, _ string, req forgeapi.ReviewRequest) (forgeapi.ReviewReply, error) {
+	f.reviewReqs = append(f.reviewReqs, req)
+	return f.review, f.reviewErr
+}
+
 func (f *tenantAgentFakes) Check(_ context.Context, _ string, req forgeapi.CheckRequest) (forgeapi.CheckReply, error) {
 	f.checkReqs = append(f.checkReqs, req)
 	return f.checkReply, nil
@@ -96,6 +104,7 @@ func newTenantAgentFakes() *tenantAgentFakes {
 	f := &tenantAgentFakes{
 		readReply:  forgeapi.ReadReply{Status: forgeapi.Status{OK: true}, Revision: "rev-1", Path: "x.md"},
 		issueReply: forgeapi.IssueReply{Status: forgeapi.Status{OK: true}, Number: 7, URL: "https://git.example.org/x/y/issues/7"},
+		review:     forgeapi.ReviewReply{Status: forgeapi.Status{OK: true}, URL: "https://git.example.org/x/y/pulls/7#review"},
 		checkReply: forgeapi.CheckReply{Status: forgeapi.Status{OK: true}, Forge: "gitea", BaseBranch: "main", CredentialID: "forge-cred"},
 		prReply:    forgeapi.PullRequestReply{Status: forgeapi.Status{OK: true}, Number: 3, URL: "https://git.example.org/x/y/pulls/3"},
 		hookReply:  recordstore.TenantAgentWebhookResponse{OK: true, DeliveryID: "delivery-1"},

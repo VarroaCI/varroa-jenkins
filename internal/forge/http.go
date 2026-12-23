@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -31,8 +33,9 @@ type httpClient struct {
 
 // do sends one request. p is the escaped path under base. It maps every error
 // status to a sentinel, a RateLimitError, or a StatusError. A 403 or 429 that a
-// rate limit caused maps to a RateLimitError, never to ErrForbidden. The
-// returned body carries the call's deadline, so the caller closes it.
+// rate limit caused maps to a RateLimitError, never to ErrForbidden. An error
+// before the client had a connection matches ErrNotSent. The returned body
+// carries the call's deadline, so the caller closes it.
 func (c *httpClient) do(ctx context.Context, method, p string, q url.Values, body any, hdr http.Header) (*http.Response, error) {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	u := c.base + p
@@ -44,14 +47,16 @@ func (c *httpClient) do(ctx context.Context, method, p string, q url.Values, bod
 		b, err := json.Marshal(body)
 		if err != nil {
 			cancel()
-			return nil, fmt.Errorf("forge: encode request: %w", err)
+			return nil, fmt.Errorf("forge: encode request: %w: %w", ErrNotSent, err)
 		}
 		rdr = bytes.NewReader(b)
 	}
+	var connected atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }})
 	req, err := http.NewRequestWithContext(ctx, method, u, rdr)
 	if err != nil {
 		cancel()
-		return nil, fmt.Errorf("forge: build request: %w", err)
+		return nil, fmt.Errorf("forge: build request: %w: %w", ErrNotSent, err)
 	}
 	for k, vs := range c.hdr {
 		req.Header[k] = vs
@@ -68,6 +73,9 @@ func (c *httpClient) do(ctx context.Context, method, p string, q url.Values, bod
 	resp, err := c.h.Do(req)
 	if err != nil {
 		cancel()
+		if !connected.Load() {
+			return nil, fmt.Errorf("forge: request failed: %w: %w", ErrNotSent, err)
+		}
 		return nil, fmt.Errorf("forge: request failed: %w", err)
 	}
 	resp.Body = &cancelBody{body: resp.Body, cancel: cancel}

@@ -329,6 +329,9 @@ func StartRequest(sess agent.Session, snap snapshot.Snapshot) sandboxapi.StartRe
 	}
 	if snap.Workspace != nil {
 		req.Workspace = &sandboxapi.Workspace{Repository: snap.Workspace.Repository, Ref: snap.Workspace.Ref}
+		if head, _, ok := snap.PullRequestHead(); ok {
+			req.Workspace.Ref = head
+		}
 	}
 	for _, r := range snap.Reach {
 		req.Reach = append(req.Reach, reachOf(r))

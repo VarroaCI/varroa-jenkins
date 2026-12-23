@@ -301,6 +301,22 @@ func (t *timeoutStore) MarkOnce(ctx context.Context, id uuid.UUID, key string, e
 	return v0, classify(ctx, err)
 }
 
+// TakeOutputSlot bounds the inner call with the per-call deadline.
+func (t *timeoutStore) TakeOutputSlot(ctx context.Context, id uuid.UUID, output string, limit int64) (bool, error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)
+	defer cancel()
+	v0, err := t.inner.TakeOutputSlot(ctx, id, output, limit)
+	return v0, classify(ctx, err)
+}
+
+// ReturnOutputSlot bounds the inner call with the per-call deadline.
+func (t *timeoutStore) ReturnOutputSlot(ctx context.Context, id uuid.UUID, output string) error {
+	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)
+	defer cancel()
+	err := t.inner.ReturnOutputSlot(ctx, id, output)
+	return classify(ctx, err)
+}
+
 // WaitingTaskRuns bounds the inner call with the per-call deadline.
 func (t *timeoutStore) WaitingTaskRuns(ctx context.Context, limit int) ([]agent.Session, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)

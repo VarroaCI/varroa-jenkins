@@ -19,15 +19,10 @@ import (
 
 // The tool errors of the task gate.
 const (
-	taskToolRefused  = "not allowed: the agent task of this run does not declare or grant this tool"
-	taskOutputClosed = "not available: an agent task cannot use this output tool yet"
-	taskRunUnread    = "the run of this session cannot be read now; call the tool again"
+	taskToolRefused = "not allowed: the agent task of this run does not declare or grant this tool"
+	taskForkRefused = "not allowed: the run is for a pull request from a fork, so it holds no granted write tool"
+	taskRunUnread   = "the run of this session cannot be read now; call the tool again"
 )
-
-// closedTaskOutputs names the output tools whose service does not know a task
-// session. The issue and webhook services would use the output settings of the
-// Tenant agent of the same Tenant, not the snapshot of the run.
-var closedTaskOutputs = []string{"post_note", "open_issue", "send_webhook"}
 
 // taskCaller reports whether the caller holds the session token of an agent
 // task run.
@@ -73,7 +68,14 @@ func taskToolAllowed(snap snapshot.Snapshot, t mcp.Tool) bool {
 	case "post_review":
 		return snap.Outputs.Review
 	}
-	return slices.Contains(policy.UnattendedEligible, t.Name) && slices.Contains(snap.Grants, t.Name)
+	return !snap.Fork && taskToolGranted(snap, t.Name)
+}
+
+// taskToolGranted reports whether the grant of the task holds a write tool. A
+// run for a fork gets none of them, because the text and the code of a fork
+// steer the run. Fork comes from the start check, and no route of a run writes it.
+func taskToolGranted(snap snapshot.Snapshot, name string) bool {
+	return slices.Contains(policy.UnattendedEligible, name) && slices.Contains(snap.Grants, name)
 }
 
 // dropTaskTools returns the tools/list hook of the task gate. A task caller
@@ -87,7 +89,7 @@ func dropTaskTools(deps *api.Dependencies) server.OnAfterListToolsFunc {
 		kept := make([]mcp.Tool, 0, len(result.Tools))
 		if _, snap, err := taskRun(ctx, deps); err == nil {
 			for _, t := range result.Tools {
-				if taskToolAllowed(snap, t) && !slices.Contains(closedTaskOutputs, t.Name) {
+				if taskToolAllowed(snap, t) {
 					kept = append(kept, t)
 				}
 			}
@@ -111,10 +113,10 @@ func taskMiddleware(s *server.MCPServer, deps *api.Dependencies) server.ToolHand
 			}
 			name := req.Params.Name
 			if t := s.GetTool(name); t == nil || !taskToolAllowed(snap, t.Tool) {
+				if t != nil && snap.Fork && !snap.Probe && taskToolGranted(snap, name) {
+					return mcp.NewToolResultError(taskForkRefused), nil
+				}
 				return mcp.NewToolResultError(taskToolRefused), nil
-			}
-			if slices.Contains(closedTaskOutputs, name) {
-				return mcp.NewToolResultError(taskOutputClosed), nil
 			}
 			values := map[string]any{}
 			if snap.Workspace != nil {

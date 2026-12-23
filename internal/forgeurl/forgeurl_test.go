@@ -189,3 +189,23 @@ func TestValidateTitleBody(t *testing.T) {
 		t.Error("8 KiB+1 body accepted")
 	}
 }
+
+func TestSameRepo(t *testing.T) {
+	const repo = "https://git.example.com/acme/app"
+	for other, want := range map[string]bool{
+		repo:                                    true,
+		"https://GIT.example.com/Acme/App.git":  true,
+		"https://git.example.com/acme/other":    false,
+		"https://example.com/acme/app":          false,
+		"https://git.example.com:8443/acme/app": false,
+		"":                                      false,
+		"not a url":                             false,
+	} {
+		if got := SameRepo(repo, other); got != want {
+			t.Errorf("SameRepo(%q) = %v, want %v", other, got, want)
+		}
+	}
+	if SameRepo("", "") {
+		t.Error("two empty addresses name one repository")
+	}
+}

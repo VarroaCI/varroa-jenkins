@@ -127,7 +127,7 @@ NOT_BUILT do not count. The `trend` carries each run's duration and suite counte
 them. The tool gives the same answer as the job detail. Its `qualityTrend` lists one coverage or
 warnings series per report, over the same runs as `trend`.
 
-Eight opt-in [agent task](agent-tasks.md#read-with-mcp-tools) tools include `run_agent_task`.
+Nine opt-in [agent task](agent-tasks.md#read-with-mcp-tools) tools include `post_review`.
 
 The `get_tenant_cell` tool takes `tenant` and returns the cell that hosts the tenant's tenant. It carries the Tenant's tenant warning when one holds. It gives the same answer as `GET /api/v1/pipelines/{tenant}/cell`.
 

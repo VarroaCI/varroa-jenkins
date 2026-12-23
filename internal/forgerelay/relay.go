@@ -50,6 +50,22 @@ func (r Relay) Permission(ctx context.Context, cluster string, req forgeapi.Perm
 	return reply, err
 }
 
+// PullInfo asks the operator of the cluster for the commits and the branches of
+// one pull request.
+func (r Relay) PullInfo(ctx context.Context, cluster string, req forgeapi.PullInfoRequest) (forgeapi.PullInfoReply, error) {
+	var reply forgeapi.PullInfoReply
+	err := r.call(ctx, cluster, forgeapi.VerbPullInfo, forgeapi.RequestTimeout, req, &reply)
+	return reply, err
+}
+
+// Review asks the operator of the cluster to post one comment review.
+func (r Relay) Review(ctx context.Context, cluster string, req forgeapi.ReviewRequest) (forgeapi.ReviewReply, error) {
+	var reply forgeapi.ReviewReply
+	req.Deadline = requestDeadline(ctx, time.Now(), forgeapi.RequestTimeout)
+	err := r.call(ctx, cluster, forgeapi.VerbReview, forgeapi.RequestTimeout, req, &reply)
+	return reply, err
+}
+
 // requestDeadline returns the time when this requester stops waiting for a
 // reply. It is now plus timeout, or the caller's deadline when that is
 // earlier.

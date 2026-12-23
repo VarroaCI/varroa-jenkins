@@ -75,6 +75,17 @@ func markReport(report any, key string) (any, bool) {
 	return setPath(report, []string{key}, true), true
 }
 
+// changeSlot adds delta to one output counter of the report. It reports false and
+// changes nothing when the new value is below zero or above limit.
+func changeSlot(report any, output string, delta, limit int64) (any, bool) {
+	rep := agent.Session{Context: map[string]any{agent.CtxReport: report}}.TaskReport()
+	n := rep.Outputs[output] + delta
+	if n < 0 || n > limit {
+		return report, false
+	}
+	return setPath(report, []string{agent.ReportOutputs, output}, n), true
+}
+
 // addOutput applies one output chunk to the report of a run. A nil event means
 // that the chunk writes nothing. The cut result is true when the output of the
 // run is cut, also when an earlier chunk passed the limit.

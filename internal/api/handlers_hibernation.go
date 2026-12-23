@@ -332,17 +332,21 @@ func (s *Server) handleTenantHibernationQueue(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	// Step 5b: a GitHub re-run event starts a run from the door. The door
+	// Step 6: derive the delivery id.
+	deliveryID := deriveDeliveryID(r, forge)
+
+	// Step 6a: the agent tasks of the Tenant read the delivery first. This step
+	// does not consume it, and it changes no answer.
+	s.startForgeTasks(r.Context(), tm, forge, path, deliveryID, r.Header, body)
+
+	// Step 6b: a GitHub re-run event starts a run from the door. The door
 	// never buffers or replays it, so the event leaves no JetStream message.
 	if forge == "github" && strings.HasPrefix(path, "github-webhook/") && isRerunEvent(r.Header.Get("X-GitHub-Event")) {
-		s.acceptRerunEvent(tm, tenant, r.Header.Get("X-GitHub-Event"), deriveDeliveryID(r, forge), body)
+		s.acceptRerunEvent(tm, tenant, r.Header.Get("X-GitHub-Event"), deliveryID, body)
 		w.WriteHeader(http.StatusAccepted)
 		_, _ = w.Write([]byte(`{"status":"accepted"}`))
 		return
 	}
-
-	// Step 6: derive the delivery id.
-	deliveryID := deriveDeliveryID(r, forge)
 
 	// Step 7: build the tenant envelope. It carries no namespace and no
 	// controller. It drops X-Gitlab-Token: both it and X-Varroa-Token hold

@@ -49,6 +49,7 @@ type ForgeRelay interface {
 	Read(ctx context.Context, cluster string, req forgeapi.ReadRequest) (forgeapi.ReadReply, error)
 	PullRequest(ctx context.Context, cluster string, req forgeapi.PullRequestRequest) (forgeapi.PullRequestReply, error)
 	Issue(ctx context.Context, cluster string, req forgeapi.IssueRequest) (forgeapi.IssueReply, error)
+	Review(ctx context.Context, cluster string, req forgeapi.ReviewRequest) (forgeapi.ReviewReply, error)
 }
 
 // ForgePermissionChecker reads the repository permission of one forge user
@@ -317,11 +318,15 @@ type PostNoteArgs struct {
 // PostNote serves the post_note tool. A run note takes the tenant write check
 // for the run's job. A job note takes the tenant read check. An agent caller
 // needs the notes output on its own TenantAgent and gets one note per session,
-// which the recorder enforces. The tag names the resolved tenant and the job
+// which the recorder enforces. A run of an agent task needs the notes output in
+// its snapshot instead, and no TenantAgent is read for it. The tag names the resolved tenant and the job
 // path of the run or of the job, for the tool's audit event.
 func (s *Server) PostNote(ctx context.Context, claims *auth.Claims, a PostNoteArgs) (recordstore.RunNotePostResponse, TenantTag, *ServiceError) {
-	if serr := s.tenantAgentsReady(); serr != nil {
-		return recordstore.RunNotePostResponse{}, TenantTag{}, serr
+	isTask := agentTaskCaller(ctx)
+	if !isTask {
+		if serr := s.tenantAgentsReady(); serr != nil {
+			return recordstore.RunNotePostResponse{}, TenantTag{}, serr
+		}
 	}
 	if s.deps.RunNotePoster == nil {
 		return recordstore.RunNotePostResponse{}, TenantTag{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: "the record store is not reachable"}
@@ -329,33 +334,46 @@ func (s *Server) PostNote(ctx context.Context, claims *auth.Claims, a PostNoteAr
 	if len(a.Body) == 0 || len(a.Body) > tenantAgentNoteMaxBytes {
 		return recordstore.RunNotePostResponse{}, TenantTag{}, &ServiceError{Status: http.StatusBadRequest, Message: "body must be 1 to 16384 bytes"}
 	}
-	sub := claims.Subject
-	sess, inSession, err := s.tenantAgentSession(ctx)
-	if err != nil {
-		// The recorder keys one note per session; a lost session id
-		// would let one session post more.
-		return recordstore.RunNotePostResponse{}, TenantTag{}, errSessionUnavailable
-	}
-	sessionID := ""
-	if inSession {
-		sessionID = sess.ID.String()
-	}
-	in := s.deps.TenantAgents.AcceptInput()
-	if self, isAgent := callerAgent(claims, in); isAgent {
-		if !self.Spec.Outputs.Notes {
-			return recordstore.RunNotePostResponse{}, TenantTag{}, &ServiceError{Status: http.StatusForbidden, Message: "notes are off for this tenant agent"}
+	// taskTenant is the Tenant of a task caller, and empty for each other caller.
+	sessionID, sessionCluster, taskTenant := "", "", ""
+	if isTask {
+		call, serr := s.taskOutput(ctx, a.Tenant, func(o v1alpha1.AgentTaskOutputs) bool { return o.Notes })
+		if serr != nil {
+			return recordstore.RunNotePostResponse{}, TenantTag{}, serr
 		}
-		if a.Tenant != "" && a.Tenant != self.Spec.TenantRef.Name {
-			return recordstore.RunNotePostResponse{}, TenantTag{}, &ServiceError{Status: http.StatusForbidden, Message: "a tenant agent writes notes for its own tenant only"}
+		// The session cluster is the core. The placement of the Tenant names the
+		// cluster of the job.
+		sessionID, taskTenant = call.sess.ID.String(), call.snap.Tenant
+	} else {
+		sess, inSession, err := s.tenantAgentSession(ctx)
+		if err != nil {
+			// The recorder keys one note per session; a lost session id
+			// would let one session post more.
+			return recordstore.RunNotePostResponse{}, TenantTag{}, errSessionUnavailable
+		}
+		if inSession {
+			sessionID, sessionCluster = sess.ID.String(), sess.Cluster
+		}
+		in := s.deps.TenantAgents.AcceptInput()
+		if self, isAgent := callerAgent(claims, in); isAgent {
+			if !self.Spec.Outputs.Notes {
+				return recordstore.RunNotePostResponse{}, TenantTag{}, &ServiceError{Status: http.StatusForbidden, Message: "notes are off for this tenant agent"}
+			}
+			if a.Tenant != "" && a.Tenant != self.Spec.TenantRef.Name {
+				return recordstore.RunNotePostResponse{}, TenantTag{}, &ServiceError{Status: http.StatusForbidden, Message: "a tenant agent writes notes for its own tenant only"}
+			}
 		}
 	}
 
-	post := recordstore.RunNotePostRequest{Principal: sub, SessionID: sessionID, Body: a.Body, Actor: ActorFrom(claims)}
+	post := recordstore.RunNotePostRequest{Principal: claims.Subject, SessionID: sessionID, Body: a.Body, Actor: ActorFrom(claims)}
 	var tag TenantTag
 	if a.Run != "" {
 		run, serr := s.GetRun(ctx, claims, a.Run)
 		if serr != nil {
 			return recordstore.RunNotePostResponse{}, TenantTag{}, serr
+		}
+		if isTask && run.Tenant != taskTenant {
+			return recordstore.RunNotePostResponse{}, TenantTag{}, errTaskTenant
 		}
 		refs, serr := s.resolveTenantTenants(ctx, claims, run.Tenant)
 		if fault := resolveFault(serr); fault != nil {
@@ -385,9 +403,12 @@ func (s *Server) PostNote(ctx context.Context, claims *auth.Claims, a PostNoteAr
 		post.JobPath = jobPath
 		tag = tenantTag(ref, jobPath)
 		post.Cluster = ref.Cluster
-		if inSession && sess.Cluster != "" {
-			post.Cluster = sess.Cluster
+		if sessionCluster != "" {
+			post.Cluster = sessionCluster
 		}
+	}
+	if isTask {
+		tag = storedTenantTag(taskTenant, taskTenant)
 	}
 	resp, err := s.deps.RunNotePoster.PostRunNote(ctx, post)
 	if err != nil {
@@ -410,16 +431,23 @@ type OpenIssueArgs struct {
 // OpenIssue serves the open_issue tool. The caller is the tenant's own agent, or
 // a tenant writer. The tenant's TenantAgent must enable the issues output. The
 // tag names the tenant folder of the TenantAgent's tenant, for the tool's audit
-// event.
+// event. A run of an agent task takes the issue output of its snapshot, and no
+// TenantAgent is read for it.
 func (s *Server) OpenIssue(ctx context.Context, claims *auth.Claims, a OpenIssueArgs) (forgeapi.IssueReply, TenantTag, *ServiceError) {
-	if serr := s.tenantAgentsReady(); serr != nil {
-		return forgeapi.IssueReply{}, TenantTag{}, serr
+	isTask := agentTaskCaller(ctx)
+	if !isTask {
+		if serr := s.tenantAgentsReady(); serr != nil {
+			return forgeapi.IssueReply{}, TenantTag{}, serr
+		}
 	}
 	if s.deps.ForgeRelay == nil {
 		return forgeapi.IssueReply{}, TenantTag{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: "forge relay not configured"}
 	}
 	if a.Tenant == "" || a.Title == "" || len(a.Title) > tenantAgentIssueTitleMax || len(a.Body) > tenantAgentIssueBodyMax {
 		return forgeapi.IssueReply{}, TenantTag{}, &ServiceError{Status: http.StatusBadRequest, Message: "tenant, title, and body must be within their limits"}
+	}
+	if isTask {
+		return s.openTaskIssue(ctx, claims, a)
 	}
 	ta, ok := s.tenantAgentFor(a.Tenant)
 	if !ok || ta.Spec.Outputs.Issues == nil {
@@ -439,7 +467,7 @@ func (s *Server) OpenIssue(ctx context.Context, claims *auth.Claims, a OpenIssue
 			return forgeapi.IssueReply{}, TenantTag{}, &ServiceError{Status: http.StatusForbidden, Message: "the tenant write check refused the issue"}
 		}
 	}
-	reply, err := s.deps.ForgeRelay.Issue(ctx, s.tenantAgentCluster(), forgeapi.IssueRequest{
+	reply, tag, _, serr := s.relayIssue(ctx, forgeapi.IssueRequest{
 		Tenant:      a.Tenant,
 		TenantAgent: forgeapi.TenantAgentRef{Namespace: ta.Namespace, Name: ta.Name, UID: string(ta.UID)},
 		Title:       a.Title,
@@ -448,19 +476,26 @@ func (s *Server) OpenIssue(ctx context.Context, claims *auth.Claims, a OpenIssue
 		Actor:       ActorFrom(claims),
 		SessionID:   tenantAgentSessionID(ctx).String(),
 	})
+	return reply, tag, serr
+}
+
+// relayIssue sends one issue request to the operator and maps its answer. unknown
+// is true when the call failed and the issue can exist.
+func (s *Server) relayIssue(ctx context.Context, req forgeapi.IssueRequest) (reply forgeapi.IssueReply, tag TenantTag, unknown bool, serr *ServiceError) {
+	reply, err := s.deps.ForgeRelay.Issue(ctx, s.tenantAgentCluster(), req)
 	if err != nil && isOperatorUnavailable(err) {
-		return forgeapi.IssueReply{}, TenantTag{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: codeOperatorUnavailable + ": no operator received the issue request. No issue was opened. Call again."}
+		return forgeapi.IssueReply{}, TenantTag{}, false, &ServiceError{Status: http.StatusServiceUnavailable, Message: codeOperatorUnavailable + ": no operator received the issue request. No issue was opened. Call again."}
 	}
 	if err != nil && isOperatorTimeout(err) {
-		return forgeapi.IssueReply{}, TenantTag{}, &ServiceError{Status: http.StatusGatewayTimeout, Message: codeOperatorTimeout + ": the operator did not answer in time. The issue can exist. Look in the repository, then call again later."}
+		return forgeapi.IssueReply{}, TenantTag{}, true, &ServiceError{Status: http.StatusGatewayTimeout, Message: codeOperatorTimeout + ": the operator did not answer in time. The issue can exist. Look in the repository, then call again later."}
 	}
 	if err != nil {
-		return forgeapi.IssueReply{}, TenantTag{}, &ServiceError{Status: http.StatusBadGateway, Message: forgeapi.CodeForgeUnreachable + ": " + err.Error()}
+		return forgeapi.IssueReply{}, TenantTag{}, true, &ServiceError{Status: http.StatusBadGateway, Message: forgeapi.CodeForgeUnreachable + ": " + err.Error()}
 	}
 	if !reply.OK {
-		return forgeapi.IssueReply{}, TenantTag{}, &ServiceError{Status: forgeCodeStatus(reply.Code), Message: reply.Code + ": " + reply.Error}
+		return forgeapi.IssueReply{}, TenantTag{}, reply.Code == forgeapi.CodeOutcomeUnknown, &ServiceError{Status: forgeCodeStatus(reply.Code), Message: reply.Code + ": " + reply.Error}
 	}
-	return reply, storedTenantTag(ta.Spec.TenantRef.Name, ta.Spec.TenantRef.Name), nil
+	return reply, storedTenantTag(req.Tenant, req.Tenant), false, nil
 }
 
 // SendWebhookArgs holds the JSON object that one agent webhook carries.
@@ -472,16 +507,23 @@ type SendWebhookArgs struct {
 // SendWebhook serves the send_webhook tool. It needs the webhook output on the
 // tenant's TenantAgent and a webhook on the tenant, and queues one signed delivery.
 // The tag names the tenant folder of the TenantAgent's tenant, for the tool's
-// audit event.
+// audit event. A run of an agent task takes the webhook output of its snapshot,
+// and no TenantAgent is read for it.
 func (s *Server) SendWebhook(ctx context.Context, claims *auth.Claims, a SendWebhookArgs) (string, TenantTag, *ServiceError) {
-	if serr := s.tenantAgentsReady(); serr != nil {
-		return "", TenantTag{}, serr
+	isTask := agentTaskCaller(ctx)
+	if !isTask {
+		if serr := s.tenantAgentsReady(); serr != nil {
+			return "", TenantTag{}, serr
+		}
 	}
 	if s.deps.WebhookEnqueuer == nil {
 		return "", TenantTag{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: "the record store is not reachable"}
 	}
 	if a.Tenant == "" || len(a.Body) == 0 || len(a.Body) > tenantAgentWebhookMaxBytes || !isJSONObjectBody(a.Body) {
 		return "", TenantTag{}, &ServiceError{Status: http.StatusBadRequest, Message: "tenant is required and body must be a JSON object of at most 16 KiB"}
+	}
+	if isTask {
+		return s.sendTaskWebhook(ctx, claims, a)
 	}
 	ta, ok := s.tenantAgentFor(a.Tenant)
 	if !ok || !ta.Spec.Outputs.Webhook {
@@ -492,8 +534,8 @@ func (s *Server) SendWebhook(ctx context.Context, claims *auth.Claims, a SendWeb
 		return "", TenantTag{}, &ServiceError{Status: http.StatusForbidden, Message: "a tenant agent sends webhooks for its own tenant only"}
 	}
 	tenant := in.Tenants[a.Tenant]
-	if tenant != nil && (tenant.Spec.Pipelines == nil || tenant.Spec.Pipelines.Notifications == nil || tenant.Spec.Pipelines.Notifications.Webhook == nil) {
-		return "", TenantTag{}, &ServiceError{Status: http.StatusBadRequest, Message: "no webhook is set for this tenant"}
+	if tenant != nil && !declaresWebhook(tenant) {
+		return "", TenantTag{}, errNoTenantWebhook
 	}
 	refs, serr := s.resolveTenantTenants(ctx, claims, a.Tenant)
 	if fault := resolveFault(serr); fault != nil {
@@ -511,6 +553,7 @@ func (s *Server) SendWebhook(ctx context.Context, claims *auth.Claims, a SendWeb
 		return "", TenantTag{}, errSessionUnavailable
 	}
 	req := recordstore.TenantAgentWebhookRequest{
+		Event:     recordstore.WebhookEventTenantAgent,
 		Cluster:   refs[0].Cluster,
 		Tenant:    a.Tenant,
 		Principal: claims.Subject,
@@ -525,23 +568,36 @@ func (s *Server) SendWebhook(ctx context.Context, claims *auth.Claims, a SendWeb
 	if req.SessionID == "" {
 		req.SessionID = uuid.Must(uuid.NewV7()).String()
 	}
+	id, tag, _, serr := s.enqueueWebhook(ctx, req, tenant != nil)
+	return id, tag, serr
+}
+
+// errNoTenantWebhook answers a message for a tenant that declares no webhook.
+var errNoTenantWebhook = &ServiceError{Status: http.StatusBadRequest, Message: "no webhook is set for this tenant"}
+
+func declaresWebhook(t *v1alpha1.Tenant) bool {
+	return t.Spec.Pipelines != nil && t.Spec.Pipelines.Notifications != nil && t.Spec.Pipelines.Notifications.Webhook != nil
+}
+
+// enqueueWebhook queues one message with a new call id. declared is true when the
+// Tenant object is known to declare a webhook. unknown is true when the call failed
+// and the message can be in the queue.
+func (s *Server) enqueueWebhook(ctx context.Context, req recordstore.TenantAgentWebhookRequest, declared bool) (id string, tag TenantTag, unknown bool, serr *ServiceError) {
 	req.CallID = uuid.Must(uuid.NewV7()).String()
 	resp, err := s.deps.WebhookEnqueuer.Enqueue(ctx, req)
 	if err != nil {
-		return "", TenantTag{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: "the record store is not reachable"}
+		return "", TenantTag{}, !isOperatorUnavailable(err), &ServiceError{Status: http.StatusServiceUnavailable, Message: "the record store is not reachable"}
 	}
 	if !resp.OK && resp.Error == recordstore.TenantAgentWebhookErrNoPlacement {
-		return "", TenantTag{}, &ServiceError{Status: http.StatusConflict, Message: "the tenant has a webhook, but it has no cell placement yet. Varroa sent no message. Call again when the tenant has a cell."}
+		return "", TenantTag{}, false, &ServiceError{Status: http.StatusConflict, Message: "the tenant has a webhook, but it has no cell placement yet. Varroa sent no message. Call again when the tenant has a cell."}
 	}
-	// A tenant that is not nil here declares a webhook, because the spec check
-	// above refused every other tenant.
-	if !resp.OK && resp.Error == recordstore.TenantAgentWebhookErrNoWebhook && tenant != nil {
-		return "", TenantTag{}, &ServiceError{Status: http.StatusConflict, Message: "the tenant declares a webhook, but Varroa holds no usable webhook for it. The Notifications condition of the Tenant names the cause. Varroa sent no message."}
+	if !resp.OK && resp.Error == recordstore.TenantAgentWebhookErrNoWebhook && declared {
+		return "", TenantTag{}, false, &ServiceError{Status: http.StatusConflict, Message: "the tenant declares a webhook, but Varroa holds no usable webhook for it. The Notifications condition of the Tenant names the cause. Varroa sent no message."}
 	}
 	if !resp.OK {
-		return "", TenantTag{}, &ServiceError{Status: http.StatusBadRequest, Message: resp.Error}
+		return "", TenantTag{}, resp.Error == recordstore.TenantAgentWebhookErrInternal, &ServiceError{Status: http.StatusBadRequest, Message: resp.Error}
 	}
-	return resp.DeliveryID, storedTenantTag(ta.Spec.TenantRef.Name, ta.Spec.TenantRef.Name), nil
+	return resp.DeliveryID, storedTenantTag(req.Tenant, req.Tenant), false, nil
 }
 
 // isJSONObjectBody reports whether raw is one JSON object.

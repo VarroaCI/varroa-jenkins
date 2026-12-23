@@ -118,3 +118,26 @@ func TestSameTenant(t *testing.T) {
 		t.Error("a row that does not decode belongs to the Tenant")
 	}
 }
+
+func TestPullRequestHead(t *testing.T) {
+	work := &v1alpha1.AgentTaskWorkspace{Repository: "https://git.example.com/a/b"}
+	pull := func(repo string, number int, sha string) *ForgeContext {
+		return &ForgeContext{Repository: repo, Number: number, HeadSHA: sha}
+	}
+	for name, tc := range map[string]struct {
+		snap Snapshot
+		want bool
+	}{
+		"a pull request":     {Snapshot{Workspace: work, Forge: pull("https://GIT.example.com/A/b.git", 7, "abc")}, true},
+		"no forge":           {Snapshot{Workspace: work}, false},
+		"a push":             {Snapshot{Workspace: work, Forge: pull(work.Repository, 0, "abc")}, false},
+		"no head":            {Snapshot{Workspace: work, Forge: pull(work.Repository, 7, "")}, false},
+		"no workspace":       {Snapshot{Forge: pull(work.Repository, 7, "abc")}, false},
+		"another repository": {Snapshot{Workspace: work, Forge: pull("https://git.example.com/a/c", 7, "abc")}, false},
+	} {
+		commit, ref, ok := tc.snap.PullRequestHead()
+		if ok != tc.want || ok && (commit != "abc" || ref != "refs/pull/7/head") {
+			t.Errorf("%s = %q %q %v", name, commit, ref, ok)
+		}
+	}
+}

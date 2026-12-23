@@ -174,11 +174,13 @@ type webhookRow struct {
 	key        string
 }
 
-// webhookEventFor returns the X-Varroa-Event value of a delivery key. A Tenant
-// agent message is not a run completion, so it carries its own event type.
+// webhookEventFor returns the X-Varroa-Event value of a delivery key. A message
+// is not a run completion, so it carries its own event type.
 func webhookEventFor(key string) string {
-	if strings.HasPrefix(key, tenantAgentWebhookKeyPrefix) {
-		return tenantAgentWebhookEvent
+	for _, event := range messageWebhookEvents {
+		if strings.HasPrefix(key, event+":") {
+			return event
+		}
 	}
 	return webhookEventRunCompleted
 }

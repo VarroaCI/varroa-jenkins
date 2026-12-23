@@ -23,6 +23,16 @@ const (
 	// run sends one time.
 	ReportResultSet = "result"
 	ReportUsageSet  = "usage_set"
+	// ReportReviewed is the mark of the one review that a run posts.
+	ReportReviewed = "reviewed"
+	// ReportOutputs holds one counter for each limited output of a run.
+	ReportOutputs = "outputs"
+)
+
+// The counters below ReportOutputs.
+const (
+	OutputIssues   = "issues"
+	OutputWebhooks = "webhooks"
 )
 
 // TaskReport is the decoded value of CtxReport.
@@ -39,6 +49,8 @@ type TaskReport struct {
 	Stopped bool `json:"stopped,omitempty"`
 	// StartedAt is the time of the task_status event with the phase started.
 	StartedAt *time.Time `json:"startedAt,omitempty"`
+	// Outputs counts the slots that the run used, by output.
+	Outputs map[string]int64 `json:"outputs,omitempty"`
 	// Usage is the usage report of the run. It is nil without a report.
 	Usage any `json:"usage,omitempty"`
 }

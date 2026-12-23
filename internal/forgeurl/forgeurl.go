@@ -44,6 +44,18 @@ func refuse(arg, reason string) error {
 	return &RuleError{Arg: arg, Reason: reason}
 }
 
+// SameRepo reports whether two URLs name one repository: the same host, owner,
+// and name, without case and without a .git suffix. A URL that NormalizeRepoURL
+// refuses names no repository.
+func SameRepo(a, b string) bool {
+	x, err := NormalizeRepoURL(a)
+	if err != nil {
+		return false
+	}
+	y, err := NormalizeRepoURL(b)
+	return err == nil && strings.EqualFold(x.String(), y.String())
+}
+
 // NormalizeRepoURL accepts only https://host/owner/name with an optional
 // .git suffix, a trailing slash, or port 443. It refuses every other form.
 func NormalizeRepoURL(raw string) (RepoURL, error) {

@@ -376,3 +376,102 @@ func TestIssue_RateLimitedStopsFallback(t *testing.T) {
 		t.Fatalf("second credential was tried after a rate limit")
 	}
 }
+
+// taskIssueReq is the issue request of an agent task. It names no TenantAgent.
+func taskIssueReq() forgeapi.IssueRequest {
+	return forgeapi.IssueRequest{
+		Tenant: "payments", Source: forgeapi.SourceAgentTask, Repo: testRepoURL, Forge: "gitea",
+		Labels: []string{"triage"}, Title: "Build is flaky", Body: "Three runs failed.",
+		Actor: "agent:default/payments/tasks/triage", SessionID: "s-1",
+	}
+}
+
+// TestIssue_AgentTaskUsesTheRequest checks that a request of an agent task takes
+// the repository and the labels from the request, with a TenantAgent of the same
+// Tenant in the store.
+func TestIssue_AgentTaskUsesTheRequest(t *testing.T) {
+	fx := newFixture(t, "agents-payments")
+	fx.ops.AgentTasks = true
+	seedAgent(t, fx, func(ta *v1alpha1.TenantAgent) { ta.Spec.Outputs.Issues.Repo = "https://other.example.org/x/y" })
+	c := pushable()
+	oneWriter(fx, c)
+	rep := fx.ops.Issue(context.Background(), taskIssueReq(), "varroa-system")
+	if !rep.OK || rep.Number != 9 {
+		t.Fatalf("reply %+v", rep)
+	}
+	if len(c.issueLabels) != 1 || len(c.issueLabels[0]) != 1 || c.issueLabels[0][0] != "triage" {
+		t.Fatalf("labels sent = %v, want the labels of the request", c.issueLabels)
+	}
+}
+
+// TestIssue_AgentTaskSourceNeedsTheFeature checks that an operator without agent
+// tasks refuses the source, and that an unknown source is always refused.
+func TestIssue_AgentTaskSourceNeedsTheFeature(t *testing.T) {
+	for _, tc := range []struct {
+		on     bool
+		source string
+	}{{false, forgeapi.SourceAgentTask}, {true, "other"}} {
+		fx := newFixture(t, "agents-payments")
+		fx.ops.AgentTasks = tc.on
+		seedAgent(t, fx, nil)
+		c := pushable()
+		oneWriter(fx, c)
+		req := taskIssueReq()
+		req.Source = tc.source
+		if rep := fx.ops.Issue(context.Background(), req, "varroa-system"); rep.OK || rep.Code != forgeapi.CodeInvalidRequest {
+			t.Fatalf("source %q on %v: reply %+v", tc.source, tc.on, rep)
+		}
+		if len(c.issueLabels) != 0 {
+			t.Fatal("a refused source reached the forge")
+		}
+	}
+}
+
+// TestIssue_TenantAgentIgnoresRequestTarget checks that a request with no source
+// still takes its repository and its labels from the TenantAgent object.
+func TestIssue_TenantAgentIgnoresRequestTarget(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		fx := newFixture(t, "agents-payments")
+		fx.ops.AgentTasks = on
+		seedAgent(t, fx, nil)
+		c := pushable()
+		oneWriter(fx, c)
+		req := issueReq("ops")
+		req.Repo, req.Forge = "https://other.example.org/x/y", "github"
+		if rep := fx.ops.Issue(context.Background(), req, "varroa-system"); !rep.OK {
+			t.Fatalf("reply %+v", rep)
+		}
+		if len(c.issueLabels) != 1 || len(c.issueLabels[0]) != 2 {
+			t.Fatalf("labels sent = %v, want the labels of the TenantAgent", c.issueLabels)
+		}
+	}
+}
+
+// TestIssue_UnknownOutcome checks that only a request of an agent task gets the
+// code of an unknown result. A Tenant agent keeps its earlier code.
+func TestIssue_UnknownOutcome(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		task string
+	}{
+		{&forge.StatusError{Status: 504}, forgeapi.CodeOutcomeUnknown},
+		{errors.New("connection reset"), forgeapi.CodeOutcomeUnknown},
+		{&forge.StatusError{Status: 413}, forgeapi.CodeForgeUnreachable},
+		{forge.ErrNotSent, forgeapi.CodeForgeUnreachable},
+	} {
+		fx := newFixture(t, "agents-payments")
+		seedAgent(t, fx, nil)
+		fx.ops.AgentTasks = true
+		c := pushable()
+		c.issueErr = tc.err
+		oneWriter(fx, c)
+		req := issueReq("ops")
+		if rep := fx.ops.Issue(context.Background(), req, "varroa-system"); rep.OK || rep.Code != forgeapi.CodeForgeUnreachable {
+			t.Errorf("%v: Tenant agent reply %+v", tc.err, rep)
+		}
+		req.Source, req.Repo, req.Forge, req.TenantAgent = forgeapi.SourceAgentTask, testRepoURL, "gitea", forgeapi.TenantAgentRef{}
+		if rep := fx.ops.Issue(context.Background(), req, "varroa-system"); rep.OK || rep.Code != tc.task {
+			t.Errorf("%v: agent task reply %+v, want %s", tc.err, rep, tc.task)
+		}
+	}
+}

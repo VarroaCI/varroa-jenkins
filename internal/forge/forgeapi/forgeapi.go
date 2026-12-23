@@ -16,6 +16,23 @@ const (
 	// VerbPermission reads the repository permission of a forge user. The
 	// operator shard that owns the Tenant answers it.
 	VerbPermission = "permission"
+	// VerbPullInfo reads the commits and the branches of a pull request. Only an
+	// install with agent tasks serves it.
+	VerbPullInfo = "pullinfo"
+	// VerbReview posts a comment review for an agent task. Only an install with
+	// agent tasks serves it.
+	VerbReview = "review"
+)
+
+// SourceAgentTask is the Source of an issue request and of a permission request
+// that an agent task makes.
+const SourceAgentTask = "agent_task"
+
+// Limits of one review request, in bytes and in comments.
+const (
+	MaxReviewBody        = 16 << 10
+	MaxReviewComments    = 30
+	MaxReviewCommentBody = 4 << 10
 )
 
 // ProposalBranch is the branch that a pipeline proposal writes.
@@ -40,12 +57,19 @@ const (
 	CodeForgeAuthFailed      = "forge_auth_failed"
 	CodeForgeWriteDenied     = "forge_write_denied"
 	CodeForgeUnreachable     = "forge_unreachable"
+	// CodeOutcomeUnknown reports a write that the forge can have done, because
+	// its answer is lost or is a 5xx. The caller must not send the write again.
+	CodeOutcomeUnknown = "outcome_unknown"
+	// CodePermissionUnreadable refuses a permission read that the forge denied to
+	// each credential of the tenant. A new try gets the same answer until a person
+	// changes a credential.
+	CodePermissionUnreadable = "permission_unreadable"
 	CodeJenkinsfileExists    = "jenkinsfile_exists"
 	CodeProposalBranchExists = "proposal_branch_exists"
 	// CodeProposalBaseMoved refuses a pull request whose base branch no
 	// longer holds the commit that the check read.
 	CodeProposalBaseMoved = "proposal_base_moved"
-	// CodeRequestExpired refuses a pull request or an issue whose deadline leaves too little
+	// CodeRequestExpired refuses a pull request, an issue, or a review whose deadline leaves too little
 	// work time, for example after a wait in the operator queue. No forge call was made.
 	CodeRequestExpired = "request_expired"
 	// CodePullRequestBusy refuses a pull request while another pull request for
@@ -72,9 +96,16 @@ type TenantAgentRef struct {
 	UID       string `json:"uid"`
 }
 
-// IssueRequest asks the operator to open an issue for a Tenant agent.
+// IssueRequest asks the operator to open an issue for a Tenant agent or for an
+// agent task. With Source agent_task, the requester took Repo, Forge, and Labels
+// from the snapshot of the run, and the operator loads no TenantAgent. With an
+// empty Source, the TenantAgent object gives these values, and the operator
+// ignores Repo and Forge.
 type IssueRequest struct {
 	Tenant      string         `json:"tenant"`
+	Source      string         `json:"source,omitempty"`
+	Repo        string         `json:"repo,omitempty"`
+	Forge       string         `json:"forge,omitempty"`
 	TenantAgent TenantAgentRef `json:"tenantagent"`
 	Title       string         `json:"title"`
 	Body        string         `json:"body"`
@@ -99,6 +130,9 @@ type PermissionRequest struct {
 	Tenant string `json:"tenant"`
 	Repo   string `json:"repo"`
 	Login  string `json:"login"`
+	// Source is SourceAgentTask for a start of an agent task. It is empty for a
+	// comment re-run of a pipeline, which gets the narrower read.
+	Source string `json:"source,omitempty"`
 }
 
 // PermissionReply reports the repository permission of the user. It is one of
@@ -106,6 +140,55 @@ type PermissionRequest struct {
 type PermissionReply struct {
 	Status
 	Permission string `json:"permission,omitempty"`
+}
+
+// PullInfoRequest asks for the commits and the branches of one pull request.
+type PullInfoRequest struct {
+	Tenant string `json:"tenant"`
+	Repo   string `json:"repo"`
+	Number int    `json:"number"`
+}
+
+// PullInfoReply reports the pull request. Fork is true when the head commit does
+// not come from a branch of the base repository.
+type PullInfoReply struct {
+	Status
+	HeadSHA string `json:"headSHA,omitempty"`
+	HeadRef string `json:"headRef,omitempty"`
+	BaseSHA string `json:"baseSHA,omitempty"`
+	BaseRef string `json:"baseRef,omitempty"`
+	Fork    bool   `json:"fork,omitempty"`
+}
+
+// ReviewComment is one line comment of a review.
+type ReviewComment struct {
+	Path string `json:"path"`
+	Line int    `json:"line"`
+	Body string `json:"body"`
+}
+
+// ReviewRequest asks the operator to post one comment review on a pull request.
+// The posted body always ends with Footer.
+type ReviewRequest struct {
+	Tenant    string          `json:"tenant"`
+	Repo      string          `json:"repo"`
+	Number    int             `json:"number"`
+	Commit    string          `json:"commit"`
+	Body      string          `json:"body"`
+	Comments  []ReviewComment `json:"comments,omitempty"`
+	Actor     string          `json:"actor"`
+	SessionID string          `json:"session_id"`
+	Footer    string          `json:"footer"`
+	// Deadline is the time when the requester stops waiting for the reply. The
+	// operator refuses a request that has too little time left before it, and
+	// makes no forge call.
+	Deadline time.Time `json:"deadline"`
+}
+
+// ReviewReply reports the review that the forge stored.
+type ReviewReply struct {
+	Status
+	URL string `json:"url,omitempty"`
 }
 
 // CheckRequest asks whether a repository can take a proposal.

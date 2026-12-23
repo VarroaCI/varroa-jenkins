@@ -67,6 +67,25 @@ session token lives for 15 minutes and stops with its run. No person approves a
 write of a running task, so the [grant](agent-tasks.md#grant-unattended-writes)
 is the control.
 
+### A prompt in a pull request
+
+The text of a pull request, a comment, and a file is input from its author. It can
+hold instructions for the model of a task. Varroa cannot find them. These rules
+limit the result:
+
+- A fork starts a run only after a person with write permission asks for it.
+- A run of a fork gets no `reach` credential without `allowForks`.
+- A review never approves a pull request.
+- A run of a fork gets the read tools and the declared outputs. It gets no granted
+  write tool.
+- A run has a [limit for each output](agent-tasks.md#outputs).
+
+Read the changes of a fork before you comment. Do not set `allowForks` for a
+credential that can write or that costs money.
+
+The webhook secret of the Tenant is the root of trust for a start by a forge event,
+so use it only for repositories whose administrators you trust.
+
 ## Shared namespaces
 
 A namespace that two Tenants both list in `spec.namespaces` is a shared

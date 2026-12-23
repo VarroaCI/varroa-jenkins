@@ -91,6 +91,7 @@ func TestTaskGateList(t *testing.T) {
 	reads := toolsOfKind(true)
 	logs := []string{"get_run_log", "get_controller_logs"}
 	granted := []string{"run_pipeline", "restart_run", "scan_multibranch"}
+	outputs := []string{"post_note", "open_issue", "send_webhook", "post_review"}
 	sorted := func(lists ...[]string) []string {
 		out := slices.Concat(lists...)
 		slices.Sort(out)
@@ -101,16 +102,17 @@ func TestTaskGateList(t *testing.T) {
 		edit func(s *snapshot.Snapshot)
 		want []string
 	}{
-		{"every output and grant", func(*snapshot.Snapshot) {}, sorted(reads, granted)},
+		{"every output and grant", func(*snapshot.Snapshot) {}, sorted(reads, granted, outputs)},
 		{"an output that is not declared", func(s *snapshot.Snapshot) { s.Outputs.Issues, s.Grants = nil, []string{"restart_run"} },
-			sorted(reads, []string{"restart_run"})},
+			sorted(reads, []string{"restart_run"}, without(outputs, "open_issue"))},
 		{"a probe", func(s *snapshot.Snapshot) { s.Probe = true }, reads},
-		{"no workspace", func(s *snapshot.Snapshot) { s.Workspace = nil }, sorted(without(reads, "read_repo_file"), granted)},
-		{"metadata", func(s *snapshot.Snapshot) { s.DataSharing = "metadata" }, sorted(without(reads, logs...), granted)},
-		{"no data", func(s *snapshot.Snapshot) { s.DataSharing = "none" }, sorted(granted)},
+		{"a fork", func(s *snapshot.Snapshot) { s.Fork = true }, sorted(reads, outputs)},
+		{"no workspace", func(s *snapshot.Snapshot) { s.Workspace = nil }, sorted(without(reads, "read_repo_file"), granted, outputs)},
+		{"metadata", func(s *snapshot.Snapshot) { s.DataSharing = "metadata" }, sorted(without(reads, logs...), granted, outputs)},
+		{"no data", func(s *snapshot.Snapshot) { s.DataSharing = "none" }, sorted(granted, outputs)},
 		{"grants of tools that need a person", func(s *snapshot.Snapshot) {
 			s.Outputs, s.Grants = v1alpha1.AgentTaskOutputs{}, slices.Concat(policy.NeverUnattended, policy.DirectCallerOnly,
-				[]string{"run_agent_task", "delete_controller", "call_jenkins_tool", "post_note"})
+				[]string{"run_agent_task", "delete_controller", "call_jenkins_tool", "post_note", "post_review"})
 		}, reads},
 	} {
 		snap := fullSnapshot()
@@ -138,6 +140,7 @@ func TestTaskGateCall(t *testing.T) {
 		{"no workspace", "read_repo_file", bare, true},
 		{"probe with a grant", "restart_run", probe, true},
 		{"probe with an output", "post_note", probe, true},
+		{"no review output", "post_review", bare, true},
 		{"pull request tool", "open_pull_request", fullSnapshot(), true},
 		{"task start", "run_agent_task", fullSnapshot(), true},
 		{"task cancel", "cancel_agent_task_run", fullSnapshot(), true},
@@ -170,21 +173,35 @@ func TestTaskGateCall(t *testing.T) {
 	}
 }
 
-// TestTaskGateClosedOutputs proves that no output tool of a task session reaches
-// a service that would use the settings of the Tenant agent.
-func TestTaskGateClosedOutputs(t *testing.T) {
-	for tool, args := range map[string]map[string]any{
-		"post_note":    {"tenant": "obj", "job": "build", "body": "x"},
-		"open_issue":   {"tenant": "obj", "title": "x"},
-		"send_webhook": {"tenant": "obj", "body": map[string]any{"x": 1}},
+// TestTaskGateFork checks that a run for a fork holds no granted write tool. The
+// same task on a branch of the repository, and a run of no pull request, keep it.
+func TestTaskGateFork(t *testing.T) {
+	pull := func(fork bool) snapshot.Snapshot {
+		s := fullSnapshot()
+		s.Trigger.Type, s.Fork = "forge", fork
+		s.Forge = &snapshot.ForgeContext{Forge: "gitea", Repository: prRepo, Event: "issue_comment.created", Number: 7, HeadSHA: taskBaseCommit}
+		return s
+	}
+	for _, tc := range []struct {
+		name, tool string
+		snap       snapshot.Snapshot
+		want       string
+	}{
+		{"a fork", "restart_run", pull(true), taskForkRefused},
+		{"a fork, another grant", "run_pipeline", pull(true), taskForkRefused},
+		{"a fork, no grant", "cancel_run", pull(true), taskToolRefused},
+		{"a fork, a read", "get_me", pull(true), ""},
+		{"a fork, an output", "post_note", pull(true), ""},
+		{"a branch of the repository", "restart_run", pull(false), ""},
+		{"no pull request", "restart_run", fullSnapshot(), ""},
 	} {
-		f := newTenantAgentFakes()
-		text, failed := taskCall(t, taskHandler(tenantAgentDeps(t, f, &recordingSink{}), guardClaims, fullSnapshot()), tool, args)
-		if !failed || !strings.Contains(text, taskOutputClosed) {
-			t.Errorf("%s: %s", tool, text)
+		args := map[string]any{}
+		for _, name := range NewServer(adminDeps()).GetTool(tc.tool).Tool.InputSchema.Required {
+			args[name] = "x"
 		}
-		if n := len(f.notes) + len(f.issueReqs) + len(f.hooks); n != 0 {
-			t.Errorf("%s: %d calls reached a service", tool, n)
+		text, _ := taskCall(t, taskHandler(adminDeps(), mcpAdminClaims, tc.snap), tc.tool, args)
+		if refused := strings.Contains(text, "not allowed: "); refused != (tc.want != "") || !strings.Contains(text, tc.want) {
+			t.Errorf("%s: %s, want %q", tc.name, text, tc.want)
 		}
 	}
 }

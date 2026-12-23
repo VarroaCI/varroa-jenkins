@@ -314,6 +314,20 @@ func TestStartBuildsTheRequest(t *testing.T) {
 	}
 }
 
+// TestStartUsesThePullRequestHead checks that a run of a pull request gets the
+// head commit as its workspace ref, and that a run of a push does not.
+func TestStartUsesThePullRequestHead(t *testing.T) {
+	snap := testSnapshot()
+	snap.Forge = &snapshot.ForgeContext{Repository: "https://git.example.com/A/B.git", Number: 7, HeadSHA: "abc123"}
+	if got := StartRequest(agent.Session{ID: uuid.New()}, snap).Workspace.Ref; got != "abc123" {
+		t.Errorf("ref = %q, want the head commit", got)
+	}
+	snap.Forge.Number = 0
+	if got := StartRequest(agent.Session{ID: uuid.New()}, snap).Workspace.Ref; got != "main" {
+		t.Errorf("ref of a push = %q, want main", got)
+	}
+}
+
 // TestRules has one case for each row of the event table of a run. Each case
 // starts with a run whose sandbox started at testStart.
 func TestRules(t *testing.T) {

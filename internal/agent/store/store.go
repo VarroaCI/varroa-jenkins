@@ -282,6 +282,13 @@ type Store interface {
 	// events in the same write. It answers false and writes nothing when the key
 	// is set. A run that is not running answers ErrConflict.
 	MarkOnce(ctx context.Context, id uuid.UUID, key string, events ...agent.EventInput) (first bool, err error)
+	// TakeOutputSlot adds one to context.report.outputs.<output> of a running run.
+	// It answers false and writes nothing when the count is at limit. The test and
+	// the write are one transaction. A run that is not running answers ErrConflict.
+	TakeOutputSlot(ctx context.Context, id uuid.UUID, output string, limit int64) (taken bool, err error)
+	// ReturnOutputSlot gives back one slot of a run in any state. A count of zero
+	// stays zero.
+	ReturnOutputSlot(ctx context.Context, id uuid.UUID, output string) error
 	// WaitingTaskRuns returns the runs that wait for an approval, oldest first.
 	WaitingTaskRuns(ctx context.Context, limit int) ([]agent.Session, error)
 	// TaskRuns returns, oldest first, each running run whose lease the owner can

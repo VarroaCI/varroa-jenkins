@@ -2,6 +2,7 @@ package forge
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -31,7 +32,8 @@ func (g *giteaClient) CreateIssue(ctx context.Context, r Repo, title, bodyText s
 	if len(labels) > 0 {
 		ids, err := g.labelIDs(ctx, r, labels)
 		if err != nil {
-			return Issue{}, err
+			// The label read failed, so no issue request was sent.
+			return Issue{}, fmt.Errorf("%w: %w", ErrNotSent, err)
 		}
 		in["labels"] = ids
 	}

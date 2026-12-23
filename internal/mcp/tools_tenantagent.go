@@ -80,10 +80,13 @@ func registerPostNoteTool(mcpServer *server.MCPServer, deps *api.Dependencies) {
 		if serr != nil {
 			return mcp.NewToolResultError(serr.Error()), nil
 		}
-		emitActivity(ctx, deps, claims, tag.Apply(activity.Event{
-			Type:    "tenant_agent.note_posted",
-			Message: "Note posted on " + noteTarget(args),
-		}))
+		// The repeat call of a task wrote no note, so it writes no event.
+		if resp.Created || !taskCaller(ctx) {
+			emitActivity(ctx, deps, claims, tag.Apply(activity.Event{
+				Type:    outputEvent(ctx, "note_posted"),
+				Message: "Note posted on " + noteTarget(args),
+			}))
+		}
 		out := map[string]any{"created": resp.Created}
 		if resp.Note != nil {
 			out["note"] = resp.Note
@@ -97,7 +100,7 @@ func registerPostNoteTool(mcpServer *server.MCPServer, deps *api.Dependencies) {
 
 func registerOpenIssueTool(mcpServer *server.MCPServer, deps *api.Dependencies) {
 	tool := mcp.NewTool("open_issue",
-		mcp.WithDescription("Open an issue on the forge of a tenant. The tenant's TenantAgent must enable the issues output. A label that the repository lacks refuses the call."),
+		mcp.WithDescription("Open an issue on the forge of a tenant. The tenant's TenantAgent, or the agent task of the run, must enable the issues output. A label that the repository lacks refuses the call."),
 		mcp.WithString("tenant", mcp.Required(), mcp.Description("The tenant name")),
 		mcp.WithString("title", mcp.Required(), mcp.Description("The issue title, at most 256 characters")),
 		mcp.WithString("body", mcp.Description("The issue body, at most 65536 bytes")),
@@ -119,7 +122,7 @@ func registerOpenIssueTool(mcpServer *server.MCPServer, deps *api.Dependencies) 
 			return mcp.NewToolResultError(serr.Error()), nil
 		}
 		emitActivity(ctx, deps, claims, tag.Apply(activity.Event{
-			Type:    "tenant_agent.issue_opened",
+			Type:    outputEvent(ctx, "issue_opened"),
 			Message: "Issue opened for tenant " + strArg(args, "tenant") + ": " + strArg(args, "title"),
 		}))
 		return resultJSON(map[string]any{"number": reply.Number, "url": reply.URL})
@@ -128,7 +131,7 @@ func registerOpenIssueTool(mcpServer *server.MCPServer, deps *api.Dependencies) 
 
 func registerSendWebhookTool(mcpServer *server.MCPServer, deps *api.Dependencies) {
 	tool := mcp.NewTool("send_webhook",
-		mcp.WithDescription("Queue one signed message to the completion webhook of a tenant. The tenant's TenantAgent must enable the webhook output, and the tenant must set a webhook. The body is a JSON object of at most 16 KiB."),
+		mcp.WithDescription("Queue one signed message to the completion webhook of a tenant. The tenant's TenantAgent, or the agent task of the run, must enable the webhook output, and the tenant must set a webhook. The body is a JSON object of at most 16 KiB."),
 		mcp.WithString("tenant", mcp.Required(), mcp.Description("The tenant name")),
 		mcp.WithObject("body", mcp.Required(), mcp.Description("The JSON object to send")),
 	)
@@ -150,11 +153,20 @@ func registerSendWebhookTool(mcpServer *server.MCPServer, deps *api.Dependencies
 			return mcp.NewToolResultError(serr.Error()), nil
 		}
 		emitActivity(ctx, deps, claims, tag.Apply(activity.Event{
-			Type:    "tenant_agent.webhook_sent",
+			Type:    outputEvent(ctx, "webhook_sent"),
 			Message: "Webhook queued for tenant " + strArg(args, "tenant"),
 		}))
 		return resultJSON(map[string]any{"delivery_id": deliveryID})
 	})
+}
+
+// outputEvent returns the activity type of an output: agent_task.<name> for a run
+// of an agent task, and tenant_agent.<name> for each other caller.
+func outputEvent(ctx context.Context, name string) string {
+	if taskCaller(ctx) {
+		return "agent_task." + name
+	}
+	return "tenant_agent." + name
 }
 
 // noteTarget names the run or the job a note is written on, for the activity

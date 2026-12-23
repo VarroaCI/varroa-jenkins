@@ -354,6 +354,10 @@ stringData:
               "operator.*.sandbox.start"
               "operator.*.sandbox.get"
               "operator.*.sandbox.stop"
+              // The start check of a forge event reads the permission of a person
+              // and the pull request.
+              "operator.*.forge.permission"
+              "operator.*.forge.pullinfo"
 {{- end }}
               // The bus health probe: the JetStream account status.
               "$JS.API.INFO"

@@ -1,5 +1,5 @@
-// Package forgeops answers the operator forge verbs: check, read, issue, and
-// pullrequest. A request names a Tenant and a repository. The operator on the Tenant's shard
+// Package forgeops answers the operator forge verbs: check, read, issue,
+// pullrequest, permission, pullinfo, and review. A request names a Tenant and a repository. The operator on the Tenant's shard
 // owner reads the Tenant's tenant credentials, picks one that may push, and
 // calls the forge. The package never imports internal/controller.
 package forgeops
@@ -42,6 +42,10 @@ type Credential struct {
 
 // Ops answers the forge verbs for one operator.
 type Ops struct {
+	// AgentTasks accepts the issue request of an agent task. Set it before the
+	// first request.
+	AgentTasks bool
+
 	store     crdstore.Backend
 	secrets   SecretReader
 	http      *http.Client
@@ -119,6 +123,11 @@ func forgeFailure(err error, credID string) error {
 		return replyErr(forgeapi.CodeForgeUnreachable, "credential %q: HTTP %d", credID, se.Status)
 	}
 	return replyErr(forgeapi.CodeForgeUnreachable, "credential %q: request failed", credID)
+}
+
+// outcomeUnknown answers a write whose result the operator does not know.
+func outcomeUnknown(credID, what string) error {
+	return replyErr(forgeapi.CodeOutcomeUnknown, "credential %q: the forge gave no usable answer; the %s can exist, so do not send it again", credID, what)
 }
 
 // Check reports whether a repository can take a proposal: it has a writer,
@@ -380,20 +389,30 @@ func (o *Ops) pickCredential(ctx context.Context, host string, repo forge.Repo, 
 // the read-only credentials follow. A probe error skips its credential (see
 // probeResult).
 func (o *Ops) candidates(ctx context.Context, host string, repo forge.Repo, creds []Credential, needPush bool) ([]writer, error) {
+	cands, probe, err := o.probeCandidates(ctx, host, repo, creds, needPush)
+	if err == nil && len(cands) == 0 {
+		err = probe.refusal(needPush)
+	}
+	return cands, err
+}
+
+// probeCandidates is candidates for a caller that also needs the failed probes.
+// It can return no candidate and no error.
+func (o *Ops) probeCandidates(ctx context.Context, host string, repo forge.Repo, creds []Credential, needPush bool) ([]writer, probeResult, error) {
+	var probe probeResult
 	kind, err := o.detect(ctx, o.http, host)
 	if errors.Is(err, forge.ErrUnsupported) {
-		return nil, replyErr(forgeapi.CodeForgeUnsupported, "host %q is not a supported forge", host)
+		return nil, probe, replyErr(forgeapi.CodeForgeUnsupported, "host %q is not a supported forge", host)
 	}
 	if err != nil {
 		o.logger.Warn("forge detect failed", "host", host, "error", err)
-		return nil, replyErr(forgeapi.CodeForgeUnreachable, "forge %q is unreachable", host)
+		return nil, probe, replyErr(forgeapi.CodeForgeUnreachable, "forge %q is unreachable", host)
 	}
 	var pushers, readers []writer
-	var probe probeResult
 	for _, c := range creds {
 		cl := o.newClient(kind, host, c.Token, o.http)
 		if cl == nil {
-			return nil, replyErr(forgeapi.CodeForgeUnsupported, "host %q is not a supported forge", host)
+			return nil, probe, replyErr(forgeapi.CodeForgeUnsupported, "host %q is not a supported forge", host)
 		}
 		info, err := cl.Repository(ctx, repo)
 		w := writer{Kind: kind, Client: cl, CredentialID: c.ID, Info: info}
@@ -411,10 +430,7 @@ func (o *Ops) candidates(ctx context.Context, host string, repo forge.Repo, cred
 	if !needPush {
 		cands = append(cands, readers...)
 	}
-	if len(cands) > 0 {
-		return cands, nil
-	}
-	return nil, probe.refusal(needPush)
+	return cands, probe, nil
 }
 
 // forbiddenRefusal is the refusal when every candidate answered 403. A rate

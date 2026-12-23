@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -23,7 +24,7 @@ const (
 	tenantAgentWebhookErrInvalid     = "invalid_request"
 	TenantAgentWebhookErrNoWebhook   = "no webhook"
 	TenantAgentWebhookErrNoPlacement = "no placement"
-	tenantAgentWebhookErrInternal    = "internal"
+	TenantAgentWebhookErrInternal    = "internal"
 )
 
 // tenantAgentWebhookMaxBody bounds the message body of one call.
@@ -32,18 +33,24 @@ const tenantAgentWebhookMaxBody = 16 << 10
 // tenantAgentWebhookTimeout bounds one enqueue's database work.
 const tenantAgentWebhookTimeout = 5 * time.Second
 
-// tenantAgentWebhookEvent names the payload of a Tenant agent message.
-const tenantAgentWebhookEvent = "tenant_agent.message"
+// The events of a message. The delivery key of a message starts with its event
+// and a colon, and the payload and the header X-Varroa-Event hold the event.
+const (
+	WebhookEventTenantAgent = "tenant_agent.message"
+	WebhookEventAgentTask   = "agent_task.message"
+)
 
-// tenantAgentWebhookKeyPrefix starts the delivery key of a Tenant agent message.
-const tenantAgentWebhookKeyPrefix = tenantAgentWebhookEvent + ":"
+// messageWebhookEvents lists each event that an enqueue request can name.
+var messageWebhookEvents = []string{WebhookEventTenantAgent, WebhookEventAgentTask}
 
 // tenantAgentWebhookQueueGroup is the queue group the responder subscribes with.
 const tenantAgentWebhookQueueGroup = "recorder"
 
 // TenantAgentWebhookRequest asks the recorder to enqueue one message to a
-// tenant webhook. The key is session and call: a retried call enqueues once.
+// tenant webhook. The key is event, session, and call: a retried call enqueues
+// once. Event is one of the message events, and each other value is refused.
 type TenantAgentWebhookRequest struct {
+	Event     string          `json:"event"`
 	Cluster   string          `json:"cluster"`
 	Tenant    string          `json:"tenant"`
 	SessionID string          `json:"session_id"`
@@ -90,7 +97,7 @@ func RegisterWebhookEnqueueResponder(conn *bus.Conn, pool *pgxpool.Pool, nudge f
 			resp, err = EnqueueTenantAgentWebhook(ctx, pool, req, time.Now().UTC())
 			if err != nil {
 				logger.Error("tenant agent webhook enqueue failed", "session_id", req.SessionID, "error", err)
-				resp = TenantAgentWebhookResponse{Error: tenantAgentWebhookErrInternal}
+				resp = TenantAgentWebhookResponse{Error: TenantAgentWebhookErrInternal}
 			}
 			if resp.OK && nudge != nil && resp.DeliveryID != "" {
 				nudge()
@@ -105,13 +112,14 @@ func RegisterWebhookEnqueueResponder(conn *bus.Conn, pool *pgxpool.Pool, nudge f
 	return conn.ServeRequests(bus.WebhookEnqueueSubject, tenantAgentWebhookQueueGroup, handler)
 }
 
-// EnqueueTenantAgentWebhook writes one outbox row for a Tenant agent message. The
+// EnqueueTenantAgentWebhook writes one outbox row for a message of a Tenant agent
+// or of an agent task. The
 // row carries the incarnation of the tenant placement, so the dispatcher sends
 // it to the live tenant. A repeat of the same session and call returns the
 // row that already exists and writes nothing more.
 func EnqueueTenantAgentWebhook(ctx context.Context, pool *pgxpool.Pool, req TenantAgentWebhookRequest, now time.Time) (TenantAgentWebhookResponse, error) {
 	sessionID, err := uuid.Parse(req.SessionID)
-	if err != nil || req.Cluster == "" || req.Tenant == "" || req.CallID == "" || req.Principal == "" {
+	if err != nil || !slices.Contains(messageWebhookEvents, req.Event) || req.Cluster == "" || req.Tenant == "" || req.CallID == "" || req.Principal == "" {
 		return TenantAgentWebhookResponse{Error: tenantAgentWebhookErrInvalid}, nil
 	}
 	if len(req.Body) == 0 || len(req.Body) > tenantAgentWebhookMaxBody || !isJSONObject(req.Body) {
@@ -154,7 +162,7 @@ func EnqueueTenantAgentWebhook(ctx context.Context, pool *pgxpool.Pool, req Tena
 	}
 
 	payload, err := json.Marshal(tenantAgentWebhookPayload{
-		Event:     tenantAgentWebhookEvent,
+		Event:     req.Event,
 		Tenant:    req.Tenant,
 		SessionID: req.SessionID,
 		Principal: req.Principal,
@@ -170,7 +178,7 @@ func EnqueueTenantAgentWebhook(ctx context.Context, pool *pgxpool.Pool, req Tena
 	if err != nil {
 		return TenantAgentWebhookResponse{}, fmt.Errorf("new delivery id: %w", err)
 	}
-	key := tenantAgentWebhookKeyPrefix + req.SessionID + ":" + req.CallID
+	key := req.Event + ":" + req.SessionID + ":" + req.CallID
 	inserted, err := insertWebhookDelivery(ctx, tx, deliveryID, runID, req.Cluster, req.Tenant, incarnation, key, payload)
 	if err != nil {
 		return TenantAgentWebhookResponse{}, err
