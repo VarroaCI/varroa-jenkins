@@ -35,6 +35,8 @@ import (
 const (
 	testAtespace   = "varroa"
 	testServerName = "api.substrate.test"
+	// maxArg is the largest command item that the API accepts, in bytes.
+	maxArg = 4096
 )
 
 // fakeAPI holds the objects of the Agent Substrate API in maps. It applies the
@@ -204,6 +206,11 @@ func admitTemplate(tmpl *ateapi.ActorTemplate) error {
 	for _, c := range tmpl.GetContainers() {
 		if !strings.Contains(c.GetImage(), "@sha256:") {
 			return invalid("image has no digest")
+		}
+		for _, arg := range c.GetCommand() {
+			if len(arg) > maxArg {
+				return invalid("command: Too long")
+			}
 		}
 		for i, m := range c.GetVolumeMounts() {
 			if !volumes[m.GetName()] {

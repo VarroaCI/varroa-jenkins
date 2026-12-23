@@ -24,9 +24,10 @@ type Runtime interface {
 	// of the sandbox: call Start again with the identical spec to complete it,
 	// or Stop to remove it. When the existing part comes from another spec,
 	// Start returns ErrSpecMismatch and starts nothing. A sandbox that crashed
-	// at its start returns a CrashError, and no later call can start it. The
-	// runtime keeps no record of a stopped run, so the caller must not start a
-	// run id again after Stop.
+	// at its start returns a CrashError, and no later call can start it. A spec
+	// that the runtime refuses returns ErrInvalidSpec, also on each later call.
+	// The runtime keeps no record of a stopped run, so the caller must not start
+	// a run id again after Stop.
 	Start(ctx context.Context, spec Spec) error
 	// Get returns the state of the sandbox of a run id.
 	Get(ctx context.Context, runID string) (State, error)
@@ -132,6 +133,10 @@ var ErrUnsupported = errors.New("sandbox: runtime does not start sandboxes")
 // sandbox now.
 var ErrNoWorker = errors.New("sandbox: no worker can take the sandbox now")
 
+// ErrWorkerTooSmall is returned by Start when the limits of the spec are larger
+// than each worker of the pool, also an empty one. It wraps ErrNoWorker.
+var ErrWorkerTooSmall = fmt.Errorf("%w: the limits are larger than each worker", ErrNoWorker)
+
 // ErrSpecMismatch is returned by Start when a part of the sandbox of the run id
 // exists and comes from another spec.
 var ErrSpecMismatch = errors.New("sandbox: the sandbox of this run id has another spec")
@@ -143,7 +148,8 @@ type CrashError struct{ Message string }
 
 func (e *CrashError) Error() string { return "sandbox: the sandbox crashed: " + e.Message }
 
-// ErrInvalidSpec is the parent of every Validate refusal.
+// ErrInvalidSpec is the parent of every Validate refusal. Start also returns it
+// for a spec that the runtime refuses.
 var ErrInvalidSpec = errors.New("sandbox: invalid spec")
 
 // ErrEmptyImage refuses a spec with no image.
