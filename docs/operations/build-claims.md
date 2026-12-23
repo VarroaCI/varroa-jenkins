@@ -85,7 +85,7 @@ A missing `decision` key counts as empty. The mite omits the key from every fail
 | `INVALID_KEY` | the key or the request does not parse, or the request names no namespace | cancel |
 | `FENCED` | the cell holds no member of the tenant | cancel |
 | `CROSS_TENANT` | the trigger names a job of another tenant | cancel |
-| `NOT_READY` | the placement is missing or behind, or another pod holds the grant | retry at most every 10 s |
+| `NOT_READY` | the placement is missing or behind, the build history has not reached the cell, or another pod holds the grant | retry at most every 10 s |
 | `CAPPED` | a tenant `concurrencyLimits` entry or the pool's `maxRunsPerTenant` holds the run | retry every 10 s, with no time limit |
 | `NOT_HOME` | a standby or a slot that is not the home | forward to the veto's `home_slot`; cancel a replay or a restart |
 
