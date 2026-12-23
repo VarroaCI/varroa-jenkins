@@ -94,6 +94,9 @@ func (f *fakeBroodForCreate) DiscoverNamespaces(_ context.Context, _ string) (*b
 func (f *fakeBroodForCreate) ControllerLog(_ context.Context, _ string, _ bus.ControllersLogsRequest) (*bus.ControllersLogsResponse, error) {
 	return nil, nil
 }
+func (f *fakeBroodForCreate) PreviewController(_ context.Context, _ string, _ bus.ControllersPreviewRequest) (*bus.ControllersPreviewResponse, error) {
+	return nil, nil
+}
 
 // publishTestServer builds a Server with an admin Authorizer, a recording
 // ActivityPublisher, a fake Reconciler, and a fake ResourceClient/Store —

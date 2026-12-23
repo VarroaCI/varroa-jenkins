@@ -312,3 +312,19 @@ metadata:
 		t.Errorf("expected 1 port, got %d", len(ports))
 	}
 }
+
+// TestMerge_LibraryPanicIsAnError pins that a directive on which the patch
+// library panics gives an error, at the top level and in a nested map.
+func TestMerge_LibraryPanicIsAnError(t *testing.T) {
+	for _, patch := range []string{
+		"$retainKeys: [{name: jenkins}]\n",
+		"$retainKeys: [[]]\n",
+		"spec:\n  $retainKeys: [{name: jenkins}]\n",
+	} {
+		if _, err := Merge(structuredBase(), []byte(patch), appsv1.StatefulSet{}); err == nil {
+			t.Errorf("Merge(%q) gave no error", patch)
+		}
+		// ParsePatch merges into an empty object, so it must only return.
+		_ = ParsePatch([]byte(patch), appsv1.StatefulSet{})
+	}
+}

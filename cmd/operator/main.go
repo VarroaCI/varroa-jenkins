@@ -2003,6 +2003,11 @@ const tenantDoorConcurrency = 4
 // queue every other log read behind it.
 const controllerLogsConcurrency = 4
 
+// controllerPreviewConcurrency limits the controllers.preview requests that run
+// at a time. The spec editor sends one after each pause in the typing, and one
+// preview makes several API reads.
+const controllerPreviewConcurrency = 4
+
 // commandResponder is one request-reply subject of the operator command
 // runner. A limit above serialResponder serves the subject through
 // ServeRequestsConcurrently with that number of slots.
@@ -2074,6 +2079,7 @@ func (r *operatorCommandRunner) commandResponders(ctx context.Context) []command
 		{"controllers.delete", bus.OperatorControllersSubject(r.cluster, "delete"), r.crud.HandleDelete, serialResponder},
 		{"controllers.deletepod", bus.OperatorControllersSubject(r.cluster, "deletepod"), r.crud.HandleDeletePod, serialResponder},
 		{"controllers.logs", bus.OperatorControllersSubject(r.cluster, "logs"), r.crud.HandleLogs, controllerLogsConcurrency},
+		{"controllers.preview", bus.OperatorControllersSubject(r.cluster, "preview"), r.reconciler.HandlePreview, controllerPreviewConcurrency},
 		{"cluster.drain", bus.OperatorClusterSubject(r.cluster, "drain"), func(data []byte) []byte {
 			var req bus.ClusterDrainRequest
 			if err := json.Unmarshal(data, &req); err != nil {

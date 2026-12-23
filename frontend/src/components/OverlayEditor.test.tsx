@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { OverlayEditor, DiffView, OVERLAY_RESOURCES } from "./OverlayEditor";
+import { OverlayEditor, OverlayPreview, DiffView, OVERLAY_RESOURCES } from "./OverlayEditor";
 
 const emptyValues = { statefulSet: "", service: "", ingress: "" };
 
@@ -92,5 +92,49 @@ describe("DiffView", () => {
     render(<DiffView diff={"@@ -1 +1 @@\n-old\n+new"} />);
     expect(screen.getByText("-old")).toBeInTheDocument();
     expect(screen.getByText("+new")).toBeInTheDocument();
+  });
+});
+
+describe("OverlayPreview", () => {
+  it("names what each object was compared with", () => {
+    render(
+      <OverlayPreview
+        preview={{
+          merged: { statefulSet: "a", service: "b" },
+          diff: { statefulSet: "", service: "@@ -1 +1 @@\n-x: 1\n+x: 2" },
+          warnings: [],
+          baselineUsed: "base",
+          resources: {
+            statefulSet: { state: "live" },
+            service: { state: "unreadable", message: "The operator cannot read the live object." },
+            ingress: { state: "notBuilt", message: "A headless controller has no Ingress." },
+          },
+        }}
+      />,
+    );
+    expect(screen.getByText("Compared with the live object.")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The operator cannot read the live object. This diff compares with the object without overlays.",
+    );
+    expect(screen.getByText("+x: 2")).toBeInTheDocument();
+    expect(screen.getByText("A headless controller has no Ingress.")).toBeInTheDocument();
+    // The StatefulSet did not change. The Ingress has no diff at all.
+    expect(screen.getAllByText("No changes.")).toHaveLength(1);
+  });
+
+  it("names the base baseline and leaves out an object with no entry", () => {
+    render(
+      <OverlayPreview
+        preview={{
+          merged: { service: "b" },
+          diff: { service: "" },
+          warnings: [],
+          baselineUsed: "base",
+          resources: { service: { state: "base" } },
+        }}
+      />,
+    );
+    expect(screen.getByText("Compared with the object without overlays.")).toBeInTheDocument();
+    expect(screen.queryByText("Ingress")).not.toBeInTheDocument();
   });
 });

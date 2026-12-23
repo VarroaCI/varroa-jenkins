@@ -44,13 +44,6 @@
   color: var(--text-2);
 }
 
-.previewResourceLabel {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-2);
-  margin-bottom: 4px;
-}
-
 .muted {
   font-size: 12px;
   color: var(--text-2);

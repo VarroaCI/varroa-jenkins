@@ -1273,6 +1273,13 @@ func (f *fakeBrood) ControllerLog(ctx context.Context, cluster string, req bus.C
 	return &bus.ControllersLogsResponse{Log: []byte("2026-12-04T05:00:00.000000000Z boot line\n")}, nil
 }
 
+func (f *fakeBrood) PreviewController(context.Context, string, bus.ControllersPreviewRequest) (*bus.ControllersPreviewResponse, error) {
+	return &bus.ControllersPreviewResponse{Resources: map[string]bus.PreviewedResource{
+		bus.PreviewStatefulSet: {State: bus.PreviewStateBase, Before: "a: 1\n", After: "a: 2\n"},
+		bus.PreviewIngress:     {State: bus.PreviewStateNotBuilt, Message: "A headless controller has no Ingress."},
+	}}, nil
+}
+
 // contractTenantVersion is the stored resourceVersion of contract-put-tenant.
 const contractTenantVersion = "300"
 

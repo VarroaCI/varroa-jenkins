@@ -29,6 +29,7 @@ const (
 	broodDrainTimeout      = 10 * time.Second
 	broodNamespacesTimeout = 3 * time.Second
 	broodLogsTimeout       = 10 * time.Second
+	broodPreviewTimeout    = 10 * time.Second
 )
 
 // ClusterInfo is the API-facing cluster info struct: the KV heartbeat entry
@@ -208,6 +209,10 @@ type Brood interface {
 	// of one container log of a Controller pod. It refuses the local cluster,
 	// whose pods the caller reads with its own client.
 	ControllerLog(ctx context.Context, cluster string, req bus.ControllersLogsRequest) (*bus.ControllersLogsResponse, error)
+
+	// PreviewController asks the operator of any cluster, the local one
+	// included, what it writes for a draft overlay. Nothing is written.
+	PreviewController(ctx context.Context, cluster string, req bus.ControllersPreviewRequest) (*bus.ControllersPreviewResponse, error)
 }
 
 // busBrood implements Brood over the NATS bus.
@@ -683,6 +688,21 @@ func (f *busBrood) ControllerLog(ctx context.Context, cluster string, req bus.Co
 	var resp bus.ControllersLogsResponse
 	if err := json.Unmarshal(respData, &resp); err != nil {
 		return nil, fmt.Errorf("controller log decode: %w", err)
+	}
+	if resp.Code != "" || resp.Error != "" {
+		return nil, &BroodError{Code: resp.Code, Msg: resp.Error}
+	}
+	return &resp, nil
+}
+
+func (f *busBrood) PreviewController(ctx context.Context, cluster string, req bus.ControllersPreviewRequest) (*bus.ControllersPreviewResponse, error) {
+	respData, err := f.readTo(ctx, "preview", cluster, req, broodPreviewTimeout)
+	if err != nil {
+		return nil, err
+	}
+	var resp bus.ControllersPreviewResponse
+	if err := json.Unmarshal(respData, &resp); err != nil {
+		return nil, fmt.Errorf("controller preview decode: %w", err)
 	}
 	if resp.Code != "" || resp.Error != "" {
 		return nil, &BroodError{Code: resp.Code, Msg: resp.Error}

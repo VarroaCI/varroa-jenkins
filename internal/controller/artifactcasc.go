@@ -37,6 +37,10 @@ const artifactCredentialID = "varroa-artifact-store"
 // reads its two keys from here with ${readFile:...} references.
 const artifactSecretMountPath = "/run/secrets/varroa-artifacts"
 
+// artifactSecretVolumeName is the pod volume that carries the projected
+// artifact Secret. The overlay preview reads the Secret name from it.
+const artifactSecretVolumeName = "varroa-artifacts"
+
 // blobstoreParams is what parseBlobstoreURL derives from VARROA_BLOBSTORE_URL
 // for the artifact-storage fragment (task 5.1, design D8.3).
 type blobstoreParams struct {

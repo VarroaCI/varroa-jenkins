@@ -62,7 +62,7 @@ func Merge(base *unstructured.Unstructured, patchYAML []byte, schema any) (*unst
 		return nil, fmt.Errorf("marshal base: %w", err)
 	}
 
-	mergedJSON, err := strategicpatch.StrategicMergePatch(baseJSON, patchJSON, schema)
+	mergedJSON, err := mergeJSON(baseJSON, patchJSON, schema)
 	if err != nil {
 		return nil, fmt.Errorf("strategic-merge: %w", err)
 	}
@@ -92,9 +92,22 @@ func ParsePatch(patchYAML []byte, schema any) error {
 
 	// Apply against an empty object — a patch that can't apply to "{}" under
 	// the schema is structurally invalid.
-	if _, err := strategicpatch.StrategicMergePatch([]byte("{}"), patchJSON, schema); err != nil {
+	if _, err := mergeJSON([]byte("{}"), patchJSON, schema); err != nil {
 		return fmt.Errorf("invalid patch: %w", err)
 	}
 
 	return nil
+}
+
+// mergeJSON runs StrategicMergePatch and returns a panic of the library as an
+// error. The library panics on some malformed directives, such as a $retainKeys
+// list that holds a map. An overlay is user text, and a bus responder of the
+// operator has no recover, so such a panic stops the process.
+func mergeJSON(base, patch []byte, schema any) (merged []byte, err error) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			merged, err = nil, fmt.Errorf("malformed directive: %v", rec)
+		}
+	}()
+	return strategicpatch.StrategicMergePatch(base, patch, schema)
 }

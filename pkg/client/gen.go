@@ -1382,6 +1382,48 @@ func (e PipelinesOverviewTenantPlacement) Valid() bool {
 	}
 }
 
+// Defines values for PreviewResourceStateState.
+const (
+	PreviewResourceStateStateBase       PreviewResourceStateState = "base"
+	PreviewResourceStateStateLive       PreviewResourceStateState = "live"
+	PreviewResourceStateStateNotBuilt   PreviewResourceStateState = "notBuilt"
+	PreviewResourceStateStateUnreadable PreviewResourceStateState = "unreadable"
+)
+
+// Valid indicates whether the value is a known member of the PreviewResourceStateState enum.
+func (e PreviewResourceStateState) Valid() bool {
+	switch e {
+	case PreviewResourceStateStateBase:
+		return true
+	case PreviewResourceStateStateLive:
+		return true
+	case PreviewResourceStateStateNotBuilt:
+		return true
+	case PreviewResourceStateStateUnreadable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PreviewResponseBaselineUsed.
+const (
+	PreviewResponseBaselineUsedBase PreviewResponseBaselineUsed = "base"
+	PreviewResponseBaselineUsedLive PreviewResponseBaselineUsed = "live"
+)
+
+// Valid indicates whether the value is a known member of the PreviewResponseBaselineUsed enum.
+func (e PreviewResponseBaselineUsed) Valid() bool {
+	switch e {
+	case PreviewResponseBaselineUsedBase:
+		return true
+	case PreviewResponseBaselineUsedLive:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProvisioningDefaultsSpecUpgradePolicy.
 const (
 	ProvisioningDefaultsSpecUpgradePolicyAuto   ProvisioningDefaultsSpecUpgradePolicy = "auto"
@@ -5524,25 +5566,47 @@ type Preferences struct {
 	Theme          *string `json:"theme,omitempty"`
 }
 
-// PreviewRequest Request body for POST /controllers/{ns}/{name}/preview.
+// PreviewRequest Request body for POST /controllers/{ns}/{name}/preview. podOverrides and resourceOverlay replace the saved values. An absent one counts as empty.
 type PreviewRequest struct {
 	// Baseline "live" (default) or "base".
-	Baseline        *string         `json:"baseline,omitempty"`
-	PodOverrides    *map[string]any `json:"podOverrides,omitempty"`
+	Baseline     *string         `json:"baseline,omitempty"`
+	PodOverrides *map[string]any `json:"podOverrides,omitempty"`
+
+	// Probes Replaces the saved probes. When absent, the saved probes stay.
+	Probes          *map[string]any `json:"probes,omitempty"`
 	ResourceOverlay *map[string]any `json:"resourceOverlay,omitempty"`
 }
 
-// PreviewResponse Response from a controller preview operation.
-type PreviewResponse struct {
-	BaselineUsed *string `json:"baselineUsed,omitempty"`
+// PreviewResourceState What the preview compared one object with.
+type PreviewResourceState struct {
+	// Message The reason for "unreadable" and "notBuilt".
+	Message *string `json:"message,omitempty"`
 
-	// Diff Map of resource type to diff output.
-	Diff *map[string]string `json:"diff,omitempty"`
-
-	// Merged Map of resource type to merged YAML.
-	Merged   *map[string]string `json:"merged,omitempty"`
-	Warnings *[]WarningItem     `json:"warnings"`
+	// State "live": the live object. "base": the operator build without the overlays, because the request asked for it or the object does not exist yet. "unreadable": the read of the live object failed, so the preview used the base build. "notBuilt": the operator writes no such object for this controller, or the overlay does not merge. merged and diff then hold no entry for it.
+	State PreviewResourceStateState `json:"state"`
 }
+
+// PreviewResourceStateState "live": the live object. "base": the operator build without the overlays, because the request asked for it or the object does not exist yet. "unreadable": the read of the live object failed, so the preview used the base build. "notBuilt": the operator writes no such object for this controller, or the overlay does not merge. merged and diff then hold no entry for it.
+type PreviewResourceStateState string
+
+// PreviewResponse Response from a controller preview operation. The keys of merged, diff, and resources are statefulSet, service, and ingress.
+type PreviewResponse struct {
+	// BaselineUsed "live" only when each object in diff has the state "live".
+	BaselineUsed PreviewResponseBaselineUsed `json:"baselineUsed"`
+
+	// Diff Unified diff from the baseline to merged. Empty when nothing changes.
+	Diff map[string]string `json:"diff"`
+
+	// Merged The object that the operator writes, as YAML.
+	Merged map[string]string `json:"merged"`
+
+	// Resources The state of each object.
+	Resources map[string]PreviewResourceState `json:"resources"`
+	Warnings  []WarningItem                   `json:"warnings"`
+}
+
+// PreviewResponseBaselineUsed "live" only when each object in diff has the state "live".
+type PreviewResponseBaselineUsed string
 
 // ProvisioningConfig Aggregate provisioning read surface.
 type ProvisioningConfig struct {
@@ -11986,7 +12050,7 @@ type ClientInterface interface {
 
 	// PreviewControllerWithBody Computes a strategic-merge preview of overlay changes.
 	//
-	// Not available for remote clusters (returns 501).
+	// The operator of the cluster builds the StatefulSet, the Service, and the Ingress for the draft, and compares each one with the live object. Nothing is written. A controller that does not exist yet needs the create right and has no live object. A malformed overlay answers 400.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -11995,7 +12059,7 @@ type ClientInterface interface {
 
 	// PreviewController Computes a strategic-merge preview of overlay changes.
 	//
-	// Not available for remote clusters (returns 501).
+	// The operator of the cluster builds the StatefulSet, the Service, and the Ingress for the draft, and compares each one with the live object. Nothing is written. A controller that does not exist yet needs the create right and has no live object. A malformed overlay answers 400.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -15295,7 +15359,7 @@ func (c *Client) GetControllerPlugins(ctx context.Context, cluster Cluster, ns N
 
 // PreviewControllerWithBody Computes a strategic-merge preview of overlay changes.
 //
-// Not available for remote clusters (returns 501).
+// The operator of the cluster builds the StatefulSet, the Service, and the Ingress for the draft, and compares each one with the live object. Nothing is written. A controller that does not exist yet needs the create right and has no live object. A malformed overlay answers 400.
 //
 // Takes any type of body and a specified content type.
 //
@@ -15314,7 +15378,7 @@ func (c *Client) PreviewControllerWithBody(ctx context.Context, cluster Cluster,
 
 // PreviewController Computes a strategic-merge preview of overlay changes.
 //
-// Not available for remote clusters (returns 501).
+// The operator of the cluster builds the StatefulSet, the Service, and the Ingress for the draft, and compares each one with the live object. Nothing is written. A controller that does not exist yet needs the create right and has no live object. A malformed overlay answers 400.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -31148,7 +31212,7 @@ type ClientWithResponsesInterface interface {
 
 	// PreviewControllerWithBodyWithResponse Computes a strategic-merge preview of overlay changes.
 	//
-	// Not available for remote clusters (returns 501).
+	// The operator of the cluster builds the StatefulSet, the Service, and the Ingress for the draft, and compares each one with the live object. Nothing is written. A controller that does not exist yet needs the create right and has no live object. A malformed overlay answers 400.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -31157,7 +31221,7 @@ type ClientWithResponsesInterface interface {
 
 	// PreviewControllerWithResponse Computes a strategic-merge preview of overlay changes.
 	//
-	// Not available for remote clusters (returns 501).
+	// The operator of the cluster builds the StatefulSet, the Service, and the Ingress for the draft, and compares each one with the live object. Nothing is written. A controller that does not exist yet needs the create right and has no live object. A malformed overlay answers 400.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -38429,10 +38493,10 @@ type PreviewControllerResponse struct {
 	JSON404 *NotFound
 	// JSON500 the response for an HTTP 500 `application/json` response
 	JSON500 *Internal
-	// JSON501 the response for an HTTP 501 `application/json` response
-	JSON501 *struct {
-		Error *string `json:"error,omitempty"`
-	}
+	// JSON502 the response for an HTTP 502 `application/json` response
+	JSON502 *ComponentsResponsesBadGateway
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ComponentsResponsesOperatorUnavailable
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
@@ -38465,11 +38529,14 @@ func (r PreviewControllerResponse) GetJSON500() *Internal {
 	return r.JSON500
 }
 
-// GetJSON501 returns the response for an HTTP 501 `application/json` response
-func (r PreviewControllerResponse) GetJSON501() *struct {
-	Error *string `json:"error,omitempty"`
-} {
-	return r.JSON501
+// GetJSON502 returns the response for an HTTP 502 `application/json` response
+func (r PreviewControllerResponse) GetJSON502() *ComponentsResponsesBadGateway {
+	return r.JSON502
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r PreviewControllerResponse) GetJSON503() *ComponentsResponsesOperatorUnavailable {
+	return r.JSON503
 }
 
 // GetBody returns the raw response body bytes
@@ -51096,7 +51163,7 @@ func (c *ClientWithResponses) GetControllerPluginsWithResponse(ctx context.Conte
 
 // PreviewControllerWithBodyWithResponse Computes a strategic-merge preview of overlay changes.
 //
-// Not available for remote clusters (returns 501).
+// The operator of the cluster builds the StatefulSet, the Service, and the Ingress for the draft, and compares each one with the live object. Nothing is written. A controller that does not exist yet needs the create right and has no live object. A malformed overlay answers 400.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -51111,7 +51178,7 @@ func (c *ClientWithResponses) PreviewControllerWithBodyWithResponse(ctx context.
 
 // PreviewControllerWithResponse Computes a strategic-merge preview of overlay changes.
 //
-// Not available for remote clusters (returns 501).
+// The operator of the cluster builds the StatefulSet, the Service, and the Ingress for the draft, and compares each one with the live object. Nothing is written. A controller that does not exist yet needs the create right and has no live object. A malformed overlay answers 400.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -58486,14 +58553,19 @@ func ParsePreviewControllerResponse(rsp *http.Response) (*PreviewControllerRespo
 		}
 		response.JSON500 = &dest
 
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 501:
-		var dest struct {
-			Error *string `json:"error,omitempty"`
-		}
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest ComponentsResponsesBadGateway
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
-		response.JSON501 = &dest
+		response.JSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesOperatorUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 

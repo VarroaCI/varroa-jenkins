@@ -37,8 +37,9 @@ func natsSubjectMatches(filter, subject string) bool {
 }
 
 // TestNoStreamCapturesCredentialSubjects pins that no JetStream stream holds a
-// credential or log subject. The key subject, the desired-state subject, and
-// the controller log subject are core NATS requests that carry sensitive data.
+// credential or log subject. The key subject, the desired-state subject, the
+// controller log subject, and the controller preview subject are core NATS
+// requests that carry sensitive data.
 func TestNoStreamCapturesCredentialSubjects(t *testing.T) {
 	credential := map[string]string{
 		"assistant key set":   OperatorAssistantKeysSubject("core", "set"),
@@ -46,6 +47,7 @@ func TestNoStreamCapturesCredentialSubjects(t *testing.T) {
 		"desired state":       MiteDesiredSubject("core", "varroa-system", "smoke"),
 		"tenant door":         OperatorTenantsSubject("member-b", "door"),
 		"controller log":      OperatorControllersSubject("core", "logs"),
+		"controller preview":  OperatorControllersSubject("core", "preview"),
 	}
 	for name, subject := range credential {
 		for _, filter := range streamSubjectFilters {

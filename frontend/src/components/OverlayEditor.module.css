@@ -44,6 +44,21 @@
 
 .overlayWarning b { font-family: var(--mono); }
 
+.previewResource { margin-bottom: 12px; }
+
+.previewResource > :not(:last-child) { margin-bottom: 4px; }
+
+.previewResourceName {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.previewProblem {
+  font-size: 12px;
+  color: var(--warn-text);
+}
+
 .overlayDiff {
   background: var(--code-bg);
   color-scheme: dark;

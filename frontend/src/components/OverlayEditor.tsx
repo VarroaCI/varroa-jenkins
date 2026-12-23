@@ -1,4 +1,9 @@
-import type { OverlayResourceKind, OverlayWarning } from "../types";
+import type {
+  OverlayResourceKind,
+  OverlayWarning,
+  PreviewResourceState,
+  PreviewResponse,
+} from "../types";
 import styles from "./OverlayEditor.module.css";
 
 export const OVERLAY_RESOURCES: { key: OverlayResourceKind; label: string }[] = [
@@ -31,6 +36,50 @@ export function DiffView({ diff }: { diff: string }) {
         );
       })}
     </pre>
+  );
+}
+
+const RESOURCE_NAMES: Record<OverlayResourceKind, string> = {
+  statefulSet: "StatefulSet",
+  service: "Service",
+  ingress: "Ingress",
+};
+
+// PreviewBaseline names what the diff of one object compares with.
+function PreviewBaseline({ resource }: { resource: PreviewResourceState }) {
+  switch (resource.state) {
+    case "live":
+      return <div className={styles.muted}>Compared with the live object.</div>;
+    case "base":
+      return <div className={styles.muted}>Compared with the object without overlays.</div>;
+    case "unreadable":
+      return (
+        <div className={styles.previewProblem} role="alert">
+          {resource.message} This diff compares with the object without overlays.
+        </div>
+      );
+    case "notBuilt":
+      return <div className={styles.previewProblem}>{resource.message}</div>;
+  }
+}
+
+// OverlayPreview renders the preview of each object: its name, what it was
+// compared with, and its diff.
+export function OverlayPreview({ preview }: { preview: PreviewResponse }) {
+  return (
+    <>
+      {OVERLAY_RESOURCES.map(({ key }) => {
+        const resource = preview.resources[key];
+        if (!resource) return null;
+        return (
+          <div key={key} className={styles.previewResource}>
+            <div className={styles.previewResourceName}>{RESOURCE_NAMES[key]}</div>
+            <PreviewBaseline resource={resource} />
+            {resource.state !== "notBuilt" && <DiffView diff={preview.diff[key] ?? ""} />}
+          </div>
+        );
+      })}
+    </>
   );
 }
 

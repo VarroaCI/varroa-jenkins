@@ -6009,12 +6009,15 @@ func sameOutcome(prev *v1alpha1.ApplyResult, next v1alpha1.ApplyResult) bool {
 	return true
 }
 
+// controllerServicePort is the HTTP port of each controller Service.
+const controllerServicePort int32 = 8080
+
 // reconcileService derives the desired Service for a controller and creates or
 // updates it. Shared by handleProvisioning (initial create) and the
 // post-provisioning reconcile path so port changes converge instead of going
 // stale — a Service missing the inbound agent port must converge to add it.
 func (r *Reconciler) reconcileService(ctx context.Context, cr *v1alpha1.Controller) error {
-	return r.client.CreateService(ctx, controllerPrefix(cr)+"-svc", cr.Namespace, 8080, resourceOverlayService(cr))
+	return r.client.CreateService(ctx, controllerPrefix(cr)+"-svc", cr.Namespace, controllerServicePort, resourceOverlayService(cr))
 }
 
 // reconcileIngress derives the desired Ingress for a controller and creates or
@@ -6083,43 +6086,55 @@ func (r *Reconciler) reconcileIngress(ctx context.Context, cr *v1alpha1.Controll
 	// it from a root domain of another cluster.
 	cr.Status.Endpoint = v1alpha1.ExternalURL(cr, resolvedHost)
 
+	class, _ := r.resolveClassForCr(ctx, cr)
+	in := deriveIngressInputs(cr, class, defaults)
+	return r.client.CreateIngress(ctx, IngressName(cr), cr.Namespace, resolvedHost, in.pathPrefix, in.tlsSecretName, in.ingressClass, in.annotations, resourceOverlayIngress(cr))
+}
+
+// ingressInputs holds the values of a controller Ingress that come from the
+// spec, the class, and the ProvisioningDefaults.
+type ingressInputs struct {
+	pathPrefix    string
+	tlsSecretName string
+	ingressClass  string
+	annotations   map[string]string
+}
+
+// deriveIngressInputs resolves the Ingress values of cr except its host.
+// reconcileIngress and the overlay preview use it. A nil class or nil defaults
+// adds nothing.
+func deriveIngressInputs(cr *v1alpha1.Controller, class *v1alpha1.ControllerClass, defaults *v1alpha1.ProvisioningDefaults) ingressInputs {
 	// Path-mode routing shares the dashboard host and terminates TLS upstream,
 	// so the per-controller Ingress carries a path prefix and no TLS block.
-	pathPrefix := ""
-	tlsSecretName := ""
+	in := ingressInputs{ingressClass: "nginx"}
 	if cr.Spec.IngressSpec != nil {
-		tlsSecretName = cr.Spec.IngressSpec.TLSSecretName
+		in.tlsSecretName = cr.Spec.IngressSpec.TLSSecretName
 		if cr.Spec.IngressSpec.RoutingMode() == v1alpha1.RoutingModePath {
-			pathPrefix = v1alpha1.PathPrefix(cr.Namespace, cr.Name)
-			tlsSecretName = ""
+			in.pathPrefix = v1alpha1.PathPrefix(cr.Namespace, cr.Name)
+			in.tlsSecretName = ""
 		}
 	}
 
-	ingressClass := "nginx"
-	var ingressAnnotations map[string]string
 	if defaults != nil {
 		if defaults.Spec.IngressClassName != "" {
-			ingressClass = defaults.Spec.IngressClassName
+			in.ingressClass = defaults.Spec.IngressClassName
 		}
-		ingressAnnotations = defaults.Spec.IngressAnnotations
+		in.annotations = defaults.Spec.IngressAnnotations
 	}
 	// Class tier: insert between ProvisioningDefaults and Controller spec.
-	// Gracefully degrade when the class is not found (treat as empty).
-	if class, ok := r.resolveClassForCr(ctx, cr); ok && class != nil {
+	if class != nil {
 		if class.Spec.IngressClassName != "" {
-			ingressClass = class.Spec.IngressClassName
+			in.ingressClass = class.Spec.IngressClassName
 		}
-		ingressAnnotations = v1alpha1.MergeStringMaps(ingressAnnotations, class.Spec.IngressAnnotations)
+		in.annotations = v1alpha1.MergeStringMaps(in.annotations, class.Spec.IngressAnnotations)
 	}
 	if cr.Spec.IngressSpec != nil {
 		if cr.Spec.IngressSpec.IngressClassName != "" {
-			ingressClass = cr.Spec.IngressSpec.IngressClassName
+			in.ingressClass = cr.Spec.IngressSpec.IngressClassName
 		}
-		ingressAnnotations = v1alpha1.MergeIngressAnnotations(ingressAnnotations, cr.Spec.IngressSpec.Annotations)
+		in.annotations = v1alpha1.MergeIngressAnnotations(in.annotations, cr.Spec.IngressSpec.Annotations)
 	}
-
-	ingressName := IngressName(cr)
-	return r.client.CreateIngress(ctx, ingressName, cr.Namespace, resolvedHost, pathPrefix, tlsSecretName, ingressClass, ingressAnnotations, resourceOverlayIngress(cr))
+	return in
 }
 
 // reconcileVersionRoll compares the effective desired jenkins image against
