@@ -459,11 +459,11 @@ func (s *Server) OpenIssue(ctx context.Context, claims *auth.Claims, a OpenIssue
 			return forgeapi.IssueReply{}, TenantTag{}, &ServiceError{Status: http.StatusForbidden, Message: "a tenant agent opens issues for its own tenant only"}
 		}
 	} else {
-		refs, serr := s.resolveTenantTenants(ctx, claims, a.Tenant)
+		ref, serr := s.resolvePipelinesTenant(ctx, claims, a.Tenant)
 		if fault := resolveFault(serr); fault != nil {
 			return forgeapi.IssueReply{}, TenantTag{}, fault
 		}
-		if serr != nil || len(refs) == 0 || !s.canWritePipeline(claims, refs[0], "") {
+		if serr != nil || !s.canWritePipeline(claims, ref, "") {
 			return forgeapi.IssueReply{}, TenantTag{}, &ServiceError{Status: http.StatusForbidden, Message: "the tenant write check refused the issue"}
 		}
 	}
@@ -537,14 +537,14 @@ func (s *Server) SendWebhook(ctx context.Context, claims *auth.Claims, a SendWeb
 	if tenant != nil && !declaresWebhook(tenant) {
 		return "", TenantTag{}, errNoTenantWebhook
 	}
-	refs, serr := s.resolveTenantTenants(ctx, claims, a.Tenant)
+	ref, serr := s.resolvePipelinesTenant(ctx, claims, a.Tenant)
 	if fault := resolveFault(serr); fault != nil {
 		return "", TenantTag{}, fault
 	}
-	if serr != nil || len(refs) == 0 {
+	if serr != nil {
 		return "", TenantTag{}, &ServiceError{Status: http.StatusNotFound, Message: "tenant not found"}
 	}
-	if _, isAgent := callerAgent(claims, in); !isAgent && !s.canWritePipeline(claims, refs[0], "") {
+	if _, isAgent := callerAgent(claims, in); !isAgent && !s.canWritePipeline(claims, ref, "") {
 		return "", TenantTag{}, &ServiceError{Status: http.StatusForbidden, Message: "the tenant write check refused the webhook"}
 	}
 	sess, inSession, err := s.tenantAgentSession(ctx)
@@ -554,7 +554,7 @@ func (s *Server) SendWebhook(ctx context.Context, claims *auth.Claims, a SendWeb
 	}
 	req := recordstore.TenantAgentWebhookRequest{
 		Event:     recordstore.WebhookEventTenantAgent,
-		Cluster:   refs[0].Cluster,
+		Cluster:   ref.Cluster,
 		Tenant:    a.Tenant,
 		Principal: claims.Subject,
 		Body:      a.Body,

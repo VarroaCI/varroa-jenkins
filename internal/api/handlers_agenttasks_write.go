@@ -196,15 +196,12 @@ func (s *Server) agentTaskWriter(ctx context.Context, claims *auth.Claims, tenan
 	if s.deps.RecordStore == nil {
 		return TenantRef{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: "record store not configured"}
 	}
-	refs, serr := s.resolveTenantTenants(ctx, claims, tenant)
+	ref, serr := s.resolvePipelinesTenant(ctx, claims, tenant)
 	if serr != nil {
 		return TenantRef{}, serr
 	}
-	// Another ref can share the folder name, so only the ref of the pipelines
-	// Tenant itself decides a write of its tasks.
-	ref, ok := tenantPipelinesTenant(refs, tenant)
-	if !ok || !s.canWritePipeline(claims, ref, "") {
-		if ok && s.canReadPipeline(claims, ref, "") {
+	if !s.canWritePipeline(claims, ref, "") {
+		if s.canReadPipeline(claims, ref, "") {
 			return TenantRef{}, &ServiceError{Status: http.StatusForbidden, Message: "forbidden"}
 		}
 		return TenantRef{}, &ServiceError{Status: http.StatusNotFound, Message: "tenant not found"}

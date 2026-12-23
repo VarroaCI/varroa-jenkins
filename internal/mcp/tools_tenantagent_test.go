@@ -124,11 +124,12 @@ func newTenantAgentFakes() *tenantAgentFakes {
 }
 
 // tenantAgentDeps returns the guard deps with the Tenant agent seams replaced by
-// fakes, and the activity sink attached.
+// fakes, the pipelines Tenant obj, and the activity sink attached.
 func tenantAgentDeps(t *testing.T, f *tenantAgentFakes, sink activity.EventSink) *api.Dependencies {
 	t.Helper()
 	deps := guardEmitDeps(t, sink)
 	deps.TenantAgents = f
+	deps.TenantResolver = &guardTenantResolver{ref: api.TenantRef{Cluster: "core", Tenant: "obj", TenantName: "obj", Folder: "obj"}}
 	deps.ForgeRelay = f
 	deps.WebhookEnqueuer = f
 	deps.RunNotePoster = f
@@ -255,7 +256,7 @@ func TestPostNote_JobNoteCarriesPrincipal(t *testing.T) {
 	if failed {
 		t.Fatalf("post_note failed: %s", text)
 	}
-	if len(f.notes) != 1 || f.notes[0].Principal != "agent:team-a/obj/triage" || f.notes[0].JobPath != "build" {
+	if len(f.notes) != 1 || f.notes[0].Principal != "agent:team-a/obj/triage" || f.notes[0].JobPath != "obj/build" {
 		t.Fatalf("note post = %+v", f.notes)
 	}
 	if len(sink.events) != 1 || sink.events[0].Source != "tenant_agent" {

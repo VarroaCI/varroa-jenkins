@@ -108,16 +108,6 @@ func (s *Server) tenantAgentAcceptedFor(tenant string) (*v1alpha1.TenantAgent, b
 	return accept.AcceptedFor(s.deps.TenantAgents.AcceptInput(), tenant)
 }
 
-// tenantAgentWritableRef returns the first of refs the caller may write.
-func (s *Server) tenantAgentWritableRef(claims *auth.Claims, refs []TenantRef) (TenantRef, bool) {
-	for _, ref := range refs {
-		if s.canWritePipeline(claims, ref, "") {
-			return ref, true
-		}
-	}
-	return TenantRef{}, false
-}
-
 // tenantAgentDayLimit returns the smaller of the chart day budget and the
 // TenantAgent's own, as the status ticker computes it.
 func (s *Server) tenantAgentDayLimit(ta *v1alpha1.TenantAgent) int64 {
@@ -163,14 +153,8 @@ func (s *Server) tenantAgentPendingCount(r *http.Request, principal string, sinc
 func (s *Server) handleGetTenantAgent(w http.ResponseWriter, r *http.Request) {
 	claims := auth.ClaimsFromContext(r.Context())
 	tenant := r.PathValue("tenant")
-	refs, serr := s.resolveTenantTenants(r.Context(), claims, tenant)
-	if serr != nil {
-		s.writeServiceError(w, serr)
-		return
-	}
-	ref, _, ok := s.tenantForJob(claims, refs, tenant, "")
+	ref, ok := s.tenantAgentReadable(w, r, claims, tenant)
 	if !ok {
-		s.writeJSONError(w, http.StatusNotFound, "not found")
 		return
 	}
 	ta, ok := s.tenantAgentAcceptedFor(tenant)
@@ -204,7 +188,7 @@ func (s *Server) handleListTenantAgentSessions(w http.ResponseWriter, r *http.Re
 	}
 	claims := auth.ClaimsFromContext(r.Context())
 	tenant := r.PathValue("tenant")
-	if !s.tenantAgentReadable(w, r, claims, tenant) {
+	if _, ok := s.tenantAgentReadable(w, r, claims, tenant); !ok {
 		return
 	}
 	if _, ok := s.tenantAgentAcceptedFor(tenant); !ok {
@@ -255,17 +239,17 @@ func (s *Server) handleListTenantAgentSessions(w http.ResponseWriter, r *http.Re
 
 // tenantAgentReadable applies the tenant read check to tenant. It writes the
 // refusal and returns false.
-func (s *Server) tenantAgentReadable(w http.ResponseWriter, r *http.Request, claims *auth.Claims, tenant string) bool {
-	refs, serr := s.resolveTenantTenants(r.Context(), claims, tenant)
+func (s *Server) tenantAgentReadable(w http.ResponseWriter, r *http.Request, claims *auth.Claims, tenant string) (TenantRef, bool) {
+	ref, serr := s.resolvePipelinesTenant(r.Context(), claims, tenant)
 	if serr != nil {
 		s.writeServiceError(w, serr)
-		return false
+		return TenantRef{}, false
 	}
-	if _, _, ok := s.tenantForJob(claims, refs, tenant, ""); !ok {
+	if !s.canReadPipeline(claims, ref, "") {
 		s.writeJSONError(w, http.StatusNotFound, "not found")
-		return false
+		return TenantRef{}, false
 	}
-	return true
+	return ref, true
 }
 
 // handleTenantAgentCapabilities serves GET /pipelines/{tenant}/agent/capabilities.
@@ -278,7 +262,7 @@ func (s *Server) handleTenantAgentCapabilities(w http.ResponseWriter, r *http.Re
 	}
 	claims := auth.ClaimsFromContext(r.Context())
 	tenant := r.PathValue("tenant")
-	if !s.tenantAgentReadable(w, r, claims, tenant) {
+	if _, ok := s.tenantAgentReadable(w, r, claims, tenant); !ok {
 		return
 	}
 	ta, ok := s.tenantAgentAcceptedFor(tenant)
@@ -387,13 +371,12 @@ func (s *Server) handleRunTenantAgent(w http.ResponseWriter, r *http.Request) {
 		s.writeJSONError(w, http.StatusBadRequest, "body must be a JSON object")
 		return
 	}
-	refs, serr := s.resolveTenantTenants(r.Context(), claims, tenant)
+	ref, serr := s.resolvePipelinesTenant(r.Context(), claims, tenant)
 	if serr != nil {
 		s.writeServiceError(w, serr)
 		return
 	}
-	ref, ok := s.tenantAgentWritableRef(claims, refs)
-	if !ok {
+	if !s.canWritePipeline(claims, ref, "") {
 		s.writeJSONError(w, http.StatusForbidden, "forbidden")
 		return
 	}

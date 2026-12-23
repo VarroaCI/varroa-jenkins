@@ -36,11 +36,13 @@ func TestDecide(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	t1 := t0.Add(time.Hour)
 	tenants := map[string]*v1alpha1.Tenant{
-		"team-a": {Spec: v1alpha1.TenantSpec{Namespaces: []string{"team-a-ns"}}},
-		"team-b": {Spec: v1alpha1.TenantSpec{Namespaces: []string{"team-b-ns"}}},
+		"team-a": {Spec: v1alpha1.TenantSpec{Namespaces: []string{"team-a-ns"}, Pipelines: &v1alpha1.TenantPipelinesSpec{}}},
+		"team-b": {Spec: v1alpha1.TenantSpec{Namespaces: []string{"team-b-ns"}, Pipelines: &v1alpha1.TenantPipelinesSpec{}}},
+		"plain":  {ObjectMeta: metav1.ObjectMeta{Name: "plain", UID: "tenant-plain"}, Spec: v1alpha1.TenantSpec{Namespaces: []string{"plain-ns", release}}},
 	}
 	tenantsNew := map[string]*v1alpha1.Tenant{
-		"team-a": {ObjectMeta: metav1.ObjectMeta{Name: "team-a", UID: "tenant-new"}, Spec: v1alpha1.TenantSpec{Namespaces: []string{"team-a-ns"}}},
+		"team-a": {ObjectMeta: metav1.ObjectMeta{Name: "team-a", UID: "tenant-new"},
+			Spec: v1alpha1.TenantSpec{Namespaces: []string{"team-a-ns"}, Pipelines: &v1alpha1.TenantPipelinesSpec{}}},
 	}
 	cases := []struct {
 		name    string
@@ -142,6 +144,28 @@ func TestDecide(t *testing.T) {
 				key("team-a-ns", "old"): {Reason: ReasonTenantDeleted},
 				key("team-a-ns", "new"): {Accepted: true},
 			},
+		},
+		{
+			name: "a Tenant with no pipelines accepts no object of any namespace",
+			in: []v1alpha1.TenantAgent{
+				agent("plain-ns", "a", "plain", t0),
+				agent(release, "b", "plain", t0),
+				agent("other", "c", "plain", t0),
+				stamped(agent("plain-ns", "d", "plain", t0), "plain", "tenant-plain"),
+			},
+			tenants: tenants,
+			want: map[types.NamespacedName]Verdict{
+				key("plain-ns", "a"): {Reason: ReasonTenantNotPipelines},
+				key(release, "b"):    {Reason: ReasonTenantNotPipelines},
+				key("other", "c"):    {Reason: ReasonTenantNotPipelines},
+				key("plain-ns", "d"): {Reason: ReasonTenantNotPipelines},
+			},
+		},
+		{
+			name:    "a deleted bound Tenant comes before a Tenant with no pipelines",
+			in:      []v1alpha1.TenantAgent{stamped(agent("plain-ns", "a", "plain", t0), "plain", "tenant-old")},
+			tenants: tenants,
+			want:    map[types.NamespacedName]Verdict{key("plain-ns", "a"): {Reason: ReasonTenantDeleted}},
 		},
 	}
 	for _, c := range cases {

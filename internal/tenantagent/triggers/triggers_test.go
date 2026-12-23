@@ -85,6 +85,28 @@ func TestMatcher(t *testing.T) {
 	}
 }
 
+// TestMatcher_TenantWithNoPipelines proves that no event starts the agent of a
+// Tenant with no spec.pipelines.
+func TestMatcher_TenantWithNoPipelines(t *testing.T) {
+	tenant := &v1alpha1.Tenant{Spec: v1alpha1.TenantSpec{Namespaces: []string{"team-a"}, Pipelines: &v1alpha1.TenantPipelinesSpec{}}}
+	in := accept.Input{TenantAgents: []v1alpha1.TenantAgent{*testTA("run.failed", "manual")}, Tenants: map[string]*v1alpha1.Tenant{"obj": tenant}}
+	m := &Matcher{
+		Accepted:  func() accept.Input { return in },
+		Placement: func(string) (string, bool) { return "core", true },
+	}
+	manual := rowOf("tenantagent.run_requested", "obj", "core")
+	manual.Reason = "team-a/triage"
+	rows := []activity.Event{manual, rowOf("build.failed", "obj/build", "core")}
+	for _, want := range []Outcome{OutcomeCreate, OutcomeAck} {
+		for _, e := range rows {
+			if _, got := m.Match(e, testNow); got != want {
+				t.Errorf("pipelines %v, %s: outcome = %v, want %v", tenant.Spec.Pipelines != nil, e.Type, got, want)
+			}
+		}
+		tenant.Spec.Pipelines = nil
+	}
+}
+
 func TestMatcher_ItemKey(t *testing.T) {
 	m := testMatcher(testTA("run.failed"), "core")
 	got, _ := m.Match(rowOf("build.failed", "obj/build", "core"), testNow)

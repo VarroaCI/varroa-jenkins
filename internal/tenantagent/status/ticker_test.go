@@ -120,7 +120,7 @@ func baseSource() *fakeSource {
 	return &fakeSource{
 		ta:      baseTA(),
 		cs:      cs,
-		tenants: map[string]*v1alpha1.Tenant{"obj": {}},
+		tenants: map[string]*v1alpha1.Tenant{"obj": {Spec: v1alpha1.TenantSpec{Pipelines: &v1alpha1.TenantPipelinesSpec{}}}},
 	}
 }
 
@@ -234,6 +234,7 @@ func TestConditions_Reasons(t *testing.T) {
 		reason string
 	}{
 		{"tenant deleted", nil, accept.Verdict{Reason: accept.ReasonTenantDeleted}, 0, v1alpha1.TenantAgentReasonTenantDeleted},
+		{"tenant with no pipelines", nil, accept.Verdict{Reason: accept.ReasonTenantNotPipelines}, 0, v1alpha1.TenantAgentReasonTenantNotPipelines},
 		{"duplicate", nil, accept.Verdict{Reason: accept.ReasonDuplicate}, 0, v1alpha1.TenantAgentReasonDuplicate},
 		{"namespace not owned", nil, accept.Verdict{Reason: accept.ReasonNamespaceNotOwned}, 0, v1alpha1.TenantAgentReasonNamespaceNotOwned},
 		{"tenant not found", func(_ *v1alpha1.TenantAgent, in *accept.Input, _ *agent.Settings) {
@@ -423,7 +424,7 @@ func pausedOf(st v1alpha1.TenantAgentStatus) string {
 
 // owningTenant returns a core Tenant that owns the namespace of baseTA.
 func owningTenant(name string, uid types.UID) *v1alpha1.Tenant {
-	return &v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: name, UID: uid}, Spec: v1alpha1.TenantSpec{Namespaces: []string{"team-a"}}}
+	return &v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: name, UID: uid}, Spec: v1alpha1.TenantSpec{Namespaces: []string{"team-a"}, Pipelines: &v1alpha1.TenantPipelinesSpec{}}}
 }
 
 // TestTicker_WritesNothingBeforeSync proves that an unsynced cache writes no status.

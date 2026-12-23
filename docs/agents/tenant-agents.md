@@ -15,6 +15,12 @@ A Tenant agent is a `TenantAgent` object in a namespace that the Tenant owns or 
 release namespace. The acceptance rule selects one object for each Tenant. A
 second object for the same Tenant answers `Duplicate` and does not run.
 
+The `Tenant` must set `spec.pipelines`. With no `spec.pipelines`, the agent reads
+`Paused` with the reason `TenantNotPipelines`, and no session starts. The agent has
+no grants, so each tool call of a running session fails. A pending approval takes no
+decision, and it expires. When you add `spec.pipelines`, the agent runs again. It
+keeps its allowlist grant.
+
 A Tenant agent belongs to one `Tenant` object. The first `Tenant` of its name
 that owns its namespace binds it, and `status.boundTenant` records the name and
 the UID of that object. When an operator deletes that `Tenant`, the agent stops
@@ -211,8 +217,8 @@ reason `budget_day`. The step limit is the `AssistantConfig` value `budgets.step
   nor the row. The grant toggle needs `tenantagents:unattended`.
 
 A tenant reader sees the sessions and the capabilities. A tenant writer also
-decides approvals and cancels sessions. The page never shows a forge token or
-a credential.
+decides approvals and cancels sessions. A binding with `scope.namespaces` gives
+neither right. The page never shows a forge token or a credential.
 
 A tenant reader sees each tool result of a session. An admin who is not a tenant
 reader sees the tool calls, but not their results. The API marks each such
@@ -256,6 +262,7 @@ Read the conditions in the Settings tab or on `/agents`.
 | `Paused` | `KillSwitch` | An administrator turns the kill switch off. |
 | `Paused` | `BudgetDay` | Wait for the next UTC day, or raise the day limit. |
 | `Paused` | `TenantDeleted` | Delete the `TenantAgent` and create it again. Then grant the allowlist again. |
+| `Paused` | `TenantNotPipelines` | Add `spec.pipelines` to the `Tenant`, or delete the `TenantAgent`. |
 | `Paused` | `TenantNotFound` | Create the Tenant, or fix `spec.tenantRef.name`. |
 | `Paused` | `NamespaceNotOwned` | Move the object to a namespace that the Tenant owns. |
 | `Paused` | `Duplicate` | Delete the other object for the Tenant. |
