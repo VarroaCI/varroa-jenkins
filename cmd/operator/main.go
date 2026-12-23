@@ -1350,7 +1350,7 @@ func main() {
 				interval:  trustBundleInterval,
 				immediate: true,
 				tick: func(ctx context.Context) {
-					wrote, err := agenttasks.ApplyTrustBundle(ctx, clientsetClient.Clientset(), tasksCA.CAPEM())
+					wrote, err := agenttasks.ApplyTrustBundle(ctx, clientsetClient.DynamicClient(), tasksCA.CAPEM())
 					switch {
 					case err != nil:
 						logger.Warn("agent task trust bundle failed", "error", err)
