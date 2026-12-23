@@ -38,6 +38,7 @@ func TestTriggerAndCancelBuildCommands(t *testing.T) {
 						JobPath:    "team-a/job-1",
 						Parameters: map[string]string{"BRANCH": "main"},
 						Actor:      "alice",
+						Revision:   "0123456789abcdef0123456789abcdef01234567",
 					},
 				}
 			},
@@ -83,6 +84,15 @@ func TestTriggerAndCancelBuildCommands(t *testing.T) {
 				}
 				if r.Method != http.MethodPost {
 					t.Errorf("expected POST, got %s", r.Method)
+				}
+				var body struct {
+					Revision string `json:"revision"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Errorf("decode the request body: %v", err)
+				}
+				if tb := tt.build().TriggerBuild; tb != nil && body.Revision != tb.Revision {
+					t.Errorf("revision in body = %q, want %q", body.Revision, tb.Revision)
 				}
 				w.WriteHeader(http.StatusAccepted)
 			}))

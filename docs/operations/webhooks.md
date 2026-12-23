@@ -314,6 +314,28 @@ name the forge host. A tenant that holds only a `githubApp` credential refuses e
 A check re-run reaches the door only when the GitHub App that created the check sends it. See
 [Re-run a check](commit-status.md#re-run-a-check).
 
+### The commit that a re-run builds
+
+| Event | Commit |
+|---|---|
+| `check_run`, `check_suite` | The commit of the check or the suite |
+| `issue_comment` | The present head of the pull request. The event names no commit. |
+
+The commit applies to that one build. The build reads the `Jenkinsfile`, or the template marker,
+from that commit, and `checkout scm` checks it out. The next build of the job uses the head again.
+A pull request that builds its merge result merges that commit into the present target branch.
+A fork that the source does not trust still gets its `Jenkinsfile` from the target branch.
+
+The commit must be on the branch or on the pull request. A force push can remove it. The build
+then fails, its log names the commit, and it builds no other commit. A source that clones with a
+small depth fails in the same way for an older commit. To build the head, start a new run.
+
+A job outside a multibranch project or an organization folder ignores the commit. It builds what
+its definition names.
+
+A re-run is a new run of the job. In a tenant whose `concurrency` is `cancelInProgress`, a re-run
+of an older commit cancels a build of the head that still runs.
+
 This delivery sends a comment that matches the pattern `^/retest$`:
 
 ```bash

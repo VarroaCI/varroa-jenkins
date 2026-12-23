@@ -1099,6 +1099,7 @@ type TriggerBuildRequest struct {
 	Parameters map[string]string `json:"parameters,omitempty"`
 	Actor      string            `json:"actor,omitempty"`
 	Cause      string            `json:"cause,omitempty"`
+	Revision   string            `json:"revision,omitempty"`
 }
 
 // TriggerBuild schedules a build on the local Jenkins through the Varroa

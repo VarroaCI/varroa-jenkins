@@ -30,6 +30,7 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -143,13 +144,14 @@ public class VarroaRunTriggerAction implements RootAction {
 
     /**
      * Handles {@code POST /varroa-run/trigger}. Reads {@code runId}, {@code
-     * intentKey}, {@code jobPath}, {@code parameters}, and {@code actor},
-     * normalizes the actor through {@link VarroaUserCause#normalizeActor},
+     * intentKey}, {@code jobPath}, {@code parameters}, {@code actor}, {@code
+     * cause}, and {@code revision}, normalizes the actor through {@link VarroaUserCause#normalizeActor},
      * narrows the named item to a parameterized job, builds a {@link
      * ParametersAction} from its declared definitions, stamps a {@link
      * VarroaIntentAction} carrying the caller's identity, attaches a {@link
      * VarroaUserCause} for a non-empty actor, and schedules through {@link
-     * ParameterizedJobMixIn}.
+     * ParameterizedJobMixIn}. A non-empty {@code revision} pins the build of
+     * a branch job to that commit through {@link VarroaPinnedRevisionAction}.
      */
     public void doTrigger(StaplerRequest2 req, StaplerResponse2 rsp) {
         try {
@@ -179,6 +181,12 @@ public class VarroaRunTriggerAction implements RootAction {
             // The cause names the forge event that asked for the run. An
             // empty value keeps the default Varroa cause text.
             String cause = body.optString("cause", "");
+            // The commit this one build checks out. Empty builds the head.
+            String revision = body.optString("revision", "").toLowerCase(Locale.ROOT);
+            if (!revision.isEmpty() && !VarroaPinnedRevisionAction.isCommit(revision)) {
+                PlainTextRefusal.refuse(rsp, 400, "Bad Request: the revision is not a full commit SHA");
+                return;
+            }
             JSONObject parameters = body.optJSONObject("parameters");
 
             // Look the item up untyped first: Jenkins.getItemByFullName(path, Job.class)
@@ -199,7 +207,8 @@ public class VarroaRunTriggerAction implements RootAction {
             List<String> droppedParameters = new ArrayList<>();
             List<Action> actions = new ArrayList<>();
             actions.add(buildParametersAction(job, req, parameters, droppedParameters));
-            actions.add(stampedIntentAction(runId, intentKey, actor));
+            VarroaIntentAction intent = stampedIntentAction(runId, intentKey, actor);
+            actions.add(intent);
             if (!actor.isEmpty()) {
                 // The Varroa cause names the actor itself. A UserIdCause
                 // answers "anonymous" on a headless cell, which holds no
@@ -215,6 +224,19 @@ public class VarroaRunTriggerAction implements RootAction {
                 logRepeat("trigger", runId, existing);
                 writeAccepted(rsp, runId, droppedParameters);
                 return;
+            }
+
+            // A job outside a multibranch project has no branch source that
+            // can select a commit, so it builds as its definition says.
+            if (!revision.isEmpty() && VarroaPinnedRevisionAction.supports(job)) {
+                List<Action> pin = VarroaPinnedRevisionAction.actionsFor(job, revision);
+                if (pin.isEmpty()) {
+                    PlainTextRefusal.refuse(rsp, 409, "Conflict: the source of " + jobPath
+                            + " cannot build the commit " + revision);
+                    return;
+                }
+                actions.addAll(pin);
+                intent.setForgeRevision(revision);
             }
 
             Queue.Item item = ParameterizedJobMixIn.scheduleBuild2(job, 0, actions.toArray(new Action[0]));

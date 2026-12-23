@@ -504,7 +504,7 @@ public class VarroaClaimQueue {
                 homeCache.refresh();
                 if (pinnedToThisCell(item)) {
                     LOGGER.log(Level.WARNING,
-                            "VarroaClaimQueue: the home of job {0} is another slot; run {1} replays or restarts on this cell only; cancelled the queue item",
+                            "VarroaClaimQueue: the home of job {0} is another slot; run {1} replays, restarts, or builds a pinned commit on this cell only; cancelled the queue item",
                             new Object[] {job.getFullName(), action.getRunId()});
                     cancel(item);
                     return true;
@@ -559,9 +559,13 @@ public class VarroaClaimQueue {
     /**
      * True when the item must run on this cell or not at all. A replay or
      * a restart holds actions that a forward cannot carry, and a restart
-     * needs the source build on this cell.
+     * needs the source build on this cell. A forward carries no commit, so
+     * the home would build the head in place of the commit of a pin.
      */
     private static boolean pinnedToThisCell(Queue.Item item) {
+        if (item.getAction(VarroaPinnedRevisionAction.class) != null) {
+            return true;
+        }
         for (Cause cause : item.getCauses()) {
             if (cause instanceof VarroaReplayCause || cause instanceof VarroaRestartCause) {
                 return true;

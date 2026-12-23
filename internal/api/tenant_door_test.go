@@ -276,11 +276,12 @@ func TestTenantDoor_MemberTenantStatuses(t *testing.T) {
 func TestTenantDoor_MemberRerunEventsReachTheMember(t *testing.T) {
 	h := newMemberDoorHarness(t)
 	h.reader.prJobs["https://github.com/acme/app/pull/7"] = []string{"payments/app/PR-7"}
-	h.reader.revJobs["abc123"] = []string{"payments/app/main"}
+	const head = "0123456789abcdef0123456789abcdef01234567"
+	h.reader.revJobs[head] = []string{"payments/app/main"}
 	h.reader.jobHomes["member-b/payments/payments/app/main"] = jobHomeAnswer{namespace: "cells", cell: "cell-1"}
 	wakes := h.watch(t, "wake.member-b.>")
 
-	suite := []byte(`{"action":"rerequested","check_suite":{"head_sha":"abc123"},"sender":{"login":"alice"}}`)
+	suite := []byte(`{"action":"rerequested","check_suite":{"head_sha":"` + head + `"},"sender":{"login":"alice"}}`)
 	for _, ev := range []struct {
 		event string
 		body  []byte

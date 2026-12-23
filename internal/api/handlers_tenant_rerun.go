@@ -57,6 +57,7 @@ type ghCheckRun struct {
 	Action   string `json:"action"`
 	CheckRun struct {
 		ExternalID string `json:"external_id"`
+		HeadSHA    string `json:"head_sha"`
 	} `json:"check_run"`
 	Sender struct {
 		Login string `json:"login"`
@@ -154,10 +155,28 @@ func jobPathFromExternalID(externalID, tenant string) (string, bool) {
 	return job, true
 }
 
+// commitSHA matches the full commit SHA that a check event names.
+var commitSHA = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
+
+// eventRevision reads the head commit of a check event. An empty value
+// pins nothing. The bool is false for a value that is not a full commit
+// SHA, and the caller then starts no run.
+func eventRevision(headSHA string) (string, bool) {
+	if headSHA == "" {
+		return "", true
+	}
+	if !commitSHA.MatchString(headSHA) {
+		return "", false
+	}
+	return strings.ToLower(headSHA), true
+}
+
 // triggerDoorRun publishes one TRIGGER_BUILD for jobPath to the job's home
 // member, and wakes that member. The run carries the forge actor and the
-// cause text. It uses the same intent key shape as a manual run.
-func (s *Server) triggerDoorRun(ctx context.Context, ref TenantRef, jobPath, actor, cause string) error {
+// cause text. It uses the same intent key shape as a manual run. A
+// non-empty revision pins the build to that commit. It must come from an
+// event that passed the signature check of the door.
+func (s *Server) triggerDoorRun(ctx context.Context, ref TenantRef, jobPath, revision, actor, cause string) error {
 	id, err := uuid.NewV7()
 	if err != nil {
 		return fmt.Errorf("mint run id: %w", err)
@@ -172,6 +191,7 @@ func (s *Server) triggerDoorRun(ctx context.Context, ref TenantRef, jobPath, act
 			JobPath:   jobPath,
 			Actor:     actor,
 			Cause:     cause,
+			Revision:  revision,
 		},
 	}
 	target, serr := s.homeRef(ctx, ref, jobPath)
@@ -280,11 +300,12 @@ func (s *Server) rerunIssueComment(ctx context.Context, ref TenantRef, tenant st
 		return
 	}
 	cause := fmt.Sprintf("Started by a pull request comment of %s on %s#%d", login, p.Repository.FullName, p.Issue.Number)
-	s.startDoorRuns(ctx, ref, tenant, event, deliveryID, jobs, "github:"+login, cause)
+	s.startDoorRuns(ctx, ref, tenant, event, deliveryID, jobs, "", "github:"+login, cause)
 }
 
 // rerunCheckRun starts the job of a check re-run request. The job comes from
 // the check's external id, and the id must name a job under the tenant folder.
+// The run builds the commit of the check.
 func (s *Server) rerunCheckRun(ctx context.Context, ref TenantRef, tenant, deliveryID string, body []byte) {
 	const event = "check_run"
 	var p ghCheckRun
@@ -300,13 +321,19 @@ func (s *Server) rerunCheckRun(ctx context.Context, ref TenantRef, tenant, deliv
 		s.refuseRerun(tenant, event, deliveryID, "the external id names no job of this tenant")
 		return
 	}
+	revision, ok := eventRevision(p.CheckRun.HeadSHA)
+	if !ok {
+		s.refuseRerun(tenant, event, deliveryID, "the head commit is not a full commit SHA")
+		return
+	}
 	login := p.Sender.Login
 	cause := "Started by a GitHub check re-run request of " + login
-	s.startDoorRuns(ctx, ref, tenant, event, deliveryID, []string{jobPath}, "github:"+login, cause)
+	s.startDoorRuns(ctx, ref, tenant, event, deliveryID, []string{jobPath}, revision, "github:"+login, cause)
 }
 
 // rerunCheckSuite starts the change-request jobs of the suite's pull requests
-// and the branch jobs that hold the suite's head commit.
+// and the branch jobs that hold the suite's head commit. Each run builds that
+// commit.
 func (s *Server) rerunCheckSuite(ctx context.Context, ref TenantRef, tenant, deliveryID string, body []byte) {
 	const event = "check_suite"
 	var p ghCheckSuite
@@ -319,6 +346,11 @@ func (s *Server) rerunCheckSuite(ctx context.Context, ref TenantRef, tenant, del
 	}
 	if s.deps.RecordStore == nil {
 		s.refuseRerun(tenant, event, deliveryID, "the job lookup is not configured")
+		return
+	}
+	revision, ok := eventRevision(p.CheckSuite.HeadSHA)
+	if !ok {
+		s.refuseRerun(tenant, event, deliveryID, "the head commit is not a full commit SHA")
 		return
 	}
 	var jobs []string
@@ -340,8 +372,8 @@ func (s *Server) rerunCheckSuite(ctx context.Context, ref TenantRef, tenant, del
 		}
 		add(found)
 	}
-	if p.CheckSuite.HeadSHA != "" {
-		found, err := s.deps.RecordStore.RevisionJobs(ctx, ref.Cluster, tenant, p.CheckSuite.HeadSHA)
+	if revision != "" {
+		found, err := s.deps.RecordStore.RevisionJobs(ctx, ref.Cluster, tenant, revision)
 		if err != nil {
 			// The pull-request jobs above still run. Only the branch lookup is lost.
 			s.refuseRerun(tenant, event, deliveryID, "the branch job lookup failed")
@@ -351,12 +383,13 @@ func (s *Server) rerunCheckSuite(ctx context.Context, ref TenantRef, tenant, del
 	}
 	login := p.Sender.Login
 	cause := "Started by a GitHub check suite re-run request of " + login
-	s.startDoorRuns(ctx, ref, tenant, event, deliveryID, jobs, "github:"+login, cause)
+	s.startDoorRuns(ctx, ref, tenant, event, deliveryID, jobs, revision, "github:"+login, cause)
 }
 
-// startDoorRuns triggers each job, up to maxDoorRunsPerEvent. A job that
+// startDoorRuns triggers each job, up to maxDoorRunsPerEvent. A non-empty
+// revision pins each run to that commit. A job that
 // fails to trigger is logged and skipped, so the others still run.
-func (s *Server) startDoorRuns(ctx context.Context, ref TenantRef, tenant, event, deliveryID string, jobs []string, actor, cause string) {
+func (s *Server) startDoorRuns(ctx context.Context, ref TenantRef, tenant, event, deliveryID string, jobs []string, revision, actor, cause string) {
 	if len(jobs) == 0 {
 		s.refuseRerun(tenant, event, deliveryID, "no job matches the event")
 		return
@@ -368,7 +401,7 @@ func (s *Server) startDoorRuns(ctx context.Context, ref TenantRef, tenant, event
 		jobs = jobs[:maxDoorRunsPerEvent]
 	}
 	for _, job := range jobs {
-		if err := s.triggerDoorRun(ctx, ref, job, actor, cause); err != nil {
+		if err := s.triggerDoorRun(ctx, ref, job, revision, actor, cause); err != nil {
 			s.deps.Logger.Warn("tenant re-run trigger failed",
 				"tenant", tenant, "event", event, "delivery_id", deliveryID,
 				"job_path", job, "error", err)

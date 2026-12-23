@@ -34,7 +34,9 @@ to the GitHub App that created the check. Point that App at the tenant door:
 
 One App serves one tenant. A second tenant needs its own App.
 
-A re-run starts a build of the branch's current head. It does not rebuild the original commit.
+A re-run builds the commit of the check, also when the branch has a newer commit. The status and
+the check of the build go to that commit. See
+[The commit that a re-run builds](webhooks.md#the-commit-that-a-re-run-builds).
 A re-run keeps the fork trust decision of the branch source. **Re-run all checks** on a pull
 request from a fork starts no build. The tenant rules are in
 [Re-run from GitHub](webhooks.md#re-run-from-github).
