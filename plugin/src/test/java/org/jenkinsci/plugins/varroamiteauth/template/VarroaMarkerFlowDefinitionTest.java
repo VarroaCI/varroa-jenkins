@@ -4,6 +4,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.cloudbees.hudson.plugins.folder.Folder;
 import com.cloudbees.plugins.credentials.CredentialsScope;
@@ -11,12 +13,18 @@ import com.cloudbees.plugins.credentials.SystemCredentialsProvider;
 import com.cloudbees.plugins.credentials.impl.UsernamePasswordCredentialsImpl;
 
 import hudson.model.Result;
+import hudson.security.ACL;
+import hudson.security.ACLContext;
 
 import io.jenkins.plugins.casc.misc.ConfiguredWithCode;
 import io.jenkins.plugins.casc.misc.JenkinsConfiguredWithCodeRule;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
+import java.io.PrintWriter;
+import java.io.StringReader;
+import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -27,12 +35,17 @@ import jenkins.branch.BranchSource;
 
 import org.jenkinsci.plugins.varroamiteauth.ActivityEvent;
 import org.jenkinsci.plugins.varroamiteauth.ActivitySink;
+import org.jenkinsci.plugins.varroamiteauth.VarroaRunTriggerAction;
 import org.jenkinsci.plugins.workflow.multibranch.WorkflowMultiBranchProject;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
 import org.jenkinsci.plugins.workflow.job.WorkflowRun;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import org.kohsuke.stapler.StaplerRequest2;
+import org.kohsuke.stapler.StaplerResponse2;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
 /**
  * Tests for {@link VarroaMarkerFlowDefinition} (tasks 5.12-5.12e): the
@@ -258,6 +271,40 @@ public class VarroaMarkerFlowDefinitionTest {
         VarroaTemplateValuesAction action = run.getAction(VarroaTemplateValuesAction.class);
         assertNotNull(action);
         assertFalse(action.isRejected());
+    }
+
+    // ---- a build that a re-run request pins to one commit ----
+
+    @Test
+    @ConfiguredWithCode("pipeline-marker-flow-templates.yml")
+    public void aPinnedBuildReadsTheMarkerOfItsCommitThroughACheckout() throws Exception {
+        String old = "1".repeat(40);
+        String tip = "2".repeat(40);
+        TestScmSource source = new TestScmSource("src");
+        source.commit(old, VarroaMarkerFlowDefinition.MARKER_PATH, VALID_MARKER);
+        source.commit(tip, VarroaMarkerFlowDefinition.MARKER_PATH, OVERSIZED_MARKER);
+        source.setTip(tip);
+        WorkflowJob job = indexBranch(source);
+        j.waitUntilNoActivity();
+        int number = job.getNextBuildNumber();
+
+        StaplerRequest2 req = mock(StaplerRequest2.class);
+        when(req.getMethod()).thenReturn("POST");
+        when(req.getReader()).thenReturn(new BufferedReader(new StringReader("{\"runId\":\"run-pin\""
+                + ",\"intentKey\":\"manual:run-pin\",\"jobPath\":\"" + job.getFullName()
+                + "\",\"revision\":\"" + old + "\"}")));
+        StaplerResponse2 rsp = mock(StaplerResponse2.class);
+        when(rsp.getWriter()).thenReturn(new PrintWriter(new StringWriter()));
+        try (ACLContext ctx = ACL.as2(new UsernamePasswordAuthenticationToken(
+                "mite", "", List.of(new SimpleGrantedAuthority("ROLE:varroa:system-mite"))))) {
+            new VarroaRunTriggerAction().doTrigger(req, rsp);
+        }
+        j.waitUntilNoActivity();
+
+        WorkflowRun run = j.assertBuildStatusSuccess(job.getBuildByNumber(number));
+        assertEquals(old, run.getAction(VarroaTemplateValuesAction.class).getMarkerRevision());
+        assertEquals("go-service", run.getAction(VarroaTemplateValuesAction.class).getTemplateName());
+        assertTrue("a pinned commit is read through a checkout", source.wasCheckedOut());
     }
 
     // ---- oversized marker: the read is bounded before the whole file is

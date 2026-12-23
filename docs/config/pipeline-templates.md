@@ -201,7 +201,9 @@ from the branch tip. Varroa reuses the trust decision a multibranch project alre
 | Trust users with write permission | A writer's or an admin's pull request uses its own marker; anyone else's uses the target branch's marker |
 | Trust everyone | Every pull request uses its own marker |
 
-A run that a re-run request starts keeps the fork trust decision of its branch source.
+A run that a re-run request starts keeps the fork trust decision of its branch source. A
+[check re-run](../operations/webhooks.md#the-commit-that-a-re-run-builds) reads the marker of the
+commit of the check.
 
 A fork pull request that adds the very first marker still gets a job at indexing time, because
 indexing only tests that the tip carries a marker. Its first build fails, because the trusted

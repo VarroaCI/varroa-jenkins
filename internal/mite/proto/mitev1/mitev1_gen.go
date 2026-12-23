@@ -1465,6 +1465,7 @@ type TriggerBuildPayload struct {
 	Parameters map[string]string `json:"parameters,omitempty"`
 	Actor      string            `json:"actor,omitempty"`
 	Cause      string            `json:"cause,omitempty"`
+	Revision   string            `json:"revision,omitempty"`
 }
 
 type CommandType int32

@@ -1035,6 +1035,9 @@ message TriggerBuildPayload {
   // The short description of the run cause. Empty means the default
   // Varroa cause.
   string cause = 6;
+  // The commit this one build checks out: 40 hex characters. Empty means
+  // the present head of the job.
+  string revision = 7;
 }
 
 message ActingUser {

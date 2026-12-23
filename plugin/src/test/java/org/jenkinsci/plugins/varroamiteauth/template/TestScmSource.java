@@ -164,12 +164,17 @@ final class TestScmSource extends SCMSource {
         }
     }
 
-    static final class TestRevision extends SCMRevision {
+    /** Public, because the pin of a revision reads and builds a forge type reflectively. */
+    public static final class TestRevision extends SCMRevision {
         final String id;
 
-        TestRevision(SCMHead head, String id) {
+        public TestRevision(SCMHead head, String id) {
             super(head);
             this.id = id;
+        }
+
+        public String getHash() {
+            return id;
         }
 
         @Override

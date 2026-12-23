@@ -170,6 +170,9 @@ func TestTenantDoor_IssueCommentMatchingPatternTriggersPRJob(t *testing.T) {
 	if tb.JobPath != "payments/app/PR-7" {
 		t.Fatalf("job path = %q", tb.JobPath)
 	}
+	if tb.Revision != "" {
+		t.Fatalf("revision = %q, want none: a comment event names no commit", tb.Revision)
+	}
 	if tb.Actor != "github:alice" {
 		t.Fatalf("actor = %q, want github:alice", tb.Actor)
 	}
@@ -280,6 +283,55 @@ func TestTenantDoor_CheckRunRerequestedTriggersExternalIDJob(t *testing.T) {
 	}
 }
 
+// TestTenantDoor_CheckRunPinsTheCommitOfTheCheck asserts that the trigger
+// carries the head commit of the check, and that a value that is not a full
+// commit SHA starts no run.
+func TestTenantDoor_CheckRunPinsTheCommitOfTheCheck(t *testing.T) {
+	const head = "0123456789abcdef0123456789abcdef01234567"
+	for _, tt := range []struct {
+		name, headSHA, want string
+		runs                int
+	}{
+		{"full SHA", head, head, 1},
+		{"uppercase SHA", strings.ToUpper(head), head, 1},
+		{"no SHA", "", "", 1},
+		{"short SHA", "0123456", "", 0},
+		{"branch name", "refs/heads/main", "", 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newRerunHarness(t, nil)
+			h.post(t, "check_run", rerunJSON(t, map[string]any{
+				"action":    "rerequested",
+				"check_run": map[string]any{"external_id": "payments/app/main#42", "head_sha": tt.headSHA},
+				"sender":    map[string]any{"login": "bob"},
+			}))
+			calls := h.transp.calls()
+			if len(calls) != tt.runs {
+				t.Fatalf("trigger calls = %d, want %d", len(calls), tt.runs)
+			}
+			if tt.runs == 1 && calls[0].cmd.TriggerBuild.Revision != tt.want {
+				t.Fatalf("revision = %q, want %q", calls[0].cmd.TriggerBuild.Revision, tt.want)
+			}
+		})
+	}
+}
+
+// TestTenantDoor_CheckSuiteBadHeadRefused asserts that a suite whose head is
+// not a full commit SHA starts no run, also for its pull requests.
+func TestTenantDoor_CheckSuiteBadHeadRefused(t *testing.T) {
+	h := newRerunHarness(t, nil)
+	h.reader.prJobs["https://github.com/acme/app/pull/7"] = []string{"payments/app/PR-7"}
+	h.post(t, "check_suite", rerunJSON(t, map[string]any{
+		"action":      "rerequested",
+		"check_suite": map[string]any{"head_sha": "main", "pull_requests": []map[string]any{{"number": 7}}},
+		"repository":  map[string]any{"full_name": "acme/app", "html_url": "https://github.com/acme/app"},
+		"sender":      map[string]any{"login": "erin"},
+	}))
+	if n := len(h.transp.calls()); n != 0 {
+		t.Fatalf("trigger calls = %d, want 0", n)
+	}
+}
+
 func TestTenantDoor_CheckRunOtherTenantExternalIDRefused(t *testing.T) {
 	h := newRerunHarness(t, nil)
 	h.post(t, "check_run", checkRunBody(t, "rerequested", "billing/app/main#42"))
@@ -328,6 +380,9 @@ func TestTenantDoor_CheckSuiteRerequestedTriggersPRAndBranchJobs(t *testing.T) {
 		got[c.cmd.TriggerBuild.JobPath] = true
 		if c.cmd.TriggerBuild.Actor != "github:erin" {
 			t.Fatalf("actor = %q, want github:erin", c.cmd.TriggerBuild.Actor)
+		}
+		if c.cmd.TriggerBuild.Revision != head {
+			t.Fatalf("revision = %q, want the head commit of the suite", c.cmd.TriggerBuild.Revision)
 		}
 	}
 	if !got["payments/app/PR-7"] || !got["payments/app/main"] {

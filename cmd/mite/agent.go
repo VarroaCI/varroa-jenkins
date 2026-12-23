@@ -1963,6 +1963,7 @@ func (a *Agent) runCommand(_ context.Context, w commandWork) {
 				Parameters: payload.Parameters,
 				Actor:      payload.Actor,
 				Cause:      payload.Cause,
+				Revision:   payload.Revision,
 			})
 			httpStatus = triggerStatus
 			if triggerErr != nil {

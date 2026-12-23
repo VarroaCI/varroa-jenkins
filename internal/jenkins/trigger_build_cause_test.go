@@ -9,9 +9,10 @@ import (
 	"testing"
 )
 
-// TestTriggerBuildBodyCarriesCause asserts that the trigger body names the run
-// cause, so the plugin can set the description of the build cause.
-func TestTriggerBuildBodyCarriesCause(t *testing.T) {
+// TestTriggerBuildBodyCarriesCauseAndRevision asserts that the trigger body
+// names the run cause and the pinned commit, so the plugin can set the
+// description of the build cause and check out that commit.
+func TestTriggerBuildBodyCarriesCauseAndRevision(t *testing.T) {
 	var body map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/crumbIssuer/api/json" {
@@ -31,10 +32,14 @@ func TestTriggerBuildBodyCarriesCause(t *testing.T) {
 		JobPath:   "team/job",
 		Actor:     "github:alice",
 		Cause:     "Started by a pull request comment of alice",
+		Revision:  "0123456789abcdef0123456789abcdef01234567",
 	}); err != nil {
 		t.Logf("trigger returned %v; the body is checked below", err)
 	}
 	if got := body["cause"]; got != "Started by a pull request comment of alice" {
 		t.Fatalf("cause in body = %v", got)
+	}
+	if got := body["revision"]; got != "0123456789abcdef0123456789abcdef01234567" {
+		t.Fatalf("revision in body = %v", got)
 	}
 }

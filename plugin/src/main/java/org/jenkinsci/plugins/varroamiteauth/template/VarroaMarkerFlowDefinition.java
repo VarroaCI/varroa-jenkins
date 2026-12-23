@@ -33,6 +33,7 @@ import jenkins.scm.api.SCMSource;
 
 import org.jenkinsci.plugins.varroamiteauth.ActivityEvent;
 import org.jenkinsci.plugins.varroamiteauth.ActivitySink;
+import org.jenkinsci.plugins.varroamiteauth.VarroaPinnedRevisionAction;
 import org.jenkinsci.plugins.varroamiteauth.VarroaUserCause;
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
 import org.jenkinsci.plugins.workflow.cps.CpsScmFlowDefinition;
@@ -78,11 +79,14 @@ public class VarroaMarkerFlowDefinition extends FlowDefinition {
         String markerRevision = "";
         try {
             SourceInfo info = resolveSourceInfo(run);
-            SCMRevision tip = fetchTip(info);
+            SCMRevision head = fetchTip(info);
+            SCMRevision tip = VarroaPinnedRevisionAction.select(run, info.source, head, listener);
             SCMRevision trusted = resolveTrustedRevision(info, tip, listener);
             markerRevision = trusted.toString();
 
-            byte[] markerBytes = readMarkerOrFail(info, trusted, run, listener);
+            // A forge file API can answer a commit that the source does not
+            // reach. A pinned commit is therefore read through a checkout.
+            byte[] markerBytes = readMarkerOrFail(info, trusted, run, listener, tip.equals(head));
             warnIfTipDiffers(info, tip, trusted, markerBytes, run, listener);
 
             VarroaMarkerValidator.Marker marker;
@@ -113,7 +117,7 @@ public class VarroaMarkerFlowDefinition extends FlowDefinition {
             run.addAction(VarroaTemplateValuesAction.resolved(
                     entry.getName(), entry.getVersion(), MARKER_PATH, markerRevision, result.getDefaulted()));
 
-            return buildExecution(store, entry, owner, listener, actions);
+            return buildExecution(store, entry, owner, listener, VarroaPinnedRevisionAction.without(actions));
         } catch (Exception e) {
             String message = e.getMessage() != null ? e.getMessage() : e.toString();
             if (e instanceof AbortException) {
@@ -189,13 +193,14 @@ public class VarroaMarkerFlowDefinition extends FlowDefinition {
         }
     }
 
-    private static byte[] readMarkerOrFail(SourceInfo info, SCMRevision trusted, Run<?, ?> run, TaskListener listener)
-            throws AbortException {
-        MarkerRead read = readMarker(info, trusted, run, listener);
+    private static byte[] readMarkerOrFail(SourceInfo info, SCMRevision trusted, Run<?, ?> run, TaskListener listener,
+            boolean lightweight) throws AbortException {
+        MarkerRead read = lightweight ? readMarker(info, trusted, run, listener)
+                : readMarkerFromCheckout(info, trusted, run, listener, null);
         if (read.error != null) {
-            throw new AbortException(
-                    "Varroa pipeline template: could not read \"" + MARKER_PATH + "\" from " + info.source + ": "
-                            + read.error);
+            String message = "Varroa pipeline template: could not read \"" + MARKER_PATH + "\" from " + info.source
+                    + ": " + read.error;
+            throw new AbortException(lightweight ? message : VarroaPinnedRevisionAction.failureOf(run, message));
         }
         if (read.content == null) {
             throw new AbortException("Varroa pipeline template: the trusted revision " + trusted
@@ -282,6 +287,11 @@ public class VarroaMarkerFlowDefinition extends FlowDefinition {
         } catch (IOException | InterruptedException e) {
             lightweightError = e.getMessage();
         }
+        return readMarkerFromCheckout(info, revision, run, listener, lightweightError);
+    }
+
+    private static MarkerRead readMarkerFromCheckout(SourceInfo info, SCMRevision revision, Run<?, ?> run,
+            TaskListener listener, String lightweightError) {
         try {
             byte[] content = readMarkerViaCheckout(info, revision, run, listener);
             return content != null ? MarkerRead.found(content) : MarkerRead.notFound();
