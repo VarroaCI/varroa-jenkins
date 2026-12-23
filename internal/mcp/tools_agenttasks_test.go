@@ -311,11 +311,18 @@ func TestListAgentTaskRunsTool(t *testing.T) {
 	at := time.Unix(1700000000, 0)
 	old := addToolRun(t, deps, agent.StateRunning, at)
 	newest := addToolRun(t, deps, agent.StateRunning, at.Add(time.Minute))
+	// The task image writes the usage report, so the tool leaves it out.
+	if err := deps.Assistant.Store.SetTaskContext(context.Background(), uuid.MustParse(old), []string{agent.CtxReport, agent.ReportUsage}, "image text"); err != nil {
+		t.Fatal(err)
+	}
 	page := func(args map[string]any) (ids []string, cursor string) {
 		t.Helper()
 		tr := callPipelineTool(t, deps, "list_agent_task_runs", args)
 		if tr.IsError {
 			t.Fatalf("list_agent_task_runs: %s", toolText(tr))
+		}
+		if strings.Contains(toolText(tr)+string(tr.StructuredContent), "image text") {
+			t.Error("the answer holds the usage report of the image")
 		}
 		var got struct {
 			Items      []api.AgentTaskRunView

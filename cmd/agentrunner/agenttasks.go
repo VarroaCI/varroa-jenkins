@@ -23,6 +23,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/startreq"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/starts"
 	taskstatus "github.com/varroaci/varroa-jenkins/internal/agenttask/status"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/supervisor"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/tokenreply"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/validate"
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
@@ -42,12 +43,15 @@ type agentTasks struct {
 	creator  *starts.Creator
 	// tokens answers the token requests of the operator on each replica.
 	tokens *tokenreply.Responder
+	// supervisor owns the runs of the tasks. It runs on each replica.
+	supervisor *supervisor.Supervisor
 }
 
-// startAgentTasks starts the task cache and builds the start check and the token
-// responder. key signs the session token of a run. The function starts
-// nothing when the feature signal is off.
-func startAgentTasks(ctx context.Context, dyn dynamic.Interface, pg *agentstore.Postgres, conn *bus.Conn, tenants *tenantstore.Store, ready *sandboxrelay.Ready, key []byte, cluster string, logger *slog.Logger) (agentTasks, error) {
+// startAgentTasks starts the task cache and builds the start check, the token
+// responder, and the supervisor. key signs the session token of a run, and owner
+// names this replica in a run lease. The function starts nothing when the feature
+// signal is off.
+func startAgentTasks(ctx context.Context, dyn dynamic.Interface, pg *agentstore.Postgres, conn *bus.Conn, tenants *tenantstore.Store, ready *sandboxrelay.Ready, key []byte, owner, cluster string, logger *slog.Logger) (agentTasks, error) {
 	if os.Getenv("VARROA_AGENT_TASKS") != "1" {
 		return agentTasks{}, nil
 	}
@@ -77,26 +81,42 @@ func startAgentTasks(ctx context.Context, dyn dynamic.Interface, pg *agentstore.
 		Now:     time.Now,
 		Logger:  logger,
 	}
+	publish := func(subject string, data []byte) error { return conn.Publish(subject, data) }
 	creator := &starts.Creator{
 		PG:    pg,
 		Cache: tasks,
 		Settings: func(ctx context.Context, tx pgx.Tx) (agent.Settings, error) {
 			return pg.GetSettingsTx(ctx, tx, agent.ScopeGlobal)
 		},
-		// The runner has no run engine. A running row would keep its state and hold
-		// a slot of the concurrency limit, also with a sandbox that is ready.
-		SandboxReady: func(context.Context, string) (bool, string) { return false, "NoRunEngine" },
-		Validate:     options,
-		Cluster:      cluster,
-		Now:          time.Now,
-		Publish:      func(subject string, data []byte) error { return conn.Publish(subject, data) },
-		Logger:       logger,
+		// The status ticker reads the same Ready, so the two share one cache.
+		SandboxReady: func(ctx context.Context, tenant string) (bool, string) {
+			ok, reason, _ := ready.Status(ctx, tenant)
+			return ok, reason
+		},
+		Validate: options,
+		Cluster:  cluster,
+		Now:      time.Now,
+		Publish:  publish,
+		Logger:   logger,
 	}
+	runs := agentstore.WithNotify(agentstore.WithTimeout(pg, agentstore.DefaultCallTimeout), publish, logger)
 	return agentTasks{
 		elected:  []func(context.Context){ticker.Run, fires.Run},
 		platform: &triggers.TaskStarter{Cache: tasks, Creator: creator, RunID: tenants.RunID},
 		creator:  creator,
 		tokens:   &tokenreply.Responder{Sessions: pg, Cache: tasks, Key: key, Now: time.Now, Logger: logger},
+		supervisor: &supervisor.Supervisor{
+			Store: runs,
+			Relay: ready.Relay,
+			Cache: tasks,
+			Settings: func(ctx context.Context) (agent.Settings, error) {
+				return runs.GetSettings(ctx, agent.ScopeGlobal)
+			},
+			Owner:   owner,
+			Cluster: cluster,
+			Now:     time.Now,
+			Logger:  logger,
+		},
 	}, nil
 }
 

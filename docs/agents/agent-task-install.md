@@ -1,6 +1,6 @@
 # Install the agent task sandbox
 
-This feature is in development. A release before the run engine starts no run.
+This feature is in development. A release without the task shim image completes no run.
 
 A run of an [agent task](agent-tasks.md) needs a sandbox. Varroa starts each
 sandbox on [Agent Substrate](https://github.com/agent-substrate/substrate). The

@@ -41,4 +41,26 @@ func init() {
 		contractCase{Name: "putAgentTaskUnattended-401", Method: "PUT", Path: "/api/v1/agents/tasks/test-ns/review/unattended", Body: grantBody,
 			WantStatus: http.StatusUnauthorized},
 	)
+
+	// The contract server has no session token of a run, so each report route
+	// refuses the user.
+	const run = "/api/v1/task-runs/0198f000-0000-7000-8000-000000000001/"
+	for _, r := range []struct {
+		name, method, path string
+		body               any
+	}{
+		{"getTaskFile", "GET", "task", nil},
+		{"postTaskOutput", "POST", "output", map[string]any{"seq": 1, "stream": "stdout", "text": "x"}},
+		{"postTaskHeartbeat", "POST", "heartbeat", nil},
+		{"putTaskResult", "PUT", "result", map[string]any{"summary": "x"}},
+		{"putTaskUsage", "PUT", "usage", map[string]any{"tokens": 1}},
+		{"postTaskExit", "POST", "exit", map[string]any{"code": 0}},
+	} {
+		registerContractCases(
+			contractCase{Name: r.name + "-403", Method: r.method, Path: run + r.path, Body: r.body,
+				Claims: adminClaims, WantStatus: http.StatusForbidden},
+			contractCase{Name: r.name + "-401", Method: r.method, Path: run + r.path, Body: r.body,
+				WantStatus: http.StatusUnauthorized},
+		)
+	}
 }

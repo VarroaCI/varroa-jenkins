@@ -285,6 +285,13 @@ var routeManifest = []route{
 	{Method: "PUT", Path: "/api/v1/agents/tasks/{namespace}/{name}/unattended"},
 	{Method: "POST", Path: "/api/v1/pipelines/{tenant}/tasks/{task}/run"},
 	{Method: "POST", Path: "/api/v1/pipelines/{tenant}/tasks/{task}/runs/{run}/cancel"},
+	// Report routes of a run (api/openapi/paths/taskruns.yaml).
+	{Method: "GET", Path: "/api/v1/task-runs/{run}/task"},
+	{Method: "POST", Path: "/api/v1/task-runs/{run}/output"},
+	{Method: "POST", Path: "/api/v1/task-runs/{run}/heartbeat"},
+	{Method: "PUT", Path: "/api/v1/task-runs/{run}/result"},
+	{Method: "PUT", Path: "/api/v1/task-runs/{run}/usage"},
+	{Method: "POST", Path: "/api/v1/task-runs/{run}/exit"},
 	{Method: "GET", Path: "/api/v1/cells/usage"},
 	{Method: "GET", Path: "/api/v1/cells/{namespace}/{name}/usage"},
 	{Method: "GET", Path: "/api/v1/cells/{namespace}/{name}/grants"},

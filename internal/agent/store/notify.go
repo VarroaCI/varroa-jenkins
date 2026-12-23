@@ -135,16 +135,16 @@ func (n notifyingStore) ExpireDue(ctx context.Context) ([]SweptSession, error) {
 }
 
 // SweepLeases publishes one notice for each session that it ends.
-func (n notifyingStore) SweepLeases(ctx context.Context) ([]SweptSession, error) {
-	out, err := n.Store.SweepLeases(ctx)
+func (n notifyingStore) SweepLeases(ctx context.Context, skip []agent.SessionKind) ([]SweptSession, error) {
+	out, err := n.Store.SweepLeases(ctx, skip)
 	n.notifySwept(ctx, out)
 	return out, err
 }
 
 // Sweep calls sweepBoth on the wrapper, not on the inner store. The wrapper's
 // ExpireDue and SweepLeases then publish the notices.
-func (n notifyingStore) Sweep(ctx context.Context) (expired, lost []SweptSession, err error) {
-	return sweepBoth(ctx, n)
+func (n notifyingStore) Sweep(ctx context.Context, skip []agent.SessionKind) (expired, lost []SweptSession, err error) {
+	return sweepBoth(ctx, n, skip)
 }
 
 func (n notifyingStore) notifySwept(ctx context.Context, ss []SweptSession) {
@@ -159,4 +159,28 @@ func (n notifyingStore) ResolveApproval(ctx context.Context, id uuid.UUID, r Res
 		n.notify(ctx, res.Session.ID, 0)
 	}
 	return res, err
+}
+
+func (n notifyingStore) AppendOutput(ctx context.Context, id uuid.UUID, seq int64, stream, text string, limit OutputLimit) (written, cut bool, err error) {
+	written, cut, err = n.Store.AppendOutput(ctx, id, seq, stream, text, limit)
+	if err == nil && written {
+		n.notify(ctx, id, 0)
+	}
+	return written, cut, err
+}
+
+func (n notifyingStore) MarkOnce(ctx context.Context, id uuid.UUID, key string, events ...agent.EventInput) (bool, error) {
+	first, err := n.Store.MarkOnce(ctx, id, key, events...)
+	if err == nil && first && len(events) > 0 {
+		n.notify(ctx, id, 0)
+	}
+	return first, err
+}
+
+func (n notifyingStore) MarkTaskStarted(ctx context.Context, id uuid.UUID, owner, baseCommit string) (marked, ended bool, err error) {
+	marked, ended, err = n.Store.MarkTaskStarted(ctx, id, owner, baseCommit)
+	if err == nil && marked {
+		n.notify(ctx, id, 0)
+	}
+	return marked, ended, err
 }

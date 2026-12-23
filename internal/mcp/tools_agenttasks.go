@@ -167,6 +167,11 @@ func registerAgentTaskRunTools(mcpServer *server.MCPServer, deps *api.Dependenci
 		if serr != nil {
 			return mcp.NewToolResultError(serr.Error()), nil
 		}
+		// The task image writes the usage report, up to 16 KiB for each run. It is
+		// no part of the summary that a model reads.
+		for i := range page.Items {
+			page.Items[i].Usage = nil
+		}
 		return resultJSON(map[string]any{"items": page.Items, "count": len(page.Items), "nextCursor": page.NextCursor})
 	})
 

@@ -34,20 +34,20 @@ func TestStartAgentTasksFollowsTheSignal(t *testing.T) {
 	defer cancel()
 	// The loops do not run here, so no store and no connection is used.
 	start := func(dyn dynamic.Interface) (agentTasks, error) {
-		return startAgentTasks(ctx, dyn, nil, nil, nil, &sandboxrelay.Ready{Relay: &sandboxrelay.Relay{}}, []byte("key"), "core", slog.Default())
+		return startAgentTasks(ctx, dyn, nil, nil, nil, &sandboxrelay.Ready{Relay: &sandboxrelay.Relay{}}, []byte("key"), "pod-a", "core", slog.Default())
 	}
 	dyn := fakeTaskClient()
 	t.Setenv("VARROA_AGENT_TASKS", "")
 	tasks, err := start(dyn)
-	if err != nil || len(tasks.elected) != 0 || tasks.platform != nil || tasks.creator != nil || tasks.tokens != nil || len(dyn.Actions()) != 0 {
+	if err != nil || len(tasks.elected) != 0 || tasks.platform != nil || tasks.creator != nil || tasks.tokens != nil || tasks.supervisor != nil || len(dyn.Actions()) != 0 {
 		t.Errorf("signal off: tasks = %+v, API calls = %d, error = %v", tasks, len(dyn.Actions()), err)
 	}
 
 	t.Setenv("VARROA_AGENT_TASKS", "1")
-	if tasks, err = start(dyn); err != nil || len(tasks.elected) != 2 || tasks.platform == nil || tasks.creator == nil || tasks.tokens == nil {
-		t.Errorf("signal on: tasks = %+v, error = %v; want the status loop, the cron loop, and the token responder", tasks, err)
-	} else if ready, _ := tasks.creator.SandboxReady(ctx, "tenant-a"); ready {
-		t.Error("the start check accepts a run that no engine can run")
+	if tasks, err = start(dyn); err != nil || len(tasks.elected) != 2 || tasks.platform == nil || tasks.creator == nil || tasks.tokens == nil || tasks.supervisor == nil {
+		t.Errorf("signal on: tasks = %+v, error = %v; want the status loop, the cron loop, the token responder, and the supervisor", tasks, err)
+	} else if ready, reason := tasks.creator.SandboxReady(ctx, "tenant-a"); ready || reason != "SubstrateUnreachable" {
+		t.Errorf("the start check with no operator = %t %s, want SubstrateUnreachable", ready, reason)
 	}
 	for _, name := range []string{taskaccept.EnvMaxPerTenant, validate.EnvMaxTimeout} {
 		t.Run(name, func(t *testing.T) {

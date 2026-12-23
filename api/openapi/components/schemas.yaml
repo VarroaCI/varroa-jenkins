@@ -8702,6 +8702,55 @@ AgentTaskRun:
     startedAt: {type: string, format: date-time}
     reportedAt: {type: string, format: date-time, nullable: true, description: The time of the last report of the sandbox.}
     endedAt: {type: string, format: date-time, nullable: true}
+    usage:
+      description: The usage report of the task image, as the image wrote it. Varroa does not check it. Absent without a report.
+
+TaskFile:
+  type: object
+  description: The task file of a run. It holds no credential.
+  required: [goal, model, trigger, inputs, limits, probe, workspace, pullRequest, reachEnv]
+  properties:
+    goal: {type: string}
+    model: {type: string}
+    trigger:
+      type: object
+      required: [type]
+      properties:
+        type: {type: string}
+    inputs:
+      type: object
+      additionalProperties: true
+    limits:
+      type: object
+      description: The effective limits of the run.
+      additionalProperties: true
+    probe: {type: boolean}
+    workspace:
+      type: object
+      nullable: true
+      required: [repository, fetchRef]
+      properties:
+        repository: {type: string}
+        fetchRef: {type: string, description: The ref to fetch. It is empty when the base commit is enough.}
+    pullRequest: {type: boolean, description: True when Varroa can open a pull request from the commits of the run.}
+    reachEnv:
+      type: array
+      description: The names of the variables that get a placeholder value.
+      items: {type: string}
+
+TaskOutput:
+  type: object
+  required: [seq, stream, text]
+  properties:
+    seq: {type: integer, format: int64, minimum: 1, maximum: 9007199254740992, description: The number of the chunk. It rises by one for each chunk of a run.}
+    stream: {type: string, enum: [stdout, stderr]}
+    text: {type: string, minLength: 1}
+
+TaskExit:
+  type: object
+  required: [code]
+  properties:
+    code: {type: integer, minimum: 0, maximum: 255}
 
 AgentTaskRunList:
   type: object

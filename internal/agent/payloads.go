@@ -87,6 +87,27 @@ type DonePayload struct {
 	UsageEstimated bool         `json:"usage_estimated"`
 }
 
+// PhaseStarted is the phase of the task_status event of a started sandbox.
+const PhaseStarted = "started"
+
+// TaskStatusPayload is the payload of a task_status event.
+type TaskStatusPayload struct {
+	Phase string `json:"phase"`
+}
+
+// OutputPayload is the payload of an output event. Chunk is the sequence number
+// that the sandbox gave the chunk.
+type OutputPayload struct {
+	Chunk  int64  `json:"chunk"`
+	Stream string `json:"stream"`
+	Text   string `json:"text"`
+}
+
+// ResultPayload is the payload of a result event.
+type ResultPayload struct {
+	Result any `json:"result"`
+}
+
 // NewEvent marshals a payload into an event of the given type.
 func NewEvent(t EventType, payload any) (EventInput, error) {
 	raw, err := json.Marshal(payload)

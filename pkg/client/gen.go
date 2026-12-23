@@ -2798,6 +2798,24 @@ func (e ComponentsSchemasRunnerSpecLauncher) Valid() bool {
 	}
 }
 
+// Defines values for ComponentsSchemasTaskOutputStream.
+const (
+	Stderr ComponentsSchemasTaskOutputStream = "stderr"
+	Stdout ComponentsSchemasTaskOutputStream = "stdout"
+)
+
+// Valid indicates whether the value is a known member of the ComponentsSchemasTaskOutputStream enum.
+func (e ComponentsSchemasTaskOutputStream) Valid() bool {
+	switch e {
+	case Stderr:
+		return true
+	case Stdout:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ComponentsSchemasTenantAgentErrorCode.
 const (
 	ComponentsSchemasTenantAgentErrorCodeDisabled           ComponentsSchemasTenantAgentErrorCode = "disabled"
@@ -6410,6 +6428,9 @@ type ComponentsSchemasAgentTaskRun struct {
 	StartedAt  time.Time                          `json:"startedAt"`
 	State      ComponentsSchemasAgentTaskRunState `json:"state"`
 	Trigger    string                             `json:"trigger"`
+
+	// Usage The usage report of the task image, as the image wrote it. Varroa does not check it. Absent without a report.
+	Usage any `json:"usage,omitempty"`
 }
 
 // ComponentsSchemasAgentTaskRunState defines model for ComponentsSchemasAgentTaskRun.State.
@@ -8753,6 +8774,47 @@ type ComponentsSchemasScopedCapabilities struct {
 	Tenants *[]ComponentsSchemasTenantScope `json:"tenants"`
 }
 
+// ComponentsSchemasTaskExit defines model for components_schemas_TaskExit.
+type ComponentsSchemasTaskExit struct {
+	Code int `json:"code"`
+}
+
+// ComponentsSchemasTaskFile The task file of a run. It holds no credential.
+type ComponentsSchemasTaskFile struct {
+	Goal   string         `json:"goal"`
+	Inputs map[string]any `json:"inputs"`
+
+	// Limits The effective limits of the run.
+	Limits map[string]any `json:"limits"`
+	Model  string         `json:"model"`
+	Probe  bool           `json:"probe"`
+
+	// PullRequest True when Varroa can open a pull request from the commits of the run.
+	PullRequest bool `json:"pullRequest"`
+
+	// ReachEnv The names of the variables that get a placeholder value.
+	ReachEnv []string `json:"reachEnv"`
+	Trigger  struct {
+		Type string `json:"type"`
+	} `json:"trigger"`
+	Workspace *struct {
+		// FetchRef The ref to fetch. It is empty when the base commit is enough.
+		FetchRef   string `json:"fetchRef"`
+		Repository string `json:"repository"`
+	} `json:"workspace"`
+}
+
+// ComponentsSchemasTaskOutput defines model for components_schemas_TaskOutput.
+type ComponentsSchemasTaskOutput struct {
+	// Seq The number of the chunk. It rises by one for each chunk of a run.
+	Seq    int64                             `json:"seq"`
+	Stream ComponentsSchemasTaskOutputStream `json:"stream"`
+	Text   string                            `json:"text"`
+}
+
+// ComponentsSchemasTaskOutputStream defines model for ComponentsSchemasTaskOutput.Stream.
+type ComponentsSchemasTaskOutputStream string
+
 // ComponentsSchemasTemplateCatalogCondition Status condition for catalog/composedbundle resources.
 type ComponentsSchemasTemplateCatalogCondition struct {
 	LastTransitionTime *string `json:"lastTransitionTime,omitempty"`
@@ -10064,6 +10126,12 @@ type CreateStreamTicketJSONBody struct {
 	Scope string `json:"scope"`
 }
 
+// PutTaskResultJSONBody defines body for PutTaskResult for application/json ContentType.
+type PutTaskResultJSONBody = any
+
+// PutTaskUsageJSONBody defines body for PutTaskUsage for application/json ContentType.
+type PutTaskUsageJSONBody = any
+
 // GetUpdateCenterPluginsParams defines parameters for GetUpdateCenterPlugins.
 type GetUpdateCenterPluginsParams struct {
 	// Q Optional case-insensitive substring filter on plugin name.
@@ -10293,6 +10361,18 @@ type RestartRunJSONRequestBody = ComponentsSchemasRestartRunRequest
 
 // CreateStreamTicketJSONRequestBody defines body for CreateStreamTicket for application/json ContentType.
 type CreateStreamTicketJSONRequestBody CreateStreamTicketJSONBody
+
+// PostTaskExitJSONRequestBody defines body for PostTaskExit for application/json ContentType.
+type PostTaskExitJSONRequestBody = ComponentsSchemasTaskExit
+
+// PostTaskOutputJSONRequestBody defines body for PostTaskOutput for application/json ContentType.
+type PostTaskOutputJSONRequestBody = ComponentsSchemasTaskOutput
+
+// PutTaskResultJSONRequestBody defines body for PutTaskResult for application/json ContentType.
+type PutTaskResultJSONRequestBody = PutTaskResultJSONBody
+
+// PutTaskUsageJSONRequestBody defines body for PutTaskUsage for application/json ContentType.
+type PutTaskUsageJSONRequestBody = PutTaskUsageJSONBody
 
 // CreateTenantJSONRequestBody defines body for CreateTenant for application/json ContentType.
 type CreateTenantJSONRequestBody = TenantRequest
@@ -12932,6 +13012,92 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /api/v1/stream/ticket (the `CreateStreamTicket` operationId).
 	CreateStreamTicket(ctx context.Context, body CreateStreamTicketJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PostTaskExitWithBody Records the exit code of the command of a run.
+	//
+	// Answers 409 for a second exit code, or when the run is not running. Answers 404 when the feature agentTasks is off.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /api/v1/task-runs/{run}/exit (the `PostTaskExit` operationId).
+	PostTaskExitWithBody(ctx context.Context, run ComponentsParametersRun, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PostTaskExit Records the exit code of the command of a run.
+	//
+	// Answers 409 for a second exit code, or when the run is not running. Answers 404 when the feature agentTasks is off.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /api/v1/task-runs/{run}/exit (the `PostTaskExit` operationId).
+	PostTaskExit(ctx context.Context, run ComponentsParametersRun, body PostTaskExitJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PostTaskHeartbeat Records that the sandbox of a run is alive.
+	//
+	// Answers 409 when the run is not running. Answers 404 when the feature agentTasks is off.
+	//
+	// Corresponds with POST /api/v1/task-runs/{run}/heartbeat (the `PostTaskHeartbeat` operationId).
+	PostTaskHeartbeat(ctx context.Context, run ComponentsParametersRun, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PostTaskOutputWithBody Stores one output chunk of a run.
+	//
+	// The body is at most 64 KiB. A repeated seq writes nothing. After 8 MiB of text or 65536 chunks, one event says that the transcript is cut, and each later chunk writes nothing. Answers 409 when the run is not running. Answers 404 when the feature agentTasks is off.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /api/v1/task-runs/{run}/output (the `PostTaskOutput` operationId).
+	PostTaskOutputWithBody(ctx context.Context, run ComponentsParametersRun, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PostTaskOutput Stores one output chunk of a run.
+	//
+	// The body is at most 64 KiB. A repeated seq writes nothing. After 8 MiB of text or 65536 chunks, one event says that the transcript is cut, and each later chunk writes nothing. Answers 409 when the run is not running. Answers 404 when the feature agentTasks is off.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /api/v1/task-runs/{run}/output (the `PostTaskOutput` operationId).
+	PostTaskOutput(ctx context.Context, run ComponentsParametersRun, body PostTaskOutputJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutTaskResultWithBody Stores the result file of a run.
+	//
+	// The body is at most 64 KiB. Answers 409 for a second result, or when the run is not running. Answers 404 when the feature agentTasks is off.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /api/v1/task-runs/{run}/result (the `PutTaskResult` operationId).
+	PutTaskResultWithBody(ctx context.Context, run ComponentsParametersRun, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutTaskResult Stores the result file of a run.
+	//
+	// The body is at most 64 KiB. Answers 409 for a second result, or when the run is not running. Answers 404 when the feature agentTasks is off.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /api/v1/task-runs/{run}/result (the `PutTaskResult` operationId).
+	PutTaskResult(ctx context.Context, run ComponentsParametersRun, body PutTaskResultJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetTaskFile Returns the task file of a run.
+	//
+	// Answers the goal, the inputs, and the limits from the snapshot of the run. Answers 409 when the run is not running. Answers 404 when the feature agentTasks is off.
+	//
+	// Corresponds with GET /api/v1/task-runs/{run}/task (the `GetTaskFile` operationId).
+	GetTaskFile(ctx context.Context, run ComponentsParametersRun, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutTaskUsageWithBody Stores the usage file of a run.
+	//
+	// The body is at most 16 KiB. Varroa does not check it, and no budget reads it. Answers 409 for a second usage file, or when the run is not running. Answers 404 when the feature agentTasks is off.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /api/v1/task-runs/{run}/usage (the `PutTaskUsage` operationId).
+	PutTaskUsageWithBody(ctx context.Context, run ComponentsParametersRun, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutTaskUsage Stores the usage file of a run.
+	//
+	// The body is at most 16 KiB. Varroa does not check it, and no budget reads it. Answers 409 for a second usage file, or when the run is not running. Answers 404 when the feature agentTasks is off.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /api/v1/task-runs/{run}/usage (the `PutTaskUsage` operationId).
+	PutTaskUsage(ctx context.Context, run ComponentsParametersRun, body PutTaskUsageJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListTenants Lists all tenants (admin only).
 	//
@@ -17842,6 +18008,192 @@ func (c *Client) CreateStreamTicketWithBody(ctx context.Context, contentType str
 // Corresponds with POST /api/v1/stream/ticket (the `CreateStreamTicket` operationId).
 func (c *Client) CreateStreamTicket(ctx context.Context, body CreateStreamTicketJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateStreamTicketRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PostTaskExitWithBody Records the exit code of the command of a run.
+//
+// Answers 409 for a second exit code, or when the run is not running. Answers 404 when the feature agentTasks is off.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /api/v1/task-runs/{run}/exit (the `PostTaskExit` operationId).
+func (c *Client) PostTaskExitWithBody(ctx context.Context, run ComponentsParametersRun, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPostTaskExitRequestWithBody(c.Server, run, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PostTaskExit Records the exit code of the command of a run.
+//
+// Answers 409 for a second exit code, or when the run is not running. Answers 404 when the feature agentTasks is off.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /api/v1/task-runs/{run}/exit (the `PostTaskExit` operationId).
+func (c *Client) PostTaskExit(ctx context.Context, run ComponentsParametersRun, body PostTaskExitJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPostTaskExitRequest(c.Server, run, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PostTaskHeartbeat Records that the sandbox of a run is alive.
+//
+// Answers 409 when the run is not running. Answers 404 when the feature agentTasks is off.
+//
+// Corresponds with POST /api/v1/task-runs/{run}/heartbeat (the `PostTaskHeartbeat` operationId).
+func (c *Client) PostTaskHeartbeat(ctx context.Context, run ComponentsParametersRun, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPostTaskHeartbeatRequest(c.Server, run)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PostTaskOutputWithBody Stores one output chunk of a run.
+//
+// The body is at most 64 KiB. A repeated seq writes nothing. After 8 MiB of text or 65536 chunks, one event says that the transcript is cut, and each later chunk writes nothing. Answers 409 when the run is not running. Answers 404 when the feature agentTasks is off.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /api/v1/task-runs/{run}/output (the `PostTaskOutput` operationId).
+func (c *Client) PostTaskOutputWithBody(ctx context.Context, run ComponentsParametersRun, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPostTaskOutputRequestWithBody(c.Server, run, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PostTaskOutput Stores one output chunk of a run.
+//
+// The body is at most 64 KiB. A repeated seq writes nothing. After 8 MiB of text or 65536 chunks, one event says that the transcript is cut, and each later chunk writes nothing. Answers 409 when the run is not running. Answers 404 when the feature agentTasks is off.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /api/v1/task-runs/{run}/output (the `PostTaskOutput` operationId).
+func (c *Client) PostTaskOutput(ctx context.Context, run ComponentsParametersRun, body PostTaskOutputJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPostTaskOutputRequest(c.Server, run, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutTaskResultWithBody Stores the result file of a run.
+//
+// The body is at most 64 KiB. Answers 409 for a second result, or when the run is not running. Answers 404 when the feature agentTasks is off.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /api/v1/task-runs/{run}/result (the `PutTaskResult` operationId).
+func (c *Client) PutTaskResultWithBody(ctx context.Context, run ComponentsParametersRun, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutTaskResultRequestWithBody(c.Server, run, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutTaskResult Stores the result file of a run.
+//
+// The body is at most 64 KiB. Answers 409 for a second result, or when the run is not running. Answers 404 when the feature agentTasks is off.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /api/v1/task-runs/{run}/result (the `PutTaskResult` operationId).
+func (c *Client) PutTaskResult(ctx context.Context, run ComponentsParametersRun, body PutTaskResultJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutTaskResultRequest(c.Server, run, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetTaskFile Returns the task file of a run.
+//
+// Answers the goal, the inputs, and the limits from the snapshot of the run. Answers 409 when the run is not running. Answers 404 when the feature agentTasks is off.
+//
+// Corresponds with GET /api/v1/task-runs/{run}/task (the `GetTaskFile` operationId).
+func (c *Client) GetTaskFile(ctx context.Context, run ComponentsParametersRun, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetTaskFileRequest(c.Server, run)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutTaskUsageWithBody Stores the usage file of a run.
+//
+// The body is at most 16 KiB. Varroa does not check it, and no budget reads it. Answers 409 for a second usage file, or when the run is not running. Answers 404 when the feature agentTasks is off.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /api/v1/task-runs/{run}/usage (the `PutTaskUsage` operationId).
+func (c *Client) PutTaskUsageWithBody(ctx context.Context, run ComponentsParametersRun, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutTaskUsageRequestWithBody(c.Server, run, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutTaskUsage Stores the usage file of a run.
+//
+// The body is at most 16 KiB. Varroa does not check it, and no budget reads it. Answers 409 for a second usage file, or when the run is not running. Answers 404 when the feature agentTasks is off.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /api/v1/task-runs/{run}/usage (the `PutTaskUsage` operationId).
+func (c *Client) PutTaskUsage(ctx context.Context, run ComponentsParametersRun, body PutTaskUsageJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutTaskUsageRequest(c.Server, run, body)
 	if err != nil {
 		return nil, err
 	}
@@ -28438,6 +28790,262 @@ func NewCreateStreamTicketRequestWithBody(server string, contentType string, bod
 	return req, nil
 }
 
+// NewPostTaskExitRequest calls the generic PostTaskExit builder with application/json body
+func NewPostTaskExitRequest(server string, run ComponentsParametersRun, body PostTaskExitJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPostTaskExitRequestWithBody(server, run, "application/json", bodyReader)
+}
+
+// NewPostTaskExitRequestWithBody constructs an http.Request for the PostTaskExit method, with any body, and a specified content type
+func NewPostTaskExitRequestWithBody(server string, run ComponentsParametersRun, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "run", run, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/v1/task-runs/" + pathParam0 + "/exit"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewPostTaskHeartbeatRequest constructs an http.Request for the PostTaskHeartbeat method
+func NewPostTaskHeartbeatRequest(server string, run ComponentsParametersRun) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "run", run, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/v1/task-runs/" + pathParam0 + "/heartbeat"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewPostTaskOutputRequest calls the generic PostTaskOutput builder with application/json body
+func NewPostTaskOutputRequest(server string, run ComponentsParametersRun, body PostTaskOutputJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPostTaskOutputRequestWithBody(server, run, "application/json", bodyReader)
+}
+
+// NewPostTaskOutputRequestWithBody constructs an http.Request for the PostTaskOutput method, with any body, and a specified content type
+func NewPostTaskOutputRequestWithBody(server string, run ComponentsParametersRun, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "run", run, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/v1/task-runs/" + pathParam0 + "/output"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewPutTaskResultRequest calls the generic PutTaskResult builder with application/json body
+func NewPutTaskResultRequest(server string, run ComponentsParametersRun, body PutTaskResultJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPutTaskResultRequestWithBody(server, run, "application/json", bodyReader)
+}
+
+// NewPutTaskResultRequestWithBody constructs an http.Request for the PutTaskResult method, with any body, and a specified content type
+func NewPutTaskResultRequestWithBody(server string, run ComponentsParametersRun, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "run", run, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/v1/task-runs/" + pathParam0 + "/result"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetTaskFileRequest constructs an http.Request for the GetTaskFile method
+func NewGetTaskFileRequest(server string, run ComponentsParametersRun) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "run", run, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/v1/task-runs/" + pathParam0 + "/task"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewPutTaskUsageRequest calls the generic PutTaskUsage builder with application/json body
+func NewPutTaskUsageRequest(server string, run ComponentsParametersRun, body PutTaskUsageJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPutTaskUsageRequestWithBody(server, run, "application/json", bodyReader)
+}
+
+// NewPutTaskUsageRequestWithBody constructs an http.Request for the PutTaskUsage method, with any body, and a specified content type
+func NewPutTaskUsageRequestWithBody(server string, run ComponentsParametersRun, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "run", run, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/v1/task-runs/" + pathParam0 + "/usage"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewListTenantsRequest constructs an http.Request for the ListTenants method
 func NewListTenantsRequest(server string) (*http.Request, error) {
 	var err error
@@ -31557,6 +32165,96 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /api/v1/stream/ticket (the `CreateStreamTicket` operationId).
 	CreateStreamTicketWithResponse(ctx context.Context, body CreateStreamTicketJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateStreamTicketResponse, error)
+
+	// PostTaskExitWithBodyWithResponse Records the exit code of the command of a run.
+	//
+	// Answers 409 for a second exit code, or when the run is not running. Answers 404 when the feature agentTasks is off.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /api/v1/task-runs/{run}/exit (the `PostTaskExit` operationId).
+	PostTaskExitWithBodyWithResponse(ctx context.Context, run ComponentsParametersRun, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PostTaskExitResponse, error)
+
+	// PostTaskExitWithResponse Records the exit code of the command of a run.
+	//
+	// Answers 409 for a second exit code, or when the run is not running. Answers 404 when the feature agentTasks is off.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /api/v1/task-runs/{run}/exit (the `PostTaskExit` operationId).
+	PostTaskExitWithResponse(ctx context.Context, run ComponentsParametersRun, body PostTaskExitJSONRequestBody, reqEditors ...RequestEditorFn) (*PostTaskExitResponse, error)
+
+	// PostTaskHeartbeatWithResponse Records that the sandbox of a run is alive.
+	//
+	// Answers 409 when the run is not running. Answers 404 when the feature agentTasks is off.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /api/v1/task-runs/{run}/heartbeat (the `PostTaskHeartbeat` operationId).
+	PostTaskHeartbeatWithResponse(ctx context.Context, run ComponentsParametersRun, reqEditors ...RequestEditorFn) (*PostTaskHeartbeatResponse, error)
+
+	// PostTaskOutputWithBodyWithResponse Stores one output chunk of a run.
+	//
+	// The body is at most 64 KiB. A repeated seq writes nothing. After 8 MiB of text or 65536 chunks, one event says that the transcript is cut, and each later chunk writes nothing. Answers 409 when the run is not running. Answers 404 when the feature agentTasks is off.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /api/v1/task-runs/{run}/output (the `PostTaskOutput` operationId).
+	PostTaskOutputWithBodyWithResponse(ctx context.Context, run ComponentsParametersRun, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PostTaskOutputResponse, error)
+
+	// PostTaskOutputWithResponse Stores one output chunk of a run.
+	//
+	// The body is at most 64 KiB. A repeated seq writes nothing. After 8 MiB of text or 65536 chunks, one event says that the transcript is cut, and each later chunk writes nothing. Answers 409 when the run is not running. Answers 404 when the feature agentTasks is off.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /api/v1/task-runs/{run}/output (the `PostTaskOutput` operationId).
+	PostTaskOutputWithResponse(ctx context.Context, run ComponentsParametersRun, body PostTaskOutputJSONRequestBody, reqEditors ...RequestEditorFn) (*PostTaskOutputResponse, error)
+
+	// PutTaskResultWithBodyWithResponse Stores the result file of a run.
+	//
+	// The body is at most 64 KiB. Answers 409 for a second result, or when the run is not running. Answers 404 when the feature agentTasks is off.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /api/v1/task-runs/{run}/result (the `PutTaskResult` operationId).
+	PutTaskResultWithBodyWithResponse(ctx context.Context, run ComponentsParametersRun, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutTaskResultResponse, error)
+
+	// PutTaskResultWithResponse Stores the result file of a run.
+	//
+	// The body is at most 64 KiB. Answers 409 for a second result, or when the run is not running. Answers 404 when the feature agentTasks is off.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /api/v1/task-runs/{run}/result (the `PutTaskResult` operationId).
+	PutTaskResultWithResponse(ctx context.Context, run ComponentsParametersRun, body PutTaskResultJSONRequestBody, reqEditors ...RequestEditorFn) (*PutTaskResultResponse, error)
+
+	// GetTaskFileWithResponse Returns the task file of a run.
+	//
+	// Answers the goal, the inputs, and the limits from the snapshot of the run. Answers 409 when the run is not running. Answers 404 when the feature agentTasks is off.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /api/v1/task-runs/{run}/task (the `GetTaskFile` operationId).
+	GetTaskFileWithResponse(ctx context.Context, run ComponentsParametersRun, reqEditors ...RequestEditorFn) (*GetTaskFileResponse, error)
+
+	// PutTaskUsageWithBodyWithResponse Stores the usage file of a run.
+	//
+	// The body is at most 16 KiB. Varroa does not check it, and no budget reads it. Answers 409 for a second usage file, or when the run is not running. Answers 404 when the feature agentTasks is off.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /api/v1/task-runs/{run}/usage (the `PutTaskUsage` operationId).
+	PutTaskUsageWithBodyWithResponse(ctx context.Context, run ComponentsParametersRun, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutTaskUsageResponse, error)
+
+	// PutTaskUsageWithResponse Stores the usage file of a run.
+	//
+	// The body is at most 16 KiB. Varroa does not check it, and no budget reads it. Answers 409 for a second usage file, or when the run is not running. Answers 404 when the feature agentTasks is off.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /api/v1/task-runs/{run}/usage (the `PutTaskUsage` operationId).
+	PutTaskUsageWithResponse(ctx context.Context, run ComponentsParametersRun, body PutTaskUsageJSONRequestBody, reqEditors ...RequestEditorFn) (*PutTaskUsageResponse, error)
 
 	// ListTenantsWithResponse Lists all tenants (admin only).
 	//
@@ -42982,6 +43680,10 @@ type ListAgentTasksResponse struct {
 	JSON401 *Unauthorized
 	// JSON404 the response for an HTTP 404 `application/json` response
 	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *Error
 	// JSON500 the response for an HTTP 500 `application/json` response
 	JSON500 *Internal
 	// JSON503 the response for an HTTP 503 `application/json` response
@@ -43001,6 +43703,16 @@ func (r ListAgentTasksResponse) GetJSON401() *Unauthorized {
 // GetJSON404 returns the response for an HTTP 404 `application/json` response
 func (r ListAgentTasksResponse) GetJSON404() *NotFound {
 	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r ListAgentTasksResponse) GetJSON409() *Conflict {
+	return r.JSON409
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r ListAgentTasksResponse) GetJSON422() *Error {
+	return r.JSON422
 }
 
 // GetJSON500 returns the response for an HTTP 500 `application/json` response
@@ -43268,6 +43980,8 @@ type GetAgentTaskResponse struct {
 	JSON404 *NotFound
 	// JSON409 the response for an HTTP 409 `application/json` response
 	JSON409 *Conflict
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *Error
 	// JSON500 the response for an HTTP 500 `application/json` response
 	JSON500 *Internal
 	// JSON503 the response for an HTTP 503 `application/json` response
@@ -43292,6 +44006,11 @@ func (r GetAgentTaskResponse) GetJSON404() *NotFound {
 // GetJSON409 returns the response for an HTTP 409 `application/json` response
 func (r GetAgentTaskResponse) GetJSON409() *Conflict {
 	return r.JSON409
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r GetAgentTaskResponse) GetJSON422() *Error {
+	return r.JSON422
 }
 
 // GetJSON500 returns the response for an HTTP 500 `application/json` response
@@ -43568,6 +44287,8 @@ type ListAgentTaskRunsResponse struct {
 	JSON404 *NotFound
 	// JSON409 the response for an HTTP 409 `application/json` response
 	JSON409 *Conflict
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *Error
 	// JSON500 the response for an HTTP 500 `application/json` response
 	JSON500 *Internal
 	// JSON503 the response for an HTTP 503 `application/json` response
@@ -43597,6 +44318,11 @@ func (r ListAgentTaskRunsResponse) GetJSON404() *NotFound {
 // GetJSON409 returns the response for an HTTP 409 `application/json` response
 func (r ListAgentTaskRunsResponse) GetJSON409() *Conflict {
 	return r.JSON409
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r ListAgentTaskRunsResponse) GetJSON422() *Error {
+	return r.JSON422
 }
 
 // GetJSON500 returns the response for an HTTP 500 `application/json` response
@@ -43649,6 +44375,8 @@ type CancelAgentTaskRunResponse struct {
 	JSON404 *NotFound
 	// JSON409 the response for an HTTP 409 `application/json` response
 	JSON409 *Conflict
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *Error
 	// JSON500 the response for an HTTP 500 `application/json` response
 	JSON500 *Internal
 	// JSON503 the response for an HTTP 503 `application/json` response
@@ -43673,6 +44401,11 @@ func (r CancelAgentTaskRunResponse) GetJSON404() *NotFound {
 // GetJSON409 returns the response for an HTTP 409 `application/json` response
 func (r CancelAgentTaskRunResponse) GetJSON409() *Conflict {
 	return r.JSON409
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r CancelAgentTaskRunResponse) GetJSON422() *Error {
+	return r.JSON422
 }
 
 // GetJSON500 returns the response for an HTTP 500 `application/json` response
@@ -46244,6 +46977,553 @@ func (r CreateStreamTicketResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r CreateStreamTicketResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type PostTaskExitResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
+	// JSON413 the response for an HTTP 413 `application/json` response
+	JSON413 *ComponentsResponsesPayloadTooLarge
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *Error
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Internal
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ComponentsResponsesServiceUnavailable
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r PostTaskExitResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r PostTaskExitResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r PostTaskExitResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r PostTaskExitResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r PostTaskExitResponse) GetJSON409() *Conflict {
+	return r.JSON409
+}
+
+// GetJSON413 returns the response for an HTTP 413 `application/json` response
+func (r PostTaskExitResponse) GetJSON413() *ComponentsResponsesPayloadTooLarge {
+	return r.JSON413
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r PostTaskExitResponse) GetJSON422() *Error {
+	return r.JSON422
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r PostTaskExitResponse) GetJSON500() *Internal {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r PostTaskExitResponse) GetJSON503() *ComponentsResponsesServiceUnavailable {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r PostTaskExitResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PostTaskExitResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PostTaskExitResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PostTaskExitResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type PostTaskHeartbeatResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Internal
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ComponentsResponsesServiceUnavailable
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r PostTaskHeartbeatResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r PostTaskHeartbeatResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r PostTaskHeartbeatResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r PostTaskHeartbeatResponse) GetJSON409() *Conflict {
+	return r.JSON409
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r PostTaskHeartbeatResponse) GetJSON500() *Internal {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r PostTaskHeartbeatResponse) GetJSON503() *ComponentsResponsesServiceUnavailable {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r PostTaskHeartbeatResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PostTaskHeartbeatResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PostTaskHeartbeatResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PostTaskHeartbeatResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type PostTaskOutputResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
+	// JSON413 the response for an HTTP 413 `application/json` response
+	JSON413 *ComponentsResponsesPayloadTooLarge
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *Error
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Internal
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ComponentsResponsesServiceUnavailable
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r PostTaskOutputResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r PostTaskOutputResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r PostTaskOutputResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r PostTaskOutputResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r PostTaskOutputResponse) GetJSON409() *Conflict {
+	return r.JSON409
+}
+
+// GetJSON413 returns the response for an HTTP 413 `application/json` response
+func (r PostTaskOutputResponse) GetJSON413() *ComponentsResponsesPayloadTooLarge {
+	return r.JSON413
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r PostTaskOutputResponse) GetJSON422() *Error {
+	return r.JSON422
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r PostTaskOutputResponse) GetJSON500() *Internal {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r PostTaskOutputResponse) GetJSON503() *ComponentsResponsesServiceUnavailable {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r PostTaskOutputResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PostTaskOutputResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PostTaskOutputResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PostTaskOutputResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type PutTaskResultResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
+	// JSON413 the response for an HTTP 413 `application/json` response
+	JSON413 *ComponentsResponsesPayloadTooLarge
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *Error
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Internal
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ComponentsResponsesServiceUnavailable
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r PutTaskResultResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r PutTaskResultResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r PutTaskResultResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r PutTaskResultResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r PutTaskResultResponse) GetJSON409() *Conflict {
+	return r.JSON409
+}
+
+// GetJSON413 returns the response for an HTTP 413 `application/json` response
+func (r PutTaskResultResponse) GetJSON413() *ComponentsResponsesPayloadTooLarge {
+	return r.JSON413
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r PutTaskResultResponse) GetJSON422() *Error {
+	return r.JSON422
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r PutTaskResultResponse) GetJSON500() *Internal {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r PutTaskResultResponse) GetJSON503() *ComponentsResponsesServiceUnavailable {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r PutTaskResultResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PutTaskResultResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PutTaskResultResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PutTaskResultResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetTaskFileResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ComponentsSchemasTaskFile
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Internal
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ComponentsResponsesServiceUnavailable
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetTaskFileResponse) GetJSON200() *ComponentsSchemasTaskFile {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetTaskFileResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetTaskFileResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetTaskFileResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r GetTaskFileResponse) GetJSON409() *Conflict {
+	return r.JSON409
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r GetTaskFileResponse) GetJSON500() *Internal {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetTaskFileResponse) GetJSON503() *ComponentsResponsesServiceUnavailable {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r GetTaskFileResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetTaskFileResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetTaskFileResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetTaskFileResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type PutTaskUsageResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
+	// JSON413 the response for an HTTP 413 `application/json` response
+	JSON413 *ComponentsResponsesPayloadTooLarge
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *Error
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Internal
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ComponentsResponsesServiceUnavailable
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r PutTaskUsageResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r PutTaskUsageResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r PutTaskUsageResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r PutTaskUsageResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r PutTaskUsageResponse) GetJSON409() *Conflict {
+	return r.JSON409
+}
+
+// GetJSON413 returns the response for an HTTP 413 `application/json` response
+func (r PutTaskUsageResponse) GetJSON413() *ComponentsResponsesPayloadTooLarge {
+	return r.JSON413
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r PutTaskUsageResponse) GetJSON422() *Error {
+	return r.JSON422
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r PutTaskUsageResponse) GetJSON500() *Internal {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r PutTaskUsageResponse) GetJSON503() *ComponentsResponsesServiceUnavailable {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r PutTaskUsageResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PutTaskUsageResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PutTaskUsageResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PutTaskUsageResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -51655,6 +52935,156 @@ func (c *ClientWithResponses) CreateStreamTicketWithResponse(ctx context.Context
 		return nil, err
 	}
 	return ParseCreateStreamTicketResponse(rsp)
+}
+
+// PostTaskExitWithBodyWithResponse Records the exit code of the command of a run.
+//
+// Answers 409 for a second exit code, or when the run is not running. Answers 404 when the feature agentTasks is off.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /api/v1/task-runs/{run}/exit (the `PostTaskExit` operationId).
+func (c *ClientWithResponses) PostTaskExitWithBodyWithResponse(ctx context.Context, run ComponentsParametersRun, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PostTaskExitResponse, error) {
+	rsp, err := c.PostTaskExitWithBody(ctx, run, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePostTaskExitResponse(rsp)
+}
+
+// PostTaskExitWithResponse Records the exit code of the command of a run.
+//
+// Answers 409 for a second exit code, or when the run is not running. Answers 404 when the feature agentTasks is off.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /api/v1/task-runs/{run}/exit (the `PostTaskExit` operationId).
+func (c *ClientWithResponses) PostTaskExitWithResponse(ctx context.Context, run ComponentsParametersRun, body PostTaskExitJSONRequestBody, reqEditors ...RequestEditorFn) (*PostTaskExitResponse, error) {
+	rsp, err := c.PostTaskExit(ctx, run, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePostTaskExitResponse(rsp)
+}
+
+// PostTaskHeartbeatWithResponse Records that the sandbox of a run is alive.
+//
+// Answers 409 when the run is not running. Answers 404 when the feature agentTasks is off.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /api/v1/task-runs/{run}/heartbeat (the `PostTaskHeartbeat` operationId).
+func (c *ClientWithResponses) PostTaskHeartbeatWithResponse(ctx context.Context, run ComponentsParametersRun, reqEditors ...RequestEditorFn) (*PostTaskHeartbeatResponse, error) {
+	rsp, err := c.PostTaskHeartbeat(ctx, run, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePostTaskHeartbeatResponse(rsp)
+}
+
+// PostTaskOutputWithBodyWithResponse Stores one output chunk of a run.
+//
+// The body is at most 64 KiB. A repeated seq writes nothing. After 8 MiB of text or 65536 chunks, one event says that the transcript is cut, and each later chunk writes nothing. Answers 409 when the run is not running. Answers 404 when the feature agentTasks is off.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /api/v1/task-runs/{run}/output (the `PostTaskOutput` operationId).
+func (c *ClientWithResponses) PostTaskOutputWithBodyWithResponse(ctx context.Context, run ComponentsParametersRun, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PostTaskOutputResponse, error) {
+	rsp, err := c.PostTaskOutputWithBody(ctx, run, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePostTaskOutputResponse(rsp)
+}
+
+// PostTaskOutputWithResponse Stores one output chunk of a run.
+//
+// The body is at most 64 KiB. A repeated seq writes nothing. After 8 MiB of text or 65536 chunks, one event says that the transcript is cut, and each later chunk writes nothing. Answers 409 when the run is not running. Answers 404 when the feature agentTasks is off.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /api/v1/task-runs/{run}/output (the `PostTaskOutput` operationId).
+func (c *ClientWithResponses) PostTaskOutputWithResponse(ctx context.Context, run ComponentsParametersRun, body PostTaskOutputJSONRequestBody, reqEditors ...RequestEditorFn) (*PostTaskOutputResponse, error) {
+	rsp, err := c.PostTaskOutput(ctx, run, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePostTaskOutputResponse(rsp)
+}
+
+// PutTaskResultWithBodyWithResponse Stores the result file of a run.
+//
+// The body is at most 64 KiB. Answers 409 for a second result, or when the run is not running. Answers 404 when the feature agentTasks is off.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /api/v1/task-runs/{run}/result (the `PutTaskResult` operationId).
+func (c *ClientWithResponses) PutTaskResultWithBodyWithResponse(ctx context.Context, run ComponentsParametersRun, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutTaskResultResponse, error) {
+	rsp, err := c.PutTaskResultWithBody(ctx, run, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutTaskResultResponse(rsp)
+}
+
+// PutTaskResultWithResponse Stores the result file of a run.
+//
+// The body is at most 64 KiB. Answers 409 for a second result, or when the run is not running. Answers 404 when the feature agentTasks is off.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /api/v1/task-runs/{run}/result (the `PutTaskResult` operationId).
+func (c *ClientWithResponses) PutTaskResultWithResponse(ctx context.Context, run ComponentsParametersRun, body PutTaskResultJSONRequestBody, reqEditors ...RequestEditorFn) (*PutTaskResultResponse, error) {
+	rsp, err := c.PutTaskResult(ctx, run, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutTaskResultResponse(rsp)
+}
+
+// GetTaskFileWithResponse Returns the task file of a run.
+//
+// Answers the goal, the inputs, and the limits from the snapshot of the run. Answers 409 when the run is not running. Answers 404 when the feature agentTasks is off.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /api/v1/task-runs/{run}/task (the `GetTaskFile` operationId).
+func (c *ClientWithResponses) GetTaskFileWithResponse(ctx context.Context, run ComponentsParametersRun, reqEditors ...RequestEditorFn) (*GetTaskFileResponse, error) {
+	rsp, err := c.GetTaskFile(ctx, run, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetTaskFileResponse(rsp)
+}
+
+// PutTaskUsageWithBodyWithResponse Stores the usage file of a run.
+//
+// The body is at most 16 KiB. Varroa does not check it, and no budget reads it. Answers 409 for a second usage file, or when the run is not running. Answers 404 when the feature agentTasks is off.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /api/v1/task-runs/{run}/usage (the `PutTaskUsage` operationId).
+func (c *ClientWithResponses) PutTaskUsageWithBodyWithResponse(ctx context.Context, run ComponentsParametersRun, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutTaskUsageResponse, error) {
+	rsp, err := c.PutTaskUsageWithBody(ctx, run, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutTaskUsageResponse(rsp)
+}
+
+// PutTaskUsageWithResponse Stores the usage file of a run.
+//
+// The body is at most 16 KiB. Varroa does not check it, and no budget reads it. Answers 409 for a second usage file, or when the run is not running. Answers 404 when the feature agentTasks is off.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /api/v1/task-runs/{run}/usage (the `PutTaskUsage` operationId).
+func (c *ClientWithResponses) PutTaskUsageWithResponse(ctx context.Context, run ComponentsParametersRun, body PutTaskUsageJSONRequestBody, reqEditors ...RequestEditorFn) (*PutTaskUsageResponse, error) {
+	rsp, err := c.PutTaskUsage(ctx, run, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutTaskUsageResponse(rsp)
 }
 
 // ListTenantsWithResponse Lists all tenants (admin only).
@@ -60804,6 +62234,20 @@ func ParseListAgentTasksResponse(rsp *http.Response) (*ListAgentTasksResponse, e
 		}
 		response.JSON404 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
 		var dest Internal
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
@@ -61052,6 +62496,13 @@ func ParseGetAgentTaskResponse(rsp *http.Response) (*GetAgentTaskResponse, error
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
 		var dest Internal
@@ -61313,6 +62764,13 @@ func ParseListAgentTaskRunsResponse(rsp *http.Response) (*ListAgentTaskRunsRespo
 		}
 		response.JSON409 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
 		var dest Internal
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
@@ -61376,6 +62834,13 @@ func ParseCancelAgentTaskRunResponse(rsp *http.Response) (*CancelAgentTaskRunRes
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
 		var dest Internal
@@ -63348,6 +64813,478 @@ func ParseCreateStreamTicketResponse(rsp *http.Response) (*CreateStreamTicketRes
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePostTaskExitResponse parses an HTTP response from a PostTaskExitWithResponse call
+func ParsePostTaskExitResponse(rsp *http.Response) (*PostTaskExitResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PostTaskExitResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest ComponentsResponsesPayloadTooLarge
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON413 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Internal
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePostTaskHeartbeatResponse parses an HTTP response from a PostTaskHeartbeatWithResponse call
+func ParsePostTaskHeartbeatResponse(rsp *http.Response) (*PostTaskHeartbeatResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PostTaskHeartbeatResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Internal
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePostTaskOutputResponse parses an HTTP response from a PostTaskOutputWithResponse call
+func ParsePostTaskOutputResponse(rsp *http.Response) (*PostTaskOutputResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PostTaskOutputResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest ComponentsResponsesPayloadTooLarge
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON413 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Internal
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePutTaskResultResponse parses an HTTP response from a PutTaskResultWithResponse call
+func ParsePutTaskResultResponse(rsp *http.Response) (*PutTaskResultResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PutTaskResultResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest ComponentsResponsesPayloadTooLarge
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON413 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Internal
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetTaskFileResponse parses an HTTP response from a GetTaskFileWithResponse call
+func ParseGetTaskFileResponse(rsp *http.Response) (*GetTaskFileResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetTaskFileResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ComponentsSchemasTaskFile
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Internal
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePutTaskUsageResponse parses an HTTP response from a PutTaskUsageWithResponse call
+func ParsePutTaskUsageResponse(rsp *http.Response) (*PutTaskUsageResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PutTaskUsageResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest ComponentsResponsesPayloadTooLarge
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON413 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Internal
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

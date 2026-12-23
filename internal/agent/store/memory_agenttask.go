@@ -1,0 +1,209 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/varroaci/varroa-jenkins/internal/agent"
+)
+
+// taskLocked returns the row of one agent task run. The caller holds m.mu.
+func (m *Memory) taskLocked(id uuid.UUID) (*agent.Session, error) {
+	s, err := m.sessionLocked(id)
+	if err != nil {
+		return nil, err
+	}
+	if s.Kind != agent.KindAgentTask {
+		return nil, fmt.Errorf("%w: agent task run %s", ErrNotFound, id)
+	}
+	return s, nil
+}
+
+// runningTaskLocked returns the row of a running agent task run.
+func (m *Memory) runningTaskLocked(id uuid.UUID) (*agent.Session, error) {
+	s, err := m.taskLocked(id)
+	if err != nil {
+		return nil, err
+	}
+	return s, guardLocked(s, Guard{States: []agent.SessionState{agent.StateRunning}})
+}
+
+// Report records the time of a report of the sandbox.
+func (m *Memory) Report(_ context.Context, id uuid.UUID, at time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, err := m.runningTaskLocked(id)
+	if err != nil {
+		return err
+	}
+	if s.ExitCode == nil {
+		at = at.UTC()
+		s.ReportedAt = &at
+	}
+	return nil
+}
+
+// SetExitCode records the exit code of the command of a running run one time.
+func (m *Memory) SetExitCode(_ context.Context, id uuid.UUID, code int, at time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, err := m.taskLocked(id)
+	if err != nil {
+		return false, err
+	}
+	if s.State != agent.StateRunning || s.ExitCode != nil {
+		return false, nil
+	}
+	at = at.UTC()
+	s.ExitCode, s.ReportedAt = &code, &at
+	return true, nil
+}
+
+// AppendOutput stores one output chunk of a running run.
+func (m *Memory) AppendOutput(_ context.Context, id uuid.UUID, seq int64, stream, text string, limit OutputLimit) (bool, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, err := m.runningTaskLocked(id)
+	if err != nil {
+		return false, false, err
+	}
+	report, ev, cut, err := addOutput(s.Context[agent.CtxReport], seq, stream, text, limit)
+	if err != nil || ev == nil {
+		return false, cut, err
+	}
+	s.Context[agent.CtxReport] = jsonNumbers(report)
+	m.appendLocked(id, []agent.EventInput{*ev}, m.now())
+	return true, cut, nil
+}
+
+// jsonNumbers gives report the types that a read from Postgres gives.
+func jsonNumbers(report any) any {
+	v, err := jsonValue(report)
+	if err != nil {
+		return report
+	}
+	return v
+}
+
+// SetTaskContext sets one value of the context of a run.
+func (m *Memory) SetTaskContext(_ context.Context, id uuid.UUID, path []string, value any) error {
+	if len(path) == 0 {
+		return fmt.Errorf("%w: the context path is empty", ErrInvalid)
+	}
+	v, err := jsonValue(value)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, err := m.taskLocked(id)
+	if err != nil {
+		return err
+	}
+	s.Context[path[0]] = setPath(s.Context[path[0]], path[1:], v)
+	return nil
+}
+
+// MarkOnce sets one mark of the report of a running run.
+func (m *Memory) MarkOnce(_ context.Context, id uuid.UUID, key string, events ...agent.EventInput) (bool, error) {
+	evs, err := normalizeEvents(events)
+	if err != nil {
+		return false, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, err := m.runningTaskLocked(id)
+	if err != nil {
+		return false, err
+	}
+	report, first := markReport(s.Context[agent.CtxReport], key)
+	if !first {
+		return false, nil
+	}
+	s.Context[agent.CtxReport] = report
+	m.appendLocked(id, evs, m.now())
+	return true, nil
+}
+
+// WaitingTaskRuns returns the runs that wait for an approval, oldest first.
+func (m *Memory) WaitingTaskRuns(_ context.Context, limit int) ([]agent.Session, error) {
+	return m.taskRuns(limit, func(s *agent.Session) bool { return s.State == agent.StateWaitingApproval }), nil
+}
+
+// TaskRuns returns the runs that the replica of q can act on, oldest first.
+func (m *Memory) TaskRuns(_ context.Context, q TaskRunQuery) ([]agent.Session, error) {
+	return m.taskRuns(q.Limit, func(s *agent.Session) bool {
+		if s.State == agent.StateRunning {
+			return leaseFree(s, q.Owner, q.Now)
+		}
+		return stopPending(s, q.Now)
+	}), nil
+}
+
+func (m *Memory) taskRuns(limit int, match func(*agent.Session) bool) []agent.Session {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []agent.Session
+	for _, s := range m.sessions {
+		if s.Kind == agent.KindAgentTask && match(s) {
+			out = append(out, m.copySession(s))
+		}
+	}
+	slices.SortFunc(out, func(a, b agent.Session) int {
+		if c := a.StartedAt.Compare(b.StartedAt); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID.String(), b.ID.String())
+	})
+	return out[:min(len(out), clampLimit(limit, taskRunsLimit, taskRunsLimit))]
+}
+
+// leaseFree reports whether owner can take the lease of s at now.
+func leaseFree(s *agent.Session, owner string, now time.Time) bool {
+	return s.LeaseOwner == "" || s.LeaseOwner == owner || s.LeaseExpiresAt == nil || s.LeaseExpiresAt.Before(now)
+}
+
+// TakeExpiredLease takes or renews the lease of a running run.
+func (m *Memory) TakeExpiredLease(_ context.Context, id uuid.UUID, owner string, now, until time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.sessions[id]
+	if !ok || s.Kind != agent.KindAgentTask || s.State != agent.StateRunning || !leaseFree(s, owner, now) {
+		return false, nil
+	}
+	until = until.UTC()
+	s.LeaseOwner, s.LeaseExpiresAt = owner, &until
+	return true, nil
+}
+
+// MarkTaskStarted records the start of the sandbox of a run.
+func (m *Memory) MarkTaskStarted(_ context.Context, id uuid.UUID, owner, baseCommit string) (bool, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, err := m.taskLocked(id)
+	if err != nil {
+		return false, false, err
+	}
+	if s.State != agent.StateRunning {
+		return false, true, nil
+	}
+	if s.LeaseOwner != owner {
+		return false, false, nil
+	}
+	now := m.now()
+	report, ev, err := startedReport(s.Context[agent.CtxReport], now)
+	if err != nil {
+		return false, false, err
+	}
+	s.Context[agent.CtxReport] = report
+	if baseCommit != "" {
+		s.Context[agent.CtxBaseCommit] = baseCommit
+	}
+	m.appendLocked(id, []agent.EventInput{ev}, now)
+	return true, false, nil
+}

@@ -168,6 +168,10 @@ func (s *Server) CancelAgentTaskRun(ctx context.Context, claims *auth.Claims, te
 	}
 	event, serr := s.cancelTaskRun(ctx, claims, sess)
 	if serr != nil {
+		if serr.Status == http.StatusConflict {
+			// The contract requires the code only on the assistant route.
+			serr.Code = ""
+		}
 		return AgentTaskRunCancel{}, serr
 	}
 	return AgentTaskRunCancel{ID: sess.ID.String(), State: string(agent.StateCancelled), Event: event}, nil

@@ -1,6 +1,6 @@
 # Agent tasks
 
-This feature is in development. A release before the run engine starts no command. It records each start as a skipped run with the reason `sandbox_unavailable`.
+This feature is in development. A release without the task shim image completes no run.
 
 An agent task runs a command of your own container image for a pipelines Tenant.
 The command runs in a sandbox. Varroa gives the run a goal, a work directory,
@@ -184,7 +184,6 @@ without the build record store.
 |---|---|---|
 | `list_agent_tasks` | `tenant`, optional `namespace` | A summary of each task: acceptance, triggers, conditions, last run, and next cron time. |
 | `get_agent_task` | `tenant`, `task`, optional `namespace` | The spec, the status, the acceptance, and the grant state. |
-
 | `list_agent_task_runs` | `tenant`, `task`, optional `namespace`, `limit`, `cursor` | One page of the runs, newest first: `requestId`, trigger, state, skip reason, error code, exit code, and times. |
 
 Each tool needs read on the Tenant and applies the rules of the routes.
@@ -256,6 +255,41 @@ With the policy `Replace`, the new run cancels the oldest running run. A run tha
 waits for an approval does not count as a running run.
 
 A task that is disabled or not accepted at the check gets no run and no skipped run.
+
+## How a run ends
+
+The agent runner starts the sandbox, watches the run, and stops the sandbox at the
+end. When the agent runner restarts, a replica continues the run in less than one minute.
+
+| State | Cause |
+|---|---|
+| `completed` | The command ended with the exit code 0. |
+| `failed` | The `errorCode` of the run gives the cause. |
+| `cancelled` | A person cancelled the run, a new run replaced it, or the kill switch is on. A deleted or replaced task or Tenant also cancels the run. |
+
+| `errorCode` | Cause |
+|---|---|
+| `start_failed` | The sandbox did not start in 10 minutes, or the start has an error that a new try cannot repair. The message gives the error. |
+| `exit_nonzero` | The command ended with another exit code. `exitCode` holds it. |
+| `deadline` | The run reached `spec.limits.timeout`. The time counts from the start check, so it includes the start of the sandbox. |
+| `sandbox_lost` | The sandbox sends no reports. |
+| `lease_lost` | An administrator turned off agent tasks during the run. |
+
+The sandbox reports to Varroa during the run. After 90 seconds without a report,
+Varroa examines the sandbox. A sandbox that is gone or crashed ends the run. After
+5 minutes without a report, the run ends in each case.
+
+The transcript of a run holds at most 8 MiB of output and 65536 output entries. A
+last entry then says that the transcript is cut, and the command continues.
+
+The [kill switch](assistant.md#budgets-and-the-kill-switch) cancels each running
+run in some seconds. A disabled task keeps its running run.
+
+The run list shows `usage` when the image wrote a usage file. The values come from
+the image. Varroa does not check them, and no budget uses them.
+
+In the result file and in the usage file, a JSON number above 2^53 loses
+precision. Send it as text.
 
 ## What a run can call
 

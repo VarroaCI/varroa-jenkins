@@ -384,13 +384,20 @@ func expireApprovals(ctx context.Context, tx pgx.Tx, sid uuid.UUID, now time.Tim
 }
 
 // SweepLeases fails the sessions whose lease expired, and the waiting sessions
-// that lost their resume. It returns the sessions it failed.
-func (p *Postgres) SweepLeases(ctx context.Context) ([]SweptSession, error) {
+// that lost their resume. It returns the sessions it failed. It leaves each
+// session of a kind in skip.
+func (p *Postgres) SweepLeases(ctx context.Context, skip []agent.SessionKind) ([]SweptSession, error) {
 	if err := p.requireSchema(ctx); err != nil {
 		return nil, err
 	}
 	now := p.now()
 	cut := now.Add(-LostResumeAfter)
+	// A run of an agent task starts with no lease, so its expiry never shows the
+	// loss.
+	const lostLeaseCond = `
+		s.state = 'running'
+		AND (s.lease_expires_at < $1
+		     OR (s.kind = 'agent_task' AND s.lease_expires_at IS NULL AND s.started_at < $2))`
 	const lostResumeCond = `
 		s.state = 'waiting_approval'
 		AND NOT EXISTS (SELECT 1 FROM varroa.agent_approvals a
@@ -399,11 +406,11 @@ func (p *Postgres) SweepLeases(ctx context.Context) ([]SweptSession, error) {
 		             s.started_at) < $2`
 	rows, err := p.pool.Query(ctx, `
 		SELECT s.id, 'lease' FROM varroa.agent_sessions s
-		WHERE s.state = 'running' AND s.lease_expires_at < $1
+		WHERE `+lostLeaseCond+` AND s.kind <> ALL($3::text[])
 		UNION ALL
 		SELECT s.id, 'resume' FROM varroa.agent_sessions s
-		WHERE `+lostResumeCond+`
-		LIMIT 200`, now, cut)
+		WHERE `+lostResumeCond+` AND s.kind <> ALL($3::text[])
+		LIMIT 200`, now, cut, skippedKinds(skip))
 	if err != nil {
 		return nil, fmt.Errorf("select lost sessions: %w", err)
 	}
@@ -437,8 +444,8 @@ func (p *Postgres) SweepLeases(ctx context.Context) ([]SweptSession, error) {
 			var n int64
 			if c.kind == "lease" {
 				tag, err := tx.Exec(ctx, `
-					UPDATE varroa.agent_sessions SET state = 'failed', ended_at = $2, lease_owner = NULL, lease_expires_at = NULL
-					WHERE id = $1 AND state = 'running' AND lease_expires_at < $2`, c.id, now)
+					UPDATE varroa.agent_sessions s SET state = 'failed', ended_at = $1, lease_owner = NULL, lease_expires_at = NULL
+					WHERE s.id = $3 AND `+lostLeaseCond, now, cut, c.id)
 				if err != nil {
 					return fmt.Errorf("fail lease-lost session: %w", err)
 				}
@@ -486,8 +493,8 @@ func (p *Postgres) SweepLeases(ctx context.Context) ([]SweptSession, error) {
 }
 
 // Sweep runs ExpireDue, then SweepLeases.
-func (p *Postgres) Sweep(ctx context.Context) (expired, lost []SweptSession, err error) {
-	return sweepBoth(ctx, p)
+func (p *Postgres) Sweep(ctx context.Context, skip []agent.SessionKind) (expired, lost []SweptSession, err error) {
+	return sweepBoth(ctx, p, skip)
 }
 
 // PutSettings is implemented in postgres_settings.go.

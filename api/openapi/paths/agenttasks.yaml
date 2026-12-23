@@ -29,6 +29,14 @@
         $ref: '../components/responses.yaml#/Unauthorized'
       "404":
         $ref: '../components/responses.yaml#/NotFound'
+      "409":
+        $ref: '../components/responses.yaml#/Conflict'
+      "422":
+        description: The tenant selector names more tenants than one request can read.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
       "500":
         $ref: '../components/responses.yaml#/Internal'
       "503":
@@ -116,6 +124,12 @@
         $ref: '../components/responses.yaml#/NotFound'
       "409":
         $ref: '../components/responses.yaml#/Conflict'
+      "422":
+        description: The tenant selector names more tenants than one request can read.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
       "500":
         $ref: '../components/responses.yaml#/Internal'
       "503":
@@ -261,6 +275,12 @@
         $ref: '../components/responses.yaml#/NotFound'
       "409":
         $ref: '../components/responses.yaml#/Conflict'
+      "422":
+        description: The tenant selector names more tenants than one request can read.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
       "500":
         $ref: '../components/responses.yaml#/Internal'
       "503":
@@ -345,6 +365,12 @@
         $ref: '../components/responses.yaml#/NotFound'
       "409":
         $ref: '../components/responses.yaml#/Conflict'
+      "422":
+        description: The tenant selector names more tenants than one request can read.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
       "500":
         $ref: '../components/responses.yaml#/Internal'
       "503":

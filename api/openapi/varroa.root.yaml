@@ -442,6 +442,18 @@ paths:
     $ref: './paths/agenttasks.yaml#/~1api~1v1~1agents~1tasks'
   /api/v1/agents/tasks/{namespace}/{name}/unattended:
     $ref: './paths/agenttasks.yaml#/~1api~1v1~1agents~1tasks~1{namespace}~1{name}~1unattended'
+  /api/v1/task-runs/{run}/task:
+    $ref: './paths/taskruns.yaml#/~1api~1v1~1task-runs~1{run}~1task'
+  /api/v1/task-runs/{run}/output:
+    $ref: './paths/taskruns.yaml#/~1api~1v1~1task-runs~1{run}~1output'
+  /api/v1/task-runs/{run}/heartbeat:
+    $ref: './paths/taskruns.yaml#/~1api~1v1~1task-runs~1{run}~1heartbeat'
+  /api/v1/task-runs/{run}/result:
+    $ref: './paths/taskruns.yaml#/~1api~1v1~1task-runs~1{run}~1result'
+  /api/v1/task-runs/{run}/usage:
+    $ref: './paths/taskruns.yaml#/~1api~1v1~1task-runs~1{run}~1usage'
+  /api/v1/task-runs/{run}/exit:
+    $ref: './paths/taskruns.yaml#/~1api~1v1~1task-runs~1{run}~1exit'
   /api/v1/cells/usage:
     $ref: './paths/cells.yaml#/~1api~1v1~1cells~1usage'
   /api/v1/cells/{namespace}/{name}/usage:

@@ -1,0 +1,237 @@
+# taskruns: the report routes of one run of an agent task. The sandbox of the run
+# calls them. Each route accepts only the session token of the run in the path.
+# Each accepted call also records the time of the report. The routes exist only
+# while the feature agentTasks is on.
+
+/api/v1/task-runs/{run}/task:
+  x-varroa-feature: agentTasks
+  get:
+    operationId: getTaskFile
+    tags: [AgentTasks]
+    summary: Returns the task file of a run.
+    description: >
+      Answers the goal, the inputs, and the limits from the snapshot of the run. Answers 409 when the run is not running.
+      Answers 404 when the feature agentTasks is off.
+    parameters:
+      - $ref: '../components/parameters.yaml#/run'
+    responses:
+      "200":
+        description: The task file, at most 256 KiB.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/TaskFile'
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "403":
+        $ref: '../components/responses.yaml#/Forbidden'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "409":
+        $ref: '../components/responses.yaml#/Conflict'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'
+
+/api/v1/task-runs/{run}/output:
+  x-varroa-feature: agentTasks
+  post:
+    operationId: postTaskOutput
+    tags: [AgentTasks]
+    summary: Stores one output chunk of a run.
+    description: >
+      The body is at most 64 KiB. A repeated seq writes nothing. After 8 MiB of text or 65536 chunks, one event
+      says that the transcript is cut, and each later chunk writes nothing.
+      Answers 409 when the run is not running.
+      Answers 404 when the feature agentTasks is off.
+    parameters:
+      - $ref: '../components/parameters.yaml#/run'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/schemas.yaml#/TaskOutput'
+    responses:
+      "204":
+        description: The chunk is accepted.
+      "400":
+        $ref: '../components/responses.yaml#/BadRequest'
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "403":
+        $ref: '../components/responses.yaml#/Forbidden'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "409":
+        $ref: '../components/responses.yaml#/Conflict'
+      "413":
+        $ref: '../components/responses.yaml#/PayloadTooLarge'
+      "422":
+        description: The body is not valid JSON, or a field is not valid.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'
+
+/api/v1/task-runs/{run}/heartbeat:
+  x-varroa-feature: agentTasks
+  post:
+    operationId: postTaskHeartbeat
+    tags: [AgentTasks]
+    summary: Records that the sandbox of a run is alive.
+    description: >
+      Answers 409 when the run is not running.
+      Answers 404 when the feature agentTasks is off.
+    parameters:
+      - $ref: '../components/parameters.yaml#/run'
+    responses:
+      "204":
+        description: The time is recorded.
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "403":
+        $ref: '../components/responses.yaml#/Forbidden'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "409":
+        $ref: '../components/responses.yaml#/Conflict'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'
+
+/api/v1/task-runs/{run}/result:
+  x-varroa-feature: agentTasks
+  put:
+    operationId: putTaskResult
+    tags: [AgentTasks]
+    summary: Stores the result file of a run.
+    description: >
+      The body is at most 64 KiB. Answers 409 for a second result, or when the run is not running.
+      Answers 404 when the feature agentTasks is off.
+    parameters:
+      - $ref: '../components/parameters.yaml#/run'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            description: Any JSON value.
+    responses:
+      "204":
+        description: The result is stored.
+      "400":
+        $ref: '../components/responses.yaml#/BadRequest'
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "403":
+        $ref: '../components/responses.yaml#/Forbidden'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "409":
+        $ref: '../components/responses.yaml#/Conflict'
+      "413":
+        $ref: '../components/responses.yaml#/PayloadTooLarge'
+      "422":
+        description: The body is not valid JSON, or a field is not valid.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'
+
+/api/v1/task-runs/{run}/usage:
+  x-varroa-feature: agentTasks
+  put:
+    operationId: putTaskUsage
+    tags: [AgentTasks]
+    summary: Stores the usage file of a run.
+    description: >
+      The body is at most 16 KiB. Varroa does not check it, and no budget reads it.
+      Answers 409 for a second usage file, or when the run is not running.
+      Answers 404 when the feature agentTasks is off.
+    parameters:
+      - $ref: '../components/parameters.yaml#/run'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            description: Any JSON value.
+    responses:
+      "204":
+        description: The usage file is stored.
+      "400":
+        $ref: '../components/responses.yaml#/BadRequest'
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "403":
+        $ref: '../components/responses.yaml#/Forbidden'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "409":
+        $ref: '../components/responses.yaml#/Conflict'
+      "413":
+        $ref: '../components/responses.yaml#/PayloadTooLarge'
+      "422":
+        description: The body is not valid JSON, or a field is not valid.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'
+
+/api/v1/task-runs/{run}/exit:
+  x-varroa-feature: agentTasks
+  post:
+    operationId: postTaskExit
+    tags: [AgentTasks]
+    summary: Records the exit code of the command of a run.
+    description: >
+      Answers 409 for a second exit code, or when the run is not running.
+      Answers 404 when the feature agentTasks is off.
+    parameters:
+      - $ref: '../components/parameters.yaml#/run'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/schemas.yaml#/TaskExit'
+    responses:
+      "204":
+        description: The exit code is recorded.
+      "400":
+        $ref: '../components/responses.yaml#/BadRequest'
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "403":
+        $ref: '../components/responses.yaml#/Forbidden'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "409":
+        $ref: '../components/responses.yaml#/Conflict'
+      "413":
+        $ref: '../components/responses.yaml#/PayloadTooLarge'
+      "422":
+        description: The body is not valid JSON, or a field is not valid.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'

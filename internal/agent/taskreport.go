@@ -1,0 +1,57 @@
+package agent
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// The keys of a session context that a run of an agent task gets after its
+// start. The snapshot of the task has the other keys.
+const (
+	// CtxBaseCommit holds the commit that the sandbox checked out. It is a field
+	// of the run snapshot.
+	CtxBaseCommit = "baseCommit"
+	// CtxReport holds what the platform records about a run.
+	CtxReport = "report"
+)
+
+// The keys below CtxReport.
+const (
+	ReportStopped = "stopped"
+	ReportUsage   = "usage"
+	// ReportResultSet and ReportUsageSet are the marks of the two reports that a
+	// run sends one time.
+	ReportResultSet = "result"
+	ReportUsageSet  = "usage_set"
+)
+
+// TaskReport is the decoded value of CtxReport.
+type TaskReport struct {
+	// LastSeq is the sequence number of the last stored output chunk.
+	LastSeq int64 `json:"lastSeq,omitempty"`
+	// OutputBytes is the size of the stored output text.
+	OutputBytes int64 `json:"outputBytes,omitempty"`
+	// OutputChunks is the number of stored output chunks.
+	OutputChunks int64 `json:"outputChunks,omitempty"`
+	// Cut is true after the output passed its limit.
+	Cut bool `json:"cut,omitempty"`
+	// Stopped is true after the sandbox of an ended run stopped.
+	Stopped bool `json:"stopped,omitempty"`
+	// StartedAt is the time of the task_status event with the phase started.
+	StartedAt *time.Time `json:"startedAt,omitempty"`
+	// Usage is the usage report of the run. It is nil without a report.
+	Usage any `json:"usage,omitempty"`
+}
+
+// TaskReport reads the report of a run. A session without one gives the zero value.
+func (s Session) TaskReport() TaskReport {
+	raw, err := json.Marshal(s.Context[CtxReport])
+	if err != nil {
+		return TaskReport{}
+	}
+	var out TaskReport
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return TaskReport{}
+	}
+	return out
+}

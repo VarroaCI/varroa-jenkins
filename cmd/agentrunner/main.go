@@ -1,7 +1,9 @@
-// Command agentrunner runs the Tenant agent sessions. It consumes the audit feed,
+// Command agentrunner runs the Tenant agent sessions, and it supervises the runs
+// of agent tasks when that feature is on. It consumes the audit feed,
 // starts a session for each trigger that a TenantAgent enables, and runs the
 // sessions through the BFF MCP endpoint. It serves /healthz, /readyz, and
-// /metrics on port 8080, and it answers no NATS request.
+// /metrics on port 8080, and it answers one NATS request:
+// the token request of the operator, only with agent tasks on.
 package main
 
 import (
@@ -177,13 +179,16 @@ func run(logger *slog.Logger, busURL, caFile, passFile string, port int) error {
 	go serveHTTP(ctx, port, pool, conn, objs, &ready, &consumerReady, logger)
 
 	sandboxes := &sandboxrelay.Ready{Relay: &sandboxrelay.Relay{Conn: conn}, Cluster: cfg.Cluster}
-	tasks, err := startAgentTasks(ctx, dyn, st, conn, deps.tenants, sandboxes, key, cfg.Cluster, logger)
+	tasks, err := startAgentTasks(ctx, dyn, st, conn, deps.tenants, sandboxes, key, cfg.PodName, cfg.Cluster, logger)
 	if err != nil {
 		return err
 	}
 	deps.startConsumer(ctx, &consumerReady, tasks.platform)
 	if tasks.creator != nil {
 		go starts.Run(ctx, conn, starts.Handler{Creator: tasks.creator, Logger: logger})
+	}
+	if tasks.supervisor != nil {
+		go tasks.supervisor.Run(ctx)
 	}
 	if tasks.tokens != nil {
 		go func() {
