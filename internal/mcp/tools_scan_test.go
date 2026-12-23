@@ -18,7 +18,7 @@ func TestScanMultibranchToolPublishesOneScan(t *testing.T) {
 		Authorizer:     pipelinesTestAuthorizer("write"),
 		Store:          crdstore.NewFake(),
 		RecordStore:    newFakePipelineReader(),
-		TenantResolver: &fakePipelineTenantResolver{refs: []api.TenantRef{{Tenant: "team-a", TenantName: "team-a", Folder: "team-a"}}},
+		TenantResolver: &fakePipelineTenantResolver{refs: []api.TenantRef{{Namespace: "cells", Controller: "cell-a", Tenant: "team-a", TenantName: "team-a", Folder: "team-a"}}},
 		MiteRegistry:   sent,
 	}
 

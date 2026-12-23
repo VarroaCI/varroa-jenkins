@@ -258,7 +258,8 @@ func (s *Server) publishHostWake(ref TenantRef) {
 //
 // A tenant that holds no placement row keeps the caller's own reference.
 // That is a controller with no cell role, which holds one Jenkins and no
-// member list.
+// member list. A pipelines Tenant with no cell names no controller, so it
+// answers 409 and no command goes out.
 func (s *Server) homeRef(ctx context.Context, ref TenantRef, jobPath string) (TenantRef, *ServiceError) {
 	if s.deps.RecordStore == nil || ref.Tenant == "" {
 		return ref, nil
@@ -273,6 +274,12 @@ func (s *Server) homeRef(ctx context.Context, ref TenantRef, jobPath string) (Te
 		}
 	}
 	if !home.Placed {
+		if ref.Folder != "" && ref.Controller == "" {
+			return TenantRef{}, &ServiceError{
+				Status:  http.StatusConflict,
+				Message: fmt.Sprintf("tenant %q has no cell yet", ref.TenantName),
+			}
+		}
 		return ref, nil
 	}
 	if home.Cell == "" {

@@ -25,7 +25,9 @@ const maxTenantTenants = 20
 // change replaces it.
 type TenantResolver interface {
 	// Resolve returns every tenant the caller may read for tenant, applying
-	// design D1's five-step order. It drops a candidate the tenant read
+	// design D1's five-step order. A pipelines Tenant resolves to one tenant of
+	// its own name in each placement state. Its Namespace and Controller are
+	// empty until it has a cell. It drops a candidate the tenant read
 	// check refuses before that candidate reaches any response, and it
 	// answers a *ServiceError for every other refusal: 409 for an
 	// ambiguous controller name, 422 for a tenant that fans out past the
@@ -115,12 +117,16 @@ func (t *tenantTenantResolver) candidates(ctx context.Context, tenant string) ([
 	obj, err := t.store.GetObject(ctx, gvr, "", tenant)
 	switch {
 	case err == nil:
-		ref, placed := placedTenant(tenant, obj)
-		if placed {
-			// Step 1: a placed Tenant resolves to exactly one tenant.
+		if ref, ok := pipelinesTenantRef(tenant, obj); ok {
+			// Step 1: a pipelines Tenant resolves to exactly one tenant, also
+			// with no cell. A fan-out here lets a namespace binding pass the
+			// tenant read check of the objects that the Tenant owns.
+			if ref.Controller == "" && t.brood != nil {
+				ref.Cluster = t.brood.LocalCluster()
+			}
 			return []TenantRef{ref}, nil
 		}
-		// Step 2: an unplaced Tenant fans out over its namespaces.
+		// Step 2: a Tenant with no spec.pipelines fans out over its namespaces.
 		return t.namespaceTenants(ctx, obj)
 	case k8serrors.IsNotFound(err):
 		// Step 1 for a Tenant a member cluster holds: the local API server
@@ -142,28 +148,21 @@ func (t *tenantTenantResolver) candidates(ctx context.Context, tenant string) ([
 	}
 }
 
-// placedTenant reports design D1 step 1: a Tenant carrying spec.pipelines
-// and a set status.placement.cell resolves to one tenant, built entirely
-// from the placement the cell-controllers change writes. It reads both
-// fields by path because Tenant's typed Go struct does not carry them yet.
-func placedTenant(tenant string, obj *unstructured.Unstructured) (TenantRef, bool) {
+// pipelinesTenantRef reports design D1 step 1: a Tenant that carries
+// spec.pipelines resolves to one tenant of its own name. The cluster, the
+// namespace, and the controller come from status.placement. All three are
+// empty while the Tenant has no cell.
+func pipelinesTenantRef(tenant string, obj *unstructured.Unstructured) (TenantRef, bool) {
 	if _, found, _ := unstructured.NestedFieldNoCopy(obj.Object, "spec", "pipelines"); !found {
 		return TenantRef{}, false
 	}
-	cell, found, _ := unstructured.NestedString(obj.Object, "status", "placement", "cell")
-	if !found || cell == "" {
-		return TenantRef{}, false
+	ref := TenantRef{Tenant: tenant, TenantName: tenant, Folder: tenant}
+	if cell, _, _ := unstructured.NestedString(obj.Object, "status", "placement", "cell"); cell != "" {
+		ref.Controller = cell
+		ref.Namespace, _, _ = unstructured.NestedString(obj.Object, "status", "placement", "cellNamespace")
+		ref.Cluster, _, _ = unstructured.NestedString(obj.Object, "status", "placement", "cluster")
 	}
-	cellNamespace, _, _ := unstructured.NestedString(obj.Object, "status", "placement", "cellNamespace")
-	cluster, _, _ := unstructured.NestedString(obj.Object, "status", "placement", "cluster")
-	return TenantRef{
-		Cluster:    cluster,
-		Namespace:  cellNamespace,
-		Controller: cell,
-		Tenant:     tenant,
-		TenantName: tenant,
-		Folder:     tenant,
-	}, true
+	return ref, true
 }
 
 // memberPlacedTenant resolves a Tenant placed on a member cluster from its

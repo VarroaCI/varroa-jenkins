@@ -292,7 +292,7 @@ func TestRunPipelineReturnsRunIDAndIntentKey(t *testing.T) {
 	deps := &api.Dependencies{
 		Authorizer:     pipelinesTestAuthorizer("write"),
 		RecordStore:    reader,
-		TenantResolver: &fakePipelineTenantResolver{refs: []api.TenantRef{{Tenant: "team-a", TenantName: "team-a", Folder: "team-a"}}},
+		TenantResolver: &fakePipelineTenantResolver{refs: []api.TenantRef{{Namespace: "cells", Controller: "cell-a", Tenant: "team-a", TenantName: "team-a", Folder: "team-a"}}},
 		MiteRegistry:   sent,
 	}
 
@@ -337,7 +337,7 @@ func TestRunPipelineAcceptsTheShortFormJobPath(t *testing.T) {
 	deps := &api.Dependencies{
 		Authorizer:     pipelinesTestAuthorizer("write"),
 		RecordStore:    reader,
-		TenantResolver: &fakePipelineTenantResolver{refs: []api.TenantRef{{Tenant: "team-a", TenantName: "team-a", Folder: "team-a"}}},
+		TenantResolver: &fakePipelineTenantResolver{refs: []api.TenantRef{{Namespace: "cells", Controller: "cell-a", Tenant: "team-a", TenantName: "team-a", Folder: "team-a"}}},
 		MiteRegistry:   sent,
 	}
 

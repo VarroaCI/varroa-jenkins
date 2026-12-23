@@ -12532,7 +12532,7 @@ type ClientInterface interface {
 
 	// ScanMultibranchWithBody Requests a scan of a multibranch job's branches and pull requests, or of an organization folder's repositories.
 	//
-	// The job must be a multibranch job or an organization folder. The route answers 409 for any other job before it publishes the command. The command goes to the cell that holds the job's home slot. The route reports no outcome. The result arrives in lastScan of the branch inventory, within about one minute during the fifteen minutes after the request.
+	// The job must be a multibranch job or an organization folder. The route answers 409 for any other job before it publishes the command. It also answers 409 for a tenant that has no cell yet. The command goes to the cell that holds the job's home slot. The route reports no outcome. The result arrives in lastScan of the branch inventory, within about one minute during the fifteen minutes after the request.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -12541,7 +12541,7 @@ type ClientInterface interface {
 
 	// ScanMultibranch Requests a scan of a multibranch job's branches and pull requests, or of an organization folder's repositories.
 	//
-	// The job must be a multibranch job or an organization folder. The route answers 409 for any other job before it publishes the command. The command goes to the cell that holds the job's home slot. The route reports no outcome. The result arrives in lastScan of the branch inventory, within about one minute during the fifteen minutes after the request.
+	// The job must be a multibranch job or an organization folder. The route answers 409 for any other job before it publishes the command. It also answers 409 for a tenant that has no cell yet. The command goes to the cell that holds the job's home slot. The route reports no outcome. The result arrives in lastScan of the branch inventory, within about one minute during the fifteen minutes after the request.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -16834,7 +16834,7 @@ func (c *Client) CreateRun(ctx context.Context, tenant ComponentsParametersTenan
 
 // ScanMultibranchWithBody Requests a scan of a multibranch job's branches and pull requests, or of an organization folder's repositories.
 //
-// The job must be a multibranch job or an organization folder. The route answers 409 for any other job before it publishes the command. The command goes to the cell that holds the job's home slot. The route reports no outcome. The result arrives in lastScan of the branch inventory, within about one minute during the fifteen minutes after the request.
+// The job must be a multibranch job or an organization folder. The route answers 409 for any other job before it publishes the command. It also answers 409 for a tenant that has no cell yet. The command goes to the cell that holds the job's home slot. The route reports no outcome. The result arrives in lastScan of the branch inventory, within about one minute during the fifteen minutes after the request.
 //
 // Takes any type of body and a specified content type.
 //
@@ -16853,7 +16853,7 @@ func (c *Client) ScanMultibranchWithBody(ctx context.Context, tenant ComponentsP
 
 // ScanMultibranch Requests a scan of a multibranch job's branches and pull requests, or of an organization folder's repositories.
 //
-// The job must be a multibranch job or an organization folder. The route answers 409 for any other job before it publishes the command. The command goes to the cell that holds the job's home slot. The route reports no outcome. The result arrives in lastScan of the branch inventory, within about one minute during the fifteen minutes after the request.
+// The job must be a multibranch job or an organization folder. The route answers 409 for any other job before it publishes the command. It also answers 409 for a tenant that has no cell yet. The command goes to the cell that holds the job's home slot. The route reports no outcome. The result arrives in lastScan of the branch inventory, within about one minute during the fifteen minutes after the request.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -31679,7 +31679,7 @@ type ClientWithResponsesInterface interface {
 
 	// ScanMultibranchWithBodyWithResponse Requests a scan of a multibranch job's branches and pull requests, or of an organization folder's repositories.
 	//
-	// The job must be a multibranch job or an organization folder. The route answers 409 for any other job before it publishes the command. The command goes to the cell that holds the job's home slot. The route reports no outcome. The result arrives in lastScan of the branch inventory, within about one minute during the fifteen minutes after the request.
+	// The job must be a multibranch job or an organization folder. The route answers 409 for any other job before it publishes the command. It also answers 409 for a tenant that has no cell yet. The command goes to the cell that holds the job's home slot. The route reports no outcome. The result arrives in lastScan of the branch inventory, within about one minute during the fifteen minutes after the request.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -31688,7 +31688,7 @@ type ClientWithResponsesInterface interface {
 
 	// ScanMultibranchWithResponse Requests a scan of a multibranch job's branches and pull requests, or of an organization folder's repositories.
 	//
-	// The job must be a multibranch job or an organization folder. The route answers 409 for any other job before it publishes the command. The command goes to the cell that holds the job's home slot. The route reports no outcome. The result arrives in lastScan of the branch inventory, within about one minute during the fifteen minutes after the request.
+	// The job must be a multibranch job or an organization folder. The route answers 409 for any other job before it publishes the command. It also answers 409 for a tenant that has no cell yet. The command goes to the cell that holds the job's home slot. The route reports no outcome. The result arrives in lastScan of the branch inventory, within about one minute during the fifteen minutes after the request.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -52128,7 +52128,7 @@ func (c *ClientWithResponses) CreateRunWithResponse(ctx context.Context, tenant 
 
 // ScanMultibranchWithBodyWithResponse Requests a scan of a multibranch job's branches and pull requests, or of an organization folder's repositories.
 //
-// The job must be a multibranch job or an organization folder. The route answers 409 for any other job before it publishes the command. The command goes to the cell that holds the job's home slot. The route reports no outcome. The result arrives in lastScan of the branch inventory, within about one minute during the fifteen minutes after the request.
+// The job must be a multibranch job or an organization folder. The route answers 409 for any other job before it publishes the command. It also answers 409 for a tenant that has no cell yet. The command goes to the cell that holds the job's home slot. The route reports no outcome. The result arrives in lastScan of the branch inventory, within about one minute during the fifteen minutes after the request.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -52143,7 +52143,7 @@ func (c *ClientWithResponses) ScanMultibranchWithBodyWithResponse(ctx context.Co
 
 // ScanMultibranchWithResponse Requests a scan of a multibranch job's branches and pull requests, or of an organization folder's repositories.
 //
-// The job must be a multibranch job or an organization folder. The route answers 409 for any other job before it publishes the command. The command goes to the cell that holds the job's home slot. The route reports no outcome. The result arrives in lastScan of the branch inventory, within about one minute during the fifteen minutes after the request.
+// The job must be a multibranch job or an organization folder. The route answers 409 for any other job before it publishes the command. It also answers 409 for a tenant that has no cell yet. The command goes to the cell that holds the job's home slot. The route reports no outcome. The result arrives in lastScan of the branch inventory, within about one minute during the fifteen minutes after the request.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

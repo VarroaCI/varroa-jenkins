@@ -91,8 +91,7 @@ func placedTenantObjectWithBundle(name, cluster, cellNamespace, cell, bundleName
 	return obj
 }
 
-// unplacedTenantObject builds a Tenant object carrying neither spec.pipelines
-// nor status.placement.cell, so step 2 fans out over spec.namespaces.
+// unplacedTenantObject builds a Tenant object with no spec.pipelines, so step 2 fans out over spec.namespaces.
 func unplacedTenantObject(name string, namespaces ...string) *unstructured.Unstructured {
 	nsIface := make([]any, len(namespaces))
 	for i, ns := range namespaces {
@@ -133,6 +132,8 @@ type fakeResolverBrood struct {
 	Brood
 	controllers []ClusterController
 }
+
+func (f fakeResolverBrood) LocalCluster() string { return "core" }
 
 func (f fakeResolverBrood) ListAll(context.Context, string, string) ([]ClusterController, []ClusterFanoutStatus, error) {
 	return f.controllers, nil, nil
@@ -175,8 +176,7 @@ func TestTenantResolver_Step1_PlacedTenantResolvesToOneTenant(t *testing.T) {
 }
 
 // --------------------------------------------------------------------------
-// Step 2: a Tenant with no placement fans out over its namespaces' controllers.
-// This also covers "a Tenant object that carries neither placement path".
+// Step 2: a Tenant with no spec.pipelines fans out over its namespaces' controllers.
 // --------------------------------------------------------------------------
 
 func TestTenantResolver_Step2_UnplacedTenantFansOutOverNamespaces(t *testing.T) {
