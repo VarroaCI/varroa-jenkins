@@ -123,6 +123,12 @@ vi.mock("react-router-dom", async () => {
   };
 });
 
+/** The control that names a stage: a rail row, or the bar of a run with one stage. */
+function railStage(name: string): HTMLElement | null {
+  const nav = screen.queryByRole("navigation", { name: "Stages" });
+  return nav && within(nav).queryByRole("button", { name: new RegExp(`^${name}: `) });
+}
+
 function baseRun(overrides: Partial<RunDetail> = {}): RunDetail {
   return {
     runId: "run-1",
@@ -411,7 +417,7 @@ describe("BuildPage — test cases and the test report", () => {
 });
 
 describe("BuildPage — quality summary", () => {
-  it("shows the Quality card below the Pipeline card without opening a tab", async () => {
+  it("shows the Quality card above the tabs without opening a tab", async () => {
     mockGetRun.mockResolvedValue(
       baseRun({
         quality: {
@@ -421,9 +427,9 @@ describe("BuildPage — quality summary", () => {
     );
     renderPage();
     await screen.findByText(/Build #42/);
-    const pipeline = screen.getByText("Pipeline");
     const quality = screen.getByText("Quality");
-    expect(pipeline.compareDocumentPosition(quality) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const tabs = screen.getByRole("tablist", { name: "Run output" });
+    expect(quality.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByText("81.2%")).toBeInTheDocument();
   });
 
@@ -782,7 +788,7 @@ describe("BuildPage — log stream resume", () => {
   });
 });
 
-describe("BuildPage — stage graph identity across re-renders", () => {
+describe("BuildPage — stage rail identity across re-renders", () => {
   it("keeps a live-merged stage across an unrelated re-render when the run has no stage list yet", async () => {
     mockGetRun.mockResolvedValue(baseRun({ stages: undefined, status: "RUNNING" }));
     renderPage();
@@ -795,14 +801,14 @@ describe("BuildPage — stage graph identity across re-renders", () => {
         data: { stageId: "s1", name: "Build", status: "IN_PROGRESS", startOffset: 0, startLine: 0 },
       });
     });
-    expect(document.getElementById("node-stage-s1")).toBeTruthy();
+    expect(railStage("Build")).toBeInTheDocument();
 
-    // A later, unrelated re-render — a tab click — must not wipe the stage
-    // the live frame already merged.
+    // A later, unrelated re-render must not wipe the stage the live frame
+    // already merged.
     await act(async () => {
-      fireEvent.click(screen.getByRole("tab", { name: /^Tests/ }));
+      fireEvent.click(screen.getByRole("button", { name: /Shortcuts/ }));
     });
-    expect(document.getElementById("node-stage-s1")).toBeTruthy();
+    expect(railStage("Build")).toBeInTheDocument();
   });
 
   it("merges a stage frame that line frames follow in one burst of the log stream", async () => {
@@ -818,7 +824,7 @@ describe("BuildPage — stage graph identity across re-renders", () => {
       logFrame({ type: "line", data: { n: 1, off: 0, ts: 1700000000000, text: "one" } });
       logFrame({ type: "line", data: { n: 2, off: 4, ts: 1700000000001, text: "two" } });
     });
-    expect(document.getElementById("node-stage-s1")).toBeTruthy();
+    expect(railStage("Build")).toBeInTheDocument();
   });
 });
 
@@ -922,7 +928,7 @@ describe("BuildPage — a refused build trigger", () => {
       screen.getByText("trigger build checkout-api/main: HTTP 404: no such job"),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Build #/)).not.toBeInTheDocument();
-    expect(screen.queryByText("Pipeline")).not.toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Stages" })).not.toBeInTheDocument();
   });
 
   it("says that Re-run starts with each declared default", async () => {
@@ -1203,7 +1209,7 @@ describe("BuildPage — live run events", () => {
     mockGetRun.mockResolvedValueOnce(baseRun({ status: "RUNNING", result: undefined, stages: [] }));
     renderPage();
     await screen.findByText(/Build #42/);
-    expect(document.getElementById("node-stage-s1")).toBeNull();
+    expect(railStage("Deploy")).toBeNull();
 
     mockGetRun.mockResolvedValue(
       baseRun({
@@ -1214,7 +1220,7 @@ describe("BuildPage — live run events", () => {
     );
     await runFrames({ type: "stage", data: notification({ kind: "stage" }) });
 
-    await waitFor(() => expect(document.getElementById("node-stage-s1")).toBeTruthy());
+    await waitFor(() => expect(railStage("Deploy")).toBeInTheDocument());
   });
 
   it("refetches the record for a lock event of this run, which the notifier can send in place of a stage event", async () => {
@@ -1435,7 +1441,7 @@ describe("BuildPage — run summary and failure digest", () => {
     expect(screen.queryByText(/of \d/)).toBeNull();
   });
 
-  it("shows the interrupted banner, then the digest card, then the pipeline card", async () => {
+  it("shows the interrupted banner, then the digest card, then the log tab", async () => {
     mockGetRun.mockResolvedValue(
       baseRun({ result: "INTERRUPTED", interruptedReason: "node lost", digest: { stage: "Deploy" } }),
     );
@@ -1443,10 +1449,10 @@ describe("BuildPage — run summary and failure digest", () => {
 
     const banner = await screen.findByRole("alert");
     const digestTitle = screen.getByText("Digest");
-    const pipelineTitle = screen.getByText("Pipeline");
+    const stages = screen.getByRole("navigation", { name: "Stages" });
 
     expect(banner.compareDocumentPosition(digestTitle)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(digestTitle.compareDocumentPosition(pipelineTitle)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(digestTitle.compareDocumentPosition(stages)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 });
 
@@ -1602,16 +1608,16 @@ describe("BuildPage — pending inputs", () => {
     });
   }
 
-  it("renders the pending input card under the digest card and above the pipeline card", async () => {
+  it("renders the pending input card under the digest card and above the log tab", async () => {
     mockGetRun.mockResolvedValue(baseRun({ digest: { stage: "Deploy" }, inputs: [pendingInput()] }));
     renderPage();
 
     const digestTitle = await screen.findByText("Digest");
     const inputTitle = screen.getByText("Pending input");
-    const pipelineTitle = screen.getByText("Pipeline");
+    const stages = screen.getByRole("navigation", { name: "Stages" });
 
     expect(digestTitle.compareDocumentPosition(inputTitle)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(inputTitle.compareDocumentPosition(pipelineTitle)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(inputTitle.compareDocumentPosition(stages)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it("shows Waiting for input in the header pill while the run waits for an answer", async () => {
@@ -2068,5 +2074,44 @@ describe("BuildPage — a duplicate run", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("BuildPage — the stage rail and the log", () => {
+  const stages = [
+    { stageId: "7", name: "Build", status: "SUCCESS", startedAt: "2026-01-01T00:00:00Z", durationMs: 4000 },
+    { stageId: "14", name: "Test", status: "FAILURE", startedAt: "2026-01-01T00:00:04Z", durationMs: 8000 },
+  ];
+  const line = (n: number, stageId: string) => ({
+    type: "line",
+    data: { n, off: n * 10, ts: 1700000000000, text: `row ${n}`, stageId },
+  });
+  const stage = (s: (typeof stages)[number]) => ({
+    type: "stage",
+    data: { stageId: s.stageId, name: s.name, status: s.status, startOffset: 0, startLine: 0 },
+  });
+  const marked = () =>
+    Array.from(document.querySelectorAll('nav[aria-label="Stages"] [aria-current]')).map((n) => n.getAttribute("href"));
+
+  it("marks the stage the viewer reports, and a click on a row marks that stage", async () => {
+    mockGetRun.mockResolvedValue(baseRun({ result: "FAILURE", stages }));
+    renderPage();
+    await screen.findByText(/Build #42/);
+    act(() => {
+      for (const f of [...stages.map(stage), line(1, "7"), line(2, "14")]) logFrame(f);
+    });
+    expect(marked()).toEqual(["#stage-7"]);
+
+    fireEvent.click(screen.getByRole("link", { name: "Test: Failed, 8s" }));
+    expect(marked()).toEqual(["#stage-14"]);
+  });
+
+  it("shows the rail in the Log tab only", async () => {
+    mockGetRun.mockResolvedValue(baseRun({ stages }));
+    renderPage();
+    await screen.findByText(/Build #42/);
+    expect(screen.getByRole("navigation", { name: "Stages" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: /^Tests/ }));
+    expect(screen.queryByRole("navigation", { name: "Stages" })).toBeNull();
   });
 });

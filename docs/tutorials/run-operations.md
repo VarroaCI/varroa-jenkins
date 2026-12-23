@@ -45,7 +45,7 @@ A reader of the tenant of the held run reads both rows, with the reason.
 
 ## Read a failure digest
 
-A run that fails leads with a **Digest** card, above the **Pipeline** card.
+A run that fails leads with a **Digest** card, above the tabs.
 
 These runs carry a card: `UNSTABLE`, `FAILURE`, `ABORTED`, `NOT_BUILT`, and a started
 `INTERRUPTED`. These runs carry no card: a run with no result yet, a successful run, a refused

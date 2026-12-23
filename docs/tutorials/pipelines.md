@@ -185,7 +185,7 @@ The build page shows the parameters that the build ran with. A masked value appe
 A replayed build names the build that it copied, with a link. A restarted build names the build
 and the stage that it restarted from. A queue wait longer than five seconds appears on the meta
 line.
-Select a build number to open its build page: the status, the stage graph, and four
+Select a build number to open its build page: the status and four
 tabs: **Log**, **Artifacts**, **Tests**, and **Changes**. The **Older** and **Newer** buttons
 beside the build number open the adjacent builds. The buttons cover the newest 100 builds
 of the job. The `tab` URL parameter keeps the active tab.
@@ -195,20 +195,23 @@ Each pipelines page sets the browser tab title.
 An interrupted build shows a banner naming the reason, and a link to its retry when one exists.
 A `cell-lost` or `cell-rolled` banner names the cause (`MiteUnreachable` or `RestartRequested`).
 
-A stage still open when the build completes takes the build's end time and no duration. It
-reads `SUCCESS` for a successful build, else `ABORTED`.
+A stage still open when the build completes takes the build's end time. It reads **Passed** for
+a successful build, else **Aborted**.
 
 A duplicate build shows the state **Duplicate** wherever one build is named, even when it holds a result.
 Another run of the same trigger or revision was live, so Varroa stopped it. See
 [Build records](../operations/build-records.md#live-updates).
 
-A wide stage graph scrolls inside its card. A stage name too wide for its node is cut short in its
-node; point at the node to read it in full. Nested stages sit under a heading that names their
-parent. Select the heading to show or hide them.
+## Read the stages
+
+The **Log** tab lists the stages beside the log, with their status, duration, and error. The bars
+share one time axis. Varroa marks the stage of the log in view. A build with more than 12 stages
+folds them into groups. On a phone, select the bar above the log to
+list the stages.
 
 ## Read a log
 
-Open the **Log** tab. The log viewer supports:
+The log viewer supports:
 
 - A search box, bound to `/`.
 - A **First error** jump to the first failure line, for example `ERROR:` or `--- FAIL:`, on a
@@ -222,7 +225,7 @@ Open the **Log** tab. The log viewer supports:
 A header sits before each run of a stage's lines. A line that belongs to no stage does not end a run. Select a header to collapse or expand its stage.
 The agent pod manifest is folded by default. A jump or search that finds a hidden line opens its group.
 
-Select a stage in the stage graph to scroll to its header and expand it. A `#stage-<id>` fragment does
+Select a stage to scroll to its header and expand it. A `#stage-<id>` fragment does
 the same and also scrolls the page. Every line carries a permalink: append `#L<line number>` to the
 build page URL to open it scrolled to that line, highlighted.
 
@@ -257,7 +260,7 @@ report from the **Tests** tab.
 The **Tests** tab shows the totals, the failed and skipped cases (at most 500), and a suite table.
 The **Class** column shows only when a suite holds more than one class.
 
-The build page shows a **Quality** card below the Pipeline card with the coverage and warnings
+The build page shows a **Quality** card above the tabs with the coverage and warnings
 reports of the build. A coverage row shows the line, branch, and modified-line percentages. A
 warnings row shows the total and the count for each severity. It shows the new and fixed counts
 only when Jenkins found a reference build. Each row shows its gate status and its change since the

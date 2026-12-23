@@ -5,10 +5,11 @@ import {
   EMPTY_GROUP_STATE,
   agentManifestFolds,
   buildLogRows,
+  followedStage,
   hiddenGroupOfLine,
+  stageAt,
   stageJumpIds,
   stageJumpIndex,
-  stickyStage,
 } from "./logRows";
 
 /** A short label per row: L<n> line, H<id> header, C<id> continued header, G<seq> gap, F<key> fold. */
@@ -142,20 +143,61 @@ describe("stageJumpIndex", () => {
   });
 });
 
-describe("stickyStage", () => {
-  it("names the first visible line stage and skips lines of unknown stages", () => {
+describe("stageAt", () => {
+  it("names the stage at or above a row, and skips lines of unknown stages", () => {
     const rows = buildLogRows([line(1, "12"), line(2, "12"), line(3, "4")], info);
     // rows: 0 H12, 1 L1, 2 L2, 3 H4, 4 L3
-    expect(stickyStage(rows, 4, info)).toEqual({ name: "Fan", status: "FAILURE" });
-    expect(stickyStage(rows, 2, info)).toEqual({ name: "Alpha", status: "SUCCESS" });
-    // A line whose stage is unknown is skipped; the nearest known line names the view.
-    const fallback = buildLogRows([line(1, "12"), line(2, "99")], info);
-    expect(stickyStage(fallback, 2, info)).toEqual({ name: "Alpha", status: "SUCCESS" });
-    // A header at the first row names its own stage, not the stage above it.
-    const boundary = buildLogRows([line(1, "12"), line(2, "14")], info);
+    expect(stageAt(rows, 4, info)).toBe("4");
+    expect(stageAt(rows, 2, info)).toBe("12");
+    const unknown = buildLogRows([line(1, "12"), line(2, "99")], info);
+    expect(stageAt(unknown, 2, info)).toBe("12");
+  });
+
+  it("takes a header at the row over the stage above it", () => {
     // rows: 0 H12, 1 L1, 2 H14, 3 L2
-    expect(stickyStage(boundary, 2, info)).toEqual({ name: "Bravo", status: "FAILURE" });
-    expect(stickyStage([], 0, info)).toBeNull();
+    const rows = buildLogRows([line(1, "12"), line(2, "14")], info);
+    expect(stageAt(rows, 2, info)).toBe("14");
+  });
+
+  it("names the first stage below when no row above has one, and null for no stage", () => {
+    const rows = buildLogRows([line(1), line(2, "14")], info);
+    expect(stageAt(rows, 0, info)).toBe("14");
+    expect(stageAt(buildLogRows([line(1)], info), 0, info)).toBeNull();
+    expect(stageAt([], 0, info)).toBeNull();
+  });
+});
+
+describe("followedStage", () => {
+  const live = (a: string, b: string) =>
+    new Map([
+      ["12", { name: "Alpha", status: a }],
+      ["14", { name: "Bravo", status: b }],
+    ]);
+  const mixed = [line(1, "12"), line(2, "14"), line(3, "12"), line(4, "14")];
+
+  it("names the stage of the newest line", () => {
+    const at = live("IN_PROGRESS", "IN_PROGRESS");
+    expect(followedStage(buildLogRows(mixed, at), 0, at, null)).toBe("14");
+  });
+
+  it("keeps the marked running stage while the view shows a row of it", () => {
+    const at = live("IN_PROGRESS", "IN_PROGRESS");
+    const rows = buildLogRows(mixed, at);
+    // rows: 0 H12, 1 L1, 2 H14, 3 L2, 4 H12, 5 L3, 6 H14, 7 L4
+    expect(followedStage(rows, 2, at, "12")).toBe("12");
+    expect(followedStage(rows, 6, at, "12")).toBe("14");
+  });
+
+  it("leaves the marked stage when that stage ends", () => {
+    const at = live("SUCCESS", "IN_PROGRESS");
+    expect(followedStage(buildLogRows(mixed, at), 0, at, "12")).toBe("14");
+  });
+
+  it("answers null when a running stage has no line yet, and the newest stage when none runs", () => {
+    const next = live("SUCCESS", "IN_PROGRESS");
+    expect(followedStage(buildLogRows([line(1, "12")], next), 0, next, "12")).toBeNull();
+    const done = live("SUCCESS", "SUCCESS");
+    expect(followedStage(buildLogRows([line(1, "12")], done), 0, done, "12")).toBe("12");
   });
 });
 

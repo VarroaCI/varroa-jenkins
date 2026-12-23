@@ -50,7 +50,7 @@ import { formatDuration } from "./JobTree";
 import { breakablePath } from "./breakablePath";
 import { waitCountText } from "./runMeta";
 import { groupTestCases } from "./testCaseGroups";
-import { StageGraph } from "./StageGraph";
+import { StageFrame } from "./StageFrame";
 import { permalinkLine, RunLogViewer, showsFirstError, type RunLogViewerHandle } from "./RunLogViewer";
 import { PendingInputCard } from "./PendingInputCard";
 import { ReplayDrawer } from "./ReplayDrawer";
@@ -99,7 +99,7 @@ const POLL_MS = 3000;
 const REQUESTED_TIMEOUT_MS = 60_000;
 const COLD_LOAD_TIMEOUT_MS = 30_000;
 
-// A stable identity for a run with no stage list yet. StageGraph's reset
+// A stable identity for a run with no stage list yet. The stage tree's reset
 // effect keys on the stages prop's identity; a fresh array literal on
 // every render would re-run that effect on every render and wipe the
 // stages it merged from live "stage" events.
@@ -415,6 +415,9 @@ export default function BuildPage() {
   }, [streamOpen, refetch]);
 
   const logViewerRef = useRef<RunLogViewerHandle>(null);
+  // The stage the log shows. The viewer reports it, and the rail marks it.
+  const [stageInView, setStageInView] = useState<string | null>(null);
+  const selectStage = useCallback((stageId: string) => logViewerRef.current?.scrollToStage(stageId), []);
   // The query parameter is the single source of the active tab, so Back
   // changes the tab. A missing or unknown value shows the Log tab.
   const tabParam = searchParams.get("tab");
@@ -702,7 +705,7 @@ export default function BuildPage() {
   if (!run) return <GenericErrorPage onRetry={refetch} />;
 
   // A refused trigger started no build, so the page shows a terminal card
-  // instead of the graph, the duration, and the build number. The card
+  // instead of the stages, the duration, and the build number. The card
   // renders here, not inside the requested or the not-started block: a
   // record now exists, so neither block runs.
   if (isNotStarted(run)) {
@@ -899,7 +902,7 @@ export default function BuildPage() {
 
       <TargetApprovalsCard kind="run" targetRef={run.runId} run={{ tenant: run.tenant, tenantFolder: run.tenantFolder, jobPath: run.jobPath }} viewer={viewerSubject} />
 
-      {/* The digest card sits above the Pipeline card and under the
+      {/* The digest card sits above the Quality card and under the
           interrupted banner. Each part renders on its own, so a digest that
           carries one part shows that part alone. */}
       {run.digest && (
@@ -938,7 +941,7 @@ export default function BuildPage() {
         </Card>
       )}
 
-      {/* A pending input sits under the digest card and above the Pipeline
+      {/* A pending input sits under the digest card and above the Quality
           card. The write gate is the page's own, so a caller who cannot
           write sees the answer controls gone. */}
       {!!run.inputs?.length && (
@@ -957,16 +960,6 @@ export default function BuildPage() {
         />
       )}
 
-      <Card title="Pipeline">
-        <StageGraph
-          stages={run.stages ?? EMPTY_STAGES}
-          frames={logFramesRef.current}
-          version={logVersion}
-          terminal={isTerminal(run)}
-          onSelectStage={(stageId) => logViewerRef.current?.scrollToStage(stageId)}
-        />
-      </Card>
-
       {tenant && job && <QualityCard quality={run.quality} tenant={tenant} jobPath={job} />}
 
       <Tabs
@@ -979,17 +972,27 @@ export default function BuildPage() {
 
       <div {...tabPanelProps("run", activeTab)}>
       {activeTab === "log" && (
-        <RunLogViewer
+        <StageFrame
           key={run.runId}
-          ref={logViewerRef}
-          runId={run.runId}
+          stages={run.stages ?? EMPTY_STAGES}
           frames={logFramesRef.current}
           version={logVersion}
-          runTerminal={isTerminal(run)}
-          logFinalized={run.logFinalized === true}
-          stages={run.stages ?? EMPTY_STAGES}
-          runResult={run.result}
-        />
+          terminal={isTerminal(run)}
+          current={stageInView}
+          onSelect={selectStage}
+        >
+          <RunLogViewer
+            ref={logViewerRef}
+            runId={run.runId}
+            frames={logFramesRef.current}
+            version={logVersion}
+            runTerminal={isTerminal(run)}
+            logFinalized={run.logFinalized === true}
+            stages={run.stages ?? EMPTY_STAGES}
+            runResult={run.result}
+            onStageInView={setStageInView}
+          />
+        </StageFrame>
       )}
 
       {activeTab === "artifacts" && (
