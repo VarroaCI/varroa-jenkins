@@ -42,9 +42,6 @@ const (
 	// secretExpiresIn is the time in seconds that the gateway keeps a value
 	// from a Secret. It bounds the use of a value that an administrator replaced.
 	secretExpiresIn = 300
-
-	// defaultGitUser is the user name for a credential that has no user name.
-	defaultGitUser = "x-access-token"
 )
 
 // The error codes of an answer.
@@ -198,7 +195,7 @@ func (h *Handler) workspace(ctx context.Context, tenant, repository string) (str
 		return "", fmt.Errorf("read the forge credential: %w", err)
 	}
 	if user == "" {
-		user = defaultGitUser
+		user = agenttasks.DefaultGitUser
 	}
 	return base64.StdEncoding.EncodeToString([]byte(user + ":" + token)), nil
 }

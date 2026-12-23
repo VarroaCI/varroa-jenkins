@@ -1,0 +1,328 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/agent"
+	"github.com/varroaci/varroa-jenkins/internal/agent/store"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/approval"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/snapshot"
+	"github.com/varroaci/varroa-jenkins/internal/auth"
+	"github.com/varroaci/varroa-jenkins/internal/forge/forgeapi"
+)
+
+const taskPullURL = "https://git.example.org/acme/app/pulls/1"
+
+// pushRelay records each pull request. before runs inside the request.
+type pushRelay struct {
+	ForgeRelay
+	pulls  []forgeapi.PullRequestRequest
+	before func()
+	reply  forgeapi.PullRequestReply
+	err    error
+}
+
+func (p *pushRelay) PullRequest(ctx context.Context, _ string, req forgeapi.PullRequestRequest) (forgeapi.PullRequestReply, error) {
+	p.pulls = append(p.pulls, req)
+	if p.before != nil {
+		p.before()
+	}
+	if ctx.Err() != nil {
+		return forgeapi.PullRequestReply{}, ctx.Err()
+	}
+	return p.reply, p.err
+}
+
+type taskApprovalFixture struct {
+	*tenantAgentFixture
+	t      *testing.T
+	relay  *pushRelay
+	bucket *memBundles
+	source *fakeAgentTaskSource
+	run    uuid.UUID
+	id     uuid.UUID
+	now    time.Time
+}
+
+// newTaskApproval returns a run that waits for a person, with its bundle.
+func newTaskApproval(t *testing.T) *taskApprovalFixture {
+	t.Helper()
+	inner, source, _, _ := newTaskRunFixture(t)
+	f := &taskApprovalFixture{
+		tenantAgentFixture: inner, t: t, source: source, bucket: &memBundles{objects: map[string][]byte{}}, now: time.Now().UTC(),
+		relay: &pushRelay{reply: forgeapi.PullRequestReply{Status: forgeapi.Status{OK: true}, URL: taskPullURL, Number: 1}},
+	}
+	f.deps.AgentTaskBundles, f.deps.ForgeRelay = f.bucket, f.relay
+	f.rt.Now = func() time.Time { return f.now }
+	f.router = NewRouter(f.deps)
+	values, err := snapshot.Snapshot{
+		Task: snapshot.Task{Namespace: "ns-a", Name: "review", UID: "task-uid"}, Tenant: "team-a", TenantUID: "tenant-uid-team-a",
+		BaseCommit: "base-sha", Workspace: &v1alpha1.AgentTaskWorkspace{Repository: "https://git.example.org/acme/app"},
+		Outputs: v1alpha1.AgentTaskOutputs{PullRequest: &v1alpha1.AgentTaskPullRequest{Base: "release"}},
+	}.Context()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.run = uuid.MustParse(addTaskRun(t, inner, agent.KindAgentTask, reviewPrincipal, time.Now(), func(s *agent.Session) { s.Context = values }))
+	f.bucket.objects[f.run.String()] = []byte("bundle")
+	args, err := json.Marshal(approval.Arguments{Title: "Fix", Body: "why", SHA256: "bundle-sha", Head: "head-sha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.id = uuid.New()
+	requested, err := agent.NewEvent(agent.EventApprovalRequested, agent.ApprovalRequestedPayload{ApprovalID: f.id.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := f.mem.CreateTaskApproval(context.Background(), f.run, agent.Approval{
+		ID: f.id, CallID: "call-1", Tool: approval.Tool, TargetKind: agent.TargetNone, Arguments: args, ExpiresAt: f.now.Add(time.Hour),
+	}, requested); err != nil || out != store.TaskApprovalCreated {
+		t.Fatalf("approval = %s, %v", out, err)
+	}
+	return f
+}
+
+func (f *taskApprovalFixture) decide(claims *auth.Claims, verb string) (int, map[string]any) {
+	f.t.Helper()
+	rec := f.do(f.t, claims, http.MethodPost, "/assistant/approvals/"+f.id.String()+"/"+verb, nil)
+	var body map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	return rec.Code, body
+}
+
+func (f *taskApprovalFixture) row() agent.Session { return runRow(f.t, f.tenantAgentFixture, f.run) }
+
+func (f *taskApprovalFixture) hasBundle() bool { _, ok := f.bucket.get(f.run); return ok }
+
+// wantPending checks that a person can decide again.
+func (f *taskApprovalFixture) wantPending() {
+	f.t.Helper()
+	a, err := f.mem.GetApproval(context.Background(), f.id)
+	if err != nil || a.State != agent.ApprovalPending || a.ClaimedAt != nil || f.row().State != agent.StateWaitingApproval || !f.hasBundle() {
+		f.t.Errorf("approval = %+v, %v, run %s, bundle %t; want pending with no claim", a, err, f.row().State, f.hasBundle())
+	}
+}
+
+func (f *taskApprovalFixture) types() string {
+	evs := runEvents(f.t, f.tenantAgentFixture, f.run)
+	out := make([]string, 0, len(evs))
+	for _, ev := range evs {
+		out = append(out, string(ev.Type))
+	}
+	return strings.Join(out, " ")
+}
+
+func TestApproveTaskPullRequest(t *testing.T) {
+	f := newTaskApproval(t)
+	code, body := f.decide(f.writer, "approve")
+	if code != http.StatusOK {
+		t.Fatalf("approve = %d %v", code, body)
+	}
+	if got := body["result"].(map[string]any); got["content"] != taskPullURL || got["isError"] != false {
+		t.Errorf("result = %v", got)
+	}
+	want := forgeapi.BundleRef{RunID: f.run.String(), SHA256: "bundle-sha", Head: "head-sha", BaseCommit: "base-sha", TenantUID: "tenant-uid-team-a"}
+	if len(f.relay.pulls) != 1 || *f.relay.pulls[0].Bundle != want || f.relay.pulls[0].Task != "review" || f.relay.pulls[0].Base != "release" ||
+		f.relay.pulls[0].Repo != "https://git.example.org/acme/app" || f.relay.pulls[0].Title != "Fix" {
+		t.Errorf("requests = %+v", f.relay.pulls)
+	}
+	row := f.row()
+	if row.State != agent.StateCompleted || row.TaskReport().PullRequestURL != taskPullURL || f.hasBundle() {
+		t.Errorf("run = %s, %q, bundle %t", row.State, row.TaskReport().PullRequestURL, f.hasBundle())
+	}
+	if got := f.types(); got != "approval_requested approval_resolved tool_result done" {
+		t.Errorf("events = %s", got)
+	}
+	evs := runEvents(t, f.tenantAgentFixture, f.run)
+	var result agent.ToolResultPayload
+	if err := json.Unmarshal(evs[2].Payload, &result); err != nil || result.CallID != "call-1" || result.Name != "open_pull_request" || result.Content != taskPullURL || result.IsError {
+		t.Errorf("tool result = %+v, %v", result, err)
+	}
+	a, err := f.mem.GetApproval(context.Background(), f.id)
+	if err != nil || a.State != agent.ApprovalApproved || a.ResolvedBy != "writer" {
+		t.Errorf("approval = %+v, %v", a, err)
+	}
+	if len(f.calls.calls) != 0 {
+		t.Errorf("the tool host got %q", f.calls.calls)
+	}
+	rec := f.do(t, f.reader, http.MethodGet, "/pipelines/team-a/tasks/review/runs", nil)
+	if !strings.Contains(rec.Body.String(), `"pullRequestUrl":"`+taskPullURL+`"`) {
+		t.Errorf("runs = %s, want the address", rec.Body)
+	}
+	if code, _ := f.decide(f.writer, "approve"); code != http.StatusConflict || len(f.relay.pulls) != 1 {
+		t.Errorf("a second approve = %d with %d requests, want 409 and 1", code, len(f.relay.pulls))
+	}
+}
+
+func TestTaskApprovalNeedsAPersonWithTenantWrite(t *testing.T) {
+	f := newTaskApproval(t)
+	for name, claims := range map[string]*auth.Claims{
+		"a reader": f.reader, "a stranger": f.stranger, "the task": {Subject: reviewPrincipal, IssuedAt: time.Now()},
+	} {
+		for _, verb := range []string{"approve", "deny"} {
+			if code, _ := f.decide(claims, verb); code != http.StatusNotFound && code != http.StatusForbidden {
+				t.Errorf("%s of %s = %d, want a refusal", verb, name, code)
+			}
+		}
+	}
+	// A run of an earlier Tenant object of the name is hidden.
+	f.source.in.Tenants[0].UID = "other-uid"
+	if code, _ := f.decide(f.writer, "approve"); code != http.StatusNotFound {
+		t.Errorf("a run of a replaced Tenant = %d, want 404", code)
+	}
+	f.source.in.Tenants[0].UID = "tenant-uid-team-a"
+	f.source.unsynced = true
+	if code, _ := f.decide(f.writer, "approve"); code != http.StatusServiceUnavailable {
+		t.Errorf("a cache that is not ready = %d, want 503", code)
+	}
+	f.source.unsynced = false
+	paused := true
+	if _, err := f.mem.PutSettings(context.Background(), agent.ScopeGlobal, store.SettingsPatch{Paused: &paused}, "x"); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := f.decide(f.writer, "approve"); code != http.StatusConflict || body["code"] != assistantErrKillSwitch {
+		t.Errorf("a paused platform = %d %v", code, body)
+	}
+	if len(f.relay.pulls) != 0 {
+		t.Errorf("%d requests went to the forge", len(f.relay.pulls))
+	}
+	f.wantPending()
+}
+
+// TestTwoApproversPushOneTime decides again while the first push runs.
+func TestTwoApproversPushOneTime(t *testing.T) {
+	f := newTaskApproval(t)
+	f.relay.before = func() {
+		for _, verb := range []string{"approve", "deny"} {
+			if code, body := f.decide(f.writer, verb); code != http.StatusConflict || body["code"] != assistantErrBusy {
+				t.Errorf("%s during a push = %d %v, want 409", verb, code, body)
+			}
+		}
+		for _, path := range []string{"/pipelines/team-a/tasks/review/runs/" + f.run.String() + "/cancel", "/assistant/sessions/" + f.run.String() + "/cancel"} {
+			if rec := f.do(t, f.writer, http.MethodPost, path, nil); rec.Code != http.StatusConflict {
+				t.Errorf("%s during a push = %d, want 409", path, rec.Code)
+			}
+		}
+		// The expiry passes during the push.
+		f.now = f.now.Add(3 * time.Hour)
+	}
+	if code, body := f.decide(f.writer, "approve"); code != http.StatusOK || len(f.relay.pulls) != 1 {
+		t.Errorf("approve = %d %v with %d requests", code, body, len(f.relay.pulls))
+	}
+	if got := f.row().State; got != agent.StateCompleted {
+		t.Errorf("run = %s", got)
+	}
+}
+
+func TestFailedTaskPushCanBeRepeated(t *testing.T) {
+	f := newTaskApproval(t)
+	good := f.relay.reply
+	for name, tc := range map[string]struct {
+		reply  forgeapi.PullRequestReply
+		err    error
+		status int
+		code   string
+	}{
+		"a refusal":      {forgeapi.PullRequestReply{Status: forgeapi.Status{Code: forgeapi.CodeBranchExists, Error: "x"}}, nil, http.StatusBadGateway, forgeapi.CodeBranchExists},
+		"no answer":      {forgeapi.PullRequestReply{}, errors.New("private"), http.StatusBadGateway, forgeapi.CodeForgeUnreachable},
+		"another Tenant": {forgeapi.PullRequestReply{Status: forgeapi.Status{Code: forgeapi.CodeTenantChanged}}, nil, http.StatusConflict, forgeapi.CodeTenantChanged},
+	} {
+		f.relay.reply, f.relay.err = tc.reply, tc.err
+		if code, body := f.decide(f.writer, "approve"); code != tc.status || body["code"] != tc.code || strings.Contains(body["error"].(string), "private") {
+			t.Errorf("%s = %d %v, want %d %s", name, code, body, tc.status, tc.code)
+		}
+		f.wantPending()
+	}
+	// The repeat sends the same bundle, so the operator finds what the first
+	// request made.
+	f.relay.reply, f.relay.err = good, nil
+	if code, body := f.decide(f.writer, "approve"); code != http.StatusOK {
+		t.Errorf("a repeat = %d %v", code, body)
+	}
+	if n := len(f.relay.pulls); n != 4 || *f.relay.pulls[0].Bundle != *f.relay.pulls[3].Bundle {
+		t.Errorf("%d requests, want 4 for the same bundle", n)
+	}
+}
+
+func TestExpiredTaskApprovalPushesNothing(t *testing.T) {
+	f := newTaskApproval(t)
+	f.now = f.now.Add(2 * time.Hour)
+	if code, body := f.decide(f.writer, "approve"); code != http.StatusConflict || body["code"] != assistantErrApprovalExpired || len(f.relay.pulls) != 0 {
+		t.Errorf("approve = %d %v with %d requests", code, body, len(f.relay.pulls))
+	}
+}
+
+// TestApproveSurvivesTheClient ends the request during the push.
+func TestApproveSurvivesTheClient(t *testing.T) {
+	f := newTaskApproval(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.relay.before = cancel
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/assistant/approvals/"+f.id.String()+"/approve", nil)
+	f.router.ServeHTTP(httptest.NewRecorder(), req.WithContext(auth.ContextWithClaims(ctx, f.writer)))
+	if got := f.row().State; got != agent.StateCompleted {
+		t.Errorf("run = %s after the client left, want completed", got)
+	}
+}
+
+func TestDenyAndCancelAWaitingRun(t *testing.T) {
+	for name, act := range map[string]func(f *taskApprovalFixture) int{
+		"deny": func(f *taskApprovalFixture) int { code, _ := f.decide(f.writer, "deny"); return code },
+		"cancel of the task": func(f *taskApprovalFixture) int {
+			return f.do(t, f.writer, http.MethodPost, "/pipelines/team-a/tasks/review/runs/"+f.run.String()+"/cancel", nil).Code
+		},
+		"cancel of the session": func(f *taskApprovalFixture) int {
+			return f.do(t, f.writer, http.MethodPost, "/assistant/sessions/"+f.run.String()+"/cancel", nil).Code
+		},
+	} {
+		f := newTaskApproval(t)
+		if code := act(f); code/100 != 2 {
+			t.Fatalf("%s = %d", name, code)
+		}
+		if row := f.row(); row.State != agent.StateCancelled || f.hasBundle() || len(f.relay.pulls) != 0 {
+			t.Errorf("%s: run = %s, bundle %t, requests %d", name, row.State, f.hasBundle(), len(f.relay.pulls))
+		}
+		if got := f.types(); got != "approval_requested approval_resolved done" {
+			t.Errorf("%s: events = %s", name, got)
+		}
+	}
+}
+
+// TestCancelDuringAGrantedPush leaves the end to the answer of the forge.
+func TestCancelDuringAGrantedPush(t *testing.T) {
+	f, _, _, _ := newTaskRunFixture(t)
+	run := addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, time.Now(), nil)
+	if ok, err := f.mem.BeginPush(context.Background(), uuid.MustParse(run)); !ok || err != nil {
+		t.Fatalf("push = %t, %v", ok, err)
+	}
+	if rec := f.do(t, f.writer, http.MethodPost, "/pipelines/team-a/tasks/review/runs/"+run+"/cancel", nil); rec.Code != http.StatusAccepted {
+		t.Errorf("cancel = %d %s, want 202", rec.Code, rec.Body)
+	}
+	if row := runRow(t, f, uuid.MustParse(run)); row.State != agent.StateRunning || !row.TaskReport().CancelRequested {
+		t.Errorf("run = %s, %+v; want a running run with the request", row.State, row.TaskReport())
+	}
+}
+
+// TestExpiryDeletesTheBundle runs the function that the sweeper calls.
+func TestExpiryDeletesTheBundle(t *testing.T) {
+	f := newTaskApproval(t)
+	drop := DeleteExpiredBundle(f.deps)
+	drop(store.SweptSession{ID: f.run, Kind: agent.KindAssistant})
+	if !f.hasBundle() {
+		t.Error("the expiry of another kind removed the bundle")
+	}
+	drop(store.SweptSession{ID: f.run, Kind: agent.KindAgentTask})
+	if f.hasBundle() {
+		t.Error("the bundle stays after the expiry")
+	}
+}

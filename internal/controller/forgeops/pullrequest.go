@@ -20,11 +20,15 @@ const CleanupTimeout = 15 * time.Second
 // deletes the branch once. It tries each pushing credential in id order. A
 // forge 403 on a write deletes the branch, then moves to the next credential.
 // A forge rate limit is not a 403. It deletes the branch and stops the attempt.
-// A failed delete stops the attempt.
+// A failed delete stops the attempt. A request with a bundle takes
+// bundlePullRequest, which never deletes a branch.
 func (o *Ops) PullRequest(ctx context.Context, req forgeapi.PullRequestRequest) forgeapi.PullRequestReply {
 	fail := func(err error) forgeapi.PullRequestReply { return forgeapi.PullRequestReply{Status: asStatus(err)} }
 	if req.Tenant == "" {
 		return fail(replyErr(forgeapi.CodeInvalidRequest, "tenant is required"))
+	}
+	if req.Bundle != nil {
+		return o.bundlePullRequest(ctx, req)
 	}
 	repo, err := forgeurl.NormalizeRepoURL(req.Repo)
 	if err != nil {

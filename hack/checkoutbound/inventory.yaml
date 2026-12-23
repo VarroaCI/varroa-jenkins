@@ -76,6 +76,14 @@ connections:
     disable: "Yes. Leave spec.outputs.issues unset on every TenantAgent."
 
   - component: operator
+    destination: Repository of an AgentTask (spec.workspace.repository)
+    hosts: []
+    purpose: Fetch the base commit and push the branch of an agent task with git, and open the draft pull request.
+    protocol: HTTPS 443
+    control: AgentTask spec.workspace.repository with spec.outputs.pullRequest, and a tenant credential's varroa.dev/allowed-hosts
+    disable: "Yes. Leave spec.outputs.pullRequest unset on every AgentTask, or keep agentTasks.enabled at false."
+
+  - component: operator
     destination: Repository of a CatalogSource (spec.repoURL)
     hosts: []
     purpose: Read the Tenant agent instructions file, and any repository that a session names with read_repo_file.

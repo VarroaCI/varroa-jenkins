@@ -19,6 +19,9 @@ const gitWaitDelay = 5 * time.Second
 // gitGroupKill reports that a cancel kills the transport helper children too.
 const gitGroupKill = true
 
+// GitCommand is gitCommand for the other packages of the operator.
+func GitCommand(ctx context.Context, args ...string) *exec.Cmd { return gitCommand(ctx, args...) }
+
 // gitCommand returns a git command that stops when ctx is done. git starts
 // transport helpers (git-remote-https, ssh) as child processes, and a kill
 // of the git process alone leaves them running with the stderr pipe open.

@@ -237,3 +237,102 @@ func (m *Memory) MarkTaskStarted(_ context.Context, id uuid.UUID, owner, baseCom
 	m.appendLocked(id, []agent.EventInput{ev}, now)
 	return true, false, nil
 }
+
+// ClaimApproval claims a pending approval of a run.
+func (m *Memory) ClaimApproval(_ context.Context, id uuid.UUID, now time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a, ok := m.approvals[id]
+	if !ok {
+		return false, nil
+	}
+	now = claimTime(now)
+	s, ok := m.sessions[a.SessionID]
+	if !ok || s.Kind != agent.KindAgentTask || s.State != agent.StateWaitingApproval ||
+		a.State != agent.ApprovalPending || !a.ExpiresAt.After(now) || claimLive(a.ClaimedAt, now) {
+		return false, nil
+	}
+	a.ClaimedAt = &now
+	return true, nil
+}
+
+// ClearClaim removes the claim that was taken at the time at.
+func (m *Memory) ClearClaim(_ context.Context, id uuid.UUID, at time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if a, ok := m.approvals[id]; ok && a.State == agent.ApprovalPending && a.ClaimedAt != nil && a.ClaimedAt.Equal(claimTime(at)) {
+		a.ClaimedAt = nil
+	}
+	return nil
+}
+
+// CreateTaskApproval parks a running run on one approval.
+func (m *Memory) CreateTaskApproval(_ context.Context, id uuid.UUID, a agent.Approval, requested agent.EventInput) (TaskOutcome, error) {
+	if err := validateApproval(a); err != nil {
+		return "", err
+	}
+	evs, err := normalizeEvents([]agent.EventInput{requested})
+	if err != nil {
+		return "", err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, err := m.taskLocked(id)
+	if err != nil {
+		return "", err
+	}
+	if s.State != agent.StateRunning {
+		return TaskNotRunning, nil
+	}
+	now := m.now()
+	if reportFlag(s.Context[agent.CtxReport], agent.ReportCancelRequested) {
+		m.cancelTaskLocked(s, now)
+		return TaskCancelled, nil
+	}
+	a.State, a.SessionID, a.ClaimedAt = agent.ApprovalPending, id, nil
+	if a.RequestedAt.IsZero() {
+		a.RequestedAt = now
+	}
+	stored := copyApproval(&a)
+	m.approvals[a.ID] = &stored
+	s.State, s.LeaseOwner, s.LeaseExpiresAt = agent.StateWaitingApproval, "", nil
+	m.appendLocked(id, evs, now)
+	return TaskApprovalCreated, nil
+}
+
+func (m *Memory) cancelTaskLocked(s *agent.Session, now time.Time) {
+	s.State, s.EndedAt, s.LeaseOwner, s.LeaseExpiresAt = agent.StateCancelled, &now, "", nil
+	m.appendLocked(s.ID, []agent.EventInput{doneEnd(agent.StateCancelled)}, now)
+}
+
+// BeginPush records the start of the push of a running run.
+func (m *Memory) BeginPush(_ context.Context, id uuid.UUID) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, err := m.taskLocked(id)
+	if err != nil || s.State != agent.StateRunning {
+		return false, err
+	}
+	s.Context[agent.CtxReport] = setPath(s.Context[agent.CtxReport], []string{agent.ReportPushing}, true)
+	return true, nil
+}
+
+// CancelTaskRun ends a running run, or records the request during a push.
+func (m *Memory) CancelTaskRun(_ context.Context, id uuid.UUID, at time.Time) (TaskOutcome, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, err := m.taskLocked(id)
+	if err != nil {
+		return "", err
+	}
+	report := s.Context[agent.CtxReport]
+	switch {
+	case s.State != agent.StateRunning:
+		return TaskNotRunning, nil
+	case reportFlag(report, agent.ReportPushing):
+		s.Context[agent.CtxReport] = setPath(report, []string{agent.ReportCancelRequested}, true)
+		return TaskCancelDeferred, nil
+	}
+	m.cancelTaskLocked(s, at.UTC())
+	return TaskCancelled, nil
+}

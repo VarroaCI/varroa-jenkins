@@ -185,7 +185,7 @@ without the build record store.
 |---|---|---|
 | `list_agent_tasks` | `tenant`, optional `namespace` | A summary of each task: acceptance, triggers, conditions, last run, and next cron time. |
 | `get_agent_task` | `tenant`, `task`, optional `namespace` | The spec, the status, the acceptance, and the grant state. |
-| `list_agent_task_runs` | `tenant`, `task`, optional `namespace`, `limit`, `cursor` | One page of the runs, newest first: `requestId`, trigger, state, skip reason, error code, exit code, and times. |
+| `list_agent_task_runs` | `tenant`, `task`, optional `namespace`, `limit`, `cursor` | One page of the runs, newest first: `requestId`, trigger, state, skip reason, error code, exit code, times, and `pullRequestUrl`. |
 
 Each tool needs read on the Tenant and applies the rules of the routes.
 
@@ -299,13 +299,18 @@ end. When the agent runner restarts, a replica continues the run in less than on
 |---|---|
 | `completed` | The command ended with the exit code 0. |
 | `failed` | The `errorCode` of the run gives the cause. |
-| `cancelled` | A person cancelled the run, a new run replaced it, or the kill switch is on. A deleted or replaced task or Tenant also cancels the run. |
+| `cancelled` | A person cancelled the run, a new run replaced it, or the kill switch is on. A denied pull request and a deleted or replaced task or Tenant also cancel the run. |
+| `waiting_approval` | The command ended, and a person must approve the [pull request](agent-task-pull-requests.md). The sandbox is stopped. |
+| `expired` | No person approved the pull request before `approvalExpiry`. |
 
 | `errorCode` | Cause |
 |---|---|
 | `start_failed` | The sandbox did not start in 10 minutes, or the start has an error that a new try cannot repair. An example is an image that the worker cannot pull. The message gives the error. |
 | `exit_nonzero` | The command ended with another exit code. `exitCode` holds it. |
 | `deadline` | The run reached `spec.limits.timeout`. The time counts from the start check, so it includes the start of the sandbox. |
+| `bundle_refused` | Varroa refused the commits of the run. The message starts with the code. See [the rules](agent-task-pull-requests.md#the-rules-for-a-bundle). |
+| `forge_failed` | The forge, its credential, or the size of the repository stopped the pull request. |
+| `finish_failed` | A fault of Varroa stopped the pull request. |
 | `sandbox_lost` | The sandbox sends no reports. |
 | `lease_lost` | An administrator turned off agent tasks during the run. |
 
@@ -369,16 +374,22 @@ when its result is not known.
 Each output adds an event to the activity feed: `agent_task.note_posted`,
 `agent_task.issue_opened`, `agent_task.webhook_sent`, or `agent_task.review_posted`.
 
+With `outputs.pullRequest`, the commits of a run can become one draft pull request.
+A person approves it. See [The pull request of an agent task](agent-task-pull-requests.md).
+
 ## Cancel a run
 
 Send `POST /api/v1/pipelines/{tenant}/tasks/{task}/runs/{run}/cancel`, or use the
 MCP tool `cancel_agent_task_run` with `tenant`, `task`, `run`, and the optional
 `namespace`. You need write on the Tenant. The route also cancels a run of a task
-that is not accepted. It answers 409 for a run that ended or that waits for an
-approval.
+that is not accepted. It answers 409 for a run that ended.
 
 Only a person or an API key can cancel a run. No agent session can use the tool,
 also with an approval.
+
+A cancel of a run that waits for an approval denies the approval. While an approver
+opens the pull request, the cancel answers 409. While a granted run opens its pull
+request, the run ends as `completed` when the forge accepts it.
 
 Each start by hand and each cancel adds one `agent_task.run_requested` event to
 the activity feed. The other triggers add none.

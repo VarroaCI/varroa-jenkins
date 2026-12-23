@@ -81,6 +81,7 @@ Commands use `kubectl` and `helm`. Replace values in `<angle-brackets>` before r
 - [Agent tasks](agents/agent-tasks.md)
 - [Build an image for an agent task](agents/agent-task-images.md)
 - [Install the agent task sandbox](agents/agent-task-install.md)
+- [The pull request of an agent task](agents/agent-task-pull-requests.md)
 
 ## Operations
 

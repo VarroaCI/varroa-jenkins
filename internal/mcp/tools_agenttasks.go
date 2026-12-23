@@ -69,6 +69,7 @@ var agentTaskRunListOutputSchema = listOutputSchema("Run of an agent task.", []s
 	{Name: "startedAt", Type: "string", Desc: "Start time, RFC3339."},
 	{Name: "reportedAt", Type: "string", Desc: "Time of the first report of the sandbox. Null before it."},
 	{Name: "endedAt", Type: "string", Desc: "End time, RFC3339. Null while the run is open."},
+	{Name: "pullRequestUrl", Type: "string", Desc: "Address of the draft pull request of the run. Absent without one."},
 })
 
 // registerAgentTaskTools registers the tools of agent tasks. Each tool calls the
@@ -262,7 +263,8 @@ func registerAgentTaskRunTools(mcpServer *server.MCPServer, deps *api.Dependenci
 	})
 
 	cancel := mcp.NewTool("cancel_agent_task_run",
-		mcp.WithDescription("Cancel one running run of an agent task. A run that waits for an approval cannot be cancelled. "+
+		mcp.WithDescription("Cancel one running run of an agent task, or deny the pull request of a run that waits for an approval. "+
+			"The state running in the answer means that the pull request opens now, and the forge decides the end. "+
 			"Only a person or an API key can call it, never an agent session."),
 		tenantArg, taskArg,
 		mcp.WithString("run", mcp.Required(), mcp.Description("The run id from list_agent_task_runs")),

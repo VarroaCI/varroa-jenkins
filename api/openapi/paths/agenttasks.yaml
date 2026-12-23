@@ -342,12 +342,15 @@
   post:
     operationId: cancelAgentTaskRun
     tags: [AgentTasks]
-    summary: Cancels one running run of an agent task.
+    summary: Cancels one run of an agent task that is not ended.
     description: >
-      Ends a running run as cancelled. It needs the tenant write check, and it
-      refuses an agent session. The task can be accepted or not. Answers 409 when
-      the run is not running or waits for an approval, or when two namespaces of
-      the Tenant hold the name and the query names no namespace. Answers 404 when
+      Ends a running run as cancelled. For a run that waits for an approval, it
+      denies the approval. While the pull request of a run opens, it only records
+      the request, and the run ends as completed when the pull request is open.
+      It needs the tenant write check, and it refuses an agent session. The task
+      can be accepted or not. Answers 409 when the run is ended, when an approver
+      opens the pull request now, or when two namespaces of the Tenant hold the
+      name and the query names no namespace. Answers 404 when
       the feature agentTasks is off, or when the task has no such run.
     parameters:
       - $ref: '../components/parameters.yaml#/tenant'
@@ -356,7 +359,7 @@
       - $ref: '../components/parameters.yaml#/agentTaskNamespace'
     responses:
       "202":
-        description: The run is cancelled.
+        description: The run is cancelled, or the request is recorded.
       "401":
         $ref: '../components/responses.yaml#/Unauthorized'
       "403":

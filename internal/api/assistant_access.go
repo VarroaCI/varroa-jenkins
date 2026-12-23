@@ -42,17 +42,11 @@ func (s *Server) assistantGateAllows(claims *auth.Claims, sess agent.Session) bo
 	return sess.Kind == agent.KindTenantAgent || s.isTaskRun(sess) || s.assistantCanUse(claims)
 }
 
-// sessionAllowed applies the rule of verb to sess. An assistant session keeps
+// sessionDecision applies the rule of verb to sess. An assistant session keeps
 // the A1 owner rules. A Tenant agent session follows the tenant table: a
 // reader views it, a writer decides or cancels it, and an admin views and
-// cancels every session. A decision that cannot be read refuses.
-func (s *Server) sessionAllowed(ctx context.Context, claims *auth.Claims, sess agent.Session, verb sessionVerb) bool {
-	return s.sessionDecision(ctx, claims, sess, verb) == grantAllowed
-}
-
-// sessionDecision is the decision of sessionAllowed. It answers grantUnknown
-// only for a Tenant agent session or a task run whose tenant cannot be resolved
-// now.
+// cancels every session. It answers grantUnknown only for a Tenant agent session
+// or a task run whose tenant cannot be resolved now.
 func (s *Server) sessionDecision(ctx context.Context, claims *auth.Claims, sess agent.Session, verb sessionVerb) grantDecision {
 	if sess.Kind == agent.KindTenantAgent {
 		return s.tenantAgentSessionDecision(ctx, claims, sess, verb)

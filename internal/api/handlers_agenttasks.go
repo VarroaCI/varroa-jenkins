@@ -76,6 +76,8 @@ type AgentTaskRunView struct {
 	// Usage is the usage report of the task image. It is nil without a report.
 	// Varroa does not check it, and no budget reads it.
 	Usage any `json:"usage,omitempty"`
+	// PullRequestURL is the address of the draft pull request that the run opened.
+	PullRequestURL string `json:"pullRequestUrl,omitempty"`
 }
 
 // AgentTaskRunPage is one page of runs. NextCursor is empty on the last page.
@@ -149,6 +151,7 @@ func (s *Server) ListAgentTaskRuns(ctx context.Context, claims *auth.Claims, ten
 		return out, s.assistantStoreFault(err)
 	}
 	for _, sess := range page.Items {
+		report := sess.TaskReport()
 		snap, err := snapshot.Read(sess)
 		if err != nil {
 			s.deps.Logger.Error("agent task runs", "run", sess.ID, "error", err)
@@ -158,7 +161,7 @@ func (s *Server) ListAgentTaskRuns(ctx context.Context, claims *auth.Claims, ten
 			ID: sess.ID.String(), RequestID: textOrNil(startreq.ManualID(snap.Trigger.Key)), Trigger: sess.Trigger, State: string(sess.State),
 			SkipReason: textOrNil(sess.SkipReason), ErrorCode: textOrNil(codes[sess.ID]), ExitCode: sess.ExitCode,
 			StartedAt: sess.StartedAt, ReportedAt: sess.ReportedAt, EndedAt: sess.EndedAt,
-			Usage: sess.TaskReport().Usage,
+			Usage: report.Usage, PullRequestURL: report.PullRequestURL,
 		})
 	}
 	out.NextCursor = page.NextCursor

@@ -452,6 +452,8 @@ paths:
     $ref: './paths/taskruns.yaml#/~1api~1v1~1task-runs~1{run}~1result'
   /api/v1/task-runs/{run}/usage:
     $ref: './paths/taskruns.yaml#/~1api~1v1~1task-runs~1{run}~1usage'
+  /api/v1/task-runs/{run}/bundle:
+    $ref: './paths/taskruns.yaml#/~1api~1v1~1task-runs~1{run}~1bundle'
   /api/v1/task-runs/{run}/exit:
     $ref: './paths/taskruns.yaml#/~1api~1v1~1task-runs~1{run}~1exit'
   /api/v1/cells/usage:

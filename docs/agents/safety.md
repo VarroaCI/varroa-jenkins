@@ -21,7 +21,7 @@ wording of the prompt.
 
 ## Never without an approval
 
-Some write tools always need an approval. A grant cannot name them. This list
+Some write tools of a Tenant agent always need an approval. A grant cannot name them. This list
 includes `release_fleet_lock` and `open_pull_request`. The rule is in the policy
 package, and the capabilities tab shows the list for each Tenant agent.
 
@@ -67,6 +67,20 @@ session token lives for 15 minutes and stops with its run. No person approves a
 write of a running task, so the [grant](agent-tasks.md#grant-unattended-writes)
 is the control.
 
+### The commits of a run
+
+A run cannot push. It sends its commits to Varroa as a git bundle, and Varroa does
+not trust the bundle. The operator reads it with `git` in a new directory. It
+checks out no file and runs no hook, no filter, and no program of the repository.
+
+The operator then uses a credential that can push. It creates one new branch and
+one draft pull request. It cannot move an existing branch. `git` connects only to
+the address that the operator checked, and it follows no redirect. Each `git`
+process has a bound for its memory and for its files.
+
+A person approves the pull request. With the grant `pull_request`, a run opens it
+alone. A run for a fork opens none, because CI trusts the branches of a repository.
+
 ### A prompt in a pull request
 
 The text of a pull request, a comment, and a file is input from its author. It can
@@ -75,6 +89,7 @@ limit the result:
 
 - A fork starts a run only after a person with write permission asks for it.
 - A run of a fork gets no `reach` credential without `allowForks`.
+- A run of a fork never opens a pull request.
 - A review never approves a pull request.
 - A run of a fork gets the read tools and the declared outputs. It gets no granted
   write tool.

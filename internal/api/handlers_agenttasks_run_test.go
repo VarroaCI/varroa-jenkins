@@ -284,34 +284,3 @@ func TestTaskSessionFence(t *testing.T) {
 		}
 	}
 }
-
-// TestApproveTaskRunDecision proves that a writer approves a call of a run, and
-// that the approval path starts no assistant loop for it.
-func TestApproveTaskRunDecision(t *testing.T) {
-	f, _, _, _ := newTaskRunFixture(t)
-	id := addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, time.Now(), nil)
-	sid := uuid.MustParse(id)
-	approvals, _, err := f.mem.CreateApprovals(context.Background(), sid, "a", []agent.Approval{{
-		ID: uuid.New(), CallID: "call-1", Tool: "restart_run", Arguments: []byte(`{}`),
-		TargetKind: agent.TargetNone, ExpiresAt: time.Now().Add(time.Hour),
-	}}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rec := f.do(t, f.reader, http.MethodGet, "/assistant/approvals?session="+id, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "restart_run") {
-		t.Errorf("approvals for a reader = %d %s", rec.Code, rec.Body)
-	}
-	if _, err := f.mem.ClearLease(context.Background(), sid, "a", nil); err != nil {
-		t.Fatal(err)
-	}
-	path := "/assistant/approvals/" + approvals[0].ID.String() + "/approve"
-	if rec := f.do(t, f.reader, http.MethodPost, path, nil); rec.Code == http.StatusOK || len(f.calls.calls) != 0 {
-		t.Errorf("a reader approved: %d %s", rec.Code, rec.Body)
-	}
-	if rec := f.do(t, f.writer, http.MethodPost, path, nil); rec.Code != http.StatusOK {
-		t.Fatalf("approve = %d %s", rec.Code, rec.Body)
-	}
-	if len(f.calls.calls) != 1 || !strings.Contains(f.calls.calls[0], "tenant_agent") {
-		t.Errorf("calls = %q, want one with the origin of an agent", f.calls.calls)
-	}
-}

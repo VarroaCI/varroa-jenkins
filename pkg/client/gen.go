@@ -6419,6 +6419,9 @@ type ComponentsSchemasAgentTaskRun struct {
 	ExitCode *int   `json:"exitCode"`
 	Id       string `json:"id"`
 
+	// PullRequestUrl The address of the draft pull request that the run opened. Absent without one.
+	PullRequestUrl *string `json:"pullRequestUrl,omitempty"`
+
 	// ReportedAt The time of the last report of the sandbox.
 	ReportedAt *time.Time `json:"reportedAt"`
 
@@ -8818,6 +8821,12 @@ type ComponentsSchemasTaskOutput struct {
 // ComponentsSchemasTaskOutputStream defines model for ComponentsSchemasTaskOutput.Stream.
 type ComponentsSchemasTaskOutputStream string
 
+// ComponentsSchemasTaskPullRequestError A refusal of an approval. The code is a code of AssistantError, or a refusal code of the operator for the pull request of an agent task run.
+type ComponentsSchemasTaskPullRequestError struct {
+	Code  string `json:"code"`
+	Error string `json:"error"`
+}
+
 // ComponentsSchemasTemplateCatalogCondition Status condition for catalog/composedbundle resources.
 type ComponentsSchemasTemplateCatalogCondition struct {
 	LastTransitionTime *string `json:"lastTransitionTime,omitempty"`
@@ -11097,7 +11106,7 @@ type ClientInterface interface {
 
 	// ApproveAssistantApproval Approves one write tool call and runs it as the approver.
 	//
-	// The tool runs under the session context, with the approver's grants. A kill switch refuses the approval. The session resumes when every approval of it has its result.
+	// The tool runs under the session context, with the approver's grants. A kill switch refuses the approval. The session resumes when every approval of it has its result. For the pull request of an agent task run, the route pushes the bundle of the run and opens a draft pull request. The run then ends as completed. A failed push leaves the approval pending.
 	//
 	// Corresponds with POST /api/v1/assistant/approvals/{id}/approve (the `ApproveAssistantApproval` operationId).
 	ApproveAssistantApproval(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -12664,9 +12673,9 @@ type ClientInterface interface {
 	// Corresponds with GET /api/v1/pipelines/{tenant}/tasks/{task}/runs (the `ListAgentTaskRuns` operationId).
 	ListAgentTaskRuns(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *ListAgentTaskRunsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CancelAgentTaskRun Cancels one running run of an agent task.
+	// CancelAgentTaskRun Cancels one run of an agent task that is not ended.
 	//
-	// Ends a running run as cancelled. It needs the tenant write check, and it refuses an agent session. The task can be accepted or not. Answers 409 when the run is not running or waits for an approval, or when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, or when the task has no such run.
+	// Ends a running run as cancelled. For a run that waits for an approval, it denies the approval. While the pull request of a run opens, it only records the request, and the run ends as completed when the pull request is open. It needs the tenant write check, and it refuses an agent session. The task can be accepted or not. Answers 409 when the run is ended, when an approver opens the pull request now, or when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, or when the task has no such run.
 	//
 	// Corresponds with POST /api/v1/pipelines/{tenant}/tasks/{task}/runs/{run}/cancel (the `CancelAgentTaskRun` operationId).
 	CancelAgentTaskRun(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, run string, params *CancelAgentTaskRunParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -13015,6 +13024,15 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /api/v1/stream/ticket (the `CreateStreamTicket` operationId).
 	CreateStreamTicket(ctx context.Context, body CreateStreamTicketJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutTaskBundleWithBody Stores the git bundle of a run.
+	//
+	// The body is the bundle of the commits of the run. Its limit is the chart value agentTasks.maxBundleBytes. Answers 409 when the task makes no pull request, for a probe run, for a run for a fork, for a second bundle, after the exit code, or when the run is not running. Answers 503 while another upload of the same run is in progress. Answers 404 when the feature agentTasks is off.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /api/v1/task-runs/{run}/bundle (the `PutTaskBundle` operationId).
+	PutTaskBundleWithBody(ctx context.Context, run ComponentsParametersRun, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// PostTaskExitWithBody Records the exit code of the command of a run.
 	//
@@ -13420,7 +13438,7 @@ func (c *Client) ListAssistantApprovals(ctx context.Context, params *ListAssista
 
 // ApproveAssistantApproval Approves one write tool call and runs it as the approver.
 //
-// The tool runs under the session context, with the approver's grants. A kill switch refuses the approval. The session resumes when every approval of it has its result.
+// The tool runs under the session context, with the approver's grants. A kill switch refuses the approval. The session resumes when every approval of it has its result. For the pull request of an agent task run, the route pushes the bundle of the run and opens a draft pull request. The run then ends as completed. A failed push leaves the approval pending.
 //
 // Corresponds with POST /api/v1/assistant/approvals/{id}/approve (the `ApproveAssistantApproval` operationId).
 func (c *Client) ApproveAssistantApproval(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -17169,9 +17187,9 @@ func (c *Client) ListAgentTaskRuns(ctx context.Context, tenant ComponentsParamet
 	return c.Client.Do(req)
 }
 
-// CancelAgentTaskRun Cancels one running run of an agent task.
+// CancelAgentTaskRun Cancels one run of an agent task that is not ended.
 //
-// Ends a running run as cancelled. It needs the tenant write check, and it refuses an agent session. The task can be accepted or not. Answers 409 when the run is not running or waits for an approval, or when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, or when the task has no such run.
+// Ends a running run as cancelled. For a run that waits for an approval, it denies the approval. While the pull request of a run opens, it only records the request, and the run ends as completed when the pull request is open. It needs the tenant write check, and it refuses an agent session. The task can be accepted or not. Answers 409 when the run is ended, when an approver opens the pull request now, or when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, or when the task has no such run.
 //
 // Corresponds with POST /api/v1/pipelines/{tenant}/tasks/{task}/runs/{run}/cancel (the `CancelAgentTaskRun` operationId).
 func (c *Client) CancelAgentTaskRun(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, run string, params *CancelAgentTaskRunParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -18011,6 +18029,25 @@ func (c *Client) CreateStreamTicketWithBody(ctx context.Context, contentType str
 // Corresponds with POST /api/v1/stream/ticket (the `CreateStreamTicket` operationId).
 func (c *Client) CreateStreamTicket(ctx context.Context, body CreateStreamTicketJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateStreamTicketRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutTaskBundleWithBody Stores the git bundle of a run.
+//
+// The body is the bundle of the commits of the run. Its limit is the chart value agentTasks.maxBundleBytes. Answers 409 when the task makes no pull request, for a probe run, for a run for a fork, for a second bundle, after the exit code, or when the run is not running. Answers 503 while another upload of the same run is in progress. Answers 404 when the feature agentTasks is off.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /api/v1/task-runs/{run}/bundle (the `PutTaskBundle` operationId).
+func (c *Client) PutTaskBundleWithBody(ctx context.Context, run ComponentsParametersRun, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutTaskBundleRequestWithBody(c.Server, run, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -28793,6 +28830,42 @@ func NewCreateStreamTicketRequestWithBody(server string, contentType string, bod
 	return req, nil
 }
 
+// NewPutTaskBundleRequestWithBody constructs an http.Request for the PutTaskBundle method, with any body, and a specified content type
+func NewPutTaskBundleRequestWithBody(server string, run ComponentsParametersRun, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "run", run, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/v1/task-runs/" + pathParam0 + "/bundle"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewPostTaskExitRequest calls the generic PostTaskExit builder with application/json body
 func NewPostTaskExitRequest(server string, run ComponentsParametersRun, body PostTaskExitJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -29978,7 +30051,7 @@ type ClientWithResponsesInterface interface {
 
 	// ApproveAssistantApprovalWithResponse Approves one write tool call and runs it as the approver.
 	//
-	// The tool runs under the session context, with the approver's grants. A kill switch refuses the approval. The session resumes when every approval of it has its result.
+	// The tool runs under the session context, with the approver's grants. A kill switch refuses the approval. The session resumes when every approval of it has its result. For the pull request of an agent task run, the route pushes the bundle of the run and opens a draft pull request. The run then ends as completed. A failed push leaves the approval pending.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -31761,9 +31834,9 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /api/v1/pipelines/{tenant}/tasks/{task}/runs (the `ListAgentTaskRuns` operationId).
 	ListAgentTaskRunsWithResponse(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *ListAgentTaskRunsParams, reqEditors ...RequestEditorFn) (*ListAgentTaskRunsResponse, error)
 
-	// CancelAgentTaskRunWithResponse Cancels one running run of an agent task.
+	// CancelAgentTaskRunWithResponse Cancels one run of an agent task that is not ended.
 	//
-	// Ends a running run as cancelled. It needs the tenant write check, and it refuses an agent session. The task can be accepted or not. Answers 409 when the run is not running or waits for an approval, or when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, or when the task has no such run.
+	// Ends a running run as cancelled. For a run that waits for an approval, it denies the approval. While the pull request of a run opens, it only records the request, and the run ends as completed when the pull request is open. It needs the tenant write check, and it refuses an agent session. The task can be accepted or not. Answers 409 when the run is ended, when an approver opens the pull request now, or when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, or when the task has no such run.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -32168,6 +32241,15 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /api/v1/stream/ticket (the `CreateStreamTicket` operationId).
 	CreateStreamTicketWithResponse(ctx context.Context, body CreateStreamTicketJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateStreamTicketResponse, error)
+
+	// PutTaskBundleWithBodyWithResponse Stores the git bundle of a run.
+	//
+	// The body is the bundle of the commits of the run. Its limit is the chart value agentTasks.maxBundleBytes. Answers 409 when the task makes no pull request, for a probe run, for a run for a fork, for a second bundle, after the exit code, or when the run is not running. Answers 503 while another upload of the same run is in progress. Answers 404 when the feature agentTasks is off.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /api/v1/task-runs/{run}/bundle (the `PutTaskBundle` operationId).
+	PutTaskBundleWithBodyWithResponse(ctx context.Context, run ComponentsParametersRun, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutTaskBundleResponse, error)
 
 	// PostTaskExitWithBodyWithResponse Records the exit code of the command of a run.
 	//
@@ -32931,7 +33013,9 @@ type ApproveAssistantApprovalResponse struct {
 	// JSON404 the response for an HTTP 404 `application/json` response
 	JSON404 *NotFound
 	// JSON409 the response for an HTTP 409 `application/json` response
-	JSON409 *AssistantError
+	JSON409 *ComponentsSchemasTaskPullRequestError
+	// JSON502 the response for an HTTP 502 `application/json` response
+	JSON502 *ComponentsSchemasTaskPullRequestError
 	// JSON503 the response for an HTTP 503 `application/json` response
 	JSON503 *AssistantError
 }
@@ -32957,8 +33041,13 @@ func (r ApproveAssistantApprovalResponse) GetJSON404() *NotFound {
 }
 
 // GetJSON409 returns the response for an HTTP 409 `application/json` response
-func (r ApproveAssistantApprovalResponse) GetJSON409() *AssistantError {
+func (r ApproveAssistantApprovalResponse) GetJSON409() *ComponentsSchemasTaskPullRequestError {
 	return r.JSON409
+}
+
+// GetJSON502 returns the response for an HTTP 502 `application/json` response
+func (r ApproveAssistantApprovalResponse) GetJSON502() *ComponentsSchemasTaskPullRequestError {
+	return r.JSON502
 }
 
 // GetJSON503 returns the response for an HTTP 503 `application/json` response
@@ -46986,6 +47075,96 @@ func (r CreateStreamTicketResponse) ContentType() string {
 	return ""
 }
 
+type PutTaskBundleResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
+	// JSON413 the response for an HTTP 413 `application/json` response
+	JSON413 *ComponentsResponsesPayloadTooLarge
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Internal
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ComponentsResponsesServiceUnavailable
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r PutTaskBundleResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r PutTaskBundleResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r PutTaskBundleResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r PutTaskBundleResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r PutTaskBundleResponse) GetJSON409() *Conflict {
+	return r.JSON409
+}
+
+// GetJSON413 returns the response for an HTTP 413 `application/json` response
+func (r PutTaskBundleResponse) GetJSON413() *ComponentsResponsesPayloadTooLarge {
+	return r.JSON413
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r PutTaskBundleResponse) GetJSON500() *Internal {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r PutTaskBundleResponse) GetJSON503() *ComponentsResponsesServiceUnavailable {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r PutTaskBundleResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PutTaskBundleResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PutTaskBundleResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PutTaskBundleResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type PostTaskExitResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -49139,7 +49318,7 @@ func (c *ClientWithResponses) ListAssistantApprovalsWithResponse(ctx context.Con
 
 // ApproveAssistantApprovalWithResponse Approves one write tool call and runs it as the approver.
 //
-// The tool runs under the session context, with the approver's grants. A kill switch refuses the approval. The session resumes when every approval of it has its result.
+// The tool runs under the session context, with the approver's grants. A kill switch refuses the approval. The session resumes when every approval of it has its result. For the pull request of an agent task run, the route pushes the bundle of the run and opens a draft pull request. The run then ends as completed. A failed push leaves the approval pending.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -52232,9 +52411,9 @@ func (c *ClientWithResponses) ListAgentTaskRunsWithResponse(ctx context.Context,
 	return ParseListAgentTaskRunsResponse(rsp)
 }
 
-// CancelAgentTaskRunWithResponse Cancels one running run of an agent task.
+// CancelAgentTaskRunWithResponse Cancels one run of an agent task that is not ended.
 //
-// Ends a running run as cancelled. It needs the tenant write check, and it refuses an agent session. The task can be accepted or not. Answers 409 when the run is not running or waits for an approval, or when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, or when the task has no such run.
+// Ends a running run as cancelled. For a run that waits for an approval, it denies the approval. While the pull request of a run opens, it only records the request, and the run ends as completed when the pull request is open. It needs the tenant write check, and it refuses an agent session. The task can be accepted or not. Answers 409 when the run is ended, when an approver opens the pull request now, or when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, or when the task has no such run.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -52938,6 +53117,21 @@ func (c *ClientWithResponses) CreateStreamTicketWithResponse(ctx context.Context
 		return nil, err
 	}
 	return ParseCreateStreamTicketResponse(rsp)
+}
+
+// PutTaskBundleWithBodyWithResponse Stores the git bundle of a run.
+//
+// The body is the bundle of the commits of the run. Its limit is the chart value agentTasks.maxBundleBytes. Answers 409 when the task makes no pull request, for a probe run, for a run for a fork, for a second bundle, after the exit code, or when the run is not running. Answers 503 while another upload of the same run is in progress. Answers 404 when the feature agentTasks is off.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /api/v1/task-runs/{run}/bundle (the `PutTaskBundle` operationId).
+func (c *ClientWithResponses) PutTaskBundleWithBodyWithResponse(ctx context.Context, run ComponentsParametersRun, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutTaskBundleResponse, error) {
+	rsp, err := c.PutTaskBundleWithBody(ctx, run, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutTaskBundleResponse(rsp)
 }
 
 // PostTaskExitWithBodyWithResponse Records the exit code of the command of a run.
@@ -53864,11 +54058,18 @@ func ParseApproveAssistantApprovalResponse(rsp *http.Response) (*ApproveAssistan
 		response.JSON404 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
-		var dest AssistantError
+		var dest ComponentsSchemasTaskPullRequestError
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest ComponentsSchemasTaskPullRequestError
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest AssistantError
@@ -64816,6 +65017,84 @@ func ParseCreateStreamTicketResponse(rsp *http.Response) (*CreateStreamTicketRes
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePutTaskBundleResponse parses an HTTP response from a PutTaskBundleWithResponse call
+func ParsePutTaskBundleResponse(rsp *http.Response) (*PutTaskBundleResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PutTaskBundleResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest ComponentsResponsesPayloadTooLarge
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON413 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Internal
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

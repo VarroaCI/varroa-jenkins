@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"syscall"
 	"time"
 )
@@ -39,6 +40,31 @@ func dialControl(_, address string, _ syscall.RawConn) error {
 		return fmt.Errorf("forge dial to %s refused", ip)
 	}
 	return nil
+}
+
+// CheckHost resolves the host of a forge and returns the address that a git
+// command must use. It applies the rule of dialControl to every address of the
+// name, so one refused address refuses the host.
+func CheckHost(ctx context.Context, host string) (netip.Addr, error) {
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if err != nil {
+		return netip.Addr{}, fmt.Errorf("resolve forge host %q: %w", host, err)
+	}
+	return checkAddrs(addrs)
+}
+
+func checkAddrs(addrs []netip.Addr) (netip.Addr, error) {
+	for _, a := range addrs {
+		if a.Zone() != "" || refuseIP(net.IP(a.Unmap().AsSlice())) {
+			return netip.Addr{}, fmt.Errorf("forge address %s refused", a)
+		}
+	}
+	if len(addrs) == 0 {
+		return netip.Addr{}, fmt.Errorf("the forge host has no address")
+	}
+	return addrs[0].Unmap(), nil
 }
 
 // NewHTTPClient returns the client that the operator uses for every forge

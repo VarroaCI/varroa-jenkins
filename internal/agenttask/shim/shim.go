@@ -8,6 +8,7 @@
 package shim
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -108,6 +109,7 @@ func (c Config) withDefaults() Config {
 // task is the part of the task file that the shim reads.
 type task struct {
 	Probe             bool       `json:"probe"`
+	PullRequest       bool       `json:"pullRequest"`
 	Workspace         *workspace `json:"workspace"`
 	ReachEnv          []string   `json:"reachEnv"`
 	PrivateCanaryHost string     `json:"privateCanaryHost"`
@@ -172,8 +174,13 @@ func execute(ctx, reports context.Context, cfg Config, rep *reporter, argv []str
 	}
 	rep.file(reports, filepath.Join(cfg.OutDir, "result.json"), "result", resultFileMax)
 	rep.file(reports, filepath.Join(cfg.OutDir, "usage.json"), "usage", usageFileMax)
-	// A report of the commits in the workspace goes here. The exit code that Run
-	// sends next is the last report of a run.
+	// A failed command opens no pull request, so its commits stay in the sandbox.
+	// A bundle that Varroa cannot store changes no exit code.
+	if t.PullRequest && t.Workspace != nil && !t.Probe && code == 0 {
+		if err := sendBundle(reports, cfg, rep, env); err != nil {
+			rep.note(reports, "the commits are not stored: "+err.Error())
+		}
+	}
 	return code, nil
 }
 
@@ -268,21 +275,31 @@ func prepareWorkspace(ctx context.Context, cfg Config, w workspace, env []string
 // from the forge: a filter of the image does so for large files. An option before
 // the git verb does not go into .git/config, so the command finds no header there.
 func git(ctx context.Context, dir string, env, args []string) error {
+	_, err := gitOutput(ctx, dir, env, args)
+	return err
+}
+
+// gitOutput returns the standard output of one git command. The error holds the
+// end of its other output.
+func gitOutput(ctx context.Context, dir string, env, args []string) (string, error) {
 	full := append([]string{"-c", "http.extraHeader=Authorization: Basic " + placeholder}, args...)
 	cmd := exec.CommandContext(ctx, "git", full...)
 	cmd.Dir = dir
 	cmd.Env = append(env[:len(env):len(env)], "GIT_TERMINAL_PROMPT=0")
 	// A transport helper of git can hold the pipe after git itself ended.
 	cmd.WaitDelay = 5 * time.Second
-	out, err := cmd.CombinedOutput()
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
 	if err == nil {
-		return nil
+		return stdout.String(), nil
 	}
+	out := stderr.Bytes()
 	text := strings.TrimSpace(string(out[max(0, len(out)-gitErrorMax):]))
 	if text == "" {
-		return fmt.Errorf("git %s: %w", args[0], err)
+		return "", fmt.Errorf("git %s: %w", args[0], err)
 	}
-	return fmt.Errorf("git %s: %w: %s", args[0], err, text)
+	return "", fmt.Errorf("git %s: %w: %s", args[0], err, text)
 }
 
 // runCommand starts argv, sends its output, and returns its exit code. An error

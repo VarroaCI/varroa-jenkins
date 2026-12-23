@@ -46,6 +46,8 @@ func startAgentRunnerACLServer(t *testing.T) *server.Server {
 						"operator.*.sandbox.stop",
 						"operator.*.forge.permission",
 						"operator.*.forge.pullinfo",
+						"operator.*.forge.bundlecheck",
+						"operator.*.forge.pullrequest",
 						"$JS.API.INFO",
 						"$JS.API.STREAM.INFO.varroa_activity",
 						"$JS.API.CONSUMER.CREATE.varroa_activity.>",
@@ -326,7 +328,8 @@ func TestACL_Sandbox(t *testing.T) {
 }
 
 // TestACL_AgentTaskForge proves that the agentrunner user reads the permission of
-// a person and a pull request, and that only the BFF tier can ask for a review.
+// a person and a pull request, asks for a bundle check and a push, and that only
+// the BFF tier can ask for a review.
 func TestACL_AgentTaskForge(t *testing.T) {
 	srv := startAgentRunnerACLServer(t)
 	for _, tc := range []struct {
@@ -335,7 +338,11 @@ func TestACL_AgentTaskForge(t *testing.T) {
 	}{
 		{"agentrunner", "ar_pass", "permission", false},
 		{"agentrunner", "ar_pass", "pullinfo", false},
+		{"agentrunner", "ar_pass", "bundlecheck", false},
+		{"agentrunner", "ar_pass", "pullrequest", false},
 		{"agentrunner", "ar_pass", "review", true},
+		{"gateway", "gw_pass", "bundlecheck", true},
+		{"gateway", "gw_pass", "pullrequest", true},
 		{"gateway", "gw_pass", "pullinfo", true},
 		{"gateway", "gw_pass", "review", true},
 	} {

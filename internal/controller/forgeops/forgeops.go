@@ -1,5 +1,5 @@
 // Package forgeops answers the operator forge verbs: check, read, issue,
-// pullrequest, permission, pullinfo, and review. A request names a Tenant and a repository. The operator on the Tenant's shard
+// pullrequest, permission, pullinfo, review, and bundlecheck. A request names a Tenant and a repository. The operator on the Tenant's shard
 // owner reads the Tenant's tenant credentials, picks one that may push, and
 // calls the forge. The package never imports internal/controller.
 package forgeops
@@ -45,6 +45,11 @@ type Ops struct {
 	// AgentTasks accepts the issue request of an agent task. Set it before the
 	// first request.
 	AgentTasks bool
+	// Bundles checks the bundle of an agent task run, and PullRequestOpened gets
+	// each pull request of a bundle. Both are nil without agent tasks. Set them
+	// before the first request.
+	Bundles           BundleChecker
+	PullRequestOpened func(req forgeapi.PullRequestRequest, reply forgeapi.PullRequestReply)
 
 	store     crdstore.Backend
 	secrets   SecretReader

@@ -179,7 +179,8 @@ func run(logger *slog.Logger, busURL, caFile, passFile string, port int) error {
 	go serveHTTP(ctx, port, pool, conn, objs, &ready, &consumerReady, logger)
 
 	sandboxes := &sandboxrelay.Ready{Relay: &sandboxrelay.Relay{Conn: conn}, Cluster: cfg.Cluster}
-	tasks, err := startAgentTasks(ctx, dyn, st, conn, deps.tenants, sandboxes, key, cfg.PodName, cfg.Cluster, logger)
+	tasks, err := startAgentTasks(ctx, dyn, st, conn, deps.tenants, sandboxes, key, cfg.PodName, cfg.Cluster,
+		func() time.Duration { return live.Load().Config.ApprovalExpiry }, logger)
 	if err != nil {
 		return err
 	}

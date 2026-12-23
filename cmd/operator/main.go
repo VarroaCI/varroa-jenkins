@@ -43,6 +43,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	taskaccept "github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/taskapi"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/taskbundle"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/tokenapi"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/validate"
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
@@ -847,6 +848,17 @@ func main() {
 	}
 	forgeAnswerer := forgeops.New(clientsetClient, clientsetClient, forge.NewHTTPClient(), logger.With("component", "forgeops"))
 	forgeAnswerer.AgentTasks = *agentTasks
+	if *agentTasks {
+		maxBundle, err := taskbundle.MaxBytesFromEnv()
+		if err != nil {
+			logger.Error("agent tasks", "error", err)
+			os.Exit(1)
+		}
+		forgeAnswerer.Bundles = agenttasks.NewBundles(os.Getenv(taskbundle.EnvWorkDir), bundleObjects{busConn}, maxBundle)
+		forgeAnswerer.PullRequestOpened = func(req forgeapi.PullRequestRequest, reply forgeapi.PullRequestReply) {
+			actPub.Publish(taskPullRequestEvent(cluster, req, reply))
+		}
+	}
 	reconciler.SetRepoGoneProber(forgeAnswerer)
 	if err := mgr.Add(&operatorCommandRunner{
 		busConn:        busConn,
@@ -950,6 +962,10 @@ func main() {
 			{busConn: busConn, cluster: cluster, verb: forgeapi.VerbReview, limit: forgeConcurrency, logger: logger,
 				handle: func(ctx context.Context, d []byte) []byte {
 					return handleForgeReview(ctx, logger, forgeAnswerer, enterTenant, d)
+				}},
+			{busConn: busConn, cluster: cluster, verb: forgeapi.VerbBundleCheck, limit: forgeConcurrency, logger: logger,
+				handle: func(ctx context.Context, d []byte) []byte {
+					return handleForgeBundleCheck(ctx, logger, forgeAnswerer, enterTenant, d)
 				}},
 		} {
 			if err := mgr.Add(r); err != nil {

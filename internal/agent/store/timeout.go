@@ -348,3 +348,42 @@ func (t *timeoutStore) MarkTaskStarted(ctx context.Context, id uuid.UUID, owner,
 	v0, v1, err := t.inner.MarkTaskStarted(ctx, id, owner, baseCommit)
 	return v0, v1, classify(ctx, err)
 }
+
+// ClaimApproval bounds the inner call with the per-call deadline.
+func (t *timeoutStore) ClaimApproval(ctx context.Context, id uuid.UUID, now time.Time) (bool, error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)
+	defer cancel()
+	v0, err := t.inner.ClaimApproval(ctx, id, now)
+	return v0, classify(ctx, err)
+}
+
+// CreateTaskApproval bounds the inner call with the per-call deadline.
+func (t *timeoutStore) CreateTaskApproval(ctx context.Context, id uuid.UUID, a agent.Approval, requested agent.EventInput) (TaskOutcome, error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)
+	defer cancel()
+	v0, err := t.inner.CreateTaskApproval(ctx, id, a, requested)
+	return v0, classify(ctx, err)
+}
+
+// BeginPush bounds the inner call with the per-call deadline.
+func (t *timeoutStore) BeginPush(ctx context.Context, id uuid.UUID) (bool, error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)
+	defer cancel()
+	v0, err := t.inner.BeginPush(ctx, id)
+	return v0, classify(ctx, err)
+}
+
+// CancelTaskRun bounds the inner call with the per-call deadline.
+func (t *timeoutStore) CancelTaskRun(ctx context.Context, id uuid.UUID, at time.Time) (TaskOutcome, error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)
+	defer cancel()
+	v0, err := t.inner.CancelTaskRun(ctx, id, at)
+	return v0, classify(ctx, err)
+}
+
+// ClearClaim bounds the inner call with the per-call deadline.
+func (t *timeoutStore) ClearClaim(ctx context.Context, id uuid.UUID, at time.Time) error {
+	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)
+	defer cancel()
+	return classify(ctx, t.inner.ClearClaim(ctx, id, at))
+}

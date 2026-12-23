@@ -33,6 +33,13 @@ stringData:
               // Agent tasks: ask the runner what a run may get. Core NATS only:
               // the reply can hold a session token, and no stream may store it.
               "agenttasks.token"
+              // Agent tasks: read a git bundle of a run. The operator holds no
+              // write and no delete on the bucket.
+              "$JS.API.STREAM.INFO.OBJ_varroa_agent_bundles"
+              "$JS.API.STREAM.MSG.GET.OBJ_varroa_agent_bundles"
+              "$JS.API.CONSUMER.CREATE.OBJ_varroa_agent_bundles.>"
+              "$JS.API.CONSUMER.DELETE.OBJ_varroa_agent_bundles.>"
+              "$JS.FC.OBJ_varroa_agent_bundles.>"
 {{- end }}
               "$JS.API.STREAM.*.KV_mite_snapshots"
               "$JS.API.STREAM.MSG.*.KV_mite_snapshots"
@@ -242,6 +249,17 @@ stringData:
               "$JS.API.STREAM.CREATE.varroa_agent_tasks"
               "$JS.API.STREAM.UPDATE.varroa_agent_tasks"
               "$JS.API.STREAM.INFO.varroa_agent_tasks"
+              // Agent tasks: ensure the bucket of the git bundles, and write,
+              // read, and delete its objects. No other user writes it.
+              "$JS.API.STREAM.CREATE.OBJ_varroa_agent_bundles"
+              "$JS.API.STREAM.UPDATE.OBJ_varroa_agent_bundles"
+              "$JS.API.STREAM.INFO.OBJ_varroa_agent_bundles"
+              "$JS.API.STREAM.PURGE.OBJ_varroa_agent_bundles"
+              "$JS.API.STREAM.MSG.GET.OBJ_varroa_agent_bundles"
+              "$JS.API.CONSUMER.CREATE.OBJ_varroa_agent_bundles.>"
+              "$JS.API.CONSUMER.DELETE.OBJ_varroa_agent_bundles.>"
+              "$JS.FC.OBJ_varroa_agent_bundles.>"
+              "$O.varroa_agent_bundles.>"
 {{- end }}
 {{- if .Values.recordStore.enabled }}
               // Live tail: ask the gateway to start or stop a tail lease on
@@ -358,6 +376,10 @@ stringData:
               // and the pull request.
               "operator.*.forge.permission"
               "operator.*.forge.pullinfo"
+              // The end of a run with a git bundle: the check of the bundle, and
+              // the push of a task that holds the grant pull_request.
+              "operator.*.forge.bundlecheck"
+              "operator.*.forge.pullrequest"
 {{- end }}
               // The bus health probe: the JetStream account status.
               "$JS.API.INFO"

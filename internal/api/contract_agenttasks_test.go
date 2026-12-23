@@ -55,11 +55,17 @@ func init() {
 		{"putTaskResult", "PUT", "result", map[string]any{"summary": "x"}},
 		{"putTaskUsage", "PUT", "usage", map[string]any{"tokens": 1}},
 		{"postTaskExit", "POST", "exit", map[string]any{"code": 0}},
+		{"putTaskBundle", "PUT", "bundle", nil},
 	} {
+		var raw []byte
+		contentType := ""
+		if r.path == "bundle" {
+			raw, contentType = []byte("bundle"), "application/octet-stream"
+		}
 		registerContractCases(
-			contractCase{Name: r.name + "-403", Method: r.method, Path: run + r.path, Body: r.body,
+			contractCase{Name: r.name + "-403", Method: r.method, Path: run + r.path, Body: r.body, RawBody: raw, ContentType: contentType,
 				Claims: adminClaims, WantStatus: http.StatusForbidden},
-			contractCase{Name: r.name + "-401", Method: r.method, Path: run + r.path, Body: r.body,
+			contractCase{Name: r.name + "-401", Method: r.method, Path: run + r.path, Body: r.body, RawBody: raw, ContentType: contentType,
 				WantStatus: http.StatusUnauthorized},
 		)
 	}

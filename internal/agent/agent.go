@@ -96,11 +96,16 @@ const (
 	CodeDataLevelUnchecked ErrorCode = "data_level_unchecked"
 	CodeLeaseLost          ErrorCode = "lease_lost"
 	// The other codes end only a run of an AgentTask.
-	CodeDeadline      ErrorCode = "deadline"
-	CodeExitNonzero   ErrorCode = "exit_nonzero"
-	CodeSandboxLost   ErrorCode = "sandbox_lost"
-	CodeStartFailed   ErrorCode = "start_failed"
+	CodeDeadline    ErrorCode = "deadline"
+	CodeExitNonzero ErrorCode = "exit_nonzero"
+	CodeSandboxLost ErrorCode = "sandbox_lost"
+	CodeStartFailed ErrorCode = "start_failed"
+	// CodeBundleRefused names only a fault of the bundle itself.
 	CodeBundleRefused ErrorCode = "bundle_refused"
+	// CodeForgeFailed names the forge, its credential, or the size of the repository.
+	CodeForgeFailed ErrorCode = "forge_failed"
+	// CodeFinishFailed names a fault of Varroa after the exit code 0.
+	CodeFinishFailed ErrorCode = "finish_failed"
 )
 
 // KeySource says where a session's provider key came from.

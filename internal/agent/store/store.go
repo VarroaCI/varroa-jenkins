@@ -152,6 +152,13 @@ type Resolution struct {
 	Reason string
 	Owner  string
 	Events []agent.EventInput
+	// Claimed is true for the holder of the claim of ClaimApproval. The expiry then
+	// does not matter, because the work of the claim is done. Without it, a live
+	// claim answers ErrConflict.
+	Claimed bool
+	// End also ends the session in this state, in the same write. The caller sets
+	// it only for the one approval of a task run, and the last event is then done.
+	End agent.SessionState
 }
 
 // ResolveResult is the outcome of one resolution. PendingLeft counts the
@@ -304,13 +311,32 @@ type Store interface {
 	// running answers ended. A run of another lease owner answers neither value.
 	// Both cases write nothing.
 	MarkTaskStarted(ctx context.Context, id uuid.UUID, owner, baseCommit string) (marked, ended bool, err error)
+	// ClaimApproval gives the caller the only right to act on a pending approval
+	// of a run for ClaimFor. It answers false for an approval that is past its
+	// expiry, that is not pending, or that has a live claim.
+	ClaimApproval(ctx context.Context, id uuid.UUID, now time.Time) (bool, error)
+	// ClearClaim removes the claim that was taken at the time at. A later claim of
+	// another caller stays.
+	ClearClaim(ctx context.Context, id uuid.UUID, at time.Time) error
+	// CreateTaskApproval parks a running run: it stores the approval, appends the
+	// event, and removes the lease. A run with a cancel request ends as cancelled
+	// and gets no approval. It answers TaskApprovalCreated, TaskCancelled, or
+	// TaskNotRunning.
+	CreateTaskApproval(ctx context.Context, id uuid.UUID, a agent.Approval, requested agent.EventInput) (TaskOutcome, error)
+	// BeginPush records that the push of a running run starts. It answers false
+	// for a run that is not running. A cancel after it waits for the push.
+	BeginPush(ctx context.Context, id uuid.UUID) (bool, error)
+	// CancelTaskRun ends a running run as cancelled. During a push it only records
+	// the request. It answers TaskCancelled, TaskCancelDeferred, or TaskNotRunning.
+	CancelTaskRun(ctx context.Context, id uuid.UUID, at time.Time) (TaskOutcome, error)
 }
 
 // SweptSession names one session that a sweep ended, and the sequence number
 // of the last event that the sweep appended to it.
 type SweptSession struct {
-	ID  uuid.UUID
-	Seq int
+	ID   uuid.UUID
+	Kind agent.SessionKind
+	Seq  int
 }
 
 // sweepBoth is the shared body of Sweep for both stores. On an error it still
@@ -533,10 +559,13 @@ func containsTargetKind(k agent.TargetKind) bool {
 	return false
 }
 
-// resolutionValid checks the state a resolution sets.
-func resolutionValid(s agent.ApprovalState) error {
-	if s != agent.ApprovalApproved && s != agent.ApprovalDenied {
-		return fmt.Errorf("%w: resolution state %q", ErrInvalid, s)
+// resolutionValid checks the states a resolution sets.
+func resolutionValid(r Resolution) error {
+	if r.State != agent.ApprovalApproved && r.State != agent.ApprovalDenied {
+		return fmt.Errorf("%w: resolution state %q", ErrInvalid, r.State)
+	}
+	if r.End != "" && !endable(r.End) {
+		return fmt.Errorf("%w: end state %q", ErrInvalid, r.End)
 	}
 	return nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -183,4 +184,20 @@ func (n notifyingStore) MarkTaskStarted(ctx context.Context, id uuid.UUID, owner
 		n.notify(ctx, id, 0)
 	}
 	return marked, ended, err
+}
+
+func (n notifyingStore) CreateTaskApproval(ctx context.Context, id uuid.UUID, a agent.Approval, requested agent.EventInput) (TaskOutcome, error) {
+	out, err := n.Store.CreateTaskApproval(ctx, id, a, requested)
+	if err == nil && out != TaskNotRunning {
+		n.notify(ctx, id, 0)
+	}
+	return out, err
+}
+
+func (n notifyingStore) CancelTaskRun(ctx context.Context, id uuid.UUID, at time.Time) (TaskOutcome, error) {
+	out, err := n.Store.CancelTaskRun(ctx, id, at)
+	if err == nil && out == TaskCancelled {
+		n.notify(ctx, id, 0)
+	}
+	return out, err
 }

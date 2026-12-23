@@ -415,7 +415,7 @@ func TestCancelAgentTaskRunTool(t *testing.T) {
 	if tr := callPipelineTool(t, &reader, "cancel_agent_task_run", args(running)); !tr.IsError || toolText(tr) != "forbidden" {
 		t.Errorf("a reader cancelled a run: %s", toolText(tr))
 	}
-	if tr := callPipelineTool(t, deps, "cancel_agent_task_run", args(waiting)); !tr.IsError || !strings.Contains(toolText(tr), "waits for an approval") {
+	if tr := callPipelineTool(t, deps, "cancel_agent_task_run", args(waiting)); !tr.IsError || !strings.Contains(toolText(tr), "another decision") {
 		t.Errorf("a waiting run = %s", toolText(tr))
 	}
 	if tr := callPipelineTool(t, deps, "cancel_agent_task_run", args(running)); tr.IsError {

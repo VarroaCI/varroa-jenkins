@@ -1367,7 +1367,7 @@ agentTasks:
   maxTasksPerTenant: 20
   # -- Maximum of spec.limits.timeout of a task.
   maxTimeout: 4h
-  # -- Maximum size in bytes of the git bundle of one run.
+  # -- Maximum size in bytes of the git bundle of one run. At most 67108864 (64 MiB).
   maxBundleBytes: 33554432
   # -- Maximum of spec.limits.cpu and spec.limits.memory of a task.
   limits:
@@ -1400,5 +1400,11 @@ agentTasks:
     # -- Private host name that a probe run tries to reach. The probe expects a refusal.
     privateCanaryHost: ""
   bundles:
+    # -- Memory limit of the operator with agentTasks.enabled. It replaces only the
+    # default operator.resources.limits.memory (512Mi), or an absent limit with no own
+    # request. Another limit stays. The operator then runs git on two bundles at a time,
+    # and each git process holds at most 128 MiB, so it needs 1536Mi. A lower limit can
+    # end the operator during a check. Empty changes nothing.
+    operatorMemoryLimit: 1536Mi
     # -- Maximum size in bytes of the bucket that holds the git bundles.
     maxBytes: 1073741824

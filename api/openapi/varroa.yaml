@@ -5506,6 +5506,10 @@ components:
           type: integer
         id:
           type: string
+        pullRequestUrl:
+          description: The address of the draft pull request that the run opened.
+            Absent without one.
+          type: string
         reportedAt:
           description: The time of the last report of the sandbox.
           format: date-time
@@ -9749,6 +9753,19 @@ components:
       - stream
       - text
       type: object
+    components_schemas_TaskPullRequestError:
+      additionalProperties: false
+      description: A refusal of an approval. The code is a code of AssistantError,
+        or a refusal code of the operator for the pull request of an agent task run.
+      properties:
+        code:
+          type: string
+        error:
+          type: string
+      required:
+      - error
+      - code
+      type: object
     components_schemas_TemplateCatalogCondition:
       description: Status condition for catalog/composedbundle resources.
       properties:
@@ -11589,7 +11606,7 @@ paths:
   /api/v1/assistant/approvals/{id}/approve:
     post:
       description: |
-        The tool runs under the session context, with the approver's grants. A kill switch refuses the approval. The session resumes when every approval of it has its result.
+        The tool runs under the session context, with the approver's grants. A kill switch refuses the approval. The session resumes when every approval of it has its result. For the pull request of an agent task run, the route pushes the bundle of the run and opens a draft pull request. The run then ends as completed. A failed push leaves the approval pending.
       operationId: approveAssistantApproval
       parameters:
       - in: path
@@ -11614,9 +11631,18 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/AssistantError'
-          description: The approval is not pending (assistant_busy), has expired (approval_expired),
-            or the assistant is paused (kill_switch).
+                $ref: '#/components/schemas/components_schemas_TaskPullRequestError'
+          description: The approval is not pending or another approver holds it (assistant_busy),
+            it has expired (approval_expired), the assistant is paused (kill_switch),
+            or the tenant of the run is another object now (tenant_changed).
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/components_schemas_TaskPullRequestError'
+          description: The pull request of an agent task run is not open. The code
+            is a refusal of the operator, such as branch_exists or forge_unreachable.
+            The approval is pending again.
         "503":
           content:
             application/json:
@@ -17523,7 +17549,7 @@ paths:
   /api/v1/pipelines/{tenant}/tasks/{task}/runs/{run}/cancel:
     post:
       description: |
-        Ends a running run as cancelled. It needs the tenant write check, and it refuses an agent session. The task can be accepted or not. Answers 409 when the run is not running or waits for an approval, or when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, or when the task has no such run.
+        Ends a running run as cancelled. For a run that waits for an approval, it denies the approval. While the pull request of a run opens, it only records the request, and the run ends as completed when the pull request is open. It needs the tenant write check, and it refuses an agent session. The task can be accepted or not. Answers 409 when the run is ended, when an approver opens the pull request now, or when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, or when the task has no such run.
       operationId: cancelAgentTaskRun
       parameters:
       - $ref: '#/components/parameters/components_parameters_tenant'
@@ -17536,7 +17562,7 @@ paths:
       - $ref: '#/components/parameters/components_parameters_agentTaskNamespace'
       responses:
         "202":
-          description: The run is cancelled.
+          description: The run is cancelled, or the request is recorded.
         "401":
           $ref: '#/components/responses/Unauthorized'
         "403":
@@ -17556,7 +17582,7 @@ paths:
           $ref: '#/components/responses/Internal'
         "503":
           $ref: '#/components/responses/components_responses_ServiceUnavailable'
-      summary: Cancels one running run of an agent task.
+      summary: Cancels one run of an agent task that is not ended.
       tags:
       - AgentTasks
     x-varroa-feature: agentTasks
@@ -18999,6 +19025,43 @@ paths:
       summary: Creates a short-lived SSE stream ticket.
       tags:
       - streams
+  /api/v1/task-runs/{run}/bundle:
+    put:
+      description: |
+        The body is the bundle of the commits of the run. Its limit is the chart value agentTasks.maxBundleBytes. Answers 409 when the task makes no pull request, for a probe run, for a run for a fork, for a second bundle, after the exit code, or when the run is not running. Answers 503 while another upload of the same run is in progress. Answers 404 when the feature agentTasks is off.
+      operationId: putTaskBundle
+      parameters:
+      - $ref: '#/components/parameters/components_parameters_run'
+      requestBody:
+        content:
+          application/octet-stream:
+            schema:
+              format: binary
+              type: string
+        required: true
+      responses:
+        "204":
+          description: The bundle is stored.
+        "400":
+          $ref: '#/components/responses/BadRequest'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "403":
+          $ref: '#/components/responses/Forbidden'
+        "404":
+          $ref: '#/components/responses/NotFound'
+        "409":
+          $ref: '#/components/responses/Conflict'
+        "413":
+          $ref: '#/components/responses/components_responses_PayloadTooLarge'
+        "500":
+          $ref: '#/components/responses/Internal'
+        "503":
+          $ref: '#/components/responses/components_responses_ServiceUnavailable'
+      summary: Stores the git bundle of a run.
+      tags:
+      - AgentTasks
+    x-varroa-feature: agentTasks
   /api/v1/task-runs/{run}/exit:
     post:
       description: |

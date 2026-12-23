@@ -291,6 +291,7 @@ var routeManifest = []route{
 	{Method: "POST", Path: "/api/v1/task-runs/{run}/heartbeat"},
 	{Method: "PUT", Path: "/api/v1/task-runs/{run}/result"},
 	{Method: "PUT", Path: "/api/v1/task-runs/{run}/usage"},
+	{Method: "PUT", Path: "/api/v1/task-runs/{run}/bundle"},
 	{Method: "POST", Path: "/api/v1/task-runs/{run}/exit"},
 	{Method: "GET", Path: "/api/v1/cells/usage"},
 	{Method: "GET", Path: "/api/v1/cells/{namespace}/{name}/usage"},

@@ -34,7 +34,7 @@ func TestStartAgentTasksFollowsTheSignal(t *testing.T) {
 	defer cancel()
 	// The loops do not run here, so no store and no connection is used.
 	start := func(dyn dynamic.Interface) (agentTasks, error) {
-		return startAgentTasks(ctx, dyn, nil, nil, nil, &sandboxrelay.Ready{Relay: &sandboxrelay.Relay{}}, []byte("key"), "pod-a", "core", slog.Default())
+		return startAgentTasks(ctx, dyn, nil, nil, nil, &sandboxrelay.Ready{Relay: &sandboxrelay.Relay{}}, []byte("key"), "pod-a", "core", nil, slog.Default())
 	}
 	dyn := fakeTaskClient()
 	t.Setenv("VARROA_AGENT_TASKS", "")

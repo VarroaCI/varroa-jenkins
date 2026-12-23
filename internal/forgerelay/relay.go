@@ -66,6 +66,15 @@ func (r Relay) Review(ctx context.Context, cluster string, req forgeapi.ReviewRe
 	return reply, err
 }
 
+// BundleCheck asks the operator of the cluster to check the bundle of a run. The
+// caller decides from the code of the reply whether it tries again.
+func (r Relay) BundleCheck(ctx context.Context, cluster string, req forgeapi.BundleCheckRequest) (forgeapi.BundleCheckReply, error) {
+	var reply forgeapi.BundleCheckReply
+	req.Deadline = requestDeadline(ctx, time.Now(), forgeapi.BundleCheckTimeout)
+	err := r.call(ctx, cluster, forgeapi.VerbBundleCheck, forgeapi.BundleCheckTimeout, req, &reply)
+	return reply, err
+}
+
 // requestDeadline returns the time when this requester stops waiting for a
 // reply. It is now plus timeout, or the caller's deadline when that is
 // earlier.
