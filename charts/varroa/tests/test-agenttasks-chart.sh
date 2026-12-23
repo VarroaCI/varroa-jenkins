@@ -5,7 +5,8 @@
 # Verifies the guard, the feature signal on the three Deployments, the
 # agenttasks rules of the three ClusterRoles in both namespace modes, the
 # NATS grants of the start stream, of the sandbox verbs, and of the token
-# subject, the operator's path to Agent Substrate, and its token endpoint.
+# subject, the operator's path to Agent Substrate, its token endpoint, and the
+# Calico policy of the Substrate egress gateway.
 # =============================================================================
 set -euo pipefail
 
@@ -325,6 +326,110 @@ equals "no trust bundle rule with manageTrustBundle=false" \
   "$(bundleRules "${ENABLED[@]}" --set agentTasks.substrate.manageTrustBundle=false)" ""
 out=$(helm template "$ROOT" "${COMMON[@]}" "${ENABLED[@]}" --set agentTasks.substrate.manageTrustBundle=false -s templates/operator/deployment.yaml)
 equals "operator writes no trust bundle with manageTrustBundle=false" "$(env "$out" VARROA_AGENT_TASKS_MANAGE_TRUST_BUNDLE)" '"0"'
+
+echo ""
+echo "=== gateway egress policy ==="
+CALICO=("${ENABLED[@]}" --set agentTasks.substrate.gatewayEgressPolicy.calico=true)
+ALLOW=agentTasks.substrate.gatewayEgressPolicy.allow
+# policies prints the kind and the namespace of each Calico object of a full render.
+policies() {
+  local out
+  out=$(helm template rel "$ROOT" --namespace varroa-ns "${COMMON[@]}" "$@") || { echo "the render failed"; return; }
+  awk '/^---/ { on=0 } /^apiVersion: projectcalico.org/ { on=1; print $2 } on && (/^kind: / || /^  namespace: /) { print $2 }' <<< "$out"
+}
+# rules prints one line for each egress rule of the policy, in the order of the render.
+rules() {
+  helm template rel "$ROOT" --namespace varroa-ns "${COMMON[@]}" "${CALICO[@]}" "$@" -s templates/agenttasks/gateway-egress-policy.yaml |
+    awk '/^  egress:/ { on=1; next } !on || /^ *#/ || /destination:$/ { next }
+      /^    - action: / { if (line) print line; line=$3; next }
+      { sub(/^ */, ""); line = line " " $0 } END { print line }'
+}
+equals "no Calico policy by default" "$(policies)" ""
+equals "no Calico policy without the calico value" "$(policies "${ENABLED[@]}")" ""
+equals "no Calico policy with the feature off" "$(policies "${CALICO[@]}" --set agentTasks.enabled=false)" ""
+equals "the Calico policy is in the Substrate namespace" "$(policies "${CALICO[@]}" "${SUBSTRATE[@]}")" \
+  $'projectcalico.org/v3\nNetworkPolicy\nsandbox-system'
+out=$(helm template rel "$ROOT" --namespace varroa-ns "${COMMON[@]}" "${CALICO[@]}")
+equals "the Calico policy needs no networkPolicy.enabled" "$(grep -c '^kind: NetworkPolicy$' <<< "$out")" 1
+rc=0; grep -q '^apiVersion: networking.k8s.io/v1$' <<< "$(grep -B1 '^kind: NetworkPolicy$' <<< "$out")" && rc=1 || true
+check "no Kubernetes NetworkPolicy renders with it" "$rc"
+out=$(helm template rel "$ROOT" --namespace varroa-ns "${COMMON[@]}" "${CALICO[@]}" -s templates/agenttasks/gateway-egress-policy.yaml)
+for want in "  name: rel-atenet-egress-private-deny" "  namespace: ate-system" "  selector: app == 'atenet-egress'" "  order: 100" "  types: [Egress]"; do
+  rc=0; grep -qxF -- "$want" <<< "$out" || rc=1
+  check "the policy holds$want" "$rc"
+done
+
+META="namespaceSelector: kubernetes.io/metadata.name =="
+FIRST="Allow protocol: UDP $META 'kube-system' selector: k8s-app == 'kube-dns' ports: [53]
+Allow protocol: TCP $META 'kube-system' selector: k8s-app == 'kube-dns' ports: [53]
+Allow $META 'ate-system'
+Allow $META 'otel-system'
+Allow protocol: TCP $META 'varroa-ns' selector: app.kubernetes.io/component == 'varroa-operator' && app.kubernetes.io/instance == 'rel' ports: [8444]"
+V4='"0.0.0.0/8","10.0.0.0/8","100.64.0.0/10","169.254.0.0/16","172.16.0.0/12","192.0.0.0/24","192.168.0.0/16","198.18.0.0/15","240.0.0.0/4"'
+V6='"64:ff9b::/96","64:ff9b:1::/48","fc00::/7","fe80::/10"'
+LAST="Deny nets: [$V4]
+Deny nets: [$V6]
+Allow"
+DENY=agentTasks.substrate.gatewayEgressPolicy.deny
+equals "the rules have the fixed order" "$(rules)" "$FIRST"$'\n'"$LAST"
+equals "the allow entries are above the deny rules" "$(rules \
+  --set "${ALLOW}[0].namespace=ingress" --set "${ALLOW}[0].podSelector.app=proxy" --set "${ALLOW}[0].podSelector.tier=edge" \
+  --set "${ALLOW}[0].ports={8443}" --set "${ALLOW}[1].cidr=192.168.10.20/32" --set "${ALLOW}[1].ports={443,3000}")" \
+  "$FIRST
+Allow protocol: TCP $META 'ingress' selector: app == 'proxy' && tier == 'edge' ports: [8443]
+Allow protocol: TCP nets: [\"192.168.10.20/32\"] ports: [443,3000]
+$LAST"
+
+equals "the deny entries join the rule of their address family" \
+  "$(rules --set "$DENY={203.0.113.0/24,2001:db8:1::/48,::/0}" --set "${ALLOW}[0].cidr=2001:db8:1::5/128" --set "${ALLOW}[0].ports={443}")" \
+  "$FIRST
+Allow protocol: TCP nets: [\"2001:db8:1::5/128\"] ports: [443]
+Deny nets: [$V4,\"203.0.113.0/24\"]
+Deny nets: [$V6,\"2001:db8:1::/48\",\"::/0\"]
+Allow"
+for bad in 203.0.113.0 203.0.113.0/33 203.0.113/24 256.0.113.0/24 203.0/113.0/24 10.0.0/0.8 2001:db8::/129 2001:db8::1::/64 2001:db8:1/48 pods; do
+  refuses "the deny entry $bad is refused" "deny[0] is not an address range" "${CALICO[@]}" --set "$DENY={$bad}"
+done
+for bad in 192.168.10.20 10.0.0/0.8; do
+  refuses "the allow cidr $bad is refused" "allow[0].cidr is not an address range" "${CALICO[@]}" --set "${ALLOW}[0].cidr=$bad" --set "${ALLOW}[0].ports={443}"
+done
+for wide in 0.0.0.0/0 10.0.0.0/7 ::/0 fc00::/15; do
+  refuses "the allow cidr $wide is refused" "allow[0].cidr is too wide" "${CALICO[@]}" --set "${ALLOW}[0].cidr=$wide" --set "${ALLOW}[0].ports={443}"
+done
+for edge in 10.0.0.0/8 fd00::/16; do
+  rc=0; grep -qF "nets: [\"$edge\"] ports: [443]" <<< "$(rules --set "${ALLOW}[0].cidr=$edge" --set "${ALLOW}[0].ports={443}")" || rc=1
+  check "the allow cidr $edge renders" "$rc"
+done
+
+NAMED=(--set "${ALLOW}[0].namespace=ingress" --set "${ALLOW}[0].podSelector.app=proxy")
+refuses "an entry without ports is refused" "allow[0] needs ports" "${CALICO[@]}" "${NAMED[@]}"
+refuses "an entry with a port name is refused" "allow[0].ports must hold" "${CALICO[@]}" "${NAMED[@]}" --set "${ALLOW}[0].ports={https}"
+refuses "an entry with both forms is refused" "allow[0] needs cidr" "${CALICO[@]}" "${NAMED[@]}" \
+  --set "${ALLOW}[0].ports={443}" --set "${ALLOW}[0].cidr=192.168.10.20/32"
+refuses "an entry with a namespace alone is refused" "allow[0] needs cidr" "${CALICO[@]}" \
+  --set "${ALLOW}[0].namespace=ingress" --set "${ALLOW}[0].ports={443}"
+refuses "a podSelector with matchLabels is refused" "podSelector must map" "${CALICO[@]}" \
+  --set "${ALLOW}[0].namespace=ingress" --set "${ALLOW}[0].podSelector.matchLabels.app=proxy" --set "${ALLOW}[0].ports={443}"
+
+# entry prints the JSON value of one allow entry with a namespace, a label key, and a label value.
+entry() {
+  printf '[{"namespace": "%s", "podSelector": {"%s": "%s"}, "ports": [443]}]' "$1" "$2" "$3"
+}
+L63=$(printf 'a%.0s' {1..63})
+for bad in "x' || app != 'x" "" "proxy-" "a/b" "${L63}a"; do
+  refuses "the label value \"$bad\" is refused" "allow[0].podSelector holds a value" "${CALICO[@]}" --set-json "$ALLOW=$(entry ingress app "$bad")"
+done
+for bad in "app == 'x' || app" "has(app)" "" "/app" "example.com/" "a/b/c" "Example.com/app" "a..b/app" "${L63}a"; do
+  refuses "the label key \"$bad\" is refused" "allow[0].podSelector holds a key" "${CALICO[@]}" --set-json "$ALLOW=$(entry ingress "$bad" proxy)"
+done
+for bad in "x' || projectcalico.org/name != 'x" "Ingress" "a.b" "ingress-" "${L63}a"; do
+  refuses "the namespace \"$bad\" is refused" "allow[0].namespace is not" "${CALICO[@]}" --set-json "$ALLOW=$(entry "$bad" app proxy)"
+done
+for good in "ingress app.kubernetes.io/name Traefik_1.x" "$L63 $L63 $L63" "0 a 1"; do
+  read -r ns key value <<< "$good"
+  rc=0; grep -qF "$META '$ns' selector: $key == '$value' ports: [443]" <<< "$(rules --set-json "$ALLOW=$(entry "$ns" "$key" "$value")")" || rc=1
+  check "the entry with the label $key and the value $value renders" "$rc"
+done
 
 echo ""
 if [[ "$failures" -gt 0 ]]; then

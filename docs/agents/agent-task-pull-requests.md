@@ -66,7 +66,8 @@ You need write on the Tenant to approve it. Approve or deny it with `POST /api/v
 When the forge refuses the push, the approval stays open. The answer gives only the
 class of the fault, and the operator log gives the cause. Correct it and approve
 again. A repeated approval finds the open pull request and opens no second one. When
-a person closed or merged the first one, a repeated approval can open another.
+a person closed or merged the first one, a repeated approval can open another. An answer
+503 means that Varroa cannot check your access or store the decision now. Try again.
 
 A [grant](agent-tasks.md#grant-unattended-writes) of `pull_request` opens the draft
 with no approval. When that push fails, the run waits for a person.

@@ -1,11 +1,10 @@
 # Agent tasks
 
-This feature is in development. A release without the task shim image completes no run.
-
 An agent task runs a command of your own container image for a pipelines Tenant.
 The command runs in a sandbox. Varroa gives the run a goal, a work directory,
 and the tools of the Tenant. Varroa calls no model for a task. The program in the
-image calls the model. [Build an image for an agent task](agent-task-images.md)
+image calls the model with a key from a Secret of the Tenant. Varroa counts no
+model tokens of a task. [Build an image for an agent task](agent-task-images.md)
 describes the image and the probe run that checks it.
 
 A task is an `AgentTask` object in a namespace of the Tenant. The feature is off
@@ -48,21 +47,20 @@ The object name is a DNS label of at most 40 characters.
 | `spec.command` | Required. From 1 to 62 items. |
 | `spec.env` | At most 24 literal variables. The prefix `VARROA_` is reserved. Do not put a credential here. |
 | `spec.goal` | At most 16 KiB. |
-| `spec.model` | Optional. The run reads it. Varroa does not use it. |
+| `spec.model` | At most 256 characters. The run reads it. Varroa does not use it. |
 | `spec.dataSharing` | `none`, `metadata`, or `logs`. Default `metadata`. |
 | `spec.triggers` | At most 8. The type is `manual`, `cron`, `webhook`, `forge`, or `platform`. |
-| `spec.workspace` | Optional. `repository` is an `https://` URL. The [Reach](#reach) rules for an IP address, one label, and a public suffix also apply to its host. `ref` is a branch, a tag, or a commit. |
-| `spec.reach` | At most 32 hosts that the run may connect to. |
-| `spec.outputs` | `notes`, `issues`, `webhook`, `review`, and `pullRequest`. A pull request needs `workspace`. |
-| `spec.limits.timeout` | Default 30 minutes. |
-| `spec.limits.cpu`, `spec.limits.memory` | Default 1 CPU and 1 GiB. |
-| `spec.limits.concurrency` | Default 1. |
+| `spec.workspace` | Optional. `repository` is an `https://` URL. The [Reach](#reach) rules for an IP address, one label, and a public suffix also apply to its host. `ref` is a branch, a tag, or a commit. The default is the default branch. |
+| `spec.reach` | At most 32 hosts that the run may connect to. See [Reach](#reach). |
+| `spec.outputs` | `notes`, `issues`, `webhook`, `review`, and `pullRequest`. Each is off by default. See [Outputs](#outputs). A pull request needs `workspace`. |
+| `spec.limits.timeout` | Default 30 minutes. The maximum is `agentTasks.maxTimeout`, 4 hours by default. |
+| `spec.limits.cpu`, `spec.limits.memory` | Default 1 CPU and 1 GiB. The maximum is `agentTasks.limits`, 2 CPU and 4 GiB by default. |
+| `spec.limits.concurrency` | From 1 to 3. Default 1. |
 | `spec.limits.concurrencyPolicy` | `Skip` or `Replace`. Default `Skip`. |
-| `spec.limits.runsPerDay` | Default 50. |
+| `spec.limits.runsPerDay` | At least 1. Default 50. |
 | `spec.unattended` | Writes that need no approval after a grant: `pull_request`, `run_pipeline`, `restart_run`, `scan_multibranch`. |
 
-The chart sets a maximum for the timeout, the CPU, and the memory. A run of a
-task with a higher value uses the maximum.
+A run of a task with a value above a maximum uses the maximum.
 
 ### Triggers
 
@@ -70,7 +68,7 @@ task with a higher value uses the maximum.
 |---|---|
 | `cron` | `schedule` has five fields. `timeZone` is an IANA name. The default is `UTC`. |
 | `forge` | `repository` and `events`: `pull_request.opened`, `pull_request.synchronize`, `pull_request.reopened`, `issue_comment.created`, `push`. |
-| `platform` | `events` and `debounce`. The default debounce is 10 minutes. |
+| `platform` | `events` and `debounce`, from 1 minute to 24 hours. The default is 10 minutes. |
 
 A person starts each accepted task by hand, also without a `manual` trigger. See [Start a run](#start-a-run).
 
@@ -78,14 +76,22 @@ A cron schedule with no fire time in the next five years, such as 30 February, i
 
 ### Reach
 
-Each `reach` entry names one DNS name. A leading `*.` matches one label.
+| Field | Rule |
+|---|---|
+| `host` | Required. One DNS name. A leading `*.` matches one label. |
+| `port` | Default 443, also with `scheme: http`. |
+| `scheme` | `https` or `http`. Default `https`. |
+| `passthrough` | Default `false`. With `true`, the gateway does not open the TLS connection, and the entry has no `credential`. |
+| `env` | A variable that gets the text `placeholder`. |
+| `credential` | `secretRef.name` and `secretRef.key`, `header` (default `Authorization`), and `prefix` (default `Bearer` and one space). |
+| `allowForks` | Default `false`. `true` keeps the credential in a run of a fork. |
 
 - An IP address, a bare `*`, and a name with one label are refused.
 - The dashboard host, and a wildcard that covers it, are refused. Each run already reaches it.
 - A host with no public suffix is refused, for example a Service in the cluster.
   The administrator can allow it in `agentTasks.reach.allowedInternalHosts`.
 - To allow a wildcard, put the same wildcard in that list.
-- Two entries with one host and one port are refused. The default port is 443.
+- Two entries with one host and one port are refused.
 - An entry for the forge host of `spec.workspace` on port 443, or a wildcard that covers it, is refused. The workspace already opens that host.
 - `scheme: http` needs a host in that list.
 
@@ -96,10 +102,8 @@ tenant credential that reads the repository and cannot push to it. When each
 credential of the Tenant can push, or the read-only one is expired, the run fails
 with `start_failed`. The message says that no read-only credential works for the host.
 
-Varroa reads the role of the account from the forge. It cannot read the scope of
-the token. The token of a read account with a wide scope can still open an issue
-or a comment on some forges. Use an account with the read role, and give its token
-only the read scope.
+Use an account with the read role, and give its token only the read scope. See
+[Agent task credentials](safety.md#an-agent-task-holds-no-credential).
 
 ### Reach credential
 
@@ -315,7 +319,7 @@ end. When the agent runner restarts, a replica continues the run in less than on
 
 | `errorCode` | Cause |
 |---|---|
-| `start_failed` | The sandbox did not start in 10 minutes, or the start has an error that a new try cannot repair. An example is an image that the worker cannot pull. The message gives the error. |
+| `start_failed` | The sandbox did not start in 10 minutes, or the start has an error that a new try cannot repair. Examples are an image that the worker cannot pull and a sandbox that crashes at its start. The message gives the error. |
 | `exit_nonzero` | The command ended with another exit code. `exitCode` holds it. |
 | `deadline` | The run reached `spec.limits.timeout`. The time counts from the start check, so it includes the start of the sandbox. |
 | `bundle_refused` | Varroa refused the commits of the run. The message starts with the code. See [the rules](agent-task-pull-requests.md#the-rules-for-a-bundle). |
@@ -328,17 +332,11 @@ The sandbox reports to Varroa during the run. After 90 seconds without a report,
 Varroa examines the sandbox. A sandbox that is gone or crashed ends the run. After
 5 minutes without a report, the run ends in each case.
 
-The transcript of a run holds at most 8 MiB of output and 65536 output entries. A
-last entry then says that the transcript is cut, and the command continues.
-
 The [kill switch](assistant.md#budgets-and-the-kill-switch) cancels each running
 run in some seconds. A disabled task keeps its running run.
 
-The run list shows `usage` when the image wrote a usage file. The values come from
-the image. Varroa does not check them, and no budget uses them.
-
-In the result file and in the usage file, a JSON number above 2^53 loses
-precision. Send it as text.
+The run list shows the [usage file](agent-task-images.md#what-varroa-reads) of the
+image. No budget uses its values.
 
 ## What a run can call
 
@@ -366,7 +364,7 @@ them. The session token stops with the run. It also stops when the task or its
 | Output | Tool | Result |
 |---|---|---|
 | `notes` | `post_note` | One note on a run or a job of the Tenant. |
-| `issues` | `open_issue` | An issue in `outputs.issues.repo`, with each label of `outputs.issues.labels`. |
+| `issues` | `open_issue` | An issue in `outputs.issues.repo`, with each label of `outputs.issues.labels` (at most 16). `outputs.issues.forge` is `github` or `gitea`. |
 | `webhook` | `send_webhook` | One signed message to the [completion webhook](../operations/notifications.md) of the Tenant, with the event `agent_task.message`. |
 | `review` | `post_review` | One comment review on the pull request that started the run. |
 

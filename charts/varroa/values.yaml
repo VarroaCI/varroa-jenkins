@@ -1389,15 +1389,25 @@ agentTasks:
     # -- Let the operator write the ClusterTrustBundle of its token endpoint.
     manageTrustBundle: true
     gatewayEgressPolicy:
-      # -- Render a Calico policy that limits the egress of the Substrate gateway pods.
+      # -- Render a Calico policy that denies the private address ranges to the
+      # Substrate gateway pods. It does not depend on networkPolicy.enabled.
       calico: false
-      # -- Private destinations that the policy allows.
+      # -- Private targets that the policy allows. A target in the cluster is
+      # {namespace, podSelector, ports}, where podSelector maps labels to values. A
+      # value must not be empty.
+      # Another target is {cidr, ports}, with a prefix of at least /8 for IPv4 and
+      # /16 for IPv6. Each port is a TCP pod port and not a Service port.
       allow: []
+      # -- More address ranges that the policy denies, below the allow rules. Add the
+      # pod, Service, and node ranges of the cluster that the policy does not deny
+      # by itself.
+      deny: []
   reach:
     # -- Internal host names that a task may reach. Each other host must have a public suffix.
     allowedInternalHosts: []
   probe:
-    # -- Private host name that a probe run tries to reach. The probe expects a refusal.
+    # -- Private host name that a probe run tries to reach with https on port 443. The
+    # probe expects a refusal.
     privateCanaryHost: ""
   bundles:
     # -- Memory limit of the operator with agentTasks.enabled. It replaces only the

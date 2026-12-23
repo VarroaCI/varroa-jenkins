@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Golden render test: the default render is unchanged by agent tasks
+# Golden render test: a render without agent tasks holds nothing of the feature
 # =============================================================================
 # With agentTasks.enabled false, the render holds no agent task signal, rule,
-# grant, or object. When BASE_CHART names another chart directory
+# grant, volume, or object. That holds for the default values, and for a render
+# with the agent runner on and every other agentTasks value set. Each text of the
+# check must be in the render with the feature on, so a renamed text fails the
+# test. When BASE_CHART names another chart directory
 # (for example the chart of main), its masked render must equal this one byte
-# for byte. Per-render random values are masked first, as in
-# test-assistant-disabled-identical.sh.
+# for byte. Per-render random values are masked first. The mask keeps each line, so
+# an added or removed line fails the comparison.
 # =============================================================================
 set -euo pipefail
 
@@ -26,19 +29,60 @@ check() {
   fi
 }
 
-# mask removes the lines that hold a per-render random value.
+# mask replaces each per-render random value and keeps its line.
 mask() {
-  grep -v -E '\$2a\$|ca\.(crt|key):|tls\.(crt|key):|password:|secret: "|-password:|key: "?[A-Za-z0-9+/=]{40,}"?$|: "?[A-Za-z0-9+/=]{60,}"?$|varroa\.dev/nats-(tls|ca)-not-after:' || true
+  sed -E \
+    -e 's|(dsn: "postgres://[^:]*:)[^@]*@|\1<masked>@|' \
+    -e 's/\$2a\$[^"]*/<masked>/' \
+    -e 's/((ca|tls)\.(crt|key): |password: |varroa\.dev\/nats-(tls|ca)-not-after: ).+/\1<masked>/' \
+    -e 's/(secret: ").+/\1<masked>/' \
+    -e 's/(key: )"?[A-Za-z0-9+\/=]{40,}"?$/\1<masked>/' \
+    -e 's/(: )"?[A-Za-z0-9+\/=]{60,}"?$/\1<masked>/'
 }
 
 echo "=== Default render: agent tasks are absent ==="
 RENDER=$(helm template "$ROOT" $COMMON 2>/dev/null) || { echo "FAIL: helm template (default) failed"; exit 1; }
 MASKED=$(mask <<< "$RENDER")
 
-for text in agenttask AGENT_TASKS agent-tasks agent_bundles taskwork; do
+# The two states of a chart that has each other component of the feature.
+RUNNER="$COMMON --set assistant.enabled=true --set recordStore.enabled=true --set agentRunner.enabled=true --set networkPolicy.enabled=true --set networkPolicy.clientMetadataEgress.cidrs={0.0.0.0/0}"
+# Every agentTasks value except enabled. Each part of the feature that a value turns on is on.
+SET="--set agentTasks.maxTasksPerTenant=7 --set agentTasks.maxTimeout=90m --set agentTasks.maxBundleBytes=1048576
+  --set-string agentTasks.limits.cpu=3 --set agentTasks.limits.memory=8Gi
+  --set agentTasks.shim.image=registry.example.test/shim@sha256:$(printf '0%.0s' {1..64})
+  --set agentTasks.substrate.namespace=sandbox-system --set agentTasks.substrate.telemetryNamespace=sandbox-telemetry
+  --set agentTasks.substrate.atespace=tasks --set agentTasks.substrate.workerSelector.pool=varroa
+  --set agentTasks.substrate.manageTrustBundle=true --set agentTasks.substrate.gatewayEgressPolicy.calico=true
+  --set agentTasks.substrate.gatewayEgressPolicy.allow[0].cidr=192.168.10.20/32
+  --set agentTasks.substrate.gatewayEgressPolicy.allow[0].ports={443}
+  --set agentTasks.substrate.gatewayEgressPolicy.deny={203.0.113.0/24}
+  --set agentTasks.reach.allowedInternalHosts={models.svc} --set agentTasks.probe.privateCanaryHost=private.example.test
+  --set agentTasks.bundles.operatorMemoryLimit=1400Mi --set agentTasks.bundles.maxBytes=2097152"
+OFF=$(helm template "$ROOT" $RUNNER 2>/dev/null | mask) || { echo "FAIL: helm template (runner) failed"; exit 1; }
+OFF_SET=$(helm template "$ROOT" $RUNNER $SET 2>/dev/null | mask) || { echo "FAIL: helm template (values set) failed"; exit 1; }
+ON=$(helm template "$ROOT" $RUNNER $SET --set agentTasks.enabled=true 2>/dev/null | mask) || { echo "FAIL: helm template (feature on) failed"; exit 1; }
+
+for text in agenttask AGENT_TASKS agent_tasks agent_bundles 'agent tasks:' taskwork tasks-token operator-tasks \
+  sandbox 'forge\.\(permission\|pullinfo\|bundlecheck\|pullrequest\)' projectcalico atenet ate-api-server ate-idp-server podcert \
+  clustertrustbundle private.example.test 1400Mi '203\.0\.113\.0/24'; do
+  rc=0; grep -qi -- "$text" <<< "$ON" || rc=1
+  check "$text is in the render with the feature on" "$rc"
   rc=0; grep -qi -- "$text" <<< "$MASKED" && rc=1 || true
-  check "no $text string in the masked default render" "$rc"
+  check "$text is not in the default render" "$rc"
+  rc=0; grep -qi -- "$text" <<< "$OFF_SET" && rc=1 || true
+  check "$text is not in the render with every other value set" "$rc"
 done
+rc=0; diff <(printf '%s\n' "$OFF") <(printf '%s\n' "$OFF_SET") | head -40 || rc=1
+check "no agentTasks value has an effect while the feature is off" "$rc"
+
+# objects prints the kind and the name of each object of a render.
+objects() {
+  awk '/^---/ { kind="" } /^kind: / { kind=$2 } /^  name: / && kind != "" { print kind, $2; kind="" }' <<< "$1" | sort
+}
+ADDED=$(comm -13 <(objects "$OFF") <(objects "$ON"))
+WANT=$'NetworkPolicy release-name-atenet-egress-private-deny\nService release-name-operator-tasks'
+rc=0; [[ "$ADDED" == "$WANT" ]] || { rc=1; echo "    the feature adds: $ADDED"; }
+check "the feature adds only the objects that this test names" "$rc"
 
 if [[ -n "${BASE_CHART:-}" ]]; then
   echo ""

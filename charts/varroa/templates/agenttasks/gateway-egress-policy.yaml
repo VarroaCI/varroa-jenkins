@@ -1,0 +1,127 @@
+{{- /* Answers 4 or 6 for a range of that address family, and an empty text for another value. */}}
+{{- define "varroa.agentTasks.cidrFamily" -}}
+{{- if regexMatch `^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/(3[0-2]|[12]?[0-9])$` . -}}
+4
+{{- else if regexMatch `^(([0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}|([0-9A-Fa-f]{1,4}(:[0-9A-Fa-f]{1,4}){0,6})?::([0-9A-Fa-f]{1,4}(:[0-9A-Fa-f]{1,4}){0,6})?)/(12[0-8]|1[01][0-9]|[1-9]?[0-9])$` . -}}
+6
+{{- end -}}
+{{- end -}}
+{{- if and .Values.agentTasks.enabled .Values.agentTasks.substrate.gatewayEgressPolicy.calico }}
+{{- $substrate := .Values.agentTasks.substrate }}
+# The egress gateway of Agent Substrate reaches a private address when an allowed
+# DNS name resolves to it. This policy refuses those addresses. The first rule
+# that matches decides, so each allow rule for a private target is above the
+# deny rules. Calico matches the address and the port after kube-proxy rewrites
+# a Service address, so each port is a pod port.
+apiVersion: projectcalico.org/v3
+kind: NetworkPolicy
+metadata:
+  name: {{ include "varroa.fullname" (dict "Release" .Release "name" "atenet-egress-private-deny") }}
+  namespace: {{ $substrate.namespace }}
+  labels:
+    {{- include "varroa.labels" . | nindent 4 }}
+spec:
+  selector: app == 'atenet-egress'
+  order: 100
+  types: [Egress]
+  egress:
+{{- range $protocol := list "UDP" "TCP" }}
+    - action: Allow
+      protocol: {{ $protocol }}
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        selector: k8s-app == 'kube-dns'
+        ports: [53]
+{{- end }}
+{{- range list $substrate.namespace $substrate.telemetryNamespace | uniq }}
+    - action: Allow
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == '{{ . }}'
+{{- end }}
+    # The token endpoint of the operator.
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == '{{ .Release.Namespace }}'
+        selector: app.kubernetes.io/component == 'varroa-operator' && app.kubernetes.io/instance == '{{ .Release.Name }}'
+        ports: [8444]
+{{- range $i, $entry := $substrate.gatewayEgressPolicy.allow }}
+{{- $at := printf "agentTasks.substrate.gatewayEgressPolicy.allow[%d]" $i }}
+{{- if not (kindIs "map" $entry) }}
+{{- fail (printf "%s must be a map." $at) }}
+{{- end }}
+{{- if not $entry.ports }}
+{{- fail (printf "%s needs ports. An entry without ports opens every port." $at) }}
+{{- end }}
+{{- $ports := list }}
+{{- range $entry.ports }}
+{{- if or (lt (int .) 1) (gt (int .) 65535) }}
+{{- fail (printf "%s.ports must hold port numbers from 1 to 65535." $at) }}
+{{- end }}
+{{- $ports = append $ports (int .) }}
+{{- end }}
+{{- if $entry.cidr }}
+{{- $family := include "varroa.agentTasks.cidrFamily" (toString $entry.cidr) }}
+{{- if not $family }}
+{{- fail (printf "%s.cidr is not an address range, such as 192.0.2.10/32." $at) }}
+{{- end }}
+{{- if lt (int (last (splitList "/" $entry.cidr))) (ternary 8 16 (eq $family "4")) }}
+{{- fail (printf "%s.cidr is too wide. The shortest prefix is /8 for IPv4 and /16 for IPv6." $at) }}
+{{- end }}
+{{- end }}
+{{- $inCluster := and $entry.namespace $entry.podSelector }}
+{{- if or (and $entry.cidr (or $entry.namespace $entry.podSelector)) (not (or $entry.cidr $inCluster)) }}
+{{- fail (printf "%s needs cidr, or namespace and podSelector, and not both forms." $at) }}
+{{- end }}
+    - action: Allow
+      protocol: TCP
+      destination:
+{{- if $entry.cidr }}
+        nets: [{{ $entry.cidr | quote }}]
+{{- else }}
+{{- /* Each text goes into a Calico selector, so a quote or an operator in it would change the rule. */}}
+{{- if not (regexMatch `^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$` (toString $entry.namespace)) }}
+{{- fail (printf "%s.namespace is not a namespace name." $at) }}
+{{- end }}
+{{- $terms := list }}
+{{- range $key, $value := $entry.podSelector }}
+{{- if not (kindIs "string" $value) }}
+{{- fail (printf "%s.podSelector must map each label to a text value. It takes no matchLabels." $at) }}
+{{- end }}
+{{- $name := last (splitList "/" $key) }}
+{{- $prefix := trimSuffix $name $key }}
+{{- if or (not (regexMatch `^[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$` $name)) (gt (len $prefix) 254) (not (regexMatch `^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*/)?$` $prefix)) }}
+{{- fail (printf "%s.podSelector holds a key that is not a label key." $at) }}
+{{- end }}
+{{- if not (regexMatch `^[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$` $value) }}
+{{- fail (printf "%s.podSelector holds a value that is empty or not a label value." $at) }}
+{{- end }}
+{{- $terms = append $terms (printf "%s == '%s'" $key $value) }}
+{{- end }}
+        namespaceSelector: kubernetes.io/metadata.name == '{{ $entry.namespace }}'
+        selector: {{ join " && " $terms }}
+{{- end }}
+        ports: {{ toJson $ports }}
+{{- end }}
+{{- $v4 := list "0.0.0.0/8" "10.0.0.0/8" "100.64.0.0/10" "169.254.0.0/16" "172.16.0.0/12" "192.0.0.0/24" "192.168.0.0/16" "198.18.0.0/15" "240.0.0.0/4" }}
+{{- /* A NAT64 address holds an IPv4 address, which can be private. */}}
+{{- $v6 := list "64:ff9b::/96" "64:ff9b:1::/48" "fc00::/7" "fe80::/10" }}
+{{- range $i, $cidr := $substrate.gatewayEgressPolicy.deny }}
+{{- $family := include "varroa.agentTasks.cidrFamily" (toString $cidr) }}
+{{- if eq $family "4" }}
+{{- $v4 = append $v4 $cidr }}
+{{- else if eq $family "6" }}
+{{- $v6 = append $v6 $cidr }}
+{{- else }}
+{{- fail (printf "agentTasks.substrate.gatewayEgressPolicy.deny[%d] is not an address range, such as 192.0.2.0/24." $i) }}
+{{- end }}
+{{- end }}
+    # Calico refuses a rule that holds IPv4 and IPv6 ranges.
+    - action: Deny
+      destination:
+        nets: {{ toJson $v4 }}
+    - action: Deny
+      destination:
+        nets: {{ toJson $v6 }}
+    - action: Allow
+{{- end }}

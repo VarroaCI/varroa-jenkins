@@ -108,6 +108,8 @@ of the two must be a whole number that fits a 32-bit integer.
 `cells.cellTemplate` seeds the resources and node spread of the cells in a new pool. See
 [Default template](../operations/cell-pools.md#default-template).
 
+### Agent Tasks
+
 Agent tasks are off by default. `agentTasks.enabled: true` needs `agentRunner.enabled: true` and an
 `agentTasks.shim.image` with a digest (`@sha256:`). Helm refuses the render without them. Helm also
 refuses `agentTasks.enabled: true` in hive mode. The sandbox needs
@@ -122,7 +124,8 @@ refuses `agentTasks.enabled: true` in hive mode. The sandbox needs
 | `agentTasks.maxBundleBytes` | `33554432` | Maximum size of the git bundle of one run. At most `67108864`. |
 | `agentTasks.bundles.operatorMemoryLimit` | `1536Mi` | Memory limit of the operator with agent tasks on. It replaces only the default `operator.resources.limits.memory` (`512Mi`), or an absent limit with no own memory request. Your own limit stays. Agent tasks need `1536Mi`. A lower limit can end the operator during a check of a bundle. |
 | `agentTasks.bundles.maxBytes` | `1073741824` | Maximum size of the bucket that holds the git bundles. |
-| `agentTasks.substrate.*` | | Namespaces, worker selection, and network policy of the Agent Substrate install. |
+| `agentTasks.substrate.*` | | Namespaces, atespace, worker selection, and trust bundle of the Agent Substrate install. |
+| `agentTasks.substrate.gatewayEgressPolicy.*` | Off | Calico policy that [restricts the egress gateway](../agents/agent-task-install.md#restrict-the-egress-gateway), its allowed targets, and more denied ranges. |
 | `agentTasks.reach.allowedInternalHosts` | `[]` | Internal host names that a task may reach. |
 | `agentTasks.probe.privateCanaryHost` | | Private host name that a [probe run](../agents/agent-task-images.md#probe-an-image) must not reach. |
 

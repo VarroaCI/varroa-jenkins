@@ -14,6 +14,7 @@ The chart does not isolate controller namespaces. Apply separate policies there 
 | Control plane | Kubernetes API | 443, 6443/TCP | Resources |
 | Ingress controller | Dashboard, BFF | 8080/TCP | HTTP |
 | Ingress controller | Operator | 8082/TCP | Wake |
+| Egress gateway of Agent Substrate, with `agentTasks.enabled` | Operator | 8444/TCP | Credentials of agent tasks |
 | Operator, BFF | Jenkins | 8080/TCP | Operations |
 | Recorder | NATS | 4222/TCP | Build event ingest |
 
@@ -47,6 +48,10 @@ This chart does not isolate controller or agent namespaces. An agent namespace t
 through a restrictive policy of its own needs the same destination as the blob storage row
 above, added to that namespace's own policy. See
 [Build logs and artifacts](../operations/build-logs-and-artifacts.md#agent-namespace-egress).
+
+The policy of the Agent Substrate egress gateway is not in this set. It is a Calico policy in the
+namespace of Agent Substrate, and it does not depend on `networkPolicy.enabled`. See
+[Restrict the egress gateway](../agents/agent-task-install.md#restrict-the-egress-gateway).
 
 Cluster DNS is also required. Add the build-time destinations of Jenkins and agents to tenant policies.
 

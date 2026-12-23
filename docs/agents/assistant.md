@@ -281,7 +281,7 @@ A run of an [agent task](agent-tasks.md) uses the session routes with other rule
 - Read on the Tenant shows the full transcript. Write on the Tenant decides an approval and cancels the run.
 - The permissions `assistant:use` and `assistant:admin` give no access to a run.
 - A run takes no message. The route answers 409.
-- A run that waits for an approval cannot be cancelled. The route answers 409.
+- A cancel of a run that waits for an approval denies the approval.
 - A run of a deleted Tenant is not visible, also when a new Tenant has the same name.
 
 ## Keys
