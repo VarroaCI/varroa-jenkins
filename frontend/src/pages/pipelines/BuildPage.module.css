@@ -103,6 +103,14 @@
   overflow-wrap: anywhere;
 }
 
+.digestLogLink {
+  color: var(--accent-strong);
+}
+
+.digestLogLink:hover {
+  text-decoration: underline;
+}
+
 .actions {
   display: flex;
   gap: 8px;

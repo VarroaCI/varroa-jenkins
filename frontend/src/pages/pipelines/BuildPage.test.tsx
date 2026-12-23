@@ -1450,6 +1450,106 @@ describe("BuildPage — run summary and failure digest", () => {
   });
 });
 
+describe("BuildPage — the digest link to the first error line", () => {
+  const LINK = /First error in the log/;
+  const failedRun = () => baseRun({ result: "FAILURE", digest: { stage: "Test", logTail: "tail" } });
+  const meta = (firstErrorLine?: number) => ({
+    type: "meta",
+    data: { runId: "run-1", chunkCount: 1, byteCount: 10, droppedBytes: 0, complete: true, status: "COMPLETED", firstErrorLine },
+  });
+  const line = (n: number) => ({ type: "line", data: { n, off: n * 10, ts: 1700000000000, text: `row ${n}` } });
+
+  // JSDOM has no layout. The stub puts the viewer below the fold, so each
+  // resolved jump calls scrollIntoView one time.
+  const scrollIntoView = vi.fn();
+  const originalScroll = HTMLElement.prototype.scrollIntoView;
+  const originalRect = HTMLElement.prototype.getBoundingClientRect;
+  beforeEach(() => {
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    HTMLElement.prototype.getBoundingClientRect = () => ({ top: 900, bottom: 1300, height: 400, width: 0 }) as DOMRect;
+  });
+  afterEach(() => {
+    HTMLElement.prototype.scrollIntoView = originalScroll;
+    HTMLElement.prototype.getBoundingClientRect = originalRect;
+  });
+
+  it("shows no link until the line is known, then links to the line address", async () => {
+    mockGetRun.mockResolvedValue(failedRun());
+    renderPage("/pipelines/payments/checkout-api%2Fmain/run-1?tab=tests&x=1");
+    await screen.findByText("Digest");
+    expect(screen.queryByRole("link", { name: LINK })).toBeNull();
+
+    act(() => logFrame(meta(3)));
+    const link = screen.getByRole("link", { name: "First error in the log · line 3" });
+    expect(link).toHaveAttribute("href", "/pipelines/payments/checkout-api%2Fmain/run-1?tab=log&x=1#L3");
+  });
+
+  it("shows no link when the log has no first error line", async () => {
+    mockGetRun.mockResolvedValue(failedRun());
+    renderPage();
+    await screen.findByText("Digest");
+    act(() => logFrame(meta()));
+    expect(screen.queryByRole("link", { name: LINK })).toBeNull();
+  });
+
+  it("shows no link for a result that has no first-error control", async () => {
+    mockGetRun.mockResolvedValue(baseRun({ result: "NOT_BUILT", digest: { logTail: "tail" } }));
+    renderPage();
+    await screen.findByText("Digest");
+    act(() => logFrame(meta(3)));
+    expect(screen.queryByRole("link", { name: LINK })).toBeNull();
+  });
+
+  it("takes the value of the end frame over the meta value", async () => {
+    mockGetRun.mockResolvedValue(failedRun());
+    renderPage();
+    await screen.findByText("Digest");
+    act(() => logFrame(meta(3)));
+    act(() => logFrame({ type: "end", data: { result: "FAILURE", logComplete: true, firstErrorLine: 7 } }));
+    expect(screen.getByRole("link", { name: LINK })).toHaveTextContent("line 7");
+  });
+
+  it("opens the Log tab from another tab and jumps to the line", async () => {
+    mockGetRun.mockResolvedValue(failedRun());
+    renderPage("/pipelines/payments/checkout-api%2Fmain/run-1?tab=tests");
+    await screen.findByText("Digest");
+    act(() => [meta(3), line(1), line(2), line(3)].forEach(logFrame));
+    expect(scrollIntoView).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("link", { name: LINK }));
+    expect(screen.getByRole("tab", { name: "Log" })).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+  });
+
+  it("jumps on each selection while the Log tab is open", async () => {
+    mockGetRun.mockResolvedValue(failedRun());
+    renderPage();
+    await screen.findByText("Digest");
+    act(() => [meta(3), line(1), line(2)].forEach(logFrame));
+
+    // The row of line 3 does not exist yet, so the jump waits for it.
+    fireEvent.click(screen.getByRole("link", { name: LINK }));
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    act(() => logFrame(line(3)));
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole("link", { name: LINK }));
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(2));
+  });
+
+  it("keeps the record of a run that this session requested", async () => {
+    mockGetRun.mockResolvedValue(failedRun());
+    renderPage({ pathname: "/pipelines/payments/checkout-api%2Fmain/run-1", state: { requested: true } });
+    await screen.findByText("Digest");
+    act(() => logFrame(meta(3)));
+    const reads = mockGetRun.mock.calls.length;
+
+    fireEvent.click(screen.getByRole("link", { name: LINK }));
+    expect(screen.getByText("Digest")).toBeInTheDocument();
+    expect(mockGetRun).toHaveBeenCalledTimes(reads);
+  });
+});
+
 describe("BuildPage — pending inputs", () => {
   /** pendingInput builds one input step on top of baseRun's run. */
   function pendingInput(overrides: Partial<RunInput> = {}): RunInput {

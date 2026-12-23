@@ -51,7 +51,7 @@ import { breakablePath } from "./breakablePath";
 import { waitCountText } from "./runMeta";
 import { groupTestCases } from "./testCaseGroups";
 import { StageGraph } from "./StageGraph";
-import { RunLogViewer, type RunLogViewerHandle } from "./RunLogViewer";
+import { permalinkLine, RunLogViewer, showsFirstError, type RunLogViewerHandle } from "./RunLogViewer";
 import { PendingInputCard } from "./PendingInputCard";
 import { ReplayDrawer } from "./ReplayDrawer";
 import { RestartDrawer } from "./RestartDrawer";
@@ -336,6 +336,10 @@ export default function BuildPage() {
   const logFramesRef = useRef<SSEEvent<RunLogFrame>[]>([]);
   const [logVersion, setLogVersion] = useState(0);
   const [logEnded, setLogEnded] = useState(false);
+  // The first error line of the log, for the Digest card's link. It stays
+  // undefined until a meta or an end frame arrives, so a refused log stream
+  // shows no link.
+  const [firstErrorLine, setFirstErrorLine] = useState<number | undefined>(undefined);
   const logRunId = run?.runId;
 
   // The `end` frame is the log's last frame, so the page closes the stream on
@@ -370,6 +374,10 @@ export default function BuildPage() {
     // The line watermark already points at the first line not rendered.
     logFramesRef.current.push(frame);
     setLogVersion((v) => v + 1);
+    // The end frame closes the stream, so its value replaces the meta value.
+    if (frame.type === "meta" || frame.type === "end") {
+      setFirstErrorLine((frame.data as RunLogMetaEvent | RunLogEndEvent).firstErrorLine);
+    }
     if (frame.type === "end") setLogEnded(true);
   }, []);
 
@@ -387,6 +395,7 @@ export default function BuildPage() {
     logWatermarkRef.current = null;
     setLogVersion(0);
     setLogEnded(false);
+    setFirstErrorLine(undefined);
   }, [logRunId]);
 
   // A stage, run, lock, input, or wait frame changes the record, so the page
@@ -431,6 +440,18 @@ export default function BuildPage() {
       );
     }
   }, [tabParam, setSearchParams]);
+  // The viewer reads the fragment only when it mounts. A navigation to a
+  // line fragment while the viewer is mounted reaches it through its handle.
+  // The key changes on every navigation, so a repeated link jumps again.
+  useEffect(() => {
+    const line = permalinkLine(location.hash);
+    if (line !== null) logViewerRef.current?.scrollToLine(line);
+  }, [location.key, location.hash]);
+  const lineAddress = (line: number) => {
+    const next = new URLSearchParams(searchParams);
+    next.set("tab", "log");
+    return { search: `?${next}`, hash: `#L${line}` };
+  };
   const [legendOpen, setLegendOpen] = useState(false);
   const shortcutsButtonRef = useRef<HTMLButtonElement>(null);
   const closeLegend = useCallback(() => {
@@ -903,6 +924,15 @@ export default function BuildPage() {
                 </li>
               ))}
             </ul>
+          )}
+          {/* The link keeps the location state, because the page reads the
+              record again when the requested flag changes. */}
+          {showsFirstError(firstErrorLine, run.result) && (
+            <p>
+              <Link to={lineAddress(firstErrorLine)} state={location.state} className={styles.digestLogLink}>
+                First error in the log · line {firstErrorLine}
+              </Link>
+            </p>
           )}
           {run.digest.logTail && <pre className={`${styles.mono} ${styles.digestTail}`}>{run.digest.logTail}</pre>}
         </Card>
