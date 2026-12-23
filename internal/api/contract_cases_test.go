@@ -107,7 +107,7 @@ func init() {
 		contractCase{Name: "breakGlassController-503", Method: "POST", Path: "/api/v1/clusters/core/controllers/test-ns/missing/break-glass", Claims: adminClaims, Body: map[string]string{"reason": "incident"}, WantStatus: http.StatusServiceUnavailable},
 		contractCase{Name: "reprovisionController-503", Method: "POST", Path: "/api/v1/clusters/core/controllers/test-ns/missing/reprovision", Claims: adminClaims, WantStatus: http.StatusServiceUnavailable},
 		contractCase{Name: "restartController-202", Method: "POST", Path: "/api/v1/clusters/core/controllers/test-ns/missing/restart", Claims: adminClaims, WantStatus: http.StatusAccepted},
-		contractCase{Name: "previewController-200", Method: "POST", Path: "/api/v1/clusters/core/controllers/test-ns/missing/preview", Claims: adminClaims, Body: map[string]string{"baseline": "base"}, WantStatus: http.StatusOK},
+		contractCase{Name: "previewController-200", Method: "POST", Path: "/api/v1/clusters/core/controllers/test-ns/missing/preview", Claims: adminClaims, Body: map[string]any{"baseline": "base", "probes": map[string]any{"startup": map[string]any{"failureThreshold": 60}}}, WantStatus: http.StatusOK},
 		contractCase{Name: "getControllerLogs-200", Method: "GET", Path: "/api/v1/clusters/core/controllers/test-ns/missing/logs", Claims: adminClaims, WantStatus: http.StatusOK},
 		contractCase{Name: "getControllerDiff-404", Method: "GET", Path: "/api/v1/clusters/core/controllers/test-ns/missing/diff", Claims: adminClaims, WantStatus: http.StatusNotFound},
 		contractCase{Name: "getControllerPlugins-404", Method: "GET", Path: "/api/v1/clusters/core/controllers/test-ns/missing/plugins", Claims: adminClaims, WantStatus: http.StatusNotFound},

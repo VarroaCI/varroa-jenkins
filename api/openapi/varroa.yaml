@@ -3702,37 +3702,76 @@ components:
       type: object
     PreviewRequest:
       additionalProperties: false
-      description: Request body for POST /controllers/{ns}/{name}/preview.
+      description: |
+        Request body for POST /controllers/{ns}/{name}/preview. podOverrides and resourceOverlay replace the saved values. An absent one counts as empty.
       properties:
         baseline:
           description: '"live" (default) or "base".'
           type: string
         podOverrides:
           type: object
+        probes:
+          description: Replaces the saved probes. When absent, the saved probes stay.
+          type: object
         resourceOverlay:
           type: object
       type: object
+    PreviewResourceState:
+      additionalProperties: false
+      description: What the preview compared one object with.
+      properties:
+        message:
+          description: The reason for "unreadable" and "notBuilt".
+          type: string
+        state:
+          description: |
+            "live": the live object. "base": the operator build without the overlays, because the request asked for it or the object does not exist yet. "unreadable": the read of the live object failed, so the preview used the base build. "notBuilt": the operator writes no such object for this controller, or the overlay does not merge. merged and diff then hold no entry for it.
+          enum:
+          - live
+          - base
+          - unreadable
+          - notBuilt
+          type: string
+      required:
+      - state
+      type: object
     PreviewResponse:
       additionalProperties: false
-      description: Response from a controller preview operation.
+      description: |
+        Response from a controller preview operation. The keys of merged, diff, and resources are statefulSet, service, and ingress.
       properties:
         baselineUsed:
+          description: '"live" only when each object in diff has the state "live".'
+          enum:
+          - live
+          - base
           type: string
         diff:
           additionalProperties:
             type: string
-          description: Map of resource type to diff output.
+          description: Unified diff from the baseline to merged. Empty when nothing
+            changes.
           type: object
         merged:
           additionalProperties:
             type: string
-          description: Map of resource type to merged YAML.
+          description: The object that the operator writes, as YAML.
+          type: object
+        resources:
+          additionalProperties:
+            $ref: '#/components/schemas/PreviewResourceState'
+          description: The state of each object.
           type: object
         warnings:
           items:
             $ref: '#/components/schemas/WarningItem'
-          nullable: true
           type: array
+      required:
+      - merged
+      - diff
+      - warnings
+      - baselineUsed
+      - resources
       type: object
     ProvisioningConfig:
       additionalProperties: false
@@ -14310,7 +14349,8 @@ paths:
       - controllers
   /api/v1/clusters/{cluster}/controllers/{ns}/{name}/preview:
     post:
-      description: Not available for remote clusters (returns 501).
+      description: |
+        The operator of the cluster builds the StatefulSet, the Service, and the Ingress for the draft, and compares each one with the live object. Nothing is written. A controller that does not exist yet needs the create right and has no live object. A malformed overlay answers 400.
       operationId: previewController
       parameters:
       - $ref: '#/components/parameters/cluster'
@@ -14339,16 +14379,10 @@ paths:
           $ref: '#/components/responses/NotFound'
         "500":
           $ref: '#/components/responses/Internal'
-        "501":
-          content:
-            application/json:
-              schema:
-                additionalProperties: false
-                properties:
-                  error:
-                    type: string
-                type: object
-          description: Not available for remote clusters.
+        "502":
+          $ref: '#/components/responses/components_responses_BadGateway'
+        "503":
+          $ref: '#/components/responses/components_responses_OperatorUnavailable'
       summary: Computes a strategic-merge preview of overlay changes.
       tags:
       - controllers

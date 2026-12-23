@@ -802,6 +802,9 @@ func (s *stubBrood) DiscoverNamespaces(ctx context.Context, cluster string) (*bu
 func (s *stubBrood) ControllerLog(ctx context.Context, cluster string, req bus.ControllersLogsRequest) (*bus.ControllersLogsResponse, error) {
 	return nil, errors.New("not served")
 }
+func (s *stubBrood) PreviewController(_ context.Context, _ string, _ bus.ControllersPreviewRequest) (*bus.ControllersPreviewResponse, error) {
+	return nil, errors.New("not served")
+}
 
 // stubBroodOps implements BroodOps for tests.
 type stubBroodOps struct {

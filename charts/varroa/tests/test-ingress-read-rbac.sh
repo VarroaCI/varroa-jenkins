@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Render-assertion test for the two reads of ingresses. The operator lists the
+# Render-assertion test for the reads of ingresses. The operator lists the
 # ingresses of all namespaces for the ingress host check, so it holds a
-# cluster-wide list in every mode. The BFF reads one live ingress by name for
-# the overlay preview, so it holds get and no list.
+# cluster-wide list in every mode. The operator also answers the overlay
+# preview, so the BFF holds no verb on a StatefulSet, a Service, or an Ingress.
 set -euo pipefail
 
 CHART_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -34,14 +34,20 @@ scoped_render="$(helm template t "$CHART_DIR" "${COMMON[@]}" --set 'managedNames
 hive_render="$(helm template t "$CHART_DIR" "${COMMON[@]}" "${HIVE[@]}" --set 'managedNamespaces={tenant-a}')"
 
 expect "default: operator ClusterRole" "$(verbs "$default_render" ClusterRole varroa-operator "")" "$ALL"
-expect "default: BFF ClusterRole" "$(verbs "$default_render" ClusterRole varroa-bff "")" "get"
+expect "default: BFF ClusterRole" "$(verbs "$default_render" ClusterRole varroa-bff "")" ""
 
 expect "scoped: operator ClusterRole" "$(verbs "$scoped_render" ClusterRole varroa-operator "")" "list"
 expect "scoped: BFF ClusterRole" "$(verbs "$scoped_render" ClusterRole varroa-bff "")" ""
 for ns in default tenant-a tenant-b; do
-  expect "scoped: BFF Role in $ns" "$(verbs "$scoped_render" Role varroa-bff "$ns")" "get"
+  expect "scoped: BFF Role in $ns" "$(verbs "$scoped_render" Role varroa-bff "$ns")" ""
+done
+for render in "$default_render" "$scoped_render"; do
+  got="$(yq eval-all 'select((.kind == "ClusterRole" or .kind == "Role") and (.metadata.name | test("varroa-bff")))
+    | .rules[] | select(.resources[] == "statefulsets" or .resources[] == "services" or .resources[] == "ingresses") | .verbs[]' - <<<"$render" \
+    | { grep -v '^---$' || true; } | paste -sd' ' -)"
+  [ -z "$got" ] || fail "the BFF holds \"$got\" on a workload object"
 done
 
 expect "scoped hive: operator ClusterRole" "$(verbs "$hive_render" ClusterRole varroa-operator "")" "list"
 
-echo "PASS: the operator lists ingresses in every mode, and the BFF only gets them by name"
+echo "PASS: the operator lists ingresses in every mode, and the BFF reads no workload object"

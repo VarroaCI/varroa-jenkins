@@ -254,11 +254,20 @@ export interface PreviewRequest {
   baseline?: OverlayBaseline;
 }
 
+// What the preview compared one object with. "unreadable" and "notBuilt" carry
+// a message. A "notBuilt" object has no merged entry and no diff entry.
+export interface PreviewResourceState {
+  state: OverlayBaseline | "unreadable" | "notBuilt";
+  message?: string;
+}
+
+// baselineUsed is "live" only when each compared object has the state "live".
 export interface PreviewResponse {
   merged: Partial<Record<OverlayResourceKind, string>>;
   diff: Partial<Record<OverlayResourceKind, string>>;
   warnings: OverlayWarning[];
   baselineUsed: OverlayBaseline;
+  resources: Partial<Record<OverlayResourceKind, PreviewResourceState>>;
 }
 
 export interface ControllerStatus {

@@ -674,14 +674,9 @@ func (c *ClientsetClient) CreatePVC(ctx context.Context, name, namespace, storag
 	return err
 }
 
-// CreateService creates or updates a ClusterIP Service, optionally applying a
-// strategic-merge overlayYAML first. The Service carries both the Jenkins HTTP
-// port and the fixed inbound agent port: the jenkins/jenkins image pins
-// the TCP agent listener at 50000 (JENKINS_SLAVE_AGENT_PORT image env) and the
-// StatefulSet declares the matching containerPort, so kubernetes-plugin agents
-// in TCP inbound mode dial <svc>:50000. Multi-port Services require every port
-// to be named.
-func (c *ClientsetClient) CreateService(ctx context.Context, name, namespace string, port int32, overlayYAML string) error {
+// desiredService builds the Service of a controller and applies overlayYAML to
+// it. CreateService writes the result, and the overlay preview shows it.
+func desiredService(name, namespace string, port int32, overlayYAML string) (*corev1.Service, error) {
 	appName := strings.TrimSuffix(name, "-svc")
 	svc := &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
@@ -706,23 +701,39 @@ func (c *ClientsetClient) CreateService(ctx context.Context, name, namespace str
 	if overlayYAML != "" {
 		obj, err := toUnstructured(svc)
 		if err != nil {
-			return fmt.Errorf("convert service to unstructured: %w", err)
+			return nil, fmt.Errorf("convert service to unstructured: %w", err)
 		}
 		merged, err := overlay.Merge(obj, []byte(overlayYAML), corev1.Service{})
 		if err != nil {
-			return fmt.Errorf("apply service overlay: %w", err)
+			return nil, fmt.Errorf("apply service overlay: %w", err)
 		}
 		data, err := json.Marshal(merged.Object)
 		if err != nil {
-			return fmt.Errorf("marshal merged service: %w", err)
+			return nil, fmt.Errorf("marshal merged service: %w", err)
 		}
+		// A new struct: a decode into svc keeps each field that the overlay deletes.
+		svc = &corev1.Service{}
 		if err := json.Unmarshal(data, svc); err != nil {
-			return fmt.Errorf("unmarshal merged service: %w", err)
+			return nil, fmt.Errorf("unmarshal merged service: %w", err)
 		}
 	}
+	return svc, nil
+}
 
+// CreateService creates or updates a ClusterIP Service, optionally applying a
+// strategic-merge overlayYAML first. The Service carries both the Jenkins HTTP
+// port and the fixed inbound agent port: the jenkins/jenkins image pins
+// the TCP agent listener at 50000 (JENKINS_SLAVE_AGENT_PORT image env) and the
+// StatefulSet declares the matching containerPort, so kubernetes-plugin agents
+// in TCP inbound mode dial <svc>:50000. Multi-port Services require every port
+// to be named.
+func (c *ClientsetClient) CreateService(ctx context.Context, name, namespace string, port int32, overlayYAML string) error {
+	svc, err := desiredService(name, namespace, port, overlayYAML)
+	if err != nil {
+		return err
+	}
 	services := c.clientset.CoreV1().Services(namespace)
-	_, err := services.Create(ctx, svc, metav1.CreateOptions{})
+	_, err = services.Create(ctx, svc, metav1.CreateOptions{})
 	if !apierrors.IsAlreadyExists(err) {
 		return err
 	}
@@ -735,39 +746,50 @@ func (c *ClientsetClient) CreateService(ctx context.Context, name, namespace str
 	if getErr != nil {
 		return fmt.Errorf("get existing service for update: %w", getErr)
 	}
+	if !convergeService(existing, svc) {
+		return nil
+	}
+	if _, err := services.Update(ctx, existing, metav1.UpdateOptions{}); err != nil {
+		return fmt.Errorf("update service: %w", err)
+	}
+	return nil
+}
+
+// convergeService applies the desired Service to the fetched existing object
+// and reports whether existing needs a write. It keeps the ClusterIP fields
+// that the API server allocated, the labels, and each annotation that desired
+// does not name.
+func convergeService(existing, desired *corev1.Service) bool {
 	// Skip the write when the owned fields already match: this path runs on
 	// every Running/Connected tick fleet-wide, and a converged Service must
 	// not generate steady-state update traffic.
 	annotationsConverged := true
-	for k, v := range svc.Annotations {
+	for k, v := range desired.Annotations {
 		if existing.Annotations[k] != v {
 			annotationsConverged = false
 			break
 		}
 	}
 	if annotationsConverged &&
-		existing.Spec.Type == svc.Spec.Type &&
-		reflect.DeepEqual(existing.Spec.Ports, svc.Spec.Ports) &&
-		reflect.DeepEqual(existing.Spec.Selector, svc.Spec.Selector) {
-		return nil
+		existing.Spec.Type == desired.Spec.Type &&
+		reflect.DeepEqual(existing.Spec.Ports, desired.Spec.Ports) &&
+		reflect.DeepEqual(existing.Spec.Selector, desired.Spec.Selector) {
+		return false
 	}
 
-	desired := svc.Spec
-	desired.ClusterIP = existing.Spec.ClusterIP
-	desired.ClusterIPs = existing.Spec.ClusterIPs
-	desired.IPFamilies = existing.Spec.IPFamilies
-	desired.IPFamilyPolicy = existing.Spec.IPFamilyPolicy
-	existing.Spec = desired
+	spec := desired.Spec
+	spec.ClusterIP = existing.Spec.ClusterIP
+	spec.ClusterIPs = existing.Spec.ClusterIPs
+	spec.IPFamilies = existing.Spec.IPFamilies
+	spec.IPFamilyPolicy = existing.Spec.IPFamilyPolicy
+	existing.Spec = spec
 	if existing.Annotations == nil {
 		existing.Annotations = map[string]string{}
 	}
-	for k, v := range svc.Annotations {
+	for k, v := range desired.Annotations {
 		existing.Annotations[k] = v
 	}
-	if _, err := services.Update(ctx, existing, metav1.UpdateOptions{}); err != nil {
-		return fmt.Errorf("update service: %w", err)
-	}
-	return nil
+	return true
 }
 
 // CreateOrUpdateTenantService creates or converges a pipelines tenant's
@@ -1138,14 +1160,9 @@ func (c *ClientsetClient) CreateJenkinsCR(ctx context.Context, name, namespace, 
 	return err
 }
 
-// CreateIngress reconciles a networking.k8s.io/v1 Ingress to the desired spec,
-// optionally applying a strategic-merge overlayYAML first. It creates the
-// Ingress when absent and updates it when present, so post-provisioning changes
-// (TLS secret, annotations, host) converge instead of going stale. On
-// update the live object is mutated in place, preserving its resourceVersion,
-// ownerReferences, and labels; desired annotations are merged onto any added by
-// external controllers (cert-manager, ingress-nginx).
-func (c *ClientsetClient) CreateIngress(ctx context.Context, name, namespace, host, pathPrefix, tlsSecret, ingressClass string, annotations map[string]string, overlayYAML string) error {
+// desiredIngress builds the Ingress of a controller and applies overlayYAML to
+// it. CreateIngress writes the result, and the overlay preview shows it.
+func desiredIngress(name, namespace, host, pathPrefix, tlsSecret, ingressClass string, annotations map[string]string, overlayYAML string) (*networkingv1.Ingress, error) {
 	controllerName := strings.TrimSuffix(name, "-ingress")
 	pathType := networkingv1.PathTypePrefix
 	path := "/"
@@ -1190,23 +1207,39 @@ func (c *ClientsetClient) CreateIngress(ctx context.Context, name, namespace, ho
 	if overlayYAML != "" {
 		obj, err := toUnstructured(ing)
 		if err != nil {
-			return fmt.Errorf("convert ingress to unstructured: %w", err)
+			return nil, fmt.Errorf("convert ingress to unstructured: %w", err)
 		}
 		merged, err := overlay.Merge(obj, []byte(overlayYAML), &networkingv1.Ingress{})
 		if err != nil {
-			return fmt.Errorf("apply ingress overlay: %w", err)
+			return nil, fmt.Errorf("apply ingress overlay: %w", err)
 		}
 		data, err := json.Marshal(merged.Object)
 		if err != nil {
-			return fmt.Errorf("marshal merged ingress: %w", err)
+			return nil, fmt.Errorf("marshal merged ingress: %w", err)
 		}
+		// A new struct: a decode into ing keeps each field that the overlay deletes.
+		ing = &networkingv1.Ingress{}
 		if err := json.Unmarshal(data, ing); err != nil {
-			return fmt.Errorf("unmarshal merged ingress: %w", err)
+			return nil, fmt.Errorf("unmarshal merged ingress: %w", err)
 		}
 	}
+	return ing, nil
+}
 
+// CreateIngress reconciles a networking.k8s.io/v1 Ingress to the desired spec,
+// optionally applying a strategic-merge overlayYAML first. It creates the
+// Ingress when absent and updates it when present, so post-provisioning changes
+// (TLS secret, annotations, host) converge instead of going stale. On
+// update the live object is mutated in place, preserving its resourceVersion,
+// ownerReferences, and labels; desired annotations are merged onto any added by
+// external controllers (cert-manager, ingress-nginx).
+func (c *ClientsetClient) CreateIngress(ctx context.Context, name, namespace, host, pathPrefix, tlsSecret, ingressClass string, annotations map[string]string, overlayYAML string) error {
+	ing, err := desiredIngress(name, namespace, host, pathPrefix, tlsSecret, ingressClass, annotations, overlayYAML)
+	if err != nil {
+		return err
+	}
 	ingresses := c.clientset.NetworkingV1().Ingresses(namespace)
-	_, err := ingresses.Create(ctx, ing, metav1.CreateOptions{})
+	_, err = ingresses.Create(ctx, ing, metav1.CreateOptions{})
 	if !apierrors.IsAlreadyExists(err) {
 		return err
 	}
@@ -1218,17 +1251,23 @@ func (c *ClientsetClient) CreateIngress(ctx context.Context, name, namespace, ho
 	if getErr != nil {
 		return fmt.Errorf("get existing ingress for update: %w", getErr)
 	}
-	existing.Spec = ing.Spec
-	if existing.Annotations == nil {
-		existing.Annotations = map[string]string{}
-	}
-	for k, v := range ing.Annotations {
-		existing.Annotations[k] = v
-	}
+	convergeIngress(existing, ing)
 	if _, err := ingresses.Update(ctx, existing, metav1.UpdateOptions{}); err != nil {
 		return fmt.Errorf("update ingress: %w", err)
 	}
 	return nil
+}
+
+// convergeIngress applies the desired Ingress to the fetched existing object.
+// It keeps the labels and each annotation that desired does not name.
+func convergeIngress(existing, desired *networkingv1.Ingress) {
+	existing.Spec = desired.Spec
+	if existing.Annotations == nil {
+		existing.Annotations = map[string]string{}
+	}
+	for k, v := range desired.Annotations {
+		existing.Annotations[k] = v
+	}
 }
 
 // CreateSecret creates an opaque Secret with the given labels.
@@ -1794,7 +1833,7 @@ func buildStatefulSet(spec StatefulSetSpec) *unstructured.Unstructured {
 										}
 										if spec.ArtifactSecretName != "" {
 											mounts = append(mounts, map[string]interface{}{
-												"name": "varroa-artifacts", "mountPath": artifactSecretMountPath, "readOnly": true,
+												"name": artifactSecretVolumeName, "mountPath": artifactSecretMountPath, "readOnly": true,
 											})
 										}
 										return mounts
@@ -2037,7 +2076,7 @@ func buildStatefulSet(spec StatefulSetSpec) *unstructured.Unstructured {
 							}
 							if spec.ArtifactSecretName != "" {
 								vols = append(vols, map[string]interface{}{
-									"name": "varroa-artifacts",
+									"name": artifactSecretVolumeName,
 									"secret": map[string]interface{}{
 										"secretName": spec.ArtifactSecretName,
 									},
@@ -2344,123 +2383,9 @@ func parseResourcesSourceAnnotation(sts *unstructured.Unstructured) map[string]s
 // object, so a user overlay editing OIDC env is warned and then silently
 // overwritten — consistent with warn-but-allow.
 func (c *ClientsetClient) CreateStatefulSet(ctx context.Context, spec StatefulSetSpec, fence func(context.Context) error) error {
-	sts := buildStatefulSet(spec)
-
-	// Apply compiled PodOverrides (typed → strategic-merge patch).
-	if spec.PodOverrides != nil {
-		poPatch, err := overlay.CompilePodOverrides(spec.PodOverrides, overlay.JenkinsContainerName)
-		if err != nil {
-			return fmt.Errorf("compile podOverrides: %w", err)
-		}
-		sts, err = overlay.Merge(sts, poPatch, appsv1.StatefulSet{})
-		if err != nil {
-			return fmt.Errorf("apply podOverrides: %w", err)
-		}
-	}
-
-	// Apply raw ResourceOverlay (statefulSet YAML → strategic-merge patch).
-	if spec.ResourceOverlay != nil && spec.ResourceOverlay.StatefulSet != "" {
-		var err error
-		sts, err = overlay.Merge(sts, []byte(spec.ResourceOverlay.StatefulSet), appsv1.StatefulSet{})
-		if err != nil {
-			return fmt.Errorf("apply statefulSet overlay: %w", err)
-		}
-	}
-
-	// Normalize sts.Object to JSON-compatible types. buildStatefulSet assembles
-	// container/init lists as []map[string]interface{}, which unstructured
-	// helpers (NestedSlice) cannot read and the API deep-copy rejects; an overlay
-	// merge round-trips through JSON, but a controller with neither podOverrides
-	// nor a resourceOverlay would otherwise reach here un-normalized. The
-	// round-trip is idempotent for already-merged objects.
-	{
-		raw, mErr := json.Marshal(sts.Object)
-		if mErr != nil {
-			return fmt.Errorf("normalize statefulset object: %w", mErr)
-		}
-		var norm map[string]interface{}
-		if uErr := json.Unmarshal(raw, &norm); uErr != nil {
-			return fmt.Errorf("normalize statefulset object: %w", uErr)
-		}
-		sts.Object = norm
-	}
-
-	// Stamp the operator-computed images on the object metadata AFTER all
-	// overlay merges, so the operator's value is authoritative even if a user
-	// overlay wrote the same annotation key. Object-metadata (not pod-template)
-	// placement means a stamp-only change never restarts pods.
-	stampNew := stsImagesByName(sts)
-	stampJSON, err := json.Marshal(stampNew)
+	sts, err := renderStatefulSet(spec)
 	if err != nil {
-		return fmt.Errorf("marshal computed-images stamp: %w", err)
-	}
-	anns, _, _ := unstructured.NestedStringMap(sts.Object, "metadata", "annotations")
-	if anns == nil {
-		anns = map[string]string{}
-	}
-	anns[computedImagesAnnotation] = string(stampJSON)
-	anns[jenkinsUpstreamAnnotation] = jenkinsUpstreamStamp(spec.JenkinsUpstreamOff)
-	// Stamp the resource source so the drift comparator can distinguish
-	// "spec block was removed → roll" from "never user-set → skip".
-	if spec.ResourcesSource != nil {
-		srcJSON, srcErr := json.Marshal(spec.ResourcesSource)
-		if srcErr != nil {
-			return fmt.Errorf("marshal resources-source stamp: %w", srcErr)
-		}
-		anns[resourcesSourceAnnotation] = string(srcJSON)
-	}
-	if err := unstructured.SetNestedStringMap(sts.Object, anns, "metadata", "annotations"); err != nil {
-		return fmt.Errorf("set computed-images annotation: %w", err)
-	}
-
-	// Stamp the CASC content hash on the pod template AFTER PodOverrides and
-	// ResourceOverlay are merged, so a user overlay cannot silently drop it
-	// and so it always reflects the exact content this reconcile computed.
-	// Pod-template (not object-metadata) placement is deliberate here, unlike
-	// the computed-images/resources-source stamps above: this annotation
-	// exists specifically to change the pod template and force a roll.
-	if spec.CascContentHash != "" {
-		podAnns, _, _ := unstructured.NestedStringMap(sts.Object, "spec", "template", "metadata", "annotations")
-		if podAnns == nil {
-			podAnns = map[string]string{}
-		}
-		podAnns[cascContentHashAnnotation] = spec.CascContentHash
-		if err := unstructured.SetNestedStringMap(sts.Object, podAnns, "spec", "template", "metadata", "annotations"); err != nil {
-			return fmt.Errorf("set casc-content-hash annotation: %w", err)
-		}
-	}
-
-	// Stamp the artifact Secret's content hash on the pod template, same
-	// reasoning as the CASC content hash above: a rotation changes no
-	// StatefulSet field the kubelet's volume sync doesn't already carry, but
-	// Jenkins only reads the mounted file at JCasC configuration load time
-	// (task 5.1a), so the pod must roll for a rotation to take effect.
-	if spec.ArtifactSecretHash != "" {
-		podAnns, _, _ := unstructured.NestedStringMap(sts.Object, "spec", "template", "metadata", "annotations")
-		if podAnns == nil {
-			podAnns = map[string]string{}
-		}
-		podAnns[artifactSecretHashAnnotation] = spec.ArtifactSecretHash
-		if err := unstructured.SetNestedStringMap(sts.Object, podAnns, "spec", "template", "metadata", "annotations"); err != nil {
-			return fmt.Errorf("set artifact-secret-hash annotation: %w", err)
-		}
-	}
-
-	// Stamp the pool label on the pod template after every overlay merge,
-	// so the operator value replaces a podLabels or overlay value for the
-	// same key. The selector stays unchanged, because it is immutable.
-	if spec.CellPool != "" {
-		podLabels, _, err := unstructured.NestedStringMap(sts.Object, "spec", "template", "metadata", "labels")
-		if err != nil {
-			return fmt.Errorf("read pod labels: %w", err)
-		}
-		if podLabels == nil {
-			podLabels = map[string]string{}
-		}
-		podLabels[cells.LabelCellPool] = spec.CellPool
-		if err := unstructured.SetNestedStringMap(sts.Object, podLabels, "spec", "template", "metadata", "labels"); err != nil {
-			return fmt.Errorf("set cell-pool pod label: %w", err)
-		}
+		return err
 	}
 
 	gvr := schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "statefulsets"}
@@ -2484,6 +2409,152 @@ func (c *ClientsetClient) CreateStatefulSet(ctx context.Context, spec StatefulSe
 	if getErr != nil {
 		return fmt.Errorf("get existing statefulset for update: %w", getErr)
 	}
+	if err := adoptLiveStatefulSet(sts, existing); err != nil {
+		return err
+	}
+
+	// A scale-up from 0 runs the fence. The update then carries the
+	// resourceVersion read above, so a write since that read conflicts.
+	if stsReplicaCount(existing) == 0 && stsReplicaCount(sts) > 0 {
+		if err := fence(ctx); err != nil {
+			return err
+		}
+	}
+	sts.SetResourceVersion(existing.GetResourceVersion())
+	_, err = c.dynamic.Resource(gvr).Namespace(spec.Namespace).Update(ctx, sts, metav1.UpdateOptions{})
+	return err
+}
+
+// renderStatefulSet builds the StatefulSet that spec describes: the base
+// object, the compiled podOverrides, the raw overlay, and the operator stamps.
+// It makes no API call. CreateStatefulSet writes the result, and the overlay
+// preview shows it.
+func renderStatefulSet(spec StatefulSetSpec) (*unstructured.Unstructured, error) {
+	sts := buildStatefulSet(spec)
+
+	// Apply compiled PodOverrides (typed → strategic-merge patch).
+	if spec.PodOverrides != nil {
+		poPatch, err := overlay.CompilePodOverrides(spec.PodOverrides, overlay.JenkinsContainerName)
+		if err != nil {
+			return nil, fmt.Errorf("compile podOverrides: %w", err)
+		}
+		sts, err = overlay.Merge(sts, poPatch, appsv1.StatefulSet{})
+		if err != nil {
+			return nil, fmt.Errorf("apply podOverrides: %w", err)
+		}
+	}
+
+	// Apply raw ResourceOverlay (statefulSet YAML → strategic-merge patch).
+	if spec.ResourceOverlay != nil && spec.ResourceOverlay.StatefulSet != "" {
+		var err error
+		sts, err = overlay.Merge(sts, []byte(spec.ResourceOverlay.StatefulSet), appsv1.StatefulSet{})
+		if err != nil {
+			return nil, fmt.Errorf("apply statefulSet overlay: %w", err)
+		}
+	}
+
+	// Normalize sts.Object to JSON-compatible types. buildStatefulSet assembles
+	// container/init lists as []map[string]interface{}, which unstructured
+	// helpers (NestedSlice) cannot read and the API deep-copy rejects; an overlay
+	// merge round-trips through JSON, but a controller with neither podOverrides
+	// nor a resourceOverlay would otherwise reach here un-normalized. The
+	// round-trip is idempotent for already-merged objects.
+	{
+		raw, mErr := json.Marshal(sts.Object)
+		if mErr != nil {
+			return nil, fmt.Errorf("normalize statefulset object: %w", mErr)
+		}
+		var norm map[string]interface{}
+		if uErr := json.Unmarshal(raw, &norm); uErr != nil {
+			return nil, fmt.Errorf("normalize statefulset object: %w", uErr)
+		}
+		sts.Object = norm
+	}
+
+	// Stamp the operator-computed images on the object metadata AFTER all
+	// overlay merges, so the operator's value is authoritative even if a user
+	// overlay wrote the same annotation key. Object-metadata (not pod-template)
+	// placement means a stamp-only change never restarts pods.
+	stampNew := stsImagesByName(sts)
+	stampJSON, err := json.Marshal(stampNew)
+	if err != nil {
+		return nil, fmt.Errorf("marshal computed-images stamp: %w", err)
+	}
+	anns, _, _ := unstructured.NestedStringMap(sts.Object, "metadata", "annotations")
+	if anns == nil {
+		anns = map[string]string{}
+	}
+	anns[computedImagesAnnotation] = string(stampJSON)
+	anns[jenkinsUpstreamAnnotation] = jenkinsUpstreamStamp(spec.JenkinsUpstreamOff)
+	// Stamp the resource source so the drift comparator can distinguish
+	// "spec block was removed → roll" from "never user-set → skip".
+	if spec.ResourcesSource != nil {
+		srcJSON, srcErr := json.Marshal(spec.ResourcesSource)
+		if srcErr != nil {
+			return nil, fmt.Errorf("marshal resources-source stamp: %w", srcErr)
+		}
+		anns[resourcesSourceAnnotation] = string(srcJSON)
+	}
+	if err := unstructured.SetNestedStringMap(sts.Object, anns, "metadata", "annotations"); err != nil {
+		return nil, fmt.Errorf("set computed-images annotation: %w", err)
+	}
+
+	// Stamp the CASC content hash on the pod template AFTER PodOverrides and
+	// ResourceOverlay are merged, so a user overlay cannot silently drop it
+	// and so it always reflects the exact content this reconcile computed.
+	// Pod-template (not object-metadata) placement is deliberate here, unlike
+	// the computed-images/resources-source stamps above: this annotation
+	// exists specifically to change the pod template and force a roll.
+	if spec.CascContentHash != "" {
+		podAnns, _, _ := unstructured.NestedStringMap(sts.Object, "spec", "template", "metadata", "annotations")
+		if podAnns == nil {
+			podAnns = map[string]string{}
+		}
+		podAnns[cascContentHashAnnotation] = spec.CascContentHash
+		if err := unstructured.SetNestedStringMap(sts.Object, podAnns, "spec", "template", "metadata", "annotations"); err != nil {
+			return nil, fmt.Errorf("set casc-content-hash annotation: %w", err)
+		}
+	}
+
+	// Stamp the artifact Secret's content hash on the pod template, same
+	// reasoning as the CASC content hash above: a rotation changes no
+	// StatefulSet field the kubelet's volume sync doesn't already carry, but
+	// Jenkins only reads the mounted file at JCasC configuration load time
+	// (task 5.1a), so the pod must roll for a rotation to take effect.
+	if spec.ArtifactSecretHash != "" {
+		podAnns, _, _ := unstructured.NestedStringMap(sts.Object, "spec", "template", "metadata", "annotations")
+		if podAnns == nil {
+			podAnns = map[string]string{}
+		}
+		podAnns[artifactSecretHashAnnotation] = spec.ArtifactSecretHash
+		if err := unstructured.SetNestedStringMap(sts.Object, podAnns, "spec", "template", "metadata", "annotations"); err != nil {
+			return nil, fmt.Errorf("set artifact-secret-hash annotation: %w", err)
+		}
+	}
+
+	// Stamp the pool label on the pod template after every overlay merge,
+	// so the operator value replaces a podLabels or overlay value for the
+	// same key. The selector stays unchanged, because it is immutable.
+	if spec.CellPool != "" {
+		podLabels, _, err := unstructured.NestedStringMap(sts.Object, "spec", "template", "metadata", "labels")
+		if err != nil {
+			return nil, fmt.Errorf("read pod labels: %w", err)
+		}
+		if podLabels == nil {
+			podLabels = map[string]string{}
+		}
+		podLabels[cells.LabelCellPool] = spec.CellPool
+		if err := unstructured.SetNestedStringMap(sts.Object, podLabels, "spec", "template", "metadata", "labels"); err != nil {
+			return nil, fmt.Errorf("set cell-pool pod label: %w", err)
+		}
+	}
+
+	return sts, nil
+}
+
+// adoptLiveStatefulSet prepares the rendered sts for an update of existing. It
+// keeps an out-of-band image and each immutable field of the live object.
+func adoptLiveStatefulSet(sts, existing *unstructured.Unstructured) error {
 	// Update existing StatefulSet with ownership-stamped image updates
 	// (varroa.dev/computed-images): a live container image + pull policy is
 	// preserved ONLY when (1) it differs from the previous stamp entry (an
@@ -2514,6 +2585,7 @@ func (c *ClientsetClient) CreateStatefulSet(ctx context.Context, spec StatefulSe
 	// informational "preserved (out-of-band override)" note, not to decide
 	// whether to roll.
 	stampOld := parseComputedImagesAnnotation(existing) // nil => adopt
+	stampNew := stsImagesByName(sts)
 	liveImages := stsImagesByName(existing)
 	livePullPolicies := stsPullPoliciesByName(existing)
 	for _, path := range [][]string{{"spec", "template", "spec", "containers"}, {"spec", "template", "spec", "initContainers"}} {
@@ -2585,17 +2657,7 @@ func (c *ClientsetClient) CreateStatefulSet(ctx context.Context, spec StatefulSe
 			return fmt.Errorf("preserve immutable field %s for update: %w", field, err)
 		}
 	}
-
-	// A scale-up from 0 runs the fence. The update then carries the
-	// resourceVersion read above, so a write since that read conflicts.
-	if stsReplicaCount(existing) == 0 && stsReplicaCount(sts) > 0 {
-		if err := fence(ctx); err != nil {
-			return err
-		}
-	}
-	sts.SetResourceVersion(existing.GetResourceVersion())
-	_, err = c.dynamic.Resource(gvr).Namespace(spec.Namespace).Update(ctx, sts, metav1.UpdateOptions{})
-	return err
+	return nil
 }
 
 // stsReplicaCount returns spec.replicas of obj. A missing or unreadable field
@@ -2824,8 +2886,7 @@ func (c *ClientsetClient) UpdateConfigMapData(ctx context.Context, name, namespa
 }
 
 // GetLiveResource fetches a live Kubernetes resource by its GVR, name, and
-// namespace. Returns (nil, nil) when the resource does not exist. This is
-// used by the BFF preview endpoint to fetch the current live object.
+// namespace. Returns (nil, nil) when the resource does not exist.
 func (c *ClientsetClient) GetLiveResource(ctx context.Context, gvr schema.GroupVersionResource, name, namespace string) (*unstructured.Unstructured, error) {
 	obj, err := c.dynamic.Resource(gvr).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {

@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Card } from "../Card";
 import { Tabs, tabPanelProps } from "../Tabs";
 import { Button } from "../Button";
-import { DiffView, OVERLAY_RESOURCES } from "../OverlayEditor";
+import { OverlayPreview, OVERLAY_RESOURCES } from "../OverlayEditor";
 import { useToast } from "../Toast";
 import ConflictDialog from "../ConflictDialog";
 import { ApiError } from "../../hooks/useApi";
@@ -631,8 +631,11 @@ export default function SpecEditorCard({
     return { podOverrides: po, resourceOverlay, baseline };
   }, [statefulSet, service, ingress, podOverridesText, baseline]);
 
+  // A saved overlay counts too: a draft that clears it removes its fields from
+  // the live objects, and the preview shows that.
   const hasOverlayContent =
-    !!statefulSet.trim() || !!service.trim() || !!ingress.trim() || !!podOverridesText.trim();
+    !!statefulSet.trim() || !!service.trim() || !!ingress.trim() || !!podOverridesText.trim() ||
+    ([...OVERLAY_KEYS, "podOverrides"] as const).some((tier) => !!tierBaseValue(tier, specBaseline));
 
   // ── Debounced live preview (Tier 2/3 only) ──
   // The effect owns the timer and the read. The cleanup clears the timer and
@@ -950,15 +953,7 @@ export default function SpecEditorCard({
             {!preview && !previewError && (
               <div className={styles.muted}>Edit an overlay to see the merged diff.</div>
             )}
-            {preview &&
-              OVERLAY_RESOURCES.map(({ key, label }) =>
-                preview.diff[key] !== undefined ? (
-                  <div key={key} style={{ marginBottom: 12 }}>
-                    <div className={styles.previewResourceLabel}>{label}</div>
-                    <DiffView diff={preview.diff[key] ?? ""} />
-                  </div>
-                ) : null,
-              )}
+            {preview && <OverlayPreview preview={preview} />}
             {warnings.length > 0 && (
               <div className={styles.warningList}>
                 {warnings.map((w, i) => (

@@ -2340,10 +2340,15 @@ ControllerCheckFailure:
 
 PreviewRequest:
   type: object
-  description: Request body for POST /controllers/{ns}/{name}/preview.
+  description: >
+    Request body for POST /controllers/{ns}/{name}/preview. podOverrides and
+    resourceOverlay replace the saved values. An absent one counts as empty.
   properties:
     podOverrides:
       type: object
+    probes:
+      type: object
+      description: Replaces the saved probes. When absent, the saved probes stay.
     resourceOverlay:
       type: object
     baseline:
@@ -2364,27 +2369,56 @@ WarningItem:
       type: string
   additionalProperties: false
 
+PreviewResourceState:
+  type: object
+  description: What the preview compared one object with.
+  required: [state]
+  properties:
+    state:
+      type: string
+      enum: [live, base, unreadable, notBuilt]
+      description: >
+        "live": the live object. "base": the operator build without the
+        overlays, because the request asked for it or the object does not exist
+        yet. "unreadable": the read of the live object failed, so the preview
+        used the base build. "notBuilt": the operator writes no such object for
+        this controller, or the overlay does not merge. merged and diff then
+        hold no entry for it.
+    message:
+      type: string
+      description: The reason for "unreadable" and "notBuilt".
+  additionalProperties: false
+
 PreviewResponse:
   type: object
-  description: Response from a controller preview operation.
+  description: >
+    Response from a controller preview operation. The keys of merged, diff, and
+    resources are statefulSet, service, and ingress.
+  required: [merged, diff, warnings, baselineUsed, resources]
   properties:
     merged:
       type: object
-      description: Map of resource type to merged YAML.
+      description: The object that the operator writes, as YAML.
       additionalProperties:
         type: string
     diff:
       type: object
-      description: Map of resource type to diff output.
+      description: Unified diff from the baseline to merged. Empty when nothing changes.
       additionalProperties:
         type: string
     warnings:
       type: array
-      nullable: true
       items:
         $ref: '#/WarningItem'
     baselineUsed:
       type: string
+      enum: [live, base]
+      description: '"live" only when each object in diff has the state "live".'
+    resources:
+      type: object
+      description: The state of each object.
+      additionalProperties:
+        $ref: '#/PreviewResourceState'
   additionalProperties: false
 
 LogEntry:

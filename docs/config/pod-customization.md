@@ -97,10 +97,27 @@ Changes to immutable StatefulSet fields require recreation.
 
 ## Preview and troubleshoot
 
-Use the controller preview endpoint before saving an overlay. It returns merged
-YAML, diffs, warnings, and the selected baseline. Preview requires controller
-update permission, or create permission for a new controller, and is available
-only for the local cluster.
+Preview an overlay before you save it, in the Spec Editor or with
+`varroactl preview controller`. The operator of the cluster builds the
+StatefulSet, the Service, and the Ingress for the draft, and writes nothing.
+Preview requires controller update permission, or create permission for a new
+controller. It works for each cluster.
+
+The draft replaces the saved `podOverrides` and `resourceOverlay`. When a draft
+leaves one of them out, the diff shows its values as removed.
+
+Each object shows one state:
+
+| State | The diff compares with |
+|---|---|
+| `live` | The object in the cluster |
+| `base` | The object without `podOverrides` and `resourceOverlay`, because no live object exists or the request asks for `base` |
+| `unreadable` | The object without overlays, because the operator cannot read the live object. The operator log gives the cause |
+| `notBuilt` | Nothing. The controller has no such object, or the overlay does not merge. The message gives the cause |
+
+`baselineUsed` is `live` only when each compared object has the state `live`.
+A live diff also shows each saved change that the operator has not written yet.
+A value that Kubernetes fills by default shows only after the write.
 
 | Symptom | Check |
 |---|---|

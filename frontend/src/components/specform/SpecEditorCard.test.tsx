@@ -174,7 +174,7 @@ beforeEach(() => {
   mockUpdateController.mockReset();
   mockUpdateController.mockResolvedValue({});
   mockPreviewControllerOverlay.mockReset();
-  mockPreviewControllerOverlay.mockResolvedValue({ merged: {}, diff: {}, warnings: [], baselineUsed: "live" });
+  mockPreviewControllerOverlay.mockResolvedValue({ merged: {}, diff: {}, warnings: [], baselineUsed: "live", resources: {} });
 });
 
 describe("SpecEditorCard tabs", () => {
@@ -1339,6 +1339,7 @@ describe("SpecEditorCard live preview", () => {
       diff: {},
       warnings: [{ resource: "statefulSet", path: "", message }],
       baselineUsed: "live",
+      resources: {},
     };
   }
 
@@ -1453,6 +1454,40 @@ describe("SpecEditorCard live preview", () => {
     await passPreviewDelay();
 
     expect(screen.queryByText(/previewing/)).not.toBeInTheDocument();
+  });
+
+  it("names the baseline of each object", async () => {
+    mockPreviewControllerOverlay.mockResolvedValue({
+      merged: { statefulSet: "a: 2\n" },
+      diff: { statefulSet: "@@ -1 +1 @@\n-a: 1\n+a: 2\n" },
+      warnings: [],
+      baselineUsed: "base",
+      resources: { statefulSet: { state: "unreadable", message: "The operator cannot read the live object." } },
+    });
+    renderCard();
+    fireEvent.click(screen.getByText("Pod overrides"));
+    typeYaml("jvmOpts: -Xmx1g");
+    await passPreviewDelay();
+
+    expect(screen.getByRole("alert")).toHaveTextContent("The operator cannot read the live object.");
+    expect(screen.getByText("+a: 2")).toBeInTheDocument();
+  });
+
+  it("previews a draft that clears a saved overlay", async () => {
+    const spec = { podOverrides: { jvmOpts: "-Xmx1g" } };
+    renderCard({ spec, initialPodOverrides: spec.podOverrides });
+    fireEvent.click(screen.getByText("Pod overrides"));
+    await passPreviewDelay();
+    mockPreviewControllerOverlay.mockClear();
+
+    typeYaml("");
+    await passPreviewDelay();
+
+    expect(mockPreviewControllerOverlay).toHaveBeenCalledTimes(1);
+    expect(mockPreviewControllerOverlay.mock.calls[0][3]).toMatchObject({
+      podOverrides: undefined,
+      resourceOverlay: {},
+    });
   });
 
   it("starts no preview read after unmount", async () => {

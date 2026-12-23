@@ -94,7 +94,7 @@ rules:
   - apiGroups: ["varroa.dev"]
     resources: ["broodoperations", "broodoperations/status"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-  {{- /* Cluster-wide rules. When .Values.managedNamespaces is set, the four
+  {{- /* Cluster-wide rules. When .Values.managedNamespaces is set, the three
        rules below are dropped and replaced by per-namespace Roles (see bff/role.yaml). */}}
   {{- if not .Values.managedNamespaces }}
   # BFF streams pod logs directly for the controller logs viewer.
@@ -109,11 +109,6 @@ rules:
   - apiGroups: [""]
     resources: ["resourcequotas"]
     verbs: ["get", "list"]
-  # The overlay preview reads the live ingress of one controller by name. The
-  # operator runs the ingress host check, so the BFF lists no ingresses.
-  - apiGroups: ["networking.k8s.io"]
-    resources: ["ingresses"]
-    verbs: ["get"]
   {{- end }}
   # Cluster-scoped namespaces read for the controller-create preflight classification;
   # cluster-wide in both modes by necessity (see operator ClusterRole comment).

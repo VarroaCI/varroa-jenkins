@@ -686,6 +686,8 @@ components:
       $ref: './components/schemas.yaml#/Preferences'
     PreviewRequest:
       $ref: './components/schemas.yaml#/PreviewRequest'
+    PreviewResourceState:
+      $ref: './components/schemas.yaml#/PreviewResourceState'
     PreviewResponse:
       $ref: './components/schemas.yaml#/PreviewResponse'
     ProvisioningConfig:

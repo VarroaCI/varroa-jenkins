@@ -106,6 +106,10 @@ func (b *doorFakeBrood) ControllerLog(_ context.Context, _ string, _ bus.Control
 	return nil, fmt.Errorf("doorFakeBrood: ControllerLog not implemented")
 }
 
+func (b *doorFakeBrood) PreviewController(_ context.Context, _ string, _ bus.ControllersPreviewRequest) (*bus.ControllersPreviewResponse, error) {
+	return nil, fmt.Errorf("doorFakeBrood: PreviewController not implemented")
+}
+
 // newDoorTestServer builds a Server wired for the agent door: an empty
 // crdstore.Fake, an empty RunnerTokenIndex, brood, and a real
 // MiteTokenSigner (the door mints a real operator Jenkins token on every

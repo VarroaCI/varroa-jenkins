@@ -55,7 +55,7 @@ import {
 } from "../lib/catalogPicker";
 import { classOptionLabel, classSettings } from "../lib/controllerClass";
 import type { GroupEntry, DeployableNamespaces } from "../api/client";
-import { OverlayEditor, DiffView, OVERLAY_RESOURCES, type OverlayFieldError } from "../components/OverlayEditor";
+import { OverlayEditor, OverlayPreview, type OverlayFieldError } from "../components/OverlayEditor";
 import VersionPicker from "../components/VersionPicker";
 import styles from "./ControllerWizard.module.css";
 
@@ -2315,14 +2315,7 @@ export default function ControllerWizard() {
                 {overlayPreviewError && <div className={styles.hint}>{overlayPreviewError}</div>}
                 {overlayPreview && (
                   <div className={styles.mt12}>
-                    {OVERLAY_RESOURCES.map(({ key, label }) =>
-                      overlayPreview.diff[key] !== undefined ? (
-                        <div key={key} className={styles.mb12}>
-                          <div className={styles.hint}>{label}</div>
-                          <DiffView diff={overlayPreview.diff[key] ?? ""} />
-                        </div>
-                      ) : null,
-                    )}
+                    <OverlayPreview preview={overlayPreview} />
                   </div>
                 )}
               </div>

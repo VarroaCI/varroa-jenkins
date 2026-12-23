@@ -645,7 +645,11 @@
     operationId: previewController
     tags: [controllers]
     summary: Computes a strategic-merge preview of overlay changes.
-    description: Not available for remote clusters (returns 501).
+    description: >
+      The operator of the cluster builds the StatefulSet, the Service, and the
+      Ingress for the draft, and compares each one with the live object. Nothing
+      is written. A controller that does not exist yet needs the create right
+      and has no live object. A malformed overlay answers 400.
     parameters:
       - $ref: '../components/parameters.yaml#/cluster'
       - $ref: '../components/parameters.yaml#/ns'
@@ -673,16 +677,10 @@
         $ref: '../components/responses.yaml#/NotFound'
       "500":
         $ref: '../components/responses.yaml#/Internal'
-      "501":
-        description: Not available for remote clusters.
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                error:
-                  type: string
-              additionalProperties: false
+      "502":
+        $ref: '../components/responses.yaml#/BadGateway'
+      "503":
+        $ref: '../components/responses.yaml#/OperatorUnavailable'
 
 /api/v1/clusters/{cluster}/controllers/{ns}/{name}/logs:
   get:
