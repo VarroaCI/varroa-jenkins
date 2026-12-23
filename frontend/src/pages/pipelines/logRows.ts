@@ -1,4 +1,5 @@
 import type { RunStage } from "../../types";
+import { describeStageStatus } from "./stageStatus";
 
 /** A log row that carries one console line. */
 export type LineRow = {
@@ -240,22 +241,51 @@ export function stageJumpIndex(rows: readonly LogRow[], ids: ReadonlySet<string>
 }
 
 /**
- * The stage that names the view's first row. Walking up from firstIndex, it
- * is the nearest header, or the stage of the nearest line whose stage is
- * known. A header at firstIndex therefore wins over the stage above it.
+ * The stage id that a row belongs to: the nearest stage at or above it, else
+ * the first stage below it. A header wins over the stage above it. It is null
+ * when the rows name no known stage.
  */
-export function stickyStage(
+export function stageAt(
+  rows: readonly LogRow[],
+  index: number,
+  stageInfo: ReadonlyMap<string, StageInfo>,
+): string | null {
+  const from = Math.min(index, rows.length - 1);
+  for (let i = from; i >= 0; i--) {
+    const id = rowStage(rows[i], stageInfo);
+    if (id) return id;
+  }
+  for (let i = from + 1; i < rows.length; i++) {
+    const id = rowStage(rows[i], stageInfo);
+    if (id) return id;
+  }
+  return null;
+}
+
+function rowStage(row: LogRow, stageInfo: ReadonlyMap<string, StageInfo>): string | undefined {
+  if (row.kind !== "header" && row.kind !== "line") return undefined;
+  return row.stageId && stageInfo.has(row.stageId) ? row.stageId : undefined;
+}
+
+/**
+ * The stage id to mark while the view follows the newest line. Parallel
+ * branches mix their lines, so a running stage keeps the mark while the view
+ * still shows a row of it. Otherwise the newest line gives the stage. It is
+ * null when that stage ended and another one runs with no line of its own.
+ */
+export function followedStage(
   rows: readonly LogRow[],
   firstIndex: number,
   stageInfo: ReadonlyMap<string, StageInfo>,
-): StageInfo | null {
-  for (let i = Math.min(firstIndex, rows.length - 1); i >= 0; i--) {
-    const r = rows[i];
-    if (r.kind === "header") return { name: r.name, status: r.status };
-    if (r.kind === "line" && r.stageId) {
-      const info = stageInfo.get(r.stageId);
-      if (info) return info;
+  previous: string | null,
+): string | null {
+  const running = (id: string) => describeStageStatus(stageInfo.get(id)?.status).running;
+  if (previous && running(previous)) {
+    for (let i = Math.max(0, firstIndex); i < rows.length; i++) {
+      if (rowStage(rows[i], stageInfo) === previous) return previous;
     }
   }
-  return null;
+  const newest = stageAt(rows, rows.length - 1, stageInfo);
+  if (newest && running(newest)) return newest;
+  return [...stageInfo.keys()].some(running) ? null : newest;
 }

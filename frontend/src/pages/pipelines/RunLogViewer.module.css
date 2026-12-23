@@ -1,7 +1,7 @@
+/* The stage frame around the viewer draws the border, and it names the stage. */
 .wrap {
   display: flex;
   flex-direction: column;
-  gap: 8px;
   /* A jump that scrolls the page leaves the viewer's top under the top bar. */
   scroll-margin-top: 62px;
 }
@@ -14,8 +14,10 @@
   position: sticky;
   top: 62px;
   z-index: 2;
-  background: var(--bg);
-  padding-block: 6px;
+  min-height: 48px;
+  padding: 6px 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
 }
 
 .searchBox {
@@ -39,6 +41,8 @@
 }
 
 .errorJump {
+  flex-shrink: 0;
+  white-space: nowrap;
   color: var(--bad-text);
   background: var(--bad-soft);
   border: 1px solid var(--border);
@@ -88,37 +92,20 @@
   color: var(--text-2);
   font-size: 13px;
   margin: 0;
+  padding: 6px 12px;
 }
 
 .incompleteBanner {
   background: var(--warn-soft);
   color: var(--warn-text);
-  border-radius: var(--radius-sm);
   padding: 8px 12px;
   font-size: 13px;
-}
-
-.stickyHeader {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: var(--surface-3);
-  color: var(--text-2);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: .3px;
-  text-transform: uppercase;
-  padding: 6px 12px;
-  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
 }
 
 .scroll {
   background: var(--code-bg);
   color-scheme: dark;
   color: var(--code-text);
-  border: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-sm);
-  border-radius: 0 0 var(--radius) var(--radius);
   font-family: var(--mono);
   font-size: 12.5px;
   line-height: 1.7;
@@ -165,8 +152,17 @@
   padding: 2px 12px;
 }
 
-@media (max-width: 639.98px) {
+/*
+ * The width at which the stage bar replaces the rail; see StageFrame.module.css.
+ * 128px is the 62px top bar plus the 66px stage bar.
+ */
+@container (max-width: 639.98px) {
+  .wrap {
+    scroll-margin-top: 128px;
+  }
+
   .toolbar {
+    top: 128px;
     flex-wrap: nowrap;
     overflow-x: auto;
   }
@@ -184,7 +180,7 @@
   }
 
   .scroll {
-    height: max(280px, calc(100dvh - 250px));
+    height: max(280px, calc(100dvh - 312px));
   }
 }
 

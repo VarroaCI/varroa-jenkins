@@ -11,7 +11,6 @@ const EXEMPT: Record<string, string> = {
   "components/activityTimeline.util.ts": "a Jenkins activity event, not a run record",
   "pages/pipelines/JobHealthCard.tsx": "the health rule counts results",
   "pages/pipelines/QualityCard.tsx": "the quality gate status",
-  "pages/pipelines/StageGraph.tsx": "the stage status rule",
 };
 
 /** RUN_GLYPH_SOURCE is the one file that defines the run states. */

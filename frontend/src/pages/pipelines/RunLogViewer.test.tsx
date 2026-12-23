@@ -12,8 +12,20 @@ import {
 // and to expose a spy for scrollToIndex — the same convention
 // ActivityTimeline.test.tsx uses for this package.
 const mockScrollToIndex = vi.fn();
+// The row index at the top of the view, and the viewer's own scroll writer.
+let firstRow = 0;
+let writeScroll: (offset: number) => void = () => {};
 vi.mock("@tanstack/react-virtual", () => ({
-  useVirtualizer: (opts: { count: number; estimateSize: (i: number) => number }) => {
+  elementScroll: (offset: number, _options: unknown, instance: { scrollElement: HTMLElement | null }) => {
+    if (instance.scrollElement) instance.scrollElement.scrollTop = offset;
+  },
+  useVirtualizer: (opts: {
+    count: number;
+    estimateSize: (i: number) => number;
+    getScrollElement: () => HTMLElement | null;
+    scrollToFn: (offset: number, options: object, instance: unknown) => void;
+  }) => {
+    writeScroll = (offset) => opts.scrollToFn(offset, {}, { scrollElement: opts.getScrollElement() });
     const items: { key: number; index: number; start: number; size: number }[] = [];
     for (let i = 0; i < opts.count; i++) {
       items.push({ key: i, index: i, start: i * opts.estimateSize(i), size: opts.estimateSize(i) });
@@ -23,7 +35,7 @@ vi.mock("@tanstack/react-virtual", () => ({
       getTotalSize: () => opts.count * opts.estimateSize(0),
       scrollToIndex: mockScrollToIndex,
       scrollOffset: 0,
-      getVirtualItemForOffset: () => items[0],
+      getVirtualItemForOffset: () => items[firstRow],
       measureElement: () => {},
     };
   },
@@ -31,6 +43,7 @@ vi.mock("@tanstack/react-virtual", () => ({
 
 beforeEach(() => {
   mockScrollToIndex.mockClear();
+  firstRow = 0;
   window.location.hash = "";
 });
 
@@ -361,7 +374,7 @@ describe("RunLogViewer", () => {
     rerender(
       <RunLogViewer runId="r1" runTerminal={false} logFinalized={false} frames={[stage, lineEvent(1, "built", "1")]} version={1} />,
     );
-    expect(screen.getAllByText("Build: IN_PROGRESS").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Build: Running").length).toBeGreaterThan(0);
 
     rerender(
       <RunLogViewer
@@ -540,7 +553,7 @@ describe("RunLogViewer", () => {
     expect(screen.getByRole("button", { name: "Follow" })).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("exposes scrollToStage on its imperative handle, for the graph's node selection", () => {
+  it("exposes scrollToStage on its imperative handle, for a stage selection", () => {
     const handleRef = createRef<RunLogViewerHandle>();
     const { rerender } = render(
       <RunLogViewer ref={handleRef} runId="r1" runTerminal={false} logFinalized={false} frames={[]} version={0} />,
@@ -804,7 +817,7 @@ describe("RunLogViewer", () => {
         version={1}
       />,
     );
-    const header = screen.getByRole("button", { name: /Alpha: SUCCESS/ });
+    const header = screen.getByRole("button", { name: /Alpha: Passed/ });
     expect(header.getAttribute("aria-expanded")).toBe("true");
     expect(document.getElementById("L1")).not.toBeNull();
 
@@ -879,12 +892,174 @@ describe("RunLogViewer", () => {
         version={1}
       />,
     );
-    const header = screen.getByRole("button", { name: /Alpha: SUCCESS/ });
+    const header = screen.getByRole("button", { name: /Alpha: Passed/ });
     fireEvent.click(header);
     expect(document.getElementById("L1")).toBeNull();
 
     act(() => ref.current?.scrollToStage("12"));
     expect(header.getAttribute("aria-expanded")).toBe("true");
     expect(document.getElementById("L1")).not.toBeNull();
+  });
+});
+
+describe("RunLogViewer — Follow and the scroll events of the viewer itself", () => {
+  const frames = [lineEvent(1, "one"), lineEvent(2, "two")];
+  const follow = () => screen.getByRole("button", { name: "Follow" }).getAttribute("aria-pressed");
+
+  /** Gives the scroll box a height, because JSDOM has no layout. */
+  function box(contentHeight: number): HTMLElement {
+    const el = screen.getByLabelText("Console log");
+    Object.defineProperty(el, "clientHeight", { configurable: true, value: 700 });
+    Object.defineProperty(el, "scrollHeight", { configurable: true, value: contentHeight });
+    return el;
+  }
+
+  it("keeps Follow on when the content shrinks and the browser moves the view to the new end", () => {
+    render(<RunLogViewer runId="r1" runTerminal={false} logFinalized={false} frames={frames} version={1} />);
+    let el = box(1525);
+    act(() => writeScroll(825));
+    fireEvent.scroll(el);
+    // The rows measure smaller than their estimate, so the end moves up.
+    el = box(1513);
+    fireEvent.scroll(el, { target: { scrollTop: 813 } });
+    expect(follow()).toBe("true");
+  });
+
+  it("keeps Follow on for a scroll up that the virtualizer writes", () => {
+    render(<RunLogViewer runId="r1" runTerminal={false} logFinalized={false} frames={frames} version={1} />);
+    const el = box(2000);
+    act(() => writeScroll(900));
+    fireEvent.scroll(el);
+    act(() => writeScroll(850));
+    fireEvent.scroll(el);
+    expect(follow()).toBe("true");
+  });
+
+  it("turns Follow off when the reader scrolls up from the end", () => {
+    render(<RunLogViewer runId="r1" runTerminal={false} logFinalized={false} frames={frames} version={1} />);
+    const el = box(1525);
+    act(() => writeScroll(825));
+    fireEvent.scroll(el);
+    fireEvent.scroll(el, { target: { scrollTop: 800 } });
+    expect(follow()).toBe("false");
+  });
+});
+
+describe("RunLogViewer — the stage in view", () => {
+  // rows: 0 H12, 1 L1, 2 L2, 3 H14, 4 L3, 5 H16, 6 L4
+  const log = [
+    stageFrame("12", "Alpha"),
+    stageFrame("14", "Bravo"),
+    stageFrame("16", "Charlie"),
+    lineEvent(1, "one", "12"),
+    lineEvent(2, "two", "12"),
+    lineEvent(3, "three", "14"),
+    lineEvent(4, "four", "16"),
+  ];
+
+  function setup(props: Partial<React.ComponentProps<typeof RunLogViewer>> = {}) {
+    const onStageInView = vi.fn();
+    const handle = createRef<RunLogViewerHandle>();
+    const element = (over: Partial<React.ComponentProps<typeof RunLogViewer>> = {}) => (
+      <RunLogViewer
+        ref={handle}
+        runId="r1"
+        runTerminal
+        logFinalized
+        frames={log}
+        version={1}
+        onStageInView={onStageInView}
+        {...props}
+        {...over}
+      />
+    );
+    const view = render(element());
+    /** Scrolls as the reader does: the view moves to a row with no write of the viewer. */
+    const readerScroll = (row: number) => {
+      firstRow = row;
+      fireEvent.scroll(screen.getByLabelText("Console log"), { target: { scrollTop: row * 22 + 5 } });
+      view.rerender(element());
+    };
+    return { onStageInView, handle, readerScroll, rerender: (o: Parameters<typeof element>[0]) => view.rerender(element(o)) };
+  }
+
+  it("reports the stage of the first row on load and after each scroll of the reader", () => {
+    const { onStageInView, readerScroll } = setup();
+    expect(onStageInView).toHaveBeenLastCalledWith("12");
+    readerScroll(4);
+    expect(onStageInView).toHaveBeenLastCalledWith("14");
+    readerScroll(1);
+    expect(onStageInView).toHaveBeenLastCalledWith("12");
+  });
+
+  it("reports a selected stage that cannot reach the top, until the reader scrolls", () => {
+    const { onStageInView, handle, readerScroll } = setup();
+    act(() => handle.current?.scrollToStage("16"));
+    expect(onStageInView).toHaveBeenLastCalledWith("16");
+
+    // The jump's own scroll keeps the mark, also with another stage at the top.
+    onStageInView.mockClear();
+    firstRow = 3;
+    act(() => writeScroll(66));
+    fireEvent.scroll(screen.getByLabelText("Console log"));
+    expect(onStageInView).not.toHaveBeenCalled();
+
+    readerScroll(4);
+    expect(onStageInView.mock.calls).toEqual([["14"]]);
+  });
+
+  it("reports the stage of the line of a jump, not of the first row", () => {
+    const { onStageInView, handle } = setup();
+    act(() => handle.current?.scrollToLine(3));
+    expect(onStageInView).toHaveBeenLastCalledWith("14");
+  });
+
+  it("reports the stage of a cold line address", () => {
+    window.location.hash = "#L4";
+    const { onStageInView } = setup();
+    expect(onStageInView).toHaveBeenLastCalledWith("16");
+  });
+
+  it("reports the stage of the first-error jump", () => {
+    const { onStageInView } = setup({
+      runResult: "FAILURE",
+      frames: [
+        { type: "meta", data: { runId: "r1", chunkCount: 1, byteCount: 1, droppedBytes: 0, complete: true, status: "", firstErrorLine: 3 } },
+        ...log,
+      ],
+    });
+    fireEvent.click(screen.getByRole("button", { name: /First error/ }));
+    expect(onStageInView).toHaveBeenLastCalledWith("14");
+  });
+
+  it("reports the running stage while Follow is on, and again when Follow turns on after a jump", () => {
+    const running: RunLogViewerEvent[] = [
+      ...log,
+      { type: "stage", data: { stageId: "16", name: "Charlie", status: "IN_PROGRESS", startOffset: 0, startLine: 0 } },
+    ];
+    const { onStageInView, handle } = setup({ runTerminal: false, logFinalized: false, frames: running });
+    expect(onStageInView).toHaveBeenLastCalledWith("16");
+    act(() => handle.current?.scrollToStage("12"));
+    expect(onStageInView).toHaveBeenLastCalledWith("12");
+    fireEvent.click(screen.getByRole("button", { name: "Follow" }));
+    expect(onStageInView).toHaveBeenLastCalledWith("16");
+  });
+
+  it("drops a pending selection when the reader scrolls, so a later header does not move the view", () => {
+    const { handle, readerScroll, rerender } = setup({ runTerminal: false, logFinalized: false });
+    act(() => handle.current?.scrollToStage("18"));
+    readerScroll(1);
+    mockScrollToIndex.mockClear();
+    rerender({ frames: [...log, stageFrame("18", "Delta"), lineEvent(5, "five", "18")], version: 2 });
+    expect(screen.getByText("five")).toBeInTheDocument();
+    expect(mockScrollToIndex).not.toHaveBeenCalledWith(expect.anything(), { align: "start" });
+  });
+
+  it("does not report the same stage twice", () => {
+    const { onStageInView, readerScroll } = setup();
+    readerScroll(1);
+    readerScroll(2);
+    // The first report comes before the first line and clears an older value.
+    expect(onStageInView.mock.calls).toEqual([[null], ["12"]]);
   });
 });

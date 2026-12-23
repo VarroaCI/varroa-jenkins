@@ -1,0 +1,356 @@
+/* The box is the query container. Its width decides between the rail and the stage bar. */
+.box {
+  container-type: inline-size;
+}
+
+.frame {
+  display: grid;
+  grid-template-columns: 272px minmax(0, 1fr);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+  /* Clips the corners. Unlike hidden, it leaves the sticky rows free to stick. */
+  overflow: clip;
+}
+
+.single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.log {
+  min-width: 0;
+  border-left: 1px solid var(--border);
+}
+
+.single .log {
+  border-left: 0;
+}
+
+.nav {
+  position: sticky;
+  top: 62px;
+  align-self: start;
+  min-width: 0;
+}
+
+/* With no box of its own, the bar sticks inside the whole frame. */
+.single .nav {
+  display: contents;
+}
+
+.rail {
+  display: flex;
+  flex-direction: column;
+  /* The height of the log viewer: its toolbar plus its scroll box. */
+  max-height: calc(max(320px, 100dvh - 190px) + 48px);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 48px;
+  flex-shrink: 0;
+  padding: 0 14px 0 16px;
+  font-size: 13.5px;
+  font-weight: 700;
+  border-bottom: 1px solid var(--border);
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+}
+
+.row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  column-gap: 9px;
+  width: 100%;
+  padding: 8px 14px 9px 12px;
+  border-left: 3px solid transparent;
+  font-size: 13px;
+  line-height: 20px;
+  text-align: left;
+}
+
+.row:hover {
+  background: var(--surface-2);
+}
+
+.row[aria-current] {
+  background: var(--accent-soft);
+  border-left-color: var(--accent);
+}
+
+.row[aria-current] .name {
+  font-weight: 600;
+}
+
+.row:focus-visible,
+.step:focus-visible,
+.barMain:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.foldRow .name {
+  color: var(--text-2);
+}
+
+.foldRow .name svg {
+  vertical-align: -2px;
+}
+
+.time {
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.note,
+.shown {
+  grid-column: 2 / -1;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.shown {
+  font-weight: 600;
+}
+
+.mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+}
+
+.tone_ok { color: var(--ok-text); }
+.tone_bad { color: var(--bad-text); }
+.tone_warn { color: var(--warn-text); }
+.tone_idle { color: var(--idle-text); }
+.tone_info { color: var(--info-text); }
+
+.mark.tone_ok { background: var(--ok-soft); }
+.mark.tone_bad { background: var(--bad-soft); }
+.mark.tone_warn { background: var(--warn-soft); }
+.mark.tone_idle { background: var(--idle-soft); }
+.mark.tone_info { background: var(--info-soft); }
+
+.row[aria-current] .mark {
+  background: var(--surface);
+}
+
+.spin {
+  animation: spin 1.4s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin { animation: none; }
+}
+
+.track {
+  grid-column: 2 / -1;
+  position: relative;
+  height: 3px;
+  margin-top: 4px;
+  border-radius: 2px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.row[aria-current] .track {
+  background: var(--border-strong);
+}
+
+.fill {
+  position: absolute;
+  inset-block: 0;
+  min-width: 3px;
+  border-radius: 2px;
+}
+
+.fill_ok { background: var(--ok); }
+.fill_bad { background: var(--bad); }
+.fill_warn { background: var(--warn); }
+.fill_idle { background: var(--idle); }
+.fill_info { background: var(--info); }
+
+.bar,
+.barReason {
+  display: none;
+  border-bottom: 1px solid var(--border);
+}
+
+.single .bar {
+  display: flex;
+  min-height: 53px;
+}
+
+.single .barReason {
+  display: block;
+}
+
+.barReason {
+  padding: 6px 14px;
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.barMain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px;
+  font-size: 13.5px;
+  text-align: left;
+}
+
+.barText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.barName {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.barLabel {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-2);
+}
+
+.barTime {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.barCount {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.up {
+  transform: rotate(180deg);
+}
+
+.step {
+  width: 44px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  color: var(--text-2);
+}
+
+.step:disabled {
+  opacity: .35;
+  cursor: not-allowed;
+}
+
+.empty {
+  margin: 0;
+  padding: 0 14px;
+  align-self: center;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+@container (max-width: 639.98px) {
+  .frame {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .nav {
+    display: contents;
+  }
+
+  .bar {
+    display: flex;
+    /* Fixed, because the log toolbar sticks under the bar; see RunLogViewer.module.css. */
+    height: 66px;
+    position: sticky;
+    top: 62px;
+    z-index: 3;
+    background: var(--surface);
+  }
+
+  .barMain {
+    padding-inline: 4px;
+  }
+
+  .single .barMain {
+    padding-inline: 14px;
+  }
+
+  .barReason {
+    display: block;
+  }
+
+  .rail {
+    display: none;
+  }
+
+  .rail.open {
+    display: flex;
+    max-height: 45vh;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .head {
+    display: none;
+  }
+
+  .row {
+    padding-block: 11px 10px;
+  }
+
+  .log {
+    border-left: 0;
+  }
+}

@@ -7,7 +7,7 @@ import {
   useState,
 } from "react";
 import type { Ref } from "react";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { elementScroll, useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronDown, ChevronRight, Search as SearchIcon } from "lucide-react";
 import { runLogUrl } from "../../api/client";
 import type {
@@ -23,11 +23,13 @@ import { parseAnsiLine } from "./ansi";
 import type { BodyRow, GroupState, LogRow, StageInfo } from "./logRows";
 import {
   buildLogRows,
+  followedStage,
   hiddenGroupOfLine,
+  stageAt,
   stageJumpIds,
   stageJumpIndex,
-  stickyStage,
 } from "./logRows";
+import { describeStageStatus } from "./stageStatus";
 import styles from "./RunLogViewer.module.css";
 
 /** The subset of useEventStream's frame shape RunLogViewer reads. */
@@ -69,7 +71,16 @@ export interface RunLogViewerProps {
    * result.
    */
   runResult?: string;
+  /**
+   * Reports the id of the stage the log shows, on each change. It is null
+   * when the log names no stage. The viewer is the only source of this
+   * value, so a click, a scroll, a jump, and Follow never disagree.
+   */
+  onStageInView?: (stageId: string | null) => void;
 }
+
+/** The target of the last jump. Its stage stays marked until the reader scrolls. */
+type JumpTarget = { stageId: string } | { line: number };
 
 /** The results for which the viewer shows the first-error control. */
 const FIRST_ERROR_RESULTS = new Set(["FAILURE", "UNSTABLE", "ABORTED", "INTERRUPTED"]);
@@ -82,7 +93,7 @@ export function showsFirstError(line: number | undefined, runResult: string | un
   return !!line && !!runResult && FIRST_ERROR_RESULTS.has(runResult);
 }
 
-/** Commands the build page issues into the viewer: keyboard shortcuts and graph selection. */
+/** Commands the build page issues into the viewer: keyboard shortcuts and stage selection. */
 export interface RunLogViewerHandle {
   focusSearch(): void;
   focusViewer(): void;
@@ -124,6 +135,7 @@ export function RunLogViewer({
   logFinalized,
   stages = NO_STAGES,
   runResult,
+  onStageInView,
   ref,
 }: RunLogViewerProps & { ref?: Ref<RunLogViewerHandle> }) {
   const [body, setBody] = useState<BodyRow[]>([]);
@@ -162,10 +174,20 @@ export function RunLogViewer({
   // A stage selection waits until a header of that stage, or of one of its
   // descendants, exists. A cold #stage-<id> load starts the wait here.
   const [pendingStage, setPendingStage] = useState<string | null>(() => stageFragment());
+  // A jump target can sit below the first row of the view: a line jump
+  // centers its line, and the last stage of a log cannot reach the top. The
+  // target therefore names the stage until the reader scrolls.
+  const [target, setTarget] = useState<JumpTarget | null>(() => {
+    if (pendingLine !== null) return { line: pendingLine };
+    return pendingStage !== null ? { stageId: pendingStage } : null;
+  });
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const lastScrollTopRef = useRef(0);
+  // The position of the virtualizer's last own scroll. The scroll handler
+  // reads it to tell a scroll of the reader from a scroll of the viewer.
+  const writtenTopRef = useRef<number | null>(null);
 
   // The count of frames this viewer has applied. The count starts at zero,
   // so a remount replays every frame the page holds.
@@ -179,6 +201,10 @@ export function RunLogViewer({
     getScrollElement: () => scrollRef.current,
     estimateSize: () => 22,
     overscan: 20,
+    scrollToFn: (offset, options, instance) => {
+      elementScroll(offset, options, instance);
+      writtenTopRef.current = scrollRef.current?.scrollTop ?? null;
+    },
   });
 
   // Every resolved jump also scrolls the page, when the viewer box is not
@@ -319,15 +345,37 @@ export function RunLogViewer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, pendingStage, stages]);
 
-  const handleScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
-    const top = e.currentTarget.scrollTop;
-    if (top < lastScrollTopRef.current) setFollow(false);
-    lastScrollTopRef.current = top;
+  const dropJump = useCallback(() => {
+    setTarget(null);
+    setPendingLine(null);
+    setPendingStage(null);
   }, []);
+
+  // Only a scroll of the reader ends a jump or turns Follow off. The browser
+  // also fires a scroll event for each scroll of the virtualizer. It fires
+  // one more when the rows measure smaller than their estimate: the content
+  // shrinks, and the browser moves the view up to the new end.
+  const handleScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
+    const { scrollTop: top, scrollHeight, clientHeight } = e.currentTarget;
+    const up = top < lastScrollTopRef.current;
+    lastScrollTopRef.current = top;
+    const written = writtenTopRef.current !== null && Math.abs(top - writtenTopRef.current) <= 1;
+    const clamped = up && Math.abs(scrollHeight - clientHeight - top) <= 1;
+    if (written || clamped) return;
+    writtenTopRef.current = null;
+    if (up) setFollow(false);
+    dropJump();
+  }, [dropJump]);
+
+  const toggleFollow = useCallback(() => {
+    dropJump();
+    setFollow((f) => !f);
+  }, [dropJump]);
 
   const jumpToLine = useCallback((n: number) => {
     setPendingStage(null);
     setPendingLine(n);
+    setTarget({ line: n });
   }, []);
 
   // The search covers every body line, including the lines that a
@@ -363,29 +411,48 @@ export function RunLogViewer({
       focusSearch: () => searchRef.current?.focus(),
       focusViewer: () => scrollRef.current?.focus(),
       toggleFollow: () => {
-        if (!logDone) setFollow((f) => !f);
+        if (!logDone) toggleFollow();
       },
       toggleTimestamps: () => setShowTimestamps((t) => !t),
       scrollToStage: (stageId: string) => {
         setPendingLine(null);
         setPendingStage(stageId);
+        setTarget({ stageId });
       },
       scrollToLine: jumpToLine,
     }),
-    [logDone, jumpToLine],
+    [logDone, jumpToLine, toggleFollow],
   );
   // The stage selection's own expansion runs in the pending-stage effect,
   // which waits for the header of the stage to exist.
 
-  // The stage that names the first row of the view. The overscan rows
-  // above the view do not count. The virtualizer instance is stable across
-  // renders, so this is computed on every render, not memoized: a scroll
-  // re-renders the viewer without changing rows or stageInfo.
+  // The overscan rows above the view do not count. The virtualizer instance
+  // is stable across renders, and a scroll re-renders the viewer, so this is
+  // computed on every render.
   const firstViewIndex =
     virtualizer.getVirtualItemForOffset(virtualizer.scrollOffset ?? 0)?.index ??
-    virtualizer.getVirtualItems()[0]?.index;
-  const stickyHeader =
-    firstViewIndex === undefined ? null : stickyStage(rows, firstViewIndex, stageInfo);
+    virtualizer.getVirtualItems()[0]?.index ??
+    0;
+  // Undefined until the first report, so a new viewer always replaces the
+  // value of the viewer before it.
+  const reportedStageRef = useRef<string | null | undefined>(undefined);
+  // Runs after every commit. The virtualizer is mutable, and React can discard
+  // a render that already read a new first row. A dependency list would then
+  // hold that row, and the next commit would skip the report.
+  useEffect(() => {
+    let stageId: string | null = null;
+    if (target && "stageId" in target) {
+      stageId = target.stageId;
+    } else {
+      const lineIndex = target ? rows.findIndex((r) => r.kind === "line" && r.n === target.line) : -1;
+      if (lineIndex !== -1) stageId = stageAt(rows, lineIndex, stageInfo);
+      else if (followOn) stageId = followedStage(rows, firstViewIndex, stageInfo, reportedStageRef.current ?? null);
+      else stageId = stageAt(rows, firstViewIndex, stageInfo);
+    }
+    if (stageId === reportedStageRef.current) return;
+    reportedStageRef.current = stageId;
+    onStageInView?.(stageId);
+  });
 
   return (
     <div className={styles.wrap} ref={wrapRef}>
@@ -422,7 +489,7 @@ export function RunLogViewer({
           aria-pressed={followOn}
           disabled={logDone}
           className={styles.toggle}
-          onClick={() => setFollow((f) => !f)}
+          onClick={toggleFollow}
         >
           Follow
         </button>
@@ -444,10 +511,6 @@ export function RunLogViewer({
         <div className={styles.incompleteBanner} role="alert">
           The log is incomplete: {ended.incompleteReason || "reason not reported"}.
         </div>
-      )}
-
-      {stickyHeader && (
-        <div className={styles.stickyHeader}>{stickyHeader.name}: {stickyHeader.status}</div>
       )}
 
       <div
@@ -484,7 +547,7 @@ export function RunLogViewer({
                   >
                     {row.collapsed ? <ChevronRight size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
                     <span>
-                      {row.name}: {row.status}
+                      {row.name}: {describeStageStatus(row.status).label}
                       {row.continued && " (continued)"}
                     </span>
                     <span className={styles.headerCount}>· {row.lineCount} {lineWord(row.lineCount)}</span>
