@@ -18,8 +18,8 @@ The Run control does not appear on a multibranch job. Run a head from its own jo
 
 ## Know how fresh the list is
 
-- The cell exports the list. The list can be up to ten minutes old. The page shows the
-  time of the last export.
+- The cell exports the list. The list can be up to ten minutes old. A new head is there
+  within two minutes after its first build starts. The page shows the time of the last export.
 - A cell that is down or hibernated keeps its last list. The page shows that list.
 - A job with no export yet shows "The cell has not exported this job yet." An empty card reads "No branches or pull requests discovered." This is normal.
 - The list is capped. A note says so when the cell omits heads.

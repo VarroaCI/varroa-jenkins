@@ -132,31 +132,57 @@ func (r *pgReader) ChangeRequestJobs(ctx context.Context, cluster, tenant, chang
 	return scanJobPaths(rows)
 }
 
-// RevisionJobs answers the job paths of tenant on cluster whose live head
-// holds revision: the branch heads, or the change-request heads when no live
-// branch head of the tenant holds it. A change request therefore never
-// matches a commit that a branch holds. A tag never matches. The revision
-// must be a 40-character hex commit SHA. The match is exact, and an orphaned
-// head never matches. The answer is sorted and holds at most 16 paths.
-func (r *pgReader) RevisionJobs(ctx context.Context, cluster, tenant, revision string) ([]string, error) {
+// revisionRunWindow bounds how far back RevisionJobs reads the runs. The index
+// runs_scm_revision_idx holds job_path before scm_revision, so the read walks
+// every index entry of the tenant in each partition. The window holds that
+// walk to at most five monthly partitions.
+const revisionRunWindow = 90 * 24 * time.Hour
+
+// RevisionJobs answers the job paths of tenant on cluster that hold revision.
+// A job holds it when its live head is that commit, or when one of its history
+// runs (historyRunSQL) of the last revisionRunWindow built that commit. A
+// DUPLICATE run needs no exception: the older run of that job and commit
+// counts. A non-zero notBefore leaves out every run created before it. The
+// caller passes the run fence of the tenant.
+//
+// The inventory decides which jobs exist and what kind each one is, so a tag,
+// an orphaned job, and a job that the inventory does not hold never match,
+// whatever runs they have. The answer holds the branch jobs, or the
+// change-request jobs when no live branch job holds the commit. A change
+// request therefore never matches a commit that a live branch holds or built.
+//
+// The revision must be a 40-character hex commit SHA. The match is exact. The
+// answer holds each path once and at most 16 paths. The jobs whose present
+// head is the commit come first, and each group is sorted.
+func (r *pgReader) RevisionJobs(ctx context.Context, cluster, tenant, revision string, notBefore time.Time) ([]string, error) {
 	if !isFullSHA(revision) {
 		return nil, fmt.Errorf("revision %q is not a full commit SHA", revision)
 	}
 	if err := r.checkSchema(ctx); err != nil {
 		return nil, err
 	}
+	since := time.Now().Add(-revisionRunWindow)
+	if notBefore.After(since) {
+		since = notBefore
+	}
 	rows, err := r.pool.Query(ctx, `
-		WITH held AS (
-		  SELECT h->>'job_path' AS job_path, h->>'kind' AS kind
+		WITH built AS MATERIALIZED (
+		  SELECT DISTINCT job_path FROM varroa.runs
+		  WHERE cluster = $1 AND tenant = $2 AND scm_revision = $3 AND created_at >= $4
+		    AND `+historyRunSQL+`
+		), held AS (
+		  SELECT h->>'job_path' AS job_path, h->>'kind' AS kind,
+		    COALESCE(h->>'revision' = $3, false) AS at_head
 		  FROM varroa.job_branch_projects p, jsonb_array_elements(p.heads) h
 		  WHERE p.cluster = $1 AND p.tenant = $2 AND h->>'kind' IN ('branch', 'changeRequest')
 		    AND NOT COALESCE((h->>'orphaned')::boolean, false)
-		    AND h->>'revision' = $3
+		    AND (h->>'revision' = $3 OR h->>'job_path' IN (SELECT job_path FROM built))
 		)
-		SELECT DISTINCT job_path FROM held
+		SELECT job_path FROM held
 		WHERE kind = 'branch' OR NOT EXISTS (SELECT 1 FROM held WHERE kind = 'branch')
-		ORDER BY 1 LIMIT 16
-	`, cluster, tenant, revision)
+		GROUP BY job_path
+		ORDER BY bool_or(at_head) DESC, job_path LIMIT 16
+	`, cluster, tenant, revision, since)
 	if err != nil {
 		return nil, fmt.Errorf("revision jobs: %w", err)
 	}

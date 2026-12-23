@@ -259,6 +259,11 @@ type Agent struct {
 	// branchScanFastUntil ends the window in which the poller uses its
 	// minimum interval, so a requested scan reaches the export sooner.
 	branchScanFastUntil time.Time
+	// jobBranchPolledAt is the start of the last branch-inventory poll.
+	// jobBranchWakePending is true while a wake of noteStartedJob waits for
+	// the next poll.
+	jobBranchPolledAt    time.Time
+	jobBranchWakePending bool
 
 	// tenantHomes caches the tenant_homes field of the newest applied
 	// desired state. The loopback route GET /v1/homes serves it. The mite

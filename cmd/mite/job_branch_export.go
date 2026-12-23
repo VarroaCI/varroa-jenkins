@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"path"
+	"slices"
 	"sort"
 	"time"
 
@@ -112,6 +114,50 @@ func (a *Agent) branchScanFast(now time.Time) bool {
 	return now.Before(a.branchScanFastUntil)
 }
 
+// noteStartedJob brings the next poll forward when a build of jobPath starts
+// and the last polled set lacks a live head for that job: a new branch, a new
+// change request, or a reopened one. The tenant door finds a job only through
+// the inventory. The poll waits until the minimum interval after the last poll
+// ends, so any number of new heads causes one poll in each interval.
+func (a *Agent) noteStartedJob(jobPath string, now time.Time) {
+	minInterval := a.jobScheduleMinInterval
+	if minInterval <= 0 {
+		minInterval = jobScheduleMinPollInterval
+	}
+
+	a.jobScheduleMu.Lock()
+	defer a.jobScheduleMu.Unlock()
+	if a.jobBranchWakePending || !lacksLiveHead(a.jobBranchSet, jobPath) {
+		return
+	}
+	a.jobBranchWakePending = true
+	time.AfterFunc(a.jobBranchPolledAt.Add(minInterval).Sub(now), a.wakeSchedulePoller)
+}
+
+// lacksLiveHead reports whether set misses a live head for the job jobPath of
+// a multibranch project. A job outside a multibranch project answers false. A
+// project that set does not hold counts when set holds the organization folder
+// above it. A truncated list proves no absence, so it answers false.
+func lacksLiveHead(set *mitev1.JobBranchSet, jobPath string) bool {
+	if set == nil {
+		return false
+	}
+	project := path.Dir(jobPath)
+	folder := path.Dir(project)
+	newProject := false
+	for _, p := range set.Items {
+		switch p.JobPath {
+		case project:
+			return !p.HeadsTruncated && !slices.ContainsFunc(p.Heads, func(h *mitev1.JobBranchHead) bool {
+				return h.JobPath == jobPath && !h.Orphaned
+			})
+		case folder:
+			newProject = !p.HeadsTruncated && !set.Truncated
+		}
+	}
+	return newProject
+}
+
 // lastScanProto converts the plugin's last scan. A nil row answers nil,
 // which the set carries as an absent scan.
 func lastScanProto(row *jobBranchScanRow) *mitev1.BranchScanResult {
@@ -143,6 +189,13 @@ type jobBranchResponse struct {
 // cached set on success. A failed poll logs and keeps the last set. It
 // never fails the schedule poll that calls it.
 func (a *Agent) pollJobBranchesOnce(ctx context.Context, logger *slog.Logger) {
+	// This poll serves a pending wake. The flag clears before the request, so
+	// a build that starts during the request can ask for the next poll.
+	a.jobScheduleMu.Lock()
+	a.jobBranchPolledAt = time.Now()
+	a.jobBranchWakePending = false
+	a.jobScheduleMu.Unlock()
+
 	set, err := a.pollJobBranches(ctx)
 	if err != nil {
 		logger.Warn("job-branch poll failed, keeping last known set", "error", err)

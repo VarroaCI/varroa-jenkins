@@ -358,7 +358,7 @@ minutes for each cause. The log of the BFF holds each refusal, with the text `te
 | `the commenter's permission is read`, or `none` | Give the person write access to the repository. |
 | `permission_unreadable` | No credential of the tenant may read the permission. Add one with the rights above. |
 | `no_matching_credential` | No credential of the tenant names the forge host in `varroa.dev/allowed-hosts`. |
-| `no job of the tenant builds the pull request` | The [branch inventory](build-records.md#multibranch-inventory) holds no such pull request. It can be ten minutes old. |
+| `no job of the tenant builds the pull request` | The [branch inventory](build-records.md#multibranch-inventory) holds no such pull request. A new pull request is there within two minutes after its first build starts, or after ten minutes. |
 | `repo_url_invalid` | The forge must serve its repositories at `https://<host>/<owner>/<repository>`, on port 443. |
 | Another code, or `the permission read failed` | The forge or the operator did not answer. Comment again. |
 
@@ -370,14 +370,23 @@ A check re-run reaches the door only when the GitHub App that created the check 
 ### The jobs that a suite re-run starts
 
 **Re-run all checks** starts the job of each pull request that the event names. It also starts each
-branch job whose head is the commit of the suite.
+branch job that holds the commit of the suite. A job holds a commit in two cases:
 
-GitHub names no pull request for a fork. The door then starts each pull-request job whose head is
-that commit. It starts no such job when a branch job of the tenant has the same head.
+- The commit is the present head of the job.
+- A run of the job built the commit in the last 90 days.
 
-The door reads the heads from the [branch inventory](build-records.md#multibranch-inventory), which
-can be ten minutes old. A commit that is newer, or that is no longer a head, can match no job. In
-that case, select **Re-run** on one check. That event names its job.
+GitHub names no pull request for a fork. The door then starts each pull-request job that holds the
+commit. It starts no such job when a branch job of the tenant holds the same commit.
+
+The door reads the jobs from the [branch inventory](build-records.md#multibranch-inventory). A new
+branch or pull request is there within two minutes after its first build starts. Until then, its job
+does not match. A job also does not match when:
+
+- the job builds a tag, a deleted branch, or a closed pull request;
+- the commit is no longer the head, and its runs are older than 90 days;
+- the commit is no longer the head, and the [run retention](build-records.md#retention) removed its runs.
+
+When the job still exists, select **Re-run** on one check. That event names its job.
 
 ### The commit that a re-run builds
 

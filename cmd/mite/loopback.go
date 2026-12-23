@@ -58,6 +58,9 @@ const (
 	// of retaining.
 	heartbeatPhase = "HEARTBEAT"
 
+	// startedPhase is the BuildEvent phase of a build that starts.
+	startedPhase = "STARTED"
+
 	ackStatusStored   = "STORED"
 	ackStatusBusy     = "BUSY"
 	ackStatusRejected = "REJECTED"
@@ -587,6 +590,9 @@ func (a *Agent) handleEvents(w http.ResponseWriter, r *http.Request) {
 		// report.
 		a.metrics.buildEventsRetainedBytes.Add(ctx, a.eventRetention.commit(id, evt, size))
 		a.metrics.buildEventsForwarded.Add(ctx, 1)
+		if evt.Phase == startedPhase {
+			a.noteStartedJob(evt.JobPath, time.Now())
+		}
 	}
 
 	acks := a.eventAcks.drain()
