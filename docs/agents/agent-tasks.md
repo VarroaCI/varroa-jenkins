@@ -319,7 +319,7 @@ end. When the agent runner restarts, a replica continues the run in less than on
 
 | `errorCode` | Cause |
 |---|---|
-| `start_failed` | The sandbox did not start in 10 minutes, or the start has an error that a new try cannot repair. Examples are an image that the worker cannot pull and a sandbox that crashes at its start. The message gives the error. |
+| `start_failed` | The sandbox did not start in 10 minutes, or the start has an error that a new try cannot repair. Examples are an image that the worker cannot pull, a sandbox that crashes at its start, and a task that is [larger than each worker](agent-task-install.md#size-the-workers). The message gives the error. |
 | `exit_nonzero` | The command ended with another exit code. `exitCode` holds it. |
 | `deadline` | The run reached `spec.limits.timeout`. The time counts from the start check, so it includes the start of the sandbox. |
 | `bundle_refused` | Varroa refused the commits of the run. The message starts with the code. See [the rules](agent-task-pull-requests.md#the-rules-for-a-bundle). |

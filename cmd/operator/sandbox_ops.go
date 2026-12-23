@@ -114,6 +114,8 @@ func sandboxErrorReply(err error) (code, message string) {
 		return sandboxapi.CodeUnsupported, "the install has no sandbox runtime"
 	case errors.Is(err, v2.ErrInvalidSpec):
 		return sandboxapi.CodeInvalid, err.Error()
+	case errors.Is(err, v2.ErrWorkerTooSmall):
+		return sandboxapi.CodeNoWorker, "no worker of the pool is large enough for the CPU and memory limits of the task"
 	case errors.Is(err, v2.ErrNoWorker):
 		return sandboxapi.CodeNoWorker, "no worker of the pool can take the sandbox"
 	default:

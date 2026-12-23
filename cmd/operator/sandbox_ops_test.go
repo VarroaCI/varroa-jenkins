@@ -268,6 +268,12 @@ func TestSandboxStartRefusals(t *testing.T) {
 		"unknown ref":     {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) { fx.forge.err = forgeops.ErrInvalidBase }, "invalid", "no commit", 1},
 		"forge down":      {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) { fx.forge.err = down }, "unavailable", "down", 1},
 		"no worker":       {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) { fx.runtime.startErr = v2.ErrNoWorker }, "no_worker", "no worker of the pool can take the sandbox", 1},
+		"small workers": {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) {
+			fx.runtime.startErr = fmt.Errorf("start: %w", v2.ErrWorkerTooSmall)
+		}, "no_worker", "no worker of the pool is large enough for the CPU and memory limits of the task", 1},
+		"refused spec": {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) {
+			fx.runtime.startErr = fmt.Errorf("start: %w: command[2]: Too long", v2.ErrInvalidSpec)
+		}, "invalid", "command[2]: Too long", 1},
 		"crashed sandbox": {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) {
 			fx.runtime.startErr = fmt.Errorf("start: %w", &v2.CrashError{Message: "resume failed:\nUNAUTHORIZED"})
 		}, "crashed", "the sandbox crashed at its start: resume failed: UNAUTHORIZED", 1},

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -516,6 +517,89 @@ func TestStartWithNoFreeWorker(t *testing.T) {
 	}
 	if len(fake.actors)+len(fake.templates)+len(fake.policies) != 0 {
 		t.Fatal("an object of the stopped run exists")
+	}
+}
+
+// TestStartLargerThanEachWorker checks that Start names workers that are too
+// small, and that Stop removes the suspended actor and its template. The text is
+// errActorDoesNotFit of cmd/ateapi/internal/controlapi/workflow_resume.go in
+// Agent Substrate v1.1.0. Read that file again for each new release, and then
+// change the release and the text here.
+func TestStartLargerThanEachWorker(t *testing.T) {
+	t.Parallel()
+
+	const release, text = "v1.1.0", "the actor is larger than every eligible worker"
+	doc, err := os.ReadFile("ateapi/doc.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(doc), "release "+release+".") {
+		t.Fatalf("the copied client is not of the release %s, so check the text of the refusal", release)
+	}
+
+	fake, c := startFake(t)
+	rt := New(c, testConfig())
+	fake.fail["ResumeActor"] = status.Error(codes.FailedPrecondition, text)
+	err = rt.Start(context.Background(), testSpec())
+	if !errors.Is(err, v2.ErrWorkerTooSmall) || !errors.Is(err, v2.ErrNoWorker) || !strings.Contains(err.Error(), text) {
+		t.Fatalf("Start = %v, want ErrWorkerTooSmall with the cause", err)
+	}
+	if got := fake.actors[testRunID].GetStatus().GetState(); got != ateapi.ActorState_ACTOR_STATE_SUSPENDED || fake.templates[testRunID] == nil {
+		t.Fatalf("state = %v, want a suspended actor with its template", got)
+	}
+	if err := rt.Stop(context.Background(), testRunID); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.actors)+len(fake.templates)+len(fake.policies) != 0 {
+		t.Fatal("an object of the stopped run exists")
+	}
+}
+
+// TestStartRepeatsAfterAShortState checks that each other refusal of a resume
+// stays without a final cause, so the supervisor sends the start again.
+func TestStartRepeatsAfterAShortState(t *testing.T) {
+	t.Parallel()
+
+	fake, c := startFake(t)
+	rt := New(c, testConfig())
+	for _, cause := range []error{
+		status.Error(codes.FailedPrecondition, "AssignWorker prerequisite not met for Actor: a/b (got: ACTOR_STATE_SUSPENDING, want ACTOR_STATE_SUSPENDED)"),
+		status.Error(codes.FailedPrecondition, "worker w-1 has no node name"),
+		status.Error(codes.Aborted, "another operation is in progress for this actor"),
+		status.Error(codes.Unavailable, "worker w-1 assigned to actor a/b is unavailable"),
+		status.Error(codes.Internal, "while finding atelet on node"),
+	} {
+		fake.fail["ResumeActor"] = cause
+		err := rt.Start(context.Background(), testSpec())
+		var crash *v2.CrashError
+		if status.Code(err) != status.Code(cause) || errors.Is(err, v2.ErrNoWorker) || errors.Is(err, v2.ErrInvalidSpec) || errors.As(err, &crash) {
+			t.Errorf("Start = %v, want only the cause %v", err, cause)
+		}
+	}
+	delete(fake.fail, "ResumeActor")
+	if err := rt.Start(context.Background(), testSpec()); err != nil || fake.resumes != 1 {
+		t.Errorf("Start = %v with %d resumes, want 1 resume", err, fake.resumes)
+	}
+}
+
+// TestStartOfARefusedSpecIsFinal checks that a refusal of the API validation is
+// final at each call that sends an object.
+func TestStartOfARefusedSpecIsFinal(t *testing.T) {
+	t.Parallel()
+
+	fake, c := startFake(t)
+	rt := New(c, testConfig())
+	long := testSpec()
+	long.Command = []string{"sh", "-c", strings.Repeat("a", maxArg+1)}
+	if err := rt.Start(context.Background(), long); !errors.Is(err, v2.ErrInvalidSpec) || !strings.Contains(err.Error(), "Too long") {
+		t.Errorf("Start with a long command = %v, want ErrInvalidSpec with the cause", err)
+	}
+	for _, method := range []string{"CreateActorTemplate", "CreateActor", "CreateActorEgressPolicy", "ResumeActor"} {
+		fake.fail[method] = invalid("bad field")
+		if err := rt.Start(context.Background(), testSpec()); !errors.Is(err, v2.ErrInvalidSpec) || !strings.Contains(err.Error(), "bad field") {
+			t.Errorf("%s: Start = %v, want ErrInvalidSpec with the cause", method, err)
+		}
+		delete(fake.fail, method)
 	}
 }
 

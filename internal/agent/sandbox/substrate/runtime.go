@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"slices"
+	"strings"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -26,6 +27,13 @@ const (
 	ReasonNoWorker          = "NoWorker"
 	ReasonDashboardNotHTTPS = "DashboardNotHTTPS"
 )
+
+// noFitText is the message of a resume of an actor that no worker can hold, also
+// when that worker is empty. The API sends it with FailedPrecondition and no
+// detail. It uses that code also for an actor in another state, so only the text
+// tells the two apart. After a change of the text, the start repeats until the
+// start limit of the supervisor.
+const noFitText = "the actor is larger than every eligible worker"
 
 // workerPageSize is the largest page that the API returns.
 const workerPageSize = 1000
@@ -164,11 +172,11 @@ func (r *Runtime) Start(ctx context.Context, spec v2.Spec) error {
 		err = r.checkTemplate(ctx, ref, tmpl)
 	}
 	if err != nil {
-		return fmt.Errorf("substrate: create template of run %s: %w", spec.RunID, err)
+		return fmt.Errorf("substrate: create template of run %s: %w", spec.RunID, refusal(err))
 	}
 	_, err = api.CreateActor(ctx, &ateapi.CreateActorRequest{Actor: actorFor(spec.RunID, r.cfg)})
 	if err := ignore(err, codes.AlreadyExists); err != nil {
-		return fmt.Errorf("substrate: create actor of run %s: %w", spec.RunID, err)
+		return fmt.Errorf("substrate: create actor of run %s: %w", spec.RunID, refusal(err))
 	}
 	policy := policyFor(spec, r.cfg)
 	_, err = api.CreateActorEgressPolicy(ctx, &ateapi.CreateActorEgressPolicyRequest{Actor: ref, EgressPolicy: policy})
@@ -176,7 +184,7 @@ func (r *Runtime) Start(ctx context.Context, spec v2.Spec) error {
 		err = r.checkPolicy(ctx, ref, policy)
 	}
 	if err != nil {
-		return fmt.Errorf("substrate: create egress policy of run %s: %w", spec.RunID, err)
+		return fmt.Errorf("substrate: create egress policy of run %s: %w", spec.RunID, refusal(err))
 	}
 	// A resume of a running actor succeeds and changes nothing.
 	_, err = api.ResumeActor(ctx, &ateapi.ResumeActorRequest{Actor: ref})
@@ -193,8 +201,20 @@ func (r *Runtime) resumeError(ctx context.Context, runID string, err error) erro
 	if st, getErr := r.Get(ctx, runID); getErr == nil && st.Phase == v2.PhaseCrashed {
 		return fmt.Errorf("%w: %w", &v2.CrashError{Message: st.Message}, err)
 	}
-	if status.Code(err) == codes.ResourceExhausted {
+	switch st := status.Convert(err); {
+	case st.Code() == codes.ResourceExhausted:
 		return fmt.Errorf("%w: %w", v2.ErrNoWorker, err)
+	case st.Code() == codes.FailedPrecondition && strings.Contains(st.Message(), noFitText):
+		return fmt.Errorf("%w: %w", v2.ErrWorkerTooSmall, err)
+	}
+	return refusal(err)
+}
+
+// refusal marks an error of the API validation as final. The API gives the same
+// answer to each repeat, because a repeat sends the same objects.
+func refusal(err error) error {
+	if status.Code(err) == codes.InvalidArgument {
+		return fmt.Errorf("%w: %w", v2.ErrInvalidSpec, err)
 	}
 	return err
 }

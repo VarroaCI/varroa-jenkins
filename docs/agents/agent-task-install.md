@@ -101,6 +101,18 @@ spec:
 `agentTasks.substrate.workerSelector` selects the pool by the labels of the
 `WorkerPool`. An empty selector takes any pool of the install.
 
+### Size the workers
+
+A task starts only on a worker that has room for its limits. The CPU limit of a
+worker must be at least the largest `spec.limits.cpu`. The memory limit of a worker
+must be at least the largest `spec.limits.memory` plus 64Mi, because a gVisor worker
+of v1.1.0 keeps 64Mi for itself. A worker of 2Gi thus takes a task of at most 1984Mi.
+
+The runs on one worker share its limits. For two runs of 4Gi at the same time on one
+worker, set 8256Mi. `agentTasks.limits` sets the largest limits of a task, and Varroa
+does not compare them with the workers. A run of a task that is larger than each
+worker fails with the code `start_failed`.
+
 ### Allow the port 443 bind
 
 A worker listens on port 443. Some container runtimes refuse this bind, and the
