@@ -225,7 +225,12 @@ Five controls confine a tenant:
 
 1. **Network policy.** `networkPolicy.cellIsolation.enabled` renders one `NetworkPolicy` per cell.
    See [Isolate cells](../install/network-policies.md#isolate-cells).
-2. **Cloud restriction.** Each tenant's Kubernetes cloud serves its own folder only.
+2. **Cloud restriction.** Each tenant's Kubernetes cloud serves its own folder only. A tenant item
+   that sets the `kubernetes` folder property holds the tenant folder. The operator also restricts
+   each Kubernetes cloud of the cell's own bundle, so no tenant build can use one. A `podTemplate`
+   step must name the tenant cloud, or it fails with `Not authorized to use Kubernetes cloud`.
+   A tenant that already set this property is held, and its present folders stay on the cell
+   until the cell pod is replaced. Replace the cell after the upgrade when a tenant shows this hold.
 3. **Agent fence.** The plugin refuses a build on a node labelled for another tenant or on an
    unlabelled node.
 4. **Build identity.** The plugin authenticates every build, including a Pipeline `node` block, as

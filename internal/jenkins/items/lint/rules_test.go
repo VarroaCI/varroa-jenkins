@@ -144,7 +144,7 @@ func TestNoGlobalCredentialsRule_RejectsSSHPrivateKeySystemScope(t *testing.T) {
 	}
 }
 
-func TestNoControllerConfigDependencyRule_AllowsEveryExistingPropertyField(t *testing.T) {
+func TestNoControllerConfigDependencyRule_AllowsEveryAllowListedField(t *testing.T) {
 	item := items.Item{
 		Kind: "folder",
 		Name: "tenant",
@@ -161,7 +161,6 @@ func TestNoControllerConfigDependencyRule_AllowsEveryExistingPropertyField(t *te
 			{EnvVars: &items.EnvVarsProperty{}},
 			{FolderLibraries: &items.FolderLibrariesProperty{}},
 			{ItemRestrictions: &items.ItemRestrictionsProperty{}},
-			{Kubernetes: &items.KubernetesFolderProperty{PermittedClouds: []string{"team-a"}}},
 		},
 	}
 	if findings := (NoControllerConfigDependencyRule{}).Check(item, "tenant"); len(findings) != 0 {
@@ -169,12 +168,46 @@ func TestNoControllerConfigDependencyRule_AllowsEveryExistingPropertyField(t *te
 	}
 }
 
+// TestCellRules_RefuseKubernetesPropertyAtAnyDepth asserts that no item of a
+// tenant can grant a cloud: not a top-level folder, a nested folder, a
+// multibranch project, an organization folder, or a job. An empty or own-cloud
+// grant is refused too.
+func TestCellRules_RefuseKubernetesPropertyAtAnyDepth(t *testing.T) {
+	grant := func(clouds ...string) []items.Property {
+		return []items.Property{{Kubernetes: &items.KubernetesFolderProperty{PermittedClouds: clouds}}}
+	}
+	m := &items.Manifest{Items: []items.Item{{
+		Kind:       "folder",
+		Name:       "payments",
+		Properties: grant("search"),
+		Items: []items.Item{
+			{Kind: "folder", Name: "one", Properties: grant("search"), Items: []items.Item{
+				{Kind: "folder", Name: "two", Properties: grant("payments")},
+			}},
+			{Kind: "multibranch", Name: "mb", Properties: grant("search")},
+			{Kind: "organizationFolder", Name: "org", Properties: grant()},
+			{Kind: "pipeline", Name: "job", Properties: grant("search")},
+			{Kind: "folder", Name: "clean"},
+		},
+	}}}
+	want := []string{"payments", "payments/one", "payments/one/two", "payments/mb", "payments/org", "payments/job"}
+	findings := Run(m, CellRules())
+	if len(findings) != len(want) {
+		t.Fatalf("got %d findings, want %d: %+v", len(findings), len(want), findings)
+	}
+	for i, path := range want {
+		f := findings[i]
+		if f.Rule != "no-controller-config-dependency" || f.Path != path || f.Message != `property "kubernetes" is not permitted on a tenant item` {
+			t.Errorf("finding %d = %+v, want the kubernetes property refused at %q", i, f, path)
+		}
+	}
+}
+
 // TestDisallowedFieldNames_RejectsASyntheticName exercises the allow-list
-// check directly with a name that items.Property can never actually carry
-// today, since every real field is on the allow-list. This is what proves
-// the rule fires once a new controller-scoped property is added.
+// check directly with a name that items.Property does not carry. It proves
+// that the rule refuses a new property that the allow-list does not name.
 func TestDisallowedFieldNames_RejectsASyntheticName(t *testing.T) {
-	got := disallowedFieldNames([]string{"kubernetes", "somethingNew"})
+	got := disallowedFieldNames([]string{"envVars", "somethingNew"})
 	if len(got) != 1 || got[0] != "somethingNew" {
 		t.Fatalf("expected only the synthetic unknown name to be rejected, got %+v", got)
 	}

@@ -176,6 +176,72 @@ func TestInjectTenantClouds_KeepsExistingCloud(t *testing.T) {
 	}
 }
 
+// TestRestrictKubernetesClouds asserts that every kubernetes cloud gets
+// usageRestricted, whatever the document set, and that nothing else changes.
+func TestRestrictKubernetesClouds(t *testing.T) {
+	base := `jenkins:
+  numExecutors: 0
+  clouds:
+    - kubernetes:
+        name: shared
+        namespace: shared-ns
+    - kubernetes:
+        name: open
+        usageRestricted: false
+    - kubernetes:
+    - kubernetes
+    - docker:
+        name: docker
+`
+	out, err := RestrictKubernetesClouds(base)
+	if err != nil {
+		t.Fatalf("RestrictKubernetesClouds: %v", err)
+	}
+	var got map[string]any
+	if err := yaml.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("unmarshal result: %v", err)
+	}
+	want := map[string]any{"jenkins": map[string]any{
+		"numExecutors": 0,
+		"clouds": []any{
+			map[string]any{"kubernetes": map[string]any{"name": "shared", "namespace": "shared-ns", "usageRestricted": true}},
+			map[string]any{"kubernetes": map[string]any{"name": "open", "usageRestricted": true}},
+			map[string]any{"kubernetes": map[string]any{"usageRestricted": true}},
+			map[string]any{"kubernetes": map[string]any{"usageRestricted": true}},
+			map[string]any{"docker": map[string]any{"name": "docker"}},
+		},
+	}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("restricted document = %#v, want %#v", got, want)
+	}
+}
+
+func TestRestrictKubernetesClouds_NoKubernetesCloudReturnsInput(t *testing.T) {
+	for _, in := range []string{
+		"",
+		"unclassified: {}\n",
+		"jenkins:\n  numExecutors: 0\n",
+		"jenkins:\n  clouds:\n",
+		"jenkins:\n  clouds:\n    - docker:\n        name: docker\n",
+	} {
+		out, err := RestrictKubernetesClouds(in)
+		if err != nil || out != in {
+			t.Errorf("RestrictKubernetesClouds(%q) = %q, %v; want the input unchanged", in, out, err)
+		}
+	}
+}
+
+func TestRestrictKubernetesClouds_RefusesUnreadableClouds(t *testing.T) {
+	for _, in := range []string{
+		"jenkins:\n  clouds:\n    kubernetes:\n      name: shared\n",
+		"jenkins:\n  clouds:\n    - kubernetes: shared\n",
+	} {
+		if _, err := RestrictKubernetesClouds(in); err == nil {
+			t.Errorf("RestrictKubernetesClouds(%q) passed, want an error", in)
+		}
+	}
+}
+
 func TestInjectTenantClouds_RejectsNameCollisionWithExistingCloud(t *testing.T) {
 	base := "jenkins:\n  clouds:\n    - kubernetes:\n        name: team-a\n        namespace: shared-ns\n"
 

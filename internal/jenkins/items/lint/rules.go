@@ -135,8 +135,10 @@ func (r NoJobDSLRule) CheckScript(script, path string) []Finding {
 
 // allowedPropertyFields is the complete set of items.Property fields a
 // tenant item may set. Every allowed property is folder-scoped or
-// job-scoped. A property outside this list reaches controller-level plugin
-// configuration, which one tenant must never change for the others.
+// job-scoped. A property outside this list can reach past the tenant folder.
+// The property kubernetes stays outside it: its permittedClouds grants a
+// cloud, and the plugin adds the grants of every parent folder. The operator
+// adds that property to the tenant folder after the lint.
 var allowedPropertyFields = map[string]bool{
 	"buildDiscarder":            true,
 	"disableConcurrentBuilds":   true,
@@ -151,14 +153,11 @@ var allowedPropertyFields = map[string]bool{
 	"folderCredentialsProperty": true,
 	"folderLibraries":           true,
 	"itemRestrictions":          true,
-	"kubernetes":                true,
 }
 
 // NoControllerConfigDependencyRule rejects an item property outside the
-// complete allow-list. The rule rejects nothing until someone adds a
-// property to items.Property without adding it to the allow-list: that is
-// deliberate, and it is the gate that forces a decision when a new
-// controller-scoped property appears.
+// complete allow-list. A new field of items.Property is refused until the
+// allow-list names it. That gate forces a decision for each new property.
 type NoControllerConfigDependencyRule struct{}
 
 // ID returns the rule id.
