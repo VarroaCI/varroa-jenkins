@@ -3,12 +3,18 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 )
@@ -67,6 +73,13 @@ func (refuseProvider) Verify(context.Context, string) (*auth.Claims, error) {
 func (refuseProvider) CookieDomain() string              { return "" }
 func (refuseProvider) Discovery() ([]byte, []byte, bool) { return nil, nil, false }
 
+// acceptProvider accepts each token as the same user.
+type acceptProvider struct{ refuseProvider }
+
+func (acceptProvider) Verify(context.Context, string) (*auth.Claims, error) {
+	return &auth.Claims{Subject: "dev-user"}, nil
+}
+
 func TestAPIHandlerRefusesNoProvider(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	for _, telemetryOn := range []bool{false, true} {
@@ -104,6 +117,69 @@ func TestAPIHandlerNeedsCredential(t *testing.T) {
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)))
 		if rec.Code != http.StatusUnauthorized {
 			t.Errorf("telemetry %v: POST /api/v1/mcp = %d, want 401", telemetryOn, rec.Code)
+		}
+	}
+}
+
+func TestAPIHandlerMakesNoSpanForADoor(t *testing.T) {
+	rec := tracetest.NewSpanRecorder()
+	prev := otel.GetTracerProvider()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec)))
+	t.Cleanup(func() { otel.SetTracerProvider(prev) })
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	mux := http.NewServeMux()
+	ok := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
+	mux.HandleFunc(doorPattern, ok)
+	mux.HandleFunc("/healthz", ok)
+	mux.HandleFunc("/api/v1/", ok)
+	h, err := apiHandler(mux, auth.MiddlewareConfig{Provider: acceptProvider{}}, true, logger)
+	if err != nil {
+		t.Fatalf("apiHandler: %v", err)
+	}
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	addr := srv.Listener.Addr().String()
+
+	// get sends the path as raw text, because the Go client cleans a path.
+	get := func(path string) {
+		t.Helper()
+		conn, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		defer conn.Close()
+		fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer x\r\nConnection: close\r\n\r\n", path)
+		if _, err := io.ReadAll(conn); err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+	}
+
+	const token = "probe-token"
+	for _, path := range []string{
+		"/hibernation/" + token + "/tenants/tenant-a/queue/github-webhook/",
+		"/hibernation/" + token + "/clusters/core/ns/tenant-a/catalogsources/src",
+		"//hibernation/" + token + "/x",
+		"/%68ibernation/" + token + "/x",
+		"/hibernation/" + token + "/%2e%2e/%2e%2e/x",
+	} {
+		get(path)
+	}
+	if n := len(rec.Ended()); n != 0 {
+		t.Fatalf("door requests made %d spans, want 0", n)
+	}
+
+	get("/healthz")
+	if n := len(rec.Ended()); n != 1 {
+		t.Fatalf("GET /healthz made %d spans in total, want 1", n)
+	}
+	get("/api/v1/clusters/core/catalogsources/hibernation/src")
+	if n := len(rec.Ended()); n != 2 {
+		t.Fatalf("GET /api/v1 made %d spans in total, want 2", n)
+	}
+	for _, span := range rec.Ended() {
+		if text := fmt.Sprint(span.Name(), span.Attributes()); strings.Contains(text, token) {
+			t.Errorf("span holds the door token: %s", text)
 		}
 	}
 }

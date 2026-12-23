@@ -982,7 +982,7 @@ func main() {
 	mux.Handle("/api/v1/", api.NewRouter(apiDeps))
 	// Hibernation wake surface at the host root (unauthenticated, token-guarded;
 	// AuthMiddleware passes through non-/api/ paths).
-	mux.HandleFunc("/hibernation/", apiServer.HandleHibernationDispatch)
+	mux.HandleFunc(doorPattern, apiServer.HandleHibernationDispatch)
 	// Agent WebSocket door (design D7/D8) at the host root, beside the
 	// hibernation surface above: unauthenticated, token-guarded by the URL
 	// itself.
