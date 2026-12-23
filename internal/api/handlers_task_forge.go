@@ -67,12 +67,7 @@ type forgeSide struct {
 // for each other delivery. The forge can also send a form body, which does not
 // decode here.
 func forgeEvent(forge string, h http.Header, body []byte) (ForgeEvent, bool) {
-	name := h.Get("X-GitHub-Event")
-	if forge == "gitea" {
-		if name = h.Get("X-Gitea-Event"); name == "" {
-			name = h.Get("X-Forgejo-Event")
-		}
-	}
+	name := forgeEventName(forge, h)
 	if name != "pull_request" && name != "issue_comment" && name != "push" {
 		return ForgeEvent{}, false
 	}

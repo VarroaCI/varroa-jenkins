@@ -16,6 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/bus"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 	"github.com/varroaci/varroa-jenkins/internal/forge/forgeapi"
@@ -58,6 +59,7 @@ type rerunHarness struct {
 	transp   *fakeTriggerTransport
 	reader   *rerunReader
 	perm     *rerunPermission
+	events   *recordingActivitySink
 	conn     *bus.Conn
 	subjectG string
 }
@@ -90,17 +92,19 @@ func newRerunHarness(t *testing.T, triggers *v1alpha1.TenantTriggersSpec) *rerun
 	}
 	transp := &fakeTriggerTransport{}
 	perm := &rerunPermission{reply: forgeapi.PermissionReply{Status: forgeapi.Status{OK: true}, Permission: "write"}}
+	events := &recordingActivitySink{}
 	conn := tenantQueueTestBus(t)
 	client := newFakeResourceClient()
 	srv := NewServer(&Dependencies{
-		Brood:           newFakeBrood(client),
-		Store:           store,
-		BusConn:         conn,
-		Logger:          slog.Default(),
-		MiteRegistry:    transp,
-		RecordStore:     reader,
-		ForgePermission: perm,
-		CoreCluster:     "core",
+		Brood:             newFakeBrood(client),
+		Store:             store,
+		BusConn:           conn,
+		Logger:            slog.Default(),
+		MiteRegistry:      transp,
+		RecordStore:       reader,
+		ForgePermission:   perm,
+		ActivityPublisher: events,
+		CoreCluster:       "core",
 	})
 	srv.rerunSpawn = func(work func()) { work() }
 	return &rerunHarness{
@@ -108,6 +112,7 @@ func newRerunHarness(t *testing.T, triggers *v1alpha1.TenantTriggersSpec) *rerun
 		transp:   transp,
 		reader:   reader,
 		perm:     perm,
+		events:   events,
 		conn:     conn,
 		subjectG: bus.WebhookTenantSubject("core", "payments"),
 	}
@@ -124,6 +129,53 @@ func (h *rerunHarness) post(t *testing.T, event string, body []byte) int {
 	rec := httptest.NewRecorder()
 	h.srv.HandleHibernationDispatch(rec, req)
 	return rec.Code
+}
+
+// Header names that each forge puts on a delivery. Forgejo also sends the
+// Gitea names, and both also send the GitHub names.
+var (
+	giteaHeaders   = []string{"X-Gitea-%s", "X-GitHub-%s"}
+	forgejoHeaders = []string{"X-Forgejo-%s", "X-Gitea-%s", "X-GitHub-%s"}
+)
+
+// postGitea sends one Gitea or Forgejo delivery of event to path of the tenant
+// door and returns the status code.
+func (h *rerunHarness) postGitea(t *testing.T, names []string, path, event string, body []byte) int {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/hibernation/tok/tenants/payments/queue/"+path, bytes.NewReader(body))
+	signature := githubSignature("secret", body)
+	for _, name := range names {
+		req.Header.Set(fmt.Sprintf(name, "Event"), event)
+		req.Header.Set(fmt.Sprintf(name, "Delivery"), "f7091e92-8fec-4858-b5c9-5bdf5aa06c26")
+		req.Header.Set(fmt.Sprintf(name, "Signature"), strings.TrimPrefix(signature, "sha256="))
+	}
+	req.Header.Set("X-Hub-Signature-256", signature)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.srv.HandleHibernationDispatch(rec, req)
+	return rec.Code
+}
+
+const giteaPullURL = "https://git.example.org/acme/app/pulls/7"
+
+// giteaCommentBody builds an issue_comment delivery with the fields that Gitea
+// and Forgejo send. They send no author association, and pull_request is null
+// for an issue.
+func giteaCommentBody(t *testing.T, action, text, login string, onPR bool) []byte {
+	t.Helper()
+	issue := map[string]any{"number": 7, "html_url": "https://git.example.org/acme/app/issues/7", "pull_request": nil}
+	if onPR {
+		issue["html_url"] = giteaPullURL
+		issue["pull_request"] = map[string]any{"merged": false, "merged_at": nil, "draft": false, "html_url": giteaPullURL}
+	}
+	return rerunJSON(t, map[string]any{
+		"action":     action,
+		"is_pull":    onPR,
+		"issue":      issue,
+		"comment":    map[string]any{"id": 7, "body": text, "user": map[string]any{"id": 7, "login": login, "username": login}},
+		"repository": map[string]any{"full_name": "acme/app", "html_url": "https://git.example.org/acme/app"},
+		"sender":     map[string]any{"login": login},
+	})
 }
 
 // issueCommentBody builds an issue_comment delivery on pull request 7 of acme/app.
@@ -254,6 +306,179 @@ func TestTenantDoor_IssueCommentRelayErrorRefused(t *testing.T) {
 	h.post(t, "issue_comment", issueCommentBody(t, "created", "/retest", "OWNER", "dave", true))
 	if n := len(h.transp.calls()); n != 0 {
 		t.Fatalf("trigger calls = %d, want 0 on a relay error", n)
+	}
+}
+
+// TestTenantDoor_GiteaCommentTriggersPRJob checks that a writer's comment on
+// Gitea and on Forgejo starts the pull-request job at its present head.
+func TestTenantDoor_GiteaCommentTriggersPRJob(t *testing.T) {
+	for name, names := range map[string][]string{"Gitea": giteaHeaders, "Forgejo": forgejoHeaders} {
+		for _, permission := range []string{"write", "admin"} {
+			h := newRerunHarness(t, retestTriggers)
+			h.reader.prJobs[giteaPullURL] = []string{"payments/app/PR-7"}
+			h.perm.reply.Permission = permission
+			if code := h.postGitea(t, names, "gitea-webhook/post", "issue_comment", giteaCommentBody(t, "created", "/retest\n", "ann.lee", true)); code != http.StatusAccepted {
+				t.Fatalf("%s: status = %d, want 202", name, code)
+			}
+			calls := h.transp.calls()
+			if len(calls) != 1 {
+				t.Fatalf("%s %s: trigger calls = %d, want 1", name, permission, len(calls))
+			}
+			tb := calls[0].cmd.TriggerBuild
+			if tb.JobPath != "payments/app/PR-7" || tb.Actor != "gitea:ann.lee" || tb.Revision != "" ||
+				tb.Cause != "Started by a pull request comment of ann.lee on acme/app#7" {
+				t.Fatalf("%s: trigger = %+v", name, tb)
+			}
+			if want := (forgeapi.PermissionRequest{Tenant: "payments", Repo: "https://git.example.org/acme/app", Login: "ann.lee"}); h.perm.req != want {
+				t.Fatalf("%s: permission request = %+v, want %+v", name, h.perm.req, want)
+			}
+			if len(h.events.events) != 0 {
+				t.Fatalf("%s: events = %+v, want none", name, h.events.events)
+			}
+		}
+	}
+}
+
+// TestTenantDoor_GiteaCommentRefused checks that each answer other than write
+// permission starts no run, and that the tenant can read the cause.
+func TestTenantDoor_GiteaCommentRefused(t *testing.T) {
+	answer := func(permission string) forgeapi.PermissionReply {
+		return forgeapi.PermissionReply{Status: forgeapi.Status{OK: true}, Permission: permission}
+	}
+	refusal := func(code string) forgeapi.PermissionReply {
+		return forgeapi.PermissionReply{Status: forgeapi.Status{Code: code}, Permission: "write"}
+	}
+	for name, tc := range map[string]struct {
+		reply  forgeapi.PermissionReply
+		err    error
+		noJob  bool
+		reason string
+	}{
+		"read":                  {reply: answer("read"), reason: "the commenter's permission is read"},
+		"none":                  {reply: answer("none"), reason: "the commenter's permission is none"},
+		"no answer":             {reply: answer(""), reason: "the commenter's permission is "},
+		"relay down":            {reply: answer("write"), err: errors.New("relay down"), reason: "the permission read failed"},
+		"permission unreadable": {reply: refusal(forgeapi.CodePermissionUnreadable), reason: "the permission read refused: permission_unreadable"},
+		"no credential":         {reply: refusal(forgeapi.CodeNoMatchingCredential), reason: "the permission read refused: no_matching_credential"},
+		"no job":                {reply: answer("write"), noJob: true, reason: "no job of the tenant builds the pull request"},
+	} {
+		h := newRerunHarness(t, retestTriggers)
+		if !tc.noJob {
+			h.reader.prJobs[giteaPullURL] = []string{"payments/app/PR-7"}
+		}
+		h.perm.reply, h.perm.err = tc.reply, tc.err
+		h.postGitea(t, giteaHeaders, "gitea-webhook/post", "issue_comment", giteaCommentBody(t, "created", "/retest", "stan", true))
+		if n := len(h.transp.calls()); n != 0 {
+			t.Errorf("%s: trigger calls = %d, want 0", name, n)
+		}
+		want := activity.Event{
+			Type: "pipeline.comment_refused", Source: "api", Severity: "warning", Actor: "gitea:stan", Cluster: "core",
+			Tenant: "payments", ItemPath: "payments",
+			Message: "tenant payments: the comment of stan on acme/app#7 started no run: " + tc.reason,
+		}
+		if len(h.events.events) != 1 || h.events.events[0] != want {
+			t.Errorf("%s: events = %+v, want %+v", name, h.events.events, want)
+		}
+	}
+}
+
+// TestTenantDoor_GiteaCommentWithoutEffect checks the comments that start no run
+// and that are no refusal. The door asks the forge nothing.
+func TestTenantDoor_GiteaCommentWithoutEffect(t *testing.T) {
+	for name, tc := range map[string]struct {
+		triggers *v1alpha1.TenantTriggersSpec
+		body     []byte
+	}{
+		"no pattern":    {nil, giteaCommentBody(t, "created", "/retest", "alice", true)},
+		"other text":    {retestTriggers, giteaCommentBody(t, "created", "/lgtm", "alice", true)},
+		"edited":        {retestTriggers, giteaCommentBody(t, "edited", "/retest", "alice", true)},
+		"deleted":       {retestTriggers, giteaCommentBody(t, "deleted", "/retest", "alice", true)},
+		"on an issue":   {retestTriggers, giteaCommentBody(t, "created", "/retest", "alice", false)},
+		"no valid body": {retestTriggers, []byte("payload=%7B%7D")},
+	} {
+		h := newRerunHarness(t, tc.triggers)
+		h.reader.prJobs[giteaPullURL] = []string{"payments/app/PR-7"}
+		if code := h.postGitea(t, forgejoHeaders, "gitea-webhook/post", "issue_comment", tc.body); code != http.StatusAccepted {
+			t.Errorf("%s: status = %d, want 202", name, code)
+		}
+		if len(h.transp.calls()) != 0 || h.perm.calls != 0 || len(h.events.events) != 0 {
+			t.Errorf("%s: triggers = %d, permission calls = %d, events = %+v; want none", name, len(h.transp.calls()), h.perm.calls, h.events.events)
+		}
+	}
+}
+
+// TestTenantDoor_GiteaBuffersOtherDeliveries checks that the door consumes only a
+// comment on the Gitea path. A check event of Gitea or Forgejo does not exist, so
+// it starts nothing and takes the usual path. A comment on the generic trigger
+// path still reaches the job that reads it.
+func TestTenantDoor_GiteaBuffersOtherDeliveries(t *testing.T) {
+	h := newRerunHarness(t, retestTriggers)
+	h.reader.prJobs[giteaPullURL] = []string{"payments/app/PR-7"}
+	received := make(chan []byte, 4)
+	sub, err := h.conn.SubscribeData(h.subjectG, func(data []byte) { received <- data })
+	if err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
+	defer func() { _ = sub.Unsubscribe() }()
+
+	comment := giteaCommentBody(t, "created", "/retest", "alice", true)
+	h.postGitea(t, forgejoHeaders, "gitea-webhook/post", "issue_comment", comment)
+	select {
+	case <-received:
+		t.Fatal("a comment was buffered to JetStream")
+	case <-time.After(300 * time.Millisecond):
+	}
+	started := len(h.transp.calls())
+	for _, d := range []struct {
+		path, event string
+		body        []byte
+	}{
+		{"gitea-webhook/post", "push", []byte(`{}`)},
+		{"gitea-webhook/post", "check_run", checkRunBody(t, "rerequested", "payments/app/main#42")},
+		{"generic-webhook-trigger/invoke?token=payments:retest", "issue_comment", comment},
+	} {
+		if code := h.postGitea(t, giteaHeaders, d.path, d.event, d.body); code != http.StatusAccepted {
+			t.Fatalf("%s on %s: status = %d, want 202", d.event, d.path, code)
+		}
+		select {
+		case <-received:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s on %s was not buffered", d.event, d.path)
+		}
+	}
+	if n := len(h.transp.calls()); started != 1 || n != 1 {
+		t.Fatalf("trigger calls = %d after the comment and %d at the end, want 1 and 1", started, n)
+	}
+}
+
+// TestTenantDoor_CommentRefusalEventsAreBounded checks that a series of refused
+// comments gives one event for each cause.
+func TestTenantDoor_CommentRefusalEventsAreBounded(t *testing.T) {
+	h := newRerunHarness(t, retestTriggers)
+	h.perm.reply.Permission = "read"
+	for range 3 {
+		h.postGitea(t, giteaHeaders, "gitea-webhook/post", "issue_comment", giteaCommentBody(t, "created", "/retest", "stan", true))
+		h.post(t, "issue_comment", issueCommentBody(t, "created", "/retest", "NONE", "mallory", true))
+	}
+	if len(h.events.events) != 2 || h.events.events[0].Actor != "gitea:stan" || h.events.events[1].Actor != "github:mallory" {
+		t.Fatalf("events = %+v, want one for each cause", h.events.events)
+	}
+
+	var c commentRefusals
+	now := time.Now()
+	for _, step := range []struct {
+		tenant string
+		after  time.Duration
+		want   bool
+	}{
+		{"payments", 0, true},
+		{"payments", commentRefusedWindow - time.Second, false},
+		{"billing", commentRefusedWindow - time.Second, true},
+		{"payments", commentRefusedWindow, true},
+	} {
+		if got := c.allow(step.tenant, "a reason", now.Add(step.after)); got != step.want {
+			t.Errorf("allow(%s) after %s = %v, want %v", step.tenant, step.after, got, step.want)
+		}
 	}
 }
 

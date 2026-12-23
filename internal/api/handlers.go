@@ -69,6 +69,9 @@ type Server struct {
 	// goroutine. A test substitutes a function that runs the work inline.
 	rerunSpawn func(func())
 
+	// commentRefusals bounds the activity events of refused comments.
+	commentRefusals commentRefusals
+
 	// podLogRetry is the wait before the controller log stream reads a container log again.
 	// Zero means podLogRetryDefault. A test sets a short wait.
 	podLogRetry time.Duration

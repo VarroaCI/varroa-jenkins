@@ -39,7 +39,7 @@ the check of the build go to that commit. See
 [The commit that a re-run builds](webhooks.md#the-commit-that-a-re-run-builds).
 A re-run keeps the fork trust decision of the branch source. **Re-run all checks** starts the jobs
 that [The jobs that a suite re-run starts](webhooks.md#the-jobs-that-a-suite-re-run-starts) lists.
-The tenant rules are in [Re-run from GitHub](webhooks.md#re-run-from-github).
+The tenant rules are in [Re-run from a forge](webhooks.md#re-run-from-a-forge).
 
 A re-run builds even when an earlier run of the same revision is still live. The rule in
 [A duplicate run](build-records.md#a-duplicate-run) does not mark a re-run.

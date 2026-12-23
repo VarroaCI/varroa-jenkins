@@ -27,8 +27,7 @@ const (
 	VerbBundleCheck = "bundlecheck"
 )
 
-// SourceAgentTask is the Source of an issue request and of a permission request
-// that an agent task makes.
+// SourceAgentTask is the Source of an issue request that an agent task makes.
 const SourceAgentTask = "agent_task"
 
 // Limits of one review request, in bytes and in comments.
@@ -159,9 +158,6 @@ type PermissionRequest struct {
 	Tenant string `json:"tenant"`
 	Repo   string `json:"repo"`
 	Login  string `json:"login"`
-	// Source is SourceAgentTask for a start of an agent task. It is empty for a
-	// comment re-run of a pipeline, which gets the narrower read.
-	Source string `json:"source,omitempty"`
 }
 
 // PermissionReply reports the repository permission of the user. It is one of
@@ -169,6 +165,20 @@ type PermissionRequest struct {
 type PermissionReply struct {
 	Status
 	Permission string `json:"permission,omitempty"`
+}
+
+// CanWrite reports whether the user may write to the repository. It is the one
+// rule for a comment that starts a pipeline run or an agent task. A reply with
+// OK false never grants.
+func (r PermissionReply) CanWrite() bool {
+	if !r.OK {
+		return false
+	}
+	switch r.Permission {
+	case "write", "maintain", "admin":
+		return true
+	}
+	return false
 }
 
 // PullInfoRequest asks for the commits and the branches of one pull request.

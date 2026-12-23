@@ -111,7 +111,7 @@ func TestMaintainerCommentStartsARun(t *testing.T) {
 			snap.Inputs["head_sha"] != "head-now" || snap.Inputs["fork"] != true || snap.Inputs["comment"] != "/varroa review" {
 			t.Errorf("%s: snapshot = %+v %+v, %v", permission, snap.Forge, snap.Inputs, err)
 		}
-		if a := forge.asked; len(a) != 1 || a[0] != (forgeapi.PermissionRequest{Tenant: "tenant-a", Repo: forgeRepo, Login: "ada", Source: forgeapi.SourceAgentTask}) {
+		if a := forge.asked; len(a) != 1 || a[0] != (forgeapi.PermissionRequest{Tenant: "tenant-a", Repo: forgeRepo, Login: "ada"}) {
 			t.Errorf("permission requests = %+v", a)
 		}
 		if p := forge.pulls; len(p) != 1 || p[0] != (forgeapi.PullInfoRequest{Tenant: "tenant-a", Repo: forgeRepo, Number: 7}) || strings.Join(forge.clusters, ",") != "core,core" {

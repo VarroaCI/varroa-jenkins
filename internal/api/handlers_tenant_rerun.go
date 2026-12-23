@@ -5,14 +5,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/forge/forgeapi"
 	mitev1 "github.com/varroaci/varroa-jenkins/internal/mite/proto/mitev1"
 )
@@ -26,8 +29,41 @@ const maxDoorRunsPerEvent = 8
 // runs after the door answers 202, so it has its own clock.
 const rerunWorkTimeout = 60 * time.Second
 
-// ghIssueComment is the subset of a GitHub issue_comment delivery that a
-// re-run reads.
+// commentRefused is the activity event of a comment that matched the pattern
+// of the tenant and started no run.
+const commentRefused = "pipeline.comment_refused"
+
+// commentRefusedWindow is the time in which one BFF replica publishes at most
+// one commentRefused event for a tenant and a reason. Each person who can
+// comment on a pull request can cause a refusal, so the bound keeps the audit
+// history of the tenant.
+const commentRefusedWindow = 10 * time.Minute
+
+// commentRefusals holds the time of the last commentRefused event of each
+// tenant and reason. The reasons are a fixed set, so the map stays small.
+type commentRefusals struct {
+	mu   sync.Mutex
+	last map[[2]string]time.Time
+}
+
+// allow reports whether the event of tenant and reason may be published now.
+func (c *commentRefusals) allow(tenant, reason string, now time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	key := [2]string{tenant, reason}
+	if at, ok := c.last[key]; ok && now.Sub(at) < commentRefusedWindow {
+		return false
+	}
+	if c.last == nil {
+		c.last = map[[2]string]time.Time{}
+	}
+	c.last[key] = now
+	return true
+}
+
+// ghIssueComment is the subset of an issue_comment delivery that a re-run
+// reads. GitHub, Gitea, and Forgejo share it. Only GitHub sends
+// author_association.
 type ghIssueComment struct {
 	Action  string `json:"action"`
 	Comment struct {
@@ -80,14 +116,33 @@ type ghCheckSuite struct {
 	} `json:"sender"`
 }
 
-// isRerunEvent reports whether the door consumes the GitHub event itself.
-// The door never buffers or replays these events to Jenkins.
-func isRerunEvent(event string) bool {
-	switch event {
-	case "issue_comment", "check_run", "check_suite":
-		return true
+// forgeEventName reads the event name of a delivery of forge. Gitea and
+// Forgejo also send X-GitHub-Event, so the name comes from their own header.
+func forgeEventName(forge string, h http.Header) string {
+	switch forge {
+	case "github":
+		return h.Get("X-GitHub-Event")
+	case "gitea":
+		if name := h.Get("X-Gitea-Event"); name != "" {
+			return name
+		}
+		return h.Get("X-Forgejo-Event")
 	}
-	return false
+	return ""
+}
+
+// rerunEvent names the event of a delivery that the door consumes itself. The
+// door never buffers or replays such an event to Jenkins. Gitea and Forgejo
+// have no check that a person can run again, so only a comment counts there.
+func rerunEvent(forge, path string, h http.Header) (string, bool) {
+	event := forgeEventName(forge, h)
+	switch {
+	case forge == "github" && strings.HasPrefix(path, "github-webhook/"):
+		return event, event == "issue_comment" || event == "check_run" || event == "check_suite"
+	case forge == "gitea" && strings.HasPrefix(path, "gitea-webhook/"):
+		return event, event == "issue_comment"
+	}
+	return "", false
 }
 
 // tenantTriggers reads the re-run settings of a pipelines spec. A spec with
@@ -204,12 +259,12 @@ func (s *Server) triggerDoorRun(ctx context.Context, ref TenantRef, jobPath, rev
 // acceptRerunEvent starts the work of one re-run event in the background.
 // The caller answers 202 at once. The work reads the tenant as it stood
 // when the door accepted the event.
-func (s *Server) acceptRerunEvent(tm *v1alpha1.Tenant, tenant, event, deliveryID string, body []byte) {
+func (s *Server) acceptRerunEvent(tm *v1alpha1.Tenant, tenant, forge, event, deliveryID string, body []byte) {
 	snapshot := tm.DeepCopy()
 	work := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), rerunWorkTimeout)
 		defer cancel()
-		s.handleRerunEvent(ctx, snapshot, tenant, event, deliveryID, body)
+		s.handleRerunEvent(ctx, snapshot, tenant, forge, event, deliveryID, body)
 	}
 	if s.rerunSpawn != nil {
 		s.rerunSpawn(work)
@@ -221,7 +276,7 @@ func (s *Server) acceptRerunEvent(tm *v1alpha1.Tenant, tenant, event, deliveryID
 // handleRerunEvent applies the trigger rules to one re-run event. Every
 // refusal is logged at Info with the tenant, the event, and the delivery id.
 // The payload is never logged.
-func (s *Server) handleRerunEvent(ctx context.Context, tm *v1alpha1.Tenant, tenant, event, deliveryID string, body []byte) {
+func (s *Server) handleRerunEvent(ctx context.Context, tm *v1alpha1.Tenant, tenant, forge, event, deliveryID string, body []byte) {
 	pattern, checksRerun := tenantTriggers(tm.Spec.Pipelines)
 	local := ""
 	if s.deps.Brood != nil {
@@ -234,7 +289,7 @@ func (s *Server) handleRerunEvent(ctx context.Context, tm *v1alpha1.Tenant, tena
 	}
 	switch event {
 	case "issue_comment":
-		s.rerunIssueComment(ctx, ref, tenant, pattern, deliveryID, body)
+		s.rerunIssueComment(ctx, ref, tenant, forge, pattern, deliveryID, body)
 	case "check_run":
 		if !checksRerun {
 			s.refuseRerun(tenant, event, deliveryID, "check re-runs are off")
@@ -251,56 +306,75 @@ func (s *Server) handleRerunEvent(ctx context.Context, tm *v1alpha1.Tenant, tena
 }
 
 // rerunIssueComment starts the pull-request job of a writer's new comment
-// that matches the tenant's pattern. The association test is a pre-filter.
-// The forge permission read decides, and any failure refuses.
-func (s *Server) rerunIssueComment(ctx context.Context, ref TenantRef, tenant string, pattern *regexp.Regexp, deliveryID string, body []byte) {
+// that matches the tenant's pattern. The association test is a pre-filter for
+// GitHub, because Gitea and Forgejo send no association. The forge permission
+// read decides, and any failure refuses. The refusal of a comment that matches
+// the pattern also becomes an activity event of the tenant.
+func (s *Server) rerunIssueComment(ctx context.Context, ref TenantRef, tenant, forge string, pattern *regexp.Regexp, deliveryID string, body []byte) {
 	const event = "issue_comment"
 	var p ghIssueComment
 	if err := json.Unmarshal(body, &p); err != nil {
 		s.refuseRerun(tenant, event, deliveryID, "payload does not decode")
 		return
 	}
-	if p.Action != "created" || p.Issue.PullRequest == nil || p.Issue.PullRequest.HTMLURL == "" {
+	if p.Action != "created" || p.Issue.PullRequest == nil {
 		return
 	}
 	if pattern == nil || !pattern.MatchString(strings.TrimSpace(p.Comment.Body)) {
 		return
 	}
-	switch p.Comment.AuthorAssociation {
-	case "OWNER", "MEMBER", "COLLABORATOR":
-	default:
-		s.refuseRerun(tenant, event, deliveryID, "the commenter is not an owner, member, or collaborator")
-		return
+	login := p.Comment.User.Login
+	actor := forge + ":" + login
+	refuse := func(reason string) {
+		s.refuseRerun(tenant, event, deliveryID, reason)
+		if !s.commentRefusals.allow(tenant, reason, time.Now()) {
+			return
+		}
+		s.notifyActivity(tenantTag(ref, ref.Folder).Apply(activity.Event{
+			Type: commentRefused, Source: "api", Severity: "warning", Actor: actor, Cluster: ref.Cluster,
+			Message: fmt.Sprintf("tenant %s: the comment of %s on %s#%d started no run: %s", tenant, login, p.Repository.FullName, p.Issue.Number, reason),
+		}))
+	}
+	if forge == "github" {
+		switch p.Comment.AuthorAssociation {
+		case "OWNER", "MEMBER", "COLLABORATOR":
+		default:
+			refuse("the commenter is not an owner, member, or collaborator")
+			return
+		}
 	}
 	if s.deps.ForgePermission == nil || s.deps.RecordStore == nil {
-		s.refuseRerun(tenant, event, deliveryID, "the forge permission check is not configured")
+		refuse("the forge permission check is not configured")
 		return
 	}
-	login := p.Comment.User.Login
 	reply, err := s.deps.ForgePermission.Permission(ctx, ref.Cluster, forgeapi.PermissionRequest{
 		Tenant: tenant,
 		Repo:   p.Repository.HTMLURL,
 		Login:  login,
 	})
 	if err != nil {
-		s.refuseRerun(tenant, event, deliveryID, "the permission read failed")
+		refuse("the permission read failed")
 		return
 	}
 	if !reply.OK {
-		s.refuseRerun(tenant, event, deliveryID, "the permission read refused: "+reply.Code)
+		refuse("the permission read refused: " + reply.Code)
 		return
 	}
-	if reply.Permission != "admin" && reply.Permission != "write" {
-		s.refuseRerun(tenant, event, deliveryID, "the commenter's permission is "+reply.Permission)
+	if !reply.CanWrite() {
+		refuse("the commenter's permission is " + reply.Permission)
 		return
 	}
 	jobs, err := s.deps.RecordStore.ChangeRequestJobs(ctx, ref.Cluster, tenant, p.Issue.PullRequest.HTMLURL)
 	if err != nil {
-		s.refuseRerun(tenant, event, deliveryID, "the job lookup failed")
+		refuse("the job lookup failed")
+		return
+	}
+	if len(jobs) == 0 {
+		refuse("no job of the tenant builds the pull request")
 		return
 	}
 	cause := fmt.Sprintf("Started by a pull request comment of %s on %s#%d", login, p.Repository.FullName, p.Issue.Number)
-	s.startDoorRuns(ctx, ref, tenant, event, deliveryID, jobs, "", "github:"+login, cause)
+	s.startDoorRuns(ctx, ref, tenant, event, deliveryID, jobs, "", actor, cause)
 }
 
 // rerunCheckRun starts the job of a check re-run request. The job comes from

@@ -431,6 +431,7 @@ export const ACTIVITY_TYPE_MAP: Record<string, { icon: string; style: string }> 
   "pipeline.run_input_aborted": { icon: "⊘", style: "softWarn" },
   "pipeline.run_cancel_requested": { icon: "⊘", style: "softWarn" },
   "pipeline.branch_scan_requested": { icon: "⌕", style: "softInfo" },
+  "pipeline.comment_refused": { icon: "⊘", style: "softWarn" },
   "pipeline.failure_dismissed": { icon: "⊘", style: "softMuted" },
   "pipeline.failure_restored": { icon: "↺", style: "softInfo" },
   "pipeline.note_dismissed": { icon: "⊘", style: "softMuted" },
