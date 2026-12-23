@@ -229,6 +229,37 @@ A task with a `webhook` trigger has its own path on the
 [tenant door](../operations/webhooks.md#start-an-agent-task). The input `body`
 holds the JSON value or the text of the request.
 
+### From a forge event
+
+A `forge` trigger starts a run for an event of one repository on GitHub, Gitea, or
+Forgejo. Point the webhook of the repository to the
+[tenant door](../operations/webhooks.md#start-an-agent-task-from-a-forge-event). The delivery also
+starts the Jenkins jobs, as before.
+
+| Event | Start |
+|---|---|
+| `pull_request.opened`, `pull_request.synchronize`, `pull_request.reopened` | At the event. The run does not wait for a build. |
+| `issue_comment.created` | A comment on a pull request whose first line is `/varroa <task name>`. |
+| `push` | A push of a branch or a tag. A deleted one starts no run. |
+
+The inputs are `forge`, `repository`, `event`, `number`, `head_sha`, `head_ref`,
+`base_sha`, `base_ref`, `sender`, `fork`, `comment` (at most 4 KiB), and `delivery`.
+When `spec.workspace` is the repository of the pull request, the run starts at the
+head commit of the pull request.
+
+- A comment starts a run only when its author has write permission on the
+  repository. Varroa then reads the pull request, so the run gets the head commit
+  of that moment. A comment on a closed pull request also starts a run.
+- A pull request from a fork starts no run by itself. Read its changes, and then
+  comment `/varroa <task name>`. The run gets only the `reach` credentials whose
+  entry sets `allowForks`, and no [granted](#grant-unattended-writes) write tool.
+- A push to a `varroa/` branch starts no run. A pull request event of such a branch
+  starts no task that declares `outputs.pullRequest`. A task thus does not start itself.
+
+On Gitea and Forgejo, only a credential with administration of the repository can
+read the permission of another user. For a start by comment, the Tenant needs such
+a credential. Without it, Varroa skips each start by comment with `not_permitted`.
+
 ### From a platform event
 
 A `platform` trigger names one or more of these events: `run.failed`,
@@ -250,6 +281,8 @@ gives the cause.
 | `kill_switch` | The [kill switch](assistant.md#budgets-and-the-kill-switch) of the assistant is on. |
 | `runs_day` | The task has `runsPerDay` runs in this UTC day. A skipped run does not count. |
 | `sandbox_unavailable` | No sandbox can start for the Tenant. |
+| `fork` | The event is of a pull request from a fork. |
+| `not_permitted` | The author of the comment has no write permission on the repository, or no credential of the Tenant can read that permission. |
 | `concurrency` | The task has `concurrency` running runs, and the policy is `Skip`. |
 
 With the policy `Replace`, the new run cancels the oldest running run. A run that
@@ -302,7 +335,7 @@ gateway adds a session token to each call. The program in the image adds none.
 | Read tools | `spec.dataSharing` shows the data. At `none`, the run gets no read tool. |
 | `read_repo_file` | The task has a `workspace`. The tool reads that repository at the commit of the run. |
 | `post_note`, `open_issue`, `send_webhook`, `post_review` | `spec.outputs` declares the output. |
-| `run_pipeline`, `restart_run`, `scan_multibranch` | An administrator [granted](#grant-unattended-writes) the tool. |
+| `run_pipeline`, `restart_run`, `scan_multibranch` | An administrator [granted](#grant-unattended-writes) the tool, and the run is not for a fork. |
 
 Each other tool is absent from the list, and a call of it answers an error. No
 approval changes that. A probe run gets the read tools only.
@@ -310,6 +343,31 @@ approval changes that. A probe run gets the read tools only.
 The run keeps the rules of its start. A later edit of the task does not change
 them. The session token stops with the run. It also stops when the task or its
 `Tenant` object is deleted or replaced, or when the task is not accepted.
+
+### Outputs
+
+`spec.outputs` of the task decides. The settings of a Tenant agent have no effect.
+
+| Output | Tool | Result |
+|---|---|---|
+| `notes` | `post_note` | One note on a run or a job of the Tenant. |
+| `issues` | `open_issue` | An issue in `outputs.issues.repo`, with each label of `outputs.issues.labels`. |
+| `webhook` | `send_webhook` | One signed message to the [completion webhook](../operations/notifications.md) of the Tenant, with the event `agent_task.message`. |
+| `review` | `post_review` | One comment review on the pull request that started the run. |
+
+`post_review` takes `body` (at most 16 KiB) and `comments` (at most 30). Each
+comment has `path`, `line`, and `body` (at most 4 KiB). The task cannot select
+the pull request. The review never approves and never requests changes. When the
+forge refuses a line comment, the review holds the comments as text. A run posts
+one review. After `operator_timeout` or `outcome_unknown`, the review can exist, and the run cannot post again.
+
+A run can open 10 issues, send 50 webhook messages, and write one note. A call above
+the limit of `open_issue` or `send_webhook` answers `output_limit` and sends
+nothing. A repeated `post_note` returns the first note. A failed call counts only
+when its result is not known.
+
+Each output adds an event to the activity feed: `agent_task.note_posted`,
+`agent_task.issue_opened`, `agent_task.webhook_sent`, or `agent_task.review_posted`.
 
 ## Cancel a run
 

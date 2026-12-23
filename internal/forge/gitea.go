@@ -217,6 +217,42 @@ func (g *giteaClient) OpenPullRequest(ctx context.Context, r Repo, base, head, t
 	return PullRequest{URL: out.HTMLURL, Number: out.Number}, nil
 }
 
+// PullRequest reads the commits and the branches of one pull request.
+func (g *giteaClient) PullRequest(ctx context.Context, r Repo, number int) (PullInfo, error) {
+	return g.pullRequest(ctx, r, number)
+}
+
+// CreateReview posts one comment review. Gitea names the line of the new file
+// version new_position.
+func (g *giteaClient) CreateReview(ctx context.Context, r Repo, number int, commit, body string, comments []ReviewComment) (string, error) {
+	lines := make([]map[string]any, 0, len(comments))
+	for _, c := range comments {
+		lines = append(lines, map[string]any{"path": c.Path, "new_position": c.Line, "body": c.Body})
+	}
+	return g.createReview(ctx, r, number, commit, body, lines)
+}
+
+// CollaboratorPermission returns the repository permission of login. A user
+// that the forge does not know answers none. Gitea answers owner for the owner
+// of the repository, and that value is reported as admin. The route needs a
+// credential with administration access to the repository, else it answers 403.
+func (g *giteaClient) CollaboratorPermission(ctx context.Context, r Repo, login string) (string, error) {
+	var out struct {
+		Permission string `json:"permission"`
+	}
+	err := g.getJSON(ctx, repoPath(r)+"/collaborators/"+url.PathEscape(login)+"/permission", nil, &out)
+	if errors.Is(err, ErrNotFound) {
+		return "none", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if out.Permission == "owner" {
+		return "admin", nil
+	}
+	return out.Permission, nil
+}
+
 // DeleteBranch deletes a branch.
 func (g *giteaClient) DeleteBranch(ctx context.Context, r Repo, branch string) error {
 	return g.sendJSON(ctx, http.MethodDelete, repoPath(r)+"/branches/"+escapePath(branch), nil, nil)

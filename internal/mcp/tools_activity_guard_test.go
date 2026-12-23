@@ -152,6 +152,7 @@ func (g *guardTransport) SendImperative(_ context.Context, _, _ string, _ *mitev
 // byte-identical events.
 var sourceOverride = map[string]string{
 	"promote_version_candidate": "operator",
+	"post_review":               "tenant_agent", // the caller is a run, an agent principal
 }
 
 func expectedSourceFor(name string) string {
@@ -395,6 +396,10 @@ func (guardForge) Issue(context.Context, string, forgeapi.IssueRequest) (forgeap
 	return forgeapi.IssueReply{Status: forgeapi.Status{OK: true}, Number: 7, URL: "https://git.example.org/x/y/issues/7"}, nil
 }
 
+func (guardForge) Review(context.Context, string, forgeapi.ReviewRequest) (forgeapi.ReviewReply, error) {
+	return forgeapi.ReviewReply{Status: forgeapi.Status{OK: true}, URL: "https://git.example.org/x/y/pulls/7#review"}, nil
+}
+
 func (guardForge) Check(context.Context, string, forgeapi.CheckRequest) (forgeapi.CheckReply, error) {
 	return forgeapi.CheckReply{Status: forgeapi.Status{OK: true}, Forge: "gitea", BaseBranch: "main", CredentialID: "forge-cred"}, nil
 }
@@ -575,6 +580,8 @@ func guardArgsFor(name string) map[string]interface{} {
 		"update_agent_task": {"tenant": "proposal-team", "task": "review", "spec": agentTaskSpecArg()},
 		"delete_agent_task": {"tenant": "proposal-team", "task": "review"},
 		"run_agent_task":    {"tenant": "proposal-team", "task": "review"},
+		// The caller of this tool is a run (see TestEveryMutatingToolEmitsActivity).
+		"post_review": {"body": "one finding"},
 		"cancel_agent_task_run": {
 			"tenant": "proposal-team", "task": "review", "run": guardTaskRun.String(),
 		},
@@ -600,6 +607,9 @@ func TestEveryMutatingToolEmitsActivity(t *testing.T) {
 			sink := &recordingSink{}
 			deps := guardEmitDeps(t, sink)
 			handler := NewHandler(deps)
+			if name == "post_review" {
+				handler = taskRunHandler(t, deps, reviewSnapshot())
+			}
 
 			resp := mcpRequest(t, handler, "tools/call", map[string]interface{}{
 				"name":      name,

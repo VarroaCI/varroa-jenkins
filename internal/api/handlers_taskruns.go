@@ -163,7 +163,8 @@ func taskFileOf(snap snapshot.Snapshot, canaryHost string) TaskFile {
 		out.Inputs = map[string]any{}
 	}
 	if snap.Workspace != nil {
-		out.Workspace = &TaskFileWorkspace{Repository: snap.Workspace.Repository}
+		_, fetchRef, _ := snap.PullRequestHead()
+		out.Workspace = &TaskFileWorkspace{Repository: snap.Workspace.Repository, FetchRef: fetchRef}
 	}
 	for _, reach := range snap.Reach {
 		if reach.Env != "" && !slices.Contains(out.ReachEnv, reach.Env) {

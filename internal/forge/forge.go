@@ -71,10 +71,34 @@ var (
 	ErrConflict    = errors.New("forge: conflict")
 	ErrUnsupported = errors.New("forge: unsupported forge")
 	ErrRedirect    = errors.New("forge: redirect refused")
+	// ErrNotSent reports a request that never left this process, such as a
+	// failed connect or a refused address. The forge did nothing for it.
+	ErrNotSent = errors.New("forge: request not sent")
 	// ErrListingTruncated reports a directory whose listing reached the
 	// forge's entry cap. The entries past the cap are not readable here.
 	ErrListingTruncated = errors.New("forge: directory listing is truncated")
 )
+
+// OutcomeUnknown reports whether the forge can have done the write that failed
+// with err. It is false only for a sure refusal: an error before the request was
+// sent, a redirect, or a 4xx answer. A 5xx answer, a timeout, a lost connection,
+// and an answer that does not decode are unknown.
+func OutcomeUnknown(err error) bool {
+	for _, sure := range []error{ErrNotSent, ErrNotFound, ErrAuth, ErrForbidden, ErrConflict, ErrRedirect, ErrNoSuchLabel} {
+		if errors.Is(err, sure) {
+			return false
+		}
+	}
+	var rl *RateLimitError
+	if errors.As(err, &rl) {
+		return false
+	}
+	var se *StatusError
+	if errors.As(err, &se) {
+		return se.Status >= http.StatusInternalServerError
+	}
+	return err != nil
+}
 
 // Client reads and writes one forge. Each method takes the repository and
 // returns an error that never carries a response body or a credential.
@@ -112,6 +136,92 @@ type Client interface {
 // triage, write, maintain, or admin.
 type PermissionReader interface {
 	CollaboratorPermission(ctx context.Context, r Repo, login string) (string, error)
+}
+
+// PullInfo holds the commits and the branches of one pull request. Fork is
+// true when the head commit does not come from a branch of the base repository.
+type PullInfo struct {
+	HeadSHA string
+	HeadRef string
+	BaseSHA string
+	BaseRef string
+	Fork    bool
+}
+
+// PullReader is implemented by a client that reads one pull request.
+type PullReader interface {
+	PullRequest(ctx context.Context, r Repo, number int) (PullInfo, error)
+}
+
+// ReviewComment is one line comment of a review. Line is a line of the new
+// version of the file.
+type ReviewComment struct {
+	Path string
+	Line int
+	Body string
+}
+
+// ReviewWriter is implemented by a client that posts a comment review on a
+// pull request. The review never approves and never requests a change. A line
+// that is not in the diff answers ErrConflict on a forge that checks it.
+type ReviewWriter interface {
+	CreateReview(ctx context.Context, r Repo, number int, commit, body string, comments []ReviewComment) (url string, err error)
+}
+
+// agitRefPrefix starts the head ref that Gitea and Forgejo report for a pull
+// request with no head branch. A person with read access can open such a pull
+// request (the AGit flow), and its head repository is the base repository.
+const agitRefPrefix = "refs/pull/"
+
+// pullBody is the part of a pull request answer that both forge kinds share.
+type pullBody struct {
+	Head pullSide `json:"head"`
+	Base pullSide `json:"base"`
+}
+
+type pullSide struct {
+	Ref  string `json:"ref"`
+	SHA  string `json:"sha"`
+	Repo *struct {
+		FullName string `json:"full_name"`
+	} `json:"repo"`
+}
+
+// info maps the answer. A head with no repository is a deleted fork.
+func (p pullBody) info() PullInfo {
+	same := p.Head.Repo != nil && p.Base.Repo != nil && p.Base.Repo.FullName != "" &&
+		strings.EqualFold(p.Head.Repo.FullName, p.Base.Repo.FullName) &&
+		!strings.HasPrefix(p.Head.Ref, agitRefPrefix)
+	return PullInfo{
+		HeadSHA: p.Head.SHA, HeadRef: p.Head.Ref,
+		BaseSHA: p.Base.SHA, BaseRef: p.Base.Ref,
+		Fork: !same,
+	}
+}
+
+// pullRequest reads one pull request. Both forge kinds serve the same route.
+func (c *httpClient) pullRequest(ctx context.Context, r Repo, number int) (PullInfo, error) {
+	var out pullBody
+	if err := c.getJSON(ctx, repoPath(r)+"/pulls/"+strconv.Itoa(number), nil, &out); err != nil {
+		return PullInfo{}, err
+	}
+	return out.info(), nil
+}
+
+// createReview posts one comment review. comments holds the line comments in
+// the shape of the forge kind.
+func (c *httpClient) createReview(ctx context.Context, r Repo, number int, commit, body string, comments []map[string]any) (string, error) {
+	in := map[string]any{"commit_id": commit, "body": body, "event": "COMMENT"}
+	if len(comments) > 0 {
+		in["comments"] = comments
+	}
+	var out struct {
+		HTMLURL string `json:"html_url"`
+	}
+	if err := c.sendJSON(ctx, http.MethodPost, repoPath(r)+"/pulls/"+strconv.Itoa(number)+"/reviews", in, &out); err != nil {
+		return "", err
+	}
+	return out.HTMLURL, nil
 }
 
 // OwnerScope is implemented by a client whose forge can say whether the

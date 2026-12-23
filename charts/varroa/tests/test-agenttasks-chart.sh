@@ -211,6 +211,15 @@ equals "only the agent runner publishes the sandbox verbs" "$(natsUsers "${ENABL
   "$(printf 'agentrunner operator.*.sandbox.%s\n' status start get stop)"
 equals "no sandbox grant with the feature off" "$(natsUsers "${RUNNER[@]}")" ""
 
+# forgeUsers prints the users that may use a forge verb of the agent tasks by name.
+forgeUsers() {
+  helm template "$ROOT" "${COMMON[@]}" "$@" -s templates/nats-auth-config.yaml |
+    awk -F'"' '/^ *user: "/ { user=$2 } /"operator\.\*\.forge\.(permission|pullinfo|review)"/ { print user, $2 }'
+}
+equals "only the agent runner reads the permission and the pull request" "$(forgeUsers "${ENABLED[@]}")" \
+  "$(printf 'agentrunner operator.*.forge.%s\n' permission pullinfo)"
+equals "no such forge grant with the feature off" "$(forgeUsers "${RUNNER[@]}")" ""
+
 echo ""
 echo "=== token endpoint ==="
 # tokenUsers prints the users and the lists that hold the token subject.

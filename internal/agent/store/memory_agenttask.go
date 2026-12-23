@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -128,6 +129,35 @@ func (m *Memory) MarkOnce(_ context.Context, id uuid.UUID, key string, events ..
 	s.Context[agent.CtxReport] = report
 	m.appendLocked(id, evs, m.now())
 	return true, nil
+}
+
+// TakeOutputSlot takes one slot of a limited output of a running run.
+func (m *Memory) TakeOutputSlot(_ context.Context, id uuid.UUID, output string, limit int64) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, err := m.runningTaskLocked(id)
+	if err != nil {
+		return false, err
+	}
+	report, ok := changeSlot(s.Context[agent.CtxReport], output, 1, limit)
+	if ok {
+		s.Context[agent.CtxReport] = jsonNumbers(report)
+	}
+	return ok, nil
+}
+
+// ReturnOutputSlot gives back one slot of a limited output.
+func (m *Memory) ReturnOutputSlot(_ context.Context, id uuid.UUID, output string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, err := m.taskLocked(id)
+	if err != nil {
+		return err
+	}
+	if report, ok := changeSlot(s.Context[agent.CtxReport], output, -1, math.MaxInt64); ok {
+		s.Context[agent.CtxReport] = jsonNumbers(report)
+	}
+	return nil
 }
 
 // WaitingTaskRuns returns the runs that wait for an approval, oldest first.

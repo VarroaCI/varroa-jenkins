@@ -115,7 +115,7 @@ Each request carries four headers:
 | `X-Varroa-Signature` | `v1=` followed by a hex HMAC-SHA256 digest. |
 | `X-Varroa-Timestamp` | The Unix time, in seconds, when the request was signed. |
 | `X-Varroa-Delivery` | The same value as `delivery_id`. |
-| `X-Varroa-Event` | `run.completed`. |
+| `X-Varroa-Event` | `run.completed`, `tenant_agent.message` for a message of a [Tenant agent](../agents/tenant-agents.md#outputs), or `agent_task.message` for a message of an [agent task](../agents/agent-tasks.md#outputs). |
 
 The signed input is the timestamp, a period, and the exact request body:
 

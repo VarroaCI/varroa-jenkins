@@ -54,9 +54,12 @@ type Cache interface {
 // Facts holds what the caller read before the lock.
 type Facts struct {
 	// Skip, when set, is the reason that the caller found to skip the run.
-	Skip  agent.SkipReason
-	Forge *snapshot.ForgeContext
-	Fork  bool
+	Skip agent.SkipReason
+	// Detail is a code that says more than Skip. The done event of the skipped run
+	// holds it as its stop value.
+	Detail string
+	Forge  *snapshot.ForgeContext
+	Fork   bool
 	// Debounce, when set, drops the request when a run of the same trigger index
 	// and the same InputItemKey started in this time.
 	Debounce time.Duration
@@ -190,7 +193,11 @@ func (c *Creator) decide(ctx context.Context, tx pgx.Tx, r startreq.StartRequest
 		return s, nil, true, replaced, nil
 	}
 	s.State, s.SkipReason = agent.StateSkipped, skip
-	done, err := agent.NewEvent(agent.EventDone, agent.DonePayload{State: agent.StateSkipped})
+	stop := ""
+	if skip == f.Skip {
+		stop = f.Detail
+	}
+	done, err := agent.NewEvent(agent.EventDone, agent.DonePayload{State: agent.StateSkipped, Stop: stop})
 	if err != nil {
 		return fail(err)
 	}

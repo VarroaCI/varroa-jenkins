@@ -846,6 +846,7 @@ func main() {
 		}
 	}
 	forgeAnswerer := forgeops.New(clientsetClient, clientsetClient, forge.NewHTTPClient(), logger.With("component", "forgeops"))
+	forgeAnswerer.AgentTasks = *agentTasks
 	reconciler.SetRepoGoneProber(forgeAnswerer)
 	if err := mgr.Add(&operatorCommandRunner{
 		busConn:        busConn,
@@ -938,6 +939,21 @@ func main() {
 		} {
 			if err := mgr.Add(r); err != nil {
 				logger.Error("failed to add agent task runner", "verb", r.verb, "error", err)
+				os.Exit(1)
+			}
+		}
+		for _, r := range []*forgeRunner{
+			{busConn: busConn, cluster: cluster, verb: forgeapi.VerbPullInfo, limit: forgeConcurrency, logger: logger,
+				handle: func(ctx context.Context, d []byte) []byte {
+					return handleForgePullInfo(ctx, logger, forgeAnswerer, enterTenant, d)
+				}},
+			{busConn: busConn, cluster: cluster, verb: forgeapi.VerbReview, limit: forgeConcurrency, logger: logger,
+				handle: func(ctx context.Context, d []byte) []byte {
+					return handleForgeReview(ctx, logger, forgeAnswerer, enterTenant, d)
+				}},
+		} {
+			if err := mgr.Add(r); err != nil {
+				logger.Error("failed to add forge runner", "verb", r.verb, "error", err)
 				os.Exit(1)
 			}
 		}

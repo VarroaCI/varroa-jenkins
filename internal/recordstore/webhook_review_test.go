@@ -15,6 +15,9 @@ func TestWebhookEventFor(t *testing.T) {
 	if got := webhookEventFor("tenant_agent.message:s:c"); got != "tenant_agent.message" {
 		t.Errorf("agent key event = %q", got)
 	}
+	if got := webhookEventFor("agent_task.message:s:c"); got != "agent_task.message" {
+		t.Errorf("task event = %q, want agent_task.message", got)
+	}
 	if got := webhookEventFor("completed"); got != webhookEventRunCompleted {
 		t.Errorf("completion key event = %q", got)
 	}
@@ -36,6 +39,7 @@ func TestRunCompletionKeepsAgentMessage(t *testing.T) {
 	key := "manual:agent-keep-" + uuid.NewString()
 	runID := seedGrantedIntent(t, pool, key)
 	if _, err := EnqueueTenantAgentWebhook(context.Background(), pool, TenantAgentWebhookRequest{
+		Event:   WebhookEventTenantAgent,
 		Cluster: testCluster, Tenant: testTenant, SessionID: uuid.NewString(), CallID: "c1",
 		RunID: runID.String(), Principal: "agent:ns/team/a", Body: json.RawMessage(`{"text":"hi"}`),
 	}, time.Now().UTC()); err != nil {

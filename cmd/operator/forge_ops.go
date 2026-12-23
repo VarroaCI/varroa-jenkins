@@ -60,6 +60,8 @@ type forgeOps interface {
 	Issue(ctx context.Context, req forgeapi.IssueRequest, releaseNamespace string) forgeapi.IssueReply
 	PullRequest(ctx context.Context, req forgeapi.PullRequestRequest) forgeapi.PullRequestReply
 	Permission(ctx context.Context, req forgeapi.PermissionRequest) forgeapi.PermissionReply
+	PullInfo(ctx context.Context, req forgeapi.PullInfoRequest) forgeapi.PullInfoReply
+	Review(ctx context.Context, req forgeapi.ReviewRequest) forgeapi.ReviewReply
 }
 
 // shardEnterer registers work on a held ring shard. It returns false when the
@@ -119,6 +121,52 @@ func handleForgePermission(ctx context.Context, logger *slog.Logger, ops forgeOp
 	rctx, cancel := context.WithTimeout(wctx, forgeRequestTimeout)
 	defer cancel()
 	return encodeForgeReply(ops.Permission(rctx, req))
+}
+
+// handleForgePullInfo answers one operator.<cluster>.forge.pullinfo request. The
+// ownership rule is the same as handleForgeCheck.
+func handleForgePullInfo(ctx context.Context, logger *slog.Logger, ops forgeOps, enter shardEnterer, data []byte) []byte {
+	var req forgeapi.PullInfoRequest
+	if err := json.Unmarshal(data, &req); err != nil {
+		logger.Warn("forge pullinfo decode failed", "error", err)
+		return encodeForgeReply(forgeapi.PullInfoReply{Status: invalidForgeStatus()})
+	}
+	wctx, leave, ok := enter(ctx, forgeops.ShardKey(req.Tenant))
+	if !ok {
+		return nil
+	}
+	defer leave()
+	rctx, cancel := context.WithTimeout(wctx, forgeRequestTimeout)
+	defer cancel()
+	return encodeForgeReply(ops.PullInfo(rctx, req))
+}
+
+// handleForgeReview answers one operator.<cluster>.forge.review request. The
+// ownership rule and the deadline rule are the same as handleForgeIssue.
+func handleForgeReview(ctx context.Context, logger *slog.Logger, ops forgeOps, enter shardEnterer, data []byte) []byte {
+	var req forgeapi.ReviewRequest
+	if err := json.Unmarshal(data, &req); err != nil {
+		logger.Warn("forge review decode failed", "error", err)
+		return encodeForgeReply(forgeapi.ReviewReply{Status: invalidForgeStatus()})
+	}
+	wctx, leave, ok := enter(ctx, forgeops.ShardKey(req.Tenant))
+	if !ok {
+		return nil
+	}
+	defer leave()
+	if req.Deadline.IsZero() {
+		return encodeForgeReply(forgeapi.ReviewReply{Status: forgeapi.Status{Code: forgeapi.CodeInvalidRequest, Error: "deadline is required"}})
+	}
+	now := time.Now()
+	work, ok := forgeWorkDeadline(now, req.Deadline, forgeIssueReserve, forgeRequestTimeout, forgeIssueMinBudget)
+	if !ok {
+		logger.Info("forge review has too little time left", "tenant", req.Tenant, "left", req.Deadline.Sub(now).Round(time.Second))
+		return encodeForgeReply(forgeapi.ReviewReply{Status: forgeapi.Status{Code: forgeapi.CodeRequestExpired,
+			Error: "too little time was left for the review, so none was posted. Call again."}})
+	}
+	rctx, cancel := context.WithDeadline(wctx, work)
+	defer cancel()
+	return encodeForgeReply(ops.Review(rctx, req))
 }
 
 // handleForgeIssue answers one operator.<cluster>.forge.issue request. The

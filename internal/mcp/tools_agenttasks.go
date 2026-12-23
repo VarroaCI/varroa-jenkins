@@ -12,6 +12,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	taskaccept "github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
 	"github.com/varroaci/varroa-jenkins/internal/api"
+	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 )
 
@@ -128,6 +129,50 @@ func registerAgentTaskTools(mcpServer *server.MCPServer, deps *api.Dependencies)
 	})
 	registerAgentTaskRunTools(mcpServer, deps)
 	registerAgentTaskWriteTools(mcpServer, deps)
+	registerPostReviewTool(mcpServer, deps)
+}
+
+// registerPostReviewTool registers the review output. Only a run of an agent task
+// passes its service, and the task gate opens it by the snapshot of the run.
+func registerPostReviewTool(mcpServer *server.MCPServer, deps *api.Dependencies) {
+	tool := mcp.NewTool("post_review",
+		mcp.WithDescription("Post one comment review to the pull request that started this run. Only a run of an agent task with outputs.review can call it, one time. "+
+			"The review never approves and never requests changes. A line comment on a line outside the diff becomes text in the body."),
+		mcp.WithString("body", mcp.Description("The review text, at most 16384 bytes")),
+		mcp.WithArray("comments", mcp.Description("Line comments, at most 30"), mcp.Items(map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"path": map[string]any{"type": "string", "description": "The file path in the repository"},
+				"line": map[string]any{"type": "integer", "description": "The line number in the new version of the file"},
+				"body": map[string]any{"type": "string", "description": "The comment text, at most 4096 bytes"},
+			},
+			"required":             []string{"path", "line", "body"},
+			"additionalProperties": false,
+		})),
+	)
+	addTool(mcpServer, kindAction, tool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		claims, err := requireClaims(ctx)
+		if err != nil {
+			return mcp.NewToolResultError("authentication required"), nil //nolint:nilerr // the tool error reports the missing claims
+		}
+		args := getArgs(req)
+		in := api.PostReviewArgs{Body: strArg(args, "body")}
+		if raw, present := args["comments"]; present {
+			data, err := json.Marshal(raw)
+			if err != nil || json.Unmarshal(data, &in.Comments) != nil {
+				return mcp.NewToolResultError("comments must be a list of objects with path, line, and body"), nil //nolint:nilerr // a bad argument is a tool error, not a Go error
+			}
+		}
+		reply, tag, serr := api.NewServer(deps).PostReview(ctx, claims, in)
+		if serr != nil {
+			return mcp.NewToolResultError(serr.Error()), nil
+		}
+		emitActivity(ctx, deps, claims, tag.Apply(activity.Event{
+			Type:    outputEvent(ctx, "review_posted"),
+			Message: "Review posted for tenant " + tag.Tenant,
+		}))
+		return resultJSON(map[string]any{"url": reply.URL})
+	})
 }
 
 // registerAgentTaskRunTools registers the tools that list, start, and cancel the

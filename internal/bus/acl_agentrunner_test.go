@@ -44,6 +44,8 @@ func startAgentRunnerACLServer(t *testing.T) *server.Server {
 						"operator.*.sandbox.start",
 						"operator.*.sandbox.get",
 						"operator.*.sandbox.stop",
+						"operator.*.forge.permission",
+						"operator.*.forge.pullinfo",
 						"$JS.API.INFO",
 						"$JS.API.STREAM.INFO.varroa_activity",
 						"$JS.API.CONSUMER.CREATE.varroa_activity.>",
@@ -319,6 +321,32 @@ func TestACL_Sandbox(t *testing.T) {
 			if got := denied() != nil; got != tc.denied {
 				t.Errorf("%s publishes sandbox.%s: denied = %v, want %v", tc.user, verb, got, tc.denied)
 			}
+		}
+	}
+}
+
+// TestACL_AgentTaskForge proves that the agentrunner user reads the permission of
+// a person and a pull request, and that only the BFF tier can ask for a review.
+func TestACL_AgentTaskForge(t *testing.T) {
+	srv := startAgentRunnerACLServer(t)
+	for _, tc := range []struct {
+		user, pass, verb string
+		denied           bool
+	}{
+		{"agentrunner", "ar_pass", "permission", false},
+		{"agentrunner", "ar_pass", "pullinfo", false},
+		{"agentrunner", "ar_pass", "review", true},
+		{"gateway", "gw_pass", "pullinfo", true},
+		{"gateway", "gw_pass", "review", true},
+	} {
+		nc, denied := asyncDenial(t, srv.ClientURL(), tc.user, tc.pass)
+		if err := nc.Publish(OperatorForgeSubject("core", tc.verb), []byte("{}")); err != nil {
+			t.Fatalf("Publish: %v", err)
+		}
+		nc.Flush()
+		time.Sleep(200 * time.Millisecond)
+		if got := denied() != nil; got != tc.denied {
+			t.Errorf("%s publishes forge.%s: denied = %v, want %v", tc.user, tc.verb, got, tc.denied)
 		}
 	}
 }

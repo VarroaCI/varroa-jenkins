@@ -20,9 +20,9 @@ import (
 // maxIssueTitle bounds the title of an issue, in runes.
 const maxIssueTitle = 256
 
-// Issue opens an issue for a Tenant agent. The operator shard that owns the
-// Tenant answers it. The TenantAgent named by the request must be the accepted,
-// enabled object of the Tenant, and its outputs must allow issues. Issue tries
+// Issue opens an issue for a Tenant agent or for an agent task. The operator
+// shard that owns the Tenant answers it. issueTargetOf gives the repository and
+// the labels. Issue tries
 // each credential that reads the repository, with the pushing credentials
 // first. A forge 403 moves to the next credential. A rate limit stops the
 // attempt. Any other error stops the attempt. The releaseNamespace is the core namespace, which the accept rule
@@ -35,46 +35,12 @@ func (o *Ops) Issue(ctx context.Context, req forgeapi.IssueRequest, releaseNames
 	if title := strings.TrimSpace(req.Title); title == "" || utf8.RuneCountInString(title) > maxIssueTitle {
 		return fail(replyErr(forgeapi.CodeInvalidRequest, "title must be 1 to %d characters", maxIssueTitle))
 	}
-	ta, err := crdstore.Get[v1alpha1.TenantAgent](ctx, o.store, req.TenantAgent.Name, req.TenantAgent.Namespace)
-	if apierrors.IsNotFound(err) {
-		return fail(replyErr(forgeapi.CodeNotFound, "tenant agent %s/%s not found", req.TenantAgent.Namespace, req.TenantAgent.Name))
-	}
-	if err != nil {
-		return fail(replyErr(forgeapi.CodeInternal, "read tenant agent: %v", err))
-	}
-	if string(ta.UID) != req.TenantAgent.UID {
-		return fail(replyErr(forgeapi.CodeInvalidRequest, "tenant agent uid does not match the stored object"))
-	}
-	in, err := o.acceptInput(ctx, releaseNamespace)
+	target, err := o.issueTargetOf(ctx, req, releaseNamespace)
 	if err != nil {
 		return fail(err)
 	}
-	verdict := accept.Decide(in)[types.NamespacedName{Namespace: ta.Namespace, Name: ta.Name}]
-	if !verdict.Accepted {
-		return fail(replyErr(forgeapi.CodeInvalidRequest, "tenant agent not accepted: %s", verdict.Reason))
-	}
-	if req.Tenant != ta.Spec.TenantRef.Name {
-		return fail(replyErr(forgeapi.CodeInvalidRequest, "tenant does not match the tenant agent"))
-	}
-	if !accept.Enabled(ta) {
-		return fail(replyErr(forgeapi.CodeInvalidRequest, "tenant agent is disabled"))
-	}
-	out := ta.Spec.Outputs.Issues
-	if out == nil {
-		return fail(replyErr(forgeapi.CodeInvalidRequest, "issue output is off"))
-	}
-	allowed := make(map[string]bool, len(out.Labels))
-	for _, l := range out.Labels {
-		allowed[l] = true
-	}
-	for _, l := range req.Labels {
-		if !allowed[l] {
-			return fail(replyErr(forgeapi.CodeInvalidRequest, "label %q is not allowed for this tenant agent", l))
-		}
-	}
-	labels := append([]string(nil), out.Labels...)
 
-	repo, err := forgeurl.NormalizeRepoURL(out.Repo)
+	repo, err := forgeurl.NormalizeRepoURL(target.repo)
 	if err != nil {
 		return fail(replyErr(forgeapi.CodeRepoURLInvalid, "%v", err))
 	}
@@ -87,14 +53,14 @@ func (o *Ops) Issue(ctx context.Context, req forgeapi.IssueRequest, releaseNames
 	if err != nil {
 		return fail(err)
 	}
-	if string(cands[0].Kind) != out.Forge {
-		return fail(replyErr(forgeapi.CodeForgeUnsupported, "repository forge is %s, not %s", cands[0].Kind, out.Forge))
+	if string(cands[0].Kind) != target.forge {
+		return fail(replyErr(forgeapi.CodeForgeUnsupported, "repository forge is %s, not %s", cands[0].Kind, target.forge))
 	}
 
 	body := req.Body + "\n\n---\nOpened by " + req.Actor + " in session " + req.SessionID + "."
 	var forbidden []string
 	for _, w := range cands {
-		issue, err := w.Client.CreateIssue(ctx, fr, req.Title, body, labels)
+		issue, err := w.Client.CreateIssue(ctx, fr, req.Title, body, target.labels)
 		var le *forge.LabelError
 		if errors.As(err, &le) {
 			return fail(replyErr(forgeapi.CodeInvalidRequest, "label %q is not in the repository", le.Name))
@@ -104,6 +70,10 @@ func (o *Ops) Issue(ctx context.Context, req forgeapi.IssueRequest, releaseNames
 			forbidden = append(forbidden, w.CredentialID)
 			continue
 		}
+		if req.Source == forgeapi.SourceAgentTask && forge.OutcomeUnknown(err) {
+			// The requester counts the issues of the run.
+			return fail(outcomeUnknown(w.CredentialID, "issue"))
+		}
 		if err != nil {
 			return fail(forgeFailure(err, w.CredentialID))
 		}
@@ -111,6 +81,64 @@ func (o *Ops) Issue(ctx context.Context, req forgeapi.IssueRequest, releaseNames
 		return forgeapi.IssueReply{Status: forgeapi.Status{OK: true}, Number: issue.Number, URL: issue.URL}
 	}
 	return fail(forbiddenRefusal(forbidden))
+}
+
+// issueTarget is the declared issue output of the caller.
+type issueTarget struct {
+	repo   string
+	forge  string
+	labels []string
+}
+
+// issueTargetOf returns the issue output of the caller. A request of an agent
+// task carries it, because the requester read it from the snapshot of the run,
+// so no TenantAgent is loaded. The TenantAgent of any other request must be the
+// accepted, enabled object of the Tenant, and its outputs must allow issues.
+func (o *Ops) issueTargetOf(ctx context.Context, req forgeapi.IssueRequest, releaseNamespace string) (issueTarget, error) {
+	switch {
+	case req.Source == forgeapi.SourceAgentTask && o.AgentTasks:
+		return issueTarget{repo: req.Repo, forge: req.Forge, labels: append([]string(nil), req.Labels...)}, nil
+	case req.Source != "":
+		return issueTarget{}, replyErr(forgeapi.CodeInvalidRequest, "source %q is not known", req.Source)
+	}
+	ta, err := crdstore.Get[v1alpha1.TenantAgent](ctx, o.store, req.TenantAgent.Name, req.TenantAgent.Namespace)
+	if apierrors.IsNotFound(err) {
+		return issueTarget{}, replyErr(forgeapi.CodeNotFound, "tenant agent %s/%s not found", req.TenantAgent.Namespace, req.TenantAgent.Name)
+	}
+	if err != nil {
+		return issueTarget{}, replyErr(forgeapi.CodeInternal, "read tenant agent: %v", err)
+	}
+	if string(ta.UID) != req.TenantAgent.UID {
+		return issueTarget{}, replyErr(forgeapi.CodeInvalidRequest, "tenant agent uid does not match the stored object")
+	}
+	in, err := o.acceptInput(ctx, releaseNamespace)
+	if err != nil {
+		return issueTarget{}, err
+	}
+	verdict := accept.Decide(in)[types.NamespacedName{Namespace: ta.Namespace, Name: ta.Name}]
+	if !verdict.Accepted {
+		return issueTarget{}, replyErr(forgeapi.CodeInvalidRequest, "tenant agent not accepted: %s", verdict.Reason)
+	}
+	if req.Tenant != ta.Spec.TenantRef.Name {
+		return issueTarget{}, replyErr(forgeapi.CodeInvalidRequest, "tenant does not match the tenant agent")
+	}
+	if !accept.Enabled(ta) {
+		return issueTarget{}, replyErr(forgeapi.CodeInvalidRequest, "tenant agent is disabled")
+	}
+	out := ta.Spec.Outputs.Issues
+	if out == nil {
+		return issueTarget{}, replyErr(forgeapi.CodeInvalidRequest, "issue output is off")
+	}
+	allowed := make(map[string]bool, len(out.Labels))
+	for _, l := range out.Labels {
+		allowed[l] = true
+	}
+	for _, l := range req.Labels {
+		if !allowed[l] {
+			return issueTarget{}, replyErr(forgeapi.CodeInvalidRequest, "label %q is not allowed for this tenant agent", l)
+		}
+	}
+	return issueTarget{repo: out.Repo, forge: out.Forge, labels: append([]string(nil), out.Labels...)}, nil
 }
 
 // acceptInput lists the TenantAgent and Tenant objects that accept.Decide needs.

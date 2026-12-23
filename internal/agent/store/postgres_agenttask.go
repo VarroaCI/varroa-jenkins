@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/google/uuid"
@@ -175,6 +176,34 @@ func (p *Postgres) MarkOnce(ctx context.Context, id uuid.UUID, key string, event
 		return err
 	})
 	return first && err == nil, err
+}
+
+// TakeOutputSlot takes one slot of a limited output of a running run.
+func (p *Postgres) TakeOutputSlot(ctx context.Context, id uuid.UUID, output string, limit int64) (bool, error) {
+	taken := false
+	err := p.inTask(ctx, id, agent.CtxReport, func(tx pgx.Tx, row taskRow) error {
+		if err := row.running(); err != nil {
+			return err
+		}
+		report, ok := changeSlot(row.value, output, 1, limit)
+		if !ok {
+			return nil
+		}
+		taken = true
+		return putTaskKey(ctx, tx, id, agent.CtxReport, report)
+	})
+	return taken && err == nil, err
+}
+
+// ReturnOutputSlot gives back one slot of a limited output.
+func (p *Postgres) ReturnOutputSlot(ctx context.Context, id uuid.UUID, output string) error {
+	return p.inTask(ctx, id, agent.CtxReport, func(tx pgx.Tx, row taskRow) error {
+		report, ok := changeSlot(row.value, output, -1, math.MaxInt64)
+		if !ok {
+			return nil
+		}
+		return putTaskKey(ctx, tx, id, agent.CtxReport, report)
+	})
 }
 
 // WaitingTaskRuns returns the runs that wait for an approval, oldest first.

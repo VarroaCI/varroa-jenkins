@@ -71,6 +71,7 @@ func runContract(t *testing.T, f factory) {
 		{"TaskOutputChunks", testTaskOutputChunks},
 		{"TaskContext", testTaskContext},
 		{"TaskMarkOnce", testTaskMarkOnce},
+		{"TaskOutputSlots", testTaskOutputSlots},
 		{"TaskRuns", testTaskRuns},
 		{"TaskLease", testTaskLease},
 		{"MarkTaskStarted", testMarkTaskStarted},

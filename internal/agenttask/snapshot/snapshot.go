@@ -16,6 +16,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/grant"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/startreq"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/validate"
+	"github.com/varroaci/varroa-jenkins/internal/forgeurl"
 )
 
 // The CRD defaults of the limits. A task with no limits object gets none of them
@@ -171,6 +172,17 @@ func WithoutNUL(v any) any {
 		return out
 	}
 	return v
+}
+
+// PullRequestHead returns the head commit of the pull request of the trigger and
+// the ref that serves it. It answers false when the run has no pull request, or
+// when the workspace is another repository, which does not hold that commit.
+func (s Snapshot) PullRequestHead() (commit, fetchRef string, ok bool) {
+	f := s.Forge
+	if f == nil || f.Number < 1 || f.HeadSHA == "" || s.Workspace == nil || !forgeurl.SameRepo(s.Workspace.Repository, f.Repository) {
+		return "", "", false
+	}
+	return f.HeadSHA, fmt.Sprintf("refs/pull/%d/head", f.Number), true
 }
 
 // Read decodes the snapshot of a task row. Each reader of a task row uses it.

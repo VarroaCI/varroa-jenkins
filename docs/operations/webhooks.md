@@ -186,6 +186,18 @@ number above 2^53 loses precision. Send it as text.
 
 The request wakes no cell. A tenant on a member cluster has no agent tasks, so its path answers `404`.
 
+## Start an agent task from a forge event
+
+An agent task with a [`forge` trigger](../agents/agent-tasks.md#from-a-forge-event) uses the queue
+path of the forge: `github-webhook/` or `gitea-webhook/post`. The hook needs these events:
+
+- the pull request events;
+- the comment events of issues and pull requests, for the command `/varroa <task name>`;
+- the push event.
+
+Use the content type `application/json`. A form delivery starts no agent task. The delivery also
+reaches Jenkins, and an agent task never changes the answer of the door.
+
 ## Declare a generic trigger in items
 
 A job starts on a generic delivery when its `items.yaml` declares a `genericTrigger`. The

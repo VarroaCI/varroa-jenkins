@@ -145,6 +145,21 @@ func (g *githubClient) CollaboratorPermission(ctx context.Context, r Repo, login
 	return out.Permission, nil
 }
 
+// PullRequest reads the commits and the branches of one pull request.
+func (g *githubClient) PullRequest(ctx context.Context, r Repo, number int) (PullInfo, error) {
+	return g.pullRequest(ctx, r, number)
+}
+
+// CreateReview posts one comment review. GitHub answers 422 for a line that is
+// not in the diff, and that status is ErrConflict.
+func (g *githubClient) CreateReview(ctx context.Context, r Repo, number int, commit, body string, comments []ReviewComment) (string, error) {
+	lines := make([]map[string]any, 0, len(comments))
+	for _, c := range comments {
+		lines = append(lines, map[string]any{"path": c.Path, "line": c.Line, "side": "RIGHT", "body": c.Body})
+	}
+	return g.createReview(ctx, r, number, commit, body, lines)
+}
+
 // DeleteBranch deletes a branch.
 func (g *githubClient) DeleteBranch(ctx context.Context, r Repo, branch string) error {
 	return g.sendJSON(ctx, http.MethodDelete, repoPath(r)+"/git/refs/heads/"+escapePath(branch), nil, nil)

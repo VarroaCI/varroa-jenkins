@@ -57,7 +57,7 @@ func forgeCodeStatus(code string) int {
 		return http.StatusConflict
 	case forgeapi.CodeNotFound:
 		return http.StatusNotFound
-	case forgeapi.CodeForgeUnreachable:
+	case forgeapi.CodeForgeUnreachable, forgeapi.CodeOutcomeUnknown:
 		return http.StatusBadGateway
 	case forgeapi.CodeRequestExpired:
 		return http.StatusGatewayTimeout

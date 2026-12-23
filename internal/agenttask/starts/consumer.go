@@ -52,6 +52,9 @@ type RowCreator interface {
 // Handler takes a start request from the stream to a row.
 type Handler struct {
 	Creator RowCreator
+	// Forge and Cluster serve the forge reads of a comment event.
+	Forge   ForgeRelay
+	Cluster string
 	Logger  *slog.Logger
 }
 
@@ -63,7 +66,11 @@ func (h Handler) Handle(ctx context.Context, msg Message, data []byte) {
 		_ = msg.Term()
 		return
 	}
-	_, outcome, err := h.Creator.Create(ctx, r, Facts{})
+	r, facts, err := h.forgeFacts(ctx, r)
+	var outcome Outcome
+	if err == nil {
+		_, outcome, err = h.Creator.Create(ctx, r, facts)
+	}
 	if err != nil {
 		h.Logger.Warn("agent task start", "task", r.Namespace+"/"+r.Name, "trigger", r.TriggerType, "error", err.Error())
 		_ = msg.NakWithDelay(retryDelay)

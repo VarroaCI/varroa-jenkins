@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -257,6 +259,65 @@ func testTaskMarkOnce(t *testing.T, f factory) {
 	endRun(t, s, ended)
 	if _, err := s.MarkOnce(ctx, ended, agent.ReportResultSet, ev); !errors.Is(err, ErrConflict) {
 		t.Errorf("a mark of an ended run = %v, want ErrConflict", err)
+	}
+}
+
+// testTaskOutputSlots checks the counter of a limited output. Calls at one time
+// share the slots, and a returned slot is free again.
+func testTaskOutputSlots(t *testing.T, f factory) {
+	clock := newTestClock()
+	s := f(t, Options{Now: clock.Now})
+	ctx := context.Background()
+	id := addRun(t, s, agent.StateRunning, clock.Now())
+	if _, err := s.MarkOnce(ctx, id, agent.ReportReviewed); err != nil {
+		t.Fatal(err)
+	}
+	var taken atomic.Int32
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			ok, err := s.TakeOutputSlot(ctx, id, agent.OutputIssues, 3)
+			if err != nil {
+				t.Errorf("take: %v", err)
+			}
+			if ok {
+				taken.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if n := getRun(t, s, id).TaskReport().Outputs[agent.OutputIssues]; taken.Load() != 3 || n != 3 {
+		t.Errorf("8 calls at one time took %d slots, the row holds %d; want 3", taken.Load(), n)
+	}
+	if ok, err := s.TakeOutputSlot(ctx, id, agent.OutputWebhooks, 1); err != nil || !ok {
+		t.Errorf("another output = %t, %v; want true", ok, err)
+	}
+	if err := s.ReturnOutputSlot(ctx, id, agent.OutputIssues); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []bool{true, false} {
+		if ok, err := s.TakeOutputSlot(ctx, id, agent.OutputIssues, 3); err != nil || ok != want {
+			t.Errorf("take %d after a return = %t, %v; want %t", i, ok, err, want)
+		}
+	}
+	for range 3 {
+		if err := s.ReturnOutputSlot(ctx, id, agent.OutputWebhooks); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := map[string]any{"reviewed": true, "outputs": map[string]any{"issues": float64(3), "webhooks": float64(0)}}
+	if got := getRun(t, s, id).Context[agent.CtxReport]; !reflect.DeepEqual(got, want) {
+		t.Errorf("report = %v, want %v", got, want)
+	}
+	endRun(t, s, id)
+	if _, err := s.TakeOutputSlot(ctx, id, agent.OutputWebhooks, 9); !errors.Is(err, ErrConflict) {
+		t.Errorf("a slot of an ended run = %v, want ErrConflict", err)
+	}
+	if err := s.ReturnOutputSlot(ctx, id, agent.OutputIssues); err != nil {
+		t.Errorf("a return after the end = %v", err)
+	}
+	if _, err := s.TakeOutputSlot(ctx, uuid.New(), agent.OutputIssues, 9); !errors.Is(err, ErrNotFound) {
+		t.Errorf("an unknown run = %v, want ErrNotFound", err)
 	}
 }
 

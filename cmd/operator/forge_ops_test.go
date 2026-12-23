@@ -66,6 +66,22 @@ func (s stampOps) Permission(_ context.Context, _ forgeapi.PermissionRequest) fo
 	return forgeapi.PermissionReply{Status: forgeapi.Status{OK: true}, Permission: "write"}
 }
 
+func (s stampOps) PullInfo(_ context.Context, _ forgeapi.PullInfoRequest) forgeapi.PullInfoReply {
+	return forgeapi.PullInfoReply{Status: forgeapi.Status{OK: true}, HeadSHA: s.id}
+}
+
+func (s stampOps) Review(ctx context.Context, _ forgeapi.ReviewRequest) forgeapi.ReviewReply {
+	if s.calls != nil {
+		s.calls.Add(1)
+	}
+	if s.deadline != nil {
+		if d, ok := ctx.Deadline(); ok {
+			*s.deadline = d
+		}
+	}
+	return forgeapi.ReviewReply{Status: forgeapi.Status{OK: true}, URL: s.id}
+}
+
 func (s stampOps) PullRequest(ctx context.Context, req forgeapi.PullRequestRequest) forgeapi.PullRequestReply {
 	if s.calls != nil {
 		s.calls.Add(1)
@@ -979,5 +995,58 @@ func TestHandleForgePullRequest_OtherTenantIgnoresHeldLock(t *testing.T) {
 	}
 	if !rep.OK {
 		t.Fatalf("reply %+v, want OK", rep.Status)
+	}
+}
+
+// TestHandleForgePullInfoAndReview_OnlyTheOwnerReplies checks the ownership rule
+// of the two agent task verbs.
+func TestHandleForgePullInfoAndReview_OnlyTheOwnerReplies(t *testing.T) {
+	ring := sharding.NewRing(8)
+	owner := map[int]bool{ring.ShardFor(forgeops.ShardKey("payments")): true}
+	info, err := json.Marshal(forgeapi.PullInfoRequest{Tenant: "payments", Number: 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, err := json.Marshal(forgeapi.ReviewRequest{Tenant: "payments", Number: 7, Deadline: time.Now().Add(forgeapi.RequestTimeout)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, call := range map[string]func(held map[int]bool) []byte{
+		"pullinfo": func(held map[int]bool) []byte {
+			return handleForgePullInfo(context.Background(), slog.Default(), stampOps{id: "x"}, ownerEnter(held, ring), info)
+		},
+		"review": func(held map[int]bool) []byte {
+			return handleForgeReview(context.Background(), slog.Default(), stampOps{id: "x"}, ownerEnter(held, ring), review)
+		},
+	} {
+		if got := call(map[int]bool{}); got != nil {
+			t.Errorf("%s: a replica that does not own the shard replied: %s", name, got)
+		}
+		var st forgeapi.Status
+		if err := json.Unmarshal(call(owner), &st); err != nil || !st.OK {
+			t.Errorf("%s: owner reply %+v, err %v", name, st, err)
+		}
+	}
+}
+
+// TestHandleForgeReview_ShortDeadlineMakesNoCall checks that a late request ends
+// with request_expired, and that a request with no deadline is refused.
+func TestHandleForgeReview_ShortDeadlineMakesNoCall(t *testing.T) {
+	ring := sharding.NewRing(8)
+	owner := map[int]bool{ring.ShardFor(forgeops.ShardKey("payments")): true}
+	for want, deadline := range map[string]time.Time{
+		forgeapi.CodeRequestExpired: time.Now().Add(6 * time.Second),
+		forgeapi.CodeInvalidRequest: {},
+	} {
+		var calls atomic.Int32
+		data, err := json.Marshal(forgeapi.ReviewRequest{Tenant: "payments", Number: 7, Deadline: deadline})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var st forgeapi.Status
+		got := handleForgeReview(context.Background(), slog.Default(), stampOps{id: "x", calls: &calls}, ownerEnter(owner, ring), data)
+		if err := json.Unmarshal(got, &st); err != nil || st.Code != want || calls.Load() != 0 {
+			t.Errorf("status %+v, calls %d, err %v; want %s and no call", st, calls.Load(), err, want)
+		}
 	}
 }

@@ -45,6 +45,10 @@ func (p *proposeRelay) PullRequest(context.Context, string, forgeapi.PullRequest
 	return forgeapi.PullRequestReply{}, errors.New("not used")
 }
 
+func (p *proposeRelay) Review(context.Context, string, forgeapi.ReviewRequest) (forgeapi.ReviewReply, error) {
+	return forgeapi.ReviewReply{}, errors.New("unexpected review")
+}
+
 func (p *proposeRelay) Issue(context.Context, string, forgeapi.IssueRequest) (forgeapi.IssueReply, error) {
 	return forgeapi.IssueReply{}, errors.New("not used")
 }
