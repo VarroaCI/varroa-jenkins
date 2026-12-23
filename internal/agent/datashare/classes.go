@@ -19,6 +19,7 @@ var classes = map[string]DataClass{
 	"list_agent_tasks":             ClassMetadata,
 	"get_agent_task":               ClassMetadata,
 	"list_agent_task_runs":         ClassMetadata,
+	"get_agent_task_run":           ClassMetadataFiltered,
 	"lint_jenkinsfile":             ClassMetadata,
 	"read_repo_file":               ClassMetadata,
 	"get_controller_logs":          ClassLogs,
@@ -63,6 +64,14 @@ var classes = map[string]DataClass{
 	"list_cell_pools":              ClassMetadata,
 	"get_cell_pool":                ClassMetadata,
 	"get_cell_usage":               ClassMetadata,
+}
+
+// withheld names the fields that a ClassMetadataFiltered result loses below the
+// logs level. A path is a key, or a parent key and a key of its object.
+var withheld = map[string][][]string{
+	"get_run": {{"digest", "logTail"}},
+	// The program in the sandbox writes each of these texts.
+	"get_agent_task_run": {{"transcript"}, {"result"}, {"usage"}, {"approval", "body"}},
 }
 
 // ClassOf returns the data class of a read tool, and false when the tool

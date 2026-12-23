@@ -141,31 +141,9 @@ func (s *Server) CancelAgentTaskRun(ctx context.Context, claims *auth.Claims, te
 	if serr != nil {
 		return AgentTaskRunCancel{}, serr
 	}
-	t, serr := oneAgentTask(in, tenant, name, namespace)
+	_, sess, serr := s.agentTaskRun(ctx, claims, in, tenant, name, namespace, run, sessionCancel)
 	if serr != nil {
 		return AgentTaskRunCancel{}, serr
-	}
-	notFound := &ServiceError{Status: http.StatusNotFound, Message: "run not found"}
-	id, ok := sessionUUID(run)
-	if !ok {
-		return AgentTaskRunCancel{}, notFound
-	}
-	sess, err := s.deps.Assistant.Store.GetSession(ctx, id)
-	if errors.Is(err, store.ErrNotFound) {
-		return AgentTaskRunCancel{}, notFound
-	}
-	if err != nil {
-		return AgentTaskRunCancel{}, s.assistantStoreFault(err)
-	}
-	if sess.Kind != agent.KindAgentTask || sess.Principal != taskaccept.Principal(t) {
-		return AgentTaskRunCancel{}, notFound
-	}
-	switch s.agentTaskSessionDecision(ctx, claims, sess, sessionCancel) {
-	case grantAllowed:
-	case grantUnknown:
-		return AgentTaskRunCancel{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: "cannot check the run access now; try again"}
-	default:
-		return AgentTaskRunCancel{}, notFound
 	}
 	state, event, serr := s.cancelTaskRun(ctx, claims, sess)
 	if serr != nil {
@@ -176,6 +154,41 @@ func (s *Server) CancelAgentTaskRun(ctx context.Context, claims *auth.Claims, te
 		return AgentTaskRunCancel{}, serr
 	}
 	return AgentTaskRunCancel{ID: sess.ID.String(), State: string(state), Event: event}, nil
+}
+
+// agentTaskRun resolves one run of a task of tenant, accepted or not, and applies
+// the rule of verb. A run of another task or of an earlier Tenant object answers
+// 404.
+func (s *Server) agentTaskRun(ctx context.Context, claims *auth.Claims, in taskaccept.Input, tenant, name, namespace, run string, verb sessionVerb) (*v1alpha1.AgentTask, agent.Session, *ServiceError) {
+	fail := func(serr *ServiceError) (*v1alpha1.AgentTask, agent.Session, *ServiceError) {
+		return nil, agent.Session{}, serr
+	}
+	t, serr := oneAgentTask(in, tenant, name, namespace)
+	if serr != nil {
+		return fail(serr)
+	}
+	notFound := &ServiceError{Status: http.StatusNotFound, Message: "run not found"}
+	id, ok := sessionUUID(run)
+	if !ok {
+		return fail(notFound)
+	}
+	sess, err := s.deps.Assistant.Store.GetSession(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return fail(notFound)
+	}
+	if err != nil {
+		return fail(s.assistantStoreFault(err))
+	}
+	if sess.Kind != agent.KindAgentTask || sess.Principal != taskaccept.Principal(t) {
+		return fail(notFound)
+	}
+	switch s.agentTaskSessionDecision(ctx, claims, sess, verb) {
+	case grantAllowed:
+		return t, sess, nil
+	case grantUnknown:
+		return fail(&ServiceError{Status: http.StatusServiceUnavailable, Message: "cannot check the run access now; try again"})
+	}
+	return fail(notFound)
 }
 
 // cancelTaskRun cancels a run and returns its state and the activity event of the

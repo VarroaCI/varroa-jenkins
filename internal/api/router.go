@@ -167,6 +167,7 @@ func NewRouter(deps *Dependencies) http.Handler {
 		mux.HandleFunc("GET /pipelines/{tenant}/tasks", srv.handleListAgentTasks)
 		mux.HandleFunc("GET /pipelines/{tenant}/tasks/{task}", srv.handleGetAgentTask)
 		mux.HandleFunc("GET /pipelines/{tenant}/tasks/{task}/runs", srv.handleListAgentTaskRuns)
+		mux.HandleFunc("GET /pipelines/{tenant}/tasks/{task}/runs/{run}", srv.handleGetAgentTaskRun)
 		mux.HandleFunc("GET /agents/tasks", srv.handleListAllAgentTasks)
 		mux.HandleFunc("POST /pipelines/{tenant}/tasks", srv.handleCreateAgentTask)
 		mux.HandleFunc("PUT /pipelines/{tenant}/tasks/{task}", srv.handleUpdateAgentTask)

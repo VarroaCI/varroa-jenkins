@@ -104,7 +104,8 @@ func TestAgentTaskRoutesFollowTheFeature(t *testing.T) {
 	f, _ := newAgentTaskFixture(t, nil)
 	f.deps.AgentTasks = false
 	off := NewRouter(f.deps)
-	for _, path := range []string{"/pipelines/team-a/tasks", "/pipelines/team-a/tasks/review", "/pipelines/team-a/tasks/review/runs", "/agents/tasks"} {
+	run := addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, time.Now(), nil)
+	for _, path := range []string{"/pipelines/team-a/tasks", "/pipelines/team-a/tasks/review", "/pipelines/team-a/tasks/review/runs", reviewRuns + run, "/agents/tasks"} {
 		claims := f.reader
 		if path == "/agents/tasks" {
 			claims = f.ops
@@ -143,7 +144,8 @@ func TestListAgentTasks(t *testing.T) {
 // of a Tenant that does not exist, and that each absent source answers 503.
 func TestAgentTaskRoutesRefusals(t *testing.T) {
 	f, source := newAgentTaskFixture(t, nil)
-	paths := []string{"/pipelines/%/tasks", "/pipelines/%/tasks/review", "/pipelines/%/tasks/review/runs"}
+	run := addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, time.Now(), nil)
+	paths := []string{"/pipelines/%/tasks", "/pipelines/%/tasks/review", "/pipelines/%/tasks/review/runs", "/pipelines/%/tasks/review/runs/" + run}
 	get := func(claims *auth.Claims, path, tenant string) (int, string) {
 		rec := f.do(t, claims, http.MethodGet, strings.Replace(path, "%", tenant, 1), nil)
 		return rec.Code, rec.Body.String()
@@ -358,8 +360,10 @@ func TestAgentTaskRunOfAnEarlierTenant(t *testing.T) {
 		if len(page.Items) != 0 {
 			t.Errorf("runs for %s = %+v, want none", claims.Subject, page.Items)
 		}
-		if rec := f.do(t, claims, http.MethodGet, "/assistant/sessions/"+old, nil); rec.Code != http.StatusNotFound {
-			t.Errorf("the session for %s = %d, want 404", claims.Subject, rec.Code)
+		for _, path := range []string{"/assistant/sessions/" + old, reviewRuns + old} {
+			if rec := f.do(t, claims, http.MethodGet, path, nil); rec.Code != http.StatusNotFound {
+				t.Errorf("%s for %s = %d, want 404", path, claims.Subject, rec.Code)
+			}
 		}
 	}
 	for _, path := range []string{"/pipelines/team-a/tasks/review/runs/" + old + "/cancel", "/assistant/sessions/" + old + "/cancel"} {
@@ -433,10 +437,15 @@ func TestAgentTaskAnswersMatchTheContract(t *testing.T) {
 	addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, time.Now(), func(s *agent.Session) {
 		s.Context["trigger"] = map[string]any{"type": "manual", "key": "manual:0198f000-0000-7000-8000-000000000001"}
 	})
+	run := addTaskRunEvents(t, f, func(s *agent.Session) { s.Context["inputs"] = map[string]any{"path": "docs"} },
+		taskEvent(t, agent.EventOutput, agent.OutputPayload{Stream: "stdout", Text: "x\n"}),
+		taskEvent(t, agent.EventResult, agent.ResultPayload{Result: map[string]any{"a": 1}}),
+		taskEvent(t, agent.EventError, agent.ErrorPayload{Code: agent.CodeExitNonzero, Message: "m"}))
 	for path, schema := range map[string]string{
 		"/pipelines/team-a/tasks":             "AgentTaskList",
 		"/pipelines/team-a/tasks/review":      "AgentTask",
 		"/pipelines/team-a/tasks/review/runs": "AgentTaskRunList",
+		reviewRuns + run:                      "AgentTaskRunDetail",
 	} {
 		var body any
 		decodeBody(t, f.do(t, f.reader, http.MethodGet, path, nil), &body)

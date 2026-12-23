@@ -144,9 +144,9 @@ func TestAgentTasksRun(t *testing.T) {
 // TestAgentTasksProbe uses the line form of the shim package, so the two forms
 // cannot drift apart.
 func TestAgentTasksProbe(t *testing.T) {
-	interval, start := probePollInterval, probeStartTimeout
-	t.Cleanup(func() { probePollInterval, probeStartTimeout = interval, start })
-	probePollInterval, probeStartTimeout = time.Millisecond, 10*time.Second
+	interval, start := taskPollInterval, taskStartTimeout
+	t.Cleanup(func() { taskPollInterval, taskStartTimeout = interval, start })
+	taskPollInterval, taskStartTimeout = time.Millisecond, 10*time.Second
 
 	pass := shim.ProbePrefix + "mcp: ok\n"
 	fail := shim.ProbePrefix + "git: failed\n"
@@ -200,14 +200,109 @@ func TestAgentTasksProbe(t *testing.T) {
 }
 
 func TestAgentTasksProbeWithNoRun(t *testing.T) {
-	interval, start := probePollInterval, probeStartTimeout
-	t.Cleanup(func() { probePollInterval, probeStartTimeout = interval, start })
-	probePollInterval, probeStartTimeout = time.Millisecond, 20*time.Millisecond
+	interval, start := taskPollInterval, taskStartTimeout
+	t.Cleanup(func() { taskPollInterval, taskStartTimeout = interval, start })
+	taskPollInterval, taskStartTimeout = time.Millisecond, 20*time.Millisecond
 	taskServer(t, map[string]http.HandlerFunc{
 		"POST " + taskPath + "/review/run": jsonAnswer(202, `{"requestId":"req-1"}`),
 		"GET " + taskPath + "/review/runs": jsonAnswer(200, `{"items":[],"nextCursor":""}`),
 	})
 	if code, _ := taskCommand(t, "probe", "acme", "review"); code != 1 {
 		t.Errorf("a probe with no run = %d, want 1", code)
+	}
+}
+
+// runDetail is the answer of the route of one run.
+func runDetail(state, reason, extra string) string {
+	return fmt.Sprintf(`{"id":%q,"requestId":%q,"trigger":"manual","state":%q,"skipReason":null,"waitReason":null,"errorCode":%s,"exitCode":3,`+
+		`"startedAt":"2026-01-02T03:04:05Z","reportedAt":null,"endedAt":"2026-01-02T03:05:05Z",%s"errorMessage":"the\u001b[2J cause",`+
+		`"transcript":{"text":"one\u009b2J\ntwo","totalLines":9,"startLine":8,"endLine":9,"truncated":false}}`,
+		probeRun, probeCall, state, reason, extra)
+}
+
+func TestAgentTasksShow(t *testing.T) {
+	var queries []string
+	record := func(body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			queries = append(queries, r.URL.Query().Encode())
+			jsonAnswer(200, body)(w, r)
+		}
+	}
+	failed := runDetail("failed", `"exit_nonzero"`, `"inputs":{"path":"docs"},"result":{"n":1},`)
+	taskServer(t, map[string]http.HandlerFunc{
+		"GET " + taskPath + "/review/runs":              record(`{"items":[` + runBody("failed", "exit_nonzero", 3) + `],"nextCursor":""}`),
+		"GET " + taskPath + "/review/runs/" + probeRun:  record(failed),
+		"GET " + taskPath + "/other/runs":               jsonAnswer(200, `{"items":[],"nextCursor":""}`),
+		"GET " + taskPath + "/review/runs/" + probeCall: jsonAnswer(404, `{"error":"run not found"}`),
+	})
+	want := "Run:           " + probeRun + `
+State:         failed
+Reason:        exit_nonzero
+Message:       the[2J cause
+Trigger:       manual
+Started:       2026-01-02T03:04:05Z
+Ended:         2026-01-02T03:05:05Z
+Exit code:     3
+Inputs:        {"path":"docs"}
+Result:        {"n":1}
+
+Transcript, lines 8 to 9 of 9:
+one2J
+two
+`
+	if code, out := taskCommand(t, "show", "acme", "review"); code != 0 || out != want {
+		t.Errorf("show = %d\n%s\nwant\n%s", code, out, want)
+	}
+	if code, out := taskCommand(t, "show", "acme", "review", probeRun, "-n", "acme-ns", "--from-line", "8", "--lines", "2", "-o", "json"); code != 0 || !strings.Contains(out, `"totalLines": 9`) {
+		t.Errorf("show -o json = %d %s", code, out)
+	}
+	if got := []string{"limit=1", "lines=100", "fromLine=8&lines=2&namespace=acme-ns"}; !slices.Equal(queries, got) {
+		t.Errorf("queries = %q, want %q", queries, got)
+	}
+	for want, args := range map[int][][]string{
+		1: {{"other"}, {"review", probeCall}},
+		2: {{"review", "--lines", "0"}, {"review", "--lines", "501"}, {"review", "--from-line", "0"}},
+	} {
+		for _, a := range args {
+			if code, _ := taskCommand(t, append([]string{"show", "acme"}, a...)...); code != want {
+				t.Errorf("show %v = %d, want %d", a, code, want)
+			}
+		}
+	}
+}
+
+func TestAgentTasksRunWait(t *testing.T) {
+	interval, start := taskPollInterval, taskStartTimeout
+	t.Cleanup(func() { taskPollInterval, taskStartTimeout = interval, start })
+	taskPollInterval, taskStartTimeout = time.Millisecond, 10*time.Second
+	approval := `"approval":{"url":"https://varroa.example.com/x","expiresAt":"2026-01-03T03:04:05Z","repository":"r","base":"","branch":"varroa/b",` +
+		`"title":"Fix","commits":[{"sha":"c","subject":"s"}],"files":["a","b"],"insertions":4,"deletions":2},`
+	for name, tc := range map[string]struct {
+		state, detail string
+		code          int
+		want          string
+	}{
+		"completed": {"completed", runDetail("completed", "null", ""), 0, "one2J\ntwo\n"},
+		"failed":    {"failed", runDetail("failed", `"exit_nonzero"`, ""), 1, "Reason:        exit_nonzero\n"},
+		"skipped":   {"skipped", runDetail("skipped", "null", ""), 1, "State:         skipped\n"},
+		"waits for an approval": {"waiting_approval", runDetail("waiting_approval", "null", approval), 0, "Approval:      Fix\n" +
+			"Branch:        varroa/b\nChange:        commits 1, files 2, lines +4 -2\nExpires:       2026-01-03T03:04:05Z\nDecide at:     https://varroa.example.com/x\n"},
+	} {
+		polls := 0
+		taskServer(t, map[string]http.HandlerFunc{
+			"POST " + taskPath + "/review/run": jsonAnswer(202, `{"requestId":"req-1"}`),
+			"GET " + taskPath + "/review/runs": func(w http.ResponseWriter, r *http.Request) {
+				polls++
+				state := "running"
+				if polls > 2 {
+					state = tc.state
+				}
+				jsonAnswer(200, `{"items":[`+runBody(state, "", 0)+`],"nextCursor":""}`)(w, r)
+			},
+			"GET " + taskPath + "/review/runs/" + probeRun: jsonAnswer(200, tc.detail),
+		})
+		if code, out := taskCommand(t, "run", "acme", "review", "--wait"); code != tc.code || !strings.Contains(out, tc.want) || polls != 3 {
+			t.Errorf("%s = %d after %d polls, %s\nwant %d with\n%s", name, code, polls, out, tc.code, tc.want)
+		}
 	}
 }

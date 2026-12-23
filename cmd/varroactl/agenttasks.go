@@ -18,12 +18,12 @@ import (
 	"github.com/varroaci/varroa-jenkins/pkg/client/stream"
 )
 
-// The times of a probe. Tests override them.
+// The times of a wait for a run. Tests override them.
 var (
-	probePollInterval = 5 * time.Second
-	// probeStartTimeout bounds the wait for the run record, and also the time in
+	taskPollInterval = 5 * time.Second
+	// taskStartTimeout bounds the wait for the run record, and also the time in
 	// which no read of the run list succeeds.
-	probeStartTimeout = 5 * time.Minute
+	taskStartTimeout = 5 * time.Minute
 	// probeTranscriptTimeout bounds the read of the transcript of an ended run.
 	probeTranscriptTimeout = time.Minute
 )
@@ -45,14 +45,17 @@ func addAgentTasksGroup(root *cobra.Command) {
 		Short: "Read and start the agent tasks of a tenant",
 	}
 	runCmd := &cobra.Command{
-		Use:   "run TENANT TASK [--input KEY=VALUE]",
+		Use:   "run TENANT TASK [--input KEY=VALUE] [--wait]",
 		Short: "Start a run of an agent task",
 		Long: "Start a run of an agent task and print the id of the start request.\n" +
-			"The run appears in the list of runs some seconds later, with the same request id.",
+			"The run appears in the list of runs some seconds later, with the same request id.\n" +
+			"With --wait, the command waits until the run ends or waits for an approval, and then prints the run as show does.\n" +
+			"It exits 1 when the run failed, was cancelled, or was skipped.",
 		Args: cobra.ExactArgs(2),
 		RunE: runAgentTaskRun,
 	}
 	runCmd.Flags().StringArray("input", nil, "input of the run key=value (repeatable); the value is a string")
+	runCmd.Flags().Bool("wait", false, "wait for the end of the run and print the end of its transcript")
 	runsCmd := &cobra.Command{
 		Use:   "runs TENANT TASK",
 		Short: "List the runs of an agent task, newest first",
@@ -83,6 +86,7 @@ func addAgentTasksGroup(root *cobra.Command) {
 			RunE: runAgentTaskProbe,
 		},
 		runsCmd,
+		newAgentTaskShowCommand(),
 	)
 	root.AddCommand(group)
 }
@@ -193,15 +197,31 @@ func runAgentTaskRun(cmd *cobra.Command, args []string) error {
 		}
 		body.Inputs = &inputs
 	}
+	ctx, stop := signalCtx(cmd.Context())
+	defer stop()
+	cmd.SetContext(ctx)
 	c, err := apiClient(cmd)
 	if err != nil {
 		return err
 	}
-	id, err := startAgentTask(cmd.Context(), c, args[0], args[1], body)
+	id, err := startAgentTask(ctx, c, args[0], args[1], body)
 	if err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintln(cmd.OutOrStdout(), id)
+	if wait, _ := cmd.Flags().GetBool("wait"); !wait {
+		_, _ = fmt.Fprintln(cmd.OutOrStdout(), id)
+		return nil
+	}
+	run, err := waitForTaskRun(cmd, c, args[0], args[1], id, true)
+	if err != nil {
+		return err
+	}
+	if err := showAgentTaskRun(cmd, c, args[0], args[1], run.Id, &client.GetAgentTaskRunParams{Namespace: taskNamespace(cmd)}); err != nil {
+		return fmt.Errorf("run %s is %s, but the read of its transcript failed: %w", run.Id, run.State, err)
+	}
+	if run.State != "completed" && run.State != "waiting_approval" {
+		return fmt.Errorf("run %s ended as %s: %s", run.Id, run.State, orDash(runReason(run)))
+	}
 	return nil
 }
 
@@ -233,7 +253,12 @@ func runAgentTaskRuns(cmd *cobra.Command, args []string) error {
 
 // runReason returns the cause of a run that failed, that was skipped, or that waits.
 func runReason(r client.ComponentsSchemasAgentTaskRun) string {
-	for _, reason := range []*string{r.ErrorCode, r.SkipReason, r.WaitReason} {
+	return firstReason(r.ErrorCode, r.SkipReason, r.WaitReason)
+}
+
+// firstReason returns the first reason that is set.
+func firstReason(reasons ...*string) string {
+	for _, reason := range reasons {
 		if reason != nil && *reason != "" {
 			return *reason
 		}
@@ -273,7 +298,7 @@ func runAgentTaskProbe(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	run, err := waitForProbe(cmd, c, args[0], args[1], id)
+	run, err := waitForTaskRun(cmd, c, args[0], args[1], id, false)
 	if err != nil {
 		return err
 	}
@@ -296,16 +321,17 @@ func runAgentTaskProbe(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// waitForProbe polls the run list until the run of a start request ends. The
-// server bounds the time of a run, so only the wait for its record and a server
-// that does not answer have a limit here.
-func waitForProbe(cmd *cobra.Command, c *client.ClientWithResponses, tenant, task, request string) (client.ComponentsSchemasAgentTaskRun, error) {
+// waitForTaskRun polls the run list until the run of a start request ends. With
+// approval, it also stops at a run that waits for an approval. The server bounds
+// the time of a run, so only the wait for its record and a server that does not
+// answer have a limit here.
+func waitForTaskRun(cmd *cobra.Command, c *client.ClientWithResponses, tenant, task, request string, approval bool) (client.ComponentsSchemasAgentTaskRun, error) {
 	var none client.ComponentsSchemasAgentTaskRun
 	ctx := cmd.Context()
 	seen := false
 	lastProgress := time.Now()
 	for {
-		// The list starts with the newest run, so the largest page holds the probe
+		// The list starts with the newest run, so the largest page holds the run
 		// also when other triggers start runs after it.
 		items, status, err := agentTaskRuns(cmd, c, tenant, task, 200)
 		if ctx.Err() == nil && err != nil && status >= 400 && status < 500 {
@@ -315,7 +341,7 @@ func waitForProbe(cmd *cobra.Command, c *client.ClientWithResponses, tenant, tas
 			if r.RequestId == nil || *r.RequestId != request {
 				continue
 			}
-			if r.State != "running" && r.State != "waiting_approval" {
+			if r.State != "running" && (approval || r.State != "waiting_approval") {
 				return r, nil
 			}
 			if !seen {
@@ -324,16 +350,16 @@ func waitForProbe(cmd *cobra.Command, c *client.ClientWithResponses, tenant, tas
 			}
 			lastProgress = time.Now()
 		}
-		if time.Since(lastProgress) > probeStartTimeout {
+		if time.Since(lastProgress) > taskStartTimeout {
 			if err != nil {
 				return none, fmt.Errorf("read the runs: %w", err)
 			}
-			return none, fmt.Errorf("the start request %s has no run after %s; the run can still start", request, probeStartTimeout)
+			return none, fmt.Errorf("the start request %s has no run after %s; the run can still start", request, taskStartTimeout)
 		}
 		select {
 		case <-ctx.Done():
 			return none, fmt.Errorf("stopped the wait for the start request %s; its run continues", request)
-		case <-time.After(probePollInterval):
+		case <-time.After(taskPollInterval):
 		}
 	}
 }

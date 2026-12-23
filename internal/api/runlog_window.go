@@ -27,26 +27,41 @@ func splitUnfinishedTail(lines []runLogLine, consoleData []byte, status string) 
 	return lines[:len(lines)-1], fragment, last.Off
 }
 
-// RunLogWindow is one bounded read of a run's console log. Each line number
-// counts from one at the start of the console object, as the log stream
-// counts. StartLine and EndLine are zero when Text holds no line.
-type RunLogWindow struct {
-	Text           string `json:"text"`
-	TotalLines     int64  `json:"totalLines"`
-	StartLine      int64  `json:"startLine"`
-	EndLine        int64  `json:"endLine"`
-	FirstErrorLine int64  `json:"firstErrorLine"`
-	Truncated      bool   `json:"truncated"`
+// TextWindow is one bounded read of a text by its lines. Each line number
+// counts from one at the start of the text. StartLine and EndLine are zero
+// when Text holds no line.
+type TextWindow struct {
+	Text       string `json:"text"`
+	TotalLines int64  `json:"totalLines"`
+	StartLine  int64  `json:"startLine"`
+	EndLine    int64  `json:"endLine"`
+	Truncated  bool   `json:"truncated"`
 }
 
-// buildRunLogWindow selects count lines of all. A fromLine of zero selects
-// the last count lines (the tail). Any other fromLine selects count lines
-// that start at that line, counted from one. The text drops ANSI escapes
-// and keeps its JSON-encoded length within budget. When the budget cuts
-// lines, a tail keeps its end and a window keeps its start.
+// RunLogWindow is one bounded read of a run's console log. Its line numbers
+// count as the log stream counts.
+type RunLogWindow struct {
+	TextWindow
+	FirstErrorLine int64 `json:"firstErrorLine"`
+}
+
+// buildRunLogWindow selects the lines of a console log as buildTextWindow
+// does. The text drops ANSI escapes.
 func buildRunLogWindow(all []runLogLine, fromLine int64, count int, budget int) RunLogWindow {
-	total := int64(len(all))
-	w := RunLogWindow{TotalLines: total, FirstErrorLine: computeFirstErrorLine(all)}
+	return RunLogWindow{
+		TextWindow:     buildTextWindow(len(all), func(i int) string { return stripANSIEscapes(all[i].Text) }, fromLine, count, budget),
+		FirstErrorLine: computeFirstErrorLine(all),
+	}
+}
+
+// buildTextWindow selects count lines of the size lines that line returns. A
+// fromLine of zero selects the last count lines (the tail). Any other fromLine
+// selects count lines that start at that line, counted from one. The text keeps
+// its JSON-encoded length within budget. When the budget cuts lines, a tail
+// keeps its end and a window keeps its start.
+func buildTextWindow(size int, line func(i int) string, fromLine int64, count int, budget int) TextWindow {
+	total := int64(size)
+	w := TextWindow{TotalLines: total}
 
 	var start, end int64
 	if fromLine == 0 {
@@ -66,16 +81,15 @@ func buildRunLogWindow(all []runLogLine, fromLine int64, count int, budget int) 
 		return w
 	}
 
-	sel := all[start:end]
-	texts := make([]string, len(sel))
-	for i, ln := range sel {
-		texts[i] = stripANSIEscapes(ln.Text)
+	texts := make([]string, end-start)
+	for i := range texts {
+		texts[i] = line(int(start) + i)
 	}
 
-	lo, hi := 0, len(sel)
+	lo, hi := 0, len(texts)
 	used := 0
 	if fromLine == 0 {
-		i := len(sel) - 1
+		i := len(texts) - 1
 		for ; i >= 0; i-- {
 			enc := runLogEncodedLen(texts[i])
 			if used+enc > budget {
@@ -86,7 +100,7 @@ func buildRunLogWindow(all []runLogLine, fromLine int64, count int, budget int) 
 		lo = i + 1
 	} else {
 		i := 0
-		for ; i < len(sel); i++ {
+		for ; i < len(texts); i++ {
 			enc := runLogEncodedLen(texts[i])
 			if used+enc > budget {
 				break
@@ -97,13 +111,13 @@ func buildRunLogWindow(all []runLogLine, fromLine int64, count int, budget int) 
 	}
 
 	kept := hi - lo
-	w.Truncated = kept < len(sel)
+	w.Truncated = kept < len(texts)
 	if kept == 0 {
 		// One line can exceed the whole budget. JSON encodes one byte in at
 		// most six bytes, so budget/6 bytes of the line always fit.
 		b := 0
 		if fromLine == 0 {
-			b = len(sel) - 1
+			b = len(texts) - 1
 			texts[b] = cutRunLogLineTail(texts[b], budget/6)
 		} else {
 			texts[b] = cutRunLogLine(texts[b], budget/6)
@@ -112,8 +126,8 @@ func buildRunLogWindow(all []runLogLine, fromLine int64, count int, budget int) 
 	}
 
 	w.Text = strings.Join(texts[lo:hi], "\n")
-	w.StartLine = sel[lo].N
-	w.EndLine = sel[hi-1].N
+	w.StartLine = start + int64(lo) + 1
+	w.EndLine = start + int64(hi)
 	return w
 }
 

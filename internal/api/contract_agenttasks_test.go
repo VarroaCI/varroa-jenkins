@@ -21,6 +21,8 @@ func init() {
 			Claims: adminClaims, WantStatus: http.StatusServiceUnavailable},
 		contractCase{Name: "listAgentTaskRuns-unwired", Method: "GET", Path: tasks + "/review/runs?limit=10",
 			Claims: adminClaims, WantStatus: http.StatusServiceUnavailable},
+		contractCase{Name: "getAgentTaskRun-unwired", Method: "GET", Path: tasks + "/review/runs/run-1?namespace=test-ns&fromLine=3&lines=10",
+			Claims: adminClaims, WantStatus: http.StatusServiceUnavailable},
 		contractCase{Name: "runAgentTask-unwired", Method: "POST", Path: tasks + "/review/run",
 			Body:   map[string]any{"inputs": map[string]any{"path": "docs"}, "probe": true},
 			Claims: adminClaims, WantStatus: http.StatusServiceUnavailable},

@@ -682,6 +682,21 @@ func registerGetJobHealthTool(mcpServer *server.MCPServer, deps *api.Dependencie
 	})
 }
 
+// logWindowArgs reads the arguments fromLine and lines of a bounded text read. An
+// absent fromLine is zero, which selects the last lines. It clamps each JSON number
+// before the integer conversion. A value outside the integer range would otherwise
+// convert to an arbitrary integer and take the wrong branch.
+func logWindowArgs(args map[string]interface{}) (fromLine int64, lines int) {
+	lines = defaultGetRunLogLines
+	if n, ok := args["lines"].(float64); ok {
+		lines = int(max(minGetRunLogLines, min(n, maxGetRunLogLines)))
+	}
+	if n, ok := args["fromLine"].(float64); ok {
+		fromLine = int64(max(1, min(n, 1<<53)))
+	}
+	return fromLine, lines
+}
+
 func registerGetRunLogTool(mcpServer *server.MCPServer, deps *api.Dependencies) {
 	getRunLogTool := mcp.NewTool("get_run_log",
 		mcp.WithDescription("Get part of a run's console log as plain text. The tool removes Jenkins "+
@@ -706,17 +721,7 @@ func registerGetRunLogTool(mcpServer *server.MCPServer, deps *api.Dependencies) 
 		if run == "" {
 			return mcp.NewToolResultError("run is required"), nil
 		}
-		// Clamp each JSON number before the integer conversion. A value
-		// outside the integer range would otherwise convert to an arbitrary
-		// integer and take the wrong branch.
-		lines := defaultGetRunLogLines
-		if n, ok := args["lines"].(float64); ok {
-			lines = int(max(minGetRunLogLines, min(n, maxGetRunLogLines)))
-		}
-		var fromLine int64
-		if n, ok := args["fromLine"].(float64); ok {
-			fromLine = int64(max(1, min(n, 1<<53)))
-		}
+		fromLine, lines := logWindowArgs(args)
 		win, serr := api.NewServer(deps).GetRunLog(ctx, claims, run, fromLine, lines)
 		if serr != nil {
 			return mcp.NewToolResultError(serr.Error()), nil

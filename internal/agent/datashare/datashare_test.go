@@ -118,6 +118,40 @@ func TestFilterStripsLogTail(t *testing.T) {
 	}
 }
 
+// TestFilterAgentTaskRun removes each text that the program of a run wrote, and
+// keeps the state, the cause, and the size of the change.
+func TestFilterAgentTaskRun(t *testing.T) {
+	t.Parallel()
+
+	in := `{"id":"r1","state":"failed","errorMessage":"cause","result":{"a":"secret"},"usage":"secret","transcript":{"text":"secret"},` +
+		`"approval":{"title":"Fix","body":"secret","files":["a.go"]}}`
+	out := Filter("get_agent_task_run", agent.DataMetadata, in)
+	if strings.Contains(out, "secret") || strings.Contains(out, "transcript") {
+		t.Errorf("a text survived at metadata: %s", out)
+	}
+	for _, kept := range []string{`"state":"failed"`, `"errorMessage":"cause"`, `"title":"Fix"`, `"files":["a.go"]`} {
+		if !strings.Contains(out, kept) {
+			t.Errorf("%s is lost at metadata: %s", kept, out)
+		}
+	}
+	if got := Filter("get_agent_task_run", agent.DataLogs, in); got != in {
+		t.Errorf("logs level changed the result: %s", got)
+	}
+}
+
+// TestCheckAgentTaskRunUsesTheTenant proves that the level of the tenant applies to
+// a run id that the build run lookup does not know.
+func TestCheckAgentTaskRunUsesTheTenant(t *testing.T) {
+	t.Parallel()
+
+	r := stubResolver{tenants: map[string]string{"acme": "acme"}}
+	levels := map[string]agent.DataSharing{"acme": agent.DataMetadata}
+	got, err := Check(context.Background(), r, levels, agent.DataLogs, "get_agent_task_run", json.RawMessage(`{"tenant":"acme","task":"t","run":"r-1"}`))
+	if err != nil || got.Tenant != "acme" || got.Level != agent.DataMetadata {
+		t.Fatalf("level = (%+v, %v), want metadata for acme", got, err)
+	}
+}
+
 // stubResolver maps runs and tenants to tenants.
 type stubResolver struct {
 	runs    map[string]string

@@ -224,7 +224,8 @@ Each session has one data level. The level is the lowest of three limits:
   provider has the `externalDataSharing` ceiling.
 
 At level `none`, the session is skipped. At `metadata`, the model sees
-run and job metadata. At `logs`, the model also sees the log tail.
+run and job metadata. At `logs`, the model also sees the log tail, and the
+[transcript of an agent task run](agent-task-images.md#read-a-run).
 
 A tool result is cut at 32768 bytes.
 
