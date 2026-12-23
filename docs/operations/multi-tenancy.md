@@ -226,6 +226,10 @@ kubectl patch tenant payments --subresource=status --type=json \
   -p '[{"op":"remove","path":"/status/pipelines/badgeToken"}]'
 ```
 
+The Varroa access log shows `***` in place of the badge token. An ingress controller or a proxy can
+log the full URL. See
+[Door tokens in the access log](../install/ingress.md#door-tokens-in-the-access-log).
+
 ## Start a run from a pull-request comment or a check re-run
 
 A pipelines tenant can start a run from a forge event. A pipelines administrator of the tenant

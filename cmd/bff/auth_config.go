@@ -9,6 +9,7 @@ import (
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
+	"github.com/varroaci/varroa-jenkins/internal/api"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 )
 
@@ -17,9 +18,24 @@ import (
 // needs a provider.
 var errNoAuthProvider = errors.New("no authentication provider: each /api/ route needs one")
 
-// doorPattern is the mux pattern of the token doors. The first path segment
-// after it is a credential, so no trace span may hold such a path.
-const doorPattern = "/hibernation/"
+// The mux patterns of the token doors at the host root. The badge door has the
+// pattern api.JobBadgePattern.
+const (
+	hibernationDoorPattern = "/hibernation/"
+	runnerDoorPattern      = "/runners/"
+)
+
+// makesSpan reports whether a request that matches the mux pattern gets a
+// trace span. The path of a door holds a credential, and a span holds the path.
+// The empty pattern is a path that matches no route, such as a badge path with
+// one more segment, so it can hold a credential too.
+func makesSpan(pattern string) bool {
+	switch pattern {
+	case "", hibernationDoorPattern, runnerDoorPattern, api.JobBadgePattern:
+		return false
+	}
+	return true
+}
 
 // checkAuthConfig gives an error that names the missing setting when the
 // auth mode cannot build an authentication provider. The BFF logs the error
@@ -57,7 +73,7 @@ func apiHandler(mux *http.ServeMux, cfg auth.MiddlewareConfig, telemetryOn bool,
 	if telemetryOn {
 		h = otelhttp.NewHandler(mux, "varroa-bff", otelhttp.WithFilter(func(r *http.Request) bool {
 			_, pattern := mux.Handler(r)
-			return pattern != doorPattern
+			return makesSpan(pattern)
 		}))
 	}
 	return auth.AuthMiddlewareWith(cfg, h, logger), nil

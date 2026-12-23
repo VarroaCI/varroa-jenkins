@@ -16,6 +16,7 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
+	"github.com/varroaci/varroa-jenkins/internal/api"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 )
 
@@ -130,7 +131,9 @@ func TestAPIHandlerMakesNoSpanForADoor(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	mux := http.NewServeMux()
 	ok := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
-	mux.HandleFunc(doorPattern, ok)
+	for _, pattern := range []string{hibernationDoorPattern, runnerDoorPattern, api.JobBadgePattern} {
+		mux.HandleFunc(pattern, ok)
+	}
 	mux.HandleFunc("/healthz", ok)
 	mux.HandleFunc("/api/v1/", ok)
 	h, err := apiHandler(mux, auth.MiddlewareConfig{Provider: acceptProvider{}}, true, logger)
@@ -162,6 +165,14 @@ func TestAPIHandlerMakesNoSpanForADoor(t *testing.T) {
 		"//hibernation/" + token + "/x",
 		"/%68ibernation/" + token + "/x",
 		"/hibernation/" + token + "/%2e%2e/%2e%2e/x",
+		"/runners/" + token + "/login",
+		"/runners/" + token + "/wsagents/",
+		"//runners/" + token + "/login",
+		"/runners/" + token,
+		"/badges/tenant-a/" + token + "/folder%2Fjob.svg?branch=main",
+		"/badges//tenant-a/" + token + "/job.svg",
+		"/badges/tenant-a/" + token + "/folder/job.svg",
+		"/badges/tenant-a/" + token,
 	} {
 		get(path)
 	}
@@ -176,6 +187,10 @@ func TestAPIHandlerMakesNoSpanForADoor(t *testing.T) {
 	get("/api/v1/clusters/core/catalogsources/hibernation/src")
 	if n := len(rec.Ended()); n != 2 {
 		t.Fatalf("GET /api/v1 made %d spans in total, want 2", n)
+	}
+	get("/api/v1/runners/lin-1")
+	if n := len(rec.Ended()); n != 3 {
+		t.Fatalf("GET /api/v1/runners made %d spans in total, want 3", n)
 	}
 	for _, span := range rec.Ended() {
 		if text := fmt.Sprint(span.Name(), span.Attributes()); strings.Contains(text, token) {
