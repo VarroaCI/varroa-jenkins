@@ -198,15 +198,18 @@
   word-break: break-word;
 }
 
+/*
+ * .code-bg / .code-text are fixed regardless of theme (AGENTS.md), so the
+ * marks inside the console use fixed colours too. The highlight is a dark
+ * amber, not a theme token, and it keeps the text readable in each theme.
+ * The secondary greys, as in Console.module.css, do not win over the text
+ * colour on the highlight; see .highlighted .lineNo below.
+ */
 .highlighted {
-  background: var(--accent-soft);
+  background: #4A2F14;
+  box-shadow: inset 3px 0 0 #DB7A30;
 }
 
-/*
- * .code-bg / .code-text are fixed regardless of theme (AGENTS.md), so these
- * secondary marks inside the console use a literal grey rather than a
- * theme token, matching Console.module.css's own .ts colour.
- */
 .ts {
   color: #6E7681;
   flex-shrink: 0;
@@ -218,6 +221,11 @@
   min-width: 44px;
   text-align: right;
   user-select: none;
+}
+
+.highlighted .lineNo,
+.highlighted .ts {
+  color: var(--code-text);
 }
 
 .text {
