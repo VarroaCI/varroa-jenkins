@@ -52,6 +52,7 @@ func cellControllerFixture() *v1alpha1.Controller {
 // TestApplyCellContent_MergesCellDocumentAndKeepsBundleCloud is task 8.8's
 // acceptance: the cell JCasC document's two keys land on the merged
 // jenkins.yaml, and a cloud the bundle already declared survives the merge.
+// The operator restricts that cloud, also on a cell with no tenant.
 func TestApplyCellContent_MergesCellDocumentAndKeepsBundleCloud(t *testing.T) {
 	client := newTestClient()
 	rec := newTestReconciler(client)
@@ -92,6 +93,9 @@ func TestApplyCellContent_MergesCellDocumentAndKeepsBundleCloud(t *testing.T) {
 		k8s, _ := cm["kubernetes"].(map[string]any)
 		if k8s != nil && k8s["name"] == "bundle-cloud" {
 			found = true
+			if k8s["usageRestricted"] != true {
+				t.Errorf("bundle cloud usageRestricted = %v, want true", k8s["usageRestricted"])
+			}
 		}
 	}
 	if !found {

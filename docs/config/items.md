@@ -403,7 +403,7 @@ checks it against four rules, only on a cell.
 |---|---|
 | No poll SCM | A `pollSCM` trigger, on an item or inside `pipelineTriggers`. Use a webhook instead. |
 | No global credentials | A credential declared outside a tenant folder's own credentials property, or a folder credential scoped outside `GLOBAL`. |
-| No controller-config dependency | Any item property outside a fixed allow-list of folder- and job-scoped properties. |
+| No controller-config dependency | Any item property outside a fixed allow-list of folder- and job-scoped properties. The `kubernetes` property is outside the list, because only the operator permits a cloud on a tenant folder. |
 | No Job DSL | An inline pipeline `script`, or the inline `jenkinsfile` of a pipeline template body, that calls the `jobDsl` step or `ExecuteDslScripts`. Declare each job in `items.yaml`. A cell also fails the step at run time, from any script source. |
 
 A tenant manifest that fails a rule holds only that tenant's folder. The cell keeps the folder as it is and pushes the other tenants. The `ItemsHeld` warning names the rule and the item path.

@@ -835,6 +835,64 @@ func TestAssembleCellContent_JobDSLStepHoldsOnlyThatTenant(t *testing.T) {
 	}
 }
 
+// TestAssembleCellContent_KubernetesPropertyHoldsOnlyThatTenant asserts that a
+// tenant cannot grant a cloud from a folder at any depth, and that the folder
+// of the other tenant still carries the grant of the operator.
+func TestAssembleCellContent_KubernetesPropertyHoldsOnlyThatTenant(t *testing.T) {
+	for name, tc := range map[string]struct{ items, path string }{
+		"top-level folder": {path: "bad/sub", items: `items:
+  - kind: folder
+    name: sub
+    properties:
+      - kubernetes:
+          permittedClouds: [good]
+`},
+		"nested folder": {path: "bad/one/two", items: `items:
+  - kind: folder
+    name: one
+    items:
+      - kind: folder
+        name: two
+        properties:
+          - kubernetes:
+              permittedClouds: [good]
+`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			msg := assertHeldAlone(t, tc.items)
+			want := `no-controller-config-dependency at "` + tc.path + `": property "kubernetes" is not permitted on a tenant item`
+			if !strings.Contains(msg, want) {
+				t.Errorf("held message = %q, want it to contain %q", msg, want)
+			}
+		})
+	}
+}
+
+// TestAssembleCellContent_OperatorAloneGrantsTheTenantCloud asserts that the
+// tenant folder permits only the cloud of its own tenant.
+func TestAssembleCellContent_OperatorAloneGrantsTheTenantCloud(t *testing.T) {
+	client := newTestClient()
+	rec := newTestReconciler(client)
+	good := pipelinesTenant("good")
+	seedTenantBundle(client, good, "good-bundle", cleanPipelineItemsYAML)
+
+	state, err := rec.assembleCellContent(context.Background(), cellControllerFixture(), []*v1alpha1.Tenant{good}, nil, "")
+	if err != nil {
+		t.Fatalf("assembleCellContent: %v", err)
+	}
+	var grants []string
+	for _, ip := range parseCellItems(t, state.ItemsYAML).Flatten() {
+		for _, p := range ip.Item.Properties {
+			if p.Kubernetes != nil {
+				grants = append(grants, ip.Path+"="+strings.Join(p.Kubernetes.PermittedClouds, ","))
+			}
+		}
+	}
+	if len(grants) != 1 || grants[0] != "good=good" {
+		t.Errorf("cloud grants = %v, want [good=good]", grants)
+	}
+}
+
 func TestAssembleCellContent_TenantVariableResolvesItsItems(t *testing.T) {
 	client := newTestClient()
 	rec := newTestReconciler(client)

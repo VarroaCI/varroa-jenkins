@@ -123,6 +123,70 @@ func InjectTenantClouds(jcascYAML string, clouds []TenantCloud) (string, error) 
 	return string(out), nil
 }
 
+// RestrictKubernetesClouds sets usageRestricted on every kubernetes cloud of
+// jenkins.clouds. A cell calls it on its own jenkins.yaml before it appends
+// the tenant clouds. The kubernetes plugin lets every job use an unrestricted
+// cloud, and it picks the first cloud when a podTemplate step names none. A
+// tenant pipeline could then start a pod of its choice in the namespace of
+// that cloud, with any ServiceAccount there. A restricted cloud serves only a
+// folder that permits it, and no tenant folder permits a cloud of the cell.
+// Another cloud type is unchanged. A document with no kubernetes cloud
+// returns unchanged.
+func RestrictKubernetesClouds(jcascYAML string) (string, error) {
+	var doc map[string]any
+	if err := yaml.Unmarshal([]byte(jcascYAML), &doc); err != nil {
+		return "", fmt.Errorf("parse jcasc for cloud restriction: %w", err)
+	}
+	jenkinsSection, ok := doc["jenkins"].(map[string]any)
+	if !ok {
+		return jcascYAML, nil
+	}
+	raw, exists := jenkinsSection["clouds"]
+	if !exists || raw == nil {
+		return jcascYAML, nil
+	}
+	clouds, ok := raw.([]any)
+	if !ok {
+		return "", fmt.Errorf("jcasc: \"jenkins.clouds\" is not a list (got %T)", raw)
+	}
+
+	changed := false
+	for i, cloud := range clouds {
+		cloudMap, ok := cloud.(map[string]any)
+		if !ok {
+			// JCasC accepts a bare symbol for an entry with no attributes.
+			if cloud == "kubernetes" {
+				clouds[i] = map[string]any{"kubernetes": map[string]any{"usageRestricted": true}}
+				changed = true
+			}
+			continue
+		}
+		body, exists := cloudMap["kubernetes"]
+		if !exists {
+			continue
+		}
+		k8s, ok := body.(map[string]any)
+		if !ok {
+			if body != nil {
+				return "", fmt.Errorf("jcasc: a kubernetes cloud is not a map (got %T)", body)
+			}
+			k8s = map[string]any{}
+			cloudMap["kubernetes"] = k8s
+		}
+		k8s["usageRestricted"] = true
+		changed = true
+	}
+	if !changed {
+		return jcascYAML, nil
+	}
+
+	out, err := yaml.Marshal(doc)
+	if err != nil {
+		return "", fmt.Errorf("marshal jcasc after cloud restriction: %w", err)
+	}
+	return string(out), nil
+}
+
 // tenantCloudMap renders a TenantCloud into the JCasC kubernetes-cloud
 // shape. serverUrl is always empty: every tenant cloud reaches the
 // in-cluster API server, never an external one.

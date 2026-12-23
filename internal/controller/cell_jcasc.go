@@ -227,7 +227,8 @@ func injectTenantCloudCredentials(yamlDoc string, creds []tenantCloudCredential)
 // applyCellContent assembles a cell's tenant items and clouds onto mat, and
 // merges them in (design D7, D10, D11). It records the BundleKeysIgnored,
 // PodTemplateSkipped, CredentialSkipped, and ItemsHeld tenantWarnings on
-// cr.Status.Cell. A no-op for a controller that is not a cell. The tenant
+// cr.Status.Cell. It also restricts every kubernetes cloud that the cell
+// bundle declares, so no tenant folder can use one. A no-op for a controller that is not a cell. The tenant
 // items it writes to mat.ItemsYAML are already resolved and checked per
 // tenant.
 //
@@ -275,7 +276,11 @@ func (r *Reconciler) applyCellContent(ctx context.Context, cr *v1alpha1.Controll
 	}
 	mat.ItemsYAML = state.ItemsYAML
 
-	withClouds, err := bundle.InjectTenantClouds(mat.JenkinsYAML, state.Clouds)
+	restricted, err := bundle.RestrictKubernetesClouds(mat.JenkinsYAML)
+	if err != nil {
+		return fmt.Errorf("restrict cell clouds: %w", err)
+	}
+	withClouds, err := bundle.InjectTenantClouds(restricted, state.Clouds)
 	if err != nil {
 		return fmt.Errorf("inject tenant clouds: %w", err)
 	}
