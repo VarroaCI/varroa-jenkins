@@ -21,18 +21,23 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 )
 
-// agentPod builds one agent pod in payments-ns. A zero refreshed leaves
-// the last-refresh annotation out.
-func agentPod(name, sa string, controllerLabel bool, refreshed time.Time) corev1.Pod {
+// agentPod builds one agent pod in payments-ns. Each tenant cloud writes the
+// tenant label on its pods, so the pod carries the label of tenant and runs
+// as the ServiceAccount of that tenant. A zero refreshed leaves the
+// last-refresh annotation out.
+func agentPod(name, tenant string, controllerLabel bool, refreshed time.Time) corev1.Pod {
 	pod := corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:        name,
-			Namespace:   "payments-ns",
-			UID:         types.UID("uid-" + name),
-			Labels:      map[string]string{agentPodDefaultLabelKey: agentPodDefaultLabelValue},
+			Name:      name,
+			Namespace: "payments-ns",
+			UID:       types.UID("uid-" + name),
+			Labels: map[string]string{
+				agentPodDefaultLabelKey:  agentPodDefaultLabelValue,
+				v1alpha1.LabelTenantName: tenant,
+			},
 			Annotations: map[string]string{},
 		},
-		Spec: corev1.PodSpec{ServiceAccountName: sa},
+		Spec: corev1.PodSpec{ServiceAccountName: "varroa-agent-" + tenant},
 	}
 	if controllerLabel {
 		pod.Labels[agentPodControllerLabel] = "varroa-agents-payments-0-abc"
@@ -51,10 +56,16 @@ func phased(pod corev1.Pod, phase corev1.PodPhase) corev1.Pod {
 
 func TestOrphanTenantAgentPods(t *testing.T) {
 	now := time.Date(2026, 9, 25, 12, 0, 0, 0, time.UTC)
-	const sa = "varroa-agent-payments"
-	unparseable := agentPod("unparseable", sa, true, time.Time{})
+	const tenant = "payments"
+	unparseable := agentPod("unparseable", tenant, true, time.Time{})
 	unparseable.Annotations[agentPodLastRefreshAnnot] = "yesterday"
 	ago := func(d time.Duration) time.Time { return now.Add(-d) }
+	listedSA := agentPod("listed-sa", tenant, true, ago(46*time.Minute))
+	listedSA.Spec.ServiceAccountName = "deployer"
+	noTenantLabel := agentPod("no-tenant-label", tenant, true, now)
+	delete(noTenantLabel.Labels, v1alpha1.LabelTenantName)
+	searchOnTenantSA := agentPod("search-on-tenant-sa", "search", true, now)
+	searchOnTenantSA.Spec.ServiceAccountName = "varroa-agent-" + tenant
 
 	cases := []struct {
 		name        string
@@ -62,22 +73,25 @@ func TestOrphanTenantAgentPods(t *testing.T) {
 		tearingDown bool
 		want        bool
 	}{
-		{"refreshed 60s ago is kept", agentPod("fresh", sa, true, ago(60*time.Second)), false, false},
-		{"stale pod of another ServiceAccount is kept", agentPod("other-sa", "varroa-agent-search", true, ago(time.Hour)), false, false},
-		{"stale pod with no controller label is kept", agentPod("no-label", sa, false, ago(time.Hour)), false, false},
-		{"pod with no annotation is kept", agentPod("no-annotation", sa, true, time.Time{}), false, false},
+		{"refreshed 60s ago is kept", agentPod("fresh", tenant, true, ago(60*time.Second)), false, false},
+		{"stale pod of another tenant is kept", agentPod("other-tenant", "search", true, ago(time.Hour)), false, false},
+		{"stale pod with no controller label is kept", agentPod("no-label", tenant, false, ago(time.Hour)), false, false},
+		{"pod with no annotation is kept", agentPod("no-annotation", tenant, true, time.Time{}), false, false},
 		{"pod with an unparseable annotation is kept", unparseable, false, false},
-		{"pending pod refreshed 120s ago is kept", phased(agentPod("pending-120", sa, true, ago(120*time.Second)), corev1.PodPending), false, false},
-		{"pending pod past 180s is deleted", phased(agentPod("pending-181", sa, true, ago(181*time.Second)), corev1.PodPending), false, true},
-		{"failed pod past 180s is deleted", phased(agentPod("failed-181", sa, true, ago(181*time.Second)), corev1.PodFailed), false, true},
-		{"succeeded pod past 180s is deleted", phased(agentPod("succeeded-181", sa, true, ago(181*time.Second)), corev1.PodSucceeded), false, true},
-		{"running pod inside the resume window is kept", phased(agentPod("running-20m", sa, true, ago(20*time.Minute)), corev1.PodRunning), false, false},
-		{"running pod at the plugin timeout is kept", phased(agentPod("running-gc", sa, true, ago(tenantAgentGCTimeoutSeconds*time.Second)), corev1.PodRunning), false, false},
-		{"running pod past the running age is deleted", phased(agentPod("running-old", sa, true, ago(tenantAgentRunningReapAfter+time.Second)), corev1.PodRunning), false, true},
-		{"unknown-phase pod gets the running age", phased(agentPod("unknown-20m", sa, true, ago(20*time.Minute)), corev1.PodUnknown), false, false},
-		{"teardown deletes a fresh tenant pod", agentPod("fresh-teardown", sa, true, ago(10*time.Second)), true, true},
-		{"teardown deletes a fresh running tenant pod", phased(agentPod("running-teardown", sa, true, ago(10*time.Second)), corev1.PodRunning), true, true},
-		{"teardown keeps another ServiceAccount's pod", agentPod("other-teardown", "varroa-agent-search", true, now), true, false},
+		{"pending pod refreshed 120s ago is kept", phased(agentPod("pending-120", tenant, true, ago(120*time.Second)), corev1.PodPending), false, false},
+		{"pending pod past 180s is deleted", phased(agentPod("pending-181", tenant, true, ago(181*time.Second)), corev1.PodPending), false, true},
+		{"failed pod past 180s is deleted", phased(agentPod("failed-181", tenant, true, ago(181*time.Second)), corev1.PodFailed), false, true},
+		{"succeeded pod past 180s is deleted", phased(agentPod("succeeded-181", tenant, true, ago(181*time.Second)), corev1.PodSucceeded), false, true},
+		{"running pod inside the resume window is kept", phased(agentPod("running-20m", tenant, true, ago(20*time.Minute)), corev1.PodRunning), false, false},
+		{"running pod at the plugin timeout is kept", phased(agentPod("running-gc", tenant, true, ago(tenantAgentGCTimeoutSeconds*time.Second)), corev1.PodRunning), false, false},
+		{"running pod past the running age is deleted", phased(agentPod("running-old", tenant, true, ago(tenantAgentRunningReapAfter+time.Second)), corev1.PodRunning), false, true},
+		{"unknown-phase pod gets the running age", phased(agentPod("unknown-20m", tenant, true, ago(20*time.Minute)), corev1.PodUnknown), false, false},
+		{"teardown deletes a fresh tenant pod", agentPod("fresh-teardown", tenant, true, ago(10*time.Second)), true, true},
+		{"teardown deletes a fresh running tenant pod", phased(agentPod("running-teardown", tenant, true, ago(10*time.Second)), corev1.PodRunning), true, true},
+		{"teardown keeps another tenant's pod", agentPod("other-teardown", "search", true, now), true, false},
+		{"a stale pod with a listed ServiceAccount is deleted", phased(listedSA, corev1.PodRunning), false, true},
+		{"a pod that runs as the tenant ServiceAccount with no tenant label is kept in a teardown", noTenantLabel, true, false},
+		{"a pod with the label of search that runs as the tenant ServiceAccount is kept in a teardown", searchOnTenantSA, true, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -95,8 +109,8 @@ func TestOrphanTenantAgentPods(t *testing.T) {
 // resume adopts later. Both stopped their refresh ten minutes ago.
 func TestReapTenantAgentPods_DeletesAStalePendingPodAndKeepsAnAdoptableRunningPod(t *testing.T) {
 	now := time.Now()
-	pending := phased(agentPod("old-pending", "varroa-agent-payments", true, now.Add(-10*time.Minute)), corev1.PodPending)
-	running := phased(agentPod("old-running", "varroa-agent-payments", true, now.Add(-10*time.Minute)), corev1.PodRunning)
+	pending := phased(agentPod("old-pending", "payments", true, now.Add(-10*time.Minute)), corev1.PodPending)
+	running := phased(agentPod("old-running", "payments", true, now.Add(-10*time.Minute)), corev1.PodRunning)
 	fc := fake.NewSimpleClientset(&pending, &running)
 
 	rec := NewTenantReconciler(&ClientsetClient{clientset: fc}, crdstore.NewFake(), tenantTestNS, slog.Default())
@@ -119,9 +133,9 @@ func TestReapTenantAgentPods_DeletesAStalePendingPodAndKeepsAnAdoptableRunningPo
 
 func TestReapTenantAgentPods_DeletesOnlyTheStalePodWithAUIDPrecondition(t *testing.T) {
 	now := time.Now()
-	stale := agentPod("stale", "varroa-agent-payments", true, now.Add(-time.Hour))
-	fresh := agentPod("fresh", "varroa-agent-payments", true, now.Add(-30*time.Second))
-	foreign := agentPod("foreign", "jenkins-agent", true, now.Add(-time.Hour))
+	stale := agentPod("stale", "payments", true, now.Add(-time.Hour))
+	fresh := agentPod("fresh", "payments", true, now.Add(-30*time.Second))
+	foreign := agentPod("foreign", "other", true, now.Add(-time.Hour))
 	fc := fake.NewSimpleClientset(&stale, &fresh, &foreign)
 
 	var preconditionUIDs []types.UID
@@ -157,7 +171,7 @@ func TestReapTenantAgentPods_DeletesOnlyTheStalePodWithAUIDPrecondition(t *testi
 }
 
 func TestReapTenantAgentPods_ConflictIsNotAnError(t *testing.T) {
-	stale := agentPod("stale", "varroa-agent-payments", true, time.Now().Add(-time.Hour))
+	stale := agentPod("stale", "payments", true, time.Now().Add(-time.Hour))
 	fc := fake.NewSimpleClientset(&stale)
 	fc.PrependReactor("delete", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewConflict(schema.GroupResource{Resource: "pods"}, "stale", nil)
@@ -179,7 +193,7 @@ func TestReapTenantAgentPods_TeardownCount(t *testing.T) {
 		{"a Conflict pod still counts", apierrors.NewConflict(schema.GroupResource{Resource: "pods"}, "p", nil), 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			pod := agentPod("p", "varroa-agent-payments", true, time.Now())
+			pod := agentPod("p", "payments", true, time.Now())
 			fc := fake.NewSimpleClientset(&pod)
 			if tc.err != nil {
 				fc.PrependReactor("delete", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
@@ -279,7 +293,7 @@ func TestTenantReconciler_TeardownHoldsFinalizerUntilAgentPodsAreGone(t *testing
 
 	client := &podReaperClient{
 		testClient: base,
-		pods:       []corev1.Pod{agentPod("payments-default-abc", "varroa-agent-payments", true, time.Now())},
+		pods:       []corev1.Pod{agentPod("payments-default-abc", "payments", true, time.Now())},
 	}
 	rec := NewTenantReconciler(client, base.store, tenantTestNS, slog.Default())
 	rec.SetCellsConfig(CellsConfig{MaxTenantsPerCell: 10})
@@ -352,18 +366,18 @@ func (r *releaseReaper) DeletePodWithUID(_ context.Context, _, name string, uid 
 }
 
 // TestReleaseNamedAgentPods_DeletesOnlyNamedTenantPods proves a release
-// deletes only the named pods of the tenant's ServiceAccount that carry
-// the controller label, each with its UID as a precondition, and that
+// deletes only the named pods of the tenant label that carry the
+// controller label, each with its UID as a precondition, and that
 // NotFound and Conflict are not errors.
 func TestReleaseNamedAgentPods_DeletesOnlyNamedTenantPods(t *testing.T) {
 	now := time.Now()
-	const sa = "varroa-agent-payments"
-	named := agentPod("named", sa, true, now)
-	foreignSA := agentPod("foreign-sa", "jenkins-agent", true, now)
-	unlabelled := agentPod("unlabelled", sa, false, now)
-	unnamed := agentPod("unnamed", sa, true, now)
-	gone := agentPod("gone", sa, true, now)
-	conflict := agentPod("conflict", sa, true, now)
+	const tenant = "payments"
+	named := agentPod("named", tenant, true, now)
+	foreignSA := agentPod("foreign-tenant", "other", true, now)
+	unlabelled := agentPod("unlabelled", tenant, false, now)
+	unnamed := agentPod("unnamed", tenant, true, now)
+	gone := agentPod("gone", tenant, true, now)
+	conflict := agentPod("conflict", tenant, true, now)
 	reaper := &releaseReaper{
 		pods: []corev1.Pod{named, foreignSA, unlabelled, unnamed, gone, conflict},
 		errs: map[string]error{
@@ -389,9 +403,9 @@ func TestReleaseNamedAgentPods_DeletesOnlyNamedTenantPods(t *testing.T) {
 // fails for another reason is returned, and the rest still go.
 func TestReleaseNamedAgentPods_OtherErrorIsReported(t *testing.T) {
 	now := time.Now()
-	const sa = "varroa-agent-payments"
-	a := agentPod("a", sa, true, now)
-	b := agentPod("b", sa, true, now)
+	const tenant = "payments"
+	a := agentPod("a", tenant, true, now)
+	b := agentPod("b", tenant, true, now)
 	reaper := &releaseReaper{
 		pods: []corev1.Pod{a, b},
 		errs: map[string]error{"a": apierrors.NewForbidden(schema.GroupResource{Resource: "pods"}, "a", nil)},
@@ -409,17 +423,17 @@ func TestReleaseNamedAgentPods_OtherErrorIsReported(t *testing.T) {
 // pod of the tenant that no live JVM refreshed and that no resume can adopt.
 func TestStaleInstanceAgentPods(t *testing.T) {
 	now := time.Now()
-	const sa = "varroa-agent-payments"
+	const tenant = "payments"
 	refreshedBefore := now.Add(-4 * time.Minute)
-	stale := agentPod("stale", sa, true, now.Add(-5*time.Minute))
-	adoptable := agentPod("adoptable", sa, true, now.Add(-5*time.Minute))
-	fresh := agentPod("fresh", sa, true, now.Add(-time.Minute))
-	floorInside := agentPod("floor-inside", sa, true, now.Add(-2*time.Minute))
-	afterConfirm := agentPod("after-confirm", sa, true, now.Add(-3*time.Minute))
-	foreignSA := agentPod("foreign-sa", "jenkins-agent", true, now.Add(-5*time.Minute))
-	unlabelled := agentPod("unlabelled", sa, false, now.Add(-5*time.Minute))
-	unannotated := agentPod("unannotated", sa, true, time.Time{})
-	deleting := agentPod("deleting", sa, true, now.Add(-5*time.Minute))
+	stale := agentPod("stale", tenant, true, now.Add(-5*time.Minute))
+	adoptable := agentPod("adoptable", tenant, true, now.Add(-5*time.Minute))
+	fresh := agentPod("fresh", tenant, true, now.Add(-time.Minute))
+	floorInside := agentPod("floor-inside", tenant, true, now.Add(-2*time.Minute))
+	afterConfirm := agentPod("after-confirm", tenant, true, now.Add(-3*time.Minute))
+	foreignSA := agentPod("foreign-tenant", "other", true, now.Add(-5*time.Minute))
+	unlabelled := agentPod("unlabelled", tenant, false, now.Add(-5*time.Minute))
+	unannotated := agentPod("unannotated", tenant, true, time.Time{})
+	deleting := agentPod("deleting", tenant, true, now.Add(-5*time.Minute))
 	deletedAt := metav1.NewTime(now)
 	deleting.DeletionTimestamp = &deletedAt
 
@@ -454,12 +468,12 @@ func TestStaleInstanceAgentPods(t *testing.T) {
 // and Conflict as no error, and keeps going after a Forbidden error.
 func TestReleaseInstanceAgentPods_DeletesStaleIdleWithUIDAndToleratesNotFoundConflict(t *testing.T) {
 	now := time.Now()
-	const sa = "varroa-agent-payments"
-	stale := agentPod("stale", sa, true, now.Add(-5*time.Minute))
-	gone := agentPod("gone", sa, true, now.Add(-5*time.Minute))
-	conflict := agentPod("conflict", sa, true, now.Add(-5*time.Minute))
-	forbidden := agentPod("forbidden", sa, true, now.Add(-5*time.Minute))
-	kept := agentPod("kept", sa, true, now.Add(-5*time.Minute))
+	const tenant = "payments"
+	stale := agentPod("stale", tenant, true, now.Add(-5*time.Minute))
+	gone := agentPod("gone", tenant, true, now.Add(-5*time.Minute))
+	conflict := agentPod("conflict", tenant, true, now.Add(-5*time.Minute))
+	forbidden := agentPod("forbidden", tenant, true, now.Add(-5*time.Minute))
+	kept := agentPod("kept", tenant, true, now.Add(-5*time.Minute))
 	reaper := &releaseReaper{
 		pods: []corev1.Pod{stale, gone, conflict, forbidden, kept},
 		errs: map[string]error{
@@ -498,5 +512,47 @@ func TestReleaseInstanceAgentPods_DeletesStaleIdleWithUIDAndToleratesNotFoundCon
 	if _, err := releaseInstanceAgentPods(context.Background(), clean, "payments", "payments-ns",
 		nil, refreshedBefore, now); err != nil {
 		t.Fatalf("NotFound or Conflict returned an error: %v", err)
+	}
+}
+
+// TestReleaseNamedAgentPods_FindsPodByTenantLabel proves a run release finds
+// a pod by its tenant label and not by its ServiceAccount. Both pods run as
+// the ServiceAccount deployer. Only the pod of the named tenant goes.
+func TestReleaseNamedAgentPods_FindsPodByTenantLabel(t *testing.T) {
+	now := time.Now()
+	byLabel := agentPod("by-label", "payments", true, now)
+	byLabel.Spec.ServiceAccountName = "deployer"
+	otherLabel := agentPod("other-label", "search", true, now)
+	otherLabel.Spec.ServiceAccountName = "deployer"
+	reaper := &releaseReaper{pods: []corev1.Pod{byLabel, otherLabel}}
+
+	deleted, err := releaseNamedAgentPods(context.Background(), reaper, "payments", "payments-ns",
+		[]string{"by-label", "other-label"})
+	if err != nil {
+		t.Fatalf("releaseNamedAgentPods: %v", err)
+	}
+	if deleted != 1 || len(reaper.deleted) != 1 || reaper.deleted[0] != "by-label" {
+		t.Fatalf("deleted = %d %v, want by-label only", deleted, reaper.deleted)
+	}
+}
+
+// TestReleaseInstanceAgentPods_FindsPodByTenantLabel proves an instance
+// release finds an idle pod by its tenant label and not by its
+// ServiceAccount. Both pods run as the ServiceAccount deployer and are idle.
+func TestReleaseInstanceAgentPods_FindsPodByTenantLabel(t *testing.T) {
+	now := time.Now()
+	byLabel := agentPod("by-label", "payments", true, now.Add(-5*time.Minute))
+	byLabel.Spec.ServiceAccountName = "deployer"
+	otherLabel := agentPod("other-label", "search", true, now.Add(-5*time.Minute))
+	otherLabel.Spec.ServiceAccountName = "deployer"
+	reaper := &releaseReaper{pods: []corev1.Pod{byLabel, otherLabel}}
+
+	deleted, err := releaseInstanceAgentPods(context.Background(), reaper, "payments", "payments-ns",
+		nil, now.Add(-4*time.Minute), now)
+	if err != nil {
+		t.Fatalf("releaseInstanceAgentPods: %v", err)
+	}
+	if deleted != 1 || len(reaper.deleted) != 1 || reaper.deleted[0] != "by-label" {
+		t.Fatalf("deleted = %d %v, want by-label only", deleted, reaper.deleted)
 	}
 }

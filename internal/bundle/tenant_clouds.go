@@ -2,6 +2,8 @@ package bundle
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -44,7 +46,10 @@ type TenantCloud struct {
 	// plugin, in seconds. A value above zero turns on the plugin's own
 	// garbage collection for this cloud. Zero leaves it off.
 	GarbageCollectionTimeout int
-	Templates                []TenantCloudTemplate
+	// PodLabels are the labels that go on every pod that the plugin starts
+	// for this cloud.
+	PodLabels map[string]string
+	Templates []TenantCloudTemplate
 }
 
 // InjectTenantClouds appends one kubernetes cloud per tenant to
@@ -204,6 +209,13 @@ func tenantCloudMap(tc TenantCloud) map[string]any {
 	// cloud's own namespace only, which is the tenant agent namespace.
 	if tc.GarbageCollectionTimeout > 0 {
 		m["garbageCollection"] = map[string]any{"timeout": tc.GarbageCollectionTimeout}
+	}
+	if len(tc.PodLabels) > 0 {
+		labels := make([]any, 0, len(tc.PodLabels))
+		for _, key := range slices.Sorted(maps.Keys(tc.PodLabels)) {
+			labels = append(labels, map[string]any{"key": key, "value": tc.PodLabels[key]})
+		}
+		m["podLabels"] = labels
 	}
 	if len(tc.Templates) > 0 {
 		templates := make([]any, 0, len(tc.Templates))

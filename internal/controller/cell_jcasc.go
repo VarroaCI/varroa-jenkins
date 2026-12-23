@@ -108,6 +108,13 @@ func tenantCloudFor(tenant, agentNamespace, agentEndpoint string, lifted []bundl
 		UsageRestricted:          true,
 		WebSocket:                true,
 		GarbageCollectionTimeout: tenantAgentGCTimeoutSeconds,
+		// The plugin writes its default pod label only for a cloud with no
+		// pod labels, so this cloud repeats it. The tenant label names the
+		// owner of each agent pod.
+		PodLabels: map[string]string{
+			agentPodDefaultLabelKey:  agentPodDefaultLabelValue,
+			v1alpha1.LabelTenantName: tenant,
+		},
 		Templates: []bundle.TenantCloudTemplate{{
 			Name:           tenant + "-default",
 			Namespace:      agentNamespace,

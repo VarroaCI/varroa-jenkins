@@ -83,8 +83,9 @@ build stores, because a resume can adopt it.
 A pod that is not Running never ran a build step, so no resume adopts it. A Running pod can hold
 a node that a late resume adopts, so it outlives the longest resume window.
 Every live cell instance refreshes the `kubernetes.jenkins.io/last-refresh` annotation on its own
-agent pods once a minute. The operator deletes only a pod that runs as `varroa-agent-<tenant>`,
-carries the `kubernetes.jenkins.io/controller` label, and carries a valid refresh annotation.
+agent pods once a minute. The operator deletes only a pod that carries the `varroa.dev/tenant-name`
+label, carries the `kubernetes.jenkins.io/controller` label, and carries a valid refresh annotation.
+See [Tenant pod identity](tenant-pod-identity.md).
 Teardown keeps the `Tenant` finalizer until the tenant's agent pods are gone, or for ten minutes at
 most. Each check runs once a minute, and no timeout is configurable.
 
