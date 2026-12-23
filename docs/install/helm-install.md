@@ -115,6 +115,7 @@ refuses `agentTasks.enabled: true` in hive mode. The sandbox needs
 
 | Value | Default | Meaning |
 |---|---|---|
+| `agentTasks.shim.image` | | Image of the program that starts the command in the sandbox. |
 | `agentTasks.maxTasksPerTenant` | `20` | Accepted `AgentTask` objects of one Tenant. |
 | `agentTasks.maxTimeout` | `4h` | Maximum of `spec.limits.timeout`. |
 | `agentTasks.limits.cpu`, `agentTasks.limits.memory` | `2`, `4Gi` | Maximum of the task limits. |
@@ -122,7 +123,18 @@ refuses `agentTasks.enabled: true` in hive mode. The sandbox needs
 | `agentTasks.bundles.maxBytes` | `1073741824` | Maximum size of the bucket that holds the git bundles. |
 | `agentTasks.substrate.*` | | Namespaces, worker selection, and network policy of the Agent Substrate install. |
 | `agentTasks.reach.allowedInternalHosts` | `[]` | Internal host names that a task may reach. |
-| `agentTasks.probe.privateCanaryHost` | | Private host name that a probe run must not reach. |
+| `agentTasks.probe.privateCanaryHost` | | Private host name that a [probe run](../agents/agent-task-images.md#probe-an-image) must not reach. |
+
+Each release publishes the shim image for `linux/amd64` and `linux/arm64`. Read the digest of the
+release that you install:
+
+```bash
+docker buildx imagetools inspect ghcr.io/varroaci/varroa-jenkins-task-shim:<version> \
+  --format '{{.Manifest.Digest}}'
+```
+
+Set `agentTasks.shim.image` to `ghcr.io/varroaci/varroa-jenkins-task-shim@<digest>`. Set the digest of
+the new release on each upgrade.
 
 ### BFF ConfigMap Access
 

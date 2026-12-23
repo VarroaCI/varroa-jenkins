@@ -178,6 +178,8 @@ spec:
 {{- end }}
 {{- if .Values.agentTasks.enabled }}
             {{- include "varroa.agentTasks.env" . | nindent 12 }}
+            - name: VARROA_AGENT_TASKS_PROBE_CANARY_HOST
+              value: {{ .Values.agentTasks.probe.privateCanaryHost | quote }}
 {{- end }}
 {{- if .Values.recordStore.enabled }}
             - name: VARROA_ACTIVITY_ACK

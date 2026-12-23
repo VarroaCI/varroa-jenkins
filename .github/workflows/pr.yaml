@@ -347,6 +347,23 @@ jobs:
           tags: varroa-jenkins:pr-${{ github.event.number || github.sha }}
           # A pull request uses no build cache. The release writes its cache on a tag ref,
           # and a pull request cannot read it.
+      # The backend image builds its binaries in the Dockerfile. The task shim image
+      # has no build stage, so this job builds that one binary on the runner.
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build the task shim binary
+        env:
+          GIT_SHA: ${{ github.sha }}
+        run: sh hack/build-image-binaries.sh "bin/image/linux-$(go env GOARCH)" varroa-task-shim
+      # The task shim image copies one static binary from that directory.
+      - uses: docker/build-push-action@v7
+        with:
+          context: bin/image
+          file: Dockerfile.taskshim
+          push: false
+          tags: varroa-task-shim:pr-${{ github.event.number || github.sha }}
 
   build-frontend:
     name: Build frontend

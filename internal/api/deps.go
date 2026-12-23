@@ -182,6 +182,9 @@ type Dependencies struct {
 	// AgentTaskOptions holds the limits and the host rules of a task spec, from
 	// validate.OptionsFromEnv. The zero value refuses each explicit limit.
 	AgentTaskOptions validate.Options
+	// AgentTaskProbeCanaryHost is the host that a probe run must not reach, from
+	// VARROA_AGENT_TASKS_PROBE_CANARY_HOST. Empty turns that check off.
+	AgentTaskProbeCanaryHost string
 
 	// RecordStoreRunRetention is the store-wide runs window, from
 	// VARROA_RETENTION_RUNS. It caps every tenant and job window. Zero

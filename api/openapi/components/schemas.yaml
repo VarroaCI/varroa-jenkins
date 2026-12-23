@@ -8707,7 +8707,7 @@ AgentTaskRun:
 
 TaskFile:
   type: object
-  description: The task file of a run. It holds no credential.
+  description: The task file of a run. It holds no credential. The goal of a probe run is a fixed text.
   required: [goal, model, trigger, inputs, limits, probe, workspace, pullRequest, reachEnv]
   properties:
     goal: {type: string}
@@ -8737,6 +8737,7 @@ TaskFile:
       type: array
       description: The names of the variables that get a placeholder value.
       items: {type: string}
+    privateCanaryHost: {type: string, description: A host that the sandbox must not reach. Only the file of a probe run can hold it.}
 
 TaskOutput:
   type: object

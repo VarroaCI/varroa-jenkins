@@ -293,6 +293,8 @@ func TestTaskReportsOnce(t *testing.T) {
 // file names no Secret.
 func TestTaskFile(t *testing.T) {
 	f, _ := newAgentTaskFixture(t, nil)
+	f.deps.AgentTaskProbeCanaryHost = "private.example.com"
+	f.router = NewRouter(f.deps)
 	secret := v1alpha1.AgentTaskSecretRef{Name: "model-key", Key: "value"}
 	snap := snapshot.Snapshot{
 		Goal: "Read the runs.", Model: "m1", Trigger: snapshot.Trigger{Type: "cron", Key: "cron:1"}, Inputs: map[string]any{"a": "b"}, Probe: true,
@@ -331,10 +333,14 @@ func TestTaskFile(t *testing.T) {
 	}
 	var got TaskFile
 	decodeBody(t, get(snap), &got)
-	if got.Goal != snap.Goal || got.Model != "m1" || got.Trigger.Type != "cron" || got.Inputs["a"] != "b" || !got.Probe || !got.PullRequest ||
+	if got.Goal != taskProbeGoal || got.PrivateCanaryHost != "private.example.com" || got.Model != "m1" || got.Trigger.Type != "cron" || got.Inputs["a"] != "b" || !got.Probe || !got.PullRequest ||
 		got.Limits.Timeout.Duration != time.Hour || *got.Workspace != (TaskFileWorkspace{Repository: snap.Workspace.Repository}) ||
 		!slices.Equal(got.ReachEnv, []string{"API_KEY"}) {
 		t.Errorf("task file = %+v", got)
+	}
+	snap.Probe = false
+	if rec := get(snap); !strings.Contains(rec.Body.String(), snap.Goal) || strings.Contains(rec.Body.String(), "anary") {
+		t.Errorf("the file of a run that is no probe = %s", rec.Body)
 	}
 	snap.Goal = strings.Repeat("a", taskFileMaxBytes)
 	if rec := get(snap); rec.Code != http.StatusInternalServerError {

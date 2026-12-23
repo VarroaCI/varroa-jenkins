@@ -119,6 +119,10 @@ for component in operator agentrunner; do
   out=$(helm template "$ROOT" "${COMMON[@]}" "${RUNNER[@]}" -s "templates/$component/deployment.yaml")
   equals "$component gets no dashboard URL with the feature off" "$(env "$out" VARROA_DASHBOARD_URL)" ""
 done
+out=$(helm template "$ROOT" "${COMMON[@]}" "${ENABLED[@]}" -s templates/bff/deployment.yaml)
+equals "bff gets no canary host by default" "$(env "$out" VARROA_AGENT_TASKS_PROBE_CANARY_HOST)" '""'
+out=$(helm template "$ROOT" "${COMMON[@]}" "${ENABLED[@]}" --set agentTasks.probe.privateCanaryHost=private.example.test -s templates/bff/deployment.yaml)
+equals "bff gets the set canary host" "$(env "$out" VARROA_AGENT_TASKS_PROBE_CANARY_HOST)" '"private.example.test"'
 
 echo ""
 echo "=== RBAC ==="

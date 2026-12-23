@@ -862,6 +862,7 @@ func main() {
 		agentTasks := taskcache.New(dynamicClient, maxPerTenant, logger)
 		go agentTasks.Run(ctx)
 		apiDeps.AgentTaskSource = agentTasks
+		apiDeps.AgentTaskProbeCanaryHost = os.Getenv("VARROA_AGENT_TASKS_PROBE_CANARY_HOST")
 		if apiDeps.AgentTaskOptions, err = validate.OptionsFromEnv(); err != nil {
 			logger.Error("agent tasks", "error", err)
 			os.Exit(1)
