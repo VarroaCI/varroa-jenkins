@@ -13,6 +13,7 @@ import hudson.model.FreeStyleProject;
 import hudson.model.Job;
 import hudson.model.Queue;
 import hudson.model.Result;
+import hudson.model.TaskListener;
 import hudson.model.queue.QueueListener;
 import hudson.security.ACL;
 import hudson.security.ACLContext;
@@ -36,6 +37,7 @@ import jenkins.plugins.git.traits.BranchDiscoveryTrait;
 import jenkins.scm.api.SCMHead;
 import jenkins.scm.api.SCMRevision;
 import jenkins.scm.api.SCMRevisionAction;
+import jenkins.scm.api.SCMSourceDescriptor;
 import jenkins.scm.api.mixin.ChangeRequestCheckoutStrategy;
 import jenkins.scm.api.mixin.ChangeRequestSCMHead2;
 import jenkins.scm.api.mixin.ChangeRequestSCMRevision;
@@ -305,6 +307,54 @@ public class VarroaPinnedRevisionTest {
         assertSame("the head keeps the revision of the source", seen,
                 VarroaPinnedRevisionAction.derive(seen, second));
         assertNull(VarroaPinnedRevisionAction.derive(null, second));
+    }
+
+    // ---- The trust decision of the source ----
+
+    /** A source that trusts one commit alone. GitHub decides in this way for the pull request of an untrusted fork. */
+    public static final class UntrustedSource extends GitSCMSource {
+        private static final long serialVersionUID = 1L;
+        private final String trusted;
+
+        public UntrustedSource(String remote, String trusted) {
+            super(remote);
+            this.trusted = trusted;
+        }
+
+        @Override
+        public SCMRevision getTrustedRevision(SCMRevision revision, TaskListener listener) {
+            return new SCMRevisionImpl(revision.getHead(), trusted);
+        }
+
+        @TestExtension
+        public static class DescriptorImpl extends SCMSourceDescriptor {
+        }
+    }
+
+    @Test
+    public void aPinnedBuildOfAnUntrustedSourceReadsTheTrustedScript() throws Exception {
+        WorkflowMultiBranchProject project = j.jenkins.createProject(WorkflowMultiBranchProject.class, "fork");
+        UntrustedSource source = new UntrustedSource(repo.getAbsolutePath(), first);
+        source.setTraits(List.of(new BranchDiscoveryTrait()));
+        project.getSourcesList().add(new BranchSource(source));
+        project.scheduleBuild2(0).getFuture().get();
+        j.waitUntilNoActivity();
+        job = project.getItem("main");
+
+        WorkflowRun head = j.assertBuildStatusSuccess(build(second));
+        String third = commit("three");
+        WorkflowRun older = j.assertBuildStatusSuccess(build(second));
+        WorkflowRun moved = j.assertBuildStatusSuccess(build(third));
+
+        for (WorkflowRun run : List.of(head, older, moved)) {
+            j.assertLogContains("script one", run);
+            j.assertLogNotContains("script two\n", run);
+            j.assertLogNotContains("script three\n", run);
+        }
+        j.assertLogContains("file two", head);
+        j.assertLogContains("file two", older);
+        j.assertLogContains("file three", moved);
+        assertEquals("the status goes to the pinned commit", List.of(second), revisionsOf(older));
     }
 
     // ---- The queued status ----

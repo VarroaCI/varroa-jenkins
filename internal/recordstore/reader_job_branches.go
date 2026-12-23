@@ -132,10 +132,12 @@ func (r *pgReader) ChangeRequestJobs(ctx context.Context, cluster, tenant, chang
 	return scanJobPaths(rows)
 }
 
-// RevisionJobs answers the job paths of tenant on cluster whose live branch
-// head holds revision. The revision must be a 40-character hex commit SHA.
-// The match is exact, and an orphaned head never matches. The answer is
-// sorted and holds at most 16 paths.
+// RevisionJobs answers the job paths of tenant on cluster whose live head
+// holds revision: the branch heads, or the change-request heads when no live
+// branch head of the tenant holds it. A change request therefore never
+// matches a commit that a branch holds. A tag never matches. The revision
+// must be a 40-character hex commit SHA. The match is exact, and an orphaned
+// head never matches. The answer is sorted and holds at most 16 paths.
 func (r *pgReader) RevisionJobs(ctx context.Context, cluster, tenant, revision string) ([]string, error) {
 	if !isFullSHA(revision) {
 		return nil, fmt.Errorf("revision %q is not a full commit SHA", revision)
@@ -144,11 +146,15 @@ func (r *pgReader) RevisionJobs(ctx context.Context, cluster, tenant, revision s
 		return nil, err
 	}
 	rows, err := r.pool.Query(ctx, `
-		SELECT DISTINCT h->>'job_path' FROM varroa.job_branch_projects p,
-		  jsonb_array_elements(p.heads) h
-		WHERE p.cluster = $1 AND p.tenant = $2 AND h->>'kind' = 'branch'
-		  AND NOT COALESCE((h->>'orphaned')::boolean, false)
-		  AND h->>'revision' = $3
+		WITH held AS (
+		  SELECT h->>'job_path' AS job_path, h->>'kind' AS kind
+		  FROM varroa.job_branch_projects p, jsonb_array_elements(p.heads) h
+		  WHERE p.cluster = $1 AND p.tenant = $2 AND h->>'kind' IN ('branch', 'changeRequest')
+		    AND NOT COALESCE((h->>'orphaned')::boolean, false)
+		    AND h->>'revision' = $3
+		)
+		SELECT DISTINCT job_path FROM held
+		WHERE kind = 'branch' OR NOT EXISTS (SELECT 1 FROM held WHERE kind = 'branch')
 		ORDER BY 1 LIMIT 16
 	`, cluster, tenant, revision)
 	if err != nil {
