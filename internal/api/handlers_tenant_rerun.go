@@ -301,8 +301,25 @@ func (s *Server) handleRerunEvent(ctx context.Context, tm *v1alpha1.Tenant, tena
 			s.refuseRerun(tenant, event, deliveryID, "check re-runs are off")
 			return
 		}
-		s.rerunCheckSuite(ctx, ref, tenant, deliveryID, body)
+		s.rerunCheckSuite(ctx, ref, tenant, s.doorRunFence(tm, tenant), deliveryID, body)
 	}
+}
+
+// doorRunFence answers the earliest creation time of a run that a re-run event
+// may use to find a job (activity.TenantFence). An older run can belong to a
+// deleted Tenant of the same name. A Tenant of a member cluster carries no
+// creation time here, so the member clock answers for it. The zero time means
+// that no creation time is known, and no fence applies then.
+func (s *Server) doorRunFence(tm *v1alpha1.Tenant, tenant string) time.Time {
+	created := tm.CreationTimestamp.Time
+	if created.IsZero() {
+		known, ok := s.deps.Authorizer.tenantCreatedAt(tenant)
+		if !ok {
+			return time.Time{}
+		}
+		created = known
+	}
+	return activity.TenantFence(created)
 }
 
 // rerunIssueComment starts the pull-request job of a writer's new comment
@@ -406,10 +423,10 @@ func (s *Server) rerunCheckRun(ctx context.Context, ref TenantRef, tenant, deliv
 }
 
 // rerunCheckSuite starts the change-request jobs of the suite's pull requests
-// and the jobs that hold the suite's head commit. GitHub names no pull request
-// in the suite of a fork, so only the commit finds that job. Each run builds
-// the head commit.
-func (s *Server) rerunCheckSuite(ctx context.Context, ref TenantRef, tenant, deliveryID string, body []byte) {
+// and the jobs that hold the suite's head commit, or that built it in a run
+// created at or after runFence. GitHub names no pull request in the suite of a
+// fork, so only the commit finds that job. Each run builds the head commit.
+func (s *Server) rerunCheckSuite(ctx context.Context, ref TenantRef, tenant string, runFence time.Time, deliveryID string, body []byte) {
 	const event = "check_suite"
 	var p ghCheckSuite
 	if err := json.Unmarshal(body, &p); err != nil {
@@ -448,7 +465,7 @@ func (s *Server) rerunCheckSuite(ctx context.Context, ref TenantRef, tenant, del
 		add(found)
 	}
 	if revision != "" {
-		found, err := s.deps.RecordStore.RevisionJobs(ctx, ref.Cluster, tenant, revision)
+		found, err := s.deps.RecordStore.RevisionJobs(ctx, ref.Cluster, tenant, revision, runFence)
 		if err != nil {
 			// The pull-request jobs above still run. Only the commit lookup is lost.
 			s.refuseRerun(tenant, event, deliveryID, "the job lookup by commit failed")

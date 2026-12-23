@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,13 +30,16 @@ type rerunReader struct {
 	*fakeRecordReader
 	prJobs  map[string][]string
 	revJobs map[string][]string
+	// notBefore is the lower bound of the last revision lookup.
+	notBefore time.Time
 }
 
 func (r *rerunReader) ChangeRequestJobs(_ context.Context, _, _, changeURL string) ([]string, error) {
 	return r.prJobs[changeURL], nil
 }
 
-func (r *rerunReader) RevisionJobs(_ context.Context, _, _, revision string) ([]string, error) {
+func (r *rerunReader) RevisionJobs(_ context.Context, _, _, revision string, notBefore time.Time) ([]string, error) {
+	r.notBefore = notBefore
 	return r.revJobs[revision], nil
 }
 
@@ -631,6 +635,69 @@ func TestTenantDoor_CheckSuiteOfForkPullRequestTriggersItsJob(t *testing.T) {
 	}
 	if got := calls[0].cmd.TriggerBuild; got.JobPath != "payments/app/PR-7" || got.Revision != head {
 		t.Fatalf("trigger = %s at %q, want payments/app/PR-7 at the head commit of the suite", got.JobPath, got.Revision)
+	}
+}
+
+// TestTenantDoor_CheckSuiteLookupKeepsTheRunFence asserts that the lookup by
+// commit gets the run fence of the present Tenant object. An older run can
+// belong to a deleted Tenant of the same name.
+func TestTenantDoor_CheckSuiteLookupKeepsTheRunFence(t *testing.T) {
+	const head = "0123456789abcdef0123456789abcdef01234567"
+	body := rerunJSON(t, map[string]any{
+		"action":      "rerequested",
+		"check_suite": map[string]any{"head_sha": head},
+		"sender":      map[string]any{"login": "erin"},
+	})
+	created := time.Now().UTC().Add(-time.Hour)
+
+	t.Run("a Tenant of the local cluster", func(t *testing.T) {
+		h := newRerunHarness(t, nil)
+		tm, err := crdstore.Get[v1alpha1.Tenant](context.Background(), h.srv.deps.Store, "payments", "")
+		if err != nil {
+			t.Fatalf("get the tenant: %v", err)
+		}
+		tm.CreationTimestamp = metav1.NewTime(created)
+		crdstore.MustSeed(h.srv.deps.Store.(*crdstore.Fake), tm)
+		h.post(t, "check_suite", body)
+		// The stored object keeps whole seconds, so the fence is the end of
+		// the creation second.
+		if want := activity.TenantFence(created); !h.reader.notBefore.Equal(want) {
+			t.Fatalf("lower bound = %v, want the run fence %v", h.reader.notBefore, want)
+		}
+	})
+
+	t.Run("a Tenant of a member cluster", func(t *testing.T) {
+		h := newMemberDoorHarness(t)
+		h.srv.deps.Authorizer = memberFencedAuthorizer(created)
+		h.post(memberDoorToken, "github-webhook/", body, map[string]string{
+			"X-GitHub-Event": "check_suite", "X-Hub-Signature-256": githubSignature(memberDoorSecret, body),
+		})
+		if want := activity.TenantFence(created); !h.reader.notBefore.Equal(want) {
+			t.Fatalf("lower bound = %v, want the run fence %v", h.reader.notBefore, want)
+		}
+	})
+}
+
+// TestTenantDoor_CheckSuiteStartsOneRunForEachJob asserts that a job that both
+// the pull request and the commit name starts one time.
+func TestTenantDoor_CheckSuiteStartsOneRunForEachJob(t *testing.T) {
+	h := newRerunHarness(t, nil)
+	const head = "0123456789abcdef0123456789abcdef01234567"
+	h.reader.prJobs["https://github.com/acme/app/pull/7"] = []string{"payments/app/PR-7"}
+	h.reader.revJobs[head] = []string{"payments/app/PR-7", "payments/app/topic"}
+	h.post(t, "check_suite", rerunJSON(t, map[string]any{
+		"action":      "rerequested",
+		"check_suite": map[string]any{"head_sha": head, "pull_requests": []map[string]any{{"number": 7}}},
+		"repository":  map[string]any{"full_name": "acme/app", "html_url": "https://github.com/acme/app"},
+		"sender":      map[string]any{"login": "erin"},
+	}))
+	calls := h.transp.calls()
+	got := make([]string, 0, len(calls))
+	for _, c := range calls {
+		got = append(got, c.cmd.TriggerBuild.JobPath)
+	}
+	if want := []string{"payments/app/PR-7", "payments/app/topic"}; !slices.Equal(got, want) {
+		t.Fatalf("started jobs = %v, want %v", got, want)
 	}
 }
 

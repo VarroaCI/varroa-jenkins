@@ -64,10 +64,10 @@ func (t *timeoutReader) ChangeRequestJobs(ctx context.Context, cluster, tenant, 
 }
 
 // RevisionJobs bounds the inner call with the per-read deadline.
-func (t *timeoutReader) RevisionJobs(ctx context.Context, cluster, tenant, revision string) ([]string, error) {
+func (t *timeoutReader) RevisionJobs(ctx context.Context, cluster, tenant, revision string, notBefore time.Time) ([]string, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errReadDeadline)
 	defer cancel()
-	v0, err := t.r.RevisionJobs(ctx, cluster, tenant, revision)
+	v0, err := t.r.RevisionJobs(ctx, cluster, tenant, revision, notBefore)
 	return v0, t.classify(ctx, err)
 }
 
