@@ -9,6 +9,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
+
+	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 )
 
 // The kubernetes plugin stamps both keys on every agent pod it builds,
@@ -54,19 +56,25 @@ type tenantAgentPodReaper interface {
 	DeletePodWithUID(ctx context.Context, namespace, name string, uid types.UID) error
 }
 
+// tenantOwnsAgentPod reports whether pod belongs to tenant. Each tenant cloud
+// writes the label on its pods. The ServiceAccount of a pod is no proof,
+// because two tenants with one agent namespace can use the same one.
+func tenantOwnsAgentPod(pod corev1.Pod, tenant string) bool {
+	return tenant != "" && pod.Labels[v1alpha1.LabelTenantName] == tenant
+}
+
 // orphanTenantAgentPods answers the pods of one tenant that the operator
-// must delete. A pod is a candidate only when it runs as the tenant agent
-// ServiceAccount, carries the plugin's controller label, and carries a
-// last-refresh annotation that parses. A candidate goes when its last
+// must delete. A pod is a candidate only when it carries the tenant label,
+// carries the plugin's controller label, and carries a last-refresh
+// annotation that parses. A candidate goes when its last
 // refresh is older than its reap age (agentPodReapAfter), or at once while
 // the tenant tears down. A pod with no annotation or an unparseable one is
 // never deleted: the operator cannot tell how old it is, and another
 // controller may own it.
 func orphanTenantAgentPods(pods []corev1.Pod, tenant string, now time.Time, tearingDown bool) []corev1.Pod {
-	sa := tenantAgentServiceAccountName(tenant)
 	var out []corev1.Pod
 	for _, pod := range pods {
-		if pod.Spec.ServiceAccountName != sa {
+		if !tenantOwnsAgentPod(pod, tenant) {
 			continue
 		}
 		if _, ok := pod.Labels[agentPodControllerLabel]; !ok {
@@ -188,10 +196,9 @@ func (r *TenantReconciler) forgetTenantAgentReap(tenant string) {
 
 // ReleaseRunAgentPods deletes the tenant agent pods of one ended run. The
 // recorder names the pods by their Jenkins node names, which equal the
-// pod names. A named pod goes only when it runs as the tenant's agent
-// ServiceAccount and carries the plugin's controller label. Every other
-// pod stays, so a name that a different tenant or controller holds is
-// never deleted.
+// pod names. A named pod goes only when it carries the tenant label and
+// the plugin's controller label. Every other pod stays, so a name that a
+// different tenant or controller holds is never deleted.
 func (r *Reconciler) ReleaseRunAgentPods(ctx context.Context, tenant, namespace string, names []string) {
 	reaper, ok := r.client.(tenantAgentPodReaper)
 	if !ok {
@@ -224,14 +231,13 @@ func releaseNamedAgentPods(ctx context.Context, reaper tenantAgentPodReaper, ten
 	if err != nil {
 		return 0, fmt.Errorf("list the tenant agent pods in namespace %q: %w", namespace, err)
 	}
-	sa := tenantAgentServiceAccountName(tenant)
 	deleted := 0
 	var first error
 	for _, pod := range pods {
 		if _, named := want[pod.Name]; !named {
 			continue
 		}
-		if pod.Spec.ServiceAccountName != sa {
+		if !tenantOwnsAgentPod(pod, tenant) {
 			continue
 		}
 		if _, ok := pod.Labels[agentPodControllerLabel]; !ok {
@@ -305,8 +311,8 @@ func releaseInstanceAgentPods(ctx context.Context, reaper tenantAgentPodReaper, 
 }
 
 // staleInstanceAgentPods answers the pods of tenant that a confirmed gone
-// cell instance left idle. A pod qualifies when it runs as the tenant agent
-// ServiceAccount, carries the plugin's controller label, is not being
+// cell instance left idle. A pod qualifies when it carries the tenant label,
+// carries the plugin's controller label, is not being
 // deleted, is not named in keep, and has a parseable last refresh that is
 // at or before refreshedBefore and more than tenantAgentPendingReapAfter
 // old at now. The pod phase does not matter. The three-minute floor reuses
@@ -318,10 +324,9 @@ func staleInstanceAgentPods(pods []corev1.Pod, tenant string, keep []string, ref
 	for _, name := range keep {
 		kept[name] = struct{}{}
 	}
-	sa := tenantAgentServiceAccountName(tenant)
 	var out []corev1.Pod
 	for _, pod := range pods {
-		if pod.Spec.ServiceAccountName != sa {
+		if !tenantOwnsAgentPod(pod, tenant) {
 			continue
 		}
 		if _, ok := pod.Labels[agentPodControllerLabel]; !ok {

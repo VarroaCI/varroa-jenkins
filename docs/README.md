@@ -98,6 +98,7 @@ Commands use `kubectl` and `helm`. Replace values in `<angle-brackets>` before r
 - [Pipeline mesh](operations/pipeline-mesh.md)
 - [Tenant slots](operations/tenant-slots.md)
 - [Tenant pod templates](operations/tenant-pod-templates.md)
+- [Tenant pod identity](operations/tenant-pod-identity.md)
 - [Tenant shared libraries](operations/tenant-libraries.md)
 - [Pool shared libraries](operations/cell-libraries.md)
 - [Script approvals](operations/script-approvals.md)

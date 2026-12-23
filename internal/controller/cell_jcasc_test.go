@@ -297,6 +297,13 @@ func TestApplyCellContent_TenantCloudRendering(t *testing.T) {
 	if _, present := gc["namespaces"]; present {
 		t.Errorf("cloud.kubernetes.garbageCollection carries namespaces %#v, want the key absent", gc["namespaces"])
 	}
+	wantPodLabels := []any{
+		map[string]any{"key": "jenkins", "value": "slave"},
+		map[string]any{"key": "varroa.dev/tenant-name", "value": "payments"},
+	}
+	if got := k8s["podLabels"]; !reflect.DeepEqual(got, wantPodLabels) {
+		t.Errorf("cloud.kubernetes.podLabels = %#v, want %#v", got, wantPodLabels)
+	}
 	templates, _ := k8s["templates"].([]any)
 	if len(templates) != 1 {
 		t.Fatalf("expected exactly one pod template, got %d", len(templates))

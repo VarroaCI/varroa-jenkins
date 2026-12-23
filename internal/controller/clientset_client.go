@@ -5614,8 +5614,8 @@ func (c *ClientsetClient) DeleteControllerPodUID(ctx context.Context, namespace,
 }
 
 // ListTenantAgentPods lists the pods in namespace that carry the kubernetes
-// plugin's default agent pod label. A tenant cloud sets no podLabels, so
-// every agent pod it launches carries that label.
+// plugin's default agent pod label. Each tenant cloud writes that label and
+// the tenant label on its pods, so every agent pod it launches carries both.
 func (c *ClientsetClient) ListTenantAgentPods(ctx context.Context, namespace string) ([]corev1.Pod, error) {
 	list, err := c.clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{
 		LabelSelector: agentPodDefaultLabelKey + "=" + agentPodDefaultLabelValue,

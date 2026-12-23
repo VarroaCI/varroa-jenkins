@@ -365,3 +365,27 @@ func TestInjectTenantClouds_NoGarbageCollectionAtZero(t *testing.T) {
 		t.Errorf("garbageCollection = %#v, want the key absent", k8s["garbageCollection"])
 	}
 }
+
+func TestInjectTenantClouds_PodLabels(t *testing.T) {
+	k8s := firstTenantCloud(t, TenantCloud{
+		Name:      "payments",
+		Namespace: "payments-agents",
+		PodLabels: map[string]string{"varroa.dev/tenant-name": "payments", "jenkins": "slave"},
+	})
+	got, ok := k8s["podLabels"].([]any)
+	if !ok {
+		t.Fatalf("podLabels = %#v, want a list", k8s["podLabels"])
+	}
+	want := []any{
+		map[string]any{"key": "jenkins", "value": "slave"},
+		map[string]any{"key": "varroa.dev/tenant-name", "value": "payments"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("podLabels = %#v, want %#v", got, want)
+	}
+
+	k8s = firstTenantCloud(t, TenantCloud{Name: "payments", Namespace: "payments-agents"})
+	if _, present := k8s["podLabels"]; present {
+		t.Errorf("podLabels = %#v, want the key absent", k8s["podLabels"])
+	}
+}
