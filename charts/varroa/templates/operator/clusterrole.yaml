@@ -88,6 +88,17 @@ rules:
   - apiGroups: ["varroa.dev"]
     resources: ["agenttasks"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+{{- if .Values.agentTasks.substrate.manageTrustBundle }}
+  # The operator publishes the CA of its token endpoint to the egress gateway.
+  # A create rule cannot name an object.
+  - apiGroups: ["certificates.k8s.io"]
+    resources: ["clustertrustbundles"]
+    verbs: ["get", "list", "watch", "create"]
+  - apiGroups: ["certificates.k8s.io"]
+    resources: ["clustertrustbundles"]
+    resourceNames: ["atenet-token-exchange-ca"]
+    verbs: ["update", "patch"]
+{{- end }}
 {{- end }}
 {{- if and .Values.assistant.enabled (not (include "varroa.isHive" .)) }}
   # The operator applies the AssistantConfig singleton for the BFF write route.

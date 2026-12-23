@@ -68,7 +68,7 @@ func Dial(cfg Config) (*Client, error) {
 		resumeTimeout: defaultResumeTimeout,
 	}
 	c.conn, err = grpc.NewClient(cfg.APIAddr,
-		grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig(cfg.ServerName, cfg.RootsPath))),
+		grpc.WithTransportCredentials(credentials.NewTLS(TLSConfig(cfg.ServerName, cfg.RootsPath))),
 		grpc.WithDefaultCallOptions(grpc.ForceCodecV2(protoCodec{})),
 		grpc.WithPerRPCCredentials(tokenFile{path: cfg.TokenPath}),
 		grpc.WithUnaryInterceptor(c.boundCall),
@@ -95,11 +95,11 @@ func (c *Client) boundCall(ctx context.Context, method string, req, reply any, c
 // Close closes the connection.
 func (c *Client) Close() error { return c.conn.Close() }
 
-// tlsConfig verifies the server with the roots that the file holds at the
+// TLSConfig verifies the server with the roots that the file holds at the
 // time of each handshake, because the kubelet replaces the file when the trust
 // bundle changes. InsecureSkipVerify turns off only the check with fixed
 // roots: VerifyConnection does the full check of the chain and the name.
-func tlsConfig(serverName, rootsPath string) *tls.Config {
+func TLSConfig(serverName, rootsPath string) *tls.Config {
 	return &tls.Config{
 		MinVersion:         tls.VersionTLS12,
 		ServerName:         serverName,

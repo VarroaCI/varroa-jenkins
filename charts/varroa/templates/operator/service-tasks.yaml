@@ -1,0 +1,20 @@
+{{- if and .Values.operator.enabled .Values.agentTasks.enabled }}
+# The token endpoint of the agent tasks. The egress gateway of Agent Substrate
+# calls it for each credential of a sandbox request.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "varroa.fullname" (dict "Release" .Release "name" "operator-tasks") }}
+  labels:
+    app.kubernetes.io/component: varroa-operator
+    {{- include "varroa.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: tasks-token
+      port: 8444
+      targetPort: tasks-token
+  selector:
+    app.kubernetes.io/component: varroa-operator
+    {{- include "varroa.selectorLabels" . | nindent 4 }}
+{{- end }}

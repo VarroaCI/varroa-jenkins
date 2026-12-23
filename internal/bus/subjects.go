@@ -25,6 +25,7 @@
 // Run note post subject:       varroa.recordstore.notes.post (core NATS, request-reply)
 // Run dismiss subject:         varroa.recordstore.runs.dismiss (core NATS, request-reply)
 // Run note dismiss subject:    varroa.recordstore.notes.dismiss (core NATS, request-reply)
+// Agent task token subject:    agenttasks.token (core NATS, request-reply)
 // OAuth revocation subject:   bff.oauth.revoked (core NATS, BFF to each BFF replica)
 // KV keys:                    <cluster>/<ns>/<name>
 package bus
@@ -76,6 +77,11 @@ const (
 
 	// DefaultStreamName is the JetStream stream name for ordered command/reply.
 	DefaultStreamName = "varroa"
+
+	// AgentTasksTokenSubject is the core-NATS request-reply subject on which the
+	// operator asks an agent runner what one audience of a task run may get.
+	// The reply can hold a session token, so no stream may capture the subject.
+	AgentTasksTokenSubject = "agenttasks.token"
 
 	// LedgerClaimSubject is the core-NATS request-reply subject the
 	// varroa-recorder answers a build claim on. ClaimRequest carries the

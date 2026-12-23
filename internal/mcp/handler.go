@@ -18,6 +18,8 @@ func NewServer(deps *api.Dependencies) *server.MCPServer {
 	// read-only OAuth caller.
 	hooks := &server.Hooks{}
 	hooks.AddAfterListTools(dropWriteTools)
+	// The task gate leaves out each tool that an agent task run may not call.
+	hooks.AddAfterListTools(dropTaskTools(deps))
 	mcpServer := server.NewMCPServer("varroa", "0.0.0-dev",
 		server.WithToolCapabilities(false),
 		// Validation checks each call against the tool schema before the
@@ -31,6 +33,7 @@ func NewServer(deps *api.Dependencies) *server.MCPServer {
 	)
 	// The scope gate checks the tool of each call on both protocols.
 	mcpServer.Use(scopeMiddleware(mcpServer))
+	mcpServer.Use(taskMiddleware(mcpServer, deps))
 
 	registerAllTools(mcpServer, deps)
 	registerGuideResource(mcpServer)

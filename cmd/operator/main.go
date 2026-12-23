@@ -43,6 +43,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	taskaccept "github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/taskapi"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/tokenapi"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/validate"
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
@@ -50,6 +51,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/bus"
 	"github.com/varroaci/varroa-jenkins/internal/controller"
 	"github.com/varroaci/varroa-jenkins/internal/controller/agenttasks"
+	"github.com/varroaci/varroa-jenkins/internal/controller/agenttasks/tokenendpoint"
 	"github.com/varroaci/varroa-jenkins/internal/controller/cells"
 	"github.com/varroaci/varroa-jenkins/internal/controller/forgeops"
 	"github.com/varroaci/varroa-jenkins/internal/controller/runners"
@@ -1315,6 +1317,50 @@ func main() {
 		for _, r := range sandboxes.runners(busConn, cluster) {
 			if err := mgr.Add(r); err != nil {
 				logger.Error("failed to add sandbox runner", "verb", r.verb, "error", err)
+				os.Exit(1)
+			}
+		}
+
+		// The token endpoint of the egress gateway runs on every replica.
+		tasksCA, err := loadAgentTasksCA(clientsetClient.Clientset(), operatorNamespace, logger)
+		if err != nil {
+			logger.Error("agent tasks", "error", err)
+			os.Exit(1)
+		}
+		tokens, err := newTokenListener(tasksCA, os.Getenv(envTokenService), &tokenendpoint.Handler{
+			Cluster: cluster,
+			Actors:  newActorVerifier(os.Getenv("VARROA_AGENT_TASKS_SUBSTRATE_NAMESPACE"), os.Getenv("VARROA_AGENT_TASKS_SUBSTRATE_ATESPACE")),
+			Runs:    tokenapi.Relay{Conn: busConn},
+			Tenants: clientsetClient,
+			Forge:   forgeAnswerer,
+			Secrets: clientsetClient,
+			Logger:  logger.With("component", "agenttask_token"),
+		}, logger)
+		if err != nil {
+			logger.Error("agent tasks", "error", err)
+			os.Exit(1)
+		}
+		if err := mgr.Add(tokens); err != nil {
+			logger.Error("failed to add agent task token listener", "error", err)
+			os.Exit(1)
+		}
+		if managesTrustBundle() {
+			if err := mgr.Add(&tickerRunnable{
+				name:      "agenttasktrustbundle",
+				interval:  trustBundleInterval,
+				immediate: true,
+				tick: func(ctx context.Context) {
+					wrote, err := agenttasks.ApplyTrustBundle(ctx, clientsetClient.Clientset(), tasksCA.CAPEM())
+					switch {
+					case err != nil:
+						logger.Warn("agent task trust bundle failed", "error", err)
+					case wrote:
+						logger.Info("agent task trust bundle written; restart the atenet-egress pods", "name", agenttasks.TrustBundleName)
+					}
+				},
+				logger: logger,
+			}); err != nil {
+				logger.Error("failed to add agenttasktrustbundle runnable", "error", err)
 				os.Exit(1)
 			}
 		}

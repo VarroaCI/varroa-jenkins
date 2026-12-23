@@ -153,6 +153,8 @@ func startACLTestServer(t *testing.T) *server.Server {
 						"mite.*.*.*.desired",
 						// content-fetch request to the gateway (the chart grants it)
 						"mite.*.*.*.content",
+						// token request to the agent runner (with agentTasks.enabled)
+						"agenttasks.token",
 						// KV_mite_snapshots JS API
 						"$JS.API.STREAM.*.KV_mite_snapshots",
 						"$JS.API.STREAM.MSG.*.KV_mite_snapshots",

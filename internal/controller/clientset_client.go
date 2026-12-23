@@ -1275,6 +1275,12 @@ func (c *ClientsetClient) GetSecret(ctx context.Context, name, namespace string)
 	return secret.Data, nil
 }
 
+// GetSecretObject returns a whole Secret from one read. Use it when a check of
+// the metadata and the use of the data must see the same object.
+func (c *ClientsetClient) GetSecretObject(ctx context.Context, name, namespace string) (*corev1.Secret, error) {
+	return c.clientset.CoreV1().Secrets(namespace).Get(ctx, name, metav1.GetOptions{})
+}
+
 // GetSecretAnnotations reads a Secret and returns its Annotations field.
 func (c *ClientsetClient) GetSecretAnnotations(ctx context.Context, name, namespace string) (map[string]string, error) {
 	secret, err := c.clientset.CoreV1().Secrets(namespace).Get(ctx, name, metav1.GetOptions{})

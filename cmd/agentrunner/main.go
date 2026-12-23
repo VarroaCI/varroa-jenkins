@@ -177,13 +177,20 @@ func run(logger *slog.Logger, busURL, caFile, passFile string, port int) error {
 	go serveHTTP(ctx, port, pool, conn, objs, &ready, &consumerReady, logger)
 
 	sandboxes := &sandboxrelay.Ready{Relay: &sandboxrelay.Relay{Conn: conn}, Cluster: cfg.Cluster}
-	tasks, err := startAgentTasks(ctx, dyn, st, conn, deps.tenants, sandboxes, cfg.Cluster, logger)
+	tasks, err := startAgentTasks(ctx, dyn, st, conn, deps.tenants, sandboxes, key, cfg.Cluster, logger)
 	if err != nil {
 		return err
 	}
 	deps.startConsumer(ctx, &consumerReady, tasks.platform)
 	if tasks.creator != nil {
 		go starts.Run(ctx, conn, starts.Handler{Creator: tasks.creator, Logger: logger})
+	}
+	if tasks.tokens != nil {
+		go func() {
+			if err := tasks.tokens.Run(ctx, conn); err != nil {
+				logger.Error("agent task token responder stopped", "error", err.Error())
+			}
+		}()
 	}
 	objs.OnChange(wake)
 	// Every replica hears the kill switch. The settings are read per call, so

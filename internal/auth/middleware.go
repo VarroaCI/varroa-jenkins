@@ -48,6 +48,9 @@ type MiddlewareConfig struct {
 	TicketVerifier      *TicketVerifier
 	ScheduleVerifier    ScheduleVerifier
 	TenantAgentVerifier TenantAgentVerifier
+	// AgentTaskVerifier checks the session token of an agent task run. An error
+	// that wraps ErrUnavailable is 503.
+	AgentTaskVerifier   TenantAgentVerifier
 	OAuthVerifier       OAuthVerifier
 	OAuthEnabled        bool
 	ResourceMetadataURL string
@@ -129,6 +132,41 @@ func mcpUnauthorized(cfg MiddlewareConfig, w http.ResponseWriter, msg, descripti
 	jsonError(w, msg)
 }
 
+// storeUnavailable writes the 503 of a verifier that cannot read its store.
+func storeUnavailable(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "2")
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_, _ = w.Write([]byte(`{"error":"authorization store unavailable"}`))
+}
+
+// serveAgentTask answers a request with the session token of an agent task run.
+// It returns false for each other token and writes nothing then. A nil verifier
+// matches no token. A store that is down is 503, because a 401 tells the
+// sandbox that its run ended.
+func serveAgentTask(v TenantAgentVerifier, w http.ResponseWriter, r *http.Request, tok string, next http.Handler, logger *slog.Logger, refuse func()) bool {
+	if v == nil {
+		return false
+	}
+	claims, sid, matched, err := v.Verify(r, tok)
+	switch {
+	case !matched:
+		return false
+	case errors.Is(err, ErrUnavailable):
+		logger.Warn("agent task token verification unavailable", "error", err)
+		storeUnavailable(w)
+	case err != nil:
+		logger.Warn("agent task token verification failed", "error", err)
+		refuse()
+	default:
+		ctx := context.WithValue(r.Context(), claimsKey, claims)
+		ctx = ContextWithAgentSession(ctx, sid)
+		ctx = ContextWithCredential(ctx, Credential{Kind: CredentialAgentTask})
+		next.ServeHTTP(w, r.WithContext(ctx))
+	}
+	return true
+}
+
 func serveMCP(cfg MiddlewareConfig, w http.ResponseWriter, r *http.Request, next http.Handler, logger *slog.Logger) {
 	tok := bearerToken(r)
 	ctx := r.Context()
@@ -157,10 +195,7 @@ func serveMCP(cfg MiddlewareConfig, w http.ResponseWriter, r *http.Request, next
 		claims, cred, err := cfg.OAuthVerifier.Verify(ctx, tok)
 		if errors.Is(err, ErrUnavailable) {
 			logger.Warn("oauth token verification unavailable", "error", err)
-			w.Header().Set("Retry-After", "2")
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_, _ = w.Write([]byte(`{"error":"authorization store unavailable"}`))
+			storeUnavailable(w)
 			return
 		}
 		if err != nil || ReservedSubject(claims) {
@@ -170,6 +205,11 @@ func serveMCP(cfg MiddlewareConfig, w http.ResponseWriter, r *http.Request, next
 		ctx = context.WithValue(ctx, claimsKey, claims)
 		ctx = ContextWithCredential(ctx, cred)
 	default:
+		if serveAgentTask(cfg.AgentTaskVerifier, w, r, tok, next, logger, func() {
+			mcpUnauthorized(cfg, w, "invalid token", challengeInvalid)
+		}) {
+			return
+		}
 		if cfg.TenantAgentVerifier != nil {
 			if aClaims, sid, matched, verr := cfg.TenantAgentVerifier.Verify(r, tok); matched {
 				if verr != nil {
@@ -340,6 +380,9 @@ func AuthMiddlewareWith(cfg MiddlewareConfig, next http.Handler, logger *slog.Lo
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}
+			}
+			if serveAgentTask(cfg.AgentTaskVerifier, w, r, token, next, logger, func() { jsonError(w, "invalid token") }) {
+				return
 			}
 			// A Tenant agent token names its session. The verifier checks the
 			// audience first, so a token of another kind falls through.

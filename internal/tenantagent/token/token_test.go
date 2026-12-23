@@ -157,3 +157,49 @@ func TestReadKeyLength(t *testing.T) {
 		t.Fatalf("ReadKey = %d bytes, %v", len(b), err)
 	}
 }
+
+// TestKeyFileVerify proves that a key file accepts its own token and refuses a
+// token with another key id, a longer life, or another key.
+func TestKeyFileVerify(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "key")
+	key := []byte(strings.Repeat("k", 32))
+	if err := os.WriteFile(path, key, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := OpenKeyFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1700000000, 0)
+	mint := func(key []byte, life time.Duration) string {
+		raw, _, err := MintWith(key, "kid-a", "aud-a", "iss-a", "subject", "uid", uuid.New(), now, life)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	good := mint(key, time.Minute)
+	if c, err := file.Verify(good, "kid-a", now, time.Minute); err != nil || c.Sub != "subject" || c.Aud != "aud-a" {
+		t.Fatalf("Verify = %+v, %v", c, err)
+	}
+	if kid, ok := PeekKeyID(good); !ok || kid != "kid-a" {
+		t.Errorf("PeekKeyID = %q, %v", kid, ok)
+	}
+	if aud, ok := PeekAudience(good); !ok || aud != "aud-a" {
+		t.Errorf("PeekAudience = %q, %v", aud, ok)
+	}
+	for name, err := range map[string]error{
+		"other key id":   second(file.Verify(good, "kid-b", now, time.Minute)),
+		"expired":        second(file.Verify(good, "kid-a", now.Add(time.Minute), time.Minute)),
+		"too early":      second(file.Verify(good, "kid-a", now.Add(-2*time.Minute), time.Minute)),
+		"longer life":    second(file.Verify(mint(key, time.Hour), "kid-a", now, time.Minute)),
+		"other key":      second(file.Verify(mint([]byte(strings.Repeat("x", 32)), time.Minute), "kid-a", now, time.Minute)),
+		"not three part": second(file.Verify("a.b", "kid-a", now, time.Minute)),
+	} {
+		if err == nil {
+			t.Errorf("%s: the token is accepted", name)
+		}
+	}
+}
+
+func second(_ Claims, err error) error { return err }

@@ -1,0 +1,151 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+
+	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/mark3labs/mcp-go/server"
+
+	"github.com/varroaci/varroa-jenkins/internal/agent"
+	"github.com/varroaci/varroa-jenkins/internal/agent/datashare"
+	"github.com/varroaci/varroa-jenkins/internal/agent/policy"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/snapshot"
+	"github.com/varroaci/varroa-jenkins/internal/api"
+	"github.com/varroaci/varroa-jenkins/internal/auth"
+)
+
+// The tool errors of the task gate.
+const (
+	taskToolRefused  = "not allowed: the agent task of this run does not declare or grant this tool"
+	taskOutputClosed = "not available: an agent task cannot use this output tool yet"
+	taskRunUnread    = "the run of this session cannot be read now; call the tool again"
+)
+
+// closedTaskOutputs names the output tools whose service does not know a task
+// session. The issue and webhook services would use the output settings of the
+// Tenant agent of the same Tenant, not the snapshot of the run.
+var closedTaskOutputs = []string{"post_note", "open_issue", "send_webhook"}
+
+// taskCaller reports whether the caller holds the session token of an agent
+// task run.
+func taskCaller(ctx context.Context) bool {
+	c, ok := auth.CredentialFrom(ctx)
+	return ok && c.Kind == auth.CredentialAgentTask
+}
+
+// taskRun reads the run of a task caller. A BFF with no reader refuses.
+func taskRun(ctx context.Context, deps *api.Dependencies) (agent.Session, snapshot.Snapshot, error) {
+	sid, ok := auth.AgentSessionFrom(ctx)
+	if !ok || deps.TaskRun == nil {
+		return agent.Session{}, snapshot.Snapshot{}, errors.New("no agent task run")
+	}
+	return deps.TaskRun(ctx, sid)
+}
+
+// taskToolAllowed reports whether a run may call a tool. The snapshot of the
+// start decides, so a later edit of the task changes no running session. No
+// person approves a call of a task session: a tool that no rule names is
+// refused.
+func taskToolAllowed(snap snapshot.Snapshot, t mcp.Tool) bool {
+	if slices.Contains(policy.NeverUnattended, t.Name) || policy.IsDirectCallerOnly(t.Name) {
+		return false
+	}
+	if readTool(t) {
+		if t.Name == "read_repo_file" && snap.Workspace == nil {
+			return false
+		}
+		def := agent.ToolDef{Name: t.Name, Class: agent.ClassRead}
+		return len(datashare.Visible(agent.DataSharing(snap.DataSharing), []agent.ToolDef{def})) == 1
+	}
+	if snap.Probe {
+		return false
+	}
+	switch t.Name {
+	case "post_note":
+		return snap.Outputs.Notes
+	case "open_issue":
+		return snap.Outputs.Issues != nil
+	case "send_webhook":
+		return snap.Outputs.Webhook
+	case "post_review":
+		return snap.Outputs.Review
+	}
+	return slices.Contains(policy.UnattendedEligible, t.Name) && slices.Contains(snap.Grants, t.Name)
+}
+
+// dropTaskTools returns the tools/list hook of the task gate. A task caller
+// sees only the tools that its run may call, and none when the run cannot be
+// read. The result keeps a non-nil list.
+func dropTaskTools(deps *api.Dependencies) server.OnAfterListToolsFunc {
+	return func(ctx context.Context, _ any, _ *mcp.ListToolsRequest, result *mcp.ListToolsResult) {
+		if result == nil || !taskCaller(ctx) {
+			return
+		}
+		kept := make([]mcp.Tool, 0, len(result.Tools))
+		if _, snap, err := taskRun(ctx, deps); err == nil {
+			for _, t := range result.Tools {
+				if taskToolAllowed(snap, t) && !slices.Contains(closedTaskOutputs, t.Name) {
+					kept = append(kept, t)
+				}
+			}
+		}
+		result.Tools = kept
+	}
+}
+
+// taskMiddleware is the call check of the task gate on both protocols. An
+// allowed call gets the session context of the run, and its result loses the
+// fields above the data level of the run.
+func taskMiddleware(s *server.MCPServer, deps *api.Dependencies) server.ToolHandlerMiddleware {
+	return func(next server.ToolHandlerFunc) server.ToolHandlerFunc {
+		return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			if !taskCaller(ctx) {
+				return next(ctx, req)
+			}
+			sess, snap, err := taskRun(ctx, deps)
+			if err != nil {
+				return mcp.NewToolResultError(taskRunUnread), nil //nolint:nilerr // the tool error reports the failed read
+			}
+			name := req.Params.Name
+			if t := s.GetTool(name); t == nil || !taskToolAllowed(snap, t.Tool) {
+				return mcp.NewToolResultError(taskToolRefused), nil
+			}
+			if slices.Contains(closedTaskOutputs, name) {
+				return mcp.NewToolResultError(taskOutputClosed), nil
+			}
+			values := map[string]any{}
+			if snap.Workspace != nil {
+				values["repo"], values["revision"] = snap.Workspace.Repository, snap.BaseCommit
+			}
+			res, err := next(agent.WithSessionContext(ctx, agent.SessionContext{SessionID: sess.ID, Values: values}), req)
+			filterResult(name, agent.DataSharing(snap.DataSharing), res)
+			return res, err
+		}
+	}
+}
+
+// filterResult removes the fields above the level from both forms of a result:
+// the text and the structured content hold the same object.
+func filterResult(tool string, level agent.DataSharing, res *mcp.CallToolResult) {
+	if res == nil {
+		return
+	}
+	for i, c := range res.Content {
+		if text, ok := c.(mcp.TextContent); ok {
+			text.Text = datashare.Filter(tool, level, text.Text)
+			res.Content[i] = text
+		}
+	}
+	if res.StructuredContent == nil {
+		return
+	}
+	raw, err := json.Marshal(res.StructuredContent)
+	if err != nil {
+		res.StructuredContent = nil
+		return
+	}
+	res.StructuredContent = json.RawMessage(datashare.Filter(tool, level, string(raw)))
+}

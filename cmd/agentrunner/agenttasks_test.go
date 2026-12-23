@@ -34,18 +34,18 @@ func TestStartAgentTasksFollowsTheSignal(t *testing.T) {
 	defer cancel()
 	// The loops do not run here, so no store and no connection is used.
 	start := func(dyn dynamic.Interface) (agentTasks, error) {
-		return startAgentTasks(ctx, dyn, nil, nil, nil, &sandboxrelay.Ready{Relay: &sandboxrelay.Relay{}}, "core", slog.Default())
+		return startAgentTasks(ctx, dyn, nil, nil, nil, &sandboxrelay.Ready{Relay: &sandboxrelay.Relay{}}, []byte("key"), "core", slog.Default())
 	}
 	dyn := fakeTaskClient()
 	t.Setenv("VARROA_AGENT_TASKS", "")
 	tasks, err := start(dyn)
-	if err != nil || len(tasks.elected) != 0 || tasks.platform != nil || tasks.creator != nil || len(dyn.Actions()) != 0 {
+	if err != nil || len(tasks.elected) != 0 || tasks.platform != nil || tasks.creator != nil || tasks.tokens != nil || len(dyn.Actions()) != 0 {
 		t.Errorf("signal off: tasks = %+v, API calls = %d, error = %v", tasks, len(dyn.Actions()), err)
 	}
 
 	t.Setenv("VARROA_AGENT_TASKS", "1")
-	if tasks, err = start(dyn); err != nil || len(tasks.elected) != 2 || tasks.platform == nil || tasks.creator == nil {
-		t.Errorf("signal on: tasks = %+v, error = %v; want the status loop and the cron loop", tasks, err)
+	if tasks, err = start(dyn); err != nil || len(tasks.elected) != 2 || tasks.platform == nil || tasks.creator == nil || tasks.tokens == nil {
+		t.Errorf("signal on: tasks = %+v, error = %v; want the status loop, the cron loop, and the token responder", tasks, err)
 	} else if ready, _ := tasks.creator.SandboxReady(ctx, "tenant-a"); ready {
 		t.Error("the start check accepts a run that no engine can run")
 	}

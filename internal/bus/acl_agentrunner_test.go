@@ -11,7 +11,7 @@ import (
 
 // startAgentRunnerACLServer starts an embedded nats-server with the agentrunner
 // and gateway grants that the chart renders with agentTasks.enabled, the agent
-// task grants of the bff, and an admin user that creates the activity stream. The
+// task grants of the bff and the operator, and an admin user that creates the activity stream. The
 // grants match charts/varroa/templates/nats-auth-config.yaml.
 func startAgentRunnerACLServer(t *testing.T) *server.Server {
 	t.Helper()
@@ -58,8 +58,17 @@ func startAgentRunnerACLServer(t *testing.T) *server.Server {
 						"$JS.API.CONSUMER.INFO.varroa_agent_tasks.>",
 						"$JS.API.CONSUMER.MSG.NEXT.varroa_agent_tasks.>",
 						"$JS.ACK.varroa_agent_tasks.>",
+						"_INBOX_operator.>",
 					},
-					[]string{"varroa.assistant.control", "_INBOX_agentrunner.>"},
+					[]string{"varroa.assistant.control", "_INBOX_agentrunner.>", "agenttasks.token"},
+				),
+			},
+			{
+				Username: "operator",
+				Password: "op_pass",
+				Permissions: perms(
+					[]string{"$JS.API.INFO", "_INBOX_agentrunner.>", "agenttasks.token"},
+					[]string{"operator.>", "_INBOX_operator.>"},
 				),
 			},
 			{
@@ -310,6 +319,32 @@ func TestACL_Sandbox(t *testing.T) {
 			if got := denied() != nil; got != tc.denied {
 				t.Errorf("%s publishes sandbox.%s: denied = %v, want %v", tc.user, verb, got, tc.denied)
 			}
+		}
+	}
+}
+
+// TestACL_AgentTaskToken proves that the operator asks for a token and gets the
+// reply of the agentrunner, and that no other user can ask.
+func TestACL_AgentTaskToken(t *testing.T) {
+	url := startAgentRunnerACLServer(t).ClientURL()
+	ar := connectAgentACL(t, url, "agentrunner", "ar_pass", "_INBOX_agentrunner")
+	if _, err := ar.ServeRequests(AgentTasksTokenSubject, "agent-task-token", func([]byte) []byte { return []byte("reply") }); err != nil {
+		t.Fatal(err)
+	}
+	op := connectAgentACL(t, url, "operator", "op_pass", "_INBOX_operator")
+	msg, err := op.Request(AgentTasksTokenSubject, []byte("{}"), 5*time.Second)
+	if err != nil || string(msg.Data) != "reply" {
+		t.Fatalf("operator asks for a token: %v", err)
+	}
+	for user, pass := range map[string]string{"bff": "bff_pass", "gateway": "gw_pass", "agentrunner": "ar_pass"} {
+		nc, denied := asyncDenial(t, url, user, pass)
+		if err := nc.Publish(AgentTasksTokenSubject, []byte("{}")); err != nil {
+			t.Fatalf("Publish: %v", err)
+		}
+		nc.Flush()
+		time.Sleep(200 * time.Millisecond)
+		if denied() == nil {
+			t.Errorf("%s published on %s", user, AgentTasksTokenSubject)
 		}
 	}
 }

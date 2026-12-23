@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"sync"
 	"testing"
 	"time"
@@ -125,12 +126,33 @@ func storedKeySecret(t *testing.T) (*corev1.Secret, *mitesrv.MiteTokenSigner) {
 	}, signer
 }
 
+// TestLoadAgentTasksCA proves that the CA of the token endpoint is a second CA
+// that a later start loads again.
+func TestLoadAgentTasksCA(t *testing.T) {
+	secret, mite := storedCASecret(t)
+	cs := fake.NewSimpleClientset(secret)
+	first, err := loadAgentTasksCA(cs, startupTestNS, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := loadAgentTasksCA(cs, startupTestNS, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(first.CAPEM(), second.CAPEM()) || bytes.Equal(first.CAPEM(), mite.CAPEM()) {
+		t.Error("the CA changed between two starts, or it is the mite CA")
+	}
+	if _, err := cs.CoreV1().Secrets(startupTestNS).Get(context.Background(), "varroa-agent-tasks-ca", metav1.GetOptions{}); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestLoadOrCreateCA_TransientReadErrorKeepsStoredCA(t *testing.T) {
 	secret, stored := storedCASecret(t)
 	cs := fake.NewSimpleClientset(secret)
 	startupFailFirstGets(cs, 1)
 
-	got, created, err := loadOrCreateCA(startupCtx(t, 2*time.Second), cs, startupTestNS, startupOpts())
+	got, created, err := loadOrCreateCA(startupCtx(t, 2*time.Second), cs, startupTestNS, caSecretName, startupOpts())
 	if err != nil {
 		t.Fatalf("loadOrCreateCA: %v", err)
 	}
@@ -151,7 +173,7 @@ func TestLoadOrCreateCA_ReadFailureNeverCreatesOrOverwrites(t *testing.T) {
 	cs := fake.NewSimpleClientset(secret)
 	startupFailAllGets(cs)
 
-	_, _, err := loadOrCreateCA(startupCtx(t, 100*time.Millisecond), cs, startupTestNS, startupOpts())
+	_, _, err := loadOrCreateCA(startupCtx(t, 100*time.Millisecond), cs, startupTestNS, caSecretName, startupOpts())
 	if err == nil {
 		t.Fatal("expected an error when the read never succeeds")
 	}
@@ -161,7 +183,7 @@ func TestLoadOrCreateCA_ReadFailureNeverCreatesOrOverwrites(t *testing.T) {
 func TestLoadOrCreateCA_CreatesOnFirstInstall(t *testing.T) {
 	cs := fake.NewSimpleClientset()
 
-	got, created, err := loadOrCreateCA(startupCtx(t, 2*time.Second), cs, startupTestNS, startupOpts())
+	got, created, err := loadOrCreateCA(startupCtx(t, 2*time.Second), cs, startupTestNS, caSecretName, startupOpts())
 	if err != nil {
 		t.Fatalf("loadOrCreateCA: %v", err)
 	}
@@ -182,7 +204,7 @@ func TestLoadOrCreateCA_AlreadyExistsAdoptsStoredCA(t *testing.T) {
 	cs := fake.NewSimpleClientset()
 	startupRaceCreate(cs, caSecretName, competitor.Data)
 
-	got, created, err := loadOrCreateCA(startupCtx(t, 2*time.Second), cs, startupTestNS, startupOpts())
+	got, created, err := loadOrCreateCA(startupCtx(t, 2*time.Second), cs, startupTestNS, caSecretName, startupOpts())
 	if err != nil {
 		t.Fatalf("loadOrCreateCA: %v", err)
 	}

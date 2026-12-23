@@ -21,6 +21,7 @@ const (
 	CredentialTicket      CredentialKind = "ticket"
 	CredentialSchedule    CredentialKind = "schedule"
 	CredentialTenantAgent CredentialKind = "tenantagent"
+	CredentialAgentTask   CredentialKind = "agenttask"
 )
 
 // Credential describes the one credential that the middleware verified.

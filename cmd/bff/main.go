@@ -53,6 +53,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/api/sse"
 	"github.com/varroaci/varroa-jenkins/internal/apikey"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
+	agenttaskauth "github.com/varroaci/varroa-jenkins/internal/auth/agenttask"
 	ldappkg "github.com/varroaci/varroa-jenkins/internal/auth/ldap"
 	localpkg "github.com/varroaci/varroa-jenkins/internal/auth/local"
 	"github.com/varroaci/varroa-jenkins/internal/auth/schedule"
@@ -872,6 +873,12 @@ func main() {
 		}
 	}
 
+	// The assistant runtime is set below, so the reader looks it up on each call.
+	taskSessions := agentTaskSessions{deps: apiDeps}
+	if apiDeps.AgentTasks {
+		apiDeps.TaskRun = taskSessions.run
+	}
+
 	// One MCP server serves the HTTP endpoint and the assistant's in-process host.
 	mcpSrv := mcp.NewServer(apiDeps)
 	if assistantRT != nil {
@@ -1180,12 +1187,24 @@ func main() {
 		tenantAgentVerifier = tav
 	}
 
+	// A session token of an agent task run is verified with the same key file.
+	var agentTaskVerifier auth.TenantAgentVerifier
+	if apiDeps.AgentTasks && os.Getenv("VARROA_TENANT_AGENT_KEY_FILE") != "" {
+		atv, err := agenttaskauth.NewVerifier(os.Getenv("VARROA_TENANT_AGENT_KEY_FILE"), taskSessions, apiDeps.AgentTaskSource)
+		if err != nil {
+			logger.Error("agent task verifier", "error", err)
+			os.Exit(1)
+		}
+		agentTaskVerifier = atv
+	}
+
 	authCfg := auth.MiddlewareConfig{
 		Provider:            provider,
 		KeyVerifier:         keyVerifier,
 		TicketVerifier:      ticketVerifier,
 		ScheduleVerifier:    scheduleVerifier,
 		TenantAgentVerifier: tenantAgentVerifier,
+		AgentTaskVerifier:   agentTaskVerifier,
 		OAuthEnabled:        oauthOn,
 	}
 	if oauthOn {

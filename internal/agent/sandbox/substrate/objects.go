@@ -16,9 +16,9 @@ const (
 	// policyName is the only name that the API accepts for an egress policy.
 	policyName = "default"
 
-	// subjectAudience is the audience of the actor token that the gateway
+	// SubjectAudience is the audience of the actor token that the gateway
 	// sends to the token endpoint of Varroa.
-	subjectAudience = "varroa-agent-tasks"
+	SubjectAudience = "varroa-agent-tasks"
 	// subjectSeconds is the shortest life that the API accepts.
 	subjectSeconds = 300
 
@@ -178,7 +178,7 @@ func effects(in *v2.Injection, tokenURL string) *ateapi.HttpRuleEffects {
 		Prefix: in.Prefix,
 		TokenExchange: &ateapi.TokenExchangeSource{
 			TokenUrl:        tokenURL,
-			SubjectActorJwt: &ateapi.ActorJwtSource{Audiences: []string{subjectAudience}, ExpirationSeconds: subjectSeconds},
+			SubjectActorJwt: &ateapi.ActorJwtSource{Audiences: []string{SubjectAudience}, ExpirationSeconds: subjectSeconds},
 			Audiences:       []string{in.Audience},
 		},
 	}}}

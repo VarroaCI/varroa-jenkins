@@ -29,6 +29,11 @@ stringData:
               // Tenant agent: the forge and role replies go to the runner's inbox.
               "_INBOX_agentrunner.>"
 {{- end }}
+{{- if .Values.agentTasks.enabled }}
+              // Agent tasks: ask the runner what a run may get. Core NATS only:
+              // the reply can hold a session token, and no stream may store it.
+              "agenttasks.token"
+{{- end }}
               "$JS.API.STREAM.*.KV_mite_snapshots"
               "$JS.API.STREAM.MSG.*.KV_mite_snapshots"
               "$JS.API.STREAM.MSG.*.KV_mite_snapshots.>"
@@ -370,12 +375,18 @@ stringData:
               "$JS.API.CONSUMER.INFO.varroa_agent_tasks.>"
               "$JS.API.CONSUMER.MSG.NEXT.varroa_agent_tasks.>"
               "$JS.ACK.varroa_agent_tasks.>"
+              // The replies to the token requests of the operator.
+              "_INBOX_operator.>"
 {{- end }}
             ]
             subscribe: [
               // The kill switch, and the replies to the runner's requests.
               "varroa.assistant.control"
               "_INBOX_agentrunner.>"
+{{- if .Values.agentTasks.enabled }}
+              // Agent tasks: the token requests of the operator.
+              "agenttasks.token"
+{{- end }}
             ]
           }
         }
