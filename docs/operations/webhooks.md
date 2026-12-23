@@ -318,6 +318,18 @@ name the forge host. A tenant that holds only a `githubApp` credential refuses e
 A check re-run reaches the door only when the GitHub App that created the check sends it. See
 [Re-run a check](commit-status.md#re-run-a-check).
 
+### The jobs that a suite re-run starts
+
+**Re-run all checks** starts the job of each pull request that the event names. It also starts each
+branch job whose head is the commit of the suite.
+
+GitHub names no pull request for a fork. The door then starts each pull-request job whose head is
+that commit. It starts no such job when a branch job of the tenant has the same head.
+
+The door reads the heads from the [branch inventory](build-records.md#multibranch-inventory), which
+can be ten minutes old. A commit that is newer, or that is no longer a head, can match no job. In
+that case, select **Re-run** on one check. That event names its job.
+
 ### The commit that a re-run builds
 
 | Event | Commit |

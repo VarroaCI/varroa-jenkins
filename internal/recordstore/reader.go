@@ -46,7 +46,8 @@ type Reader interface {
 	// has the pull-request URL changeURL.
 	ChangeRequestJobs(ctx context.Context, cluster, tenant, changeURL string) ([]string, error)
 	// RevisionJobs answers the job paths whose live branch head holds the
-	// commit revision.
+	// commit revision. It answers the change-request jobs that hold the
+	// commit when no branch head holds it.
 	RevisionJobs(ctx context.Context, cluster, tenant, revision string) ([]string, error)
 	// ListJobSummaries and GetJobSummary read only the runs created at or
 	// after notBefore, when it is not zero. The BFF passes the run fence of

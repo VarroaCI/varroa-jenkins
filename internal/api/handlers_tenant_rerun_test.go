@@ -390,6 +390,25 @@ func TestTenantDoor_CheckSuiteRerequestedTriggersPRAndBranchJobs(t *testing.T) {
 	}
 }
 
+func TestTenantDoor_CheckSuiteOfForkPullRequestTriggersItsJob(t *testing.T) {
+	h := newRerunHarness(t, nil)
+	const head = "0123456789abcdef0123456789abcdef01234567"
+	h.reader.revJobs[head] = []string{"payments/app/PR-7"}
+	h.post(t, "check_suite", rerunJSON(t, map[string]any{
+		"action":      "rerequested",
+		"check_suite": map[string]any{"head_branch": nil, "head_sha": head, "pull_requests": []map[string]any{}},
+		"repository":  map[string]any{"full_name": "acme/app", "html_url": "https://github.com/acme/app"},
+		"sender":      map[string]any{"login": "erin"},
+	}))
+	calls := h.transp.calls()
+	if len(calls) != 1 {
+		t.Fatalf("trigger calls = %d, want 1", len(calls))
+	}
+	if got := calls[0].cmd.TriggerBuild; got.JobPath != "payments/app/PR-7" || got.Revision != head {
+		t.Fatalf("trigger = %s at %q, want payments/app/PR-7 at the head commit of the suite", got.JobPath, got.Revision)
+	}
+}
+
 func TestTenantDoor_RerunEventsAreNeverBuffered(t *testing.T) {
 	h := newRerunHarness(t, retestTriggers)
 	received := make(chan []byte, 4)

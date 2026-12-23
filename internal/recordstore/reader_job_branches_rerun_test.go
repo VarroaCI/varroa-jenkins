@@ -122,3 +122,86 @@ func TestRevisionJobs_RejectsNonHexRevision(t *testing.T) {
 		}
 	}
 }
+
+const rerunForkSHA = "89abcdef0123456789abcdef0123456789abcdef"
+
+// changeRequestHead builds one live change-request head of the project acme/app
+// that holds revision.
+func changeRequestHead(name, id, revision string) JobBranchHeadInput {
+	return JobBranchHeadInput{
+		Name: name, JobPath: "acme/app/" + name, Kind: "changeRequest", Revision: revision,
+		ChangeRequest: &ChangeRequestBranchInput{ID: id, URL: "https://github.com/acme/app/pull/" + id},
+	}
+}
+
+func TestRevisionJobs_MatchesChangeRequestHeadThatNoBranchHolds(t *testing.T) {
+	t.Parallel()
+
+	pool, _ := setupLedgerPool(t)
+	g := NewIngester(pool, nil, nil)
+	reader := NewReader(pool)
+	orphaned := changeRequestHead("PR-6", "6", rerunForkSHA)
+	orphaned.Orphaned = true
+	if _, err := g.Apply(context.Background(), newJobBranchesEnvelope(t, jsTestCell, time.Now().UTC(), JobBranchesPayload{
+		Hash: "h1",
+		Projects: []JobBranchProjectInput{
+			{Tenant: "acme", PlacementGeneration: 1, JobPath: "acme/app", Heads: []JobBranchHeadInput{
+				// One source can build a pull request twice: its head and its merge result.
+				changeRequestHead("PR-7-merge", "7", rerunForkSHA),
+				changeRequestHead("PR-7-head", "7", rerunForkSHA),
+				changeRequestHead("PR-8", "8", rerunTestSHA),
+				orphaned,
+				{Name: "main", JobPath: "acme/app/main", Kind: "branch", Revision: rerunTestSHA},
+				{Name: "gone", JobPath: "acme/app/gone", Kind: "branch", Orphaned: true, Revision: rerunForkSHA},
+				{Name: "v1", JobPath: "acme/app/v1", Kind: "tag", Revision: rerunForkSHA},
+			}},
+			{Tenant: "beta", PlacementGeneration: 1, JobPath: "beta/app", Heads: []JobBranchHeadInput{
+				{Name: "topic", JobPath: "beta/app/topic", Kind: "branch", Revision: rerunForkSHA},
+			}},
+		},
+	})); err != nil {
+		t.Fatalf("apply cell inventory: %v", err)
+	}
+
+	got, err := reader.RevisionJobs(context.Background(), jsTestCluster, "acme", rerunForkSHA)
+	if err != nil {
+		t.Fatalf("revision jobs: %v", err)
+	}
+	if want := []string{"acme/app/PR-7-head", "acme/app/PR-7-merge"}; !slices.Equal(got, want) {
+		t.Fatalf("jobs = %v, want the live pull-request jobs %v", got, want)
+	}
+}
+
+func TestRevisionJobs_BranchHeadExcludesChangeRequestHead(t *testing.T) {
+	t.Parallel()
+
+	pool, _ := setupLedgerPool(t)
+	g := NewIngester(pool, nil, nil)
+	reader := NewReader(pool)
+	if _, err := g.Apply(context.Background(), newJobBranchesEnvelope(t, jsTestCell, time.Now().UTC(), JobBranchesPayload{
+		Hash: "h1",
+		Projects: []JobBranchProjectInput{
+			{Tenant: "acme", PlacementGeneration: 1, JobPath: "acme/app", Heads: []JobBranchHeadInput{
+				changeRequestHead("PR-7", "7", rerunTestSHA),
+				{Name: "main", JobPath: "acme/app/main", Kind: "branch", Revision: rerunTestSHA},
+				changeRequestHead("PR-9", "9", rerunForkSHA),
+			}},
+			// The branch of another project of the tenant counts too.
+			{Tenant: "acme", PlacementGeneration: 1, JobPath: "acme/copy", Heads: []JobBranchHeadInput{
+				{Name: "topic", JobPath: "acme/copy/topic", Kind: "branch", Revision: rerunForkSHA},
+			}},
+		},
+	})); err != nil {
+		t.Fatalf("apply cell inventory: %v", err)
+	}
+
+	for revision, want := range map[string]string{rerunTestSHA: "acme/app/main", rerunForkSHA: "acme/copy/topic"} {
+		got, err := reader.RevisionJobs(context.Background(), jsTestCluster, "acme", revision)
+		if err != nil {
+			t.Fatalf("revision jobs: %v", err)
+		}
+		if !slices.Equal(got, []string{want}) {
+			t.Fatalf("jobs of %s = %v, want the branch job %s only", revision, got, want)
+		}
+	}
+}

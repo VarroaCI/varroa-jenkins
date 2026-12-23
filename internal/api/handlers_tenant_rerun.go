@@ -332,8 +332,9 @@ func (s *Server) rerunCheckRun(ctx context.Context, ref TenantRef, tenant, deliv
 }
 
 // rerunCheckSuite starts the change-request jobs of the suite's pull requests
-// and the branch jobs that hold the suite's head commit. Each run builds that
-// commit.
+// and the jobs that hold the suite's head commit. GitHub names no pull request
+// in the suite of a fork, so only the commit finds that job. Each run builds
+// the head commit.
 func (s *Server) rerunCheckSuite(ctx context.Context, ref TenantRef, tenant, deliveryID string, body []byte) {
 	const event = "check_suite"
 	var p ghCheckSuite
@@ -375,8 +376,8 @@ func (s *Server) rerunCheckSuite(ctx context.Context, ref TenantRef, tenant, del
 	if revision != "" {
 		found, err := s.deps.RecordStore.RevisionJobs(ctx, ref.Cluster, tenant, revision)
 		if err != nil {
-			// The pull-request jobs above still run. Only the branch lookup is lost.
-			s.refuseRerun(tenant, event, deliveryID, "the branch job lookup failed")
+			// The pull-request jobs above still run. Only the commit lookup is lost.
+			s.refuseRerun(tenant, event, deliveryID, "the job lookup by commit failed")
 		} else {
 			add(found)
 		}

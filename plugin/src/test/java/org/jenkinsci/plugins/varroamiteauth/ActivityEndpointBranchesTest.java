@@ -3,13 +3,18 @@ package org.jenkinsci.plugins.varroamiteauth;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import hudson.model.Action;
+import hudson.model.Job;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import jenkins.branch.Branch;
+import jenkins.branch.BranchProjectFactory;
+import jenkins.plugins.git.AbstractGitSCMSource;
 import jenkins.scm.api.SCMHead;
 import jenkins.scm.api.metadata.ObjectMetadataAction;
 import jenkins.scm.api.metadata.PrimaryInstanceMetadataAction;
@@ -115,6 +120,20 @@ public class ActivityEndpointBranchesTest {
         assertEquals("fix/cache", request.getString("sourceBranch"));
         assertEquals("main", request.getString("targetBranch"));
         assertEquals("https://forge.example/pr/12", request.getString("url"));
+    }
+
+    /** The tenant door finds the job of a fork pull request by this commit alone. */
+    @Test
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    public void aChangeRequestHeadAnswersItsHeadCommit() {
+        SCMHead target = new SCMHead("main");
+        Job job = mock(Job.class);
+        BranchProjectFactory factory = mock(BranchProjectFactory.class);
+        when(factory.getLastSeenRevision(job)).thenReturn(new VarroaRunRecorderChangeRequestTest.GitHubStyleRevision(
+                new VarroaRunRecorderChangeRequestTest.PullRequestHead("PR-12", "12", target, "fix/cache"),
+                new AbstractGitSCMSource.SCMRevisionImpl(target, "base111"), "head222", "merge333"));
+
+        assertEquals("head222", ActivityEndpoint.revisionOf(factory, job));
     }
 
     @Test
