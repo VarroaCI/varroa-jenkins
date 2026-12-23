@@ -23,6 +23,10 @@ Two credentials guard the door. Varroa mints each once, and never regenerates th
 - `status.pipelines.webhookSecret` proves that the forge sent the body. Set it as the signing
   secret in the forge.
 
+The Varroa access log shows `***` in place of the token. The BFF makes no trace span for a door
+request. An ingress controller or a proxy in front of the dashboard can log the full path, so mask
+`/hibernation/` in its log too.
+
 ### A tenant on a member cluster
 
 The door of a tenant on a [member cluster](../install/multi-cluster.md#pipelines-tenant-on-a-member)

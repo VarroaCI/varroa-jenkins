@@ -17,6 +17,10 @@ import (
 // needs a provider.
 var errNoAuthProvider = errors.New("no authentication provider: each /api/ route needs one")
 
+// doorPattern is the mux pattern of the token doors. The first path segment
+// after it is a credential, so no trace span may hold such a path.
+const doorPattern = "/hibernation/"
+
 // checkAuthConfig gives an error that names the missing setting when the
 // auth mode cannot build an authentication provider. The BFF logs the error
 // and stops before it serves a route.
@@ -45,13 +49,16 @@ func checkAuthConfig(mode, oidcIssuer, bffURL, ldapURL string, localAccounts boo
 // apiHandler wraps mux in the authentication middleware, with the trace
 // handler inside it when telemetry is on. It refuses a configuration with no
 // provider, so no route is ever served without the middleware.
-func apiHandler(mux http.Handler, cfg auth.MiddlewareConfig, telemetryOn bool, logger *slog.Logger) (http.Handler, error) {
+func apiHandler(mux *http.ServeMux, cfg auth.MiddlewareConfig, telemetryOn bool, logger *slog.Logger) (http.Handler, error) {
 	if cfg.Provider == nil {
 		return nil, errNoAuthProvider
 	}
-	h := mux
+	var h http.Handler = mux
 	if telemetryOn {
-		h = otelhttp.NewHandler(mux, "varroa-bff")
+		h = otelhttp.NewHandler(mux, "varroa-bff", otelhttp.WithFilter(func(r *http.Request) bool {
+			_, pattern := mux.Handler(r)
+			return pattern != doorPattern
+		}))
 	}
 	return auth.AuthMiddlewareWith(cfg, h, logger), nil
 }
