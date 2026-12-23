@@ -293,7 +293,7 @@ to `itemPath`.
 | `pipeline.run_requested`, `pipeline.run_replay_requested`, `pipeline.run_restart_requested`, `pipeline.run_cancel_requested`, `pipeline.run_input_proceeded`, `pipeline.run_input_aborted`, `pipeline.branch_scan_requested` | Reads it for a job it can read |
 | `tenant_agent.note_posted`, `fleetlock.force_released`, `fleetlock.force_release_unconfirmed` | Reads it for a job it can read |
 | `tenantagent.run_requested` | Reads it for the job that the request names. A request with no job is a tenant folder event. |
-| `tenant.placement_moved`, `tenant.placed`, `tenant.moved`, `pipeline.proposal.opened`, `agent_task.run_requested`, `agent_task.note_posted`, `agent_task.issue_opened`, `agent_task.webhook_sent`, `agent_task.review_posted`, `agent_task.pull_request_opened`, `tenant_agent.issue_opened`, `tenant_agent.webhook_sent`, `webhook.replay.rejected` | Reads it with a grant that has no `jobs` glob. A `*` or `**` glob does not count. |
+| `tenant.placement_moved`, `tenant.placed`, `tenant.moved`, `pipeline.proposal.opened`, `agent_task.run_requested`, `agent_task.note_posted`, `agent_task.issue_opened`, `agent_task.webhook_sent`, `agent_task.review_posted`, `agent_task.pull_request_opened`, `tenant_agent.issue_opened`, `tenant_agent.webhook_sent`, `webhook.replay.rejected`, `pipeline.comment_refused` | Reads it with a grant that has no `jobs` glob. A `*` or `**` glob does not count. |
 | `tenant.purge_failed` | Does not read it |
 | `tenant.created`, `tenant.updated`, `tenant.deleted`, `runner.created`, `runner.updated`, `runner.deleted` | Does not read it |
 | An event of the cell that names no tenant, such as `connected` or `phase` | Does not read it |

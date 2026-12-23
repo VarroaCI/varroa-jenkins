@@ -339,10 +339,10 @@ func (s *Server) handleTenantHibernationQueue(w http.ResponseWriter, r *http.Req
 	// does not consume it, and it changes no answer.
 	s.startForgeTasks(r.Context(), tm, forge, path, deliveryID, r.Header, body)
 
-	// Step 6b: a GitHub re-run event starts a run from the door. The door
-	// never buffers or replays it, so the event leaves no JetStream message.
-	if forge == "github" && strings.HasPrefix(path, "github-webhook/") && isRerunEvent(r.Header.Get("X-GitHub-Event")) {
-		s.acceptRerunEvent(tm, tenant, r.Header.Get("X-GitHub-Event"), deliveryID, body)
+	// Step 6b: a re-run event starts a run from the door. The door never
+	// buffers or replays it, so the event leaves no JetStream message.
+	if event, ok := rerunEvent(forge, path, r.Header); ok {
+		s.acceptRerunEvent(tm, tenant, forge, event, deliveryID, body)
 		w.WriteHeader(http.StatusAccepted)
 		_, _ = w.Write([]byte(`{"status":"accepted"}`))
 		return

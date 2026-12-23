@@ -19,10 +19,6 @@ import (
 // AckWait, so the redelivery of the message does not overlap the reads.
 const forgeFactsTimeout = 20 * time.Second
 
-// writePermissions lists the repository permissions that can start a run by a
-// comment.
-var writePermissions = []string{"write", "maintain", "admin"}
-
 // ForgeRelay asks the operator of a cluster about a repository.
 type ForgeRelay interface {
 	Permission(ctx context.Context, cluster string, req forgeapi.PermissionRequest) (forgeapi.PermissionReply, error)
@@ -86,7 +82,7 @@ func (h Handler) mayStart(ctx context.Context, tenant string, in startreq.ForgeI
 	if h.Forge == nil {
 		return false, "", errors.New("the forge relay is not configured")
 	}
-	reply, err := h.Forge.Permission(ctx, h.Cluster, forgeapi.PermissionRequest{Tenant: tenant, Repo: in.Repository, Login: in.Sender, Source: forgeapi.SourceAgentTask})
+	reply, err := h.Forge.Permission(ctx, h.Cluster, forgeapi.PermissionRequest{Tenant: tenant, Repo: in.Repository, Login: in.Sender})
 	if err != nil {
 		return false, "", fmt.Errorf("read the permission: %w", err)
 	}
@@ -96,7 +92,7 @@ func (h Handler) mayStart(ctx context.Context, tenant string, in startreq.ForgeI
 		}
 		return false, "", fmt.Errorf("read the permission: %s: %s", reply.Code, reply.Error)
 	}
-	return slices.Contains(writePermissions, reply.Permission), "", nil
+	return reply.CanWrite(), "", nil
 }
 
 // readPull returns in with the head, the base, and the fork flag of the pull

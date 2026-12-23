@@ -109,7 +109,7 @@ Select the path from the job trigger:
 | Target URL | `https://<host>/hibernation/<token>/tenants/<tenant>/queue/<path>` |
 | Content type | `application/json` |
 | Secret | The value of `status.pipelines.webhookSecret` |
-| Events | Push, and pull request for a source job |
+| Events | Push. For a source job, add the pull request events. For [a run from a comment](#start-a-run-from-a-comment), add the pull request comment event. |
 
 The forge signs the body with the secret. The door verifies the signature.
 
@@ -199,8 +199,9 @@ path of the forge: `github-webhook/` or `gitea-webhook/post`. The hook needs the
 - the comment events of issues and pull requests, for the command `/varroa <task name>`;
 - the push event.
 
-Use the content type `application/json`. A form delivery starts no agent task. The delivery also
-reaches Jenkins, and an agent task never changes the answer of the door.
+Use the content type `application/json`. A form delivery starts no agent task. A delivery that the
+door does not [consume itself](#re-run-from-a-forge) also reaches Jenkins. An agent task never
+changes the answer of the door.
 
 ## Declare a generic trigger in items
 
@@ -291,29 +292,77 @@ Keep the hook active when you delete tags. The filter skips each deletion.
 The baseline lock pins `generic-webhook-trigger` and `github-checks`. An air-gapped install must
 pre-seed both plugins in the update center. See [Update center](update-center.md).
 
-## Re-run from GitHub
+## Re-run from a forge
 
-The door consumes three GitHub events itself. It answers `202` after the signature check. It
-never buffers these events, and it never sends them to Jenkins:
+The door consumes these events itself. It answers `202` after the signature check. It never
+buffers them, and it never sends them to Jenkins:
 
-- `issue_comment` starts a run from a pull-request comment.
-- `check_run` starts a run when a user selects **Re-run** on a check.
-- `check_suite` starts runs when a user selects **Re-run all checks**.
+| Event | Forge and path | Starts |
+|---|---|---|
+| `issue_comment` | GitHub on `github-webhook/`, Gitea and Forgejo on `gitea-webhook/post` | A run from a pull-request comment |
+| `check_run` | GitHub on `github-webhook/` | A run when a user selects **Re-run** on a check |
+| `check_suite` | GitHub on `github-webhook/` | Runs when a user selects **Re-run all checks** |
+
+Gitea and Forgejo have no **Re-run** control for a commit status, and they send no event for it.
+On these forges, use a comment.
 
 The tenant sets the rules. See
 [Start a run from a pull-request comment or a check re-run](multi-tenancy.md#start-a-run-from-a-pull-request-comment-or-a-check-re-run).
 
+### Start a run from a comment
+
 A comment starts a run only when all of these hold:
 
 - The comment is new. An edit starts nothing.
-- The comment is on a pull request, not on an issue.
+- The comment is on a pull request, not on an issue. A review and its line comments start nothing.
 - The trimmed comment body matches `commentPattern`.
-- The author association is `OWNER`, `MEMBER`, or `COLLABORATOR`.
+- On GitHub, the author association is `OWNER`, `MEMBER`, or `COLLABORATOR`.
 - The forge reports `write` or `admin` permission for the commenter on the repository.
 
-The permission read uses a tenant credential that can read the repository. Use a username and
-password credential or a secret-text credential. Its `varroa.dev/allowed-hosts` annotation must
-name the forge host. A tenant that holds only a `githubApp` credential refuses every comment.
+On Gitea, the hook event is **Pull Request Comment**. On Forgejo, it is **Comments** below **Pull
+request events**.
+
+Varroa reads the permission with a credential of the tenant. Use a username and password credential
+or a secret-text credential. Its `varroa.dev/allowed-hosts` annotation must name the forge host.
+
+| Forge | The credential needs |
+|---|---|
+| GitHub | Read access to the repository. A tenant that holds only a `githubApp` credential refuses every comment. |
+| Gitea or Forgejo | A token with the `read:repository` scope. Its account is an administrator of the repository, an owner of the organization, or a site administrator. |
+
+Varroa tries each credential of the tenant that can read the repository. Each pipeline of the tenant
+can use this credential too, so give its token no scope other than `read:repository`. The build
+credential then needs no administration access.
+
+Do this check with the token before you set `commentPattern`. An answer of `403` means that the
+account has too few rights:
+
+```bash
+curl -H "Authorization: token $TOKEN" \
+  "https://git.example.org/api/v1/repos/<owner>/<repository>/collaborators/<user>/permission"
+```
+
+For a member of an organization group, Gitea and Forgejo report the lowest access of the group. A
+group with write access to the code and read access to the issues gives `read`, and the comment is
+refused. Add such a person as a collaborator with write access.
+
+#### A comment that starts no run
+
+A comment that matches the pattern and starts no run adds a `pipeline.comment_refused` event to the
+activity feed. The event names the commenter, the pull request, and the cause. A tenant member with a
+pipelines `read` grant that has no `jobs` glob sees it. Each BFF replica adds at most one event in 10
+minutes for each cause. The log of the BFF holds each refusal, with the text `tenant re-run refused`.
+
+| Cause | Correction |
+|---|---|
+| `the commenter's permission is read`, or `none` | Give the person write access to the repository. |
+| `permission_unreadable` | No credential of the tenant may read the permission. Add one with the rights above. |
+| `no_matching_credential` | No credential of the tenant names the forge host in `varroa.dev/allowed-hosts`. |
+| `no job of the tenant builds the pull request` | The [branch inventory](build-records.md#multibranch-inventory) holds no such pull request. It can be ten minutes old. |
+| `repo_url_invalid` | The forge must serve its repositories at `https://<host>/<owner>/<repository>`, on port 443. |
+| Another code, or `the permission read failed` | The forge or the operator did not answer. Comment again. |
+
+### Re-run a GitHub check
 
 A check re-run reaches the door only when the GitHub App that created the check sends it. See
 [Re-run a check](commit-status.md#re-run-a-check).
@@ -335,7 +384,7 @@ that case, select **Re-run** on one check. That event names its job.
 | Event | Commit |
 |---|---|
 | `check_run`, `check_suite` | The commit of the check or the suite |
-| `issue_comment` | The present head of the pull request. The event names no commit. |
+| `issue_comment` | The present head of the pull request |
 
 The commit applies to that one build. The build reads the `Jenkinsfile`, or the template marker,
 from that commit, and `checkout scm` checks it out. The next build of the job uses the head again.
@@ -352,7 +401,7 @@ its definition names.
 A re-run is a new run of the job. In a tenant whose `concurrency` is `cancelInProgress`, a re-run
 of an older commit cancels a build of the head that still runs.
 
-This delivery sends a comment that matches the pattern `^/retest$`:
+This GitHub delivery sends a comment that matches the pattern `^/retest$`:
 
 ```bash
 curl -i -X POST \

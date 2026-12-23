@@ -243,12 +243,15 @@ spec:
       checksRerun: true
 ```
 
-- `commentPattern` is an RE2 pattern of at most 256 characters. A new pull-request comment that
-  matches it starts a run of the pull-request job. The pattern is matched against the trimmed
-  comment body. An empty pattern turns comment triggers off. The default is off.
-- `checksRerun` lets a GitHub check re-run request start a run. The default is on.
+- `commentPattern` is an RE2 pattern of at most 256 characters. A new pull-request comment on
+  GitHub, Gitea, or Forgejo that matches it starts a run of the pull-request job. The pattern is
+  matched against the trimmed comment body. An empty pattern turns comment triggers off. The
+  default is off.
+- `checksRerun` lets a GitHub check re-run request start a run. The default is on. Gitea and
+  Forgejo send no such request.
 
 A run that a comment starts names the commenter as its actor. The run shows the comment as its
-cause. Only a writer of the repository starts a run. The
-[webhook page](webhooks.md#re-run-from-github) lists the checks that the door applies.
+cause. Only a writer of the repository starts a run. The webhook page lists
+[the checks that the door applies](webhooks.md#start-a-run-from-a-comment) and the credential
+that they need.
 One event starts at most eight jobs.

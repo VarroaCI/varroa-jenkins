@@ -10,35 +10,26 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/forgeurl"
 )
 
-// githubLoginPattern is the shape of a GitHub login in a pipeline re-run.
-var githubLoginPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}$`)
-
 // forgeLoginPattern is the shape of a user name on GitHub, Gitea, and Forgejo.
 // Gitea and Forgejo permit a dot and an underscore, and a managed GitHub user
 // holds an underscore. The check runs before the login reaches a forge URL. A bot
 // login of GitHub ends with [bot], so it does not match.
 var forgeLoginPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$`)
 
-// Permission reports the repository permission of one forge user. It reads
-// through the first tenant credential that can read the repository. A client that
-// does not implement forge.PermissionReader answers forge_unsupported.
+// Permission reports the repository permission of one forge user on GitHub,
+// Gitea, or Forgejo. It reads through the first tenant credential that can read
+// the repository. A client that does not implement forge.PermissionReader
+// answers forge_unsupported.
 //
-// A request of an agent task reads GitHub, Gitea, and Forgejo. Gitea and Forgejo
-// answer this read only to a credential with administration access, so a 403 or a
-// 404 moves to the next credential. When each credential gets one, the answer is
-// permission_unreadable. Each other request reads GitHub only, with one
-// credential and the narrower login pattern.
+// Gitea and Forgejo answer this read only to a credential with administration
+// access, so a 403 or a 404 moves to the next credential. When each credential
+// gets one, the answer is permission_unreadable.
 func (o *Ops) Permission(ctx context.Context, req forgeapi.PermissionRequest) forgeapi.PermissionReply {
 	fail := func(err error) forgeapi.PermissionReply { return forgeapi.PermissionReply{Status: asStatus(err)} }
 	if req.Tenant == "" {
 		return fail(replyErr(forgeapi.CodeInvalidRequest, "tenant is required"))
 	}
-	task := req.Source == forgeapi.SourceAgentTask && o.AgentTasks
-	pattern := githubLoginPattern
-	if task {
-		pattern = forgeLoginPattern
-	}
-	if !pattern.MatchString(req.Login) {
+	if !forgeLoginPattern.MatchString(req.Login) {
 		return fail(replyErr(forgeapi.CodeInvalidRequest, "login is not a forge user name"))
 	}
 	repo, err := forgeurl.NormalizeRepoURL(req.Repo)
@@ -54,11 +45,8 @@ func (o *Ops) Permission(ctx context.Context, req forgeapi.PermissionRequest) fo
 	if err != nil {
 		return fail(err)
 	}
-	if !task && w.Kind != forge.KindGitHub {
-		return fail(replyErr(forgeapi.CodeForgeUnsupported, "forge %q cannot report a collaborator permission", w.Kind))
-	}
 	permission, err := collaboratorPermission(ctx, w, fr, req.Login)
-	if task && permissionDenied(err) {
+	if permissionDenied(err) {
 		cands, probe, cerr := o.probeCandidates(ctx, repo.Host, fr, creds, false)
 		if cerr != nil {
 			return fail(cerr)
