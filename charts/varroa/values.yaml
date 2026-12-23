@@ -19,9 +19,9 @@ global:
 #     persistentvolumeclaims, serviceaccounts, deployments, statefulsets, ingresses,
 #     roles, rolebindings; "watch" on pods, pods/log, pods/exec, because the agent Role
 #     of each controller grants it
-#   - BFF: pods/log get, pods delete (hard restart), resourcequotas get/list
-# The sole remaining cluster-wide non-CRD grant is the BFF's read-only ingress access,
-# which backs the host-collision preflight (hostnames only).
+#   - BFF: pods/log get, pods delete (hard restart), resourcequotas get/list, ingresses get
+# One read of these resources stays cluster-wide: the operator lists the ingresses of all
+# namespaces, so that the ingress host check finds a host that is already in use.
 # Additionally, namespace get/list/create/patch (operator) and get/list (BFF) remain
 # cluster-wide by necessity — namespaces are a cluster-scoped resource.
 # Footgun: a Controller or ComposedBundle in a namespace NOT listed here will

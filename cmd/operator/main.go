@@ -686,11 +686,11 @@ func main() {
 		logger.Info("scoped CronJob/Secret informer cache to managed namespaces", "namespaces", nsList)
 	}
 
-	mgr, err := manager.New(clientsetClient.RESTConfig(), withLeaderElection(manager.Options{
+	mgr, err := manager.New(clientsetClient.RESTConfig(), withManagerClient(withLeaderElection(manager.Options{
 		Scheme:                 scheme,
 		Cache:                  cacheOpts,
 		HealthProbeBindAddress: ":8090",
-	}, operatorNamespace))
+	}, operatorNamespace)))
 	if err != nil {
 		logger.Error("failed to create manager", "error", err)
 		os.Exit(1)

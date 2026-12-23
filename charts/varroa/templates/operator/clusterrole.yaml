@@ -40,6 +40,14 @@ rules:
     resources: ["endpointslices"]
     verbs: ["get", "list", "create", "update", "patch", "delete"]
   {{- end }}
+  {{- if .Values.managedNamespaces }}
+  # Cluster-wide also in scoped mode, and read-only. The ingress host check of a
+  # controller create or update must find a host that an ingress in any namespace
+  # uses. The operator lists the ingresses and reads only their hosts and names.
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses"]
+    verbs: ["list"]
+  {{- end }}
   {{- if not .Values.managedNamespaces }}
   - apiGroups: ["batch"]
     resources: ["cronjobs", "jobs"]

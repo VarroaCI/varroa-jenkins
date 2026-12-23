@@ -2,6 +2,7 @@ package preflight
 
 import (
 	"context"
+	"log/slog"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -180,10 +181,12 @@ func checkIngressHost(ctx context.Context, deps Deps, draft *v1alpha1.Controller
 
 	hosts, err := deps.ListIngressHosts(ctx)
 	if err != nil {
+		// The message reaches the dashboard, so the cause goes only to the log.
+		slog.WarnContext(ctx, "ingress host check could not list the ingresses", "host", host, "error", err)
 		return Check{
 			ID:      "ingress-host",
 			Status:  "warn",
-			Message: "unable to list ingress hosts: " + err.Error(),
+			Message: "host " + host + " was not checked, because Varroa could not read the ingresses of the cluster",
 		}
 	}
 

@@ -94,7 +94,7 @@ rules:
   - apiGroups: ["varroa.dev"]
     resources: ["broodoperations", "broodoperations/status"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-  {{- /* Cluster-wide rules. When .Values.managedNamespaces is set, the three
+  {{- /* Cluster-wide rules. When .Values.managedNamespaces is set, the four
        rules below are dropped and replaced by per-namespace Roles (see bff/role.yaml). */}}
   {{- if not .Values.managedNamespaces }}
   # BFF streams pod logs directly for the controller logs viewer.
@@ -109,17 +109,12 @@ rules:
   - apiGroups: [""]
     resources: ["resourcequotas"]
     verbs: ["get", "list"]
-  {{- end }}
-  {{- if .Values.managedNamespaces }}
-  # Deliberately cluster-wide even in scoped mode: backs the preflight host-collision
-  # scan (ListIngressHosts -> Ingresses("").List), which must see every namespace to
-  # detect collisions; exposure is ingress hostnames only.
-  {{- else }}
-  # Preflight checks: list cluster ingresses to detect host collisions.
-  {{- end }}
+  # The overlay preview reads the live ingress of one controller by name. The
+  # operator runs the ingress host check, so the BFF lists no ingresses.
   - apiGroups: ["networking.k8s.io"]
     resources: ["ingresses"]
-    verbs: ["get", "list"]
+    verbs: ["get"]
+  {{- end }}
   # Cluster-scoped namespaces read for the controller-create preflight classification;
   # cluster-wide in both modes by necessity (see operator ClusterRole comment).
   - apiGroups: [""]
