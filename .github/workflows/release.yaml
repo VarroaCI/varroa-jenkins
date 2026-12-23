@@ -21,7 +21,7 @@ permissions:
   contents: read
   packages: write
 
-# Both images publish every platform in this list. The backend job builds one
+# Each image publishes every platform in this list. The backend job builds one
 # bin/image/linux-<arch>/ directory for each entry.
 env:
   IMAGE_PLATFORMS: linux/amd64,linux/arm64
@@ -130,18 +130,42 @@ jobs:
           cache-from: type=gha,scope=backend
           cache-to: type=gha,scope=backend,mode=max,ignore-error=true
 
-      # Fails the job when the published index lacks a platform.
+      # The sandbox of an agent task mounts this image. The build only copies one
+      # static binary, so it uses no emulator and no cache scope.
+      - id: shim_meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}-task-shim
+          tags: |
+            type=sha,prefix=,format=short
+            type=sha,prefix=,format=long
+            type=raw,value=latest
+            type=semver,pattern={{version}}
+
+      - id: shim_build
+        uses: docker/build-push-action@v7
+        with:
+          context: bin/image
+          file: Dockerfile.taskshim
+          push: true
+          platforms: ${{ env.IMAGE_PLATFORMS }}
+          tags: ${{ steps.shim_meta.outputs.tags }}
+          labels: ${{ steps.shim_meta.outputs.labels }}
+
+      # Fails the job when a published index lacks a platform.
       - name: Check image platforms
         env:
           IMAGE: ghcr.io/${{ github.repository }}
           DIGEST: ${{ steps.build.outputs.digest }}
+          SHIM_DIGEST: ${{ steps.shim_build.outputs.digest }}
         run: |
           set -euo pipefail
-          ref="${IMAGE,,}@${DIGEST}"
           want=$(tr ',' '\n' <<<"$IMAGE_PLATFORMS" | sort)
-          got=$(docker buildx imagetools inspect --raw "$ref" | jq -r '.manifests[] | select(.platform.os != "unknown") | "\(.platform.os)/\(.platform.architecture)"' | sort)
-          printf '%s\n' "$got"
-          [ "$got" = "$want" ] || { echo "::error::$ref does not hold exactly $IMAGE_PLATFORMS."; exit 1; }
+          for ref in "${IMAGE,,}@${DIGEST}" "${IMAGE,,}-task-shim@${SHIM_DIGEST}"; do
+            got=$(docker buildx imagetools inspect --raw "$ref" | jq -r '.manifests[] | select(.platform.os != "unknown") | "\(.platform.os)/\(.platform.architecture)"' | sort)
+            printf '%s\n' "$ref" "$got"
+            [ "$got" = "$want" ] || { echo "::error::$ref does not hold exactly $IMAGE_PLATFORMS."; exit 1; }
+          done
 
   frontend:
     name: Build & push frontend

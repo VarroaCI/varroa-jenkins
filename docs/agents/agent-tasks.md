@@ -5,7 +5,8 @@ This feature is in development. A release without the task shim image completes 
 An agent task runs a command of your own container image for a pipelines Tenant.
 The command runs in a sandbox. Varroa gives the run a goal, a work directory,
 and the tools of the Tenant. Varroa calls no model for a task. The program in the
-image calls the model.
+image calls the model. [Build an image for an agent task](agent-task-images.md)
+describes the image and the probe run that checks it.
 
 A task is an `AgentTask` object in a namespace of the Tenant. The feature is off
 by default. The administrator turns it on with `agentTasks.enabled`. See

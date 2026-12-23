@@ -1,0 +1,220 @@
+# Build an image for an agent task
+
+This feature is in development. A release without the task shim image completes no run.
+
+An [agent task](agent-tasks.md) runs a command of your image. Varroa ships no
+harness and calls no model. The files and variables on this page are the only
+interface between Varroa and your program. The image needs no Varroa library.
+
+Varroa mounts one static program, `varroa-task-shim`, into the sandbox. The image
+does not hold it. The shim prepares the run, starts your command, and sends the
+reports.
+
+## The image contract
+
+### What the command gets
+
+| Item | Content |
+|---|---|
+| `/varroa/in/task.json` | The [task file](#the-task-file). `VARROA_TASK_FILE` holds this path. |
+| `/workspace` | The start directory of the command. With `spec.workspace`, it is a clone on the new branch `varroa-work`, at the commit of the run. |
+| `/varroa/out` | The directory for the report files. `VARROA_OUT_DIR` holds this path. |
+| `VARROA_MCP_URL` | The address of the MCP endpoint of Varroa. |
+| `SSL_CERT_FILE`, `GIT_SSL_CAINFO`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE` | The path of the CA bundle. |
+| The `env` name of each `spec.reach` entry | The text `placeholder`. |
+| `spec.env` | Your literal variables. |
+| `HOME` | The value of the image. When that directory is not writable, it is `/tmp/home`. |
+
+### What Varroa reads
+
+| Item | Rule |
+|---|---|
+| Standard output and standard error | The transcript of the run, at most 8 MiB. |
+| The exit code | `0` completes the run. Another code fails it. The code 125 also means that the command did not start. |
+| `/varroa/out/result.json` | Optional. A JSON value of at most 64 KiB. |
+| `/varroa/out/usage.json` | Optional. A JSON value of at most 16 KiB. Varroa does not check it. |
+
+The transcript names a report file that is too large or that is not valid JSON.
+Varroa does not store that file, and the exit code does not change.
+
+The run ends when the command ends. The shim then stops each process that the
+command left in its process group. An image that starts background processes must
+wait for them itself.
+
+While Varroa does not accept output, the command can wait on its writes, for at most
+5 minutes for each part of the output. This time counts against the timeout of the
+run. When output is lost, the transcript names the gap.
+
+### What the image must do
+
+- Run as any user. The image can have no shell and any C library.
+- Hold `git` when the task has a `workspace`.
+- Trust the CA bundle of the variables. The egress gateway opens the TLS
+  connections of the run with its own CA.
+- Send a credential header with any value to each host that needs one.
+- End with an exit code.
+
+A task has no pull secret. An image in a private registry needs a kubelet credential
+provider on each node that runs a sandbox worker.
+
+### The task file
+
+| Field | Content |
+|---|---|
+| `goal`, `model` | The values of the task. |
+| `trigger.type` | The trigger that started the run. |
+| `inputs` | The inputs of the start. |
+| `limits` | The limits of the run. |
+| `probe` | `true` for a [probe run](#probe-an-image). |
+| `workspace` | `repository` and `fetchRef`, or `null`. |
+| `pullRequest` | `true` when the task declares `outputs.pullRequest`. |
+| `reachEnv` | The variables that hold a placeholder. |
+
+A program must ignore a field that it does not know.
+
+## The placeholder header
+
+The sandbox holds no credential. The egress gateway replaces the value of a
+credential header when a request leaves the sandbox. It never adds a header. A
+request without the header arrives without a credential, and the host refuses it.
+
+| Request to | Header to send |
+|---|---|
+| `VARROA_MCP_URL` | `Authorization: Bearer placeholder` |
+| The forge host of the workspace | `Authorization: Basic placeholder` |
+| A host with `reach[].credential` | The header that the entry names, with any value |
+
+Most programs send the header when their key variable has a value. Name that
+variable in `reach[].env`. The shim clones the workspace with the header, but it
+does not write the header into the git configuration. For a later fetch, use:
+
+```bash
+git -c http.extraHeader="Authorization: Basic placeholder" fetch origin
+```
+
+## Probe an image
+
+A probe run checks the image before the first real run. You need write on the
+Tenant.
+
+```bash
+varroactl agent-tasks probe payments nightly-review
+```
+
+The command starts a run, waits for its end, and prints one line for each check.
+It exits 1 when a check failed or when the run did not complete.
+
+| Check | `ok` means |
+|---|---|
+| `trust-bundle` | The CA bundle exists and holds a certificate. |
+| `mcp` | The MCP address answers. |
+| `out-dir`, `in-dir` | The user of the image can write to the directory. |
+| `git` | `git` starts. The check runs only for a task with a workspace. |
+| `private-host` | The sandbox cannot reach `agentTasks.probe.privateCanaryHost`. The check runs only when the administrator set the host. |
+
+After the checks, the shim starts the command with a fixed goal in place of
+`spec.goal`. The goal asks for one line of text. A probe run posts no output, but
+your command does run, and it can call its model.
+
+A sandbox reaches only the hosts of its task. Without a `reach` entry for the
+private host, the `private-host` check proves only that rule. To check the network
+policy of the egress gateway too, probe a task that lists the host in `spec.reach`.
+
+## Example: OpenCode and an internal model gateway
+
+[OpenCode](https://opencode.ai) is an open-source harness. In this example, it
+calls a model gateway in the internal network over `http`. The example uses the V2
+configuration format of OpenCode.
+
+The administrator allows the host in the chart values. See
+[Allow an internal host](agent-task-install.md#allow-an-internal-host).
+
+```yaml
+agentTasks:
+  reach:
+    allowedInternalHosts:
+      - gateway.example.internal
+```
+
+Put this configuration in the image as `/etc/opencode/opencode.json`:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "internal/coder",
+  "providers": {
+    "internal": {
+      "env": ["GATEWAY_API_KEY"],
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": { "baseURL": "http://gateway.example.internal/v1" },
+      "models": { "coder": { "name": "Coder" } }
+    }
+  },
+  "mcp": {
+    "servers": {
+      "varroa": {
+        "type": "remote",
+        "url": "{env:VARROA_MCP_URL}",
+        "oauth": false,
+        "headers": { "Authorization": "Bearer placeholder" }
+      }
+    }
+  }
+}
+```
+
+Put this script in the image as `/usr/local/bin/run-task`. The image holds
+`opencode`, `git`, `jq`, and a shell:
+
+```sh
+#!/bin/sh
+set -eu
+exec opencode run "$(jq -r .goal "$VARROA_TASK_FILE")"
+```
+
+Store the gateway key in the namespace `spec.pipelines.agentNamespace` of the
+Tenant. The annotation names the [host of the credential](agent-tasks.md#reach-credential).
+
+```yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: model-gateway
+  namespace: payments-agents
+  annotations:
+    varroa.dev/allowed-hosts: gateway.example.internal
+stringData:
+  key: <gateway key>
+---
+apiVersion: varroa.dev/v1alpha1
+kind: AgentTask
+metadata:
+  name: nightly-review
+  namespace: payments
+spec:
+  tenantRef:
+    name: payments
+  image: registry.example.com/opencode-task@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  command: ["/usr/local/bin/run-task"]
+  goal: Read the failed runs of the last day and write one note.
+  workspace:
+    repository: https://git.example.com/payments/app
+    ref: main
+  reach:
+    - host: gateway.example.internal
+      scheme: http
+      port: 80
+      env: GATEWAY_API_KEY
+      credential:
+        secretRef:
+          name: model-gateway
+          key: key
+        header: Authorization
+        prefix: "Bearer "
+  outputs:
+    notes: true
+```
+
+The default of `port` is 443, also with `scheme: http`, so the entry names the port 80.
+OpenCode reads `GATEWAY_API_KEY`, finds `placeholder`, and sends it. The egress
+gateway puts the key in its place.

@@ -8779,7 +8779,7 @@ type ComponentsSchemasTaskExit struct {
 	Code int `json:"code"`
 }
 
-// ComponentsSchemasTaskFile The task file of a run. It holds no credential.
+// ComponentsSchemasTaskFile The task file of a run. It holds no credential. The goal of a probe run is a fixed text.
 type ComponentsSchemasTaskFile struct {
 	Goal   string         `json:"goal"`
 	Inputs map[string]any `json:"inputs"`
@@ -8787,7 +8787,10 @@ type ComponentsSchemasTaskFile struct {
 	// Limits The effective limits of the run.
 	Limits map[string]any `json:"limits"`
 	Model  string         `json:"model"`
-	Probe  bool           `json:"probe"`
+
+	// PrivateCanaryHost A host that the sandbox must not reach. Only the file of a probe run can hold it.
+	PrivateCanaryHost *string `json:"privateCanaryHost,omitempty"`
+	Probe             bool    `json:"probe"`
 
 	// PullRequest True when Varroa can open a pull request from the commits of the run.
 	PullRequest bool `json:"pullRequest"`

@@ -12746,7 +12746,7 @@
         "type": "object"
       },
       "components_schemas_TaskFile": {
-        "description": "The task file of a run. It holds no credential.",
+        "description": "The task file of a run. It holds no credential. The goal of a probe run is a fixed text.",
         "properties": {
           "goal": {
             "type": "string"
@@ -12761,6 +12761,10 @@
             "type": "object"
           },
           "model": {
+            "type": "string"
+          },
+          "privateCanaryHost": {
+            "description": "A host that the sandbox must not reach. Only the file of a probe run can hold it.",
             "type": "string"
           },
           "probe": {

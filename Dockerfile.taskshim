@@ -1,0 +1,9 @@
+# The image of the program that starts the command of an agent task.
+# It holds one static binary, so it needs no base image and no emulator. The
+# sandbox mounts the image root at /varroa/bin.
+# The build context is the directory that hack/build-image-binaries.sh fills:
+# one linux-<arch>/ directory for each arch.
+FROM scratch
+ARG TARGETARCH
+COPY linux-${TARGETARCH}/varroa-task-shim /varroa-task-shim
+ENTRYPOINT ["/varroa-task-shim"]

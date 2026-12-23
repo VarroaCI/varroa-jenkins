@@ -110,10 +110,15 @@ func splitTenantJob(arg string) (tenant, job string, err error) {
 	return tenant, job, nil
 }
 
-// parseParamFlags reads --param key=value flags into a map. A repeated key
-// is a usage error, not a silent overwrite (varroa-cli).
+// parseParamFlags reads --param key=value flags into a map.
 func parseParamFlags(cmd *cobra.Command) (map[string]string, error) {
-	raw, _ := cmd.Flags().GetStringArray("param")
+	return parseKeyValueFlags(cmd, "param")
+}
+
+// parseKeyValueFlags reads the repeated key=value flags of one name into a map.
+// A repeated key is a usage error, not a silent overwrite (varroa-cli).
+func parseKeyValueFlags(cmd *cobra.Command, flag string) (map[string]string, error) {
+	raw, _ := cmd.Flags().GetStringArray(flag)
 	if len(raw) == 0 {
 		return nil, nil
 	}
@@ -121,10 +126,10 @@ func parseParamFlags(cmd *cobra.Command) (map[string]string, error) {
 	for _, kv := range raw {
 		k, v, ok := strings.Cut(kv, "=")
 		if !ok {
-			return nil, usagef("--param must be key=value, got %q", kv)
+			return nil, usagef("--%s must be key=value, got %q", flag, kv)
 		}
 		if _, exists := params[k]; exists {
-			return nil, usagef("--param %q repeated", k)
+			return nil, usagef("--%s %q repeated", flag, k)
 		}
 		params[k] = v
 	}

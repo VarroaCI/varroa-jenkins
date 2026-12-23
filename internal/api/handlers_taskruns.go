@@ -34,6 +34,10 @@ const (
 	taskOutputMaxSeq = 1 << 53
 )
 
+// taskProbeGoal replaces the goal of a probe run. The run checks the image, so
+// the work of the task must not start.
+const taskProbeGoal = "This run is a check of the image. Write one short line of text to standard output. Then stop. Do no other work."
+
 // TaskFile is the file that a run reads its task from. It holds no credential:
 // ReachEnv names the variables that get a placeholder value.
 type TaskFile struct {
@@ -46,6 +50,9 @@ type TaskFile struct {
 	Workspace   *TaskFileWorkspace       `json:"workspace"`
 	PullRequest bool                     `json:"pullRequest"`
 	ReachEnv    []string                 `json:"reachEnv"`
+	// PrivateCanaryHost is a host that the sandbox must not reach. Only the file
+	// of a probe run holds it.
+	PrivateCanaryHost string `json:"privateCanaryHost,omitempty"`
 }
 
 // TaskFileTrigger is the trigger that started the run.
@@ -134,7 +141,7 @@ func (s *Server) handleGetTaskFile(w http.ResponseWriter, r *http.Request) {
 		s.writeJSONError(w, http.StatusInternalServerError, "read the run failed")
 		return
 	}
-	file := taskFileOf(snap)
+	file := taskFileOf(snap, s.deps.AgentTaskProbeCanaryHost)
 	raw, err := json.Marshal(file)
 	if err != nil || len(raw) > taskFileMaxBytes {
 		s.deps.Logger.Error("task file", "run", id, "bytes", len(raw), "error", err)
@@ -144,10 +151,13 @@ func (s *Server) handleGetTaskFile(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusOK, file)
 }
 
-func taskFileOf(snap snapshot.Snapshot) TaskFile {
+func taskFileOf(snap snapshot.Snapshot, canaryHost string) TaskFile {
 	out := TaskFile{
 		Goal: snap.Goal, Model: snap.Model, Trigger: TaskFileTrigger{Type: snap.Trigger.Type}, Inputs: snap.Inputs,
 		Limits: snap.Limits, Probe: snap.Probe, PullRequest: snap.Outputs.PullRequest != nil, ReachEnv: []string{},
+	}
+	if snap.Probe {
+		out.Goal, out.PrivateCanaryHost = taskProbeGoal, canaryHost
 	}
 	if out.Inputs == nil {
 		out.Inputs = map[string]any{}
