@@ -348,4 +348,18 @@ describe("style integrity — accent text contrast", () => {
     expect(body).toContain("var(--surface-2)");
     expect(body).toContain("var(--border-strong)");
   });
+
+  it("the marked log line keeps --code-text readable on its own background", () => {
+    const logCss = fs.readFileSync(path.join(srcDir, "pages", "pipelines", "RunLogViewer.module.css"), "utf-8");
+    const body = ruleBody(logCss, ".highlighted {");
+    const bgMatch = /(?<![\w-])background:\s*([^;]+);/.exec(body);
+    expect(bgMatch, ".highlighted sets a background").not.toBeNull();
+    const bgValue = (bgMatch as RegExpExecArray)[1].trim();
+    const varMatch = /^var\(\s*(--[\w-]+)\s*\)$/.exec(bgValue);
+    const bg = varMatch ? tokenValue([":root {"], varMatch[1]) : bgValue;
+    const fg = tokenValue([":root {"], "--code-text");
+    expect(fg, "--code-text resolves").toBeDefined();
+    expect(bg, `${bgValue} resolves to a hex colour`).toMatch(/^#[0-9A-Fa-f]{6}$/);
+    expect(contrast(fg as string, bg as string)).toBeGreaterThanOrEqual(4.5);
+  });
 });
