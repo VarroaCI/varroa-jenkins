@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { FEATURES_OFF } from "../../context/FeaturesContext";
 import { contextDiffers, contextLabel, routeContext } from "./routeContext";
 
 describe("routeContext", () => {
@@ -6,6 +7,8 @@ describe("routeContext", () => {
     ["/pipelines/payments/payments%2Fapi/tests/case1", { route: "test-case", tenant: "payments", job: "payments/api" }],
     ["/pipelines/payments/payments%2Fapi/0192f0e4", { route: "build", tenant: "payments", job: "payments/api", run: "0192f0e4" }],
     ["/pipelines/payments/payments%2Fapi", { route: "job", tenant: "payments", job: "payments/api" }],
+    ["/pipelines/payments/tasks", { route: "tenant", tenant: "payments" }],
+    ["/pipelines/payments/tasks/nightly", { route: "tenant", tenant: "payments" }],
     ["/pipelines/payments", { route: "tenant", tenant: "payments" }],
     ["/controllers/core/ci/main", { route: "controller", controller: "core/ci/main" }],
     ["/cells", { route: "cells" }],
@@ -14,11 +17,16 @@ describe("routeContext", () => {
     ["/", { route: "dashboard" }],
     ["/settings/users", { route: "settings" }],
   ])("maps %s", (path, want) => {
-    expect(routeContext(path)).toEqual(want);
+    expect(routeContext(path, { agentTasks: true })).toEqual(want);
+  });
+
+  it("maps a task path to a job and a build with agent tasks off", () => {
+    expect(routeContext("/pipelines/payments/tasks", FEATURES_OFF)).toEqual({ route: "job", tenant: "payments", job: "tasks" });
+    expect(routeContext("/pipelines/payments/tasks/r1", FEATURES_OFF)).toEqual({ route: "build", tenant: "payments", job: "tasks", run: "r1" });
   });
 
   it("names a cell when the page hint says so", () => {
-    expect(routeContext("/controllers/core/ci/main", { cell: true })).toEqual({
+    expect(routeContext("/controllers/core/ci/main", FEATURES_OFF, { cell: true })).toEqual({
       route: "controller",
       controller: "core/ci/main",
       cell: "core/ci/main",
@@ -26,7 +34,7 @@ describe("routeContext", () => {
   });
 
   it("returns dashboard for an empty path", () => {
-    expect(routeContext("")).toEqual({ route: "dashboard" });
+    expect(routeContext("", FEATURES_OFF)).toEqual({ route: "dashboard" });
   });
 
   it("compares the objects a context names", () => {

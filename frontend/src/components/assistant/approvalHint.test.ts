@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { approveBlockReason, canDeny } from "./approvalHint";
+import { approveBlockReason, canDeny, canDenyTask, taskApproveBlockReason } from "./approvalHint";
 import type { ApprovalView } from "./transcript";
 import type { Permissions } from "../../types/auth";
 
@@ -56,5 +56,36 @@ describe("canDeny", () => {
     expect(canDeny(base, "bob", "u", now)).toBe(false);
     expect(canDeny({ ...base, state: "denied" }, "u", "u", now)).toBe(false);
     expect(canDeny({ ...base, expiresAt: "2026-10-18T09:00:00Z" }, "u", "u", now)).toBe(false);
+  });
+});
+
+describe("an approval of an agent task run", () => {
+  const writer = {
+    global: {},
+    tenants: [{ tenant: "payments", jobs: [], capabilities: { pipelines: { write: true } } }],
+  } as unknown as Permissions;
+
+  it("allows each tenant writer, although the principal of the run is a task", () => {
+    expect(taskApproveBlockReason(base, "payments", writer, false, now)).toBeNull();
+    expect(canDenyTask(base, "payments", writer, now)).toBe(true);
+  });
+
+  it("blocks a viewer without the tenant write hint", () => {
+    expect(taskApproveBlockReason(base, "payments", noPerms, false, now)).toBe("You cannot write to this tenant.");
+    expect(canDenyTask(base, "payments", noPerms, now)).toBe(false);
+  });
+
+  it("blocks Approve only while the assistant is paused", () => {
+    expect(taskApproveBlockReason(base, "payments", writer, true, now)).toMatch(/paused/);
+    expect(canDenyTask(base, "payments", writer, now)).toBe(true);
+  });
+
+  it("blocks both for a resolved or an expired approval", () => {
+    const denied = { ...base, state: "denied" as const };
+    const expired = { ...base, expiresAt: "2026-10-18T09:00:00Z" };
+    expect(taskApproveBlockReason(denied, "payments", writer, false, now)).toMatch(/resolved/);
+    expect(taskApproveBlockReason(expired, "payments", writer, false, now)).toMatch(/expired/);
+    expect(canDenyTask(denied, "payments", writer, now)).toBe(false);
+    expect(canDenyTask(expired, "payments", writer, now)).toBe(false);
   });
 });

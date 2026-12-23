@@ -171,3 +171,62 @@ describe("TranscriptView", () => {
     expect(screen.getByText("calm text")).toBeTruthy();
   });
 });
+
+describe("TranscriptView of an agent task run", () => {
+  const MARKUP = "<img src=x onerror=alert(1)> [link](https://evil.example) ![x](https://evil.example/p.png) # Title";
+
+  it("shows output, a result, and an error message as inert text", () => {
+    const model: TranscriptModel = {
+      ...emptyModel(),
+      rows: [
+        { kind: "output", seq: 1, stream: "stdout", parts: [MARKUP] },
+        { kind: "output", seq: 2, stream: "stderr", parts: [`stderr ${MARKUP}`] },
+        { kind: "result", seq: 3, result: { summary: MARKUP } },
+        { kind: "result", seq: 4, result: `text ${MARKUP}` },
+        { kind: "status", seq: 5, phase: MARKUP, message: "" },
+        { kind: "status", seq: 7, phase: "fork_no_pull_request", message: MARKUP },
+        { kind: "error", seq: 6, code: "start_failed", message: MARKUP },
+      ],
+    };
+    const { container } = render(<TranscriptView model={model} taskRun />);
+    expect(container.querySelector("img, a, h1, h2, script")).toBeNull();
+    expect(container.textContent?.split(MARKUP)).toHaveLength(8);
+    expect(screen.getByRole("alert").textContent).toBe(`The sandbox did not start.${MARKUP}`);
+  });
+
+  it("shows the start, the stream name, and the bundle size", () => {
+    const model: TranscriptModel = {
+      ...emptyModel(),
+      rows: [
+        { kind: "status", seq: 1, phase: "started", message: "" },
+        { kind: "output", seq: 2, stream: "stdout", parts: ["one\n", "two"] },
+        { kind: "output", seq: 3, stream: "stderr", parts: ["bad"] },
+        { kind: "bundle", seq: 4, size: 2048 },
+      ],
+    };
+    const { container } = render(<TranscriptView model={model} taskRun />);
+    expect(screen.getByText("The sandbox started.")).toBeInTheDocument();
+    expect(container.querySelectorAll("pre")[0].textContent).toBe("one\ntwo");
+    expect(screen.getAllByText("Standard error")).toHaveLength(1);
+    expect(screen.getByText(/Varroa received the commits of the run/).textContent).toContain("(2048 bytes)");
+  });
+
+  it("shows the message of a run for a fork as one status line", () => {
+    const model: TranscriptModel = {
+      ...emptyModel(),
+      rows: [{ kind: "status", seq: 1, phase: "fork_no_pull_request", message: "a run for a fork opens no pull request" }],
+    };
+    render(<TranscriptView model={model} taskRun />);
+    expect(screen.getByText("Status: a run for a fork opens no pull request")).toBeInTheDocument();
+    expect(screen.queryByText(/fork_no_pull_request/)).toBeNull();
+  });
+
+  it("names the state of the run, and never says that it thinks", () => {
+    const { rerender } = render(<TranscriptView model={emptyModel()} sessionState="running" taskRun />);
+    expect(screen.getByRole("status").textContent).toBe("Running…");
+    rerender(<TranscriptView model={emptyModel()} sessionState="waiting_approval" taskRun />);
+    expect(screen.getByRole("status").textContent).toBe("Waiting for approval");
+    rerender(<TranscriptView model={{ ...emptyModel(), state: "completed" }} sessionState="running" taskRun />);
+    expect(screen.getByRole("status").textContent).toBe("");
+  });
+});

@@ -28,6 +28,7 @@ import JobTree, { formatDuration } from "./JobTree";
 import { breakablePath } from "./breakablePath";
 import TenantCellCard, { CELL_STATE_LABELS } from "./TenantCellCard";
 import TenantAgentCard from "./TenantAgentCard";
+import TenantTasksCard from "./TenantTasksCard";
 import ProposePipelineCard from "./ProposePipelineCard";
 import { buildJobTree, defaultOpenPaths, visibleRows } from "./jobTree";
 import { tenantTitle } from "./pageTitles";
@@ -458,6 +459,10 @@ export default function TenantHome() {
     </div>
   );
 
+  // The card is outside the disclosure, because it names a run that waits for a
+  // person and it holds the only link to the task list.
+  const tasksCard = <TenantTasksCard tenant={tenant!} />;
+
   if (mainNotFound) {
     if (tenantProbe.isLoading) {
       return (
@@ -471,6 +476,7 @@ export default function TenantHome() {
         <div className={styles.page}>
           {pageHead}
           {cellDisclosure}
+          {tasksCard}
           <div className={styles.empty}>
             <div>This tenant has no cell yet.</div>
             <div className={styles.emptyNote}>
@@ -493,6 +499,7 @@ export default function TenantHome() {
     <div className={styles.page}>
       {pageHead}
       {cellDisclosure}
+      {tasksCard}
 
       <div className={styles.sectionTitle}>Running now</div>
       {data.truncated && (

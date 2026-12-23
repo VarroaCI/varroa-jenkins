@@ -61,6 +61,25 @@ describe("Markdown", () => {
     expect(a?.getAttribute("target")).toBe("_blank");
   });
 
+  it.each([
+    ["mailto", "[write](mailto:a@x.test)", "write"],
+    ["an e-mail address", "write a@x.test", "write a@x.test"],
+    ["irc", "[chat](irc://x.test/room)", "chat"],
+    ["xmpp", "[chat](xmpp:a@x.test)", "chat"],
+    ["javascript", "[run](javascript:alert(1))", "run"],
+    ["a relative path", "[home](/profile)", "home"],
+    ["a URL with no scheme", "[other](//x.test/a)", "other"],
+  ])("renders a link with %s as text", (_name, text, shown) => {
+    const { container } = render(<Markdown text={text} />);
+    expect(container.querySelector("a")).toBeNull();
+    expect(container.textContent).toBe(shown);
+  });
+
+  it("keeps an http link", () => {
+    const { container } = render(<Markdown text={"[plain](http://x.test/a)"} />);
+    expect(container.querySelector("a")?.getAttribute("href")).toBe("http://x.test/a");
+  });
+
   it("keeps a footnote link in the same tab", () => {
     const { container } = render(<Markdown text={"A claim.[^1]\n\n[^1]: The source."} />);
     const a = container.querySelector("a[href^='#']");

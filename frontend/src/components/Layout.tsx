@@ -2,7 +2,7 @@ import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 import { AssistantProvider, useAssistant } from "./assistant/AssistantProvider";
 import { routeContext } from "./assistant/routeContext";
-import { FeaturesProvider } from "../context/FeaturesContext";
+import { FeaturesProvider, useFeatures } from "../context/FeaturesContext";
 
 const AssistantDrawer = lazy(() => import("./assistant/AssistantDrawer"));
 import { Sidebar } from "./Sidebar";
@@ -23,6 +23,7 @@ export default function Layout() {
 
 function LayoutShell() {
   const assistant = useAssistant();
+  const features = useFeatures();
   const location = useLocation();
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -79,7 +80,7 @@ function LayoutShell() {
         query={searchQuery}
         onOpenChange={setSearchOpen}
         onQueryChange={setSearchQuery}
-        onAsk={assistant.switchOn ? (text) => assistant.openWithMessage(text, routeContext(location.pathname, assistant.hint)) : undefined}
+        onAsk={assistant.switchOn ? (text) => assistant.openWithMessage(text, routeContext(location.pathname, features, assistant.hint)) : undefined}
       />
       <Sidebar collapsed={collapsed} onToggle={handleToggle} />
       <div className={styles.main}>

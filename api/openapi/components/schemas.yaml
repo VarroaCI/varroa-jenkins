@@ -7997,7 +7997,7 @@ AssistantSession:
   required: [id, kind, principal, cluster, state, context, firstMessage, keySource, dataSharing, promptTokens, completionTokens, steps, startedAt]
   properties:
     id: {type: string}
-    kind: {type: string, enum: [assistant, tenant_agent]}
+    kind: {type: string, enum: [assistant, tenant_agent, agent_task]}
     principal: {type: string}
     tenant: {type: string}
     cluster: {type: string}
@@ -8012,13 +8012,17 @@ AssistantSession:
         with an ellipsis. It is empty when the session has no user message.
     provider: {type: string}
     model: {type: string}
-    keySource: {type: string, enum: [chart, user]}
+    keySource:
+      type: string
+      enum: [chart, user, tenant]
+      description: The source of the model key. The value tenant is only on a run of an agent task.
     dataSharing: {type: string, enum: [none, metadata, logs]}
     state: {type: string, enum: [running, waiting_approval, completed, failed, cancelled, skipped, expired]}
     skipReason:
       type: string
       nullable: true
-      enum: [budget_day, kill_switch, data_sharing_none, provider_unavailable]
+      enum: [budget_day, kill_switch, data_sharing_none, provider_unavailable, sandbox_unavailable, concurrency, runs_day, fork, not_permitted]
+      description: The last five values are only on a run of an agent task.
     promptTokens: {type: integer, format: int64}
     completionTokens: {type: integer, format: int64}
     steps: {type: integer}

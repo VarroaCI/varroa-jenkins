@@ -116,6 +116,15 @@ import type {
   TenantAgentSessionList,
   TenantAgentUnattendedResult,
 } from "../types/tenantAgent";
+import type {
+  AgentTask,
+  AgentTaskGrantRequest,
+  AgentTaskGrantResult,
+  AgentTaskList,
+  AgentTaskRunInput,
+  AgentTaskRunList,
+  AgentTaskRunRequest,
+} from "../types/agentTask";
 import type { Permissions } from "../types/auth";
 import { ApiError, bffFetch, bffFetchText, bffUpload, getToken, setToken } from "../hooks/useApi";
 
@@ -1692,6 +1701,69 @@ export function getTenantAgentCapabilities(tenant: string): Promise<TenantAgentC
 export function runTenantAgent(tenant: string, body: { job?: string; run?: string } = {}): Promise<{ state: string }> {
   return bffFetchJSON<{ state: string }>(`${pipelinesBase(tenant)}/agent/run`, {
     method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+/** taskBase is the path of one agent task of a tenant. */
+const taskBase = (tenant: string, task: string) => `${pipelinesBase(tenant)}/tasks/${enc(task)}`;
+
+/** taskQuery builds the query of a task route. The namespace names one task when two namespaces hold its name. */
+function taskQuery(params: { namespace?: string; cursor?: string; limit?: number }): string {
+  const q = new URLSearchParams();
+  if (params.namespace) q.set("namespace", params.namespace);
+  if (params.cursor) q.set("cursor", params.cursor);
+  if (params.limit) q.set("limit", String(params.limit));
+  const qs = q.toString();
+  return qs ? `?${qs}` : "";
+}
+
+/** Lists the agent tasks of a tenant, the ones that are not accepted included. */
+export function listAgentTasks(tenant: string): Promise<AgentTaskList> {
+  return bffFetch<AgentTaskList>(`${pipelinesBase(tenant)}/tasks`);
+}
+
+export function getAgentTask(tenant: string, task: string, namespace?: string): Promise<AgentTask> {
+  return bffFetch<AgentTask>(`${taskBase(tenant, task)}${taskQuery({ namespace })}`);
+}
+
+/** Lists the runs of an agent task, newest first. A page can hold fewer runs than its limit. */
+export function listAgentTaskRuns(
+  tenant: string,
+  task: string,
+  namespace?: string,
+  cursor?: string,
+  limit?: number,
+): Promise<AgentTaskRunList> {
+  return bffFetch<AgentTaskRunList>(`${taskBase(tenant, task)}/runs${taskQuery({ namespace, cursor, limit })}`);
+}
+
+/** Asks for a run of the accepted task. The run can start later, or not at all. */
+export function runAgentTask(tenant: string, task: string, body: AgentTaskRunInput = {}): Promise<AgentTaskRunRequest> {
+  return bffFetchJSON<AgentTaskRunRequest>(`${taskBase(tenant, task)}/run`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+/** Asks for the end of a run. The reply has no body. */
+export function cancelAgentTaskRun(tenant: string, task: string, run: string, namespace?: string): Promise<void> {
+  return bffFetch<void>(`${taskBase(tenant, task)}/runs/${enc(run)}/cancel${taskQuery({ namespace })}`, { method: "POST" });
+}
+
+/** Lists the agent tasks of every tenant for an operator. */
+export function listAllAgentTasks(): Promise<AgentTaskList> {
+  return bffFetch<AgentTaskList>("/agents/tasks");
+}
+
+/** Writes the unattended grant of a task. A 409 says that the task is not the one that specHash names. */
+export function putAgentTaskUnattended(
+  namespace: string,
+  name: string,
+  body: AgentTaskGrantRequest,
+): Promise<AgentTaskGrantResult> {
+  return bffFetch<AgentTaskGrantResult>(`/agents/tasks/${enc(namespace)}/${enc(name)}/unattended`, {
+    method: "PUT",
     body: JSON.stringify(body),
   });
 }

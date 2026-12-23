@@ -195,6 +195,41 @@
   border-radius: 4px;
 }
 
+.output {
+  font-size: 13px;
+}
+
+.output pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--code-bg);
+  color: var(--code-text);
+  color-scheme: dark;
+  padding: 6px;
+  border-radius: 4px;
+}
+
+/* A part ends at a line end, so a block shows the same lines as the joined text. */
+.outputPart {
+  display: block;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 20px;
+}
+
+.taskLine {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.errorDetail {
+  display: block;
+  margin-top: 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .approval {
   display: flex;
   gap: 8px;

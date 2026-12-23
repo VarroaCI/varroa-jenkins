@@ -1,0 +1,357 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { Route, Routes } from "react-router-dom";
+import { http, HttpResponse, type HttpHandler } from "msw";
+import { setupServer } from "msw/node";
+import { renderWithProviders } from "../../test/render-utils";
+import { createHandlers } from "../../test/handlers";
+import { installMockEventSource, MockEventSource } from "../../test/mockEventSource";
+import { createAgentTask, createAgentTaskRun, createTaskApproval, createTaskSession, TASK_RUN_ID } from "../../test/agentTaskFactories";
+import type { AgentTask, AgentTaskRun } from "../../types/agentTask";
+import type { AssistantApproval } from "../../types/assistant";
+import type { Permissions } from "../../types/auth";
+import TenantTaskPage, { START_WAIT_MS } from "./TenantTaskPage";
+
+const server = setupServer();
+installMockEventSource();
+let calls: string[] = [];
+beforeAll(() => {
+  server.listen();
+  server.events.on("request:start", ({ request }) => {
+    const url = new URL(request.url);
+    calls.push(`${request.method} ${url.pathname}${url.search}`);
+  });
+});
+beforeEach(() => { calls = []; });
+afterEach(() => {
+  server.resetHandlers();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+afterAll(() => server.close());
+
+const WRITER = { global: {}, scopes: [], tenants: [{ tenant: "tenant-a", jobs: [], capabilities: { pipelines: { read: true, write: true } } }] } as unknown as Permissions;
+const READER = { global: {}, scopes: [], tenants: [{ tenant: "tenant-a", jobs: [], capabilities: { pipelines: { read: true } } }] } as unknown as Permissions;
+const BASE = "/api/v1/pipelines/tenant-a/tasks/dependency-update";
+const MARKUP = "<img src=x onerror=alert(1)> [link](https://evil.example)";
+
+function renderTask(options: {
+  task?: Partial<AgentTask>;
+  runs?: AgentTaskRun[];
+  approvals?: AssistantApproval[];
+  permissions?: Permissions;
+  query?: string;
+  /** handlers answer before the default ones, from the first request on. */
+  handlers?: HttpHandler[];
+} = {}) {
+  const permissions = options.permissions ?? WRITER;
+  server.use(...createHandlers({
+    agentTasks: { tasks: [createAgentTask(options.task)], runs: options.runs, approvals: options.approvals },
+    permissions: permissions as never,
+  }));
+  server.use(
+    http.post("/api/v1/stream/ticket", () => HttpResponse.json({ ticket: "vst_test", expiresInSeconds: 30 })),
+    ...(options.handlers ?? []),
+  );
+  return renderWithProviders(
+    <Routes><Route path="/pipelines/:tenant/tasks/:task" element={<TenantTaskPage />} /></Routes>,
+    { route: `/pipelines/tenant-a/tasks/dependency-update?namespace=agents-a${options.query ?? ""}`, permissions },
+  );
+}
+
+describe("TenantTaskPage", () => {
+  it("lists the runs with state, reason, trigger, and exit code, and names the namespace in each read", async () => {
+    renderTask({
+      runs: [
+        createAgentTaskRun({ id: "run-skipped", state: "skipped", skipReason: "runs_day", trigger: "cron", exitCode: null }),
+        createAgentTaskRun({ id: "run-failed", state: "failed", errorCode: "exit_nonzero", exitCode: 2 }),
+      ],
+    });
+    const rows = (await screen.findAllByRole("row")).slice(1);
+    expect(rows[0].textContent).toContain("Skipped · The daily run limit of the task is reached.");
+    expect(rows[0].textContent).toContain("cron");
+    expect(rows[1].textContent).toContain("Failed · The command failed.");
+    expect(within(rows[1]).getByText("2")).toBeInTheDocument();
+    expect(within(rows[1]).getByRole("link")).toHaveAttribute(
+      "href", "/pipelines/tenant-a/tasks/dependency-update?namespace=agents-a&run=run-failed");
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(calls).toContain(`GET ${BASE}?namespace=agents-a`);
+    expect(calls).toContain(`GET ${BASE}/runs?namespace=agents-a`);
+  });
+
+  it("states the rule of the server when two namespaces hold the task", async () => {
+    renderTask({ handlers: [http.get(BASE, () => HttpResponse.json({ error: "two namespaces hold this task; set namespace" }, { status: 409 }))] });
+    expect(await screen.findByText("two namespaces hold this task; set namespace", undefined, { timeout: 10_000 })).toBeInTheDocument();
+  });
+
+  it("names a missing record store", async () => {
+    renderTask({ handlers: [http.get(BASE, () => HttpResponse.json({ error: "x" }, { status: 503 }))] });
+    expect(await screen.findByText("Pipeline data is off", undefined, { timeout: 10_000 })).toBeInTheDocument();
+  });
+
+  it("shows no start and no cancel to a reader", async () => {
+    renderTask({ runs: [createAgentTaskRun({ state: "running", endedAt: null })], permissions: READER });
+    expect(await screen.findByRole("table")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Run now" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+  });
+
+  it("names the reason and offers no start for a task that is not accepted", async () => {
+    renderTask({ task: { acceptance: { accepted: false, reason: "NameConflict", message: "an older task holds this name" } } });
+    expect(await screen.findByText("Not accepted: NameConflict")).toBeInTheDocument();
+    expect(screen.getByText("an older task holds this name")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Run now" })).toBeNull();
+  });
+
+  it("disables the start of a disabled task", async () => {
+    renderTask({ task: { spec: { ...createAgentTask().spec, enabled: false } } });
+    expect(await screen.findByRole("button", { name: "Run now" })).toBeDisabled();
+  });
+
+  it("starts a run and finds it by its request id", async () => {
+    renderTask({ runs: [createAgentTaskRun({ id: "older", requestId: "request-0" })] });
+    expect(await screen.findByRole("table")).toBeInTheDocument();
+    server.use(http.get(`${BASE}/runs`, () => HttpResponse.json({
+      items: [
+        createAgentTaskRun({ id: "newest", requestId: "request-2", state: "running", endedAt: null }),
+        createAgentTaskRun({ id: "mine", requestId: "request-1", state: "skipped", skipReason: "concurrency" }),
+      ],
+      nextCursor: "",
+    })));
+    fireEvent.click(screen.getByRole("button", { name: "Run now" }));
+    const link = await screen.findByRole("link", { name: "Open the run" });
+    expect(link).toHaveAttribute("href", "/pipelines/tenant-a/tasks/dependency-update?namespace=agents-a&run=mine");
+    expect(link.parentElement?.textContent).toContain("The task has too many runs at the same time.");
+    // The start route takes no namespace.
+    expect(calls).toContain(`POST ${BASE}/run`);
+  });
+
+  it("says that a start gave no run after the wait", async () => {
+    renderTask({ runs: [] });
+    const button = await screen.findByRole("button", { name: "Run now" });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    fireEvent.click(button);
+    expect(await screen.findByText("Waiting for the run…")).toBeInTheDocument();
+    act(() => { vi.advanceTimersByTime(START_WAIT_MS); });
+    expect(await screen.findByText(/The start gave no run in 60 seconds/)).toBeInTheDocument();
+  });
+
+  // pages answers three runs in two pages. The first page holds the newest runs.
+  const pages = (first: AgentTaskRun[]) => http.get(`${BASE}/runs`, ({ request }) => HttpResponse.json(
+    new URL(request.url).searchParams.get("cursor")
+      ? { items: [createAgentTaskRun({ id: "run-old" })], nextCursor: "" }
+      : { items: first, nextCursor: "next" }));
+  const runLinks = () => screen.getAllByRole("row").slice(1)
+    .map((r) => new URLSearchParams(within(r).getByRole("link").getAttribute("href")?.split("?")[1]).get("run"));
+
+  it("shows a run that a trigger starts while no run is live, and keeps the loaded pages", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    renderTask({ handlers: [pages([createAgentTaskRun({ id: "run-1" })])] });
+    fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    await waitFor(() => expect(runLinks()).toEqual(["run-1", "run-old"]));
+    server.use(pages([createAgentTaskRun({ id: "run-2", trigger: "cron", state: "running", endedAt: null }), createAgentTaskRun({ id: "run-1" })]));
+    act(() => { vi.advanceTimersByTime(30_000); });
+    await waitFor(() => expect(runLinks()).toEqual(["run-2", "run-1", "run-old"]));
+  });
+
+  it("repeats a failed run list read only at the slow interval", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    renderTask({ handlers: [http.get(`${BASE}/runs`, () => HttpResponse.json({ error: "x" }, { status: 500 }))] });
+    const reads = () => calls.filter((c) => c.startsWith(`GET ${BASE}/runs`)).length;
+    expect(await screen.findByText("The runs could not be read.")).toBeInTheDocument();
+    expect(reads()).toBe(1);
+    act(() => { vi.advanceTimersByTime(25_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(reads()).toBe(1);
+    act(() => { vi.advanceTimersByTime(5_000); });
+    await waitFor(() => expect(reads()).toBe(2));
+  });
+
+  it("says that the next runs could not be read, and lets the reader try again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const first = [createAgentTaskRun({ id: "run-1", state: "running", endedAt: null })];
+    renderTask({ handlers: [pages(first)] });
+    const button = await screen.findByRole("button", { name: "Load more" });
+    server.use(http.get(`${BASE}/runs`, ({ request }) => new URL(request.url).searchParams.get("cursor")
+      ? HttpResponse.json({ error: "x" }, { status: 500 })
+      : HttpResponse.json({ items: [...first, createAgentTaskRun({ id: "run-0" })], nextCursor: "next" })));
+    fireEvent.click(button);
+    expect((await screen.findByRole("alert")).textContent).toBe("The next runs could not be read.");
+    expect(runLinks()).toEqual(["run-1"]);
+    // An interval read of the first page does not remove the sentence.
+    act(() => { vi.advanceTimersByTime(5_000); });
+    await waitFor(() => expect(runLinks()).toEqual(["run-1", "run-0"]));
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    server.use(pages(first));
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await waitFor(() => expect(runLinks()).toContain("run-old"));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows the refusal of the server for a start", async () => {
+    renderTask();
+    const button = await screen.findByRole("button", { name: "Run now" });
+    server.use(http.post(`${BASE}/run`, () => HttpResponse.json({ error: "the agent task is at its limit of 1 running runs" }, { status: 409 })));
+    fireEvent.click(button);
+    expect((await screen.findByRole("alert")).textContent).toBe("the agent task is at its limit of 1 running runs");
+  });
+
+  it("cancels a run after a confirmation, in the namespace of the task", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+    renderTask({ runs: [createAgentTaskRun({ state: "running", endedAt: null })] });
+    const button = await screen.findByRole("button", { name: "Cancel" });
+    const posts = () => calls.filter((c) => c.startsWith("POST"));
+    fireEvent.click(button);
+    expect(posts()).toEqual([]);
+    fireEvent.click(button);
+    await waitFor(() => expect(posts()).toEqual([`POST ${BASE}/runs/${TASK_RUN_ID}/cancel?namespace=agents-a`]));
+    expect(confirm).toHaveBeenCalledTimes(2);
+  });
+
+  it("leads from a waiting run to its approval", async () => {
+    renderTask({
+      task: { status: { lastRun: { id: TASK_RUN_ID, trigger: "manual", state: "waiting_approval", at: "2026-12-20T10:00:00Z" } } },
+      runs: [createAgentTaskRun({ state: "waiting_approval", endedAt: null })],
+      approvals: [createTaskApproval()],
+    });
+    fireEvent.click(await screen.findByRole("link", { name: "Review" }));
+    expect(await screen.findByRole("button", { name: "Approve" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Approvals" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("shows the spec, the principal, and the conditions as text, with no edit control", async () => {
+    const base = createAgentTask().spec;
+    const { container } = renderTask({
+      query: "&tab=settings",
+      task: {
+        spec: {
+          ...base,
+          goal: MARKUP,
+          env: [{ name: "MODE", value: "fast" }],
+          workspace: { repository: "https://git.example/acme/api.git", ref: "main" },
+          reach: [{
+            host: "api.example", port: 8443, env: "API_TOKEN", allowForks: true,
+            credential: { secretRef: { name: "api", key: "token" }, header: "Authorization", prefix: "Bearer " },
+          }],
+          limits: { timeout: "30m0s", concurrency: 1, concurrencyPolicy: "Skip" },
+        },
+        status: {
+          conditions: [{ type: "SandboxReady", status: "False", reason: "NoCapacity", message: MARKUP, lastTransitionTime: "2026-12-01T00:00:00Z" }],
+        },
+      },
+    });
+    expect(await screen.findByText("agent:tenants/tenant-a/tasks/dependency-update")).toBeInTheDocument();
+    // The goal and the message of the condition.
+    expect(screen.getAllByText(MARKUP)).toHaveLength(2);
+    expect(screen.getByText("SandboxReady").closest("li")?.textContent).toContain("False · NoCapacity");
+    expect(screen.getByText("MODE=fast")).toBeInTheDocument();
+    expect(screen.getByText("https://git.example/acme/api.git at main")).toBeInTheDocument();
+    expect(screen.getByText(
+      'https://api.example:8443 · credential api/token in Authorization with the prefix "Bearer" · variable API_TOKEN · also for forks',
+    )).toBeInTheDocument();
+    expect(screen.getByText("Pull request into the default branch")).toBeInTheDocument();
+    expect(screen.getByText("Runs at one time: 1 (Skip)")).toBeInTheDocument();
+    expect(container.querySelector("img, input, textarea, select")).toBeNull();
+  });
+});
+
+describe("the page of one run", () => {
+  const query = `&run=${TASK_RUN_ID}`;
+
+  it("shows the transcript in order as inert text, with the state of the run", async () => {
+    const { container } = renderTask({ query, runs: [createAgentTaskRun({ state: "failed", errorCode: "exit_nonzero", exitCode: 2 })] });
+    expect(await screen.findByText("Failed · The command failed.")).toBeInTheDocument();
+    await waitFor(() => expect(MockEventSource.instances.length).toBeGreaterThan(0));
+    const es = MockEventSource.instances[MockEventSource.instances.length - 1];
+    act(() => {
+      es.emitNamedEvent("task_status", JSON.stringify({ phase: "started" }), "1");
+      es.emitNamedEvent("output", JSON.stringify({ chunk: 1, stream: "stdout", text: `first ${MARKUP}\n` }), "2");
+      es.emitNamedEvent("output", JSON.stringify({ chunk: 2, stream: "stdout", text: "second\n" }), "3");
+      es.emitNamedEvent("error", JSON.stringify({ code: "exit_nonzero", message: `exit code 2 ${MARKUP}` }), "4");
+    });
+    expect(await screen.findByText("The sandbox started.")).toBeInTheDocument();
+    expect(container.textContent).toContain(`first ${MARKUP}\nsecond\n`);
+    expect(screen.getByRole("alert").textContent).toContain(`exit code 2 ${MARKUP}`);
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector('a[href*="evil.example"]')).toBeNull();
+  });
+
+  it("shows the exit code, the usage as the image reported it, the approval, and the pull request", async () => {
+    const { container } = renderTask({
+      query,
+      runs: [createAgentTaskRun({ usage: { tokens: 12.5, note: MARKUP }, pullRequestUrl: "https://git.example/acme/api/pulls/7" })],
+      approvals: [createTaskApproval({ state: "approved", resolvedBy: "alice" })],
+    });
+    const link = await screen.findByRole("link", { name: "https://git.example/acme/api/pulls/7" });
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    const usage = screen.getByText("Usage, as reported by the image").nextElementSibling;
+    expect(usage?.textContent).toContain("12.5");
+    expect(usage?.textContent).toContain(MARKUP);
+    expect(screen.getByText("Approved by alice")).toBeInTheDocument();
+    expect(screen.getByText("Exit code").nextElementSibling?.textContent).toBe("0");
+    expect(container.querySelector("img")).toBeNull();
+  });
+
+  it.each(["javascript:alert(1)", "data:text/html,x", "//evil.example/x"])("shows %s as text and not as a link", async (url) => {
+    renderTask({ query, runs: [createAgentTaskRun({ pullRequestUrl: url })] });
+    const value = await screen.findByText(url);
+    expect(value.closest("a")).toBeNull();
+  });
+
+  it("refuses the id of a session of another task", async () => {
+    renderTask({
+      query,
+      runs: [createAgentTaskRun()],
+      handlers: [http.get("/api/v1/assistant/sessions/:id", () => HttpResponse.json({
+        session: createTaskSession({ principal: "agent:tenants/tenant-a/tasks/other" }), approvals: [],
+      }))],
+    });
+    expect(await screen.findByText("This run is not available.")).toBeInTheDocument();
+    expect(MockEventSource.instances).toHaveLength(0);
+  });
+
+  it("finds an older run on a later page", async () => {
+    renderTask({
+      query,
+      runs: [createAgentTaskRun()],
+      handlers: [http.get(`${BASE}/runs`, ({ request }) => {
+        const cursor = new URL(request.url).searchParams.get("cursor");
+        return HttpResponse.json(cursor
+          ? { items: [createAgentTaskRun({ exitCode: 3 })], nextCursor: "" }
+          : { items: [createAgentTaskRun({ id: "newer" })], nextCursor: "next" });
+      })],
+    });
+    expect((await screen.findByText("Exit code")).nextElementSibling?.textContent).toBe("3");
+  });
+
+  it("says that the run is older than the pages that it reads", async () => {
+    renderTask({
+      query,
+      runs: [createAgentTaskRun()],
+      handlers: [http.get(`${BASE}/runs`, () => HttpResponse.json({ items: [], nextCursor: "more" }))],
+    });
+    expect(await screen.findByText(/This run is older than the runs that the page reads/)).toBeInTheDocument();
+    expect(calls.filter((c) => c.startsWith(`GET ${BASE}/runs`))).toHaveLength(5);
+  });
+
+  it("says that the facts of the run list could not be read", async () => {
+    renderTask({
+      query,
+      runs: [createAgentTaskRun()],
+      handlers: [http.get(`${BASE}/runs`, () => HttpResponse.json({ error: "x" }, { status: 500 }))],
+    });
+    expect((await screen.findByRole("alert")).textContent).toBe("The exit code, the usage, and the pull request could not be read.");
+    expect(screen.getByText("Trigger")).toBeInTheDocument();
+    expect(screen.queryByText("Exit code")).toBeNull();
+  });
+
+  it("cancels a run that waits for approval", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    renderTask({ query, runs: [createAgentTaskRun({ state: "waiting_approval", endedAt: null })] });
+    expect(await screen.findByText("The run waits for approval.")).toBeInTheDocument();
+    server.use(http.post(`${BASE}/runs/:run/cancel`, () => HttpResponse.json({ error: "a push is in progress" }, { status: 409 })));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect((await screen.findByText("a push is in progress"))).toBeInTheDocument();
+    expect(calls).toContain(`POST ${BASE}/runs/${TASK_RUN_ID}/cancel?namespace=agents-a`);
+  });
+});

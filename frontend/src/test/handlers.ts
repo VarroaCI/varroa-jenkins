@@ -16,6 +16,9 @@ import {
   createControllerListItem,
   createControllerDetail,
 } from "./factories";
+import type { AgentTask, AgentTaskRun } from "../types/agentTask";
+import type { AssistantApproval } from "../types/assistant";
+import { createTaskSession } from "./agentTaskFactories";
 
 const BASE = "/api/v1";
 
@@ -43,6 +46,8 @@ export function createHandlers(overrides?: {
   fleetPluginsRollup?: Record<string, unknown>;
   fleetPluginsDrilldown?: Record<string, unknown>;
   fleetPluginsStatus?: number;
+  /** agentTasks turns the feature on. Absent, GET /features answers off and no task route answers. */
+  agentTasks?: { tasks: AgentTask[]; runs?: AgentTaskRun[]; approvals?: AssistantApproval[] };
 }) {
   const ctrls = overrides?.controllers ?? [createControllerListItem()];
   const bundles = overrides?.composedBundles ?? [createComposedBundle()];
@@ -67,7 +72,8 @@ export function createHandlers(overrides?: {
     http.get(`${BASE}/me/permissions`, () =>
       HttpResponse.json(perms)),
     http.get(`${BASE}/features`, () =>
-      HttpResponse.json({ agentTasks: false })),
+      HttpResponse.json({ agentTasks: overrides?.agentTasks !== undefined })),
+    ...(overrides?.agentTasks ? agentTaskHandlers(overrides.agentTasks) : []),
     http.post(`${BASE}/logout`, () =>
       new HttpResponse(null, { status: 204 })),
 
@@ -416,4 +422,42 @@ export function drilldownWithBootstrapApproximate(): Record<string, unknown> {
     },
     clusters: [{ name: "core", ok: true }],
   };
+}
+
+/** agentTaskHandlers covers the agent task routes, and the session routes that a run page reads. */
+export function agentTaskHandlers(data: { tasks: AgentTask[]; runs?: AgentTaskRun[]; approvals?: AssistantApproval[] }) {
+  const { tasks, runs = [], approvals = [] } = data;
+  return [
+    http.get(`${BASE}/agents/tasks`, () => HttpResponse.json({ items: tasks })),
+    http.put(`${BASE}/agents/tasks/:namespace/:name/unattended`, async ({ params, request }) => {
+      const { tools } = (await request.json()) as { tools: string[] };
+      return HttpResponse.json({
+        namespace: params.namespace,
+        name: params.name,
+        unattended: { requested: tools, granted: tools, reason: tools.length > 0 ? "Granted" : "NotGranted" },
+      });
+    }),
+    http.get(`${BASE}/pipelines/:tenant/tasks`, ({ params }) =>
+      HttpResponse.json({ items: tasks.filter((t) => t.tenant === params.tenant) })),
+    http.get(`${BASE}/pipelines/:tenant/tasks/:task`, ({ params, request }) => {
+      const namespace = new URL(request.url).searchParams.get("namespace");
+      const found = tasks.find((t) => t.name === params.task && (namespace ? t.namespace === namespace : t.acceptance.accepted));
+      return found ? HttpResponse.json(found) : HttpResponse.json({ error: "not found" }, { status: 404 });
+    }),
+    http.get(`${BASE}/pipelines/:tenant/tasks/:task/runs`, () => HttpResponse.json({ items: runs, nextCursor: "" })),
+    http.post(`${BASE}/pipelines/:tenant/tasks/:task/run`, () => HttpResponse.json({ requestId: "request-1" }, { status: 202 })),
+    http.post(`${BASE}/pipelines/:tenant/tasks/:task/runs/:run/cancel`, () => new HttpResponse(null, { status: 202 })),
+    http.get(`${BASE}/assistant/sessions/:id`, ({ params }) => {
+      const run = runs.find((r) => r.id === params.id);
+      if (!run) return HttpResponse.json({ error: "not found" }, { status: 404 });
+      return HttpResponse.json({
+        session: createTaskSession({ id: run.id, state: run.state, trigger: run.trigger, skipReason: run.skipReason }),
+        approvals: approvals.filter((a) => a.sessionId === run.id),
+      });
+    }),
+    http.get(`${BASE}/assistant/approvals`, ({ request }) => {
+      const session = new URL(request.url).searchParams.get("session");
+      return HttpResponse.json({ items: approvals.filter((a) => a.sessionId === session), nextCursor: "" });
+    }),
+  ];
 }

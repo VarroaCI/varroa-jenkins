@@ -403,7 +403,7 @@ The hash is the start of the SHA-256 of `<namespace>/<name>`. The labels `varroa
 
 The operator removes a Tenant agent binding when the agent is gone or not accepted. It removes only a binding whose name is the `tenantagent-<hash>` name of the agent that its labels name. A copy under another name stays, also when it carries these labels. The same rules apply to the binding of an [agent task](../agents/agent-tasks.md).
 
-The dashboard shows a `Tenant agent: <ns>/<name>` or `Brood schedule: <ns>/<name>` badge that links to the owner. The filter matches the binding name or the owner. The row action reads View, and the form is read-only. The operator replaces each change on its next pass. Delete stays.
+The dashboard shows a `Tenant agent: <ns>/<name>`, an `Agent task: <ns>/<name>`, or a `Brood schedule: <ns>/<name>` badge that links to the owner. The filter matches the binding name or the owner. The row action reads View, and the form is read-only. The operator replaces each change on its next pass. Delete stays.
 
 `varroactl get rolebindings` shows `OWNER` as `<kind>/<namespace>/<name>`, or `-`. `list_varroa_role_bindings` returns `owner`.
 

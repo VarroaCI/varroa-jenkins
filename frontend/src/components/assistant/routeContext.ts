@@ -1,6 +1,7 @@
 // The route context of the assistant. A session carries what the page
 // shows, so the assistant knows the build, job, tenant, or controller in view.
 import { matchPath } from "react-router-dom";
+import type { Features } from "../../types";
 import type { AssistantSessionContext } from "../../types/assistant";
 
 /** RouteHint adds what a route alone cannot tell, such as a cell. */
@@ -11,11 +12,16 @@ export interface RouteHint {
 interface Row {
   pattern: string;
   route: string;
+  /** feature names the opt-in feature that owns the route. Without it, the row does not match. */
+  feature?: keyof Features;
 }
 
 /** ROUTE_TABLE is matched in order. The first match wins. */
 export const ROUTE_TABLE: readonly Row[] = [
   { pattern: "/pipelines/:tenant/:job/tests/:case", route: "test-case" },
+  // A task page names no job and no build. With agent tasks off, these paths are a job and a build.
+  { pattern: "/pipelines/:tenant/tasks/:task", route: "tenant", feature: "agentTasks" },
+  { pattern: "/pipelines/:tenant/tasks", route: "tenant", feature: "agentTasks" },
   { pattern: "/pipelines/:tenant/:job/:run", route: "build" },
   { pattern: "/pipelines/:tenant/:job", route: "job" },
   { pattern: "/pipelines/:tenant", route: "tenant" },
@@ -27,8 +33,9 @@ export const ROUTE_TABLE: readonly Row[] = [
 ];
 
 /** routeContext maps a location onto the session context of the route. */
-export function routeContext(pathname: string, hint: RouteHint = {}): AssistantSessionContext {
+export function routeContext(pathname: string, features: Features, hint: RouteHint = {}): AssistantSessionContext {
   for (const row of ROUTE_TABLE) {
+    if (row.feature && !features[row.feature]) continue;
     const m = matchPath({ path: row.pattern, end: true }, pathname);
     if (!m) continue;
     const p = m.params as Record<string, string>;

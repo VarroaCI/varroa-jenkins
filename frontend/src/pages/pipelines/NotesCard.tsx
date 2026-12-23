@@ -20,6 +20,7 @@ import { Button } from "../../components/Button";
 import { Card } from "../../components/Card";
 import { useToast } from "../../components/Toast";
 import { useAssistant } from "../../components/assistant/AssistantProvider";
+import { useFeatures } from "../../context/FeaturesContext";
 import { routeContext } from "../../components/assistant/routeContext";
 import { Markdown } from "../../components/assistant/Markdown";
 import { PausedBanner } from "../../components/assistant/PausedBanner";
@@ -115,6 +116,7 @@ function JobNotes({ tenant, job }: { tenant: string; job: string }) {
 
 function RunNotes({ runId, canWrite, hasDigest }: { runId: string; canWrite: boolean; hasDigest: boolean }) {
   const assistant = useAssistant();
+  const features = useFeatures();
   const navigate = useNavigate();
   const location = useLocation();
   const queryClient = useQueryClient();
@@ -193,11 +195,11 @@ function RunNotes({ runId, canWrite, hasDigest }: { runId: string; canWrite: boo
       setAskAgain(newestAnswer.id);
       return;
     }
-    assistant.explainRun(runId, routeContext(location.pathname, assistant.hint), explainRef.current ?? undefined);
+    assistant.explainRun(runId, routeContext(location.pathname, features, assistant.hint), explainRef.current ?? undefined);
   };
 
   const askAgainNow = () => {
-    assistant.explainRun(runId, routeContext(location.pathname, assistant.hint), explainRef.current ?? undefined);
+    assistant.explainRun(runId, routeContext(location.pathname, features, assistant.hint), explainRef.current ?? undefined);
     setAskAgain(null);
   };
 

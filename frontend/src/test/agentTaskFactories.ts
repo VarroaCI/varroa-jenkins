@@ -1,0 +1,85 @@
+// Test factories for the agent task shapes.
+import type { AgentTask, AgentTaskRun } from "../types/agentTask";
+import type { AssistantApproval, AssistantSession } from "../types/assistant";
+import { createAssistantApproval, createAssistantSession } from "./assistantFactories";
+
+export const TASK_RUN_ID = "00000000-0000-7000-8000-0000000000b1";
+
+export function createAgentTask(overrides: Partial<AgentTask> = {}): AgentTask {
+  return {
+    namespace: "agents-a",
+    name: "dependency-update",
+    tenant: "tenant-a",
+    principal: "agent:tenants/tenant-a/tasks/dependency-update",
+    spec: {
+      tenantRef: { name: "tenant-a" },
+      image: "registry.example/agent@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      command: ["/usr/local/bin/update"],
+      triggers: [{ type: "manual" }, { type: "cron", schedule: "0 3 * * *", timeZone: "UTC" }],
+      outputs: { notes: true, pullRequest: {} },
+      unattended: ["pull_request"],
+    },
+    status: {
+      conditions: [
+        { type: "Accepted", status: "True", reason: "Accepted", lastTransitionTime: "2026-12-20T10:00:00Z" },
+      ],
+      lastRun: { id: TASK_RUN_ID, trigger: "manual", state: "completed", at: "2026-12-20T10:00:00Z" },
+    },
+    specHash: "hash-1",
+    acceptance: { accepted: true, reason: "", message: "" },
+    unattended: { requested: ["pull_request"], granted: [], reason: "NotGranted" },
+    ...overrides,
+  };
+}
+
+export function createAgentTaskRun(overrides: Partial<AgentTaskRun> = {}): AgentTaskRun {
+  return {
+    id: TASK_RUN_ID,
+    requestId: null,
+    trigger: "manual",
+    state: "completed",
+    skipReason: null,
+    errorCode: null,
+    exitCode: 0,
+    startedAt: "2026-12-20T10:00:00Z",
+    reportedAt: "2026-12-20T10:05:00Z",
+    endedAt: "2026-12-20T10:05:00Z",
+    ...overrides,
+  };
+}
+
+export function createTaskSession(overrides: Partial<AssistantSession> = {}): AssistantSession {
+  return createAssistantSession({
+    id: TASK_RUN_ID,
+    kind: "agent_task",
+    principal: "agent:tenants/tenant-a/tasks/dependency-update",
+    tenant: "tenant-a",
+    context: { route: "agent_task" },
+    keySource: "tenant",
+    state: "completed",
+    ...overrides,
+  });
+}
+
+export function createTaskApproval(overrides: Partial<AssistantApproval> = {}): AssistantApproval {
+  return createAssistantApproval({
+    sessionId: TASK_RUN_ID,
+    tool: "open_pull_request",
+    targetKind: "none",
+    targetRef: "",
+    arguments: {
+      repo: "https://git.example/acme/api.git",
+      base: "",
+      branch: "varroa/dependency-update/1",
+      title: "Update the dependencies",
+      body: "Two updates.\nNo other change.",
+      sha256: "ab".repeat(32),
+      head: "c".repeat(40),
+      commits: [{ sha: "c".repeat(40), subject: "Update left-pad" }],
+      files: ["package.json", "package-lock.json"],
+      insertions: 12,
+      deletions: 3,
+    },
+    ...overrides,
+  });
+}

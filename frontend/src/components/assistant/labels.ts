@@ -14,7 +14,7 @@ import type {
 /** A1_VALUES lists every value of the A1 registry the drawer must label. */
 export const A1_VALUES = {
   sessionStates: ["running", "waiting_approval", "completed", "failed", "cancelled", "skipped", "expired"] as AssistantSessionState[],
-  skipReasons: ["budget_day", "kill_switch", "data_sharing_none", "provider_unavailable"] as AssistantSkipReason[],
+  skipReasons: ["budget_day", "kill_switch", "data_sharing_none", "provider_unavailable", "sandbox_unavailable", "concurrency", "runs_day", "fork", "not_permitted"] as AssistantSkipReason[],
   errorCodes: [
     "assistant_disabled", "assistant_key_unavailable", "assistant_off", "assistant_busy", "prompt_not_startable", "kill_switch",
     "approval_expired", "tenant_agent_session", "agent_task_session", "record_store_unreachable",
@@ -25,6 +25,7 @@ export const A1_VALUES = {
   ] as (AssistantErrorCode | RunNoteErrorCode)[],
   streamErrorCodes: [
     "budget_session", "budget_day", "steps", "kill_switch", "provider_error", "session_key_missing", "lease_lost", "data_level_lowered", "data_level_unchecked",
+    "deadline", "exit_nonzero", "sandbox_lost", "start_failed", "bundle_refused", "forge_failed", "finish_failed",
   ] as StreamErrorCode[],
   approvalStates: ["pending", "approved", "denied", "expired"] as AssistantApprovalState[],
 };
@@ -44,6 +45,11 @@ export const SKIP_LABELS: Record<AssistantSkipReason, string> = {
   kill_switch: "The assistant is paused.",
   data_sharing_none: "Data sharing is off for this tenant.",
   provider_unavailable: "The model provider is unavailable.",
+  sandbox_unavailable: "No sandbox was available.",
+  concurrency: "The task has too many runs at the same time.",
+  runs_day: "The daily run limit of the task is reached.",
+  fork: "The pull request is from a fork.",
+  not_permitted: "The author of the comment has no confirmed write permission.",
 };
 
 export const ERROR_LABELS: Record<AssistantErrorCode, string> = {
@@ -70,6 +76,13 @@ export const STREAM_ERROR_LABELS: Record<StreamErrorCode, string> = {
   lease_lost: "The session lost its run. An approved tool may have run.",
   data_level_lowered: "The data level of this session was lowered. Start a new conversation.",
   data_level_unchecked: "The data level of this session could not be checked. No model call ran. Start a new conversation.",
+  deadline: "The run reached its timeout.",
+  exit_nonzero: "The command failed.",
+  sandbox_lost: "The sandbox stopped during the run.",
+  start_failed: "The sandbox did not start.",
+  bundle_refused: "Varroa refused the commits of the run.",
+  forge_failed: "The forge, its credential, or the size of the repository stopped the pull request.",
+  finish_failed: "A fault of Varroa stopped the pull request.",
 };
 
 export const HTTP_LABELS: Record<AssistantErrorCode | RunNoteErrorCode, string> = {

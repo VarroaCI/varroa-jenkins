@@ -2,15 +2,18 @@
 // assistant turns, the tool calls, and the errors. The caller passes the
 // approval actions, so the drawer and the Tenant agent page decide differently.
 // It keeps the view at the end while the reader stays there, and it shows a
-// status line that names what the assistant does now.
-import { useEffect, useLayoutEffect, useRef, type ReactNode, type UIEvent } from "react";
+// status line that names what the assistant does now. The output, the result
+// file, and the error message of an agent task run are text of a sandbox. They
+// render as text nodes, never through the Markdown renderer.
+import { memo, useEffect, useLayoutEffect, useRef, type ReactNode, type UIEvent } from "react";
 import type { AssistantSessionState } from "../../types/assistant";
 import { useReducedMotion } from "../../hooks/useReducedMotion";
 import { Markdown } from "./Markdown";
-import { currentActivity, type PendingMessage } from "./activity";
+import { currentActivity, taskActivity, type PendingMessage } from "./activity";
 import { callLabel, cutUtf8, type TranscriptModel } from "./transcript";
 import { useRevealedText } from "./reveal";
 import { labelFor } from "./labels";
+import { plural } from "../../lib/plural";
 import styles from "./AssistantDrawer.module.css";
 
 /** PIN_SLACK_PX is the distance from the end that still counts as at the end. */
@@ -21,15 +24,18 @@ export function TranscriptView({
   approvalActions,
   sessionState = null,
   pending = null,
+  taskRun = false,
 }: {
   model: TranscriptModel;
   approvalActions?: (approvalId: string) => ReactNode;
   sessionState?: AssistantSessionState | null;
   pending?: PendingMessage | null;
+  /** taskRun is true for a run of an agent task. Its error rows also show the message, because the message holds the cause. */
+  taskRun?: boolean;
 }) {
   const reduced = useReducedMotion();
   const animate = model.live && !reduced;
-  const activity = currentActivity(model, sessionState, pending);
+  const activity = taskRun ? taskActivity(model, sessionState) : currentActivity(model, sessionState, pending);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const rowsRef = useRef<HTMLDivElement | null>(null);
   const pinnedRef = useRef(true);
@@ -92,9 +98,36 @@ export function TranscriptView({
               </details>
             );
           }
+          if (row.kind === "status") {
+            return <p key={`s${row.seq}`} className={styles.taskLine}>{statusText(row.phase, row.message)}</p>;
+          }
+          if (row.kind === "output") {
+            return (
+              <div key={`o${row.seq}`} className={styles.output}>
+                {row.stream === "stderr" && <div className={styles.taskLine}>Standard error</div>}
+                <pre>{row.parts.map((part, i) => <OutputPart key={i} text={part} />)}</pre>
+              </div>
+            );
+          }
+          if (row.kind === "result") {
+            return (
+              <div key={`r${row.seq}`} className={styles.output}>
+                <div className={styles.taskLine}>Result</div>
+                <pre>{typeof row.result === "string" ? row.result : JSON.stringify(row.result, null, 2)}</pre>
+              </div>
+            );
+          }
+          if (row.kind === "bundle") {
+            return (
+              <p key={`b${row.seq}`} className={styles.taskLine}>
+                Varroa received the commits of the run ({plural(row.size, "byte", "bytes")}).
+              </p>
+            );
+          }
           return (
             <p key={`e${row.seq}`} role="alert" className={styles.error} title={`${row.code}: ${row.message}`}>
               {labelFor("streamErrorCodes", row.code)}
+              {taskRun && row.message && <span className={styles.errorDetail}>{row.message}</span>}
             </p>
           );
         })}
@@ -111,6 +144,16 @@ export function TranscriptView({
     </div>
   );
 }
+
+/** statusText is the line of a task_status event. The message of a phase explains it, so it replaces the name of the phase. */
+function statusText(phase: string, message: string): string {
+  return phase === "started" ? "The sandbox started." : `Status: ${message || phase}`;
+}
+
+/** OutputPart is one part of an output block. It renders again only when its text changes. */
+const OutputPart = memo(function OutputPart({ text }: { text: string }) {
+  return <span className={styles.outputPart}>{text}</span>;
+});
 
 /** AssistantTurn shows one assistant turn. Live text is revealed word by word; a final or replayed text shows at once. */
 function AssistantTurn({ text, final, animate }: { text: string; final: boolean; animate: boolean }) {

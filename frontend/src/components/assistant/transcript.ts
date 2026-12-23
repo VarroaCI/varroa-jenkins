@@ -35,7 +35,22 @@ export type TranscriptRow =
   | { kind: "user"; seq: number; text: string }
   | { kind: "turn"; turn: number }
   | { kind: "call"; callId: string }
-  | { kind: "error"; seq: number; code: string; message: string };
+  | { kind: "error"; seq: number; code: string; message: string }
+  // The rows below are only in the transcript of an agent task run.
+  | { kind: "status"; seq: number; phase: string; message: string }
+  | { kind: "output"; seq: number; stream: string; parts: string[] }
+  | { kind: "result"; seq: number; result: unknown }
+  | { kind: "bundle"; seq: number; size: number };
+
+/** OUTPUT_PART_CHARS closes a part of an output row at the next line end. A closed part never changes, so the view does not lay it out again. */
+export const OUTPUT_PART_CHARS = 64 * 1024;
+
+/** appendOutput adds text to the last open part. It never mutates parts. */
+function appendOutput(parts: string[], text: string): string[] {
+  const last = parts[parts.length - 1];
+  if (last === undefined || (last.length >= OUTPUT_PART_CHARS && last.endsWith("\n"))) return [...parts, text];
+  return [...parts.slice(0, -1), last + text];
+}
 
 /** TranscriptModel is the folded state of one session's stream. */
 export interface TranscriptModel {
@@ -159,6 +174,25 @@ export function applyEvent(model: TranscriptModel, frame: AssistantFrame): Trans
     }
     case "error":
       next.rows.push({ kind: "error", seq: frame.seq, code: str(d.code), message: str(d.message) });
+      break;
+    case "task_status":
+      next.rows.push({ kind: "status", seq: frame.seq, phase: str(d.phase), message: str(d.message) });
+      break;
+    case "output": {
+      const stream = str(d.stream);
+      const last = next.rows[next.rows.length - 1];
+      // Consecutive chunks of one stream are one block.
+      if (last?.kind === "output" && last.stream === stream) {
+        next.rows[next.rows.length - 1] = { ...last, parts: appendOutput(last.parts, str(d.text)) };
+      } else {
+        next.rows.push({ kind: "output", seq: frame.seq, stream, parts: [str(d.text)] });
+      }
+      break;
+    }
+    case "result":
+      // The event holds the result file or the size of the git bundle, never both.
+      if ("result" in d) next.rows.push({ kind: "result", seq: frame.seq, result: d.result });
+      else if ("bundle_size" in d) next.rows.push({ kind: "bundle", seq: frame.seq, size: Number(d.bundle_size) });
       break;
     case "done":
       next.state = (str(d.state) || null) as AssistantSessionState | null;

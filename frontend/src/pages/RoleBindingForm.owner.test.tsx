@@ -30,6 +30,21 @@ vi.mock("../context/AuthContext", () => ({
   AuthProvider: ({ children }: { children: React.ReactNode }) => children,
 }));
 
+const mockFeatures = vi.fn();
+vi.mock("../context/FeaturesContext", () => ({ useFeatures: () => mockFeatures() }));
+
+const taskBinding = createRoleBinding({
+  metadata: {
+    name: "agenttask-0eb3bb0eec318ce4",
+    labels: {
+      "varroa.dev/agent-task": "true",
+      "varroa.dev/agent-task-namespace": "ns-a",
+      "varroa.dev/agent-task-name": "update",
+    },
+  },
+  spec: { subjects: [{ kind: "User", name: "agent:ns-a/tenant-a/tasks/update" }], roleRef: "developer", scope: { tenants: [{ name: "tenant-a" }] } },
+});
+
 const operatorBinding = createRoleBinding({
   metadata: {
     name: "broodschedule-de59698b5963b41984ed191b495eeae7fd55f8d8a1eb7876",
@@ -48,6 +63,7 @@ const operatorBinding = createRoleBinding({
 describe("RoleBindingForm — an operator-made binding", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockFeatures.mockReturnValue({ agentTasks: false });
     mockParams.name = operatorBinding.metadata.name;
     mockListRoles.mockResolvedValue({ items: [createRole({ metadata: { name: "operator" } })] });
     mockGetRoleBinding.mockResolvedValue(operatorBinding);
@@ -89,5 +105,15 @@ describe("RoleBindingForm — an operator-made binding", () => {
     expect(inputs.length).toBeGreaterThan(0);
     inputs.forEach((el) => expect(el).toBeDisabled());
     expect(mockUpdateRoleBinding).not.toHaveBeenCalled();
+  });
+
+  it("shows the owner and no Save for the binding of an agent task", async () => {
+    mockFeatures.mockReturnValue({ agentTasks: true });
+    mockGetRoleBinding.mockResolvedValue(taskBinding);
+    renderWithProviders(<RoleBindingForm />);
+    expect((await screen.findByRole("note")).textContent).toContain(
+      "The operator writes this role binding for the agent task ns-a/update. Change the AgentTask object instead.",
+    );
+    expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
   });
 });

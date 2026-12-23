@@ -21,6 +21,9 @@ vi.mock("../api/client", async (orig) => {
   };
 });
 
+const mockFeatures = vi.fn();
+vi.mock("../context/FeaturesContext", () => ({ useFeatures: () => mockFeatures() }));
+
 const perms = { global: { "*": { "*": true } } } as never;
 
 function renderAdmin() {
@@ -29,6 +32,7 @@ function renderAdmin() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockFeatures.mockReturnValue({ agentTasks: false });
   vi.mocked(client.getAssistantSettings).mockResolvedValue(createAssistantSettings());
   vi.mocked(client.getAssistantConfig).mockResolvedValue(createAssistantConfig());
 });
@@ -41,6 +45,20 @@ describe("AssistantAdmin", () => {
     expect(client.putAssistantSettings).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Confirm pause" }));
     await waitFor(() => expect(client.putAssistantSettings).toHaveBeenCalledWith({ paused: true }));
+  });
+
+  it("states the effect of a pause on task runs only with agent tasks on", async () => {
+    const { unmount } = renderAdmin();
+    fireEvent.click(await screen.findByRole("button", { name: "Pause" }));
+    expect(screen.getByRole("alertdialog").textContent).toContain("Pausing stops every running conversation");
+    expect(screen.getByRole("alertdialog").textContent).not.toMatch(/task/);
+    unmount();
+    mockFeatures.mockReturnValue({ agentTasks: true });
+    renderAdmin();
+    fireEvent.click(await screen.findByRole("button", { name: "Pause" }));
+    expect(screen.getByRole("alertdialog").textContent).toContain(
+      "It also stops each running task run and blocks each approval of a task run.",
+    );
   });
 
   it("resumes a paused assistant", async () => {

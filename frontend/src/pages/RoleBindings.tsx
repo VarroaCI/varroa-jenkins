@@ -13,6 +13,7 @@ import {
   roleBindingOwnerRoute,
   roleBindingOwnerSummary,
 } from "../lib/roleBindingOwner";
+import { useFeatures } from "../context/FeaturesContext";
 import styles from "./RoleBindings.module.css";
 import { deleteRefusalText, isMissingOnDelete } from "../lib/deleteRefusal";
 
@@ -58,6 +59,7 @@ function scopeCategory(binding: VarroaRoleBinding): string {
 
 export default function RoleBindings() {
   const navigate = useNavigate();
+  const features = useFeatures();
   const { permissions } = useAuth();
   const [bindings, setBindings] = useState<VarroaRoleBinding[]>([]);
   const [loading, setLoading] = useState(true);
@@ -87,13 +89,13 @@ export default function RoleBindings() {
       if (filter !== "All" && scopeCategory(b) !== filter) return false;
       if (search) {
         const term = search.toLowerCase();
-        const owner = roleBindingOwner(b.metadata);
+        const owner = roleBindingOwner(b.metadata, features);
         const ownerText = owner ? roleBindingOwnerLabel(owner).toLowerCase() : "";
         if (!b.metadata.name.toLowerCase().includes(term) && !ownerText.includes(term)) return false;
       }
       return true;
     });
-  }, [bindings, filter, search]);
+  }, [bindings, filter, search, features]);
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
@@ -167,7 +169,7 @@ export default function RoleBindings() {
             <span />
           </div>
           {filtered.map((binding) => {
-            const owner = roleBindingOwner(binding.metadata);
+            const owner = roleBindingOwner(binding.metadata, features);
             const route = owner ? roleBindingOwnerRoute(owner, binding.spec) : null;
             return (
             <div key={binding.metadata.name} className={styles.bindingRow}>

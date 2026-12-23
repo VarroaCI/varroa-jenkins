@@ -11,6 +11,7 @@ import type { AssistantEventType, AssistantFrame } from "../../types/assistant";
 
 export const EVENT_NAMES: AssistantEventType[] = [
   "user", "assistant", "tool_call", "tool_result", "approval_requested", "approval_resolved", "error", "done",
+  "task_status", "output", "result",
 ];
 
 /** BURST_QUIET_MS ends the replay burst of a connection. It stays below the 500 ms loop flush, so the first live chunk animates. */

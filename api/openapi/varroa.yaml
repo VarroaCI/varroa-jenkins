@@ -585,14 +585,18 @@ components:
         id:
           type: string
         keySource:
+          description: The source of the model key. The value tenant is only on a
+            run of an agent task.
           enum:
           - chart
           - user
+          - tenant
           type: string
         kind:
           enum:
           - assistant
           - tenant_agent
+          - agent_task
           type: string
         model:
           type: string
@@ -604,11 +608,17 @@ components:
         provider:
           type: string
         skipReason:
+          description: The last five values are only on a run of an agent task.
           enum:
           - budget_day
           - kill_switch
           - data_sharing_none
           - provider_unavailable
+          - sandbox_unavailable
+          - concurrency
+          - runs_day
+          - fork
+          - not_permitted
           nullable: true
           type: string
         startedAt:

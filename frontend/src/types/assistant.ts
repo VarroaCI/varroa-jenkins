@@ -14,7 +14,17 @@ export type AssistantSessionState =
   | "expired";
 
 /** Why a session was skipped instead of run. */
-export type AssistantSkipReason = "budget_day" | "kill_switch" | "data_sharing_none" | "provider_unavailable";
+export type AssistantSkipReason =
+  | "budget_day"
+  | "kill_switch"
+  | "data_sharing_none"
+  | "provider_unavailable"
+  // The reasons below are only on a run of an agent task.
+  | "sandbox_unavailable"
+  | "concurrency"
+  | "runs_day"
+  | "fork"
+  | "not_permitted";
 
 /** The machine codes an assistant refusal carries. */
 export type AssistantErrorCode =
@@ -42,7 +52,15 @@ export type StreamErrorCode =
   | "session_key_missing"
   | "lease_lost"
   | "data_level_lowered"
-  | "data_level_unchecked";
+  | "data_level_unchecked"
+  // The codes below are only on a run of an agent task.
+  | "deadline"
+  | "exit_nonzero"
+  | "sandbox_lost"
+  | "start_failed"
+  | "bundle_refused"
+  | "forge_failed"
+  | "finish_failed";
 
 /** The state of one approval. */
 export type AssistantApprovalState = "pending" | "approved" | "denied" | "expired";
@@ -62,7 +80,11 @@ export type AssistantEventType =
   | "approval_requested"
   | "approval_resolved"
   | "error"
-  | "done";
+  | "done"
+  // The types below are only on the stream of an agent task run.
+  | "task_status"
+  | "output"
+  | "result";
 
 /** The context a session carries, as the client names it. */
 export interface AssistantSessionContext {
@@ -80,7 +102,7 @@ export interface AssistantSessionContext {
 /** One assistant session. */
 export interface AssistantSession {
   id: string;
-  kind: "assistant" | "tenant_agent";
+  kind: "assistant" | "tenant_agent" | "agent_task";
   principal: string;
   tenant: string;
   cluster: string;
@@ -90,7 +112,7 @@ export interface AssistantSession {
   firstMessage: string;
   provider: string;
   model: string;
-  keySource: "chart" | "user";
+  keySource: "chart" | "user" | "tenant";
   dataSharing: DataSharingLevel;
   state: AssistantSessionState;
   skipReason: AssistantSkipReason | null;
