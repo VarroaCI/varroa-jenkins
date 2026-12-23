@@ -351,6 +351,9 @@ A build can still wait on the claim reason `NOT_READY` while `Rehydrated` is `Tr
 claimer retries. The operator applies a rehydration result and announces the seed within
 seconds, so the first build after a cell roll waits about one claim retry.
 
+While a seed is outstanding, the queued run and its commit status show no reason. Read the
+`Rehydrated` condition of the `Tenant` instead. A build that waits one hour leaves the queue.
+
 ## Interrupted runs
 
 The recorder marks a `RUNNING` run interrupted only when its cell process is gone.
