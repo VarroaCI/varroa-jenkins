@@ -27,6 +27,10 @@ with direct read access on the `runners.varroa.dev` resource still reads the raw
 `status.token`, because the apiserver applies no such redaction. Scope direct cluster access
 accordingly.
 
+The Varroa access log shows `***` in place of the token. The BFF makes no trace span for a door
+request. An ingress controller or a proxy can log the full path. See
+[Door tokens in the access log](../install/ingress.md#door-tokens-in-the-access-log).
+
 ## Rotating a token
 
 There is no in-place rotation. The operator mints a token once, when it first reconciles an
@@ -47,7 +51,12 @@ as soon as the old object is gone.
 |---|---|
 | `401` | The token names no runner, the runner has no token yet, or the token belongs to an `ssh` runner. |
 | `404` | The request does not match one of the door's three paths. |
-| `503` | The runner's tenant has no current cell placement. Retry; the agent's own retry loop handles this. |
+| `502` | The BFF does not answer, or the connection to the cell fails. In the second case the BFF log has the line `http: proxy error`. |
+| `503` | The runner's tenant has no current cell placement, or the cell does not answer. Retry; the agent's own retry loop handles this. |
+| `504` | The BFF does not answer in time. |
 
 A `401` carries the same body for every cause, so it reveals nothing about which runners exist.
 The door never contacts a cell before it has resolved and checked the token.
+
+Read the status in the access log of the frontend pod. The frontend writes no error line for a
+door, because such a line holds the token.

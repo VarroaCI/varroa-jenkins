@@ -49,6 +49,19 @@ nginx.ingress.kubernetes.io/proxy-body-size: 33m
 With a smaller limit, the run ends without its pull request, and the transcript
 names the HTTP status 413.
 
+### Door tokens in the access log
+
+Three public paths of the dashboard host hold a credential:
+
+| Path | Credential |
+|---|---|
+| `/hibernation/<token>/` | A wake token or a [webhook token](../operations/webhooks.md) |
+| `/runners/<token>/` | A [runner token](../security/runner-tokens.md) |
+| `/badges/<tenant>/<token>/` | A [badge token](../operations/multi-tenancy.md#anonymous-build-badges) |
+
+The Varroa access log shows `***` in place of the token. An ingress controller or a proxy in front
+of the dashboard can log the full path. Mask these paths in its log.
+
 ## Set Controller Defaults
 
 The cluster-scoped object must be named `varroa-defaults`:
