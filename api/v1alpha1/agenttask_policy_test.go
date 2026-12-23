@@ -2,6 +2,7 @@ package v1alpha1_test
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -9,15 +10,17 @@ import (
 	"testing"
 
 	apiservervalidation "k8s.io/apiextensions-apiserver/pkg/apiserver/validation"
+	utiljson "k8s.io/apimachinery/pkg/util/json"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/agent"
 	"github.com/varroaci/varroa-jenkins/internal/agent/policy"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/validate"
 )
 
 // TestAgentTaskCRDMatchesPolicy keeps the AgentTask schema in step with the
-// lists that it repeats: the unattended values, the platform events, and the
-// concurrency maximum.
+// lists that it repeats: the unattended values, the platform events, the event
+// names in the comment of events, and the concurrency maximum.
 func TestAgentTaskCRDMatchesPolicy(t *testing.T) {
 	crd := loadCRD(t, filepath.Join(crdDir, "varroa.dev_agenttasks.yaml"))
 	spec := crd.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties["spec"]
@@ -49,6 +52,13 @@ func TestAgentTaskCRDMatchesPolicy(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("no trigger rule holds the platform event list %q", list)
+	}
+
+	events := spec.Properties["triggers"].Items.Schema.Properties["events"].Description
+	for _, name := range append(validate.ForgeEvents(), v1alpha1.TenantAgentTriggers()...) {
+		if name != v1alpha1.TenantAgentTriggerManual && !strings.Contains(events, name) {
+			t.Errorf("the comment of triggers.events does not name %s", name)
+		}
 	}
 
 	limit := spec.Properties["limits"].Properties["concurrency"].Maximum
@@ -101,5 +111,41 @@ func TestAgentTaskReachHostPattern(t *testing.T) {
 		if re.MatchString(bad) {
 			t.Errorf("host %q accepted, want refused", bad)
 		}
+	}
+}
+
+// TestSkillExamplesMatchCRD runs the spec of each task example in the Varroa skill
+// through the schema and the CEL rules of the API server.
+func TestSkillExamplesMatchCRD(t *testing.T) {
+	text, err := os.ReadFile("../../skills/varroa/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, v := newCRDValidator(t, filepath.Join(crdDir, "varroa.dev_agenttasks.yaml"))
+	checked := 0
+	for _, m := range regexp.MustCompile("(?s)```json\n(.*?)```").FindAllSubmatch(text, -1) {
+		var args struct {
+			Tenant string                 `json:"tenant"`
+			Name   string                 `json:"name"`
+			Spec   map[string]interface{} `json:"spec"`
+		}
+		if err := utiljson.Unmarshal(m[1], &args); err != nil {
+			t.Fatalf("an example is not valid JSON: %v", err)
+		}
+		if args.Spec == nil {
+			continue
+		}
+		checked++
+		args.Spec["tenantRef"] = map[string]interface{}{"name": args.Tenant}
+		for _, problem := range v.validateCreate(map[string]interface{}{
+			"apiVersion": "varroa.dev/v1alpha1", "kind": "AgentTask",
+			"metadata": map[string]interface{}{"name": args.Name, "namespace": "payments"},
+			"spec":     args.Spec,
+		}) {
+			t.Errorf("example %s: %s", args.Name, problem)
+		}
+	}
+	if checked != 2 {
+		t.Errorf("checked %d task examples, want 2", checked)
 	}
 }

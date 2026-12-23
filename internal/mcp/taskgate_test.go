@@ -161,7 +161,7 @@ func TestTaskGateCall(t *testing.T) {
 			case "files":
 				args[name] = []any{map[string]any{"path": "x", "content": "x"}}
 			case "spec":
-				args[name] = map[string]any{}
+				args[name] = agentTaskSpecArg()
 			default:
 				args[name] = "x"
 			}

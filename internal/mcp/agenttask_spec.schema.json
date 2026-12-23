@@ -1,0 +1,367 @@
+{
+  "additionalProperties": false,
+  "description": "The AgentTask spec. Leave tenantRef out, because the tool sets it from the tenant argument. Rule: outputs.pullRequest needs workspace.",
+  "properties": {
+    "command": {
+      "description": "Command is the command that a run starts in the image. Each item is one argument.",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 62,
+      "minItems": 1,
+      "type": "array"
+    },
+    "dataSharing": {
+      "default": "metadata",
+      "description": "DataSharing selects the pipeline data that a run reads with its tools. The value none gives no read tool, and only logs gives log text.",
+      "enum": [
+        "none",
+        "metadata",
+        "logs"
+      ],
+      "type": "string"
+    },
+    "enabled": {
+      "description": "Enabled lets the task start runs. An absent value means true.",
+      "type": "boolean"
+    },
+    "env": {
+      "description": "Env lists literal variables of a run. It holds no credential.",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "Name is the variable name. Rule: an env name must not start with VARROA_.",
+            "maxLength": 256,
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+            "type": "string"
+          },
+          "value": {
+            "description": "Value is the literal value. A value that looks like a credential is refused.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "maxItems": 24,
+      "type": "array"
+    },
+    "goal": {
+      "description": "Goal is the text of the task. The command reads it from the task file. Rule: goal must be at most 16384 bytes.",
+      "maxLength": 16384,
+      "type": "string"
+    },
+    "image": {
+      "description": "Image is the container image of a run, as name@sha256:digest with 64 hex digits. Rule: image must hold a digest (@sha256:).",
+      "maxLength": 1024,
+      "type": "string"
+    },
+    "limits": {
+      "additionalProperties": false,
+      "description": "Limits bounds the runs of the task. The administrator sets a maximum for timeout, cpu, and memory. Rule: limits.timeout must be more than 0s.",
+      "properties": {
+        "concurrency": {
+          "default": 1,
+          "description": "Concurrency is the number of runs in the state running at one time.",
+          "maximum": 3,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "concurrencyPolicy": {
+          "default": "Skip",
+          "description": "ConcurrencyPolicy selects what a start does at the concurrency limit. Skip starts no run, and Replace cancels the oldest run.",
+          "enum": [
+            "Skip",
+            "Replace"
+          ],
+          "type": "string"
+        },
+        "cpu": {
+          "description": "CPU is the processor limit of a run, such as 500m or 2. An absent value means 1.",
+          "type": "string"
+        },
+        "memory": {
+          "description": "Memory is the memory limit of a run, such as 512Mi or 2Gi. An absent value means 1Gi.",
+          "type": "string"
+        },
+        "runsPerDay": {
+          "default": 50,
+          "description": "RunsPerDay is the number of runs in one UTC day.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "timeout": {
+          "description": "Timeout ends a run after this time, such as 45m or 2h. An absent value means 30m.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "model": {
+      "description": "Model is copied to the task file. Varroa calls no model for a task.",
+      "maxLength": 256,
+      "type": "string"
+    },
+    "outputs": {
+      "additionalProperties": false,
+      "description": "Outputs turns on the outputs that a run may make. Each one is off by default.",
+      "properties": {
+        "issues": {
+          "additionalProperties": false,
+          "description": "Issues allows a run to open issues on a forge.",
+          "properties": {
+            "forge": {
+              "description": "Forge selects the forge kind of Repo.",
+              "enum": [
+                "github",
+                "gitea"
+              ],
+              "type": "string"
+            },
+            "labels": {
+              "description": "Labels lists the labels of each issue.",
+              "items": {
+                "maxLength": 50,
+                "type": "string"
+              },
+              "maxItems": 16,
+              "type": "array"
+            },
+            "repo": {
+              "description": "Repo is the repository URL. Only https is accepted.",
+              "maxLength": 2048,
+              "pattern": "^https://",
+              "type": "string"
+            }
+          },
+          "required": [
+            "forge",
+            "repo"
+          ],
+          "type": "object"
+        },
+        "notes": {
+          "description": "Notes allows a run to write notes on builds and jobs.",
+          "type": "boolean"
+        },
+        "pullRequest": {
+          "additionalProperties": false,
+          "description": "PullRequest lets Varroa open a pull request from the commits of a run. It needs a workspace.",
+          "properties": {
+            "base": {
+              "description": "Base is the target branch. An empty value means the default branch.",
+              "maxLength": 255,
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "review": {
+          "description": "Review allows a run to review the pull request that started it.",
+          "type": "boolean"
+        },
+        "webhook": {
+          "description": "Webhook allows a run to send a message to the tenant webhook.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "reach": {
+      "description": "Reach lists the hosts that a run may connect to. Leave out Varroa and the forge host of the workspace, because each run reaches them.",
+      "items": {
+        "additionalProperties": false,
+        "description": "Rule: a passthrough reach entry must not hold a credential.",
+        "properties": {
+          "allowForks": {
+            "description": "AllowForks keeps the credential in a run of a fork pull request.",
+            "type": "boolean"
+          },
+          "credential": {
+            "additionalProperties": false,
+            "description": "Credential names the Secret value that the egress gateway puts in a request header. The sandbox never holds the value.",
+            "properties": {
+              "header": {
+                "default": "Authorization",
+                "description": "Header is the request header that carries the value.",
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "type": "string"
+              },
+              "prefix": {
+                "default": "Bearer ",
+                "description": "Prefix goes before the value in the header. An empty string means no prefix.",
+                "maxLength": 64,
+                "type": "string"
+              },
+              "secretRef": {
+                "additionalProperties": false,
+                "description": "SecretRef names a Secret key in the agent namespace of the Tenant. The annotation varroa.dev/allowed-hosts of the Secret must name the host.",
+                "properties": {
+                  "key": {
+                    "description": "Key is the key in the Secret.",
+                    "maxLength": 253,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "name": {
+                    "description": "Name is the name of the Secret.",
+                    "maxLength": 253,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "key",
+                  "name"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "secretRef"
+            ],
+            "type": "object"
+          },
+          "env": {
+            "description": "Env names a variable that gets a placeholder value, for a program that needs a key variable. Rule: a reach env name must not start with VARROA_.",
+            "maxLength": 256,
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+            "type": "string"
+          },
+          "host": {
+            "description": "Host is a DNS name. A leading *. matches one label.",
+            "maxLength": 253,
+            "minLength": 1,
+            "type": "string"
+          },
+          "passthrough": {
+            "description": "Passthrough sends the TLS connection of the run to the host unchanged.",
+            "type": "boolean"
+          },
+          "port": {
+            "default": 443,
+            "description": "Port is the port of the host. The default is the same for http.",
+            "maximum": 65535,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "scheme": {
+            "default": "https",
+            "description": "Scheme is https, or http for a host that the administrator allows.",
+            "enum": [
+              "https",
+              "http"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "host"
+        ],
+        "type": "object"
+      },
+      "maxItems": 32,
+      "type": "array"
+    },
+    "triggers": {
+      "description": "Triggers lists the events that start a run. A manual start needs no entry.",
+      "items": {
+        "additionalProperties": false,
+        "description": "Rules: a cron trigger needs schedule; a forge trigger needs events and repository; a platform trigger needs events from the platform event list; debounce is allowed only on a platform trigger; debounce must be between 1m and 24h.",
+        "properties": {
+          "debounce": {
+            "description": "Debounce is the minimum gap between two runs for one item of a platform trigger, such as 30m. An absent value means 10m.",
+            "type": "string"
+          },
+          "events": {
+            "description": "Events lists the event names of a forge or a platform trigger. The forge events are pull_request.opened, pull_request.synchronize, pull_request.reopened, issue_comment.created, and push. The platform events are run.failed, run.interrupted, cron.missed, signature.refused, scan.failed, lock.held, and placement.moved.",
+            "items": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "maxItems": 16,
+            "type": "array"
+          },
+          "repository": {
+            "description": "Repository is the https URL of the repository of a forge trigger.",
+            "maxLength": 2048,
+            "pattern": "^https://",
+            "type": "string"
+          },
+          "schedule": {
+            "description": "Schedule is the five-field cron schedule of a cron trigger, such as 0 6 * * 1.",
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "timeZone": {
+            "description": "TimeZone is the IANA time zone of Schedule. An empty value means UTC.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "type": {
+            "description": "Type selects what starts a run: a person, a schedule, a request to the webhook path of the task, a forge event, or an event of Varroa.",
+            "enum": [
+              "manual",
+              "cron",
+              "webhook",
+              "forge",
+              "platform"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      "maxItems": 8,
+      "type": "array"
+    },
+    "unattended": {
+      "description": "Unattended lists the writes that the task requests to make with no approval. A request has no effect until an administrator grants it.",
+      "items": {
+        "enum": [
+          "pull_request",
+          "run_pipeline",
+          "restart_run",
+          "scan_multibranch"
+        ],
+        "type": "string"
+      },
+      "maxItems": 4,
+      "type": "array"
+    },
+    "workspace": {
+      "additionalProperties": false,
+      "description": "Workspace names the repository that a run gets as its work directory.",
+      "properties": {
+        "ref": {
+          "description": "Ref is the branch, the tag, or the commit to check out. An empty value means the default branch.",
+          "maxLength": 255,
+          "type": "string"
+        },
+        "repository": {
+          "description": "Repository is the repository URL. Only https is accepted.",
+          "maxLength": 2048,
+          "pattern": "^https://",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repository"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "command",
+    "image"
+  ],
+  "type": "object"
+}

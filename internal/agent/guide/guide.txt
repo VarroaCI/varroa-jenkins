@@ -1,6 +1,6 @@
 # Operator guide for agents
 
-Varroa gives this guide to every agent that uses its tools. The assistant and each Tenant agent read it in the system prompt. An MCP client reads it in the server instructions and in the resource `varroa://guide`.
+The assistant and each Tenant agent read this guide in the system prompt. An MCP client reads it in the server instructions and in the resource `varroa://guide`. The resource `skill://varroa/SKILL.md` teaches agent tasks.
 
 ## Rules
 

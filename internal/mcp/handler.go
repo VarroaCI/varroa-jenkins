@@ -8,6 +8,7 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 
 	"github.com/varroaci/varroa-jenkins/internal/agent/guide"
+	"github.com/varroaci/varroa-jenkins/internal/agent/skill"
 	"github.com/varroaci/varroa-jenkins/internal/api"
 )
 
@@ -36,23 +37,25 @@ func NewServer(deps *api.Dependencies) *server.MCPServer {
 	mcpServer.Use(taskMiddleware(mcpServer, deps))
 
 	registerAllTools(mcpServer, deps)
-	registerGuideResource(mcpServer)
+	registerMarkdownResource(mcpServer, guide.URI, "Varroa operator guide",
+		"How Varroa works and how to investigate a problem with the Varroa tools.", guide.Text)
+	registerMarkdownResource(mcpServer, skill.URI, skill.Name, skill.Description(), skill.Text)
 	registerUIResources(mcpServer)
 	return mcpServer
 }
 
-// registerGuideResource serves the operator guide as the resource guide.URI.
-// The text is public, so the resource needs no authorization check.
-func registerGuideResource(s *server.MCPServer) {
-	resource := mcp.NewResource(guide.URI, "Varroa operator guide",
-		mcp.WithResourceDescription("How Varroa works and how to investigate a problem with the Varroa tools."),
+// registerMarkdownResource serves one fixed text as a resource. The text is
+// public, so the resource needs no authorization check.
+func registerMarkdownResource(s *server.MCPServer, uri, name, description, text string) {
+	resource := mcp.NewResource(uri, name,
+		mcp.WithResourceDescription(description),
 		mcp.WithMIMEType("text/markdown"),
 	)
 	s.AddResource(resource, func(context.Context, mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
 		return []mcp.ResourceContents{mcp.TextResourceContents{
-			URI:      guide.URI,
+			URI:      uri,
 			MIMEType: "text/markdown",
-			Text:     guide.Text,
+			Text:     text,
 		}}, nil
 	})
 }

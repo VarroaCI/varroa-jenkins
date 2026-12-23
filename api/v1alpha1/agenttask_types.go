@@ -86,15 +86,18 @@ type AgentTaskSpec struct {
 	// TenantRef names the pipelines Tenant the task works for. It cannot
 	// change after creation.
 	TenantRef AgentTaskTenantRef `json:"tenantRef"`
-	// Enabled lets the task start runs. A nil value means enabled.
+	// Enabled lets the task start runs. An absent value means true.
 	// +optional
 	Enabled *bool `json:"enabled,omitempty"`
-	// Image is the container image of a run. It names a digest.
+	// Image is the container image of a run, as name@sha256:digest with 64 hex
+	// digits.
 	// +kubebuilder:validation:MaxLength=1024
 	// +kubebuilder:validation:XValidation:rule="self.matches('^[^@ ]+@sha256:[a-f0-9]{64}$')",message="image must hold a digest (@sha256:)"
 	Image string `json:"image"`
-	// Command is the command that a run starts in the image. It holds 1 to 62
-	// items. The sandbox runtime accepts 64 items, and the shim adds two.
+	// Command is the command that a run starts in the image. Each item is one
+	// argument.
+	// ---
+	// The sandbox runtime accepts 64 items, and the shim adds two.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=62
 	Command []string `json:"command"`
@@ -104,7 +107,7 @@ type AgentTaskSpec struct {
 	// +kubebuilder:validation:MaxItems=24
 	// +optional
 	Env []AgentTaskEnv `json:"env,omitempty"`
-	// Goal is the text of the task. It holds at most 16384 bytes.
+	// Goal is the text of the task. The command reads it from the task file.
 	// +kubebuilder:validation:MaxLength=16384
 	// +kubebuilder:validation:XValidation:rule="bytes(self).size() <= 16384",message="goal must be at most 16384 bytes"
 	// +optional
@@ -113,7 +116,8 @@ type AgentTaskSpec struct {
 	// +kubebuilder:validation:MaxLength=256
 	// +optional
 	Model string `json:"model,omitempty"`
-	// DataSharing selects how much run data a run reads.
+	// DataSharing selects the pipeline data that a run reads with its tools. The
+	// value none gives no read tool, and only logs gives log text.
 	// +kubebuilder:validation:Enum=none;metadata;logs
 	// +kubebuilder:default=metadata
 	// +optional
@@ -126,14 +130,16 @@ type AgentTaskSpec struct {
 	// Workspace names the repository that a run gets as its work directory.
 	// +optional
 	Workspace *AgentTaskWorkspace `json:"workspace,omitempty"`
-	// Reach lists the hosts that a run may connect to.
+	// Reach lists the hosts that a run may connect to. Leave out Varroa and the
+	// forge host of the workspace, because each run reaches them.
 	// +kubebuilder:validation:MaxItems=32
 	// +optional
 	Reach []AgentTaskReach `json:"reach,omitempty"`
-	// Outputs turns on the outputs that a run may make.
+	// Outputs turns on the outputs that a run may make. Each one is off by default.
 	// +optional
 	Outputs AgentTaskOutputs `json:"outputs,omitempty"`
-	// Limits bounds the runs of the task.
+	// Limits bounds the runs of the task. The administrator sets a maximum for
+	// timeout, cpu, and memory.
 	// +optional
 	Limits *AgentTaskLimits `json:"limits,omitempty"`
 	// Unattended lists the writes that the task requests to make with no
@@ -155,12 +161,12 @@ type AgentTaskTenantRef struct {
 
 // AgentTaskEnv is one literal variable of a run.
 type AgentTaskEnv struct {
-	// Name is the variable name. The prefix VARROA_ is reserved.
+	// Name is the variable name.
 	// +kubebuilder:validation:MaxLength=256
 	// +kubebuilder:validation:Pattern=`^[A-Za-z_][A-Za-z0-9_]*$`
 	// +kubebuilder:validation:XValidation:rule="!self.startsWith('VARROA_')",message="an env name must not start with VARROA_"
 	Name string `json:"name"`
-	// Value is the literal value.
+	// Value is the literal value. A value that looks like a credential is refused.
 	// +optional
 	Value string `json:"value,omitempty"`
 }
@@ -172,9 +178,12 @@ type AgentTaskEnv struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.debounce) || self.type == 'platform'",message="debounce is allowed only on a platform trigger"
 // +kubebuilder:validation:XValidation:rule="!has(self.debounce) || (duration(self.debounce) >= duration('1m') && duration(self.debounce) <= duration('24h'))",message="debounce must be between 1m and 24h"
 type AgentTaskTrigger struct {
+	// Type selects what starts a run: a person, a schedule, a request to the
+	// webhook path of the task, a forge event, or an event of Varroa.
 	// +kubebuilder:validation:Enum=manual;cron;webhook;forge;platform
 	Type string `json:"type"`
-	// Schedule is the five-field cron schedule of a cron trigger.
+	// Schedule is the five-field cron schedule of a cron trigger, such as
+	// 0 6 * * 1.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=256
 	// +optional
@@ -183,7 +192,11 @@ type AgentTaskTrigger struct {
 	// +kubebuilder:validation:MaxLength=64
 	// +optional
 	TimeZone string `json:"timeZone,omitempty"`
-	// Events lists the event names of a forge or a platform trigger.
+	// Events lists the event names of a forge or a platform trigger. The forge
+	// events are pull_request.opened, pull_request.synchronize,
+	// pull_request.reopened, issue_comment.created, and push. The platform events
+	// are run.failed, run.interrupted, cron.missed, signature.refused,
+	// scan.failed, lock.held, and placement.moved.
 	// +listType=set
 	// +kubebuilder:validation:MaxItems=16
 	// +kubebuilder:validation:items:MaxLength=64
@@ -195,7 +208,7 @@ type AgentTaskTrigger struct {
 	// +optional
 	Repository string `json:"repository,omitempty"`
 	// Debounce is the minimum gap between two runs for one item of a platform
-	// trigger. A nil value means 10 minutes.
+	// trigger, such as 30m. An absent value means 10m.
 	// +optional
 	Debounce *metav1.Duration `json:"debounce,omitempty"`
 }
@@ -221,6 +234,7 @@ type AgentTaskReach struct {
 	// +kubebuilder:validation:MaxLength=253
 	// +kubebuilder:validation:Pattern=`^(\*\.)?[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$`
 	Host string `json:"host"`
+	// Port is the port of the host. The default is the same for http.
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=65535
 	// +kubebuilder:default=443
@@ -235,7 +249,7 @@ type AgentTaskReach struct {
 	// +optional
 	Passthrough bool `json:"passthrough,omitempty"`
 	// Env names a variable that gets a placeholder value, for a program that
-	// needs a key variable. The prefix VARROA_ is reserved.
+	// needs a key variable.
 	// +kubebuilder:validation:MaxLength=256
 	// +kubebuilder:validation:Pattern=`^[A-Za-z_][A-Za-z0-9_]*$`
 	// +kubebuilder:validation:XValidation:rule="!self.startsWith('VARROA_')",message="a reach env name must not start with VARROA_"
@@ -245,14 +259,15 @@ type AgentTaskReach struct {
 	// +optional
 	AllowForks bool `json:"allowForks,omitempty"`
 	// Credential names the Secret value that the egress gateway puts in a
-	// request header.
+	// request header. The sandbox never holds the value.
 	// +optional
 	Credential *AgentTaskReachCredential `json:"credential,omitempty"`
 }
 
 // AgentTaskReachCredential names a credential and the header that carries it.
 type AgentTaskReachCredential struct {
-	// SecretRef names the Secret key that holds the value.
+	// SecretRef names a Secret key in the agent namespace of the Tenant. The
+	// annotation varroa.dev/allowed-hosts of the Secret must name the host.
 	SecretRef AgentTaskSecretRef `json:"secretRef"`
 	// Header is the request header that carries the value.
 	// +kubebuilder:validation:MaxLength=128
@@ -261,7 +276,9 @@ type AgentTaskReachCredential struct {
 	// +optional
 	Header string `json:"header,omitempty"`
 	// Prefix goes before the value in the header. An empty string means no
-	// prefix. The field is a pointer, so a client can send the empty string.
+	// prefix.
+	// ---
+	// The field is a pointer, so a client can send the empty string.
 	// +kubebuilder:validation:MaxLength=64
 	// +kubebuilder:default="Bearer "
 	// +optional
@@ -270,9 +287,11 @@ type AgentTaskReachCredential struct {
 
 // AgentTaskSecretRef names one key of a Secret.
 type AgentTaskSecretRef struct {
+	// Name is the name of the Secret.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	Name string `json:"name"`
+	// Key is the key in the Secret.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	Key string `json:"key"`
@@ -325,17 +344,21 @@ type AgentTaskPullRequest struct {
 // AgentTaskLimits bounds the runs of a task.
 // +kubebuilder:validation:XValidation:rule="!has(self.timeout) || duration(self.timeout) > duration('0s')",message="limits.timeout must be more than 0s"
 type AgentTaskLimits struct {
-	// Timeout ends a run. A nil value means 30 minutes.
+	// Timeout ends a run after this time, such as 45m or 2h. An absent value
+	// means 30m.
 	// +optional
 	Timeout *metav1.Duration `json:"timeout,omitempty"`
-	// CPU is the processor limit of a run. A zero value means 1.
+	// CPU is the processor limit of a run, such as 500m or 2. An absent value
+	// means 1.
 	// +optional
 	CPU resource.Quantity `json:"cpu,omitzero"`
-	// Memory is the memory limit of a run. A zero value means 1Gi.
+	// Memory is the memory limit of a run, such as 512Mi or 2Gi. An absent value
+	// means 1Gi.
 	// +optional
 	Memory resource.Quantity `json:"memory,omitzero"`
-	// Concurrency is the number of runs in the state running at one time. The
-	// maximum equals agent.MaxRunningSessions.
+	// Concurrency is the number of runs in the state running at one time.
+	// ---
+	// The maximum equals agent.MaxRunningSessions.
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=3
 	// +kubebuilder:default=1
@@ -346,7 +369,8 @@ type AgentTaskLimits struct {
 	// +kubebuilder:default=50
 	// +optional
 	RunsPerDay int32 `json:"runsPerDay,omitempty"`
-	// ConcurrencyPolicy selects what a start does at the concurrency limit.
+	// ConcurrencyPolicy selects what a start does at the concurrency limit. Skip
+	// starts no run, and Replace cancels the oldest run.
 	// +kubebuilder:validation:Enum=Skip;Replace
 	// +kubebuilder:default=Skip
 	// +optional

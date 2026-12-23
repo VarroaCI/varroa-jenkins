@@ -278,6 +278,10 @@ Claude Desktop and claude.ai render the views. Claude Code shows the text result
 
 The server sends the [operator guide](guide.md) as the instructions of its `initialize` and `server/discover` results. It also serves the guide as the resource `varroa://guide`.
 
+## Varroa skill
+
+The [Varroa skill](skill.md) teaches a coding agent to write agent tasks and to work with pipeline runs. The server offers it as the resource `skill://varroa/SKILL.md`.
+
 ## Related pages
 
 - [API keys](../security/api-keys.md)
