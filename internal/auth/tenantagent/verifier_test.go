@@ -63,7 +63,7 @@ func baseObjects() fakeObjects {
 			ObjectMeta: metav1.ObjectMeta{Name: "agent-a", Namespace: "ns-a", UID: testUID},
 			Spec:       v1alpha1.TenantAgentSpec{TenantRef: v1alpha1.TenantAgentTenantRef{Name: "team-a"}},
 		},
-		tenant: &v1alpha1.Tenant{Spec: v1alpha1.TenantSpec{Namespaces: []string{"ns-a"}}},
+		tenant: &v1alpha1.Tenant{Spec: v1alpha1.TenantSpec{Namespaces: []string{"ns-a"}, Pipelines: &v1alpha1.TenantPipelinesSpec{}}},
 		rel:    "varroa-system",
 	}
 }
@@ -151,7 +151,12 @@ func TestVerify(t *testing.T) {
 		{name: "PrincipalMismatch", token: withPayload("sub", "agent:ns-a/team-a/other"), matched: true, wantError: true},
 		{name: "NotAccepted", objs: func() Objects {
 			o := baseObjects()
-			o.tenant = &v1alpha1.Tenant{Spec: v1alpha1.TenantSpec{Namespaces: []string{"elsewhere"}}}
+			o.tenant.Spec.Namespaces = []string{"elsewhere"}
+			return o
+		}(), token: func(t *testing.T) string { return build(t, testKey, goodHeader(), goodPayload()) }, matched: true, wantError: true},
+		{name: "TenantNotPipelines", objs: func() Objects {
+			o := baseObjects()
+			o.tenant.Spec.Pipelines = nil
 			return o
 		}(), token: func(t *testing.T) string { return build(t, testKey, goodHeader(), goodPayload()) }, matched: true, wantError: true},
 		{name: "Disabled", objs: func() Objects {

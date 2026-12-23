@@ -60,15 +60,25 @@ func (awaitingRecordReader) ListJobNotes(context.Context, string, string, string
 	return nil, nil
 }
 
-// awaitingFixture is the agent task fixture with the real resolver. The Tenant
-// team-a has no cell, and its namespace ns-a holds one Controller. The caller
-// outsider has only a binding on ns-a. The caller member has a binding on team-a.
+// awaitingFixture is resolverFixture with the pipelines Tenant team-a, which has
+// no cell.
 func awaitingFixture(t *testing.T) (f *tenantAgentFixture, outsider, member *auth.Claims) {
+	t.Helper()
+	return resolverFixture(t, awaitingTenantObject("team-a", "ns-a", "ns-b"), "svc-a")
+}
+
+// resolverFixture is the agent task fixture with the real resolver. obj is the
+// stored Tenant object, and nil stores none. The namespace ns-a holds one
+// Controller. The caller outsider has only a binding on ns-a. The caller member
+// has a binding on team-a.
+func resolverFixture(t *testing.T, obj *unstructured.Unstructured, controller string) (f *tenantAgentFixture, outsider, member *auth.Claims) {
 	t.Helper()
 	f, _, _, _ = newTaskRunFixture(t)
 	store := crdstore.NewFake()
-	seedTenant(t, store, awaitingTenantObject("team-a", "ns-a", "ns-b"))
-	brood := fakeResolverBrood{controllers: []ClusterController{clusterController("core", "ns-a", "svc-a")}}
+	if obj != nil {
+		seedTenant(t, store, obj)
+	}
+	brood := fakeResolverBrood{controllers: []ClusterController{clusterController("core", "ns-a", controller)}}
 
 	role := &v1alpha1.VarroaRole{ObjectMeta: metav1.ObjectMeta{Name: "dev"}, Spec: v1alpha1.VarroaRoleSpec{
 		APIRules: []v1alpha1.APIRule{

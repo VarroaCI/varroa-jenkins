@@ -74,30 +74,27 @@ func (s *Server) tenantAgentSessionDecision(ctx context.Context, claims *auth.Cl
 }
 
 // tenantAgentTenantDecision applies the tenant rows of the access table to a
-// Tenant agent session. A view needs a tenant read grant, and any other verb
-// needs a tenant write grant on one of the Tenant's tenants. After the grant,
-// the run fence refuses a session of an earlier Tenant object of the name.
+// Tenant agent session. A view needs the tenant read grant, and any other verb
+// needs the tenant write grant, on the pipelines Tenant itself (resolvePipelinesTenant).
+// After the grant, the run fence refuses a session of an earlier Tenant object of
+// the name.
 //
 // A resolve error with a 5xx status is grantUnknown: the store or a member
 // operator did not answer. A Tenant object that the BFF cannot read answers a
 // 5xx, so that case is cannot decide. Any other resolve error is a refusal.
 func (s *Server) tenantAgentTenantDecision(ctx context.Context, claims *auth.Claims, sess agent.Session, verb sessionVerb) grantDecision {
-	refs, serr := s.resolveTenantTenants(ctx, claims, sess.Tenant)
+	ref, serr := s.resolvePipelinesTenant(ctx, claims, sess.Tenant)
 	if serr != nil {
 		if serr.Status >= http.StatusInternalServerError {
 			return grantUnknown
 		}
 		return grantRefused
 	}
-	for _, ref := range refs {
-		if verb == sessionView && s.canReadPipeline(claims, ref, "") {
-			return grantOf(!s.tenantAgentSessionFenced(claims, sess, verb))
-		}
-		if verb != sessionView && s.canWritePipeline(claims, ref, "") {
-			return grantOf(!s.tenantAgentSessionFenced(claims, sess, verb))
-		}
+	allowed := s.canReadPipeline
+	if verb != sessionView {
+		allowed = s.canWritePipeline
 	}
-	return grantRefused
+	return grantOf(allowed(claims, ref, "") && !s.tenantAgentSessionFenced(claims, sess, verb))
 }
 
 // tenantAgentSessionFenced reports whether the run fence refuses sess to claims.
@@ -154,19 +151,18 @@ func (s *Server) agentTaskSessionDecision(ctx context.Context, claims *auth.Clai
 	if verb != sessionView && !directCaller(ctx, claims) {
 		return grantRefused
 	}
-	refs, serr := s.resolveTenantTenants(ctx, claims, sess.Tenant)
+	ref, serr := s.resolvePipelinesTenant(ctx, claims, sess.Tenant)
 	if serr != nil {
 		if serr.Status >= http.StatusInternalServerError {
 			return grantUnknown
 		}
 		return grantRefused
 	}
-	ref, ok := tenantPipelinesTenant(refs, sess.Tenant)
 	allowed := s.canReadPipeline
 	if verb != sessionView {
 		allowed = s.canWritePipeline
 	}
-	if !ok || !allowed(claims, ref, "") || s.tenantAgentSessionFenced(claims, sess, verb) {
+	if !allowed(claims, ref, "") || s.tenantAgentSessionFenced(claims, sess, verb) {
 		return grantRefused
 	}
 	in, serr := s.agentTaskInput()

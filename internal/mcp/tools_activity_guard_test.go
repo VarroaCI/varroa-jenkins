@@ -350,8 +350,8 @@ func guardEmitDeps(t *testing.T, sink activity.EventSink) *api.Dependencies {
 	}
 }
 
-// guardTenantAgents holds one accepted TenantAgent for tenant obj in namespace
-// team-a, with every output on.
+// guardTenantAgents holds one accepted TenantAgent for tenant proposal-team in
+// namespace team-a, with every output on.
 type guardTenantAgents struct{}
 
 func (guardTenantAgents) tenantAgent() v1alpha1.TenantAgent {
@@ -359,7 +359,7 @@ func (guardTenantAgents) tenantAgent() v1alpha1.TenantAgent {
 	ta.Name = "triage"
 	ta.Namespace = "team-a"
 	ta.UID = "uid-triage"
-	ta.Spec.TenantRef.Name = "obj"
+	ta.Spec.TenantRef.Name = "proposal-team"
 	ta.Spec.Outputs.Notes = true
 	ta.Spec.Outputs.Webhook = true
 	ta.Spec.Outputs.Issues = &v1alpha1.TenantAgentIssueOutput{Repo: "https://git.example.org/x/y", Forge: "gitea"}
@@ -570,9 +570,9 @@ func guardArgsFor(name string) map[string]interface{} {
 		// CellPools (cluster-scoped, direct store)
 		"update_cell_pool": {"name": obj, "warm": 2},
 		// Tenant agent writes (the fakes in guardEmitDeps answer them)
-		"post_note":    {"tenant": "obj", "job": "build", "body": "the build failed at deploy"},
-		"open_issue":   {"tenant": "obj", "title": "deploy failed", "body": "see the run"},
-		"send_webhook": {"tenant": "obj", "body": map[string]any{"status": "failed"}},
+		"post_note":    {"tenant": "proposal-team", "job": "build", "body": "the build failed at deploy"},
+		"open_issue":   {"tenant": "proposal-team", "title": "deploy failed", "body": "see the run"},
+		"send_webhook": {"tenant": "proposal-team", "body": map[string]any{"status": "failed"}},
 		// The proposal tool answers through its own tenant (see guardTenantResolver).
 		"open_pull_request": {"tenant": "proposal-team", "repo": "https://git.example.org/x/y", "branch": "varroa/propose-pipeline",
 			"title": "t", "files": []map[string]any{{"path": "Jenkinsfile", "content": "pipeline {}"}}},

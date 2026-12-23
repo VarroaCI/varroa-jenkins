@@ -38,7 +38,7 @@ func bindings(t *testing.T, f *crdstore.Fake) []*v1alpha1.VarroaRoleBinding {
 func TestTickAppliesBinding(t *testing.T) {
 	f := crdstore.NewFake()
 	crdstore.MustSeed(f,
-		&v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: "team-a"}, Spec: v1alpha1.TenantSpec{Namespaces: []string{"ns-a"}}},
+		&v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: "team-a"}, Spec: v1alpha1.TenantSpec{Namespaces: []string{"ns-a"}, Pipelines: &v1alpha1.TenantPipelinesSpec{}}},
 		tenantAgent("ns-a", "agent-a", "team-a"),
 	)
 	if err := newReconciler(f).Tick(context.Background()); err != nil {
@@ -80,7 +80,7 @@ func TestTickAppliesBinding(t *testing.T) {
 func TestTickDeletesOnLoss(t *testing.T) {
 	f := crdstore.NewFake()
 	crdstore.MustSeed(f,
-		&v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: "team-a"}, Spec: v1alpha1.TenantSpec{Namespaces: []string{"ns-a"}}},
+		&v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: "team-a"}, Spec: v1alpha1.TenantSpec{Namespaces: []string{"ns-a"}, Pipelines: &v1alpha1.TenantPipelinesSpec{}}},
 		tenantAgent("ns-a", "agent-a", "team-a"),
 	)
 	r := newReconciler(f)
@@ -119,7 +119,7 @@ func TestTickIgnoresUnlabelled(t *testing.T) {
 func TestTickSkipsForeignNamespace(t *testing.T) {
 	f := crdstore.NewFake()
 	crdstore.MustSeed(f,
-		&v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: "team-a"}, Spec: v1alpha1.TenantSpec{Namespaces: []string{"ns-a"}}},
+		&v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: "team-a"}, Spec: v1alpha1.TenantSpec{Namespaces: []string{"ns-a"}, Pipelines: &v1alpha1.TenantPipelinesSpec{}}},
 		tenantAgent("ns-x", "agent-x", "team-a"),
 	)
 	if err := newReconciler(f).Tick(context.Background()); err != nil {
@@ -204,7 +204,7 @@ func TestTickPrunesOnlyOwnedBindings(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := crdstore.NewFake()
 			crdstore.MustSeed(f,
-				&v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: "tenant-p"}, Spec: v1alpha1.TenantSpec{Namespaces: []string{"ns-a"}}},
+				&v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: "tenant-p"}, Spec: v1alpha1.TenantSpec{Namespaces: []string{"ns-a"}, Pipelines: &v1alpha1.TenantPipelinesSpec{}}},
 				tc.binding.DeepCopy(),
 			)
 			if tc.agent {
@@ -236,7 +236,7 @@ func TestTickPrunesTheAgentOfADeletedTenantObject(t *testing.T) {
 	old := tenantAgent("ns-a", "agent-old", "team-a")
 	old.Status.BoundTenant = &v1alpha1.TenantAgentBoundTenant{Name: "team-a", UID: "tenant-a"}
 	crdstore.MustSeed(f,
-		&v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: "team-a", UID: "tenant-a"}, Spec: v1alpha1.TenantSpec{Namespaces: []string{"ns-a"}}},
+		&v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: "team-a", UID: "tenant-a"}, Spec: v1alpha1.TenantSpec{Namespaces: []string{"ns-a"}, Pipelines: &v1alpha1.TenantPipelinesSpec{}}},
 		old,
 	)
 	r := newReconciler(f)
@@ -251,7 +251,7 @@ func TestTickPrunesTheAgentOfADeletedTenantObject(t *testing.T) {
 		t.Fatal(err)
 	}
 	crdstore.MustSeed(f,
-		&v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: "team-a", UID: "tenant-b"}, Spec: v1alpha1.TenantSpec{Namespaces: []string{"ns-a"}}},
+		&v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: "team-a", UID: "tenant-b"}, Spec: v1alpha1.TenantSpec{Namespaces: []string{"ns-a"}, Pipelines: &v1alpha1.TenantPipelinesSpec{}}},
 	)
 	if err := r.Tick(ctx); err != nil {
 		t.Fatal(err)
@@ -267,5 +267,32 @@ func TestTickPrunesTheAgentOfADeletedTenantObject(t *testing.T) {
 	got := bindings(t, f)
 	if len(got) != 1 || got[0].Name != v1alpha1.TenantAgentBindingName("ns-a", "agent-new") {
 		t.Fatalf("bindings for the new agent = %d, want exactly agent-new", len(got))
+	}
+}
+
+// TestTickPrunesTheAgentOfATenantWithNoPipelines proves that an agent loses its
+// binding when its Tenant sets no spec.pipelines, and gets it back with the field.
+func TestTickPrunesTheAgentOfATenantWithNoPipelines(t *testing.T) {
+	f := crdstore.NewFake()
+	ctx := context.Background()
+	tenant := &v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: "team-a"}, Spec: v1alpha1.TenantSpec{Namespaces: []string{"ns-a"}}}
+	crdstore.MustSeed(f, tenant, tenantAgent("ns-a", "agent-a", "team-a"))
+	r := newReconciler(f)
+	for _, step := range []struct {
+		pipelines *v1alpha1.TenantPipelinesSpec
+		want      int
+	}{{&v1alpha1.TenantPipelinesSpec{}, 1}, {nil, 0}, {&v1alpha1.TenantPipelinesSpec{}, 1}} {
+		next := tenant.DeepCopy()
+		next.Spec.Pipelines = step.pipelines
+		if err := crdstore.Delete[v1alpha1.Tenant](ctx, f, "team-a", ""); err != nil {
+			t.Fatal(err)
+		}
+		crdstore.MustSeed(f, next)
+		if err := r.Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(bindings(t, f)); n != step.want {
+			t.Errorf("pipelines %v: bindings = %d, want %d", step.pipelines, n, step.want)
+		}
 	}
 }

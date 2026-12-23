@@ -412,3 +412,45 @@ func TestAgentTaskAnswersMatchTheContract(t *testing.T) {
 		}
 	}
 }
+
+// TestAgentTaskReads_NeedAPipelinesTenant proves that a task read answers for the
+// pipelines Tenant itself. A name that resolves only to Controllers answers the 404
+// of a Tenant that does not exist, and so does a caller with no tenant grant.
+func TestAgentTaskReads_NeedAPipelinesTenant(t *testing.T) {
+	paths := []string{"/pipelines/team-a/tasks", "/pipelines/team-a/tasks/review", "/pipelines/team-a/tasks/review/runs"}
+	notFound := func(t *testing.T, f *tenantAgentFixture, claims *auth.Claims) {
+		t.Helper()
+		for _, path := range paths {
+			if rec := f.do(t, claims, http.MethodGet, path, nil); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "tenant not found") {
+				t.Errorf("%s = %d %s, want 404 tenant not found", path, rec.Code, rec.Body)
+			}
+		}
+	}
+	for _, controller := range []string{"svc-a", "team-a"} {
+		t.Run("a Tenant with no pipelines and the Controller "+controller, func(t *testing.T) {
+			f, outsider, _ := resolverFixture(t, unplacedTenantObject("team-a", "ns-a", "ns-b"), controller)
+			source := f.deps.AgentTaskSource.(*fakeAgentTaskSource)
+			source.in.Tenants[0].Spec.Pipelines = nil
+			if v := taskaccept.Decide(source.in)[types.NamespacedName{Namespace: "ns-a", Name: "review"}]; v.Accepted {
+				t.Fatal("the task of a Tenant with no pipelines is accepted")
+			}
+			notFound(t, f, outsider)
+		})
+	}
+	t.Run("a pipelines Tenant", func(t *testing.T) {
+		f, outsider, member := awaitingFixture(t)
+		notFound(t, f, outsider)
+		for _, path := range paths {
+			if rec := f.do(t, member, http.MethodGet, path, nil); rec.Code != http.StatusOK {
+				t.Errorf("%s of a member = %d %s, want 200", path, rec.Code, rec.Body)
+			}
+		}
+		f.deps.AgentTaskSource.(*fakeAgentTaskSource).unsynced = true
+		notFound(t, f, outsider)
+		for _, path := range paths {
+			if rec := f.do(t, member, http.MethodGet, path, nil); rec.Code != http.StatusServiceUnavailable {
+				t.Errorf("%s of a member with no synced cache = %d %s, want 503", path, rec.Code, rec.Body)
+			}
+		}
+	})
+}

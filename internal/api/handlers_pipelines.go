@@ -341,6 +341,23 @@ func (s *Server) resolveTenantTenants(ctx context.Context, claims *auth.Claims, 
 	return refs, nil
 }
 
+// resolvePipelinesTenant resolves tenant to the reference of the pipelines Tenant
+// itself. The name can also resolve to a Controller, and a binding on the namespace
+// of that Controller passes the tenant checks. Such a reference decides no access
+// to a Tenant agent or an agent task, so the answer is the 404 of a Tenant that
+// does not exist. The caller applies the tenant check to the reference.
+func (s *Server) resolvePipelinesTenant(ctx context.Context, claims *auth.Claims, tenant string) (TenantRef, *ServiceError) {
+	refs, serr := s.resolveTenantTenants(ctx, claims, tenant)
+	if serr != nil {
+		return TenantRef{}, serr
+	}
+	ref, ok := tenantPipelinesTenant(refs, tenant)
+	if !ok {
+		return TenantRef{}, &ServiceError{Status: http.StatusNotFound, Message: "tenant not found"}
+	}
+	return ref, nil
+}
+
 // resolveFault answers serr when it is a fault of resolveTenantTenants, a 5xx,
 // and nil otherwise. A caller that answers one refusal for every resolver
 // error passes a fault on unchanged, so the client tries again and reads no

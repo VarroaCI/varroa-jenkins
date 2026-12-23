@@ -240,13 +240,16 @@ func unattendedOf(ta *v1alpha1.TenantAgent, settings agent.Settings, now time.Ti
 }
 
 // pausedReason returns the first reason that holds the TenantAgent paused, in
-// the order of the design: TenantDeleted, Duplicate, NamespaceNotOwned,
-// TenantNotFound, Disabled, KillSwitch, BudgetDay. It returns reasonActive when
-// none holds.
+// the order of the design: TenantDeleted, TenantNotPipelines, Duplicate,
+// NamespaceNotOwned, TenantNotFound, Disabled, KillSwitch, BudgetDay. It returns
+// reasonActive when none holds.
 func (t *Ticker) pausedReason(ta *v1alpha1.TenantAgent, v accept.Verdict, in accept.Input,
 	settings agent.Settings, spendToday int64, snap *assistantconfig.Snapshot) (string, string) {
 	if !v.Accepted && v.Reason == accept.ReasonTenantDeleted {
 		return v1alpha1.TenantAgentReasonTenantDeleted, "the tenant object that this agent belongs to is deleted"
+	}
+	if !v.Accepted && v.Reason == accept.ReasonTenantNotPipelines {
+		return v1alpha1.TenantAgentReasonTenantNotPipelines, "the tenant sets no spec.pipelines"
 	}
 	if !v.Accepted && v.Reason == accept.ReasonDuplicate {
 		return v1alpha1.TenantAgentReasonDuplicate, "another TenantAgent holds this tenant"

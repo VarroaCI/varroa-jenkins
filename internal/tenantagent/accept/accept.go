@@ -33,9 +33,10 @@ const (
 // Reasons that a verdict can carry. The values equal the condition reasons
 // of the API package.
 const (
-	ReasonNamespaceNotOwned = v1alpha1.TenantAgentReasonNamespaceNotOwned
-	ReasonDuplicate         = v1alpha1.TenantAgentReasonDuplicate
-	ReasonTenantDeleted     = v1alpha1.TenantAgentReasonTenantDeleted
+	ReasonNamespaceNotOwned  = v1alpha1.TenantAgentReasonNamespaceNotOwned
+	ReasonDuplicate          = v1alpha1.TenantAgentReasonDuplicate
+	ReasonTenantDeleted      = v1alpha1.TenantAgentReasonTenantDeleted
+	ReasonTenantNotPipelines = v1alpha1.TenantAgentReasonTenantNotPipelines
 )
 
 // Input is the state that Decide reads.
@@ -60,7 +61,8 @@ type Verdict struct {
 // Decide returns a verdict for every object in in. Decide ignores
 // spec.enabled. A disabled object stays accepted, so its binding stays. An
 // object whose bound Tenant object is gone reads TenantDeleted, and it does not
-// compete with the other objects of its Tenant.
+// compete with the other objects of its Tenant. A Tenant agent belongs to a
+// pipelines Tenant, so a core Tenant with no spec.pipelines accepts no object.
 func Decide(in Input) map[types.NamespacedName]Verdict {
 	out := make(map[types.NamespacedName]Verdict, len(in.TenantAgents))
 	candidates := map[string][]*v1alpha1.TenantAgent{}
@@ -69,6 +71,10 @@ func Decide(in Input) map[types.NamespacedName]Verdict {
 		key := types.NamespacedName{Namespace: ta.Namespace, Name: ta.Name}
 		if !boundToPresent(in, ta) {
 			out[key] = Verdict{Reason: ReasonTenantDeleted}
+			continue
+		}
+		if tenant := in.Tenants[ta.Spec.TenantRef.Name]; tenant != nil && tenant.Spec.Pipelines == nil {
+			out[key] = Verdict{Reason: ReasonTenantNotPipelines}
 			continue
 		}
 		if !owns(in, ta) {

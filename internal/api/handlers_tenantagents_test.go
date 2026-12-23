@@ -50,6 +50,8 @@ func (r tenantAgentTenants) ResolveRun(context.Context, *auth.Claims, recordstor
 // fakeTenantAgentSource is the TenantAgentSource of the tests.
 type fakeTenantAgentSource struct {
 	items []v1alpha1.TenantAgent
+	// tenants holds the Tenant objects of the core cluster.
+	tenants map[string]*v1alpha1.Tenant
 }
 
 func (f *fakeTenantAgentSource) List() []v1alpha1.TenantAgent {
@@ -66,7 +68,7 @@ func (f *fakeTenantAgentSource) ByUID(uid string) (*v1alpha1.TenantAgent, bool) 
 }
 
 func (f *fakeTenantAgentSource) AcceptInput() accept.Input {
-	return accept.Input{TenantAgents: f.items, ReleaseNamespace: "test-ns"}
+	return accept.Input{TenantAgents: f.items, Tenants: f.tenants, ReleaseNamespace: "test-ns"}
 }
 
 func (f *fakeTenantAgentSource) CatalogSource(string, string) (*v1alpha1.CatalogSource, bool) {

@@ -168,18 +168,18 @@ func (s *Server) ListAgentTaskRuns(ctx context.Context, claims *auth.Claims, ten
 	return out, nil
 }
 
-// readableAgentTasks applies the tenant read check and returns the cached
-// objects. A caller with no grant gets the answer of a Tenant that does not
-// exist.
+// readableAgentTasks applies the tenant read check to the pipelines Tenant itself
+// and returns the cached objects. A caller with no grant gets the answer of a
+// Tenant that does not exist.
 func (s *Server) readableAgentTasks(ctx context.Context, claims *auth.Claims, tenant string) (taskaccept.Input, *ServiceError) {
 	if s.deps.RecordStore == nil {
 		return taskaccept.Input{}, &ServiceError{Status: http.StatusServiceUnavailable, Message: "record store not configured"}
 	}
-	refs, serr := s.resolveTenantTenants(ctx, claims, tenant)
+	ref, serr := s.resolvePipelinesTenant(ctx, claims, tenant)
 	if serr != nil {
 		return taskaccept.Input{}, serr
 	}
-	if _, _, ok := s.tenantForJob(claims, refs, tenant, ""); !ok {
+	if !s.canReadPipeline(claims, ref, "") {
 		return taskaccept.Input{}, &ServiceError{Status: http.StatusNotFound, Message: "tenant not found"}
 	}
 	return s.agentTaskInput()
