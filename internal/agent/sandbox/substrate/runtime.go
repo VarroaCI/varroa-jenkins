@@ -180,13 +180,23 @@ func (r *Runtime) Start(ctx context.Context, spec v2.Spec) error {
 	}
 	// A resume of a running actor succeeds and changes nothing.
 	_, err = api.ResumeActor(ctx, &ateapi.ResumeActorRequest{Actor: ref})
-	if status.Code(err) == codes.ResourceExhausted {
-		return fmt.Errorf("substrate: resume actor of run %s: %w: %w", spec.RunID, v2.ErrNoWorker, err)
-	}
 	if err != nil {
-		return fmt.Errorf("substrate: resume actor of run %s: %w", spec.RunID, err)
+		return fmt.Errorf("substrate: resume actor of run %s: %w", spec.RunID, r.resumeError(ctx, spec.RunID, err))
 	}
 	return nil
+}
+
+// resumeError adds the final cause of a failed resume. The API refuses each
+// resume of a crashed actor, so the state of the actor decides and not the
+// error. A failed read of the state leaves the error as it is.
+func (r *Runtime) resumeError(ctx context.Context, runID string, err error) error {
+	if st, getErr := r.Get(ctx, runID); getErr == nil && st.Phase == v2.PhaseCrashed {
+		return fmt.Errorf("%w: %w", &v2.CrashError{Message: st.Message}, err)
+	}
+	if status.Code(err) == codes.ResourceExhausted {
+		return fmt.Errorf("%w: %w", v2.ErrNoWorker, err)
+	}
+	return err
 }
 
 // checkTemplate compares the stored template with the wanted one. The adapter

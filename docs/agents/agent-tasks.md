@@ -43,7 +43,7 @@ The object name is a DNS label of at most 40 characters.
 |---|---|
 | `spec.tenantRef.name` | Required. The pipelines Tenant that the task works for. It cannot change. |
 | `spec.enabled` | Default `true`. `false` starts no new run. |
-| `spec.image` | Required. It names a digest (`@sha256:`). |
+| `spec.image` | Required. It names a digest (`@sha256:`). A task has no pull secret, so a private image needs its pull credential on the worker node. |
 | `spec.command` | Required. From 1 to 62 items. |
 | `spec.env` | At most 24 literal variables. The prefix `VARROA_` is reserved. Do not put a credential here. |
 | `spec.goal` | At most 16 KiB. |
@@ -269,7 +269,7 @@ end. When the agent runner restarts, a replica continues the run in less than on
 
 | `errorCode` | Cause |
 |---|---|
-| `start_failed` | The sandbox did not start in 10 minutes, or the start has an error that a new try cannot repair. The message gives the error. |
+| `start_failed` | The sandbox did not start in 10 minutes, or the start has an error that a new try cannot repair. An example is an image that the worker cannot pull. The message gives the error. |
 | `exit_nonzero` | The command ended with another exit code. `exitCode` holds it. |
 | `deadline` | The run reached `spec.limits.timeout`. The time counts from the start check, so it includes the start of the sandbox. |
 | `sandbox_lost` | The sandbox sends no reports. |

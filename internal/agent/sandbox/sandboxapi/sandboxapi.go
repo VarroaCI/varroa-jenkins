@@ -20,6 +20,8 @@ const (
 // The error codes of a reply. A requester can send the same request again
 // after CodeUnavailable. Each other code is final for the run.
 const (
+	// CodeCrashed means that the sandbox crashed at its start.
+	CodeCrashed              = "crashed"
 	CodeInvalid              = "invalid"
 	CodeNoReadOnlyCredential = "no_read_only_credential"
 	CodeNoWorker             = "no_worker"

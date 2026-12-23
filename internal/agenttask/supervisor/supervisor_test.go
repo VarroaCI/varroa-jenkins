@@ -444,6 +444,23 @@ func TestStartErrors(t *testing.T) {
 	}
 }
 
+// TestStartOfACrashedSandbox checks that the first answer ends the run with the
+// cause, and that a later tick sends no second start and no second stop.
+func TestStartOfACrashedSandbox(t *testing.T) {
+	f := newFixture(t)
+	f.relay.start = func(int) (sandboxapi.StartReply, error) {
+		return sandboxapi.StartReply{Code: sandboxapi.CodeCrashed, Error: "the sandbox crashed at its start: UNAUTHORIZED"}, nil
+	}
+	for range 2 {
+		f.tick()
+		f.wantEnd(agent.StateFailed, agent.CodeStartFailed, "the sandbox crashed at its start: UNAUTHORIZED")
+		f.advance(tickEvery)
+	}
+	if len(f.relay.starts) != 1 {
+		t.Errorf("starts = %d, want 1", len(f.relay.starts))
+	}
+}
+
 // TestStartErrorWithoutTheLease covers a replica that lost its lease during the
 // start. Another replica can own a live sandbox, so no stop is sent.
 func TestStartErrorWithoutTheLease(t *testing.T) {

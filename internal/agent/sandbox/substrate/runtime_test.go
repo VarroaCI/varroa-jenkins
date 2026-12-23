@@ -353,6 +353,45 @@ func TestStopKeepsTheTemplateOfALeftoverActor(t *testing.T) {
 	}
 }
 
+// TestStartOfACrashedActorIsFinal checks that the state of the actor decides
+// whether a failed resume is final, and not the error of the resume.
+func TestStartOfACrashedActorIsFinal(t *testing.T) {
+	t.Parallel()
+
+	crashed := &ateapi.ActorStatus{State: ateapi.ActorState_ACTOR_STATE_CRASHED, Crash: &ateapi.ActorCrash{Message: "pull refused"}}
+	for name, tc := range map[string]struct {
+		status *ateapi.ActorStatus
+		resume error
+		get    error
+		final  bool
+	}{
+		"crash in this resume":     {status: crashed, resume: status.Error(codes.Internal, "workflow failed"), final: true},
+		"crash in an earlier one":  {status: crashed, final: true},
+		"crash with no free space": {status: crashed, resume: status.Error(codes.ResourceExhausted, "too many requests"), final: true},
+		"suspended actor":          {status: &ateapi.ActorStatus{State: ateapi.ActorState_ACTOR_STATE_SUSPENDED}, resume: status.Error(codes.Internal, "actor crashed")},
+		"failed read":              {status: crashed, get: status.Error(codes.Unavailable, "down")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake, c := startFake(t)
+			rt := New(c, testConfig())
+			fake.fail["ResumeActor"] = status.Error(codes.Unavailable, "down")
+			if err := rt.Start(context.Background(), testSpec()); err == nil {
+				t.Fatal("the first start passed")
+			}
+			fake.actors[testRunID].Status = tc.status
+			fake.fail["ResumeActor"], fake.fail["GetActor"] = tc.resume, tc.get
+			err := rt.Start(context.Background(), testSpec())
+			var crash *v2.CrashError
+			if err == nil || errors.As(err, &crash) != tc.final || errors.Is(err, v2.ErrNoWorker) {
+				t.Fatalf("Start = %v, want a crash = %t", err, tc.final)
+			}
+			if tc.final && crash.Message != "pull refused" {
+				t.Errorf("message = %q", crash.Message)
+			}
+		})
+	}
+}
+
 // TestGetMapsTheActorState checks the phase of each actor state.
 func TestGetMapsTheActorState(t *testing.T) {
 	t.Parallel()

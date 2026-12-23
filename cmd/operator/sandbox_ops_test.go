@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -255,18 +256,21 @@ func TestSandboxStartRefusals(t *testing.T) {
 		// resolves is the number of forge reads before the refusal.
 		resolves int
 	}{
-		"no run id":        {func(_ *sandboxFixture, r *sandboxapi.StartRequest) { r.RunID = "" }, "invalid", "run id", 0},
-		"no deadline":      {func(_ *sandboxFixture, r *sandboxapi.StartRequest) { r.Deadline = time.Time{} }, "invalid", "deadline", 0},
-		"replaced Tenant":  {func(_ *sandboxFixture, r *sandboxapi.StartRequest) { r.TenantUID = "uid-0" }, "invalid", "the Tenant of the run changed", 0},
-		"failed read":      {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) { fx.store.FailAlways("get", gvr, down) }, "unavailable", "down", 0},
-		"refused reach":    {func(_ *sandboxFixture, r *sandboxapi.StartRequest) { r.Reach[0].Host = "db.data.svc" }, "invalid", "reach[0]", 0},
-		"tenant secret":    {func(_ *sandboxFixture, r *sandboxapi.StartRequest) { r.Reach[0].SecretName = "forge-read" }, "invalid", "reach[0] (api.example.com)", 0},
-		"failed list":      {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) { fx.secrets.err = down }, "unavailable", "down", 0},
-		"template read":    {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) { fx.runtime.baseErr = down }, "unavailable", "down", 0},
-		"push credential":  {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) { fx.forge.err = forgeops.ErrNoReadOnlyCredential }, "no_read_only_credential", "the tenant has no working read-only credential for git.example.com", 1},
-		"unknown ref":      {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) { fx.forge.err = forgeops.ErrInvalidBase }, "invalid", "no commit", 1},
-		"forge down":       {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) { fx.forge.err = down }, "unavailable", "down", 1},
-		"no worker":        {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) { fx.runtime.startErr = v2.ErrNoWorker }, "no_worker", "no worker of the pool can take the sandbox", 1},
+		"no run id":       {func(_ *sandboxFixture, r *sandboxapi.StartRequest) { r.RunID = "" }, "invalid", "run id", 0},
+		"no deadline":     {func(_ *sandboxFixture, r *sandboxapi.StartRequest) { r.Deadline = time.Time{} }, "invalid", "deadline", 0},
+		"replaced Tenant": {func(_ *sandboxFixture, r *sandboxapi.StartRequest) { r.TenantUID = "uid-0" }, "invalid", "the Tenant of the run changed", 0},
+		"failed read":     {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) { fx.store.FailAlways("get", gvr, down) }, "unavailable", "down", 0},
+		"refused reach":   {func(_ *sandboxFixture, r *sandboxapi.StartRequest) { r.Reach[0].Host = "db.data.svc" }, "invalid", "reach[0]", 0},
+		"tenant secret":   {func(_ *sandboxFixture, r *sandboxapi.StartRequest) { r.Reach[0].SecretName = "forge-read" }, "invalid", "reach[0] (api.example.com)", 0},
+		"failed list":     {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) { fx.secrets.err = down }, "unavailable", "down", 0},
+		"template read":   {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) { fx.runtime.baseErr = down }, "unavailable", "down", 0},
+		"push credential": {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) { fx.forge.err = forgeops.ErrNoReadOnlyCredential }, "no_read_only_credential", "the tenant has no working read-only credential for git.example.com", 1},
+		"unknown ref":     {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) { fx.forge.err = forgeops.ErrInvalidBase }, "invalid", "no commit", 1},
+		"forge down":      {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) { fx.forge.err = down }, "unavailable", "down", 1},
+		"no worker":       {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) { fx.runtime.startErr = v2.ErrNoWorker }, "no_worker", "no worker of the pool can take the sandbox", 1},
+		"crashed sandbox": {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) {
+			fx.runtime.startErr = fmt.Errorf("start: %w", &v2.CrashError{Message: "resume failed:\nUNAUTHORIZED"})
+		}, "crashed", "the sandbox crashed at its start: resume failed: UNAUTHORIZED", 1},
 		"no runtime":       {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) { fx.runtime.startErr = v2.ErrUnsupported }, "unsupported", "", 1},
 		"control plane":    {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) { fx.runtime.startErr = down }, "unavailable", "down", 1},
 		"credential value": {func(_ *sandboxFixture, r *sandboxapi.StartRequest) { r.Env = map[string]string{"KEY": "sk" + "-abc"} }, "invalid", "KEY", 1},
@@ -282,6 +286,59 @@ func TestSandboxStartRefusals(t *testing.T) {
 				t.Errorf("%d sandboxes, %d stops, %d resolves; want 0, 0, %d", runs, stops, fx.forge.count(), tc.resolves)
 			}
 		})
+	}
+}
+
+// TestCrashCause checks that the text is one line that holds no credential and
+// keeps the answer of the registry.
+func TestCrashCause(t *testing.T) {
+	t.Parallel()
+
+	image := "registry.example.com/apps/review@sha256:" + strings.Repeat("0a", 32)
+	pull := `resume failed: atelet Restore: while creating "main" OCI bundle: in imageCache.EnsureImage(` + image + `): while fetching image: `
+	for name, tc := range map[string]struct{ in, want string }{
+		"empty":      {"", "the runtime gives no cause"},
+		"characters": {"a\x00\x1b[31m\r\n\tb\u202ec\xff", "a [31m b c"},
+		"URL query":  {`Get "https://cdn.example.com/blob?X-Sig=abc&e=1": EOF`, `Get "https://cdn.example.com/blob": EOF`},
+		"URL user":   {"GET https://user:word@registry.example.com/v2/a@sha256:1: no", "GET https://registry.example.com/v2/a@sha256:1: no"},
+		"bearer":     {"sent bearer abc.def-1 to the host", "sent bearer [removed] to the host"},
+		"basic":      {"sent Basic dTpw== to the host", "sent Basic [removed] to the host"},
+		"header":     {"GET /v2/\r\nAuthorization: Custom abc def\r\nAccept: all", "GET /v2/ Authorization: [removed] Accept: all"},
+		"JSON header": {
+			`{"Authorization":"Custom abc def","a":1}`, `{"Authorization":"[removed]","a":1}`,
+		},
+		"pair":           {"refresh_token=abc&scope=pull API-Key='a b' ok", "refresh_token=[removed]&scope=pull API-Key=[removed] ok"},
+		"bearer in pair": {"token=Bearer abc ok", "token=[removed] [removed] ok"},
+		"JSON pair":      {`{"password": "a\"b c","user":"d"}`, `{"password": [removed],"user":"d"}`},
+		"escaped JSON":   {`body "{\"client_secret\":\"abc\",\"a\":1}"`, `body "{\"client_secret\":[removed],\"a\":1}"`},
+		"cause of a key": {"fetch the token: UNAUTHORIZED: authentication required", "fetch the token: UNAUTHORIZED: authentication required"},
+		"image pull": {
+			pull + "GET https://registry.example.com/token?scope=repository%3Aa%3Apull&service=registry.example.com: UNAUTHORIZED: authentication required",
+			pull + "GET https://registry.example.com/token UNAUTHORIZED: authentication required",
+		},
+	} {
+		if got := crashCause(tc.in); got != tc.want {
+			t.Errorf("%s: crashCause(%q) = %q, want %q", name, tc.in, got, tc.want)
+		}
+	}
+}
+
+// TestCrashCauseIsCut checks the size of a long text, and that a credential at
+// each position around the two cut points leaves no part.
+func TestCrashCauseIsCut(t *testing.T) {
+	t.Parallel()
+
+	const end = ": UNAUTHORIZED: authentication required"
+	got := crashCause("atelet Restore: " + strings.Repeat("é", 5000) + end)
+	if len(got) > 500 || !utf8.ValidString(got) || !strings.HasPrefix(got, "atelet Restore: ") || !strings.HasSuffix(got, end) {
+		t.Errorf("crashCause of 10000 bytes = %d bytes, %q", len(got), got)
+	}
+	credential := strings.Repeat("9", 60)
+	for at := range 900 {
+		got := crashCause(strings.Repeat("a ", at/2) + " Bearer " + credential + strings.Repeat(" b", 450-at/2) + end)
+		if len(got) > 500 || strings.Contains(got, "9") || !strings.HasSuffix(got, end) {
+			t.Fatalf("a credential at %d: crashCause = %d bytes, %q", at, len(got), got)
+		}
 	}
 }
 

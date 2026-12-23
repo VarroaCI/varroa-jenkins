@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/agent/sandbox/sandboxapi"
@@ -46,6 +48,12 @@ const (
 	// one verb. A stop holds a slot while it waits for a start, and the
 	// requester sends it again, so the limit is higher than forgeConcurrency.
 	sandboxConcurrency = 64
+
+	// crashMax bounds the cause of a crash in bytes. A longer text keeps its first
+	// crashHead bytes and its end, because a wrapped error has its cause last.
+	crashMax  = 500
+	crashHead = 150
+	crashJoin = " … "
 
 	// substrateMountPath is the projected volume of the chart.
 	substrateMountPath = "/var/run/varroa/substrate"
@@ -94,11 +102,14 @@ func sandboxFail(code, format string, args ...any) error {
 // no code is unavailable, so the requester tries again.
 func sandboxErrorReply(err error) (code, message string) {
 	var f *sandboxFailure
+	var crash *v2.CrashError
 	switch {
 	case err == nil:
 		return "", ""
 	case errors.As(err, &f):
 		return f.code, f.message
+	case errors.As(err, &crash):
+		return sandboxapi.CodeCrashed, "the sandbox crashed at its start: " + crashCause(crash.Message)
 	case errors.Is(err, v2.ErrUnsupported):
 		return sandboxapi.CodeUnsupported, "the install has no sandbox runtime"
 	case errors.Is(err, v2.ErrInvalidSpec):
@@ -108,6 +119,55 @@ func sandboxErrorReply(err error) (code, message string) {
 	default:
 		return sandboxapi.CodeUnavailable, err.Error()
 	}
+}
+
+// crashFilters remove the usual forms of a credential from the text of a worker.
+// They run in this order on the lines of the text. The Bearer filter is before
+// the pairs, because the value of a pair ends at a space.
+var crashFilters = []struct {
+	match *regexp.Regexp
+	with  string
+}{
+	// A registry can redirect a pull to a URL whose query is a signature.
+	{regexp.MustCompile(`(://[^\s?"']*)\?[^\s"']*`), "$1"},
+	{regexp.MustCompile(`(://)[^/\s@]+@`), "$1"},
+	{regexp.MustCompile(`(?i)(authorization(?:\\*")?[ \t]*:[ \t]*(?:\\*")?)[^"\n]+`), "${1}[removed]"},
+	{regexp.MustCompile(`(?i)\b(bearer|basic)[ \t]+[^\s"']+`), "$1 [removed]"},
+	// A key with a colon counts only in quotes. The text "fetch the token: not
+	// found" holds a cause and no value.
+	{regexp.MustCompile(`(?i)(` + crashKey + `[ \t]*=[ \t]*|` + crashKey + `\\*"[ \t]*:[ \t]*)` +
+		`(?:\\+"[^"]*"?|"(?:[^"\\]|\\.)*"?|'[^']*'?|\[[^\]]*\]?|[^\s"&]+)`), "${1}[removed]"},
+}
+
+// crashKey matches the name of a value that is a credential.
+const crashKey = `[\w.-]*(?:token|secret|password|passwd|api[_-]?key|access[_-]?key|signature)[\w.-]*`
+
+// crashCause returns the crash message of a sandbox as one line of at most
+// crashMax bytes for a person. The filters run before the cut, so a cut leaves no
+// part of a credential.
+func crashCause(text string) string {
+	text = strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\r':
+			return '\n'
+		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
+			return ' '
+		}
+		return r
+	}, strings.ToValidUTF8(text, " "))
+	for _, f := range crashFilters {
+		text = f.match.ReplaceAllString(text, f.with)
+	}
+	text = strings.Join(strings.Fields(text), " ")
+	if text == "" {
+		return "the runtime gives no cause"
+	}
+	if len(text) > crashMax {
+		// A cut can split a character.
+		tail := text[len(text)-(crashMax-crashHead-len(crashJoin)):]
+		text = strings.ToValidUTF8(text[:crashHead], "") + crashJoin + strings.ToValidUTF8(tail, "")
+	}
+	return text
 }
 
 // serveSandbox decodes one request and runs work as the shard owner of its
