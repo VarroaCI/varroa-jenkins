@@ -225,15 +225,17 @@ func TestGatewayIntegration_BusBridge(t *testing.T) {
 		t.Fatal("timed out waiting for snapshot on bus")
 	}
 
-	// Verify KV has snapshot.
-	snapshotKV, _ := busConn.EnsureKV(bus.KVSnapshotBucket, 0)
-	snapData, err := snapshotKV.Get(bus.SnapshotKey(bus.DefaultCluster, ns, name))
+	// OnSnapshot publishes to the bus before it writes the KV, so the message
+	// above does not prove the write. Wait for the key.
+	snapshotKV, err := busConn.EnsureKV(bus.KVSnapshotBucket, 0)
 	if err != nil {
-		t.Fatalf("kv get: %v", err)
+		t.Fatalf("ensure snapshot kv: %v", err)
 	}
-	if snapData == nil {
-		t.Fatal("expected snapshot in KV after state snapshot")
-	}
+	snapshotKey := bus.SnapshotKey(bus.DefaultCluster, ns, name)
+	waitFor(t, func() bool {
+		data, err := snapshotKV.Get(snapshotKey)
+		return err == nil && data != nil
+	}, 10*time.Second, "expected snapshot in KV after state snapshot")
 
 	// --- Test 3: Operator desired-state request forwarded to the mite ---
 	opMsg := &mitev1.OperatorMessage{
@@ -266,16 +268,10 @@ func TestGatewayIntegration_BusBridge(t *testing.T) {
 	// --- Test 4: Disconnect clears KV ---
 	stream.CloseSend()
 
-	// Wait a moment for cleanup.
-	time.Sleep(100 * time.Millisecond)
-
-	snapData, err = snapshotKV.Get(bus.SnapshotKey(bus.DefaultCluster, ns, name))
-	if err != nil {
-		t.Fatalf("kv get after disconnect: %v", err)
-	}
-	if snapData != nil {
-		t.Fatal("expected snapshot to be deleted after disconnect")
-	}
+	waitFor(t, func() bool {
+		data, err := snapshotKV.Get(snapshotKey)
+		return err == nil && data == nil
+	}, 10*time.Second, "expected snapshot to be deleted after disconnect")
 }
 
 // TestGatewayIntegration_DesiredStateIsRequestOnly proves the desired-state
