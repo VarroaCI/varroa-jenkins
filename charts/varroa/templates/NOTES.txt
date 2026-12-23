@@ -7,8 +7,8 @@
     ALL operator/BFF workload access — Secrets, pods (incl. logs/exec), services,
     configmaps, PVCs, serviceaccounts, deployments, statefulsets, ingresses,
     roles/rolebindings, resourcequotas — is bounded to the release namespace and the
-    listed namespaces. The one exception is the BFF's read-only cluster-wide ingress
-    access (host-collision preflight, hostnames only). A Controller or ComposedBundle
+    listed namespaces. The one exception is the operator's read-only list of the
+    ingresses in all namespaces (ingress host check). A Controller or ComposedBundle
     in any OTHER namespace will fail closed with an RBAC "forbidden" error. List them
     with:  kubectl get controllers,composedbundles -A
     Add any missing namespaces to .Values.managedNamespaces and upgrade.

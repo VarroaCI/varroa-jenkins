@@ -5,8 +5,10 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 
 	v1alpha1 "github.com/varroaci/varroa-jenkins/api/v1alpha1"
@@ -322,5 +324,21 @@ func TestCheckIngressHost_OwnClaimOnUpdate(t *testing.T) {
 				t.Fatalf("message = %q, want %q", got.Message, tc.msg)
 			}
 		})
+	}
+}
+
+// A failed read must not look like a free host, and its Kubernetes error text
+// must not reach the user.
+func TestCheckIngressHost_ReadFailureSaysNotChecked(t *testing.T) {
+	deps := newFakeDeps()
+	deps.hostsErr = apierrors.NewForbidden(schema.GroupResource{Group: "networking.k8s.io", Resource: "ingresses"}, "", nil)
+	got := checkIngressHost(context.Background(), deps, ingressCR("ctrl.example.com"), nil, Options{})
+	want := Check{
+		ID:      "ingress-host",
+		Status:  "warn",
+		Message: "host ctrl.example.com was not checked, because Varroa could not read the ingresses of the cluster",
+	}
+	if got != want {
+		t.Errorf("check = %+v, want %+v", got, want)
 	}
 }
