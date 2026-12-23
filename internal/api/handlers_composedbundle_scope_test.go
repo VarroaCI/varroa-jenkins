@@ -27,6 +27,7 @@ type scopeTestConfigBrood struct {
 	updateCatalogSourceCalled bool
 	deleteCatalogSourceCalled bool
 	syncCatalogSourceCalled   bool
+	syncRequest               bus.CatalogSyncRequest
 
 	// bundles, sources and items are returned by the List* methods.
 	bundles []json.RawMessage
@@ -90,8 +91,9 @@ func (f *scopeTestConfigBrood) DeleteCatalogSource(ctx context.Context, cluster,
 	f.deleteCatalogSourceCalled = true
 	return nil
 }
-func (f *scopeTestConfigBrood) SyncCatalogSource(ctx context.Context, cluster, ns, name string) error {
+func (f *scopeTestConfigBrood) SyncCatalogSource(ctx context.Context, cluster string, req bus.CatalogSyncRequest) error {
 	f.syncCatalogSourceCalled = true
+	f.syncRequest = req
 	return nil
 }
 func (f *scopeTestConfigBrood) ListJenkinsRoles(ctx context.Context, cluster string) ([]json.RawMessage, error) {

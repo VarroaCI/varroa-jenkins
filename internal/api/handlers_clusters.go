@@ -997,7 +997,7 @@ func (s *Server) dispatchCatalogSources(w http.ResponseWriter, r *http.Request, 
 			s.writeJSONError(w, http.StatusForbidden, "forbidden")
 			return
 		}
-		if err := s.deps.ConfigBrood.SyncCatalogSource(r.Context(), cluster, ns, name); err != nil {
+		if err := s.deps.ConfigBrood.SyncCatalogSource(r.Context(), cluster, bus.CatalogSyncRequest{Namespace: ns, Name: name}); err != nil {
 			writeConfigBroodError(w, err, cluster)
 			return
 		}

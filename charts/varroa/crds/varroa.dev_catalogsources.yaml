@@ -119,11 +119,30 @@ spec:
                 type: array
               itemCount:
                 type: integer
+              lastHandledSyncRequest:
+                description: |-
+                  LastHandledSyncRequest is the sync request annotation value that the last
+                  successful sync read.
+                type: string
               lastSyncTime:
                 format: date-time
                 type: string
+              lastSyncTrigger:
+                description: LastSyncTrigger names the cause of the last sync attempt.
+                enum:
+                - webhook
+                - request
+                - spec
+                - poll
+                type: string
               message:
                 type: string
+              observedGeneration:
+                description: |-
+                  ObservedGeneration is the metadata.generation that the last successful
+                  sync read.
+                format: int64
+                type: integer
               observedRevision:
                 type: string
               phase:

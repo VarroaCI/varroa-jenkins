@@ -3666,6 +3666,14 @@ CatalogSourceStatus:
       type: array
       items:
         $ref: '#/TemplateCatalogCondition'
+    lastSyncTrigger:
+      type: string
+      enum: [webhook, request, spec, poll]
+    lastHandledSyncRequest:
+      type: string
+    observedGeneration:
+      type: integer
+      format: int64
 
 CatalogSource:
   type: object

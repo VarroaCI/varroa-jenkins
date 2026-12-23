@@ -16,6 +16,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/api"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
+	"github.com/varroaci/varroa-jenkins/internal/bus"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 	"github.com/varroaci/varroa-jenkins/internal/rbac"
 )
@@ -219,12 +220,14 @@ func TestMCPSyncCatalogSource_ScopedDeveloper(t *testing.T) {
 // call nil-panics loudly.
 type syncRecordingConfigBrood struct {
 	api.ConfigBrood
-	calls []string
-	err   error
+	calls    []string
+	triggers []string
+	err      error
 }
 
-func (s *syncRecordingConfigBrood) SyncCatalogSource(_ context.Context, cluster, ns, name string) error {
-	s.calls = append(s.calls, cluster+"/"+ns+"/"+name)
+func (s *syncRecordingConfigBrood) SyncCatalogSource(_ context.Context, cluster string, req bus.CatalogSyncRequest) error {
+	s.calls = append(s.calls, cluster+"/"+req.Namespace+"/"+req.Name)
+	s.triggers = append(s.triggers, req.Trigger)
 	return s.err
 }
 
@@ -264,6 +267,9 @@ func TestMCPSyncCatalogSource_CallsConfigBrood(t *testing.T) {
 	}
 	if cb.calls[0] != "core/team-a/src1" {
 		t.Errorf("call = %q, want core/team-a/src1", cb.calls[0])
+	}
+	if cb.triggers[0] != "" {
+		t.Errorf("trigger = %q, want empty for a user request", cb.triggers[0])
 	}
 	_ = resp
 }
@@ -355,6 +361,7 @@ func TestSummarizeCatalogSource_ProjectsPopulatedFieldsOnly(t *testing.T) {
 			ObservedRevision: "v1.0.0",
 			ItemCount:        42,
 			Message:          "synced cleanly",
+			LastSyncTrigger:  v1alpha1.CatalogSyncTriggerWebhook,
 			Conditions: []v1alpha1.TemplateCatalogCondition{
 				{Type: "Synced", Status: metav1.ConditionTrue},
 			},
@@ -368,6 +375,9 @@ func TestSummarizeCatalogSource_ProjectsPopulatedFieldsOnly(t *testing.T) {
 	}
 	if got.Phase != "Ready" {
 		t.Errorf("Phase = %q, want Ready (CatalogSyncPhase must be string-cast)", got.Phase)
+	}
+	if got.LastSyncTrigger != "webhook" {
+		t.Errorf("LastSyncTrigger = %q, want webhook (CatalogSyncTrigger must be string-cast)", got.LastSyncTrigger)
 	}
 	b, _ := json.Marshal(got)
 	// The payload the projection exists to drop.

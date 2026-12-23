@@ -14,6 +14,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/api"
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
+	"github.com/varroaci/varroa-jenkins/internal/bus"
 )
 
 // =============================================================================
@@ -351,7 +352,7 @@ func registerCatalogSourceTools(mcpServer *server.MCPServer, deps *api.Dependenc
 			return res, nil
 		}
 		name := strArg(args, "name")
-		if err := deps.ConfigBrood.SyncCatalogSource(ctx, cl.name, ns, name); err != nil {
+		if err := deps.ConfigBrood.SyncCatalogSource(ctx, cl.name, bus.CatalogSyncRequest{Namespace: ns, Name: name}); err != nil {
 			return mcp.NewToolResultError(fmt.Sprintf("failed to sync catalog source%s: %v", cl.onCluster(), err)), nil
 		}
 		emitConfigActivity(ctx, deps, claims, cl, activity.Event{
@@ -421,6 +422,7 @@ type catalogSourceSummary struct {
 	Trusted          bool   `json:"trusted"`
 	LastSyncTime     string `json:"lastSyncTime,omitempty"`
 	ObservedRevision string `json:"observedRevision,omitempty"`
+	LastSyncTrigger  string `json:"lastSyncTrigger,omitempty"`
 }
 
 func summarizeCatalogSource(cs *v1alpha1.CatalogSource) catalogSourceSummary {
@@ -444,6 +446,7 @@ func summarizeCatalogSource(cs *v1alpha1.CatalogSource) catalogSourceSummary {
 		Trusted:          cs.Spec.Trusted,
 		LastSyncTime:     lastSync,
 		ObservedRevision: cs.Status.ObservedRevision,
+		LastSyncTrigger:  string(cs.Status.LastSyncTrigger),
 	}
 }
 
@@ -458,4 +461,5 @@ var catalogSourceListOutputSchema = listOutputSchema("Default summary projection
 	{Name: "trusted", Type: "boolean", Desc: "Whether the source is trusted."},
 	{Name: "lastSyncTime", Type: "string", Desc: "Last successful sync, RFC3339 UTC."},
 	{Name: "observedRevision", Type: "string", Desc: "Revision the last sync actually used."},
+	{Name: "lastSyncTrigger", Type: "string", Desc: "Cause of the last sync attempt: webhook, request, spec, or poll."},
 })

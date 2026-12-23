@@ -1359,7 +1359,7 @@ func TestConfigBrood_SyncWithNoResponderNamesTheOperator(t *testing.T) {
 			return nil, nats.ErrNoResponders
 		},
 	}
-	err := f.SyncCatalogSource(context.Background(), "core", "tenant-a", "src")
+	err := f.SyncCatalogSource(context.Background(), "core", bus.CatalogSyncRequest{Namespace: "tenant-a", Name: "src"})
 	var unreachable *ErrClusterUnreachable
 	if !errors.As(err, &unreachable) || unreachable.Cluster != "core" {
 		t.Fatalf("err = %v, want ErrClusterUnreachable naming core", err)

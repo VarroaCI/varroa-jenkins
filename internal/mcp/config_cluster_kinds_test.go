@@ -133,11 +133,11 @@ func (m *memberConfig) DeleteCatalogSource(ctx context.Context, cluster, ns, nam
 	return memberDelete[v1alpha1.CatalogSource](ctx, store, name, ns)
 }
 
-func (m *memberConfig) SyncCatalogSource(_ context.Context, cluster, ns, name string) error {
+func (m *memberConfig) SyncCatalogSource(_ context.Context, cluster string, req bus.CatalogSyncRequest) error {
 	if m.unreachable {
 		return errMemberDown
 	}
-	m.updates = append(m.updates, "sync catalogsource "+cluster+"/"+ns+"/"+name)
+	m.updates = append(m.updates, "sync catalogsource "+cluster+"/"+req.Namespace+"/"+req.Name)
 	return nil
 }
 

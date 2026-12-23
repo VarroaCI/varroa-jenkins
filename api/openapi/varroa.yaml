@@ -6708,10 +6708,22 @@ components:
           type: array
         itemCount:
           type: integer
+        lastHandledSyncRequest:
+          type: string
         lastSyncTime:
+          type: string
+        lastSyncTrigger:
+          enum:
+          - webhook
+          - request
+          - spec
+          - poll
           type: string
         message:
           type: string
+        observedGeneration:
+          format: int64
+          type: integer
         observedRevision:
           type: string
         phase:

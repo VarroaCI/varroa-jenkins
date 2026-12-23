@@ -31,8 +31,12 @@ const (
 	minSyncIntervalSec = 30
 
 	// syncRequestedAtAnno is the annotation key for requesting an immediate sync.
-	// The value should be an RFC 3339 timestamp.
+	// Any new value is a request.
 	syncRequestedAtAnno = "varroa.dev/sync-requested-at"
+
+	// webhookSyncRequestedAtAnno marks a request of the webhook door. It holds
+	// the same value as syncRequestedAtAnno for such a request.
+	webhookSyncRequestedAtAnno = "varroa.dev/webhook-sync-requested-at"
 
 	// ItemMissingRevision is the observedRevisions value recorded for an
 	// itemRef input whose CatalogItem does not resolve. It is deliberately not
@@ -158,9 +162,11 @@ func (r *CatalogReconciler) Reconcile(ctx context.Context, src *v1alpha1.Catalog
 		}
 	}
 
-	if !r.isSyncDue(src) {
+	cause := syncCause(src, time.Now())
+	if cause == "" {
 		return
 	}
+	src.Status.LastSyncTrigger = cause
 
 	// Three-way dispatch. The reserved name is the only shape carrying neither
 	// repoURL nor ociRef; CEL enforces that pairing but cannot see the
@@ -942,9 +948,18 @@ func (r *CatalogReconciler) patchStatus(ctx context.Context, cb *v1alpha1.Compos
 	}
 }
 
-// isSyncDue checks whether the CatalogSource is due for a sync based on its
-// interval, revision state, and the optional sync-requested-at annotation.
-func (r *CatalogReconciler) isSyncDue(src *v1alpha1.CatalogSource) bool {
+// syncCause returns the reason for a sync now, or "" when no sync is due. The
+// first true rule wins: a webhook request, another request, a changed spec, the poll.
+func syncCause(src *v1alpha1.CatalogSource, now time.Time) v1alpha1.CatalogSyncTrigger {
+	if syncRequestPending(src) {
+		if src.Annotations[webhookSyncRequestedAtAnno] == src.Annotations[syncRequestedAtAnno] {
+			return v1alpha1.CatalogSyncTriggerWebhook
+		}
+		return v1alpha1.CatalogSyncTriggerRequest
+	}
+	if src.Generation != src.Status.ObservedGeneration {
+		return v1alpha1.CatalogSyncTriggerSpec
+	}
 	interval := src.Spec.SyncIntervalSeconds
 	if interval <= 0 {
 		interval = defaultSyncIntervalSec
@@ -952,39 +967,27 @@ func (r *CatalogReconciler) isSyncDue(src *v1alpha1.CatalogSource) bool {
 	if interval < minSyncIntervalSec {
 		interval = minSyncIntervalSec
 	}
-
-	// Never synced.
-	if src.Status.LastSyncTime == nil {
-		return true
+	if src.Status.LastSyncTime == nil || src.Status.ObservedRevision == "" ||
+		now.Sub(src.Status.LastSyncTime.Time) >= time.Duration(interval)*time.Second {
+		return v1alpha1.CatalogSyncTriggerPoll
 	}
-	// No resolved revision yet.
-	if src.Status.ObservedRevision == "" {
-		return true
-	}
-	// Interval elapsed.
-	if time.Since(src.Status.LastSyncTime.Time) >= time.Duration(interval)*time.Second {
-		return true
-	}
-	// Manual sync requested via annotation.
-	return manualSyncRequested(src)
+	return ""
 }
 
-// manualSyncRequested reports whether the sync-requested-at annotation asks for
-// a pass newer than the last completed one.
-//
-// It is also what exempts an operator-requested sync from the update-center
-// skip gate. Someone pressing sync is usually trying to repair drift the
-// digest cannot see, so answering with a no-op would defeat the button.
-func manualSyncRequested(src *v1alpha1.CatalogSource) bool {
-	annoVal := src.Annotations[syncRequestedAtAnno]
-	if annoVal == "" {
-		return false
+// syncRequestPending reports a request that no successful sync has read. It
+// compares the values as text, so any new value is a request.
+func syncRequestPending(src *v1alpha1.CatalogSource) bool {
+	v := src.Annotations[syncRequestedAtAnno]
+	return v != "" && v != src.Status.LastHandledSyncRequest
+}
+
+// recordHandled records what a successful sync read. An empty annotation keeps
+// the old handled value.
+func recordHandled(src *v1alpha1.CatalogSource) {
+	if v := src.Annotations[syncRequestedAtAnno]; v != "" {
+		src.Status.LastHandledSyncRequest = v
 	}
-	if src.Status.LastSyncTime == nil {
-		return true
-	}
-	requestedAt, err := time.Parse(time.RFC3339, annoVal)
-	return err == nil && requestedAt.After(src.Status.LastSyncTime.Time)
+	src.Status.ObservedGeneration = src.Generation
 }
 
 // setError patches the CatalogSource status to CatalogSyncError with the given

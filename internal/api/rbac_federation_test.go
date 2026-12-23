@@ -578,7 +578,7 @@ func (f *fakeConfigBrood) UpdateCatalogSource(context.Context, string, string, s
 func (f *fakeConfigBrood) DeleteCatalogSource(context.Context, string, string, string) error {
 	panic("not implemented")
 }
-func (f *fakeConfigBrood) SyncCatalogSource(context.Context, string, string, string) error {
+func (f *fakeConfigBrood) SyncCatalogSource(context.Context, string, bus.CatalogSyncRequest) error {
 	panic("not implemented")
 }
 func (f *fakeConfigBrood) GetProvisioningDefaults(context.Context, string, string) (json.RawMessage, error) {

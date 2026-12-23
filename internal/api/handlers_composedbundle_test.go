@@ -305,7 +305,7 @@ func (f *fakeConfigBroodForTest) UpdateCatalogSource(ctx context.Context, cluste
 func (f *fakeConfigBroodForTest) DeleteCatalogSource(ctx context.Context, cluster, ns, name string) error {
 	return nil
 }
-func (f *fakeConfigBroodForTest) SyncCatalogSource(ctx context.Context, cluster, ns, name string) error {
+func (f *fakeConfigBroodForTest) SyncCatalogSource(ctx context.Context, cluster string, req bus.CatalogSyncRequest) error {
 	return nil
 }
 func (f *fakeConfigBroodForTest) ListJenkinsRoles(ctx context.Context, cluster string) ([]json.RawMessage, error) {

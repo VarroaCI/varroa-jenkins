@@ -1214,6 +1214,9 @@ func (c *ConfigCRUD) HandleSourceSync(data []byte) []byte {
 	if err := json.Unmarshal(data, &req); err != nil {
 		return c.configReply(bus.CatalogSyncResponse{Error: "invalid request", Code: bus.CodeInvalid})
 	}
+	if req.Trigger != "" && req.Trigger != bus.CatalogSyncTriggerWebhook {
+		return c.configReply(bus.CatalogSyncResponse{Error: "invalid trigger", Code: bus.CodeInvalid})
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -1226,6 +1229,9 @@ func (c *ConfigCRUD) HandleSourceSync(data []byte) []byte {
 				cr.Annotations = make(map[string]string)
 			}
 			cr.Annotations[syncRequestedAtAnno] = stamp
+			if req.Trigger == bus.CatalogSyncTriggerWebhook {
+				cr.Annotations[webhookSyncRequestedAtAnno] = stamp
+			}
 			return true, nil
 		})
 	if err != nil {

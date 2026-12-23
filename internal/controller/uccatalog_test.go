@@ -884,7 +884,10 @@ func TestUCSync_UnchangedInputsSkipDerivation(t *testing.T) {
 		t.Errorf("phase = %q, want Ready", st.Phase)
 	}
 	if st.LastSyncTime == nil {
-		t.Error("a skipped pass must still advance lastSyncTime; isSyncDue keys off it")
+		t.Error("a skipped pass must still advance lastSyncTime; syncCause keys off it")
+	}
+	if st.ObservedGeneration != src.Generation {
+		t.Errorf("observedGeneration = %d, want %d", st.ObservedGeneration, src.Generation)
 	}
 }
 
@@ -1002,6 +1005,46 @@ func TestUCSync_ManualRequestBypassesTheSkipGate(t *testing.T) {
 
 	if got := len(derivedItems(t, tc)); got != 1 {
 		t.Errorf("a requested sync must derive regardless of the digest, got %d items", got)
+	}
+}
+
+// TestUCSync_ChangedSpecBypassesTheSkipGate protects a spec edit. The digest
+// and the repair window both say nothing changed, but the generation moved, so
+// the pass must derive again.
+func TestUCSync_ChangedSpecBypassesTheSkipGate(t *testing.T) {
+	ctx := context.Background()
+	tc := newCatalogTestClient()
+	seedSingleton(tc)
+	uc := newUCTestServer(t)
+	uc.entries = []inventoryEntry{{Name: "a", Version: "1.0", SHA256: "sha256:a", DependenciesKnown: true}}
+	r := newUCReconciler(t, tc, uc.URL)
+	src := reservedSource(testOperatorNS)
+	crdstore.MustSeed(tc.store, src)
+
+	r.Reconcile(ctx, src)
+	items := derivedItems(t, tc)
+	if len(items) != 1 {
+		t.Fatalf("expected 1 derived item, got %d", len(items))
+	}
+	var name string
+	for _, it := range items {
+		name = it.Name
+	}
+	if err := crdstore.Delete[v1alpha1.CatalogItem](ctx, tc.store, name, testOperatorNS); err != nil {
+		t.Fatalf("delete derived item: %v", err)
+	}
+
+	src.Generation++
+	r.Reconcile(ctx, src)
+
+	if got := len(derivedItems(t, tc)); got != 1 {
+		t.Errorf("a changed spec must derive regardless of the digest, got %d items", got)
+	}
+	if src.Status.LastSyncTrigger != v1alpha1.CatalogSyncTriggerSpec {
+		t.Errorf("lastSyncTrigger = %q, want spec", src.Status.LastSyncTrigger)
+	}
+	if src.Status.ObservedGeneration != src.Generation {
+		t.Errorf("observedGeneration = %d, want %d", src.Status.ObservedGeneration, src.Generation)
 	}
 }
 

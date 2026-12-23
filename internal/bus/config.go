@@ -309,10 +309,16 @@ type PinPreflightReport struct {
 	Missing   []MissingPlugin `json:"missing"`
 }
 
+// CatalogSyncTriggerWebhook is the trigger of a sync request of a push event.
+const CatalogSyncTriggerWebhook = "webhook"
+
 // CatalogSyncRequest is the payload for catalog.sourcesync.
 type CatalogSyncRequest struct {
 	Namespace string `json:"namespace"`
 	Name      string `json:"name"`
+	// Trigger is empty for a user request and CatalogSyncTriggerWebhook for a
+	// push event. The operator refuses another value.
+	Trigger string `json:"trigger,omitempty"`
 }
 
 // CatalogSyncResponse is the reply for catalog.sourcesync.
