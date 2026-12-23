@@ -518,6 +518,28 @@ describe("RunLogViewer", () => {
     expect(screen.queryByText("The log is still being written.")).not.toBeInTheDocument();
   });
 
+  it("scrollToLine waits for the row, highlights it, and turns Follow off", () => {
+    const handleRef = createRef<RunLogViewerHandle>();
+    const viewer = (frames: RunLogViewerEvent[], version: number) => (
+      <RunLogViewer
+        ref={handleRef}
+        runId="r1"
+        runTerminal={false}
+        logFinalized={false}
+        frames={frames}
+        version={version}
+      />
+    );
+    const { rerender } = render(viewer([metaFrame, lineEvent(1, "one")], 2));
+    act(() => handleRef.current?.scrollToLine(2));
+    expect(mockScrollToIndex).not.toHaveBeenCalledWith(expect.anything(), { align: "center" });
+
+    rerender(viewer([metaFrame, lineEvent(1, "one"), lineEvent(2, "boom")], 3));
+    expect(mockScrollToIndex).toHaveBeenCalledWith(1, { align: "center" });
+    expect(document.getElementById("L2")?.className).toContain("highlighted");
+    expect(screen.getByRole("button", { name: "Follow" })).toHaveAttribute("aria-pressed", "false");
+  });
+
   it("exposes scrollToStage on its imperative handle, for the graph's node selection", () => {
     const handleRef = createRef<RunLogViewerHandle>();
     const { rerender } = render(

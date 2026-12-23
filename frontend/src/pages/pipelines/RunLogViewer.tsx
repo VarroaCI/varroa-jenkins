@@ -74,6 +74,14 @@ export interface RunLogViewerProps {
 /** The results for which the viewer shows the first-error control. */
 const FIRST_ERROR_RESULTS = new Set(["FAILURE", "UNSTABLE", "ABORTED", "INTERRUPTED"]);
 
+/**
+ * Reports whether a jump to the first error line shows. The viewer's control
+ * and the Digest card's link both read this rule, so they show together.
+ */
+export function showsFirstError(line: number | undefined, runResult: string | undefined): line is number {
+  return !!line && !!runResult && FIRST_ERROR_RESULTS.has(runResult);
+}
+
 /** Commands the build page issues into the viewer: keyboard shortcuts and graph selection. */
 export interface RunLogViewerHandle {
   focusSearch(): void;
@@ -81,6 +89,7 @@ export interface RunLogViewerHandle {
   toggleFollow(): void;
   toggleTimestamps(): void;
   scrollToStage(stageId: string): void;
+  scrollToLine(line: number): void;
 }
 
 const NO_STAGES: readonly RunStage[] = [];
@@ -90,8 +99,9 @@ function lineWord(count: number): string {
   return count === 1 ? "line" : "lines";
 }
 
-function permalinkLine(): number | null {
-  const m = /^#L(\d+)$/.exec(window.location.hash);
+/** Answers the line a `#L<n>` fragment names, and null for any other fragment. */
+export function permalinkLine(hash: string): number | null {
+  const m = /^#L(\d+)$/.exec(hash);
   return m ? Number(m[1]) : null;
 }
 
@@ -146,7 +156,9 @@ export function RunLogViewer({
   const [showTimestamps, setShowTimestamps] = useState(false);
   const [search, setSearch] = useState("");
   const [highlightedLine, setHighlightedLine] = useState<number | null>(null);
-  const [pendingLine, setPendingLine] = useState<number | null>(() => permalinkLine());
+  const [pendingLine, setPendingLine] = useState<number | null>(() =>
+    permalinkLine(window.location.hash),
+  );
   // A stage selection waits until a header of that stage, or of one of its
   // descendants, exists. A cold #stage-<id> load starts the wait here.
   const [pendingStage, setPendingStage] = useState<string | null>(() => stageFragment());
@@ -358,8 +370,9 @@ export function RunLogViewer({
         setPendingLine(null);
         setPendingStage(stageId);
       },
+      scrollToLine: jumpToLine,
     }),
-    [logDone],
+    [logDone, jumpToLine],
   );
   // The stage selection's own expansion runs in the pending-stage effect,
   // which waits for the header of the stage to exist.
@@ -391,7 +404,7 @@ export function RunLogViewer({
             }}
           />
         </div>
-        {!!firstErrorLine && !!runResult && FIRST_ERROR_RESULTS.has(runResult) && (
+        {showsFirstError(firstErrorLine, runResult) && (
           <button type="button" className={styles.errorJump} onClick={() => jumpToLine(firstErrorLine)}>
             First error · line {firstErrorLine}
           </button>
