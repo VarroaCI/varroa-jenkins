@@ -19,10 +19,10 @@ access.
 
 ## Credentials and origins
 
-`/api/v1/mcp` accepts an API key, a Tenant agent token, and an OAuth access
-token. It reads them from the `Authorization` header only. It refuses the
-session cookie, a session token, and a schedule token, and it answers 401 for
-each of them.
+`/api/v1/mcp` accepts an API key, a Tenant agent token, the token of a running
+agent task, and an OAuth access token. It reads them from the `Authorization`
+header only. It refuses the session cookie, a session token, and a schedule
+token, and it answers 401 for each of them.
 
 A request with an `Origin` header must name the dashboard origin or an entry of
 `auth.mcp.oauth.allowedOrigins`. Any other origin gets 403.

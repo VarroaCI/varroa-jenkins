@@ -19,7 +19,7 @@ import (
 func TestRevealCallers(t *testing.T) {
 	want := map[string][]string{
 		"Reveal":        {"internal/controller/forgeops/readonly.go", "internal/forge/http.go"},
-		"ReadOnlyToken": nil,
+		"ReadOnlyToken": {"internal/controller/agenttasks/tokenendpoint/handler.go"},
 	}
 	got := map[string][]string{}
 	root := filepath.Join("..", "..")

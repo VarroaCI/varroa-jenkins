@@ -886,44 +886,7 @@ func TestListFleetLocksDeniesAnUnreadableTenant(t *testing.T) {
 // alike. The run is a failed one, so the digest it compares is a full
 // one: the stage, its error, the attributed log tail, and the counts.
 func TestGetRunParityWithHTTPRunDetail(t *testing.T) {
-	started := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	summary := "shipping a hotfix"
-	result := "FAILURE"
-	stageError := "deploy refused"
-	failed, skipped, total := int32(2), int32(1), int32(11)
-
-	reader := newFakePipelineReader()
-	reader.runs["run-a"] = recordstore.Run{
-		RunID: "run-a", Tenant: "team-a", JobPath: "team-a/build", Status: "COMPLETED",
-		Result: &result, StartedAt: &started, Summary: &summary,
-		TestsFailed: &failed, TestsSkipped: &skipped, TestsTotal: &total,
-	}
-	reader.stages["run-a"] = []recordstore.Stage{
-		{RunID: "run-a", StageID: "s1", Name: "Build", Status: "SUCCESS"},
-		{RunID: "run-a", StageID: "s2", Name: "Deploy", Status: "FAILURE", Error: &stageError},
-	}
-
-	ctx := context.Background()
-	store, err := blob.Open(ctx, "file://"+t.TempDir(), nil)
-	if err != nil {
-		t.Fatalf("open blob store: %v", err)
-	}
-	opts := blob.ObjectOptions{ObjectClass: "log", ContentType: "text/plain; charset=utf-8", CreatedAt: time.Now()}
-	if err := store.Put(ctx, blob.LogKey("run-a"), strings.NewReader("prepare\ndeploy refused\n"), opts); err != nil {
-		t.Fatalf("put console: %v", err)
-	}
-	index := `{"seq":0,"stageId":"s1","offset":0,"len":8}` + "\n" +
-		`{"seq":1,"stageId":"s2","offset":8,"len":15,"final":true}` + "\n"
-	if err := store.Put(ctx, blob.LogIndexKey("run-a"), strings.NewReader(index), opts); err != nil {
-		t.Fatalf("put index: %v", err)
-	}
-
-	deps := &api.Dependencies{
-		Authorizer:     pipelinesTestAuthorizer("read"),
-		RecordStore:    reader,
-		BlobStore:      store,
-		TenantResolver: &fakePipelineTenantResolver{refs: []api.TenantRef{{Tenant: "team-a", TenantName: "team-a", Folder: "team-a"}}},
-	}
+	deps := failedRunDeps(t)
 
 	// The HTTP surface: the router wires GET /runs/{run} to the same read.
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/runs/run-a", nil)
@@ -969,6 +932,50 @@ func TestGetRunParityWithHTTPRunDetail(t *testing.T) {
 		if _, ok := digest[key]; !ok {
 			t.Errorf("the digest carries no %s: %#v", key, digest)
 		}
+	}
+}
+
+// failedRunDeps returns the dependencies with the failed run run-a, whose digest
+// holds the stage, its error, and a log tail.
+func failedRunDeps(t *testing.T) *api.Dependencies {
+	t.Helper()
+	started := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	summary := "shipping a hotfix"
+	result := "FAILURE"
+	stageError := "deploy refused"
+	failed, skipped, total := int32(2), int32(1), int32(11)
+
+	reader := newFakePipelineReader()
+	reader.runs["run-a"] = recordstore.Run{
+		RunID: "run-a", Tenant: "team-a", JobPath: "team-a/build", Status: "COMPLETED",
+		Result: &result, StartedAt: &started, Summary: &summary,
+		TestsFailed: &failed, TestsSkipped: &skipped, TestsTotal: &total,
+	}
+	reader.stages["run-a"] = []recordstore.Stage{
+		{RunID: "run-a", StageID: "s1", Name: "Build", Status: "SUCCESS"},
+		{RunID: "run-a", StageID: "s2", Name: "Deploy", Status: "FAILURE", Error: &stageError},
+	}
+
+	ctx := context.Background()
+	store, err := blob.Open(ctx, "file://"+t.TempDir(), nil)
+	if err != nil {
+		t.Fatalf("open blob store: %v", err)
+	}
+	opts := blob.ObjectOptions{ObjectClass: "log", ContentType: "text/plain; charset=utf-8", CreatedAt: time.Now()}
+	if err := store.Put(ctx, blob.LogKey("run-a"), strings.NewReader("prepare\ndeploy refused\n"), opts); err != nil {
+		t.Fatalf("put console: %v", err)
+	}
+	index := `{"seq":0,"stageId":"s1","offset":0,"len":8}` + "\n" +
+		`{"seq":1,"stageId":"s2","offset":8,"len":15,"final":true}` + "\n"
+	if err := store.Put(ctx, blob.LogIndexKey("run-a"), strings.NewReader(index), opts); err != nil {
+		t.Fatalf("put index: %v", err)
+	}
+
+	return &api.Dependencies{
+		Authorizer:     pipelinesTestAuthorizer("read"),
+		RecordStore:    reader,
+		BlobStore:      store,
+		TenantResolver: &fakePipelineTenantResolver{refs: []api.TenantRef{{Tenant: "team-a", TenantName: "team-a", Folder: "team-a"}}},
 	}
 }
 

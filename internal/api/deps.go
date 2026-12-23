@@ -8,6 +8,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/agent"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/snapshot"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/startreq"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/validate"
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
@@ -173,6 +175,10 @@ type Dependencies struct {
 	// AgentTaskStart publishes a start request on the start stream. The run route
 	// and the webhook door answer 503 when it is nil.
 	AgentTaskStart func(ctx context.Context, r startreq.StartRequest) error
+	// TaskRun reads the session row and the snapshot of an agent task run. The
+	// task gate of the MCP server refuses each call of a task session when it is
+	// nil or fails.
+	TaskRun func(ctx context.Context, sessionID string) (agent.Session, snapshot.Snapshot, error)
 	// AgentTaskOptions holds the limits and the host rules of a task spec, from
 	// validate.OptionsFromEnv. The zero value refuses each explicit limit.
 	AgentTaskOptions validate.Options

@@ -53,7 +53,7 @@ func (Value) MarshalJSON() ([]byte, error) { return []byte(`"` + Redacted + `"`)
 func (Value) MarshalText() ([]byte, error) { return []byte(Redacted), nil }
 
 // SetHeader sets the Authorization header to the bearer token. It is the
-// only way the value leaves the package.
+// only way out of a Value.
 func (v Value) SetHeader(h http.Header) { h.Set("Authorization", "Bearer "+v.v) }
 
 // ExpiresAt returns the expiry time of the token.
@@ -94,35 +94,46 @@ type Claims struct {
 // Mint returns a token for one session of one agent. The token expires
 // after accept.TokenLifetime.
 func Mint(key []byte, principal string, uid types.UID, sid uuid.UUID, now time.Time) (Value, error) {
-	if len(key) < minKeyBytes {
-		return Value{}, errors.New("tenant agent key is too short")
-	}
-	jti := make([]byte, 16)
-	if _, err := rand.Read(jti); err != nil {
-		return Value{}, err
-	}
-	h, err := json.Marshal(header{Alg: "HS256", Typ: "JWT", Kid: accept.TokenKeyID})
+	raw, exp, err := MintWith(key, accept.TokenKeyID, accept.TokenAudience, accept.TokenIssuer, principal, uid, sid, now, accept.TokenLifetime)
 	if err != nil {
 		return Value{}, err
 	}
+	return Value{v: raw, exp: exp}, nil
+}
+
+// MintWith returns a signed token with the claims of a Tenant agent token for
+// another key id, audience, issuer, and life. The result is the raw value: the
+// caller must not log it, format it, or put it in an error.
+func MintWith(key []byte, kid, aud, iss, principal string, uid types.UID, sid uuid.UUID, now time.Time, life time.Duration) (string, time.Time, error) {
+	if len(key) < minKeyBytes {
+		return "", time.Time{}, errors.New("tenant agent key is too short")
+	}
+	jti := make([]byte, 16)
+	if _, err := rand.Read(jti); err != nil {
+		return "", time.Time{}, err
+	}
+	h, err := json.Marshal(header{Alg: "HS256", Typ: "JWT", Kid: kid})
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	exp := now.Add(life)
 	p, err := json.Marshal(Claims{
-		Aud: accept.TokenAudience,
-		Iss: accept.TokenIssuer,
+		Aud: aud,
+		Iss: iss,
 		Sub: principal,
 		UID: string(uid),
 		Iat: now.Unix(),
-		Exp: now.Add(accept.TokenLifetime).Unix(),
+		Exp: exp.Unix(),
 		SID: sid.String(),
 		JTI: hex.EncodeToString(jti),
 	})
 	if err != nil {
-		return Value{}, err
+		return "", time.Time{}, err
 	}
 	signing := enc(h) + "." + enc(p)
 	mac := hmac.New(sha256.New, key)
 	mac.Write([]byte(signing))
-	token := signing + "." + enc(mac.Sum(nil))
-	return Value{v: token, exp: now.Add(accept.TokenLifetime)}, nil
+	return signing + "." + enc(mac.Sum(nil)), exp, nil
 }
 
 // enc encodes bytes as unpadded base64url, the JWT segment form.

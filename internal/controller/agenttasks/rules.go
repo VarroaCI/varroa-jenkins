@@ -7,6 +7,7 @@ import (
 
 	"github.com/varroaci/varroa-jenkins/internal/agent/sandbox/sandboxapi"
 	v2 "github.com/varroaci/varroa-jenkins/internal/agent/sandbox/v2"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/tokenapi"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/validate"
 	"github.com/varroaci/varroa-jenkins/internal/forgeurl"
 )
@@ -18,11 +19,6 @@ const (
 	defaultRulePort = 443
 
 	headerAuthorization = "Authorization"
-
-	// The audiences that the token endpoint answers.
-	audienceVarroa    = "varroa"
-	audienceWorkspace = "workspace"
-	audienceReach     = "reach/%d"
 )
 
 // RuleOptions holds the settings of the install that the rules need.
@@ -49,7 +45,7 @@ func BuildRules(req sandboxapi.StartRequest, o RuleOptions) ([]v2.Rule, error) {
 	}
 	rules := []v2.Rule{{
 		Host: o.DashboardHost, Port: defaultRulePort, Scheme: schemeHTTPS,
-		Inject: &v2.Injection{Audience: audienceVarroa, Header: headerAuthorization, Prefix: "Bearer "},
+		Inject: &v2.Injection{Audience: tokenapi.AudienceVarroa, Header: headerAuthorization, Prefix: "Bearer "},
 	}}
 	workspaceHost := ""
 	if req.Workspace != nil {
@@ -62,7 +58,7 @@ func BuildRules(req sandboxapi.StartRequest, o RuleOptions) ([]v2.Rule, error) {
 		}
 		rules = append(rules, v2.Rule{
 			Host: workspaceHost, Port: defaultRulePort, Scheme: schemeHTTPS,
-			Inject: &v2.Injection{Audience: audienceWorkspace, Header: headerAuthorization, Prefix: "Basic "},
+			Inject: &v2.Injection{Audience: tokenapi.AudienceWorkspace, Header: headerAuthorization, Prefix: "Basic "},
 		})
 	}
 	for i, r := range req.Reach {
@@ -119,6 +115,6 @@ func reachRule(i int, r sandboxapi.Reach, fork bool, o RuleOptions) (v2.Rule, er
 	if r.Header == "" {
 		return v2.Rule{}, errors.New("the entry has a credential and no header")
 	}
-	rule.Inject = &v2.Injection{Audience: fmt.Sprintf(audienceReach, i), Header: r.Header, Prefix: r.Prefix}
+	rule.Inject = &v2.Injection{Audience: tokenapi.AudienceReach(i), Header: r.Header, Prefix: r.Prefix}
 	return rule, nil
 }

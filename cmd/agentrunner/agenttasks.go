@@ -23,6 +23,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/startreq"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/starts"
 	taskstatus "github.com/varroaci/varroa-jenkins/internal/agenttask/status"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/tokenreply"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/validate"
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/bus"
@@ -39,11 +40,14 @@ type agentTasks struct {
 	// platform starts the tasks of an activity row.
 	platform *triggers.TaskStarter
 	creator  *starts.Creator
+	// tokens answers the token requests of the operator on each replica.
+	tokens *tokenreply.Responder
 }
 
-// startAgentTasks starts the task cache and builds the start check. It starts
+// startAgentTasks starts the task cache and builds the start check and the token
+// responder. key signs the session token of a run. The function starts
 // nothing when the feature signal is off.
-func startAgentTasks(ctx context.Context, dyn dynamic.Interface, pg *agentstore.Postgres, conn *bus.Conn, tenants *tenantstore.Store, ready *sandboxrelay.Ready, cluster string, logger *slog.Logger) (agentTasks, error) {
+func startAgentTasks(ctx context.Context, dyn dynamic.Interface, pg *agentstore.Postgres, conn *bus.Conn, tenants *tenantstore.Store, ready *sandboxrelay.Ready, key []byte, cluster string, logger *slog.Logger) (agentTasks, error) {
 	if os.Getenv("VARROA_AGENT_TASKS") != "1" {
 		return agentTasks{}, nil
 	}
@@ -92,6 +96,7 @@ func startAgentTasks(ctx context.Context, dyn dynamic.Interface, pg *agentstore.
 		elected:  []func(context.Context){ticker.Run, fires.Run},
 		platform: &triggers.TaskStarter{Cache: tasks, Creator: creator, RunID: tenants.RunID},
 		creator:  creator,
+		tokens:   &tokenreply.Responder{Sessions: pg, Cache: tasks, Key: key, Now: time.Now, Logger: logger},
 	}, nil
 }
 

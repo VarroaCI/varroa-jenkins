@@ -31,7 +31,7 @@ func TestCallIsProtobufWithTheMiteCodec(t *testing.T) {
 		t.Fatalf("status = %v, want SERVING", resp.GetStatus())
 	}
 
-	plain, err := grpc.NewClient(cfg.APIAddr, grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig(cfg.ServerName, cfg.RootsPath))))
+	plain, err := grpc.NewClient(cfg.APIAddr, grpc.WithTransportCredentials(credentials.NewTLS(TLSConfig(cfg.ServerName, cfg.RootsPath))))
 	if err != nil {
 		t.Fatal(err)
 	}

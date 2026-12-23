@@ -4,8 +4,8 @@
 # =============================================================================
 # Verifies the guard, the feature signal on the three Deployments, the
 # agenttasks rules of the three ClusterRoles in both namespace modes, the
-# NATS grants of the start stream and of the sandbox verbs, and the operator's
-# path to Agent Substrate.
+# NATS grants of the start stream, of the sandbox verbs, and of the token
+# subject, the operator's path to Agent Substrate, and its token endpoint.
 # =============================================================================
 set -euo pipefail
 
@@ -206,6 +206,51 @@ natsUsers() {
 equals "only the agent runner publishes the sandbox verbs" "$(natsUsers "${ENABLED[@]}")" \
   "$(printf 'agentrunner operator.*.sandbox.%s\n' status start get stop)"
 equals "no sandbox grant with the feature off" "$(natsUsers "${RUNNER[@]}")" ""
+
+echo ""
+echo "=== token endpoint ==="
+# tokenUsers prints the users and the lists that hold the token subject.
+tokenUsers() {
+  helm template "$ROOT" "${COMMON[@]}" "$@" -s templates/nats-auth-config.yaml |
+    awk -F'"' '/^ *user: "/ { user=$2 } /publish: \[/ { list="publish" } /subscribe: \[/ { list="subscribe" } /"agenttasks\.token"/ { print user, list }'
+}
+equals "only the operator publishes agenttasks.token" "$(tokenUsers "${ENABLED[@]}")" $'operator publish\nagentrunner subscribe'
+equals "no token grant with the feature off" "$(tokenUsers "${RUNNER[@]}")" ""
+
+out=$(helm template rel "$ROOT" --namespace varroa-ns "${COMMON[@]}" "${ENABLED[@]}" -s templates/operator/service-tasks.yaml)
+equals "the token Service has the name of the token URL" "$(sed -n 's/^  name: //p' <<< "$out")" rel-operator-tasks
+equals "the token Service has the port 8444" "$(sed -n 's/^ *port: //p' <<< "$out")" 8444
+equals "the token Service selects the operator" "$(sed -n '/selector:/,$ s/^ *app.kubernetes.io\/component: //p' <<< "$out")" varroa-operator
+port=$(sed -n 's/^ *targetPort: //p' <<< "$out")
+out=$(helm template rel "$ROOT" --namespace varroa-ns "${COMMON[@]}" "${ENABLED[@]}" -s templates/operator/deployment.yaml)
+equals "the operator container has the port of the Service" "$(grep -A1 "name: $port\$" <<< "$out" | sed -n 's/^ *containerPort: //p')" 8444
+equals "operator gets the name of the token Service" "$(env "$out" VARROA_AGENT_TASKS_TOKEN_SERVICE)" '"rel-operator-tasks.varroa-ns.svc"'
+equals "operator writes the trust bundle by default" "$(env "$out" VARROA_AGENT_TASKS_MANAGE_TRUST_BUNDLE)" '"1"'
+rc=0; helm template "$ROOT" "${COMMON[@]}" "${RUNNER[@]}" | grep -q 'operator-tasks\|tasks-token\|clustertrustbundles\|atenet-egress' && rc=1 || true
+check "no token Service, port, or trust bundle rule with the feature off" "$rc"
+
+# tokenIngress prints the operator ingress rule of the token port.
+tokenIngress() {
+  helm template "$ROOT" "${COMMON[@]}" "$@" --set networkPolicy.enabled=true --set "networkPolicy.clientMetadataEgress.cidrs={0.0.0.0/0}" -s templates/networkpolicy.yaml |
+    awk '/^---/ { op=0 } /name: release-name-np-operator$/ { op=1 } /^  egress:/ { op=0 } op' | grep -B4 -A4 "app: atenet-egress" | tr -d ' ' || true
+}
+equals "the operator takes token requests from the egress gateway" "$(tokenIngress "${ENABLED[@]}" "${SUBSTRATE[@]}")" \
+  $'matchLabels:\nkubernetes.io/metadata.name:sandbox-system\npodSelector:\nmatchLabels:\napp:atenet-egress\nports:\n-protocol:TCP\nport:8444'
+equals "no token ingress with the feature off" "$(tokenIngress "${RUNNER[@]}")" ""
+
+echo ""
+echo "=== trust bundle ==="
+# bundleRules prints the names and the verbs of each trust bundle rule.
+bundleRules() {
+  helm template "$ROOT" "${COMMON[@]}" "$@" -s templates/operator/clusterrole.yaml |
+    awk '/resources: \["clustertrustbundles"\]/ { on=1; next } on && /apiGroups|#|^[^ ]/ { on=0 } on { sub(/^ */, ""); print }'
+}
+equals "operator writes only its own trust bundle" "$(bundleRules "${ENABLED[@]}")" \
+  $'verbs: ["get", "list", "watch", "create"]\nresourceNames: ["atenet-token-exchange-ca"]\nverbs: ["update", "patch"]'
+equals "no trust bundle rule with manageTrustBundle=false" \
+  "$(bundleRules "${ENABLED[@]}" --set agentTasks.substrate.manageTrustBundle=false)" ""
+out=$(helm template "$ROOT" "${COMMON[@]}" "${ENABLED[@]}" --set agentTasks.substrate.manageTrustBundle=false -s templates/operator/deployment.yaml)
+equals "operator writes no trust bundle with manageTrustBundle=false" "$(env "$out" VARROA_AGENT_TASKS_MANAGE_TRUST_BUNDLE)" '"0"'
 
 echo ""
 if [[ "$failures" -gt 0 ]]; then

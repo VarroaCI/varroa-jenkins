@@ -161,6 +161,67 @@ agentTasks:
 `auth.dashboardUrl` must use `https` and the default port 443. A sandbox calls
 Varroa on that address.
 
+When you turn on agent tasks, a BFF pod can restart, usually one time. The pod can
+start before NATS loads its new grants. The log then shows
+`failed to ensure the agent task start stream`.
+
+## Trust the token endpoint
+
+The egress gateway of Agent Substrate asks the operator for each credential of a
+sandbox request. The operator serves this endpoint on the Service
+`varroa-operator-tasks`, port 8444, with a certificate of its own CA. The CA is in
+the Secret `varroa-agent-tasks-ca`.
+
+The gateway reads the CA from the `ClusterTrustBundle` with the name
+`atenet-token-exchange-ca`. The operator writes this object, and it writes it
+again within 10 minutes after a change.
+
+The gateway reads the object only at its start. Restart it one time after you turn
+on agent tasks:
+
+```bash
+kubectl rollout restart deployment/atenet-egress -n ate-system
+```
+
+### Replace the CA
+
+The operator reads the CA only at its start. Do the steps in this order:
+
+1. Delete the Secret, then restart each operator replica. The first replica that
+   starts creates a new CA, and the other replicas read it.
+
+   ```bash
+   kubectl delete secret varroa-agent-tasks-ca -n varroa-system
+   kubectl rollout restart deployment/varroa-varroa-operator -n varroa-system
+   kubectl rollout status deployment/varroa-varroa-operator -n varroa-system
+   ```
+
+2. Wait until the trust bundle holds the new CA. When the operator writes the
+   object, this command prints nothing when the two are equal:
+
+   ```bash
+   diff <(kubectl get clustertrustbundle atenet-token-exchange-ca -o jsonpath='{.spec.trustBundle}') \
+     <(kubectl get secret varroa-agent-tasks-ca -n varroa-system -o jsonpath='{.data.tls\.crt}' | base64 -d)
+   ```
+
+   With `agentTasks.substrate.manageTrustBundle: false`, the operator does not
+   write the object, and the command always prints a difference. Replace the old
+   certificate of Varroa in `spec.trustBundle` with the new `tls.crt` value
+   yourself, and keep the other certificates.
+
+3. Restart `atenet-egress` with the command above.
+
+A replica that still runs serves the old certificate, and the gateway accepts it.
+A credential request can fail from the time that the first operator replica starts
+with the new CA until step 3 is complete.
+
+### Share the trust bundle
+
+One cluster has one object of this name. When another program also needs it, set
+`agentTasks.substrate.manageTrustBundle: false` and write the object yourself. Put
+the `tls.crt` value of the Secret in `spec.trustBundle`, next to the other
+certificates.
+
 ### Allow an internal host
 
 A task can reach a public host. `agentTasks.reach.allowedInternalHosts` lists the
@@ -188,6 +249,22 @@ kubectl get agenttask nightly-review -n payments -o jsonpath='{.status.condition
 | `DashboardNotHTTPS` | Set `auth.dashboardUrl` to an `https` address. |
 
 The agent runner keeps each answer for 30 seconds.
+
+## Turn off agent tasks
+
+Set `agentTasks.enabled: false` and upgrade the release. Two objects stay, because
+the operator made them and the chart does not own them. Wait until the operator
+rollout is complete, then delete them:
+
+```bash
+kubectl delete secret varroa-agent-tasks-ca -n varroa-system
+kubectl delete clustertrustbundle atenet-token-exchange-ca
+```
+
+The Secret holds the private key of the CA. The egress gateway trusts that CA at
+each start while the trust bundle exists. Restart `atenet-egress` after the delete,
+because a gateway that runs keeps the trust. Do not delete the trust bundle when
+another program uses it. Remove only the certificate of Varroa from it.
 
 ## Limits of a sandbox
 

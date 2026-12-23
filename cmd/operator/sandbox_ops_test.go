@@ -546,7 +546,8 @@ func TestMain_SandboxesBehindTheFlag(t *testing.T) {
 	if block == "" {
 		t.Fatal("main.go has no --agent-tasks block")
 	}
-	for _, want := range []string{"sandboxes.runners(busConn, cluster)", `"agenttasksweep"`, "sweepSandboxes(ctx, substrateRuntime, logger)"} {
+	for _, want := range []string{"sandboxes.runners(busConn, cluster)", `"agenttasksweep"`, "sweepSandboxes(ctx, substrateRuntime, logger)",
+		"loadAgentTasksCA(", "newTokenListener(", "mgr.Add(tokens)", "agenttasks.ApplyTrustBundle("} {
 		if !strings.Contains(block, want) || strings.Count(string(src), want) != 1 {
 			t.Errorf("%s is not one time in a --agent-tasks block", want)
 		}

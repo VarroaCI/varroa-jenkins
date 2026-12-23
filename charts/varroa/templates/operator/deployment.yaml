@@ -48,6 +48,10 @@ spec:
               containerPort: 9091
             - name: wake
               containerPort: {{ .Values.operator.wake.port }}
+{{- if .Values.agentTasks.enabled }}
+            - name: tasks-token
+              containerPort: 8444
+{{- end }}
           securityContext:
             {{- toYaml .Values.operator.containerSecurityContext | nindent 12 }}
           env:
@@ -93,8 +97,13 @@ spec:
               value: {{ .Values.agentTasks.substrate.atespace | quote }}
             - name: VARROA_AGENT_TASKS_SUBSTRATE_WORKER_SELECTOR
               value: {{ .Values.agentTasks.substrate.workerSelector | default dict | toJson | quote }}
+            {{- $tokenService := printf "%s.%s.svc" (include "varroa.fullname" (dict "Release" .Release "name" "operator-tasks")) .Release.Namespace }}
+            - name: VARROA_AGENT_TASKS_TOKEN_SERVICE
+              value: {{ $tokenService | quote }}
             - name: VARROA_AGENT_TASKS_TOKEN_URL
-              value: {{ printf "https://%s.%s.svc:8444/v1/token" (include "varroa.fullname" (dict "Release" .Release "name" "operator-tasks")) .Release.Namespace | quote }}
+              value: {{ printf "https://%s:8444/v1/token" $tokenService | quote }}
+            - name: VARROA_AGENT_TASKS_MANAGE_TRUST_BUNDLE
+              value: {{ .Values.agentTasks.substrate.manageTrustBundle | ternary "1" "0" | quote }}
 {{- end }}
             - name: VARROA_WAKE_PORT
               value: {{ .Values.operator.wake.port | quote }}

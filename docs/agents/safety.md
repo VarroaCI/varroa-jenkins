@@ -44,6 +44,29 @@ core cluster. The operator chooses the credential of the Tenant. The BFF, the
 runner, and the model never receive a forge token. The read uses a credential
 that cannot push when one exists.
 
+## An agent task holds no credential
+
+The sandbox of an [agent task](agent-tasks.md) holds no credential of Varroa, of a
+forge, or of a `reach` host. The egress gateway outside the sandbox adds each
+credential to the request. It asks the operator for one audience at a time:
+
+| Audience | Credential | Use |
+|---|---|---|
+| `varroa` | The session token of the run | The MCP endpoint and the routes of this run |
+| `workspace` | A forge credential of the Tenant that cannot push | The repository of `spec.workspace` |
+| `reach/<n>` | The value of one Secret | The host of one `spec.reach` entry |
+
+The operator gives a credential only to a running run whose `Tenant` object is
+the same as at the start. A run for a fork gets a `reach` credential only when the
+entry sets `allowForks`. The operator refuses a `reach` Secret that is a tenant
+credential, or that does not name the host in its annotation
+`varroa.dev/allowed-hosts`.
+
+The gateway keeps a forge or `reach` credential for at most five minutes. A
+session token lives for 15 minutes and stops with its run. No person approves a
+write of a running task, so the [grant](agent-tasks.md#grant-unattended-writes)
+is the control.
+
 ## Shared namespaces
 
 A namespace that two Tenants both list in `spec.namespaces` is a shared

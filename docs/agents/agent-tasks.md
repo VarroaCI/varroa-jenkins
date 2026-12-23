@@ -100,7 +100,23 @@ the token. The token of a read account with a wide scope can still open an issue
 or a comment on some forges. Use an account with the read role, and give its token
 only the read scope.
 
-A `reach` credential cannot be a tenant credential. Create a separate Secret for it.
+### Reach credential
+
+The Secret of a `reach` credential is in `spec.pipelines.agentNamespace` of the
+Tenant. It must name the host of the entry in an annotation. The match is exact,
+and a comma separates two hosts. For a wildcard entry, write the same wildcard.
+
+```yaml
+metadata:
+  annotations:
+    varroa.dev/allowed-hosts: api.example.com
+```
+
+Without the annotation, a request to the host fails. A tenant credential cannot
+be a `reach` credential. Create a separate Secret for it.
+
+A new value of the Secret has effect in at most five minutes. A deleted Secret
+stops new requests in the same time.
 
 A run keeps the commit that `spec.workspace.ref` named at its start. A later push
 to the branch does not change the run.
@@ -240,6 +256,25 @@ With the policy `Replace`, the new run cancels the oldest running run. A run tha
 waits for an approval does not count as a running run.
 
 A task that is disabled or not accepted at the check gets no run and no skipped run.
+
+## What a run can call
+
+A run calls the MCP endpoint of Varroa as the principal of its task. The egress
+gateway adds a session token to each call. The program in the image adds none.
+
+| Tool | Condition |
+|---|---|
+| Read tools | `spec.dataSharing` shows the data. At `none`, the run gets no read tool. |
+| `read_repo_file` | The task has a `workspace`. The tool reads that repository at the commit of the run. |
+| `post_note`, `open_issue`, `send_webhook`, `post_review` | `spec.outputs` declares the output. |
+| `run_pipeline`, `restart_run`, `scan_multibranch` | An administrator [granted](#grant-unattended-writes) the tool. |
+
+Each other tool is absent from the list, and a call of it answers an error. No
+approval changes that. A probe run gets the read tools only.
+
+The run keeps the rules of its start. A later edit of the task does not change
+them. The session token stops with the run. It also stops when the task or its
+`Tenant` object is deleted or replaced, or when the task is not accepted.
 
 ## Cancel a run
 

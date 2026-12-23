@@ -46,19 +46,20 @@ type ScheduleVerifier interface {
 	Verify(ctx context.Context, token string) (*Claims, bool, error)
 }
 
-// TenantAgentVerifier validates a Tenant agent session token. It is implemented
-// by (*tenantagent.Verifier). It reports matched=false for a token that is not
-// a Tenant agent token, so the caller can try the next verifier.
+// TenantAgentVerifier validates the session token of a Tenant agent or of an
+// agent task run. It is implemented by (*tenantagent.Verifier) and
+// (*agenttask.Verifier). It reports matched=false for a token of another kind,
+// so the caller can try the next verifier.
 type TenantAgentVerifier interface {
 	Verify(r *http.Request, token string) (claims *Claims, sessionID string, matched bool, err error)
 }
 
-// ReservedSubjectPrefix starts the subject of every Tenant agent. Only the
-// Tenant agent verifier may produce a subject with this prefix.
+// ReservedSubjectPrefix starts the subject of every Tenant agent and agent
+// task. Only a TenantAgentVerifier may produce a subject with this prefix.
 const ReservedSubjectPrefix = "agent:"
 
 // ErrReservedSubject refuses an identity that carries the reserved agent
-// prefix on a path other than the Tenant agent verifier.
+// prefix from a path other than a TenantAgentVerifier.
 var ErrReservedSubject = errors.New("identity uses the reserved agent prefix")
 
 // ReservedSubject reports whether any identity value of the claims starts

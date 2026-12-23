@@ -16,12 +16,15 @@ import (
 const (
 	caSecretName             = "varroa-ca"
 	miteSigningKeySecretName = "varroa-mite-signing-key"
+	// agentTasksCASecretName holds the CA of the token endpoint of the agent
+	// tasks. It is not the mite CA, so a mite certificate is not valid there.
+	agentTasksCASecretName = "varroa-agent-tasks-ca"
 	// startupSecretTimeout is shared by both Secrets. It stays under the chart startupProbe budget of 240 s.
 	startupSecretTimeout = 2 * time.Minute
 	startupSecretPoll    = 3 * time.Second
 )
 
-// mintCA creates a new CA and returns its PEM data for the varroa-ca Secret.
+// mintCA creates a new CA and returns its PEM data for a CA Secret.
 func mintCA() (map[string][]byte, error) {
 	authority, err := ca.NewCA()
 	if err != nil {
@@ -47,18 +50,18 @@ func mintMiteSigningKey() (map[string][]byte, error) {
 	return map[string][]byte{"private-key": []byte(privPEM)}, nil
 }
 
-// loadOrCreateCA returns the CA in the varroa-ca Secret. The bool is true when
+// loadOrCreateCA returns the CA in the Secret of the name. The bool is true when
 // this call created the Secret.
-func loadOrCreateCA(ctx context.Context, client kubernetes.Interface, namespace string, opts bootsecret.Options) (*ca.CA, bool, error) {
+func loadOrCreateCA(ctx context.Context, client kubernetes.Interface, namespace, name string, opts bootsecret.Options) (*ca.CA, bool, error) {
 	data, created, err := bootsecret.LoadOrCreate(ctx, client,
-		bootsecret.Ref{Namespace: namespace, Name: caSecretName, Keys: []string{"tls.crt", "tls.key"}},
+		bootsecret.Ref{Namespace: namespace, Name: name, Keys: []string{"tls.crt", "tls.key"}},
 		mintCA, opts)
 	if err != nil {
 		return nil, false, err
 	}
 	authority, err := ca.LoadCA(data["tls.crt"], data["tls.key"])
 	if err != nil {
-		return nil, false, fmt.Errorf("parse CA in Secret %s/%s: %w", namespace, caSecretName, err)
+		return nil, false, fmt.Errorf("parse CA in Secret %s/%s: %w", namespace, name, err)
 	}
 	return authority, created, nil
 }
@@ -86,7 +89,7 @@ func loadStartupSecrets(client kubernetes.Interface, namespace string, logger *s
 	defer cancel()
 	opts := bootsecret.Options{Poll: startupSecretPoll, Logger: logger}
 
-	authority, caCreated, err := loadOrCreateCA(ctx, client, namespace, opts)
+	authority, caCreated, err := loadOrCreateCA(ctx, client, namespace, caSecretName, opts)
 	if err != nil {
 		return nil, nil, fmt.Errorf("startup secret %s: %w", caSecretName, err)
 	}

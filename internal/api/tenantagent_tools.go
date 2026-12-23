@@ -165,8 +165,7 @@ type ReadRepoFileArgs struct {
 }
 
 // ReadRepoFile serves the read_repo_file tool. Inside a session the repository
-// is the session's own repo unless the caller names another one, which needs
-// the tenant write check. A session with no repo of its own answers 404.
+// is the session's own repo, and a session reads no other one. A session with no repo of its own answers 404.
 // Outside a session the repository is the Tenant agent's instructions source,
 // and only that source needs the Tenant agent cache.
 func (s *Server) ReadRepoFile(ctx context.Context, claims *auth.Claims, a ReadRepoFileArgs) (any, *ServiceError) {
@@ -188,22 +187,33 @@ func (s *Server) ReadRepoFile(ctx context.Context, claims *auth.Claims, a ReadRe
 	revision := ""
 	repo := a.Repo
 	cluster := s.tenantAgentCluster()
-	sessRepo := ""
-	if inSession {
+	sessRepo, sessRevision := "", ""
+	switch {
+	case inSession && sess.Kind == agent.KindAgentTask:
+		// The row of a task run holds a snapshot. The task gate of the MCP
+		// server puts the workspace of the run in the context of the call.
+		sc, _ := agent.SessionContextFrom(ctx)
+		sessRepo, sessRevision = sc.String("repo"), sc.String("revision")
+		if sessRepo != "" && sessRevision == "" {
+			// An empty revision reads the default branch, which can move.
+			return nil, &ServiceError{Status: http.StatusConflict, Message: "the base commit of the run is not recorded yet; call again"}
+		}
+	case inSession:
 		sessRepo, _ = sess.Context["repo"].(string)
+		sessRevision, _ = sess.Context["revision"].(string)
 	}
 	switch {
 	case inSession && repo == "" && sessRepo != "":
 		// A session reads the repository and revision it pinned at creation.
 		// The live CatalogSource is never consulted for it.
 		repo = sessRepo
-		revision, _ = sess.Context["revision"].(string)
+		revision = sessRevision
 		cluster = placementClusterOf(refs, cluster)
 	case inSession && repo != "":
 		if canonicalRepo(repo) != canonicalRepo(sessRepo) {
 			return nil, &ServiceError{Status: http.StatusBadRequest, Message: "repo outside the session"}
 		}
-		revision, _ = sess.Context["revision"].(string)
+		revision = sessRevision
 		cluster = placementClusterOf(refs, cluster)
 	case inSession:
 		return nil, &ServiceError{Status: http.StatusNotFound, Message: "no tracked repo for tenant " + a.Tenant}

@@ -207,6 +207,19 @@ spec:
         - protocol: TCP
           port: 9091
 {{- end }}
+{{- if .Values.agentTasks.enabled }}
+    # agentTasks: only the egress gateway of Agent Substrate asks for a token
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.agentTasks.substrate.namespace }}
+          podSelector:
+            matchLabels:
+              app: atenet-egress
+      ports:
+        - protocol: TCP
+          port: 8444
+{{- end }}
   egress:
 {{ include "varroa.np.busEgress" . | nindent 4 }}
 {{ include "varroa.np.apiServerEgress" . | nindent 4 }}
