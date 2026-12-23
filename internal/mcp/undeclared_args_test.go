@@ -130,43 +130,54 @@ func TestMissingRequiredArgumentIsNamed(t *testing.T) {
 	}
 }
 
-// schemaProp is the subset of a property schema the placeholder builder reads.
+// schemaProp is the subset of a schema that the placeholder builder reads.
 type schemaProp struct {
-	Type string `json:"type"`
-	Enum []any  `json:"enum"`
+	Type       string                `json:"type"`
+	Enum       []any                 `json:"enum"`
+	Properties map[string]schemaProp `json:"properties"`
+	Required   []string              `json:"required"`
+	Items      *schemaProp           `json:"items"`
+	MinItems   int                   `json:"minItems"`
 }
 
-// placeholderArgs fills each required top-level argument of a tool schema with
-// a value of its declared type, so the call passes the required check and
-// reaches the undeclared-argument refusal.
+// placeholder returns a value that passes the schema. An object holds only its
+// required fields.
+func (p schemaProp) placeholder() any {
+	switch {
+	case len(p.Enum) > 0:
+		return p.Enum[0]
+	case p.Type == "array":
+		items := make([]any, p.MinItems)
+		for i := range items {
+			items[i] = p.Items.placeholder()
+		}
+		return items
+	case p.Type == "object":
+		fields := make(map[string]any, len(p.Required))
+		for _, name := range p.Required {
+			fields[name] = p.Properties[name].placeholder()
+		}
+		return fields
+	case p.Type == "number" || p.Type == "integer":
+		return 1
+	case p.Type == "boolean":
+		return false
+	default:
+		return "x"
+	}
+}
+
+// placeholderArgs fills each required argument of a tool schema with a value of
+// its declared type, so the call passes the required check and reaches the
+// undeclared-argument refusal.
 func placeholderArgs(t *testing.T, raw json.RawMessage) map[string]interface{} {
 	t.Helper()
-	var schema struct {
-		Properties map[string]schemaProp `json:"properties"`
-		Required   []string              `json:"required"`
-	}
+	var schema schemaProp
 	if err := json.Unmarshal(raw, &schema); err != nil {
 		t.Fatalf("decode input schema: %v", err)
 	}
-	args := map[string]interface{}{}
-	for _, name := range schema.Required {
-		prop := schema.Properties[name]
-		switch {
-		case len(prop.Enum) > 0:
-			args[name] = prop.Enum[0]
-		case prop.Type == "array":
-			args[name] = []interface{}{}
-		case prop.Type == "object":
-			args[name] = map[string]interface{}{}
-		case prop.Type == "number" || prop.Type == "integer":
-			args[name] = 1
-		case prop.Type == "boolean":
-			args[name] = false
-		default:
-			args[name] = "x"
-		}
-	}
-	return args
+	schema.Type = "object"
+	return schema.placeholder().(map[string]any)
 }
 
 // TestEveryToolRefusesUndeclaredArgument pins that no tool runs a call that

@@ -69,10 +69,11 @@ generate-crds:
 	rm -f charts/varroa/crds/*.yaml
 	go run sigs.k8s.io/controller-tools/cmd/controller-gen@$(CONTROLLER_GEN_VERSION) \
 		crd paths="./api/..." output:crd:dir=./charts/varroa/crds
+	go run ./hack/gen-agenttask-schema -crd charts/varroa/crds/varroa.dev_agenttasks.yaml -out internal/mcp/agenttask_spec.schema.json
 
 check-crds:
 	$(MAKE) generate-crds
-	hack/check-generated.sh generate-crds charts/varroa/crds api/v1alpha1/tenantagent_types.go
+	hack/check-generated.sh generate-crds charts/varroa/crds api/v1alpha1/tenantagent_types.go internal/mcp/agenttask_spec.schema.json
 
 check-comments:
 	go run ./hack/checkcomments .

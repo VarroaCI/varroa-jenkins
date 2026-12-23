@@ -3,6 +3,7 @@ package mcp
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -225,7 +226,7 @@ func registerAgentTaskRunTools(mcpServer *server.MCPServer, deps *api.Dependenci
 		mcp.WithDescription("Request one run of an accepted agent task. The answer holds a requestId. "+
 			"The start check can still skip the run; list_agent_task_runs shows the run with the same requestId, and its skip reason."),
 		tenantArg, taskArg,
-		mcp.WithObject("inputs", mcp.Description("Inputs of the run: an object with at most 16 keys and 4 KiB")),
+		mcp.WithObject("inputs", mcp.Description("Inputs of the run: an object with at most 16 keys and 4 KiB. By convention, prompt is the request of a person")),
 		mcp.WithBoolean("probe", mcp.Description("Mark the run as a check of the task")),
 	)
 	addTool(mcpServer, kindAction, run, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -289,12 +290,26 @@ func registerAgentTaskRunTools(mcpServer *server.MCPServer, deps *api.Dependenci
 	})
 }
 
+// agentTaskSpecSchema is the JSON Schema of an AgentTask spec without tenantRef.
+// make generate-crds writes the file from the AgentTask CRD. Do not edit it.
+//
+//go:embed agenttask_spec.schema.json
+var agentTaskSpecSchema []byte
+
+// withAgentTaskSpec adds the required argument spec with the schema of the CRD.
+// The server checks each call against it, nested fields included.
+func withAgentTaskSpec() mcp.ToolOption {
+	return func(t *mcp.Tool) {
+		t.InputSchema.Properties["spec"] = json.RawMessage(agentTaskSpecSchema)
+		t.InputSchema.Required = append(t.InputSchema.Required, "spec")
+	}
+}
+
 // registerAgentTaskWriteTools registers the three tools that define a task. They
 // are direct-only (policy.DirectCallerOnly). The service refuses each agent session.
 func registerAgentTaskWriteTools(mcpServer *server.MCPServer, deps *api.Dependencies) {
 	const (
 		callerDesc = " Only a person or an API key can call it, never an agent session."
-		specDesc   = "The AgentTask spec as an object, without tenantRef. get_agent_task shows the shape in spec"
 		selectDesc = "A namespace of the Tenant. Set it when two namespaces hold the name"
 	)
 	tenant := mcp.WithString("tenant", mcp.Required(), mcp.Description("The tenant name"))
@@ -305,7 +320,7 @@ func registerAgentTaskWriteTools(mcpServer *server.MCPServer, deps *api.Dependen
 		tenant,
 		mcp.WithString("name", mcp.Required(), mcp.Description("The AgentTask name: a DNS label of at most 40 characters")),
 		mcp.WithString("namespace", mcp.Description("A namespace of the Tenant. Empty selects the agent namespace of the Tenant")),
-		mcp.WithObject("spec", mcp.Required(), mcp.Description(specDesc)),
+		withAgentTaskSpec(),
 	)
 	addTool(mcpServer, kindCreateStrict, create, agentTaskWriteTool(deps, "name", true,
 		func(ctx context.Context, srv *api.Server, claims *auth.Claims, tenant, name, namespace string, spec []byte) (api.AgentTaskWrite, *api.ServiceError) {
@@ -313,11 +328,11 @@ func registerAgentTaskWriteTools(mcpServer *server.MCPServer, deps *api.Dependen
 		}))
 
 	update := mcp.NewTool("update_agent_task",
-		mcp.WithDescription("Replace the whole spec of one agent task. A field that spec leaves out is removed. "+
+		mcp.WithDescription("Replace the whole spec of one agent task. A field that spec leaves out is removed, so read the spec with get_agent_task first. "+
 			"A change of the spec stops an unattended grant until an administrator grants it again."+callerDesc),
 		tenant, task,
 		mcp.WithString("namespace", mcp.Description(selectDesc)),
-		mcp.WithObject("spec", mcp.Required(), mcp.Description(specDesc)),
+		withAgentTaskSpec(),
 	)
 	addTool(mcpServer, kindUpdate, update, agentTaskWriteTool(deps, "task", true,
 		func(ctx context.Context, srv *api.Server, claims *auth.Claims, tenant, name, namespace string, spec []byte) (api.AgentTaskWrite, *api.ServiceError) {

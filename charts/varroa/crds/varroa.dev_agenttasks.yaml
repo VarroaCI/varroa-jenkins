@@ -56,8 +56,8 @@ spec:
             properties:
               command:
                 description: |-
-                  Command is the command that a run starts in the image. It holds 1 to 62
-                  items. The sandbox runtime accepts 64 items, and the shim adds two.
+                  Command is the command that a run starts in the image. Each item is one
+                  argument.
                 items:
                   type: string
                 maxItems: 62
@@ -65,14 +65,17 @@ spec:
                 type: array
               dataSharing:
                 default: metadata
-                description: DataSharing selects how much run data a run reads.
+                description: |-
+                  DataSharing selects the pipeline data that a run reads with its tools. The
+                  value none gives no read tool, and only logs gives log text.
                 enum:
                 - none
                 - metadata
                 - logs
                 type: string
               enabled:
-                description: Enabled lets the task start runs. A nil value means enabled.
+                description: Enabled lets the task start runs. An absent value means
+                  true.
                 type: boolean
               env:
                 description: Env lists literal variables of a run. It holds no credential.
@@ -80,8 +83,7 @@ spec:
                   description: AgentTaskEnv is one literal variable of a run.
                   properties:
                     name:
-                      description: Name is the variable name. The prefix VARROA_ is
-                        reserved.
+                      description: Name is the variable name.
                       maxLength: 256
                       pattern: ^[A-Za-z_][A-Za-z0-9_]*$
                       type: string
@@ -89,7 +91,8 @@ spec:
                       - message: an env name must not start with VARROA_
                         rule: '!self.startsWith(''VARROA_'')'
                     value:
-                      description: Value is the literal value.
+                      description: Value is the literal value. A value that looks
+                        like a credential is refused.
                       type: string
                   required:
                   - name
@@ -100,36 +103,40 @@ spec:
                 - name
                 x-kubernetes-list-type: map
               goal:
-                description: Goal is the text of the task. It holds at most 16384
-                  bytes.
+                description: Goal is the text of the task. The command reads it from
+                  the task file.
                 maxLength: 16384
                 type: string
                 x-kubernetes-validations:
                 - message: goal must be at most 16384 bytes
                   rule: bytes(self).size() <= 16384
               image:
-                description: Image is the container image of a run. It names a digest.
+                description: |-
+                  Image is the container image of a run, as name@sha256:digest with 64 hex
+                  digits.
                 maxLength: 1024
                 type: string
                 x-kubernetes-validations:
                 - message: image must hold a digest (@sha256:)
                   rule: self.matches('^[^@ ]+@sha256:[a-f0-9]{64}$')
               limits:
-                description: Limits bounds the runs of the task.
+                description: |-
+                  Limits bounds the runs of the task. The administrator sets a maximum for
+                  timeout, cpu, and memory.
                 properties:
                   concurrency:
                     default: 1
-                    description: |-
-                      Concurrency is the number of runs in the state running at one time. The
-                      maximum equals agent.MaxRunningSessions.
+                    description: Concurrency is the number of runs in the state running
+                      at one time.
                     format: int32
                     maximum: 3
                     minimum: 1
                     type: integer
                   concurrencyPolicy:
                     default: Skip
-                    description: ConcurrencyPolicy selects what a start does at the
-                      concurrency limit.
+                    description: |-
+                      ConcurrencyPolicy selects what a start does at the concurrency limit. Skip
+                      starts no run, and Replace cancels the oldest run.
                     enum:
                     - Skip
                     - Replace
@@ -138,7 +145,8 @@ spec:
                     anyOf:
                     - type: integer
                     - type: string
-                    description: CPU is the processor limit of a run. A zero value
+                    description: |-
+                      CPU is the processor limit of a run, such as 500m or 2. An absent value
                       means 1.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
@@ -146,7 +154,8 @@ spec:
                     anyOf:
                     - type: integer
                     - type: string
-                    description: Memory is the memory limit of a run. A zero value
+                    description: |-
+                      Memory is the memory limit of a run, such as 512Mi or 2Gi. An absent value
                       means 1Gi.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
@@ -157,7 +166,9 @@ spec:
                     minimum: 1
                     type: integer
                   timeout:
-                    description: Timeout ends a run. A nil value means 30 minutes.
+                    description: |-
+                      Timeout ends a run after this time, such as 45m or 2h. An absent value
+                      means 30m.
                     type: string
                 type: object
                 x-kubernetes-validations:
@@ -169,7 +180,8 @@ spec:
                 maxLength: 256
                 type: string
               outputs:
-                description: Outputs turns on the outputs that a run may make.
+                description: Outputs turns on the outputs that a run may make. Each
+                  one is off by default.
                 properties:
                   issues:
                     description: Issues allows a run to open issues on a forge.
@@ -220,7 +232,9 @@ spec:
                     type: boolean
                 type: object
               reach:
-                description: Reach lists the hosts that a run may connect to.
+                description: |-
+                  Reach lists the hosts that a run may connect to. Leave out Varroa and the
+                  forge host of the workspace, because each run reaches them.
                 items:
                   description: AgentTaskReach names one host that a run may connect
                     to.
@@ -232,7 +246,7 @@ spec:
                     credential:
                       description: |-
                         Credential names the Secret value that the egress gateway puts in a
-                        request header.
+                        request header. The sandbox never holds the value.
                       properties:
                         header:
                           default: Authorization
@@ -245,18 +259,21 @@ spec:
                           default: 'Bearer '
                           description: |-
                             Prefix goes before the value in the header. An empty string means no
-                            prefix. The field is a pointer, so a client can send the empty string.
+                            prefix.
                           maxLength: 64
                           type: string
                         secretRef:
-                          description: SecretRef names the Secret key that holds the
-                            value.
+                          description: |-
+                            SecretRef names a Secret key in the agent namespace of the Tenant. The
+                            annotation varroa.dev/allowed-hosts of the Secret must name the host.
                           properties:
                             key:
+                              description: Key is the key in the Secret.
                               maxLength: 253
                               minLength: 1
                               type: string
                             name:
+                              description: Name is the name of the Secret.
                               maxLength: 253
                               minLength: 1
                               type: string
@@ -270,7 +287,7 @@ spec:
                     env:
                       description: |-
                         Env names a variable that gets a placeholder value, for a program that
-                        needs a key variable. The prefix VARROA_ is reserved.
+                        needs a key variable.
                       maxLength: 256
                       pattern: ^[A-Za-z_][A-Za-z0-9_]*$
                       type: string
@@ -289,6 +306,8 @@ spec:
                       type: boolean
                     port:
                       default: 443
+                      description: Port is the port of the host. The default is the
+                        same for http.
                       format: int32
                       maximum: 65535
                       minimum: 1
@@ -332,11 +351,15 @@ spec:
                     debounce:
                       description: |-
                         Debounce is the minimum gap between two runs for one item of a platform
-                        trigger. A nil value means 10 minutes.
+                        trigger, such as 30m. An absent value means 10m.
                       type: string
                     events:
-                      description: Events lists the event names of a forge or a platform
-                        trigger.
+                      description: |-
+                        Events lists the event names of a forge or a platform trigger. The forge
+                        events are pull_request.opened, pull_request.synchronize,
+                        pull_request.reopened, issue_comment.created, and push. The platform events
+                        are run.failed, run.interrupted, cron.missed, signature.refused,
+                        scan.failed, lock.held, and placement.moved.
                       items:
                         maxLength: 64
                         type: string
@@ -350,8 +373,9 @@ spec:
                       pattern: ^https://
                       type: string
                     schedule:
-                      description: Schedule is the five-field cron schedule of a cron
-                        trigger.
+                      description: |-
+                        Schedule is the five-field cron schedule of a cron trigger, such as
+                        0 6 * * 1.
                       maxLength: 256
                       minLength: 1
                       type: string
@@ -361,6 +385,9 @@ spec:
                       maxLength: 64
                       type: string
                     type:
+                      description: |-
+                        Type selects what starts a run: a person, a schedule, a request to the
+                        webhook path of the task, a forge event, or an event of Varroa.
                       enum:
                       - manual
                       - cron

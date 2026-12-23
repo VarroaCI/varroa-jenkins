@@ -77,6 +77,7 @@ jobs:
               - 'charts/varroa/crds/**'
               - 'docs/security/outbound-connections.md'
               - 'docs/agents/guide.md'
+              - 'skills/**'
               - 'docs/install/examples/**'
               - 'internal/jenkins/items/testdata/challenge/**'
               - 'frontend/src/styles/tokens.css'
