@@ -15,7 +15,9 @@ its trust bundle from a projected volume. The API server and each kubelet need:
 
 - The feature gates `ClusterTrustBundle`, `ClusterTrustBundleProjection`, and
   `PodCertificateRequest`.
-- The API `certificates.k8s.io/v1beta1`.
+- The API `certificates.k8s.io/v1` or `certificates.k8s.io/v1beta1`. The operator
+  uses `v1` when the cluster serves it, and `v1beta1` when it does not. A cluster
+  that serves `v1` needs no extra API setting.
 
 Turn these on before you set `agentTasks.enabled: true`. Without them, the
 operator pod gets no trust bundle.
