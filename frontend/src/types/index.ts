@@ -699,6 +699,8 @@ export interface CatalogSourceSpec {
 
 export type CatalogSyncPhase = "Pending" | "Syncing" | "Ready" | "Error";
 
+export type CatalogSyncTrigger = "webhook" | "request" | "spec" | "poll";
+
 export interface CatalogSourceStatus {
   phase?: CatalogSyncPhase;
   observedRevision?: string;
@@ -706,6 +708,9 @@ export interface CatalogSourceStatus {
   itemCount?: number;
   message?: string;
   conditions?: TemplateCatalogCondition[];
+  lastSyncTrigger?: CatalogSyncTrigger;
+  lastHandledSyncRequest?: string;
+  observedGeneration?: number;
 }
 
 export interface CatalogSource {

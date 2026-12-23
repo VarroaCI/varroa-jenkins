@@ -511,6 +511,11 @@ func newContractServer(t *testing.T) (*httptest.Server, *openapi3.T) {
 			RepoURL: "https://example.com/repo",
 			Path:    "catalog",
 		},
+		Status: v1alpha1.CatalogSourceStatus{
+			LastSyncTrigger:        v1alpha1.CatalogSyncTriggerPoll,
+			LastHandledSyncRequest: "a",
+			ObservedGeneration:     1,
+		},
 	}
 	crdstore.MustSeed(client.crdStore, client.catalogSources["test-src"])
 	client.catalogItems["test-item"] = &v1alpha1.CatalogItem{
@@ -773,7 +778,7 @@ func (f *stubConfigBrood) UpdateCatalogSource(ctx context.Context, cluster, ns, 
 func (f *stubConfigBrood) DeleteCatalogSource(ctx context.Context, cluster, ns, name string) error {
 	return nil
 }
-func (f *stubConfigBrood) SyncCatalogSource(ctx context.Context, cluster, ns, name string) error {
+func (f *stubConfigBrood) SyncCatalogSource(ctx context.Context, cluster string, req bus.CatalogSyncRequest) error {
 	return nil
 }
 func (f *stubConfigBrood) ListJenkinsRoles(ctx context.Context, cluster string) ([]json.RawMessage, error) {

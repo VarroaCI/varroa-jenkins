@@ -58,7 +58,7 @@ type ConfigBrood interface {
 	CreateCatalogSource(ctx context.Context, cluster, ns, name string, obj json.RawMessage) (json.RawMessage, error)
 	UpdateCatalogSource(ctx context.Context, cluster, ns, name string, obj json.RawMessage) (json.RawMessage, error)
 	DeleteCatalogSource(ctx context.Context, cluster, ns, name string) error
-	SyncCatalogSource(ctx context.Context, cluster, ns, name string) error
+	SyncCatalogSource(ctx context.Context, cluster string, req bus.CatalogSyncRequest) error
 
 	// --- JenkinsRoles (cluster-scoped) ---
 	ListJenkinsRoles(ctx context.Context, cluster string) ([]json.RawMessage, error)
@@ -753,8 +753,7 @@ func (f *busConfigBrood) DeleteCatalogSource(ctx context.Context, cluster, ns, n
 	return f.codeToErr(resp.Code, resp.Error)
 }
 
-func (f *busConfigBrood) SyncCatalogSource(ctx context.Context, cluster, ns, name string) error {
-	req := bus.CatalogSyncRequest{Namespace: ns, Name: name}
+func (f *busConfigBrood) SyncCatalogSource(ctx context.Context, cluster string, req bus.CatalogSyncRequest) error {
 	respData, err := f.requestTo(bus.OperatorCatalogSubject(cluster, "sourcesync"), req, configSyncTimeout)
 	if err != nil {
 		return err

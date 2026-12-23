@@ -2321,6 +2321,30 @@ func (e ComponentsSchemasCatalogItemCompatVerdict) Valid() bool {
 	}
 }
 
+// Defines values for ComponentsSchemasCatalogSourceStatusLastSyncTrigger.
+const (
+	ComponentsSchemasCatalogSourceStatusLastSyncTriggerPoll    ComponentsSchemasCatalogSourceStatusLastSyncTrigger = "poll"
+	ComponentsSchemasCatalogSourceStatusLastSyncTriggerRequest ComponentsSchemasCatalogSourceStatusLastSyncTrigger = "request"
+	ComponentsSchemasCatalogSourceStatusLastSyncTriggerSpec    ComponentsSchemasCatalogSourceStatusLastSyncTrigger = "spec"
+	ComponentsSchemasCatalogSourceStatusLastSyncTriggerWebhook ComponentsSchemasCatalogSourceStatusLastSyncTrigger = "webhook"
+)
+
+// Valid indicates whether the value is a known member of the ComponentsSchemasCatalogSourceStatusLastSyncTrigger enum.
+func (e ComponentsSchemasCatalogSourceStatusLastSyncTrigger) Valid() bool {
+	switch e {
+	case ComponentsSchemasCatalogSourceStatusLastSyncTriggerPoll:
+		return true
+	case ComponentsSchemasCatalogSourceStatusLastSyncTriggerRequest:
+		return true
+	case ComponentsSchemasCatalogSourceStatusLastSyncTriggerSpec:
+		return true
+	case ComponentsSchemasCatalogSourceStatusLastSyncTriggerWebhook:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ComponentsSchemasCatalogSourceStatusPhase.
 const (
 	ComponentsSchemasCatalogSourceStatusPhaseError   ComponentsSchemasCatalogSourceStatusPhase = "Error"
@@ -7190,13 +7214,19 @@ type ComponentsSchemasCatalogSource struct {
 
 // ComponentsSchemasCatalogSourceStatus Observed state of a CatalogSource.
 type ComponentsSchemasCatalogSourceStatus struct {
-	Conditions       *[]ComponentsSchemasTemplateCatalogCondition `json:"conditions,omitempty"`
-	ItemCount        *int                                         `json:"itemCount,omitempty"`
-	LastSyncTime     *string                                      `json:"lastSyncTime,omitempty"`
-	Message          *string                                      `json:"message,omitempty"`
-	ObservedRevision *string                                      `json:"observedRevision,omitempty"`
-	Phase            *ComponentsSchemasCatalogSourceStatusPhase   `json:"phase,omitempty"`
+	Conditions             *[]ComponentsSchemasTemplateCatalogCondition         `json:"conditions,omitempty"`
+	ItemCount              *int                                                 `json:"itemCount,omitempty"`
+	LastHandledSyncRequest *string                                              `json:"lastHandledSyncRequest,omitempty"`
+	LastSyncTime           *string                                              `json:"lastSyncTime,omitempty"`
+	LastSyncTrigger        *ComponentsSchemasCatalogSourceStatusLastSyncTrigger `json:"lastSyncTrigger,omitempty"`
+	Message                *string                                              `json:"message,omitempty"`
+	ObservedGeneration     *int64                                               `json:"observedGeneration,omitempty"`
+	ObservedRevision       *string                                              `json:"observedRevision,omitempty"`
+	Phase                  *ComponentsSchemasCatalogSourceStatusPhase           `json:"phase,omitempty"`
 }
+
+// ComponentsSchemasCatalogSourceStatusLastSyncTrigger defines model for ComponentsSchemasCatalogSourceStatus.LastSyncTrigger.
+type ComponentsSchemasCatalogSourceStatusLastSyncTrigger string
 
 // ComponentsSchemasCatalogSourceStatusPhase defines model for ComponentsSchemasCatalogSourceStatus.Phase.
 type ComponentsSchemasCatalogSourceStatusPhase string

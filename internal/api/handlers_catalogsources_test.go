@@ -163,6 +163,24 @@ func TestDispatchCatalogSources_ScopedDeveloper_SyncOwnNamespace(t *testing.T) {
 	}
 }
 
+func TestDispatchCatalogSources_SyncSendsNoTrigger(t *testing.T) {
+	srv, brood := newCatalogSourcesTestServer()
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/clusters/core/catalogsources/team-a/src/sync", nil)
+	srv.dispatchCatalogSources(w, req.WithContext(contextWithClaims(req.Context(), scopedDevClaims)), "core", []string{"team-a", "src", "sync"})
+
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("sync: expected 202, got %d: %s", w.Code, w.Body.String())
+	}
+	if brood.syncRequest.Trigger != "" {
+		t.Errorf("trigger = %q, want empty for a user request", brood.syncRequest.Trigger)
+	}
+	if brood.syncRequest.Namespace != "team-a" || brood.syncRequest.Name != "src" {
+		t.Errorf("request = %+v, want team-a/src", brood.syncRequest)
+	}
+}
+
 func TestDispatchCatalogSources_ScopedDeveloper_SyncOtherNamespace(t *testing.T) {
 	srv, brood := newCatalogSourcesTestServer()
 

@@ -572,9 +572,9 @@ func (r *CatalogReconciler) ucSyncUnchanged(src *v1alpha1.CatalogSource, digest 
 	if digest == "" || src.Status.ObservedRevision != digest {
 		return false
 	}
-	// An explicitly requested sync always derives: it is the operator's lever
-	// for exactly the out-of-band drift the digest is blind to.
-	if manualSyncRequested(src) {
+	// A pending sync request or a changed spec always derives. A request is the
+	// operator's lever for the out-of-band drift the digest is blind to.
+	if syncRequestPending(src) || src.Generation != src.Status.ObservedGeneration {
 		return false
 	}
 	if r.ucLastFullPass.IsZero() {
@@ -585,7 +585,7 @@ func (r *CatalogReconciler) ucSyncUnchanged(src *v1alpha1.CatalogSource, digest 
 
 // markUCUnchanged advances lastSyncTime for a skipped pass without touching
 // itemCount or message, which still describe the last pass that derived items.
-// Advancing the timestamp matters: isSyncDue keys off it, so leaving it stale
+// Advancing the timestamp matters: syncCause keys off it, so leaving it stale
 // would re-enter this arm on every 15s tick and re-fetch the inventory each
 // time, which is most of what the skip is meant to avoid.
 func (r *CatalogReconciler) markUCUnchanged(ctx context.Context, src *v1alpha1.CatalogSource, digest string) {
@@ -597,6 +597,7 @@ func (r *CatalogReconciler) markUCUnchanged(ctx context.Context, src *v1alpha1.C
 	src.Status.Phase = v1alpha1.CatalogSyncReady
 	src.Status.ObservedRevision = digest
 	src.Status.LastSyncTime = &now
+	recordHandled(src)
 	if err := crdstore.PatchStatus[v1alpha1.CatalogSource](ctx, r.store, src.Name, src.Namespace, &src.Status); err != nil {
 		r.logger.Error("failed to patch catalog source status for an unchanged update-center sync",
 			"source", src.Name, "namespace", src.Namespace, "error", err)
@@ -710,6 +711,7 @@ func (r *CatalogReconciler) setReady(ctx context.Context, src *v1alpha1.CatalogS
 	src.Status.LastSyncTime = &now
 	src.Status.ItemCount = itemCount
 	src.Status.Message = joinWarnings(warnings)
+	recordHandled(src)
 
 	if err := crdstore.PatchStatus[v1alpha1.CatalogSource](ctx, r.store, src.Name, src.Namespace, &src.Status); err != nil {
 		r.logger.Error("failed to patch catalog source status to ready",

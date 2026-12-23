@@ -1841,3 +1841,73 @@ func TestConfigDeleteHandlers_MissingAnswersNotFound(t *testing.T) {
 		})
 	}
 }
+
+func TestHandleSourceSync_Trigger(t *testing.T) {
+	cases := []struct {
+		name     string
+		trigger  string
+		seed     map[string]string
+		wantCode string
+		check    func(t *testing.T, anno map[string]string)
+	}{
+		{
+			name:    "webhook writes both annotations with one value",
+			trigger: bus.CatalogSyncTriggerWebhook,
+			check: func(t *testing.T, anno map[string]string) {
+				t.Helper()
+				if anno[syncRequestedAtAnno] == "" || anno[syncRequestedAtAnno] != anno[webhookSyncRequestedAtAnno] {
+					t.Errorf("annotations = %q and %q, want equal and not empty",
+						anno[syncRequestedAtAnno], anno[webhookSyncRequestedAtAnno])
+				}
+			},
+		},
+		{
+			name:    "user request leaves an old webhook annotation alone",
+			trigger: "",
+			seed:    map[string]string{webhookSyncRequestedAtAnno: "old"},
+			check: func(t *testing.T, anno map[string]string) {
+				t.Helper()
+				if anno[webhookSyncRequestedAtAnno] != "old" {
+					t.Errorf("webhook annotation = %q, want old", anno[webhookSyncRequestedAtAnno])
+				}
+				if anno[syncRequestedAtAnno] == "" || anno[syncRequestedAtAnno] == "old" {
+					t.Errorf("sync annotation = %q, want a new stamp", anno[syncRequestedAtAnno])
+				}
+			},
+		},
+		{
+			name:     "unknown trigger is refused",
+			trigger:  "other",
+			wantCode: bus.CodeInvalid,
+			check: func(t *testing.T, anno map[string]string) {
+				t.Helper()
+				if len(anno) != 0 {
+					t.Errorf("a refused request must not write annotations, got %v", anno)
+				}
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fc := newFakeClient()
+			fc.sources["ns-a/src1"] = &v1alpha1.CatalogSource{ObjectMeta: metav1.ObjectMeta{
+				Name: "src1", Namespace: "ns-a", Annotations: tc.seed,
+			}}
+			cr, crStore := newTestConfigCRUD(fc, "", nil)
+
+			resp := cr.HandleSourceSync(jsonMarshal(t, bus.CatalogSyncRequest{
+				Namespace: "ns-a", Name: "src1", Trigger: tc.trigger,
+			}))
+			var syncResp bus.CatalogSyncResponse
+			jsonUnmarshal(t, resp, &syncResp)
+			if syncResp.Code != tc.wantCode {
+				t.Fatalf("code = %q, want %q", syncResp.Code, tc.wantCode)
+			}
+			s, err := crdstore.Get[v1alpha1.CatalogSource](context.Background(), crStore, "src1", "ns-a")
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.check(t, s.Annotations)
+		})
+	}
+}

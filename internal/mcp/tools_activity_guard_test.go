@@ -181,7 +181,9 @@ func (guardAssistantOperator) UpdateAssistantConfig(_ context.Context, _ string,
 	return out, nil
 }
 
-func (g *guardConfigBrood) SyncCatalogSource(_ context.Context, _, _, _ string) error { return nil }
+func (g *guardConfigBrood) SyncCatalogSource(_ context.Context, _ string, _ bus.CatalogSyncRequest) error {
+	return nil
+}
 
 // The config write tools of the four writable kinds send every write, the local
 // cluster too, through these methods. Each one accepts the write.

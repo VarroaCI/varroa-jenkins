@@ -2543,6 +2543,21 @@ type CatalogSourceSpec struct {
 	Trusted             bool   `json:"trusted,omitempty"`
 }
 
+// CatalogSyncTrigger names the cause of a sync attempt.
+// +kubebuilder:validation:Enum=webhook;request;spec;poll
+type CatalogSyncTrigger string
+
+const (
+	// CatalogSyncTriggerWebhook is a sync request of a push event.
+	CatalogSyncTriggerWebhook CatalogSyncTrigger = "webhook"
+	// CatalogSyncTriggerRequest is a sync request of a user.
+	CatalogSyncTriggerRequest CatalogSyncTrigger = "request"
+	// CatalogSyncTriggerSpec is a changed spec.
+	CatalogSyncTriggerSpec CatalogSyncTrigger = "spec"
+	// CatalogSyncTriggerPoll is an elapsed interval or a source with no sync.
+	CatalogSyncTriggerPoll CatalogSyncTrigger = "poll"
+)
+
 // CatalogSyncPhase represents the sync phase of a CatalogSource.
 type CatalogSyncPhase string
 
@@ -2565,6 +2580,17 @@ type CatalogSourceStatus struct {
 	ItemCount        int                        `json:"itemCount,omitempty"`
 	Message          string                     `json:"message,omitempty"`
 	Conditions       []TemplateCatalogCondition `json:"conditions,omitempty"`
+	// LastSyncTrigger names the cause of the last sync attempt.
+	// +optional
+	LastSyncTrigger CatalogSyncTrigger `json:"lastSyncTrigger,omitempty"`
+	// LastHandledSyncRequest is the sync request annotation value that the last
+	// successful sync read.
+	// +optional
+	LastHandledSyncRequest string `json:"lastHandledSyncRequest,omitempty"`
+	// ObservedGeneration is the metadata.generation that the last successful
+	// sync read.
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 }
 
 // +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object

@@ -81,6 +81,8 @@ spec:
 
 `status.observedRevision` holds the commit SHA. An annotated tag resolves to its commit.
 
+A change to `spec` starts a sync at the next controller tick. The sync does not wait for `syncIntervalSeconds`.
+
 `syncIntervalSeconds` defaults to 300. A set value must be between 30 and 31536000 (one year); 0 or an omitted field means the default. The API, the MCP tools, and kubectl all reject any other value. Private Git uses
 a same-namespace `secretRef`; see [bundle source authentication](bundle-sources.md#reference-git). The catalog copies files the same way as a bundle source; see [Reference Git](bundle-sources.md#reference-git) for `.gitattributes` handling.
 
@@ -147,9 +149,17 @@ kubectl get catalogitems -n varroa-system
 
 The `REPOSITORY` column shows a git source. The `OCI-REF` column shows an OCI source. The `varroa-update-center` source shows neither.
 
+`status.lastSyncTrigger` names the cause of the last sync attempt:
+
+- `webhook`: a push event asked for the sync.
+- `request`: a user asked for the sync, with **Sync** or the API.
+- `spec`: the spec changed.
+- `poll`: the sync interval elapsed.
+
 | Symptom | Check |
 |---|---|
 | Source is `Error` | `status.message`, URL, credentials, path, and network access |
 | Item is invalid | Item `status.message` and source format |
 | Bundle cannot find item | Item namespace and local-first resolution |
 | Update is absent | Sync interval and `status.observedRevision` |
+| Sync request is not cleared | `status.phase` is `Error`. The controller tries again on each tick until the sync succeeds. Read `status.message`. |
