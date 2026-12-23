@@ -1,7 +1,8 @@
-// TenantTaskRun shows one run of an agent task: its facts and its transcript. The
-// output, the messages, and the usage are text of a sandbox, so each one renders
-// as a text node. The run row comes from the run list, because no route reads one
-// run. The state and the transcript come from the session routes.
+// TenantTaskRun shows one run of an agent task: its facts, its inputs, and its
+// transcript. The output, the messages, and the usage are text of a sandbox, and
+// an input can be text of a webhook or a forge, so each one renders as a text
+// node. The run row comes from the run list, because no route reads one run. The
+// state, the inputs, and the transcript come from the session routes.
 import { Fragment, useState } from "react";
 import { Link } from "react-router-dom";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -65,6 +66,7 @@ export function TenantTaskRun({ task, runId }: { task: AgentTask; runId: string 
   };
 
   const run = row.data;
+  const inputs = Object.entries(session.context.inputs ?? {});
   return (
     <div className={styles.stack}>
       {session.state === "waiting_approval" && (
@@ -117,6 +119,20 @@ export function TenantTaskRun({ task, runId }: { task: AgentTask; runId: string 
           <p className={styles.meta}>This run is older than the runs that the page reads. Its exit code and usage do not show.</p>
         )}
       </Card>
+      {inputs.length > 0 && (
+        <Card title="Inputs">
+          <div className={styles.inputs} role="region" aria-label="Inputs" tabIndex={0}>
+            <dl className={styles.facts}>
+              {inputs.map(([key, value]) => (
+                <Fragment key={key}>
+                  <dt>{key}</dt>
+                  <dd><pre className={styles.value}>{typeof value === "string" ? value : JSON.stringify(value, null, 2)}</pre></dd>
+                </Fragment>
+              ))}
+            </dl>
+          </div>
+        </Card>
+      )}
       <Card title="Transcript">
         <div className={styles.transcript}>
           <TranscriptStream sessionId={runId} resumeFrom={0} onModel={setModel} onDone={refresh} />

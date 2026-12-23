@@ -2,10 +2,10 @@
 // The query ?namespace= names the task, because two namespaces can hold one task
 // name. The query ?run= opens the page of one run. The page needs the tenant read
 // check, and it holds no form that edits the task.
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { cancelAgentTaskRun, getAgentTask, listAgentTaskRuns, runAgentTask } from "../../api/client";
+import { cancelAgentTaskRun, getAgentTask, listAgentTaskRuns } from "../../api/client";
 import { ApiError, isRecordStoreUnreachable } from "../../hooks/useApi";
 import { canAccessTenantPipeline, usePermissions } from "../../hooks/usePermissions";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
@@ -20,6 +20,7 @@ import { RUN_REFRESH_MS, taskRunKeys } from "./agentTaskRuns";
 import { TaskSpecFacts } from "./TaskSpecFacts";
 import { TenantTaskApprovals } from "./TenantTaskApprovals";
 import { TenantTaskRun } from "./TenantTaskRun";
+import { TenantTaskRunDialog } from "./TenantTaskRunDialog";
 import styles from "./TenantTaskPage.module.css";
 
 const TABS = [
@@ -115,7 +116,8 @@ function RunsTab({ task }: { task: AgentTask }) {
   const canWrite = canAccessTenantPipeline(usePermissions().data, task.tenant, "write");
   const [requestId, setRequestId] = useState<string | null>(null);
   const [gaveUp, setGaveUp] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const runButton = useRef<HTMLButtonElement>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   // The query drops its next-page error at the next interval read, so the tab holds it.
   const [moreFailed, setMoreFailed] = useState(false);
@@ -149,19 +151,17 @@ function RunsTab({ task }: { task: AgentTask }) {
     setMoreFailed((await list.fetchNextPage()).isFetchNextPageError);
   };
 
-  const start = async () => {
-    setBusy(true);
+  const closeDialog = useCallback(() => {
+    setAsking(false);
+    runButton.current?.focus();
+  }, []);
+
+  const onStarted = (id: string) => {
     setRefusal(null);
-    setRequestId(null);
     setGaveUp(false);
-    try {
-      setRequestId((await runAgentTask(task.tenant, task.name)).requestId);
-      refresh();
-    } catch (err) {
-      setRefusal(refusalText(err, "The start was refused."));
-    } finally {
-      setBusy(false);
-    }
+    setRequestId(id);
+    refresh();
+    closeDialog();
   };
 
   const cancel = async (run: AgentTaskRun) => {
@@ -182,11 +182,12 @@ function RunsTab({ task }: { task: AgentTask }) {
     <Card
       title="Runs"
       headerRight={showStart && (
-        <Button size="sm" variant="primary" disabled={busy || disabled} title={disabled ? "The task is disabled." : undefined} onClick={() => void start()}>
+        <Button ref={runButton} size="sm" variant="primary" disabled={disabled} title={disabled ? "The task is disabled." : undefined} onClick={() => setAsking(true)}>
           Run now
         </Button>
       )}
     >
+      {asking && <TenantTaskRunDialog task={task} onClose={closeDialog} onStarted={onStarted} />}
       <div className={styles.stack}>
         {refusal && <p role="alert">{refusal}</p>}
         {requestId && (

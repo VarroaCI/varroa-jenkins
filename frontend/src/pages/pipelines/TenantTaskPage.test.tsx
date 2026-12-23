@@ -119,7 +119,11 @@ describe("TenantTaskPage", () => {
       nextCursor: "",
     })));
     fireEvent.click(screen.getByRole("button", { name: "Run now" }));
+    expect(calls.filter((c) => c.startsWith("POST"))).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Start run" }));
     const link = await screen.findByRole("link", { name: "Open the run" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "Run now" })).toHaveFocus();
     expect(link).toHaveAttribute("href", "/pipelines/tenant-a/tasks/dependency-update?namespace=agents-a&run=mine");
     expect(link.parentElement?.textContent).toContain("The task has too many runs at the same time.");
     // The start route takes no namespace.
@@ -131,6 +135,7 @@ describe("TenantTaskPage", () => {
     const button = await screen.findByRole("button", { name: "Run now" });
     vi.useFakeTimers({ shouldAdvanceTime: true });
     fireEvent.click(button);
+    fireEvent.click(screen.getByRole("button", { name: "Start run" }));
     expect(await screen.findByText("Waiting for the run…")).toBeInTheDocument();
     act(() => { vi.advanceTimersByTime(START_WAIT_MS); });
     expect(await screen.findByText(/The start gave no run in 60 seconds/)).toBeInTheDocument();
@@ -186,14 +191,6 @@ describe("TenantTaskPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Load more" }));
     await waitFor(() => expect(runLinks()).toContain("run-old"));
     expect(screen.queryByRole("alert")).toBeNull();
-  });
-
-  it("shows the refusal of the server for a start", async () => {
-    renderTask();
-    const button = await screen.findByRole("button", { name: "Run now" });
-    server.use(http.post(`${BASE}/run`, () => HttpResponse.json({ error: "the agent task is at its limit of 1 running runs" }, { status: 409 })));
-    fireEvent.click(button);
-    expect((await screen.findByRole("alert")).textContent).toBe("the agent task is at its limit of 1 running runs");
   });
 
   it("cancels a run after a confirmation, in the namespace of the task", async () => {
@@ -296,6 +293,26 @@ describe("the page of one run", () => {
     renderTask({ query, runs: [createAgentTaskRun({ pullRequestUrl: url })] });
     const value = await screen.findByText(url);
     expect(value.closest("a")).toBeNull();
+  });
+
+  it("shows the inputs of the run as text, with their lines", async () => {
+    const { container } = renderTask({
+      query,
+      runs: [createAgentTaskRun()],
+      handlers: [http.get("/api/v1/assistant/sessions/:id", () => HttpResponse.json({
+        session: createTaskSession({ context: { inputs: { prompt: `Fix it.\n${MARKUP}`, body: { number: 7 } } } }), approvals: [],
+      }))],
+    });
+    const inputs = await screen.findByRole("region", { name: "Inputs" });
+    expect(within(inputs).getByText("prompt").nextElementSibling?.textContent).toBe(`Fix it.\n${MARKUP}`);
+    expect(within(inputs).getByText("body").nextElementSibling?.textContent).toBe('{\n  "number": 7\n}');
+    expect(container.querySelector("img")).toBeNull();
+  });
+
+  it("shows no inputs card for a run with no inputs", async () => {
+    renderTask({ query, runs: [createAgentTaskRun()] });
+    expect(await screen.findByText("Exit code")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Inputs" })).toBeNull();
   });
 
   it("refuses the id of a session of another task", async () => {

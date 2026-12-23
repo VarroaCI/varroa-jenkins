@@ -126,6 +126,12 @@
   overflow-wrap: anywhere;
 }
 
+/* A webhook body can hold 64 KiB, so the inputs scroll and the transcript stays near. */
+.inputs {
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
 .line {
   white-space: pre-wrap;
 }

@@ -65,7 +65,7 @@ provider on each node that runs a sandbox worker.
 |---|---|
 | `goal`, `model` | The values of the task. |
 | `trigger.type` | The trigger that started the run. |
-| `inputs` | The inputs of the start. |
+| `inputs` | The inputs of the start. `prompt` is the [request of a person](#the-request-of-a-person). |
 | `limits` | The limits of the run. |
 | `probe` | `true` for a [probe run](#probe-an-image). |
 | `workspace` | `repository` and `fetchRef`, or `null`. |
@@ -73,6 +73,22 @@ provider on each node that runs a sandbox worker.
 | `reachEnv` | The variables that hold a placeholder. |
 
 A program must ignore a field that it does not know.
+
+#### The request of a person
+
+By convention, `inputs.prompt` is the text that a person gives to a run. It can have more
+than one line. The dialog **Run now** of the [dashboard](agent-tasks.md#by-hand) sends its
+field **Request** with this key. **More inputs** adds other keys, and each value is text.
+
+Each reader of the Tenant can read the inputs of a run. Do not put a secret in them.
+
+Varroa does not add the request to `goal`, so the command must read the key. The key is
+absent when the person gives no text, and for each other trigger. This command prints the
+goal, and then the request of a run that has one:
+
+```sh
+jq -r '[.goal, .inputs.prompt // empty] | join("\n\n")' "$VARROA_TASK_FILE"
+```
 
 ## The placeholder header
 
