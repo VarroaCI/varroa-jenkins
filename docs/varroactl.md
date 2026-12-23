@@ -175,7 +175,7 @@ Selector-based brood operations can include `--clusters <names>` or `--clusters 
 | `agent-tasks list TENANT` | Lists the tasks. `ACCEPTED` shows `yes` or the reason of the refusal. |
 | `agent-tasks get TENANT TASK` | Shows one task. `-o yaml` shows the whole task. |
 | `agent-tasks run TENANT TASK` | Starts a run and prints the id of the start request. `--input key=value` is repeatable. |
-| `agent-tasks runs TENANT TASK` | Lists the newest runs. `--limit` takes 1 to 200. The default is 50. |
+| `agent-tasks runs TENANT TASK` | Lists the newest runs. `--limit` takes 1 to 200. The default is 50. `REASON` shows `no_worker` while a run [waits for a worker](agents/agent-task-install.md#size-the-workers). |
 | `agent-tasks probe TENANT TASK` | Starts a [probe run](agents/agent-task-images.md#probe-an-image), waits for its end, and prints each check. |
 
 `list`, `get`, and `runs` need read on the Tenant. `run` and `probe` need write.

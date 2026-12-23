@@ -37,7 +37,12 @@ const (
 	ReportPullRequestURL = "pull_request_url"
 	// ReportOutputs holds one counter for each limited output of a run.
 	ReportOutputs = "outputs"
+	// ReportWaiting is the mark of a run whose start found no free worker.
+	ReportWaiting = "waiting"
 )
+
+// WaitNoWorker is the reason of a run that waits for a free worker.
+const WaitNoWorker = "no_worker"
 
 // The counters below ReportOutputs.
 const (
@@ -71,7 +76,13 @@ type TaskReport struct {
 	CancelRequested bool `json:"cancel_requested,omitempty"`
 	// PullRequestURL is the address of the draft pull request of the run.
 	PullRequestURL string `json:"pull_request_url,omitempty"`
+	// Waiting is true after a start found no free worker. It stays true after the
+	// sandbox started.
+	Waiting bool `json:"waiting,omitempty"`
 }
+
+// WaitsForWorker reports whether a running run waits for a free worker.
+func (r TaskReport) WaitsForWorker() bool { return r.Waiting && r.StartedAt == nil }
 
 // TaskReport reads the report of a run. A session without one gives the zero value.
 func (s Session) TaskReport() TaskReport {

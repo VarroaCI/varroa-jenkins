@@ -66,6 +66,8 @@ func TestAgentTasksReads(t *testing.T) {
 		"GET " + taskPath:                  jsonAnswer(200, `{"items":[`+taskBody("review", "")+`,`+taskBody("other", "OverLimit")+`]}`),
 		"GET " + taskPath + "/review":      jsonAnswer(200, taskBody("review", "")),
 		"GET " + taskPath + "/review/runs": jsonAnswer(200, `{"items":[`+runBody("failed", "exit_nonzero", 3)+`],"nextCursor":""}`),
+		"GET " + taskPath + "/other/runs": jsonAnswer(200, `{"items":[{"id":"r","requestId":null,"trigger":"cron","state":"running","skipReason":null,`+
+			`"waitReason":"no_worker","errorCode":null,"exitCode":null,"startedAt":"`+time.Now().Add(-5*time.Minute).UTC().Format(time.RFC3339)+`","reportedAt":null,"endedAt":null}],"nextCursor":""}`),
 	})
 	for name, tc := range map[string]struct {
 		args []string
@@ -80,6 +82,7 @@ func TestAgentTasksReads(t *testing.T) {
 		"runs": {[]string{"runs", "acme", "review"}, []string{
 			"RUN TRIGGER STATE REASON EXIT AGE", probeRun + " manual failed exit_nonzero 3 5m",
 		}},
+		"runs that wait": {[]string{"runs", "acme", "other", "--no-headers"}, []string{"r cron running no_worker - 5m"}},
 	} {
 		code, out := taskCommand(t, tc.args...)
 		var got []string

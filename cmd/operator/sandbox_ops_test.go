@@ -270,7 +270,7 @@ func TestSandboxStartRefusals(t *testing.T) {
 		"no worker":       {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) { fx.runtime.startErr = v2.ErrNoWorker }, "no_worker", "no worker of the pool can take the sandbox", 1},
 		"small workers": {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) {
 			fx.runtime.startErr = fmt.Errorf("start: %w", v2.ErrWorkerTooSmall)
-		}, "no_worker", "no worker of the pool is large enough for the CPU and memory limits of the task", 1},
+		}, "worker_too_small", "no worker of the pool is large enough for the CPU and memory limits of the task", 1},
 		"refused spec": {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) {
 			fx.runtime.startErr = fmt.Errorf("start: %w: command[2]: Too long", v2.ErrInvalidSpec)
 		}, "invalid", "command[2]: Too long", 1},

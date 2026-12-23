@@ -49,8 +49,8 @@ kubectl ate create access-policy -a varroa -f policy.yaml
 
 Give the operator no global role that can write. The global role `viewer` is
 optional. With it, the operator can list the workers, and the task status shows
-`NoWorker` when the pool has no active worker. With or without it, a start that
-finds no free worker fails with the code `start_failed`.
+`NoWorker` when the pool has no active worker. With or without it, a run that
+finds no free worker [waits for one](#size-the-workers).
 
 ## Open the network path
 
@@ -111,7 +111,22 @@ of v1.1.0 keeps 64Mi for itself. A worker of 2Gi thus takes a task of at most 19
 The runs on one worker share its limits. For two runs of 4Gi at the same time on one
 worker, set 8256Mi. `agentTasks.limits` sets the largest limits of a task, and Varroa
 does not compare them with the workers. A run of a task that is larger than each
-worker fails with the code `start_failed`.
+worker fails at once with the code `start_failed`.
+
+When no worker has room, the run waits and stays in the state `running`. The run list
+shows `waitReason` with the value `no_worker`, and the transcript gets one entry.
+Varroa sends the start again about every 10 seconds. One replica of the agent runner
+sends at most 16 of these starts in one pass, in a random order. A newer run can thus
+start first.
+
+| Rule | A run that waits |
+|---|---|
+| Longest wait | It fails with `start_failed` 10 minutes after its start check. |
+| `spec.limits.timeout` | The wait counts. A timeout below 10 minutes ends the wait earlier, with the code `deadline`. |
+| `concurrency` and `runsPerDay` | It counts for its own task. It takes no place of another task or Tenant. |
+| End of the wait | A cancel and the policy `Replace` end it at once. The kill switch and a deleted task or Tenant end it at the next check, about 10 seconds later. |
+
+Set a timeout that has room for the wait. When runs wait often, add workers to the pool.
 
 ### Allow the port 443 bind
 

@@ -88,10 +88,18 @@ type fakeCache struct {
 func (c *fakeCache) Snapshot() accept.Input { return c.in }
 func (c *fakeCache) Synced() bool           { return !c.unsynced }
 
-// flakyStore fails the first MarkTaskStarted calls.
+// flakyStore fails the first MarkTaskStarted calls and the first MarkOnce calls.
 type flakyStore struct {
 	*store.Memory
-	failMarks int
+	failMarks, failOnce int
+}
+
+func (s *flakyStore) MarkOnce(ctx context.Context, id uuid.UUID, key string, events ...agent.EventInput) (bool, error) {
+	if s.failOnce > 0 {
+		s.failOnce--
+		return false, errFault
+	}
+	return s.Memory.MarkOnce(ctx, id, key, events...)
 }
 
 func (s *flakyStore) MarkTaskStarted(ctx context.Context, id uuid.UUID, owner, base string) (bool, bool, error) {
@@ -448,13 +456,178 @@ func TestStartErrors(t *testing.T) {
 			t.Error("a run past its deadline got a start")
 		}
 	})
-	for _, code := range []string{sandboxapi.CodeInvalid, sandboxapi.CodeNoReadOnlyCredential, sandboxapi.CodeNoWorker, sandboxapi.CodeUnsupported} {
+	for _, code := range []string{sandboxapi.CodeInvalid, sandboxapi.CodeNoReadOnlyCredential, sandboxapi.CodeWorkerTooSmall, sandboxapi.CodeUnsupported} {
 		t.Run(code, func(t *testing.T) {
 			f := newFixture(t)
 			f.relay.start = func(int) (sandboxapi.StartReply, error) { return sandboxapi.StartReply{Code: code, Error: "why"}, nil }
 			f.tick()
 			f.wantEnd(agent.StateFailed, agent.CodeStartFailed, "why")
 		})
+	}
+}
+
+var noWorker = sandboxapi.StartReply{Code: sandboxapi.CodeNoWorker, Error: "no worker of the pool can take the sandbox"}
+
+// waitingFixture returns a run whose starts find no worker until the start with
+// the number free.
+func waitingFixture(t *testing.T, free int) *fixture {
+	f := newFixture(t)
+	f.relay.start = func(n int) (sandboxapi.StartReply, error) {
+		if n < free {
+			return noWorker, nil
+		}
+		return sandboxapi.StartReply{OK: true, BaseCommit: "abc"}, nil
+	}
+	return f
+}
+
+// wantPhases checks the phases of the task_status events of the run.
+func (f *fixture) wantPhases(want ...string) {
+	f.t.Helper()
+	var got []string
+	for _, ev := range f.events() {
+		if ev.Type == agent.EventTaskStatus {
+			var p agent.TaskStatusPayload
+			f.must(json.Unmarshal(ev.Payload, &p))
+			got = append(got, p.Phase)
+		}
+	}
+	if !slices.Equal(got, want) {
+		f.t.Errorf("phases = %q, want %q", got, want)
+	}
+}
+
+// TestWaitForWorker covers a run that finds each worker busy: it sends the same
+// start again until a worker is free, and its transcript names the wait one time.
+func TestWaitForWorker(t *testing.T) {
+	f := waitingFixture(t, 4)
+	// A run whose wait is not recorded sends its start again.
+	f.st.failOnce = 1
+	for range 3 {
+		f.tick()
+		f.wantRunning()
+		f.advance(tickEvery)
+	}
+	f.wantPhases(agent.PhaseWaiting)
+	if !f.row().TaskReport().WaitsForWorker() {
+		t.Error("the run does not wait")
+	}
+	f.tick()
+	f.wantRunning()
+	f.wantPhases(agent.PhaseWaiting, agent.PhaseStarted)
+	if got := f.row().TaskReport(); got.WaitsForWorker() || got.StartedAt == nil {
+		t.Errorf("report = %+v, want a started run", got)
+	}
+	f.advance(tickEvery)
+	f.tick()
+	if len(f.relay.starts) != 4 {
+		t.Errorf("starts = %d, want 4", len(f.relay.starts))
+	}
+}
+
+// TestWaitEnds covers each end of a run that waits. The end stops the sandbox
+// objects of the run, and no start follows it.
+func TestWaitEnds(t *testing.T) {
+	short := testSnapshot()
+	short.Deadline = testStart.Add(5 * time.Minute)
+	for _, tc := range []struct {
+		name    string
+		act     func(f *fixture)
+		state   agent.SessionState
+		code    agent.ErrorCode
+		message string
+	}{
+		{"the start limit", func(f *fixture) { f.advance(startWindow + time.Second) }, agent.StateFailed, agent.CodeStartFailed,
+			"the sandbox did not start in 10 minutes; the run waited for a free worker"},
+		{"a shorter timeout", func(f *fixture) {
+			f.run = f.addRun(short)
+			f.tick()
+			f.advance(5*time.Minute + time.Second)
+		}, agent.StateFailed, agent.CodeDeadline, "the run reached its deadline; the run waited for a free worker"},
+		{"a cancel", func(f *fixture) { f.cancel() }, agent.StateCancelled, "", ""},
+		{"the kill switch", func(f *fixture) { f.pause = true }, agent.StateCancelled, "", ""},
+		{"a deleted task", func(f *fixture) { f.cache.in.Tasks = nil; f.advance(cacheGrace) }, agent.StateCancelled, "", ""},
+		{"a new Tenant of the name", func(f *fixture) { f.cache.in.Tenants[0].UID = "new"; f.advance(cacheGrace) }, agent.StateCancelled, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := waitingFixture(t, 1000)
+			f.tick()
+			f.wantRunning()
+			tc.act(f)
+			before := len(f.relay.starts)
+			f.tick()
+			f.wantPhases(agent.PhaseWaiting)
+			for _, req := range f.relay.starts[before:] {
+				if req.RunID == f.run.String() {
+					t.Error("the ended run sent a start")
+				}
+			}
+			f.wantEnd(tc.state, tc.code, tc.message)
+		})
+	}
+}
+
+// TestCancelDuringAStartWithNoWorker checks that no event follows the end.
+func TestCancelDuringAStartWithNoWorker(t *testing.T) {
+	f := newFixture(t)
+	f.relay.start = func(int) (sandboxapi.StartReply, error) { f.cancel(); return noWorker, nil }
+	f.tick()
+	f.tick()
+	f.wantPhases()
+	f.wantEnd(agent.StateCancelled, "", "")
+}
+
+// TestWaitMovesToAnotherReplica checks that the next owner of the lease sends the
+// identical start, so the operator starts one sandbox, and records no second wait.
+func TestWaitMovesToAnotherReplica(t *testing.T) {
+	f := waitingFixture(t, 3)
+	f.tick()
+	f.Supervisor = f.replica("pod-b")
+	f.advance(leaseFor + time.Second)
+	f.tick()
+	f.wantRunning()
+	f.wantPhases(agent.PhaseWaiting)
+	f.advance(tickEvery)
+	f.tick()
+	f.wantRunning()
+	f.wantPhases(agent.PhaseWaiting, agent.PhaseStarted)
+	if n := len(f.relay.starts); n != 3 || !reflect.DeepEqual(f.relay.starts[0], f.relay.starts[2]) || f.row().LeaseOwner != "pod-b" {
+		t.Errorf("starts = %+v by %s, want 3 equal ones by pod-b at the end", f.relay.starts, f.row().LeaseOwner)
+	}
+}
+
+// TestWaitingRunsAreBounded checks that a tick sends a bounded number of starts
+// for the waiting runs, that a new run does not wait for them, and that each
+// waiting run gets a turn.
+func TestWaitingRunsAreBounded(t *testing.T) {
+	f := waitingFixture(t, 1<<30)
+	const waiting = 2*waitingStarts + 1
+	for range waiting - 1 {
+		f.addRun(testSnapshot())
+	}
+	f.tick()
+	if n := len(f.relay.starts); n != waiting {
+		t.Fatalf("starts of new runs = %d, want %d", n, waiting)
+	}
+	fresh := f.addRun(testSnapshot()).String()
+	f.relay.starts = nil
+	f.tick()
+	if n := len(f.relay.starts); n != waitingStarts+1 || !slices.ContainsFunc(f.relay.starts, func(r sandboxapi.StartRequest) bool { return r.RunID == fresh }) {
+		t.Errorf("starts = %d, want %d with the new run", n, waitingStarts+1)
+	}
+	seen := map[string]bool{}
+	for range 100 {
+		f.relay.starts = nil
+		f.tick()
+		if n := len(f.relay.starts); n != waitingStarts {
+			t.Fatalf("starts = %d, want %d", n, waitingStarts)
+		}
+		for _, r := range f.relay.starts {
+			seen[r.RunID] = true
+		}
+	}
+	if len(seen) != waiting+1 {
+		t.Errorf("%d runs got a turn, want %d", len(seen), waiting+1)
 	}
 }
 

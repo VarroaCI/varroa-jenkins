@@ -18,15 +18,19 @@ const (
 )
 
 // The error codes of a reply. A requester can send the same request again
-// after CodeUnavailable. Each other code is final for the run.
+// after CodeNoWorker and CodeUnavailable. Each other code is final for the run.
 const (
 	// CodeCrashed means that the sandbox crashed at its start.
 	CodeCrashed              = "crashed"
 	CodeInvalid              = "invalid"
 	CodeNoReadOnlyCredential = "no_read_only_credential"
-	CodeNoWorker             = "no_worker"
-	CodeUnavailable          = "unavailable"
-	CodeUnsupported          = "unsupported"
+	// CodeNoWorker means that no worker has room for the sandbox now.
+	CodeNoWorker    = "no_worker"
+	CodeUnavailable = "unavailable"
+	CodeUnsupported = "unsupported"
+	// CodeWorkerTooSmall means that no worker can hold the sandbox, also an empty
+	// one.
+	CodeWorkerTooSmall = "worker_too_small"
 )
 
 // StatusRequest asks whether the runtime can start a sandbox for a Tenant.

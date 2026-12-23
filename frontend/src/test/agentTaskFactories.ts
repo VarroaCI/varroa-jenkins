@@ -39,6 +39,7 @@ export function createAgentTaskRun(overrides: Partial<AgentTaskRun> = {}): Agent
     trigger: "manual",
     state: "completed",
     skipReason: null,
+    waitReason: null,
     errorCode: null,
     exitCode: 0,
     startedAt: "2026-12-20T10:00:00Z",

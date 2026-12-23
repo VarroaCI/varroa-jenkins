@@ -6480,6 +6480,9 @@ type ComponentsSchemasAgentTaskRun struct {
 
 	// Usage The usage report of the task image, as the image wrote it. Varroa does not check it. Absent without a report.
 	Usage any `json:"usage,omitempty"`
+
+	// WaitReason The value is no_worker while a running run waits for a free sandbox worker. Else null.
+	WaitReason *string `json:"waitReason"`
 }
 
 // ComponentsSchemasAgentTaskRunState defines model for ComponentsSchemasAgentTaskRun.State.

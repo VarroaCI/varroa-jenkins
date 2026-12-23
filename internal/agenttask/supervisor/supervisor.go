@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"strings"
 	"sync"
 	"time"
@@ -43,8 +44,13 @@ const (
 	runsPerTick = 500
 	// parallel bounds the rows of one tick that wait for the operator.
 	parallel = 16
+	// waitingStarts bounds the starts that one tick sends for the runs that wait
+	// for a worker. The operator makes several calls for each start.
+	waitingStarts = 16
 	// messageMax bounds the text of an error event in runes.
 	messageMax = 1024
+
+	deadlineText = "the run reached its deadline"
 )
 
 // Store is the part of the session store that the supervisor uses.
@@ -53,6 +59,7 @@ type Store interface {
 	EndSession(ctx context.Context, id uuid.UUID, in store.EndInput) ([]agent.Event, error)
 	TaskRuns(ctx context.Context, q store.TaskRunQuery) ([]agent.Session, error)
 	TakeExpiredLease(ctx context.Context, id uuid.UUID, owner string, now, until time.Time) (bool, error)
+	MarkOnce(ctx context.Context, id uuid.UUID, key string, events ...agent.EventInput) (first bool, err error)
 	MarkTaskStarted(ctx context.Context, id uuid.UUID, owner, baseCommit string) (marked, ended bool, err error)
 	SetTaskContext(ctx context.Context, id uuid.UUID, path []string, value any) error
 	Events(ctx context.Context, id uuid.UUID, after, limit int) ([]agent.Event, error)
@@ -140,6 +147,7 @@ func (s *Supervisor) Tick(ctx context.Context) {
 			s.warn(ctx, "read the settings of the agent tasks", uuid.Nil, err)
 		} else {
 			world = newView(s.Cache.Snapshot(), settings.Paused)
+			world.retry = s.waitingRuns(rows)
 		}
 	}
 	if waiting && world != nil {
@@ -169,6 +177,8 @@ type view struct {
 	tasks   map[string]bool
 	tenants map[string]string
 	paused  bool
+	// retry holds the waiting runs that can send a start in this tick.
+	retry map[uuid.UUID]bool
 }
 
 func newView(in accept.Input, paused bool) *view {
@@ -180,6 +190,23 @@ func newView(in accept.Input, paused bool) *view {
 		v.tenants[in.Tenants[i].Name] = string(in.Tenants[i].UID)
 	}
 	return v
+}
+
+// waitingRuns selects the runs that wait for a worker and that can send a start
+// in this tick. The random order gives each of them the same chance.
+func (s *Supervisor) waitingRuns(rows []agent.Session) map[uuid.UUID]bool {
+	var ids []uuid.UUID
+	for _, row := range rows {
+		if row.State == agent.StateRunning && row.TaskReport().WaitsForWorker() && !s.isBusy(row.ID) {
+			ids = append(ids, row.ID)
+		}
+	}
+	rand.Shuffle(len(ids), func(i, j int) { ids[i], ids[j] = ids[j], ids[i] })
+	out := make(map[uuid.UUID]bool, waitingStarts)
+	for _, id := range ids[:min(len(ids), waitingStarts)] {
+		out[id] = true
+	}
+	return out
 }
 
 // holds reports whether the task object and the Tenant object of a run exist. A
@@ -226,12 +253,18 @@ func (s *Supervisor) visit(ctx context.Context, id uuid.UUID, world *view) {
 		s.end(ctx, sess, agent.StateCancelled, "", "")
 		return
 	}
-	started := sess.TaskReport().StartedAt
+	report := sess.TaskReport()
+	started, waited := report.StartedAt, ""
+	if report.WaitsForWorker() {
+		waited = "; the run waited for a free worker"
+	}
 	switch {
 	case started == nil && now.After(snap.Deadline):
-		s.endDeadline(ctx, sess)
+		s.end(ctx, sess, agent.StateFailed, agent.CodeDeadline, deadlineText+waited)
 	case started == nil && now.Sub(sess.StartedAt) > startWindow:
-		s.end(ctx, sess, agent.StateFailed, agent.CodeStartFailed, "the sandbox did not start in 10 minutes")
+		s.end(ctx, sess, agent.StateFailed, agent.CodeStartFailed, "the sandbox did not start in 10 minutes"+waited)
+	case report.WaitsForWorker() && !world.retry[id]:
+		// A later tick sends the start.
 	case started == nil:
 		s.inFlight(ctx, sess, false, func(ctx context.Context) { s.start(ctx, sess, snap) })
 	case sess.ExitCode != nil && *sess.ExitCode != 0:
@@ -241,7 +274,7 @@ func (s *Supervisor) visit(ctx context.Context, id uuid.UUID, world *view) {
 	case sess.ExitCode != nil:
 		s.inFlight(ctx, sess, true, func(ctx context.Context) { s.finish(ctx, sess, snap) })
 	case now.After(snap.Deadline):
-		s.endDeadline(ctx, sess)
+		s.end(ctx, sess, agent.StateFailed, agent.CodeDeadline, deadlineText)
 	default:
 		s.checkReports(ctx, sess, now.Sub(lastSign(*started, sess.ReportedAt)))
 	}
@@ -303,6 +336,10 @@ func (s *Supervisor) start(ctx context.Context, sess agent.Session, snap snapsho
 		s.warn(ctx, "start the sandbox of the run", sess.ID, err)
 		return
 	}
+	if !reply.OK && reply.Code == sandboxapi.CodeNoWorker {
+		s.waitForWorker(ctx, sess)
+		return
+	}
 	if !reply.OK {
 		s.end(ctx, sess, agent.StateFailed, agent.CodeStartFailed, reply.Error)
 		return
@@ -316,6 +353,29 @@ func (s *Supervisor) start(ctx context.Context, sess agent.Session, snap snapsho
 		if err := s.stopSandbox(ctx, sess); err != nil {
 			s.warn(ctx, "stop the sandbox of an ended run", sess.ID, err)
 		}
+	}
+}
+
+// waitForWorker records one time that a run waits for a free worker. After a
+// store error, the next start that finds no worker records it.
+func (s *Supervisor) waitForWorker(ctx context.Context, sess agent.Session) {
+	if sess.TaskReport().Waiting {
+		return
+	}
+	ev, err := agent.NewEvent(agent.EventTaskStatus, agent.TaskStatusPayload{
+		Phase: agent.PhaseWaiting, Message: "no worker is free, so the run waits",
+	})
+	if err != nil {
+		s.warn(ctx, "record the wait of the run", sess.ID, err)
+		return
+	}
+	first, err := s.Store.MarkOnce(ctx, sess.ID, agent.ReportWaiting, ev)
+	// A conflict means that the run ended during the start.
+	if err != nil && !errors.Is(err, store.ErrConflict) {
+		s.warn(ctx, "record the wait of the run", sess.ID, err)
+	}
+	if first {
+		s.Logger.Info("agent task run waits for a worker", "run", sess.ID, "tenant", sess.Tenant)
 	}
 }
 
@@ -372,10 +432,6 @@ func reachOf(r v1alpha1.AgentTaskReach) sandboxapi.Reach {
 		}
 	}
 	return out
-}
-
-func (s *Supervisor) endDeadline(ctx context.Context, sess agent.Session) {
-	s.end(ctx, sess, agent.StateFailed, agent.CodeDeadline, "the run reached its deadline")
 }
 
 // end writes the end of a run, and then stops its sandbox. A refused write sends

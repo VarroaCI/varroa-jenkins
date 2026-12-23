@@ -65,6 +65,7 @@ describe("TenantTaskPage", () => {
       runs: [
         createAgentTaskRun({ id: "run-skipped", state: "skipped", skipReason: "runs_day", trigger: "cron", exitCode: null }),
         createAgentTaskRun({ id: "run-failed", state: "failed", errorCode: "exit_nonzero", exitCode: 2 }),
+        createAgentTaskRun({ id: "run-waits", state: "running", waitReason: "no_worker", exitCode: null, endedAt: null }),
       ],
     });
     const rows = (await screen.findAllByRole("row")).slice(1);
@@ -74,7 +75,9 @@ describe("TenantTaskPage", () => {
     expect(within(rows[1]).getByText("2")).toBeInTheDocument();
     expect(within(rows[1]).getByRole("link")).toHaveAttribute(
       "href", "/pipelines/tenant-a/tasks/dependency-update?namespace=agents-a&run=run-failed");
-    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(rows[2].textContent).toContain("Waiting for a free worker");
+    expect(screen.getAllByRole("button", { name: "Cancel" })).toHaveLength(1);
+    expect(within(rows[2]).getByRole("button", { name: "Cancel" })).toBeInTheDocument();
     expect(calls).toContain(`GET ${BASE}?namespace=agents-a`);
     expect(calls).toContain(`GET ${BASE}/runs?namespace=agents-a`);
   });
@@ -271,6 +274,20 @@ describe("the page of one run", () => {
     expect(screen.getByRole("alert").textContent).toContain(`exit code 2 ${MARKUP}`);
     expect(container.querySelector("img")).toBeNull();
     expect(container.querySelector('a[href*="evil.example"]')).toBeNull();
+  });
+
+  it("shows that the run waits for a worker until its sandbox starts", async () => {
+    // The row of the run list still holds the wait after the start, because no new state reads it again.
+    renderTask({ query, runs: [createAgentTaskRun({ state: "running", waitReason: "no_worker", exitCode: null, endedAt: null })] });
+    const state = (await screen.findByText("State")).nextElementSibling;
+    await waitFor(() => expect(MockEventSource.instances.length).toBeGreaterThan(0));
+    const es = MockEventSource.instances[MockEventSource.instances.length - 1];
+    act(() => es.emitNamedEvent("task_status", JSON.stringify({ phase: "waiting", message: "no worker is free, so the run waits" }), "1"));
+    expect(await screen.findByText("Status: no worker is free, so the run waits")).toBeInTheDocument();
+    expect(state?.textContent).toBe("Waiting for a free worker");
+    act(() => es.emitNamedEvent("task_status", JSON.stringify({ phase: "started" }), "2"));
+    expect(await screen.findByText("The sandbox started.")).toBeInTheDocument();
+    expect(state?.textContent).toBe("Running");
   });
 
   it("shows the exit code, the usage as the image reported it, the approval, and the pull request", async () => {

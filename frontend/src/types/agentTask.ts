@@ -110,6 +110,8 @@ export interface AgentTaskRun {
   trigger: string;
   state: AssistantSessionState;
   skipReason: AssistantSkipReason | null;
+  /** no_worker while a running run waits for a free sandbox worker. */
+  waitReason: "no_worker" | null;
   errorCode: StreamErrorCode | null;
   exitCode: number | null;
   startedAt: string;

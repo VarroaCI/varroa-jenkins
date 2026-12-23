@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/google/uuid"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
@@ -269,6 +270,44 @@ func TestListAgentTaskRuns(t *testing.T) {
 	for _, q := range []string{"?limit=0", "?limit=201", "?limit=x", "?cursor=bad"} {
 		if rec := f.do(t, f.reader, http.MethodGet, path+q, nil); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s = %d, want 400", q, rec.Code)
+		}
+	}
+}
+
+// TestListAgentTaskRunsWaitReason checks that a run names its wait for a worker
+// only until its sandbox starts or the run ends.
+func TestListAgentTaskRunsWaitReason(t *testing.T) {
+	f, _ := newAgentTaskFixture(t, nil)
+	ctx, at := context.Background(), time.Unix(1700000000, 0).UTC()
+	ids := map[string]uuid.UUID{}
+	for i, name := range []string{"new", "waits", "started", "ended"} {
+		id := uuid.MustParse(addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, at.Add(time.Duration(i)*time.Minute), func(s *agent.Session) { s.LeaseOwner = "pod-a" }))
+		ids[name] = id
+		if name == "new" {
+			continue
+		}
+		if _, err := f.mem.MarkOnce(ctx, id, agent.ReportWaiting); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if marked, _, err := f.mem.MarkTaskStarted(ctx, ids["started"], "pod-a", ""); err != nil || !marked {
+		t.Fatalf("MarkTaskStarted = %t, %v", marked, err)
+	}
+	if _, err := f.mem.EndSession(ctx, ids["ended"], store.EndInput{From: []agent.SessionState{agent.StateRunning}, State: agent.StateCancelled}); err != nil {
+		t.Fatal(err)
+	}
+	var page AgentTaskRunPage
+	decodeBody(t, f.do(t, f.reader, http.MethodGet, "/pipelines/team-a/tasks/review/runs", nil), &page)
+	if len(page.Items) != len(ids) {
+		t.Fatalf("runs = %d, want %d", len(page.Items), len(ids))
+	}
+	for _, r := range page.Items {
+		want := ""
+		if r.ID == ids["waits"].String() {
+			want = "no_worker"
+		}
+		if got := r.WaitReason; (got == nil) != (want == "") || got != nil && *got != want {
+			t.Errorf("run %s in the state %s: waitReason = %v, want %q", r.ID, r.State, got, want)
 		}
 	}
 }

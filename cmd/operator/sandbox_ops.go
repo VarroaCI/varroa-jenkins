@@ -115,7 +115,7 @@ func sandboxErrorReply(err error) (code, message string) {
 	case errors.Is(err, v2.ErrInvalidSpec):
 		return sandboxapi.CodeInvalid, err.Error()
 	case errors.Is(err, v2.ErrWorkerTooSmall):
-		return sandboxapi.CodeNoWorker, "no worker of the pool is large enough for the CPU and memory limits of the task"
+		return sandboxapi.CodeWorkerTooSmall, "no worker of the pool is large enough for the CPU and memory limits of the task"
 	case errors.Is(err, v2.ErrNoWorker):
 		return sandboxapi.CodeNoWorker, "no worker of the pool can take the sandbox"
 	default:
@@ -191,7 +191,12 @@ func serveSandbox[Req any](ctx context.Context, s *sandboxServer, verb string, d
 	reply, err := work(wctx, req)
 	if err != nil {
 		code, message := sandboxErrorReply(err)
-		s.logger.Warn("sandbox request failed", "verb", verb, "tenant", tenant, "run", runID, "code", code, "error", err)
+		level := slog.LevelWarn
+		if code == sandboxapi.CodeNoWorker {
+			// The requester repeats a start while each worker is busy.
+			level = slog.LevelDebug
+		}
+		s.logger.Log(ctx, level, "sandbox request failed", "verb", verb, "tenant", tenant, "run", runID, "code", code, "error", err)
 		return encodeSandboxReply(refuse(code, message))
 	}
 	return encodeSandboxReply(reply)
