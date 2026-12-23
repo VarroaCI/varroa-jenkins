@@ -39,7 +39,8 @@ type AgentTaskRunRequest struct {
 	Event activity.Event `json:"-"`
 }
 
-// AgentTaskRunCancel names a cancelled run.
+// AgentTaskRunCancel names a cancelled run. State is running while the pull
+// request of the run opens, and the answer of the forge then decides its end.
 type AgentTaskRunCancel struct {
 	ID    string         `json:"id"`
 	State string         `json:"state"`
@@ -127,7 +128,7 @@ func (s *Server) startAgentTask(ctx context.Context, r startreq.StartRequest) *S
 	return &ServiceError{Status: http.StatusServiceUnavailable, Message: "cannot request the run now; try again"}
 }
 
-// CancelAgentTaskRun cancels one running run of a task of tenant, accepted or
+// CancelAgentTaskRun cancels one running or waiting run of a task of tenant, accepted or
 // not. Only a person or an API key cancels a run.
 func (s *Server) CancelAgentTaskRun(ctx context.Context, claims *auth.Claims, tenant, name, namespace, run string) (AgentTaskRunCancel, *ServiceError) {
 	if !directCaller(ctx, claims) {
@@ -166,7 +167,7 @@ func (s *Server) CancelAgentTaskRun(ctx context.Context, claims *auth.Claims, te
 	default:
 		return AgentTaskRunCancel{}, notFound
 	}
-	event, serr := s.cancelTaskRun(ctx, claims, sess)
+	state, event, serr := s.cancelTaskRun(ctx, claims, sess)
 	if serr != nil {
 		if serr.Status == http.StatusConflict {
 			// The contract requires the code only on the assistant route.
@@ -174,41 +175,50 @@ func (s *Server) CancelAgentTaskRun(ctx context.Context, claims *auth.Claims, te
 		}
 		return AgentTaskRunCancel{}, serr
 	}
-	return AgentTaskRunCancel{ID: sess.ID.String(), State: string(agent.StateCancelled), Event: event}, nil
+	return AgentTaskRunCancel{ID: sess.ID.String(), State: string(state), Event: event}, nil
 }
 
-// cancelTaskRun ends a running run as cancelled and returns the activity event of
-// the cancel. The caller applies the access check first.
-func (s *Server) cancelTaskRun(ctx context.Context, claims *auth.Claims, sess agent.Session) (activity.Event, *ServiceError) {
-	conflict := func(text string) (activity.Event, *ServiceError) {
-		return activity.Event{}, &ServiceError{Status: http.StatusConflict, Code: assistantErrBusy, Message: text}
-	}
-	if sess.State == agent.StateWaitingApproval {
-		return conflict("the run waits for an approval and cannot be cancelled")
+// cancelTaskRun cancels a run and returns its state and the activity event of the
+// cancel. A cancel of a waiting run denies its approval. The caller applies the
+// access check first.
+func (s *Server) cancelTaskRun(ctx context.Context, claims *auth.Claims, sess agent.Session) (agent.SessionState, activity.Event, *ServiceError) {
+	fail := func(serr *ServiceError) (agent.SessionState, activity.Event, *ServiceError) {
+		return "", activity.Event{}, serr
 	}
 	snap, err := snapshot.Read(sess)
 	if err != nil {
 		s.deps.Logger.Error("agent task cancel", "error", err)
-		return activity.Event{}, &ServiceError{Status: http.StatusInternalServerError, Message: "read the run failed"}
+		return fail(&ServiceError{Status: http.StatusInternalServerError, Message: "read the run failed"})
 	}
-	done, err := agent.NewEvent(agent.EventDone, agent.DonePayload{State: agent.StateCancelled})
-	if err != nil {
-		return activity.Event{}, &ServiceError{Status: http.StatusInternalServerError, Message: "encode cancel failed"}
+	st := s.deps.Assistant.Store
+	state, verb := agent.StateCancelled, "was cancelled"
+	if sess.State == agent.StateWaitingApproval {
+		page, err := st.ListApprovals(ctx, store.ApprovalQuery{SessionID: sess.ID, State: agent.ApprovalPending, Limit: 1})
+		if err != nil {
+			return fail(s.assistantStoreFault(err))
+		}
+		if len(page.Items) == 0 {
+			return fail(&ServiceError{Status: http.StatusConflict, Code: assistantErrBusy, Message: taskClaimed})
+		}
+		if _, serr := s.denyTaskPullRequest(ctx, claims, sess, page.Items[0].ID, "the run was cancelled"); serr != nil {
+			return fail(serr)
+		}
+	} else {
+		outcome, err := st.CancelTaskRun(ctx, sess.ID, s.deps.Assistant.now())
+		if err != nil {
+			return fail(s.assistantStoreFault(err))
+		}
+		switch outcome {
+		case store.TaskNotRunning:
+			return fail(&ServiceError{Status: http.StatusConflict, Code: assistantErrBusy, Message: "the run is not running"})
+		case store.TaskCancelDeferred:
+			state, verb = agent.StateRunning, "got a cancel request while its pull request opens"
+		}
 	}
-	_, err = s.deps.Assistant.Store.EndSession(ctx, sess.ID, store.EndInput{
-		From: []agent.SessionState{agent.StateRunning}, By: ActorFrom(claims),
-		State: agent.StateCancelled, Events: []agent.EventInput{done},
-	})
-	if errors.Is(err, store.ErrConflict) {
-		return conflict("the run is not running")
-	}
-	if err != nil {
-		return activity.Event{}, s.assistantStoreFault(err)
-	}
-	return storedTenantTag(sess.Tenant, sess.Tenant).Apply(activity.Event{
+	return state, storedTenantTag(sess.Tenant, sess.Tenant).Apply(activity.Event{
 		Type: agentTaskRunRequested, Reason: "cancelled", Severity: "info",
 		Namespace: snap.Task.Namespace, Cluster: s.deps.CoreCluster,
-		Message: fmt.Sprintf("Run %s of agent task %s/%s was cancelled", sess.ID, snap.Task.Namespace, snap.Task.Name),
+		Message: fmt.Sprintf("Run %s of agent task %s/%s %s", sess.ID, snap.Task.Namespace, snap.Task.Name, verb),
 	}), nil
 }
 

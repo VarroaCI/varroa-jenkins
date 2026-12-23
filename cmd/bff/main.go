@@ -868,6 +868,14 @@ func main() {
 			os.Exit(1)
 		}
 		if busConn != nil {
+			expiry := approvalExpiry(assistantRT)
+			bundles, limit, err := ensureTaskBundles(busConn, expiry)
+			if err != nil {
+				logger.Error("agent tasks", "error", err)
+				os.Exit(1)
+			}
+			apiDeps.AgentTaskBundles, apiDeps.AgentTaskMaxBundleBytes = bundles, limit
+			go followApprovalExpiry(ctx, busConn, expiry, func() time.Duration { return approvalExpiry(assistantRT) }, bundleExpiryCheck, logger)
 			apiDeps.AgentTaskRelay = taskrelay.Relay{Conn: busConn}
 			apiDeps.AgentTaskStart = func(ctx context.Context, r startreq.StartRequest) error {
 				return startreq.Publish(ctx, busConn, r)
@@ -895,7 +903,10 @@ func main() {
 		if apiDeps.AgentTasks {
 			skip = []agent.SessionKind{agent.KindAgentTask}
 		}
-		go loop.StartSweeper(ctx, assistantRT.Store, time.Minute, skip, logger)
+		go loop.StartSweeper(ctx, assistantRT.Store, time.Minute, skip, api.DeleteExpiredBundle(apiDeps), logger)
+		if apiDeps.AgentTaskBundles != nil {
+			go sweepBundles(ctx, apiDeps.AgentTaskBundles, assistantRT.Store, bundleSweepEvery, logger)
+		}
 		logger.Info("assistant enabled", "cluster", cluster)
 	}
 

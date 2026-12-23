@@ -35,7 +35,7 @@ echo "=== Default render: agent tasks are absent ==="
 RENDER=$(helm template "$ROOT" $COMMON 2>/dev/null) || { echo "FAIL: helm template (default) failed"; exit 1; }
 MASKED=$(mask <<< "$RENDER")
 
-for text in agenttask AGENT_TASKS agent-tasks; do
+for text in agenttask AGENT_TASKS agent-tasks agent_bundles taskwork; do
   rc=0; grep -qi -- "$text" <<< "$MASKED" && rc=1 || true
   check "no $text string in the masked default render" "$rc"
 done

@@ -297,3 +297,131 @@ func (p *Postgres) MarkTaskStarted(ctx context.Context, id uuid.UUID, owner, bas
 	}
 	return marked, ended, nil
 }
+
+// ClaimApproval claims a pending approval of a run in one statement. The lock of
+// the session row orders it with ExpireDue and ResolveApproval.
+func (p *Postgres) ClaimApproval(ctx context.Context, id uuid.UUID, now time.Time) (bool, error) {
+	if err := p.requireSchema(ctx); err != nil {
+		return false, err
+	}
+	now = claimTime(now)
+	tag, err := p.pool.Exec(ctx, `
+		WITH run AS (
+			SELECT s.id FROM varroa.agent_sessions s
+			WHERE s.id = (SELECT session_id FROM varroa.agent_approvals WHERE id = $1)
+			  AND s.kind = 'agent_task' AND s.state = 'waiting_approval'
+			FOR UPDATE)
+		UPDATE varroa.agent_approvals a SET claimed_at = $2 FROM run
+		WHERE a.id = $1 AND a.session_id = run.id AND a.state = 'pending' AND a.expires_at > $2
+		  AND (a.claimed_at IS NULL OR a.claimed_at <= $3)`, id, now, now.Add(-ClaimFor))
+	if err != nil {
+		return false, fmt.Errorf("claim approval: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// ClearClaim removes the claim that was taken at the time at.
+func (p *Postgres) ClearClaim(ctx context.Context, id uuid.UUID, at time.Time) error {
+	if err := p.requireSchema(ctx); err != nil {
+		return err
+	}
+	if _, err := p.pool.Exec(ctx, `
+		UPDATE varroa.agent_approvals SET claimed_at = NULL
+		WHERE id = $1 AND state = 'pending' AND claimed_at = $2`, id, claimTime(at)); err != nil {
+		return fmt.Errorf("clear claim: %w", err)
+	}
+	return nil
+}
+
+// CreateTaskApproval parks a running run on one approval.
+func (p *Postgres) CreateTaskApproval(ctx context.Context, id uuid.UUID, a agent.Approval, requested agent.EventInput) (TaskOutcome, error) {
+	if err := p.requireSchema(ctx); err != nil {
+		return "", err
+	}
+	if err := validateApproval(a); err != nil {
+		return "", err
+	}
+	evs, err := normalizeEvents([]agent.EventInput{requested})
+	if err != nil {
+		return "", err
+	}
+	outcome := TaskNotRunning
+	err = p.inTask(ctx, id, agent.CtxReport, func(tx pgx.Tx, row taskRow) error {
+		if row.state != agent.StateRunning {
+			return nil
+		}
+		now := p.now()
+		if reportFlag(row.value, agent.ReportCancelRequested) {
+			outcome = TaskCancelled
+			return cancelTask(ctx, tx, id, now)
+		}
+		at := a.RequestedAt
+		if at.IsZero() {
+			at = now
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO varroa.agent_approvals (id, session_id, call_id, tool, arguments, target_kind,
+			  target_ref, state, requested_at, expires_at)
+			VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, 'pending', $8, $9)`,
+			a.ID, id, a.CallID, a.Tool, string(nonEmptyJSON(a.Arguments)), string(a.TargetKind), a.TargetRef, at, a.ExpiresAt,
+		); err != nil {
+			return fmt.Errorf("insert approval: %w", err)
+		}
+		if err := update(ctx, tx, `
+			UPDATE varroa.agent_sessions SET state = 'waiting_approval', lease_owner = NULL, lease_expires_at = NULL
+			WHERE id = $1`, id); err != nil {
+			return err
+		}
+		outcome = TaskApprovalCreated
+		_, err := appendEvents(ctx, tx, id, evs, now)
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	return outcome, nil
+}
+
+// cancelTask ends a locked running run as cancelled.
+func cancelTask(ctx context.Context, tx pgx.Tx, id uuid.UUID, now time.Time) error {
+	if err := update(ctx, tx, `
+		UPDATE varroa.agent_sessions SET state = 'cancelled', ended_at = $2, lease_owner = NULL, lease_expires_at = NULL
+		WHERE id = $1`, id, now); err != nil {
+		return err
+	}
+	_, err := appendEvents(ctx, tx, id, []agent.EventInput{doneEnd(agent.StateCancelled)}, now)
+	return err
+}
+
+// BeginPush records the start of the push of a running run.
+func (p *Postgres) BeginPush(ctx context.Context, id uuid.UUID) (bool, error) {
+	began := false
+	err := p.inTask(ctx, id, agent.CtxReport, func(tx pgx.Tx, row taskRow) error {
+		if row.state != agent.StateRunning {
+			return nil
+		}
+		began = true
+		return putTaskKey(ctx, tx, id, agent.CtxReport, setPath(row.value, []string{agent.ReportPushing}, true))
+	})
+	return began && err == nil, err
+}
+
+// CancelTaskRun ends a running run, or records the request during a push.
+func (p *Postgres) CancelTaskRun(ctx context.Context, id uuid.UUID, at time.Time) (TaskOutcome, error) {
+	outcome := TaskNotRunning
+	err := p.inTask(ctx, id, agent.CtxReport, func(tx pgx.Tx, row taskRow) error {
+		switch {
+		case row.state != agent.StateRunning:
+			return nil
+		case reportFlag(row.value, agent.ReportPushing):
+			outcome = TaskCancelDeferred
+			return putTaskKey(ctx, tx, id, agent.CtxReport, setPath(row.value, []string{agent.ReportCancelRequested}, true))
+		}
+		outcome = TaskCancelled
+		return cancelTask(ctx, tx, id, at.UTC())
+	})
+	if err != nil {
+		return "", err
+	}
+	return outcome, nil
+}

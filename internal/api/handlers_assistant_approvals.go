@@ -117,16 +117,8 @@ func (s *Server) resolveAssistantApproval(w http.ResponseWriter, r *http.Request
 		s.assistantStoreError(w, err)
 		return
 	}
-	sess, err := rt.Store.GetSession(ctx, ap.SessionID)
-	if err != nil {
-		s.writeJSONError(w, http.StatusNotFound, "not found")
-		return
-	}
-	if !s.assistantGate(w, claims, sess) {
-		return
-	}
-	if !s.sessionAllowed(ctx, claims, sess, sessionDecide) {
-		s.writeJSONError(w, http.StatusNotFound, "not found")
+	sess, ok := s.sessionFor(w, r, rt, claims, ap.SessionID, sessionDecide)
+	if !ok {
 		return
 	}
 	global, err := rt.Store.GetSettings(ctx, agent.ScopeGlobal)
@@ -136,6 +128,23 @@ func (s *Server) resolveAssistantApproval(w http.ResponseWriter, r *http.Request
 	}
 	if approve && global.Paused {
 		writeAssistantError(s, w, http.StatusConflict, assistantErrKillSwitch, "the assistant is paused")
+		return
+	}
+	// The owner of a task run is the task, so the rules below do not apply to it.
+	if s.isTaskRun(sess) {
+		if approve {
+			s.approveTaskPullRequest(w, r, claims, sess, ap)
+			return
+		}
+		denied, serr := s.denyTaskPullRequest(ctx, claims, sess, id, body.Reason)
+		if serr != nil {
+			s.writeServiceError(w, serr)
+			return
+		}
+		s.writeJSON(w, http.StatusOK, map[string]any{
+			"approval": toAssistantApprovalJSON(denied, nil),
+			"result":   map[string]any{"content": "denied by " + ActorFrom(claims), "isError": true},
+		})
 		return
 	}
 
@@ -193,9 +202,8 @@ func (s *Server) resolveAssistantApproval(w http.ResponseWriter, r *http.Request
 	// Every decision checks whether the session can resume. A sibling
 	// approver may have written its result after this one counted pending
 	// approvals, so the check does not rely on PendingLeft. A Tenant agent
-	// session resumes through the runner's resume scan, not here. A task run has
-	// no loop to resume.
-	if sess.Kind != agent.KindTenantAgent && sess.Kind != agent.KindAgentTask {
+	// session resumes through the runner's resume scan, not here.
+	if sess.Kind != agent.KindTenantAgent {
 		s.resumeIfComplete(r, rt, claims, sess)
 	}
 

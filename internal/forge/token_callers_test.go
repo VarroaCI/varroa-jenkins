@@ -18,7 +18,7 @@ import (
 // its users are pinned too.
 func TestRevealCallers(t *testing.T) {
 	want := map[string][]string{
-		"Reveal":        {"internal/controller/forgeops/readonly.go", "internal/forge/http.go"},
+		"Reveal":        {"internal/controller/forgeops/bundle.go", "internal/controller/forgeops/readonly.go", "internal/forge/http.go"},
 		"ReadOnlyToken": {"internal/controller/agenttasks/tokenendpoint/handler.go"},
 	}
 	got := map[string][]string{}

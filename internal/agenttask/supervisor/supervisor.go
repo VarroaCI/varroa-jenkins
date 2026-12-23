@@ -55,6 +55,12 @@ type Store interface {
 	TakeExpiredLease(ctx context.Context, id uuid.UUID, owner string, now, until time.Time) (bool, error)
 	MarkTaskStarted(ctx context.Context, id uuid.UUID, owner, baseCommit string) (marked, ended bool, err error)
 	SetTaskContext(ctx context.Context, id uuid.UUID, path []string, value any) error
+	Events(ctx context.Context, id uuid.UUID, after, limit int) ([]agent.Event, error)
+	BeginPush(ctx context.Context, id uuid.UUID) (bool, error)
+	CreateTaskApproval(ctx context.Context, id uuid.UUID, a agent.Approval, requested agent.EventInput) (store.TaskOutcome, error)
+	WaitingTaskRuns(ctx context.Context, limit int) ([]agent.Session, error)
+	ListApprovals(ctx context.Context, q store.ApprovalQuery) (store.ApprovalPage, error)
+	ResolveApproval(ctx context.Context, id uuid.UUID, r store.Resolution) (store.ResolveResult, error)
 }
 
 // Relay sends the sandbox verbs to the operator.
@@ -80,6 +86,9 @@ type Supervisor struct {
 	Owner   string
 	Cluster string
 	Now     func() time.Time
+	// Forge and ApprovalExpiry serve FinishPullRequest.
+	Forge          ForgeRelay
+	ApprovalExpiry func() time.Duration
 	// Finish does the work of a run that ended with the exit code 0. It answers
 	// handled when it moved the row itself. Nil completes the run.
 	Finish func(ctx context.Context, sess agent.Session, snap snapshot.Snapshot) (handled bool, err error)
@@ -87,6 +96,8 @@ type Supervisor struct {
 
 	// renew replaces renewEvery in a test.
 	renew time.Duration
+	// waitingAt is the time of the last visit of the waiting runs. Only Tick uses it.
+	waitingAt time.Time
 
 	mu sync.Mutex
 	// busy holds the runs with a start or a finish in flight in this replica.
@@ -116,7 +127,8 @@ func (s *Supervisor) Tick(ctx context.Context) {
 		s.warn(ctx, "list the agent task runs", uuid.Nil, err)
 		return
 	}
-	if len(rows) == 0 {
+	waiting := s.Now().Sub(s.waitingAt) >= waitingEvery
+	if len(rows) == 0 && !waiting {
 		return
 	}
 	// A partial cache shows each task as deleted, so only the stop of an ended
@@ -129,6 +141,10 @@ func (s *Supervisor) Tick(ctx context.Context) {
 		} else {
 			world = newView(s.Cache.Snapshot(), settings.Paused)
 		}
+	}
+	if waiting && world != nil {
+		s.waitingAt = s.Now()
+		s.denyOrphans(ctx, world)
 	}
 	var g errgroup.Group
 	g.SetLimit(parallel)
@@ -169,7 +185,11 @@ func newView(in accept.Input, paused bool) *view {
 // holds reports whether the task object and the Tenant object of a run exist. A
 // new Tenant object of the same name does not count.
 func (v *view) holds(snap snapshot.Snapshot) bool {
-	return v.tasks[string(snap.Task.UID)] && snap.TenantUID != "" && v.tenants[snap.Tenant] == string(snap.TenantUID)
+	return v.tasks[string(snap.Task.UID)] && v.sameTenant(snap)
+}
+
+func (v *view) sameTenant(snap snapshot.Snapshot) bool {
+	return snap.TenantUID != "" && v.tenants[snap.Tenant] == string(snap.TenantUID)
 }
 
 // visit applies the first rule that matches one running run.
@@ -304,7 +324,11 @@ func (s *Supervisor) finish(ctx context.Context, sess agent.Session, snap snapsh
 	handled, err := s.Finish(ctx, sess, snap)
 	switch {
 	case err != nil && ctx.Err() == nil && sess.ReportedAt != nil && s.Now().Sub(*sess.ReportedAt) > finishWindow:
-		s.end(ctx, sess, agent.StateFailed, agent.CodeBundleRefused, err.Error())
+		code := agent.CodeFinishFailed
+		if errors.Is(err, errForge) {
+			code = agent.CodeForgeFailed
+		}
+		s.end(ctx, sess, agent.StateFailed, code, err.Error())
 	case err != nil:
 		s.warn(ctx, "finish the run", sess.ID, err)
 	case !handled:
@@ -366,6 +390,11 @@ func (s *Supervisor) end(ctx context.Context, sess agent.Session, state agent.Se
 		}
 		events = append(events, ev)
 	}
+	s.endWith(ctx, sess, state, code, events)
+}
+
+// endWith is end with the events that go before the done event.
+func (s *Supervisor) endWith(ctx context.Context, sess agent.Session, state agent.SessionState, code agent.ErrorCode, events []agent.EventInput) {
 	done, err := agent.NewEvent(agent.EventDone, agent.DonePayload{State: state})
 	if err != nil {
 		s.warn(ctx, "end the run", sess.ID, err)

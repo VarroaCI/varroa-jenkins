@@ -524,7 +524,7 @@ func (m *Memory) CreateApprovals(_ context.Context, sessionID uuid.UUID, owner s
 func (m *Memory) ResolveApproval(_ context.Context, id uuid.UUID, r Resolution) (ResolveResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if err := resolutionValid(r.State); err != nil {
+	if err := resolutionValid(r); err != nil {
 		return ResolveResult{}, err
 	}
 	evs, err := normalizeEvents(r.Events)
@@ -552,13 +552,19 @@ func (m *Memory) ResolveApproval(_ context.Context, id uuid.UUID, r Resolution) 
 	if a.State != agent.ApprovalPending {
 		return ResolveResult{}, fmt.Errorf("%w: approval is %s", ErrConflict, a.State)
 	}
-	if !a.ExpiresAt.After(now) {
+	if !r.Claimed && claimLive(a.ClaimedAt, now) {
+		return ResolveResult{}, fmt.Errorf("%w: approval %s has a claim", ErrConflict, id)
+	}
+	if !r.Claimed && !a.ExpiresAt.After(now) {
 		return ResolveResult{}, fmt.Errorf("%w: approval %s", ErrExpired, id)
 	}
 	a.State = r.State
 	a.ResolvedBy = r.By
 	a.ResolvedAt = &now
 	a.Reason = r.Reason
+	if r.End != "" {
+		s.State, s.EndedAt, s.LeaseOwner, s.LeaseExpiresAt = r.End, &now, "", nil
+	}
 	m.appendLocked(a.SessionID, evs, now)
 	left := 0
 	for _, other := range m.approvals {
@@ -639,7 +645,7 @@ func (m *Memory) ExpireDue(_ context.Context) ([]SweptSession, error) {
 	now := m.now()
 	due := map[uuid.UUID][]*agent.Approval{}
 	for _, a := range m.approvals {
-		if a.State != agent.ApprovalPending || a.ExpiresAt.After(now) {
+		if a.State != agent.ApprovalPending || a.ExpiresAt.After(now) || claimLive(a.ClaimedAt, now) {
 			continue
 		}
 		if s, ok := m.sessions[a.SessionID]; !ok || s.State != agent.StateWaitingApproval {
@@ -688,7 +694,7 @@ func (m *Memory) ExpireDue(_ context.Context) ([]SweptSession, error) {
 		done, _ := agent.NewEvent(agent.EventDone, agent.DonePayload{State: agent.StateExpired})
 		evs = append(evs, done)
 		out := m.appendLocked(sid, evs, now)
-		ended = append(ended, SweptSession{ID: sid, Seq: out[len(out)-1].Seq})
+		ended = append(ended, SweptSession{ID: sid, Kind: s.Kind, Seq: out[len(out)-1].Seq})
 	}
 	return ended, nil
 }

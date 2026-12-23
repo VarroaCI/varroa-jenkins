@@ -653,7 +653,7 @@ func TestFinish(t *testing.T) {
 		f.wantRunning()
 		f.advance(time.Second)
 		f.tick()
-		f.wantEnd(agent.StateFailed, agent.CodeBundleRefused, "fault")
+		f.wantEnd(agent.StateFailed, agent.CodeFinishFailed, "fault")
 		if calls != 3 {
 			t.Errorf("calls = %d, want 3", calls)
 		}

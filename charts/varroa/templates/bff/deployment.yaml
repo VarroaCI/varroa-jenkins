@@ -180,6 +180,10 @@ spec:
             {{- include "varroa.agentTasks.env" . | nindent 12 }}
             - name: VARROA_AGENT_TASKS_PROBE_CANARY_HOST
               value: {{ .Values.agentTasks.probe.privateCanaryHost | quote }}
+            - name: VARROA_AGENT_TASKS_MAX_BUNDLE_BYTES
+              value: {{ .Values.agentTasks.maxBundleBytes | int64 | quote }}
+            - name: VARROA_AGENT_TASKS_BUNDLES_MAX_BYTES
+              value: {{ .Values.agentTasks.bundles.maxBytes | int64 | quote }}
 {{- end }}
 {{- if .Values.recordStore.enabled }}
             - name: VARROA_ACTIVITY_ACK

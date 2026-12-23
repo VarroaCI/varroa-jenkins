@@ -31,7 +31,8 @@ reports.
 |---|---|
 | Standard output and standard error | The transcript of the run, at most 8 MiB. |
 | The exit code | `0` completes the run. Another code fails it. The code 125 also means that the command did not start. |
-| `/varroa/out/result.json` | Optional. A JSON value of at most 64 KiB. |
+| `/varroa/out/result.json` | Optional. A JSON value of at most 64 KiB. With `outputs.pullRequest`, the text fields `title` and `body` are the text of the pull request. |
+| The commits on the checked-out branch of `/workspace` | Only with `outputs.pullRequest` and the exit code 0. They become the [pull request](agent-task-pull-requests.md). |
 | `/varroa/out/usage.json` | Optional. A JSON value of at most 16 KiB. Varroa does not check it. |
 
 The transcript names a report file that is too large or that is not valid JSON.
@@ -52,6 +53,8 @@ run. When output is lost, the transcript names the gap.
 - Trust the CA bundle of the variables. The egress gateway opens the TLS
   connections of the run with its own CA.
 - Send a credential header with any value to each host that needs one.
+- Commit its work when the task opens a pull request. Set an author name and an
+  author email. Varroa does not send a change that is not in a commit. Do not push.
 - End with an exit code.
 
 A task has no pull secret. An image in a private registry needs a kubelet credential

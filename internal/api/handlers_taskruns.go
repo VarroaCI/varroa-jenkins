@@ -154,7 +154,7 @@ func (s *Server) handleGetTaskFile(w http.ResponseWriter, r *http.Request) {
 func taskFileOf(snap snapshot.Snapshot, canaryHost string) TaskFile {
 	out := TaskFile{
 		Goal: snap.Goal, Model: snap.Model, Trigger: TaskFileTrigger{Type: snap.Trigger.Type}, Inputs: snap.Inputs,
-		Limits: snap.Limits, Probe: snap.Probe, PullRequest: snap.Outputs.PullRequest != nil, ReachEnv: []string{},
+		Limits: snap.Limits, Probe: snap.Probe, PullRequest: snap.Outputs.PullRequest != nil && !snap.Fork, ReachEnv: []string{},
 	}
 	if snap.Probe {
 		out.Goal, out.PrivateCanaryHost = taskProbeGoal, canaryHost

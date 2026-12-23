@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"reflect"
 	"testing"
 )
 
@@ -165,5 +167,69 @@ func TestOutcomeUnknown_NotSent(t *testing.T) {
 	labels := pullClients(t, map[string]http.HandlerFunc{"GET /repos/o/r/labels": textReply(http.StatusBadGateway, `{}`)})[KindGitea]
 	if _, err := labels.CreateIssue(context.Background(), testRepo, "t", "b", []string{"bug"}); err == nil || OutcomeUnknown(err) {
 		t.Errorf("a failed label read: %v is unknown", err)
+	}
+}
+
+func TestOpenPullByHead(t *testing.T) {
+	const branch = "varroa/fix/4d2a6c8e0f17"
+	item := func(number int, ref, repo string) string {
+		return fmt.Sprintf(`{"number":%d,"html_url":"https://git.example.org/pulls/%d","head":{"ref":%q,"repo":{"full_name":%q}},"base":{"ref":"main","repo":{"full_name":"o/r"}}}`,
+			number, number, ref, repo)
+	}
+	last := ""
+	found := true
+	clients := pullClients(t, map[string]http.HandlerFunc{
+		"GET /repos/o/r/pulls": func(w http.ResponseWriter, r *http.Request) {
+			q := r.URL.Query()
+			last = q.Get("head")
+			if q.Get("state") != "open" {
+				t.Errorf("state = %q, want open", q.Get("state"))
+			}
+			body := `[` + item(1, branch, "x/r") + `,` + item(2, branch+"-b", "o/r")
+			switch page := q.Get("page"); {
+			case page == "3":
+				body = `[`
+			case page != "1" && found:
+				body += `,` + item(3, branch, "O/R")
+			}
+			jsonReply(body+`]`)(w, r)
+		},
+	})
+	for kind, c := range clients {
+		found = true
+		number, link, ok, err := c.(PullFinder).OpenPullByHead(context.Background(), testRepo, branch)
+		if err != nil || !ok || number != 3 || link != "https://git.example.org/pulls/3" {
+			t.Errorf("%s: %d, %s, %t, %v; want pull request 3", kind, number, link, ok, err)
+		}
+		if kind == KindGitHub && last != "o:"+branch {
+			t.Errorf("head filter = %q", last)
+		}
+		found = false
+		if _, _, ok, err := c.(PullFinder).OpenPullByHead(context.Background(), testRepo, branch); ok || err != nil {
+			t.Errorf("%s: found %t, %v; want no pull request of the repository", kind, ok, err)
+		}
+	}
+}
+
+func TestOpenDraftPullRequest(t *testing.T) {
+	var got map[string]any
+	clients := pullClients(t, map[string]http.HandlerFunc{
+		"POST /repos/o/r/pulls": func(w http.ResponseWriter, r *http.Request) {
+			got = nil
+			if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+				t.Errorf("decode: %v", err)
+			}
+			jsonReply(`{"number":7,"html_url":"https://git.example.org/pulls/7"}`)(w, r)
+		},
+	})
+	want := map[Kind]map[string]any{
+		KindGitHub: {"title": "T", "body": "B", "head": "h", "base": "main", "draft": true},
+		KindGitea:  {"title": "WIP: T", "body": "B", "head": "h", "base": "main"},
+	}
+	for kind, c := range clients {
+		number, link, err := c.(DraftOpener).OpenDraftPullRequest(context.Background(), testRepo, "main", "h", "T", "B")
+		if err != nil || number != 7 || link != "https://git.example.org/pulls/7" || !reflect.DeepEqual(got, want[kind]) {
+			t.Errorf("%s: %d, %s, %v, body %v; want %v", kind, number, link, err, got, want[kind])
+		}
 	}
 }

@@ -29,6 +29,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/bus"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
+	"github.com/varroaci/varroa-jenkins/internal/forgerelay"
 	tenantstore "github.com/varroaci/varroa-jenkins/internal/tenantagent/store"
 	"github.com/varroaci/varroa-jenkins/internal/tenantagent/triggers"
 )
@@ -49,9 +50,10 @@ type agentTasks struct {
 
 // startAgentTasks starts the task cache and builds the start check, the token
 // responder, and the supervisor. key signs the session token of a run, and owner
-// names this replica in a run lease. The function starts nothing when the feature
+// names this replica in a run lease. expiry answers the present lifetime of an
+// approval. The function starts nothing when the feature
 // signal is off.
-func startAgentTasks(ctx context.Context, dyn dynamic.Interface, pg *agentstore.Postgres, conn *bus.Conn, tenants *tenantstore.Store, ready *sandboxrelay.Ready, key []byte, owner, cluster string, logger *slog.Logger) (agentTasks, error) {
+func startAgentTasks(ctx context.Context, dyn dynamic.Interface, pg *agentstore.Postgres, conn *bus.Conn, tenants *tenantstore.Store, ready *sandboxrelay.Ready, key []byte, owner, cluster string, expiry func() time.Duration, logger *slog.Logger) (agentTasks, error) {
 	if os.Getenv("VARROA_AGENT_TASKS") != "1" {
 		return agentTasks{}, nil
 	}
@@ -100,23 +102,27 @@ func startAgentTasks(ctx context.Context, dyn dynamic.Interface, pg *agentstore.
 		Logger:   logger,
 	}
 	runs := agentstore.WithNotify(agentstore.WithTimeout(pg, agentstore.DefaultCallTimeout), publish, logger)
-	return agentTasks{
-		elected:  []func(context.Context){ticker.Run, fires.Run},
-		platform: &triggers.TaskStarter{Cache: tasks, Creator: creator, RunID: tenants.RunID},
-		creator:  creator,
-		tokens:   &tokenreply.Responder{Sessions: pg, Cache: tasks, Key: key, Now: time.Now, Logger: logger},
-		supervisor: &supervisor.Supervisor{
-			Store: runs,
-			Relay: ready.Relay,
-			Cache: tasks,
-			Settings: func(ctx context.Context) (agent.Settings, error) {
-				return runs.GetSettings(ctx, agent.ScopeGlobal)
-			},
-			Owner:   owner,
-			Cluster: cluster,
-			Now:     time.Now,
-			Logger:  logger,
+	supervise := &supervisor.Supervisor{
+		Store: runs,
+		Relay: ready.Relay,
+		Cache: tasks,
+		Settings: func(ctx context.Context) (agent.Settings, error) {
+			return runs.GetSettings(ctx, agent.ScopeGlobal)
 		},
+		Owner:          owner,
+		Cluster:        cluster,
+		Now:            time.Now,
+		Forge:          forgerelay.Relay{Conn: conn},
+		ApprovalExpiry: expiry,
+		Logger:         logger,
+	}
+	supervise.Finish = supervise.FinishPullRequest
+	return agentTasks{
+		elected:    []func(context.Context){ticker.Run, fires.Run},
+		platform:   &triggers.TaskStarter{Cache: tasks, Creator: creator, RunID: tenants.RunID},
+		creator:    creator,
+		tokens:     &tokenreply.Responder{Sessions: pg, Cache: tasks, Key: key, Now: time.Now, Logger: logger},
+		supervisor: supervise,
 	}, nil
 }
 

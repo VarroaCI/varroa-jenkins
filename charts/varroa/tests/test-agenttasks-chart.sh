@@ -150,10 +150,19 @@ grants() {
   shift
   helm template "$ROOT" "${COMMON[@]}" "$@" -s templates/nats-auth-config.yaml |
     awk -v want="user: \"$user\"" '/^ *user: "/ { on = index($0, want) } on && /subscribe: \[/ { on = 0 } on' |
-    grep -o '"[^"]*agent_\{0,1\}tasks[^"]*"' | tr -d '"' | sort || true
+    grep -o '"[^"]*agent_\{0,1\}\(tasks\|bundles\)[^"]*"' | tr -d '"' | sort || true
 }
 # shellcheck disable=SC2016 # the subjects hold a literal dollar sign
-BFF_GRANTS='$JS.API.STREAM.CREATE.varroa_agent_tasks
+BFF_GRANTS='$JS.API.CONSUMER.CREATE.OBJ_varroa_agent_bundles.>
+$JS.API.CONSUMER.DELETE.OBJ_varroa_agent_bundles.>
+$JS.API.STREAM.CREATE.OBJ_varroa_agent_bundles
+$JS.API.STREAM.INFO.OBJ_varroa_agent_bundles
+$JS.API.STREAM.MSG.GET.OBJ_varroa_agent_bundles
+$JS.API.STREAM.PURGE.OBJ_varroa_agent_bundles
+$JS.API.STREAM.UPDATE.OBJ_varroa_agent_bundles
+$JS.FC.OBJ_varroa_agent_bundles.>
+$O.varroa_agent_bundles.>
+$JS.API.STREAM.CREATE.varroa_agent_tasks
 $JS.API.STREAM.INFO.varroa_agent_tasks
 $JS.API.STREAM.UPDATE.varroa_agent_tasks
 agenttasks.start.>'
@@ -165,11 +174,45 @@ $JS.API.CONSUMER.INFO.varroa_agent_tasks.>
 $JS.API.CONSUMER.MSG.NEXT.varroa_agent_tasks.>
 $JS.API.STREAM.INFO.varroa_agent_tasks
 agenttasks.start.>'
-equals "bff owns the start stream" "$(grants bff "${ENABLED[@]}" | LC_ALL=C sort)" "$(LC_ALL=C sort <<< "$BFF_GRANTS")"
+# shellcheck disable=SC2016 # the subjects hold a literal dollar sign
+OPERATOR_GRANTS='$JS.API.CONSUMER.CREATE.OBJ_varroa_agent_bundles.>
+$JS.API.CONSUMER.DELETE.OBJ_varroa_agent_bundles.>
+$JS.API.STREAM.INFO.OBJ_varroa_agent_bundles
+$JS.API.STREAM.MSG.GET.OBJ_varroa_agent_bundles
+$JS.FC.OBJ_varroa_agent_bundles.>
+agenttasks.token'
+equals "operator only reads the bundle bucket" "$(grants operator "${ENABLED[@]}" | LC_ALL=C sort)" "$(LC_ALL=C sort <<< "$OPERATOR_GRANTS")"
+for user in gateway recorder; do
+  equals "$user holds no task or bundle grant" "$(grants "$user" "${ENABLED[@]}")" ""
+done
+for verb in bundlecheck pullrequest; do
+  equals "agent runner publishes forge.$verb" "$(helm template "$ROOT" "${COMMON[@]}" "${ENABLED[@]}" -s templates/nats-auth-config.yaml |
+    awk -F'"' -v want="operator.*.forge.$verb" '/^ *user: "/ { user=$2 } $2 == want { print user }' | grep -c agentrunner)" 1
+done
+equals "bff owns the start stream and the bundle bucket" "$(grants bff "${ENABLED[@]}" | LC_ALL=C sort)" "$(LC_ALL=C sort <<< "$BFF_GRANTS")"
 equals "agent runner reads the start stream" "$(grants agentrunner "${ENABLED[@]}" | LC_ALL=C sort)" "$(LC_ALL=C sort <<< "$RUNNER_GRANTS")"
 out=$(helm template "$ROOT" "${COMMON[@]}" "${RUNNER[@]}" -s templates/nats-auth-config.yaml)
-rc=0; grep -q 'agenttasks.start\|varroa_agent_tasks' <<< "$out" && rc=1 || true
-check "no start stream grant with the feature off" "$rc"
+rc=0; grep -q 'agenttasks.start\|varroa_agent_tasks\|varroa_agent_bundles\|forge.bundlecheck' <<< "$out" && rc=1 || true
+check "no start stream, bucket, or bundle check grant with the feature off" "$rc"
+equals "agent runner publishes no pull request with the feature off" \
+  "$(awk -F'"' '/^ *user: "/ { user=$2 } user == "agentrunner" && $2 == "operator.*.forge.pullrequest"' <<< "$out")" ""
+
+echo ""
+echo "=== bundles ==="
+SIZES=(--set agentTasks.maxBundleBytes=67108864 --set agentTasks.bundles.maxBytes=4294967296)
+for component in operator bff; do
+  out=$(helm template "$ROOT" "${COMMON[@]}" "${ENABLED[@]}" -s "templates/$component/deployment.yaml")
+  equals "$component gets the default bundle limit" "$(env "$out" VARROA_AGENT_TASKS_MAX_BUNDLE_BYTES)" '"33554432"'
+  out=$(helm template "$ROOT" "${COMMON[@]}" "${ENABLED[@]}" "${SIZES[@]}" -s "templates/$component/deployment.yaml")
+  equals "$component gets the set bundle limit" "$(env "$out" VARROA_AGENT_TASKS_MAX_BUNDLE_BYTES)" '"67108864"'
+done
+equals "bff gets the set bucket limit" "$(env "$out" VARROA_AGENT_TASKS_BUNDLES_MAX_BYTES)" '"4294967296"'
+out=$(helm template "$ROOT" "${COMMON[@]}" "${ENABLED[@]}" -s templates/operator/deployment.yaml)
+equals "operator gets the work directory" "$(env "$out" VARROA_AGENT_TASKS_WORK_DIR)" "/var/run/varroa/taskwork"
+equals "operator mounts the work directory" "$(grep -c 'mountPath: /var/run/varroa/taskwork' <<< "$out")" 1
+equals "the work directory has a size limit" "$(grep -A2 'name: taskwork$' <<< "$out" | sed -n 's/^ *sizeLimit: //p')" 2Gi
+out=$(helm template "$ROOT" "${COMMON[@]}" "${RUNNER[@]}" -s templates/operator/deployment.yaml)
+equals "no work directory with the feature off" "$(grep -c taskwork <<< "$out" || true)" 0
 
 echo ""
 echo "=== Agent Substrate ==="
@@ -250,6 +293,24 @@ tokenIngress() {
 equals "the operator takes token requests from the egress gateway" "$(tokenIngress "${ENABLED[@]}" "${SUBSTRATE[@]}")" \
   $'matchLabels:\nkubernetes.io/metadata.name:sandbox-system\npodSelector:\nmatchLabels:\napp:atenet-egress\nports:\n-protocol:TCP\nport:8444'
 equals "no token ingress with the feature off" "$(tokenIngress "${RUNNER[@]}")" ""
+
+echo ""
+echo "=== memory of the operator ==="
+# memoryLimit prints the memory limit of the operator container.
+memoryLimit() {
+  helm template "$ROOT" "${COMMON[@]}" "$@" -s templates/operator/deployment.yaml |
+    awk '/^          resources:/ { on=1; next } on && /^          [^ ]/ { on=0 } on && /limits:/ { l=1 } on && /requests:/ { l=0 } l && /memory:/ { print $2 }'
+}
+equals "the operator gets memory for git" "$(memoryLimit "${ENABLED[@]}")" 1536Mi
+equals "an empty value keeps the limit of the operator" "$(memoryLimit "${ENABLED[@]}" --set agentTasks.bundles.operatorMemoryLimit= --set operator.resources.limits.memory=700Mi)" 700Mi
+equals "the feature off keeps the limit of the operator" "$(memoryLimit "${RUNNER[@]}")" 512Mi
+equals "a higher own limit stays" "$(memoryLimit "${ENABLED[@]}" --set operator.resources.limits.memory=4Gi --set operator.resources.requests.memory=2Gi)" 4Gi
+equals "a lower own limit stays" "$(memoryLimit "${ENABLED[@]}" --set operator.resources.limits.memory=1Gi)" 1Gi
+equals "an absent limit gets memory for git" "$(memoryLimit "${ENABLED[@]}" --set operator.resources.limits.memory=null)" 1536Mi
+equals "an own request with no limit gets no limit" "$(memoryLimit "${ENABLED[@]}" --set operator.resources.limits=null --set operator.resources.requests.memory=2Gi)" ""
+equals "no resources get memory for git" "$(memoryLimit "${ENABLED[@]}" --set operator.resources=null)" 1536Mi
+rc=0; helm template "$ROOT" "${COMMON[@]}" "${ENABLED[@]}" --set agentTasks.maxBundleBytes=67108865 >/dev/null 2>&1 && rc=1 || true
+check "a bundle limit above 64 MiB fails" "$rc"
 
 echo ""
 echo "=== trust bundle ==="

@@ -104,6 +104,10 @@ spec:
               value: {{ printf "https://%s:8444/v1/token" $tokenService | quote }}
             - name: VARROA_AGENT_TASKS_MANAGE_TRUST_BUNDLE
               value: {{ .Values.agentTasks.substrate.manageTrustBundle | ternary "1" "0" | quote }}
+            - name: VARROA_AGENT_TASKS_MAX_BUNDLE_BYTES
+              value: {{ .Values.agentTasks.maxBundleBytes | int64 | quote }}
+            - name: VARROA_AGENT_TASKS_WORK_DIR
+              value: /var/run/varroa/taskwork
 {{- end }}
             - name: VARROA_WAKE_PORT
               value: {{ .Values.operator.wake.port | quote }}
@@ -256,11 +260,28 @@ spec:
             - name: substrate
               mountPath: /var/run/varroa/substrate
               readOnly: true
+            - name: taskwork
+              mountPath: /var/run/varroa/taskwork
             {{- end }}
             {{- with .Values.operator.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-          {{- with .Values.operator.resources }}
+          {{- $resources := .Values.operator.resources }}
+          {{- if .Values.agentTasks.enabled }}
+          {{- if gt (int64 .Values.agentTasks.maxBundleBytes) 67108864 }}
+          {{- fail "agentTasks.maxBundleBytes must be at most 67108864, because two bundles must fit in the 2Gi work volume of the operator" }}
+          {{- end }}
+          {{- /* 512Mi and 256Mi are the defaults of operator.resources in values.yaml. A limit of the
+          install stays. An own request with no limit gets none, because the request can be higher. */}}
+          {{- $limit := (($resources).limits).memory | toString }}
+          {{- $request := (($resources).requests).memory | toString }}
+          {{- $noLimit := has $limit (list "" "<nil>") }}
+          {{- $ownRequest := not (has $request (list "" "<nil>" "256Mi")) }}
+          {{- if and .Values.agentTasks.bundles.operatorMemoryLimit (or (eq $limit "512Mi") (and $noLimit (not $ownRequest))) }}
+          {{- $resources = mergeOverwrite (deepCopy ($resources | default dict)) (dict "limits" (dict "memory" .Values.agentTasks.bundles.operatorMemoryLimit)) }}
+          {{- end }}
+          {{- end }}
+          {{- with $resources }}
           resources: {{- toYaml . | nindent 12 }}
           {{- end }}
           startupProbe:
@@ -310,6 +331,11 @@ spec:
                       podcert.ate.dev/canarying: live
                   optional: true
                   path: ca.pem
+        # The work directories of git for the bundles of task runs. The operator
+        # removes each directory after its check or its push.
+        - name: taskwork
+          emptyDir:
+            sizeLimit: 2Gi
         {{- end }}
         {{- with .Values.operator.extraVolumes }}
         {{- toYaml . | nindent 8 }}

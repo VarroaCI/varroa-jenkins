@@ -168,6 +168,34 @@ type ReviewWriter interface {
 	CreateReview(ctx context.Context, r Repo, number int, commit, body string, comments []ReviewComment) (url string, err error)
 }
 
+// PullFinder is implemented by a client that finds the open pull request of a
+// branch of the repository. A pull request from a fork does not count.
+type PullFinder interface {
+	OpenPullByHead(ctx context.Context, r Repo, branch string) (number int, url string, found bool, err error)
+}
+
+// DraftOpener is implemented by a client that opens a pull request as a draft.
+type DraftOpener interface {
+	OpenDraftPullRequest(ctx context.Context, r Repo, base, head, title, body string) (number int, url string, err error)
+}
+
+// pullItem is one entry of a pull request listing.
+type pullItem struct {
+	pullBody
+	Number  int    `json:"number"`
+	HTMLURL string `json:"html_url"`
+}
+
+// pullOf returns the pull request of a branch of the base repository.
+func pullOf(items []pullItem, branch string) (number int, url string, found bool) {
+	for _, p := range items {
+		if info := p.info(); info.HeadRef == branch && !info.Fork {
+			return p.Number, p.HTMLURL, true
+		}
+	}
+	return 0, "", false
+}
+
 // agitRefPrefix starts the head ref that Gitea and Forgejo report for a pull
 // request with no head branch. A person with read access can open such a pull
 // request (the AGit flow), and its head repository is the base repository.

@@ -282,7 +282,9 @@
     description: >
       The tool runs under the session context, with the approver's grants. A
       kill switch refuses the approval. The session resumes when every
-      approval of it has its result.
+      approval of it has its result. For the pull request of an agent task run,
+      the route pushes the bundle of the run and opens a draft pull request. The
+      run then ends as completed. A failed push leaves the approval pending.
     parameters:
       - {name: id, in: path, required: true, schema: {type: string}}
     responses:
@@ -299,11 +301,23 @@
       "404":
         $ref: '../components/responses.yaml#/NotFound'
       "409":
-        description: The approval is not pending (assistant_busy), has expired (approval_expired), or the assistant is paused (kill_switch).
+        description: >-
+          The approval is not pending or another approver holds it (assistant_busy),
+          it has expired (approval_expired), the assistant is paused (kill_switch),
+          or the tenant of the run is another object now (tenant_changed).
         content:
           application/json:
             schema:
-              $ref: '../components/schemas.yaml#/AssistantError'
+              $ref: '../components/schemas.yaml#/TaskPullRequestError'
+      "502":
+        description: >-
+          The pull request of an agent task run is not open. The code is a refusal
+          of the operator, such as branch_exists or forge_unreachable. The approval
+          is pending again.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/TaskPullRequestError'
       "503":
         description: The assistant is not enabled.
         content:

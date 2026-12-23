@@ -7915,6 +7915,17 @@ AssistantError:
       enum: [assistant_disabled, assistant_key_unavailable, assistant_off, assistant_busy, prompt_not_startable, kill_switch, approval_expired, tenant_agent_session, agent_task_session, record_store_unreachable]
   additionalProperties: false
 
+TaskPullRequestError:
+  type: object
+  required: [error, code]
+  description: A refusal of an approval. The code is a code of AssistantError, or a refusal code of the operator for the pull request of an agent task run.
+  properties:
+    error:
+      type: string
+    code:
+      type: string
+  additionalProperties: false
+
 ProposePipelineRequest:
   type: object
   required: [repo]
@@ -8704,6 +8715,7 @@ AgentTaskRun:
     endedAt: {type: string, format: date-time, nullable: true}
     usage:
       description: The usage report of the task image, as the image wrote it. Varroa does not check it. Absent without a report.
+    pullRequestUrl: {type: string, description: The address of the draft pull request that the run opened. Absent without one.}
 
 TaskFile:
   type: object

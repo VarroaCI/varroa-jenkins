@@ -111,6 +111,27 @@ func (g *githubClient) OpenPullRequest(ctx context.Context, r Repo, base, head, 
 	return PullRequest{URL: out.HTMLURL, Number: out.Number}, nil
 }
 
+// OpenPullByHead finds the open pull request of a branch.
+func (g *githubClient) OpenPullByHead(ctx context.Context, r Repo, branch string) (number int, link string, found bool, err error) {
+	var items []pullItem
+	q := url.Values{"state": {"open"}, "head": {r.Owner + ":" + branch}}
+	if err := g.getJSON(ctx, repoPath(r)+"/pulls", q, &items); err != nil {
+		return 0, "", false, err
+	}
+	number, link, found = pullOf(items, branch)
+	return number, link, found, nil
+}
+
+// OpenDraftPullRequest opens a draft pull request from head into base.
+func (g *githubClient) OpenDraftPullRequest(ctx context.Context, r Repo, base, head, title, bodyText string) (number int, link string, err error) {
+	in := map[string]any{"title": title, "body": bodyText, "head": head, "base": base, "draft": true}
+	var out pullItem
+	if err := g.sendJSON(ctx, http.MethodPost, repoPath(r)+"/pulls", in, &out); err != nil {
+		return 0, "", err
+	}
+	return out.Number, out.HTMLURL, nil
+}
+
 // CreateIssue opens an issue. The labels are sent by name, which GitHub
 // accepts for a label that the repository carries.
 func (g *githubClient) CreateIssue(ctx context.Context, r Repo, title, bodyText string, labels []string) (Issue, error) {

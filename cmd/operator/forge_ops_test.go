@@ -10,6 +10,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 
+	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/bus"
 	"github.com/varroaci/varroa-jenkins/internal/controller/forgeops"
 	"github.com/varroaci/varroa-jenkins/internal/controller/sharding"
@@ -68,6 +69,18 @@ func (s stampOps) Permission(_ context.Context, _ forgeapi.PermissionRequest) fo
 
 func (s stampOps) PullInfo(_ context.Context, _ forgeapi.PullInfoRequest) forgeapi.PullInfoReply {
 	return forgeapi.PullInfoReply{Status: forgeapi.Status{OK: true}, HeadSHA: s.id}
+}
+
+func (s stampOps) BundleCheck(ctx context.Context, _ forgeapi.BundleCheckRequest) forgeapi.BundleCheckReply {
+	if s.calls != nil {
+		s.calls.Add(1)
+	}
+	if s.deadline != nil {
+		if d, ok := ctx.Deadline(); ok {
+			*s.deadline = d
+		}
+	}
+	return forgeapi.BundleCheckReply{Status: forgeapi.Status{OK: true}, Head: s.id}
 }
 
 func (s stampOps) Review(ctx context.Context, _ forgeapi.ReviewRequest) forgeapi.ReviewReply {
@@ -1048,5 +1061,57 @@ func TestHandleForgeReview_ShortDeadlineMakesNoCall(t *testing.T) {
 		if err := json.Unmarshal(got, &st); err != nil || st.Code != want || calls.Load() != 0 {
 			t.Errorf("status %+v, calls %d, err %v; want %s and no call", st, calls.Load(), err, want)
 		}
+	}
+}
+
+// TestHandleForgeBundleCheck covers the ownership rule and the deadline rule of
+// the bundle check.
+func TestHandleForgeBundleCheck(t *testing.T) {
+	ring := sharding.NewRing(8)
+	owner := map[int]bool{ring.ShardFor(forgeops.ShardKey("payments")): true}
+	for name, tc := range map[string]struct {
+		held  map[int]bool
+		left  time.Duration
+		code  string
+		calls int32
+	}{
+		"the owner":          {owner, forgeapi.BundleCheckTimeout, "", 1},
+		"another replica":    {map[int]bool{}, forgeapi.BundleCheckTimeout, "no reply", 0},
+		"too little time":    {owner, 6 * time.Second, forgeapi.CodeRequestExpired, 0},
+		"a missing deadline": {owner, 0, forgeapi.CodeInvalidRequest, 0},
+	} {
+		req := forgeapi.BundleCheckRequest{Tenant: "payments", RunID: "r"}
+		if tc.left > 0 {
+			req.Deadline = time.Now().Add(tc.left)
+		}
+		data, err := json.Marshal(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var calls atomic.Int32
+		var work time.Time
+		got := handleForgeBundleCheck(context.Background(), slog.Default(), stampOps{id: "x", calls: &calls, deadline: &work}, ownerEnter(tc.held, ring), data)
+		st := forgeapi.Status{Code: "no reply"}
+		if got != nil {
+			st = forgeapi.Status{}
+			if err := json.Unmarshal(got, &st); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if st.Code != tc.code || calls.Load() != tc.calls {
+			t.Errorf("%s: %+v with %d calls, want %q and %d", name, st, calls.Load(), tc.code, tc.calls)
+		}
+		if tc.calls == 1 && !work.Before(req.Deadline) {
+			t.Errorf("%s: the work ends at %s, after the requester stops at %s", name, work, req.Deadline)
+		}
+	}
+}
+
+func TestTaskPullRequestEvent(t *testing.T) {
+	ev := taskPullRequestEvent("core", forgeapi.PullRequestRequest{Tenant: "payments", Task: "review", Bundle: &forgeapi.BundleRef{RunID: "run-1"}},
+		forgeapi.PullRequestReply{URL: "https://git.example.com/pulls/3", Number: 3})
+	if ev.Tenant != activity.PipelinesTenant("payments") || ev.ItemPath != "payments" || ev.Cluster != "core" || ev.URL != "https://git.example.com/pulls/3" ||
+		ev.Message != "Task review of tenant payments opened draft pull request #3 for run run-1" {
+		t.Errorf("event = %+v", ev)
 	}
 }

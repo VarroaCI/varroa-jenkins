@@ -193,6 +193,46 @@
       "503":
         $ref: '../components/responses.yaml#/ServiceUnavailable'
 
+/api/v1/task-runs/{run}/bundle:
+  x-varroa-feature: agentTasks
+  put:
+    operationId: putTaskBundle
+    tags: [AgentTasks]
+    summary: Stores the git bundle of a run.
+    description: >
+      The body is the bundle of the commits of the run. Its limit is the chart value agentTasks.maxBundleBytes.
+      Answers 409 when the task makes no pull request, for a probe run, for a run for a fork, for a second bundle, after the exit code, or
+      when the run is not running. Answers 503 while another upload of the same run is in progress.
+      Answers 404 when the feature agentTasks is off.
+    parameters:
+      - $ref: '../components/parameters.yaml#/run'
+    requestBody:
+      required: true
+      content:
+        application/octet-stream:
+          schema:
+            type: string
+            format: binary
+    responses:
+      "204":
+        description: The bundle is stored.
+      "400":
+        $ref: '../components/responses.yaml#/BadRequest'
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "403":
+        $ref: '../components/responses.yaml#/Forbidden'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "409":
+        $ref: '../components/responses.yaml#/Conflict'
+      "413":
+        $ref: '../components/responses.yaml#/PayloadTooLarge'
+      "500":
+        $ref: '../components/responses.yaml#/Internal'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'
+
 /api/v1/task-runs/{run}/exit:
   x-varroa-feature: agentTasks
   post:

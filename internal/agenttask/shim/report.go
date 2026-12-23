@@ -110,13 +110,17 @@ func (r *reporter) once(ctx context.Context, method, route string, body []byte) 
 // Each other status is final, and 409 is one of them. A 409 to a repeated PUT is a
 // success: an earlier attempt stored the file, and its answer was lost.
 func (r *reporter) call(ctx context.Context, method, route string, body []byte) ([]byte, error) {
+	return r.repeat(ctx, method, func() ([]byte, error) { return r.once(ctx, method, route, body) })
+}
+
+func (r *reporter) repeat(ctx context.Context, method string, send func() ([]byte, error)) ([]byte, error) {
 	until := time.Now().Add(r.cfg.retryFor)
 	if d := r.cfg.Deadline; !d.IsZero() && d.Before(until) {
 		until = d
 	}
 	repeated := false
 	for delay := r.cfg.retryDelay; ; delay = min(2*delay, retryDelayMax) {
-		raw, err := r.once(ctx, method, route, body)
+		raw, err := send()
 		var status statusError
 		final := errors.As(err, &status) && status < 500 && status != http.StatusTooManyRequests
 		if repeated && method == http.MethodPut && status == http.StatusConflict {

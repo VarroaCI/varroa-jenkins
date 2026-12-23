@@ -25,6 +25,16 @@ const (
 	ReportUsageSet  = "usage_set"
 	// ReportReviewed is the mark of the one review that a run posts.
 	ReportReviewed = "reviewed"
+	// ReportBundle is the mark of an upload of the bundle. ReportBundleStored is
+	// the mark of its end: the object and its result event exist.
+	ReportBundle       = "bundle"
+	ReportBundleStored = "bundle_stored"
+	// ReportPushing is the mark of a push that the end of the run started, and
+	// ReportCancelRequested is a cancel that arrived during that push.
+	ReportPushing         = "pushing"
+	ReportCancelRequested = "cancel_requested"
+	// ReportPullRequestURL is the address of the draft pull request of the run.
+	ReportPullRequestURL = "pull_request_url"
 	// ReportOutputs holds one counter for each limited output of a run.
 	ReportOutputs = "outputs"
 )
@@ -53,6 +63,14 @@ type TaskReport struct {
 	Outputs map[string]int64 `json:"outputs,omitempty"`
 	// Usage is the usage report of the run. It is nil without a report.
 	Usage any `json:"usage,omitempty"`
+	// BundleStored is true after the bundle of the run is in the bucket.
+	BundleStored bool `json:"bundle_stored,omitempty"`
+	// Pushing is true from the start of a push at the end of the run.
+	Pushing bool `json:"pushing,omitempty"`
+	// CancelRequested is true after a cancel that arrived during that push.
+	CancelRequested bool `json:"cancel_requested,omitempty"`
+	// PullRequestURL is the address of the draft pull request of the run.
+	PullRequestURL string `json:"pull_request_url,omitempty"`
 }
 
 // TaskReport reads the report of a run. A session without one gives the zero value.

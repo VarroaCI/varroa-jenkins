@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -28,11 +29,18 @@ import (
 
 // reportCall sends one request as the credential kind of the session sid.
 func reportCall(f *tenantAgentFixture, kind auth.CredentialKind, sid, method, path, body string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, "/api/v1/task-runs/"+path, strings.NewReader(body))
+	return serve(f, reportRequest(kind, sid, method, path, strings.NewReader(body)))
+}
+
+func reportRequest(kind auth.CredentialKind, sid, method, path string, body io.Reader) *http.Request {
+	req := httptest.NewRequest(method, "/api/v1/task-runs/"+path, body)
 	ctx := auth.ContextWithClaims(req.Context(), &auth.Claims{Subject: reviewPrincipal})
-	ctx = auth.ContextWithCredential(auth.ContextWithAgentSession(ctx, sid), auth.Credential{Kind: kind})
+	return req.WithContext(auth.ContextWithCredential(auth.ContextWithAgentSession(ctx, sid), auth.Credential{Kind: kind}))
+}
+
+func serve(f *tenantAgentFixture, req *http.Request) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
-	f.router.ServeHTTP(rec, req.WithContext(ctx))
+	f.router.ServeHTTP(rec, req)
 	return rec
 }
 
@@ -74,12 +82,16 @@ var reportRoutes = []struct{ method, path, body string }{
 	{"POST", "exit", `{"code":0}`},
 }
 
+// allReportRoutes adds the bundle route, which accepts only a run with a pull
+// request output.
+var allReportRoutes = append(slices.Clone(reportRoutes), struct{ method, path, body string }{"PUT", "bundle", "x"})
+
 // TestTaskReportsNeedTheTokenOfTheRun covers a user token, the token of another
 // run, and a Tenant agent session. Each refusal writes nothing.
 func TestTaskReportsNeedTheTokenOfTheRun(t *testing.T) {
 	f, id, _ := taskReports(t)
 	run := id.String()
-	for _, r := range reportRoutes {
+	for _, r := range allReportRoutes {
 		for name, rec := range map[string]*httptest.ResponseRecorder{
 			"a user":         f.do(t, f.admin, r.method, "/task-runs/"+run+"/"+r.path, nil),
 			"another run":    reportCall(f, auth.CredentialAgentTask, uuid.NewString(), r.method, run+"/"+r.path, r.body),
@@ -100,14 +112,14 @@ func TestTaskReportsFollowTheFeature(t *testing.T) {
 	f, id, call := taskReports(t)
 	f.deps.AgentTasks = false
 	f.router = NewRouter(f.deps)
-	for _, r := range reportRoutes {
+	for _, r := range allReportRoutes {
 		if code := call(r.method, r.path, r.body); code != http.StatusNotFound {
 			t.Errorf("%s with the feature off = %d, want 404", r.path, code)
 		}
 	}
 	f.deps.AgentTasks, f.deps.Assistant = true, nil
 	f.router = NewRouter(f.deps)
-	for _, r := range reportRoutes {
+	for _, r := range allReportRoutes {
 		if code := call(r.method, r.path, r.body); code != http.StatusServiceUnavailable {
 			t.Errorf("%s of %s with no session store = %d, want 503", r.path, id, code)
 		}
@@ -337,6 +349,12 @@ func TestTaskFile(t *testing.T) {
 		got.Limits.Timeout.Duration != time.Hour || *got.Workspace != (TaskFileWorkspace{Repository: snap.Workspace.Repository}) ||
 		!slices.Equal(got.ReachEnv, []string{"API_KEY"}) {
 		t.Errorf("task file = %+v", got)
+	}
+	fork := snap
+	fork.Fork = true
+	decodeBody(t, get(fork), &got)
+	if got.PullRequest {
+		t.Error("the task file of a run for a fork asks for a pull request")
 	}
 	snap.Probe = false
 	if rec := get(snap); !strings.Contains(rec.Body.String(), snap.Goal) || strings.Contains(rec.Body.String(), "anary") {

@@ -179,6 +179,7 @@ func NewRouter(deps *Dependencies) http.Handler {
 		mux.HandleFunc("POST /task-runs/{run}/heartbeat", srv.handleTaskHeartbeat)
 		mux.HandleFunc("PUT /task-runs/{run}/result", srv.handleTaskResult)
 		mux.HandleFunc("PUT /task-runs/{run}/usage", srv.handleTaskUsage)
+		mux.HandleFunc("PUT /task-runs/{run}/bundle", srv.handleTaskBundle)
 		mux.HandleFunc("POST /task-runs/{run}/exit", srv.handleTaskExit)
 	}
 	// Runs: detail, log stream, artifacts, tests, changes, downstream, script, restart,

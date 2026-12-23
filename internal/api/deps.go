@@ -185,6 +185,11 @@ type Dependencies struct {
 	// AgentTaskProbeCanaryHost is the host that a probe run must not reach, from
 	// VARROA_AGENT_TASKS_PROBE_CANARY_HOST. Empty turns that check off.
 	AgentTaskProbeCanaryHost string
+	// AgentTaskBundles keeps the git bundles of the runs. The bundle route answers
+	// 503 without it.
+	AgentTaskBundles AgentTaskBundles
+	// AgentTaskMaxBundleBytes is the maximum size of one bundle.
+	AgentTaskMaxBundleBytes int64
 
 	// RecordStoreRunRetention is the store-wide runs window, from
 	// VARROA_RETENTION_RUNS. It caps every tenant and job window. Zero

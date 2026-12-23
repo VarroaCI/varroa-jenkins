@@ -116,7 +116,7 @@ func (p *Postgres) ResolveApproval(ctx context.Context, id uuid.UUID, r Resoluti
 	if err := p.requireSchema(ctx); err != nil {
 		return ResolveResult{}, err
 	}
-	if err := resolutionValid(r.State); err != nil {
+	if err := resolutionValid(r); err != nil {
 		return ResolveResult{}, err
 	}
 	evs, err := normalizeEvents(r.Events)
@@ -151,11 +151,20 @@ func (p *Postgres) ResolveApproval(ctx context.Context, id uuid.UUID, r Resoluti
 			return fmt.Errorf("%w: session state %s", ErrConflict, state)
 		}
 		now := p.now()
+		if !r.Claimed {
+			cur, err := readApproval(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if cur.State == agent.ApprovalPending && claimLive(cur.ClaimedAt, now) {
+				return fmt.Errorf("%w: approval %s has a claim", ErrConflict, id)
+			}
+		}
 		tag, err := tx.Exec(ctx, `
 			UPDATE varroa.agent_approvals
 			SET state = $2, resolved_by = $3, resolved_at = $4, reason = $5
-			WHERE id = $1 AND state = 'pending' AND expires_at > $4`,
-			id, string(r.State), r.By, now, nullable(r.Reason),
+			WHERE id = $1 AND state = 'pending' AND (expires_at > $4 OR $6::boolean)`,
+			id, string(r.State), r.By, now, nullable(r.Reason), r.Claimed,
 		)
 		if err != nil {
 			return fmt.Errorf("resolve approval: %w", err)
@@ -169,6 +178,14 @@ func (p *Postgres) ResolveApproval(ctx context.Context, id uuid.UUID, r Resoluti
 				return fmt.Errorf("%w: approval %s", ErrExpired, id)
 			}
 			return fmt.Errorf("%w: approval is %s", ErrConflict, cur.State)
+		}
+		if r.End != "" {
+			if err := update(ctx, tx, `
+				UPDATE varroa.agent_sessions
+				SET state = $2, ended_at = $3, lease_owner = NULL, lease_expires_at = NULL
+				WHERE id = $1`, sessionID, string(r.End), now); err != nil {
+				return err
+			}
 		}
 		if _, err := appendEvents(ctx, tx, sessionID, evs, now); err != nil {
 			return err
@@ -244,7 +261,8 @@ func (p *Postgres) ListApprovals(ctx context.Context, q ApprovalQuery) (Approval
 
 // ExpireDue expires the pending approvals past their expiry, one session per
 // transaction. It reads only the approvals of waiting sessions, so an approval
-// of an ended session never fills the batch. It returns the sessions it ended.
+// of an ended session never fills the batch. It leaves a session whose approval
+// has a live claim. It returns the sessions it ended.
 func (p *Postgres) ExpireDue(ctx context.Context) ([]SweptSession, error) {
 	if err := p.requireSchema(ctx); err != nil {
 		return nil, err
@@ -254,7 +272,8 @@ func (p *Postgres) ExpireDue(ctx context.Context) ([]SweptSession, error) {
 		SELECT DISTINCT a.session_id FROM varroa.agent_approvals a
 		JOIN varroa.agent_sessions s ON s.id = a.session_id
 		WHERE a.state = 'pending' AND a.expires_at <= $1 AND s.state = 'waiting_approval'
-		LIMIT 100`, now)
+		  AND (a.claimed_at IS NULL OR a.claimed_at <= $2)
+		LIMIT 100`, now, now.Add(-ClaimFor))
 	if err != nil {
 		return nil, fmt.Errorf("select due approvals: %w", err)
 	}
@@ -275,19 +294,25 @@ func (p *Postgres) ExpireDue(ctx context.Context) ([]SweptSession, error) {
 	var ended []SweptSession
 	for _, sid := range sessions {
 		var seq int
+		var kind string
 		did := false
 		err := pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
 			if _, _, _, err := lockSession(ctx, tx, sid); err != nil {
 				return err
 			}
-			tag, err := tx.Exec(ctx, `
-				UPDATE varroa.agent_sessions SET state = 'expired', ended_at = $2, lease_owner = NULL, lease_expires_at = NULL
-				WHERE id = $1 AND state = 'waiting_approval'`, sid, now)
+			// A claim can arrive after the select, so the test runs again under the
+			// lock of the session. ClaimApproval takes the same lock.
+			err := tx.QueryRow(ctx, `
+				UPDATE varroa.agent_sessions s SET state = 'expired', ended_at = $2, lease_owner = NULL, lease_expires_at = NULL
+				WHERE id = $1 AND state = 'waiting_approval'
+				  AND NOT EXISTS (SELECT 1 FROM varroa.agent_approvals a
+				                  WHERE a.session_id = s.id AND a.state = 'pending' AND a.claimed_at > $3)
+				RETURNING kind`, sid, now, now.Add(-ClaimFor)).Scan(&kind)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
 			if err != nil {
 				return fmt.Errorf("expire session: %w", err)
-			}
-			if tag.RowsAffected() != 1 {
-				return nil
 			}
 			expired, err := expireApprovals(ctx, tx, sid, now)
 			if err != nil {
@@ -329,7 +354,7 @@ func (p *Postgres) ExpireDue(ctx context.Context) ([]SweptSession, error) {
 			return ended, err
 		}
 		if did {
-			ended = append(ended, SweptSession{ID: sid, Seq: seq})
+			ended = append(ended, SweptSession{ID: sid, Kind: agent.SessionKind(kind), Seq: seq})
 		}
 	}
 	return ended, nil

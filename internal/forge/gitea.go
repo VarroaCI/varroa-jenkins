@@ -217,6 +217,34 @@ func (g *giteaClient) OpenPullRequest(ctx context.Context, r Repo, base, head, t
 	return PullRequest{URL: out.HTMLURL, Number: out.Number}, nil
 }
 
+// maxPullPages bounds the listing that OpenPullByHead reads. The most recent
+// pull requests come first. Past the bound, Gitea refuses a second pull request
+// for the same branches, so the caller gets an error and no duplicate.
+const maxPullPages = 20
+
+// OpenPullByHead finds the open pull request of a branch. Gitea has no filter for
+// the head branch.
+func (g *giteaClient) OpenPullByHead(ctx context.Context, r Repo, branch string) (number int, link string, found bool, err error) {
+	for page := 1; page <= maxPullPages; page++ {
+		var items []pullItem
+		q := url.Values{"state": {"open"}, "sort": {"recentupdate"}, "limit": {"50"}, "page": {strconv.Itoa(page)}}
+		if err := g.getJSON(ctx, repoPath(r)+"/pulls", q, &items); err != nil {
+			return 0, "", false, err
+		}
+		if number, link, found = pullOf(items, branch); found || len(items) == 0 {
+			break
+		}
+	}
+	return number, link, found, nil
+}
+
+// OpenDraftPullRequest opens a pull request from head into base. Gitea and
+// Forgejo read the title prefix as the draft mark.
+func (g *giteaClient) OpenDraftPullRequest(ctx context.Context, r Repo, base, head, title, bodyText string) (number int, link string, err error) {
+	pr, err := g.OpenPullRequest(ctx, r, base, head, "WIP: "+title, bodyText)
+	return pr.Number, pr.URL, err
+}
+
 // PullRequest reads the commits and the branches of one pull request.
 func (g *giteaClient) PullRequest(ctx context.Context, r Repo, number int) (PullInfo, error) {
 	return g.pullRequest(ctx, r, number)

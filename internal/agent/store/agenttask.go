@@ -39,6 +39,37 @@ type TaskRunQuery struct {
 	Limit int
 }
 
+// ClaimFor is the life of the claim of an approval. It is longer than the push
+// that the holder does, so no second push starts while the first one runs.
+const ClaimFor = 2 * time.Minute
+
+// TaskOutcome is the result of a store call that decides on the state of a run.
+type TaskOutcome string
+
+// The outcomes of CreateTaskApproval and CancelTaskRun.
+const (
+	TaskApprovalCreated TaskOutcome = "created"
+	TaskCancelled       TaskOutcome = "cancelled"
+	TaskCancelDeferred  TaskOutcome = "deferred"
+	TaskNotRunning      TaskOutcome = "not_running"
+)
+
+// claimTime is the precision that both stores keep, so a claim that comes back
+// from the database equals the claim that was written.
+func claimTime(t time.Time) time.Time { return t.UTC().Truncate(time.Microsecond) }
+
+// claimLive reports whether an approval has a claim that is not over.
+func claimLive(claimedAt *time.Time, now time.Time) bool {
+	return claimedAt != nil && claimedAt.After(now.Add(-ClaimFor))
+}
+
+// reportFlag reads one mark of the report of a run.
+func reportFlag(report any, key string) bool {
+	obj, _ := report.(map[string]any)
+	set, _ := obj[key].(bool)
+	return set
+}
+
 // jsonValue returns the plain JSON form of v, so both stores hold the same types.
 func jsonValue(v any) (any, error) {
 	raw, err := json.Marshal(v)

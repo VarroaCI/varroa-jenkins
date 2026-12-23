@@ -22,6 +22,9 @@ const (
 	// VerbReview posts a comment review for an agent task. Only an install with
 	// agent tasks serves it.
 	VerbReview = "review"
+	// VerbBundleCheck checks the bundle of an agent task run. Only an install with
+	// agent tasks serves it.
+	VerbBundleCheck = "bundlecheck"
 )
 
 // SourceAgentTask is the Source of an issue request and of a permission request
@@ -44,6 +47,9 @@ const MaxRead = 262144
 
 // RequestTimeout bounds one check or read request on the requester side.
 const RequestTimeout = 30 * time.Second
+
+// BundleCheckTimeout bounds one bundle check on the requester side.
+const BundleCheckTimeout = 90 * time.Second
 
 // PullRequestTimeout bounds one pull-request request on the requester side. A
 // pull request takes many forge calls.
@@ -79,6 +85,29 @@ const (
 	CodeInvalidRequest  = "invalid_request"
 	CodeNotFound        = "not_found"
 	CodeInternal        = "internal"
+)
+
+// Refusals of the bundle of an agent task run. A new call gets the same answer.
+const (
+	// CodeTenantChanged means that the Tenant object of the run is gone, or that
+	// another object has its name.
+	CodeTenantChanged = "tenant_changed"
+	CodeBundleHash    = "bundle_hash"
+	CodeBundleRefs    = "bundle_refs"
+	CodeBundleInvalid = "bundle_invalid"
+	CodeBundleHistory = "bundle_history"
+	CodeBundleCommits = "bundle_commits"
+	CodeBundleFiles   = "bundle_files"
+	// CodeBundleGone means that the bucket holds no bundle of the run.
+	CodeBundleGone = "bundle_gone"
+	// CodeRepositoryTooLarge means that git cannot fetch the base commit inside its bounds.
+	CodeRepositoryTooLarge = "repository_too_large"
+	// CodeForkRun refuses the bundle of a run for a fork. Its commits can hold the
+	// history of the fork, and a branch of the repository is trusted.
+	CodeForkRun = "fork_run"
+	// CodeBranchExists refuses the push when the branch of the run exists with
+	// another head.
+	CodeBranchExists = "branch_exists"
 )
 
 // Status is the envelope of every forge reply.
@@ -267,10 +296,62 @@ type PullRequestRequest struct {
 	// BaseRevision, when set, is the base commit that the check read. The
 	// pull request refuses when the base branch has moved past it.
 	BaseRevision string `json:"baseRevision,omitempty"`
+	// Bundle selects the push of the bundle of an agent task run. The operator
+	// then derives the branch, and it ignores Branch, Files, CommitMessage, and
+	// BaseRevision.
+	Bundle *BundleRef `json:"bundle,omitempty"`
+	// Base is the target branch of the pull request of a bundle. Empty selects the
+	// default branch.
+	Base string `json:"base,omitempty"`
+	// Task names the agent task of a bundle.
+	Task string `json:"task,omitempty"`
 	// Deadline is the time when the requester stops waiting for the reply. The
 	// operator refuses a request that has too little time left before it, and
 	// makes no forge call.
 	Deadline time.Time `json:"deadline"`
+}
+
+// BundleRef names the bundle that a check accepted.
+type BundleRef struct {
+	RunID      string `json:"run_id"`
+	SHA256     string `json:"sha256"`
+	Head       string `json:"head"`
+	BaseCommit string `json:"base_commit"`
+	// TenantUID is the UID of the Tenant object at the start of the run.
+	TenantUID string `json:"tenant_uid"`
+	// Fork is the fork flag of the run. The operator refuses such a run.
+	Fork bool `json:"fork,omitempty"`
+}
+
+// BundleCheckRequest asks the operator to check the bundle of an agent task run.
+type BundleCheckRequest struct {
+	Tenant string `json:"tenant"`
+	// TenantUID is the UID of the Tenant object at the start of the run.
+	TenantUID  string `json:"tenant_uid"`
+	Repo       string `json:"repo"`
+	RunID      string `json:"run_id"`
+	SHA256     string `json:"sha256"`
+	BaseCommit string `json:"base_commit"`
+	// Fork is the fork flag of the run. The operator refuses such a run.
+	Fork bool `json:"fork,omitempty"`
+	// Deadline is the time when the requester stops waiting for the reply.
+	Deadline time.Time `json:"deadline"`
+}
+
+// BundleCommit is one commit of a bundle.
+type BundleCommit struct {
+	SHA     string `json:"sha"`
+	Subject string `json:"subject"`
+}
+
+// BundleCheckReply describes a bundle that passed the check.
+type BundleCheckReply struct {
+	Status
+	Head       string         `json:"head,omitempty"`
+	Commits    []BundleCommit `json:"commits,omitempty"`
+	Files      []string       `json:"files,omitempty"`
+	Insertions int            `json:"insertions,omitempty"`
+	Deletions  int            `json:"deletions,omitempty"`
 }
 
 // PullRequestReply answers a pull-request request.

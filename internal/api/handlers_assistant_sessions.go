@@ -579,7 +579,7 @@ func (s *Server) handleCancelAssistantSession(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if s.isTaskRun(sess) {
-		event, serr := s.cancelTaskRun(r.Context(), claims, sess)
+		_, event, serr := s.cancelTaskRun(r.Context(), claims, sess)
 		if serr != nil {
 			s.writeServiceError(w, serr)
 			return

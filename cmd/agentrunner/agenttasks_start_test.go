@@ -91,7 +91,7 @@ func TestManualStartFollowsTheSandbox(t *testing.T) {
 				}),
 			)
 			ready := &sandboxrelay.Ready{Relay: &sandboxrelay.Relay{Conn: conn}, Cluster: "core"}
-			tasks, err := startAgentTasks(ctx, dyn, pg, conn, nil, ready, []byte("key"), "pod-a", "core", slog.New(slog.NewTextHandler(io.Discard, nil)))
+			tasks, err := startAgentTasks(ctx, dyn, pg, conn, nil, ready, []byte("key"), "pod-a", "core", nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 			if err != nil {
 				t.Fatal(err)
 			}

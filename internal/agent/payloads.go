@@ -90,9 +90,15 @@ type DonePayload struct {
 // PhaseStarted is the phase of the task_status event of a started sandbox.
 const PhaseStarted = "started"
 
+// PhaseForkNoPullRequest is the phase of the task_status event of a run for a fork
+// whose task declares a pull request.
+const PhaseForkNoPullRequest = "fork_no_pull_request"
+
 // TaskStatusPayload is the payload of a task_status event.
 type TaskStatusPayload struct {
 	Phase string `json:"phase"`
+	// Message explains a phase that changes the result of the run.
+	Message string `json:"message,omitempty"`
 }
 
 // OutputPayload is the payload of an output event. Chunk is the sequence number
@@ -103,9 +109,16 @@ type OutputPayload struct {
 	Text   string `json:"text"`
 }
 
-// ResultPayload is the payload of a result event.
+// ResultPayload is the payload of the result event of the result file.
 type ResultPayload struct {
 	Result any `json:"result"`
+}
+
+// BundlePayload is the payload of the result event of the git bundle. It has no
+// result key, so a reader can tell the two forms apart.
+type BundlePayload struct {
+	Size   int64  `json:"bundle_size"`
+	SHA256 string `json:"bundle_sha256"`
 }
 
 // NewEvent marshals a payload into an event of the given type.

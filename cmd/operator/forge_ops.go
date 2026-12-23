@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"time"
 
+	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/bus"
 	"github.com/varroaci/varroa-jenkins/internal/controller/forgeops"
 	"github.com/varroaci/varroa-jenkins/internal/forge/forgeapi"
@@ -62,6 +64,7 @@ type forgeOps interface {
 	Permission(ctx context.Context, req forgeapi.PermissionRequest) forgeapi.PermissionReply
 	PullInfo(ctx context.Context, req forgeapi.PullInfoRequest) forgeapi.PullInfoReply
 	Review(ctx context.Context, req forgeapi.ReviewRequest) forgeapi.ReviewReply
+	BundleCheck(ctx context.Context, req forgeapi.BundleCheckRequest) forgeapi.BundleCheckReply
 }
 
 // shardEnterer registers work on a held ring shard. It returns false when the
@@ -167,6 +170,56 @@ func handleForgeReview(ctx context.Context, logger *slog.Logger, ops forgeOps, e
 	rctx, cancel := context.WithDeadline(wctx, work)
 	defer cancel()
 	return encodeForgeReply(ops.Review(rctx, req))
+}
+
+// handleForgeBundleCheck answers one operator.<cluster>.forge.bundlecheck request.
+// The ownership rule and the deadline rule are the same as handleForgeIssue. The
+// work is several git commands, so it gets the time of a pull request.
+func handleForgeBundleCheck(ctx context.Context, logger *slog.Logger, ops forgeOps, enter shardEnterer, data []byte) []byte {
+	var req forgeapi.BundleCheckRequest
+	if err := json.Unmarshal(data, &req); err != nil {
+		logger.Warn("forge bundlecheck decode failed", "error", err)
+		return encodeForgeReply(forgeapi.BundleCheckReply{Status: invalidForgeStatus()})
+	}
+	wctx, leave, ok := enter(ctx, forgeops.ShardKey(req.Tenant))
+	if !ok {
+		return nil
+	}
+	defer leave()
+	if req.Deadline.IsZero() {
+		return encodeForgeReply(forgeapi.BundleCheckReply{Status: forgeapi.Status{Code: forgeapi.CodeInvalidRequest, Error: "deadline is required"}})
+	}
+	now := time.Now()
+	work, ok := forgeWorkDeadline(now, req.Deadline, forgeReplyMargin, forgePullRequestTimeout, forgePullRequestMinBudget)
+	if !ok {
+		logger.Info("forge bundlecheck has too little time left", "tenant", req.Tenant, "left", req.Deadline.Sub(now).Round(time.Second))
+		return encodeForgeReply(forgeapi.BundleCheckReply{Status: forgeapi.Status{Code: forgeapi.CodeRequestExpired,
+			Error: "too little time was left for the bundle check. Call again."}})
+	}
+	rctx, cancel := context.WithDeadline(wctx, work)
+	defer cancel()
+	return encodeForgeReply(ops.BundleCheck(rctx, req))
+}
+
+// taskPullRequestEvent is the activity event of the pull request of a run.
+func taskPullRequestEvent(cluster string, req forgeapi.PullRequestRequest, reply forgeapi.PullRequestReply) activity.Event {
+	return activity.Event{
+		Timestamp: time.Now().UTC(), Type: "agent_task.pull_request_opened", Source: "operator", Actor: "operator",
+		Cluster: cluster, Severity: "info", ItemPath: req.Tenant, Tenant: activity.PipelinesTenant(req.Tenant), URL: reply.URL,
+		Message: fmt.Sprintf("Task %s of tenant %s opened draft pull request #%d for run %s", req.Task, req.Tenant, reply.Number, req.Bundle.RunID),
+	}
+}
+
+// bundleObjects reads the bundles of agent task runs. It opens the bucket for each
+// read, because the BFF creates it and can start after the operator.
+type bundleObjects struct{ conn *bus.Conn }
+
+func (b bundleObjects) Get(ctx context.Context, name string) (io.ReadCloser, error) {
+	store, err := b.conn.ObjectStore(bus.AgentBundlesBucket)
+	if err != nil {
+		return nil, err
+	}
+	return store.Get(ctx, name)
 }
 
 // handleForgeIssue answers one operator.<cluster>.forge.issue request. The

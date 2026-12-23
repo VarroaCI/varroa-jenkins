@@ -35,6 +35,20 @@ auth:
 
 Use HTTPS. Set `auth.cookieDomain` to the shared parent domain when dashboard authentication and the dashboard theme must work on controller subdomains.
 
+### Body limit for agent tasks
+
+An [agent task](../agents/agent-task-pull-requests.md) sends its commits through
+the dashboard host in one request. The body limit of the ingress controller must be
+at least `agentTasks.maxBundleBytes`, 32 MiB by default. ingress-nginx has a limit of
+1 MiB. Set its annotation in `ingress.annotations`:
+
+```yaml
+nginx.ingress.kubernetes.io/proxy-body-size: 33m
+```
+
+With a smaller limit, the run ends without its pull request, and the transcript
+names the HTTP status 413.
+
 ## Set Controller Defaults
 
 The cluster-scoped object must be named `varroa-defaults`:

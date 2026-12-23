@@ -119,7 +119,8 @@ refuses `agentTasks.enabled: true` in hive mode. The sandbox needs
 | `agentTasks.maxTasksPerTenant` | `20` | Accepted `AgentTask` objects of one Tenant. |
 | `agentTasks.maxTimeout` | `4h` | Maximum of `spec.limits.timeout`. |
 | `agentTasks.limits.cpu`, `agentTasks.limits.memory` | `2`, `4Gi` | Maximum of the task limits. |
-| `agentTasks.maxBundleBytes` | `33554432` | Maximum size of the git bundle of one run. |
+| `agentTasks.maxBundleBytes` | `33554432` | Maximum size of the git bundle of one run. At most `67108864`. |
+| `agentTasks.bundles.operatorMemoryLimit` | `1536Mi` | Memory limit of the operator with agent tasks on. It replaces only the default `operator.resources.limits.memory` (`512Mi`), or an absent limit with no own memory request. Your own limit stays. Agent tasks need `1536Mi`. A lower limit can end the operator during a check of a bundle. |
 | `agentTasks.bundles.maxBytes` | `1073741824` | Maximum size of the bucket that holds the git bundles. |
 | `agentTasks.substrate.*` | | Namespaces, worker selection, and network policy of the Agent Substrate install. |
 | `agentTasks.reach.allowedInternalHosts` | `[]` | Internal host names that a task may reach. |
