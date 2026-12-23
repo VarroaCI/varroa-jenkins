@@ -4,11 +4,14 @@
 {{- range $ns := $namespaces }}
 ---
 # Scoped mode: per-namespace operator access, replacing the cluster-wide grants.
-# "watch" is granted only for the resources the operator runs informers on
-# (BroodSchedule owns cronjobs + secrets); their cache is scoped to these
-# namespaces in cmd/operator so the namespace-scoped watch is sufficient.
-# pods/exec is required so creating the controller agent Role (which grants pods/exec)
-# passes the Kubernetes RBAC escalation check in this namespace.
+# "watch" is granted only where the operator runs an informer or grants the verb:
+# - BroodSchedule owns cronjobs + secrets; their cache is scoped to these
+#   namespaces in cmd/operator so the namespace-scoped watch is sufficient.
+# - The agent Role of each controller and pipelines tenant grants "watch" on
+#   pods, pods/log, and pods/exec. Kubernetes refuses a Role that grants a right
+#   its creator does not hold, also when that Role exists already.
+# TestOperatorHoldsEachRightItGrants (internal/controller) compares these rules
+# with each Role that the operator creates.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -22,7 +25,10 @@ rules:
     resources: ["secrets"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: [""]
-    resources: ["pods", "pods/log", "pods/exec", "services", "configmaps", "persistentvolumeclaims", "serviceaccounts"]
+    resources: ["pods", "pods/log", "pods/exec"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["services", "configmaps", "persistentvolumeclaims", "serviceaccounts"]
     verbs: ["get", "list", "create", "update", "patch", "delete"]
   - apiGroups: ["apps"]
     resources: ["deployments", "statefulsets"]
