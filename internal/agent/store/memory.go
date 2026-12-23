@@ -80,9 +80,24 @@ func (m *Memory) copySession(s *agent.Session) agent.Session {
 func cloneContext(in map[string]any) map[string]any {
 	out := make(map[string]any, len(in))
 	for k, v := range in {
-		out[k] = v
+		out[k] = cloneJSON(v)
 	}
 	return out
+}
+
+// cloneJSON copies the objects and the lists of a JSON value.
+func cloneJSON(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		return cloneContext(t)
+	case []any:
+		out := make([]any, len(t))
+		for i := range t {
+			out[i] = cloneJSON(t[i])
+		}
+		return out
+	}
+	return v
 }
 
 func copyApproval(a *agent.Approval) agent.Approval {
@@ -679,8 +694,9 @@ func (m *Memory) ExpireDue(_ context.Context) ([]SweptSession, error) {
 }
 
 // SweepLeases fails the sessions whose lease expired, and the waiting sessions
-// that lost their resume. It returns the sessions it failed.
-func (m *Memory) SweepLeases(_ context.Context) ([]SweptSession, error) {
+// that lost their resume. It returns the sessions it failed. It leaves each
+// session of a kind in skip.
+func (m *Memory) SweepLeases(_ context.Context, skip []agent.SessionKind) ([]SweptSession, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := m.now()
@@ -688,7 +704,8 @@ func (m *Memory) SweepLeases(_ context.Context) ([]SweptSession, error) {
 	var expiredLease, lostResume []uuid.UUID
 	for id, s := range m.sessions {
 		switch {
-		case s.State == agent.StateRunning && s.LeaseExpiresAt != nil && s.LeaseExpiresAt.Before(now):
+		case containsKind(skip, s.Kind):
+		case s.State == agent.StateRunning && (s.LeaseExpiresAt != nil && s.LeaseExpiresAt.Before(now) || lostUnleased(s, cut)):
 			expiredLease = append(expiredLease, id)
 		case s.State == agent.StateWaitingApproval && !m.hasOpenApprovalLocked(id) && m.lastActivityLocked(id, s).Before(cut):
 			lostResume = append(lostResume, id)
@@ -747,8 +764,8 @@ func (m *Memory) lastActivityLocked(id uuid.UUID, s *agent.Session) time.Time {
 }
 
 // Sweep runs ExpireDue, then SweepLeases.
-func (m *Memory) Sweep(ctx context.Context) (expired, lost []SweptSession, err error) {
-	return sweepBoth(ctx, m)
+func (m *Memory) Sweep(ctx context.Context, skip []agent.SessionKind) (expired, lost []SweptSession, err error) {
+	return sweepBoth(ctx, m, skip)
 }
 
 // GetSettings returns one scope's settings. A scope with no row gives the

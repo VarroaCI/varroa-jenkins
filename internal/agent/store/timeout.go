@@ -206,18 +206,18 @@ func (t *timeoutStore) ExpireDue(ctx context.Context) ([]SweptSession, error) {
 }
 
 // SweepLeases bounds the inner call with the per-call deadline.
-func (t *timeoutStore) SweepLeases(ctx context.Context) ([]SweptSession, error) {
+func (t *timeoutStore) SweepLeases(ctx context.Context, skip []agent.SessionKind) ([]SweptSession, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)
 	defer cancel()
-	v0, err := t.inner.SweepLeases(ctx)
+	v0, err := t.inner.SweepLeases(ctx, skip)
 	return v0, classify(ctx, err)
 }
 
 // Sweep bounds the inner call with the per-call deadline.
-func (t *timeoutStore) Sweep(ctx context.Context) (expired, lost []SweptSession, err error) {
+func (t *timeoutStore) Sweep(ctx context.Context, skip []agent.SessionKind) (expired, lost []SweptSession, err error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)
 	defer cancel()
-	v0, v1, err := t.inner.Sweep(ctx)
+	v0, v1, err := t.inner.Sweep(ctx, skip)
 	return v0, v1, classify(ctx, err)
 }
 
@@ -259,4 +259,76 @@ func (t *timeoutStore) PutAgentTaskUnattended(ctx context.Context, key string, g
 	defer cancel()
 	err := t.inner.PutAgentTaskUnattended(ctx, key, grant, by)
 	return classify(ctx, err)
+}
+
+// Report bounds the inner call with the per-call deadline.
+func (t *timeoutStore) Report(ctx context.Context, id uuid.UUID, at time.Time) error {
+	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)
+	defer cancel()
+	err := t.inner.Report(ctx, id, at)
+	return classify(ctx, err)
+}
+
+// SetExitCode bounds the inner call with the per-call deadline.
+func (t *timeoutStore) SetExitCode(ctx context.Context, id uuid.UUID, code int, at time.Time) (bool, error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)
+	defer cancel()
+	v0, err := t.inner.SetExitCode(ctx, id, code, at)
+	return v0, classify(ctx, err)
+}
+
+// AppendOutput bounds the inner call with the per-call deadline.
+func (t *timeoutStore) AppendOutput(ctx context.Context, id uuid.UUID, seq int64, stream, text string, limit OutputLimit) (bool, bool, error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)
+	defer cancel()
+	v0, v1, err := t.inner.AppendOutput(ctx, id, seq, stream, text, limit)
+	return v0, v1, classify(ctx, err)
+}
+
+// SetTaskContext bounds the inner call with the per-call deadline.
+func (t *timeoutStore) SetTaskContext(ctx context.Context, id uuid.UUID, path []string, value any) error {
+	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)
+	defer cancel()
+	err := t.inner.SetTaskContext(ctx, id, path, value)
+	return classify(ctx, err)
+}
+
+// MarkOnce bounds the inner call with the per-call deadline.
+func (t *timeoutStore) MarkOnce(ctx context.Context, id uuid.UUID, key string, events ...agent.EventInput) (bool, error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)
+	defer cancel()
+	v0, err := t.inner.MarkOnce(ctx, id, key, events...)
+	return v0, classify(ctx, err)
+}
+
+// WaitingTaskRuns bounds the inner call with the per-call deadline.
+func (t *timeoutStore) WaitingTaskRuns(ctx context.Context, limit int) ([]agent.Session, error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)
+	defer cancel()
+	v0, err := t.inner.WaitingTaskRuns(ctx, limit)
+	return v0, classify(ctx, err)
+}
+
+// TaskRuns bounds the inner call with the per-call deadline.
+func (t *timeoutStore) TaskRuns(ctx context.Context, q TaskRunQuery) ([]agent.Session, error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)
+	defer cancel()
+	v0, err := t.inner.TaskRuns(ctx, q)
+	return v0, classify(ctx, err)
+}
+
+// TakeExpiredLease bounds the inner call with the per-call deadline.
+func (t *timeoutStore) TakeExpiredLease(ctx context.Context, id uuid.UUID, owner string, now, until time.Time) (bool, error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)
+	defer cancel()
+	v0, err := t.inner.TakeExpiredLease(ctx, id, owner, now, until)
+	return v0, classify(ctx, err)
+}
+
+// MarkTaskStarted bounds the inner call with the per-call deadline.
+func (t *timeoutStore) MarkTaskStarted(ctx context.Context, id uuid.UUID, owner, baseCommit string) (bool, bool, error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)
+	defer cancel()
+	v0, v1, err := t.inner.MarkTaskStarted(ctx, id, owner, baseCommit)
+	return v0, v1, classify(ctx, err)
 }

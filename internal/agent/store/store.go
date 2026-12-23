@@ -243,10 +243,11 @@ type Store interface {
 	CreateApprovals(ctx context.Context, sessionID uuid.UUID, owner string, approvals []agent.Approval, events []agent.EventInput) ([]agent.Approval, []agent.Event, error)
 	ResolveApproval(ctx context.Context, id uuid.UUID, r Resolution) (ResolveResult, error)
 	ListApprovals(ctx context.Context, q ApprovalQuery) (ApprovalPage, error)
-	// ExpireDue and SweepLeases return the sessions they ended.
+	// ExpireDue and SweepLeases return the sessions they ended. SweepLeases ends
+	// no session of a kind in skip, because another loop owns that kind.
 	ExpireDue(ctx context.Context) ([]SweptSession, error)
-	SweepLeases(ctx context.Context) ([]SweptSession, error)
-	Sweep(ctx context.Context) (expired, lost []SweptSession, err error)
+	SweepLeases(ctx context.Context, skip []agent.SessionKind) ([]SweptSession, error)
+	Sweep(ctx context.Context, skip []agent.SessionKind) (expired, lost []SweptSession, err error)
 	GetSettings(ctx context.Context, scope string) (agent.Settings, error)
 	PutSettings(ctx context.Context, scope string, p SettingsPatch, by string) (agent.Settings, error)
 	// SetInstructionsSHA records the revision a Tenant agent session read and
@@ -258,6 +259,44 @@ type Store interface {
 	// PutAgentTaskUnattended sets one AgentTask's unattended grant, or removes it
 	// when grant is nil. It writes the global scope only.
 	PutAgentTaskUnattended(ctx context.Context, key string, grant *agent.TaskGrant, by string) error
+
+	// The methods below take a run of the kind agent_task. A session of another
+	// kind answers ErrNotFound.
+
+	// Report records the time of a report of the sandbox. A run that is not
+	// running answers ErrConflict. A run with an exit code keeps its time, which
+	// bounds the finish.
+	Report(ctx context.Context, id uuid.UUID, at time.Time) error
+	// SetExitCode records the exit code and the report time one time. A run that
+	// is not running, or that has an exit code, answers false.
+	SetExitCode(ctx context.Context, id uuid.UUID, code int, at time.Time) (set bool, err error)
+	// AppendOutput appends one output event. A seq that is not above the last one
+	// writes nothing. The chunk that passes limit writes one event that names
+	// the cut, and each later chunk writes nothing. A run that is not running
+	// answers ErrConflict, so no event follows its done event.
+	AppendOutput(ctx context.Context, id uuid.UUID, seq int64, stream, text string, limit OutputLimit) (written, cut bool, err error)
+	// SetTaskContext sets the value at path below the context of a run in any
+	// state. It creates each missing object of the path.
+	SetTaskContext(ctx context.Context, id uuid.UUID, path []string, value any) error
+	// MarkOnce sets context.report.<key> of a running run to true and appends the
+	// events in the same write. It answers false and writes nothing when the key
+	// is set. A run that is not running answers ErrConflict.
+	MarkOnce(ctx context.Context, id uuid.UUID, key string, events ...agent.EventInput) (first bool, err error)
+	// WaitingTaskRuns returns the runs that wait for an approval, oldest first.
+	WaitingTaskRuns(ctx context.Context, limit int) ([]agent.Session, error)
+	// TaskRuns returns, oldest first, each running run whose lease the owner can
+	// take, and each run that ended in StopWindow with a sandbox that is not
+	// stopped. A skipped run had no sandbox, so it is absent.
+	TaskRuns(ctx context.Context, q TaskRunQuery) ([]agent.Session, error)
+	// TakeExpiredLease gives owner the lease of a running run until the time
+	// until. It answers false when another owner holds a lease that is valid at
+	// now, and for a run that is not running.
+	TakeExpiredLease(ctx context.Context, id uuid.UUID, owner string, now, until time.Time) (bool, error)
+	// MarkTaskStarted records the start of the sandbox: the base commit when it is
+	// not empty, the start time, and one task_status event. A run that is not
+	// running answers ended. A run of another lease owner answers neither value.
+	// Both cases write nothing.
+	MarkTaskStarted(ctx context.Context, id uuid.UUID, owner, baseCommit string) (marked, ended bool, err error)
 }
 
 // SweptSession names one session that a sweep ended, and the sequence number
@@ -269,12 +308,12 @@ type SweptSession struct {
 
 // sweepBoth is the shared body of Sweep for both stores. On an error it still
 // returns the sessions that the failed step and the earlier step committed.
-func sweepBoth(ctx context.Context, s Store) ([]SweptSession, []SweptSession, error) {
+func sweepBoth(ctx context.Context, s Store, skip []agent.SessionKind) ([]SweptSession, []SweptSession, error) {
 	expired, err := s.ExpireDue(ctx)
 	if err != nil {
 		return expired, nil, fmt.Errorf("expire due approvals: %w", err)
 	}
-	lost, err := s.SweepLeases(ctx)
+	lost, err := s.SweepLeases(ctx, skip)
 	if err != nil {
 		return expired, lost, fmt.Errorf("sweep leases: %w", err)
 	}

@@ -128,7 +128,7 @@ func TestNotify_SweepLeasesPublishes(t *testing.T) {
 	sess := startRunning(t, st)
 	pub.subjects, pub.bodies = nil, nil
 	clock.Advance(LeaseTTL + time.Second)
-	if _, err := st.SweepLeases(ctx); err != nil {
+	if _, err := st.SweepLeases(ctx, nil); err != nil {
 		t.Fatalf("SweepLeases: %v", err)
 	}
 	if len(pub.subjects) != 1 || pub.subjects[0] != "agentsessions.core.acme" {
@@ -153,7 +153,7 @@ func TestNotify_SweepRoutesThroughWrapper(t *testing.T) {
 	leased := startRunning(t, st)
 	pub.subjects, pub.bodies = nil, nil
 	clock.Advance(2 * time.Minute)
-	expired, lost, err := st.Sweep(ctx)
+	expired, lost, err := st.Sweep(ctx, nil)
 	if err != nil {
 		t.Fatalf("Sweep: %v", err)
 	}
@@ -180,10 +180,45 @@ func TestNotify_SweepNoChangeNoNotice(t *testing.T) {
 	st, _, pub, _ := sweepNotify(t)
 	startRunning(t, st)
 	pub.subjects, pub.bodies = nil, nil
-	if _, _, err := st.Sweep(context.Background()); err != nil {
+	if _, _, err := st.Sweep(context.Background(), nil); err != nil {
 		t.Fatalf("Sweep: %v", err)
 	}
 	if len(pub.bodies) != 0 {
 		t.Fatalf("publishes = %d, want 0", len(pub.bodies))
+	}
+}
+
+// TestNotify_TaskRunWrites publishes one notice for each write that appends an
+// event, and none for a write that changes nothing.
+func TestNotify_TaskRunWrites(t *testing.T) {
+	st, clock, pub, _ := sweepNotify(t)
+	ctx := context.Background()
+	id := addRun(t, st, agent.StateRunning, clock.Now())
+	if _, err := st.TakeExpiredLease(ctx, id, "pod-a", clock.Now(), clock.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	ev, err := agent.NewEvent(agent.EventResult, agent.ResultPayload{Result: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := func() error {
+		_, _, err := st.AppendOutput(ctx, id, 1, "stdout", "x", OutputLimit{Bytes: 10, Chunks: 10})
+		return err
+	}
+	started := func(owner string) func() error {
+		return func() error { _, _, err := st.MarkTaskStarted(ctx, id, owner, ""); return err }
+	}
+	mark := func() error { _, err := st.MarkOnce(ctx, id, agent.ReportResultSet, ev); return err }
+	for i, step := range []struct {
+		call func() error
+		want int
+	}{{started("pod-b"), 0}, {started("pod-a"), 1}, {output, 1}, {output, 0}, {mark, 1}, {mark, 0}} {
+		pub.bodies = nil
+		if err := step.call(); err != nil {
+			t.Fatal(err)
+		}
+		if len(pub.bodies) != step.want {
+			t.Errorf("step %d: notices = %d, want %d", i, len(pub.bodies), step.want)
+		}
 	}
 }

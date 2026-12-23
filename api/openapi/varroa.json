@@ -7341,6 +7341,9 @@
           },
           "trigger": {
             "type": "string"
+          },
+          "usage": {
+            "description": "The usage report of the task image, as the image wrote it. Varroa does not check it. Absent without a report."
           }
         },
         "required": [
@@ -12726,6 +12729,121 @@
           "namespaces",
           "hasControllerSelector",
           "capabilities"
+        ],
+        "type": "object"
+      },
+      "components_schemas_TaskExit": {
+        "properties": {
+          "code": {
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object"
+      },
+      "components_schemas_TaskFile": {
+        "description": "The task file of a run. It holds no credential.",
+        "properties": {
+          "goal": {
+            "type": "string"
+          },
+          "inputs": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "limits": {
+            "additionalProperties": true,
+            "description": "The effective limits of the run.",
+            "type": "object"
+          },
+          "model": {
+            "type": "string"
+          },
+          "probe": {
+            "type": "boolean"
+          },
+          "pullRequest": {
+            "description": "True when Varroa can open a pull request from the commits of the run.",
+            "type": "boolean"
+          },
+          "reachEnv": {
+            "description": "The names of the variables that get a placeholder value.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "trigger": {
+            "properties": {
+              "type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          },
+          "workspace": {
+            "nullable": true,
+            "properties": {
+              "fetchRef": {
+                "description": "The ref to fetch. It is empty when the base commit is enough.",
+                "type": "string"
+              },
+              "repository": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "repository",
+              "fetchRef"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "goal",
+          "model",
+          "trigger",
+          "inputs",
+          "limits",
+          "probe",
+          "workspace",
+          "pullRequest",
+          "reachEnv"
+        ],
+        "type": "object"
+      },
+      "components_schemas_TaskOutput": {
+        "properties": {
+          "seq": {
+            "description": "The number of the chunk. It rises by one for each chunk of a run.",
+            "format": "int64",
+            "maximum": 9007199254740992,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "stream": {
+            "enum": [
+              "stdout",
+              "stderr"
+            ],
+            "type": "string"
+          },
+          "text": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "stream",
+          "text"
         ],
         "type": "object"
       },
@@ -24228,6 +24346,19 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The tenant selector names more tenants than one request can read."
+          },
           "500": {
             "$ref": "#/components/responses/Internal"
           },
@@ -24423,6 +24554,16 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The tenant selector names more tenants than one request can read."
           },
           "500": {
             "$ref": "#/components/responses/Internal"
@@ -24654,6 +24795,16 @@
           "409": {
             "$ref": "#/components/responses/Conflict"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The tenant selector names more tenants than one request can read."
+          },
           "500": {
             "$ref": "#/components/responses/Internal"
           },
@@ -24706,6 +24857,16 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The tenant selector names more tenants than one request can read."
           },
           "500": {
             "$ref": "#/components/responses/Internal"
@@ -26654,6 +26815,351 @@
           "streams"
         ]
       }
+    },
+    "/api/v1/task-runs/{run}/exit": {
+      "post": {
+        "description": "Answers 409 for a second exit code, or when the run is not running. Answers 404 when the feature agentTasks is off.\n",
+        "operationId": "postTaskExit",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/components_parameters_run"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/components_schemas_TaskExit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The exit code is recorded."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/components_responses_PayloadTooLarge"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The body is not valid JSON, or a field is not valid."
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_ServiceUnavailable"
+          }
+        },
+        "summary": "Records the exit code of the command of a run.",
+        "tags": [
+          "AgentTasks"
+        ]
+      },
+      "x-varroa-feature": "agentTasks"
+    },
+    "/api/v1/task-runs/{run}/heartbeat": {
+      "post": {
+        "description": "Answers 409 when the run is not running. Answers 404 when the feature agentTasks is off.\n",
+        "operationId": "postTaskHeartbeat",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/components_parameters_run"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The time is recorded."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_ServiceUnavailable"
+          }
+        },
+        "summary": "Records that the sandbox of a run is alive.",
+        "tags": [
+          "AgentTasks"
+        ]
+      },
+      "x-varroa-feature": "agentTasks"
+    },
+    "/api/v1/task-runs/{run}/output": {
+      "post": {
+        "description": "The body is at most 64 KiB. A repeated seq writes nothing. After 8 MiB of text or 65536 chunks, one event says that the transcript is cut, and each later chunk writes nothing. Answers 409 when the run is not running. Answers 404 when the feature agentTasks is off.\n",
+        "operationId": "postTaskOutput",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/components_parameters_run"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/components_schemas_TaskOutput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The chunk is accepted."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/components_responses_PayloadTooLarge"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The body is not valid JSON, or a field is not valid."
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_ServiceUnavailable"
+          }
+        },
+        "summary": "Stores one output chunk of a run.",
+        "tags": [
+          "AgentTasks"
+        ]
+      },
+      "x-varroa-feature": "agentTasks"
+    },
+    "/api/v1/task-runs/{run}/result": {
+      "put": {
+        "description": "The body is at most 64 KiB. Answers 409 for a second result, or when the run is not running. Answers 404 when the feature agentTasks is off.\n",
+        "operationId": "putTaskResult",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/components_parameters_run"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "Any JSON value."
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The result is stored."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/components_responses_PayloadTooLarge"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The body is not valid JSON, or a field is not valid."
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_ServiceUnavailable"
+          }
+        },
+        "summary": "Stores the result file of a run.",
+        "tags": [
+          "AgentTasks"
+        ]
+      },
+      "x-varroa-feature": "agentTasks"
+    },
+    "/api/v1/task-runs/{run}/task": {
+      "get": {
+        "description": "Answers the goal, the inputs, and the limits from the snapshot of the run. Answers 409 when the run is not running. Answers 404 when the feature agentTasks is off.\n",
+        "operationId": "getTaskFile",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/components_parameters_run"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/components_schemas_TaskFile"
+                }
+              }
+            },
+            "description": "The task file, at most 256 KiB."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_ServiceUnavailable"
+          }
+        },
+        "summary": "Returns the task file of a run.",
+        "tags": [
+          "AgentTasks"
+        ]
+      },
+      "x-varroa-feature": "agentTasks"
+    },
+    "/api/v1/task-runs/{run}/usage": {
+      "put": {
+        "description": "The body is at most 16 KiB. Varroa does not check it, and no budget reads it. Answers 409 for a second usage file, or when the run is not running. Answers 404 when the feature agentTasks is off.\n",
+        "operationId": "putTaskUsage",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/components_parameters_run"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "Any JSON value."
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The usage file is stored."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/components_responses_PayloadTooLarge"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The body is not valid JSON, or a field is not valid."
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_ServiceUnavailable"
+          }
+        },
+        "summary": "Stores the usage file of a run.",
+        "tags": [
+          "AgentTasks"
+        ]
+      },
+      "x-varroa-feature": "agentTasks"
     },
     "/api/v1/tenants": {
       "get": {

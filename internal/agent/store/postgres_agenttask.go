@@ -1,0 +1,270 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/varroaci/varroa-jenkins/internal/agent"
+)
+
+// taskRow is the locked part of the row of one agent task run.
+type taskRow struct {
+	state agent.SessionState
+	owner string
+	exit  *int
+	// value is the value of the context key that the caller asked for.
+	value any
+}
+
+func (r taskRow) running() error {
+	return Guard{States: []agent.SessionState{agent.StateRunning}}.check(r.state, r.owner)
+}
+
+// lockTask locks the row of one agent task run and reads one key of its context.
+func lockTask(ctx context.Context, tx pgx.Tx, id uuid.UUID, key string) (taskRow, error) {
+	var out taskRow
+	var state string
+	var raw []byte
+	err := tx.QueryRow(ctx, `
+		SELECT state, COALESCE(lease_owner, ''), exit_code, context->$2::text
+		FROM varroa.agent_sessions WHERE id = $1 AND kind = 'agent_task' FOR UPDATE`, id, key,
+	).Scan(&state, &out.owner, &out.exit, &raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return out, fmt.Errorf("%w: agent task run %s", ErrNotFound, id)
+	}
+	if err != nil {
+		return out, fmt.Errorf("lock agent task run: %w", err)
+	}
+	out.state = agent.SessionState(state)
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &out.value); err != nil {
+			return out, fmt.Errorf("decode run context: %w", err)
+		}
+	}
+	return out, nil
+}
+
+// putTaskKey writes one key of the context of a locked run.
+func putTaskKey(ctx context.Context, tx pgx.Tx, id uuid.UUID, key string, value any) error {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return fmt.Errorf("%w: context value: %w", ErrInvalid, err)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE varroa.agent_sessions SET context = jsonb_set(context, ARRAY[$2::text], $3::jsonb, true)
+		WHERE id = $1`, id, key, string(raw)); err != nil {
+		return fmt.Errorf("write run context: %w", err)
+	}
+	return nil
+}
+
+// inTask runs fn in one transaction under the row lock of a run.
+func (p *Postgres) inTask(ctx context.Context, id uuid.UUID, key string, fn func(tx pgx.Tx, row taskRow) error) error {
+	if err := p.requireSchema(ctx); err != nil {
+		return err
+	}
+	return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		row, err := lockTask(ctx, tx, id, key)
+		if err != nil {
+			return err
+		}
+		return fn(tx, row)
+	})
+}
+
+// Report records the time of a report of the sandbox.
+func (p *Postgres) Report(ctx context.Context, id uuid.UUID, at time.Time) error {
+	return p.inTask(ctx, id, agent.CtxReport, func(tx pgx.Tx, row taskRow) error {
+		if err := row.running(); err != nil || row.exit != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE varroa.agent_sessions SET reported_at = $2 WHERE id = $1`, id, at.UTC()); err != nil {
+			return fmt.Errorf("record report: %w", err)
+		}
+		return nil
+	})
+}
+
+// SetExitCode records the exit code of the command of a running run one time.
+func (p *Postgres) SetExitCode(ctx context.Context, id uuid.UUID, code int, at time.Time) (bool, error) {
+	set := false
+	err := p.inTask(ctx, id, agent.CtxReport, func(tx pgx.Tx, row taskRow) error {
+		if row.state != agent.StateRunning || row.exit != nil {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `UPDATE varroa.agent_sessions SET exit_code = $2, reported_at = $3 WHERE id = $1`, id, code, at.UTC()); err != nil {
+			return fmt.Errorf("record exit code: %w", err)
+		}
+		set = true
+		return nil
+	})
+	return set && err == nil, err
+}
+
+// AppendOutput stores one output chunk of a running run.
+func (p *Postgres) AppendOutput(ctx context.Context, id uuid.UUID, seq int64, stream, text string, limit OutputLimit) (bool, bool, error) {
+	written, cut := false, false
+	err := p.inTask(ctx, id, agent.CtxReport, func(tx pgx.Tx, row taskRow) error {
+		if err := row.running(); err != nil {
+			return err
+		}
+		report, ev, isCut, err := addOutput(row.value, seq, stream, text, limit)
+		if err != nil {
+			return err
+		}
+		cut = isCut
+		if ev == nil {
+			return nil
+		}
+		if err := putTaskKey(ctx, tx, id, agent.CtxReport, report); err != nil {
+			return err
+		}
+		written = true
+		_, err = appendEvents(ctx, tx, id, []agent.EventInput{*ev}, p.now())
+		return err
+	})
+	if err != nil {
+		return false, false, err
+	}
+	return written, cut, nil
+}
+
+// SetTaskContext sets one value of the context of a run.
+func (p *Postgres) SetTaskContext(ctx context.Context, id uuid.UUID, path []string, value any) error {
+	if err := p.requireSchema(ctx); err != nil {
+		return err
+	}
+	if len(path) == 0 {
+		return fmt.Errorf("%w: the context path is empty", ErrInvalid)
+	}
+	v, err := jsonValue(value)
+	if err != nil {
+		return err
+	}
+	return p.inTask(ctx, id, path[0], func(tx pgx.Tx, row taskRow) error {
+		return putTaskKey(ctx, tx, id, path[0], setPath(row.value, path[1:], v))
+	})
+}
+
+// MarkOnce sets one mark of the report of a running run.
+func (p *Postgres) MarkOnce(ctx context.Context, id uuid.UUID, key string, events ...agent.EventInput) (bool, error) {
+	evs, err := normalizeEvents(events)
+	if err != nil {
+		return false, err
+	}
+	first := false
+	err = p.inTask(ctx, id, agent.CtxReport, func(tx pgx.Tx, row taskRow) error {
+		if err := row.running(); err != nil {
+			return err
+		}
+		report, ok := markReport(row.value, key)
+		if !ok {
+			return nil
+		}
+		if err := putTaskKey(ctx, tx, id, agent.CtxReport, report); err != nil {
+			return err
+		}
+		first = true
+		_, err := appendEvents(ctx, tx, id, evs, p.now())
+		return err
+	})
+	return first && err == nil, err
+}
+
+// WaitingTaskRuns returns the runs that wait for an approval, oldest first.
+func (p *Postgres) WaitingTaskRuns(ctx context.Context, limit int) ([]agent.Session, error) {
+	return p.taskRuns(ctx, `state = 'waiting_approval'`, limit)
+}
+
+// TaskRuns returns the runs that the replica of q can act on, oldest first.
+func (p *Postgres) TaskRuns(ctx context.Context, q TaskRunQuery) ([]agent.Session, error) {
+	return p.taskRuns(ctx, `(
+		(state = 'running' AND (lease_owner IS NULL OR lease_owner = $2 OR lease_expires_at IS NULL OR lease_expires_at < $3))
+		OR (state NOT IN ('running', 'waiting_approval', 'skipped') AND ended_at >= $4
+		    AND context->'report'->>'stopped' IS DISTINCT FROM 'true'))`,
+		q.Limit, q.Owner, q.Now.UTC(), q.Now.UTC().Add(-StopWindow))
+}
+
+// taskRuns reads the runs that match cond. The arguments of cond start at $2.
+func (p *Postgres) taskRuns(ctx context.Context, cond string, limit int, args ...any) ([]agent.Session, error) {
+	if err := p.requireSchema(ctx); err != nil {
+		return nil, err
+	}
+	args = append([]any{clampLimit(limit, taskRunsLimit, taskRunsLimit)}, args...)
+	rows, err := p.pool.Query(ctx, `
+		SELECT `+sessionCols+` FROM varroa.agent_sessions
+		WHERE kind = 'agent_task' AND `+cond+`
+		ORDER BY started_at, id LIMIT $1`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list agent task runs: %w", err)
+	}
+	defer rows.Close()
+	var out []agent.Session
+	for rows.Next() {
+		s, err := scanSession(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan agent task run: %w", err)
+		}
+		out = append(out, s)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list agent task runs: %w", err)
+	}
+	return out, nil
+}
+
+// TakeExpiredLease takes or renews the lease of a running run in one statement.
+func (p *Postgres) TakeExpiredLease(ctx context.Context, id uuid.UUID, owner string, now, until time.Time) (bool, error) {
+	if err := p.requireSchema(ctx); err != nil {
+		return false, err
+	}
+	tag, err := p.pool.Exec(ctx, `
+		UPDATE varroa.agent_sessions SET lease_owner = $2, lease_expires_at = $4
+		WHERE id = $1 AND kind = 'agent_task' AND state = 'running'
+		  AND (lease_owner IS NULL OR lease_owner = $2 OR lease_expires_at IS NULL OR lease_expires_at < $3)`,
+		id, owner, now.UTC(), until.UTC())
+	if err != nil {
+		return false, fmt.Errorf("take run lease: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// MarkTaskStarted records the start of the sandbox of a run.
+func (p *Postgres) MarkTaskStarted(ctx context.Context, id uuid.UUID, owner, baseCommit string) (bool, bool, error) {
+	marked, ended := false, false
+	err := p.inTask(ctx, id, agent.CtxReport, func(tx pgx.Tx, row taskRow) error {
+		if row.state != agent.StateRunning {
+			ended = true
+			return nil
+		}
+		if row.owner != owner {
+			return nil
+		}
+		now := p.now()
+		report, ev, err := startedReport(row.value, now)
+		if err != nil {
+			return err
+		}
+		if err := putTaskKey(ctx, tx, id, agent.CtxReport, report); err != nil {
+			return err
+		}
+		if baseCommit != "" {
+			if err := putTaskKey(ctx, tx, id, agent.CtxBaseCommit, baseCommit); err != nil {
+				return err
+			}
+		}
+		marked = true
+		_, err = appendEvents(ctx, tx, id, []agent.EventInput{ev}, now)
+		return err
+	})
+	if err != nil {
+		return false, false, err
+	}
+	return marked, ended, nil
+}

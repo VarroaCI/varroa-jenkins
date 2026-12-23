@@ -66,6 +66,15 @@ func runContract(t *testing.T, f factory) {
 		{"AgentTaskSkipReasons", testAgentTaskSkipReasons},
 		{"PutAgentTaskUnattended", testPutAgentTaskUnattended},
 		{"ErrorCodes", testErrorCodes},
+		{"TaskReport", testTaskReport},
+		{"TaskOutput", testTaskOutput},
+		{"TaskOutputChunks", testTaskOutputChunks},
+		{"TaskContext", testTaskContext},
+		{"TaskMarkOnce", testTaskMarkOnce},
+		{"TaskRuns", testTaskRuns},
+		{"TaskLease", testTaskLease},
+		{"MarkTaskStarted", testMarkTaskStarted},
+		{"SweepSkipsTaskRuns", testSweepSkipsTaskRuns},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -370,7 +379,7 @@ func testDeadReplicaLeaseLost(t *testing.T, f factory) {
 	ctx := context.Background()
 	sess := startRunning(t, s)
 	clock.Advance(LeaseTTL + time.Second)
-	_, lost, err := s.Sweep(ctx)
+	_, lost, err := s.Sweep(ctx, nil)
 	if err != nil || len(lost) != 1 {
 		t.Fatalf("Sweep = lost %d, %v; want 1", len(lost), err)
 	}
@@ -401,7 +410,7 @@ func testLiveHolderUntouched(t *testing.T, f factory) {
 		t.Fatalf("RenewLease: %v", err)
 	}
 	clock.Advance(LeaseTTL - time.Second)
-	if _, lost, err := s.Sweep(ctx); err != nil || len(lost) != 0 {
+	if _, lost, err := s.Sweep(ctx, nil); err != nil || len(lost) != 0 {
 		t.Fatalf("Sweep of a live holder = lost %d, %v", len(lost), err)
 	}
 	got, _ := s.GetSession(ctx, sess.ID)
@@ -420,7 +429,7 @@ func testLostResumeEnds(t *testing.T, f factory) {
 		t.Fatalf("ResolveApproval: %v", err)
 	}
 	clock.Advance(6 * time.Minute)
-	if _, lost, err := s.Sweep(ctx); err != nil || len(lost) != 1 {
+	if _, lost, err := s.Sweep(ctx, nil); err != nil || len(lost) != 1 {
 		t.Fatalf("Sweep = lost %d, %v; want 1", len(lost), err)
 	}
 	got, _ := s.GetSession(ctx, sess.ID)
@@ -935,7 +944,7 @@ func testLeaseLostDeniesPendingApprovals(t *testing.T, f factory) {
 		t.Fatalf("CreateApprovals: %v", err)
 	}
 	clock.Advance(LeaseTTL + time.Second)
-	if _, lost, err := s.Sweep(ctx); err != nil || len(lost) != 1 {
+	if _, lost, err := s.Sweep(ctx, nil); err != nil || len(lost) != 1 {
 		t.Fatalf("Sweep = lost %d, %v; want 1", len(lost), err)
 	}
 	got, _ := s.GetSession(ctx, sess.ID)

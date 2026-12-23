@@ -173,6 +173,11 @@ func TestCancelTaskRun(t *testing.T) {
 		if code := cancel(f.writer, waiting); code != http.StatusConflict {
 			t.Errorf("%s of a waiting run = %d, want 409", path, code)
 		}
+		// Only the error of the assistant route has a code.
+		rec := f.do(t, f.writer, http.MethodPost, strings.Replace(path, "%", waiting, 1), nil)
+		if got := strings.Contains(rec.Body.String(), `"code"`); got != (i == 1) {
+			t.Errorf("%s of a waiting run = %s, has a code = %t", path, rec.Body, got)
+		}
 		for name, claims := range map[string]*auth.Claims{
 			"a reader": f.reader, "a stranger": f.stranger, "the task": {Subject: reviewPrincipal, IssuedAt: time.Now()},
 		} {

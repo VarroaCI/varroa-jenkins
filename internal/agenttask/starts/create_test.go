@@ -336,6 +336,28 @@ func TestCreateUsesOneConnection(t *testing.T) {
 	}
 }
 
+// TestCreateAsksTheSandboxOnce checks that no call to the operator runs under the
+// lock: the settings are the first read under it.
+func TestCreateAsksTheSandboxOnce(t *testing.T) {
+	f := newFixture(t)
+	calls, locked := 0, false
+	settings := f.Settings
+	f.Settings = func(ctx context.Context, tx pgx.Tx) (agent.Settings, error) {
+		locked = true
+		return settings(ctx, tx)
+	}
+	f.SandboxReady = func(context.Context, string) (bool, string) {
+		if calls++; locked {
+			t.Error("the sandbox is asked under the lock")
+		}
+		return true, ""
+	}
+	f.start(t, "once", Facts{}, Created)
+	if calls != 1 {
+		t.Errorf("calls = %d, want 1", calls)
+	}
+}
+
 // TestCreateSkips checks each reason in the order of the checks: each case also
 // holds the conditions of the later cases.
 func TestCreateSkips(t *testing.T) {

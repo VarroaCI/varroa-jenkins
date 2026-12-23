@@ -63,6 +63,9 @@ type Facts struct {
 	// EventTime ends the debounce window when it is before the present time. A
 	// request that comes again later then gets the answer of its first check.
 	EventTime time.Time
+
+	// sandboxReady is the answer that Create read before the lock.
+	sandboxReady bool
 }
 
 // Creator writes the row of a start request.
@@ -73,8 +76,8 @@ type Creator struct {
 	// and the grants. It runs under the lock and must use tx: a second connection
 	// of the pool there can deadlock the pool.
 	Settings func(ctx context.Context, tx pgx.Tx) (agent.Settings, error)
-	// SandboxReady reports whether the sandbox of a tenant accepts a run. It
-	// runs under the lock, so it must answer from a cache.
+	// SandboxReady reports whether the sandbox of a tenant accepts a run. Create
+	// calls it one time, before the lock.
 	SandboxReady func(ctx context.Context, tenant string) (ready bool, reason string)
 	Validate     validate.Options
 	// Cluster is the core cluster. Each run is there.
@@ -94,6 +97,8 @@ func (c *Creator) Create(ctx context.Context, r startreq.StartRequest, f Facts) 
 	if !c.Cache.Synced() {
 		return agent.Session{}, "", ErrNotSynced
 	}
+	// A wait for the operator under the lock would hold a connection of the pool.
+	f.sandboxReady, _ = c.SandboxReady(ctx, r.Tenant)
 	var replaced []ended
 	sess, events, created, err := c.PG.CreateUnderLock(ctx, "agenttask:"+r.Namespace+"/"+r.Name,
 		func(ctx context.Context, tx pgx.Tx) (agent.Session, []agent.EventInput, bool, error) {
@@ -208,7 +213,7 @@ func (c *Creator) limit(ctx context.Context, tx pgx.Tx, principal string, snap s
 	if today >= int(snap.Limits.RunsPerDay) {
 		return agent.SkipRunsDay, nil, nil
 	}
-	if ready, _ := c.SandboxReady(ctx, snap.Tenant); !ready {
+	if !f.sandboxReady {
 		return agent.SkipSandboxUnavailable, nil, nil
 	}
 	running, err := runningIDs(ctx, tx, principal)

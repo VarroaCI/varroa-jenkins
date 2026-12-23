@@ -147,26 +147,26 @@ func (s Snapshot) Context() (map[string]any, error) {
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return nil, fmt.Errorf("encode the snapshot: %w", err)
 	}
-	out, _ = withoutNUL(out).(map[string]any)
+	out, _ = WithoutNUL(out).(map[string]any)
 	return out, nil
 }
 
-// withoutNUL replaces each NUL character. A jsonb column refuses it, so the row
+// WithoutNUL replaces each NUL character. A jsonb column refuses it, so the row
 // of a request that holds one could never be written.
-func withoutNUL(v any) any {
+func WithoutNUL(v any) any {
 	switch t := v.(type) {
 	case string:
 		return strings.ReplaceAll(t, "\x00", "\uFFFD")
 	case map[string]any:
 		out := make(map[string]any, len(t))
 		for k, e := range t {
-			out[strings.ReplaceAll(k, "\x00", "\uFFFD")] = withoutNUL(e)
+			out[strings.ReplaceAll(k, "\x00", "\uFFFD")] = WithoutNUL(e)
 		}
 		return out
 	case []any:
 		out := make([]any, len(t))
 		for i, e := range t {
-			out[i] = withoutNUL(e)
+			out[i] = WithoutNUL(e)
 		}
 		return out
 	}

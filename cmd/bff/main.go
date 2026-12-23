@@ -42,6 +42,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/agent"
 	"github.com/varroaci/varroa-jenkins/internal/agent/loop"
 	taskaccept "github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
 	taskcache "github.com/varroaci/varroa-jenkins/internal/agenttask/cache"
@@ -887,7 +888,13 @@ func main() {
 			return mcp.NewInProcessHostWithOrigin(mcpSrv, c, origin)
 		}
 		apiDeps.Assistant = assistantRT
-		go loop.StartSweeper(ctx, assistantRT.Store, time.Minute, logger)
+		// The supervisor of the agent runner owns each run of an agent task. With
+		// the feature off no supervisor runs, so the sweep ends a leftover run.
+		var skip []agent.SessionKind
+		if apiDeps.AgentTasks {
+			skip = []agent.SessionKind{agent.KindAgentTask}
+		}
+		go loop.StartSweeper(ctx, assistantRT.Store, time.Minute, skip, logger)
 		logger.Info("assistant enabled", "cluster", cluster)
 	}
 
