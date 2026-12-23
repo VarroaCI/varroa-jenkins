@@ -209,6 +209,9 @@ func childEnv(cfg Config, t task, taskPath string, parent []string) ([]string, e
 		"GIT_SSL_CAINFO="+cfg.TrustBundle,
 		"NODE_EXTRA_CA_CERTS="+cfg.TrustBundle,
 		"REQUESTS_CA_BUNDLE="+cfg.TrustBundle,
+		// Some programs read these before SSL_CERT_FILE, and some images set them.
+		"CURL_CA_BUNDLE="+cfg.TrustBundle,
+		"NIX_SSL_CERT_FILE="+cfg.TrustBundle,
 	)
 	if t.Workspace != nil {
 		// Git refuses a repository whose directory has another owner. The volume

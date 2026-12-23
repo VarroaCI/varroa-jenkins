@@ -244,6 +244,8 @@ func TestChildEnv(t *testing.T) {
 	t.Setenv("HOME", "/")
 	t.Setenv("OPENAI_API_KEY", "from the image")
 	t.Setenv("KEPT", "yes")
+	t.Setenv("CURL_CA_BUNDLE", "/cacert.pem")
+	t.Setenv("NIX_SSL_CERT_FILE", "/nix/ca-bundle.crt")
 	if code := Run(context.Background(), cfg, argv); code != 0 {
 		t.Fatalf("exit code = %d: %s", code, s.text("stderr"))
 	}
@@ -255,6 +257,7 @@ func TestChildEnv(t *testing.T) {
 		"KEPT": "yes", "OPENAI_API_KEY": "placeholder", "HOME": cfg.Home,
 		"VARROA_TASK_FILE": filepath.Join(cfg.InDir, "task.json"), "VARROA_OUT_DIR": cfg.OutDir, "VARROA_MCP_URL": s.URL + "/api/v1/mcp",
 		"SSL_CERT_FILE": cfg.TrustBundle, "GIT_SSL_CAINFO": cfg.TrustBundle, "NODE_EXTRA_CA_CERTS": cfg.TrustBundle, "REQUESTS_CA_BUNDLE": cfg.TrustBundle,
+		"CURL_CA_BUNDLE": cfg.TrustBundle, "NIX_SSL_CERT_FILE": cfg.TrustBundle,
 	}
 	for name, value := range want {
 		if got := lookup(env, name); got != value {

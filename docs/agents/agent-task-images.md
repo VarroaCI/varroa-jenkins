@@ -18,7 +18,7 @@ reports.
 | `/workspace` | The start directory of the command. With `spec.workspace`, it is a clone on the new branch `varroa-work`, at the commit of the run. |
 | `/varroa/out` | The directory for the report files. `VARROA_OUT_DIR` holds this path. |
 | `VARROA_MCP_URL` | The address of the MCP endpoint of Varroa. |
-| `SSL_CERT_FILE`, `GIT_SSL_CAINFO`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE` | The path of the CA bundle. |
+| `SSL_CERT_FILE`, `GIT_SSL_CAINFO`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `NIX_SSL_CERT_FILE` | The path of the CA bundle. It replaces a value of the image. |
 | The `env` name of each `spec.reach` entry | The text `placeholder`. |
 | `spec.env` | Your literal variables. |
 | `HOME` | The value of the image. When that directory is not writable, it is `/tmp/home`. |
