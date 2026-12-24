@@ -202,8 +202,8 @@ line when the run carries `quality`. It names the run state with the word and th
 
 ## Open a pull request
 
-`open_pull_request` creates one pull request from a new branch. It
-always needs approval.
+`open_pull_request` creates one pull request from a new branch. In a session,
+each call waits for approval. Your own MCP client acts at once, with your grants.
 
 | Argument | Rule |
 |---|---|
@@ -214,9 +214,9 @@ always needs approval.
 | `body` | At most 8192 bytes. The BFF appends a line that names the actor. |
 | `files` | 1 to 10 files with `path` and `content`. At most 64 KiB each, 256 KiB in total. |
 
-The operator tries each tenant credential that may push. A forge 403 deletes the new branch. When the delete succeeds, the operator moves to the next credential. When the delete fails, the call stops and names the branch for manual removal. When every credential answers 403, the call answers `forge_write_denied` and names each credential. A forge rate limit is not a 403. The call deletes the branch, stops, and answers `forge_unreachable`, with the retry time when the forge states one.
+The operator tries each tenant credential that may push. On a forge 403, it deletes the new branch and tries the next credential. When the delete fails, the call stops and names the branch for manual removal. When every credential answers 403, the call answers `forge_write_denied` and names each credential. A forge rate limit is not a 403. The call deletes the branch, stops, and answers `forge_unreachable`, with the retry time when the forge states one.
 
-A session call adds a `Varroa-Session` trailer to the commit. A failed call starts its error text with a code. On `proposal_base_moved`, start over. On `request_expired`, call again. No pull request opened. On `pull_request_busy`, another pull request for the Tenant runs. Call again after it ends. No pull request opened. On `operator_unavailable`, no operator received the call. No pull request opened. Call again later. On `operator_timeout`, the branch or the pull request can exist. Look in the repository before you call again. Any other relay error answers `forge_unreachable`. A success logs a
+A session call adds a `Varroa-Session` trailer to the commit. An error text starts with a code. On `proposal_base_moved`, start over. No pull request opened on `request_expired`, `pull_request_busy`, or `operator_unavailable`. On `request_expired`, call again. On `pull_request_busy`, call again after the other pull request for the Tenant ends. On `operator_unavailable`, no operator received the call. Call again later. On `operator_timeout`, the branch or the pull request can exist. Look in the repository before you call again. Any other relay error answers `forge_unreachable`. A success logs a
 `pipeline.proposal.opened` event.
 
 ## Account for redaction
