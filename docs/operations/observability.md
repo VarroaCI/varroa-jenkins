@@ -22,6 +22,17 @@ info on success, warning on failure. A refusal reason is the plugin's plain text
 page title, cut at 300 characters. The gateway logs a warning for a refused cancel, input answer,
 or replay.
 
+## Export traces and logs
+
+Set `telemetry.endpoint` to the address of your OpenTelemetry collector:
+
+```yaml
+telemetry:
+  endpoint: otel-collector.observability.svc:4317
+```
+
+The value is `host:port` with no scheme. The operator, gateway, BFF, recorder, and update center send traces and log records to it. They use OTLP over gRPC with no TLS. Their metrics stay on `/metrics`. When an export fails, the component writes the error to its own log.
+
 ## Use activity history
 
 Activity history needs the [build record store](build-records.md). Set `recordStore.enabled: true` and size `recordStore.retention.activity` (default `30d`) in chart values.

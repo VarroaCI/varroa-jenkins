@@ -1523,7 +1523,8 @@ type miteClient struct {
 
 func (c *miteClient) Register(ctx context.Context, req *RegisterRequest, opts ...grpc.CallOption) (*RegisterResponse, error) {
 	out := new(RegisterResponse)
-	err := c.cc.Invoke(ctx, "/mitev1.Mite/Register", req, out, opts...)
+	cOpts := append([]grpc.CallOption{grpc.ForceCodec(&jsonCodec{})}, opts...)
+	err := c.cc.Invoke(ctx, "/mitev1.Mite/Register", req, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1535,7 +1536,8 @@ func (c *miteClient) CommandStream(ctx context.Context, opts ...grpc.CallOption)
 		ServerStreams: true,
 		ClientStreams: true,
 	}
-	stream, err := c.cc.NewStream(ctx, desc, "/mitev1.Mite/CommandStream", opts...)
+	cOpts := append([]grpc.CallOption{grpc.ForceCodec(&jsonCodec{})}, opts...)
+	stream, err := c.cc.NewStream(ctx, desc, "/mitev1.Mite/CommandStream", cOpts...)
 	if err != nil {
 		return nil, err
 	}

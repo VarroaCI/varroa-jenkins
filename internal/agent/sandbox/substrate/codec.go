@@ -7,10 +7,9 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// protoCodec encodes a gRPC message as protobuf. The mite package registers a
-// JSON codec under the name "proto", and a call with no forced codec uses that
-// one. Do not register this codec: a registration replaces the codec of the
-// mite stream in the same binary.
+// protoCodec encodes a gRPC message as protobuf. The client forces it, so its
+// calls do not read the codec registry of the process. Do not register this
+// codec: a registration applies to each gRPC client of the process.
 type protoCodec struct{}
 
 // Name returns the content subtype that the server reads.
