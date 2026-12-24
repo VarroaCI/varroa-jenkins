@@ -321,6 +321,7 @@ export const ACTIVITY_TYPE_MAP: Record<string, { icon: string; style: string }> 
   "agent_task.webhook_sent": { icon: "⇥", style: "softInfo" },
   "agent_task.review_posted": { icon: "✔", style: "softInfo" },
   "agent_task.pull_request_opened": { icon: "⇪", style: "softOk" },
+  "agent_task.pull_request_updated": { icon: "⇪", style: "softOk" },
   "pipeline.proposal.opened": { icon: "⇪", style: "softOk" },
   connected: { icon: "⇡", style: "softInfo" },
   disconnected: { icon: "⇣", style: "softBad" },

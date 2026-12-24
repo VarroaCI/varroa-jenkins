@@ -37,6 +37,8 @@ const (
 	// work volume of the chart.
 	gitMaxRepoFile   = 512 << 20
 	gitMaxBundleFile = 256 << 20
+	// gitMaxMergeFile bounds the pack of the history and the pack of a merge base.
+	gitMaxMergeFile = 128 << 20
 	// gitMaxError is the part of the error output that goes into an error.
 	gitMaxError = 300
 )
@@ -87,8 +89,10 @@ type Git struct {
 
 	// remoteProtocol is https outside a test.
 	remoteProtocol string
-	// maxRepoFile and maxBundleFile replace the file bounds in a test.
-	maxRepoFile, maxBundleFile int64
+	// maxRepoFile, maxBundleFile, and maxMergeFile replace the file bounds.
+	maxRepoFile, maxBundleFile, maxMergeFile int64
+	// env holds more environment values.
+	env []string
 }
 
 // Run runs one git command in dir and returns its output.
@@ -148,6 +152,10 @@ func (g Git) run(ctx context.Context, dir string, auth *Auth, host string, addr 
 		"GIT_TERMINAL_PROMPT=0",
 		"GIT_ALLOW_PROTOCOL=" + protocol,
 		"GIT_ALLOC_LIMIT=128m",
+	}
+	env = append(env, g.env...)
+	if host == "" {
+		env = append(env, "GIT_NO_LAZY_FETCH=1")
 	}
 	secret := ""
 	if auth != nil && host != "" {

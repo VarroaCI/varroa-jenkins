@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"io"
@@ -817,5 +818,73 @@ func TestImports(t *testing.T) {
 	}
 	if seen < 4 {
 		t.Error(errors.New("the test read too few files"))
+	}
+}
+
+// TestTargetBranch checks that the clone holds the target commit on varroa-target,
+// when no branch of the forge holds the target commit. The work branch stays at the
+// start commit.
+func TestTargetBranch(t *testing.T) {
+	git := gitOrSkip(t)
+	s, cfg, _, target := targetServer(t, git, false)
+	if code := Run(context.Background(), cfg, helper(t, "exit", "0")); code != 0 {
+		t.Fatalf("exit code = %d: %s", code, s.text("stderr"))
+	}
+	if got := git(cfg.Workspace, "rev-parse", targetBranch); got != target {
+		t.Errorf("%s = %s, want the target %s", targetBranch, got, target)
+	}
+	if got := git(cfg.Workspace, "rev-parse", "HEAD"); got != cfg.BaseCommit {
+		t.Errorf("head = %s, want the start %s", got, cfg.BaseCommit)
+	}
+}
+
+// TestTargetCommitIsGone checks that a target commit that the forge does not serve
+// ends the run with exit code 125, and that the transcript names the commit.
+func TestTargetCommitIsGone(t *testing.T) {
+	git := gitOrSkip(t)
+	const absent = "0123456789abcdef0123456789abcdef01234567"
+	forge := t.TempDir()
+	git(forge, "init", "-q", "-b", "main")
+	git(forge, "commit", "-q", "--allow-empty", "-m", "one")
+	s := newServer(t, fmt.Sprintf(`{"workspace":{"repository":%q,"targetCommit":%q}}`, forge, absent))
+	cfg := s.config(t)
+	cfg.BaseCommit = git(forge, "rev-parse", "HEAD")
+	if code := Run(context.Background(), cfg, helper(t, "exit", "0")); code != 125 {
+		t.Fatalf("exit code = %d, want 125: %s", code, s.text("stderr"))
+	}
+	if !strings.Contains(s.text("stderr"), absent) {
+		t.Errorf("stderr = %q, want it to name the commit %s", s.text("stderr"), absent)
+	}
+}
+
+// TestTargetBranchNameMatchesTheOperator checks that the shim and the task bundle
+// hold the same name of the target branch. The package imports only the standard
+// library, so the test reads the constant of the bundle package from its source.
+func TestTargetBranchNameMatchesTheOperator(t *testing.T) {
+	_, here, _, _ := runtime.Caller(0)
+	file := filepath.Join(filepath.Dir(here), "../taskbundle/taskbundle.go")
+	f, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	for _, decl := range f.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			vs := spec.(*ast.ValueSpec)
+			for i, name := range vs.Names {
+				if name.Name == "TargetBranch" && i < len(vs.Values) {
+					if lit, ok := vs.Values[i].(*ast.BasicLit); ok {
+						got, _ = strconv.Unquote(lit.Value)
+					}
+				}
+			}
+		}
+	}
+	if got == "" || targetBranch != got {
+		t.Errorf("shim branch %q, bundle branch %q", targetBranch, got)
 	}
 }

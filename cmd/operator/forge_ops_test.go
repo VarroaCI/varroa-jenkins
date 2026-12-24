@@ -113,6 +113,129 @@ func (s stampOps) PullRequest(ctx context.Context, req forgeapi.PullRequestReque
 	return forgeapi.PullRequestReply{Status: forgeapi.Status{OK: true}, Number: 1, URL: s.id}
 }
 
+// PullUpdate records the deadline of the work and answers a merged update.
+func (s stampOps) PullUpdate(ctx context.Context, _ forgeapi.PullUpdateRequest) forgeapi.PullUpdateReply {
+	if s.deadline != nil {
+		if d, ok := ctx.Deadline(); ok {
+			*s.deadline = d
+		}
+	}
+	return forgeapi.PullUpdateReply{Status: forgeapi.Status{OK: true}, Result: forgeapi.MergePushed, Head: s.id}
+}
+
+// updateBody returns a pull-update request for the payments Tenant that carries
+// the deadline d.
+func updateBody(t *testing.T, d time.Time) []byte {
+	t.Helper()
+	b, err := json.Marshal(forgeapi.PullUpdateRequest{Tenant: "payments", Repo: "https://git.example.org/a/b", Task: "fix", RunID: "run-1",
+		OpenedBy: "0193e7c4-5a10-7c3e-9b1f-4d2a6c8e0f17", Number: 4, Base: "main",
+		Start: "4d2a6c8e0f17f0e4a1b2c3d4e5f60718293a4b5c", Target: "9f8e7d6c5b4a39281706f5e4d3c2b1a0f9e8d7c6",
+		StartedAt: time.Unix(1700000000, 0), Deadline: d})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// TestHandleForgePullUpdate_NonOwnerSendsNoReply checks that only the shard owner
+// of the Tenant merges and answers.
+func TestHandleForgePullUpdate_NonOwnerSendsNoReply(t *testing.T) {
+	ring := sharding.NewRing(8)
+	got := handleForgePullUpdate(context.Background(), slog.Default(), stampOps{id: "x"}, ownerEnter(map[int]bool{}, ring), keylock.New(), updateBody(t, time.Now().Add(time.Minute)))
+	if got != nil {
+		t.Fatalf("non-owner replied: %s", got)
+	}
+}
+
+// TestHandleForgePullUpdate_MissingDeadlineIsInvalid checks that a request with no
+// deadline is refused before any forge call.
+func TestHandleForgePullUpdate_MissingDeadlineIsInvalid(t *testing.T) {
+	ring := sharding.NewRing(8)
+	held := map[int]bool{ring.ShardFor(forgeops.ShardKey("payments")): true}
+	var calls atomic.Int32
+	got := handleForgePullUpdate(context.Background(), slog.Default(), stampOps{calls: &calls}, ownerEnter(held, ring), keylock.New(), updateBody(t, time.Time{}))
+	var rep forgeapi.PullUpdateReply
+	if err := json.Unmarshal(got, &rep); err != nil {
+		t.Fatal(err)
+	}
+	if rep.Code != forgeapi.CodeInvalidRequest {
+		t.Fatalf("code %q, want %q", rep.Code, forgeapi.CodeInvalidRequest)
+	}
+	if n := calls.Load(); n != 0 {
+		t.Fatalf("forge calls %d, want 0", n)
+	}
+}
+
+// TestHandleForgePullUpdate_ExpiredRefusesWithoutCall checks that 10 seconds left
+// is too little time for an update, so no forge call is made.
+func TestHandleForgePullUpdate_ExpiredRefusesWithoutCall(t *testing.T) {
+	ring := sharding.NewRing(8)
+	held := map[int]bool{ring.ShardFor(forgeops.ShardKey("payments")): true}
+	var calls atomic.Int32
+	got := handleForgePullUpdate(context.Background(), slog.Default(), stampOps{calls: &calls}, ownerEnter(held, ring), keylock.New(), updateBody(t, time.Now().Add(10*time.Second)))
+	var rep forgeapi.PullUpdateReply
+	if err := json.Unmarshal(got, &rep); err != nil {
+		t.Fatal(err)
+	}
+	if rep.Code != forgeapi.CodeRequestExpired {
+		t.Fatalf("code %q, want %q", rep.Code, forgeapi.CodeRequestExpired)
+	}
+	if n := calls.Load(); n != 0 {
+		t.Fatalf("forge calls %d, want 0", n)
+	}
+}
+
+// TestHandleForgePullUpdate_HeldTenantAnswersBusy checks that a held lock of the
+// Tenant refuses the update with pull_request_busy and makes no call.
+func TestHandleForgePullUpdate_HeldTenantAnswersBusy(t *testing.T) {
+	ring := sharding.NewRing(8)
+	held := map[int]bool{ring.ShardFor(forgeops.ShardKey("payments")): true}
+	locks := keylock.New()
+	if !locks.TryLock(forgeops.ShardKey("payments")) {
+		t.Fatal("the test lock is not free")
+	}
+	defer locks.Unlock(forgeops.ShardKey("payments"))
+	var calls atomic.Int32
+	got := handleForgePullUpdate(context.Background(), slog.Default(), stampOps{calls: &calls}, ownerEnter(held, ring), locks, updateBody(t, time.Now().Add(2*time.Minute)))
+	var rep forgeapi.PullUpdateReply
+	if err := json.Unmarshal(got, &rep); err != nil {
+		t.Fatal(err)
+	}
+	if rep.Code != forgeapi.CodePullRequestBusy {
+		t.Fatalf("code %q, want %q", rep.Code, forgeapi.CodePullRequestBusy)
+	}
+	if n := calls.Load(); n != 0 {
+		t.Fatalf("forge calls %d, want 0", n)
+	}
+}
+
+// TestHandleForgePullUpdate_DeadlineLeavesReserve checks that the work ends 5
+// seconds before the requester's deadline, and that a far deadline gets the cap.
+func TestHandleForgePullUpdate_DeadlineLeavesReserve(t *testing.T) {
+	ring := sharding.NewRing(8)
+	held := map[int]bool{ring.ShardFor(forgeops.ShardKey("payments")): true}
+
+	var near time.Time
+	reqDeadline := time.Now().Add(60 * time.Second)
+	handleForgePullUpdate(context.Background(), slog.Default(), stampOps{deadline: &near}, ownerEnter(held, ring), keylock.New(), updateBody(t, reqDeadline))
+	if near.IsZero() {
+		t.Fatal("no deadline on the forge call")
+	}
+	if want := reqDeadline.Add(-forgeReplyMargin); near.Sub(want) < -2*time.Second || near.Sub(want) > 2*time.Second {
+		t.Fatalf("forge deadline %v, want about %v", near, want)
+	}
+
+	var far time.Time
+	before := time.Now()
+	handleForgePullUpdate(context.Background(), slog.Default(), stampOps{deadline: &far}, ownerEnter(held, ring), keylock.New(), updateBody(t, before.Add(time.Hour)))
+	if far.IsZero() {
+		t.Fatal("no deadline on the forge call")
+	}
+	if d := far.Sub(before); d < forgePullRequestTimeout || d > forgePullRequestTimeout+2*time.Second {
+		t.Fatalf("deadline %v after the call start, want about %v", d, forgePullRequestTimeout)
+	}
+}
+
 func prBody(t *testing.T) []byte {
 	t.Helper()
 	return prBodyDeadline(t, time.Now().Add(forgeapi.PullRequestTimeout))
@@ -1113,5 +1236,20 @@ func TestTaskPullRequestEvent(t *testing.T) {
 	if ev.Tenant != activity.PipelinesTenant("payments") || ev.ItemPath != "payments" || ev.Cluster != "core" || ev.URL != "https://git.example.com/pulls/3" ||
 		ev.Message != "Task review of tenant payments opened draft pull request #3 for run run-1" {
 		t.Errorf("event = %+v", ev)
+	}
+}
+
+// TestTaskPullRequestUpdatedEvent checks the event of a push of commits and the
+// event of a merge of the target branch.
+func TestTaskPullRequestUpdatedEvent(t *testing.T) {
+	ev := taskPullRequestUpdatedEvent("core", forgeops.PullRequestUpdate{Tenant: "payments", Task: "review", RunID: "run-1", Number: 3, URL: "https://git.example.com/pulls/3", Commits: 2})
+	if ev.Type != "agent_task.pull_request_updated" || ev.Tenant != activity.PipelinesTenant("payments") || ev.ItemPath != "payments" ||
+		ev.Cluster != "core" || ev.URL != "https://git.example.com/pulls/3" ||
+		ev.Message != "Task review of tenant payments added 2 commits to pull request #3 for run run-1" {
+		t.Errorf("commit event = %+v", ev)
+	}
+	merged := taskPullRequestUpdatedEvent("core", forgeops.PullRequestUpdate{Tenant: "payments", Task: "review", RunID: "run-1", Number: 3, URL: "https://git.example.com/pulls/3", MergedBase: "main"})
+	if merged.Message != "Task review of tenant payments merged main into pull request #3 for run run-1" {
+		t.Errorf("merge message = %q", merged.Message)
 	}
 }

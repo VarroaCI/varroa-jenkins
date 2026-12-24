@@ -24,7 +24,9 @@ func pullClients(t *testing.T, routes map[string]http.HandlerFunc) map[Kind]Clie
 func TestPullRequest_ReadsCommitsAndFork(t *testing.T) {
 	const base = `"base":{"ref":"main","sha":"b1","repo":{"full_name":"o/r"}}`
 	clients := pullClients(t, map[string]http.HandlerFunc{
-		"GET /repos/o/r/pulls/1": jsonReply(`{"head":{"ref":"feature","sha":"h1","repo":{"full_name":"O/R"}},` + base + `}`),
+		"GET /repos/o/r/pulls/1": jsonReply(`{"state":"open","html_url":"https://forge.example/o/r/pulls/1","head":{"ref":"feature","sha":"h1","repo":{"full_name":"O/R"}},` + base + `}`),
+		"GET /repos/o/r/pulls/6": jsonReply(`{"state":"closed","merged":false,"html_url":"https://forge.example/o/r/pulls/6","head":{"ref":"feature","sha":"h1","repo":{"full_name":"o/r"}},` + base + `}`),
+		"GET /repos/o/r/pulls/7": jsonReply(`{"state":"closed","merged":true,"html_url":"https://forge.example/o/r/pulls/7","head":{"ref":"feature","sha":"h1","repo":{"full_name":"o/r"}},` + base + `}`),
 		"GET /repos/o/r/pulls/2": jsonReply(`{"head":{"ref":"feature","sha":"h1","repo":{"full_name":"x/r"}},` + base + `}`),
 		"GET /repos/o/r/pulls/3": jsonReply(`{"head":{"ref":"feature","sha":"h1","repo":null},` + base + `}`),
 		"GET /repos/o/r/pulls/4": jsonReply(`{"head":{"ref":"refs/pull/4/head","sha":"h1","repo":{"full_name":"o/r"}},` + base + `}`),
@@ -42,6 +44,20 @@ func TestPullRequest_ReadsCommitsAndFork(t *testing.T) {
 			}
 			if got.HeadSHA != "h1" || got.BaseSHA != "b1" || got.BaseRef != "main" || got.HeadRef == "" || got.Fork != fork {
 				t.Errorf("%s #%d: got %+v, want fork %v", kind, number, got, fork)
+			}
+		}
+		// The state is open, closed, or merged. A merged pull request is closed with merged set.
+		for number, want := range map[int]PullInfo{
+			1: {State: PullOpen, URL: "https://forge.example/o/r/pulls/1"},
+			6: {State: PullClosed, URL: "https://forge.example/o/r/pulls/6"},
+			7: {State: PullMerged, URL: "https://forge.example/o/r/pulls/7"},
+		} {
+			got, err := r.PullRequest(context.Background(), testRepo, number)
+			if err != nil {
+				t.Fatalf("%s #%d: %v", kind, number, err)
+			}
+			if got.State != want.State || got.URL != want.URL {
+				t.Errorf("%s #%d: state %q url %q, want %q %q", kind, number, got.State, got.URL, want.State, want.URL)
 			}
 		}
 		if _, err := r.PullRequest(context.Background(), testRepo, 5); !errors.Is(err, ErrNotFound) {

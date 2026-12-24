@@ -63,15 +63,24 @@ func oneReviewer(fx *fixture, c *pullClient) {
 
 func TestPullInfo(t *testing.T) {
 	fx := newFixture(t, "agents-payments")
-	c := &pullClient{fakeClient: pushable(), pull: forge.PullInfo{HeadSHA: "h", HeadRef: "f", BaseSHA: "b", BaseRef: "main", Fork: true}}
+	c := &pullClient{fakeClient: pushable(), pull: forge.PullInfo{State: forge.PullOpen, URL: "https://forge.example/o/r/pulls/7",
+		HeadSHA: "h", HeadRef: "f", BaseSHA: "b", BaseRef: "main", Fork: true}}
 	c.info.Push = false
+	// The base branch moved after the start head, so TargetSHA is newer than BaseSHA.
+	c.branches = map[string]string{"main": "b2"}
 	oneReviewer(fx, c)
 	req := forgeapi.PullInfoRequest{Tenant: "payments", Repo: testRepoURL, Number: 7}
 	got := fx.ops.PullInfo(context.Background(), req)
-	want := forgeapi.PullInfoReply{Status: forgeapi.Status{OK: true}, HeadSHA: "h", HeadRef: "f", BaseSHA: "b", BaseRef: "main", Fork: true}
+	want := forgeapi.PullInfoReply{Status: forgeapi.Status{OK: true}, State: forge.PullOpen, URL: "https://forge.example/o/r/pulls/7",
+		HeadSHA: "h", HeadRef: "f", BaseSHA: "b", BaseRef: "main", TargetSHA: "b2", Fork: true}
 	if got != want {
 		t.Fatalf("reply %+v, want %+v", got, want)
 	}
+	c.branches = map[string]string{}
+	if got := fx.ops.PullInfo(context.Background(), req); got.OK || got.Code != forgeapi.CodeNotFound {
+		t.Fatalf("absent base branch: %+v", got)
+	}
+	c.branches = map[string]string{"main": "b2"}
 	c.pullErr = forge.ErrNotFound
 	if got := fx.ops.PullInfo(context.Background(), req); got.OK || got.Code != forgeapi.CodeNotFound {
 		t.Fatalf("missing pull request: %+v", got)

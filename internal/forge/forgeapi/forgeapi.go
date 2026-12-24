@@ -25,6 +25,9 @@ const (
 	// VerbBundleCheck checks the bundle of an agent task run. Only an install with
 	// agent tasks serves it.
 	VerbBundleCheck = "bundlecheck"
+	// VerbPullUpdate merges the target branch into the branch of a pull request of an
+	// agent task. Only an install with agent tasks answers it.
+	VerbPullUpdate = "pullupdate"
 )
 
 // SourceAgentTask is the Source of an issue request that an agent task makes.
@@ -107,6 +110,12 @@ const (
 	// CodeBranchExists refuses the push when the branch of the run exists with
 	// another head.
 	CodeBranchExists = "branch_exists"
+	// These four codes refuse a push to the branch of an open pull request. A repeat
+	// gets the same answer.
+	CodeBranchMoved       = "branch_moved"
+	CodeBaseChanged       = "base_changed"
+	CodeBranchGone        = "branch_gone"
+	CodePullRequestClosed = "pull_request_closed"
 )
 
 // Status is the envelope of every forge reply.
@@ -192,11 +201,17 @@ type PullInfoRequest struct {
 // not come from a branch of the base repository.
 type PullInfoReply struct {
 	Status
+	// State is open, closed, or merged. An operator of an earlier version answers no
+	// State and no TargetSHA.
+	State   string `json:"state,omitempty"`
+	URL     string `json:"url,omitempty"`
 	HeadSHA string `json:"headSHA,omitempty"`
 	HeadRef string `json:"headRef,omitempty"`
 	BaseSHA string `json:"baseSHA,omitempty"`
 	BaseRef string `json:"baseRef,omitempty"`
-	Fork    bool   `json:"fork,omitempty"`
+	// TargetSHA is the present head of the base branch. BaseSHA can be older.
+	TargetSHA string `json:"targetSHA,omitempty"`
+	Fork      bool   `json:"fork,omitempty"`
 }
 
 // ReviewComment is one line comment of a review.
@@ -315,6 +330,16 @@ type PullRequestRequest struct {
 	Base string `json:"base,omitempty"`
 	// Task names the agent task of a bundle.
 	Task string `json:"task,omitempty"`
+	// Number selects a push to the branch of an open pull request. The commits then
+	// start at the base commit of the bundle, which is the head of that branch. Title
+	// and Body are not used, and Base is the branch into which the pull request goes.
+	Number int `json:"number,omitempty"`
+	// URL is the link of that pull request, for the audit event.
+	URL string `json:"url,omitempty"`
+	// OpenedBy is the run that opened the pull request. It names the branch.
+	OpenedBy string `json:"opened_by,omitempty"`
+	// Target is the head of the target branch that the bundle can merge.
+	Target string `json:"target,omitempty"`
 	// Deadline is the time when the requester stops waiting for the reply. The
 	// operator refuses a request that has too little time left before it, and
 	// makes no forge call.
@@ -333,6 +358,43 @@ type BundleRef struct {
 	Fork bool `json:"fork,omitempty"`
 }
 
+// The results of a merge of the target branch.
+const (
+	MergeClean    = "clean"
+	MergeUpToDate = "up_to_date"
+	MergeConflict = "conflict"
+	// MergePushed means that the merge commit is on the branch of the pull request.
+	MergePushed = "updated"
+)
+
+// PullUpdateRequest asks for a merge of the target branch into the branch of a pull
+// request. Start and Target are the heads that the run recorded at its start.
+type PullUpdateRequest struct {
+	Tenant    string `json:"tenant"`
+	TenantUID string `json:"tenant_uid"`
+	Repo      string `json:"repo"`
+	Task      string `json:"task"`
+	RunID     string `json:"run_id"`
+	OpenedBy  string `json:"opened_by"`
+	Number    int    `json:"number"`
+	URL       string `json:"url"`
+	Base      string `json:"base"`
+	Start     string `json:"start"`
+	Target    string `json:"target"`
+	// StartedAt is the time of the merge commit. Each repeat for one run sends the
+	// same time, so it makes the same commit.
+	StartedAt time.Time `json:"started_at"`
+	Deadline  time.Time `json:"deadline"`
+}
+
+// PullUpdateReply holds MergePushed with the new head, MergeUpToDate, or
+// MergeConflict.
+type PullUpdateReply struct {
+	Status
+	Result string `json:"result,omitempty"`
+	Head   string `json:"head,omitempty"`
+}
+
 // BundleCheckRequest asks the operator to check the bundle of an agent task run.
 type BundleCheckRequest struct {
 	Tenant string `json:"tenant"`
@@ -342,6 +404,8 @@ type BundleCheckRequest struct {
 	RunID      string `json:"run_id"`
 	SHA256     string `json:"sha256"`
 	BaseCommit string `json:"base_commit"`
+	// Target is the only other commit that the bundle can merge. Empty permits none.
+	Target string `json:"target,omitempty"`
 	// Fork is the fork flag of the run. The operator refuses such a run.
 	Fork bool `json:"fork,omitempty"`
 	// Deadline is the time when the requester stops waiting for the reply.
@@ -357,11 +421,13 @@ type BundleCommit struct {
 // BundleCheckReply describes a bundle that passed the check.
 type BundleCheckReply struct {
 	Status
-	Head       string         `json:"head,omitempty"`
-	Commits    []BundleCommit `json:"commits,omitempty"`
-	Files      []string       `json:"files,omitempty"`
-	Insertions int            `json:"insertions,omitempty"`
-	Deletions  int            `json:"deletions,omitempty"`
+	Head    string         `json:"head,omitempty"`
+	Commits []BundleCommit `json:"commits,omitempty"`
+	Files   []string       `json:"files,omitempty"`
+	// Conflicts names the files that git could not merge. Files holds them too.
+	Conflicts  []string `json:"conflicts,omitempty"`
+	Insertions int      `json:"insertions,omitempty"`
+	Deletions  int      `json:"deletions,omitempty"`
 }
 
 // PullRequestReply answers a pull-request request.

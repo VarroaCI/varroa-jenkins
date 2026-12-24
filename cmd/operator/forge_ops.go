@@ -65,6 +65,7 @@ type forgeOps interface {
 	PullInfo(ctx context.Context, req forgeapi.PullInfoRequest) forgeapi.PullInfoReply
 	Review(ctx context.Context, req forgeapi.ReviewRequest) forgeapi.ReviewReply
 	BundleCheck(ctx context.Context, req forgeapi.BundleCheckRequest) forgeapi.BundleCheckReply
+	PullUpdate(ctx context.Context, req forgeapi.PullUpdateRequest) forgeapi.PullUpdateReply
 }
 
 // shardEnterer registers work on a held ring shard. It returns false when the
@@ -286,6 +287,54 @@ func handleForgePullRequest(ctx context.Context, logger *slog.Logger, ops forgeO
 	rctx, cancel := context.WithDeadline(wctx, work)
 	defer cancel()
 	return encodeForgeReply(ops.PullRequest(rctx, req))
+}
+
+// handleForgePullUpdate answers one operator.<cluster>.forge.pullupdate request. It
+// holds the same lock of the Tenant as handleForgePullRequest. An update never deletes
+// a branch, so it keeps no time for a cleanup.
+func handleForgePullUpdate(ctx context.Context, logger *slog.Logger, ops forgeOps, enter shardEnterer, locks *keylock.KeyLock, data []byte) []byte {
+	var req forgeapi.PullUpdateRequest
+	if err := json.Unmarshal(data, &req); err != nil {
+		logger.Warn("forge pullupdate decode failed", "error", err)
+		return encodeForgeReply(forgeapi.PullUpdateReply{Status: invalidForgeStatus()})
+	}
+	refuse := func(code, text string) []byte {
+		return encodeForgeReply(forgeapi.PullUpdateReply{Status: forgeapi.Status{Code: code, Error: text}})
+	}
+	key := forgeops.ShardKey(req.Tenant)
+	wctx, leave, ok := enter(ctx, key)
+	if !ok {
+		return nil
+	}
+	defer leave()
+	if req.Deadline.IsZero() {
+		return refuse(forgeapi.CodeInvalidRequest, "deadline is required")
+	}
+	work, ok := forgeWorkDeadline(time.Now(), req.Deadline, forgeReplyMargin, forgePullRequestTimeout, forgePullRequestMinBudget)
+	if !ok {
+		return refuse(forgeapi.CodeRequestExpired, "too little time was left for the update, so nothing was pushed. Call again.")
+	}
+	if !locks.TryLock(key) {
+		return refuse(forgeapi.CodePullRequestBusy, "another pull request for this Tenant is running, so nothing was pushed. Call again after it ends.")
+	}
+	defer locks.Unlock(key)
+	rctx, cancel := context.WithDeadline(wctx, work)
+	defer cancel()
+	return encodeForgeReply(ops.PullUpdate(rctx, req))
+}
+
+// taskPullRequestUpdatedEvent is the activity event of a push to the branch of an open
+// pull request.
+func taskPullRequestUpdatedEvent(cluster string, u forgeops.PullRequestUpdate) activity.Event {
+	message := fmt.Sprintf("Task %s of tenant %s added %d commits to pull request #%d for run %s", u.Task, u.Tenant, u.Commits, u.Number, u.RunID)
+	if u.MergedBase != "" {
+		message = fmt.Sprintf("Task %s of tenant %s merged %s into pull request #%d for run %s", u.Task, u.Tenant, u.MergedBase, u.Number, u.RunID)
+	}
+	return activity.Event{
+		Timestamp: time.Now().UTC(), Type: "agent_task.pull_request_updated", Source: "operator", Actor: "operator",
+		Cluster: cluster, Severity: "info", ItemPath: u.Tenant, Tenant: activity.PipelinesTenant(u.Tenant), URL: u.URL,
+		Message: message,
+	}
 }
 
 // pullRequestExpired is the reply to a pull request whose deadline leaves too

@@ -141,12 +141,22 @@ type PermissionReader interface {
 // PullInfo holds the commits and the branches of one pull request. Fork is
 // true when the head commit does not come from a branch of the base repository.
 type PullInfo struct {
+	// State is PullOpen, PullClosed, or PullMerged.
+	State   string
+	URL     string
 	HeadSHA string
 	HeadRef string
 	BaseSHA string
 	BaseRef string
 	Fork    bool
 }
+
+// The states of a pull request.
+const (
+	PullOpen   = "open"
+	PullClosed = "closed"
+	PullMerged = "merged"
+)
 
 // PullReader is implemented by a client that reads one pull request.
 type PullReader interface {
@@ -182,8 +192,7 @@ type DraftOpener interface {
 // pullItem is one entry of a pull request listing.
 type pullItem struct {
 	pullBody
-	Number  int    `json:"number"`
-	HTMLURL string `json:"html_url"`
+	Number int `json:"number"`
 }
 
 // pullOf returns the pull request of a branch of the base repository.
@@ -203,8 +212,11 @@ const agitRefPrefix = "refs/pull/"
 
 // pullBody is the part of a pull request answer that both forge kinds share.
 type pullBody struct {
-	Head pullSide `json:"head"`
-	Base pullSide `json:"base"`
+	State   string   `json:"state"`
+	Merged  bool     `json:"merged"`
+	HTMLURL string   `json:"html_url"`
+	Head    pullSide `json:"head"`
+	Base    pullSide `json:"base"`
 }
 
 type pullSide struct {
@@ -220,7 +232,12 @@ func (p pullBody) info() PullInfo {
 	same := p.Head.Repo != nil && p.Base.Repo != nil && p.Base.Repo.FullName != "" &&
 		strings.EqualFold(p.Head.Repo.FullName, p.Base.Repo.FullName) &&
 		!strings.HasPrefix(p.Head.Ref, agitRefPrefix)
+	state := p.State
+	if p.Merged {
+		state = PullMerged
+	}
 	return PullInfo{
+		State: state, URL: p.HTMLURL,
 		HeadSHA: p.Head.SHA, HeadRef: p.Head.Ref,
 		BaseSHA: p.Base.SHA, BaseRef: p.Base.Ref,
 		Fork: !same,

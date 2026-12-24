@@ -387,6 +387,7 @@ describe("age", () => {
 const BACKEND_EMITTED_TYPES = [
   "agent_task.run_requested", "agent_task.note_posted", "agent_task.issue_opened",
   "agent_task.webhook_sent", "agent_task.review_posted", "agent_task.pull_request_opened",
+  "agent_task.pull_request_updated",
   // Mutations recorded by MCP write tools and the operator.
   "reconcile.triggered", "restart.approved", "catalogsource.synced",
   "controller.created", "controller.updated", "controller.deleted", "tenant.webhook_failed", "pod.replaced",

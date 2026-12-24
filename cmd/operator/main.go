@@ -867,6 +867,9 @@ func main() {
 		forgeAnswerer.PullRequestOpened = func(req forgeapi.PullRequestRequest, reply forgeapi.PullRequestReply) {
 			actPub.Publish(taskPullRequestEvent(cluster, req, reply))
 		}
+		forgeAnswerer.PullRequestUpdated = func(u forgeops.PullRequestUpdate) {
+			actPub.Publish(taskPullRequestUpdatedEvent(cluster, u))
+		}
 	}
 	reconciler.SetRepoGoneProber(forgeAnswerer)
 	if err := mgr.Add(&operatorCommandRunner{
@@ -967,6 +970,10 @@ func main() {
 			{busConn: busConn, cluster: cluster, verb: forgeapi.VerbPullInfo, limit: forgeConcurrency, logger: logger,
 				handle: func(ctx context.Context, d []byte) []byte {
 					return handleForgePullInfo(ctx, logger, forgeAnswerer, enterTenant, d)
+				}},
+			{busConn: busConn, cluster: cluster, verb: forgeapi.VerbPullUpdate, limit: forgeConcurrency, logger: logger,
+				handle: func(ctx context.Context, d []byte) []byte {
+					return handleForgePullUpdate(ctx, logger, forgeAnswerer, enterTenant, forgePullRequestLocks, d)
 				}},
 			{busConn: busConn, cluster: cluster, verb: forgeapi.VerbReview, limit: forgeConcurrency, logger: logger,
 				handle: func(ctx context.Context, d []byte) []byte {

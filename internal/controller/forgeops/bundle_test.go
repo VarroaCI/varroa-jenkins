@@ -52,8 +52,23 @@ type fakeBundles struct {
 	sources []agenttasks.BundleSource
 	pushed  []string
 	err     error
+	// updates records each merge of the target branch. result is its answer, and
+	// MergePushed when it is empty.
+	updates []agenttasks.UpdateSource
+	result  string
+	// commits is the number of commits that a check reports.
+	commits int
 	// before runs before the push asks for its confirmation.
 	before func()
+}
+
+// Update records one merge of the target branch.
+func (f *fakeBundles) Update(_ context.Context, src agenttasks.UpdateSource) (string, string, error) {
+	f.updates = append(f.updates, src)
+	if f.result == "" {
+		return forgeapi.MergePushed, testSHA, nil
+	}
+	return f.result, "", nil
 }
 
 func (f *fakeBundles) Check(ctx context.Context, src agenttasks.BundleSource, then func(agenttasks.PushBundle) error) (forgeapi.BundleCheckReply, error) {
@@ -62,21 +77,21 @@ func (f *fakeBundles) Check(ctx context.Context, src agenttasks.BundleSource, th
 		return forgeapi.BundleCheckReply{}, f.err
 	}
 	if then != nil {
-		err := then(func(_ context.Context, branch string, confirm func(context.Context) error) error {
+		err := then(func(_ context.Context, to agenttasks.PushTarget) error {
 			if f.before != nil {
 				f.before()
 			}
-			if err := confirm(ctx); err != nil {
+			if err := to.Confirm(ctx); err != nil {
 				return err
 			}
-			f.pushed = append(f.pushed, branch)
+			f.pushed = append(f.pushed, to.Branch)
 			return nil
 		})
 		if err != nil {
 			return forgeapi.BundleCheckReply{}, err
 		}
 	}
-	return forgeapi.BundleCheckReply{Status: forgeapi.Status{OK: true}, Head: testSHA}, nil
+	return forgeapi.BundleCheckReply{Status: forgeapi.Status{OK: true}, Head: testSHA, Commits: make([]forgeapi.BundleCommit, f.commits)}, nil
 }
 
 type bundleFixture struct {

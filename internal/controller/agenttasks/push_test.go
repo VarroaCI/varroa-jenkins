@@ -12,7 +12,7 @@ import (
 
 func (r *bundleRig) push(src BundleSource, confirm func(context.Context) error) error {
 	_, err := r.b.Check(context.Background(), src, func(push PushBundle) error {
-		return push(context.Background(), testBranch, confirm)
+		return push(context.Background(), PushTarget{Branch: testBranch, Confirm: confirm})
 	})
 	return err
 }
