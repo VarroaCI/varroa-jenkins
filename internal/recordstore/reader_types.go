@@ -229,10 +229,13 @@ type JobSchedule struct {
 }
 
 // Intent is the subset of a varroa.run_intents row GetIntentByKey
-// returns.
+// returns. Tenant and JobPath name the job that holds the key. A cell names
+// the key of its own claim, so a key alone proves neither.
 type Intent struct {
 	IntentKey string
 	RunID     string
+	Tenant    string
+	JobPath   string
 	State     string
 	CreatedAt time.Time
 }

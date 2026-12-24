@@ -300,6 +300,7 @@ A failed call fails its step with `<step>: <code>: <text>`.
 | `UNAVAILABLE` | a hop did not answer |
 | `NOT_FOUND` | unknown run or artifact path, or a run of a deleted `Tenant` object with the same name |
 | `INTERNAL` | any other recorder fault |
+| `INVALID_KEY` | the record store holds a run for this call that the call did not start. Run the pipeline again. |
 | a veto reason, for example `CROSS_TENANT` | a refusal; the text is the veto message |
 
 ## Timeout budgets

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -205,18 +206,18 @@ func insertCallerIntentIn(t *testing.T, db *sql.DB, runID uuid.UUID, cluster, te
 	}
 }
 
-// originBuildRequest is one cross-tenant build of alpha/release from the
-// caller run callerRunID, whose own tenant and job path the caller names.
-func originBuildRequest(callerRunID, callerTenant, callerJobPath string) CrossTenantRequest {
+// originBuildRequest is one build of alpha/release that names callerRunID as
+// a run of the job alpha/caller.
+func originBuildRequest(callerRunID string) CrossTenantRequest {
 	return CrossTenantRequest{
 		Cluster:             "core",
 		Namespace:           "ns-a",
 		Cell:                "cell-a",
-		CallerTenant:        callerTenant,
+		CallerTenant:        "alpha",
 		PlacementGeneration: 1,
 		Kind:                CrossTenantKindBuild,
 		CallerRunID:         callerRunID,
-		CallerJobPath:       callerJobPath,
+		CallerJobPath:       "alpha/caller",
 		Seq:                 "s1",
 		TargetTenant:        "alpha",
 		JobPath:             "release",
@@ -245,7 +246,7 @@ func TestCrossTenantBuild_VerifiedCallerRunWritesOrigin(t *testing.T) {
 	callerRun := uuid.Must(uuid.NewV7())
 	insertCallerIntent(t, db, callerRun, "alpha", "alpha/caller")
 
-	if _, err := handleCrossTenantBuild(context.Background(), deps, originBuildRequest(callerRun.String(), "alpha", "alpha/caller")); err != nil {
+	if _, err := handleCrossTenantBuild(context.Background(), deps, originBuildRequest(callerRun.String())); err != nil {
 		t.Fatalf("handleCrossTenantBuild: %v", err)
 	}
 
@@ -267,10 +268,10 @@ func TestCrossTenantBuild_VerifiedCallerRunWritesOrigin(t *testing.T) {
 	}
 }
 
-// TestCrossTenantBuild_ForeignCallerRunWritesNoOrigin asserts a caller run
-// that belongs to another tenant still publishes the build, but writes no
-// origin row, so the child run stores no upstream link.
-func TestCrossTenantBuild_ForeignCallerRunWritesNoOrigin(t *testing.T) {
+// TestCrossTenantBuild_ForeignCallerRunIsRefused asserts a caller run that
+// the ledger granted to another tenant answers INVALID_KEY. The call writes
+// no origin row and publishes no build, so it never uses a key of that run.
+func TestCrossTenantBuild_ForeignCallerRunIsRefused(t *testing.T) {
 	t.Parallel()
 
 	deps, db := buildTestDeps(t)
@@ -278,13 +279,44 @@ func TestCrossTenantBuild_ForeignCallerRunWritesNoOrigin(t *testing.T) {
 	callerRun := uuid.Must(uuid.NewV7())
 	insertCallerIntent(t, db, callerRun, "beta", "beta/caller")
 
-	if _, err := handleCrossTenantBuild(context.Background(), deps, originBuildRequest(callerRun.String(), "alpha", "alpha/caller")); err != nil {
+	resp, err := handleCrossTenantBuild(context.Background(), deps, originBuildRequest(callerRun.String()))
+	if err != nil {
 		t.Fatalf("handleCrossTenantBuild: %v", err)
+	}
+	if resp.ReasonCode != ReasonInvalidKey || resp.State != "" {
+		t.Fatalf("response = %+v, want reason_code %q and no state", resp, ReasonInvalidKey)
+	}
+	if strings.Contains(resp.Message, "beta") {
+		t.Fatalf("message = %q, want no name of the other tenant", resp.Message)
 	}
 
 	key := "upstream:" + callerRun.String() + ":s1"
 	if n := countOriginsFor(t, db, key); n != 0 {
 		t.Fatalf("origin rows = %d, want 0 for a caller run of another tenant", n)
+	}
+	assertNoLedgerAction(t, actions)
+}
+
+// TestCrossTenantBuild_CallerRunOfARenamedJobStillBuilds asserts a caller run
+// that the ledger granted to another job path of the caller tenant publishes
+// the build and writes no origin row.
+func TestCrossTenantBuild_CallerRunOfARenamedJobStillBuilds(t *testing.T) {
+	t.Parallel()
+
+	deps, db := buildTestDeps(t)
+	actions := subscribeLedgerActions(t, deps)
+	callerRun := uuid.Must(uuid.NewV7())
+	insertCallerIntent(t, db, callerRun, "alpha", "alpha/old-name")
+
+	resp, err := handleCrossTenantBuild(context.Background(), deps, originBuildRequest(callerRun.String()))
+	if err != nil {
+		t.Fatalf("handleCrossTenantBuild: %v", err)
+	}
+	if resp.ReasonCode != "" || resp.State != CrossTenantStatePending {
+		t.Fatalf("response = %+v, want the pending state", resp)
+	}
+	if n := countOriginsFor(t, db, "upstream:"+callerRun.String()+":s1"); n != 0 {
+		t.Fatalf("origin rows = %d, want 0 for a caller run of another job", n)
 	}
 	select {
 	case <-actions:
@@ -303,7 +335,7 @@ func TestCrossTenantBuild_CallerRunInOtherClusterWritesNoOrigin(t *testing.T) {
 	callerRun := uuid.Must(uuid.NewV7())
 	insertCallerIntentIn(t, db, callerRun, "edge", "alpha", "alpha/caller")
 
-	if _, err := handleCrossTenantBuild(context.Background(), deps, originBuildRequest(callerRun.String(), "alpha", "alpha/caller")); err != nil {
+	if _, err := handleCrossTenantBuild(context.Background(), deps, originBuildRequest(callerRun.String())); err != nil {
 		t.Fatalf("handleCrossTenantBuild: %v", err)
 	}
 

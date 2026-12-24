@@ -151,7 +151,8 @@ func TestListRunsFiltersStatusAndBranchAcrossTheSameCursor(t *testing.T) {
 }
 
 // TestGetIntentByKeyKnownAndUnknown asserts a known intent key returns
-// its run id, and an unknown key returns found false with no error.
+// its run id, tenant, and job path, and an unknown key returns found false
+// with no error.
 func TestGetIntentByKeyKnownAndUnknown(t *testing.T) {
 	t.Parallel()
 
@@ -174,6 +175,9 @@ func TestGetIntentByKeyKnownAndUnknown(t *testing.T) {
 	}
 	if it.State != stateGranted {
 		t.Fatalf("State = %s, want %s", it.State, stateGranted)
+	}
+	if it.Tenant != testTenant || it.JobPath != testJobPath {
+		t.Fatalf("tenant and job path = %s, %s, want %s, %s", it.Tenant, it.JobPath, testTenant, testJobPath)
 	}
 
 	_, found2, err := reader.GetIntentByKey(ctx, "manual:no-such-intent")

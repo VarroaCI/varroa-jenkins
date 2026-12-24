@@ -301,7 +301,7 @@ func TestCrossTenantBuild_RepeatAfterClaimAnswersStoredRunID(t *testing.T) {
 	actions := subscribeLedgerActions(t, deps)
 
 	intentKey := "upstream:caller-run-3:s1"
-	storedRunID := seedGrantedIntent(t, deps.Pool, intentKey)
+	storedRunID := claimKeyFor(t, deps.Pool, intentKey, "core", "alpha", "alpha/release")
 
 	req := CrossTenantRequest{
 		Cluster:             "core",
@@ -319,8 +319,8 @@ func TestCrossTenantBuild_RepeatAfterClaimAnswersStoredRunID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("handleCrossTenantBuild: %v", err)
 	}
-	if resp.RunID != storedRunID.String() {
-		t.Fatalf("run_id: got %q, want %q", resp.RunID, storedRunID.String())
+	if resp.RunID != storedRunID {
+		t.Fatalf("run_id: got %q, want %q", resp.RunID, storedRunID)
 	}
 
 	select {
