@@ -2486,3 +2486,36 @@ func TestSetTenantWarningsCondition_BranchScanFailedAlone(t *testing.T) {
 		t.Errorf("expected reason BranchScanFailed, got %q", cond.Reason)
 	}
 }
+
+// TestSetTenantWarningsCondition_AgentNamespaceReservedRank proves the rank of
+// the release-namespace warning: below CloudIdentityFailed and above ItemsHeld.
+func TestSetTenantWarningsCondition_AgentNamespaceReservedRank(t *testing.T) {
+	rec := NewTenantReconciler(nil, nil, tenantTestNS, slog.Default())
+	tenant := &v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: "payments"}}
+	reserved := v1alpha1.TenantWarning{
+		Tenant:  "payments",
+		Reason:  v1alpha1.TenantReasonAgentNamespaceReserved,
+		Message: cells.AgentNamespaceReservedMessage,
+	}
+	held := v1alpha1.TenantWarning{Tenant: "payments", Reason: v1alpha1.TenantReasonItemsHeld, Message: "held"}
+	failed := v1alpha1.TenantWarning{Tenant: "payments", Reason: v1alpha1.TenantReasonCloudIdentityFailed, Message: "failed"}
+
+	tests := []struct {
+		name string
+		own  []v1alpha1.TenantWarning
+		want string
+	}{
+		{"CloudIdentityFailed outranks it", []v1alpha1.TenantWarning{reserved, failed}, v1alpha1.TenantReasonCloudIdentityFailed},
+		{"it outranks ItemsHeld", []v1alpha1.TenantWarning{held, reserved}, v1alpha1.TenantReasonAgentNamespaceReserved},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			status := &v1alpha1.TenantStatus{Placement: &v1alpha1.TenantPlacementStatus{Cell: "cell-a"}}
+			rec.setTenantWarningsCondition(status, tenant, nil, tc.own)
+			cond := conditionOf(status, v1alpha1.TenantConditionTenantWarnings)
+			if cond == nil || cond.Reason != tc.want {
+				t.Fatalf("TenantWarnings = %+v, want reason %s", cond, tc.want)
+			}
+		})
+	}
+}

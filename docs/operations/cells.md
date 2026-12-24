@@ -116,7 +116,7 @@ Expect `"status":"True","reason":"TenantPlaced"`.
 
   The `Tenant` reports `TenantWarnings=True`, reason `ItemsHeld`. A new held tenant has no
   folder until fixed. A folder held on any member cell shows no job.
-- **Tenant warnings.** `TenantWarnings` folds all member cells; several-cell lines name cells. A failed write of the tenant's cloud identity adds the reason `CloudIdentityFailed`, and that reason ranks first. When Jenkins refuses a tenant item, the Tenant reports `TenantWarnings=True` with the reason `ItemsApplyFailed`. Other tenants still apply. The cell reports those other tenants as applied. The message names each refused item and its error. A successful items apply clears it.
+- **Tenant warnings.** `TenantWarnings` folds all member cells; several-cell lines name cells. A failed write of the tenant's cloud identity adds the reason `CloudIdentityFailed`, and that reason ranks first. An agent namespace that is the release namespace adds `AgentNamespaceReserved`, which ranks second. See [Tenant pod identity](tenant-pod-identity.md). When Jenkins refuses a tenant item, the Tenant reports `TenantWarnings=True` with the reason `ItemsApplyFailed`. Other tenants still apply. The cell reports those other tenants as applied. The message names each refused item and its error. A successful items apply clears it.
   A new cell pod drops a refused tenant from the applied list. The tenant returns when all its items apply.
 - **Branch scan warnings.** A failed or aborted branch scan keeps the branch jobs deferred until a scan succeeds or `rehydrateDeadline` passes. The Tenant reports `TenantWarnings=True`, reason `BranchScanFailed`. Gitea/Forgejo: owner 404 with private-repo proof releases them. GitHub keeps.
 - **Item role.** The operator grants the service identity build, read, and replay permissions
@@ -231,6 +231,7 @@ Five controls confine a tenant:
    step must name the tenant cloud, or it fails with `Not authorized to use Kubernetes cloud`.
    A tenant that already set this property is held, and its present folders stay on the cell
    until the cell pod is replaced. Replace the cell after the upgrade when a tenant shows this hold.
+   The admission policy refuses a pod whose ServiceAccount is not listed. See [Tenant pod identity](tenant-pod-identity.md).
 3. **Agent fence.** The plugin refuses a build on a node labelled for another tenant or on an
    unlabelled node.
 4. **Build identity.** The plugin authenticates every build, including a Pipeline `node` block, as
@@ -302,6 +303,7 @@ Every `Placed` reason on a `Tenant`:
 | `ProfileNotFound` | False | `spec.pipelines.profile` names no `JenkinsVersionProfile`. | Create the profile, or fix the name. |
 | `CellPoolNotFound` | False | `spec.pipelines.cellPool` names no pool, or names one serving another profile. The message names the profile the pool serves. | Create the pool, or fix the name. |
 | `AgentNamespaceUnmanaged` | False | `agentNamespace` is missing from `spec.namespaces`, or Varroa does not manage it. | Add it to `spec.namespaces` as a managed namespace. |
+| `AgentNamespaceReserved` | False | `agentNamespace` is the namespace of the Varroa release. A new Tenant gets no cell. | Set `agentNamespace` to another namespace. See [Tenant pod identity](tenant-pod-identity.md#an-agent-namespace-that-is-the-release-namespace). |
 | `AwaitingCell` | False | No cell of the tenant's pool is enabled, ready, not evacuating, and under its resolved capacity. | Wait for the pool to create a cell, or raise its `warm` or `maxTenantsPerCell`. |
 | `CellCapReached` | False | The tenant's pool sits at its `maxCells` and no cell is free. | Raise `maxCells`, or move the tenant to another pool. |
 | `SlotPending` | False | At least one active slot holds no cell. | Raise the pool's `maxCells`. |

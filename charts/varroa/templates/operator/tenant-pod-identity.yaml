@@ -1,0 +1,46 @@
+{{- if .Values.operator.enabled }}
+{{- $name := include "varroa.fullname" (dict "Release" .Release "name" "tenant-pod-identity") }}
+{{- $release := .Release.Namespace }}
+# The operator writes the Role that this policy asks for: the "use" right on each
+# listed ServiceAccount. The policy reads that right through the authorizer.
+# 13 is the length of the reserved prefix "varroa-cloud-".
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/component: varroa-operator
+    {{- include "varroa.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: tenant-cloud
+      expression: "request.userInfo.username.startsWith('system:serviceaccount:{{ $release }}:varroa-cloud-')"
+  variables:
+    - name: tenant
+      expression: "request.userInfo.username.split(':')[3].substring(13)"
+  validations:
+    - expression: "request.namespace != '{{ $release }}'"
+      messageExpression: "'the agent namespace of the Tenant \"' + variables.tenant + '\" is the namespace of the Varroa release. Set spec.pipelines.agentNamespace to a different namespace.'"
+      reason: Forbidden
+    - expression: "authorizer.group('').resource('serviceaccounts').namespace(request.namespace).name(object.spec.serviceAccountName).check('use').allowed()"
+      messageExpression: "'the ServiceAccount \"' + object.spec.serviceAccountName + '\" is not in spec.pipelines.serviceAccounts of the Tenant \"' + variables.tenant + '\".'"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/component: varroa-operator
+    {{- include "varroa.labels" . | nindent 4 }}
+spec:
+  policyName: {{ $name }}
+  validationActions: ["Deny"]
+{{- end }}

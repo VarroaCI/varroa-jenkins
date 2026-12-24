@@ -70,11 +70,15 @@ Each pipelines tenant has its own cloud identity. Give no right to the ServiceAc
 
 Keep no ServiceAccount token Secret in an agent namespace. A pod can mount each Secret of its namespace.
 
+The policy limits the ServiceAccount of a pod. It does not limit other pod content. Pod Security Admission of the agent namespace limits that content. An identity that can create pods in a namespace can use each ServiceAccount there, so give this right in a separate namespace only. A webhook authorizer of the cluster takes part in the check, and it can grant `use` itself. Give no Controller a name that starts with `varroa-cloud-`. See [Tenant pod identity](tenant-pod-identity.md#limits).
+
 `spec.pipelines.serviceAccounts` names each ServiceAccount of the agent namespace that the pipelines
 of the tenant can use. The administrator creates each listed ServiceAccount and its bindings. The
 list applies to each pipeline of the tenant, a pull request build included. A strict separation
 needs a second Tenant. The names `default` and `varroa-agent-<tenant>` need no entry. A tenant
 pipelines administrator cannot change the list. See [List the ServiceAccounts of a tenant](tenant-pod-identity.md#list-the-serviceaccounts-of-a-tenant).
+
+The namespace of the Varroa release is refused as an agent namespace. The API answers `400`. A placed tenant that uses it keeps its cell, and its new agent pods are refused. See [An agent namespace that is the release namespace](tenant-pod-identity.md#an-agent-namespace-that-is-the-release-namespace).
 
 `pipelines.agentNamespace` must be one of `spec.namespaces`. A `pipelines` block requires `profile` and `agentNamespace`. The API refuses a block without either field with `400`, and the error names the field. A placement reconciler binds the
 `Tenant` to a cell that matches `pipelines.profile`, and the `Tenant`'s `Placed` condition reports

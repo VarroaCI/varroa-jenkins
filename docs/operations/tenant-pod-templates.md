@@ -79,7 +79,7 @@ entry that names each ignored key path. A `jenkins.yaml` that does not parse giv
 
 ### Upgrade from an earlier release
 
-Two kinds of bundle template need a change from the administrator or the author.
+Read each item. Some need a change from the administrator or the author.
 
 - A bundle template that names `default` now runs its pods as `default`. Before this release, the
   operator replaced that name with `varroa-agent-<tenant>`. To keep `varroa-agent-<tenant>`, remove
@@ -87,6 +87,8 @@ Two kinds of bundle template need a change from the administrator or the author.
 - A bundle template that names an unlisted ServiceAccount, or a value that is not a string, is now
   skipped. Add the name to `spec.pipelines.serviceAccounts`, or remove the key. The tenant warning
   `PodTemplateSkipped` names each skipped template.
+- An inline pod template with a ServiceAccount. The name must be in `spec.pipelines.serviceAccounts`. The names `default` and `varroa-agent-<tenant>` need no entry. This applies to the `serviceAccount` option and to a name in the pod `yaml`. The cluster refuses the pod in each other case, and the build log shows the reason.
+- An inline pod template that names no ServiceAccount and has no `inheritFrom` runs as `default`. With `inheritFrom`, it uses the ServiceAccount of that template. Nothing changes.
 - The agent ServiceAccount `varroa-agent-<tenant>` has no right on the Kubernetes API. A build step
   that manages pods needs a listed ServiceAccount with a Role. An author finds the remedy in
   [Let a build manage pods](tenant-pod-identity.md#let-a-build-manage-pods). The upgrade is complete

@@ -9384,7 +9384,7 @@ type ComponentsSchemasTenantCellWarning struct {
 	// Message The warning message, which names the fault.
 	Message string `json:"message"`
 
-	// Reason The warning reason. One of CloudIdentityFailed, ItemsHeld, ItemsApplyFailed, BundleKeysIgnored, PodTemplateSkipped, ServiceAccountMissing, CredentialSkipped, HibernationIgnored, or BranchScanFailed.
+	// Reason The warning reason. One of CloudIdentityFailed, AgentNamespaceReserved, ItemsHeld, ItemsApplyFailed, BundleKeysIgnored, PodTemplateSkipped, ServiceAccountMissing, CredentialSkipped, HibernationIgnored, or BranchScanFailed.
 	Reason string `json:"reason"`
 }
 
@@ -9462,7 +9462,7 @@ type ComponentsSchemasTenantNotifications struct {
 
 // ComponentsSchemasTenantPipelines A Tenant's pipelines tenancy declaration (spec.pipelines). A Tenant that sets this becomes a pipelines tenant: one top-level folder on exactly one cell.
 type ComponentsSchemasTenantPipelines struct {
-	// AgentNamespace Kubernetes namespace this tenant's agents run in. Must be one of the tenant's own namespaces. Required when pipelines is set.
+	// AgentNamespace Kubernetes namespace this tenant's agents run in. Must be one of the tenant's own namespaces. Required when pipelines is set. It must not be the namespace of the Varroa release: a 400 answer names it.
 	AgentNamespace string `json:"agentNamespace"`
 
 	// Badge spec.pipelines.badge. The anonymous build status badge of the tenant's jobs. A badge URL carries the tenant's badge token, so the URL itself is the credential. Tenant pipelines admins may write it.

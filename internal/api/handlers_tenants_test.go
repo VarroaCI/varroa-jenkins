@@ -1365,3 +1365,73 @@ func TestUpdateTenant_TenantAdminMayToggleBadgeWithEmptyServiceAccounts(t *testi
 		t.Fatalf("PUT status = %d, want 200; body=%s", w.Result().StatusCode, w.Body.String())
 	}
 }
+
+// TestTenantHandlers_ReleaseNamespaceRefused proves that the BFF refuses the
+// namespace of the Varroa release as an agent namespace, on create and update,
+// for a full administrator and for a tenant pipelines administrator.
+func TestTenantHandlers_ReleaseNamespaceRefused(t *testing.T) {
+	const want = "pipelines.agentNamespace must not be the namespace of the Varroa release"
+	const release = "varroa-system"
+
+	t.Run("The release namespace is refused as an agent namespace", func(t *testing.T) {
+		t.Run("POST", func(t *testing.T) {
+			srv, _, ctx := adminTenantTestServer(t)
+			srv.deps.OperatorNamespace = release
+			body := `{"name":"payments","members":["alice"],"namespaces":["varroa-system"],
+				"pipelines":{"profile":"lts","agentNamespace":"varroa-system"}}`
+			req := httptest.NewRequest(http.MethodPost, "/tenants", bytes.NewReader([]byte(body)))
+			req = req.WithContext(ctx)
+			w := httptest.NewRecorder()
+			srv.HandleTenants(w, req)
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) {
+				t.Fatalf("POST status = %d, body = %s; want 400 with %q", w.Code, w.Body.String(), want)
+			}
+		})
+
+		t.Run("PUT", func(t *testing.T) {
+			srv, store, ctx := adminTenantTestServer(t)
+			srv.deps.OperatorNamespace = release
+			crdstore.MustSeed(store, &v1alpha1.Tenant{
+				ObjectMeta: metav1.ObjectMeta{Name: "payments"},
+				Spec: v1alpha1.TenantSpec{
+					Members:    []string{"alice"},
+					Namespaces: []string{"varroa-system"},
+					Pipelines:  &v1alpha1.TenantPipelinesSpec{Profile: "lts", AgentNamespace: "varroa-system"},
+				},
+			})
+			body := `{"name":"payments","members":["alice"],"namespaces":["varroa-system"],
+				"pipelines":{"profile":"lts","agentNamespace":"varroa-system"}}`
+			req := httptest.NewRequest(http.MethodPut, "/tenants/payments",
+				bytes.NewReader([]byte(tenantBodyAt(t, body, storedPaymentsVersion(t, store)))))
+			req = req.WithContext(ctx)
+			w := httptest.NewRecorder()
+			srv.HandleTenantDispatch(w, req)
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) {
+				t.Fatalf("PUT status = %d, body = %s; want 400 with %q", w.Code, w.Body.String(), want)
+			}
+		})
+	})
+
+	t.Run("A tenant pipelines administrator gets the same 400", func(t *testing.T) {
+		srv, store, ctx := tenantPipelinesTenantTestServer(t, "tenant-admin", "pipelines-admin")
+		srv.deps.OperatorNamespace = release
+		crdstore.MustSeed(store, &v1alpha1.Tenant{
+			ObjectMeta: metav1.ObjectMeta{Name: "payments"},
+			Spec: v1alpha1.TenantSpec{
+				Members:    []string{"alice"},
+				Namespaces: []string{"varroa-system"},
+				Pipelines:  &v1alpha1.TenantPipelinesSpec{Profile: "lts", AgentNamespace: "varroa-system"},
+			},
+		})
+		body := `{"name":"payments","members":["alice"],"namespaces":["varroa-system"],
+			"pipelines":{"profile":"lts","agentNamespace":"varroa-system"}}`
+		req := httptest.NewRequest(http.MethodPut, "/tenants/payments",
+			bytes.NewReader([]byte(tenantBodyAt(t, body, storedPaymentsVersion(t, store)))))
+		req = req.WithContext(ctx)
+		w := httptest.NewRecorder()
+		srv.HandleTenantDispatch(w, req)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) {
+			t.Fatalf("PUT status = %d, body = %s; want 400 with %q", w.Code, w.Body.String(), want)
+		}
+	})
+}
