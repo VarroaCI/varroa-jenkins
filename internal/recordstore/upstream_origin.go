@@ -52,14 +52,34 @@ func upstreamOriginMatches(ctx context.Context, tx pgx.Tx, intentKey, cluster, t
 	}
 }
 
-// callerRunMatches reports whether callerRunID is a run that the ledger
-// granted to cluster, tenant, and jobPath. The caller names the run, so the
-// recorder checks the run's own intent row before it writes an origin for a
-// key built from that run id. A run id that is not a UUIDv7 answers false.
-func callerRunMatches(ctx context.Context, db *pgxpool.Pool, callerRunID, cluster, tenant, jobPath string) (bool, error) {
+// upstreamOriginTenant answers the tenant whose job the recorder triggered
+// under intentKey. It answers found=false, with no error, for a key with no
+// origin row.
+func upstreamOriginTenant(ctx context.Context, db *pgxpool.Pool, intentKey string) (tenant string, found bool, err error) {
+	err = db.QueryRow(ctx, `
+		SELECT tenant FROM varroa.upstream_origins WHERE intent_key = $1
+	`, intentKey).Scan(&tenant)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return "", false, nil
+	case err != nil:
+		return "", false, fmt.Errorf("read upstream origin tenant: %w", err)
+	default:
+		return tenant, true, nil
+	}
+}
+
+// callerRunMatches compares the run that a caller names with the run's own
+// intent row, because a cell can name any run. matches reports that the
+// ledger granted callerRunID to cluster, tenant, and jobPath, so the recorder
+// may write an origin for a key built from that run id. foreign reports that
+// the ledger granted it to another tenant. Both are false for a run id that
+// is not a UUIDv7, for a run with no intent row, and for a run of another job
+// or cluster of the same tenant.
+func callerRunMatches(ctx context.Context, db *pgxpool.Pool, callerRunID, cluster, tenant, jobPath string) (matches, foreign bool, err error) {
 	id, _, err := parseRunUUIDv7(callerRunID)
 	if err != nil {
-		return false, nil //nolint:nilerr // a run id that is not a UUIDv7 names no granted run
+		return false, false, nil //nolint:nilerr // a run id that is not a UUIDv7 names no granted run
 	}
 	var intentCluster, intentTenant, intentJob string
 	err = db.QueryRow(ctx, `
@@ -67,11 +87,11 @@ func callerRunMatches(ctx context.Context, db *pgxpool.Pool, callerRunID, cluste
 	`, id).Scan(&intentCluster, &intentTenant, &intentJob)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		return false, nil
+		return false, false, nil
 	case err != nil:
-		return false, fmt.Errorf("read caller run intent: %w", err)
+		return false, false, fmt.Errorf("read caller run intent: %w", err)
 	default:
-		return intentCluster == cluster && intentTenant == tenant && intentJob == jobPath, nil
+		return intentCluster == cluster && intentTenant == tenant && intentJob == jobPath, intentTenant != tenant, nil
 	}
 }
 

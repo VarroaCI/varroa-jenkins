@@ -14,6 +14,12 @@ import (
 // runs row, and the same grant runs against that row's tenant and job
 // path.
 //
+// A cell names the key of each claim, so a read by intent key also tests the
+// run against the origin row of the key: a run of another tenant than the
+// origin row names answers INVALID_KEY, before the fence and the grant. The
+// test reads the tenant alone. Jenkins finds a job by more than one spelling
+// of its path, and the claim stores the path of the job itself.
+//
 // A run that the run fence of its own tenant refuses (crossTenantRunFenced)
 // answers as a missing one: pending for an intent key, NOT_FOUND for a run
 // identifier.
@@ -37,6 +43,15 @@ func handleCrossTenantStatus(ctx context.Context, deps CrossTenantDeps, req Cros
 	}
 	if err != nil {
 		return CrossTenantResponse{}, err
+	}
+	if found && req.IntentKey != "" {
+		origin, originFound, err := upstreamOriginTenant(ctx, deps.Pool, req.IntentKey)
+		if err != nil {
+			return CrossTenantResponse{}, err
+		}
+		if originFound && origin != rec.tenant {
+			return crossTenantKeyRefusal(req.IntentKey), nil
+		}
 	}
 	if found {
 		fenced, err := crossTenantRunFenced(ctx, deps.Pool, rec)

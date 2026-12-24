@@ -368,8 +368,8 @@ func (r *pgReader) GetIntentByKey(ctx context.Context, intentKey string) (Intent
 	var it Intent
 	var runID uuid.UUID
 	err := r.pool.QueryRow(ctx, `
-		SELECT run_id, state, created_at FROM varroa.run_intents WHERE intent_key = $1
-	`, intentKey).Scan(&runID, &it.State, &it.CreatedAt)
+		SELECT run_id, tenant, job_path, state, created_at FROM varroa.run_intents WHERE intent_key = $1
+	`, intentKey).Scan(&runID, &it.Tenant, &it.JobPath, &it.State, &it.CreatedAt)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return Intent{}, false, nil
