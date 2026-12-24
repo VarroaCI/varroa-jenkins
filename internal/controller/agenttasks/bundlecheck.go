@@ -86,6 +86,8 @@ type Bundles struct {
 	objects  BundleObjects
 	maxBytes int64
 	slots    chan struct{}
+	// mergeSlot is held during a merge check, before one of slots.
+	mergeSlot chan struct{}
 	// localTime, checkHost, and remoteURL change only in a test.
 	localTime time.Duration
 	checkHost func(ctx context.Context, host string) (netip.Addr, error)
@@ -104,6 +106,7 @@ func NewBundles(workDir string, objects BundleObjects, maxBytes int64) *Bundles 
 	return &Bundles{
 		git: Git{WorkDir: workDir}, objects: objects, maxBytes: maxBytes,
 		slots:     make(chan struct{}, bundleSlots),
+		mergeSlot: make(chan struct{}, 1),
 		localTime: localTime,
 		checkHost: forge.CheckHost,
 		remoteURL: forgeurl.RepoURL.String,

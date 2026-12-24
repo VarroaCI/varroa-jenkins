@@ -288,3 +288,44 @@ func testWaitsForPerson(t *testing.T, f factory) {
 		t.Error("a newer run holds the record: the wait is true")
 	}
 }
+
+func testPullRequestsOfBase(t *testing.T, f factory) {
+	ctx, clock := context.Background(), newTestClock()
+	s := f(t, Options{Now: clock.Now})
+	add := func(number int, base, taskUID string) {
+		sess := agent.Session{
+			Kind: agent.KindAgentTask, Principal: taskPrincipal, Tenant: "tenant-a", Cluster: "core", Trigger: "manual",
+			KeySource: agent.KeySourceTenant, DataSharing: agent.DataMetadata, State: agent.StateCompleted, StartedAt: clock.Now(),
+			Context: map[string]any{"task": map[string]any{"uid": taskUID}, "tenantUID": "tenant-uid"},
+		}
+		out, _, err := s.CreateSession(ctx, sess, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetPullRequest(ctx, out.ID, agent.PullRequest{Number: number, Base: base}); err != nil {
+			t.Fatal(err)
+		}
+		clock.Advance(time.Second)
+	}
+	add(1, "main", "uid-1")
+	add(2, "release", "uid-1")
+	add(3, "main", "uid-old")
+	add(4, "main", "uid-1")
+	// The newest record of pull request 4 has another base.
+	add(4, "release", "uid-1")
+	for n := 10; n < 35; n++ {
+		add(n, "main", "uid-1")
+	}
+	got, err := s.PullRequestsOfBase(ctx, taskPrincipal, "uid-1", "tenant-uid", "main")
+	if err != nil || len(got) != 20 || got[0].Number != 34 || got[19].Number != 15 {
+		t.Errorf("main = %+v, %v", got, err)
+	}
+	got, err = s.PullRequestsOfBase(ctx, taskPrincipal, "uid-1", "tenant-uid", "release")
+	if err != nil || len(got) != 2 || got[0].Number != 4 || got[1].Number != 2 {
+		t.Errorf("release = %+v, %v", got, err)
+	}
+	got, err = s.PullRequestsOfBase(ctx, taskPrincipal, "uid-old", "tenant-new", "main")
+	if err != nil || len(got) != 0 {
+		t.Errorf("another Tenant object = %+v, %v", got, err)
+	}
+}

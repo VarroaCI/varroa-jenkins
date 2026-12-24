@@ -194,7 +194,7 @@ A run can change a pull request that an earlier run of the same task opened.
 3. Never start a second task run to correct a pull request that a run opened.
 4. Wait for the run as the table above says. Read the rows of the pull request with `list_agent_task_runs`.
 
-A task with the block `outputs.pullRequest.followUps` starts up to three rounds by itself after a failed build or a review that requests changes, as its `causes` say. Then a person must ask for the next change.
+A task with the block `outputs.pullRequest.followUps` starts up to three rounds by itself after a failed build, a review that requests changes, or a conflict with the target branch, as its `causes` say. Then a person must ask for the next change.
 
 - `waiting_approval` means that a person must approve the commits. Give the person the `url` of the approval.
 - A 409 with a run id means that this run must end first. Wait for it, then try again.

@@ -114,6 +114,19 @@ func (s stampOps) PullRequest(ctx context.Context, req forgeapi.PullRequestReque
 }
 
 // PullUpdate records the deadline of the work and answers a merged update.
+// MergeCheck answers a clean merge and counts the call. It writes nothing.
+func (s stampOps) MergeCheck(ctx context.Context, _ forgeapi.MergeCheckRequest) forgeapi.MergeCheckReply {
+	if s.calls != nil {
+		s.calls.Add(1)
+	}
+	if s.deadline != nil {
+		if d, ok := ctx.Deadline(); ok {
+			*s.deadline = d
+		}
+	}
+	return forgeapi.MergeCheckReply{Status: forgeapi.Status{OK: true}, Result: forgeapi.MergeClean}
+}
+
 func (s stampOps) PullUpdate(ctx context.Context, _ forgeapi.PullUpdateRequest) forgeapi.PullUpdateReply {
 	if s.deadline != nil {
 		if d, ok := ctx.Deadline(); ok {
@@ -1291,5 +1304,52 @@ func TestTaskPullRequestUpdatedEvent(t *testing.T) {
 	merged := taskPullRequestUpdatedEvent("core", forgeops.PullRequestUpdate{Tenant: "payments", Task: "review", RunID: "run-1", Number: 3, URL: "https://git.example.com/pulls/3", MergedBase: "main"})
 	if merged.Message != "Task review of tenant payments merged main into pull request #3 for run run-1" {
 		t.Errorf("merge message = %q", merged.Message)
+	}
+}
+
+// mergeCheckBody returns a merge check for the payments Tenant that carries the deadline d.
+func mergeCheckBody(t *testing.T, d time.Time) []byte {
+	t.Helper()
+	b, err := json.Marshal(forgeapi.MergeCheckRequest{Tenant: "payments", Repo: "https://git.example.org/a/b",
+		Head: "4d2a6c8e0f17f0e4a1b2c3d4e5f60718293a4b5c", Target: "9f8e7d6c5b4a39281706f5e4d3c2b1a0f9e8d7c6", Deadline: d})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// TestHandleForgeMergeCheck checks the three answers of the merge check handler: a
+// held Tenant lock does not stop a check, a past deadline refuses it, and a replica
+// that does not own the shard sends no reply.
+func TestHandleForgeMergeCheck(t *testing.T) {
+	ring := sharding.NewRing(8)
+	held := map[int]bool{ring.ShardFor(forgeops.ShardKey("payments")): true}
+
+	locks := keylock.New()
+	if !locks.TryLock(forgeops.ShardKey("payments")) {
+		t.Fatal("the test lock is not free")
+	}
+	defer locks.Unlock(forgeops.ShardKey("payments"))
+	var calls atomic.Int32
+	got := handleForgeMergeCheck(context.Background(), slog.Default(), stampOps{calls: &calls}, ownerEnter(held, ring), mergeCheckBody(t, time.Now().Add(2*time.Minute)))
+	var rep forgeapi.MergeCheckReply
+	if err := json.Unmarshal(got, &rep); err != nil {
+		t.Fatal(err)
+	}
+	if !rep.OK || rep.Result != forgeapi.MergeClean || calls.Load() != 1 {
+		t.Fatalf("a check beside a held Tenant = %+v, calls %d", rep, calls.Load())
+	}
+
+	calls.Store(0)
+	got = handleForgeMergeCheck(context.Background(), slog.Default(), stampOps{calls: &calls}, ownerEnter(held, ring), mergeCheckBody(t, time.Now().Add(-time.Minute)))
+	if err := json.Unmarshal(got, &rep); err != nil {
+		t.Fatal(err)
+	}
+	if rep.Code != forgeapi.CodeRequestExpired || calls.Load() != 0 {
+		t.Fatalf("a past deadline = code %q, calls %d; want %q and no call", rep.Code, calls.Load(), forgeapi.CodeRequestExpired)
+	}
+
+	if got := handleForgeMergeCheck(context.Background(), slog.Default(), stampOps{id: "x"}, ownerEnter(map[int]bool{}, ring), mergeCheckBody(t, time.Now().Add(time.Minute))); got != nil {
+		t.Fatalf("a replica that does not own the shard answered %q", got)
 	}
 }

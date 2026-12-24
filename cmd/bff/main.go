@@ -875,6 +875,9 @@ func main() {
 			apiDeps.AgentTaskStart = func(ctx context.Context, r startreq.StartRequest) error {
 				return startreq.Publish(ctx, busConn, r)
 			}
+			apiDeps.AgentTaskConflict = func(ctx context.Context, c startreq.ConflictCheck) error {
+				return startreq.PublishConflict(ctx, busConn, c)
+			}
 		}
 	}
 

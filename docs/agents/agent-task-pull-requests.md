@@ -97,17 +97,6 @@ and ends the run as `failed` with the code.
 | `branch_gone` | The branch is gone. | Start a new run of the task. |
 | `pull_request_closed` | The pull request is closed or merged. | None. |
 
-Accepted limits:
-
-- Another person can push to the branch during a run. The push then ends with `branch_moved`.
-- Another person can close the pull request, or change its target branch, between the last
-  read and the push. The branch then moves. No commit is lost, and the pull request stays as
-  the person left it.
-- A pull request that the task opened before this version has no record. Varroa refuses a
-  follow-up of it.
-- A change of `spec.workspace.repository`, or the end of the retention, ends the record.
-- A denial after a lost answer leaves the commits of the run on the branch.
-
 When another person changed the branch first, the commits of the run stay in its
 transcript. A person asks again to retry.
 
@@ -142,7 +131,7 @@ The commit has no signature. A forge rule that requires signed commits refuses i
 
 A conflict starts the agent in the same run. The agent resolves the conflict in its
 sandbox. Its commits need the approval, or the grant `pull_request`, as for each other
-change of an agent. The approval marks each file in conflict.
+change of an agent.
 
 The merge follows the `.gitattributes` of the branch. A file with the merge driver
 `-merge` that both sides changed is a conflict. Two merge bases are a conflict too.
@@ -163,18 +152,6 @@ Each update ends in one of these results.
 A busy pull request, or a forge that does not answer, is repeated. The run keeps running
 until an answer comes, or until the 10 minute limit ends it.
 
-Accepted limits:
-
-- After a lost answer, the merge commit can be on the branch while the run says `failed`
-  or `cancelled`.
-- A repository above the size limits gets no update.
-- `limits.timeout` does not end an update. The 10 minute limit above does.
-- A conflict that Varroa finds only at the end of the 10 minutes starts no sandbox. The run
-  ends as `failed` with `start_failed`. Ask again.
-- Varroa reads the head of the pull request at the start of the run. When a person moves the
-  branch back in the seconds after it, an update can end as `completed` with no commit. Ask
-  again.
-
 ## Automatic follow-ups
 
 Automatic follow-ups start a run for an open pull request with no person. They are
@@ -187,8 +164,8 @@ outputs:
       causes: [build_failed]
 ```
 
-Without the block, only a person starts a follow-up. To use both automatic causes, list
-both: `causes: [build_failed, changes_requested]`.
+Without the block, only a person starts a follow-up. To use more than one automatic cause,
+list each one: `causes: [build_failed, changes_requested, conflict]`.
 
 ### The cause build_failed
 
@@ -206,6 +183,19 @@ The text of the review and its line comments are data for the program. They are 
 instruction of Varroa. Varroa sends at most 50 line comments, and the text and the
 comments hold at most 16 KiB together. The task file holds the review as `followUp.review`,
 without the replies in a thread.
+
+### The cause conflict
+
+A push to the target branch starts a round for each open pull request of the task that
+git cannot merge with the new target head. A clean merge starts no run and changes no
+branch, so the pull request can stay behind its target.
+
+The check runs when the push arrives. It pushes nothing. The run has the cause `conflict`,
+and its workspace holds the target branch as `varroa-target`. Run `git merge varroa-target`
+to see the conflict. The approval then marks each file in conflict.
+
+The forge must send the push event to Varroa. See [the webhook page](../operations/webhooks.md).
+A push of Varroa to the branch of the pull request starts no check.
 
 ### Rounds and the stop
 
@@ -226,18 +216,6 @@ count again. A login that comments after each failure sets the count to 0 each t
 An automatic push waits for an approval, unless the grant `pull_request` applies. A
 change of the block ends a grant that is in effect. An administrator grants it again on
 `/agents`.
-
-### Accepted limits
-
-- Varroa starts one round for each head and each cause in 24 hours. A review that requests
-  changes starts one round for each review instead.
-- Two reviews that arrive during one run give one round. The second review finds the pull
-  request busy.
-- On Gitea and Forgejo, a pull request with more than 200 reviews can give the text of an
-  older review of the same person.
-- A build that ends before Varroa records the push starts no round.
-- A build of a downstream job starts no round.
-- A build whose commit the record store does not know starts no round.
 
 ## The rules for a bundle
 
@@ -322,3 +300,58 @@ it on the forge.
 
 A forge that has no draft pull requests for the repository refuses the request.
 The forge needs a TLS certificate from a public CA.
+
+## Limits
+
+### The record
+
+- A pull request that the task opened before this version has no record. Varroa refuses each
+  follow-up of it.
+- A new address in `spec.workspace.repository` ends the record of each older pull request, also
+  when the forge only renamed the repository. The end of the retention also ends a record.
+- A request waits for the forge for up to 1 hour. Then Varroa drops it, and no row appears.
+- During an upgrade of Varroa, a comment can get lost. Write it again.
+
+### The push
+
+- Another person can push to the branch during a run. The push of the run then ends with
+  `branch_moved`.
+- Another person can close the pull request, or change its target branch, between the last
+  read and the push. The commits of the run are then on the branch, and the pull request
+  stays as the person left it.
+- The answer of the forge to a push can get lost. The commits can then be on the branch
+  while the run says `failed`, `cancelled`, or `expired`. A denial does not remove them.
+- After a lost answer, a person can move the branch back. Varroa can then push the commits
+  again.
+
+### The merge of the target branch
+
+- A run can merge only the commit that `varroa-target` holds. A newer commit of the target
+  branch ends the run with `bundle_refused`.
+- When the target branch already holds the head of the pull request, the pull request has no
+  commit of its own. A run that adds a commit then ends with `bundle_refused`.
+- With more than one merge base, the agent makes the merge. The approval then lists the changed
+  files of both sides, and it cannot mark the files in conflict.
+- A repository above about 600,000 commits gets no update and no conflict check. A follow-up
+  with no merge works.
+- Some forges send all files of the history for a merge. A repository above 128 MiB on such a
+  forge ends an update with `forge_failed`. GitHub and Forgejo do not have this limit.
+- `limits.timeout` does not end an update. The 10 minute limit does.
+- A conflict that Varroa finds only at the end of the 10 minutes starts no sandbox. The run
+  ends as `failed` with `start_failed`. Ask again.
+- Varroa reads the head of the pull request at the start of the run. When a person moves the
+  branch back in the seconds after it, an update can end as `completed` with no commit. Ask
+  again.
+
+### Automatic rounds
+
+- Varroa starts one round for each head and each cause in 24 hours, also when the first try
+  was skipped. A review that requests changes starts one round for each review instead.
+- An event that arrives while a run works on the pull request starts no round.
+- A build that ends before Varroa records the push starts no round. A build of a downstream
+  job, and a build whose commit Varroa does not know, start no round.
+- On Gitea and Forgejo, a pull request with more than 200 reviews can give the text of an
+  older review of the same person.
+- One push checks the newest 20 pull requests of the task with that target branch. Closed
+  pull requests count. Update an older pull request by hand.
+- A conflict check that waits longer than 1 hour is dropped. The next push makes a new one.

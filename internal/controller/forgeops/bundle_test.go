@@ -60,6 +60,16 @@ type fakeBundles struct {
 	commits int
 	// before runs before the push asks for its confirmation.
 	before func()
+	// merges records each merge check. mergeResult answers it, and mergeErr fails it.
+	merges      []agenttasks.MergeSource
+	mergeResult string
+	mergeErr    error
+}
+
+// MergeCheck records one merge check. It pushes nothing.
+func (f *fakeBundles) MergeCheck(_ context.Context, src agenttasks.MergeSource) (string, error) {
+	f.merges = append(f.merges, src)
+	return f.mergeResult, f.mergeErr
 }
 
 // Update records one merge of the target branch.
@@ -251,5 +261,63 @@ func TestBundlePullRequestRefusals(t *testing.T) {
 		if len(fx.client.drafts) != 0 || len(fx.events) != 0 || strings.Contains(fx.logBuf.String(), bundleToken) {
 			t.Errorf("%s: drafts %v, events %v", name, fx.client.drafts, fx.events)
 		}
+	}
+}
+
+// TestOpsMergeCheck proves that a merge check answers the result and writes nothing:
+// the push function and every write of the forge count 0 for each result and each fault.
+func TestOpsMergeCheck(t *testing.T) {
+	writes := func(fx *bundleFixture) int {
+		n := len(fx.client.calls) + len(fx.client.statusWrites) + len(fx.client.drafts) + len(fx.bundles.updates) + len(fx.bundles.pushed)
+		return n + len(fx.client.prBodies)
+	}
+	req := func() forgeapi.MergeCheckRequest {
+		return forgeapi.MergeCheckRequest{Tenant: "payments", TenantUID: "uid-1", Repo: testRepoURL, Head: testSHA, Target: bundleSHA}
+	}
+	for name, c := range map[string]struct {
+		result string
+		err    error
+		ok     bool
+	}{
+		"a conflict":           {result: forgeapi.MergeConflict, ok: true},
+		"a clean merge":        {result: forgeapi.MergeClean, ok: true},
+		"a fault of the forge": {err: errors.New("the forge is down"), ok: false},
+	} {
+		fx := newBundleFixture(t, true)
+		fx.bundles.mergeResult, fx.bundles.mergeErr = c.result, c.err
+		reply := fx.ops.MergeCheck(context.Background(), req())
+		if reply.OK != c.ok || reply.Result != c.result {
+			t.Errorf("%s: reply = %+v", name, reply)
+		}
+		if len(fx.bundles.merges) != 1 || fx.bundles.merges[0].Start != testSHA || fx.bundles.merges[0].Target != bundleSHA {
+			t.Errorf("%s: merge sources = %+v", name, fx.bundles.merges)
+		}
+		if n := writes(fx); n != 0 {
+			t.Errorf("%s: %d writes, want 0", name, n)
+		}
+	}
+	// The answers of each refusal come before any call of the forge.
+	fx := newBundleFixture(t, true)
+	bad := req()
+	bad.Head = "not-a-commit"
+	if r := fx.ops.MergeCheck(context.Background(), bad); r.Code != forgeapi.CodeInvalidRequest {
+		t.Errorf("a head that is no commit = %+v", r)
+	}
+	other := req()
+	other.TenantUID = "uid-0"
+	if r := fx.ops.MergeCheck(context.Background(), other); r.Code != forgeapi.CodeTenantChanged {
+		t.Errorf("another Tenant UID = %+v", r)
+	}
+	fx.secrets.records = nil
+	if r := fx.ops.MergeCheck(context.Background(), req()); r.Code != forgeapi.CodeNoMatchingCredential {
+		t.Errorf("no credential = %+v", r)
+	}
+	fx.secrets.addCred("cred", "cred", bundleToken)
+	fx.ops.Bundles = nil
+	if r := fx.ops.MergeCheck(context.Background(), req()); r.Code != forgeapi.CodeInvalidRequest {
+		t.Errorf("agent tasks off = %+v", r)
+	}
+	if n := writes(fx); n != 0 || len(fx.bundles.merges) != 0 || len(fx.built) != 0 {
+		t.Errorf("refusals made %d writes, %d merges, and %d clients", n, len(fx.bundles.merges), len(fx.built))
 	}
 }

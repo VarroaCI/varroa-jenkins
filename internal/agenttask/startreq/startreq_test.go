@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -112,8 +113,18 @@ func TestPublish(t *testing.T) {
 	}
 	cfg := info.Config
 	if cfg.Retention != nats.WorkQueuePolicy || cfg.MaxAge != time.Hour || cfg.MaxMsgSize != 128<<10 || cfg.Duplicates != 5*time.Minute ||
-		len(cfg.Subjects) != 1 || cfg.Subjects[0] != SubjectWildcard {
+		!slices.Equal(cfg.Subjects, []string{SubjectWildcard, ConflictWildcard}) {
 		t.Errorf("stream config = %+v", cfg)
+	}
+	c := ConflictCheck{Tenant: "tenant-a", Name: "fix", TaskUID: "uid-1", PullRequest: 58, Target: "main-2"}
+	for _, target := range []string{"main-2", "main-2", "main-3"} {
+		c.Target = target
+		if err := PublishConflict(context.Background(), conn, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if info, err := conn.StreamInfo(StreamName); err != nil || info.State.Msgs != 3 {
+		t.Errorf("messages = %d, %v; want one start and two checks", info.State.Msgs, err)
 	}
 	r.Inputs["body"] = strings.Repeat("a", maxMessage)
 	if err := Publish(context.Background(), conn, r); !errors.Is(err, ErrTooLarge) {

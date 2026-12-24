@@ -505,7 +505,7 @@ func TestAgentTaskAnswersMatchTheContract(t *testing.T) {
 	for i := range source.in.Tasks {
 		if source.in.Tasks[i].Name == "review" {
 			source.in.Tasks[i].Spec.Outputs.PullRequest = &v1alpha1.AgentTaskPullRequest{
-				FollowUps: &v1alpha1.AgentTaskFollowUps{Causes: []string{agent.CauseBuildFailed, agent.CauseChangesRequested}},
+				FollowUps: &v1alpha1.AgentTaskFollowUps{Causes: []string{agent.CauseBuildFailed, agent.CauseChangesRequested, agent.CauseConflict}},
 			}
 		}
 	}
@@ -561,6 +561,18 @@ func TestAgentTaskAnswersMatchTheContract(t *testing.T) {
 		s.Context["trigger"] = map[string]any{"type": "follow_up", "key": "follow-up:uid-ns-a-review:58:head-1:changes_requested:d-1"}
 		s.Context["followUpEvent"] = map[string]any{"review": map[string]any{"author": "bob", "body": "text"}}
 	})
+	// A follow-up of a conflict with the target branch names its cause and its round 1.
+	conflicted := addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, time.Now(), func(s *agent.Session) {
+		n := 58
+		s.PullRequest, s.State = &n, agent.StateCompleted
+		s.Context["cause"] = agent.CauseConflict
+		s.Context["trigger"] = map[string]any{"type": "follow_up", "key": "follow-up:uid-ns-a-review:58:head-1:conflict:target-2"}
+		s.Context[agent.CtxPullRequest] = map[string]any{
+			"repository": "https://git.example.org/acme/app", "number": 58, "url": "https://git.example.org/acme/app/pulls/58",
+			"branch": "varroa/review/abc123", "base": "main", "opened_by": "run", "head": "head-2", "start_head": "head-1",
+			"target_head": "target-2", "round": 1,
+		}
+	})
 	for path, schema := range map[string]string{
 		"/pipelines/team-a/tasks":             "AgentTaskList",
 		"/pipelines/team-a/tasks/review":      "AgentTask",
@@ -570,6 +582,7 @@ func TestAgentTaskAnswersMatchTheContract(t *testing.T) {
 		reviewRuns + updated:                  "AgentTaskRunDetail",
 		reviewRuns + built:                    "AgentTaskRunDetail",
 		reviewRuns + reviewed:                 "AgentTaskRunDetail",
+		reviewRuns + conflicted:               "AgentTaskRunDetail",
 	} {
 		var body any
 		decodeBody(t, f.do(t, f.reader, http.MethodGet, path, nil), &body)

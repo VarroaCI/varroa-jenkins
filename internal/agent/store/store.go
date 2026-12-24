@@ -354,6 +354,10 @@ type Store interface {
 	// WaitsForPerson reports whether an automatic follow-up was skipped with the reason
 	// follow_up_limit after row started.
 	WaitsForPerson(ctx context.Context, principal string, number int, row PullRequestRow) (bool, error)
+	// PullRequestsOfBase returns the records of the newest 20 pull requests of one task and
+	// Tenant object that have the target branch base. A record does not say whether its
+	// pull request is open.
+	PullRequestsOfBase(ctx context.Context, principal, taskUID, tenantUID, base string) ([]agent.PullRequest, error)
 	// SetPullRequest writes the record of the pull request of a run in any state:
 	// the column, context.pull_request, and context.report.pull_request_url, in one
 	// write. The push is a fact, so an ended run gets its record too.

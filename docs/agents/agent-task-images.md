@@ -70,7 +70,7 @@ provider on each node that runs a sandbox worker.
 | `probe` | `true` for a [probe run](#probe-an-image). |
 | `workspace` | `repository` and `fetchRef`, or `null`. A follow-up adds `targetCommit`. |
 | `pullRequest` | `true` when the task declares `outputs.pullRequest`. |
-| `followUp` | Absent for each other run. A follow-up holds `cause` (`request`, `update`, `conflict` after an update found a conflict, `build_failed`, or `changes_requested`), `round`, `pullRequest` (`number`, `url`, `branch`, `base`), and `targetBranch`. A follow-up of `build_failed` also holds `build` with `run`, `job`, and `number` of the failed build. A follow-up of `changes_requested` holds `review`. |
+| `followUp` | Absent for each other run. A follow-up holds `cause` (`request`, `update`, `conflict` after an update or a push found a conflict, `build_failed`, or `changes_requested`), `round`, `pullRequest` (`number`, `url`, `branch`, `base`), and `targetBranch`. A follow-up of `build_failed` also holds `build` with `run`, `job`, and `number` of the failed build. A follow-up of `changes_requested` holds `review`. A follow-up of `conflict` has no field of its own: its workspace holds the target branch as `varroa-target`, and `git merge varroa-target` shows the conflict. |
 | `reachEnv` | The variables that hold a placeholder. |
 
 A program must ignore a field that it does not know.
@@ -115,9 +115,9 @@ run this command:
 git merge varroa-target
 ```
 
-A run with the cause `conflict` starts because an update of the target branch found a
+A run with the cause `conflict` starts because an update or a push of the target branch found a
 conflict. The command of the image must run `git merge varroa-target` on `varroa-work`, resolve each
-conflict, and commit the result. The approval then lists each file in conflict.
+conflict, and commit the result. The approval then marks each file in conflict.
 
 Varroa refuses a bundle with a merge of any other commit of the base branch. The
 commits of the run go to the recorded branch after an approval. The text of a comment is

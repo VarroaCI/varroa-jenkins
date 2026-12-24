@@ -5924,6 +5924,7 @@ components:
                         enum:
                         - build_failed
                         - changes_requested
+                        - conflict
                         type: string
                       minItems: 1
                       type: array

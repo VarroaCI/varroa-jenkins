@@ -31,6 +31,18 @@ type fakeForge struct {
 	reviewErr   error
 	reviews     int
 	reviewAsked []forgeapi.ReviewInfoRequest
+	// merge is the answer of MergeCheck. merges counts the calls, and mergeAsked holds
+	// each request. A check pushes nothing, so no push count exists.
+	merge      forgeapi.MergeCheckReply
+	merges     int
+	mergeAsked []forgeapi.MergeCheckRequest
+}
+
+// MergeCheck counts one merge check and answers merge.
+func (f *fakeForge) MergeCheck(_ context.Context, cluster string, r forgeapi.MergeCheckRequest) (forgeapi.MergeCheckReply, error) {
+	f.merges++
+	f.mergeAsked, f.clusters = append(f.mergeAsked, r), append(f.clusters, cluster)
+	return f.merge, nil
 }
 
 func (f *fakeForge) ReviewInfo(_ context.Context, cluster string, r forgeapi.ReviewInfoRequest) (forgeapi.ReviewInfoReply, error) {

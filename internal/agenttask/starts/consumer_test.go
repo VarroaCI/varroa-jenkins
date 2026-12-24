@@ -272,13 +272,13 @@ func TestRunHoldsOneMessage(t *testing.T) {
 // reaches the handler.
 func TestRunWaitsForTheStream(t *testing.T) {
 	conn := newStreamConn(t)
-	if _, err := bind(conn); err == nil {
+	if _, err := bind(conn, ConsumerConfig()); err == nil {
 		t.Fatal("bind answered no error while the stream is absent")
 	}
 	if err := conn.EnsureStream(startreq.StreamConfig(1)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := bind(conn); err != nil {
+	if _, err := bind(conn, ConsumerConfig()); err != nil {
 		t.Fatalf("bind after EnsureStream: %v", err)
 	}
 	r := request("cron:1")
@@ -292,4 +292,87 @@ func TestRunWaitsForTheStream(t *testing.T) {
 	go func() { defer close(done); Run(ctx, conn, Handler{Creator: creator, Logger: quiet}) }()
 	defer func() { cancel(); <-done }()
 	waitFor(t, "the start of the message", func() bool { return creator.count() == 1 })
+}
+
+// TestRunConflictsWaitsForTheSubject starts the conflict consumer while the stream holds
+// only the start subject. It handles nothing. After the stream takes the conflict
+// subject, a published check reaches the handler in less than 5 seconds.
+func TestRunConflictsWaitsForTheSubject(t *testing.T) {
+	conn := newStreamConn(t)
+	narrow := startreq.StreamConfig(1)
+	narrow.Subjects = []string{startreq.SubjectWildcard}
+	if err := conn.EnsureStream(narrow); err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan startreq.ConflictCheck, 4)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		pull(ctx, conn, ConflictConsumerConfig(), func(_ context.Context, _ Message, data []byte) {
+			var c startreq.ConflictCheck
+			if err := json.Unmarshal(data, &c); err == nil {
+				got <- c
+			}
+		}, quiet)
+	}()
+	defer func() { cancel(); <-done }()
+	select {
+	case c := <-got:
+		t.Fatalf("a check was handled before the subject existed: %+v", c)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if err := conn.EnsureStream(startreq.StreamConfig(1)); err != nil {
+		t.Fatal(err)
+	}
+	c := startreq.ConflictCheck{Namespace: "ns-a", Name: "review", Tenant: "tenant-a", TenantUID: "tenant-uid", TaskUID: "uid-1", PullRequest: 58, Target: "target-1"}
+	published := time.Now()
+	if err := startreq.PublishConflict(context.Background(), conn, c); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case handled := <-got:
+		t.Logf("handled %v after the publish", time.Since(published))
+		if handled != c {
+			t.Errorf("handled %+v, want %+v", handled, c)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the check was not handled in 5 seconds after the stream took the subject")
+	}
+}
+
+// TestConflictWaitDoesNotDelayAStart holds one conflict check in its handler. A start
+// request of another Tenant reaches its own handler while that check still waits.
+func TestConflictWaitDoesNotDelayAStart(t *testing.T) {
+	conn := newStreamConn(t)
+	if err := conn.EnsureStream(startreq.StreamConfig(1)); err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	held := make(chan struct{}, 1)
+	c := startreq.ConflictCheck{Namespace: "ns-a", Name: "review", Tenant: "tenant-a", TenantUID: "tenant-uid", TaskUID: "uid-1", PullRequest: 58, Target: "target-1"}
+	if err := startreq.PublishConflict(context.Background(), conn, c); err != nil {
+		t.Fatal(err)
+	}
+	creator := &blockingCreator{release: make(chan struct{})}
+	close(creator.release)
+	r := request("cron:other-tenant")
+	r.Tenant = "tenant-b"
+	if err := startreq.Publish(context.Background(), conn, r); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		pull(ctx, conn, ConflictConsumerConfig(), func(context.Context, Message, []byte) {
+			held <- struct{}{}
+			<-release
+		}, quiet)
+	}()
+	go func() { defer wg.Done(); Run(ctx, conn, Handler{Creator: creator, Logger: quiet}) }()
+	t.Cleanup(func() { cancel(); close(release); wg.Wait() })
+	<-held
+	waitFor(t, "the start of the other Tenant while the check waits", func() bool { return creator.count() == 1 })
 }

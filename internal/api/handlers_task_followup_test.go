@@ -1,13 +1,20 @@
 package api
 
 import (
+	"context"
+	"errors"
+	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/agent"
+	"github.com/varroaci/varroa-jenkins/internal/agent/store"
+	taskaccept "github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/startreq"
 )
 
@@ -79,5 +86,101 @@ func TestForgeReviewOfGitea(t *testing.T) {
 				t.Errorf("%+v, review %+v", e, e.Review)
 			}
 		})
+	}
+}
+
+// pullRequestsFailStore answers an error for each read of the records of a branch.
+type pullRequestsFailStore struct {
+	store.Store
+}
+
+func (pullRequestsFailStore) PullRequestsOfBase(context.Context, string, string, string, string) ([]agent.PullRequest, error) {
+	return nil, errors.New("the store is down")
+}
+
+// seedConflictRecords stores three pull requests of the task fix: two with the target
+// branch main and one with release. It returns the store.
+func seedConflictRecords(t *testing.T, fix v1alpha1.AgentTask) *store.Memory {
+	t.Helper()
+	ctx := context.Background()
+	mem := store.NewMemory(store.Options{Now: time.Now})
+	for i, base := range []string{"main", "main", "release"} {
+		run, _, err := mem.CreateSession(ctx, agent.Session{
+			Kind: agent.KindAgentTask, Principal: taskaccept.Principal(&fix), Tenant: "payments", Cluster: "core", Trigger: "manual",
+			KeySource: agent.KeySourceTenant, DataSharing: agent.DataMetadata, State: agent.StateCompleted, StartedAt: time.Now(),
+			Context: map[string]any{"task": map[string]any{"uid": string(fix.UID)}, "tenantUID": "tenant-uid"},
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := mem.SetPullRequest(ctx, run.ID, agent.PullRequest{Number: 58 + i, Base: base}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return mem
+}
+
+// TestForgePushChecksConflicts covers the scenarios "A push to the target makes a
+// conflict" and "One push arrives two times", and the failure of the record read.
+func TestForgePushChecksConflicts(t *testing.T) {
+	fix, builds := followUpTask("fix", 0, agent.CauseConflict), followUpTask("builds", 1, agent.CauseBuildFailed)
+	starter := forgeTask("on-push", 2, "https://git.example.com/acme/app", startreq.EventPush)
+	d := newForgeDoor(t, fix, builds, starter)
+	var log strings.Builder
+	d.srv.deps.Logger = slog.New(slog.NewTextHandler(&log, nil))
+	mem := seedConflictRecords(t, fix)
+	d.srv.deps.Assistant = &AssistantRuntime{Store: mem}
+	var checks []startreq.ConflictCheck
+	var fail error
+	d.srv.deps.AgentTaskConflict = func(_ context.Context, c startreq.ConflictCheck) error {
+		if len(d.sent) != 1 {
+			t.Errorf("%d starts before a check, want the start of the forge trigger first", len(d.sent))
+		}
+		checks = append(checks, c)
+		return fail
+	}
+	d.deliver(t, "push", "d-1", pushBody(t, "refs/heads/main", "main-2"), "on-push")
+	want := startreq.ConflictCheck{Namespace: "ns1", Name: "fix", Tenant: "payments", TenantUID: "tenant-uid", TaskUID: fix.UID, PullRequest: 59, Target: "main-2"}
+	if len(checks) != 2 || checks[0] != want || checks[1].PullRequest != 58 {
+		t.Fatalf("checks = %+v", checks)
+	}
+	// Another delivery of one push gives equal checks, and the stream drops them.
+	first := checks
+	checks = nil
+	d.deliver(t, "push", "d-2", pushBody(t, "refs/heads/main", "main-2"), "on-push")
+	if !slices.Equal(checks, first) {
+		t.Errorf("a redelivery = %+v, want %+v", checks, first)
+	}
+	checks = nil
+	d.deliver(t, "push", "d-3", pushBody(t, "refs/heads/topic", "topic-2"), "on-push")
+	d.deliver(t, "push", "d-4", pushBody(t, "refs/tags/main", "main-2"), "on-push")
+	d.deliver(t, "push", "d-5", pushBody(t, "refs/heads/main", zeroCommit))
+	// A push of Varroa to the branch of a pull request is not a push to its target.
+	d.deliver(t, "push", "d-9", pushBody(t, "refs/heads/varroa/fix/abc123", "varroa-2"))
+	if len(checks) != 0 {
+		t.Errorf("checks = %+v, want none for another branch, a tag, a deleted branch, and the pull request branch", checks)
+	}
+	fail = errors.New("the stream is down")
+	d.deliver(t, "push", "d-6", pushBody(t, "refs/heads/main", "main-3"), "on-push")
+	if len(checks) != 2 {
+		t.Errorf("%d checks with a fault, want an attempt for each pull request", len(checks))
+	}
+
+	// A store that answers an error gives one Error line, no check, and the same answer.
+	checks, fail = nil, nil
+	d.srv.deps.Assistant = &AssistantRuntime{Store: pullRequestsFailStore{mem}}
+	log.Reset()
+	d.deliver(t, "push", "d-7", pushBody(t, "refs/heads/main", "main-4"), "on-push")
+	if len(checks) != 0 || strings.Count(log.String(), "level=ERROR") != 1 {
+		t.Errorf("a failed record read: checks %+v, log %q", checks, log.String())
+	}
+
+	// With the feature off, a push reads no record and makes no check.
+	checks = nil
+	d.srv.deps.AgentTasks = false
+	d.srv.deps.Assistant = &AssistantRuntime{Store: pullRequestsFailStore{mem}}
+	d.deliver(t, "push", "d-8", pushBody(t, "refs/heads/main", "main-5"))
+	if len(checks) != 0 {
+		t.Errorf("a push with the feature off made checks %+v", checks)
 	}
 }

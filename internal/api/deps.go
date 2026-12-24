@@ -175,6 +175,8 @@ type Dependencies struct {
 	// AgentTaskStart publishes a start request on the start stream. The run route
 	// and the webhook door answer 503 when it is nil.
 	AgentTaskStart func(ctx context.Context, r startreq.StartRequest) error
+	// AgentTaskConflict publishes a conflict check on the start stream.
+	AgentTaskConflict func(ctx context.Context, c startreq.ConflictCheck) error
 	// TaskRun reads the session row and the snapshot of an agent task run. The
 	// task gate of the MCP server refuses each call of a task session when it is
 	// nil or fails.
