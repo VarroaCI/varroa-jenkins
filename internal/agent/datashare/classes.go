@@ -36,6 +36,7 @@ var classes = map[string]DataClass{
 	"get_jenkins_role_binding":     ClassMetadata,
 	"list_catalog_sources":         ClassMetadata,
 	"get_catalog_source":           ClassMetadata,
+	"get_catalog_source_webhook":   ClassLogs,
 	"list_catalog_items":           ClassMetadata,
 	"get_catalog_item":             ClassMetadata,
 	"list_composed_bundles":        ClassMetadata,

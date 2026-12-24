@@ -12,6 +12,7 @@ import (
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
+	"github.com/varroaci/varroa-jenkins/internal/bus"
 	"github.com/varroaci/varroa-jenkins/internal/rbac"
 )
 
@@ -395,5 +396,137 @@ func TestDispatchCatalogItems_ScopedDeveloper_GetOtherNamespaceForbidden(t *test
 
 	if w.Code != http.StatusForbidden {
 		t.Errorf("get other-ns: expected 403, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+// webhookGet sends one GET of the webhook address of team-a/src.
+func webhookGet(srv *Server, claims *auth.Claims, ns string) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/clusters/core/catalogsources/"+ns+"/src/webhook", nil)
+	srv.dispatchCatalogSources(w, req.WithContext(contextWithClaims(req.Context(), claims)), "core", []string{ns, "src", "webhook"})
+	return w
+}
+
+func TestDispatchCatalogSources_Webhook_OwnNamespace(t *testing.T) {
+	srv, brood := newCatalogSourcesTestServer()
+	brood.webhook = bus.CatalogWebhookResponse{Enabled: true, Ready: true, Token: "tok", SecretName: "src-catalog-webhook"}
+
+	w := webhookGet(srv, scopedDevClaims, "team-a")
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("webhook own-ns: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if got := w.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
+	var out CatalogSourceWebhook
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if want := v1alpha1.CatalogWebhookPath("tok", "core", "team-a", "src"); out.Path != want {
+		t.Errorf("path = %q, want %q", out.Path, want)
+	}
+	if out.URL != "" {
+		t.Errorf("url = %q, want none without a dashboard origin", out.URL)
+	}
+}
+
+func TestDispatchCatalogSources_Webhook_DashboardURL(t *testing.T) {
+	brood := &scopeTestConfigBrood{webhook: bus.CatalogWebhookResponse{Enabled: true, Ready: true, Token: "tok"}}
+	srv := NewServer(&Dependencies{
+		Authorizer:   scopedDeveloperAuthorizer(),
+		ConfigBrood:  brood,
+		Brood:        newStoreBrood(nil),
+		Logger:       slog.Default(),
+		DashboardURL: "https://varroa.example.com/",
+	})
+
+	w := webhookGet(srv, scopedDevClaims, "team-a")
+
+	var out CatalogSourceWebhook
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	want := "https://varroa.example.com" + v1alpha1.CatalogWebhookPath("tok", "core", "team-a", "src")
+	if out.URL != want {
+		t.Errorf("url = %q, want %q", out.URL, want)
+	}
+}
+
+func TestDispatchCatalogSources_Webhook_OtherNamespaceForbidden(t *testing.T) {
+	srv, brood := newCatalogSourcesTestServer()
+
+	w := webhookGet(srv, scopedDevClaims, "team-b")
+
+	if w.Code != http.StatusForbidden {
+		t.Errorf("webhook other-ns: expected 403, got %d", w.Code)
+	}
+	if brood.webhookCalls != 0 {
+		t.Errorf("ConfigBrood.CatalogWebhook was called %d times, want 0", brood.webhookCalls)
+	}
+}
+
+func TestDispatchCatalogSources_Webhook_ReaderForbidden(t *testing.T) {
+	roles := []*v1alpha1.VarroaRole{{
+		ObjectMeta: metav1.ObjectMeta{Name: "reader"},
+		Spec: v1alpha1.VarroaRoleSpec{APIRules: []v1alpha1.APIRule{
+			{Resources: []string{"catalogsources"}, Verbs: []string{"read"}},
+		}},
+	}}
+	bindings := []*v1alpha1.VarroaRoleBinding{{
+		ObjectMeta: metav1.ObjectMeta{Name: "ns-reader"},
+		Spec: v1alpha1.VarroaRoleBindingSpec{
+			Subjects: []v1alpha1.SubjectRef{{Kind: "User", Name: "dev-user"}},
+			RoleRef:  "reader",
+			Scope:    &v1alpha1.VarroaRoleBindingScope{Namespaces: []string{"team-a"}},
+		},
+	}}
+	brood := &scopeTestConfigBrood{webhook: bus.CatalogWebhookResponse{Enabled: true, Ready: true, Token: "tok"}}
+	srv := NewServer(&Dependencies{
+		Authorizer:  NewAuthorizer(rbac.NewTestResolverWithRoles(roles, bindings), false),
+		ConfigBrood: brood,
+		Brood:       newStoreBrood(nil),
+		Logger:      slog.Default(),
+	})
+
+	w := webhookGet(srv, scopedDevClaims, "team-a")
+
+	if w.Code != http.StatusForbidden {
+		t.Errorf("webhook reader: expected 403, got %d", w.Code)
+	}
+	if brood.webhookCalls != 0 {
+		t.Errorf("ConfigBrood.CatalogWebhook was called %d times, want 0", brood.webhookCalls)
+	}
+}
+
+func TestDispatchCatalogSources_Webhook_NotReady(t *testing.T) {
+	srv, brood := newCatalogSourcesTestServer()
+	brood.webhook = bus.CatalogWebhookResponse{Enabled: true, Ready: false, SecretName: "src-catalog-webhook"}
+
+	w := webhookGet(srv, scopedDevClaims, "team-a")
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("webhook not ready: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var out CatalogSourceWebhook
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Ready || out.Path != "" {
+		t.Errorf("ready=%t path=%q, want not ready and no path", out.Ready, out.Path)
+	}
+	if out.SecretName != "src-catalog-webhook" {
+		t.Errorf("secretName = %q, want the Secret name", out.SecretName)
+	}
+}
+
+func TestDispatchCatalogSources_Webhook_PostRefused(t *testing.T) {
+	srv, _ := newCatalogSourcesTestServer()
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/clusters/core/catalogsources/team-a/src/webhook", nil)
+	srv.dispatchCatalogSources(w, req.WithContext(contextWithClaims(req.Context(), scopedDevClaims)), "core", []string{"team-a", "src", "webhook"})
+
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Errorf("webhook POST: expected 405, got %d", w.Code)
 	}
 }

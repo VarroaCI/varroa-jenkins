@@ -1521,7 +1521,7 @@
           },
           "webhook": {
             "additionalProperties": false,
-            "description": "Webhook switch. A forge can request a sync of a git source with a signed push event.",
+            "description": "Webhook switch. A forge can request a sync of a git source with a signed push event. The switch needs `repoURL`. A source with `ociRef` and `enabled: true` is refused.\n",
             "properties": {
               "enabled": {
                 "type": "boolean"
@@ -9159,6 +9159,35 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "components_schemas_CatalogSourceWebhook": {
+        "additionalProperties": false,
+        "description": "Webhook address of a CatalogSource. It names the Secret of the signing secret and never holds the value.",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "secretKey": {
+            "type": "string"
+          },
+          "secretName": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "ready"
+        ],
         "type": "object"
       },
       "components_schemas_CellGrant": {
@@ -18136,6 +18165,54 @@
           }
         },
         "summary": "Triggers a sync of the catalog source (N3 slash-action).",
+        "tags": [
+          "catalog"
+        ]
+      }
+    },
+    "/api/v1/clusters/{cluster}/catalogsources/{ns}/{name}/webhook": {
+      "get": {
+        "description": "The address holds the door token, so the caller needs catalogsources update in the namespace.",
+        "operationId": "getCatalogSourceWebhook",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/cluster"
+          },
+          {
+            "$ref": "#/components/parameters/ns"
+          },
+          {
+            "$ref": "#/components/parameters/name"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/components_schemas_CatalogSourceWebhook"
+                }
+              }
+            },
+            "description": "The webhook address."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "502": {
+            "$ref": "#/components/responses/components_responses_ClusterReadFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/components_responses_OperatorUnavailable"
+          }
+        },
+        "summary": "Gets the webhook address of the catalog source.",
         "tags": [
           "catalog"
         ]

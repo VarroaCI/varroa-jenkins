@@ -63,12 +63,13 @@ var expectedToolKinds = map[string]toolKind{
 	"delete_jenkins_role_binding": kindDelete,
 
 	// CatalogSources
-	"list_catalog_sources":  kindRead,
-	"get_catalog_source":    kindRead,
-	"create_catalog_source": kindCreateStrict,
-	"update_catalog_source": kindUpdate,
-	"delete_catalog_source": kindDelete,
-	"sync_catalog_source":   kindAction,
+	"list_catalog_sources":       kindRead,
+	"get_catalog_source":         kindRead,
+	"get_catalog_source_webhook": kindRead,
+	"create_catalog_source":      kindCreateStrict,
+	"update_catalog_source":      kindUpdate,
+	"delete_catalog_source":      kindDelete,
+	"sync_catalog_source":        kindAction,
 
 	// CatalogItems
 	"list_catalog_items": kindRead,

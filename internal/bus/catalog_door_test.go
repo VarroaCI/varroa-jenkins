@@ -19,14 +19,17 @@ func TestCatalogDoorTypesRedactInLogs(t *testing.T) {
 		Revision: "main",
 	}
 
+	wresp := CatalogWebhookResponse{Enabled: true, Ready: true, Token: probe, SecretName: "git-src-catalog-webhook"}
+
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, nil))
-	logger.Info("door", "req", req, "reqPtr", &req, "resp", resp, "respPtr", &resp)
+	logger.Info("door", "req", req, "reqPtr", &req, "resp", resp, "respPtr", &resp, "wresp", wresp, "wrespPtr", &wresp)
 
 	for i, out := range []string{
 		buf.String(),
 		fmt.Sprintf("%v %+v %#v %v", req, req, req, &req),
 		fmt.Sprintf("%v %+v %#v %v", resp, resp, resp, &resp),
+		fmt.Sprintf("%v %+v %#v %v", wresp, wresp, wresp, &wresp),
 	} {
 		if strings.Contains(out, probe) || strings.Contains(out, "forge.example.com") {
 			t.Fatalf("output %d holds a credential or the repository host: %s", i, out)

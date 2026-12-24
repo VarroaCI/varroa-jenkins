@@ -137,6 +137,9 @@ varroactl get jenkinsrolebindings
 
 # List the Varroa role bindings and the owner of each operator-made binding.
 varroactl get rolebindings
+
+# Show the webhook address of a git catalog source.
+varroactl webhook catalogsource tenant-a/platform-catalog
 ```
 
 Use [Controller lifecycle operations](operations/lifecycle.md) for state changes, [Brood operations](operations/brood-operations.md) for fleet actions, [Brood schedules](operations/brood-schedules.md) for recurring work, and the [pipelines tutorial](tutorials/pipelines.md) to trigger a run, read a log, and download an artifact.

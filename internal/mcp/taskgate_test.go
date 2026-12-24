@@ -90,7 +90,7 @@ func fullSnapshot() snapshot.Snapshot {
 func TestTaskGateList(t *testing.T) {
 	// No run reads the transcript of a run.
 	reads := without(toolsOfKind(true), "get_agent_task_run")
-	logs := []string{"get_run_log", "get_controller_logs"}
+	logs := []string{"get_run_log", "get_controller_logs", "get_catalog_source_webhook"}
 	granted := []string{"run_pipeline", "restart_run", "scan_multibranch"}
 	outputs := []string{"post_note", "open_issue", "send_webhook", "post_review"}
 	sorted := func(lists ...[]string) []string {

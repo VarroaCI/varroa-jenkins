@@ -161,6 +161,7 @@ func init() {
 		contractCase{Name: "updateCatalogSource-reserved-409", Method: "PUT", Path: "/api/v1/clusters/core/catalogsources/test-ns/varroa-update-center", Claims: adminClaims, Body: map[string]interface{}{"spec": map[string]interface{}{"repoURL": "https://example.com/repo", "path": "new-path"}}, WantStatus: http.StatusConflict},
 		contractCase{Name: "deleteCatalogSource-reserved-409", Method: "DELETE", Path: "/api/v1/clusters/core/catalogsources/test-ns/varroa-update-center", Claims: adminClaims, WantStatus: http.StatusConflict},
 		contractCase{Name: "syncCatalogSource-202", Method: "POST", Path: "/api/v1/clusters/core/catalogsources/test-ns/test-src/sync", Claims: adminClaims, WantStatus: http.StatusAccepted},
+		contractCase{Name: "getCatalogSourceWebhook", Method: "GET", Path: "/api/v1/clusters/core/catalogsources/test-ns/test-src/webhook", Claims: adminClaims, WantStatus: http.StatusOK},
 		contractCase{Name: "syncCatalogSource-colon-405", Method: "POST", Path: "/api/v1/clusters/core/catalogsources/test-ns/test-src:sync", Claims: adminClaims, WantStatus: http.StatusMethodNotAllowed, SkipSpecValidation: true},
 	)
 

@@ -18,7 +18,7 @@ import (
 )
 
 // =============================================================================
-// CatalogSource tools (6)
+// CatalogSource tools (7)
 // =============================================================================
 
 func registerCatalogSourceTools(mcpServer *server.MCPServer, deps *api.Dependencies) {
@@ -107,6 +107,39 @@ func registerCatalogSourceTools(mcpServer *server.MCPServer, deps *api.Dependenc
 		return resultJSON(source)
 	})
 
+	webhookCS := mcp.NewTool("get_catalog_source_webhook",
+		mcp.WithDescription("Get the webhook address of a git catalog source and the name of the Secret that holds its signing secret. The address holds a token, so the tool needs catalogsources:update. The answer never holds the signing secret."),
+		mcp.WithString("namespace", mcp.Required(), mcp.Description("Source namespace")),
+		mcp.WithString("name", mcp.Required(), mcp.Description("Source name")),
+		mcp.WithString("cluster", mcp.Description(clusterArgDescription)),
+	)
+	addTool(mcpServer, kindRead, webhookCS, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		if deps.Authorizer == nil {
+			return mcp.NewToolResultError("authorizer not configured"), nil
+		}
+		claims, err := requireClaims(ctx)
+		if err != nil {
+			return mcp.NewToolResultError("authentication required"), nil
+		}
+		args := getArgs(req)
+		ns, name := strArg(args, "namespace"), strArg(args, "name")
+		if !deps.Authorizer.CanManageCatalogSourcesInNamespace(claims, "update", ns) {
+			return mcp.NewToolResultError("access denied: missing catalogsources:update permission"), nil
+		}
+		if deps.ConfigBrood == nil {
+			return mcp.NewToolResultError("config brood not configured"), nil
+		}
+		cl, res := resolveConfigCluster(ctx, deps, args)
+		if res != nil {
+			return res, nil
+		}
+		addr, err := api.CatalogSourceWebhookAddress(ctx, deps, cl.name, ns, name)
+		if err != nil {
+			return mcp.NewToolResultError(readErrorText("catalog source not found", "webhook of catalog source "+ns+"/"+name+cl.onCluster(), err)), nil
+		}
+		return resultJSON(addr)
+	})
+
 	createCS := mcp.NewTool("create_catalog_source",
 		mcp.WithDescription("Create a new catalog source"),
 		mcp.WithString("namespace", mcp.Required(), mcp.Description("Source namespace")),
@@ -117,6 +150,7 @@ func registerCatalogSourceTools(mcpServer *server.MCPServer, deps *api.Dependenc
 		mcp.WithString("path", mcp.Description("Path within repo")),
 		mcp.WithString("secretRef", mcp.Description("Auth secret name (git credentials or registry pull secret)")),
 		mcp.WithBoolean("trusted", mcp.Description("Mark the source trusted")),
+		mcp.WithBoolean("webhookEnabled", mcp.Description("Open the webhook endpoint of a git source, so a push starts a sync")),
 		mcp.WithNumber("syncIntervalSeconds", mcp.Description("Sync interval in seconds: 0 (use the default, 300) or 30 to 31536000")),
 		mcp.WithString("cluster", mcp.Description(clusterArgDescription)),
 	)
@@ -151,6 +185,9 @@ func registerCatalogSourceTools(mcpServer *server.MCPServer, deps *api.Dependenc
 		}
 		if v, ok := boolArg(args, "trusted"); ok {
 			spec.Trusted = v
+		}
+		if v, ok := boolArg(args, "webhookEnabled"); ok && v {
+			spec.Webhook = &v1alpha1.CatalogSourceWebhookSpec{Enabled: true}
 		}
 		if v, ok, err := intArg(args, "syncIntervalSeconds"); err != nil {
 			return mcp.NewToolResultError("invalid catalog source: " + err.Error()), nil
@@ -199,6 +236,7 @@ func registerCatalogSourceTools(mcpServer *server.MCPServer, deps *api.Dependenc
 		mcp.WithString("path", mcp.Description("Path within repo")),
 		mcp.WithString("secretRef", mcp.Description("Auth secret name (git credentials or registry pull secret)")),
 		mcp.WithBoolean("trusted", mcp.Description("Mark the source trusted")),
+		mcp.WithBoolean("webhookEnabled", mcp.Description("Open the webhook endpoint of a git source, so a push starts a sync")),
 		mcp.WithNumber("syncIntervalSeconds", mcp.Description("Sync interval in seconds: 0 (use the default, 300) or 30 to 31536000")),
 		mcp.WithString("cluster", mcp.Description(clusterArgDescription)),
 	)
@@ -250,13 +288,19 @@ func registerCatalogSourceTools(mcpServer *server.MCPServer, deps *api.Dependenc
 			if _, ok := args["ociRef"]; ok {
 				obj.Spec.OCIRef = strArg(args, "ociRef")
 				if obj.Spec.OCIRef != "" {
-					obj.Spec.RepoURL, obj.Spec.Revision = "", ""
+					obj.Spec.RepoURL, obj.Spec.Revision, obj.Spec.Webhook = "", "", nil
 				}
 			}
 			if _, ok := args["repoURL"]; ok {
 				obj.Spec.RepoURL = strArg(args, "repoURL")
 				if obj.Spec.RepoURL != "" {
 					obj.Spec.OCIRef = ""
+				}
+			}
+			if v, ok := boolArg(args, "webhookEnabled"); ok {
+				obj.Spec.Webhook = nil
+				if v {
+					obj.Spec.Webhook = &v1alpha1.CatalogSourceWebhookSpec{Enabled: true}
 				}
 			}
 			if v, ok, err := intArg(args, "syncIntervalSeconds"); err != nil {
@@ -393,6 +437,8 @@ func validateCatalogSourceSpec(name string, spec *v1alpha1.CatalogSourceSpec) er
 		}
 	case spec.RepoURL == "" && spec.OCIRef == "":
 		return errors.New("exactly one of repoURL or ociRef is required")
+	case spec.Webhook != nil && spec.Webhook.Enabled && spec.RepoURL == "":
+		return errors.New("webhookEnabled requires repoURL; only a git source receives push events")
 	case spec.RepoURL != "" && !strings.HasPrefix(spec.RepoURL, "https://") &&
 		!strings.HasPrefix(spec.RepoURL, "ssh://") && !strings.HasPrefix(spec.RepoURL, "git@"):
 		return errors.New("repoURL must start with https://, ssh://, or git@")
@@ -423,6 +469,7 @@ type catalogSourceSummary struct {
 	LastSyncTime     string `json:"lastSyncTime,omitempty"`
 	ObservedRevision string `json:"observedRevision,omitempty"`
 	LastSyncTrigger  string `json:"lastSyncTrigger,omitempty"`
+	WebhookEnabled   bool   `json:"webhookEnabled"`
 }
 
 func summarizeCatalogSource(cs *v1alpha1.CatalogSource) catalogSourceSummary {
@@ -447,6 +494,7 @@ func summarizeCatalogSource(cs *v1alpha1.CatalogSource) catalogSourceSummary {
 		LastSyncTime:     lastSync,
 		ObservedRevision: cs.Status.ObservedRevision,
 		LastSyncTrigger:  string(cs.Status.LastSyncTrigger),
+		WebhookEnabled:   v1alpha1.CatalogWebhookEnabled(cs),
 	}
 }
 
@@ -462,4 +510,5 @@ var catalogSourceListOutputSchema = listOutputSchema("Default summary projection
 	{Name: "lastSyncTime", Type: "string", Desc: "Last successful sync, RFC3339 UTC."},
 	{Name: "observedRevision", Type: "string", Desc: "Revision the last sync actually used."},
 	{Name: "lastSyncTrigger", Type: "string", Desc: "Cause of the last sync attempt: webhook, request, spec, or poll."},
+	{Name: "webhookEnabled", Type: "boolean", Desc: "Whether the webhook endpoint of the source is open."},
 })

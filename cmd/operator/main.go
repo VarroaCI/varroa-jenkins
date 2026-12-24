@@ -2210,6 +2210,7 @@ func (r *operatorCommandRunner) commandResponders(ctx context.Context) []command
 		{"catalog.sourcedelete", bus.OperatorCatalogSubject(r.cluster, "sourcedelete"), r.configCrud.HandleSourcesDelete, serialResponder},
 		{"catalog.sourcesync", bus.OperatorCatalogSubject(r.cluster, "sourcesync"), r.configCrud.HandleSourceSync, serialResponder},
 		{"catalog.sourcedoor", bus.OperatorCatalogSubject(r.cluster, "sourcedoor"), r.configCrud.HandleCatalogDoor, catalogDoorConcurrency},
+		{"catalog.sourcewebhook", bus.OperatorCatalogSubject(r.cluster, "sourcewebhook"), r.configCrud.HandleCatalogWebhook, serialResponder},
 		{"rbac.rolelist", bus.OperatorRbacSubject(r.cluster, "rolelist"), r.configCrud.HandleRolesList, serialResponder},
 		{"rbac.roleget", bus.OperatorRbacSubject(r.cluster, "roleget"), r.configCrud.HandleRolesGet, serialResponder},
 		{"rbac.rolecreate", bus.OperatorRbacSubject(r.cluster, "rolecreate"), r.configCrud.HandleRolesCreate, serialResponder},

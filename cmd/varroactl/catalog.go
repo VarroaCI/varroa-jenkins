@@ -28,6 +28,22 @@ func init() {
 		addClusterFlag(syncCmd)
 		root.AddCommand(syncCmd)
 
+		// webhook catalogsource NS/NAME [--cluster CLUSTER]
+		webhookCmd := &cobra.Command{
+			Use:   "webhook",
+			Short: "Show the webhook address of a resource",
+		}
+		webhookSource := &cobra.Command{
+			Use:     "catalogsource NS/NAME",
+			Aliases: []string{"catalogsources", "cs"},
+			Short:   "Show the webhook address of a catalogsource",
+			Args:    cobra.ExactArgs(1),
+			RunE:    runWebhookCatalogsource,
+		}
+		addClusterFlag(webhookSource)
+		webhookCmd.AddCommand(webhookSource)
+		root.AddCommand(webhookCmd)
+
 		// catalogitems get — attach to existing "get" parent [--cluster CLUSTER]
 		getCmd := &cobra.Command{
 			Use:     "catalogitems [--cluster CLUSTER]",
@@ -105,6 +121,65 @@ func runSyncCatalogsource(cmd *cobra.Command, args []string) error {
 
 	_, _ = fmt.Fprintf(os.Stdout, "sync requested for catalogsource %q\n", ns+"/"+name)
 	return nil
+}
+
+func runWebhookCatalogsource(cmd *cobra.Command, args []string) error {
+	o, _ := cmd.Flags().GetString("output")
+	nFlag, _ := cmd.Flags().GetString("namespace")
+	rc, err := resolveContext(func(n string) string {
+		f := cmd.Flag(n)
+		if f == nil {
+			return ""
+		}
+		return f.Value.String()
+	})
+	if err != nil {
+		return err
+	}
+	ns, name, err := resolveNSName(args[0], nFlag, rc.defaultNamespace)
+	if err != nil {
+		return err
+	}
+	httpResp, err := rawRequest(cmd, "GET", "/clusters/"+resolveCrdCluster(cmd)+"/catalogsources/"+ns+"/"+name+"/webhook", nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = httpResp.Body.Close() }()
+	body, _ := io.ReadAll(httpResp.Body)
+	if httpResp.StatusCode >= 400 {
+		return errFromResponse(body, httpResp.StatusCode)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return fmt.Errorf("failed to decode: %w", err)
+	}
+	switch o {
+	case "json":
+		return printJSON(os.Stdout, doc)
+	case "yaml":
+		return printYAML(os.Stdout, doc)
+	}
+	return printCatalogWebhook(os.Stdout, ns, name, doc)
+}
+
+// printCatalogWebhook prints the table form of a webhook address.
+func printCatalogWebhook(w io.Writer, ns, name string, doc map[string]any) error {
+	if on, _ := doc["enabled"].(bool); !on {
+		_, err := fmt.Fprintf(w, "The webhook of catalogsource %q is off. Set spec.webhook.enabled to true.\n", ns+"/"+name)
+		return err
+	}
+	label, addr := "URL", "-"
+	if u, _ := doc["url"].(string); u != "" {
+		addr = u
+	} else if p, _ := doc["path"].(string); p != "" {
+		label, addr = "PATH", p
+	}
+	ready, _ := doc["ready"].(bool)
+	secret, _ := doc["secretName"].(string)
+	key, _ := doc["secretKey"].(string)
+	_, err := fmt.Fprintf(w, "%s: %s\nREADY: %t\nSECRET: %s\n\nRead the signing secret:\n  kubectl get secret -n %s %s -o jsonpath='{.data.%s}' | base64 -d\n",
+		label, addr, ready, secret, ns, secret, key)
+	return err
 }
 
 // ---------------------------------------------------------------------------

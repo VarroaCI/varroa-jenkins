@@ -48,3 +48,32 @@ func (r CatalogDoorResponse) String() string {
 
 // GoString implements fmt.GoStringer. It never writes the secret or the repository URL.
 func (r CatalogDoorResponse) GoString() string { return r.String() }
+
+// CatalogWebhookRequest is the payload of operator.<cluster>.catalog.sourcewebhook.
+type CatalogWebhookRequest struct {
+	Namespace string `json:"namespace"`
+	Name      string `json:"name"`
+}
+
+// CatalogWebhookResponse is the reply of catalog.sourcewebhook. Token is the
+// door token, and it is set only when Ready is true.
+type CatalogWebhookResponse struct {
+	Enabled    bool   `json:"enabled"`
+	Ready      bool   `json:"ready"`
+	Token      string `json:"token,omitempty"`
+	SecretName string `json:"secretName,omitempty"`
+	Code       string `json:"code,omitempty"`
+	Error      string `json:"error,omitempty"`
+}
+
+// LogValue implements slog.LogValuer. It never writes the token.
+func (r CatalogWebhookResponse) LogValue() slog.Value { return slog.StringValue(r.String()) }
+
+// String implements fmt.Stringer. It never writes the token.
+func (r CatalogWebhookResponse) String() string {
+	return fmt.Sprintf("CatalogWebhookResponse{enabled:%t ready:%t token:%s secretName:%s code:%s error:%s}",
+		r.Enabled, r.Ready, redactedKey, r.SecretName, r.Code, r.Error)
+}
+
+// GoString implements fmt.GoStringer. It never writes the token.
+func (r CatalogWebhookResponse) GoString() string { return r.String() }

@@ -127,6 +127,8 @@ https://<dashboard host>/hibernation/<token>/clusters/<cluster>/ns/<namespace>/c
 
 Replace `<token>` with the `token` key of the Secret. Replace `<cluster>`, `<namespace>`, and `<name>` with the cluster, the namespace, and the name of the source. The address needs no login. Keep it private.
 
+To read the address, use `varroactl webhook catalogsource <namespace>/<name>`, the API route `GET /api/v1/clusters/{cluster}/catalogsources/{ns}/{name}/webhook`, or the MCP tool `get_catalog_source_webhook`. The caller needs `update` on catalog sources in the namespace, because the address holds the token. The answer names the Secret. It never holds the signing secret. Through MCP, set `webhookEnabled` to `true` on `create_catalog_source` or `update_catalog_source` to open the endpoint.
+
 To set up the webhook in your forge:
 
 - **GitHub:** open the repository settings, then **Webhooks**, then **Add webhook**. Set the payload URL, the content type `application/json`, and the secret (the `secret` key of the Secret). Select the push event only.

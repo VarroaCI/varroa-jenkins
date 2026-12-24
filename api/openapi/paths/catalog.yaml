@@ -160,6 +160,34 @@
       "401":
         $ref: '../components/responses.yaml#/Unauthorized'
 
+/api/v1/clusters/{cluster}/catalogsources/{ns}/{name}/webhook:
+  get:
+    operationId: getCatalogSourceWebhook
+    tags: [catalog]
+    summary: Gets the webhook address of the catalog source.
+    description: The address holds the door token, so the caller needs catalogsources update in the namespace.
+    parameters:
+      - $ref: '../components/parameters.yaml#/cluster'
+      - $ref: '../components/parameters.yaml#/ns'
+      - $ref: '../components/parameters.yaml#/name'
+    responses:
+      "200":
+        description: The webhook address.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/CatalogSourceWebhook'
+      "401":
+        $ref: '../components/responses.yaml#/Unauthorized'
+      "403":
+        $ref: '../components/responses.yaml#/Forbidden'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "502":
+        $ref: '../components/responses.yaml#/ClusterReadFailed'
+      "503":
+        $ref: '../components/responses.yaml#/OperatorUnavailable'
+
 /api/v1/clusters/{cluster}/catalogitems:
   get:
     operationId: listCatalogItems
