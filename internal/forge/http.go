@@ -93,6 +93,9 @@ func (c *httpClient) do(ctx context.Context, method, p string, q url.Values, bod
 	case http.StatusUnauthorized:
 		return nil, ErrAuth
 	case http.StatusForbidden:
+		if namesToken(head) {
+			return nil, ErrTokenPermission
+		}
 		return nil, ErrForbidden
 	case http.StatusNotFound:
 		return nil, ErrNotFound
@@ -350,6 +353,15 @@ func isSHA(s string) bool {
 		}
 	}
 	return true
+}
+
+// namesToken reports whether the body of a 403 says that the token lacks a permission.
+// The first text is of GitHub, and the second is of Gitea and Forgejo. A changed text
+// reports false, so no token then counts as read-only.
+func namesToken(head []byte) bool {
+	head = bytes.ToLower(head)
+	return bytes.Contains(head, []byte("resource not accessible by ")) ||
+		bytes.Contains(head, []byte("token does not have at least one of required scope"))
 }
 
 // rateLimit reports whether a 403 or 429 answer came from a rate limit. A 429

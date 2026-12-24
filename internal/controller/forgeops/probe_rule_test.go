@@ -108,6 +108,29 @@ func TestRateLimitedProbe_SkipsOnEveryVerb(t *testing.T) {
 	}
 }
 
+// TestNarrowToken_StillWritesAnIssueAndAStatus checks that a token with no push right of
+// an account that may push still serves the writes that need no push right.
+func TestNarrowToken_StillWritesAnIssueAndAStatus(t *testing.T) {
+	for _, v := range probeVerbs() {
+		if v.name != "open_issue" && v.name != "EndPendingStatus" {
+			continue
+		}
+		t.Run(v.name, func(t *testing.T) {
+			fx := newFixture(t, "agents-payments")
+			if v.seed != nil {
+				v.seed(t, fx)
+			}
+			c := pushable()
+			c.tokenRefused = true
+			v.setup(c)
+			addClient(c)(fx)
+			if ok, code, msg, err := v.run(fx); !ok || !v.succeeded(c) || c.pushTests != 0 {
+				t.Fatalf("ok = %v, %s %s %v, after %d push tests", ok, code, msg, err, c.pushTests)
+			}
+		})
+	}
+}
+
 // TestRateLimitedProbe_EveryCredentialAnswersRateLimit checks that a verb whose
 // every credential is rate-limited answers forge_unreachable with the reset
 // time, and that no write runs.

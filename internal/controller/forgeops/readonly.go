@@ -10,8 +10,8 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/forgeurl"
 )
 
-// ErrNoReadOnlyCredential means that no credential of the Tenant reads the
-// repository now and may not push to it. The forge can refuse a read-only
+// ErrNoReadOnlyCredential means that no credential of the Tenant reads the files of the
+// repository now and is proven to write none. The forge can refuse a read-only
 // credential that exists, for example an expired one.
 var ErrNoReadOnlyCredential = errors.New("the tenant has no working read-only credential for the repository")
 

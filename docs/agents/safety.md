@@ -41,8 +41,8 @@ verifies the token with the same key.
 
 The instructions read and the issue creation both run in the operator of the
 core cluster. The operator chooses the credential of the Tenant. The BFF, the
-runner, and the model never receive a forge token. The read uses a credential
-that cannot push when one exists.
+runner, and the model never receive a forge token. The read uses the first
+credential, in the order of the ids, that can read the repository.
 
 ## An agent task holds no credential
 
@@ -53,7 +53,7 @@ credential to the request. It asks the operator for one audience at a time:
 | Audience | Credential | Use |
 |---|---|---|
 | `varroa` | The session token of the run | The MCP endpoint and the routes of this run |
-| `workspace` | A forge credential of the Tenant that cannot push | The repository of `spec.workspace` |
+| `workspace` | A forge credential of the Tenant that can write no file | The repository of `spec.workspace` |
 | `reach/<n>` | The value of one Secret | The host of one `spec.reach` entry |
 
 The operator gives a credential only to a running run whose `Tenant` object is
@@ -67,9 +67,19 @@ session token lives for 15 minutes and stops with its run. No person approves a
 write of a running task, so the [grant](agent-tasks.md#grant-unattended-writes)
 is the control.
 
-For the workspace, Varroa reads the role of the account from the forge. It cannot
-read the scope of the token. The token of a read account with a wide scope can still
-open an issue or a comment on some forges.
+The gateway adds the workspace token to each request to the forge host, not only to
+requests for one repository. Varroa thus uses only a token that the forge proves to
+write no file of any repository. The role of the account is no proof. Varroa asks for
+the proof again for each new answer to the gateway. Without it, the token stays outside
+the sandbox. See [Workspace credential](agent-tasks.md#workspace-credential).
+
+The proof covers files only. Varroa does not find another write permission. A run can,
+for example, open an issue when the token can write issues. Give the token of a
+workspace no write permission.
+
+GitHub does not show each write permission. A fine-grained token with write access
+to another repository can pass when its account can only read the workspace
+repository. Give the workspace a token that holds only read permissions.
 
 ### The commits of a run
 

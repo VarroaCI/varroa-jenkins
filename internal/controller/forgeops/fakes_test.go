@@ -58,14 +58,19 @@ func (f *fakeSecrets) addCred(name, id, token string) {
 // fakeClient is a forge.Client with canned answers. Read cuts a file at
 // limit the way the real client does.
 type fakeClient struct {
-	info       forge.Info
-	repoErr    error
-	branches   map[string]string
-	headErr    error
-	resolveSHA string
-	resolveErr error
-	files      map[string]forge.Entry
-	readErr    error
+	info forge.Info
+	// tokenRefused makes a token with no push right of an account that may push.
+	// canPushErr is the error of CanPush, and pushTests counts its calls.
+	tokenRefused bool
+	canPushErr   error
+	pushTests    int
+	repoErr      error
+	branches     map[string]string
+	headErr      error
+	resolveSHA   string
+	resolveErr   error
+	files        map[string]forge.Entry
+	readErr      error
 	// revs maps a revision name to its commit. When set, Resolve answers from
 	// it and an unknown name is not found.
 	revs map[string]string
@@ -103,6 +108,17 @@ type fakeClient struct {
 
 func (f *fakeClient) Repository(context.Context, forge.Repo) (forge.Info, error) {
 	return f.info, f.repoErr
+}
+
+func (f *fakeClient) CanPush(context.Context, forge.Repo) (bool, error) {
+	f.pushTests++
+	return f.info.Push && !f.tokenRefused && f.canPushErr == nil, f.canPushErr
+}
+
+// TokenReadsOnly answers with the opposite of CanPush, and with the same error.
+func (f *fakeClient) TokenReadsOnly(ctx context.Context, r forge.Repo, _ forge.Info) (bool, error) {
+	push, err := f.CanPush(ctx, r)
+	return err == nil && !push, err
 }
 
 func (f *fakeClient) BranchHead(_ context.Context, _ forge.Repo, b string) (string, bool, error) {

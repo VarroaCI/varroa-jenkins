@@ -48,7 +48,7 @@ func detectGitea(ctx context.Context, h *http.Client, host string) (Kind, error)
 // giteaRawPrefix is the raw file endpoint of the Gitea API.
 const giteaRawPrefix = "/raw/"
 
-// Repository returns the default branch and the push permission.
+// Repository returns the default branch and the push right of the account.
 func (g *giteaClient) Repository(ctx context.Context, r Repo) (Info, error) {
 	var out struct {
 		DefaultBranch string `json:"default_branch"`
@@ -60,6 +60,20 @@ func (g *giteaClient) Repository(ctx context.Context, r Repo) (Info, error) {
 		return Info{}, err
 	}
 	return Info{DefaultBranch: out.DefaultBranch, Push: out.Permissions.Push}, nil
+}
+
+// CanPush asks for a branch with no name. The forge checks the scope of the token and
+// the right of the account first, and it then refuses the request.
+func (g *giteaClient) CanPush(ctx context.Context, r Repo) (bool, error) {
+	return canPush(g.sendJSON(ctx, http.MethodPost, repoPath(r)+"/branches", struct{}{}, nil))
+}
+
+// TokenReadsOnly needs only the write test, because a scope counts for each repository.
+// The answer of Repository proves the read scope. Each refusal that does not name the
+// scope means that the token holds the write scope.
+func (g *giteaClient) TokenReadsOnly(ctx context.Context, r Repo, _ Info) (bool, error) {
+	push, err := g.CanPush(ctx, r)
+	return err == nil && !push, err
 }
 
 // SeesAllOwnerRepos reports whether the credential sees every repository

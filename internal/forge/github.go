@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -20,18 +21,90 @@ type githubClient struct {
 	*httpClient
 }
 
-// Repository returns the default branch and the push permission.
+// Repository returns the default branch and the push right of the account. For the
+// token of a GitHub App installation, GitHub always answers no push right.
 func (g *githubClient) Repository(ctx context.Context, r Repo) (Info, error) {
 	var out struct {
 		DefaultBranch string `json:"default_branch"`
+		Private       bool   `json:"private"`
 		Permissions   struct {
 			Push bool `json:"push"`
 		} `json:"permissions"`
 	}
-	if err := g.getJSON(ctx, repoPath(r), nil, &out); err != nil {
+	resp, err := g.do(ctx, http.MethodGet, repoPath(r), nil, nil, nil)
+	if err != nil {
 		return Info{}, err
 	}
-	return Info{DefaultBranch: out.DefaultBranch, Push: out.Permissions.Push}, nil
+	defer func() { _ = resp.Body.Close() }()
+	if err := decodeJSON(resp.Body, &out); err != nil {
+		return Info{}, err
+	}
+	return Info{
+		DefaultBranch: out.DefaultBranch,
+		Push:          out.Permissions.Push,
+		Private:       out.Private,
+		ReadScopes:    readScopes(resp.Header),
+	}, nil
+}
+
+// readScopes reports whether GitHub lists the scopes of the token and none of them
+// writes a file or deletes a repository. An empty list is a token with no scope.
+func readScopes(h http.Header) bool {
+	lists := h.Values("X-OAuth-Scopes")
+	for _, s := range strings.Split(strings.Join(lists, ","), ",") {
+		switch strings.TrimSpace(s) {
+		case "repo", "public_repo", "workflow", "delete_repo":
+			return false
+		}
+	}
+	return len(lists) > 0
+}
+
+// CanPush asks for a branch at the commit with the id zero. No repository holds that
+// commit, so GitHub creates no branch.
+func (g *githubClient) CanPush(ctx context.Context, r Repo) (bool, error) {
+	return canPush(g.CreateBranch(ctx, r, "varroa-push-test", strings.Repeat("0", 40)))
+}
+
+// TokenReadsOnly selects the proof by the documented prefix of the token.
+//
+// A classic or OAuth token holds scopes, and a scope counts for each repository. A
+// fine-grained or installation token holds the same permissions for each repository
+// that it selects. The write test proves them only for a selected repository, because
+// GitHub gives the same answer for a public repository that the token does not select.
+// The list of the collaborators needs only the Metadata permission, which each such
+// token has for a selected repository.
+//
+// Each other token is refused. The user token of a GitHub App (ghu_) can hold other
+// permissions in each installation, and GitHub sends an empty scope list for it.
+func (g *githubClient) TokenReadsOnly(ctx context.Context, r Repo, info Info) (bool, error) {
+	if g.token.hasPrefix("ghp_", "gho_") {
+		return info.ReadScopes, nil
+	}
+	if !g.token.hasPrefix("github_pat_", "ghs_") {
+		return false, nil
+	}
+	if push, err := g.CanPush(ctx, r); push || err != nil {
+		return false, err
+	}
+	err := g.getJSON(ctx, repoPath(r)+"/collaborators", url.Values{"per_page": {"1"}}, new(json.RawMessage))
+	switch {
+	case errors.Is(err, ErrTokenPermission):
+		return false, nil
+	case errors.Is(err, ErrForbidden):
+		// The role of the account cannot list the collaborators.
+	case err != nil:
+		return false, err
+	}
+	if !info.Private {
+		return true, nil
+	}
+	// A token with no Contents permission also passes the two tests.
+	_, _, err = g.BranchHead(ctx, r, info.DefaultBranch)
+	if errors.Is(err, ErrConflict) {
+		err = nil // GitHub answers 409 for an empty repository.
+	}
+	return err == nil, err
 }
 
 // BranchHead returns the head commit of a branch.

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
+	"strings"
 )
 
 // Token is a forge credential. It has no String method, and every
@@ -19,6 +21,11 @@ func NewToken(b []byte) Token {
 
 // Empty reports whether the token holds no value.
 func (t Token) Empty() bool { return t.v == "" }
+
+// hasPrefix reports whether the token starts with one of the prefixes.
+func (t Token) hasPrefix(prefixes ...string) bool {
+	return slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(t.v, p) })
+}
 
 // LogValue renders the token as [redacted] in structured logs.
 func (Token) LogValue() slog.Value { return slog.StringValue("[redacted]") }

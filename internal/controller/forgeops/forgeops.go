@@ -333,32 +333,39 @@ func (o *Ops) pickReader(ctx context.Context, host string, repo forge.Repo, cred
 	return o.pickCredential(ctx, host, repo, creds, modeRead)
 }
 
-// credentialMode is the push permission that a verb accepts.
+// credentialMode is the push right that a verb accepts.
 type credentialMode int
 
 const (
 	// modeRead accepts each credential that reads the repository.
 	modeRead credentialMode = iota
-	// modePush accepts only a credential that may push.
+	// modePush accepts only a credential whose account and token may push.
 	modePush
-	// modeReadOnly accepts only a credential that reads and may not push.
+	// modeReadOnly accepts only a token that reads the files and that is proven to
+	// write the files of no repository. The role of its account does not count.
 	modeReadOnly
 )
 
-func (m credentialMode) accepts(info forge.Info) bool {
+// accepts reports whether the mode takes the credential of cl. An error is a failed
+// probe of the credential.
+func (m credentialMode) accepts(ctx context.Context, cl forge.Client, repo forge.Repo, info forge.Info) (bool, error) {
 	switch m {
 	case modePush:
-		return info.Push
+		if !info.Push {
+			return false, nil
+		}
+		return cl.CanPush(ctx, repo)
 	case modeReadOnly:
-		return !info.Push
+		return cl.TokenReadsOnly(ctx, repo, info)
 	default:
-		return true
+		return true, nil
 	}
 }
 
 // pickCredential returns the first credential that answers the repository read
 // and that the mode accepts. A probe error skips its credential, as in
-// candidates. With modeReadOnly, a refusal that no retry can change is
+// candidates. So a credential whose right is not known serves no push and no
+// workspace. With modeReadOnly, a refusal that no retry can change is
 // ErrNoReadOnlyCredential.
 func (o *Ops) pickCredential(ctx context.Context, host string, repo forge.Repo, creds []Credential, mode credentialMode) (writer, error) {
 	kind, err := o.detect(ctx, o.http, host)
@@ -376,13 +383,17 @@ func (o *Ops) pickCredential(ctx context.Context, host string, repo forge.Repo, 
 			return writer{}, replyErr(forgeapi.CodeForgeUnsupported, "host %q is not a supported forge", host)
 		}
 		info, err := cl.Repository(ctx, repo)
+		accepted := false
+		if err == nil {
+			accepted, err = mode.accepts(ctx, cl, repo, info)
+		}
 		switch {
-		case err == nil && mode.accepts(info):
-			return writer{Kind: kind, Client: cl, CredentialID: c.ID, Info: info, credential: c}, nil
-		case err == nil:
-			probe.authed = true
-		default:
+		case err != nil:
 			probe.note(o.logger, host, c.ID, err)
+		case accepted:
+			return writer{Kind: kind, Client: cl, CredentialID: c.ID, Info: info, credential: c}, nil
+		default:
+			probe.authed = true
 		}
 	}
 	if mode == modeReadOnly && probe.firstErr == nil {
@@ -392,9 +403,11 @@ func (o *Ops) pickCredential(ctx context.Context, host string, repo forge.Repo, 
 }
 
 // candidates returns the credentials that may serve a write, in order. The
-// credentials that may push come first, in id order. When needPush is false,
-// the read-only credentials follow. A probe error skips its credential (see
-// probeResult).
+// credentials whose account may push come first, in id order. When needPush is
+// false, the other credentials follow. It does not ask CanPush, because a token
+// with no right to push can still write a status, an issue, or a review. The
+// caller moves to the next credential on a 403. A probe error skips its
+// credential (see probeResult).
 func (o *Ops) candidates(ctx context.Context, host string, repo forge.Repo, creds []Credential, needPush bool) ([]writer, error) {
 	cands, probe, err := o.probeCandidates(ctx, host, repo, creds, needPush)
 	if err == nil && len(cands) == 0 {
@@ -471,7 +484,7 @@ func (p *probeResult) note(logger *slog.Logger, host, credID string, err error) 
 	case errors.Is(err, forge.ErrForbidden), errors.Is(err, forge.ErrNotFound):
 		p.authed = true
 	default:
-		logger.Warn("forge repository read failed", "credential", credID, "host", host, "error", err)
+		logger.Warn("forge credential probe failed", "credential", credID, "host", host, "error", err)
 		if p.firstErr == nil {
 			p.firstErr, p.firstID = err, credID
 		}

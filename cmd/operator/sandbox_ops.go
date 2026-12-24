@@ -338,7 +338,8 @@ func (s *sandboxServer) baseCommit(ctx context.Context, req sandboxapi.StartRequ
 		if repo, err := forgeurl.NormalizeRepoURL(req.Workspace.Repository); err == nil {
 			host = repo.Host
 		}
-		return "", sandboxFail(sandboxapi.CodeNoReadOnlyCredential, "the tenant has no working read-only credential for %s", host)
+		return "", sandboxFail(sandboxapi.CodeNoReadOnlyCredential, "the tenant has no working read-only credential for %s. "+
+			"The token must hold only read permissions, and its repository access must include this repository.", host)
 	case errors.Is(err, forgeops.ErrInvalidBase):
 		return "", sandboxFail(sandboxapi.CodeInvalid, "%v", err)
 	case err != nil:
