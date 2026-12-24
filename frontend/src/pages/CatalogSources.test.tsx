@@ -12,12 +12,14 @@ const mockCreateCatalogSource = vi.fn();
 const mockUpdateCatalogSource = vi.fn();
 const mockDeleteCatalogSource = vi.fn();
 const mockSyncCatalogSource = vi.fn();
+const mockGetCatalogSourceWebhook = vi.fn();
 vi.mock("../api/client", () => ({
   listClusters: () => Promise.resolve([{ name: "core", core: true, healthy: true, state: "active" }]),
   createCatalogSource: (...args: unknown[]) => mockCreateCatalogSource(...args),
   updateCatalogSource: (...args: unknown[]) => mockUpdateCatalogSource(...args),
   deleteCatalogSource: (...args: unknown[]) => mockDeleteCatalogSource(...args),
   syncCatalogSource: (...args: unknown[]) => mockSyncCatalogSource(...args),
+  getCatalogSourceWebhook: (...args: unknown[]) => mockGetCatalogSourceWebhook(...args),
 }));
 
 const mockUseCatalogSources = vi.fn();
@@ -629,6 +631,89 @@ describe("CatalogSources", () => {
       expect(screen.queryByText("Edit")).not.toBeInTheDocument();
       expect(screen.queryByText("Delete")).not.toBeInTheDocument();
       expect(screen.queryByText("Sync")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("Webhook", () => {
+    const hookOn = { spec: { webhook: { enabled: true } } };
+
+    it("the checkbox sends webhook enabled in the create call", async () => {
+      mockCreateCatalogSource.mockResolvedValueOnce({});
+      const user = userEvent.setup();
+      mockUseCatalogSources.mockReturnValue({ data: { items: [] }, isLoading: false, error: null });
+      renderPage();
+
+      await user.click(screen.getByText("+ New source"));
+      await user.type(screen.getByPlaceholderText("my-catalog"), "my-repo");
+      await user.type(screen.getByPlaceholderText("https://github.com/org/repo"), "https://github.com/my-org/my-repo");
+      await user.click(screen.getByRole("checkbox", { name: "Webhook" }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() => expect(mockCreateCatalogSource).toHaveBeenCalled());
+      expect(mockCreateCatalogSource.mock.calls[0][2].spec.webhook).toEqual({ enabled: true });
+    });
+
+    it("a switch to OCI sends no webhook key", async () => {
+      mockCreateCatalogSource.mockResolvedValueOnce({});
+      const user = userEvent.setup();
+      mockUseCatalogSources.mockReturnValue({ data: { items: [] }, isLoading: false, error: null });
+      renderPage();
+
+      await user.click(screen.getByText("+ New source"));
+      await user.type(screen.getByPlaceholderText("my-catalog"), "my-catalog");
+      await user.click(screen.getByRole("checkbox", { name: "Webhook" }));
+      await user.selectOptions(screen.getByLabelText("Source type"), "oci");
+      await user.type(screen.getByPlaceholderText("ghcr.io/org/catalog:v1"), "ghcr.io/org/catalog:v1");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() => expect(mockCreateCatalogSource).toHaveBeenCalled());
+      expect(mockCreateCatalogSource.mock.calls[0][2].spec).not.toHaveProperty("webhook");
+    });
+
+    it("a row with the webhook on shows the action and opens the dialog", async () => {
+      mockGetCatalogSourceWebhook.mockResolvedValue({
+        enabled: true,
+        ready: false,
+        secretName: "source-a-catalog-webhook",
+        secretKey: "secret",
+      });
+      mockUseCatalogSources.mockReturnValue({
+        data: { items: [sourceFixture("source-a", hookOn)] },
+        isLoading: false,
+        error: null,
+      });
+      const user = userEvent.setup();
+      renderPage();
+
+      await user.click(screen.getByRole("button", { name: "Webhook" }));
+
+      expect(await screen.findByRole("dialog", { name: "Webhook of source-a" })).toBeInTheDocument();
+      expect(mockGetCatalogSourceWebhook).toHaveBeenCalledWith("core", "default", "source-a");
+    });
+
+    it("a reader with only get and list has no Webhook action", () => {
+      mockUsePermissions.mockReturnValue({
+        data: { global: { catalogsources: { get: true, list: true } }, scopes: [] },
+      });
+      mockUseCatalogSources.mockReturnValue({
+        data: { items: [sourceFixture("source-a", hookOn)] },
+        isLoading: false,
+        error: null,
+      });
+      renderPage();
+
+      expect(screen.queryByRole("button", { name: "Webhook" })).not.toBeInTheDocument();
+    });
+
+    it("a row with the webhook off has no Webhook action", () => {
+      mockUseCatalogSources.mockReturnValue({
+        data: { items: [sourceFixture("source-a")] },
+        isLoading: false,
+        error: null,
+      });
+      renderPage();
+
+      expect(screen.queryByRole("button", { name: "Webhook" })).not.toBeInTheDocument();
     });
   });
 });
