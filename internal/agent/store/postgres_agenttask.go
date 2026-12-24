@@ -425,3 +425,19 @@ func (p *Postgres) CancelTaskRun(ctx context.Context, id uuid.UUID, at time.Time
 	}
 	return outcome, nil
 }
+
+// SetPullRequest writes the record of the pull request of a run in any state.
+func (p *Postgres) SetPullRequest(ctx context.Context, id uuid.UUID, rec agent.PullRequest) error {
+	return p.inTask(ctx, id, agent.CtxReport, func(tx pgx.Tx, row taskRow) error {
+		if err := putTaskKey(ctx, tx, id, agent.CtxPullRequest, rec); err != nil {
+			return err
+		}
+		if err := putTaskKey(ctx, tx, id, agent.CtxReport, setPath(row.value, []string{agent.ReportPullRequestURL}, rec.URL)); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE varroa.agent_sessions SET pull_request = $2 WHERE id = $1`, id, rec.Number); err != nil {
+			return fmt.Errorf("write pull request number: %w", err)
+		}
+		return nil
+	})
+}

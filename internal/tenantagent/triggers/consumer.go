@@ -79,7 +79,8 @@ func Run(ctx context.Context, conn *bus.Conn, logger *slog.Logger, onBound func(
 		if ctx.Err() != nil {
 			return nil //nolint:nilerr // the context ended; the loop is done
 		}
-		msgs, err := sub.Fetch(16, nats.MaxWait(5*time.Second))
+		// One message at a time: each fetched message keeps its ack wait while it waits behind another one.
+		msgs, err := sub.Fetch(1, nats.MaxWait(5*time.Second))
 		if err != nil {
 			if errors.Is(err, nats.ErrTimeout) {
 				continue

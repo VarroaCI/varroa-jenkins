@@ -1,6 +1,7 @@
 package forgeops
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"strings"
@@ -98,11 +99,8 @@ func (o *Ops) bundlePullRequest(ctx context.Context, req forgeapi.PullRequestReq
 	if err != nil {
 		return fail(forgeFailure(err, w.CredentialID))
 	}
+	base := cmp.Or(req.Base, w.Info.DefaultBranch)
 	if !found {
-		base := req.Base
-		if base == "" {
-			base = w.Info.DefaultBranch
-		}
 		body := strings.TrimSpace(req.Body + "\n\nOpened by the Varroa task " + req.Task + ", run " + b.RunID + ".")
 		number, url, err = opener.OpenDraftPullRequest(ctx, fr, base, branch, req.Title, body)
 		if errors.Is(err, forge.ErrConflict) {
@@ -113,7 +111,7 @@ func (o *Ops) bundlePullRequest(ctx context.Context, req forgeapi.PullRequestReq
 			return fail(forgeFailure(err, w.CredentialID))
 		}
 	}
-	reply := forgeapi.PullRequestReply{Status: forgeapi.Status{OK: true}, URL: url, Number: number}
+	reply := forgeapi.PullRequestReply{Status: forgeapi.Status{OK: true}, URL: url, Number: number, Base: base, Head: b.Head}
 	if o.PullRequestOpened != nil {
 		o.PullRequestOpened(req, reply)
 	}

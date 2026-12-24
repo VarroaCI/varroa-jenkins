@@ -141,6 +141,12 @@ func (s *Server) handleGetTaskFile(w http.ResponseWriter, r *http.Request) {
 		s.writeJSONError(w, http.StatusInternalServerError, "read the run failed")
 		return
 	}
+	if err := snapshot.Known(sess); err != nil {
+		// The program tries again, and a newer replica can answer.
+		s.deps.Logger.Warn("task file", "run", id, "error", err)
+		s.writeJSONError(w, http.StatusServiceUnavailable, "a newer version of Varroa started this run; try again")
+		return
+	}
 	file := taskFileOf(snap, s.deps.AgentTaskProbeCanaryHost)
 	raw, err := json.Marshal(file)
 	if err != nil || len(raw) > taskFileMaxBytes {

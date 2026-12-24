@@ -38,10 +38,11 @@ func (p *Postgres) ListSessions(ctx context.Context, q SessionQuery) (SessionPag
 		  AND ($5 = '' OR state = $5)
 		  AND (NOT $6::boolean OR (started_at, id) < ($7::timestamptz, $8::uuid))
 		  AND ($9::timestamptz IS NULL OR started_at >= $9::timestamptz)
+		  AND ($10::integer IS NULL OR pull_request = $10::integer)
 		ORDER BY started_at DESC, id DESC
-		LIMIT $10`,
+		LIMIT $11`,
 		q.Principal, string(q.Kind), q.Prompt, q.Tenant, string(q.State),
-		hasCursor, cT, cID, timeOrNil(q.Since), limit+1,
+		hasCursor, cT, cID, timeOrNil(q.Since), q.PullRequest, limit+1,
 	)
 	if err != nil {
 		return SessionPage{}, fmt.Errorf("list sessions: %w", err)

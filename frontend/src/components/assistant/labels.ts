@@ -14,7 +14,7 @@ import type {
 /** A1_VALUES lists every value of the A1 registry the drawer must label. */
 export const A1_VALUES = {
   sessionStates: ["running", "waiting_approval", "completed", "failed", "cancelled", "skipped", "expired"] as AssistantSessionState[],
-  skipReasons: ["budget_day", "kill_switch", "data_sharing_none", "provider_unavailable", "sandbox_unavailable", "concurrency", "runs_day", "fork", "not_permitted"] as AssistantSkipReason[],
+  skipReasons: ["budget_day", "kill_switch", "data_sharing_none", "provider_unavailable", "sandbox_unavailable", "concurrency", "runs_day", "fork", "not_permitted", "not_own_pull_request", "pull_request_closed", "pull_request_busy", "follow_up_limit"] as AssistantSkipReason[],
   errorCodes: [
     "assistant_disabled", "assistant_key_unavailable", "assistant_off", "assistant_busy", "prompt_not_startable", "kill_switch",
     "approval_expired", "tenant_agent_session", "agent_task_session", "record_store_unreachable",
@@ -50,6 +50,10 @@ export const SKIP_LABELS: Record<AssistantSkipReason, string> = {
   runs_day: "The daily run limit of the task is reached.",
   fork: "The pull request is from a fork.",
   not_permitted: "The author of the comment has no confirmed write permission.",
+  not_own_pull_request: "This task did not open the pull request.",
+  pull_request_closed: "The pull request is closed or merged.",
+  pull_request_busy: "Another run of the pull request is active.",
+  follow_up_limit: "Three automatic rounds ran. The pull request waits for a person.",
 };
 
 export const ERROR_LABELS: Record<AssistantErrorCode, string> = {

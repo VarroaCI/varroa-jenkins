@@ -1,11 +1,14 @@
 package starts
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -131,4 +134,162 @@ func TestRunCreatesOneRow(t *testing.T) {
 	if got := rows(); got != 1 {
 		t.Errorf("rows = %d after a redelivery, want 1", got)
 	}
+}
+
+// TestStartConsumerKeepsUnknownRequest gives one message to a replica that does not
+// know a part of it, and then the same bytes to a replica that knows the part.
+func TestStartConsumerKeepsUnknownRequest(t *testing.T) {
+	type newerRequest struct {
+		startreq.StartRequest
+		Future string `json:"future"`
+	}
+	raw, err := json.Marshal(newerRequest{request("cron:1"), "private-value"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	creator := &fakeCreator{outcome: Created}
+	older := Handler{Creator: creator, Logger: slog.New(slog.NewTextHandler(&log, nil))}
+
+	var msg fakeMsg
+	older.Handle(context.Background(), &msg, raw)
+	if msg != (fakeMsg{nak: 60 * time.Second}) || len(creator.got) != 0 {
+		t.Fatalf("the older replica: message %+v, %d starts", msg, len(creator.got))
+	}
+	if text := log.String(); strings.Count(text, "\n") != 1 || !strings.Contains(text, "level=WARN") ||
+		!strings.Contains(text, "ns-a/review") || !strings.Contains(text, "part=future") || strings.Contains(text, "private-value") {
+		t.Errorf("log = %q", text)
+	}
+
+	// The newer replica reads the part into its own field. The rest is a request
+	// that this version knows.
+	newer := func(msg Message, data []byte) {
+		var r newerRequest
+		if err := json.Unmarshal(data, &r); err != nil || r.Future != "private-value" {
+			t.Fatalf("request = %+v, %v", r, err)
+		}
+		known, err := startreq.Encode(r.StartRequest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		older.Handle(context.Background(), msg, known)
+	}
+	msg = fakeMsg{}
+	newer(&msg, raw)
+	if msg != (fakeMsg{acks: 1}) || len(creator.got) != 1 || creator.got[0].TriggerKey != "cron:1" {
+		t.Errorf("the newer replica: message %+v, starts %+v", msg, creator.got)
+	}
+}
+
+// blockingCreator holds each start until release closes, and it counts the starts.
+type blockingCreator struct {
+	release chan struct{}
+	mu      sync.Mutex
+	keys    []string
+}
+
+func (c *blockingCreator) Create(_ context.Context, r startreq.StartRequest, _ Facts) (agent.Session, Outcome, error) {
+	<-c.release
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.keys = append(c.keys, r.TriggerKey)
+	return agent.Session{}, Created, nil
+}
+
+func (c *blockingCreator) count() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.keys)
+}
+
+// newStreamConn starts an embedded NATS server with JetStream and returns a connection
+// to it. The stream of the start requests is not created.
+func newStreamConn(t *testing.T) *bus.Conn {
+	t.Helper()
+	srv, err := server.NewServer(&server.Options{Port: -1, JetStream: true, StoreDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go srv.Start()
+	t.Cleanup(srv.Shutdown)
+	if !srv.ReadyForConnections(10 * time.Second) {
+		t.Fatal("nats server did not start")
+	}
+	conn, err := bus.Connect(srv.ClientURL(), bus.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(conn.Close)
+	return conn
+}
+
+// TestRunHoldsOneMessage runs two consumers over five requests while their starts
+// block. Each consumer holds one message, and the other three wait in the stream.
+// After the release, each trigger key starts one time.
+func TestRunHoldsOneMessage(t *testing.T) {
+	conn := newStreamConn(t)
+	if err := conn.EnsureStream(startreq.StreamConfig(1)); err != nil {
+		t.Fatal(err)
+	}
+	keys := []string{"cron:1", "cron:2", "cron:3", "cron:4", "cron:5"}
+	for _, key := range keys {
+		if err := startreq.Publish(context.Background(), conn, request(key)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	creator := &blockingCreator{release: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() { defer wg.Done(); Run(ctx, conn, Handler{Creator: creator, Logger: quiet}) }()
+	}
+	t.Cleanup(func() { cancel(); wg.Wait() })
+
+	waitFor(t, "two held messages", func() bool {
+		info, err := conn.ConsumerInfo(startreq.StreamName, ConsumerName)
+		return err == nil && info.NumAckPending == 2 && info.NumPending == 3
+	})
+	close(creator.release)
+	waitFor(t, "five starts", func() bool { return creator.count() == 5 })
+	waitFor(t, "an empty stream", func() bool {
+		info, err := conn.StreamInfo(startreq.StreamName)
+		return err == nil && info.State.Msgs == 0
+	})
+	seen := map[string]int{}
+	for _, key := range creator.keys {
+		seen[key]++
+	}
+	for _, key := range keys {
+		if seen[key] != 1 {
+			t.Errorf("trigger key %s started %d times, want 1", key, seen[key])
+		}
+	}
+}
+
+// TestRunWaitsForTheStream checks that the binding fails while the stream is absent,
+// and that it succeeds after the stream exists. A message published after that
+// reaches the handler.
+func TestRunWaitsForTheStream(t *testing.T) {
+	conn := newStreamConn(t)
+	if _, err := bind(conn); err == nil {
+		t.Fatal("bind answered no error while the stream is absent")
+	}
+	if err := conn.EnsureStream(startreq.StreamConfig(1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bind(conn); err != nil {
+		t.Fatalf("bind after EnsureStream: %v", err)
+	}
+	r := request("cron:1")
+	if err := startreq.Publish(context.Background(), conn, r); err != nil {
+		t.Fatal(err)
+	}
+	creator := &blockingCreator{release: make(chan struct{})}
+	close(creator.release)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); Run(ctx, conn, Handler{Creator: creator, Logger: quiet}) }()
+	defer func() { cancel(); <-done }()
+	waitFor(t, "the start of the message", func() bool { return creator.count() == 1 })
 }

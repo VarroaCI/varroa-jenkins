@@ -3,6 +3,7 @@
 package approval
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -69,6 +70,15 @@ func PushRequest(run uuid.UUID, snap snapshot.Snapshot, a Arguments) forgeapi.Pu
 		req.Repo = snap.Workspace.Repository
 	}
 	return req
+}
+
+// Opened returns the record of the pull request that a run opened. An operator of
+// an earlier version answers no base branch, and the base of the task then counts.
+func Opened(run uuid.UUID, a Arguments, reply forgeapi.PullRequestReply) agent.PullRequest {
+	return agent.PullRequest{
+		Repository: a.Repo, Number: reply.Number, URL: reply.URL, Branch: a.Branch, Base: cmp.Or(reply.Base, a.Base),
+		OpenedBy: run.String(), Head: a.Head,
+	}
 }
 
 // Resolver is the part of the session store that Deny uses.

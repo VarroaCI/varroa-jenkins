@@ -821,7 +821,7 @@
             "type": "string"
           },
           "skipReason": {
-            "description": "The last five values are only on a run of an agent task.",
+            "description": "The values from sandbox_unavailable on are only on a run of an agent task.",
             "enum": [
               "budget_day",
               "kill_switch",
@@ -831,7 +831,11 @@
               "concurrency",
               "runs_day",
               "fork",
-              "not_permitted"
+              "not_permitted",
+              "not_own_pull_request",
+              "pull_request_closed",
+              "pull_request_busy",
+              "follow_up_limit"
             ],
             "nullable": true,
             "type": "string"
@@ -7372,6 +7376,10 @@
           },
           "id": {
             "type": "string"
+          },
+          "pullRequestNumber": {
+            "description": "The number of the pull request of the run. Absent without one.",
+            "type": "integer"
           },
           "pullRequestUrl": {
             "description": "The address of the draft pull request that the run opened. Absent without one.",
@@ -25081,7 +25089,7 @@
     },
     "/api/v1/pipelines/{tenant}/tasks/{task}/runs": {
       "get": {
-        "description": "Pages the runs of one task. A skipped start is a run with a skipReason. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.\n",
+        "description": "Pages the runs of one task. A skipped start is a run with a skipReason. The query pullRequest keeps the runs of one pull request. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.\n",
         "operationId": "listAgentTaskRuns",
         "parameters": [
           {
@@ -25105,6 +25113,16 @@
             "name": "limit",
             "schema": {
               "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Keeps only the runs of one pull request, by its number. Answers 400 when the value is not a number of 1 or more.",
+            "in": "query",
+            "name": "pullRequest",
+            "schema": {
+              "maximum": 2147483647,
               "minimum": 1,
               "type": "integer"
             }

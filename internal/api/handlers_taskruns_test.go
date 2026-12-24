@@ -49,7 +49,9 @@ func serve(f *tenantAgentFixture, req *http.Request) *httptest.ResponseRecorder 
 func taskReports(t *testing.T) (*tenantAgentFixture, uuid.UUID, func(method, path, body string) int) {
 	t.Helper()
 	f, _ := newAgentTaskFixture(t, nil)
-	id := addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, time.Now(), nil)
+	values := taskRunContext("tenant-uid-team-a")
+	values["trigger"] = map[string]any{"type": "manual"}
+	id := addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, time.Now(), func(s *agent.Session) { s.Context = values })
 	return f, uuid.MustParse(id), func(method, path, body string) int {
 		return reportCall(f, auth.CredentialAgentTask, id, method, id+"/"+path, body).Code
 	}
@@ -363,5 +365,25 @@ func TestTaskFile(t *testing.T) {
 	snap.Goal = strings.Repeat("a", taskFileMaxBytes)
 	if rec := get(snap); rec.Code != http.StatusInternalServerError {
 		t.Errorf("a task file above the limit = %d, want 500", rec.Code)
+	}
+}
+
+// TestTaskFileRefusesUnknownRow reads the task file of a run with a part that this
+// version does not know. The route answers 503, and the body names no value.
+func TestTaskFileRefusesUnknownRow(t *testing.T) {
+	f, _ := newAgentTaskFixture(t, nil)
+	f.router = NewRouter(f.deps)
+	values, err := snapshot.Snapshot{Goal: "private-goal", Trigger: snapshot.Trigger{Type: "manual"}}.Context()
+	if err != nil {
+		t.Fatal(err)
+	}
+	values["future"] = "private-value"
+	id := addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, time.Now(), func(s *agent.Session) { s.Context = values })
+	rec := reportCall(f, auth.CredentialAgentTask, id, http.MethodGet, id+"/task", "")
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("task file = %d %s, want 503", rec.Code, rec.Body)
+	}
+	if strings.Contains(rec.Body.String(), "private-") {
+		t.Errorf("the body holds a value: %s", rec.Body)
 	}
 }

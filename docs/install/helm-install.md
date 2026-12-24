@@ -208,6 +208,8 @@ Verify the Helm revision, control-plane pods, and existing controllers. Upgradin
 
 To keep earlier values, use `--reset-then-reuse-values`. The chart refuses `--reuse-values`, which drops the encryption defaults.
 
+When agent tasks are on, upgrade one release at a time. Before the upgrade to a release with follow-up runs, install the release before it. Wait until each Deployment is ready.
+
 ### MCP OAuth
 
 OAuth for MCP clients is on by default. An upgrade from a release with OAuth off needs

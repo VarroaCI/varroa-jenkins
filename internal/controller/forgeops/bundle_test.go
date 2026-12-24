@@ -178,6 +178,9 @@ func TestBundlePullRequest(t *testing.T) {
 		if !r.OK || r.URL != "https://git.example.org/pulls/1" || r.Number != 1 {
 			t.Fatalf("call %d = %+v", i, r)
 		}
+		if r.Base != "release" || r.Head != testSHA {
+			t.Errorf("call %d: base %q, head %q; want release and %s", i, r.Base, r.Head, testSHA)
+		}
 	}
 	want := "release|" + bundleBranch + "|Fix|why\n\nOpened by the Varroa task fix-flaky, run " + bundleRun + "."
 	if !slices.Equal(fx.client.drafts, []string{want}) {
@@ -193,7 +196,7 @@ func TestBundlePullRequest(t *testing.T) {
 	fx = newBundleFixture(t, true)
 	req := bundlePRReq()
 	req.Base = ""
-	if r := fx.ops.PullRequest(context.Background(), req); !r.OK || !strings.HasPrefix(fx.client.drafts[0], "main|") {
+	if r := fx.ops.PullRequest(context.Background(), req); !r.OK || !strings.HasPrefix(fx.client.drafts[0], "main|") || r.Base != "main" {
 		t.Errorf("the default base = %+v, %q", r, fx.client.drafts)
 	}
 }

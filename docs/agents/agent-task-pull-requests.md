@@ -40,7 +40,7 @@ The run fails with `bundle_refused` when the bundle breaks one of these rules:
 | History | One branch. Each commit descends from the commit at the start of the run. A merge of a commit that does not descend from it breaks the rule. |
 | Work of `git` | `git` can check the bundle with 128 MiB of memory, files of 256 MiB, and 25 seconds. |
 
-Other faults have their own [error code](agent-tasks.md#how-a-run-ends):
+Other faults have their own [error code](agent-task-runs.md#how-a-run-ends):
 
 - `forge_failed`: the forge did not answer, no credential of the Tenant works, or
   the repository is too large. One commit of the repository must fit in a pack of

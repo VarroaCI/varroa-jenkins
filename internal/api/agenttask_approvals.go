@@ -81,7 +81,7 @@ func (s *Server) approveTaskPullRequest(w http.ResponseWriter, r *http.Request, 
 		writeAssistantError(s, w, status, code, "the pull request is not open: "+text)
 		return
 	}
-	res, err := s.resolveTaskPullRequest(ctx, claims, sess, ap, reply.URL)
+	res, err := s.resolveTaskPullRequest(ctx, claims, sess, ap, approval.Opened(sess.ID, args, reply))
 	if err != nil {
 		s.clearTaskClaim(ctx, ap.ID, now)
 		s.assistantStoreError(w, err)
@@ -94,12 +94,12 @@ func (s *Server) approveTaskPullRequest(w http.ResponseWriter, r *http.Request, 
 	})
 }
 
-// resolveTaskPullRequest records the address, resolves the approval, and ends the
+// resolveTaskPullRequest writes the record of the pull request, resolves the approval, and ends the
 // run as completed.
-func (s *Server) resolveTaskPullRequest(ctx context.Context, claims *auth.Claims, sess agent.Session, ap agent.Approval, url string) (store.ResolveResult, error) {
+func (s *Server) resolveTaskPullRequest(ctx context.Context, claims *auth.Claims, sess agent.Session, ap agent.Approval, rec agent.PullRequest) (store.ResolveResult, error) {
 	var none store.ResolveResult
 	result, err := agent.NewEvent(agent.EventToolResult, agent.ToolResultPayload{
-		CallID: ap.CallID, Name: ap.Tool, Content: url, DataLevel: sess.DataSharing,
+		CallID: ap.CallID, Name: ap.Tool, Content: rec.URL, DataLevel: sess.DataSharing,
 	})
 	if err != nil {
 		return none, err
@@ -110,7 +110,7 @@ func (s *Server) resolveTaskPullRequest(ctx context.Context, claims *auth.Claims
 		return none, err
 	}
 	st := s.deps.Assistant.Store
-	if err := st.SetTaskContext(ctx, sess.ID, []string{agent.CtxReport, agent.ReportPullRequestURL}, url); err != nil {
+	if err := st.SetPullRequest(ctx, sess.ID, rec); err != nil {
 		return none, err
 	}
 	return st.ResolveApproval(ctx, ap.ID, store.Resolution{

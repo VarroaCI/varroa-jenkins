@@ -241,6 +241,7 @@
     summary: Lists the runs of an agent task, newest first.
     description: >
       Pages the runs of one task. A skipped start is a run with a skipReason.
+      The query pullRequest keeps the runs of one pull request.
       Answers 409 when two namespaces of the Tenant hold the name and the query
       names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may
       not read the Tenant.
@@ -260,6 +261,14 @@
           type: integer
           minimum: 1
           maximum: 200
+      - name: pullRequest
+        in: query
+        required: false
+        description: Keeps only the runs of one pull request, by its number. Answers 400 when the value is not a number of 1 or more.
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
     responses:
       "200":
         description: One page of runs.

@@ -347,6 +347,7 @@ var expectedColumns = map[string][]columnSpec{
 		{"ended_at", "timestamp with time zone", true},
 		{"reported_at", "timestamp with time zone", true},
 		{"exit_code", "integer", true},
+		{"pull_request", "integer", true},
 	},
 	"agent_session_events": {
 		{"session_id", "uuid", false},
@@ -643,7 +644,7 @@ func TestIndexesExist(t *testing.T) {
 		"run_test_cases":      {"run_test_cases_history_idx", "run_test_cases_created_at_idx"},
 		"run_coverage":        {"run_coverage_job_idx", "run_coverage_created_at_idx"},
 		"run_warnings":        {"run_warnings_job_idx", "run_warnings_created_at_idx"},
-		"agent_sessions":      {"agent_sessions_principal_started_idx", "agent_sessions_tenant_started_idx", "agent_sessions_lease_idx"},
+		"agent_sessions":      {"agent_sessions_principal_started_idx", "agent_sessions_tenant_started_idx", "agent_sessions_lease_idx", "agent_sessions_pull_request_idx"},
 		"agent_approvals":     {"agent_approvals_session_idx", "agent_approvals_pending_idx", "agent_approvals_target_idx"},
 		"run_notes":           {"run_notes_run_idx", "run_notes_job_idx", "run_notes_run_created_idx", "run_notes_session_idx"},
 	}

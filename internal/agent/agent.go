@@ -77,6 +77,10 @@ const (
 	SkipRunsDay            SkipReason = "runs_day"
 	SkipFork               SkipReason = "fork"
 	SkipNotPermitted       SkipReason = "not_permitted"
+	SkipNotOwnPullRequest  SkipReason = "not_own_pull_request"
+	SkipPullRequestClosed  SkipReason = "pull_request_closed"
+	SkipPullRequestBusy    SkipReason = "pull_request_busy"
+	SkipFollowUpLimit      SkipReason = "follow_up_limit"
 )
 
 // ErrorCode is the code of an error event.
@@ -248,7 +252,8 @@ func ApprovalStates() []ApprovalState {
 // SkipReasons lists every skip reason in registry order.
 func SkipReasons() []SkipReason {
 	return []SkipReason{SkipBudgetDay, SkipKillSwitch, SkipDataSharingNone, SkipProviderUnavailable,
-		SkipSandboxUnavailable, SkipConcurrency, SkipRunsDay, SkipFork, SkipNotPermitted}
+		SkipSandboxUnavailable, SkipConcurrency, SkipRunsDay, SkipFork, SkipNotPermitted,
+		SkipNotOwnPullRequest, SkipPullRequestClosed, SkipPullRequestBusy, SkipFollowUpLimit}
 }
 
 // ErrorCodes lists every error code in registry order.
@@ -331,6 +336,8 @@ type Session struct {
 	ReportedAt *time.Time
 	// ExitCode is the exit code of the command of an agent task run.
 	ExitCode *int
+	// PullRequest is the number of the pull request of an agent task run.
+	PullRequest *int
 	// FirstMessage is the first user text in its list form (TrimFirstMessage).
 	// The store reads it from the events. No column holds it, and a write ignores it.
 	FirstMessage string

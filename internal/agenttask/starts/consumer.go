@@ -2,7 +2,6 @@ package starts
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"time"
@@ -60,8 +59,15 @@ type Handler struct {
 
 // Handle processes one message. The log holds no input of the request.
 func (h Handler) Handle(ctx context.Context, msg Message, data []byte) {
-	var r startreq.StartRequest
-	if err := json.Unmarshal(data, &r); err != nil {
+	r, err := startreq.Decode(data)
+	var unknown *startreq.UnknownPartError
+	switch {
+	case errors.As(err, &unknown):
+		// A newer replica can know the part. The stream drops the request after its age limit.
+		h.Logger.Warn("agent task start: the request has a part of a newer version", "task", r.Namespace+"/"+r.Name, "part", unknown.Part)
+		_ = msg.NakWithDelay(retryDelay)
+		return
+	case err != nil:
 		h.Logger.Warn("agent task start: the request does not decode")
 		_ = msg.Term()
 		return
@@ -97,7 +103,7 @@ func Run(ctx context.Context, conn *bus.Conn, h Handler) {
 			}
 			sub = s
 		}
-		msgs, err := sub.Fetch(16, nats.MaxWait(5*time.Second))
+		msgs, err := sub.Fetch(1, nats.MaxWait(5*time.Second))
 		if err != nil {
 			if errors.Is(err, nats.ErrTimeout) {
 				continue

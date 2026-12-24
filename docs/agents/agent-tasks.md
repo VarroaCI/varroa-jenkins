@@ -289,56 +289,13 @@ same trigger for the same job. The default is 10 minutes. The inputs are `event`
 
 ### Limits and skipped runs
 
-A start that a limit stops is a run in the state `skipped`. Its `skipReason`
-gives the cause.
-
-| Reason | Cause |
-|---|---|
-| `kill_switch` | The [kill switch](assistant.md#budgets-and-the-kill-switch) of the assistant is on. |
-| `runs_day` | The task has `runsPerDay` runs in this UTC day. A skipped run does not count. |
-| `sandbox_unavailable` | No sandbox can start for the Tenant. |
-| `fork` | The event is of a pull request from a fork. |
-| `not_permitted` | The author of the comment has no write permission on the repository, or no credential of the Tenant can read that permission. |
-| `concurrency` | The task has `concurrency` running runs, and the policy is `Skip`. |
-
-With the policy `Replace`, the new run cancels the oldest running run. A run that
-waits for an approval does not count as a running run.
-
-A task that is disabled or not accepted at the check gets no run and no skipped run.
+A start that a limit stops is a run in the state `skipped`. The
+[runs of an agent task](agent-task-runs.md#limits-and-skipped-runs) give each reason.
 
 ## How a run ends
 
-The agent runner starts the sandbox, watches the run, and stops the sandbox at the
-end. When the agent runner restarts, a replica continues the run in less than one minute.
-
-| State | Cause |
-|---|---|
-| `completed` | The command ended with the exit code 0. |
-| `failed` | The `errorCode` of the run gives the cause. |
-| `cancelled` | A person cancelled the run, a new run replaced it, or the kill switch is on. A denied pull request and a deleted or replaced task or Tenant also cancel the run. |
-| `waiting_approval` | The command ended, and a person must approve the [pull request](agent-task-pull-requests.md). The sandbox is stopped. |
-| `expired` | No person approved the pull request before `approvalExpiry`. |
-
-| `errorCode` | Cause |
-|---|---|
-| `start_failed` | The sandbox did not start in 10 minutes, or [no worker was free](agent-task-install.md#size-the-workers) in that time, or a new try cannot repair the error. Examples are an image that the worker cannot pull, a sandbox that crashes, and a task larger than each worker. The message gives the error. |
-| `exit_nonzero` | The command ended with another exit code. `exitCode` holds it. |
-| `deadline` | The run reached `spec.limits.timeout`. The time counts from the start check, so it includes the wait for a worker. |
-| `bundle_refused` | Varroa refused the commits of the run. The message starts with the code. See [the rules](agent-task-pull-requests.md#the-rules-for-a-bundle). |
-| `forge_failed` | The forge, its credential, or the size of the repository stopped the pull request. |
-| `finish_failed` | A fault of Varroa stopped the pull request. |
-| `sandbox_lost` | The sandbox sends no reports. |
-| `lease_lost` | An administrator turned off agent tasks during the run. |
-
-The sandbox reports to Varroa during the run. After 90 seconds without a report,
-Varroa examines the sandbox. A sandbox that is gone or crashed ends the run. After
-5 minutes without a report, the run ends in each case.
-
-The [kill switch](assistant.md#budgets-and-the-kill-switch) cancels each running
-run in some seconds. A disabled task keeps its running run.
-
-The run list shows the [usage file](agent-task-images.md#what-varroa-reads) of the
-image. No budget uses its values.
+The states and the error codes of a run are in
+[the runs of an agent task](agent-task-runs.md#how-a-run-ends).
 
 ## What a run can call
 

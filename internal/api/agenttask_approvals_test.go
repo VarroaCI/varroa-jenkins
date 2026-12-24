@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -75,7 +76,10 @@ func newTaskApproval(t *testing.T) *taskApprovalFixture {
 	}
 	f.run = uuid.MustParse(addTaskRun(t, inner, agent.KindAgentTask, reviewPrincipal, time.Now(), func(s *agent.Session) { s.Context = values }))
 	f.bucket.objects[f.run.String()] = []byte("bundle")
-	args, err := json.Marshal(approval.Arguments{Title: "Fix", Body: "why", SHA256: "bundle-sha", Head: "head-sha"})
+	args, err := json.Marshal(approval.Arguments{
+		Repo: "https://git.example.org/acme/app", Base: "release", Branch: "varroa/review/abc123",
+		Title: "Fix", Body: "why", SHA256: "bundle-sha", Head: "head-sha",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,6 +144,14 @@ func TestApproveTaskPullRequest(t *testing.T) {
 	if row.State != agent.StateCompleted || row.TaskReport().PullRequestURL != taskPullURL || f.hasBundle() {
 		t.Errorf("run = %s, %q, bundle %t", row.State, row.TaskReport().PullRequestURL, f.hasBundle())
 	}
+	if row.PullRequest == nil || *row.PullRequest != 1 {
+		t.Fatalf("pull request column = %v, want 1", row.PullRequest)
+	}
+	rec := taskPullRequestRecord(t, row)
+	if rec.Number != 1 || rec.URL != taskPullURL || rec.Base != "release" || rec.Branch != "varroa/review/abc123" ||
+		rec.Head != "head-sha" || rec.Repository != "https://git.example.org/acme/app" || rec.OpenedBy != f.run.String() {
+		t.Errorf("record = %+v", rec)
+	}
 	if got := f.types(); got != "approval_requested approval_resolved tool_result done" {
 		t.Errorf("events = %s", got)
 	}
@@ -155,12 +167,71 @@ func TestApproveTaskPullRequest(t *testing.T) {
 	if len(f.calls.calls) != 0 {
 		t.Errorf("the tool host got %q", f.calls.calls)
 	}
-	rec := f.do(t, f.reader, http.MethodGet, "/pipelines/team-a/tasks/review/runs", nil)
-	if !strings.Contains(rec.Body.String(), `"pullRequestUrl":"`+taskPullURL+`"`) {
-		t.Errorf("runs = %s, want the address", rec.Body)
+	list := f.do(t, f.reader, http.MethodGet, "/pipelines/team-a/tasks/review/runs", nil)
+	if !strings.Contains(list.Body.String(), `"pullRequestUrl":"`+taskPullURL+`"`) {
+		t.Errorf("runs = %s, want the address", list.Body)
 	}
 	if code, _ := f.decide(f.writer, "approve"); code != http.StatusConflict || len(f.relay.pulls) != 1 {
 		t.Errorf("a second approve = %d with %d requests, want 409 and 1", code, len(f.relay.pulls))
+	}
+}
+
+// taskPullRequestRecord reads the record of the pull request of a run from its context.
+func taskPullRequestRecord(t *testing.T, row agent.Session) agent.PullRequest {
+	t.Helper()
+	raw, err := json.Marshal(row.Context[agent.CtxPullRequest])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec agent.PullRequest
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		t.Fatalf("record = %s: %v", raw, err)
+	}
+	return rec
+}
+
+// failFirstResolve fails the first resolution of an approval, after the record is written.
+type failFirstResolve struct {
+	store.Store
+	failed bool
+}
+
+func (s *failFirstResolve) ResolveApproval(ctx context.Context, id uuid.UUID, r store.Resolution) (store.ResolveResult, error) {
+	if !s.failed {
+		s.failed = true
+		return store.ResolveResult{}, errors.New("store down")
+	}
+	return s.Store.ResolveApproval(ctx, id, r)
+}
+
+// TestApproveFirstRunAfterRecord fails the resolution after the record of the pull
+// request is written. The second approve then ends the run as completed. Both pushes
+// send the same arguments, and the forge answers each with the same number.
+func TestApproveFirstRunAfterRecord(t *testing.T) {
+	f := newTaskApproval(t)
+	wrapped := &failFirstResolve{Store: f.deps.Assistant.Store}
+	f.deps.Assistant.Store = wrapped
+	f.router = NewRouter(f.deps)
+
+	if code, body := f.decide(f.writer, "approve"); code < 500 {
+		t.Fatalf("the first approve = %d %v, want a server error", code, body)
+	}
+	if row := f.row(); row.State == agent.StateCompleted || row.PullRequest == nil || *row.PullRequest != 1 {
+		t.Fatalf("after the failed resolution: state %s, column %v; want the run open with the record", row.State, row.PullRequest)
+	}
+
+	code, body := f.decide(f.writer, "approve")
+	if code != http.StatusOK {
+		t.Fatalf("the second approve = %d %v", code, body)
+	}
+	if row := f.row(); row.State != agent.StateCompleted || row.TaskReport().PullRequestURL != taskPullURL {
+		t.Errorf("run = %s, %q; want completed with the address", row.State, row.TaskReport().PullRequestURL)
+	}
+	if len(f.relay.pulls) != 2 {
+		t.Fatalf("pushes = %d, want 2", len(f.relay.pulls))
+	}
+	if !reflect.DeepEqual(f.relay.pulls[0], f.relay.pulls[1]) {
+		t.Errorf("the second push differs from the first: %+v and %+v", f.relay.pulls[0], f.relay.pulls[1])
 	}
 }
 

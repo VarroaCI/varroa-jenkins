@@ -247,10 +247,14 @@ const (
 	AssistantSessionSkipReasonBudgetDay           AssistantSessionSkipReason = "budget_day"
 	AssistantSessionSkipReasonConcurrency         AssistantSessionSkipReason = "concurrency"
 	AssistantSessionSkipReasonDataSharingNone     AssistantSessionSkipReason = "data_sharing_none"
+	AssistantSessionSkipReasonFollowUpLimit       AssistantSessionSkipReason = "follow_up_limit"
 	AssistantSessionSkipReasonFork                AssistantSessionSkipReason = "fork"
 	AssistantSessionSkipReasonKillSwitch          AssistantSessionSkipReason = "kill_switch"
+	AssistantSessionSkipReasonNotOwnPullRequest   AssistantSessionSkipReason = "not_own_pull_request"
 	AssistantSessionSkipReasonNotPermitted        AssistantSessionSkipReason = "not_permitted"
 	AssistantSessionSkipReasonProviderUnavailable AssistantSessionSkipReason = "provider_unavailable"
+	AssistantSessionSkipReasonPullRequestBusy     AssistantSessionSkipReason = "pull_request_busy"
+	AssistantSessionSkipReasonPullRequestClosed   AssistantSessionSkipReason = "pull_request_closed"
 	AssistantSessionSkipReasonRunsDay             AssistantSessionSkipReason = "runs_day"
 	AssistantSessionSkipReasonSandboxUnavailable  AssistantSessionSkipReason = "sandbox_unavailable"
 )
@@ -264,13 +268,21 @@ func (e AssistantSessionSkipReason) Valid() bool {
 		return true
 	case AssistantSessionSkipReasonDataSharingNone:
 		return true
+	case AssistantSessionSkipReasonFollowUpLimit:
+		return true
 	case AssistantSessionSkipReasonFork:
 		return true
 	case AssistantSessionSkipReasonKillSwitch:
 		return true
+	case AssistantSessionSkipReasonNotOwnPullRequest:
+		return true
 	case AssistantSessionSkipReasonNotPermitted:
 		return true
 	case AssistantSessionSkipReasonProviderUnavailable:
+		return true
+	case AssistantSessionSkipReasonPullRequestBusy:
+		return true
+	case AssistantSessionSkipReasonPullRequestClosed:
 		return true
 	case AssistantSessionSkipReasonRunsDay:
 		return true
@@ -3031,10 +3043,14 @@ const (
 	ComponentsSchemasTenantAgentSessionSkipReasonBudgetDay           ComponentsSchemasTenantAgentSessionSkipReason = "budget_day"
 	ComponentsSchemasTenantAgentSessionSkipReasonConcurrency         ComponentsSchemasTenantAgentSessionSkipReason = "concurrency"
 	ComponentsSchemasTenantAgentSessionSkipReasonDataSharingNone     ComponentsSchemasTenantAgentSessionSkipReason = "data_sharing_none"
+	ComponentsSchemasTenantAgentSessionSkipReasonFollowUpLimit       ComponentsSchemasTenantAgentSessionSkipReason = "follow_up_limit"
 	ComponentsSchemasTenantAgentSessionSkipReasonFork                ComponentsSchemasTenantAgentSessionSkipReason = "fork"
 	ComponentsSchemasTenantAgentSessionSkipReasonKillSwitch          ComponentsSchemasTenantAgentSessionSkipReason = "kill_switch"
+	ComponentsSchemasTenantAgentSessionSkipReasonNotOwnPullRequest   ComponentsSchemasTenantAgentSessionSkipReason = "not_own_pull_request"
 	ComponentsSchemasTenantAgentSessionSkipReasonNotPermitted        ComponentsSchemasTenantAgentSessionSkipReason = "not_permitted"
 	ComponentsSchemasTenantAgentSessionSkipReasonProviderUnavailable ComponentsSchemasTenantAgentSessionSkipReason = "provider_unavailable"
+	ComponentsSchemasTenantAgentSessionSkipReasonPullRequestBusy     ComponentsSchemasTenantAgentSessionSkipReason = "pull_request_busy"
+	ComponentsSchemasTenantAgentSessionSkipReasonPullRequestClosed   ComponentsSchemasTenantAgentSessionSkipReason = "pull_request_closed"
 	ComponentsSchemasTenantAgentSessionSkipReasonRunsDay             ComponentsSchemasTenantAgentSessionSkipReason = "runs_day"
 	ComponentsSchemasTenantAgentSessionSkipReasonSandboxUnavailable  ComponentsSchemasTenantAgentSessionSkipReason = "sandbox_unavailable"
 )
@@ -3048,13 +3064,21 @@ func (e ComponentsSchemasTenantAgentSessionSkipReason) Valid() bool {
 		return true
 	case ComponentsSchemasTenantAgentSessionSkipReasonDataSharingNone:
 		return true
+	case ComponentsSchemasTenantAgentSessionSkipReasonFollowUpLimit:
+		return true
 	case ComponentsSchemasTenantAgentSessionSkipReasonFork:
 		return true
 	case ComponentsSchemasTenantAgentSessionSkipReasonKillSwitch:
 		return true
+	case ComponentsSchemasTenantAgentSessionSkipReasonNotOwnPullRequest:
+		return true
 	case ComponentsSchemasTenantAgentSessionSkipReasonNotPermitted:
 		return true
 	case ComponentsSchemasTenantAgentSessionSkipReasonProviderUnavailable:
+		return true
+	case ComponentsSchemasTenantAgentSessionSkipReasonPullRequestBusy:
+		return true
+	case ComponentsSchemasTenantAgentSessionSkipReasonPullRequestClosed:
 		return true
 	case ComponentsSchemasTenantAgentSessionSkipReasonRunsDay:
 		return true
@@ -3896,7 +3920,7 @@ type AssistantSession struct {
 	PromptTokens int64                     `json:"promptTokens"`
 	Provider     *string                   `json:"provider,omitempty"`
 
-	// SkipReason The last five values are only on a run of an agent task.
+	// SkipReason The values from sandbox_unavailable on are only on a run of an agent task.
 	SkipReason *AssistantSessionSkipReason `json:"skipReason"`
 	StartedAt  time.Time                   `json:"startedAt"`
 	State      AssistantSessionState       `json:"state"`
@@ -3914,7 +3938,7 @@ type AssistantSessionKeySource string
 // AssistantSessionKind defines model for AssistantSession.Kind.
 type AssistantSessionKind string
 
-// AssistantSessionSkipReason The last five values are only on a run of an agent task.
+// AssistantSessionSkipReason The values from sandbox_unavailable on are only on a run of an agent task.
 type AssistantSessionSkipReason string
 
 // AssistantSessionState defines model for AssistantSession.State.
@@ -6591,6 +6615,9 @@ type ComponentsSchemasAgentTaskRun struct {
 	ExitCode *int   `json:"exitCode"`
 	Id       string `json:"id"`
 
+	// PullRequestNumber The number of the pull request of the run. Absent without one.
+	PullRequestNumber *int `json:"pullRequestNumber,omitempty"`
+
 	// PullRequestUrl The address of the draft pull request that the run opened. Absent without one.
 	PullRequestUrl *string `json:"pullRequestUrl,omitempty"`
 
@@ -6653,6 +6680,9 @@ type ComponentsSchemasAgentTaskRunDetail struct {
 
 	// Inputs The inputs of the run. Absent without inputs.
 	Inputs *map[string]any `json:"inputs,omitempty"`
+
+	// PullRequestNumber The number of the pull request of the run. Absent without one.
+	PullRequestNumber *int `json:"pullRequestNumber,omitempty"`
 
 	// PullRequestUrl The address of the draft pull request that the run opened. Absent without one.
 	PullRequestUrl *string `json:"pullRequestUrl,omitempty"`
@@ -9226,7 +9256,7 @@ type ComponentsSchemasTenantAgentSession struct {
 	PromptTokens     int64                                        `json:"promptTokens"`
 	Provider         *string                                      `json:"provider,omitempty"`
 
-	// SkipReason The last five values are only on a run of an agent task.
+	// SkipReason The values from sandbox_unavailable on are only on a run of an agent task.
 	SkipReason *ComponentsSchemasTenantAgentSessionSkipReason `json:"skipReason"`
 	StartedAt  time.Time                                      `json:"startedAt"`
 	State      ComponentsSchemasTenantAgentSessionState       `json:"state"`
@@ -9244,7 +9274,7 @@ type ComponentsSchemasTenantAgentSessionKeySource string
 // ComponentsSchemasTenantAgentSessionKind defines model for ComponentsSchemasTenantAgentSession.Kind.
 type ComponentsSchemasTenantAgentSessionKind string
 
-// ComponentsSchemasTenantAgentSessionSkipReason The last five values are only on a run of an agent task.
+// ComponentsSchemasTenantAgentSessionSkipReason The values from sandbox_unavailable on are only on a run of an agent task.
 type ComponentsSchemasTenantAgentSessionSkipReason string
 
 // ComponentsSchemasTenantAgentSessionState defines model for ComponentsSchemasTenantAgentSession.State.
@@ -10351,6 +10381,9 @@ type ListAgentTaskRunsParams struct {
 	Namespace *ComponentsParametersAgentTaskNamespace `form:"namespace,omitempty" json:"namespace,omitempty"`
 	Cursor    *string                                 `form:"cursor,omitempty" json:"cursor,omitempty"`
 	Limit     *int                                    `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// PullRequest Keeps only the runs of one pull request, by its number. Answers 400 when the value is not a number of 1 or more.
+	PullRequest *int `form:"pullRequest,omitempty" json:"pullRequest,omitempty"`
 }
 
 // GetAgentTaskRunParams defines parameters for GetAgentTaskRun.
@@ -12967,7 +13000,7 @@ type ClientInterface interface {
 
 	// ListAgentTaskRuns Lists the runs of an agent task, newest first.
 	//
-	// Pages the runs of one task. A skipped start is a run with a skipReason. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.
+	// Pages the runs of one task. A skipped start is a run with a skipReason. The query pullRequest keeps the runs of one pull request. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.
 	//
 	// Corresponds with GET /api/v1/pipelines/{tenant}/tasks/{task}/runs (the `ListAgentTaskRuns` operationId).
 	ListAgentTaskRuns(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *ListAgentTaskRunsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -17495,7 +17528,7 @@ func (c *Client) RunAgentTask(ctx context.Context, tenant ComponentsParametersTe
 
 // ListAgentTaskRuns Lists the runs of an agent task, newest first.
 //
-// Pages the runs of one task. A skipped start is a run with a skipReason. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.
+// Pages the runs of one task. A skipped start is a run with a skipReason. The query pullRequest keeps the runs of one pull request. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.
 //
 // Corresponds with GET /api/v1/pipelines/{tenant}/tasks/{task}/runs (the `ListAgentTaskRuns` operationId).
 func (c *Client) ListAgentTaskRuns(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *ListAgentTaskRunsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -27560,6 +27593,18 @@ func NewListAgentTaskRunsRequest(server string, tenant ComponentsParametersTenan
 
 		}
 
+		if params.PullRequest != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "pullRequest", *params.PullRequest, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
 		if encoded := queryValues.Encode(); encoded != "" {
 			rawQueryFragments = append(rawQueryFragments, encoded)
 		}
@@ -32323,7 +32368,7 @@ type ClientWithResponsesInterface interface {
 
 	// ListAgentTaskRunsWithResponse Lists the runs of an agent task, newest first.
 	//
-	// Pages the runs of one task. A skipped start is a run with a skipReason. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.
+	// Pages the runs of one task. A skipped start is a run with a skipReason. The query pullRequest keeps the runs of one pull request. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -53087,7 +53132,7 @@ func (c *ClientWithResponses) RunAgentTaskWithResponse(ctx context.Context, tena
 
 // ListAgentTaskRunsWithResponse Lists the runs of an agent task, newest first.
 //
-// Pages the runs of one task. A skipped start is a run with a skipReason. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.
+// Pages the runs of one task. A skipped start is a run with a skipReason. The query pullRequest keeps the runs of one pull request. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.
 //
 // Returns a wrapper object for the known response body format(s).
 //

@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -898,5 +899,69 @@ func TestCleanMessage(t *testing.T) {
 	}
 	if got := cleanMessage("a\xffb"); got != "a\uFFFDb" {
 		t.Errorf("message = %q", got)
+	}
+}
+
+// TestSupervisorLeavesUnknownRow gives a running row with a part that this version does
+// not know. Ten ticks start no sandbox and take no lease, and they write one warning. After
+// the deadline, one tick ends the row. A row without the part takes its lease in the same tick.
+func TestSupervisorLeavesUnknownRow(t *testing.T) {
+	f := newFixture(t)
+	var logs bytes.Buffer
+	f.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+
+	values, err := testSnapshot().Context()
+	f.must(err)
+	values["future"] = "value"
+	unknown, _, err := f.st.CreateSession(context.Background(), agent.Session{
+		Kind: agent.KindAgentTask, Principal: "agent:ns-a/tenant-a/tasks/review", Tenant: "tenant-a", Cluster: "core", Trigger: "manual",
+		KeySource: agent.KeySourceTenant, DataSharing: agent.DataMetadata, State: agent.StateRunning, Context: values,
+	}, nil)
+	f.must(err)
+	row := func() agent.Session {
+		t.Helper()
+		sess, err := f.st.GetSession(context.Background(), unknown.ID)
+		f.must(err)
+		return sess
+	}
+	startsOf := func() int {
+		n := 0
+		for _, req := range f.relay.starts {
+			if req.RunID == unknown.ID.String() {
+				n++
+			}
+		}
+		return n
+	}
+
+	for range 10 {
+		f.tick()
+		f.advance(time.Second)
+	}
+	if sess := row(); sess.State != agent.StateRunning || sess.LeaseOwner != "" {
+		t.Fatalf("unknown row: state %s, lease %q; want running with no lease", sess.State, sess.LeaseOwner)
+	}
+	if n := startsOf(); n != 0 {
+		t.Fatalf("sandbox starts of the unknown row = %d, want none", n)
+	}
+	if n := strings.Count(logs.String(), "leave the run to a newer version"); n != 1 {
+		t.Fatalf("warnings = %d, want one: %q", n, logs.String())
+	}
+
+	// The known row of the fixture takes its lease in the same tick, so a run of this
+	// version still gets one.
+	if sess := f.row(); sess.LeaseOwner != "pod-a" {
+		t.Fatalf("known row lease = %q, want pod-a", sess.LeaseOwner)
+	}
+
+	f.advance(31 * time.Minute)
+	f.tick()
+	if sess := row(); sess.State != agent.StateFailed {
+		t.Fatalf("unknown row after the deadline: state %s, want failed", sess.State)
+	}
+	codes, err := f.st.ErrorCodes(context.Background(), []uuid.UUID{unknown.ID})
+	f.must(err)
+	if codes[unknown.ID] != agent.CodeDeadline {
+		t.Fatalf("unknown row error = %q, want %q", codes[unknown.ID], agent.CodeDeadline)
 	}
 }

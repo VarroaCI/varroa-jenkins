@@ -217,6 +217,9 @@ func (m *Memory) ListSessions(_ context.Context, q SessionQuery) (SessionPage, e
 		if q.State != "" && s.State != q.State {
 			continue
 		}
+		if q.PullRequest != nil && (s.PullRequest == nil || *s.PullRequest != *q.PullRequest) {
+			continue
+		}
 		if !q.Since.IsZero() && s.StartedAt.Before(q.Since) {
 			continue
 		}

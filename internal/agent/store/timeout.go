@@ -387,3 +387,10 @@ func (t *timeoutStore) ClearClaim(ctx context.Context, id uuid.UUID, at time.Tim
 	defer cancel()
 	return classify(ctx, t.inner.ClearClaim(ctx, id, at))
 }
+
+// SetPullRequest bounds the inner call with the per-call deadline.
+func (t *timeoutStore) SetPullRequest(ctx context.Context, id uuid.UUID, rec agent.PullRequest) error {
+	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)
+	defer cancel()
+	return classify(ctx, t.inner.SetPullRequest(ctx, id, rec))
+}
