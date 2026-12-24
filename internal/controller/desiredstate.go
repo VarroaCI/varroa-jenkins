@@ -328,6 +328,7 @@ func (r *Reconciler) buildStatefulSetSpec(cr *v1alpha1.Controller, class *v1alph
 		Probes:                    probes,
 		ResourceOverlay:           cr.Spec.ResourceOverlay,
 		ResourcesSource:           resourcesSource,
+		PodSettings:               podSettingsStamp(&cr.Spec),
 		ClaimGate:                 r.claimGate,
 		ClaimTimeoutMS:            r.claimTimeoutMS,
 		ArtifactSecretName:        in.ArtifactSecretName,

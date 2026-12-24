@@ -631,8 +631,28 @@ func TestBrood7_CompletionPredicates(t *testing.T) {
 		}
 	})
 
+	t.Run("reprovision-left-between-polls", func(t *testing.T) {
+		// The provisioning pass changed no pod, so it ended before the first
+		// poll. Its start in the dispatch second proves the departure.
+		disp := metav1.NewTime(frozenNow.Add(-5 * time.Second))
+		ctrl := testCtrl2("a", "ns", v1alpha1.ControllerPhaseConnected)
+		ctrl.Status.ProvisioningStartedAt = &disp
+		op := testBroodOp("rlb", "ns", v1alpha1.BroodOperationSpec{Action: v1alpha1.BroodAction{Verb: v1alpha1.BroodVerbReprovision}}, v1alpha1.BroodOperationPhaseRunning)
+		op.Status.Targets = []v1alpha1.BroodTargetStatus{
+			{Namespace: "ns", Name: "a", State: v1alpha1.BroodTargetStateDispatched, DispatchedAt: &disp},
+		}
+		rec, _, cl := newBORec(t, op, ctrl)
+		rec.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Name: "rlb", Namespace: "ns"}})
+		var got v1alpha1.BroodOperation
+		cl.Get(ctx, types.NamespacedName{Name: "rlb", Namespace: "ns"}, &got)
+		if got.Status.Targets[0].State != v1alpha1.BroodTargetStateSucceeded {
+			t.Errorf("expected Succeeded, got %s %q", got.Status.Targets[0].State, got.Status.Targets[0].Reason)
+		}
+	})
+
 	t.Run("reprovision-never-left", func(t *testing.T) {
 		ctrl := testCtrl2("a", "ns", v1alpha1.ControllerPhaseConnected)
+		ctrl.Status.ProvisioningStartedAt = &metav1.Time{Time: frozenNow.Add(-time.Hour)}
 		op := testBroodOp("rnl", "ns", v1alpha1.BroodOperationSpec{Action: v1alpha1.BroodAction{Verb: v1alpha1.BroodVerbReprovision}}, v1alpha1.BroodOperationPhaseRunning)
 		op.Status.Targets = []v1alpha1.BroodTargetStatus{
 			{Namespace: "ns", Name: "a", State: v1alpha1.BroodTargetStateDispatched, DispatchedAt: &metav1.Time{Time: frozenNow.Add(-5 * time.Minute)}},

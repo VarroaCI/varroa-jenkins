@@ -29,12 +29,12 @@ An MCP client is not an assistant session.
 | `Pending` | Reconciliation has not started. |
 | `Provisioning` | The operator builds the pod and its objects. |
 | `Running` | The pod runs. The mite sidecar is not connected. |
-| `Connected` | The mite holds its command stream. This is the healthy state. |
-| `Stopped` | The power state is off. The pod is gone on purpose. |
+| `Connected` | The mite holds its command stream. Healthy. |
+| `Stopped` | Power is off. The pod is gone on purpose. |
 | `Hibernated` | The controller sleeps. The pod is gone on purpose. |
 | `Failed` | Provisioning or operation failed. |
 
-The dashboard pill shows the phase and at most one attention label. The first match in this order wins:
+The dashboard pill shows the phase and at most one label. The first match wins:
 
 | Pill label | Source in `get_controller` |
 |---|---|
@@ -47,9 +47,9 @@ The dashboard pill shows the phase and at most one attention label. The first ma
 
 A `Stopped` or `Hibernated` controller shows no label.
 
-`ReconcileBlocked` carries a reason that names the blocked step. Examples are `BundleUnreadable`, `StatefulSetCreateFailed`, `MiteConnectTimeout`, `DesiredStatePushFailed`, `CellSecretsFailed`, and `PluginConflict`. Read the condition message. It names the object and the error.
+`ReconcileBlocked` carries a reason that names the blocked step. Examples are `BundleUnreadable`, `StatefulSetCreateFailed`, `MiteConnectTimeout`, `DesiredStatePushFailed`, `CellSecretsFailed`, and `PluginConflict`. The condition message names the object and the error.
 
-Other conditions that explain a held change: `ApplyDeferred`, `RestartDeferred`, `RolloutBlocked`, `RolloutPaused`, `PluginRollPending`, `VersionRollPending`, `UpgradePending`, `WaitingForUpdateCenter`, `UpdateCenterFallback`, `PluginPinConflict`, `MiteStreamDegraded`, and `CellReady`.
+Other conditions that explain a held change: `ApplyDeferred`, `RestartDeferred`, `RolloutBlocked`, `RolloutPaused`, `PluginRollPending`, `VersionRollPending`, `UpgradePending`, `WaitingForUpdateCenter`, `UpdateCenterFallback`, `PluginPinConflict`, `MiteStreamDegraded`, `PodChangePending`, and `CellReady`.
 
 ## Tenant and run state
 

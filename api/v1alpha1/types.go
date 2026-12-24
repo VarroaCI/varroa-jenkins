@@ -1408,6 +1408,17 @@ const (
 	ConditionPoolMail ControllerConditionType = "PoolMail"
 	// ConditionPoolGiteaServers reports whether the cell's pool Gitea servers are rendered.
 	ConditionPoolGiteaServers ControllerConditionType = "PoolGiteaServers"
+	// ConditionPodChangePending reports that spec.podOverrides, spec.probes, or
+	// spec.resourceOverlay.statefulSet holds a change that the pod does not have.
+	ConditionPodChangePending ControllerConditionType = "PodChangePending"
+)
+
+// PodChangePending reasons.
+const (
+	// ReasonPodSettingsChanged is set while a pod change waits for a roll.
+	ReasonPodSettingsChanged = "PodSettingsChanged"
+	// ReasonPodSettingsApplied is set when the StatefulSet has the pod change.
+	ReasonPodSettingsApplied = "PodSettingsApplied"
 )
 
 // ServiceUpdateRefused and IngressUpdateRefused reasons.

@@ -48,9 +48,9 @@ varroactl reprovision controller <namespace>/<name>
 
 | Action | Use |
 |---|---|
-| Restart | Recreate the Jenkins pod. |
+| Restart | Recreate the Jenkins pod from the current StatefulSet. A [waiting pod change](../config/pod-customization.md#apply-a-change-to-a-connected-controller) keeps waiting. |
 | Reconcile | Check desired state now. |
-| Reprovision | Rebuild operator-managed resources and roll Jenkins. |
+| Reprovision | Write the operator-managed resources again from the spec. Jenkins restarts when its pod changes. |
 
 Reconcile and reprovision answer `202` when the operator of the cluster records the request. The work continues after the answer. The API answers `404` when the controller does not exist. It answers `500` with the error text when the operator cannot record the request. A refused request publishes no activity event. When no operator receives the request, the API answers `503` with the code `operator_unavailable`, and nothing changes. See [API reference](../api-reference.md#requests-that-an-operator-serves).
 

@@ -105,6 +105,21 @@ controller continues to run. The condition `ServiceUpdateRefused` or
 `IngressUpdateRefused` shows the text of the API server. Correct the overlay, or
 delete the object to apply an immutable field. The operator creates it again.
 
+## Apply a change to a connected controller
+
+An edit of `podOverrides`, `probes`, or `resourceOverlay.statefulSet` does not
+restart a `Connected` controller. The change waits, and the condition
+`PodChangePending` is `True`. Its message names the changed fields.
+
+To apply the change now, [reprovision the controller](../operations/lifecycle.md#restart-reconcile-or-reprovision).
+The next pod roll or wake also applies it. A restart does not apply it.
+
+These cases differ:
+
+- An overlay that changes a container image or container resources starts a roll.
+- A cell without tenants and builds rolls at once.
+- After an operator upgrade, the condition covers a controller only after its next provisioning.
+
 ## Preview and troubleshoot
 
 Preview an overlay before you save it, in the Spec Editor or with
@@ -133,6 +148,7 @@ node port, show only after the write.
 | Symptom | Check |
 |---|---|
 | Override does not persist | `status.overlayWarnings` and typed alternatives |
+| Override does not reach the pod | The condition `PodChangePending` |
 | Pod is unschedulable | Pod events and effective scheduling fields |
 | Overlay is rejected | YAML syntax and immutable fields |
 | Service or Ingress overlay has no effect | The conditions `ServiceUpdateRefused` and `IngressUpdateRefused` |

@@ -975,6 +975,9 @@ type StatefulSetSpec struct {
 	// drift comparator can distinguish "spec block removed → roll" from
 	// "never user-set → skip".
 	ResourcesSource map[string]string `json:"resourcesSource,omitempty"`
+	// PodSettings is the podSettingsStamp value of the Controller spec.
+	// renderStatefulSet writes it as the varroa.dev/pod-settings annotation.
+	PodSettings map[string]string `json:"podSettings,omitempty"`
 
 	// Cell is true when the Controller runs as a cell: a disposable
 	// Jenkins JVM with no durable state. buildStatefulSet omits
@@ -2130,7 +2133,8 @@ func (r *Reconciler) WakeControllerAction(ctx context.Context, namespace, name s
 }
 
 // Reprovision forces the next reconcile of the controller to re-push the full
-// desired state to the mite, bypassing the convergence short-circuit. It always
+// desired state to the mite, bypassing the convergence short-circuit, and then
+// to run a provisioning pass, which writes the StatefulSet. It always
 // stamps the force-reprovision annotation (the annotation update IS the wake);
 // the owning replica's watch fires on it.
 func (r *Reconciler) Reprovision(cluster, namespace, name string) {
@@ -3055,6 +3059,9 @@ func (r *Reconciler) reconcileController(ctx context.Context, cr *v1alpha1.Contr
 		if !rolled && oldPhase == v1alpha1.ControllerPhaseConnected {
 			rolled = r.reconcileJenkinsUpstreamRoll(ctx, cr)
 		}
+		if !rolled && oldPhase == v1alpha1.ControllerPhaseConnected {
+			rolled = r.reconcilePodSettings(ctx, cr)
+		}
 		r.deleteWakeSlice(ctx, cr, logger)
 	}
 
@@ -3087,6 +3094,12 @@ func (r *Reconciler) reconcileController(ctx context.Context, cr *v1alpha1.Contr
 				return fmt.Errorf("build runner contribution: %w", contribErr)
 			}
 			err = r.handleConnected(ctx, cr, contrib)
+			// An explicit reprovision writes the StatefulSet again after the
+			// forced push. A pass that already left Connected keeps its phase.
+			if err == nil && cr.Annotations[annotationForceReprovision] != "" &&
+				cr.Status.Phase == v1alpha1.ControllerPhaseConnected {
+				r.enterProvisioning(ctx, cr, "re-provisioning on request")
+			}
 		case v1alpha1.ControllerPhaseStopped:
 			// Idle: StatefulSet is at 0 replicas. No action needed.
 			return nil
@@ -3928,6 +3941,7 @@ log.info('Varroa init: realm and RBAC are managed declaratively by JCasC')
 			r.markReconcileBlocked(ctx, cr, v1alpha1.ReasonReconcileBlockedStatefulSetCreateFailed, err.Error())
 			return fmt.Errorf("create statefulset: %w", err)
 		}
+		clearPodChangePending(cr)
 	}
 
 	// Create/update the Ingress. Shared with the post-provisioning reconcile path

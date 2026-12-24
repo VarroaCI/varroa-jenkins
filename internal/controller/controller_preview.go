@@ -417,6 +417,8 @@ func previewYAML(obj any) (string, error) {
 	for _, f := range []string{"managedFields", "resourceVersion", "uid", "generation", "creationTimestamp"} {
 		unstructured.RemoveNestedField(u.Object, "metadata", f)
 	}
+	// The pod-settings stamp repeats each pod change as an opaque hash.
+	unstructured.RemoveNestedField(u.Object, "metadata", "annotations", podSettingsAnnotation)
 	raw, err := yaml.Marshal(u.Object)
 	if err != nil {
 		return "", fmt.Errorf("marshal yaml: %w", err)

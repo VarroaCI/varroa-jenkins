@@ -661,8 +661,12 @@ func (r *BroodOperationReconciler) evaluateDispatchedTarget(
 		// dispatch (the "never-left" check), then return to Connected. The
 		// departure is recorded as a transient Reason marker on the
 		// Dispatched target so a still-Connected first poll never counts as
-		// success.
-		left := t.Reason == reprovisionLeftMarker
+		// success. A provisioning pass that changes no pod can start and end
+		// between two polls, so a provisioning start since the dispatch also
+		// proves the departure. Both times have a resolution of one second.
+		started := ctrl.Status.ProvisioningStartedAt
+		left := t.Reason == reprovisionLeftMarker ||
+			(started != nil && dispatchedAt != nil && !started.Time.Before(dispatchedAt.Time))
 		if !left && ctrl.Status.Phase != v1alpha1.ControllerPhaseConnected && ctrl.Status.Phase != v1alpha1.ControllerPhaseRunning {
 			t.Reason = reprovisionLeftMarker
 			left = true

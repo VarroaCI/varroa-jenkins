@@ -12079,7 +12079,7 @@ type ClientInterface interface {
 	// Corresponds with POST /api/v1/clusters/{cluster}/controllers/{ns}/{name}/reconcile (the `ReconcileController` operationId).
 	ReconcileController(ctx context.Context, cluster Cluster, ns Ns, name Name, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ReprovisionController Triggers a full desired-state re-push to the mite.
+	// ReprovisionController Pushes the desired state again and writes the StatefulSet from the spec. Jenkins restarts when its pod changes.
 	//
 	// Corresponds with POST /api/v1/clusters/{cluster}/controllers/{ns}/{name}/reprovision (the `ReprovisionController` operationId).
 	ReprovisionController(ctx context.Context, cluster Cluster, ns Ns, name Name, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -15418,7 +15418,7 @@ func (c *Client) ReconcileController(ctx context.Context, cluster Cluster, ns Ns
 	return c.Client.Do(req)
 }
 
-// ReprovisionController Triggers a full desired-state re-push to the mite.
+// ReprovisionController Pushes the desired state again and writes the StatefulSet from the spec. Jenkins restarts when its pod changes.
 //
 // Corresponds with POST /api/v1/clusters/{cluster}/controllers/{ns}/{name}/reprovision (the `ReprovisionController` operationId).
 func (c *Client) ReprovisionController(ctx context.Context, cluster Cluster, ns Ns, name Name, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -31243,7 +31243,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /api/v1/clusters/{cluster}/controllers/{ns}/{name}/reconcile (the `ReconcileController` operationId).
 	ReconcileControllerWithResponse(ctx context.Context, cluster Cluster, ns Ns, name Name, reqEditors ...RequestEditorFn) (*ReconcileControllerResponse, error)
 
-	// ReprovisionControllerWithResponse Triggers a full desired-state re-push to the mite.
+	// ReprovisionControllerWithResponse Pushes the desired state again and writes the StatefulSet from the spec. Jenkins restarts when its pod changes.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -51212,7 +51212,7 @@ func (c *ClientWithResponses) ReconcileControllerWithResponse(ctx context.Contex
 	return ParseReconcileControllerResponse(rsp)
 }
 
-// ReprovisionControllerWithResponse Triggers a full desired-state re-push to the mite.
+// ReprovisionControllerWithResponse Pushes the desired state again and writes the StatefulSet from the spec. Jenkins restarts when its pod changes.
 //
 // Returns a wrapper object for the known response body format(s).
 //
