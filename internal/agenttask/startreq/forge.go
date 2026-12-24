@@ -16,8 +16,8 @@ const (
 	EventPush                   = "push"
 )
 
-// maxComment is the largest part of a comment that a run gets.
-const maxComment = 4 << 10
+// maxPrompt is the largest part of a prompt that a run gets.
+const maxPrompt = 4 << 10
 
 // ForgeInputs is the inputs object of a run that a forge event starts. Each key
 // is always present. A comment event has no commit until the start check reads
@@ -33,13 +33,14 @@ type ForgeInputs struct {
 	BaseRef    string `json:"base_ref"`
 	Sender     string `json:"sender"`
 	Fork       bool   `json:"fork"`
-	Comment    string `json:"comment"`
-	Delivery   string `json:"delivery"`
+	// Prompt is the text below the command line of a comment.
+	Prompt   string `json:"prompt"`
+	Delivery string `json:"delivery"`
 }
 
-// Map returns the inputs of a start request. It cuts a comment at 4 KiB.
+// Map returns the inputs of a start request. It cuts the prompt at 4 KiB.
 func (f ForgeInputs) Map() (map[string]any, error) {
-	f.Comment = cutComment(f.Comment)
+	f.Prompt = cutPrompt(f.Prompt)
 	raw, err := json.Marshal(f)
 	if err != nil {
 		return nil, fmt.Errorf("encode the forge inputs: %w", err)
@@ -65,11 +66,11 @@ func ReadForgeInputs(inputs map[string]any) (ForgeInputs, error) {
 	return out, nil
 }
 
-func cutComment(s string) string {
-	if len(s) <= maxComment {
+func cutPrompt(s string) string {
+	if len(s) <= maxPrompt {
 		return s
 	}
-	n := maxComment
+	n := maxPrompt
 	for n > 0 && !utf8.RuneStart(s[n]) {
 		n--
 	}

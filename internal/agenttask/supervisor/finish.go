@@ -15,6 +15,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/agent"
 	"github.com/varroaci/varroa-jenkins/internal/agent/store"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/approval"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/followup"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/snapshot"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/taskbundle"
 	"github.com/varroaci/varroa-jenkins/internal/forge/forgeapi"
@@ -56,7 +57,7 @@ func (s *Supervisor) FinishPullRequest(ctx context.Context, sess agent.Session, 
 	run := sess.ID.String()
 	check, err := s.Forge.BundleCheck(ctx, s.Cluster, forgeapi.BundleCheckRequest{
 		Tenant: snap.Tenant, TenantUID: string(snap.TenantUID), Repo: snap.Workspace.Repository,
-		RunID: run, SHA256: bundle.SHA256, BaseCommit: snap.BaseCommit,
+		RunID: run, SHA256: bundle.SHA256, BaseCommit: snap.BaseCommit, Target: targetHead(snap),
 	})
 	if err != nil {
 		return false, fmt.Errorf("check the bundle: %w", err)
@@ -73,18 +74,31 @@ func (s *Supervisor) FinishPullRequest(ctx context.Context, sess agent.Session, 
 		s.end(ctx, sess, state, code, message)
 		return true, nil
 	}
-	title, body := pullText(result, snap.Task.Name, run)
 	args := approval.Arguments{
-		Repo: snap.Workspace.Repository, Base: approval.Base(snap), Branch: taskbundle.Branch(snap.Task.Name, run),
-		Title: title, Body: body, SHA256: bundle.SHA256, Head: check.Head,
-		Commits: check.Commits, Files: check.Files, Insertions: check.Insertions, Deletions: check.Deletions,
+		Repo: snap.Workspace.Repository, SHA256: bundle.SHA256, Head: check.Head,
+		Commits: check.Commits, Files: check.Files, Insertions: check.Insertions, Deletions: check.Deletions, Conflicts: check.Conflicts,
+	}
+	if snap.IsFollowUp() {
+		p := snap.PullRequest
+		args.Base, args.Branch, args.PullRequestNumber, args.PullRequestURL = p.Base, p.Branch, p.Number, p.URL
+	} else {
+		args.Base, args.Branch = approval.Base(snap), taskbundle.Branch(snap.Task.Name, run)
+		args.Title, args.Body = pullText(result, snap.Task.Name, run)
 	}
 	if slices.Contains(snap.Grants, v1alpha1.AgentTaskUnattendedPullRequest) {
 		if ended, err := s.push(ctx, sess, snap, args); err != nil || ended {
 			return ended, err
 		}
 	}
-	return s.askPerson(ctx, sess, args)
+	return s.askPerson(ctx, sess, approval.ToolOf(snap), args)
+}
+
+// targetHead is the only commit other than the start head that the bundle can merge.
+func targetHead(snap snapshot.Snapshot) string {
+	if !snap.IsFollowUp() {
+		return ""
+	}
+	return snap.PullRequest.TargetHead
 }
 
 // errForge marks a fault of the forge that a later try can heal.
@@ -180,11 +194,15 @@ func (s *Supervisor) push(ctx context.Context, sess agent.Session, snap snapshot
 		}
 		return false, replyError(reply.Code, reply.Error)
 	}
+	if code, text, final := followup.PushEnd(reply.Code); err == nil && final {
+		s.end(ctx, sess, agent.StateFailed, code, text)
+		return true, nil
+	}
 	if err == nil && !reply.OK {
 		err = replyError(reply.Code, reply.Error)
 	}
 	if err == nil {
-		if err := s.Store.SetPullRequest(ctx, sess.ID, approval.Opened(sess.ID, args, reply)); err != nil {
+		if err := s.Store.SetPullRequest(ctx, sess.ID, approval.Pushed(sess.ID, snap, args, reply)); err != nil {
 			return false, fmt.Errorf("record the pull request: %w", err)
 		}
 		s.end(ctx, sess, agent.StateCompleted, "", "")
@@ -201,7 +219,7 @@ func (s *Supervisor) push(ctx context.Context, sess agent.Session, snap snapshot
 }
 
 // askPerson stops the sandbox and parks the run on its approval.
-func (s *Supervisor) askPerson(ctx context.Context, sess agent.Session, args approval.Arguments) (handled bool, err error) {
+func (s *Supervisor) askPerson(ctx context.Context, sess agent.Session, tool string, args approval.Arguments) (handled bool, err error) {
 	if err := s.stopSandbox(ctx, sess); err != nil {
 		return false, fmt.Errorf("stop the sandbox: %w", err)
 	}
@@ -213,7 +231,7 @@ func (s *Supervisor) askPerson(ctx context.Context, sess agent.Session, args app
 		return false, err
 	}
 	a := agent.Approval{
-		ID: uuid.New(), CallID: "pull-request-" + uuid.NewString(), Tool: approval.Tool, TargetKind: agent.TargetNone,
+		ID: uuid.New(), CallID: "pull-request-" + uuid.NewString(), Tool: tool, TargetKind: agent.TargetNone,
 		Arguments: raw, RequestedAt: s.Now(), ExpiresAt: s.Now().Add(s.ApprovalExpiry()),
 	}
 	requested, err := agent.NewEvent(agent.EventApprovalRequested, agent.ApprovalRequestedPayload{

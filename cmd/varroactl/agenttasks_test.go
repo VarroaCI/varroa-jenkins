@@ -135,6 +135,15 @@ func TestAgentTasksRun(t *testing.T) {
 			t.Errorf("%v = %d, want 2", args, code)
 		}
 	}
+	// --pull-request sends the number. Zero exits 2 and sends no request.
+	status, body = http.StatusAccepted, ""
+	if code, out := taskCommand(t, "run", "acme", "review", "--pull-request", "58"); code != 0 || out != "req-1\n" || strings.TrimSpace(body) != `{"pullRequest":58}` {
+		t.Errorf("run with --pull-request = %d %q, body = %s", code, out, body)
+	}
+	body = ""
+	if code, _ := taskCommand(t, "run", "acme", "review", "--pull-request", "0"); code != 2 || body != "" {
+		t.Errorf("--pull-request 0 = %d with body %q, want 2 and no request", code, body)
+	}
 	status = http.StatusConflict
 	if code, _ := taskCommand(t, "run", "acme", "review"); code != 1 {
 		t.Errorf("a refused run = %d, want 1", code)

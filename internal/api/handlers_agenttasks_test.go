@@ -21,6 +21,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/agent/store"
 	taskaccept "github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/grant"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/snapshot"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 )
 
@@ -462,6 +463,37 @@ func TestAgentTaskGrantOfADeletedTenant(t *testing.T) {
 }
 
 // TestAgentTaskAnswersMatchTheContract checks the 200 bodies against the schemas.
+// TestFollowUpViews checks the view of the cause of a run. A first run has none. A
+// follow-up has its round, and its head when it pushed. A skipped run has no round and no head.
+func TestFollowUpViews(t *testing.T) {
+	cases := []struct {
+		name  string
+		snap  snapshot.Snapshot
+		round *int
+		head  string
+		want  bool
+	}{
+		{"a first run", snapshot.Snapshot{}, nil, "", false},
+		{"a follow-up that pushed", snapshot.Snapshot{Cause: agent.CauseRequest, PullRequest: &agent.PullRequest{Round: 0, StartHead: "head-1", Head: "head-2"}}, &[]int{0}[0], "head-2", true},
+		{"a follow-up that pushed nothing", snapshot.Snapshot{Cause: agent.CauseRequest, PullRequest: &agent.PullRequest{Round: 1, StartHead: "head-1", Head: "head-1"}}, &[]int{1}[0], "", true},
+		{"a skipped follow-up", snapshot.Snapshot{Cause: agent.CauseRequest}, nil, "", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := followUpView(c.snap)
+			if (got != nil) != c.want {
+				t.Fatalf("view = %+v, want present %t", got, c.want)
+			}
+			if got == nil {
+				return
+			}
+			if got.Cause != agent.CauseRequest || got.Head != c.head || (got.Round == nil) != (c.round == nil) || got.Round != nil && *got.Round != *c.round {
+				t.Errorf("view = cause %q, round %v, head %q; want round %v, head %q", got.Cause, got.Round, got.Head, c.round, c.head)
+			}
+		})
+	}
+}
+
 func TestAgentTaskAnswersMatchTheContract(t *testing.T) {
 	doc, err := (&openapi3.Loader{IsExternalRefsAllowed: false}).LoadFromData(openapi.SpecJSON)
 	if err != nil {
@@ -479,11 +511,27 @@ func TestAgentTaskAnswersMatchTheContract(t *testing.T) {
 		taskEvent(t, agent.EventOutput, agent.OutputPayload{Stream: "stdout", Text: "x\n"}),
 		taskEvent(t, agent.EventResult, agent.ResultPayload{Result: map[string]any{"a": 1}}),
 		taskEvent(t, agent.EventError, agent.ErrorPayload{Code: agent.CodeExitNonzero, Message: "m"}))
+	// One follow-up that pushed, one that pushed nothing, and one that was skipped.
+	pushed := addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, time.Now(), func(s *agent.Session) {
+		n := 58
+		s.PullRequest, s.State = &n, agent.StateCompleted
+		s.Context["cause"] = agent.CauseRequest
+		s.Context[agent.CtxPullRequest] = map[string]any{
+			"repository": "https://git.example.org/acme/app", "number": 58, "url": "https://git.example.org/acme/app/pulls/58",
+			"branch": "varroa/review/abc123", "base": "main", "opened_by": "run", "head": "head-2", "start_head": "head-1",
+			"target_head": "target-1", "round": 0,
+		}
+	})
+	addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, time.Now(), func(s *agent.Session) {
+		s.Context["cause"] = agent.CauseRequest
+		s.State, s.SkipReason = agent.StateSkipped, agent.SkipNotOwnPullRequest
+	})
 	for path, schema := range map[string]string{
 		"/pipelines/team-a/tasks":             "AgentTaskList",
 		"/pipelines/team-a/tasks/review":      "AgentTask",
 		"/pipelines/team-a/tasks/review/runs": "AgentTaskRunList",
 		reviewRuns + run:                      "AgentTaskRunDetail",
+		reviewRuns + pushed:                   "AgentTaskRunDetail",
 	} {
 		var body any
 		decodeBody(t, f.do(t, f.reader, http.MethodGet, path, nil), &body)

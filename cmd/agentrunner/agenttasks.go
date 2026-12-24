@@ -42,6 +42,8 @@ type agentTasks struct {
 	// platform starts the tasks of an activity row.
 	platform *triggers.TaskStarter
 	creator  *starts.Creator
+	// followUps reads the pull request of a start request.
+	followUps starts.FollowUps
 	// tokens answers the token requests of the operator on each replica.
 	tokens *tokenreply.Responder
 	// supervisor owns the runs of the tasks. It runs on each replica.
@@ -121,6 +123,7 @@ func startAgentTasks(ctx context.Context, dyn dynamic.Interface, pg *agentstore.
 		elected:    []func(context.Context){ticker.Run, fires.Run},
 		platform:   &triggers.TaskStarter{Cache: tasks, Creator: creator, Runs: tenants},
 		creator:    creator,
+		followUps:  starts.FollowUps{Cache: tasks, Records: pg, Forge: forgerelay.Relay{Conn: conn}, Cluster: cluster},
 		tokens:     &tokenreply.Responder{Sessions: pg, Cache: tasks, Key: key, Now: time.Now, Logger: logger},
 		supervisor: supervise,
 	}, nil

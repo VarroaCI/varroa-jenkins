@@ -182,7 +182,7 @@ Selector-based brood operations can include `--clusters <names>` or `--clusters 
 |---|---|
 | `agent-tasks list TENANT` | Lists the tasks. `ACCEPTED` shows `yes` or the reason of the refusal. |
 | `agent-tasks get TENANT TASK` | Shows one task. `-o yaml` shows the whole task. |
-| `agent-tasks run TENANT TASK` | Starts a run and prints the id of the start request. `--input key=value` is repeatable. `--wait` waits for the end of the run and then prints the run as `show` does. |
+| `agent-tasks run TENANT TASK` | Starts a run and prints the id of the start request. `--input key=value` is repeatable. `--pull-request N` names a pull request that the task opened, and the run adds commits to it after an approval. `--wait` waits for the end of the run and then prints the run as `show` does. |
 | `agent-tasks runs TENANT TASK` | Lists the newest runs. `--limit` takes 1 to 200. The default is 50. `REASON` shows `no_worker` while a run [waits for a worker](agents/agent-task-install.md#size-the-workers). |
 | `agent-tasks show TENANT TASK [RUN]` | Shows [one run](agents/agent-task-images.md#read-a-run) and the last lines of its transcript. Without `RUN`, it shows the newest run. `--lines` takes 1 to 500. The default is 100. `--from-line` starts at an earlier line. |
 | `agent-tasks probe TENANT TASK` | Starts a [probe run](agents/agent-task-images.md#probe-an-image), waits for its end, and prints each check. |

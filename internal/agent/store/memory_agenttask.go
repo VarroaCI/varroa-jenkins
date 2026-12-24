@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"slices"
@@ -335,6 +336,38 @@ func (m *Memory) CancelTaskRun(_ context.Context, id uuid.UUID, at time.Time) (T
 	}
 	m.cancelTaskLocked(s, at.UTC())
 	return TaskCancelled, nil
+}
+
+// PullRequestRow reads the row that holds the record of a pull request.
+func (m *Memory) PullRequestRow(_ context.Context, principal string, number int) (PullRequestRow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var newest *agent.Session
+	for _, s := range m.sessions {
+		if s.Principal != principal || s.PullRequest == nil || *s.PullRequest != number ||
+			s.State == agent.StateSkipped || s.Context[agent.CtxPullRequest] == nil {
+			continue
+		}
+		if newest == nil || sessionBefore(*newest, s.StartedAt, s.ID) {
+			newest = s
+		}
+	}
+	if newest == nil {
+		return PullRequestRow{}, ErrNotFound
+	}
+	raw, err := json.Marshal(newest.Context)
+	if err != nil {
+		return PullRequestRow{}, err
+	}
+	var held struct {
+		Task      struct{ UID string } `json:"task"`
+		TenantUID string               `json:"tenantUID"`
+		Record    agent.PullRequest    `json:"pull_request"`
+	}
+	if err := json.Unmarshal(raw, &held); err != nil {
+		return PullRequestRow{}, err
+	}
+	return PullRequestRow{ID: newest.ID, State: newest.State, TaskUID: held.Task.UID, TenantUID: held.TenantUID, Record: held.Record}, nil
 }
 
 // SetPullRequest writes the record of the pull request of a run in any state.

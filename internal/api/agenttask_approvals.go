@@ -10,6 +10,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/agent"
 	"github.com/varroaci/varroa-jenkins/internal/agent/store"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/approval"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/followup"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/snapshot"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	"github.com/varroaci/varroa-jenkins/internal/forge/forgeapi"
@@ -35,7 +36,7 @@ func (s *Server) approveTaskPullRequest(w http.ResponseWriter, r *http.Request, 
 	snap, err := snapshot.Read(sess)
 	var args approval.Arguments
 	if err == nil {
-		args, err = approval.Read(ap)
+		args, err = approval.Read(ap, snap)
 	}
 	if err != nil {
 		s.deps.Logger.Error("agent task approval", "error", err)
@@ -68,6 +69,16 @@ func (s *Server) approveTaskPullRequest(w http.ResponseWriter, r *http.Request, 
 	cancelPush()
 	ctx, cancel := context.WithTimeout(base, taskResolveTimeout)
 	defer cancel()
+	if end, text, final := followup.PushEnd(reply.Code); err == nil && final {
+		if _, err := s.refuseTaskPullRequest(ctx, claims, sess, ap, end, text); err != nil {
+			s.clearTaskClaim(ctx, ap.ID, now)
+			s.assistantStoreError(w, err)
+			return
+		}
+		s.deleteBundle(sess.ID)
+		writeAssistantError(s, w, http.StatusConflict, reply.Code, text)
+		return
+	}
 	if err != nil || !reply.OK {
 		s.clearTaskClaim(ctx, ap.ID, now)
 		status, code, text := http.StatusBadGateway, reply.Code, reply.Error
@@ -81,7 +92,7 @@ func (s *Server) approveTaskPullRequest(w http.ResponseWriter, r *http.Request, 
 		writeAssistantError(s, w, status, code, "the pull request is not open: "+text)
 		return
 	}
-	res, err := s.resolveTaskPullRequest(ctx, claims, sess, ap, approval.Opened(sess.ID, args, reply))
+	res, err := s.resolveTaskPullRequest(ctx, claims, sess, ap, approval.Pushed(sess.ID, snap, args, reply))
 	if err != nil {
 		s.clearTaskClaim(ctx, ap.ID, now)
 		s.assistantStoreError(w, err)
@@ -115,6 +126,24 @@ func (s *Server) resolveTaskPullRequest(ctx context.Context, claims *auth.Claims
 	}
 	return st.ResolveApproval(ctx, ap.ID, store.Resolution{
 		State: agent.ApprovalApproved, By: actor, Owner: sess.Principal, Claimed: true, End: agent.StateCompleted, Events: events,
+	})
+}
+
+// refuseTaskPullRequest ends a run whose push can never succeed. The approval ends as
+// approved, because a person approved it, and the run says why the commits are not on
+// the branch.
+func (s *Server) refuseTaskPullRequest(ctx context.Context, claims *auth.Claims, sess agent.Session, ap agent.Approval, code agent.ErrorCode, text string) (store.ResolveResult, error) {
+	failure, err := agent.NewEvent(agent.EventError, agent.ErrorPayload{Code: code, Message: text})
+	if err != nil {
+		return store.ResolveResult{}, err
+	}
+	actor := ActorFrom(claims)
+	events, err := approval.EndEvents(ap.ID, agent.ApprovalApproved, agent.StateFailed, actor, failure)
+	if err != nil {
+		return store.ResolveResult{}, err
+	}
+	return s.deps.Assistant.Store.ResolveApproval(ctx, ap.ID, store.Resolution{
+		State: agent.ApprovalApproved, By: actor, Owner: sess.Principal, Claimed: true, End: agent.StateFailed, Events: events,
 	})
 }
 

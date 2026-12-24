@@ -13,12 +13,49 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/snapshot"
 )
 
-func TestReadRefusesAnotherTool(t *testing.T) {
-	if _, err := Read(agent.Approval{Tool: "run_pipeline", Arguments: json.RawMessage(`{"head":"h","sha256":"s"}`)}); err == nil {
-		t.Error("the arguments of another tool were read")
+// followUpSnap is a snapshot of a follow-up of pull request 58.
+func followUpSnap() snapshot.Snapshot {
+	return snapshot.Snapshot{
+		Tenant: "tenant-a", Cause: agent.CauseRequest,
+		PullRequest: &agent.PullRequest{
+			Repository: "https://git.example.com/a/b", Number: 58, URL: "https://git.example.com/a/b/pulls/58",
+			Branch: "varroa/review/4d2a6c8e0f17", Base: "main", OpenedBy: "01980000-0000-7000-8000-4d2a6c8e0f17",
+			StartHead: "head-1", TargetHead: "target-1",
+		},
 	}
-	if _, err := Read(agent.Approval{Tool: Tool, Arguments: json.RawMessage(`{`)}); err == nil {
+}
+
+// TestReadRefusesAnotherTool checks that the tool of an approval must match the run.
+func TestReadRefusesAnotherTool(t *testing.T) {
+	cases := []struct {
+		name string
+		tool string
+		snap snapshot.Snapshot
+	}{
+		{"update_pull_request for a run with no cause", ToolUpdate, snapshot.Snapshot{}},
+		{"open_pull_request for a follow-up", Tool, followUpSnap()},
+		{"another tool", "run_pipeline", snapshot.Snapshot{}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if _, err := Read(agent.Approval{Tool: c.tool, Arguments: json.RawMessage(`{"head":"h","sha256":"s"}`)}, c.snap); err == nil {
+				t.Error("the arguments of the approval were read")
+			}
+		})
+	}
+	if _, err := Read(agent.Approval{Tool: Tool, Arguments: json.RawMessage(`{`)}, snapshot.Snapshot{}); err == nil {
 		t.Error("broken arguments were read")
+	}
+}
+
+// TestPushRequestOfAFollowUp checks that a follow-up names its pull request, and sends no
+// title and no body.
+func TestPushRequestOfAFollowUp(t *testing.T) {
+	snap := followUpSnap()
+	req := PushRequest(uuid.New(), snap, Arguments{Repo: "https://git.example.com/a/b", Base: "other", Title: "t", Body: "b", Head: "h2", SHA256: "s"})
+	if req.Number != 58 || req.URL != snap.PullRequest.URL || req.OpenedBy != snap.PullRequest.OpenedBy ||
+		req.Base != "main" || req.Target != "target-1" || req.Title != "" || req.Body != "" || req.Bundle.Head != "h2" {
+		t.Errorf("request = %+v", req)
 	}
 }
 

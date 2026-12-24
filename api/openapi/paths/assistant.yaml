@@ -284,7 +284,9 @@
       kill switch refuses the approval. The session resumes when every
       approval of it has its result. For the pull request of an agent task run,
       the route pushes the bundle of the run and opens a draft pull request. The
-      run then ends as completed. A failed push leaves the approval pending.
+      run then ends as completed. For a run that changes an open pull request,
+      the route pushes the commits to its branch. After each other failed push,
+      the approval stays pending.
     parameters:
       - {name: id, in: path, required: true, schema: {type: string}}
     responses:
@@ -304,7 +306,10 @@
         description: >-
           The approval is not pending or another approver holds it (assistant_busy),
           it has expired (approval_expired), the assistant is paused (kill_switch),
-          or the tenant of the run is another object now (tenant_changed).
+          or the tenant of the run is another object now (tenant_changed). For a
+          run that changes an open pull request, the push has a final refusal
+          (branch_moved, base_changed, branch_gone, pull_request_closed). The
+          approval is then decided, and the run ends as failed with the code.
         content:
           application/json:
             schema:

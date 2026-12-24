@@ -17,6 +17,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/agent"
 	"github.com/varroaci/varroa-jenkins/internal/agent/store"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/approval"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/followup"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/snapshot"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	"github.com/varroaci/varroa-jenkins/internal/forge/forgeapi"
@@ -55,8 +56,23 @@ type taskApprovalFixture struct {
 	now    time.Time
 }
 
+// followUpOpenedBy is the run that opened pull request 58 of a follow-up test.
+const followUpOpenedBy = "01980000-0000-7000-8000-4d2a6c8e0f17"
+
 // newTaskApproval returns a run that waits for a person, with its bundle.
 func newTaskApproval(t *testing.T) *taskApprovalFixture {
+	t.Helper()
+	return newTaskApprovalFor(t, false)
+}
+
+// newTaskFollowUpApproval returns a follow-up of pull request 58 that waits for a person.
+// Its approval has the tool update_pull_request.
+func newTaskFollowUpApproval(t *testing.T) *taskApprovalFixture {
+	t.Helper()
+	return newTaskApprovalFor(t, true)
+}
+
+func newTaskApprovalFor(t *testing.T, followUp bool) *taskApprovalFixture {
 	t.Helper()
 	inner, source, _, _ := newTaskRunFixture(t)
 	f := &taskApprovalFixture{
@@ -66,20 +82,35 @@ func newTaskApproval(t *testing.T) *taskApprovalFixture {
 	f.deps.AgentTaskBundles, f.deps.ForgeRelay = f.bucket, f.relay
 	f.rt.Now = func() time.Time { return f.now }
 	f.router = NewRouter(f.deps)
-	values, err := snapshot.Snapshot{
+	snap := snapshot.Snapshot{
 		Task: snapshot.Task{Namespace: "ns-a", Name: "review", UID: "task-uid"}, Tenant: "team-a", TenantUID: "tenant-uid-team-a",
 		BaseCommit: "base-sha", Workspace: &v1alpha1.AgentTaskWorkspace{Repository: "https://git.example.org/acme/app"},
 		Outputs: v1alpha1.AgentTaskOutputs{PullRequest: &v1alpha1.AgentTaskPullRequest{Base: "release"}},
-	}.Context()
+	}
+	tool, args := approval.Tool, approval.Arguments{
+		Repo: "https://git.example.org/acme/app", Base: "release", Branch: "varroa/review/abc123",
+		Title: "Fix", Body: "why", SHA256: "bundle-sha", Head: "head-sha",
+	}
+	if followUp {
+		rec := agent.PullRequest{
+			Repository: "https://git.example.org/acme/app", Number: 58, URL: taskPullURL, Branch: "varroa/review/abc123",
+			Base: "release", OpenedBy: followUpOpenedBy, Head: "head-1", StartHead: "head-1", TargetHead: "target-1",
+		}
+		snap.Cause, snap.PullRequest = agent.CauseRequest, &rec
+		tool = approval.ToolUpdate
+		args = approval.Arguments{
+			Repo: "https://git.example.org/acme/app", Base: "release", Branch: "varroa/review/abc123",
+			SHA256: "bundle-sha", Head: "head-sha", PullRequestNumber: 58, PullRequestURL: taskPullURL,
+			Conflicts: []string{"a.go"},
+		}
+	}
+	values, err := snap.Context()
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.run = uuid.MustParse(addTaskRun(t, inner, agent.KindAgentTask, reviewPrincipal, time.Now(), func(s *agent.Session) { s.Context = values }))
 	f.bucket.objects[f.run.String()] = []byte("bundle")
-	args, err := json.Marshal(approval.Arguments{
-		Repo: "https://git.example.org/acme/app", Base: "release", Branch: "varroa/review/abc123",
-		Title: "Fix", Body: "why", SHA256: "bundle-sha", Head: "head-sha",
-	})
+	raw, err := json.Marshal(args)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +120,7 @@ func newTaskApproval(t *testing.T) *taskApprovalFixture {
 		t.Fatal(err)
 	}
 	if out, err := f.mem.CreateTaskApproval(context.Background(), f.run, agent.Approval{
-		ID: f.id, CallID: "call-1", Tool: approval.Tool, TargetKind: agent.TargetNone, Arguments: args, ExpiresAt: f.now.Add(time.Hour),
+		ID: f.id, CallID: "call-1", Tool: tool, TargetKind: agent.TargetNone, Arguments: raw, ExpiresAt: f.now.Add(time.Hour),
 	}, requested); err != nil || out != store.TaskApprovalCreated {
 		t.Fatalf("approval = %s, %v", out, err)
 	}
@@ -115,6 +146,17 @@ func (f *taskApprovalFixture) wantPending() {
 	if err != nil || a.State != agent.ApprovalPending || a.ClaimedAt != nil || f.row().State != agent.StateWaitingApproval || !f.hasBundle() {
 		f.t.Errorf("approval = %+v, %v, run %s, bundle %t; want pending with no claim", a, err, f.row().State, f.hasBundle())
 	}
+}
+
+// errorEvents returns the payloads of the error events of the run.
+func (f *taskApprovalFixture) errorEvents() string {
+	var out []string
+	for _, ev := range runEvents(f.t, f.tenantAgentFixture, f.run) {
+		if ev.Type == agent.EventError {
+			out = append(out, string(ev.Payload))
+		}
+	}
+	return strings.Join(out, " ")
 }
 
 func (f *taskApprovalFixture) types() string {
@@ -396,4 +438,116 @@ func TestExpiryDeletesTheBundle(t *testing.T) {
 	if f.hasBundle() {
 		t.Error("the bundle stays after the expiry")
 	}
+}
+
+// TestApproveFollowUp approves a follow-up. The push names pull request 58, and the record
+// takes the new head and keeps the start head.
+func TestApproveFollowUp(t *testing.T) {
+	f := newTaskFollowUpApproval(t)
+	if code, body := f.decide(f.writer, "approve"); code != http.StatusOK {
+		t.Fatalf("approve = %d %v", code, body)
+	}
+	if len(f.relay.pulls) != 1 {
+		t.Fatalf("pushes = %d, want 1", len(f.relay.pulls))
+	}
+	if req := f.relay.pulls[0]; req.Number != 58 || req.OpenedBy != followUpOpenedBy || req.Title != "" || req.Body != "" || req.Bundle == nil || req.Bundle.Head != "head-sha" {
+		t.Errorf("request = %+v", req)
+	}
+	row := f.row()
+	if row.State != agent.StateCompleted {
+		t.Fatalf("run = %s, want completed", row.State)
+	}
+	if rec := taskPullRequestRecord(t, row); rec.Head != "head-sha" || rec.StartHead != "head-1" || rec.OpenedBy != followUpOpenedBy || rec.Number != 58 {
+		t.Errorf("record = %+v", rec)
+	}
+}
+
+// TestApproveFollowUpRefused refuses each push that a repeat cannot change. The approval is
+// decided, the run ends as failed with the code, and the bundle is gone.
+func TestApproveFollowUpRefused(t *testing.T) {
+	for _, code := range []string{forgeapi.CodeBranchMoved, forgeapi.CodeBaseChanged, forgeapi.CodeBranchGone, forgeapi.CodePullRequestClosed} {
+		t.Run(code, func(t *testing.T) {
+			end, text, ok := followup.PushEnd(code)
+			if !ok {
+				t.Fatalf("PushEnd(%s) is not final", code)
+			}
+			f := newTaskFollowUpApproval(t)
+			f.relay.reply = forgeapi.PullRequestReply{Status: forgeapi.Status{Code: code, Error: "private"}}
+			status, body := f.decide(f.writer, "approve")
+			if status != http.StatusConflict || body["code"] != code || body["error"] != text {
+				t.Fatalf("approve = %d %v, want 409 %s with the text", status, body, code)
+			}
+			a, err := f.mem.GetApproval(context.Background(), f.id)
+			if err != nil || a.State != agent.ApprovalApproved {
+				t.Errorf("approval = %+v, %v; want approved", a, err)
+			}
+			row := f.row()
+			if row.State != agent.StateFailed || !strings.Contains(f.errorEvents(), `"code":"`+string(end)+`"`) || f.hasBundle() {
+				t.Errorf("run = %s, bundle %t, errors %s; want failed with %s and no bundle", row.State, f.hasBundle(), f.errorEvents(), end)
+			}
+			if got := f.types(); got != "approval_requested approval_resolved error done" {
+				t.Errorf("events = %s", got)
+			}
+			if again, _ := f.decide(f.writer, "approve"); again != http.StatusConflict || len(f.relay.pulls) != 1 {
+				t.Errorf("a second approve = %d with %d pushes, want 409 and 1", again, len(f.relay.pulls))
+			}
+		})
+	}
+
+	// A tenant change and a forge fault leave the approval pending, so a person can decide again.
+	for name, tc := range map[string]struct {
+		reply  forgeapi.PullRequestReply
+		status int
+		code   string
+	}{
+		"tenant changed": {forgeapi.PullRequestReply{Status: forgeapi.Status{Code: forgeapi.CodeTenantChanged}}, http.StatusConflict, forgeapi.CodeTenantChanged},
+		"forge failed":   {forgeapi.PullRequestReply{Status: forgeapi.Status{Code: forgeapi.CodeForgeUnreachable, Error: "x"}}, http.StatusBadGateway, forgeapi.CodeForgeUnreachable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTaskFollowUpApproval(t)
+			f.relay.reply = tc.reply
+			if status, body := f.decide(f.writer, "approve"); status != tc.status || body["code"] != tc.code {
+				t.Fatalf("approve = %d %v, want %d %s", status, body, tc.status, tc.code)
+			}
+			f.wantPending()
+		})
+	}
+}
+
+// TestApproveFollowUpAfterLostAnswer covers a push that landed while its answer was lost.
+// The next approve answers success with the same request. A denial after the lost answer
+// keeps the start head in the record.
+func TestApproveFollowUpAfterLostAnswer(t *testing.T) {
+	t.Run("approve again", func(t *testing.T) {
+		f := newTaskFollowUpApproval(t)
+		f.relay.err = errors.New("connection lost")
+		if status, _ := f.decide(f.writer, "approve"); status != http.StatusBadGateway {
+			t.Fatalf("the lost answer = %d, want 502", status)
+		}
+		f.relay.err = nil
+		if status, body := f.decide(f.writer, "approve"); status != http.StatusOK {
+			t.Fatalf("the second approve = %d %v", status, body)
+		}
+		if row := f.row(); row.State != agent.StateCompleted || taskPullRequestRecord(t, row).Head != "head-sha" {
+			t.Errorf("run = %s; want completed with the new head", row.State)
+		}
+		if len(f.relay.pulls) != 2 || !reflect.DeepEqual(f.relay.pulls[0], f.relay.pulls[1]) {
+			t.Errorf("pushes = %d; want two equal requests", len(f.relay.pulls))
+		}
+	})
+	t.Run("deny", func(t *testing.T) {
+		f := newTaskFollowUpApproval(t)
+		f.relay.err = errors.New("connection lost")
+		if status, _ := f.decide(f.writer, "approve"); status != http.StatusBadGateway {
+			t.Fatalf("the lost answer = %d, want 502", status)
+		}
+		f.relay.err = nil
+		if status, body := f.decide(f.writer, "deny"); status != http.StatusOK {
+			t.Fatalf("deny = %d %v", status, body)
+		}
+		row := f.row()
+		if row.State != agent.StateCancelled || taskPullRequestRecord(t, row).Head != "head-1" {
+			t.Errorf("run = %s, record head %q; want cancelled with the start head", row.State, taskPullRequestRecord(t, row).Head)
+		}
+	})
 }

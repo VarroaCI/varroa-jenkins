@@ -15,6 +15,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/agent"
 	"github.com/varroaci/varroa-jenkins/internal/agent/store"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/approval"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/followup"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/snapshot"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/taskbundle"
 	"github.com/varroaci/varroa-jenkins/internal/forge/forgeapi"
@@ -113,7 +114,7 @@ func (f *finishFixture) wantWaiting() approval.Arguments {
 	if row.State != agent.StateWaitingApproval || row.LeaseOwner != "" || !row.TaskReport().Stopped || f.relay.stopCount() != 1 {
 		f.t.Fatalf("state = %s, lease %q, stopped %t, stops %d", row.State, row.LeaseOwner, row.TaskReport().Stopped, f.relay.stopCount())
 	}
-	if len(all) != 1 || all[0].State != agent.ApprovalPending || all[0].Tool != "open_pull_request" || all[0].TargetKind != agent.TargetNone ||
+	if len(all) != 1 || all[0].State != agent.ApprovalPending || all[0].Tool != approval.ToolOf(f.snap) || all[0].TargetKind != agent.TargetNone ||
 		!all[0].ExpiresAt.Equal(f.clock().Add(time.Hour)) {
 		f.t.Fatalf("approvals = %+v, want one pending", all)
 	}
@@ -121,7 +122,9 @@ func (f *finishFixture) wantWaiting() approval.Arguments {
 	if last := evs[len(evs)-1]; last.Type != agent.EventApprovalRequested || !strings.Contains(string(last.Payload), all[0].ID.String()) {
 		f.t.Errorf("last event = %+v, want approval_requested", last)
 	}
-	args, err := approval.Read(all[0])
+	snap, err := snapshot.Read(row)
+	f.must(err)
+	args, err := approval.Read(all[0], snap)
 	f.must(err)
 	return args
 }
@@ -522,5 +525,136 @@ func TestResultsReadEachPage(t *testing.T) {
 	ff.result(agent.BundlePayload{SHA256: "real"})
 	if bundle, _, err := f.results(context.Background(), f.run); err != nil || bundle.SHA256 != "real" {
 		t.Errorf("bundle = %+v, %v", bundle, err)
+	}
+}
+
+// followUp makes the run a follow-up of pull request 58, which another run opened.
+func followUp(s *snapshot.Snapshot) {
+	s.Cause = agent.CauseRequest
+	s.PullRequest = &agent.PullRequest{
+		Repository: "https://git.example.com/a/b", Number: 58, URL: pullURL, Branch: "varroa/review/4d2a6c8e0f17", Base: "main",
+		OpenedBy: "01980000-0000-7000-8000-4d2a6c8e0f17", Head: "head-1", StartHead: "head-1", TargetHead: "target-1",
+	}
+}
+
+// recordOf reads the record of the pull request that the row holds.
+func recordOf(t *testing.T, row agent.Session) agent.PullRequest {
+	t.Helper()
+	raw, err := json.Marshal(row.Context[agent.CtxPullRequest])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec agent.PullRequest
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		t.Fatal(err)
+	}
+	return rec
+}
+
+// TestFinishFollowUpAsksAPerson checks the approval of a follow-up. The check gets the target
+// head, and the approval names the pull request, its commits, and the files in conflict.
+func TestFinishFollowUpAsksAPerson(t *testing.T) {
+	f := newFinishFixture(t, followUp)
+	f.forge.onCheck = func() (forgeapi.BundleCheckReply, error) {
+		c := goodCheck()
+		c.Commits = append(c.Commits, forgeapi.BundleCommit{SHA: "head-sha-2", Subject: "more"})
+		c.Conflicts = []string{"c.go"}
+		return c, nil
+	}
+	f.tick()
+	args := f.wantWaiting()
+	rec := *f.snap.PullRequest
+	if len(f.forge.checks) != 1 || f.forge.checks[0].Target != "target-1" || len(f.forge.pulls) != 0 {
+		t.Errorf("checks = %+v, pulls = %d; want one check with the target head and no push", f.forge.checks, len(f.forge.pulls))
+	}
+	if args.PullRequestNumber != 58 || args.PullRequestURL != rec.URL || args.Branch != rec.Branch || args.Title != "" || args.Body != "" ||
+		len(args.Commits) != 2 || !slices.Equal(args.Conflicts, []string{"c.go"}) {
+		t.Errorf("arguments = %+v", args)
+	}
+}
+
+// TestFinishGrantedFollowUp checks the push of a granted follow-up. The request names the
+// recorded branch by opened_by. The record keeps the start head.
+func TestFinishGrantedFollowUp(t *testing.T) {
+	f := newFinishFixture(t, func(s *snapshot.Snapshot) { followUp(s); granted(s) })
+	rec := *f.snap.PullRequest
+	f.tick()
+	f.wantEnd(agent.StateCompleted, "", "")
+	if len(f.approvals()) != 0 || len(f.forge.pulls) != 1 {
+		t.Fatalf("approvals = %d, pushes = %d; want none and one push", len(f.approvals()), len(f.forge.pulls))
+	}
+	req := f.forge.pulls[0]
+	if req.OpenedBy != rec.OpenedBy || req.Number != 58 || req.Title != "" || req.Body != "" {
+		t.Errorf("request = %+v", req)
+	}
+	got := recordOf(t, f.row())
+	if got.Head != "head-sha" || got.StartHead != "head-1" || got.OpenedBy != rec.OpenedBy || got.Round != rec.Round {
+		t.Errorf("record = %+v, want the new head with the start head, opened_by, and round kept", got)
+	}
+}
+
+// TestFinishFollowUpRefused checks that a refusal that a repeat cannot change ends the
+// run with its code and text, and that no approval is asked.
+func TestFinishFollowUpRefused(t *testing.T) {
+	for _, code := range []string{forgeapi.CodeBranchMoved, forgeapi.CodeBaseChanged, forgeapi.CodeBranchGone, forgeapi.CodePullRequestClosed} {
+		t.Run(code, func(t *testing.T) {
+			end, text, ok := followup.PushEnd(code)
+			if !ok {
+				t.Fatalf("PushEnd(%s) is not final", code)
+			}
+			f := newFinishFixture(t, func(s *snapshot.Snapshot) { followUp(s); granted(s) })
+			f.forge.onPull = func() (forgeapi.PullRequestReply, error) {
+				return forgeapi.PullRequestReply{Status: forgeapi.Status{Code: code}}, nil
+			}
+			f.tick()
+			f.wantEnd(agent.StateFailed, end, text)
+			if len(f.approvals()) != 0 {
+				t.Errorf("approvals = %d, want none", len(f.approvals()))
+			}
+		})
+	}
+	t.Run("another code asks a person", func(t *testing.T) {
+		f := newFinishFixture(t, func(s *snapshot.Snapshot) { followUp(s); granted(s) })
+		f.forge.onPull = func() (forgeapi.PullRequestReply, error) {
+			return forgeapi.PullRequestReply{Status: forgeapi.Status{Code: forgeapi.CodeBranchExists}}, nil
+		}
+		f.tick()
+		f.wantWaiting()
+	})
+}
+
+// TestFinishFollowUpBundleRefused covers a merge of a target commit that is newer than the
+// stored one. The operator refuses it as an invalid bundle.
+func TestFinishFollowUpBundleRefused(t *testing.T) {
+	f := newFinishFixture(t, followUp)
+	f.forge.onCheck = func() (forgeapi.BundleCheckReply, error) {
+		return forgeapi.BundleCheckReply{Status: forgeapi.Status{Code: forgeapi.CodeBundleInvalid, Error: "a parent is not known"}}, nil
+	}
+	f.tick()
+	f.wantEnd(agent.StateFailed, agent.CodeBundleRefused, "bundle_invalid: a parent is not known")
+	if len(f.approvals()) != 0 || len(f.forge.pulls) != 0 {
+		t.Errorf("approvals = %d, pushes = %d; want none", len(f.approvals()), len(f.forge.pulls))
+	}
+}
+
+// TestFinishFollowUpWithNoBundle checks that a follow-up with no bundle completes, sends no
+// push, and keeps the record.
+func TestFinishFollowUpWithNoBundle(t *testing.T) {
+	f := &finishFixture{fixture: newFixture(t), forge: &fakeForge{}, snap: testSnapshot()}
+	f.cancel()
+	f.tick()
+	f.relay.stops = nil
+	followUp(&f.snap)
+	f.run = f.addRun(f.snap)
+	f.Supervisor = f.finisher("pod-a")
+	f.tick()
+	f.exit(0)
+	f.tick()
+	f.wantEnd(agent.StateCompleted, "", "")
+	if len(f.forge.checks) != 0 || len(f.forge.pulls) != 0 {
+		t.Errorf("checks = %d, pushes = %d; want none", len(f.forge.checks), len(f.forge.pulls))
+	}
+	if got := recordOf(t, f.row()); got != *f.snap.PullRequest {
+		t.Errorf("record = %+v, want unchanged", got)
 	}
 }

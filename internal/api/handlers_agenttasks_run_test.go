@@ -14,7 +14,9 @@ import (
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/agent"
+	"github.com/varroaci/varroa-jenkins/internal/agent/store"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/startreq"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/taskbundle"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 )
 
@@ -283,4 +285,144 @@ func TestTaskSessionFence(t *testing.T) {
 			t.Errorf("a run %s after the Tenant = %d, want %d", age, rec.Code, want)
 		}
 	}
+}
+
+// followUpFixture is a run route fixture of the review task with a pull request output,
+// a workspace, and a manual trigger. Each record below belongs to that task.
+func followUpFixture(t *testing.T) (*tenantAgentFixture, *[]startreq.StartRequest, *fakeAgentTaskSource) {
+	t.Helper()
+	f, source, sent, _ := newTaskRunFixture(t)
+	review := &source.in.Tasks[3]
+	review.Spec.Outputs.PullRequest = &v1alpha1.AgentTaskPullRequest{}
+	review.Spec.Workspace = &v1alpha1.AgentTaskWorkspace{Repository: "https://git.example.org/acme/app"}
+	review.Spec.Triggers = []v1alpha1.AgentTaskTrigger{{Type: "manual"}}
+	return f, sent, source
+}
+
+// recordRun adds a run of the review task that holds the record of pull request 58. The run
+// has the state, and the record has the task UID, the Tenant UID, and the repository.
+func recordRun(t *testing.T, f *tenantAgentFixture, state agent.SessionState, taskUID, repo string) uuid.UUID {
+	t.Helper()
+	id := uuid.MustParse(addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, time.Now(), func(s *agent.Session) {
+		s.Context = map[string]any{
+			"task":      map[string]any{"uid": taskUID},
+			"tenantUID": "tenant-uid-team-a",
+		}
+		s.State = state
+	}))
+	rec := agent.PullRequest{
+		Repository: repo, Number: 58, URL: repo + "/pulls/58", Branch: taskbundle.Branch("review", id.String()),
+		Base: "main", OpenedBy: id.String(), Head: "head-1",
+	}
+	if err := f.mem.SetPullRequest(context.Background(), id, rec); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// TestRunAgentTaskFollowUp starts a follow-up of pull request 58 with the route. The sent
+// request names the number and the cause.
+func TestRunAgentTaskFollowUp(t *testing.T) {
+	f, sent, _ := followUpFixture(t)
+	recordRun(t, f, agent.StateCompleted, "uid-ns-a-review", "https://git.example.org/acme/app")
+	rec := f.do(t, f.writer, http.MethodPost, "/pipelines/team-a/tasks/review/run", map[string]any{"pullRequest": 58})
+	if rec.Code != http.StatusAccepted || len(*sent) != 1 {
+		t.Fatalf("run = %d %s, requests = %d", rec.Code, rec.Body, len(*sent))
+	}
+	if r := (*sent)[0]; r.PullRequest != 58 || r.Cause != agent.CauseRequest {
+		t.Errorf("request = pullRequest %d, cause %q; want 58 and request", r.PullRequest, r.Cause)
+	}
+}
+
+// TestRunAgentTaskFollowUpRefusals gives each refusal of the number its own case. No
+// refusal sends a request.
+func TestRunAgentTaskFollowUpRefusals(t *testing.T) {
+	const notRecorded = "Varroa holds no record of pull request #58 for this task"
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, f *tenantAgentFixture, source *fakeAgentTaskSource)
+		body  map[string]any
+		code  int
+		text  string
+	}{
+		{name: "zero", body: map[string]any{"pullRequest": 0}, code: 422, text: "pullRequest must be a number of 1 or more"},
+		{name: "a negative number", body: map[string]any{"pullRequest": -1}, code: 422, text: "pullRequest must be a number of 1 or more"},
+		{name: "a number above the limit", body: map[string]any{"pullRequest": 2147483648}, code: 422, text: "pullRequest must be a number of 1 or more"},
+		{name: "a probe", body: map[string]any{"pullRequest": 58, "probe": true}, code: 422, text: "a probe run changes no pull request"},
+		{name: "no pull request output", body: map[string]any{"pullRequest": 58}, code: 409, text: "the agent task has no pull request output",
+			setup: func(_ *testing.T, _ *tenantAgentFixture, source *fakeAgentTaskSource) {
+				source.in.Tasks[3].Spec.Outputs.PullRequest = nil
+			}},
+		{name: "no record", body: map[string]any{"pullRequest": 58}, code: 422, text: notRecorded},
+		{name: "a record of another task", body: map[string]any{"pullRequest": 58}, code: 422, text: notRecorded,
+			setup: func(t *testing.T, f *tenantAgentFixture, _ *fakeAgentTaskSource) {
+				recordRun(t, f, agent.StateCompleted, "uid-ns-a-other", "https://git.example.org/acme/app")
+			}},
+		{name: "a record of another repository", body: map[string]any{"pullRequest": 58}, code: 422, text: notRecorded,
+			setup: func(t *testing.T, f *tenantAgentFixture, _ *fakeAgentTaskSource) {
+				recordRun(t, f, agent.StateCompleted, "uid-ns-a-review", "https://git.example.org/acme/other")
+			}},
+		{name: "a run that works on the pull request", body: map[string]any{"pullRequest": 58}, code: 409, text: "pull request #58; wait for its end or cancel it",
+			setup: func(t *testing.T, f *tenantAgentFixture, _ *fakeAgentTaskSource) {
+				recordRun(t, f, agent.StateRunning, "uid-ns-a-review", "https://git.example.org/acme/app")
+			}},
+		{name: "a run that waits for an approval", body: map[string]any{"pullRequest": 58}, code: 409, text: "pull request #58; wait for its end or cancel it",
+			setup: func(t *testing.T, f *tenantAgentFixture, _ *fakeAgentTaskSource) {
+				recordRun(t, f, agent.StateWaitingApproval, "uid-ns-a-review", "https://git.example.org/acme/app")
+			}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f, sent, source := followUpFixture(t)
+			if c.setup != nil {
+				c.setup(t, f, source)
+			}
+			rec := f.do(t, f.writer, http.MethodPost, "/pipelines/team-a/tasks/review/run", c.body)
+			if rec.Code != c.code || !strings.Contains(rec.Body.String(), c.text) {
+				t.Errorf("run = %d %s, want %d with %q", rec.Code, rec.Body, c.code, c.text)
+			}
+			if len(*sent) != 0 {
+				t.Errorf("a refused run sent %d requests", len(*sent))
+			}
+		})
+	}
+
+	t.Run("a store fault", func(t *testing.T) {
+		f, sent, _ := followUpFixture(t)
+		recordRun(t, f, agent.StateCompleted, "uid-ns-a-review", "https://git.example.org/acme/app")
+		f.deps.Assistant.Store = &recordFault{Store: f.deps.Assistant.Store}
+		f.router = NewRouter(f.deps)
+		rec := f.do(t, f.writer, http.MethodPost, "/pipelines/team-a/tasks/review/run", map[string]any{"pullRequest": 58})
+		if rec.Code != http.StatusServiceUnavailable || len(*sent) != 0 {
+			t.Errorf("run = %d %s with %d requests, want 503 and none", rec.Code, rec.Body, len(*sent))
+		}
+	})
+}
+
+// TestRetentionEndsTheRecord deletes the only row of the record. The route then answers 422
+// and sends no request.
+func TestRetentionEndsTheRecord(t *testing.T) {
+	f, sent, _ := followUpFixture(t)
+	recordRun(t, f, agent.StateCompleted, "uid-ns-a-review", "https://git.example.org/acme/app")
+	// The recorder deletes the row after the retention. The store answers no row.
+	f.deps.Assistant.Store = &recordGone{Store: f.deps.Assistant.Store}
+	f.router = NewRouter(f.deps)
+	rec := f.do(t, f.writer, http.MethodPost, "/pipelines/team-a/tasks/review/run", map[string]any{"pullRequest": 58})
+	if rec.Code != http.StatusUnprocessableEntity || len(*sent) != 0 {
+		t.Errorf("run = %d %s with %d requests, want 422 and none", rec.Code, rec.Body, len(*sent))
+	}
+}
+
+// recordFault answers a store fault for the record read of a pull request.
+type recordFault struct{ store.Store }
+
+func (recordFault) PullRequestRow(context.Context, string, int) (store.PullRequestRow, error) {
+	return store.PullRequestRow{}, fmt.Errorf("read the record: %w", store.ErrUnavailable)
+}
+
+// recordGone answers no row for the record read of a pull request.
+type recordGone struct{ store.Store }
+
+func (recordGone) PullRequestRow(context.Context, string, int) (store.PullRequestRow, error) {
+	return store.PullRequestRow{}, store.ErrNotFound
 }

@@ -7264,6 +7264,30 @@
         ],
         "type": "object"
       },
+      "components_schemas_AgentTaskFollowUp": {
+        "additionalProperties": false,
+        "description": "The cause of a run that changes an open pull request.",
+        "properties": {
+          "cause": {
+            "enum": [
+              "request"
+            ],
+            "type": "string"
+          },
+          "head": {
+            "description": "The head after the push. Absent when the run pushed nothing.",
+            "type": "string"
+          },
+          "round": {
+            "description": "The round of the pull request. Absent for a skipped run.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cause"
+        ],
+        "type": "object"
+      },
       "components_schemas_AgentTaskGrantRequest": {
         "additionalProperties": false,
         "properties": {
@@ -7356,6 +7380,35 @@
         ],
         "type": "object"
       },
+      "components_schemas_AgentTaskPullRequestState": {
+        "additionalProperties": false,
+        "description": "What Varroa knows now about the pull request of a run.",
+        "properties": {
+          "activeRun": {
+            "description": "The run that works on the pull request.",
+            "type": "string"
+          },
+          "base": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "number",
+          "url",
+          "branch",
+          "base"
+        ],
+        "type": "object"
+      },
       "components_schemas_AgentTaskRun": {
         "description": "One run of an agent task. A skipped start is a run in the state skipped.",
         "properties": {
@@ -7373,6 +7426,9 @@
             "description": "The exit code of the command.",
             "nullable": true,
             "type": "integer"
+          },
+          "followUp": {
+            "$ref": "#/components/schemas/components_schemas_AgentTaskFollowUp"
           },
           "id": {
             "type": "string"
@@ -7474,6 +7530,13 @@
             },
             "type": "array"
           },
+          "conflicts": {
+            "description": "The files that git could not merge. Each file is also in files.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "deletions": {
             "type": "integer"
           },
@@ -7490,10 +7553,25 @@
           "insertions": {
             "type": "integer"
           },
+          "pullRequestNumber": {
+            "description": "The pull request that a follow-up changes. Absent for a first run.",
+            "type": "integer"
+          },
+          "pullRequestUrl": {
+            "description": "The address of the pull request that a follow-up changes. Absent for a first run.",
+            "type": "string"
+          },
           "repository": {
             "type": "string"
           },
           "title": {
+            "type": "string"
+          },
+          "tool": {
+            "enum": [
+              "open_pull_request",
+              "update_pull_request"
+            ],
             "type": "string"
           },
           "url": {
@@ -7508,7 +7586,8 @@
           "branch",
           "title",
           "insertions",
-          "deletions"
+          "deletions",
+          "tool"
         ],
         "type": "object"
       },
@@ -7531,6 +7610,9 @@
                 "additionalProperties": true,
                 "description": "The inputs of the run. Absent without inputs.",
                 "type": "object"
+              },
+              "pullRequest": {
+                "$ref": "#/components/schemas/components_schemas_AgentTaskPullRequestState"
               },
               "result": {
                 "description": "The result file of the run, as the program wrote it. Absent without one."
@@ -7559,6 +7641,12 @@
           "probe": {
             "description": "Marks the run as a check of the task.",
             "type": "boolean"
+          },
+          "pullRequest": {
+            "description": "The number of a pull request that the task opened. The run adds commits to it.",
+            "maximum": 2147483647,
+            "minimum": 1,
+            "type": "integer"
           }
         },
         "type": "object"
@@ -13014,6 +13102,9 @@
       "components_schemas_TaskFile": {
         "description": "The task file of a run. It holds no credential. The goal of a probe run is a fixed text.",
         "properties": {
+          "followUp": {
+            "$ref": "#/components/schemas/components_schemas_TaskFileFollowUp"
+          },
           "goal": {
             "type": "string"
           },
@@ -13067,6 +13158,10 @@
               },
               "repository": {
                 "type": "string"
+              },
+              "targetCommit": {
+                "description": "The target head of a follow-up. Absent for a first run.",
+                "type": "string"
               }
             },
             "required": [
@@ -13086,6 +13181,51 @@
           "workspace",
           "pullRequest",
           "reachEnv"
+        ],
+        "type": "object"
+      },
+      "components_schemas_TaskFileFollowUp": {
+        "description": "The pull request that a follow-up changes.",
+        "properties": {
+          "cause": {
+            "type": "string"
+          },
+          "pullRequest": {
+            "properties": {
+              "base": {
+                "type": "string"
+              },
+              "branch": {
+                "type": "string"
+              },
+              "number": {
+                "type": "integer"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "number",
+              "url",
+              "branch",
+              "base"
+            ],
+            "type": "object"
+          },
+          "round": {
+            "type": "integer"
+          },
+          "targetBranch": {
+            "description": "The branch of the workspace that holds the target head.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cause",
+          "round",
+          "pullRequest",
+          "targetBranch"
         ],
         "type": "object"
       },
@@ -15602,7 +15742,7 @@
     },
     "/api/v1/assistant/approvals/{id}/approve": {
       "post": {
-        "description": "The tool runs under the session context, with the approver's grants. A kill switch refuses the approval. The session resumes when every approval of it has its result. For the pull request of an agent task run, the route pushes the bundle of the run and opens a draft pull request. The run then ends as completed. A failed push leaves the approval pending.\n",
+        "description": "The tool runs under the session context, with the approver's grants. A kill switch refuses the approval. The session resumes when every approval of it has its result. For the pull request of an agent task run, the route pushes the bundle of the run and opens a draft pull request. The run then ends as completed. For a run that changes an open pull request, the route pushes the commits to its branch. After each other failed push, the approval stays pending.\n",
         "operationId": "approveAssistantApproval",
         "parameters": [
           {
@@ -15642,7 +15782,7 @@
                 }
               }
             },
-            "description": "The approval is not pending or another approver holds it (assistant_busy), it has expired (approval_expired), the assistant is paused (kill_switch), or the tenant of the run is another object now (tenant_changed)."
+            "description": "The approval is not pending or another approver holds it (assistant_busy), it has expired (approval_expired), the assistant is paused (kill_switch), or the tenant of the run is another object now (tenant_changed). For a run that changes an open pull request, the push has a final refusal (branch_moved, base_changed, branch_gone, pull_request_closed). The approval is then decided, and the run ends as failed with the code."
           },
           "502": {
             "content": {
@@ -25015,7 +25155,7 @@
     },
     "/api/v1/pipelines/{tenant}/tasks/{task}/run": {
       "post": {
-        "description": "Stores a start request and answers its id. The run appears in the list of runs after the start check, which can also skip the run. It needs the tenant write check. Answers 409 when the task is not accepted, is disabled, or has as many running runs as its limit with the policy Skip. Answers 404 when the feature agentTasks is off or when no task matches.\n",
+        "description": "Stores a start request and answers its id. The run appears in the list of runs after the start check, which can also skip the run. It needs the tenant write check. With pullRequest, the run is a follow-up that adds commits to the pull request of the task. Answers 409 when the task is not accepted, is disabled, has as many running runs as its limit with the policy Skip, or a run works on the pull request. Answers 422 when the pull request is not one of the task, or when Varroa holds no record of the pull request. Answers 404 when the feature agentTasks is off or when no task matches.\n",
         "operationId": "runAgentTask",
         "parameters": [
           {
@@ -25071,7 +25211,7 @@
                 }
               }
             },
-            "description": "The inputs hold more than 16 keys or 4 KiB."
+            "description": "The inputs hold more than 16 keys or 4 KiB. The pullRequest is not a number of 1 or more, the run is a probe, or Varroa holds no record of the pull request of this task."
           },
           "500": {
             "$ref": "#/components/responses/Internal"

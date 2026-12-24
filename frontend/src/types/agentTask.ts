@@ -122,6 +122,8 @@ export interface AgentTaskRun {
   pullRequestUrl?: string;
   /** The number of the pull request of the run. Absent without one. */
   pullRequestNumber?: number;
+  /** The cause of a run that changes an open pull request. Absent for each other run. */
+  followUp?: { cause: string; round?: number; head?: string };
 }
 
 export interface AgentTaskRunList {
@@ -133,6 +135,8 @@ export interface AgentTaskRunList {
 export interface AgentTaskRunInput {
   inputs?: Record<string, unknown>;
   probe?: boolean;
+  /** The number of a pull request that the task opened. The run adds commits to it. */
+  pullRequest?: number;
 }
 
 /** The answer of a start. The run holds the same requestId in the run list. */

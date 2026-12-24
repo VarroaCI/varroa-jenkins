@@ -51,6 +51,12 @@ type StartRequest struct {
 	Inputs       map[string]any `json:"inputs,omitempty"`
 	Probe        bool           `json:"probe,omitempty"`
 	RequestedBy  string         `json:"requestedBy,omitempty"`
+	// PullRequest is the number of the pull request that the run changes. A comment has
+	// its number in the inputs, and the field is then 0.
+	PullRequest int `json:"pullRequest,omitempty"`
+	// Cause is the cause of a follow-up. A comment with an empty cause is a follow-up
+	// only when the pull request is of the task.
+	Cause string `json:"cause,omitempty"`
 }
 
 // ManualKey returns the trigger key of one manual request.

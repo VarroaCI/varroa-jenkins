@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -18,6 +19,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/agent"
 	"github.com/varroaci/varroa-jenkins/internal/agent/store"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/approval"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/snapshot"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	"github.com/varroaci/varroa-jenkins/internal/forge/forgeapi"
 )
@@ -41,14 +43,28 @@ type AgentTaskRunDetail struct {
 	// Result is the result file of the run. It is absent without one.
 	Result json.RawMessage `json:"result,omitempty"`
 	// Approval is the open approval of a run that waits for a person.
-	Approval   *AgentTaskRunApproval `json:"approval,omitempty"`
-	Transcript TextWindow            `json:"transcript"`
+	Approval *AgentTaskRunApproval `json:"approval,omitempty"`
+	// PullRequest is the present state of the pull request of the run.
+	PullRequest *AgentTaskPullRequestState `json:"pullRequest,omitempty"`
+	Transcript  TextWindow                 `json:"transcript"`
 	// Omitted names each field that a bounded read left out.
 	Omitted []string `json:"omitted,omitempty"`
 }
 
-// AgentTaskRunApproval is the draft pull request that a person approves or denies.
+// AgentTaskPullRequestState is what Varroa knows now about the pull request of a run.
+type AgentTaskPullRequestState struct {
+	Number int    `json:"number"`
+	URL    string `json:"url"`
+	Branch string `json:"branch"`
+	Base   string `json:"base"`
+	// ActiveRun is the run that works on the pull request. No other run can start.
+	ActiveRun string `json:"activeRun,omitempty"`
+}
+
+// AgentTaskRunApproval is the push that a person approves or denies.
 type AgentTaskRunApproval struct {
+	// Tool is open_pull_request, or update_pull_request for a follow-up.
+	Tool string `json:"tool"`
 	// URL is the dashboard page of the decision. It is empty without a dashboard
 	// address.
 	URL        string    `json:"url,omitempty"`
@@ -63,6 +79,11 @@ type AgentTaskRunApproval struct {
 	Files      []string                `json:"files,omitempty"`
 	Insertions int                     `json:"insertions"`
 	Deletions  int                     `json:"deletions"`
+	// PullRequestNumber and PullRequestURL name the pull request of a follow-up.
+	PullRequestNumber int    `json:"pullRequestNumber,omitempty"`
+	PullRequestURL    string `json:"pullRequestUrl,omitempty"`
+	// Conflicts names the files that were in conflict.
+	Conflicts []string `json:"conflicts,omitempty"`
 }
 
 // AgentTaskRunRead selects what one read of a run answers.
@@ -114,9 +135,12 @@ func (s *Server) GetAgentTaskRun(ctx context.Context, claims *auth.Claims, tenan
 		AgentTaskRunView: view, ErrorMessage: textOrNil(cleanTaskText(texts.failure.Message)), Inputs: snap.Inputs, Result: texts.result,
 	}
 	if sess.State == agent.StateWaitingApproval {
-		if out.Approval, serr = s.agentTaskRunApproval(ctx, t, sess.ID); serr != nil {
+		if out.Approval, serr = s.agentTaskRunApproval(ctx, t, sess.ID, snap); serr != nil {
 			return AgentTaskRunDetail{}, serr
 		}
+	}
+	if out.PullRequest, serr = s.pullRequestState(ctx, sess, snap); serr != nil {
+		return AgentTaskRunDetail{}, serr
 	}
 	budget := RunLogTextMaxBytes
 	if read.MaxBytes > 0 {
@@ -170,9 +194,32 @@ func (x *taskRunTexts) add(ev agent.Event) error {
 	return nil
 }
 
+// pullRequestState reads the record of the pull request of a run. It is nil when the run
+// has no number, or when no record of the same task and Tenant object exists.
+func (s *Server) pullRequestState(ctx context.Context, sess agent.Session, snap snapshot.Snapshot) (*AgentTaskPullRequestState, *ServiceError) {
+	if sess.PullRequest == nil {
+		return nil, nil
+	}
+	row, err := s.deps.Assistant.Store.PullRequestRow(ctx, sess.Principal, *sess.PullRequest)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, s.assistantStoreFault(err)
+	}
+	if row.TaskUID != string(snap.Task.UID) || row.TenantUID != string(snap.TenantUID) {
+		return nil, nil
+	}
+	out := &AgentTaskPullRequestState{Number: row.Record.Number, URL: row.Record.URL, Branch: row.Record.Branch, Base: row.Record.Base}
+	if row.Active() {
+		out.ActiveRun = row.ID.String()
+	}
+	return out, nil
+}
+
 // agentTaskRunApproval returns the open approval of a run. It is nil when the
 // approval ended after the read of the run.
-func (s *Server) agentTaskRunApproval(ctx context.Context, t *v1alpha1.AgentTask, run uuid.UUID) (*AgentTaskRunApproval, *ServiceError) {
+func (s *Server) agentTaskRunApproval(ctx context.Context, t *v1alpha1.AgentTask, run uuid.UUID, snap snapshot.Snapshot) (*AgentTaskRunApproval, *ServiceError) {
 	page, err := s.deps.Assistant.Store.ListApprovals(ctx, store.ApprovalQuery{SessionID: run, State: agent.ApprovalPending, Limit: 1})
 	if err != nil {
 		return nil, s.assistantStoreFault(err)
@@ -180,12 +227,13 @@ func (s *Server) agentTaskRunApproval(ctx context.Context, t *v1alpha1.AgentTask
 	if len(page.Items) == 0 {
 		return nil, nil
 	}
-	args, err := approval.Read(page.Items[0])
+	args, err := approval.Read(page.Items[0], snap)
 	if err != nil {
 		s.deps.Logger.Error("agent task run", "run", run, "error", err)
 		return nil, &ServiceError{Status: http.StatusInternalServerError, Message: "read the run failed"}
 	}
 	out := &AgentTaskRunApproval{
+		Tool: page.Items[0].Tool, PullRequestNumber: args.PullRequestNumber, PullRequestURL: args.PullRequestURL,
 		ExpiresAt: page.Items[0].ExpiresAt, Repository: args.Repo, Base: args.Base, Branch: args.Branch,
 		Title: cleanTaskLine(args.Title), Body: cleanTaskText(args.Body), Insertions: args.Insertions, Deletions: args.Deletions,
 	}
@@ -194,6 +242,9 @@ func (s *Server) agentTaskRunApproval(ctx context.Context, t *v1alpha1.AgentTask
 	}
 	for _, f := range args.Files {
 		out.Files = append(out.Files, cleanTaskLine(f))
+	}
+	for _, f := range args.Conflicts {
+		out.Conflicts = append(out.Conflicts, cleanTaskLine(f))
 	}
 	if s.deps.DashboardURL != "" {
 		out.URL = strings.TrimRight(s.deps.DashboardURL, "/") + "/pipelines/" + url.PathEscape(t.Spec.TenantRef.Name) + "/tasks/" + url.PathEscape(t.Name) +
@@ -221,6 +272,7 @@ func (d *AgentTaskRunDetail) fit(limit int) int {
 			part{"approval.body", jsonSize(a.Body), func() { a.Body = "" }},
 			part{"approval.commits", jsonSize(a.Commits), func() { a.Commits = nil }},
 			part{"approval.files", jsonSize(a.Files), func() { a.Files = nil }},
+			part{"approval.conflicts", jsonSize(a.Conflicts), func() { a.Conflicts = nil }},
 		)
 	}
 	slices.SortStableFunc(parts, func(a, b part) int { return b.size - a.size })

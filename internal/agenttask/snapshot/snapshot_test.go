@@ -182,6 +182,7 @@ func TestKnown(t *testing.T) {
 		{"unknown trigger type", edit(func(m map[string]any) {
 			m["trigger"].(map[string]any)["type"] = "weekly"
 		}), false},
+		{"unknown cause", edit(func(m map[string]any) { m["cause"] = "future-cause" }), false},
 		{"unknown key below the report", edit(func(m map[string]any) {
 			m[agent.CtxReport] = map[string]any{"stopped": true, "future": "value"}
 		}), true},
@@ -191,5 +192,27 @@ func TestKnown(t *testing.T) {
 		if c.ok != (err == nil) {
 			t.Errorf("%s: Known = %v, want ok %t", c.name, err, c.ok)
 		}
+	}
+}
+
+// TestPullRequestHeadOfAFollowUp checks the head of a follow-up. The head is the start
+// head of the record, whatever commit the trigger names. A record with no cause does
+// not change the head of the trigger.
+func TestPullRequestHeadOfAFollowUp(t *testing.T) {
+	work := &v1alpha1.AgentTaskWorkspace{Repository: "https://git.example.com/a/b"}
+	record := &agent.PullRequest{Repository: work.Repository, Number: 58, StartHead: "head-2", TargetHead: "target-1"}
+	trigger := &ForgeContext{Repository: work.Repository, Number: 7, HeadSHA: "other"}
+
+	commit, ref, ok := Snapshot{Cause: agent.CauseRequest, Workspace: work, PullRequest: record, Forge: trigger}.PullRequestHead()
+	if !ok || commit != "head-2" || ref != "refs/pull/58/head" {
+		t.Errorf("follow-up = %q %q %v; want head-2 refs/pull/58/head", commit, ref, ok)
+	}
+	commit, ref, ok = Snapshot{Cause: agent.CauseRequest, Workspace: work, PullRequest: record}.PullRequestHead()
+	if !ok || commit != "head-2" || ref != "refs/pull/58/head" {
+		t.Errorf("follow-up with no trigger = %q %q %v; want head-2 refs/pull/58/head", commit, ref, ok)
+	}
+	commit, ref, ok = Snapshot{Workspace: work, PullRequest: record, Forge: trigger}.PullRequestHead()
+	if !ok || commit != "other" || ref != "refs/pull/7/head" {
+		t.Errorf("record without cause = %q %q %v; want the head of the trigger", commit, ref, ok)
 	}
 }

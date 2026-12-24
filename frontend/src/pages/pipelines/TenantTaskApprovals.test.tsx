@@ -186,3 +186,60 @@ describe("TenantTaskApprovals", () => {
     expect(await screen.findByText(/The page reads the newest runs only/)).toBeInTheDocument();
   });
 });
+
+describe("a follow-up approval", () => {
+  const COMMIT_ONE = "d".repeat(40);
+  const COMMIT_TWO = "e".repeat(40);
+  const followUp = (args: Record<string, unknown> = {}) => createTaskApproval({
+    tool: "update_pull_request",
+    arguments: {
+      repo: "https://git.example/acme/api.git", branch: "varroa/dependency-update/1", sha256: "ab".repeat(32), head: COMMIT_TWO,
+      pullRequestNumber: 58, pullRequestUrl: "https://git.example/acme/api/pulls/58",
+      commits: [{ sha: COMMIT_ONE, subject: "Update left-pad" }, { sha: COMMIT_TWO, subject: "Fix the lock file" }],
+      files: ["package.json", "package-lock.json"], conflicts: ["package-lock.json"], insertions: 4, deletions: 1,
+      ...args,
+    },
+  });
+
+  it("shows the line with a link to the pull request, and no title", async () => {
+    renderPanel(followUp());
+    expect(await screen.findByText(/Adds 2 commits to pull request/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "#58" })).toHaveAttribute("href", "https://git.example/acme/api/pulls/58");
+    expect(screen.queryByText("Title")).toBeNull();
+    expect(screen.queryByText("Text")).toBeNull();
+  });
+
+  it("lists the files in conflict first, and marks each of them", async () => {
+    renderPanel(followUp({ files: ["package.json", "package-lock.json"], conflicts: ["package-lock.json", "gone.txt"] }));
+    const list = await screen.findByRole("list", { name: "Changed files" });
+    const rows = within(list).getAllByRole("listitem").map((li) => li.textContent);
+    expect(rows).toEqual(["package-lock.json was in conflict", "gone.txt was in conflict", "package.json"]);
+  });
+
+  it("shows an address that is not a web link as text", async () => {
+    renderPanel(followUp({ pullRequestUrl: "javascript:alert(1)" }));
+    expect(await screen.findByText("#58")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "#58" })).toBeNull();
+  });
+
+  it("shows a final refusal with its text and a link to the run, then drops the row", async () => {
+    let decided = false;
+    const text = "Another person pushed to the branch of the pull request.";
+    renderPanel(followUp(), WRITER, [
+      http.post(`/api/v1/assistant/approvals/${followUp().id}/approve`, () => {
+        decided = true;
+        return HttpResponse.json({ error: text, code: "branch_moved" }, { status: 409 });
+      }),
+      http.get("/api/v1/assistant/approvals", () => HttpResponse.json({
+        items: [decided ? { ...followUp(), state: "approved" } : followUp()], nextCursor: "",
+      })),
+    ]);
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(`${text} Open the run`);
+    expect(alert.closest("li")).toBeNull();
+    expect(screen.getByRole("link", { name: "Open the run" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Approve" })).toBeNull());
+    expect(screen.getByText("No approvals are waiting.")).toBeInTheDocument();
+  });
+});

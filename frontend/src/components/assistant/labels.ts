@@ -25,7 +25,8 @@ export const A1_VALUES = {
   ] as (AssistantErrorCode | RunNoteErrorCode)[],
   streamErrorCodes: [
     "budget_session", "budget_day", "steps", "kill_switch", "provider_error", "session_key_missing", "lease_lost", "data_level_lowered", "data_level_unchecked",
-    "deadline", "exit_nonzero", "sandbox_lost", "start_failed", "bundle_refused", "forge_failed", "finish_failed",
+    "deadline", "exit_nonzero", "branch_moved", "base_changed", "branch_gone", "pull_request_closed",
+    "sandbox_lost", "start_failed", "bundle_refused", "forge_failed", "finish_failed",
   ] as StreamErrorCode[],
   approvalStates: ["pending", "approved", "denied", "expired"] as AssistantApprovalState[],
 };
@@ -82,6 +83,10 @@ export const STREAM_ERROR_LABELS: Record<StreamErrorCode, string> = {
   data_level_unchecked: "The data level of this session could not be checked. No model call ran. Start a new conversation.",
   deadline: "The run reached its timeout.",
   exit_nonzero: "The command failed.",
+  branch_moved: "Another person pushed to the branch of the pull request.",
+  base_changed: "The pull request has another target branch now.",
+  branch_gone: "The branch of the pull request is gone.",
+  pull_request_closed: "The pull request is closed or merged.",
   sandbox_lost: "The sandbox stopped during the run.",
   start_failed: "The sandbox did not start.",
   bundle_refused: "Varroa refused the commits of the run.",

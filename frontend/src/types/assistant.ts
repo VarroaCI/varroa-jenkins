@@ -60,6 +60,10 @@ export type StreamErrorCode =
   // The codes below are only on a run of an agent task.
   | "deadline"
   | "exit_nonzero"
+  | "branch_moved"
+  | "base_changed"
+  | "branch_gone"
+  | "pull_request_closed"
   | "sandbox_lost"
   | "start_failed"
   | "bundle_refused"

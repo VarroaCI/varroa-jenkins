@@ -16,6 +16,9 @@ gives the cause.
 | `fork` | The event is of a pull request from a fork. |
 | `not_permitted` | The author of the comment has no write permission on the repository, or no credential of the Tenant can read that permission. |
 | `concurrency` | The task has `concurrency` running runs, and the policy is `Skip`. |
+| `not_own_pull_request` | A follow-up names a pull request that the task cannot change. See [ask for changes](agent-task-pull-requests.md#ask-for-changes). |
+| `pull_request_closed` | A follow-up names a pull request that is closed or merged. |
+| `pull_request_busy` | A run works on the pull request, or a run waits for an approval on it. |
 
 With the policy `Replace`, the new run cancels the oldest running run. A run that
 waits for an approval does not count as a running run.
@@ -41,6 +44,10 @@ end. When the agent runner restarts, a replica continues the run in less than on
 | `exit_nonzero` | The command ended with another exit code. `exitCode` holds it. |
 | `deadline` | The run reached `spec.limits.timeout`. The time counts from the start check, so it includes the wait for a worker. |
 | `bundle_refused` | Varroa refused the commits of the run. The message starts with the code. See [the rules](agent-task-pull-requests.md#the-rules-for-a-bundle). |
+| `branch_moved` | Another person pushed to the branch of the pull request. The commits of the run are not on it. |
+| `base_changed` | The pull request has another target branch. The commits of the run are not on it. |
+| `branch_gone` | The branch of the pull request is gone. The commits of the run are not on it. |
+| `pull_request_closed` | The pull request is closed or merged. The commits of the run are not on it. |
 | `forge_failed` | The forge, its credential, or the size of the repository stopped the pull request. |
 | `finish_failed` | A fault of Varroa stopped the pull request. |
 | `sandbox_lost` | The sandbox sends no reports. |
@@ -65,6 +72,10 @@ not a number of 1 or more answers `400`.
 
 Each run in the list has the field `pullRequestNumber`. The field is absent when the
 run opened no pull request.
+
+A run that changes an open pull request has the field `followUp`. It holds `cause`
+(`request`), `round`, and `head` after a push. The field `round` is absent for a skipped
+run. The field `head` is absent when the run pushed nothing.
 
 A request or a run with a part that this version does not know starts no run and gets
 no sandbox. Upgrade the release in the order that [the install page](../install/helm-install.md)

@@ -45,7 +45,7 @@ func addAgentTasksGroup(root *cobra.Command) {
 		Short: "Read and start the agent tasks of a tenant",
 	}
 	runCmd := &cobra.Command{
-		Use:   "run TENANT TASK [--input KEY=VALUE] [--wait]",
+		Use:   "run TENANT TASK [--input KEY=VALUE] [--pull-request N] [--wait]",
 		Short: "Start a run of an agent task",
 		Long: "Start a run of an agent task and print the id of the start request.\n" +
 			"The run appears in the list of runs some seconds later, with the same request id.\n" +
@@ -56,6 +56,7 @@ func addAgentTasksGroup(root *cobra.Command) {
 	}
 	runCmd.Flags().StringArray("input", nil, "input of the run key=value (repeatable); the value is a string")
 	runCmd.Flags().Bool("wait", false, "wait for the end of the run and print the end of its transcript")
+	runCmd.Flags().Int("pull-request", 0, "number of a pull request of the task; the run adds commits to it")
 	runsCmd := &cobra.Command{
 		Use:   "runs TENANT TASK",
 		Short: "List the runs of an agent task, newest first",
@@ -196,6 +197,13 @@ func runAgentTaskRun(cmd *cobra.Command, args []string) error {
 			inputs[k] = v
 		}
 		body.Inputs = &inputs
+	}
+	if cmd.Flags().Changed("pull-request") {
+		n, _ := cmd.Flags().GetInt("pull-request")
+		if n < 1 {
+			return usagef("--pull-request must be at least 1")
+		}
+		body.PullRequest = &n
 	}
 	ctx, stop := signalCtx(cmd.Context())
 	defer stop()

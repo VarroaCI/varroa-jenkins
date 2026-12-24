@@ -106,6 +106,11 @@ const (
 	CodeStartFailed ErrorCode = "start_failed"
 	// CodeBundleRefused names only a fault of the bundle itself.
 	CodeBundleRefused ErrorCode = "bundle_refused"
+	// These four codes refuse a push to the branch of an open pull request.
+	CodeBranchMoved       ErrorCode = "branch_moved"
+	CodeBaseChanged       ErrorCode = "base_changed"
+	CodeBranchGone        ErrorCode = "branch_gone"
+	CodePullRequestClosed ErrorCode = "pull_request_closed"
 	// CodeForgeFailed names the forge, its credential, or the size of the repository.
 	CodeForgeFailed ErrorCode = "forge_failed"
 	// CodeFinishFailed names a fault of Varroa after the exit code 0.
@@ -260,7 +265,8 @@ func SkipReasons() []SkipReason {
 func ErrorCodes() []ErrorCode {
 	return []ErrorCode{CodeBudgetSession, CodeBudgetDay, CodeSteps, CodeKillSwitch,
 		CodeProviderError, CodeSessionKeyMissing, CodeLeaseLost, CodeDataLevelLowered, CodeDataLevelUnchecked,
-		CodeDeadline, CodeExitNonzero, CodeSandboxLost, CodeStartFailed, CodeBundleRefused}
+		CodeDeadline, CodeExitNonzero, CodeSandboxLost, CodeStartFailed, CodeBundleRefused,
+		CodeBranchMoved, CodeBaseChanged, CodeBranchGone, CodePullRequestClosed}
 }
 
 // KeySources lists every key source in registry order.
