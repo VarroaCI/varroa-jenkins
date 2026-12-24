@@ -219,7 +219,9 @@ kubectl -n tenant-payments delete serviceaccount not-listed
 
 ## Refusal texts and their remedies
 
-The policy refuses a pod with one of these texts. The build log shows the text for an inline pod template.
+The policy refuses a pod with one of these texts. The build log shows the text for an inline pod template. The build then ends with the result `ABORTED`.
+
+A build can also try again without end. This occurs when the label of the inline template has more than one word and the `node` step names only a part of it. The log shows the text at each try. Cancel the build, and then do the remedy.
 
 | Text | Remedy |
 |---|---|
@@ -250,7 +252,7 @@ The change has these effects:
 
 - The running builds keep their agent pods.
 - New agent pods start in the new namespace.
-- A build that asks for a pod in the first minute after the change can fail. The operator writes the new cloud identity about one minute after the change.
+- A build that asks for a pod in the first minute after the change can fail. The operator writes the new cloud identity about one minute after the change. The refusal can name the ServiceAccount `default`. Start the build again.
 - The operator removes the old namespace from the list when its last agent pod ends.
 - The Role of the old namespace drops the right `use` when the tenant leaves that namespace.
 
@@ -299,12 +301,14 @@ pod ends, so step 4 can wait for that pod.
 
 Before you upgrade the chart, start one build of the Tenant and make sure that its pod starts in the new namespace. Helm writes the policy before the operator and the BFF are ready.
 
-The upgrade rolls the operator and the BFF, and it writes the policy and its binding. No cell receives a push, and no Jenkins pod rolls. A Tenant that still uses the release namespace after the upgrade shows the
+The upgrade rolls the operator and the BFF, and it writes the policy and its binding. Each cell rolls because the release has a new image, as on each upgrade. A Tenant that still uses the release namespace after the upgrade shows the
 reason `AgentNamespaceReserved`. This command prints each such Tenant:
 
 ```bash
 kubectl get tenants -o custom-columns='TENANT:.metadata.name,PLACED:.status.conditions[?(@.type=="Placed")].reason'
 ```
+
+After its cell rolls, a new build of such a Tenant waits in the queue, and its log shows no refusal. Do the steps above. The first builds can then wait for up to ten minutes more.
 
 ## Delete a tenant
 
