@@ -11,7 +11,7 @@ import (
 )
 
 // notOfARun lists the skip reasons that no door of this version writes to a run.
-var notOfARun = []string{"budget_day", "data_sharing_none", "provider_unavailable", "follow_up_limit"}
+var notOfARun = []string{"budget_day", "data_sharing_none", "provider_unavailable"}
 
 // TestDocsNameEachRefusal checks that the pages name each skip reason of a run and each
 // code that a push can end with. A reason or a code that a page omits fails the test.

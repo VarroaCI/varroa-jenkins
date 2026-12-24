@@ -34,6 +34,10 @@ const (
 	maxStream     = 64 << 20
 )
 
+// TriggerFollowUp is the trigger type of a follow-up that no person asked for. It is no
+// value of the CRD, because a task declares no such trigger.
+const TriggerFollowUp = "follow_up"
+
 // ErrTooLarge means that the encoded request does not fit in one message.
 var ErrTooLarge = errors.New("the start request is too large")
 

@@ -70,7 +70,7 @@ provider on each node that runs a sandbox worker.
 | `probe` | `true` for a [probe run](#probe-an-image). |
 | `workspace` | `repository` and `fetchRef`, or `null`. A follow-up adds `targetCommit`. |
 | `pullRequest` | `true` when the task declares `outputs.pullRequest`. |
-| `followUp` | Absent for each other run. A follow-up holds `cause` (`request`, or `conflict` after an update found a conflict), `round`, `pullRequest` (`number`, `url`, `branch`, `base`), and `targetBranch`. |
+| `followUp` | Absent for each other run. A follow-up holds `cause` (`request`, `conflict` after an update found a conflict, or `build_failed`), `round`, `pullRequest` (`number`, `url`, `branch`, `base`), and `targetBranch`. A follow-up of `build_failed` also holds `build` with `run`, `job`, and `number` of the failed build. |
 | `reachEnv` | The variables that hold a placeholder. |
 
 A program must ignore a field that it does not know.

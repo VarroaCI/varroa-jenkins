@@ -84,6 +84,7 @@ func runContract(t *testing.T, f factory) {
 		{"SetPullRequest", testSetPullRequest},
 		{"ListSessionsPullRequest", testListSessionsPullRequest},
 		{"PullRequestRow", testPullRequestRow},
+		{"WaitsForPerson", testWaitsForPerson},
 		{"UpdateConflict", testUpdateConflict},
 	}
 	for _, c := range cases {

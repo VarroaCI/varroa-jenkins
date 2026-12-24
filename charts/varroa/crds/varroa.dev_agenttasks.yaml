@@ -221,6 +221,22 @@ spec:
                           the default branch.
                         maxLength: 255
                         type: string
+                      followUps:
+                        description: FollowUps lets events start more runs for the
+                          pull request of this task.
+                        properties:
+                          causes:
+                            description: Causes are the events.
+                            items:
+                              enum:
+                              - build_failed
+                              type: string
+                            minItems: 1
+                            type: array
+                            x-kubernetes-list-type: set
+                        required:
+                        - causes
+                        type: object
                     type: object
                   review:
                     description: Review allows a run to review the pull request that

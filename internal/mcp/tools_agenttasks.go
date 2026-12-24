@@ -62,7 +62,7 @@ var agentTaskListOutputSchema = listOutputSchema("Agent task summary.", []schema
 var agentTaskRunListOutputSchema = listOutputSchema("Run of an agent task.", []schemaField{
 	{Name: "id", Type: "string", Desc: "Run id. get_agent_task_run and cancel_agent_task_run take it as run."},
 	{Name: "requestId", Type: "string", Desc: "The requestId that run_agent_task answered. Null for each other trigger."},
-	{Name: "trigger", Type: "string", Desc: "Trigger type: manual, cron, webhook, forge, or platform."},
+	{Name: "trigger", Type: "string", Desc: "Trigger type: manual, cron, webhook, forge, platform, or follow_up."},
 	{Name: "state", Type: "string", Desc: "running, waiting_approval, completed, failed, cancelled, or skipped."},
 	{Name: "skipReason", Type: "string", Desc: "Why the run was skipped. Null for each other state."},
 	{Name: "waitReason", Type: "string", Desc: "no_worker while a running run waits for a free sandbox worker. Else null."},

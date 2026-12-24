@@ -8620,6 +8620,16 @@ AgentTaskSpecInput:
           type: object
           properties:
             base: {type: string}
+            followUps:
+              type: object
+              description: The events that start a run for an open pull request of the task with no person.
+              required: [causes]
+              properties:
+                causes:
+                  type: array
+                  minItems: 1
+                  uniqueItems: true
+                  items: {type: string, enum: [build_failed]}
     limits:
       type: object
       properties:
@@ -8799,14 +8809,14 @@ AgentTaskFollowUp:
   required: [cause]
   additionalProperties: false
   properties:
-    cause: {type: string, enum: [request, update, conflict]}
+    cause: {type: string, enum: [request, update, conflict, build_failed]}
     round: {type: integer, description: The round of the pull request. Absent for a skipped run.}
     head: {type: string, description: The head after the push. Absent when the run pushed nothing.}
 
 AgentTaskPullRequestState:
   type: object
   description: What Varroa knows now about the pull request of a run.
-  required: [number, url, branch, base]
+  required: [number, url, branch, base, rounds, maxRounds, waitsForPerson]
   additionalProperties: false
   properties:
     number: {type: integer}
@@ -8814,6 +8824,9 @@ AgentTaskPullRequestState:
     branch: {type: string}
     base: {type: string}
     activeRun: {type: string, description: The run that works on the pull request.}
+    rounds: {type: integer, description: The number of runs with no person since the last request of a person.}
+    maxRounds: {type: integer, description: The most runs with no person that start one after another. The value is 3.}
+    waitsForPerson: {type: boolean, description: True after an event came and all rounds were used. A request of a person starts the count again.}
 
 AgentTaskRun:
   type: object
@@ -8912,6 +8925,14 @@ TaskFileFollowUp:
   properties:
     cause: {type: string}
     round: {type: integer}
+    build:
+      type: object
+      description: The failed build of the cause build_failed. Absent for each other cause.
+      required: [run, job, number]
+      properties:
+        run: {type: string}
+        job: {type: string}
+        number: {type: integer, format: int64}
     pullRequest:
       type: object
       required: [number, url, branch, base]

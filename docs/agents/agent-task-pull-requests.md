@@ -25,7 +25,9 @@ that a run for a fork opens no pull request.
 
 A branch whose name starts with `varroa/` is a branch of a task. A person who makes
 such a branch gets the same rule: a failed build of it starts no task that opens a
-pull request. See [from a platform event](agent-tasks.md#from-a-platform-event).
+pull request. A task with automatic follow-ups is the exception. It continues its own
+pull request. See [from a platform event](agent-tasks.md#from-a-platform-event) and
+[automatic follow-ups](#automatic-follow-ups).
 
 The operator creates the branch and never moves or deletes one. It pushes no tag.
 The credential is the Tenant credential for the forge host. It must be able to push.
@@ -173,6 +175,51 @@ Accepted limits:
   branch back in the seconds after it, an update can end as `completed` with no commit. Ask
   again.
 
+## Automatic follow-ups
+
+Automatic follow-ups start a run for an open pull request with no person. They are
+off by default. Add the block `followUps` to `outputs.pullRequest` to turn them on:
+
+```yaml
+outputs:
+  pullRequest:
+    followUps:
+      causes: [build_failed]
+```
+
+Without the block, only a person starts a follow-up.
+
+### The cause build_failed
+
+A build that fails or ends unstable starts a round. An aborted build starts no round.
+The build must run at the last commit that Varroa pushed to the pull request. The job can
+be a branch job, a change request job, or a plain job.
+
+A round starts one run. Its trigger is `follow_up`, and the run page shows
+**Automatic follow-up**.
+
+### Rounds and the stop
+
+Varroa starts up to three rounds with no person. The card of the pull request shows
+**Automatic rounds** with the count, for example **2 of 3**. After the third round, the
+next failed build starts no run. The card then shows **Waits for a person**.
+
+A request of a person, as [listed above](#ask-for-changes), starts the count again. A
+login that comments after each failure sets the count to 0 each time. `limits.runsPerDay` bounds the runs that such a login causes.
+
+### Approval
+
+An automatic push waits for an approval, unless the grant `pull_request` applies. A
+change of the block ends a grant that is in effect. An administrator grants it again on
+`/agents`.
+
+### Accepted limits
+
+- Varroa starts one round for each head and each cause in 24 hours.
+- A build that ends before Varroa records the push starts no round.
+- A build of a downstream job starts no round.
+- A build whose commit the record store does not know starts no round.
+
 ## The rules for a bundle
 
 The size of a bundle is at most `agentTasks.maxBundleBytes`, 32 MiB by default
@@ -223,8 +270,8 @@ class of the fault, and the operator log gives the cause. Correct it and approve
 again. A repeated approval finds the open pull request and opens no second one. When
 a person closed or merged the first one, a repeated approval can open another. An answer
 503 means that Varroa cannot check your access or store the decision now. Try again.
-For a follow-up, a refusal with a code of [ask for changes](#ask-for-changes) decides the
-approval and ends the run as `failed`. After each other fault, the approval stays open.
+For a follow-up, a refusal with one of the codes in [Ask for changes](#ask-for-changes)
+decides the approval and ends the run as `failed`. After each other fault, the approval stays open.
 
 A [grant](agent-tasks.md#grant-unattended-writes) of `pull_request` opens the draft of a
 change with no approval. When that push fails, the run waits for a person. A follow-up that

@@ -1777,14 +1777,17 @@ func (e ComponentsSchemasAgentTaskAcceptanceReason) Valid() bool {
 
 // Defines values for ComponentsSchemasAgentTaskFollowUpCause.
 const (
-	ComponentsSchemasAgentTaskFollowUpCauseConflict ComponentsSchemasAgentTaskFollowUpCause = "conflict"
-	ComponentsSchemasAgentTaskFollowUpCauseRequest  ComponentsSchemasAgentTaskFollowUpCause = "request"
-	ComponentsSchemasAgentTaskFollowUpCauseUpdate   ComponentsSchemasAgentTaskFollowUpCause = "update"
+	ComponentsSchemasAgentTaskFollowUpCauseBuildFailed ComponentsSchemasAgentTaskFollowUpCause = "build_failed"
+	ComponentsSchemasAgentTaskFollowUpCauseConflict    ComponentsSchemasAgentTaskFollowUpCause = "conflict"
+	ComponentsSchemasAgentTaskFollowUpCauseRequest     ComponentsSchemasAgentTaskFollowUpCause = "request"
+	ComponentsSchemasAgentTaskFollowUpCauseUpdate      ComponentsSchemasAgentTaskFollowUpCause = "update"
 )
 
 // Valid indicates whether the value is a known member of the ComponentsSchemasAgentTaskFollowUpCause enum.
 func (e ComponentsSchemasAgentTaskFollowUpCause) Valid() bool {
 	switch e {
+	case ComponentsSchemasAgentTaskFollowUpCauseBuildFailed:
+		return true
 	case ComponentsSchemasAgentTaskFollowUpCauseConflict:
 		return true
 	case ComponentsSchemasAgentTaskFollowUpCauseRequest:
@@ -1934,6 +1937,21 @@ func (e ComponentsSchemasAgentTaskSpecLimitsConcurrencyPolicy) Valid() bool {
 	}
 }
 
+// Defines values for ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCauses.
+const (
+	ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCausesBuildFailed ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCauses = "build_failed"
+)
+
+// Valid indicates whether the value is a known member of the ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCauses enum.
+func (e ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCauses) Valid() bool {
+	switch e {
+	case ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCausesBuildFailed:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ComponentsSchemasAgentTaskSpecReachScheme.
 const (
 	ComponentsSchemasAgentTaskSpecReachSchemeHttp  ComponentsSchemasAgentTaskSpecReachScheme = "http"
@@ -2036,6 +2054,21 @@ func (e ComponentsSchemasAgentTaskSpecInputLimitsConcurrencyPolicy) Valid() bool
 	case ComponentsSchemasAgentTaskSpecInputLimitsConcurrencyPolicyReplace:
 		return true
 	case ComponentsSchemasAgentTaskSpecInputLimitsConcurrencyPolicySkip:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCauses.
+const (
+	ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCausesBuildFailed ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCauses = "build_failed"
+)
+
+// Valid indicates whether the value is a known member of the ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCauses enum.
+func (e ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCauses) Valid() bool {
+	switch e {
+	case ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCausesBuildFailed:
 		return true
 	default:
 		return false
@@ -6663,8 +6696,17 @@ type ComponentsSchemasAgentTaskPullRequestState struct {
 	ActiveRun *string `json:"activeRun,omitempty"`
 	Base      string  `json:"base"`
 	Branch    string  `json:"branch"`
-	Number    int     `json:"number"`
-	Url       string  `json:"url"`
+
+	// MaxRounds The most runs with no person that start one after another. The value is 3.
+	MaxRounds int `json:"maxRounds"`
+	Number    int `json:"number"`
+
+	// Rounds The number of runs with no person since the last request of a person.
+	Rounds int    `json:"rounds"`
+	Url    string `json:"url"`
+
+	// WaitsForPerson True after an event came and all rounds were used. A request of a person starts the count again.
+	WaitsForPerson bool `json:"waitsForPerson"`
 }
 
 // ComponentsSchemasAgentTaskRun One run of an agent task. A skipped start is a run in the state skipped.
@@ -6860,6 +6902,11 @@ type ComponentsSchemasAgentTaskSpec struct {
 		Notes       *bool `json:"notes,omitempty"`
 		PullRequest *struct {
 			Base *string `json:"base,omitempty"`
+
+			// FollowUps The events that start a run for an open pull request of the task with no person.
+			FollowUps *struct {
+				Causes []ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCauses `json:"causes"`
+			} `json:"followUps,omitempty"`
 		} `json:"pullRequest,omitempty"`
 		Review  *bool `json:"review,omitempty"`
 		Webhook *bool `json:"webhook,omitempty"`
@@ -6907,6 +6954,9 @@ type ComponentsSchemasAgentTaskSpecDataSharing string
 // ComponentsSchemasAgentTaskSpecLimitsConcurrencyPolicy defines model for ComponentsSchemasAgentTaskSpec.Limits.ConcurrencyPolicy.
 type ComponentsSchemasAgentTaskSpecLimitsConcurrencyPolicy string
 
+// ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCauses defines model for ComponentsSchemasAgentTaskSpec.Outputs.PullRequest.FollowUps.Causes.
+type ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCauses string
+
 // ComponentsSchemasAgentTaskSpecReachScheme defines model for ComponentsSchemasAgentTaskSpec.Reach.Scheme.
 type ComponentsSchemasAgentTaskSpecReachScheme string
 
@@ -6951,6 +7001,11 @@ type ComponentsSchemasAgentTaskSpecInput struct {
 		Notes       *bool `json:"notes,omitempty"`
 		PullRequest *struct {
 			Base *string `json:"base,omitempty"`
+
+			// FollowUps The events that start a run for an open pull request of the task with no person.
+			FollowUps *struct {
+				Causes []ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCauses `json:"causes"`
+			} `json:"followUps,omitempty"`
 		} `json:"pullRequest,omitempty"`
 		Review  *bool `json:"review,omitempty"`
 		Webhook *bool `json:"webhook,omitempty"`
@@ -6994,6 +7049,9 @@ type ComponentsSchemasAgentTaskSpecInputDataSharing string
 
 // ComponentsSchemasAgentTaskSpecInputLimitsConcurrencyPolicy defines model for ComponentsSchemasAgentTaskSpecInput.Limits.ConcurrencyPolicy.
 type ComponentsSchemasAgentTaskSpecInputLimitsConcurrencyPolicy string
+
+// ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCauses defines model for ComponentsSchemasAgentTaskSpecInput.Outputs.PullRequest.FollowUps.Causes.
+type ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCauses string
 
 // ComponentsSchemasAgentTaskSpecInputReachScheme defines model for ComponentsSchemasAgentTaskSpecInput.Reach.Scheme.
 type ComponentsSchemasAgentTaskSpecInputReachScheme string
@@ -9211,6 +9269,12 @@ type ComponentsSchemasTaskFile struct {
 
 // ComponentsSchemasTaskFileFollowUp The pull request that a follow-up changes.
 type ComponentsSchemasTaskFileFollowUp struct {
+	// Build The failed build of the cause build_failed. Absent for each other cause.
+	Build *struct {
+		Job    string `json:"job"`
+		Number int64  `json:"number"`
+		Run    string `json:"run"`
+	} `json:"build,omitempty"`
 	Cause       string `json:"cause"`
 	PullRequest struct {
 		Base   string `json:"base"`

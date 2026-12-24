@@ -41,8 +41,11 @@ func fullAgentTask() *AgentTask {
 			}},
 			Outputs: AgentTaskOutputs{
 				Notes: true, Webhook: true, Review: true,
-				Issues:      &AgentTaskIssues{Repo: "https://git.example.org/o/r", Forge: "gitea", Labels: []string{"bug"}},
-				PullRequest: &AgentTaskPullRequest{Base: "main"},
+				Issues: &AgentTaskIssues{Repo: "https://git.example.org/o/r", Forge: "gitea", Labels: []string{"bug"}},
+				PullRequest: &AgentTaskPullRequest{
+					Base:      "main",
+					FollowUps: &AgentTaskFollowUps{Causes: []string{"build_failed"}},
+				},
 			},
 			Limits: &AgentTaskLimits{
 				Timeout: &metav1.Duration{Duration: time.Hour}, CPU: resource.MustParse("500m"), Memory: resource.MustParse("1Gi"),
@@ -206,6 +209,7 @@ func TestAgentTaskCopyOfEachPart(t *testing.T) {
 		"outputs":    {&s.Outputs, s.Outputs.DeepCopy()},
 		"issues":     {s.Outputs.Issues, s.Outputs.Issues.DeepCopy()},
 		"pr":         {s.Outputs.PullRequest, s.Outputs.PullRequest.DeepCopy()},
+		"followUps":  {s.Outputs.PullRequest.FollowUps, s.Outputs.PullRequest.FollowUps.DeepCopy()},
 		"limits":     {s.Limits, s.Limits.DeepCopy()},
 		"status":     {&src.Status, src.Status.DeepCopy()},
 		"lastRun":    {src.Status.LastRun, src.Status.LastRun.DeepCopy()},

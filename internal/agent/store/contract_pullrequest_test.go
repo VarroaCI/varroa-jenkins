@@ -140,13 +140,17 @@ func testPullRequestRow(t *testing.T, f factory) {
 	if _, err := s.PullRequestRow(ctx, taskPrincipal, 58); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("no row = %v, want ErrNotFound", err)
 	}
-	first := addRun(t, s, agent.StateRunning, clock.Now())
+	started := clock.Now()
+	first := addRun(t, s, agent.StateRunning, started)
 	if err := s.SetPullRequest(ctx, first, agent.PullRequest{Number: 58, Head: "h1", OpenedBy: first.String()}); err != nil {
 		t.Fatal(err)
 	}
 	row, err := s.PullRequestRow(ctx, taskPrincipal, 58)
 	if err != nil || row.ID != first || !row.Active() || row.Record.Head != "h1" {
 		t.Errorf("row = %+v, %v", row, err)
+	}
+	if !row.StartedAt.Equal(started) {
+		t.Errorf("row started at %s, want %s", row.StartedAt, started)
 	}
 	if _, err := s.PullRequestRow(ctx, taskPrincipal, 59); !errors.Is(err, ErrNotFound) {
 		t.Errorf("another number = %v, want ErrNotFound", err)
@@ -212,5 +216,75 @@ func testUpdateConflict(t *testing.T, f factory) {
 	}
 	if out, err := s.UpdateConflict(ctx, other, clock.Now()); err != nil || out != TaskCancelled {
 		t.Errorf("a waiting cancel = %s, %v; want cancelled", out, err)
+	}
+}
+
+// testWaitsForPerson reports whether the round limit stopped an automatic follow-up
+// after the record row. A newer run that holds the record ends the wait.
+func testWaitsForPerson(t *testing.T, f factory) {
+	ctx, clock := context.Background(), newTestClock()
+	s := f(t, Options{Now: clock.Now})
+	base := clock.Now()
+	at := func(d time.Duration) time.Time { return base.Add(d) }
+	skip := func(reason agent.SkipReason, when time.Time, number int) {
+		t.Helper()
+		sess := agent.Session{
+			Kind: agent.KindAgentTask, Principal: taskPrincipal, Tenant: "tenant-a", Cluster: "core",
+			Trigger: "manual", KeySource: agent.KeySourceTenant, DataSharing: agent.DataMetadata, State: agent.StateSkipped,
+			SkipReason: reason, StartedAt: when, PullRequest: &number,
+		}
+		if _, _, err := s.CreateSession(ctx, sess, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waits := func(row PullRequestRow, number int) bool {
+		t.Helper()
+		got, err := s.WaitsForPerson(ctx, taskPrincipal, number, row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	if waits(PullRequestRow{}, 58) {
+		t.Fatal("no row: the wait is true")
+	}
+	first := addRun(t, s, agent.StateRunning, at(0))
+	if err := s.SetPullRequest(ctx, first, agent.PullRequest{Number: 58, Head: "h1", OpenedBy: first.String()}); err != nil {
+		t.Fatal(err)
+	}
+	endRun(t, s, first)
+	row, err := s.PullRequestRow(ctx, taskPrincipal, 58)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	skip(agent.SkipFollowUpLimit, at(time.Second), 58)
+	if !waits(row, 58) {
+		t.Error("a skipped row of the limit after the record: the wait is false")
+	}
+	if waits(row, 59) {
+		t.Error("another number: the wait is true")
+	}
+
+	// Sixty newer rows of another reason do not hide the row of the limit.
+	for i := range 60 {
+		skip(agent.SkipNotPermitted, at(time.Duration(2+i)*time.Second), 58)
+	}
+	if !waits(row, 58) {
+		t.Error("sixty newer skipped rows: the wait is false")
+	}
+
+	// A newer run that holds the record ends the wait.
+	second := addRun(t, s, agent.StateRunning, at(time.Hour))
+	if err := s.SetPullRequest(ctx, second, agent.PullRequest{Number: 58, Head: "h2", OpenedBy: second.String()}); err != nil {
+		t.Fatal(err)
+	}
+	row, err = s.PullRequestRow(ctx, taskPrincipal, 58)
+	if err != nil || row.ID != second {
+		t.Fatalf("row = %+v, %v; want the second run", row, err)
+	}
+	if waits(row, 58) {
+		t.Error("a newer run holds the record: the wait is true")
 	}
 }

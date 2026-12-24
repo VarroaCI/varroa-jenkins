@@ -64,6 +64,8 @@ export function PullRequestRunsCard({ task, runId, state, runs, onStarted }: Pul
     update.mutate();
   };
   const waiting = lastStart !== null && !items.some((r) => r.requestId === lastStart);
+  // The count shows for a task with the block, and for each task that has used a round.
+  const showRounds = task.spec.outputs.pullRequest?.followUps !== undefined || state.rounds > 0;
 
   const href = safeWebUrl(state.url);
   const number = href ? <a href={href} target="_blank" rel="noopener noreferrer">#{state.number}</a> : `#${state.number}`;
@@ -75,7 +77,19 @@ export function PullRequestRunsCard({ task, runId, state, runs, onStarted }: Pul
           <dd><bdi>{state.branch}</bdi></dd>
           <dt>Base</dt>
           <dd><bdi>{state.base}</bdi></dd>
+          {showRounds && (
+            <>
+              <dt>Automatic rounds</dt>
+              <dd>{`${state.rounds} of ${state.maxRounds}`}</dd>
+            </>
+          )}
         </dl>
+        {state.waitsForPerson && (
+          <p role="status">
+            <strong>Waits for a person</strong>. Three automatic runs did not make the pull request green.
+            A request of a person starts the count again.
+          </p>
+        )}
         {canWrite && (
           <div className={styles.actions}>
             <Button size="sm" disabled={blockReason !== null} onClick={() => setAsking(true)}>Ask for changes</Button>

@@ -52,7 +52,7 @@ The object name is a DNS label of at most 40 characters.
 | `spec.triggers` | At most 8. The type is `manual`, `cron`, `webhook`, `forge`, or `platform`. |
 | `spec.workspace` | Optional. `repository` is an `https://` URL. The [Reach](#reach) rules for an IP address, one label, and a public suffix also apply to its host. `ref` is a branch, a tag, or a commit. The default is the default branch. |
 | `spec.reach` | At most 32 hosts that the run may connect to. See [Reach](#reach). |
-| `spec.outputs` | `notes`, `issues`, `webhook`, `review`, and `pullRequest`. Each is off by default. See [Outputs](#outputs). A pull request needs `workspace`. |
+| `spec.outputs` | `notes`, `issues`, `webhook`, `review`, and `pullRequest`. Each is off by default. See [Outputs](#outputs). A pull request needs `workspace`. The block `pullRequest.followUps` lets a failed build start a round. See [automatic follow-ups](agent-task-pull-requests.md#automatic-follow-ups). |
 | `spec.limits.timeout` | Default 30 minutes. The maximum is `agentTasks.maxTimeout`, 4 hours by default. |
 | `spec.limits.cpu`, `spec.limits.memory` | Default 1 CPU and 1 GiB. The maximum is `agentTasks.limits`, 2 CPU and 4 GiB by default. |
 | `spec.limits.concurrency` | From 1 to 3. Default 1. |
@@ -309,7 +309,7 @@ A task and a Tenant agent that name one event both start. The debounce holds bac
 same trigger for the same job. The default is 10 minutes. The inputs are `event`,
 `message`, `cell`, and `item_key`, and for a job or a run also `job`, `build`, and `run`.
 
-A failed build of a `varroa/` branch starts no task that opens a pull request.
+A failed build of a `varroa/` branch starts no task that opens a pull request. A task with automatic follow-ups is the exception. It continues its own pull request. See [automatic follow-ups](agent-task-pull-requests.md#automatic-follow-ups).
 A task with only a note still starts. The rule reads the source branch of the
 run, then the branch of the run, then the branch of the job. Two limits apply:
 

@@ -321,4 +321,25 @@ func TestHandoffTaskFailures(t *testing.T) {
 			t.Errorf("%s: task starts = %d, agent starts = %d, naked = %v, acked = %v", tc.name, len(tasks.starts), creator.calls, msg.naked, msg.acked)
 		}
 	}
+
+	// A failed build of a task with the cause build_failed starts no follow-up on another
+	// cluster. A handoff with no task starter starts no task. The Tenant agent of the
+	// event still starts, because its trigger names run.failed.
+	follow := platformTask("fix", platformTrigger("run.failed"))
+	follow.Spec.Outputs.PullRequest = &v1alpha1.AgentTaskPullRequest{FollowUps: &v1alpha1.AgentTaskFollowUps{Causes: []string{agent.CauseBuildFailed}}}
+	failed := rowOf("build.failed", "obj/build", "member-b")
+	failed.BuildNumber, failed.Result = 7, "FAILURE"
+	creator, tasks, msg := &fakeCreator{outcome: Created}, &fakeTaskCreator{}, &fakeMsg{}
+	h, _ := taskHandoff(creator, tasks, taskInput(follow))
+	h.Handle(context.Background(), msg, mustJSON(t, failed))
+	if len(tasks.starts) != 0 || creator.calls != 0 || msg.naked {
+		t.Errorf("another cluster: task starts = %d, agent starts = %d, naked = %v", len(tasks.starts), creator.calls, msg.naked)
+	}
+	creator, tasks, msg = &fakeCreator{outcome: Created}, &fakeTaskCreator{}, &fakeMsg{}
+	h, _ = taskHandoff(creator, tasks, taskInput(follow))
+	h.Tasks = nil
+	h.Handle(context.Background(), msg, mustJSON(t, rowOf("build.failed", "obj/build", "core")))
+	if len(tasks.starts) != 0 || creator.calls != 1 {
+		t.Errorf("no task starter: task starts = %d, agent starts = %d; want 0 and 1", len(tasks.starts), creator.calls)
+	}
 }

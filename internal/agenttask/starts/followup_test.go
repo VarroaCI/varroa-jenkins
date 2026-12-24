@@ -13,6 +13,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/agent"
 	"github.com/varroaci/varroa-jenkins/internal/agent/store"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/followup"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/snapshot"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/startreq"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/taskbundle"
@@ -504,6 +505,98 @@ func TestCreateFollowUpOrder(t *testing.T) {
 			})
 			return f.byHandFacts(t, forge, byHand58()), "manual:order-13"
 		}, expect{outcome: Skipped, reason: agent.SkipPullRequestBusy}},
+	}
+	// The automatic rows. A stop of the reads in AutomaticFacts writes no row, so the
+	// request never reaches Create for those.
+	type autoCase struct {
+		name  string
+		setup func(t *testing.T, f *fixture, forge *fakeForge) (Facts, string)
+		want  expect
+	}
+	autoCases := []autoCase{
+		{"an automatic request with no record", func(t *testing.T, f *fixture, _ *fakeForge) (Facts, string) {
+			return f.autoFacts(t, 61), "follow-up:order-a1"
+		}, expect{outcome: Dropped}},
+		{"an automatic request of a task that lost the cause", func(t *testing.T, f *fixture, _ *fakeForge) (Facts, string) {
+			facts := f.autoFacts(t, 58)
+			f.cache.in.Tasks[0].Spec.Outputs.PullRequest.FollowUps = nil
+			return facts, "follow-up:order-a2"
+		}, expect{outcome: Dropped}},
+		{"an automatic request of a busy pull request", func(t *testing.T, f *fixture, forge *fakeForge) (Facts, string) {
+			facts := f.autoFacts(t, 58)
+			f.start(t, "manual:order-a3b", f.byHandFacts(t, forge, byHand58()), Created)
+			return facts, "follow-up:order-a3"
+		}, expect{outcome: Skipped, reason: agent.SkipPullRequestBusy}},
+		{"an automatic request with a changed record", func(t *testing.T, f *fixture, _ *fakeForge) (Facts, string) {
+			facts := f.autoFacts(t, 58)
+			rec := facts.FollowUp.Row.Record
+			rec.Head = "head-9"
+			if err := f.PG.SetPullRequest(context.Background(), facts.FollowUp.Row.ID, rec); err != nil {
+				t.Fatal(err)
+			}
+			return facts, "follow-up:order-a4"
+		}, expect{err: errStale}},
+		{"an automatic request at round 3", func(t *testing.T, f *fixture, _ *fakeForge) (Facts, string) {
+			f.setRound(t, followup.MaxRounds)
+			return f.autoFacts(t, 58), "follow-up:order-a5"
+		}, expect{outcome: Skipped, reason: agent.SkipFollowUpLimit}},
+		{"an automatic request at round 3 of a busy pull request", func(t *testing.T, f *fixture, forge *fakeForge) (Facts, string) {
+			rec := f.setRound(t, followup.MaxRounds)
+			facts := f.autoFacts(t, 58)
+			active := f.start(t, "manual:order-a6b", f.byHandFacts(t, forge, byHand58()), Created)
+			busy := rec
+			busy.Head = "head-2"
+			if err := f.PG.SetPullRequest(context.Background(), active.ID, busy); err != nil {
+				t.Fatal(err)
+			}
+			return facts, "follow-up:order-a6"
+		}, expect{outcome: Skipped, reason: agent.SkipPullRequestBusy}},
+		{"a repeated automatic trigger key", func(t *testing.T, f *fixture, _ *fakeForge) (Facts, string) {
+			facts := f.autoFacts(t, 58)
+			if _, out, err := f.Create(context.Background(), automaticRequest("follow-up:order-a7"), facts); err != nil || out != Created {
+				t.Fatalf("the first event = %s, %v; want created", out, err)
+			}
+			return facts, "follow-up:order-a7"
+		}, expect{outcome: Dropped}},
+		{"a repeated automatic trigger key after a skipped row", func(t *testing.T, f *fixture, _ *fakeForge) (Facts, string) {
+			f.setRound(t, followup.MaxRounds)
+			facts := f.autoFacts(t, 58)
+			if _, out, err := f.Create(context.Background(), automaticRequest("follow-up:order-a8"), facts); err != nil || out != Skipped {
+				t.Fatalf("the first event = %s, %v; want skipped", out, err)
+			}
+			return facts, "follow-up:order-a8"
+		}, expect{outcome: Dropped}},
+	}
+	for _, c := range autoCases {
+		t.Run(c.name, func(t *testing.T) {
+			f, forge, _, _ := followFixture(t)
+			f.cache.in.Tasks[0].Spec.Outputs.PullRequest.FollowUps = &v1alpha1.AgentTaskFollowUps{Causes: []string{agent.CauseBuildFailed}}
+			facts, key := c.setup(t, f, forge)
+			r := automaticRequest(key)
+			before := f.rowCount(t)
+			s, out, err := f.Create(context.Background(), r, facts)
+			if c.want.err != nil {
+				if !errors.Is(err, c.want.err) || f.rowCount(t) != before {
+					t.Fatalf("err = %v, rows %d -> %d; want %v and no row", err, before, f.rowCount(t), c.want.err)
+				}
+				return
+			}
+			if err != nil || out != c.want.outcome {
+				t.Fatalf("outcome = %q, %v; want %q", out, err, c.want.outcome)
+			}
+			if out == Dropped {
+				if f.rowCount(t) != before {
+					t.Errorf("rows = %d, want %d: a dropped request writes no row", f.rowCount(t), before)
+				}
+				return
+			}
+			if f.rowCount(t) != before+1 {
+				t.Errorf("rows = %d, want %d: a limit or a busy pull request writes one row", f.rowCount(t), before+1)
+			}
+			if s.SkipReason != c.want.reason {
+				t.Errorf("reason = %s, want %s", s.SkipReason, c.want.reason)
+			}
+		})
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

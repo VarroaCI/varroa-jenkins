@@ -194,6 +194,8 @@ A run can change a pull request that an earlier run of the same task opened.
 3. Never start a second task run to correct a pull request that a run opened.
 4. Wait for the run as the table above says. Read the rows of the pull request with `list_agent_task_runs`.
 
+A task with the block `outputs.pullRequest.followUps` starts up to three rounds by itself after a failed build. Then a person must ask for the next change.
+
 - `waiting_approval` means that a person must approve the commits. Give the person the `url` of the approval.
 - A 409 with a run id means that this run must end first. Wait for it, then try again.
 
@@ -212,6 +214,7 @@ Read `errorMessage` and the end of `transcript` with `get_agent_task_run` first.
 | `not_own_pull_request` | Varroa holds no record of the pull request for this task. Open a new run of the task instead. |
 | `pull_request_closed` | The pull request is closed or merged. Nothing to change. |
 | `pull_request_busy` | A run works on the pull request, or waits for an approval. Wait for it to end. |
+| `follow_up_limit` | The task used its three automatic rounds on this pull request. A person must ask for the next change. |
 
 | `errorCode` | Cause and next step |
 |---|---|

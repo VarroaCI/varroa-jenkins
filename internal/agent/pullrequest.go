@@ -16,6 +16,8 @@ const (
 	CauseUpdate = "update"
 	// CauseConflict is an update or a push to the target branch that git cannot merge.
 	CauseConflict = "conflict"
+	// CauseBuildFailed is a failed build at the recorded head.
+	CauseBuildFailed = "build_failed"
 )
 
 // PullRequest is the record of the pull request that a run of an agent task opened.

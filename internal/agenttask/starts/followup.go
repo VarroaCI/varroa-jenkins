@@ -25,10 +25,14 @@ type FollowUp struct {
 	// State is open, closed, or merged. Head and Target are the present heads of the
 	// pull request and of its base branch Base.
 	State, Head, Base, Target string
+	// Automatic is true when no person asked. The checks then drop the request in each
+	// case in which a person gets a skipped run.
+	Automatic bool
 }
 
 // Records reads the record of a pull request.
 type Records interface {
+	PullRequestRowOfBranch(ctx context.Context, principal, branch string) (store.PullRequestRow, error)
 	PullRequestRow(ctx context.Context, principal string, number int) (store.PullRequestRow, error)
 }
 
@@ -115,6 +119,27 @@ func (f FollowUps) byHand(ctx context.Context, r startreq.StartRequest) (Facts, 
 	return facts, nil
 }
 
+// AutomaticFacts reads the pull request of an automatic follow-up. ok is false when no
+// run can start, and the caller then writes no row. row is the record that the caller
+// read.
+func (f FollowUps) AutomaticFacts(ctx context.Context, t *v1alpha1.AgentTask, tenantUID types.UID, row store.PullRequestRow, cause string) (facts Facts, ok bool, err error) {
+	if !followup.HasCause(t, cause) || !followup.Owns(row, t, tenantUID) {
+		return facts, false, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, forgeFactsTimeout)
+	defer cancel()
+	pull, err := f.pull(ctx, t.Spec.TenantRef.Name, row.Record.Repository, row.Record.Number)
+	if err != nil {
+		return facts, false, err
+	}
+	followUp, ok := followUpOf(row, pull)
+	if !ok || pull.State != forge.PullOpen || pull.HeadSHA != row.Record.Head {
+		return facts, false, nil
+	}
+	followUp.Automatic = true
+	return Facts{Cause: cause, PullRequest: row.Record.Number, FollowUp: followUp}, true, nil
+}
+
 // task returns the present task of r and the UID of its Tenant. A nil task means that
 // the start check drops the request.
 func (f FollowUps) task(r startreq.StartRequest) (*v1alpha1.AgentTask, types.UID, error) {
@@ -128,26 +153,39 @@ func (f FollowUps) task(r startreq.StartRequest) (*v1alpha1.AgentTask, types.UID
 	return t, tenant.UID, nil
 }
 
+// errDrop means that an automatic request starts no run and writes no row.
+var errDrop = errors.New("the follow-up is dropped")
+
 // errStale means that the record changed after the reads of the caller.
 var errStale = errors.New("the record of the pull request changed; the request comes again")
 
 // checkFollowUp applies the rules of a follow-up under the lock. It returns the record
-// of the new run, or the reason to skip it.
-func (c *Creator) checkFollowUp(ctx context.Context, tx pgx.Tx, t *v1alpha1.AgentTask, tenantUID types.UID, number int, f FollowUp) (*agent.PullRequest, agent.SkipReason, error) {
+// of the new run, or the reason to skip it. It returns errDrop when an automatic request
+// writes no row.
+func (c *Creator) checkFollowUp(ctx context.Context, tx pgx.Tx, t *v1alpha1.AgentTask, tenantUID types.UID, number int, cause string, f FollowUp) (*agent.PullRequest, agent.SkipReason, error) {
 	row, err := c.PG.PullRequestRowTx(ctx, tx, accept.Principal(t), number)
+	owns := err == nil && followup.Owns(row, t, tenantUID)
 	switch {
-	case errors.Is(err, store.ErrNotFound), err == nil && !followup.Owns(row, t, tenantUID):
-		return nil, agent.SkipNotOwnPullRequest, nil
-	case err != nil:
+	case err != nil && !errors.Is(err, store.ErrNotFound):
 		return nil, "", err
+	case f.Automatic && (!owns || !followup.HasCause(t, cause)):
+		return nil, "", errDrop
+	case !owns:
+		return nil, agent.SkipNotOwnPullRequest, nil
 	case row.Active():
 		return nil, agent.SkipPullRequestBusy, nil
 	case row.ID != f.Row.ID || row.Record.Head != f.Row.Record.Head:
 		return nil, "", errStale
 	case f.State != forge.PullOpen:
 		return nil, agent.SkipPullRequestClosed, nil
+	case f.Automatic && row.Record.Round >= followup.MaxRounds:
+		return nil, agent.SkipFollowUpLimit, nil
+	}
+	round := 0
+	if f.Automatic {
+		round = row.Record.Round + 1
 	}
 	rec := row.Record
-	rec.Head, rec.StartHead, rec.TargetHead, rec.Base, rec.Round = f.Head, f.Head, f.Target, f.Base, 0
+	rec.Head, rec.StartHead, rec.TargetHead, rec.Base, rec.Round = f.Head, f.Head, f.Target, f.Base, round
 	return &rec, "", nil
 }

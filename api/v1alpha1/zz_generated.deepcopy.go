@@ -4853,6 +4853,28 @@ func (in *AgentTaskIssues) DeepCopy() *AgentTaskIssues {
 // DeepCopyInto copies the receiver into out. in must be non-nil.
 func (in *AgentTaskPullRequest) DeepCopyInto(out *AgentTaskPullRequest) {
 	*out = *in
+	if in.FollowUps != nil {
+		out.FollowUps = in.FollowUps.DeepCopy()
+	}
+}
+
+// DeepCopyInto copies the receiver into out. in must be non-nil.
+func (in *AgentTaskFollowUps) DeepCopyInto(out *AgentTaskFollowUps) {
+	*out = *in
+	if in.Causes != nil {
+		out.Causes = make([]string, len(in.Causes))
+		copy(out.Causes, in.Causes)
+	}
+}
+
+// DeepCopy creates a new AgentTaskFollowUps, copied from the receiver.
+func (in *AgentTaskFollowUps) DeepCopy() *AgentTaskFollowUps {
+	if in == nil {
+		return nil
+	}
+	out := new(AgentTaskFollowUps)
+	in.DeepCopyInto(out)
+	return out
 }
 
 // DeepCopy creates a new AgentTaskPullRequest, copied from the receiver.
