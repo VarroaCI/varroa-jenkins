@@ -2228,7 +2228,7 @@ func foldTenantWarnings(t *testing.T, entries []v1alpha1.TenantWarning) v1alpha1
 	tenant := &v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: "payments"}}
 	status := &v1alpha1.TenantStatus{Placement: &v1alpha1.TenantPlacementStatus{Cell: "cell-a", CellNamespace: "cells-ns"}}
 	rec := &TenantReconciler{}
-	rec.setTenantWarningsCondition(status, tenant, map[string]*v1alpha1.Controller{tenantCellKey("cells-ns", "cell-a"): cell})
+	rec.setTenantWarningsCondition(status, tenant, map[string]*v1alpha1.Controller{tenantCellKey("cells-ns", "cell-a"): cell}, nil)
 	for _, c := range status.Conditions {
 		if c.Type == v1alpha1.TenantConditionTenantWarnings {
 			return c
@@ -2279,7 +2279,7 @@ func foldTenantWarningsMembers(t *testing.T, placement *v1alpha1.TenantPlacement
 	tenant := &v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: "payments"}}
 	status := &v1alpha1.TenantStatus{Placement: placement}
 	rec := &TenantReconciler{}
-	rec.setTenantWarningsCondition(status, tenant, cellsByKey)
+	rec.setTenantWarningsCondition(status, tenant, cellsByKey, nil)
 	for _, c := range status.Conditions {
 		if c.Type == v1alpha1.TenantConditionTenantWarnings {
 			return c

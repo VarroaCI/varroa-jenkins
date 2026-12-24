@@ -107,10 +107,11 @@ var clearStatusFields = map[schema.GroupVersionResource]map[string]any{
 	// This map holds no controllerGVR entry for "cell". Such an entry
 	// would apply to every status patch for the kind and delete the tenant
 	// list on the controller reconciler's next full-status patch.
-	// staleAgentServiceNamespaces is omitempty too. The tick that deletes
-	// the last agent Service a move left behind must be able to empty the
-	// list, or the merge patch drops the key, the server keeps the stale
-	// names, and every later tick deletes an absent Service again.
+	// staleAgentServiceNamespaces and staleAgentNamespaces are omitempty too.
+	// The tick that deletes the last object a move or a teardown left behind
+	// must be able to empty each list, or the merge patch drops the key, the
+	// server keeps the stale names, and every later tick repeats a finished
+	// cleanup.
 	// The three pendingPurge keys inside pipelines need their own entry.
 	// The move-purge retry writes their zero values into a pipelines object
 	// that is still present, so a plain marshal drops the keys, the server
@@ -126,6 +127,7 @@ var clearStatusFields = map[schema.GroupVersionResource]map[string]any{
 		},
 		"rehydration":                 nil,
 		"staleAgentServiceNamespaces": nil,
+		"staleAgentNamespaces":        nil,
 	},
 	// cell and cellNamespace are both omitempty. An unplaced runner must
 	// clear both, or a merge patch would leave the stale cell binding in

@@ -1940,6 +1940,13 @@ type TenantStatus struct {
 	// failed cleanup must never roll the placement back.
 	// +optional
 	StaleAgentServiceNamespaces []string `json:"staleAgentServiceNamespaces,omitempty"`
+
+	// StaleAgentNamespaces names every agent namespace that the operator must
+	// still clean. The cleanup removes the cloud identity of this Tenant from
+	// each one, and it keeps a namespace on this list until its last agent pod
+	// has ended.
+	// +optional
+	StaleAgentNamespaces []string `json:"staleAgentNamespaces,omitempty"`
 }
 
 // TenantRehydrationStatus reports a pipelines tenant's build-record

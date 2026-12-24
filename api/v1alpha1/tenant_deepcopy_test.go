@@ -23,12 +23,15 @@ func TestTenantDeepCopyIsolatesStaleNamespaces(t *testing.T) {
 				Type: TenantConditionPlaced, Status: metav1.ConditionTrue, Reason: TenantReasonTenantPlaced,
 			}},
 			StaleAgentServiceNamespaces: []string{"ns-a", "ns-b"},
+			StaleAgentNamespaces:        []string{"agents-a", "agents-b"},
 		},
 	}
 
 	copied := orig.DeepCopy()
 	copied.Status.StaleAgentServiceNamespaces[0] = "changed"
 	copied.Status.StaleAgentServiceNamespaces = append(copied.Status.StaleAgentServiceNamespaces, "ns-c")
+	copied.Status.StaleAgentNamespaces[0] = "changed"
+	copied.Status.StaleAgentNamespaces = append(copied.Status.StaleAgentNamespaces, "agents-c")
 	copied.Status.Placement.Cell = "cell-b"
 
 	if orig.Status.StaleAgentServiceNamespaces[0] != "ns-a" {
@@ -40,6 +43,9 @@ func TestTenantDeepCopyIsolatesStaleNamespaces(t *testing.T) {
 	if orig.Status.Placement.Cell != "cell-a" {
 		t.Errorf("the copy changed the original placement: %+v", orig.Status.Placement)
 	}
+	if orig.Status.StaleAgentNamespaces[0] != "agents-a" || len(orig.Status.StaleAgentNamespaces) != 2 {
+		t.Errorf("the copy changed the original stale agent namespaces: %v", orig.Status.StaleAgentNamespaces)
+	}
 }
 
 // TestTenantDeepCopyKeepsNilStaleNamespaces asserts that an absent list stays
@@ -48,5 +54,8 @@ func TestTenantDeepCopyKeepsNilStaleNamespaces(t *testing.T) {
 	orig := Tenant{ObjectMeta: metav1.ObjectMeta{Name: "payments"}}
 	if got := orig.DeepCopy().Status.StaleAgentServiceNamespaces; got != nil {
 		t.Errorf("the copy holds %v, want nil", got)
+	}
+	if got := orig.DeepCopy().Status.StaleAgentNamespaces; got != nil {
+		t.Errorf("the copy holds stale agent namespaces %v, want nil", got)
 	}
 }

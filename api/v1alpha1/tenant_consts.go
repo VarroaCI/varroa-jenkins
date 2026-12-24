@@ -43,6 +43,10 @@ const (
 	TenantConditionPlaced         = "Placed"
 	TenantConditionTenantWarnings = "TenantWarnings"
 	TenantConditionNotifications  = "Notifications"
+	// TenantConditionCloudIdentityReady reports the cloud identity of a
+	// pipelines tenant: the ServiceAccount, Role, RoleBinding, and token Secret
+	// in the release namespace and in each agent namespace.
+	TenantConditionCloudIdentityReady = "CloudIdentityReady"
 )
 
 // Notifications reasons.
@@ -107,6 +111,12 @@ const (
 	// or organization folder has a last completed branch scan that did not
 	// succeed, while branch jobs of the tenant stay deferred.
 	TenantReasonBranchScanFailed = "BranchScanFailed"
+	// TenantReasonCloudIdentityCreated reports a cloud identity that every
+	// object of it holds.
+	TenantReasonCloudIdentityCreated = "CloudIdentityCreated"
+	// TenantReasonCloudIdentityFailed reports a cloud identity object that the
+	// operator could not write or delete. The message names the object.
+	TenantReasonCloudIdentityFailed = "CloudIdentityFailed"
 )
 
 // Tenant condition type for build-record rehydration.

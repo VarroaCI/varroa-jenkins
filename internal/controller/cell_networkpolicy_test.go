@@ -358,6 +358,76 @@ func TestReconcileCellNetworkPolicyAddsTenantNamespaceOnNextTick(t *testing.T) {
 	}
 }
 
+// TestReconcileCellNetworkPolicyKeepsALeftNamespace proves that an agent
+// namespace that the tenant left stays admitted while it is on the stale list.
+func TestReconcileCellNetworkPolicyKeepsALeftNamespace(t *testing.T) {
+	client := newTestClient()
+	rec := newTestReconciler(client)
+	rec.cellsConfig = CellsConfig{NetworkPolicyEnabled: true, CellIsolation: CellIsolation{Enabled: true}}
+
+	tenant := &v1alpha1.Tenant{
+		ObjectMeta: metav1.ObjectMeta{Name: "team-a"},
+		Spec: v1alpha1.TenantSpec{
+			Namespaces: []string{"agents-a"},
+			Pipelines:  &v1alpha1.TenantPipelinesSpec{Profile: "lts", AgentNamespace: "agents-a"},
+		},
+		Status: v1alpha1.TenantStatus{StaleAgentNamespaces: []string{"agents-old"}},
+	}
+	crdstore.MustSeed(client.store, tenant)
+
+	cr := testController("test", "ns1", v1alpha1.ControllerPhaseConnected)
+	cr.Spec.Cell = &v1alpha1.CellSpec{Enabled: true}
+	cr.Status.Cell = &v1alpha1.CellStatus{Tenants: []string{"team-a"}}
+
+	if err := rec.reconcileCellNetworkPolicy(context.Background(), cr, mustRunnerContribution(t, rec, cr)); err != nil {
+		t.Fatalf("reconcileCellNetworkPolicy (listed): %v", err)
+	}
+	if got := client.createdCellNetworkPolicies[0].AgentNamespaces; !reflect.DeepEqual(got, []string{"agents-a", "agents-old"}) {
+		t.Errorf("AgentNamespaces with the list = %v, want [agents-a agents-old]", got)
+	}
+
+	// The cleanup empties the list, and the old namespace leaves the policy.
+	tenant.Status.StaleAgentNamespaces = nil
+	crdstore.MustSeed(client.store, tenant)
+	if err := rec.reconcileCellNetworkPolicy(context.Background(), cr, mustRunnerContribution(t, rec, cr)); err != nil {
+		t.Fatalf("reconcileCellNetworkPolicy (empty list): %v", err)
+	}
+	if got := client.createdCellNetworkPolicies[1].AgentNamespaces; !reflect.DeepEqual(got, []string{"agents-a"}) {
+		t.Errorf("AgentNamespaces after the list is empty = %v, want [agents-a]", got)
+	}
+}
+
+// TestReconcileCellNetworkPolicyKeepsTheStatusNamespaceBeforeTheTenantPass
+// proves that the namespace the status still names stays admitted when the spec
+// has already moved. The cell can reconcile before the next Tenant pass.
+func TestReconcileCellNetworkPolicyKeepsTheStatusNamespaceBeforeTheTenantPass(t *testing.T) {
+	client := newTestClient()
+	rec := newTestReconciler(client)
+	rec.cellsConfig = CellsConfig{NetworkPolicyEnabled: true, CellIsolation: CellIsolation{Enabled: true}}
+
+	crdstore.MustSeed(client.store, &v1alpha1.Tenant{
+		ObjectMeta: metav1.ObjectMeta{Name: "team-a"},
+		Spec: v1alpha1.TenantSpec{
+			Namespaces: []string{"agents-new"},
+			Pipelines:  &v1alpha1.TenantPipelinesSpec{Profile: "lts", AgentNamespace: "agents-new"},
+		},
+		Status: v1alpha1.TenantStatus{
+			Pipelines: &v1alpha1.TenantPipelinesStatus{AgentNamespace: "agents-old"},
+		},
+	})
+
+	cr := testController("test", "ns1", v1alpha1.ControllerPhaseConnected)
+	cr.Spec.Cell = &v1alpha1.CellSpec{Enabled: true}
+	cr.Status.Cell = &v1alpha1.CellStatus{Tenants: []string{"team-a"}}
+
+	if err := rec.reconcileCellNetworkPolicy(context.Background(), cr, mustRunnerContribution(t, rec, cr)); err != nil {
+		t.Fatalf("reconcileCellNetworkPolicy: %v", err)
+	}
+	if got := client.createdCellNetworkPolicies[0].AgentNamespaces; !reflect.DeepEqual(got, []string{"agents-new", "agents-old"}) {
+		t.Errorf("AgentNamespaces = %v, want [agents-new agents-old]", got)
+	}
+}
+
 // TestHandleProvisioningCreatesCellNetworkPolicy asserts the first call
 // site: handleProvisioning creates a fresh cell's NetworkPolicy next to the
 // Service, so a cell is never briefly unprotected between provisioning and

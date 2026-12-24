@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -80,9 +81,14 @@ type TenantReconciler struct {
 	// reapMu guards lastReap for the same reason syncCacheMu guards
 	// syncCache: reconciles of different Tenants run concurrently.
 	reapMu sync.Mutex
-	// lastReap is keyed by Tenant name. It holds the time of the last
-	// steady-state agent pod list, which the reaper rate-limits.
+	// lastReap is keyed by agentReapKey. It holds the time of the last
+	// steady-state agent pod list of one agent namespace, which the reaper
+	// rate-limits.
 	lastReap map[string]time.Time
+	// staleResults is keyed by agentReapKey, under reapMu too. It holds the
+	// error of the last cleanup step for an agent namespace that the tenant
+	// left, so a tick that does not list pods repeats the last answer.
+	staleResults map[string]error
 }
 
 // NewTenantReconciler creates a new TenantReconciler. The managed set defaults to
@@ -428,7 +434,7 @@ func (r *TenantReconciler) Reconcile(ctx context.Context, req reconcile.Request)
 	// after it stops being a pipelines tenant, because the drain below is
 	// the only code that ends that debt.
 	pipelinesTenant := tenant.Spec.Pipelines != nil || status.Placement != nil ||
-		len(status.StaleAgentServiceNamespaces) > 0 ||
+		len(status.StaleAgentServiceNamespaces) > 0 || len(status.StaleAgentNamespaces) > 0 ||
 		containsString(tenant.Finalizers, v1alpha1.TenantFinalizerTenantPlacement)
 	if pipelinesTenant {
 		// Captured before Place mutates status: teardown's final tick
@@ -436,12 +442,24 @@ func (r *TenantReconciler) Reconcile(ctx context.Context, req reconcile.Request)
 		// to delete the tenant agent identity, so it must be read from the
 		// pre-mutation status (or, while still an active pipelines tenant,
 		// from spec).
-		agentNamespace := ""
+		prior := ""
 		if status.Pipelines != nil {
-			agentNamespace = status.Pipelines.AgentNamespace
+			prior = status.Pipelines.AgentNamespace
 		}
+		agentNamespace := prior
 		if tenant.Spec.Pipelines != nil {
 			agentNamespace = tenant.Spec.Pipelines.AgentNamespace
+		}
+		// The list of agent namespaces to clean follows the change of the
+		// agent namespace. It is updated before the teardown reap, because the
+		// reap of a teardown reads it. A namespace that enters the list gets
+		// its cleanup at once.
+		staleBefore := slices.Clone(status.StaleAgentNamespaces)
+		updateStaleAgentNamespaces(status, prior, agentNamespace, tenantTearingDown(tenant))
+		for _, namespace := range status.StaleAgentNamespaces {
+			if !slices.Contains(staleBefore, namespace) {
+				r.forgetAgentNamespaceReap(tenant.Name, namespace)
+			}
 		}
 		// Captured for the same reason: teardown's final tick clears the
 		// placement in the call that deletes the tenant's agent Service.
@@ -455,13 +473,21 @@ func (r *TenantReconciler) Reconcile(ctx context.Context, req reconcile.Request)
 		// ServiceAccount goes in this tick too, and with it the cloud
 		// credential, so no JVM can delete these pods after this point.
 		agentPodsPending := false
-		if tenantTearingDown(tenant) && agentNamespace != "" {
-			remaining, reapErr := r.reapTenantAgentPods(ctx, tenant.Name, agentNamespace, true)
-			if reapErr != nil {
-				r.logger.Error("tenant agent pod teardown reap failed", "tenant", tenant.Name,
-					"namespace", agentNamespace, "error", reapErr)
+		if tenantTearingDown(tenant) {
+			for _, namespace := range status.StaleAgentNamespaces {
+				remaining, reapErr := r.reapTenantAgentPods(ctx, tenant.Name, namespace, true)
+				if reapErr != nil && apierrors.IsForbidden(reapErr) {
+					// A namespace that is gone holds no pod for the teardown.
+					if gone, goneErr := r.namespaceGone(ctx, namespace); goneErr == nil && gone {
+						remaining, reapErr = 0, nil
+					}
+				}
+				if reapErr != nil {
+					r.logger.Error("tenant agent pod teardown reap failed", "tenant", tenant.Name,
+						"namespace", namespace, "error", reapErr)
+				}
+				agentPodsPending = agentPodsPending || remaining > 0 || reapErr != nil
 			}
-			agentPodsPending = remaining > 0 || reapErr != nil
 		}
 
 		cellCandidates, cellsByKey, err := r.listCellCandidates(ctx)
@@ -534,7 +560,7 @@ func (r *TenantReconciler) Reconcile(ctx context.Context, req reconcile.Request)
 		if outcome.SyncCacheUpdate != nil {
 			r.storeSyncCache(tenant.Name, *outcome.SyncCacheUpdate)
 		}
-		r.setTenantWarningsCondition(status, tenant, cellsByKey)
+		r.setTenantWarningsCondition(status, tenant, cellsByKey, r.ownTenantWarnings(status, tenant))
 		r.runRehydrationPass(status, tenant.Name, cellsByKey)
 
 		// A move to a cell in another namespace leaves an agent Service
@@ -602,18 +628,43 @@ func (r *TenantReconciler) Reconcile(ctx context.Context, req reconcile.Request)
 					"cell", claim.Namespace+"/"+claim.Name, "error", err)
 			}
 		}
-		// The children sync runs before the finalizer change, because the
-		// finalizer is what keeps this whole block reachable. A tenant whose
-		// agent Service delete is still owed, and whose finalizer went
-		// first, would never reach the drain again: its spec.pipelines and
-		// its placement are both gone by then.
-		staleBefore := len(status.StaleAgentServiceNamespaces)
+		// The cloud identity and the children sync run after the first patch
+		// and before the finalizer change. The finalizer keeps this whole
+		// block reachable, so a tenant that still owes a delete must hold it.
+		// The one patch below carries every change of the two syncs, and it
+		// runs before the finalizer change: a patch of a deleted Tenant
+		// answers NotFound.
+		patched := &v1alpha1.TenantStatus{}
+		status.DeepCopyInto(patched)
+		identityHeld := r.syncTenantIdentity(ctx, tenant, status, agentNamespace)
 		childErr := r.syncPipelinesChildren(ctx, tenant, status, agentNamespace, priorCellNamespace, cellsByKey)
 		for _, ev := range outcome.ActivityEvents {
 			r.publishTenantEvent(ev)
 		}
-		releaseFinalizer := outcome.FinalizerRelease && childErr == nil &&
-			len(status.StaleAgentServiceNamespaces) == 0
+		if childErr != nil {
+			// The failure leaves status.placement alone: the tenant keeps
+			// its cell and the next tick retries. On a teardown tick the
+			// condition reappears on a Tenant that already dropped it, which
+			// is correct: teardown is not complete while a Service of this
+			// tenant still exists.
+			r.setCondition(status, v1alpha1.TenantCondition{
+				Type:    v1alpha1.TenantConditionPlaced,
+				Status:  metav1.ConditionFalse,
+				Reason:  v1alpha1.TenantReasonAgentServiceFailed,
+				Message: childErr.Error(),
+			})
+		}
+		var patchErr error
+		if !equality.Semantic.DeepEqual(patched, status) {
+			patchErr = r.patchStatus(ctx, tenant.Name, status)
+			if patchErr != nil {
+				r.logger.Error("failed to patch status", "tenant", tenant.Name, "error", patchErr)
+			}
+		}
+		// A finalizer is released only when the list of namespaces is durable.
+		// Otherwise the namespace the list names is lost for a retry.
+		releaseFinalizer := outcome.FinalizerRelease && childErr == nil && !identityHeld &&
+			len(status.StaleAgentServiceNamespaces) == 0 && patchErr == nil
 		if outcome.FinalizerAdd || releaseFinalizer {
 			r.applyFinalizerChange(ctx, tenant, outcome.FinalizerAdd, releaseFinalizer)
 		}
@@ -625,32 +676,11 @@ func (r *TenantReconciler) Reconcile(ctx context.Context, req reconcile.Request)
 			r.syncCacheMu.Unlock()
 			r.forgetTenantAgentReap(tenant.Name)
 		}
-		if childErr != nil {
-			// The failure leaves status.placement alone: the tenant keeps
-			// its cell and the next tick retries. The condition needs a
-			// second patch, because the status write above already ran. That
-			// patch also carries the namespaces the drain did clear. On a
-			// teardown tick the condition reappears on a Tenant that already
-			// dropped it, which is correct: teardown is not complete while a
-			// Service of this tenant still exists.
-			r.setCondition(status, v1alpha1.TenantCondition{
-				Type:    v1alpha1.TenantConditionPlaced,
-				Status:  metav1.ConditionFalse,
-				Reason:  v1alpha1.TenantReasonAgentServiceFailed,
-				Message: childErr.Error(),
-			})
-			if patchErr := r.patchStatus(ctx, tenant.Name, status); patchErr != nil {
-				r.logger.Error("failed to patch status", "tenant", tenant.Name, "error", patchErr)
-			}
-			return reconcile.Result{}, childErr
+		if patchErr != nil {
+			return reconcile.Result{}, patchErr
 		}
-		if staleBefore != len(status.StaleAgentServiceNamespaces) {
-			// The drain removed at least one namespace. Only this second
-			// patch makes that durable, so a later tick does not delete
-			// again.
-			if patchErr := r.patchStatus(ctx, tenant.Name, status); patchErr != nil {
-				r.logger.Error("failed to patch status", "tenant", tenant.Name, "error", patchErr)
-			}
+		if childErr != nil {
+			return reconcile.Result{}, childErr
 		}
 		return reconcile.Result{}, nil
 	}
@@ -1155,13 +1185,14 @@ func buildCellCandidate(cr *v1alpha1.Controller, profiles []*v1alpha1.JenkinsVer
 // tenantWarningPriority orders the TenantWarnings condition's Reason
 // (tenant-placement spec): the lowest rank wins.
 var tenantWarningPriority = map[string]int{
-	v1alpha1.TenantReasonItemsHeld:          0,
-	v1alpha1.TenantReasonItemsApplyFailed:   1,
-	v1alpha1.TenantReasonBundleKeysIgnored:  2,
-	v1alpha1.TenantReasonPodTemplateSkipped: 3,
-	v1alpha1.TenantReasonCredentialSkipped:  4,
-	v1alpha1.TenantReasonHibernationIgnored: 5,
-	v1alpha1.TenantReasonBranchScanFailed:   6,
+	v1alpha1.TenantReasonCloudIdentityFailed: 0,
+	v1alpha1.TenantReasonItemsHeld:           1,
+	v1alpha1.TenantReasonItemsApplyFailed:    2,
+	v1alpha1.TenantReasonBundleKeysIgnored:   3,
+	v1alpha1.TenantReasonPodTemplateSkipped:  4,
+	v1alpha1.TenantReasonCredentialSkipped:   5,
+	v1alpha1.TenantReasonHibernationIgnored:  6,
+	v1alpha1.TenantReasonBranchScanFailed:    7,
 }
 
 // foldedWarning is one distinct tenant warning and the namespace/name keys
@@ -1179,14 +1210,26 @@ type foldedWarning struct {
 // every Tenant condition; the controller reconciler discovers warnings and
 // hands them off through Controller.status.cell.tenantWarnings because it
 // may never write to a Tenant.
-func (r *TenantReconciler) setTenantWarningsCondition(status *v1alpha1.TenantStatus, tenant *v1alpha1.Tenant, cellsByKey map[string]*v1alpha1.Controller) {
-	if status.Placement == nil {
+//
+// own holds the warnings of the Tenant reconciler itself. Each one names no cell,
+// and it counts even while the placement is nil, so a failed teardown of the
+// cloud identity stays visible.
+func (r *TenantReconciler) setTenantWarningsCondition(status *v1alpha1.TenantStatus, tenant *v1alpha1.Tenant, cellsByKey map[string]*v1alpha1.Controller, own []v1alpha1.TenantWarning) {
+	if status.Placement == nil && len(own) == 0 {
 		status.Conditions = removeTenantCondition(status.Conditions, v1alpha1.TenantConditionTenantWarnings)
 		return
 	}
 	var folded []foldedWarning
 	index := map[string]int{}
 	contributing := map[string]bool{}
+	for _, w := range own {
+		key := w.Reason + "\x00" + w.Message
+		if _, ok := index[key]; ok {
+			continue
+		}
+		index[key] = len(folded)
+		folded = append(folded, foldedWarning{w: w})
+	}
 	for _, ref := range v1alpha1.PlacementCells(status.Placement) {
 		cell := cellsByKey[tenantCellKey(ref.Namespace, ref.Name)]
 		if cell == nil || cell.Status.Cell == nil {
@@ -1226,7 +1269,7 @@ func (r *TenantReconciler) setTenantWarningsCondition(status *v1alpha1.TenantSta
 				cond.Reason = f.w.Reason
 			}
 			line := fmt.Sprintf("%s: %s", f.w.Reason, f.w.Message)
-			if len(contributing) > 1 {
+			if len(contributing) > 1 && len(f.cells) > 0 {
 				names := make([]string, 0, len(f.cells))
 				for _, k := range f.cells {
 					names = append(names, k[strings.LastIndex(k, "/")+1:])
@@ -1238,6 +1281,26 @@ func (r *TenantReconciler) setTenantWarningsCondition(status *v1alpha1.TenantSta
 		cond.Message = capBytes(strings.Join(lines, "; "), 2048)
 	}
 	r.setCondition(status, cond)
+}
+
+// ownTenantWarnings answers the warnings that the Tenant reconciler reports
+// itself. It reads the CloudIdentityReady condition that the previous tick
+// stored, so it must run before this tick writes that condition.
+func (r *TenantReconciler) ownTenantWarnings(status *v1alpha1.TenantStatus, tenant *v1alpha1.Tenant) []v1alpha1.TenantWarning {
+	var cond *v1alpha1.TenantCondition
+	for i := range status.Conditions {
+		if status.Conditions[i].Type == v1alpha1.TenantConditionCloudIdentityReady {
+			cond = &status.Conditions[i]
+		}
+	}
+	if cond == nil || cond.Status != metav1.ConditionFalse {
+		return nil
+	}
+	return []v1alpha1.TenantWarning{{
+		Tenant:  tenant.Name,
+		Reason:  v1alpha1.TenantReasonCloudIdentityFailed,
+		Message: "the cloud identity is not up to date: " + cond.Message,
+	}}
 }
 
 // resolveTenantWebhook reads the completion webhook a Tenant declares and
@@ -1379,7 +1442,7 @@ func (r *TenantReconciler) syncPipelinesChildren(ctx context.Context, tenant *v1
 	// the slot's cloud, so the plugin's own garbage collection never runs
 	// for that pod. A reap failure never fails the tick: the pods cost
 	// capacity, not correctness, and the next list retries.
-	if !tearingDown && agentNamespace != "" && r.reapTenantAgentPodsDue(tenant.Name, time.Now()) {
+	if !tearingDown && agentNamespace != "" && r.reapTenantAgentPodsDue(tenant.Name, agentNamespace, time.Now()) {
 		if _, err := r.reapTenantAgentPods(ctx, tenant.Name, agentNamespace, false); err != nil {
 			r.logger.Warn("tenant agent pod reap failed", "tenant", tenant.Name,
 				"namespace", agentNamespace, "error", err)
@@ -1412,28 +1475,9 @@ func (r *TenantReconciler) syncPipelinesChildren(ctx context.Context, tenant *v1
 	}
 
 	if !tearingDown && status.Placement != nil {
-		if agentNamespace != "" {
-			r.ensureTenantAgentIdentity(ctx, tenant.Name, agentNamespace)
-		}
 		serviceErr = r.reconcileTenantAgentServices(ctx, tenant.Name, tenant.Status.Placement, status, cellsByKey)
 	}
 
-	if tearingDown && agentNamespace != "" {
-		saName := tenantAgentServiceAccountName(tenant.Name)
-		secretName := tenantAgentTokenSecretName(tenant.Name)
-		if err := r.client.DeleteResource(ctx, "ServiceAccount", saName, agentNamespace); err != nil {
-			r.logger.Warn("failed to delete tenant agent ServiceAccount", "tenant", tenant.Name, "error", err)
-		}
-		if err := r.client.DeleteSecret(ctx, secretName, agentNamespace); err != nil {
-			r.logger.Warn("failed to delete tenant agent token secret", "tenant", tenant.Name, "error", err)
-		}
-		if err := r.client.DeleteResource(ctx, "Role", saName, agentNamespace); err != nil {
-			r.logger.Warn("failed to delete tenant agent Role", "tenant", tenant.Name, "error", err)
-		}
-		if err := r.client.DeleteResource(ctx, "RoleBinding", saName, agentNamespace); err != nil {
-			r.logger.Warn("failed to delete tenant agent RoleBinding", "tenant", tenant.Name, "error", err)
-		}
-	}
 	return serviceErr
 }
 
@@ -1589,6 +1633,127 @@ func (r *TenantReconciler) upsertTenantAgentService(ctx context.Context, tenant,
 		return fmt.Errorf("write the agent service %q: %w", name, err)
 	}
 	return nil
+}
+
+// syncTenantIdentity converges the cloud identity of a pipelines tenant and
+// sets its CloudIdentityReady condition. A placed tenant gets its identity
+// written and its stale agent namespaces cleaned. A tearing-down tenant gets
+// its identity deleted. It reports held when a teardown still owes a delete
+// of the identity, which holds the finalizer.
+func (r *TenantReconciler) syncTenantIdentity(ctx context.Context, tenant *v1alpha1.Tenant, status *v1alpha1.TenantStatus, agentNamespace string) (held bool) {
+	store, hasStore := r.client.(tenantLauncherStore)
+	var failure error
+	written := false
+	switch {
+	case tenantTearingDown(tenant):
+		failure = r.deleteTenantIdentity(ctx, tenant, status.StaleAgentNamespaces)
+		if failure != nil {
+			r.logger.Warn("failed to delete the cloud identity", "tenant", tenant.Name, "error", failure)
+		}
+		held = failure != nil
+		// The list is the only copy of a namespace that a retry still owes.
+		// It clears only when no placement and no failed delete remain.
+		if !held && status.Placement == nil {
+			status.StaleAgentNamespaces = nil
+			status.Conditions = removeTenantCondition(status.Conditions, v1alpha1.TenantConditionTenantWarnings)
+		}
+	case status.Placement != nil && agentNamespace != "":
+		r.ensureTenantAgentIdentity(ctx, tenant.Name, agentNamespace)
+		if hasStore {
+			writeErr := store.ApplyTenantLauncher(ctx, tenant, r.operatorNamespace, agentNamespace,
+				permittedServiceAccounts(tenant.Name, nil))
+			// The cleanup runs also after a failed write: a namespace that the
+			// tenant left must not wait for the identity to converge.
+			cleanErr := r.cleanStaleAgentNamespaces(ctx, tenant, status)
+			failure = firstThenSecond(writeErr, cleanErr)
+			written = writeErr == nil
+		}
+	}
+	cond := v1alpha1.TenantCondition{
+		Type:               v1alpha1.TenantConditionCloudIdentityReady,
+		LastTransitionTime: metav1.Now(),
+	}
+	switch {
+	case failure != nil:
+		cond.Status = metav1.ConditionFalse
+		cond.Reason = v1alpha1.TenantReasonCloudIdentityFailed
+		cond.Message = failure.Error()
+		r.logger.Warn("failed to write the cloud identity", "tenant", tenant.Name, "error", failure)
+		r.setCondition(status, cond)
+	case written:
+		cond.Status = metav1.ConditionTrue
+		cond.Reason = v1alpha1.TenantReasonCloudIdentityCreated
+		r.setCondition(status, cond)
+	default:
+		status.Conditions = removeTenantCondition(status.Conditions, v1alpha1.TenantConditionCloudIdentityReady)
+	}
+	return held
+}
+
+// deleteTenantIdentity deletes the cloud identity of a tenant. The ServiceAccount
+// and the token Secret go from the release namespace. In each listed agent
+// namespace, the RoleBinding and the Role of the cloud identity go, and then the
+// ServiceAccount, the token Secret, the RoleBinding, and the Role of
+// varroa-agent-<tenant> go. Each delete runs, also after a failure. The first
+// error is returned.
+func (r *TenantReconciler) deleteTenantIdentity(ctx context.Context, tenant *v1alpha1.Tenant, namespaces []string) error {
+	var first error
+	keep := func(err error) {
+		if err != nil && first == nil {
+			first = err
+		}
+	}
+	launcher := tenantLauncherName(tenant.Name)
+	keep(r.deleteIdentityObject(ctx, tenant, tenantIdentityObject{kind: "ServiceAccount", name: launcher, launcher: true}, r.operatorNamespace))
+	keep(r.deleteIdentityObject(ctx, tenant, tenantIdentityObject{kind: "Secret", name: tenantLauncherTokenSecretName(tenant.Name), launcher: true}, r.operatorNamespace))
+
+	agentSA := tenantAgentServiceAccountName(tenant.Name)
+	agentSecret := tenantAgentTokenSecretName(tenant.Name)
+	for _, namespace := range namespaces {
+		for _, obj := range []tenantIdentityObject{
+			{kind: "RoleBinding", name: launcher, launcher: true},
+			{kind: "Role", name: launcher, launcher: true},
+			{kind: "ServiceAccount", name: agentSA},
+			{kind: "Secret", name: agentSecret},
+			{kind: "RoleBinding", name: agentSA},
+			{kind: "Role", name: agentSA},
+		} {
+			err := r.deleteIdentityObject(ctx, tenant, obj, namespace)
+			if err == nil {
+				continue
+			}
+			if !apierrors.IsForbidden(err) {
+				keep(err)
+				continue
+			}
+			// A refused delete counts only when the namespace still exists. A
+			// namespace that is gone holds nothing, and a namespace that the
+			// operator cannot read keeps the error.
+			gone, goneErr := r.namespaceGone(ctx, namespace)
+			switch {
+			case goneErr != nil:
+				keep(err)
+			case gone:
+			default:
+				r.logger.Warn("the operator lacks a right in an agent namespace; the delete is left",
+					"kind", obj.kind, "name", obj.name, "namespace", namespace, "tenant", tenant.Name, "error", err)
+			}
+		}
+	}
+	return first
+}
+
+// firstThenSecond joins two errors into one message. The first error comes
+// first, so the write of an object names the object before a cleanup does.
+func firstThenSecond(first, second error) error {
+	switch {
+	case first == nil:
+		return second
+	case second == nil:
+		return first
+	default:
+		return fmt.Errorf("%w; %w", first, second)
+	}
 }
 
 // ensureTenantAgentIdentity creates the per-tenant agent identity in

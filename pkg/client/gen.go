@@ -9374,7 +9374,7 @@ type ComponentsSchemasTenantCellWarning struct {
 	// Message The warning message, which names the fault.
 	Message string `json:"message"`
 
-	// Reason The warning reason. One of ItemsHeld, ItemsApplyFailed, BundleKeysIgnored, PodTemplateSkipped, CredentialSkipped, HibernationIgnored, or BranchScanFailed.
+	// Reason The warning reason. One of CloudIdentityFailed, ItemsHeld, ItemsApplyFailed, BundleKeysIgnored, PodTemplateSkipped, CredentialSkipped, HibernationIgnored, or BranchScanFailed.
 	Reason string `json:"reason"`
 }
 

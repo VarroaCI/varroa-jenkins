@@ -30,6 +30,11 @@ rules:
   - apiGroups: [""]
     resources: ["services", "configmaps", "persistentvolumeclaims", "serviceaccounts"]
     verbs: ["get", "list", "create", "update", "patch", "delete"]
+  # The operator grants "use" on each permitted ServiceAccount to a tenant cloud.
+  # Kubernetes lets it grant only a right that it holds.
+  - apiGroups: [""]
+    resources: ["serviceaccounts"]
+    verbs: ["use"]
   - apiGroups: ["apps"]
     resources: ["deployments", "statefulsets"]
     verbs: ["get", "list", "create", "update", "patch", "delete"]

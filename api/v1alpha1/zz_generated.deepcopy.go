@@ -1156,6 +1156,11 @@ func (in *TenantStatus) DeepCopyInto(out *TenantStatus) {
 		*out = make([]string, len(*in))
 		copy(*out, *in)
 	}
+	if in.StaleAgentNamespaces != nil {
+		in, out := &in.StaleAgentNamespaces, &out.StaleAgentNamespaces
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
 }
 
 // DeepCopyInto for TenantRehydrationStatus.

@@ -65,6 +65,8 @@ spec:
       namespace: tenant-payments
 ```
 
+Each pipelines tenant has its own cloud identity. Give no right to the ServiceAccount `default` of the agent namespace. Each pipeline of the tenant can use each right of `default`. See [Give no right to default](tenant-pod-identity.md#give-no-right-to-default).
+
 `pipelines.agentNamespace` must be one of `spec.namespaces`. A `pipelines` block requires `profile` and `agentNamespace`. The API refuses a block without either field with `400`, and the error names the field. A placement reconciler binds the
 `Tenant` to a cell that matches `pipelines.profile`, and the `Tenant`'s `Placed` condition reports
 the result. See [Cells and pipelines tenants](cells.md) for the cell prerequisites, what a tenant
