@@ -243,9 +243,6 @@ func (f *fakeBroodClient) CreateAgentRBAC(_ context.Context, _, _ string) error 
 func (f *fakeBroodClient) CreateOrUpdateContentReadGrant(_ context.Context, _ controller.ContentReadGrant) error {
 	return nil
 }
-func (f *fakeBroodClient) CreateServiceAccountTokenSecret(_ context.Context, _, _, _ string) error {
-	return nil
-}
 func (f *fakeBroodClient) CreateStatefulSet(_ context.Context, _ controller.StatefulSetSpec, _ func(context.Context) error) error {
 	return nil
 }

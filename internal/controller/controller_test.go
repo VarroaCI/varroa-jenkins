@@ -246,8 +246,6 @@ type testClient struct {
 	// imagePullSecretCopyErr, when non-nil, is returned by CopyImagePullSecret.
 	imagePullSecretCopyErr error
 
-	// saTokenSecrets records every CreateServiceAccountTokenSecret call.
-	saTokenSecrets []struct{ name, namespace, serviceAccount string }
 	// agentRBACCalls records every CreateAgentRBAC call.
 	agentRBACCalls []struct{ name, namespace string }
 	// contentGrants records every CreateOrUpdateContentReadGrant call.
@@ -497,10 +495,6 @@ func (t *testClient) CreateOrUpdateContentReadGrant(_ context.Context, g Content
 		return t.contentGrantErr
 	}
 	t.contentGrants = append(t.contentGrants, g)
-	return nil
-}
-func (t *testClient) CreateServiceAccountTokenSecret(_ context.Context, name, namespace, serviceAccount string) error {
-	t.saTokenSecrets = append(t.saTokenSecrets, struct{ name, namespace, serviceAccount string }{name, namespace, serviceAccount})
 	return nil
 }
 

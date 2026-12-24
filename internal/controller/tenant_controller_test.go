@@ -9,10 +9,14 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	clienttesting "k8s.io/client-go/testing"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
@@ -1166,10 +1170,10 @@ func TestTenantReconciler_Pipelines_TenantWarningsConditionFolded(t *testing.T) 
 	}
 }
 
-// TestTenantReconciler_Pipelines_CreatesTenantAgentIdentity is task 8.9's
-// acceptance: the placement pass creates the ServiceAccount, its token
-// Secret, and the Role and RoleBinding CreateAgentRBAC builds, in
-// agentNamespace, all named varroa-agent-<tenant>[-token].
+// TestTenantReconciler_Pipelines_CreatesTenantAgentIdentity is design D8's
+// acceptance: the placement pass creates the ServiceAccount
+// varroa-agent-<tenant> in agentNamespace and no other object of it. It
+// writes no Role, no RoleBinding, and no token Secret for that ServiceAccount.
 func TestTenantReconciler_Pipelines_CreatesTenantAgentIdentity(t *testing.T) {
 	client := newTenantTestClient()
 	client.namespaces["payments-ns"] = true
@@ -1199,26 +1203,69 @@ func TestTenantReconciler_Pipelines_CreatesTenantAgentIdentity(t *testing.T) {
 	if !foundSA {
 		t.Errorf("expected ServiceAccount varroa-agent-payments created, got %v", client.serviceAccounts)
 	}
+	if len(client.agentRBACCalls) != 0 {
+		t.Errorf("expected no agent RBAC for a plain ServiceAccount, got %v", client.agentRBACCalls)
+	}
+}
 
-	foundToken := false
-	for _, s := range client.saTokenSecrets {
-		if s.name == "varroa-agent-payments-token" && s.namespace == "payments-ns" && s.serviceAccount == "varroa-agent-payments" {
-			foundToken = true
+// TestTenantReconciler_Pipelines_LeavesTheOldAgentObjects is "The operator
+// leaves the objects of an earlier version": the Role, the RoleBinding, and
+// the token Secret of varroa-agent-<tenant> stay in the agent namespace. No
+// placement pass writes any of them.
+func TestTenantReconciler_Pipelines_LeavesTheOldAgentObjects(t *testing.T) {
+	c := newLauncherClient()
+	seedPlacedPayments(c)
+	ctx := context.Background()
+	const ns = "payments-ns"
+	const name = "varroa-agent-payments"
+
+	if _, err := c.cs.RbacV1().Roles(ns).Create(ctx, &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}}, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("seed Role: %v", err)
+	}
+	if _, err := c.cs.RbacV1().RoleBindings(ns).Create(ctx, &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}}, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("seed RoleBinding: %v", err)
+	}
+	if _, err := c.cs.CoreV1().Secrets(ns).Create(ctx, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        name + "-token",
+			Namespace:   ns,
+			Annotations: map[string]string{"kubernetes.io/service-account.name": name},
+		},
+		Type: corev1.SecretTypeServiceAccountToken,
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("seed token Secret: %v", err)
+	}
+
+	before := len(c.cs.Actions())
+	rec := newLauncherReconciler(c)
+	if _, err := rec.Reconcile(ctx, tenantTickReq); err != nil {
+		t.Fatalf("tick 1: %v", err)
+	}
+	fillPayments(t, c)
+	if _, err := rec.Reconcile(ctx, tenantTickReq); err != nil {
+		t.Fatalf("tick 2: %v", err)
+	}
+	for _, a := range c.cs.Actions()[before:] {
+		if actionNamesObject(a, name) || actionNamesObject(a, name+"-token") {
+			t.Errorf("the placement pass wrote the old agent object: %s %s", a.GetVerb(), a.GetResource().Resource)
 		}
 	}
-	if !foundToken {
-		t.Errorf("expected token Secret varroa-agent-payments-token bound to varroa-agent-payments in payments-ns, got %v", client.saTokenSecrets)
-	}
+}
 
-	foundRBAC := false
-	for _, c := range client.agentRBACCalls {
-		if c.name == "varroa-agent-payments" && c.namespace == "payments-ns" {
-			foundRBAC = true
-		}
+// actionNamesObject reports whether a write action names the object name.
+// A create and an update both carry an object, so one interface covers them.
+func actionNamesObject(a clienttesting.Action, name string) bool {
+	if act, ok := a.(interface{ GetObject() runtime.Object }); ok {
+		obj, ok := act.GetObject().(metav1.Object)
+		return ok && obj.GetName() == name
 	}
-	if !foundRBAC {
-		t.Errorf("expected CreateAgentRBAC(varroa-agent-payments, payments-ns), got %v", client.agentRBACCalls)
+	switch act := a.(type) {
+	case clienttesting.DeleteAction:
+		return act.GetName() == name
+	case clienttesting.PatchAction:
+		return act.GetName() == name
 	}
+	return false
 }
 
 // TestTenantReconciler_Pipelines_TeardownWaitCreatesNothing is task 8.9's
@@ -1259,9 +1306,6 @@ func TestTenantReconciler_Pipelines_TeardownWaitCreatesNothing(t *testing.T) {
 
 	if len(client.serviceAccounts) != 0 {
 		t.Errorf("expected no ServiceAccount created during the teardown wait, got %v", client.serviceAccounts)
-	}
-	if len(client.saTokenSecrets) != 0 {
-		t.Errorf("expected no token Secret created during the teardown wait, got %v", client.saTokenSecrets)
 	}
 	if len(client.agentRBACCalls) != 0 {
 		t.Errorf("expected no agent RBAC created during the teardown wait, got %v", client.agentRBACCalls)

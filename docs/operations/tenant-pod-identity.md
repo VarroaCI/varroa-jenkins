@@ -16,7 +16,7 @@ List these pods in an agent namespace with this command:
 kubectl -n tenant-payments get pods -l 'jenkins=slave,!varroa.dev/tenant-name'
 ```
 
-Delete each listed pod after its build ends.
+The list holds candidates only, because another Jenkins controller in the same namespace can use the label `jenkins=slave`. Before you delete a pod by name, make sure that it belongs to a cell of this Tenant and that its build ended.
 
 ## The identity of a tenant cloud
 
@@ -42,7 +42,91 @@ The permitted names are `default`, `varroa-agent-<tenant>`, and each name that t
 
 The operator does not give the right `use` to any other component.
 
-**Present limit.** A cell still starts its agent pods with the token of `varroa-agent-<tenant>`. The cloud identity exists, and the cell does not use it yet.
+## Clean up after the upgrade
+
+The cleanup is a required step of an upgrade. Do it once for each cluster.
+
+Until the cleanup, a build pod of an upgraded Tenant keeps its old rights on the Kubernetes API. A new Tenant gives no right to its build pods at once.
+
+The cleanup deletes the old objects of `varroa-agent-<tenant>`. Do it when each cell uses its cloud identity.
+
+**Step 1.** Find the start time of the upgrade. The column `UPDATED` shows it:
+
+```bash
+helm history varroa -n varroa-system
+```
+
+Then wait for the complete rollout:
+
+```bash
+kubectl -n varroa-system rollout status deployment/varroa-varroa-operator
+```
+
+**Step 2.** Check each Tenant and each cell:
+
+```bash
+kubectl get tenants -o custom-columns='TENANT:.metadata.name,NAMESPACE:.spec.pipelines.agentNamespace,CLOUD_IDENTITY:.status.conditions[?(@.type=="CloudIdentityReady")].status,SINCE:.status.conditions[?(@.type=="CloudIdentityReady")].lastTransitionTime'
+kubectl get controllers -A -o custom-columns='NAMESPACE:.metadata.namespace,NAME:.metadata.name,CELL:.spec.cell.enabled,TENANTS:.status.cell.tenants,PHASE:.status.phase,PUSHED:.status.desiredStateHash,APPLIED:.status.lastApplyResult.hash,OK:.status.lastApplyResult.succeeded,AT:.status.lastApplyResult.timestamp'
+```
+
+Each Tenant must show `CLOUD_IDENTITY` as `True`. Read only the cells with `CELL` set to `true` and at least one tenant in `TENANTS`. A `Connected` cell uses its cloud identity when `OK` is `true` and `PUSHED` equals `APPLIED`. Its `AT` must be later than the start time of the upgrade and later than each `SINCE` of its Tenants. `SINCE` alone is not sufficient, because a Tenant can have its cloud identity from an earlier version. A hibernated cell needs no check.
+
+When a cell does not pass, find the cause. A change that waits for approval, or the condition `BundleFailed` on the controller, names the cause. Repair the cause, and then do step 2 again.
+
+**Step 3.** Wait 40 minutes after the last `AT`. In that time, each pod start that began with the old token ends. The default connection limit of a template is 1000 seconds, and one start can use it two times.
+
+**Step 4.** For each Tenant, delete the old objects in its agent namespace:
+
+```bash
+kubectl -n tenant-payments delete rolebinding,role varroa-agent-payments
+kubectl -n tenant-payments delete secret varroa-agent-payments-token
+```
+
+The delete of the Secret makes each copy of the old token invalid. The operator does not see the old agent pods, because they have no tenant label. This command lists candidates only, because another Jenkins controller in the same namespace can use the label `jenkins=slave`:
+
+```bash
+kubectl -n tenant-payments get pods -l 'jenkins=slave,!varroa.dev/tenant-name'
+```
+
+Before you delete a pod by name, make sure that it belongs to a cell of this Tenant and that its build ended.
+
+When the agent namespace changed after the upgrade, do step 4 in the old namespace too.
+
+## Roll back the chart
+
+A `helm rollback` removes the policy, its binding, and the new rights of the operator. The old operator uses `varroa-agent-<tenant>` again.
+
+- **Before the cleanup**, the old token still exists. Each cell uses it again with the next push. No pod start fails. A Tenant that was created after the upgrade has no old token. Its pod starts can fail until the old operator creates the token.
+- **After the cleanup**, the first Tenant pass of the old operator creates the Role, the RoleBinding, and the token Secret again. A pod start before the Secret holds its token can fail, and the step is tried again. The new Secret holds the same token as before, so a copy of the old token works again.
+- **After the cleanup, with `managedNamespaces` set**, the target version must be able to create the agent Role. When it cannot, its operator log shows `failed to create tenant agent RBAC`, and each pod start of the Tenant fails. Then select a later version, or create the Role and the RoleBinding by hand.
+- **A new upgrade after a rollback** needs the cleanup again.
+
+To remove the cloud identity objects at once, run these commands:
+
+```bash
+kubectl delete rolebinding,role -A -l varroa.dev/managed-by=tenant
+kubectl -n varroa-system delete secret,serviceaccount -l varroa.dev/managed-by=tenant
+```
+
+## Rotate the token
+
+To rotate the token of a cloud identity, delete its ServiceAccount:
+
+```bash
+kubectl -n varroa-system delete serviceaccount varroa-cloud-payments
+```
+
+The next pass creates the ServiceAccount again with a new token. This takes at most 30 seconds. The next pod start uses the new token. Until the new token exists, the Tenant has no cloud identity token, and its builds wait in the queue.
+
+Deleting only the token Secret gives the same token again. It does not rotate the token.
+
+A `podTemplate` step that names the cloud and runs in that time ends with an error. Start that build again.
+
+## Let a build manage pods
+
+A build step that manages pods needs a ServiceAccount that the Tenant lists in `spec.pipelines.serviceAccounts`. Create the ServiceAccount, a Role with the pod rights, and a RoleBinding in the agent namespace. The administrator owns each of these objects.
+
+Bind no Role to `varroa-agent-<tenant>` or to `default`. An identity that can create pods in a namespace can use each ServiceAccount in that namespace. Give this right in a separate namespace, not in the agent namespace.
 
 ## The condition CloudIdentityReady
 
@@ -153,3 +237,8 @@ A RoleBinding `varroa-cloud-<tenant>` that stays in an agent namespace still gra
 ```bash
 kubectl -n tenant-payments delete rolebinding varroa-cloud-payments
 ```
+
+## Limits
+
+- A pod can mount each Secret of its namespace. Keep no ServiceAccount token Secret in an agent namespace.
+- A cell that waits for the cloud identity token has no cloud of the new Tenant. The builds of the Tenant wait in the queue.
