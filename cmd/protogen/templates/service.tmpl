@@ -61,7 +61,8 @@ func (c *{{$svc.Name | lowerFirst}}Client) {{.GoName}}(ctx context.Context, opts
 		ServerStreams: {{.ServerStreams}},
 		ClientStreams: {{.ClientStreams}},
 	}
-	stream, err := c.cc.NewStream(ctx, desc, "/mitev1.{{$svc.Name}}/{{.GoName}}", opts...)
+	cOpts := append([]grpc.CallOption{grpc.ForceCodec(&jsonCodec{})}, opts...)
+	stream, err := c.cc.NewStream(ctx, desc, "/mitev1.{{$svc.Name}}/{{.GoName}}", cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +101,8 @@ func (x *{{$svc.Name | lowerFirst}}{{.GoName}}Client) CloseAndRecv() (*{{.Respon
 {{- else}}
 func (c *{{$svc.Name | lowerFirst}}Client) {{.GoName}}(ctx context.Context, req *{{.RequestType}}, opts ...grpc.CallOption) (*{{.ResponseType}}, error) {
 	out := new({{.ResponseType}})
-	err := c.cc.Invoke(ctx, "/mitev1.{{$svc.Name}}/{{.GoName}}", req, out, opts...)
+	cOpts := append([]grpc.CallOption{grpc.ForceCodec(&jsonCodec{})}, opts...)
+	err := c.cc.Invoke(ctx, "/mitev1.{{$svc.Name}}/{{.GoName}}", req, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}

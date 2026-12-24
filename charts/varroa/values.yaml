@@ -124,7 +124,9 @@ cells:
 # ---------------------------------------------------------------------------
 telemetry:
   disabled: false
-  # -- OTLP collector endpoint. Empty = no collector: the BFF does not register
+  # -- OTLP collector endpoint, as host:port with no scheme, for example
+  # otel-collector.observability.svc:4317. The components connect over gRPC with
+  # no TLS. Empty = no collector: the BFF does not register
   # /api/v1/otel/v1/traces (cmd/bff/main.go), and the frontend's advertised
   # tracesEnabled flag is force-derived false in that case (see
   # templates/frontend/configmap-telemetry.yaml) so it never POSTs into a 404.

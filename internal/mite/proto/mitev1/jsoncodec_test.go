@@ -1,8 +1,15 @@
 package mitev1
 
 import (
+	"context"
 	"encoding/json"
+	"net"
+	"strings"
 	"testing"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
 )
 
 func TestTokenRefreshRequestRoundTrip(t *testing.T) {
@@ -193,5 +200,80 @@ func TestRunCommandActorRoundTrip(t *testing.T) {
 	got := mm.GetCommandResult()
 	if got == nil || got.Actor != "alice" || got.HttpStatus != 404 {
 		t.Errorf("CommandResult = %+v, want actor alice and status 404 (json %s)", got, data)
+	}
+}
+
+// registerServer answers Register with the controller name of the request, and
+// records the content type of the call.
+type registerServer struct {
+	UnimplementedMiteServer
+	contentType chan string
+}
+
+func (s registerServer) Register(ctx context.Context, req *RegisterRequest) (*RegisterResponse, error) {
+	md, _ := metadata.FromIncomingContext(ctx)
+	s.contentType <- strings.Join(md.Get("content-type"), ",")
+	return &RegisterResponse{ServerEndpoint: req.ControllerName}, nil
+}
+
+// earlierCodec is the codec of a mite of an earlier release. That mite forces
+// no codec, so its calls name no content subtype.
+type earlierCodec struct{ *jsonCodec }
+
+func (earlierCodec) String() string { return "json" }
+
+// TestMiteCallsBetweenReleases checks the content type of a call on both sides
+// of a rolling upgrade. A gateway of an earlier release selects its codec by the
+// subtype, and it has JSON under "proto". A mite of an earlier release sends no
+// subtype.
+func TestMiteCallsBetweenReleases(t *testing.T) {
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := grpc.NewServer(ServerCodec())
+	contentType := make(chan string, 1)
+	RegisterMiteServer(srv, registerServer{contentType: contentType})
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(srv.Stop)
+	conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+
+	req := &RegisterRequest{ControllerName: "main", Namespace: "ci"}
+	for _, tc := range []struct {
+		name, contentType string
+		call              func(ctx context.Context) (*RegisterResponse, error)
+	}{
+		{
+			name:        "mite of this release",
+			contentType: "application/grpc+proto",
+			call: func(ctx context.Context) (*RegisterResponse, error) {
+				return NewMiteClient(conn).Register(ctx, req)
+			},
+		},
+		{
+			name:        "mite of an earlier release",
+			contentType: "application/grpc",
+			call: func(ctx context.Context) (*RegisterResponse, error) {
+				resp := new(RegisterResponse)
+				return resp, conn.Invoke(ctx, "/mitev1.Mite/Register", req, resp, grpc.CallCustomCodec(earlierCodec{}))
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, err := tc.call(context.Background())
+			if err != nil {
+				t.Fatalf("Register: %v", err)
+			}
+			if resp.ServerEndpoint != "main" {
+				t.Errorf("the server read the controller name %q, want main", resp.ServerEndpoint)
+			}
+			if got := <-contentType; got != tc.contentType {
+				t.Errorf("content type = %q, want %q", got, tc.contentType)
+			}
+		})
 	}
 }

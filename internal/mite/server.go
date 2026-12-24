@@ -88,6 +88,7 @@ func NewServer(certAuth *ca.CA, tokenSigner *TokenSigner, handler StreamHandler,
 
 	opts := []grpc.ServerOption{
 		grpc.Creds(credentials.NewTLS(tlsCfg)),
+		mitev1.ServerCodec(),
 		grpc.UnaryInterceptor(AuthInterceptor(certAuth)),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{
 			MinTime:             15 * time.Second,
