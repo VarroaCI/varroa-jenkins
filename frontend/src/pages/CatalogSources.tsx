@@ -15,6 +15,7 @@ import type { CatalogSource, CatalogSourceSpec, CatalogSyncPhase } from "../type
 import type { Permissions } from "../types/auth";
 import styles from "./CatalogSources.module.css";
 import { deleteRefusalText, isMissingOnDelete } from "../lib/deleteRefusal";
+import { CatalogWebhookDialog } from "./CatalogWebhookDialog";
 
 // Where a CatalogSource is published when the caller holds a global (not
 // namespace-scoped) catalogsources:create capability — the "publish to the
@@ -46,7 +47,7 @@ function canManageCatalogSourceIn(perms: Permissions | undefined, ns: string, ve
 }
 
 interface DialogState {
-  open: "create" | "edit" | "delete";
+  open: "create" | "edit" | "delete" | "webhook";
   source?: CatalogSource;
 }
 
@@ -77,6 +78,7 @@ function buildSpec(kind: SourceKind, spec: CatalogSourceSpec): CatalogSourceSpec
   } else {
     delete out.repoURL;
     delete out.revision;
+    delete out.webhook;
   }
   if (!out.secretRef) delete out.secretRef;
   if (!out.path) delete out.path;
@@ -168,6 +170,17 @@ function SourceForm({
               placeholder="main (default)"
             />
           </div>
+              <div className={styles.formGroup}>
+                <label className={styles.formCheckbox}>
+                  <input
+                    type="checkbox"
+                    checked={spec.webhook?.enabled || false}
+                    onChange={(e) => onChange({ ...spec, webhook: e.target.checked ? { enabled: true } : undefined })}
+                  />
+                  Webhook
+                </label>
+                <span className={styles.formHint}>A signed push event of the forge starts a sync.</span>
+              </div>
         </>
       ) : (
         <div className={styles.formGroup}>
@@ -418,6 +431,12 @@ export default function CatalogSources() {
                     Sync
                   </Button>
                 )}
+                {source.spec.webhook?.enabled &&
+                  canManageCatalogSourceIn(perms, source.metadata.namespace ?? "default", "update") && (
+                  <Button size="sm" variant="ghost" onClick={() => setDialog({ open: "webhook", source })}>
+                    Webhook
+                  </Button>
+                )}
                 {canManageCatalogSourceIn(perms, source.metadata.namespace ?? "default", "update") &&
                   source.metadata.name !== UPDATE_CENTER_SOURCE && (
                   <Button size="sm" variant="ghost" onClick={() => openEdit(source)}>
@@ -504,6 +523,15 @@ export default function CatalogSources() {
             </form>
           </div>
         </div>
+      )}
+
+      {dialog?.open === "webhook" && dialog.source && (
+        <CatalogWebhookDialog
+          cluster={cluster!}
+          namespace={dialog.source.metadata.namespace ?? "default"}
+          name={dialog.source.metadata.name}
+          onClose={() => setDialog(null)}
+        />
       )}
 
       {/* Delete confirmation */}

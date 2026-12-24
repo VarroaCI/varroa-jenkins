@@ -200,6 +200,12 @@ the page has no Edit or Delete action for it. The API, the MCP tools, and
 `varroactl` refuse a create, an edit, or a delete of `varroa-update-center`
 with HTTP 409. A sync of the reserved source is permitted.
 
+The git form has a **Webhook** checkbox. Turn it on to start a sync from a
+signed push event of the forge. The OCI form has no checkbox. A row with the
+webhook on shows a **Webhook** action for a user with `update`. The action
+shows the URL, a **Copy URL** button, and a `kubectl` command. The command
+reads the signing secret. The page never shows the secret.
+
 ## Consume an item
 
 ```yaml

@@ -736,6 +736,16 @@ export interface CatalogSource {
   status?: CatalogSourceStatus;
 }
 
+/** The webhook address of a source. It never holds the signing secret. */
+export interface CatalogSourceWebhook {
+  enabled: boolean;
+  ready: boolean;
+  path?: string;
+  url?: string;
+  secretName?: string;
+  secretKey?: string;
+}
+
 export interface CatalogSourceList {
   apiVersion: "varroa.dev/v1alpha1";
   kind: "CatalogSourceList";

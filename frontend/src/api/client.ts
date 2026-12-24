@@ -31,6 +31,7 @@ import type {
   PreflightCheck,
   CatalogSource,
   CatalogSourceList,
+  CatalogSourceWebhook,
   CatalogItemDetailResponse,
   CatalogItemList,
   ComposedBundle,
@@ -518,6 +519,10 @@ export function deleteCatalogSource(cluster: string, ns: string, name: string): 
 
 export function syncCatalogSource(cluster: string, ns: string, name: string): Promise<void> {
   return bffFetch<void>(`/clusters/${enc(cluster)}/catalogsources/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/sync`, { method: "POST" });
+}
+
+export function getCatalogSourceWebhook(cluster: string, ns: string, name: string): Promise<CatalogSourceWebhook> {
+  return bffFetch<CatalogSourceWebhook>(`/clusters/${enc(cluster)}/catalogsources/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/webhook`);
 }
 
 // ---- Catalog Items ----

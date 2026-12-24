@@ -61,6 +61,7 @@ import {
   updateCatalogSource,
   deleteCatalogSource,
   syncCatalogSource,
+  getCatalogSourceWebhook,
   listCatalogItems,
   getCatalogItem,
   listComposedBundles,
@@ -557,6 +558,12 @@ describe("Catalog Sources API", () => {
     const [url, opts] = mockBffFetch.mock.calls[0];
     expect(url).toBe("/clusters/core/catalogsources/my-ns/src/sync");
     expect(opts.method).toBe("POST");
+  });
+
+  it("getCatalogSourceWebhook GETs the webhook route", async () => {
+    await getCatalogSourceWebhook("core", "tenant-a", "src");
+    const [url] = mockBffFetch.mock.calls[0];
+    expect(url).toBe("/clusters/core/catalogsources/tenant-a/src/webhook");
   });
 });
 
