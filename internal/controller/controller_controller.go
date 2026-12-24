@@ -2405,9 +2405,10 @@ func (r *Reconciler) assembleApproveState(ctx context.Context, cr *v1alpha1.Cont
 
 // checkPendingContent refuses an approval when the content that it built
 // again differs from the content of the pending restart. It then records
-// the new content as the pending restart, so the user can review it. It
-// also refuses when the caller reviewed other content than the pending
-// restart holds.
+// the new content as the pending restart, so the user can review it. When
+// the new content is the delivered content, it clears the pending restart
+// instead and answers ErrNoPendingRestart. It also refuses when the caller
+// reviewed other content than the pending restart holds.
 func (r *Reconciler) checkPendingContent(ctx context.Context, cr *v1alpha1.Controller,
 	desired *mitev1.DesiredStateCommand, desiredHash, expectedContentHash string) error {
 	contentHash := computeDesiredContentHash(desired)
@@ -2422,6 +2423,13 @@ func (r *Reconciler) checkPendingContent(ctx context.Context, cr *v1alpha1.Contr
 			gone = fresh.Status.PendingRestart == nil
 			if gone {
 				return false, nil
+			}
+			// The change was taken back, so the approval has nothing to
+			// send.
+			if manualOperatorOwnedChange(&fresh.Status, contentHash) != placementApproval {
+				gone = true
+				fresh.Status.PendingRestart = nil
+				return true, nil
 			}
 			raisePendingRestart(&fresh.Status, now, desiredHash, contentHash, changes)
 			recorded = pendingChanges(fresh.Status.PendingRestart)
@@ -4713,6 +4721,24 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 	rbacH := sha256Hex([]byte(desired.RbacYaml))
 	itemsH := sha256Hex([]byte(desired.ItemsYaml))
 
+	// End a pending restart that asks for nothing. This runs before every
+	// gate below, because each of them can return. A mode other than
+	// manual pushes without approval. In manual mode, a change that was
+	// taken back leaves the delivered content as the desired content. An
+	// approval for that content is due only when its push failed.
+	policy := r.effectivePolicy(cr)
+	contentHash := computeDesiredContentHash(desired)
+	switch {
+	case cr.Status.PendingRestart == nil:
+	case policy.Mode != v1alpha1.ReconciliationModeManual,
+		manualOperatorOwnedChange(&cr.Status, contentHash) != placementApproval:
+		cr.Status.PendingRestart = nil
+		logger.Info("cleared a pending restart that needs no approval")
+	case cr.Status.DesiredContentHash == contentHash:
+		raisePendingRestart(&cr.Status, now, desiredHash, contentHash,
+			computeChangedSections(snapshot, desired))
+	}
+
 	// Convergence short-circuit: skip the push if the desired state is
 	// unchanged AND we pushed recently (within the 5-min drift-correction
 	// window). Also verify the mite's actual applied RBAC matches — if the
@@ -4791,14 +4817,12 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 	}
 
 	// Check reconciliation mode.
-	policy := r.effectivePolicy(cr)
 	if policy.Mode == v1alpha1.ReconciliationModeManual && !redeliver {
 		// If the desired state hash hasn't changed since the last push
 		// (ApproveRestart sets DesiredStateHash), the mite is still applying
 		// the new configuration. Don't re-set PendingRestart yet — wait for
 		// the snapshot to catch up. Only re-flag if the mite reported a
 		// failure for this hash.
-		contentHash := computeDesiredContentHash(desired)
 		if cr.Status.DesiredStateHash == desiredHash {
 			if hasResultFailureForHash(results, desired, desiredHash) {
 				raisePendingRestart(&cr.Status, now, desiredHash, contentHash,
@@ -4815,16 +4839,12 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 				manualOperatorOwnedChange(&cr.Status, contentHash) != placementPush {
 				return nil
 			}
-			// The push carries the delivered and applied content, so a
-			// pending restart that remains is stale.
-			cr.Status.PendingRestart = nil
 			logger.Info("manual mode, pending rehydration bundle, pushing without approval")
 		} else {
 			switch manualOperatorOwnedChange(&cr.Status, contentHash) {
 			case placementPush:
 				// The content is the delivered and applied content, so the
 				// push carries only placement data. It needs no approval.
-				cr.Status.PendingRestart = nil
 				logger.Info("manual mode, placement-only change, pushing without approval")
 			case placementHold:
 				logger.Debug("manual mode, placement-only change waits for the delivered push to apply")
