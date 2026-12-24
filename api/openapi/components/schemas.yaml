@@ -2735,11 +2735,32 @@ CatalogSourceSpec:
       type: boolean
     webhook:
       type: object
-      description: Webhook switch. A forge can request a sync of a git source with a signed push event.
+      description: >
+        Webhook switch. A forge can request a sync of a git source with a signed push event.
+        The switch needs `repoURL`. A source with `ociRef` and `enabled: true` is refused.
       properties:
         enabled:
           type: boolean
       additionalProperties: false
+  additionalProperties: false
+
+CatalogSourceWebhook:
+  type: object
+  description: Webhook address of a CatalogSource. It names the Secret of the signing secret and never holds the value.
+  required: [enabled, ready]
+  properties:
+    enabled:
+      type: boolean
+    ready:
+      type: boolean
+    path:
+      type: string
+    url:
+      type: string
+    secretName:
+      type: string
+    secretKey:
+      type: string
   additionalProperties: false
 
 CatalogVariable:

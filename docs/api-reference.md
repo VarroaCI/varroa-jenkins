@@ -62,3 +62,5 @@ A brood operation row of a cluster where no operator received the request carrie
 3. `503` with the code `operator_unavailable` when each row has that code. Nothing changed, so send the request again later.
 
 For exhaustive schemas, examples, and media types, defer to the OpenAPI document rather than duplicating it here.
+
+`GET /api/v1/clusters/{cluster}/catalogsources/{ns}/{name}/webhook` reads the webhook address of a catalog source. The caller needs `update` on catalog sources in the namespace, because the address holds the door token. The answer names the Secret of the signing secret. It never holds the signing secret.

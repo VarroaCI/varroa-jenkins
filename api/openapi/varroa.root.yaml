@@ -320,6 +320,8 @@ paths:
     $ref: './paths/catalog.yaml#/~1api~1v1~1clusters~1{cluster}~1catalogsources~1{ns}~1{name}'
   /api/v1/clusters/{cluster}/catalogsources/{ns}/{name}/sync:
     $ref: './paths/catalog.yaml#/~1api~1v1~1clusters~1{cluster}~1catalogsources~1{ns}~1{name}~1sync'
+  /api/v1/clusters/{cluster}/catalogsources/{ns}/{name}/webhook:
+    $ref: './paths/catalog.yaml#/~1api~1v1~1clusters~1{cluster}~1catalogsources~1{ns}~1{name}~1webhook'
   /api/v1/clusters/{cluster}/catalogitems:
     $ref: './paths/catalog.yaml#/~1api~1v1~1clusters~1{cluster}~1catalogitems'
   /api/v1/clusters/{cluster}/catalogitems/{ns}/{name}:

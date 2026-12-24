@@ -85,6 +85,8 @@ Each cluster uses its own operator namespace. A member cluster reports that
 namespace in its heartbeat. The BFF applies the value of the target cluster.
 A member that reports no namespace grants no operator-namespace read.
 
+The webhook address of a `CatalogSource` needs `update` in its namespace, not `read`, because the address holds the door token. A caller with `read` only gets `403`.
+
 ## Grant pipelines access
 
 The `pipelines` resource controls Jenkins job and run access through Varroa.

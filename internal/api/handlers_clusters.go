@@ -1004,6 +1004,24 @@ func (s *Server) dispatchCatalogSources(w http.ResponseWriter, r *http.Request, 
 		s.writeJSON(w, http.StatusAccepted, map[string]string{"status": "accepted"})
 		return
 	}
+	if sub == "webhook" {
+		if r.Method != http.MethodGet {
+			s.writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		if s.deps.Authorizer == nil || !s.deps.Authorizer.CanManageCatalogSourcesInNamespace(claims, "update", ns) {
+			s.writeJSONError(w, http.StatusForbidden, "forbidden")
+			return
+		}
+		addr, err := CatalogSourceWebhookAddress(r.Context(), s.deps, cluster, ns, name)
+		if err != nil {
+			writeConfigBroodError(w, err, cluster)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		s.writeJSON(w, http.StatusOK, addr)
+		return
+	}
 
 	switch r.Method {
 	case http.MethodGet:

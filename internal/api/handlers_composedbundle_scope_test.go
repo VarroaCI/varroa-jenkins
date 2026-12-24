@@ -24,6 +24,8 @@ type scopeTestConfigBrood struct {
 	composeCalled bool
 
 	createCatalogSourceCalled bool
+	webhook                   bus.CatalogWebhookResponse
+	webhookCalls              int
 	updateCatalogSourceCalled bool
 	deleteCatalogSourceCalled bool
 	syncCatalogSourceCalled   bool
@@ -307,4 +309,9 @@ func TestDispatchComposedBundles_Admin_ListSeesAll(t *testing.T) {
 
 func (f *scopeTestConfigBrood) CatalogDoor(context.Context, string, string, string, string) (bus.CatalogDoorResponse, error) {
 	return bus.CatalogDoorResponse{}, nil
+}
+
+func (f *scopeTestConfigBrood) CatalogWebhook(context.Context, string, string, string) (bus.CatalogWebhookResponse, error) {
+	f.webhookCalls++
+	return f.webhook, nil
 }

@@ -774,3 +774,7 @@ func TestRBACFederationReconcilerWritesAndDeletesAllTenantsCopy(t *testing.T) {
 func (f *fakeConfigBrood) CatalogDoor(context.Context, string, string, string, string) (bus.CatalogDoorResponse, error) {
 	return bus.CatalogDoorResponse{}, nil
 }
+
+func (f *fakeConfigBrood) CatalogWebhook(context.Context, string, string, string) (bus.CatalogWebhookResponse, error) {
+	return bus.CatalogWebhookResponse{}, nil
+}

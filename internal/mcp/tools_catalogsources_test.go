@@ -355,6 +355,7 @@ func TestSummarizeCatalogSource_ProjectsPopulatedFieldsOnly(t *testing.T) {
 			SyncIntervalSeconds: 300,
 			SecretRef:           "git-creds",
 			Trusted:             true,
+			Webhook:             &v1alpha1.CatalogSourceWebhookSpec{Enabled: true},
 		},
 		Status: v1alpha1.CatalogSourceStatus{
 			Phase:            v1alpha1.CatalogSyncReady,
@@ -372,6 +373,9 @@ func TestSummarizeCatalogSource_ProjectsPopulatedFieldsOnly(t *testing.T) {
 	}
 	if !got.Trusted {
 		t.Error("Trusted = false, want true")
+	}
+	if !got.WebhookEnabled {
+		t.Error("WebhookEnabled = false, want true")
 	}
 	if got.Phase != "Ready" {
 		t.Errorf("Phase = %q, want Ready (CatalogSyncPhase must be string-cast)", got.Phase)
@@ -456,7 +460,7 @@ func TestListCatalogSources_DefaultsToSummary(t *testing.T) {
 	allowed := map[string]bool{
 		"name": true, "namespace": true, "repoURL": true, "ociRef": true,
 		"revision": true, "phase": true, "itemCount": true, "trusted": true,
-		"lastSyncTime": true, "observedRevision": true,
+		"lastSyncTime": true, "observedRevision": true, "webhookEnabled": true,
 	}
 	for k := range item {
 		if !allowed[k] {
@@ -638,6 +642,7 @@ func TestCatalogSourceTools_DeclareOCIArgs(t *testing.T) {
 		"ociRef":              "string",
 		"trusted":             "boolean",
 		"syncIntervalSeconds": "number",
+		"webhookEnabled":      "boolean",
 	}
 	seen := 0
 	for _, tool := range liveTools(t) {
@@ -1003,4 +1008,217 @@ func TestMCPGetCatalogSource_ScopedDeveloperOtherNamespaceDenied(t *testing.T) {
 	seedConfig(t, deps, &v1alpha1.CatalogSource{ObjectMeta: metav1.ObjectMeta{Name: "src", Namespace: "team-b"}, Spec: v1alpha1.CatalogSourceSpec{RepoURL: "https://example.com/b.git"}})
 	tr := callToolAs(t, deps, mcpScopedDevClaims, "get_catalog_source", map[string]interface{}{"namespace": "team-b", "name": "src"})
 	requireAccessDenied(t, tr)
+}
+
+// webhookConfigBrood answers the webhook read and counts its calls. The other
+// methods of the interface are not used by the webhook tool.
+type webhookConfigBrood struct {
+	api.ConfigBrood
+	webhook bus.CatalogWebhookResponse
+	calls   int
+}
+
+func (f *webhookConfigBrood) CatalogWebhook(context.Context, string, string, string) (bus.CatalogWebhookResponse, error) {
+	f.calls++
+	return f.webhook, nil
+}
+
+func TestMCPCatalogSourceWebhook_ScopedDeveloper(t *testing.T) {
+	deps := scopedDeveloperDeps()
+	brood := &webhookConfigBrood{ConfigBrood: deps.ConfigBrood,
+		webhook: bus.CatalogWebhookResponse{Enabled: true, Ready: true, Token: "tok", SecretName: "src-catalog-webhook"}}
+	deps.ConfigBrood = brood
+	handler := NewHandler(deps)
+
+	call := func(ns string) toolResult {
+		resp := mcpRequest(t, handler, "tools/call", map[string]interface{}{
+			"name":      "get_catalog_source_webhook",
+			"arguments": map[string]interface{}{"namespace": ns, "name": "src"},
+		}, mcpScopedDevClaims)
+		return parseToolResult(t, resp.Result)
+	}
+
+	own := call("team-a")
+	if own.IsError {
+		t.Fatalf("webhook in bound namespace should succeed, got error: %v", own.Content)
+	}
+	var out api.CatalogSourceWebhook
+	if err := json.Unmarshal([]byte(own.Content[0].Text), &out); err != nil {
+		t.Fatalf("decode answer: %v", err)
+	}
+	if !strings.HasPrefix(out.Path, "/hibernation/") {
+		t.Errorf("path = %q, want a webhook path", out.Path)
+	}
+	if out.SecretName != "src-catalog-webhook" {
+		t.Errorf("secretName = %q", out.SecretName)
+	}
+
+	calls := brood.calls
+	requireAccessDenied(t, call("team-b"))
+	if brood.calls != calls {
+		t.Errorf("the brood was called for a namespace the caller cannot update")
+	}
+}
+
+func TestMCPCatalogSourceWebhook_ReaderDenied(t *testing.T) {
+	roles := []*v1alpha1.VarroaRole{{
+		ObjectMeta: metav1.ObjectMeta{Name: "reader"},
+		Spec: v1alpha1.VarroaRoleSpec{APIRules: []v1alpha1.APIRule{
+			{Resources: []string{"catalogsources"}, Verbs: []string{"read"}},
+		}},
+	}}
+	bindings := []*v1alpha1.VarroaRoleBinding{{
+		ObjectMeta: metav1.ObjectMeta{Name: "ns-reader"},
+		Spec: v1alpha1.VarroaRoleBindingSpec{
+			Subjects: []v1alpha1.SubjectRef{{Kind: "User", Name: "dev-user"}},
+			RoleRef:  "reader",
+			Scope:    &v1alpha1.VarroaRoleBindingScope{Namespaces: []string{"team-a"}},
+		},
+	}}
+	deps := &api.Dependencies{
+		Client:     &stubClient{},
+		Authorizer: api.NewAuthorizer(rbac.NewTestResolverWithRoles(roles, bindings), false),
+		Store:      crdstore.NewFake(),
+	}
+	withLocalOperator(deps)
+	brood := &webhookConfigBrood{ConfigBrood: deps.ConfigBrood,
+		webhook: bus.CatalogWebhookResponse{Enabled: true, Ready: true, Token: "tok"}}
+	deps.ConfigBrood = brood
+
+	resp := mcpRequest(t, NewHandler(deps), "tools/call", map[string]interface{}{
+		"name":      "get_catalog_source_webhook",
+		"arguments": map[string]interface{}{"namespace": "team-a", "name": "src"},
+	}, mcpScopedDevClaims)
+
+	requireAccessDenied(t, parseToolResult(t, resp.Result))
+	if brood.calls != 0 {
+		t.Errorf("the brood was called %d times for a reader, want 0", brood.calls)
+	}
+}
+
+func TestCreateCatalogSource_WebhookEnabled(t *testing.T) {
+	deps := scopedDeveloperDeps()
+	resp := mcpRequest(t, NewHandler(deps), "tools/call", map[string]interface{}{
+		"name": "create_catalog_source",
+		"arguments": map[string]interface{}{
+			"namespace": "team-a", "name": "src-hook",
+			"repoURL": "https://example.com/repo.git", "webhookEnabled": true,
+		},
+	}, mcpScopedDevClaims)
+	if tr := parseToolResult(t, resp.Result); tr.IsError {
+		t.Fatalf("create returned error: %v", tr.Content)
+	}
+	got, err := crdstore.Get[v1alpha1.CatalogSource](context.Background(), deps.Store, "src-hook", "team-a")
+	if err != nil {
+		t.Fatalf("get created source: %v", err)
+	}
+	if !v1alpha1.CatalogWebhookEnabled(got) {
+		t.Errorf("webhook spec = %+v, want enabled", got.Spec.Webhook)
+	}
+}
+
+// webhookEnabled follows key presence: an omitted key keeps the stored switch,
+// an explicit false clears it, and an explicit true sets it.
+func TestUpdateCatalogSource_WebhookByPresence(t *testing.T) {
+	cases := []struct {
+		name   string
+		args   map[string]interface{}
+		seeded bool
+		wantOn bool
+	}{
+		{name: "omitted keeps on", args: map[string]interface{}{"path": "catalog"}, seeded: true, wantOn: true},
+		{name: "omitted keeps off", args: map[string]interface{}{"path": "catalog"}, seeded: false, wantOn: false},
+		{name: "false clears", args: map[string]interface{}{"webhookEnabled": false}, seeded: true, wantOn: false},
+		{name: "true sets", args: map[string]interface{}{"webhookEnabled": true}, seeded: false, wantOn: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			deps := scopedDeveloperDeps()
+			src := &v1alpha1.CatalogSource{
+				ObjectMeta: metav1.ObjectMeta{Name: "src", Namespace: "team-a"},
+				Spec:       v1alpha1.CatalogSourceSpec{RepoURL: "https://example.com/repo.git"},
+			}
+			if tc.seeded {
+				src.Spec.Webhook = &v1alpha1.CatalogSourceWebhookSpec{Enabled: true}
+			}
+			crdstore.MustSeed(deps.Store.(*crdstore.Fake), src)
+			args := map[string]interface{}{"namespace": "team-a", "name": "src"}
+			for k, v := range tc.args {
+				args[k] = v
+			}
+			resp := mcpRequest(t, NewHandler(deps), "tools/call", map[string]interface{}{
+				"name": "update_catalog_source", "arguments": args,
+			}, mcpScopedDevClaims)
+			if tr := parseToolResult(t, resp.Result); tr.IsError {
+				t.Fatalf("update returned error: %v", tr.Content)
+			}
+			got, err := crdstore.Get[v1alpha1.CatalogSource](context.Background(), deps.Store, "src", "team-a")
+			if err != nil {
+				t.Fatalf("get source: %v", err)
+			}
+			if v1alpha1.CatalogWebhookEnabled(got) != tc.wantOn {
+				t.Errorf("webhook enabled = %t, want %t", v1alpha1.CatalogWebhookEnabled(got), tc.wantOn)
+			}
+		})
+	}
+}
+
+// An OCI source has no push event. Switching a git source to OCI clears the
+// webhook switch with the other git fields.
+func TestUpdateCatalogSource_OCIClearsWebhook(t *testing.T) {
+	deps := scopedDeveloperDeps()
+	crdstore.MustSeed(deps.Store.(*crdstore.Fake), &v1alpha1.CatalogSource{
+		ObjectMeta: metav1.ObjectMeta{Name: "src", Namespace: "team-a"},
+		Spec: v1alpha1.CatalogSourceSpec{
+			RepoURL: "https://example.com/repo.git",
+			Webhook: &v1alpha1.CatalogSourceWebhookSpec{Enabled: true},
+		},
+	})
+	resp := mcpRequest(t, NewHandler(deps), "tools/call", map[string]interface{}{
+		"name": "update_catalog_source",
+		"arguments": map[string]interface{}{
+			"namespace": "team-a", "name": "src", "ociRef": "ghcr.io/example/team-catalog:v1",
+		},
+	}, mcpScopedDevClaims)
+	if tr := parseToolResult(t, resp.Result); tr.IsError {
+		t.Fatalf("update returned error: %v", tr.Content)
+	}
+	got, err := crdstore.Get[v1alpha1.CatalogSource](context.Background(), deps.Store, "src", "team-a")
+	if err != nil {
+		t.Fatalf("get source: %v", err)
+	}
+	if got.Spec.Webhook != nil {
+		t.Errorf("webhook = %+v, want cleared", got.Spec.Webhook)
+	}
+}
+
+// Asking for an OCI source with the webhook on is an error. The stored source
+// keeps its git form.
+func TestUpdateCatalogSource_OCIWithWebhookIsAnError(t *testing.T) {
+	deps := scopedDeveloperDeps()
+	crdstore.MustSeed(deps.Store.(*crdstore.Fake), &v1alpha1.CatalogSource{
+		ObjectMeta: metav1.ObjectMeta{Name: "src", Namespace: "team-a"},
+		Spec:       v1alpha1.CatalogSourceSpec{RepoURL: "https://example.com/repo.git"},
+	})
+	resp := mcpRequest(t, NewHandler(deps), "tools/call", map[string]interface{}{
+		"name": "update_catalog_source",
+		"arguments": map[string]interface{}{
+			"namespace": "team-a", "name": "src",
+			"ociRef": "ghcr.io/example/team-catalog:v1", "webhookEnabled": true,
+		},
+	}, mcpScopedDevClaims)
+	tr := parseToolResult(t, resp.Result)
+	if !tr.IsError {
+		t.Fatal("expected a validation error")
+	}
+	if len(tr.Content) == 0 || !strings.Contains(tr.Content[0].Text, "webhookEnabled requires repoURL") {
+		t.Errorf("error = %v, want it to name the repoURL rule", tr.Content)
+	}
+	got, err := crdstore.Get[v1alpha1.CatalogSource](context.Background(), deps.Store, "src", "team-a")
+	if err != nil {
+		t.Fatalf("get source: %v", err)
+	}
+	if got.Spec.RepoURL != "https://example.com/repo.git" || got.Spec.OCIRef != "" {
+		t.Errorf("spec = %+v, want the seeded git source untouched", got.Spec)
+	}
 }

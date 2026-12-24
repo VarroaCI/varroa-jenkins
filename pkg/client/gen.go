@@ -4156,7 +4156,7 @@ type CatalogSourceSpec struct {
 	SyncIntervalSeconds *int  `json:"syncIntervalSeconds,omitempty"`
 	Trusted             *bool `json:"trusted,omitempty"`
 
-	// Webhook Webhook switch. A forge can request a sync of a git source with a signed push event.
+	// Webhook Webhook switch. A forge can request a sync of a git source with a signed push event. The switch needs `repoURL`. A source with `ociRef` and `enabled: true` is refused.
 	Webhook *struct {
 		Enabled *bool `json:"enabled,omitempty"`
 	} `json:"webhook,omitempty"`
@@ -7414,6 +7414,16 @@ type ComponentsSchemasCatalogSourceStatusLastSyncTrigger string
 
 // ComponentsSchemasCatalogSourceStatusPhase defines model for ComponentsSchemasCatalogSourceStatus.Phase.
 type ComponentsSchemasCatalogSourceStatusPhase string
+
+// ComponentsSchemasCatalogSourceWebhook Webhook address of a CatalogSource. It names the Secret of the signing secret and never holds the value.
+type ComponentsSchemasCatalogSourceWebhook struct {
+	Enabled    bool    `json:"enabled"`
+	Path       *string `json:"path,omitempty"`
+	Ready      bool    `json:"ready"`
+	SecretKey  *string `json:"secretKey,omitempty"`
+	SecretName *string `json:"secretName,omitempty"`
+	Url        *string `json:"url,omitempty"`
+}
 
 // ComponentsSchemasCellGrant One grant that reaches a tenant. The jobs field is absent when the grant narrows nothing. An absent jobs and an empty jobs mean different things, so the field is never an empty array.
 type ComponentsSchemasCellGrant struct {
@@ -11809,6 +11819,13 @@ type ClientInterface interface {
 	// Corresponds with POST /api/v1/clusters/{cluster}/catalogsources/{ns}/{name}/sync (the `SyncCatalogSource` operationId).
 	SyncCatalogSource(ctx context.Context, cluster Cluster, ns Ns, name Name, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetCatalogSourceWebhook Gets the webhook address of the catalog source.
+	//
+	// The address holds the door token, so the caller needs catalogsources update in the namespace.
+	//
+	// Corresponds with GET /api/v1/clusters/{cluster}/catalogsources/{ns}/{name}/webhook (the `GetCatalogSourceWebhook` operationId).
+	GetCatalogSourceWebhook(ctx context.Context, cluster Cluster, ns Ns, name Name, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListComposedBundles Lists composed bundles, optionally filtered by namespace.
 	//
 	// A namespace-scoped caller sees objects in its readable namespaces and the operator namespace.
@@ -14748,6 +14765,23 @@ func (c *Client) UpdateCatalogSource(ctx context.Context, cluster Cluster, ns Ns
 // Corresponds with POST /api/v1/clusters/{cluster}/catalogsources/{ns}/{name}/sync (the `SyncCatalogSource` operationId).
 func (c *Client) SyncCatalogSource(ctx context.Context, cluster Cluster, ns Ns, name Name, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSyncCatalogSourceRequest(c.Server, cluster, ns, name)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetCatalogSourceWebhook Gets the webhook address of the catalog source.
+//
+// The address holds the door token, so the caller needs catalogsources update in the namespace.
+//
+// Corresponds with GET /api/v1/clusters/{cluster}/catalogsources/{ns}/{name}/webhook (the `GetCatalogSourceWebhook` operationId).
+func (c *Client) GetCatalogSourceWebhook(ctx context.Context, cluster Cluster, ns Ns, name Name, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetCatalogSourceWebhookRequest(c.Server, cluster, ns, name)
 	if err != nil {
 		return nil, err
 	}
@@ -21810,6 +21844,54 @@ func NewSyncCatalogSourceRequest(server string, cluster Cluster, ns Ns, name Nam
 	}
 
 	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetCatalogSourceWebhookRequest constructs an http.Request for the GetCatalogSourceWebhook method
+func NewGetCatalogSourceWebhookRequest(server string, cluster Cluster, ns Ns, name Name) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "cluster", cluster, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "ns", ns, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam2 string
+
+	pathParam2, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/v1/clusters/" + pathParam0 + "/catalogsources/" + pathParam1 + "/" + pathParam2 + "/webhook"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -30943,6 +31025,15 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /api/v1/clusters/{cluster}/catalogsources/{ns}/{name}/sync (the `SyncCatalogSource` operationId).
 	SyncCatalogSourceWithResponse(ctx context.Context, cluster Cluster, ns Ns, name Name, reqEditors ...RequestEditorFn) (*SyncCatalogSourceResponse, error)
 
+	// GetCatalogSourceWebhookWithResponse Gets the webhook address of the catalog source.
+	//
+	// The address holds the door token, so the caller needs catalogsources update in the namespace.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /api/v1/clusters/{cluster}/catalogsources/{ns}/{name}/webhook (the `GetCatalogSourceWebhook` operationId).
+	GetCatalogSourceWebhookWithResponse(ctx context.Context, cluster Cluster, ns Ns, name Name, reqEditors ...RequestEditorFn) (*GetCatalogSourceWebhookResponse, error)
+
 	// ListComposedBundlesWithResponse Lists composed bundles, optionally filtered by namespace.
 	//
 	// A namespace-scoped caller sees objects in its readable namespaces and the operator namespace.
@@ -36588,6 +36679,82 @@ func (r SyncCatalogSourceResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r SyncCatalogSourceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetCatalogSourceWebhookResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ComponentsSchemasCatalogSourceWebhook
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON502 the response for an HTTP 502 `application/json` response
+	JSON502 *ComponentsResponsesClusterReadFailed
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ComponentsResponsesOperatorUnavailable
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetCatalogSourceWebhookResponse) GetJSON200() *ComponentsSchemasCatalogSourceWebhook {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetCatalogSourceWebhookResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetCatalogSourceWebhookResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetCatalogSourceWebhookResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON502 returns the response for an HTTP 502 `application/json` response
+func (r GetCatalogSourceWebhookResponse) GetJSON502() *ComponentsResponsesClusterReadFailed {
+	return r.JSON502
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetCatalogSourceWebhookResponse) GetJSON503() *ComponentsResponsesOperatorUnavailable {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r GetCatalogSourceWebhookResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetCatalogSourceWebhookResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetCatalogSourceWebhookResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetCatalogSourceWebhookResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -50678,6 +50845,21 @@ func (c *ClientWithResponses) SyncCatalogSourceWithResponse(ctx context.Context,
 	return ParseSyncCatalogSourceResponse(rsp)
 }
 
+// GetCatalogSourceWebhookWithResponse Gets the webhook address of the catalog source.
+//
+// The address holds the door token, so the caller needs catalogsources update in the namespace.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /api/v1/clusters/{cluster}/catalogsources/{ns}/{name}/webhook (the `GetCatalogSourceWebhook` operationId).
+func (c *ClientWithResponses) GetCatalogSourceWebhookWithResponse(ctx context.Context, cluster Cluster, ns Ns, name Name, reqEditors ...RequestEditorFn) (*GetCatalogSourceWebhookResponse, error) {
+	rsp, err := c.GetCatalogSourceWebhook(ctx, cluster, ns, name, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetCatalogSourceWebhookResponse(rsp)
+}
+
 // ListComposedBundlesWithResponse Lists composed bundles, optionally filtered by namespace.
 //
 // A namespace-scoped caller sees objects in its readable namespaces and the operator namespace.
@@ -57000,6 +57182,67 @@ func ParseSyncCatalogSourceResponse(rsp *http.Response) (*SyncCatalogSourceRespo
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetCatalogSourceWebhookResponse parses an HTTP response from a GetCatalogSourceWebhookWithResponse call
+func ParseGetCatalogSourceWebhookResponse(rsp *http.Response) (*GetCatalogSourceWebhookResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetCatalogSourceWebhookResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ComponentsSchemasCatalogSourceWebhook
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest ComponentsResponsesClusterReadFailed
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesOperatorUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 

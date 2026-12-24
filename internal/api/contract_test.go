@@ -187,6 +187,7 @@ var routeManifest = []route{
 	{Method: "PUT", Path: "/api/v1/clusters/{cluster}/catalogsources/{ns}/{name}"},
 	{Method: "DELETE", Path: "/api/v1/clusters/{cluster}/catalogsources/{ns}/{name}"},
 	{Method: "POST", Path: "/api/v1/clusters/{cluster}/catalogsources/{ns}/{name}/sync"},
+	{Method: "GET", Path: "/api/v1/clusters/{cluster}/catalogsources/{ns}/{name}/webhook"},
 	{Method: "GET", Path: "/api/v1/clusters/{cluster}/catalogitems/{ns}/{name}"},
 	// Composed bundle sub-routes (cluster-scoped)
 	{Method: "POST", Path: "/api/v1/clusters/{cluster}/composedbundles/{ns}"},
@@ -1290,4 +1291,8 @@ const contractPreflightFailVersion = "contract-preflight-fail"
 
 func (f *stubConfigBrood) CatalogDoor(context.Context, string, string, string, string) (bus.CatalogDoorResponse, error) {
 	return bus.CatalogDoorResponse{}, nil
+}
+
+func (f *stubConfigBrood) CatalogWebhook(context.Context, string, string, string) (bus.CatalogWebhookResponse, error) {
+	return bus.CatalogWebhookResponse{Enabled: true, Ready: true, Token: "tok", SecretName: "test-src-catalog-webhook"}, nil
 }

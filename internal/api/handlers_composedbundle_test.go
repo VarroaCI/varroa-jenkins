@@ -759,3 +759,7 @@ func baselinePluginVersion(t *testing.T, artifactID string) string {
 func (f *fakeConfigBroodForTest) CatalogDoor(context.Context, string, string, string, string) (bus.CatalogDoorResponse, error) {
 	return bus.CatalogDoorResponse{}, nil
 }
+
+func (f *fakeConfigBroodForTest) CatalogWebhook(context.Context, string, string, string) (bus.CatalogWebhookResponse, error) {
+	return bus.CatalogWebhookResponse{}, nil
+}
