@@ -394,6 +394,24 @@ func TestTaskFile(t *testing.T) {
 	if err := doc.Components.Schemas["components_schemas_TaskFile"].Value.VisitJSON(anyBody); err != nil {
 		t.Errorf("the follow-up task file does not match the contract: %v", err)
 	}
+	// A follow-up of a failed build names the build in the task file.
+	built := follow
+	built.Cause = agent.CauseBuildFailed
+	built.Event = &snapshot.FollowUpEvent{Build: &snapshot.FailedBuild{Run: "run-7", Job: "team-a/build", Number: 7}}
+	rec = get(built)
+	var fileBuilt TaskFile
+	decodeBody(t, rec, &fileBuilt)
+	if fileBuilt.FollowUp == nil || fileBuilt.FollowUp.Cause != agent.CauseBuildFailed || fileBuilt.FollowUp.Build == nil ||
+		fileBuilt.FollowUp.Build.Run != "run-7" || fileBuilt.FollowUp.Build.Job != "team-a/build" || fileBuilt.FollowUp.Build.Number != 7 {
+		t.Errorf("build follow-up task file = %+v", fileBuilt.FollowUp)
+	}
+	var builtBody any
+	if err := json.Unmarshal(rec.Body.Bytes(), &builtBody); err != nil {
+		t.Fatal(err)
+	}
+	if err := doc.Components.Schemas["components_schemas_TaskFile"].Value.VisitJSON(builtBody); err != nil {
+		t.Errorf("the build follow-up task file does not match the contract: %v", err)
+	}
 }
 
 // TestTaskFileRefusesUnknownRow reads the task file of a run with a part that this

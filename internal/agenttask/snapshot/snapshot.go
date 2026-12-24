@@ -88,6 +88,8 @@ type Snapshot struct {
 	// Cause is the cause of a follow-up, and empty for each other run. A skipped run
 	// holds a cause and no record.
 	Cause string `json:"cause,omitempty"`
+	// Event is what started an automatic follow-up.
+	Event *FollowUpEvent `json:"followUpEvent,omitempty"`
 	// PullRequest is the record of the pull request that the run opened or changes.
 	PullRequest *agent.PullRequest `json:"pull_request,omitempty"`
 }
@@ -179,6 +181,18 @@ func WithoutNUL(v any) any {
 		return out
 	}
 	return v
+}
+
+// FollowUpEvent is what started an automatic follow-up. One field is set.
+type FollowUpEvent struct {
+	Build *FailedBuild `json:"build,omitempty"`
+}
+
+// FailedBuild is the failed build of the cause build_failed.
+type FailedBuild struct {
+	Run    string `json:"run"`
+	Job    string `json:"job"`
+	Number int64  `json:"number"`
 }
 
 // IsFollowUp reports whether the run changes the pull request of an earlier run. A

@@ -111,3 +111,30 @@ func TestCheckSchemaVersion(t *testing.T) {
 		}
 	}
 }
+
+// TestPostgresPullRequestRowOfBranch reads the record by its branch. It answers
+// ErrNotFound for another principal and for another branch.
+func TestPostgresPullRequestRowOfBranch(t *testing.T) {
+	t.Parallel()
+	ctx, clock := context.Background(), newTestClock()
+	p, err := Open(ctx, freshDSN(t), Options{Now: clock.Now})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(p.Close)
+	const branch = "varroa/fix/4d2a6c8e0f17"
+	run := addRun(t, p, agent.StateRunning, clock.Now())
+	if err := p.SetPullRequest(ctx, run, agent.PullRequest{Number: 58, Branch: branch, Head: "h1", OpenedBy: run.String()}); err != nil {
+		t.Fatal(err)
+	}
+	row, err := p.PullRequestRowOfBranch(ctx, taskPrincipal, branch)
+	if err != nil || row.ID != run || row.Record.Number != 58 || row.Record.Branch != branch {
+		t.Fatalf("row = %+v, %v; want the run %s", row, err, run)
+	}
+	if _, err := p.PullRequestRowOfBranch(ctx, "agent:ns-a/tenant-a/tasks/other", branch); !errors.Is(err, ErrNotFound) {
+		t.Errorf("another principal = %v, want ErrNotFound", err)
+	}
+	if _, err := p.PullRequestRowOfBranch(ctx, taskPrincipal, "varroa/fix/000000000000"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("another branch = %v, want ErrNotFound", err)
+	}
+}

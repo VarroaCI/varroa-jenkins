@@ -245,3 +245,35 @@ describe("PullRequestRunsCard", () => {
     }
   });
 });
+
+describe("PullRequestRunsCard automatic rounds", () => {
+  const base = createAgentTask().spec;
+  const withBlock = createAgentTask({
+    spec: { ...base, outputs: { notes: true, pullRequest: { followUps: { causes: ["build_failed"] } } } },
+  });
+  const noBlock = createAgentTask({ spec: { ...base, outputs: { notes: true, pullRequest: {} } } });
+
+  it("shows the count 2 of 3 for a task with the block", async () => {
+    renderCard({ rows: [createAgentTaskRun()], task: withBlock, state: createPullRequestState({ rounds: 2 }) });
+    expect(await screen.findByText("2 of 3")).toBeInTheDocument();
+  });
+
+  it("shows no count for a task with no block and no round", async () => {
+    renderCard({ rows: [createAgentTaskRun()], task: noBlock, state: createPullRequestState({ rounds: 0 }) });
+    await screen.findByRole("list", { name: "Runs of the pull request" });
+    expect(screen.queryByText(/automatic rounds/)).toBeNull();
+  });
+
+  it("keeps the count for a task that lost its block after a round", async () => {
+    renderCard({ rows: [createAgentTaskRun()], task: noBlock, state: createPullRequestState({ rounds: 1 }) });
+    expect(await screen.findByText("1 of 3")).toBeInTheDocument();
+  });
+
+  it("shows the state Waits for a person behind sixty newer skipped rows", async () => {
+    const rows = Array.from({ length: 60 }, (_, i) =>
+      createAgentTaskRun({ id: `run-skip-${i}`, state: "skipped", skipReason: "not_permitted", startedAt: `2026-12-22T10:${String(i).padStart(2, "0")}:00Z` }));
+    renderCard({ rows, task: withBlock, state: createPullRequestState({ rounds: 3, waitsForPerson: true }) });
+    expect(await screen.findByText("Waits for a person")).toBeInTheDocument();
+    expect(screen.getByText("3 of 3")).toBeInTheDocument();
+  });
+});

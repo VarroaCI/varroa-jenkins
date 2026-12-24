@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"k8s.io/apiextensions-apiserver/pkg/apiserver/schema/listtype"
 	apiservervalidation "k8s.io/apiextensions-apiserver/pkg/apiserver/validation"
 	utiljson "k8s.io/apimachinery/pkg/util/json"
 
@@ -64,6 +65,32 @@ func TestAgentTaskCRDMatchesPolicy(t *testing.T) {
 	limit := spec.Properties["limits"].Properties["concurrency"].Maximum
 	if limit == nil || *limit != agent.MaxRunningSessions {
 		t.Errorf("limits.concurrency maximum = %v, want %d", limit, agent.MaxRunningSessions)
+	}
+}
+
+// TestAgentTaskFollowUpCauses checks the list of the automatic causes against the schema.
+func TestAgentTaskFollowUpCauses(t *testing.T) {
+	const file = "varroa.dev_agenttasks.yaml"
+	h, fx := newHarness(t, filepath.Join(crdDir, file)), loadFixture(t, filepath.Join("testdata", "cel", file))
+	for _, c := range []struct {
+		name   string
+		causes []interface{}
+		want   bool
+	}{
+		{"build_failed", []interface{}{"build_failed"}, true},
+		{"an empty list", []interface{}{}, false},
+		{"an unknown cause", []interface{}{"request"}, false},
+		{"a cause two times", []interface{}{"build_failed", "build_failed"}, false},
+	} {
+		obj := materialize(t, fx.Base, map[string]interface{}{"spec": map[string]interface{}{
+			"workspace": map[string]interface{}{"repository": "https://git.example.com/o/r"},
+			"outputs":   map[string]interface{}{"pullRequest": map[string]interface{}{"followUps": map[string]interface{}{"causes": c.causes}}},
+		}})
+		errs := apiservervalidation.ValidateCustomResource(nil, obj, h.sv)
+		errs = append(errs, listtype.ValidateListSetsAndMaps(nil, h.s, obj)...)
+		if got := len(errs) == 0; got != c.want {
+			t.Errorf("%s: accepted = %v, want %v; errors %v", c.name, got, c.want, errs)
+		}
 	}
 }
 

@@ -107,6 +107,7 @@ type EndInput struct {
 type PullRequestRow struct {
 	ID                 uuid.UUID
 	State              agent.SessionState
+	StartedAt          time.Time
 	TaskUID, TenantUID string
 	Record             agent.PullRequest
 }
@@ -350,6 +351,9 @@ type Store interface {
 	// sets context.cause to conflict and removes the mark of the push. When a cancel
 	// waits, it ends the run as cancelled instead.
 	UpdateConflict(ctx context.Context, id uuid.UUID, at time.Time) (TaskOutcome, error)
+	// WaitsForPerson reports whether an automatic follow-up was skipped with the reason
+	// follow_up_limit after row started.
+	WaitsForPerson(ctx context.Context, principal string, number int, row PullRequestRow) (bool, error)
 	// SetPullRequest writes the record of the pull request of a run in any state:
 	// the column, context.pull_request, and context.report.pull_request_url, in one
 	// write. The push is a fact, so an ended run gets its record too.

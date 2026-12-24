@@ -15,7 +15,7 @@ import { NotFoundPage, RecordStoreDisabledPage, RecordStoreUnreachablePage } fro
 import { Tabs, tabPanelProps } from "../../components/Tabs";
 import { age } from "../../components/activityTimeline.util";
 import type { AgentTask, AgentTaskRun } from "../../types/agentTask";
-import { isLiveRun, refusalText, runStateText, taskHref, tasksHref, waitsForApproval } from "./agentTaskText";
+import { isLiveRun, refusalText, runStateText, runTriggerText, taskHref, tasksHref, waitsForApproval } from "./agentTaskText";
 import { RUN_REFRESH_MS, START_WAIT_MS, TASK_REFRESH_MS, taskRunKeys } from "./agentTaskRuns";
 import { TaskSpecFacts } from "./TaskSpecFacts";
 import { TenantTaskApprovals } from "./TenantTaskApprovals";
@@ -219,7 +219,7 @@ function RunsTab({ task }: { task: AgentTask }) {
                       <Link to={taskHref(task, { run: r.id })} title={new Date(r.startedAt).toLocaleString()}>{age(r.startedAt)}</Link>
                     </td>
                     <td className={r.state === "waiting_approval" ? styles.attention : undefined}>{runStateText(r)}</td>
-                    <td>{r.trigger}</td>
+                    <td>{runTriggerText(r.trigger)}</td>
                     <td>{r.exitCode ?? "-"}</td>
                     <td>{r.endedAt ? age(r.endedAt) : "-"}</td>
                     {canWrite && (

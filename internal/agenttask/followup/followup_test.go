@@ -114,3 +114,24 @@ func TestPushEnd(t *testing.T) {
 		}
 	}
 }
+
+// TestKnown accepts the cause build_failed, and it refuses changes_requested until
+// the group that adds it.
+func TestKnown(t *testing.T) {
+	for _, c := range []struct {
+		cause string
+		want  bool
+	}{
+		{"", true},
+		{"request", true},
+		{"update", true},
+		{"conflict", true},
+		{agent.CauseBuildFailed, true},
+		{"changes_requested", false},
+		{"future-cause", false},
+	} {
+		if got := KnownCause(c.cause); got != c.want {
+			t.Errorf("KnownCause(%q) = %t, want %t", c.cause, got, c.want)
+		}
+	}
+}

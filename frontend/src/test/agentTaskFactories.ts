@@ -58,6 +58,9 @@ export function createPullRequestState(overrides: Partial<AgentTaskPullRequestSt
     url: "https://git.example/acme/api/pulls/58",
     branch: "varroa/dependency-update/4d2a6c8e0f17",
     base: "main",
+    rounds: 0,
+    maxRounds: 3,
+    waitsForPerson: false,
     ...overrides,
   };
 }

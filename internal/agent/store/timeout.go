@@ -396,6 +396,14 @@ func (t *timeoutStore) UpdateConflict(ctx context.Context, id uuid.UUID, at time
 	return v0, classify(ctx, err)
 }
 
+// WaitsForPerson bounds the inner call with the per-call deadline.
+func (t *timeoutStore) WaitsForPerson(ctx context.Context, principal string, number int, row PullRequestRow) (bool, error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)
+	defer cancel()
+	v0, err := t.inner.WaitsForPerson(ctx, principal, number, row)
+	return v0, classify(ctx, err)
+}
+
 // PullRequestRow bounds the inner call with the per-call deadline.
 func (t *timeoutStore) PullRequestRow(ctx context.Context, principal string, number int) (PullRequestRow, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)

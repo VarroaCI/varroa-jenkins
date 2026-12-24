@@ -30,20 +30,21 @@ func New(pool *pgxpool.Pool, now func() time.Time) *Store {
 }
 
 // Run is one build in the record store. Branch and SourceBranch are the branch of
-// the job and the source branch of its change request. Each can be empty.
-type Run struct{ ID, Branch, SourceBranch string }
+// the job and the source branch of its change request. Revision is the commit of the
+// build. Each can be empty.
+type Run struct{ ID, Branch, SourceBranch, Revision string }
 
 // RunOfBuild returns the run that holds one build number of a job on one cluster.
 // It returns a zero Run when no record matches.
 func (s *Store) RunOfBuild(ctx context.Context, cluster, tenant, jobPath string, build int64) (Run, error) {
 	var r Run
 	err := s.pool.QueryRow(ctx, `
-		SELECT run_id::text, COALESCE(branch, ''),
+		SELECT run_id::text, COALESCE(scm_revision, ''), COALESCE(branch, ''),
 		       COALESCE(payload #>> '{run.started,payload,change_request,source_branch}', '')
 		FROM varroa.runs
 		WHERE cluster = $1 AND tenant = $2 AND job_path = $3 AND build_number = $4
 		ORDER BY created_at DESC
-		LIMIT 1`, cluster, tenant, jobPath, build).Scan(&r.ID, &r.Branch, &r.SourceBranch)
+		LIMIT 1`, cluster, tenant, jobPath, build).Scan(&r.ID, &r.Revision, &r.Branch, &r.SourceBranch)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Run{}, nil
 	}

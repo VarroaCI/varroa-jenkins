@@ -108,14 +108,14 @@ func TestSkillTeachesTheFollowUp(t *testing.T) {
 	}
 
 	skip := tableRows(t, "skipReason")
-	followUp := []string{"not_own_pull_request", "pull_request_closed", "pull_request_busy"}
+	followUp := []string{"not_own_pull_request", "pull_request_closed", "pull_request_busy", "follow_up_limit"}
 	for _, value := range followUp {
 		requireRow(t, skip, value)
 	}
-	// Each follow-up skip reason of the code must have a row. follow_up_limit is left to the table of the next change.
+	// Each follow-up skip reason of the code must have a row.
 	for _, reason := range agent.SkipReasons() {
 		v := string(reason)
-		if v == "follow_up_limit" || !strings.HasPrefix(v, "not_own") && !strings.HasPrefix(v, "pull_request_") && !strings.HasPrefix(v, "follow_up") {
+		if !strings.HasPrefix(v, "not_own") && !strings.HasPrefix(v, "pull_request_") && !strings.HasPrefix(v, "follow_up") {
 			continue
 		}
 		if !contains(followUp, v) {

@@ -75,7 +75,13 @@ export const CAUSE_LABELS: Record<string, string> = {
   request: "A person asked for changes",
   update: "Update from the target branch",
   conflict: "Conflict with the target branch",
+  build_failed: "A build failed",
 };
+
+/** runTriggerText names the trigger of a run. A follow-up that no person asked shows its own name. */
+export function runTriggerText(trigger: string): string {
+  return trigger === "follow_up" ? "Automatic follow-up" : trigger;
+}
 
 /** causeText names the cause of a run on a pull request. A run with no follow-up opened the pull request. An unknown cause shows as it is. */
 export function causeText(followUp?: { cause: string }): string {

@@ -25,7 +25,7 @@ func (e *UnknownPartError) Error() string { return "the part " + e.Part + " is n
 var (
 	knownTriggers = []string{
 		v1alpha1.AgentTaskTriggerManual, v1alpha1.AgentTaskTriggerCron, v1alpha1.AgentTaskTriggerWebhook,
-		v1alpha1.AgentTaskTriggerForge, v1alpha1.AgentTaskTriggerPlatform,
+		v1alpha1.AgentTaskTriggerForge, v1alpha1.AgentTaskTriggerPlatform, TriggerFollowUp,
 	}
 	knownForgeEvents = []string{
 		EventPullRequestOpened, EventPullRequestSynchronize, EventPullRequestReopened, EventIssueCommentCreated, EventPush,

@@ -155,6 +155,27 @@
               "description": "Base is the target branch. An empty value means the default branch.",
               "maxLength": 255,
               "type": "string"
+            },
+            "followUps": {
+              "additionalProperties": false,
+              "description": "FollowUps lets events start more runs for the pull request of this task.",
+              "properties": {
+                "causes": {
+                  "description": "Causes are the events.",
+                  "items": {
+                    "enum": [
+                      "build_failed"
+                    ],
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "causes"
+              ],
+              "type": "object"
             }
           },
           "type": "object"

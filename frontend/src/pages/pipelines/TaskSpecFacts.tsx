@@ -3,7 +3,7 @@
 // the Settings tab shows. A credential names its Secret key and never a value.
 import type { ReactNode } from "react";
 import type { AgentTaskReach, AgentTaskSpec } from "../../types/agentTask";
-import { triggerText } from "./agentTaskText";
+import { CAUSE_LABELS, triggerText } from "./agentTaskText";
 import styles from "./TenantTaskPage.module.css";
 
 /** TaskSpecFacts renders each field of the spec that decides what a run can do. */
@@ -42,6 +42,9 @@ export function TaskSpecFacts({ spec }: { spec: AgentTaskSpec }) {
           ...(out.webhook ? ["Webhook"] : []),
           ...(out.review ? ["Review"] : []),
           ...(out.pullRequest ? [`Pull request into ${out.pullRequest.base || "the default branch"}`] : []),
+          ...(out.pullRequest?.followUps
+            ? [`Automatic follow-ups: ${out.pullRequest.followUps.causes.map((c) => CAUSE_LABELS[c] ?? c).join(", ")}`]
+            : []),
         ])}
       </dd>
       <dt>Limits</dt>

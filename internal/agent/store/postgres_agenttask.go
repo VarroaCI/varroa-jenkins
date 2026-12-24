@@ -449,13 +449,37 @@ func (p *Postgres) UpdateConflict(ctx context.Context, id uuid.UUID, at time.Tim
 	return outcome, nil
 }
 
-const pullRequestRowSQL = `
-	SELECT id, state, COALESCE(context->'task'->>'uid', ''), COALESCE(context->>'tenantUID', ''), context->'pull_request'
+const (
+	pullRequestRowSelect = `
+	SELECT id, state, started_at, COALESCE(context->'task'->>'uid', ''), COALESCE(context->>'tenantUID', ''), context->'pull_request'
 	FROM varroa.agent_sessions
-	WHERE principal = $1 AND pull_request = $2 AND state <> 'skipped'
-	  AND context->'pull_request' IS NOT NULL
-	ORDER BY started_at DESC, id DESC
-	LIMIT 1`
+	WHERE principal = $1 AND pull_request IS NOT NULL AND state <> 'skipped'
+	  AND context->'pull_request' IS NOT NULL`
+	pullRequestRowNewest = ` ORDER BY started_at DESC, id DESC LIMIT 1`
+	pullRequestRowSQL    = pullRequestRowSelect + ` AND pull_request = $2` + pullRequestRowNewest
+	branchRowSQL         = pullRequestRowSelect + ` AND context->'pull_request'->>'branch' = $2` + pullRequestRowNewest
+)
+
+// PullRequestRowOfBranch reads the row that holds the record of a branch. Only the agent
+// runner calls it, so it is no method of Store.
+func (p *Postgres) PullRequestRowOfBranch(ctx context.Context, principal, branch string) (PullRequestRow, error) {
+	return scanPullRequestRow(p.pool.QueryRow(ctx, branchRowSQL, principal, branch))
+}
+
+// WaitsForPerson reports whether the round limit stopped an automatic follow-up after row.
+func (p *Postgres) WaitsForPerson(ctx context.Context, principal string, number int, row PullRequestRow) (bool, error) {
+	var waits bool
+	err := p.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM varroa.agent_sessions
+			WHERE principal = $1 AND pull_request = $2 AND state = 'skipped'
+			  AND skip_reason = 'follow_up_limit' AND (started_at, id) > ($3, $4))`,
+		principal, number, row.StartedAt, row.ID).Scan(&waits)
+	if err != nil {
+		return false, fmt.Errorf("read the round limit: %w", err)
+	}
+	return waits, nil
+}
 
 // PullRequestRow reads the row that holds the record of a pull request.
 func (p *Postgres) PullRequestRow(ctx context.Context, principal string, number int) (PullRequestRow, error) {
@@ -470,7 +494,7 @@ func (p *Postgres) PullRequestRowTx(ctx context.Context, tx pgx.Tx, principal st
 func scanPullRequestRow(row pgx.Row) (PullRequestRow, error) {
 	var out PullRequestRow
 	var raw []byte
-	err := row.Scan(&out.ID, &out.State, &out.TaskUID, &out.TenantUID, &raw)
+	err := row.Scan(&out.ID, &out.State, &out.StartedAt, &out.TaskUID, &out.TenantUID, &raw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, ErrNotFound
 	}

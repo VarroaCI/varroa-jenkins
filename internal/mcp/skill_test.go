@@ -56,6 +56,7 @@ func TestSkillNamesAreCurrent(t *testing.T) {
 	reasons := []agent.SkipReason{
 		agent.SkipKillSwitch, agent.SkipSandboxUnavailable, agent.SkipConcurrency, agent.SkipRunsDay,
 		agent.SkipFork, agent.SkipNotPermitted, agent.SkipNotOwnPullRequest, agent.SkipPullRequestClosed, agent.SkipPullRequestBusy,
+		agent.SkipFollowUpLimit,
 	}
 	codes := []agent.ErrorCode{
 		agent.CodeDeadline, agent.CodeExitNonzero, agent.CodeSandboxLost, agent.CodeStartFailed, agent.CodeLeaseLost,

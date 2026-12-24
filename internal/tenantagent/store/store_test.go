@@ -175,12 +175,15 @@ func TestRunOfBuildReadsItsCluster(t *testing.T) {
 	at := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	core := insertRun(t, pool, "core", "edge", "edge/build", 7, "", "", at)
 	member := insertRun(t, pool, "member-b", "edge", "edge/build", 7, "", "", at)
-	s := New(pool, nil)
-	if run, err := s.RunOfBuild(ctx, "core", "edge", "edge/build", 7); err != nil || run.ID != core {
-		t.Fatalf("core run = %+v, %v; want %s", run, err, core)
+	if _, err := pool.Exec(ctx, `UPDATE varroa.runs SET scm_revision = CASE WHEN cluster = 'core' THEN 'head-core' ELSE 'head-member' END WHERE build_number = 7`); err != nil {
+		t.Fatal(err)
 	}
-	if run, err := s.RunOfBuild(ctx, "member-b", "edge", "edge/build", 7); err != nil || run.ID != member {
-		t.Fatalf("member-b run = %+v, %v; want %s", run, err, member)
+	s := New(pool, nil)
+	if run, err := s.RunOfBuild(ctx, "core", "edge", "edge/build", 7); err != nil || run.ID != core || run.Revision != "head-core" {
+		t.Fatalf("core run = %+v, %v; want %s at head-core", run, err, core)
+	}
+	if run, err := s.RunOfBuild(ctx, "member-b", "edge", "edge/build", 7); err != nil || run.ID != member || run.Revision != "head-member" {
+		t.Fatalf("member-b run = %+v, %v; want %s at head-member", run, err, member)
 	}
 }
 

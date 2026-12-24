@@ -18,7 +18,7 @@ import { TranscriptView } from "../../components/assistant/TranscriptView";
 import { emptyModel, type TranscriptModel } from "../../components/assistant/transcript";
 import type { AgentTask, AgentTaskRun, AgentTaskRunDetail, AgentTaskRunList } from "../../types/agentTask";
 import type { AssistantSession } from "../../types/assistant";
-import { isLiveRun, refusalText, runStateText, taskHref } from "./agentTaskText";
+import { isLiveRun, refusalText, runStateText, runTriggerText, taskHref } from "./agentTaskText";
 import { RUN_REFRESH_MS, findRun, pullRequestPollMs, taskRunKeys, type StartedRequest } from "./agentTaskRuns";
 import { PullRequestRunsCard } from "./PullRequestRunsCard";
 import { safeWebUrl } from "./runMeta";
@@ -118,7 +118,7 @@ export function TenantTaskRun({ task, runId }: { task: AgentTask; runId: string 
           <dt>State</dt>
           <dd>{stateText(session, run, model)}</dd>
           <dt>Trigger</dt>
-          <dd>{session.trigger}</dd>
+          <dd>{runTriggerText(session.trigger)}</dd>
           <dt>Started</dt>
           <dd>{new Date(session.startedAt).toLocaleString()}</dd>
           <dt>Ended</dt>

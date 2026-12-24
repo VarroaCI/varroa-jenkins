@@ -339,6 +339,19 @@ type AgentTaskPullRequest struct {
 	// +kubebuilder:validation:MaxLength=255
 	// +optional
 	Base string `json:"base,omitempty"`
+	// FollowUps lets events start more runs for the pull request of this task.
+	// +optional
+	FollowUps *AgentTaskFollowUps `json:"followUps,omitempty"`
+}
+
+// AgentTaskFollowUps lists the events that start a run for an open pull request of the
+// task with no person.
+type AgentTaskFollowUps struct {
+	// Causes are the events.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:items:Enum=build_failed
+	// +listType=set
+	Causes []string `json:"causes"`
 }
 
 // AgentTaskLimits bounds the runs of a task.

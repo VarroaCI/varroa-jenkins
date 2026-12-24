@@ -1,6 +1,9 @@
 package followup
 
 import (
+	"fmt"
+	"slices"
+
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
@@ -15,10 +18,30 @@ import (
 // A run that is no follow-up has an empty cause.
 func KnownCause(cause string) bool {
 	switch cause {
-	case "", agent.CauseRequest, agent.CauseUpdate, agent.CauseConflict:
+	case "", agent.CauseRequest, agent.CauseUpdate, agent.CauseConflict, agent.CauseBuildFailed:
 		return true
 	}
 	return false
+}
+
+// MaxRounds is the largest number of runs with no person since the last request of a
+// person.
+const MaxRounds = 3
+
+// HasCause reports whether the task starts a follow-up by itself for the cause.
+func HasCause(t *v1alpha1.AgentTask, cause string) bool {
+	p := t.Spec.Outputs.PullRequest
+	return p != nil && p.FollowUps != nil && slices.Contains(p.FollowUps.Causes, cause)
+}
+
+// Key returns the trigger key of an automatic follow-up. One key starts one run in 24
+// hours. delivery is empty for each cause other than a review.
+func Key(uid types.UID, number int, head, cause, delivery string) string {
+	key := fmt.Sprintf("follow-up:%s:%d:%s:%s", uid, number, head, cause)
+	if delivery != "" {
+		key += ":" + delivery
+	}
+	return key
 }
 
 // Owns reports whether the record row gives the task the right to change the pull

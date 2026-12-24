@@ -61,7 +61,9 @@ func TestDecodeKnownRequests(t *testing.T) {
 		TriggerType: "webhook", TriggerKey: "webhook:u:1", Inputs: map[string]any{"anything": "value"}}
 	forge := StartRequest{Namespace: "ns-a", Name: "review", Tenant: "tenant-a", TenantUID: "tenant-uid",
 		TriggerType: "forge", TriggerKey: "forge:1", Inputs: map[string]any{"forge": "gitea", "event": EventPush, "repository": "ns/repo"}}
-	for _, r := range []StartRequest{manual, webhook, forge, request()} {
+	followUp := StartRequest{Namespace: "ns-a", Name: "fix", Tenant: "tenant-a", TenantUID: "tenant-uid",
+		TriggerType: TriggerFollowUp, PullRequest: 58, Cause: "build_failed", TriggerKey: "follow-up:uid-1:58:head-1:build_failed"}
+	for _, r := range []StartRequest{manual, webhook, forge, followUp, request()} {
 		raw, err := Encode(r)
 		if err != nil {
 			t.Fatal(err)

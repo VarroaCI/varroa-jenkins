@@ -65,6 +65,8 @@ type Facts struct {
 	// PullRequest is the number of a pull request of the workspace repository that the
 	// request names, or 0.
 	PullRequest int
+	// Event is what started an automatic follow-up.
+	Event *snapshot.FollowUpEvent
 	// FollowUp is set when a record gives the task the right to change the pull request.
 	FollowUp *FollowUp
 	// Debounce, when set, drops the request when a run of the same trigger index
@@ -178,7 +180,11 @@ func (c *Creator) decide(ctx context.Context, tx pgx.Tx, r startreq.StartRequest
 
 	snap := snapshot.From(t, tenant, r, settings, c.Validate, c.Cluster, now)
 	snap.Forge, snap.Fork, snap.Cause = f.Forge, f.Fork, f.Cause
+	snap.Event = f.Event
 	skip, replaced, err := c.limit(ctx, tx, t, principal, &snap, f, settings, now)
+	if errors.Is(err, errDrop) {
+		return fail(nil)
+	}
 	if err != nil {
 		return fail(err)
 	}
@@ -230,7 +236,7 @@ func (c *Creator) limit(ctx context.Context, tx pgx.Tx, t *v1alpha1.AgentTask, p
 		return f.Skip, nil, nil
 	}
 	if f.FollowUp != nil {
-		rec, reason, err := c.checkFollowUp(ctx, tx, t, snap.TenantUID, f.PullRequest, *f.FollowUp)
+		rec, reason, err := c.checkFollowUp(ctx, tx, t, snap.TenantUID, f.PullRequest, f.Cause, *f.FollowUp)
 		if err != nil || reason != "" {
 			return reason, nil, err
 		}

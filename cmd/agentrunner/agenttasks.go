@@ -103,6 +103,7 @@ func startAgentTasks(ctx context.Context, dyn dynamic.Interface, pg *agentstore.
 		Publish:  publish,
 		Logger:   logger,
 	}
+	followUps := starts.FollowUps{Cache: tasks, Records: pg, Forge: forgerelay.Relay{Conn: conn}, Cluster: cluster}
 	runs := agentstore.WithNotify(agentstore.WithTimeout(pg, agentstore.DefaultCallTimeout), publish, logger)
 	supervise := &supervisor.Supervisor{
 		Store: runs,
@@ -121,9 +122,9 @@ func startAgentTasks(ctx context.Context, dyn dynamic.Interface, pg *agentstore.
 	supervise.Finish = supervise.FinishPullRequest
 	return agentTasks{
 		elected:    []func(context.Context){ticker.Run, fires.Run},
-		platform:   &triggers.TaskStarter{Cache: tasks, Creator: creator, Runs: tenants},
+		platform:   &triggers.TaskStarter{Cache: tasks, Creator: creator, Runs: tenants, FollowUps: followUps},
 		creator:    creator,
-		followUps:  starts.FollowUps{Cache: tasks, Records: pg, Forge: forgerelay.Relay{Conn: conn}, Cluster: cluster},
+		followUps:  followUps,
 		tokens:     &tokenreply.Responder{Sessions: pg, Cache: tasks, Key: key, Now: time.Now, Logger: logger},
 		supervisor: supervise,
 	}, nil

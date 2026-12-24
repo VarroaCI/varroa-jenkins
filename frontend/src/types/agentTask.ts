@@ -53,7 +53,7 @@ export interface AgentTaskSpec {
     issues?: { repo: string; forge: string; labels?: string[] };
     webhook?: boolean;
     review?: boolean;
-    pullRequest?: { base?: string };
+    pullRequest?: { base?: string; followUps?: { causes: AgentTaskCause[] } };
   };
   limits?: {
     timeout?: string;
@@ -140,7 +140,16 @@ export interface AgentTaskPullRequestState {
   base: string;
   /** The run that works on the pull request. No other run can start. */
   activeRun?: string;
+  /** The runs with no person since the last request of a person. */
+  rounds: number;
+  /** The most runs with no person that start one after another. */
+  maxRounds: number;
+  /** True after an event came and all rounds were used. */
+  waitsForPerson: boolean;
 }
+
+/** The events that start a run for an open pull request with no person. */
+export type AgentTaskCause = "build_failed";
 
 /** One run with the state of its pull request. The page reads no other field of the detail. */
 export interface AgentTaskRunDetail extends AgentTaskRun {

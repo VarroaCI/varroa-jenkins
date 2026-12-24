@@ -19,6 +19,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/agent"
 	"github.com/varroaci/varroa-jenkins/internal/agent/store"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/approval"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/followup"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/snapshot"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	"github.com/varroaci/varroa-jenkins/internal/forge/forgeapi"
@@ -59,6 +60,11 @@ type AgentTaskPullRequestState struct {
 	Base   string `json:"base"`
 	// ActiveRun is the run that works on the pull request. No other run can start.
 	ActiveRun string `json:"activeRun,omitempty"`
+	// Rounds is the number of runs with no person since the last request of a person.
+	Rounds    int `json:"rounds"`
+	MaxRounds int `json:"maxRounds"`
+	// WaitsForPerson is true after an event came and all rounds were used.
+	WaitsForPerson bool `json:"waitsForPerson"`
 }
 
 // AgentTaskRunApproval is the push that a person approves or denies.
@@ -213,6 +219,10 @@ func (s *Server) pullRequestState(ctx context.Context, sess agent.Session, snap 
 	out := &AgentTaskPullRequestState{Number: row.Record.Number, URL: row.Record.URL, Branch: row.Record.Branch, Base: row.Record.Base}
 	if row.Active() {
 		out.ActiveRun = row.ID.String()
+	}
+	out.Rounds, out.MaxRounds = row.Record.Round, followup.MaxRounds
+	if out.WaitsForPerson, err = s.deps.Assistant.Store.WaitsForPerson(ctx, sess.Principal, row.Record.Number, row); err != nil {
+		return nil, s.assistantStoreFault(err)
 	}
 	return out, nil
 }

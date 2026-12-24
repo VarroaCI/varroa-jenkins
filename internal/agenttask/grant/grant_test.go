@@ -49,6 +49,9 @@ func TestHash(t *testing.T) {
 		{"outputs", func(s *v1alpha1.AgentTaskSpec) { s.Outputs.Notes = true }, true},
 		{"dataSharing", func(s *v1alpha1.AgentTaskSpec) { s.DataSharing = "logs" }, true},
 		{"unattended", func(s *v1alpha1.AgentTaskSpec) { s.Unattended = []string{"pull_request"} }, true},
+		{"followUps", func(s *v1alpha1.AgentTaskSpec) {
+			s.Outputs.PullRequest = &v1alpha1.AgentTaskPullRequest{FollowUps: &v1alpha1.AgentTaskFollowUps{Causes: []string{"build_failed"}}}
+		}, true},
 		{"limits", func(s *v1alpha1.AgentTaskSpec) {
 			s.Limits = &v1alpha1.AgentTaskLimits{RunsPerDay: 3, CPU: resource.MustParse("2")}
 		}, false},
@@ -68,6 +71,22 @@ func TestHash(t *testing.T) {
 
 // TestGrantStaysWithTheTenantObject proves that a grant has no effect under a
 // new Tenant of the same name, and none without a Tenant.
+// TestHashWithoutFollowUps holds the hash of a task with no block followUps. A stored
+// grant names this value, so a new optional field must not change it.
+func TestHashWithoutFollowUps(t *testing.T) {
+	const stored = "08e1321b5b1c55cf0f31eb8816d951ea0b6204536d266cac0982b9fbe8704b6d"
+	task := baseTask()
+	task.Spec.Workspace = &v1alpha1.AgentTaskWorkspace{Repository: "https://git.example.com/a/b"}
+	task.Spec.Outputs.PullRequest = &v1alpha1.AgentTaskPullRequest{Base: "main"}
+	if got := Hash(&task.Spec, tenantUID); got != stored {
+		t.Errorf("hash = %s, want %s", got, stored)
+	}
+	task.Spec.Outputs.PullRequest.FollowUps = &v1alpha1.AgentTaskFollowUps{Causes: []string{agent.CauseBuildFailed}}
+	if Hash(&task.Spec, tenantUID) == stored {
+		t.Error("the block does not change the hash")
+	}
+}
+
 func TestGrantStaysWithTheTenantObject(t *testing.T) {
 	task := baseTask()
 	old := Hash(&task.Spec, tenantUID)

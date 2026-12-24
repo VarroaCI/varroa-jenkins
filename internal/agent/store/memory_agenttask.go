@@ -359,6 +359,20 @@ func (m *Memory) UpdateConflict(_ context.Context, id uuid.UUID, at time.Time) (
 	return TaskConflict, nil
 }
 
+// WaitsForPerson reports whether the round limit stopped an automatic follow-up after row.
+func (m *Memory) WaitsForPerson(_ context.Context, principal string, number int, row PullRequestRow) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	at := agent.Session{ID: row.ID, StartedAt: row.StartedAt}
+	for _, s := range m.sessions {
+		if s.Principal == principal && s.PullRequest != nil && *s.PullRequest == number &&
+			s.SkipReason == agent.SkipFollowUpLimit && sessionBefore(at, s.StartedAt, s.ID) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // PullRequestRow reads the row that holds the record of a pull request.
 func (m *Memory) PullRequestRow(_ context.Context, principal string, number int) (PullRequestRow, error) {
 	m.mu.Lock()
@@ -388,7 +402,7 @@ func (m *Memory) PullRequestRow(_ context.Context, principal string, number int)
 	if err := json.Unmarshal(raw, &held); err != nil {
 		return PullRequestRow{}, err
 	}
-	return PullRequestRow{ID: newest.ID, State: newest.State, TaskUID: held.Task.UID, TenantUID: held.TenantUID, Record: held.Record}, nil
+	return PullRequestRow{ID: newest.ID, State: newest.State, StartedAt: newest.StartedAt, TaskUID: held.Task.UID, TenantUID: held.TenantUID, Record: held.Record}, nil
 }
 
 // SetPullRequest writes the record of the pull request of a run in any state.

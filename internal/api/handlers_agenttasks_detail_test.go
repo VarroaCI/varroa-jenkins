@@ -15,7 +15,9 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/agent"
 	"github.com/varroaci/varroa-jenkins/internal/agent/store"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/approval"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/followup"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/snapshot"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/taskbundle"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	"github.com/varroaci/varroa-jenkins/internal/forge/forgeapi"
 )
@@ -306,6 +308,42 @@ func TestPullRequestState(t *testing.T) {
 	other.TenantUID = "other-tenant"
 	if got := state(t, g, sess, other); got != nil {
 		t.Errorf("another Tenant object = %+v, want nil", got)
+	}
+}
+
+// TestPullRequestStateBehindSkippedRows checks that sixty skipped rows do not hide the
+// round limit. The state counts three rounds and waits for a person.
+func TestPullRequestStateBehindSkippedRows(t *testing.T) {
+	const repo = "https://git.example.org/acme/app"
+	snap := snapshot.Snapshot{Task: snapshot.Task{UID: "uid-ns-a-review"}, TenantUID: "tenant-uid-team-a"}
+	f, _, _ := followUpFixture(t)
+	record := recordRun(t, f, agent.StateCompleted, "uid-ns-a-review", repo)
+	rec := agent.PullRequest{
+		Repository: repo, Number: 58, URL: repo + "/pulls/58", Branch: taskbundle.Branch("review", record.String()),
+		Base: "main", OpenedBy: record.String(), Head: "head-1", Round: followup.MaxRounds,
+	}
+	if err := f.mem.SetPullRequest(context.Background(), record, rec); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().Add(time.Hour)
+	skipped := func(reason agent.SkipReason, when time.Time) {
+		t.Helper()
+		addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, when, func(s *agent.Session) {
+			n := 58
+			s.Context["cause"] = agent.CauseRequest
+			s.State, s.SkipReason, s.PullRequest = agent.StateSkipped, reason, &n
+		})
+	}
+	skipped(agent.SkipFollowUpLimit, at)
+	for i := range 60 {
+		skipped(agent.SkipNotPermitted, at.Add(time.Duration(i+1)*time.Second))
+	}
+	out, serr := NewServer(f.deps).pullRequestState(context.Background(), agent.Session{Principal: reviewPrincipal, PullRequest: &[]int{58}[0]}, snap)
+	if serr != nil || out == nil {
+		t.Fatalf("state = %+v, %v", out, serr)
+	}
+	if out.Rounds != 3 || out.MaxRounds != followup.MaxRounds || !out.WaitsForPerson || out.ActiveRun != "" {
+		t.Errorf("state = rounds %d of %d, waits %t, active run %q; want 3 of 3, waits, and no run", out.Rounds, out.MaxRounds, out.WaitsForPerson, out.ActiveRun)
 	}
 }
 

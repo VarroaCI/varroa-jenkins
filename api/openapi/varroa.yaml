@@ -5495,6 +5495,7 @@ components:
           - request
           - update
           - conflict
+          - build_failed
           type: string
         head:
           description: The head after the push. Absent when the run pushed nothing.
@@ -5580,15 +5581,30 @@ components:
           type: string
         branch:
           type: string
+        maxRounds:
+          description: The most runs with no person that start one after another.
+            The value is 3.
+          type: integer
         number:
+          type: integer
+        rounds:
+          description: The number of runs with no person since the last request of
+            a person.
           type: integer
         url:
           type: string
+        waitsForPerson:
+          description: True after an event came and all rounds were used. A request
+            of a person starts the count again.
+          type: boolean
       required:
       - number
       - url
       - branch
       - base
+      - rounds
+      - maxRounds
+      - waitsForPerson
       type: object
     components_schemas_AgentTaskRun:
       description: One run of an agent task. A skipped start is a run in the state
@@ -5898,6 +5914,21 @@ components:
               properties:
                 base:
                   type: string
+                followUps:
+                  description: The events that start a run for an open pull request
+                    of the task with no person.
+                  properties:
+                    causes:
+                      items:
+                        enum:
+                        - build_failed
+                        type: string
+                      minItems: 1
+                      type: array
+                      uniqueItems: true
+                  required:
+                  - causes
+                  type: object
               type: object
             review:
               type: boolean
@@ -10018,6 +10049,22 @@ components:
     components_schemas_TaskFileFollowUp:
       description: The pull request that a follow-up changes.
       properties:
+        build:
+          description: The failed build of the cause build_failed. Absent for each
+            other cause.
+          properties:
+            job:
+              type: string
+            number:
+              format: int64
+              type: integer
+            run:
+              type: string
+          required:
+          - run
+          - job
+          - number
+          type: object
         cause:
           type: string
         pullRequest:

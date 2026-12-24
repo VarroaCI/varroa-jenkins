@@ -65,6 +65,8 @@ type TaskFileFollowUp struct {
 	PullRequest TaskFilePullRequest `json:"pullRequest"`
 	// TargetBranch is the branch of the workspace that holds the target head.
 	TargetBranch string `json:"targetBranch"`
+	// Build is the failed build of the cause build_failed.
+	Build *snapshot.FailedBuild `json:"build,omitempty"`
 }
 
 // TaskFilePullRequest is the pull request of a follow-up.
@@ -200,6 +202,9 @@ func taskFileOf(snap snapshot.Snapshot, canaryHost string) TaskFile {
 		out.FollowUp = &TaskFileFollowUp{
 			Cause: snap.Cause, Round: p.Round, TargetBranch: taskbundle.TargetBranch,
 			PullRequest: TaskFilePullRequest{Number: p.Number, URL: p.URL, Branch: p.Branch, Base: p.Base},
+		}
+		if snap.Event != nil {
+			out.FollowUp.Build = snap.Event.Build
 		}
 	}
 	for _, reach := range snap.Reach {
