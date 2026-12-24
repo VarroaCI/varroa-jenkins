@@ -1371,3 +1371,31 @@ func TestConfigBrood_SyncWithNoResponderNamesTheOperator(t *testing.T) {
 		t.Errorf("subjects = %v, want one request on %s", subjects, want)
 	}
 }
+
+func TestConfigBrood_CatalogDoor(t *testing.T) {
+	f, calls := cellPoolConfigBrood(func(string, []byte) ([]byte, error) {
+		return json.Marshal(bus.CatalogDoorResponse{Code: bus.CodeNotFound, Error: "no source"})
+	})
+	_, err := f.CatalogDoor(context.Background(), "cluster-b", "tenant-a", "src", "tok")
+	var be *BroodError
+	if !errors.As(err, &be) || be.Code != bus.CodeNotFound {
+		t.Fatalf("err = %v, want a not_found BroodError", err)
+	}
+	if got := (*calls)[0].subject; got != "operator.cluster-b.catalog.sourcedoor" {
+		t.Errorf("subject = %q, want operator.cluster-b.catalog.sourcedoor", got)
+	}
+	if got := (*calls)[0].timeout; got != configGetTimeout {
+		t.Errorf("timeout = %v, want %v", got, configGetTimeout)
+	}
+}
+
+func TestConfigBrood_CatalogDoorNoReplyIsUnreachable(t *testing.T) {
+	f, _ := cellPoolConfigBrood(func(string, []byte) ([]byte, error) {
+		return nil, nats.ErrNoResponders
+	})
+	_, err := f.CatalogDoor(context.Background(), "cluster-b", "tenant-a", "src", "tok")
+	var unreachable *ErrClusterUnreachable
+	if !errors.As(err, &unreachable) || unreachable.Cluster != "cluster-b" {
+		t.Fatalf("err = %v, want ErrClusterUnreachable naming cluster-b", err)
+	}
+}

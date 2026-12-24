@@ -84,8 +84,9 @@ type ghIssueComment struct {
 
 // ghRepository names the repository of a delivery.
 type ghRepository struct {
-	FullName string `json:"full_name"`
-	HTMLURL  string `json:"html_url"`
+	FullName      string `json:"full_name"`
+	DefaultBranch string `json:"default_branch"`
+	HTMLURL       string `json:"html_url"`
 }
 
 // ghCheckRun is the subset of a GitHub check_run delivery that a re-run reads.

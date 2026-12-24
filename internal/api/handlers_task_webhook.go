@@ -11,8 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"k8s.io/apimachinery/pkg/types"
-
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	taskaccept "github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/startreq"
@@ -29,36 +27,36 @@ const (
 	taskWebhookIdle = 10 * time.Minute
 )
 
-// taskWebhookLimiter counts the accepted requests of each task in the last
-// minute. A token bucket would accept its burst and its refill in the first
-// minute, which is about two times the limit.
-type taskWebhookLimiter struct {
-	mu    sync.Mutex
-	tasks map[types.NamespacedName][]time.Time
-	swept time.Time
+// webhookLimiter counts the accepted requests of each key in the last minute. A
+// token bucket would accept its burst and its refill in the first minute, which
+// is about two times the limit.
+type webhookLimiter[K comparable] struct {
+	mu      sync.Mutex
+	entries map[K][]time.Time
+	swept   time.Time
 }
 
 // allow counts one request, or reports false at the limit.
-func (l *taskWebhookLimiter) allow(key types.NamespacedName, now time.Time) bool {
+func (l *webhookLimiter[K]) allow(key K, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.tasks == nil {
-		l.tasks = map[types.NamespacedName][]time.Time{}
+	if l.entries == nil {
+		l.entries = map[K][]time.Time{}
 	}
 	if now.Sub(l.swept) >= taskWebhookIdle {
 		l.swept = now
-		for k, times := range l.tasks {
+		for k, times := range l.entries {
 			if len(times) == 0 || now.Sub(times[len(times)-1]) >= taskWebhookIdle {
-				delete(l.tasks, k)
+				delete(l.entries, k)
 			}
 		}
 	}
-	times := slices.DeleteFunc(l.tasks[key], func(at time.Time) bool { return now.Sub(at) >= taskWebhookWindow })
+	times := slices.DeleteFunc(l.entries[key], func(at time.Time) bool { return now.Sub(at) >= taskWebhookWindow })
 	ok := len(times) < taskWebhookLimit
 	if ok {
 		times = append(times, now)
 	}
-	l.tasks[key] = times
+	l.entries[key] = times
 	return ok
 }
 

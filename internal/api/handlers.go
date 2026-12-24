@@ -20,6 +20,7 @@ import (
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/yaml"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
@@ -46,7 +47,10 @@ type Server struct {
 	deps *Dependencies
 
 	// taskWebhooks bounds the accepted webhook requests of each agent task.
-	taskWebhooks taskWebhookLimiter
+	taskWebhooks webhookLimiter[types.NamespacedName]
+
+	// catalogWebhooks bounds the accepted push events of each catalog source.
+	catalogWebhooks webhookLimiter[catalogDoorKey]
 
 	// runLogTailReg is the run log stream's live-tail lease registry
 	// (design D5, log-live-tail): one per process, shared across every

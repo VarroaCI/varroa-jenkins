@@ -164,7 +164,7 @@ func TestTaskWebhookLimit(t *testing.T) {
 		t.Errorf("request 61 = %d, requests = %d; want 429 and 60", rec.Code, len(d.sent))
 	}
 
-	var l taskWebhookLimiter
+	var l webhookLimiter[types.NamespacedName]
 	key, other := types.NamespacedName{Name: "a"}, types.NamespacedName{Name: "b"}
 	now := time.Unix(1700000000, 0)
 	for i := range 60 {
@@ -176,7 +176,7 @@ func TestTaskWebhookLimit(t *testing.T) {
 		t.Error("the window does not roll by one request, or two tasks share it")
 	}
 	l.allow(other, now.Add(12*time.Minute))
-	if _, held := l.tasks[key]; held {
+	if _, held := l.entries[key]; held {
 		t.Error("an idle entry stays")
 	}
 }

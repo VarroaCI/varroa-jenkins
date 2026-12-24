@@ -1,5 +1,7 @@
 # Tenant webhooks
 
+A git `CatalogSource` takes signed push events too. See [Receive push events](../config/casc-catalog.md#receive-push-events).
+
 A pipelines tenant receives forge webhooks through its own door. The door is served from the
 BFF public host. It is outside `/api/v1` and outside login.
 
