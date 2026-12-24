@@ -44,6 +44,7 @@ func maintainerForge() *fakeForge {
 	ok := forgeapi.Status{OK: true}
 	f := &fakeForge{permission: forgeapi.PermissionReply{Status: ok, Permission: "write"}, pull: forgeapi.PullInfoReply{Status: ok}}
 	f.pull.HeadSHA, f.pull.HeadRef, f.pull.BaseSHA, f.pull.BaseRef, f.pull.Fork = "head-now", "topic", "base-now", "main", true
+	f.pull.State, f.pull.TargetSHA = "open", "target-now"
 	return f
 }
 
@@ -60,7 +61,7 @@ func forgeRequest(t *testing.T, in startreq.ForgeInputs) startreq.StartRequest {
 }
 
 func commentRequest(t *testing.T) startreq.StartRequest {
-	return forgeRequest(t, startreq.ForgeInputs{Event: startreq.EventIssueCommentCreated, Number: 7, Sender: "ada", Comment: "/varroa review"})
+	return forgeRequest(t, startreq.ForgeInputs{Event: startreq.EventIssueCommentCreated, Number: 7, Sender: "ada", Prompt: "review"})
 }
 
 func (f *fixture) handle(t *testing.T, forge ForgeRelay, r startreq.StartRequest) (agent.Session, fakeMsg) {
@@ -70,7 +71,7 @@ func (f *fixture) handle(t *testing.T, forge ForgeRelay, r startreq.StartRequest
 		t.Fatal(err)
 	}
 	var msg fakeMsg
-	Handler{Creator: f.Creator, Forge: forge, Cluster: "core", Logger: quiet}.Handle(context.Background(), &msg, raw)
+	Handler{Creator: f.Creator, FollowUps: FollowUps{Cache: f.cache, Records: f.PG, Forge: forge, Cluster: "core"}, Logger: quiet}.Handle(context.Background(), &msg, raw)
 	page, err := f.PG.ListSessions(context.Background(), store.SessionQuery{Principal: principal})
 	if err != nil || len(page.Items) != 1 {
 		t.Fatalf("rows = %+v, %v; want one", page.Items, err)
@@ -108,7 +109,7 @@ func TestMaintainerCommentStartsARun(t *testing.T) {
 		}
 		snap, err := snapshot.Read(s)
 		if err != nil || !snap.Fork || snap.Forge == nil || snap.Forge.HeadSHA != "head-now" || snap.Forge.BaseRef != "main" || snap.Forge.Sender != "ada" ||
-			snap.Inputs["head_sha"] != "head-now" || snap.Inputs["fork"] != true || snap.Inputs["comment"] != "/varroa review" {
+			snap.Inputs["head_sha"] != "head-now" || snap.Inputs["fork"] != true || snap.Inputs["prompt"] != "review" {
 			t.Errorf("%s: snapshot = %+v %+v, %v", permission, snap.Forge, snap.Inputs, err)
 		}
 		if a := forge.asked; len(a) != 1 || a[0] != (forgeapi.PermissionRequest{Tenant: "tenant-a", Repo: forgeRepo, Login: "ada"}) {
@@ -159,6 +160,7 @@ func TestUnreadablePermissionIsSkipped(t *testing.T) {
 // TestForgeFaultIsARetry checks that a failed read creates no row and that no
 // log line holds the comment.
 func TestForgeFaultIsARetry(t *testing.T) {
+	f := newFixture(t)
 	down := errors.New("operator did not answer")
 	for name, edit := range map[string]func(*fakeForge){
 		"permission timeout": func(f *fakeForge) { f.err = down },
@@ -172,14 +174,14 @@ func TestForgeFaultIsARetry(t *testing.T) {
 		forge, creator := maintainerForge(), &fakeCreator{outcome: Created}
 		edit(forge)
 		r := commentRequest(t)
-		r.Inputs["comment"] = "/varroa review canary-comment"
+		r.Inputs["prompt"] = "canary-comment"
 		raw, err := json.Marshal(r)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var msg fakeMsg
 		var log bytes.Buffer
-		Handler{Creator: creator, Forge: forge, Cluster: "core", Logger: slog.New(slog.NewTextHandler(&log, nil))}.Handle(context.Background(), &msg, raw)
+		Handler{Creator: creator, FollowUps: FollowUps{Cache: f.cache, Records: f.PG, Forge: forge, Cluster: "core"}, Logger: slog.New(slog.NewTextHandler(&log, nil))}.Handle(context.Background(), &msg, raw)
 		if len(creator.got) != 0 || msg != (fakeMsg{nak: 60 * time.Second}) {
 			t.Errorf("%s: %d starts, message %+v", name, len(creator.got), msg)
 		}
@@ -191,7 +193,7 @@ func TestForgeFaultIsARetry(t *testing.T) {
 
 // TestPushAsksNoForge checks that a push keeps its branch and has no pull request.
 func TestPushAsksNoForge(t *testing.T) {
-	h := Handler{Logger: quiet}
+	h := Handler{Logger: quiet, FollowUps: FollowUps{Cache: &fakeCache{}}}
 	r := forgeRequest(t, startreq.ForgeInputs{Event: startreq.EventPush, HeadSHA: "h1", HeadRef: "refs/heads/main"})
 	_, facts, err := h.forgeFacts(context.Background(), r)
 	if err != nil || facts.Skip != "" || facts.Fork || facts.Forge == nil || facts.Forge.HeadRef != "refs/heads/main" || facts.Forge.Number != 0 {
@@ -201,7 +203,7 @@ func TestPushAsksNoForge(t *testing.T) {
 	if _, _, err := h.forgeFacts(context.Background(), r); err == nil {
 		t.Error("an unknown event passed")
 	}
-	if _, facts, err := h.forgeFacts(context.Background(), request("cron:1")); err != nil || facts != (Facts{}) {
+	if _, facts, err := h.facts(context.Background(), request("cron:1")); err != nil || facts != (Facts{}) {
 		t.Errorf("cron = %+v, %v", facts, err)
 	}
 }

@@ -17,8 +17,15 @@ describe("assistant labels", () => {
       expect(labelFor("streamErrorCodes", code)).toBe(STREAM_ERROR_LABELS[code]);
       expect(STREAM_ERROR_LABELS[code]).not.toBe("");
     }
-    expect(A1_VALUES.streamErrorCodes).toHaveLength(16);
+    expect(A1_VALUES.streamErrorCodes).toHaveLength(20);
     expect(labelFor("streamErrorCodes", "something_new")).toBe("something_new");
+  });
+
+  it("labels the four codes of a push to an open pull request", () => {
+    expect(labelFor("streamErrorCodes", "branch_moved")).toBe("Another person pushed to the branch of the pull request.");
+    expect(labelFor("streamErrorCodes", "base_changed")).toBe("The pull request has another target branch now.");
+    expect(labelFor("streamErrorCodes", "branch_gone")).toBe("The branch of the pull request is gone.");
+    expect(labelFor("streamErrorCodes", "pull_request_closed")).toBe("The pull request is closed or merged.");
   });
 
   it("builds the footer state line", () => {

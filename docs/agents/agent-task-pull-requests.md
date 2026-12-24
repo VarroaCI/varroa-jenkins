@@ -29,6 +29,79 @@ pull request. See [from a platform event](agent-tasks.md#from-a-platform-event).
 The operator creates the branch and never moves or deletes one. It pushes no tag.
 The credential is the Tenant credential for the forge host. It must be able to push.
 
+## Ask for changes
+
+A person can ask a task for changes of a pull request that the task opened. The run
+starts at the head of the pull request. Its commits go to the same branch after an
+approval.
+
+There are two ways to ask.
+
+- A comment on the pull request. The first line is `/varroa <task>`. The text below
+  it is the prompt of the run. The task needs a `forge` trigger for
+  `issue_comment.created` on the repository of its workspace.
+
+  ```text
+  /varroa fix-tests
+  Fix the failing unit tests. Keep the public API.
+  ```
+
+- The run route, or `varroactl agent-tasks run` with `--pull-request`, or the MCP tool
+  `run_agent_task` with `pullRequest`. The task needs no trigger.
+
+  ```sh
+  varroactl agent-tasks run acme review --pull-request 58
+  ```
+
+Each push waits for an approval. A present grant `pull_request` removes the approval,
+also for a change that a person asks for. Varroa never forces a push, never merges
+the pull request, and never pushes to another branch. The title and the text of the
+pull request do not change.
+
+Who can ask: a person with write permission on the repository, and a user with write
+on the Tenant. A bot login with write permission counts as a person.
+
+The right to push belongs to the credential of the Tenant. It can push to each branch
+where the forge permits it. Varroa limits each push to the recorded branch. To protect
+another branch, add a branch rule in the forge.
+
+A request or a comment ends in one of these refusals.
+
+| Refusal | Cause |
+|---|---|
+| `not_own_pull_request` | Varroa holds no record of the pull request for this task. The pull request is from a fork, another repository, or the branch of another task. |
+| `pull_request_closed` | The pull request is closed or merged. |
+| `pull_request_busy` | A run works on the pull request, or a run waits for an approval on it. |
+
+The route answers `409` when a run works on the pull request, and it names the run. It
+answers `422` when the number is not 1 or more, when the run is a probe, or when Varroa
+holds no record of the pull request. It answers `409` when the task has no pull request
+output.
+
+Varroa refuses a push that no repeat can change. It then decides the approval and ends
+the run as `failed` with the code.
+
+| Code | Cause | Next step |
+|---|---|---|
+| `branch_moved` | Another person pushed to the branch. | Ask for the changes again. |
+| `base_changed` | The pull request has another target branch. | Ask for the changes again. |
+| `branch_gone` | The branch is gone. | Start a new run of the task. |
+| `pull_request_closed` | The pull request is closed or merged. | None. |
+
+Accepted limits:
+
+- Another person can push to the branch during a run. The push then ends with `branch_moved`.
+- Another person can close the pull request, or change its target branch, between the last
+  read and the push. The branch then moves. No commit is lost, and the pull request stays as
+  the person left it.
+- A pull request that the task opened before this version has no record. Varroa refuses a
+  follow-up of it.
+- A change of `spec.workspace.repository`, or the end of the retention, ends the record.
+- A denial after a lost answer leaves the commits of the run on the branch.
+
+When another person changed the branch first, the commits of the run stay in its
+transcript. A person asks again to retry.
+
 ## The rules for a bundle
 
 The size of a bundle is at most `agentTasks.maxBundleBytes`, 32 MiB by default
@@ -53,7 +126,14 @@ Other faults have their own [error code](agent-task-runs.md#how-a-run-ends):
 
 Varroa tries again for 15 minutes when a later try can succeed.
 
+A follow-up merges only the target head that its record holds. A bundle that holds
+another target commit is refused as an invalid bundle.
+
 ## The approval
+
+The approval of a follow-up has the tool `update_pull_request`. It names the pull request
+and its files in conflict. Each file in conflict is marked "was in conflict" in the
+dashboard. The approval has no title and no text.
 
 The approval shows the commits, the changed files, the number of changed lines,
 the title, and the body. The file list is the end result of the commits. A file that
@@ -67,14 +147,17 @@ ref.
 You need write on the Tenant to approve it. Approve or deny it with `POST /api/v1/assistant/approvals/{id}/approve` and
 `.../deny`.
 
-When the forge refuses the push, the approval stays open. The answer gives only the
+When the forge refuses the push of a first run, the approval stays open. The answer gives only the
 class of the fault, and the operator log gives the cause. Correct it and approve
 again. A repeated approval finds the open pull request and opens no second one. When
 a person closed or merged the first one, a repeated approval can open another. An answer
 503 means that Varroa cannot check your access or store the decision now. Try again.
+For a follow-up, a refusal with a code of [ask for changes](#ask-for-changes) decides the
+approval and ends the run as `failed`. After each other fault, the approval stays open.
 
 A [grant](agent-tasks.md#grant-unattended-writes) of `pull_request` opens the draft
-with no approval. When that push fails, the run waits for a person.
+with no approval. When that push fails, the run waits for a person. A follow-up that
+Varroa refuses with a final code ends as `failed` and does not wait.
 
 A cancel stops each push that did not start. A push in progress goes on, and its
 pull request can open. The policy `Replace` cancels a run in the same way.

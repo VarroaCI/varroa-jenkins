@@ -24,6 +24,7 @@ import (
 	taskaccept "github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/startreq"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/taskapi"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/taskbundle"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/validate"
 	"github.com/varroaci/varroa-jenkins/internal/api"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
@@ -465,6 +466,65 @@ func TestRunAgentTaskTool(t *testing.T) {
 	})
 	if tr.IsError || len(sent) != 2 || sent[1].Inputs["html"] != markup {
 		t.Errorf("inputs below 4 KiB with HTML characters = %s", toolText(tr))
+	}
+
+	// A follow-up names the pull request of the task. Each value that is not a number of 1 or
+	// more is a tool error, and sends no request.
+	fu, _, _ := agentTaskWriteDeps()
+	var followSent []startreq.StartRequest
+	fu.AgentTaskStart = func(_ context.Context, r startreq.StartRequest) error {
+		followSent = append(followSent, r)
+		return nil
+	}
+	recordTriageRun(t, fu)
+	before := len(followSent)
+	tr = callPipelineTool(t, fu, "run_agent_task", map[string]any{"tenant": "team-a", "task": "triage", "pullRequest": 58})
+	if tr.IsError || len(followSent) != before+1 {
+		t.Fatalf("a follow-up = %s, requests = %d", toolText(tr), len(followSent))
+	}
+	if r := followSent[len(followSent)-1]; r.PullRequest != 58 || r.Cause != agent.CauseRequest {
+		t.Errorf("request = pullRequest %d, cause %q; want 58 and request", r.PullRequest, r.Cause)
+	}
+	for _, bad := range []any{"x", 1.5, 0} {
+		before := len(followSent)
+		if tr := callPipelineTool(t, fu, "run_agent_task", map[string]any{"tenant": "team-a", "task": "triage", "pullRequest": bad}); !tr.IsError || len(followSent) != before {
+			t.Errorf("pullRequest %v = %s with %d requests; want a tool error and no request", bad, toolText(tr), len(followSent)-before)
+		}
+	}
+	if tr := callPipelineTool(t, fu, "run_agent_task", map[string]any{"tenant": "team-a", "task": "triage", "pullRequest": 59}); !tr.IsError || !strings.Contains(toolText(tr), "Varroa holds no record of pull request #59") {
+		t.Errorf("a number with no record = %s", toolText(tr))
+	}
+}
+
+// recordTriageRun gives the task triage a workspace, a pull request output, and a completed run
+// with the record of pull request 58.
+func recordTriageRun(t *testing.T, deps *api.Dependencies) {
+	t.Helper()
+	ts := deps.AgentTaskSource.(fakeTaskSource)
+	ts.in.Tasks[2].Spec.Outputs.PullRequest = &v1alpha1.AgentTaskPullRequest{}
+	ts.in.Tasks[2].Spec.Workspace = &v1alpha1.AgentTaskWorkspace{Repository: "https://git.example.org/acme/app"}
+	ctx := context.Background()
+	id, _, err := deps.Assistant.Store.CreateSession(ctx, agent.Session{
+		Kind: agent.KindAgentTask, Principal: "agent:ns-a/team-a/tasks/triage", Tenant: "team-a", Cluster: "core",
+		Trigger: "manual", KeySource: agent.KeySourceTenant, DataSharing: agent.DataMetadata, State: agent.StateCompleted,
+		StartedAt: time.Now(), Context: map[string]any{"task": map[string]any{"uid": ""}, "tenantUID": "tenant-uid"},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := deps.Assistant.Store.SetPullRequest(ctx, id.ID, agent.PullRequest{
+		Repository: "https://git.example.org/acme/app", Number: 58, URL: "https://git.example.org/acme/app/pulls/58",
+		Branch: taskbundle.Branch("triage", id.ID.String()), Base: "main", OpenedBy: id.ID.String(), Head: "head-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestNoToolUpdatesAPullRequest proves that no tool carries the approval of a follow-up. The
+// approval comes from the run that a person asks, and no tool names it.
+func TestNoToolUpdatesAPullRequest(t *testing.T) {
+	if _, ok := liveByName(t)["update_pull_request"]; ok {
+		t.Error("a tool is named update_pull_request")
 	}
 }
 

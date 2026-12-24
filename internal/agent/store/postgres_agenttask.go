@@ -426,6 +426,40 @@ func (p *Postgres) CancelTaskRun(ctx context.Context, id uuid.UUID, at time.Time
 	return outcome, nil
 }
 
+const pullRequestRowSQL = `
+	SELECT id, state, COALESCE(context->'task'->>'uid', ''), COALESCE(context->>'tenantUID', ''), context->'pull_request'
+	FROM varroa.agent_sessions
+	WHERE principal = $1 AND pull_request = $2 AND state <> 'skipped'
+	  AND context->'pull_request' IS NOT NULL
+	ORDER BY started_at DESC, id DESC
+	LIMIT 1`
+
+// PullRequestRow reads the row that holds the record of a pull request.
+func (p *Postgres) PullRequestRow(ctx context.Context, principal string, number int) (PullRequestRow, error) {
+	return scanPullRequestRow(p.pool.QueryRow(ctx, pullRequestRowSQL, principal, number))
+}
+
+// PullRequestRowTx is PullRequestRow under the row lock.
+func (p *Postgres) PullRequestRowTx(ctx context.Context, tx pgx.Tx, principal string, number int) (PullRequestRow, error) {
+	return scanPullRequestRow(tx.QueryRow(ctx, pullRequestRowSQL+" FOR UPDATE", principal, number))
+}
+
+func scanPullRequestRow(row pgx.Row) (PullRequestRow, error) {
+	var out PullRequestRow
+	var raw []byte
+	err := row.Scan(&out.ID, &out.State, &out.TaskUID, &out.TenantUID, &raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return out, ErrNotFound
+	}
+	if err != nil {
+		return out, fmt.Errorf("read the pull request row: %w", err)
+	}
+	if err := json.Unmarshal(raw, &out.Record); err != nil {
+		return out, fmt.Errorf("decode the pull request row %s: %w", out.ID, err)
+	}
+	return out, nil
+}
+
 // SetPullRequest writes the record of the pull request of a run in any state.
 func (p *Postgres) SetPullRequest(ctx context.Context, id uuid.UUID, rec agent.PullRequest) error {
 	return p.inTask(ctx, id, agent.CtxReport, func(tx pgx.Tx, row taskRow) error {

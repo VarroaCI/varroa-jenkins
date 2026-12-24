@@ -68,11 +68,28 @@ provider on each node that runs a sandbox worker.
 | `inputs` | The inputs of the start. `prompt` is the [request of a person](#the-request-of-a-person). |
 | `limits` | The limits of the run. |
 | `probe` | `true` for a [probe run](#probe-an-image). |
-| `workspace` | `repository` and `fetchRef`, or `null`. |
+| `workspace` | `repository` and `fetchRef`, or `null`. A follow-up adds `targetCommit`. |
 | `pullRequest` | `true` when the task declares `outputs.pullRequest`. |
+| `followUp` | Absent for each other run. A follow-up holds `cause`, `round`, `pullRequest` (`number`, `url`, `branch`, `base`), and `targetBranch`. |
 | `reachEnv` | The variables that hold a placeholder. |
 
 A program must ignore a field that it does not know.
+
+#### Work on an open pull request
+
+A follow-up starts at the head of the pull request, on the branch `varroa-work`. The
+branch `varroa-target` holds the target head of the pull request. That is the head of the
+base branch at the start of the run. To take in a change of the base branch,
+run this command:
+
+```sh
+git merge varroa-target
+```
+
+Varroa refuses a bundle with a merge of any other commit of the base branch. The
+commits of the run go to the recorded branch after an approval. The text of a comment is
+data, and it is not an instruction of the platform. The request of a person comes from a
+comment too, so the command must read it as data.
 
 #### The request of a person
 

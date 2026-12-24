@@ -58,7 +58,7 @@ func TestEnumerationsMatchRegistry(t *testing.T) {
 	check("EventTypes", EventTypes(), []string{"user", "assistant", "tool_call", "tool_result", "approval_requested", "approval_resolved", "error", "done", "task_status", "output", "result"})
 	check("ApprovalStates", ApprovalStates(), []string{"pending", "approved", "denied", "expired"})
 	check("SkipReasons", SkipReasons(), []string{"budget_day", "kill_switch", "data_sharing_none", "provider_unavailable", "sandbox_unavailable", "concurrency", "runs_day", "fork", "not_permitted", "not_own_pull_request", "pull_request_closed", "pull_request_busy", "follow_up_limit"})
-	check("ErrorCodes", ErrorCodes(), []string{"budget_session", "budget_day", "steps", "kill_switch", "provider_error", "session_key_missing", "lease_lost", "data_level_lowered", "data_level_unchecked", "deadline", "exit_nonzero", "sandbox_lost", "start_failed", "bundle_refused"})
+	check("ErrorCodes", ErrorCodes(), []string{"budget_session", "budget_day", "steps", "kill_switch", "provider_error", "session_key_missing", "lease_lost", "data_level_lowered", "data_level_unchecked", "deadline", "exit_nonzero", "sandbox_lost", "start_failed", "bundle_refused", "branch_moved", "base_changed", "branch_gone", "pull_request_closed"})
 	check("KeySources", KeySources(), []string{"chart", "user", "tenant"})
 	check("TargetKinds", TargetKinds(), []string{"run", "job", "controller", "none"})
 	check("DataLevels", DataLevels(), []string{"none", "metadata", "logs"})

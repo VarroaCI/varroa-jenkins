@@ -154,7 +154,7 @@ func TestForgeTriggerComment(t *testing.T) {
 	d := newForgeDoor(t, forgeTask("review", 0, forgeTestRepo, allForgeEvents...), forgeTask("fix", 1, forgeTestRepo, allForgeEvents...))
 	d.deliver(t, "issue_comment", "d-1", commentBody(t, "created", "/varroa review\r\nthe rest", true), "review")
 	in, err := startreq.ReadForgeInputs(d.sent[0].Inputs)
-	if err != nil || in.Sender != "author" || in.Number != 7 || in.HeadSHA != "" || in.Comment != "/varroa review\r\nthe rest" {
+	if err != nil || in.Sender != "author" || in.Number != 7 || in.HeadSHA != "" || in.Prompt != "the rest" {
 		t.Errorf("inputs = %+v, %v", in, err)
 	}
 	for _, text := range []string{"/varroa", "/varroa none", "/varroa review now", "text\n/varroa review", " /varroa review", "/varroareview", "thanks"} {
@@ -163,8 +163,39 @@ func TestForgeTriggerComment(t *testing.T) {
 	d.deliver(t, "issue_comment", "d-3", commentBody(t, "created", "/varroa review", false))
 	d.deliver(t, "issue_comment", "d-4", commentBody(t, "edited", "/varroa review", true))
 	d.deliver(t, "issue_comment", "d-5", commentBody(t, "created", "/varroa review\n"+strings.Repeat("x", 9000), true), "review")
-	if in, _ := startreq.ReadForgeInputs(d.sent[0].Inputs); len(in.Comment) != 4096 {
-		t.Errorf("the comment has %d bytes, want 4096", len(in.Comment))
+	if in, _ := startreq.ReadForgeInputs(d.sent[0].Inputs); len(in.Prompt) != 4096 {
+		t.Errorf("the prompt has %d bytes, want 4096", len(in.Prompt))
+	}
+
+	// With the feature off, a comment with a command starts nothing.
+	off := newForgeDoor(t, forgeTask("review", 0, forgeTestRepo, allForgeEvents...))
+	off.srv.deps.AgentTasks = false
+	off.deliver(t, "issue_comment", "d-6", commentBody(t, "created", "/varroa review", true))
+	if len(off.sent) != 0 {
+		t.Errorf("the feature off sent %d requests", len(off.sent))
+	}
+}
+
+// TestCommand covers the first line of a comment. Only a line of two words, the command
+// and the task, starts a task. The prompt is the text below the first line.
+func TestCommand(t *testing.T) {
+	for _, c := range []struct {
+		name, comment, task, prompt string
+	}{
+		{"the command alone", "/varroa fix-tests", "fix-tests", ""},
+		{"a carriage return", "/varroa fix-tests\r", "fix-tests", ""},
+		{"two lines below it", "/varroa fix-tests\nfirst\nsecond", "fix-tests", "first\nsecond"},
+		{"four words", "/varroa fix-tests rebase", "", ""},
+		{"a space first", " /varroa fix", "", ""},
+		{"no space after the command", "/varroafix", "", ""},
+		{"no command", "thanks", "", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			task, prompt := command(c.comment)
+			if task != c.task || prompt != c.prompt {
+				t.Errorf("command = %q, %q; want %q, %q", task, prompt, c.task, c.prompt)
+			}
+		})
 	}
 }
 

@@ -21,6 +21,8 @@ func TestDecodeRefusesUnknownParts(t *testing.T) {
 		{"unknown field", `{` + head + `"triggerType":"manual","triggerKey":"manual:1","future":"private-value"}`, "future"},
 		{"unknown trigger type", `{` + head + `"triggerType":"weekly","triggerKey":"weekly:1"}`, "triggerType"},
 		{"unknown field of the forge inputs", `{` + head + `"triggerType":"forge","triggerKey":"forge:1","inputs":{"event":"push","future":"private-value"}}`, "future"},
+		{"unknown cause", `{` + head + `"triggerType":"manual","triggerKey":"manual:1","cause":"future-cause"}`, "cause"},
+		{"comment input of a forge start", `{` + head + `"triggerType":"forge","triggerKey":"forge:1","inputs":{"event":"issue_comment.created","comment":"private-value"}}`, "comment"},
 		{"unknown forge event", `{` + head + `"triggerType":"forge","triggerKey":"forge:1","inputs":{"event":"pull_request.labeled"}}`, "inputs.event"},
 		{"number in a text field", `{"namespace":"ns-a","name":5,"tenant":"tenant-a","tenantUID":"tenant-uid","triggerType":"manual","triggerKey":"manual:1"}`, "name"},
 	}

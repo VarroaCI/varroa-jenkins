@@ -205,7 +205,7 @@ func run(logger *slog.Logger, busURL, caFile, passFile string, port int) error {
 	}
 	deps.startConsumer(ctx, &consumerReady, tasks.platform)
 	if tasks.creator != nil {
-		go starts.Run(ctx, conn, starts.Handler{Creator: tasks.creator, Forge: deps.relay, Cluster: cfg.Cluster, Logger: logger})
+		go starts.Run(ctx, conn, starts.Handler{Creator: tasks.creator, FollowUps: tasks.followUps, Logger: logger})
 	}
 	if tasks.supervisor != nil {
 		go tasks.supervisor.Run(ctx)

@@ -4,6 +4,16 @@ package agent
 // run of an agent task. It is a field of the run snapshot.
 const CtxPullRequest = "pull_request"
 
+// CtxCause is the key of the cause of a follow-up in the context of a run. It is a field
+// of the run snapshot.
+const CtxCause = "cause"
+
+// The causes of a follow-up.
+const (
+	// CauseRequest is a person who asks for changes.
+	CauseRequest = "request"
+)
+
 // PullRequest is the record of the pull request that a run of an agent task opened.
 type PullRequest struct {
 	Repository string `json:"repository"`
@@ -18,4 +28,8 @@ type PullRequest struct {
 	Head string `json:"head"`
 	// Round is the number of runs with no person since the last request of a person.
 	Round int `json:"round"`
+	// StartHead and TargetHead are the heads of the pull request and of its base branch
+	// at the start of a follow-up. A first run has none.
+	StartHead  string `json:"start_head,omitempty"`
+	TargetHead string `json:"target_head,omitempty"`
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/agent"
 	"github.com/varroaci/varroa-jenkins/internal/agent/datashare"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/followup"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/grant"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/startreq"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/validate"
@@ -84,7 +85,10 @@ type Snapshot struct {
 	Grants []string      `json:"grants"`
 	Fork   bool          `json:"fork,omitempty"`
 	Forge  *ForgeContext `json:"forge,omitempty"`
-	// PullRequest is the record of the pull request that the run opened.
+	// Cause is the cause of a follow-up, and empty for each other run. A skipped run
+	// holds a cause and no record.
+	Cause string `json:"cause,omitempty"`
+	// PullRequest is the record of the pull request that the run opened or changes.
 	PullRequest *agent.PullRequest `json:"pull_request,omitempty"`
 }
 
@@ -177,16 +181,26 @@ func WithoutNUL(v any) any {
 	return v
 }
 
-// PullRequestHead returns the head commit of the pull request of the trigger and
-// the ref that serves it. It answers false when the run has no pull request, or
-// when the workspace is another repository, which does not hold that commit.
+// IsFollowUp reports whether the run changes the pull request of an earlier run. A
+// record is no proof, because a first run holds one after its pull request opened.
+func (s Snapshot) IsFollowUp() bool { return s.Cause != "" && s.PullRequest != nil }
+
+// PullRequestHead returns the head commit of a pull request at the start of the run and
+// the ref that serves it: the pull request of a follow-up, else the one of the trigger.
+// It answers false when the run has no pull request, or when the workspace is another
+// repository, which does not hold that commit.
 func (s Snapshot) PullRequestHead() (commit, fetchRef string, ok bool) {
+	if s.IsFollowUp() {
+		return s.PullRequest.StartHead, pullRef(s.PullRequest.Number), true
+	}
 	f := s.Forge
 	if f == nil || f.Number < 1 || f.HeadSHA == "" || s.Workspace == nil || !forgeurl.SameRepo(s.Workspace.Repository, f.Repository) {
 		return "", "", false
 	}
-	return f.HeadSHA, fmt.Sprintf("refs/pull/%d/head", f.Number), true
+	return f.HeadSHA, pullRef(f.Number), true
 }
+
+func pullRef(number int) string { return fmt.Sprintf("refs/pull/%d/head", number) }
 
 // Read decodes the snapshot of a task row. Each reader of a task row uses it.
 func Read(s agent.Session) (Snapshot, error) {
@@ -218,6 +232,9 @@ func Known(s agent.Session) error {
 	}
 	if !startreq.KnownTrigger(snap.Trigger.Type) {
 		return &startreq.UnknownPartError{Part: "trigger.type"}
+	}
+	if !followup.KnownCause(snap.Cause) {
+		return &startreq.UnknownPartError{Part: "cause"}
 	}
 	return nil
 }

@@ -216,11 +216,18 @@ the feature again in that hour.
 On the task page, select **Run now**. **Request** is the
 [input `prompt`](agent-task-images.md#the-request-of-a-person). Or send
 `POST /api/v1/pipelines/{tenant}/tasks/{task}/run`, or use the MCP tool
-`run_agent_task` with `tenant`, `task`, and the optional `inputs` and `probe`.
-You need write on the Tenant.
+`run_agent_task` with `tenant`, `task`, and the optional `inputs`, `probe`, and
+`pullRequest`. You need write on the Tenant.
 
 ```json
 {"inputs": {"prompt": "Fix the rounding of the cart total.", "path": "docs"}, "probe": false}
+```
+
+To change a pull request that the task opened, send its number. The run adds commits to
+it after an approval. See [ask for changes](agent-task-pull-requests.md#ask-for-changes).
+
+```json
+{"pullRequest": 58, "inputs": {"prompt": "Also fix the tests."}}
 ```
 
 The body is optional. `inputs` is an object with at most 16 keys and 4 KiB. The
@@ -259,13 +266,16 @@ starts the Jenkins jobs, as before.
 | `push` | A push of a branch or a tag. A deleted one starts no run. |
 
 The inputs are `forge`, `repository`, `event`, `number`, `head_sha`, `head_ref`,
-`base_sha`, `base_ref`, `sender`, `fork`, `comment` (at most 4 KiB), and `delivery`.
+`base_sha`, `base_ref`, `sender`, `fork`, `prompt` (the text below the first line of a
+comment, at most 4 KiB), and `delivery`.
 When `spec.workspace` is the repository of the pull request, the run starts at the
 head commit of the pull request.
 
 - A comment starts a run only when its author has write permission on the
   repository. Varroa then reads the pull request, so the run gets the head commit
-  of that moment. A comment on a closed pull request also starts a run.
+  of that moment. A comment on a closed pull request also starts a run. A comment
+  on an open pull request of the task starts a follow-up that adds commits to it.
+  See [ask for changes](agent-task-pull-requests.md#ask-for-changes).
 - A pull request from a fork starts no run by itself. Read its changes, and then
   comment `/varroa <task name>`. The run gets only the `reach` credentials whose
   entry sets `allowForks`, and no [granted](#grant-unattended-writes) write tool.

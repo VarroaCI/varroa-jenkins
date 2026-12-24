@@ -6,15 +6,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"time"
 
 	"github.com/google/uuid"
+	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/agent"
 	"github.com/varroaci/varroa-jenkins/internal/agent/store"
 	taskaccept "github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/followup"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/snapshot"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/startreq"
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
@@ -47,9 +50,17 @@ type AgentTaskRunCancel struct {
 	Event activity.Event `json:"-"`
 }
 
-// RunAgentTask requests one run of an accepted task of tenant. inputs is a JSON
+// AgentTaskRunOptions is what a caller of the run route selects. Inputs is a JSON
 // object or empty.
-func (s *Server) RunAgentTask(ctx context.Context, claims *auth.Claims, tenant, name string, inputs json.RawMessage, probe bool) (AgentTaskRunRequest, *ServiceError) {
+type AgentTaskRunOptions struct {
+	Inputs json.RawMessage `json:"inputs,omitempty"`
+	Probe  bool            `json:"probe,omitempty"`
+	// PullRequest is the number of a pull request that the task opened.
+	PullRequest *int `json:"pullRequest,omitempty"`
+}
+
+// RunAgentTask requests one run of an accepted task of tenant.
+func (s *Server) RunAgentTask(ctx context.Context, claims *auth.Claims, tenant, name string, o AgentTaskRunOptions) (AgentTaskRunRequest, *ServiceError) {
 	none := func(status int, format string, args ...any) (AgentTaskRunRequest, *ServiceError) {
 		return AgentTaskRunRequest{}, &ServiceError{Status: status, Message: fmt.Sprintf(format, args...)}
 	}
@@ -73,13 +84,19 @@ func (s *Server) RunAgentTask(ctx context.Context, claims *auth.Claims, tenant, 
 	}
 	var values map[string]any
 	var compact bytes.Buffer
-	if len(inputs) > 0 {
-		if json.Unmarshal(inputs, &values) != nil || json.Compact(&compact, inputs) != nil {
+	if len(o.Inputs) > 0 {
+		if json.Unmarshal(o.Inputs, &values) != nil || json.Compact(&compact, o.Inputs) != nil {
 			return none(http.StatusBadRequest, "inputs must be a JSON object")
 		}
 	}
 	if len(values) > agentTaskMaxInputs || compact.Len() > agentTaskMaxInputBytes {
 		return none(http.StatusUnprocessableEntity, "inputs can hold at most %d keys and %d bytes", agentTaskMaxInputs, agentTaskMaxInputBytes)
+	}
+	// Resolve accepts only a task with a Tenant object.
+	present := taskaccept.TenantOf(in, t)
+	number, cause, serr := s.followUpRequest(ctx, t, present.UID, o)
+	if serr != nil {
+		return AgentTaskRunRequest{}, serr
 	}
 	limits := snapshot.Limits(&t.Spec, s.deps.AgentTaskOptions)
 	if limits.ConcurrencyPolicy == v1alpha1.AgentTaskConcurrencySkip {
@@ -95,18 +112,46 @@ func (s *Server) RunAgentTask(ctx context.Context, claims *auth.Claims, tenant, 
 	if err != nil {
 		return none(http.StatusInternalServerError, "make the request id failed")
 	}
-	// Resolve accepts only a task with a Tenant object.
-	present := taskaccept.TenantOf(in, t)
 	if serr := s.startAgentTask(ctx, startreq.StartRequest{
 		Namespace: t.Namespace, Name: t.Name, Tenant: tenant, TenantUID: present.UID,
 		TriggerType: v1alpha1.AgentTaskTriggerManual, TriggerKey: startreq.ManualKey(id),
-		Inputs: values, Probe: probe, RequestedBy: ActorFrom(claims),
+		Inputs: values, Probe: o.Probe, RequestedBy: ActorFrom(claims), PullRequest: number, Cause: cause,
 	}); serr != nil {
 		return AgentTaskRunRequest{}, serr
 	}
 	event := s.agentTaskWritten(ref, t.Namespace, t.Name, "requested").Event
 	event.Message = fmt.Sprintf("A run of agent task %s/%s was requested", t.Namespace, t.Name)
 	return AgentTaskRunRequest{RequestID: id.String(), Event: event}, nil
+}
+
+// followUpRequest checks the pull request that a request names. The start check decides
+// again under its lock.
+func (s *Server) followUpRequest(ctx context.Context, t *v1alpha1.AgentTask, tenantUID types.UID, o AgentTaskRunOptions) (number int, cause string, serr *ServiceError) {
+	fail := func(status int, format string, args ...any) (int, string, *ServiceError) {
+		return 0, "", &ServiceError{Status: status, Message: fmt.Sprintf(format, args...)}
+	}
+	switch {
+	case o.PullRequest == nil:
+		return 0, "", nil
+	case *o.PullRequest < 1 || *o.PullRequest > math.MaxInt32:
+		return fail(http.StatusUnprocessableEntity, "pullRequest must be a number of 1 or more")
+	case o.Probe:
+		return fail(http.StatusUnprocessableEntity, "a probe run changes no pull request")
+	case t.Spec.Outputs.PullRequest == nil:
+		return fail(http.StatusConflict, "the agent task has no pull request output")
+	}
+	number = *o.PullRequest
+	row, err := s.deps.Assistant.Store.PullRequestRow(ctx, taskaccept.Principal(t), number)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return 0, "", s.assistantStoreFault(err)
+	}
+	if err != nil || !followup.Owns(row, t, tenantUID) {
+		return fail(http.StatusUnprocessableEntity, "Varroa holds no record of pull request #%d for this task", number)
+	}
+	if row.Active() {
+		return fail(http.StatusConflict, "the run %s works on pull request #%d; wait for its end or cancel it", row.ID, number)
+	}
+	return number, agent.CauseRequest, nil
 }
 
 // startAgentTask publishes one start request. It answers 503 when the stream does
@@ -237,15 +282,12 @@ func (s *Server) cancelTaskRun(ctx context.Context, claims *auth.Claims, sess ag
 
 // handleRunAgentTask serves POST /pipelines/{tenant}/tasks/{task}/run.
 func (s *Server) handleRunAgentTask(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Inputs json.RawMessage `json:"inputs"`
-		Probe  bool            `json:"probe"`
-	}
+	var body AgentTaskRunOptions
 	if r.ContentLength != 0 && !s.decodeAgentTaskBody(w, r, &body) {
 		return
 	}
 	claims := auth.ClaimsFromContext(r.Context())
-	out, serr := s.RunAgentTask(r.Context(), claims, r.PathValue("tenant"), r.PathValue("task"), body.Inputs, body.Probe)
+	out, serr := s.RunAgentTask(r.Context(), claims, r.PathValue("tenant"), r.PathValue("task"), body)
 	if serr != nil {
 		s.writeServiceError(w, serr)
 		return

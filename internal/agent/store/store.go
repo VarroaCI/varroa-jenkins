@@ -103,6 +103,19 @@ type EndInput struct {
 	Events []agent.EventInput
 }
 
+// PullRequestRow is the row that holds the present record of a pull request.
+type PullRequestRow struct {
+	ID                 uuid.UUID
+	State              agent.SessionState
+	TaskUID, TenantUID string
+	Record             agent.PullRequest
+}
+
+// Active reports whether a run works on the pull request now.
+func (r PullRequestRow) Active() bool {
+	return r.State == agent.StateRunning || r.State == agent.StateWaitingApproval
+}
+
 // SessionQuery filters and pages sessions. A zero Limit means 50. The
 // maximum is 200.
 type SessionQuery struct {
@@ -330,6 +343,9 @@ type Store interface {
 	// CancelTaskRun ends a running run as cancelled. During a push it only records
 	// the request. It answers TaskCancelled, TaskCancelDeferred, or TaskNotRunning.
 	CancelTaskRun(ctx context.Context, id uuid.UUID, at time.Time) (TaskOutcome, error)
+	// PullRequestRow returns the newest row of a pull request of one principal that is
+	// not skipped and that holds a record. It returns ErrNotFound when no row matches.
+	PullRequestRow(ctx context.Context, principal string, number int) (PullRequestRow, error)
 	// SetPullRequest writes the record of the pull request of a run in any state:
 	// the column, context.pull_request, and context.report.pull_request_url, in one
 	// write. The push is a fact, so an ended run gets its record too.

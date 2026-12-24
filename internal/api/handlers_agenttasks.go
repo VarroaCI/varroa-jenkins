@@ -83,6 +83,30 @@ type AgentTaskRunView struct {
 	PullRequestURL string `json:"pullRequestUrl,omitempty"`
 	// PullRequestNumber is the number of the pull request that the run opened.
 	PullRequestNumber int `json:"pullRequestNumber,omitempty"`
+	// FollowUp says why the run changes a pull request. Each other run has none.
+	FollowUp *AgentTaskFollowUp `json:"followUp,omitempty"`
+}
+
+// AgentTaskFollowUp is the cause of a follow-up. Round is absent for a skipped run, and
+// Head is absent for a run that pushed nothing.
+type AgentTaskFollowUp struct {
+	Cause string `json:"cause"`
+	Round *int   `json:"round,omitempty"`
+	Head  string `json:"head,omitempty"`
+}
+
+func followUpView(snap snapshot.Snapshot) *AgentTaskFollowUp {
+	if snap.Cause == "" {
+		return nil
+	}
+	out := &AgentTaskFollowUp{Cause: snap.Cause}
+	if p := snap.PullRequest; p != nil {
+		out.Round = &p.Round
+		if p.Head != p.StartHead {
+			out.Head = p.Head
+		}
+	}
+	return out
 }
 
 // AgentTaskRunPage is one page of runs. NextCursor is empty on the last page.
@@ -187,7 +211,7 @@ func agentTaskRunView(sess agent.Session, code agent.ErrorCode) (AgentTaskRunVie
 		ID: sess.ID.String(), RequestID: textOrNil(startreq.ManualID(snap.Trigger.Key)), Trigger: sess.Trigger, State: string(sess.State),
 		SkipReason: textOrNil(sess.SkipReason), WaitReason: textOrNil(wait), ErrorCode: textOrNil(code), ExitCode: sess.ExitCode,
 		StartedAt: sess.StartedAt, ReportedAt: sess.ReportedAt, EndedAt: sess.EndedAt,
-		Usage: report.Usage, PullRequestURL: report.PullRequestURL, PullRequestNumber: number,
+		Usage: report.Usage, PullRequestURL: report.PullRequestURL, PullRequestNumber: number, FollowUp: followUpView(snap),
 	}, snap, nil
 }
 

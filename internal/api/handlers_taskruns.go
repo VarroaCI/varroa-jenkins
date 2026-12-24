@@ -14,6 +14,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/agent"
 	"github.com/varroaci/varroa-jenkins/internal/agent/store"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/snapshot"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/taskbundle"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 )
 
@@ -53,6 +54,25 @@ type TaskFile struct {
 	// PrivateCanaryHost is a host that the sandbox must not reach. Only the file
 	// of a probe run holds it.
 	PrivateCanaryHost string `json:"privateCanaryHost,omitempty"`
+	// FollowUp tells the command why it changes a pull request. A first run has none.
+	FollowUp *TaskFileFollowUp `json:"followUp,omitempty"`
+}
+
+// TaskFileFollowUp names the pull request that a follow-up changes.
+type TaskFileFollowUp struct {
+	Cause       string              `json:"cause"`
+	Round       int                 `json:"round"`
+	PullRequest TaskFilePullRequest `json:"pullRequest"`
+	// TargetBranch is the branch of the workspace that holds the target head.
+	TargetBranch string `json:"targetBranch"`
+}
+
+// TaskFilePullRequest is the pull request of a follow-up.
+type TaskFilePullRequest struct {
+	Number int    `json:"number"`
+	URL    string `json:"url"`
+	Branch string `json:"branch"`
+	Base   string `json:"base"`
 }
 
 // TaskFileTrigger is the trigger that started the run.
@@ -65,6 +85,8 @@ type TaskFileTrigger struct {
 type TaskFileWorkspace struct {
 	Repository string `json:"repository"`
 	FetchRef   string `json:"fetchRef"`
+	// TargetCommit is the target head of a follow-up.
+	TargetCommit string `json:"targetCommit,omitempty"`
 }
 
 // taskReporter returns the run of a report route. Only the session token of the
@@ -171,6 +193,14 @@ func taskFileOf(snap snapshot.Snapshot, canaryHost string) TaskFile {
 	if snap.Workspace != nil {
 		_, fetchRef, _ := snap.PullRequestHead()
 		out.Workspace = &TaskFileWorkspace{Repository: snap.Workspace.Repository, FetchRef: fetchRef}
+	}
+	if snap.IsFollowUp() && out.Workspace != nil {
+		p := snap.PullRequest
+		out.Workspace.TargetCommit = p.TargetHead
+		out.FollowUp = &TaskFileFollowUp{
+			Cause: snap.Cause, Round: p.Round, TargetBranch: taskbundle.TargetBranch,
+			PullRequest: TaskFilePullRequest{Number: p.Number, URL: p.URL, Branch: p.Branch, Base: p.Base},
+		}
 	}
 	for _, reach := range snap.Reach {
 		if reach.Env != "" && !slices.Contains(out.ReachEnv, reach.Env) {

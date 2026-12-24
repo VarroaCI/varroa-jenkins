@@ -17,6 +17,7 @@ import { plural } from "../../lib/plural";
 import type { AgentTask } from "../../types/agentTask";
 import type { AssistantApproval } from "../../types/assistant";
 import { refusalText, taskHref } from "./agentTaskText";
+import { safeWebUrl } from "./runMeta";
 import { RUN_REFRESH_MS, listWaitingRuns, taskRunKeys } from "./agentTaskRuns";
 import styles from "./TenantTaskPage.module.css";
 
@@ -56,7 +57,7 @@ export function TenantTaskApprovals({ task }: { task: AgentTask }) {
         ? await approveAssistantApproval(a.id)
         : await denyAssistantApproval(a.id, { reason });
       setNotice(reason === null
-        ? { id: a.id, run: a.sessionId, text: result.isError ? result.content : "The pull request is open.", failed: result.isError }
+        ? { id: a.id, run: a.sessionId, text: result.isError ? result.content : openedText(a.tool), failed: result.isError }
         : { id: a.id, run: a.sessionId, text: "The approval is denied.", failed: false });
     } catch (err) {
       setNotice({ id: a.id, run: a.sessionId, text: decisionError(err), failed: true });
@@ -123,7 +124,7 @@ function ApprovalRow({ task, approval, error, onDecide }: {
 
   return (
     <li className={styles.approval}>
-      <PullRequestFacts args={approval.arguments} />
+      <PullRequestFacts tool={approval.tool} args={approval.arguments} />
       <div className={styles.meta}>
         Expires {new Date(approval.expiresAt).toLocaleString()} · <Link to={taskHref(task, { run: approval.sessionId })}>Open the run</Link>
       </div>
@@ -143,15 +144,26 @@ function ApprovalRow({ task, approval, error, onDecide }: {
           </div>
           {error && <p role="alert">{error}</p>}
           {blocked && <p className={styles.meta}>{blocked}</p>}
-          {busy === "approve" && <p role="status" className={styles.meta}>Varroa pushes the branch and opens the pull request…</p>}
+          {busy === "approve" && <p role="status" className={styles.meta}>{pushingText(approval.tool)}</p>}
         </>
       )}
     </li>
   );
 }
 
-/** PullRequestFacts shows the change of an open_pull_request approval. A value of another type shows as empty. */
-function PullRequestFacts({ args }: { args: unknown }) {
+/** openedText is the notice after a push. A follow-up only adds commits. */
+function openedText(tool: string): string {
+  return tool === "update_pull_request" ? "The commits are on the pull request." : "The pull request is open.";
+}
+
+/** pushingText is the text while a push runs. */
+function pushingText(tool: string): string {
+  return tool === "update_pull_request" ? "Varroa pushes the commits to the pull request…" : "Varroa pushes the branch and opens the pull request…";
+}
+
+/** PullRequestFacts shows the change of an approval. A follow-up has its own view. A value of another type shows as empty. */
+function PullRequestFacts({ tool, args }: { tool: string; args: unknown }) {
+  if (tool === "update_pull_request") return <FollowUpFacts args={args} />;
   const a = (args ?? {}) as Record<string, unknown>;
   const text = (key: string) => (typeof a[key] === "string" ? (a[key] as string) : "");
   const count = (key: string) => (typeof a[key] === "number" ? (a[key] as number) : 0);
@@ -205,4 +217,54 @@ function decisionError(err: unknown): string {
   if (err.code === "kill_switch") return labelFor("errorCodes", "kill_switch");
   if (err.status === 404) return "This approval is not available.";
   return refusalText(err, "The decision was refused.");
+}
+
+/** FollowUpFacts shows the commits that a follow-up adds to an open pull request. The files in
+ * conflict come first. Each name is text, not a link. */
+function FollowUpFacts({ args }: { args: unknown }) {
+  const a = (args ?? {}) as Record<string, unknown>;
+  const text = (key: string) => (typeof a[key] === "string" ? (a[key] as string) : "");
+  const count = (key: string) => (typeof a[key] === "number" ? (a[key] as number) : 0);
+  const commits = (Array.isArray(a.commits) ? a.commits : []) as { sha?: unknown; subject?: unknown }[];
+  const strings = (key: string) => (Array.isArray(a[key]) ? (a[key] as unknown[]).map(String) : []);
+  const conflicts = strings("conflicts");
+  const names = [...conflicts, ...strings("files").filter((f) => !conflicts.includes(f))];
+  const number = count("pullRequestNumber");
+  const url = safeWebUrl(text("pullRequestUrl"));
+  return (
+    <>
+      <p>
+        <strong>Adds {plural(commits.length, "commit", "commits")} to pull request </strong>
+        {url ? <a href={url} target="_blank" rel="noreferrer">#{number}</a> : <>#{number}</>}
+      </p>
+      <dl className={styles.facts}>
+        <dt>Repository</dt>
+        <dd><bdi>{text("repo")}</bdi></dd>
+        <dt>Branch</dt>
+        <dd><bdi>{text("branch")}</bdi></dd>
+        <dt>Size</dt>
+        <dd>
+          {plural(strings("files").length, "file", "files")}, +{count("insertions")} −{count("deletions")} lines
+        </dd>
+      </dl>
+      <div>
+        <strong>{plural(commits.length, "commit", "commits")}</strong>
+        <ul className={styles.changes} aria-label="Commits">
+          {commits.map((c, i) => (
+            <li key={i}><code>{String(c.sha ?? "").slice(0, 12)}</code> <bdi>{String(c.subject ?? "")}</bdi></li>
+          ))}
+        </ul>
+      </div>
+      <div>
+        <strong>{plural(names.length, "changed file", "changed files")}</strong>
+        <ul className={styles.changes} aria-label="Changed files">
+          {names.map((f) => (
+            <li key={f}>
+              <bdi>{f}</bdi>{conflicts.includes(f) && " was in conflict"}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </>
+  );
 }

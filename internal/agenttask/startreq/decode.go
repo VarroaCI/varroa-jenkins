@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/followup"
 )
 
 // ErrNoObject means that the bytes of a request hold no JSON object. No replica
@@ -47,6 +48,9 @@ func Decode(data []byte) (StartRequest, error) {
 	}
 	if !KnownTrigger(out.TriggerType) {
 		return out, &UnknownPartError{Part: "triggerType"}
+	}
+	if !followup.KnownCause(out.Cause) {
+		return out, &UnknownPartError{Part: "cause"}
 	}
 	if out.TriggerType != v1alpha1.AgentTaskTriggerForge {
 		return out, nil

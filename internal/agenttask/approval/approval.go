@@ -20,6 +20,18 @@ import (
 // Tool is the tool name of the approval. No tool host serves it for a run.
 const Tool = "open_pull_request"
 
+// ToolUpdate is the tool name of the approval of a follow-up. A list of approvals thus
+// tells a new pull request from new commits.
+const ToolUpdate = "update_pull_request"
+
+// ToolOf returns the tool name of the approval of a run.
+func ToolOf(snap snapshot.Snapshot) string {
+	if snap.IsFollowUp() {
+		return ToolUpdate
+	}
+	return Tool
+}
+
 // Arguments is what a person sees before the decision. The push uses only the
 // title, the body, the hash, and the head. Each other value comes from the
 // snapshot of the run.
@@ -28,20 +40,26 @@ type Arguments struct {
 	// Base is the target branch. Empty means the default branch.
 	Base       string                  `json:"base"`
 	Branch     string                  `json:"branch"`
-	Title      string                  `json:"title"`
-	Body       string                  `json:"body"`
+	Title      string                  `json:"title,omitempty"`
+	Body       string                  `json:"body,omitempty"`
 	SHA256     string                  `json:"sha256"`
 	Head       string                  `json:"head"`
 	Commits    []forgeapi.BundleCommit `json:"commits"`
 	Files      []string                `json:"files"`
 	Insertions int                     `json:"insertions"`
 	Deletions  int                     `json:"deletions"`
+	// PullRequestNumber and PullRequestURL name the pull request of a follow-up.
+	PullRequestNumber int    `json:"pullRequestNumber,omitempty"`
+	PullRequestURL    string `json:"pullRequestUrl,omitempty"`
+	// Conflicts names the files that git could not merge. Files holds them too.
+	Conflicts []string `json:"conflicts,omitempty"`
 }
 
-// Read decodes the arguments of an approval.
-func Read(a agent.Approval) (Arguments, error) {
+// Read decodes the arguments of the approval of a run. A first run accepts only Tool,
+// and a follow-up accepts only ToolUpdate.
+func Read(a agent.Approval, snap snapshot.Snapshot) (Arguments, error) {
 	var out Arguments
-	if a.Tool != Tool {
+	if a.Tool != ToolOf(snap) {
 		return out, fmt.Errorf("the approval %s is not for a pull request", a.ID)
 	}
 	if err := json.Unmarshal(a.Arguments, &out); err != nil {
@@ -69,12 +87,22 @@ func PushRequest(run uuid.UUID, snap snapshot.Snapshot, a Arguments) forgeapi.Pu
 	if snap.Workspace != nil {
 		req.Repo = snap.Workspace.Repository
 	}
+	if snap.IsFollowUp() {
+		p := snap.PullRequest
+		req.Title, req.Body = "", ""
+		req.Number, req.URL, req.OpenedBy, req.Base, req.Target = p.Number, p.URL, p.OpenedBy, p.Base, p.TargetHead
+	}
 	return req
 }
 
-// Opened returns the record of the pull request that a run opened. An operator of
-// an earlier version answers no base branch, and the base of the task then counts.
-func Opened(run uuid.UUID, a Arguments, reply forgeapi.PullRequestReply) agent.PullRequest {
+// Pushed returns the record of a run after its push. An operator of an earlier version
+// answers no base branch, and the base of the task then counts.
+func Pushed(run uuid.UUID, snap snapshot.Snapshot, a Arguments, reply forgeapi.PullRequestReply) agent.PullRequest {
+	if snap.IsFollowUp() {
+		rec := *snap.PullRequest
+		rec.Head = a.Head
+		return rec
+	}
 	return agent.PullRequest{
 		Repository: a.Repo, Number: reply.Number, URL: reply.URL, Branch: a.Branch, Base: cmp.Or(reply.Base, a.Base),
 		OpenedBy: run.String(), Head: a.Head,

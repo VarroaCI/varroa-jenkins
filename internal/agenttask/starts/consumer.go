@@ -51,10 +51,9 @@ type RowCreator interface {
 // Handler takes a start request from the stream to a row.
 type Handler struct {
 	Creator RowCreator
-	// Forge and Cluster serve the forge reads of a comment event.
-	Forge   ForgeRelay
-	Cluster string
-	Logger  *slog.Logger
+	// FollowUps serves the reads of a comment event and of a request for a pull request.
+	FollowUps FollowUps
+	Logger    *slog.Logger
 }
 
 // Handle processes one message. The log holds no input of the request.
@@ -72,7 +71,7 @@ func (h Handler) Handle(ctx context.Context, msg Message, data []byte) {
 		_ = msg.Term()
 		return
 	}
-	r, facts, err := h.forgeFacts(ctx, r)
+	r, facts, err := h.facts(ctx, r)
 	var outcome Outcome
 	if err == nil {
 		_, outcome, err = h.Creator.Create(ctx, r, facts)

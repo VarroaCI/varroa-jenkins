@@ -55,11 +55,12 @@ func TestSkillNamesAreCurrent(t *testing.T) {
 	tools := listedTools(t, deps)
 	reasons := []agent.SkipReason{
 		agent.SkipKillSwitch, agent.SkipSandboxUnavailable, agent.SkipConcurrency, agent.SkipRunsDay,
-		agent.SkipFork, agent.SkipNotPermitted,
+		agent.SkipFork, agent.SkipNotPermitted, agent.SkipNotOwnPullRequest, agent.SkipPullRequestClosed, agent.SkipPullRequestBusy,
 	}
 	codes := []agent.ErrorCode{
 		agent.CodeDeadline, agent.CodeExitNonzero, agent.CodeSandboxLost, agent.CodeStartFailed, agent.CodeLeaseLost,
 		agent.CodeBundleRefused, agent.CodeForgeFailed, agent.CodeFinishFailed,
+		agent.CodeBranchMoved, agent.CodeBaseChanged, agent.CodeBranchGone, agent.CodePullRequestClosed,
 	}
 	states := []agent.SessionState{
 		agent.StateRunning, agent.StateWaitingApproval, agent.StateCompleted, agent.StateFailed, agent.StateCancelled,

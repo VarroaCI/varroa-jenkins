@@ -8757,6 +8757,11 @@ AgentTaskRunInput:
       description: The inputs of the run, at most 16 keys and 4 KiB.
       additionalProperties: true
     probe: {type: boolean, description: Marks the run as a check of the task.}
+    pullRequest:
+      type: integer
+      minimum: 1
+      maximum: 2147483647
+      description: The number of a pull request that the task opened. The run adds commits to it.
   additionalProperties: false
 
 AgentTaskRunRequest:
@@ -8787,6 +8792,28 @@ AgentTaskGrantResult:
       $ref: '#/AgentTaskUnattended'
   additionalProperties: false
 
+AgentTaskFollowUp:
+  type: object
+  description: The cause of a run that changes an open pull request.
+  required: [cause]
+  additionalProperties: false
+  properties:
+    cause: {type: string, enum: [request]}
+    round: {type: integer, description: The round of the pull request. Absent for a skipped run.}
+    head: {type: string, description: The head after the push. Absent when the run pushed nothing.}
+
+AgentTaskPullRequestState:
+  type: object
+  description: What Varroa knows now about the pull request of a run.
+  required: [number, url, branch, base]
+  additionalProperties: false
+  properties:
+    number: {type: integer}
+    url: {type: string}
+    branch: {type: string}
+    base: {type: string}
+    activeRun: {type: string, description: The run that works on the pull request.}
+
 AgentTaskRun:
   type: object
   description: One run of an agent task. A skipped start is a run in the state skipped.
@@ -8809,6 +8836,8 @@ AgentTaskRun:
       description: The usage report of the task image, as the image wrote it. Varroa does not check it. Absent without a report.
     pullRequestUrl: {type: string, description: The address of the draft pull request that the run opened. Absent without one.}
     pullRequestNumber: {type: integer, description: The number of the pull request of the run. Absent without one.}
+    followUp:
+      $ref: '#/AgentTaskFollowUp'
 
 AgentTaskRunDetail:
   description: One run of an agent task with its texts.
@@ -8824,6 +8853,8 @@ AgentTaskRunDetail:
           additionalProperties: true
         result:
           description: The result file of the run, as the program wrote it. Absent without one.
+        pullRequest:
+          $ref: '#/AgentTaskPullRequestState'
         approval:
           $ref: '#/AgentTaskRunApproval'
         transcript:
@@ -8832,9 +8863,16 @@ AgentTaskRunDetail:
 AgentTaskRunApproval:
   type: object
   description: The draft pull request that a person approves or denies. Present while the run waits for an approval.
-  required: [expiresAt, repository, base, branch, title, insertions, deletions]
+  required: [expiresAt, repository, base, branch, title, insertions, deletions, tool]
   properties:
     url: {type: string, description: The dashboard page of the decision. Absent when the server has no dashboard address.}
+    tool: {type: string, enum: [open_pull_request, update_pull_request]}
+    pullRequestNumber: {type: integer, description: The pull request that a follow-up changes. Absent for a first run.}
+    pullRequestUrl: {type: string, description: The address of the pull request that a follow-up changes. Absent for a first run.}
+    conflicts:
+      type: array
+      description: The files that git could not merge. Each file is also in files.
+      items: {type: string}
     expiresAt: {type: string, format: date-time}
     repository: {type: string}
     base: {type: string, description: The target branch. Empty means the default branch.}
@@ -8866,11 +8904,30 @@ AgentTaskTranscript:
     endLine: {type: integer, format: int64}
     truncated: {type: boolean, description: True when the size limit cut the requested lines.}
 
+TaskFileFollowUp:
+  type: object
+  description: The pull request that a follow-up changes.
+  required: [cause, round, pullRequest, targetBranch]
+  properties:
+    cause: {type: string}
+    round: {type: integer}
+    pullRequest:
+      type: object
+      required: [number, url, branch, base]
+      properties:
+        number: {type: integer}
+        url: {type: string}
+        branch: {type: string}
+        base: {type: string}
+    targetBranch: {type: string, description: The branch of the workspace that holds the target head.}
+
 TaskFile:
   type: object
   description: The task file of a run. It holds no credential. The goal of a probe run is a fixed text.
   required: [goal, model, trigger, inputs, limits, probe, workspace, pullRequest, reachEnv]
   properties:
+    followUp:
+      $ref: '#/TaskFileFollowUp'
     goal: {type: string}
     model: {type: string}
     trigger:
@@ -8893,6 +8950,7 @@ TaskFile:
       properties:
         repository: {type: string}
         fetchRef: {type: string, description: The ref to fetch. It is empty when the base commit is enough.}
+        targetCommit: {type: string, description: The target head of a follow-up. Absent for a first run.}
     pullRequest: {type: boolean, description: True when Varroa can open a pull request from the commits of the run.}
     reachEnv:
       type: array

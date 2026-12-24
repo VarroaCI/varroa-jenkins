@@ -15,6 +15,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/agent"
 	"github.com/varroaci/varroa-jenkins/internal/agent/store"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/approval"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/snapshot"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	"github.com/varroaci/varroa-jenkins/internal/forge/forgeapi"
 )
@@ -194,6 +195,17 @@ func TestGetAgentTaskRunApproval(t *testing.T) {
 	if got := read(f.run); got.State != "cancelled" || got.Approval != nil {
 		t.Errorf("after the decision: state = %s, approval = %+v", got.State, got.Approval)
 	}
+
+	// The approval of a follow-up names its pull request, and its file in conflict.
+	ff := newTaskFollowUpApproval(t)
+	rec := ff.do(t, ff.reader, http.MethodGet, reviewRuns+ff.run.String(), nil)
+	matchSchema(t, rec, "AgentTaskRunDetail")
+	var follow AgentTaskRunDetail
+	decodeBody(t, rec, &follow)
+	if a := follow.Approval; a == nil || a.Tool != approval.ToolUpdate || a.PullRequestNumber != 58 || a.PullRequestURL != taskPullURL ||
+		!slices.Equal(a.Conflicts, []string{"a.go"}) {
+		t.Errorf("follow-up approval = %+v", a)
+	}
 }
 
 // newApproval stores a second run that waits for a person, with args.
@@ -232,5 +244,78 @@ func TestAgentTaskRunBounded(t *testing.T) {
 	read.MaxBytes = 0
 	if got, serr = NewServer(f.deps).GetAgentTaskRun(context.Background(), f.reader, "team-a", "review", "", run, read); serr != nil || len(got.Result) == 0 || got.Omitted != nil {
 		t.Errorf("a whole read left out %v, %v", got.Omitted, serr)
+	}
+
+	// The conflict names of an approval are left out before the approval itself.
+	conflicts := make([]string, 8000)
+	for i := range conflicts {
+		conflicts[i] = fmt.Sprintf("conflict-%05d.go", i)
+	}
+	args, err := json.Marshal(approval.Arguments{Repo: "https://git.example.org/acme/app", Base: "main", Branch: "varroa/review-1", Conflicts: conflicts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := uuid.MustParse(addTaskRunEvents(t, f, nil))
+	id := uuid.New()
+	if out, err := f.mem.CreateTaskApproval(context.Background(), pending, agent.Approval{
+		ID: id, CallID: "call-3", Tool: approval.Tool, TargetKind: agent.TargetNone, Arguments: args, ExpiresAt: time.Now().Add(time.Hour),
+	}, taskEvent(t, agent.EventApprovalRequested, agent.ApprovalRequestedPayload{ApprovalID: id.String()})); err != nil || out != store.TaskApprovalCreated {
+		t.Fatalf("approval = %s, %v", out, err)
+	}
+	got, serr = NewServer(f.deps).GetAgentTaskRun(context.Background(), f.reader, "team-a", "review", "", pending.String(), AgentTaskRunRead{Lines: 500, MaxBytes: RunLogTextMaxBytes})
+	if serr != nil || !slices.Contains(got.Omitted, "approval.conflicts") {
+		t.Errorf("omitted = %v, %v; want approval.conflicts", got.Omitted, serr)
+	}
+}
+
+// TestPullRequestState reads the state of the pull request of a run. A run that works on it
+// names the run. Each other case answers no state.
+func TestPullRequestState(t *testing.T) {
+	const repo = "https://git.example.org/acme/app"
+	snap := snapshot.Snapshot{Task: snapshot.Task{UID: "uid-ns-a-review"}, TenantUID: "tenant-uid-team-a"}
+	state := func(t *testing.T, f *tenantAgentFixture, sess agent.Session, snap snapshot.Snapshot) *AgentTaskPullRequestState {
+		t.Helper()
+		out, serr := NewServer(f.deps).pullRequestState(context.Background(), sess, snap)
+		if serr != nil {
+			t.Fatal(serr)
+		}
+		return out
+	}
+
+	f, _, _ := followUpFixture(t)
+	running := recordRun(t, f, agent.StateRunning, "uid-ns-a-review", repo)
+	sess := agent.Session{Principal: reviewPrincipal, PullRequest: &[]int{58}[0]}
+	got := state(t, f, sess, snap)
+	if got == nil || got.Number != 58 || got.URL != repo+"/pulls/58" || got.ActiveRun != running.String() {
+		t.Errorf("active run = %+v; want the number, the address, and the run %s", got, running)
+	}
+
+	g, _, _ := followUpFixture(t)
+	recordRun(t, g, agent.StateCompleted, "uid-ns-a-review", repo)
+	got = state(t, g, sess, snap)
+	if got == nil || got.Number != 58 || got.ActiveRun != "" {
+		t.Errorf("no active run = %+v; want the number and no run", got)
+	}
+	if got := state(t, g, agent.Session{Principal: reviewPrincipal}, snap); got != nil {
+		t.Errorf("a run with no number = %+v, want nil", got)
+	}
+	if got := state(t, g, agent.Session{Principal: reviewPrincipal, PullRequest: &[]int{99}[0]}, snap); got != nil {
+		t.Errorf("no row = %+v, want nil", got)
+	}
+	other := snap
+	other.TenantUID = "other-tenant"
+	if got := state(t, g, sess, other); got != nil {
+		t.Errorf("another Tenant object = %+v, want nil", got)
+	}
+}
+
+// TestPullRequestStateOfAMissingRecord answers nil when the store holds no row.
+func TestPullRequestStateOfAMissingRecord(t *testing.T) {
+	f, _, _ := followUpFixture(t)
+	f.deps.Assistant.Store = &recordGone{Store: f.deps.Assistant.Store}
+	sess := agent.Session{Principal: reviewPrincipal, PullRequest: &[]int{58}[0]}
+	out, serr := NewServer(f.deps).pullRequestState(context.Background(), sess, snapshot.Snapshot{Task: snapshot.Task{UID: "uid-ns-a-review"}})
+	if serr != nil || out != nil {
+		t.Errorf("state = %+v, %v; want nil and no error", out, serr)
 	}
 }

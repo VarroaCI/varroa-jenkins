@@ -368,9 +368,13 @@
     description: >
       Stores a start request and answers its id. The run appears in the list of
       runs after the start check, which can also skip the run. It needs the
-      tenant write check. Answers 409 when the task is not accepted, is disabled,
-      or has as many running runs as its limit with the policy Skip. Answers 404
-      when the feature agentTasks is off or when no task matches.
+      tenant write check. With pullRequest, the run is a follow-up that adds
+      commits to the pull request of the task. Answers 409 when the task is not
+      accepted, is disabled, has as many running runs as its limit with the
+      policy Skip, or a run works on the pull request. Answers 422 when the
+      pull request is not one of the task, or when Varroa holds no record of the
+      pull request. Answers 404 when the feature agentTasks is off or when no
+      task matches.
     parameters:
       - $ref: '../components/parameters.yaml#/tenant'
       - $ref: '../components/parameters.yaml#/agentTask'
@@ -400,7 +404,10 @@
       "413":
         $ref: '../components/responses.yaml#/PayloadTooLarge'
       "422":
-        description: The inputs hold more than 16 keys or 4 KiB.
+        description: >-
+          The inputs hold more than 16 keys or 4 KiB. The pullRequest is not a
+          number of 1 or more, the run is a probe, or Varroa holds no record of
+          the pull request of this task.
         content:
           application/json:
             schema:

@@ -1775,6 +1775,21 @@ func (e ComponentsSchemasAgentTaskAcceptanceReason) Valid() bool {
 	}
 }
 
+// Defines values for ComponentsSchemasAgentTaskFollowUpCause.
+const (
+	ComponentsSchemasAgentTaskFollowUpCauseRequest ComponentsSchemasAgentTaskFollowUpCause = "request"
+)
+
+// Valid indicates whether the value is a known member of the ComponentsSchemasAgentTaskFollowUpCause enum.
+func (e ComponentsSchemasAgentTaskFollowUpCause) Valid() bool {
+	switch e {
+	case ComponentsSchemasAgentTaskFollowUpCauseRequest:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ComponentsSchemasAgentTaskInvalidCode.
 const (
 	InvalidSpec ComponentsSchemasAgentTaskInvalidCode = "invalid_spec"
@@ -1817,6 +1832,24 @@ func (e ComponentsSchemasAgentTaskRunState) Valid() bool {
 	case ComponentsSchemasAgentTaskRunStateSkipped:
 		return true
 	case ComponentsSchemasAgentTaskRunStateWaitingApproval:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ComponentsSchemasAgentTaskRunApprovalTool.
+const (
+	OpenPullRequest   ComponentsSchemasAgentTaskRunApprovalTool = "open_pull_request"
+	UpdatePullRequest ComponentsSchemasAgentTaskRunApprovalTool = "update_pull_request"
+)
+
+// Valid indicates whether the value is a known member of the ComponentsSchemasAgentTaskRunApprovalTool enum.
+func (e ComponentsSchemasAgentTaskRunApprovalTool) Valid() bool {
+	switch e {
+	case OpenPullRequest:
+		return true
+	case UpdatePullRequest:
 		return true
 	default:
 		return false
@@ -6566,6 +6599,20 @@ type ComponentsSchemasAgentTaskCreateRequest struct {
 	Spec ComponentsSchemasAgentTaskSpecInput `json:"spec"`
 }
 
+// ComponentsSchemasAgentTaskFollowUp The cause of a run that changes an open pull request.
+type ComponentsSchemasAgentTaskFollowUp struct {
+	Cause ComponentsSchemasAgentTaskFollowUpCause `json:"cause"`
+
+	// Head The head after the push. Absent when the run pushed nothing.
+	Head *string `json:"head,omitempty"`
+
+	// Round The round of the pull request. Absent for a skipped run.
+	Round *int `json:"round,omitempty"`
+}
+
+// ComponentsSchemasAgentTaskFollowUpCause defines model for ComponentsSchemasAgentTaskFollowUp.Cause.
+type ComponentsSchemasAgentTaskFollowUpCause string
+
 // ComponentsSchemasAgentTaskGrantRequest defines model for components_schemas_AgentTaskGrantRequest.
 type ComponentsSchemasAgentTaskGrantRequest struct {
 	// SpecHash The specHash that the caller read with the task.
@@ -6604,6 +6651,16 @@ type ComponentsSchemasAgentTaskList struct {
 	Items []ComponentsSchemasAgentTask `json:"items"`
 }
 
+// ComponentsSchemasAgentTaskPullRequestState What Varroa knows now about the pull request of a run.
+type ComponentsSchemasAgentTaskPullRequestState struct {
+	// ActiveRun The run that works on the pull request.
+	ActiveRun *string `json:"activeRun,omitempty"`
+	Base      string  `json:"base"`
+	Branch    string  `json:"branch"`
+	Number    int     `json:"number"`
+	Url       string  `json:"url"`
+}
+
 // ComponentsSchemasAgentTaskRun One run of an agent task. A skipped start is a run in the state skipped.
 type ComponentsSchemasAgentTaskRun struct {
 	EndedAt *time.Time `json:"endedAt"`
@@ -6612,8 +6669,11 @@ type ComponentsSchemasAgentTaskRun struct {
 	ErrorCode *string `json:"errorCode"`
 
 	// ExitCode The exit code of the command.
-	ExitCode *int   `json:"exitCode"`
-	Id       string `json:"id"`
+	ExitCode *int `json:"exitCode"`
+
+	// FollowUp The cause of a run that changes an open pull request.
+	FollowUp *ComponentsSchemasAgentTaskFollowUp `json:"followUp,omitempty"`
+	Id       string                              `json:"id"`
 
 	// PullRequestNumber The number of the pull request of the run. Absent without one.
 	PullRequestNumber *int `json:"pullRequestNumber,omitempty"`
@@ -6651,16 +6711,29 @@ type ComponentsSchemasAgentTaskRunApproval struct {
 		Sha     string `json:"sha"`
 		Subject string `json:"subject"`
 	} `json:"commits,omitempty"`
+
+	// Conflicts The files that git could not merge. Each file is also in files.
+	Conflicts  *[]string `json:"conflicts,omitempty"`
 	Deletions  int       `json:"deletions"`
 	ExpiresAt  time.Time `json:"expiresAt"`
 	Files      *[]string `json:"files,omitempty"`
 	Insertions int       `json:"insertions"`
-	Repository string    `json:"repository"`
-	Title      string    `json:"title"`
+
+	// PullRequestNumber The pull request that a follow-up changes. Absent for a first run.
+	PullRequestNumber *int `json:"pullRequestNumber,omitempty"`
+
+	// PullRequestUrl The address of the pull request that a follow-up changes. Absent for a first run.
+	PullRequestUrl *string                                   `json:"pullRequestUrl,omitempty"`
+	Repository     string                                    `json:"repository"`
+	Title          string                                    `json:"title"`
+	Tool           ComponentsSchemasAgentTaskRunApprovalTool `json:"tool"`
 
 	// Url The dashboard page of the decision. Absent when the server has no dashboard address.
 	Url *string `json:"url,omitempty"`
 }
+
+// ComponentsSchemasAgentTaskRunApprovalTool defines model for ComponentsSchemasAgentTaskRunApproval.Tool.
+type ComponentsSchemasAgentTaskRunApprovalTool string
 
 // ComponentsSchemasAgentTaskRunDetail One run of an agent task with its texts.
 type ComponentsSchemasAgentTaskRunDetail struct {
@@ -6675,11 +6748,17 @@ type ComponentsSchemasAgentTaskRunDetail struct {
 	ErrorMessage *string `json:"errorMessage"`
 
 	// ExitCode The exit code of the command.
-	ExitCode *int   `json:"exitCode"`
-	Id       string `json:"id"`
+	ExitCode *int `json:"exitCode"`
+
+	// FollowUp The cause of a run that changes an open pull request.
+	FollowUp *ComponentsSchemasAgentTaskFollowUp `json:"followUp,omitempty"`
+	Id       string                              `json:"id"`
 
 	// Inputs The inputs of the run. Absent without inputs.
 	Inputs *map[string]any `json:"inputs,omitempty"`
+
+	// PullRequest What Varroa knows now about the pull request of a run.
+	PullRequest *ComponentsSchemasAgentTaskPullRequestState `json:"pullRequest,omitempty"`
 
 	// PullRequestNumber The number of the pull request of the run. Absent without one.
 	PullRequestNumber *int `json:"pullRequestNumber,omitempty"`
@@ -6720,6 +6799,9 @@ type ComponentsSchemasAgentTaskRunInput struct {
 
 	// Probe Marks the run as a check of the task.
 	Probe *bool `json:"probe,omitempty"`
+
+	// PullRequest The number of a pull request that the task opened. The run adds commits to it.
+	PullRequest *int `json:"pullRequest,omitempty"`
 }
 
 // ComponentsSchemasAgentTaskRunList defines model for components_schemas_AgentTaskRunList.
@@ -9087,8 +9169,10 @@ type ComponentsSchemasTaskExit struct {
 
 // ComponentsSchemasTaskFile The task file of a run. It holds no credential. The goal of a probe run is a fixed text.
 type ComponentsSchemasTaskFile struct {
-	Goal   string         `json:"goal"`
-	Inputs map[string]any `json:"inputs"`
+	// FollowUp The pull request that a follow-up changes.
+	FollowUp *ComponentsSchemasTaskFileFollowUp `json:"followUp,omitempty"`
+	Goal     string                             `json:"goal"`
+	Inputs   map[string]any                     `json:"inputs"`
 
 	// Limits The effective limits of the run.
 	Limits map[string]any `json:"limits"`
@@ -9110,7 +9194,25 @@ type ComponentsSchemasTaskFile struct {
 		// FetchRef The ref to fetch. It is empty when the base commit is enough.
 		FetchRef   string `json:"fetchRef"`
 		Repository string `json:"repository"`
+
+		// TargetCommit The target head of a follow-up. Absent for a first run.
+		TargetCommit *string `json:"targetCommit,omitempty"`
 	} `json:"workspace"`
+}
+
+// ComponentsSchemasTaskFileFollowUp The pull request that a follow-up changes.
+type ComponentsSchemasTaskFileFollowUp struct {
+	Cause       string `json:"cause"`
+	PullRequest struct {
+		Base   string `json:"base"`
+		Branch string `json:"branch"`
+		Number int    `json:"number"`
+		Url    string `json:"url"`
+	} `json:"pullRequest"`
+	Round int `json:"round"`
+
+	// TargetBranch The branch of the workspace that holds the target head.
+	TargetBranch string `json:"targetBranch"`
 }
 
 // ComponentsSchemasTaskOutput defines model for components_schemas_TaskOutput.
@@ -11431,7 +11533,7 @@ type ClientInterface interface {
 
 	// ApproveAssistantApproval Approves one write tool call and runs it as the approver.
 	//
-	// The tool runs under the session context, with the approver's grants. A kill switch refuses the approval. The session resumes when every approval of it has its result. For the pull request of an agent task run, the route pushes the bundle of the run and opens a draft pull request. The run then ends as completed. A failed push leaves the approval pending.
+	// The tool runs under the session context, with the approver's grants. A kill switch refuses the approval. The session resumes when every approval of it has its result. For the pull request of an agent task run, the route pushes the bundle of the run and opens a draft pull request. The run then ends as completed. For a run that changes an open pull request, the route pushes the commits to its branch. After each other failed push, the approval stays pending.
 	//
 	// Corresponds with POST /api/v1/assistant/approvals/{id}/approve (the `ApproveAssistantApproval` operationId).
 	ApproveAssistantApproval(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -12982,7 +13084,7 @@ type ClientInterface interface {
 
 	// RunAgentTaskWithBody Requests one run of an accepted agent task.
 	//
-	// Stores a start request and answers its id. The run appears in the list of runs after the start check, which can also skip the run. It needs the tenant write check. Answers 409 when the task is not accepted, is disabled, or has as many running runs as its limit with the policy Skip. Answers 404 when the feature agentTasks is off or when no task matches.
+	// Stores a start request and answers its id. The run appears in the list of runs after the start check, which can also skip the run. It needs the tenant write check. With pullRequest, the run is a follow-up that adds commits to the pull request of the task. Answers 409 when the task is not accepted, is disabled, has as many running runs as its limit with the policy Skip, or a run works on the pull request. Answers 422 when the pull request is not one of the task, or when Varroa holds no record of the pull request. Answers 404 when the feature agentTasks is off or when no task matches.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -12991,7 +13093,7 @@ type ClientInterface interface {
 
 	// RunAgentTask Requests one run of an accepted agent task.
 	//
-	// Stores a start request and answers its id. The run appears in the list of runs after the start check, which can also skip the run. It needs the tenant write check. Answers 409 when the task is not accepted, is disabled, or has as many running runs as its limit with the policy Skip. Answers 404 when the feature agentTasks is off or when no task matches.
+	// Stores a start request and answers its id. The run appears in the list of runs after the start check, which can also skip the run. It needs the tenant write check. With pullRequest, the run is a follow-up that adds commits to the pull request of the task. Answers 409 when the task is not accepted, is disabled, has as many running runs as its limit with the policy Skip, or a run works on the pull request. Answers 422 when the pull request is not one of the task, or when Varroa holds no record of the pull request. Answers 404 when the feature agentTasks is off or when no task matches.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -13777,7 +13879,7 @@ func (c *Client) ListAssistantApprovals(ctx context.Context, params *ListAssista
 
 // ApproveAssistantApproval Approves one write tool call and runs it as the approver.
 //
-// The tool runs under the session context, with the approver's grants. A kill switch refuses the approval. The session resumes when every approval of it has its result. For the pull request of an agent task run, the route pushes the bundle of the run and opens a draft pull request. The run then ends as completed. A failed push leaves the approval pending.
+// The tool runs under the session context, with the approver's grants. A kill switch refuses the approval. The session resumes when every approval of it has its result. For the pull request of an agent task run, the route pushes the bundle of the run and opens a draft pull request. The run then ends as completed. For a run that changes an open pull request, the route pushes the commits to its branch. After each other failed push, the approval stays pending.
 //
 // Corresponds with POST /api/v1/assistant/approvals/{id}/approve (the `ApproveAssistantApproval` operationId).
 func (c *Client) ApproveAssistantApproval(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -17490,7 +17592,7 @@ func (c *Client) UpdateAgentTask(ctx context.Context, tenant ComponentsParameter
 
 // RunAgentTaskWithBody Requests one run of an accepted agent task.
 //
-// Stores a start request and answers its id. The run appears in the list of runs after the start check, which can also skip the run. It needs the tenant write check. Answers 409 when the task is not accepted, is disabled, or has as many running runs as its limit with the policy Skip. Answers 404 when the feature agentTasks is off or when no task matches.
+// Stores a start request and answers its id. The run appears in the list of runs after the start check, which can also skip the run. It needs the tenant write check. With pullRequest, the run is a follow-up that adds commits to the pull request of the task. Answers 409 when the task is not accepted, is disabled, has as many running runs as its limit with the policy Skip, or a run works on the pull request. Answers 422 when the pull request is not one of the task, or when Varroa holds no record of the pull request. Answers 404 when the feature agentTasks is off or when no task matches.
 //
 // Takes any type of body and a specified content type.
 //
@@ -17509,7 +17611,7 @@ func (c *Client) RunAgentTaskWithBody(ctx context.Context, tenant ComponentsPara
 
 // RunAgentTask Requests one run of an accepted agent task.
 //
-// Stores a start request and answers its id. The run appears in the list of runs after the start check, which can also skip the run. It needs the tenant write check. Answers 409 when the task is not accepted, is disabled, or has as many running runs as its limit with the policy Skip. Answers 404 when the feature agentTasks is off or when no task matches.
+// Stores a start request and answers its id. The run appears in the list of runs after the start check, which can also skip the run. It needs the tenant write check. With pullRequest, the run is a follow-up that adds commits to the pull request of the task. Answers 409 when the task is not accepted, is disabled, has as many running runs as its limit with the policy Skip, or a run works on the pull request. Answers 422 when the pull request is not one of the task, or when Varroa holds no record of the pull request. Answers 404 when the feature agentTasks is off or when no task matches.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -30583,7 +30685,7 @@ type ClientWithResponsesInterface interface {
 
 	// ApproveAssistantApprovalWithResponse Approves one write tool call and runs it as the approver.
 	//
-	// The tool runs under the session context, with the approver's grants. A kill switch refuses the approval. The session resumes when every approval of it has its result. For the pull request of an agent task run, the route pushes the bundle of the run and opens a draft pull request. The run then ends as completed. A failed push leaves the approval pending.
+	// The tool runs under the session context, with the approver's grants. A kill switch refuses the approval. The session resumes when every approval of it has its result. For the pull request of an agent task run, the route pushes the bundle of the run and opens a draft pull request. The run then ends as completed. For a run that changes an open pull request, the route pushes the commits to its branch. After each other failed push, the approval stays pending.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -32350,7 +32452,7 @@ type ClientWithResponsesInterface interface {
 
 	// RunAgentTaskWithBodyWithResponse Requests one run of an accepted agent task.
 	//
-	// Stores a start request and answers its id. The run appears in the list of runs after the start check, which can also skip the run. It needs the tenant write check. Answers 409 when the task is not accepted, is disabled, or has as many running runs as its limit with the policy Skip. Answers 404 when the feature agentTasks is off or when no task matches.
+	// Stores a start request and answers its id. The run appears in the list of runs after the start check, which can also skip the run. It needs the tenant write check. With pullRequest, the run is a follow-up that adds commits to the pull request of the task. Answers 409 when the task is not accepted, is disabled, has as many running runs as its limit with the policy Skip, or a run works on the pull request. Answers 422 when the pull request is not one of the task, or when Varroa holds no record of the pull request. Answers 404 when the feature agentTasks is off or when no task matches.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -32359,7 +32461,7 @@ type ClientWithResponsesInterface interface {
 
 	// RunAgentTaskWithResponse Requests one run of an accepted agent task.
 	//
-	// Stores a start request and answers its id. The run appears in the list of runs after the start check, which can also skip the run. It needs the tenant write check. Answers 409 when the task is not accepted, is disabled, or has as many running runs as its limit with the policy Skip. Answers 404 when the feature agentTasks is off or when no task matches.
+	// Stores a start request and answers its id. The run appears in the list of runs after the start check, which can also skip the run. It needs the tenant write check. With pullRequest, the run is a follow-up that adds commits to the pull request of the task. Answers 409 when the task is not accepted, is disabled, has as many running runs as its limit with the policy Skip, or a run works on the pull request. Answers 422 when the pull request is not one of the task, or when Varroa holds no record of the pull request. Answers 404 when the feature agentTasks is off or when no task matches.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -50037,7 +50139,7 @@ func (c *ClientWithResponses) ListAssistantApprovalsWithResponse(ctx context.Con
 
 // ApproveAssistantApprovalWithResponse Approves one write tool call and runs it as the approver.
 //
-// The tool runs under the session context, with the approver's grants. A kill switch refuses the approval. The session resumes when every approval of it has its result. For the pull request of an agent task run, the route pushes the bundle of the run and opens a draft pull request. The run then ends as completed. A failed push leaves the approval pending.
+// The tool runs under the session context, with the approver's grants. A kill switch refuses the approval. The session resumes when every approval of it has its result. For the pull request of an agent task run, the route pushes the bundle of the run and opens a draft pull request. The run then ends as completed. For a run that changes an open pull request, the route pushes the commits to its branch. After each other failed push, the approval stays pending.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -53102,7 +53204,7 @@ func (c *ClientWithResponses) UpdateAgentTaskWithResponse(ctx context.Context, t
 
 // RunAgentTaskWithBodyWithResponse Requests one run of an accepted agent task.
 //
-// Stores a start request and answers its id. The run appears in the list of runs after the start check, which can also skip the run. It needs the tenant write check. Answers 409 when the task is not accepted, is disabled, or has as many running runs as its limit with the policy Skip. Answers 404 when the feature agentTasks is off or when no task matches.
+// Stores a start request and answers its id. The run appears in the list of runs after the start check, which can also skip the run. It needs the tenant write check. With pullRequest, the run is a follow-up that adds commits to the pull request of the task. Answers 409 when the task is not accepted, is disabled, has as many running runs as its limit with the policy Skip, or a run works on the pull request. Answers 422 when the pull request is not one of the task, or when Varroa holds no record of the pull request. Answers 404 when the feature agentTasks is off or when no task matches.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -53117,7 +53219,7 @@ func (c *ClientWithResponses) RunAgentTaskWithBodyWithResponse(ctx context.Conte
 
 // RunAgentTaskWithResponse Requests one run of an accepted agent task.
 //
-// Stores a start request and answers its id. The run appears in the list of runs after the start check, which can also skip the run. It needs the tenant write check. Answers 409 when the task is not accepted, is disabled, or has as many running runs as its limit with the policy Skip. Answers 404 when the feature agentTasks is off or when no task matches.
+// Stores a start request and answers its id. The run appears in the list of runs after the start check, which can also skip the run. It needs the tenant write check. With pullRequest, the run is a follow-up that adds commits to the pull request of the task. Answers 409 when the task is not accepted, is disabled, has as many running runs as its limit with the policy Skip, or a run works on the pull request. Answers 422 when the pull request is not one of the task, or when Varroa holds no record of the pull request. Answers 404 when the feature agentTasks is off or when no task matches.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

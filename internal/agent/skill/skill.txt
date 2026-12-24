@@ -197,6 +197,9 @@ Read `errorMessage` and the end of `transcript` with `get_agent_task_run` first.
 | `kill_switch` | An administrator stopped all agents. Do not try again. |
 | `fork` | The pull request is from a fork. A person with write access reads it and comments `/varroa <task>`. |
 | `not_permitted` | The author of the comment has no write access to the repository, or Varroa cannot read that access. |
+| `not_own_pull_request` | Varroa holds no record of the pull request for this task. Open a new run of the task instead. |
+| `pull_request_closed` | The pull request is closed or merged. Nothing to change. |
+| `pull_request_busy` | A run works on the pull request, or waits for an approval. Wait for it to end. |
 
 | `errorCode` | Cause and next step |
 |---|---|
@@ -204,6 +207,10 @@ Read `errorMessage` and the end of `transcript` with `get_agent_task_run` first.
 | `exit_nonzero` | The program failed. The transcript shows its output. The code 125 also means that the command did not start, so check `command`. |
 | `deadline` | The run reached `limits.timeout`. Raise the limit, or make the request smaller. |
 | `bundle_refused` | The commits break a rule: too many commits, too many files, or a history that does not start at the workspace commit. |
+| `branch_moved` | Another person pushed to the branch of the pull request. Ask for the changes again. |
+| `base_changed` | The pull request has another target branch. Ask for the changes again. |
+| `branch_gone` | The branch of the pull request is gone. Start a new run of the task. |
+| `pull_request_closed` | The pull request is closed or merged. Nothing to change. |
 | `forge_failed` | The forge refused the pull request, or no credential of the tenant can push. |
 | `lease_lost` | An administrator turned off agent tasks during the run. |
 | `finish_failed`, `sandbox_lost` | A fault of the platform. Start the run one more time. Then tell an administrator. |

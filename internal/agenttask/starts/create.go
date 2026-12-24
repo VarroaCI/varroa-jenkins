@@ -60,6 +60,13 @@ type Facts struct {
 	Detail string
 	Forge  *snapshot.ForgeContext
 	Fork   bool
+	// Cause is the cause of a follow-up. A skipped row holds it too.
+	Cause string
+	// PullRequest is the number of a pull request of the workspace repository that the
+	// request names, or 0.
+	PullRequest int
+	// FollowUp is set when a record gives the task the right to change the pull request.
+	FollowUp *FollowUp
 	// Debounce, when set, drops the request when a run of the same trigger index
 	// and the same InputItemKey started in this time.
 	Debounce time.Duration
@@ -170,14 +177,20 @@ func (c *Creator) decide(ctx context.Context, tx pgx.Tx, r startreq.StartRequest
 	}
 
 	snap := snapshot.From(t, tenant, r, settings, c.Validate, c.Cluster, now)
-	snap.Forge, snap.Fork = f.Forge, f.Fork
-	skip, replaced, err := c.limit(ctx, tx, principal, snap, f, settings, now)
+	snap.Forge, snap.Fork, snap.Cause = f.Forge, f.Fork, f.Cause
+	skip, replaced, err := c.limit(ctx, tx, t, principal, &snap, f, settings, now)
 	if err != nil {
 		return fail(err)
+	}
+	if skip != "" {
+		snap.PullRequest = nil
 	}
 	values, err := snap.Context()
 	if err != nil {
 		return fail(err)
+	}
+	if snap.PullRequest != nil {
+		values[agent.CtxReport] = map[string]any{agent.ReportPullRequestURL: snap.PullRequest.URL}
 	}
 	id, err := uuid.NewV7()
 	if err != nil {
@@ -188,6 +201,9 @@ func (c *Creator) decide(ctx context.Context, tx pgx.Tx, r startreq.StartRequest
 		Trigger: r.TriggerType, Model: snap.Model, KeySource: agent.KeySourceTenant,
 		DataSharing: agent.DataSharing(snap.DataSharing), Context: values,
 		State: agent.StateRunning, StartedAt: now,
+	}
+	if f.PullRequest > 0 {
+		s.PullRequest = &f.PullRequest
 	}
 	if skip == "" {
 		return s, nil, true, replaced, nil
@@ -204,13 +220,21 @@ func (c *Creator) decide(ctx context.Context, tx pgx.Tx, r startreq.StartRequest
 	return s, []agent.EventInput{done}, true, nil, nil
 }
 
-// limit returns the reason to skip the run, or the runs that it replaced.
-func (c *Creator) limit(ctx context.Context, tx pgx.Tx, principal string, snap snapshot.Snapshot, f Facts, settings agent.Settings, now time.Time) (agent.SkipReason, []ended, error) {
+// limit returns the reason to skip the run, or the runs that it replaced. It writes the
+// record of a follow-up into snap.
+func (c *Creator) limit(ctx context.Context, tx pgx.Tx, t *v1alpha1.AgentTask, principal string, snap *snapshot.Snapshot, f Facts, settings agent.Settings, now time.Time) (agent.SkipReason, []ended, error) {
 	if settings.Paused {
 		return agent.SkipKillSwitch, nil, nil
 	}
 	if f.Skip != "" {
 		return f.Skip, nil, nil
+	}
+	if f.FollowUp != nil {
+		rec, reason, err := c.checkFollowUp(ctx, tx, t, snap.TenantUID, f.PullRequest, *f.FollowUp)
+		if err != nil || reason != "" {
+			return reason, nil, err
+		}
+		snap.PullRequest = rec
 	}
 	today, err := count(ctx, tx, `principal = $1 AND started_at >= $2 AND state <> 'skipped'`,
 		principal, now.Truncate(24*time.Hour))

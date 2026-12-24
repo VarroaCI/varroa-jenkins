@@ -131,3 +131,51 @@ func testListSessionsPullRequest(t *testing.T, f factory) {
 		t.Fatalf("order = %v, want 3 runs with the second run second", want)
 	}
 }
+
+// testPullRequestRow reads the newest row of a pull request that holds a record. A
+// skipped row and a row with no record do not answer.
+func testPullRequestRow(t *testing.T, f factory) {
+	ctx, clock := context.Background(), newTestClock()
+	s := f(t, Options{Now: clock.Now})
+	if _, err := s.PullRequestRow(ctx, taskPrincipal, 58); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("no row = %v, want ErrNotFound", err)
+	}
+	first := addRun(t, s, agent.StateRunning, clock.Now())
+	if err := s.SetPullRequest(ctx, first, agent.PullRequest{Number: 58, Head: "h1", OpenedBy: first.String()}); err != nil {
+		t.Fatal(err)
+	}
+	row, err := s.PullRequestRow(ctx, taskPrincipal, 58)
+	if err != nil || row.ID != first || !row.Active() || row.Record.Head != "h1" {
+		t.Errorf("row = %+v, %v", row, err)
+	}
+	if _, err := s.PullRequestRow(ctx, taskPrincipal, 59); !errors.Is(err, ErrNotFound) {
+		t.Errorf("another number = %v, want ErrNotFound", err)
+	}
+	if _, err := s.PullRequestRow(ctx, "agent:ns-a/tenant-a/tasks/other", 58); !errors.Is(err, ErrNotFound) {
+		t.Errorf("another task = %v, want ErrNotFound", err)
+	}
+
+	// A newer skipped row of the number holds no record, and the answer does not change.
+	later := clock.Now().Add(time.Second)
+	skipped := agent.Session{
+		Kind: agent.KindAgentTask, Principal: taskPrincipal, Tenant: "tenant-a", Cluster: "core",
+		Trigger: "manual", KeySource: agent.KeySourceTenant, DataSharing: agent.DataMetadata, State: agent.StateSkipped,
+		SkipReason: agent.SkipNotOwnPullRequest, StartedAt: later, PullRequest: &[]int{58}[0],
+	}
+	if _, _, err := s.CreateSession(ctx, skipped, nil); err != nil {
+		t.Fatal(err)
+	}
+	// A newer running row of the number holds no record either.
+	running := agent.Session{
+		Kind: agent.KindAgentTask, Principal: taskPrincipal, Tenant: "tenant-a", Cluster: "core",
+		Trigger: "manual", KeySource: agent.KeySourceTenant, DataSharing: agent.DataMetadata, State: agent.StateRunning,
+		StartedAt: later.Add(time.Second), PullRequest: &[]int{58}[0],
+	}
+	if _, _, err := s.CreateSession(ctx, running, nil); err != nil {
+		t.Fatal(err)
+	}
+	row, err = s.PullRequestRow(ctx, taskPrincipal, 58)
+	if err != nil || row.ID != first || row.Record.Head != "h1" {
+		t.Errorf("after the newer rows: row = %+v, %v; want the first run", row, err)
+	}
+}

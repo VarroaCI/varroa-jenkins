@@ -26,7 +26,11 @@ const (
 )
 
 // ForgeEvent is one forge delivery that can start a run.
-type ForgeEvent struct{ startreq.ForgeInputs }
+type ForgeEvent struct {
+	startreq.ForgeInputs
+	// Task is the task that the command line of a comment names.
+	Task string
+}
 
 // forgeDelivery is the part of a delivery that GitHub, Gitea, and Forgejo share.
 type forgeDelivery struct {
@@ -79,7 +83,7 @@ func forgeEvent(forge string, h http.Header, body []byte) (ForgeEvent, bool) {
 	if err != nil {
 		return ForgeEvent{}, false
 	}
-	e := startreq.ForgeInputs{Forge: forge, Repository: repo.String(), Sender: d.Sender.Login}
+	e := ForgeEvent{ForgeInputs: startreq.ForgeInputs{Forge: forge, Repository: repo.String(), Sender: d.Sender.Login}}
 	switch name {
 	case "pull_request":
 		e.Event = map[string]string{
@@ -99,8 +103,11 @@ func forgeEvent(forge string, h http.Header, body []byte) (ForgeEvent, bool) {
 		if d.Action != "created" || !onPull || d.Issue.Number < 1 || d.Comment.User.Login == "" {
 			return ForgeEvent{}, false
 		}
+		if e.Task, e.Prompt = command(d.Comment.Body); e.Task == "" {
+			return ForgeEvent{}, false
+		}
 		// The permission check reads the author of the comment.
-		e.Event, e.Number, e.Sender, e.Comment = startreq.EventIssueCommentCreated, d.Issue.Number, d.Comment.User.Login, d.Comment.Body
+		e.Event, e.Number, e.Sender = startreq.EventIssueCommentCreated, d.Issue.Number, d.Comment.User.Login
 	case "push":
 		// A deleted ref has no commit to run on.
 		if d.Ref == "" || d.Deleted || strings.Trim(d.After, "0") == "" {
@@ -108,18 +115,18 @@ func forgeEvent(forge string, h http.Header, body []byte) (ForgeEvent, bool) {
 		}
 		e.Event, e.HeadSHA, e.HeadRef, e.BaseSHA = startreq.EventPush, d.After, d.Ref, d.Before
 	}
-	return ForgeEvent{e}, true
+	return e, true
 }
 
-// commandTask returns the task name of a comment whose first line is
-// /varroa <task name>, or an empty string.
-func commandTask(comment string) string {
-	line, _, _ := strings.Cut(comment, "\n")
+// command reads a comment. The first line is /varroa <task>. The prompt is the text
+// below it. Each other comment answers an empty task.
+func command(comment string) (task, prompt string) {
+	line, rest, _ := strings.Cut(comment, "\n")
 	fields := strings.Fields(line)
 	if len(fields) != 2 || fields[0] != taskCommand || !strings.HasPrefix(line, taskCommand) {
-		return ""
+		return "", ""
 	}
-	return fields[1]
+	return fields[1], strings.TrimSpace(rest)
 }
 
 // forgeMatch is one task that an event starts, and the index of its trigger.
@@ -130,10 +137,6 @@ type forgeMatch struct {
 
 // matchForgeTasks returns the accepted, enabled tasks of tenant that e starts.
 func matchForgeTasks(in taskaccept.Input, tenant string, e ForgeEvent) []forgeMatch {
-	command := commandTask(e.Comment)
-	if e.Event == startreq.EventIssueCommentCreated && command == "" {
-		return nil
-	}
 	if e.Event == startreq.EventPush && strings.HasPrefix(e.HeadRef, branchRefPrefix+taskBranchPrefix) {
 		return nil
 	}
@@ -145,7 +148,7 @@ func matchForgeTasks(in taskaccept.Input, tenant string, e ForgeEvent) []forgeMa
 		if t.Spec.TenantRef.Name != tenant || !verdicts[taskaccept.KeyOf(t)].Accepted || !taskaccept.Enabled(t) {
 			continue
 		}
-		if command != "" && t.Name != command || ownBranch && t.Spec.Outputs.PullRequest != nil {
+		if e.Task != "" && t.Name != e.Task || ownBranch && t.Spec.Outputs.PullRequest != nil {
 			continue
 		}
 		index := slices.IndexFunc(t.Spec.Triggers, func(tr v1alpha1.AgentTaskTrigger) bool {

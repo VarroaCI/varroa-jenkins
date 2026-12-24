@@ -306,6 +306,16 @@ describe("the page of one run", () => {
     expect(container.querySelector("img")).toBeNull();
   });
 
+  it("shows the approval of a follow-up of a run that a refused push ended", async () => {
+    renderTask({
+      query,
+      runs: [createAgentTaskRun({ state: "failed", errorCode: "branch_moved", endedAt: "2026-12-20T10:05:00Z" })],
+      approvals: [createTaskApproval({ tool: "update_pull_request", state: "approved", resolvedBy: "alice" })],
+    });
+    expect(await screen.findByText("Failed · Another person pushed to the branch of the pull request.")).toBeInTheDocument();
+    expect(screen.getByText("Approved by alice")).toBeInTheDocument();
+  });
+
   it.each(["javascript:alert(1)", "data:text/html,x", "//evil.example/x"])("shows %s as text and not as a link", async (url) => {
     renderTask({ query, runs: [createAgentTaskRun({ pullRequestUrl: url })] });
     const value = await screen.findByText(url);

@@ -24,6 +24,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/agent"
 	"github.com/varroaci/varroa-jenkins/internal/agent/store"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/snapshot"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/taskbundle"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 )
 
@@ -365,6 +366,33 @@ func TestTaskFile(t *testing.T) {
 	snap.Goal = strings.Repeat("a", taskFileMaxBytes)
 	if rec := get(snap); rec.Code != http.StatusInternalServerError {
 		t.Errorf("a task file above the limit = %d, want 500", rec.Code)
+	}
+
+	// A follow-up names its pull request, and the target head of its workspace.
+	follow := snapshot.Snapshot{
+		Goal: "Fix it.", Model: "m1", Trigger: snapshot.Trigger{Type: "manual"},
+		Workspace: &v1alpha1.AgentTaskWorkspace{Repository: "https://git.example.com/a/b", Ref: "main"},
+		Outputs:   v1alpha1.AgentTaskOutputs{PullRequest: &v1alpha1.AgentTaskPullRequest{}},
+		Cause:     agent.CauseRequest,
+		PullRequest: &agent.PullRequest{
+			Repository: "https://git.example.com/a/b", Number: 58, URL: "https://git.example.com/a/b/pulls/58",
+			Branch: "varroa/review/abc123", Base: "main", StartHead: "head-1", Head: "head-1", TargetHead: "target-1",
+		},
+	}
+	rec := get(follow)
+	var fileFollow TaskFile
+	decodeBody(t, rec, &fileFollow)
+	if fileFollow.FollowUp == nil || fileFollow.FollowUp.Cause != agent.CauseRequest || fileFollow.FollowUp.Round != 0 ||
+		fileFollow.FollowUp.PullRequest.Number != 58 || fileFollow.FollowUp.PullRequest.URL != follow.PullRequest.URL ||
+		fileFollow.FollowUp.TargetBranch != taskbundle.TargetBranch || fileFollow.Workspace == nil || fileFollow.Workspace.TargetCommit != "target-1" {
+		t.Errorf("follow-up task file = %+v, %+v", fileFollow.FollowUp, fileFollow.Workspace)
+	}
+	var anyBody any
+	if err := json.Unmarshal(rec.Body.Bytes(), &anyBody); err != nil {
+		t.Fatal(err)
+	}
+	if err := doc.Components.Schemas["components_schemas_TaskFile"].Value.VisitJSON(anyBody); err != nil {
+		t.Errorf("the follow-up task file does not match the contract: %v", err)
 	}
 }
 

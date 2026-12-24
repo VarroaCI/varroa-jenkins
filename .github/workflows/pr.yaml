@@ -78,6 +78,8 @@ jobs:
               - 'charts/varroa/crds/**'
               - 'docs/security/outbound-connections.md'
               - 'docs/agents/guide.md'
+              - 'docs/agents/agent-task-runs.md'
+              - 'docs/agents/agent-task-pull-requests.md'
               - 'skills/**'
               - 'docs/install/examples/**'
               - 'internal/jenkins/items/testdata/challenge/**'
