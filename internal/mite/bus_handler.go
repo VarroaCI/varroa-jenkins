@@ -44,9 +44,13 @@ type ledgerRequester interface {
 // received it. The gateway releases a delivery only on the teardown of that
 // same connection, so a superseded stream never naks a command the replacement
 // connection already runs.
+//
+// reads names the stored run files that the command lets the mite fetch. The
+// zero value lets it fetch none.
 type pendingImperative struct {
 	msg   *nats.Msg
 	token int64
+	reads runStateGrant
 }
 
 // BusHandler implements StreamHandler by bridging the mite gRPC stream to the
@@ -2044,7 +2048,7 @@ func (h *BusHandler) forwardImperative(ctx context.Context, m *nats.Msg, ns, nam
 	if h.pendingAcks[key] == nil {
 		h.pendingAcks[key] = make(map[string]pendingImperative)
 	}
-	h.pendingAcks[key][imp.CommandId] = pendingImperative{msg: m, token: token}
+	h.pendingAcks[key][imp.CommandId] = pendingImperative{msg: m, token: token, reads: runStateGrantOf(imp)}
 	if imp.Type == mitev1.CommandTypeReplayWebhook {
 		if h.replayCmds[key] == nil {
 			h.replayCmds[key] = make(map[string]bool)

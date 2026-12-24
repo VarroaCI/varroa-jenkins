@@ -48,6 +48,7 @@ func TestOnRunStateRequest_RestartSourceServesCopyWithoutEpoch(t *testing.T) {
 	relpath := restartTestBuildPath + "build.xml"
 	data := []byte("<flow-build><result>SUCCESS</result></flow-build>")
 	h.OnRunStateChunk("cell1", "ns1", restartOneChunk(runID, relpath, 100, 1, int64(len(data)), data))
+	forwardTestCommand(t, h, "cell1", 1, restartCommandFor(runID))
 
 	requestID := uint64(9)
 	got, errText := restartFetchAnswer(t, h, &mitev1.RunStateRequest{
@@ -67,12 +68,13 @@ func TestOnRunStateRequest_RestartSourceMissingCopyIsAnError(t *testing.T) {
 	sender := &recordingSender{}
 	runID := newTestRunID()
 	h := newRunStateTestHandler(t, newRestartTestOwner(runID), sender)
+	forwardTestCommand(t, h, "cell1", 1, restartCommandFor(runID))
 
 	requestID := uint64(10)
 	got, errText := restartFetchAnswer(t, h, &mitev1.RunStateRequest{
 		RequestId: &requestID, RunId: runID, Relpath: restartTestBuildPath + "build.xml", RestartSource: true,
 	})
-	if errText == "" {
-		t.Fatalf("fetch of a missing copy answered a body %q, want an error", got)
+	if errText == "" || errText == runStateNoCommandError {
+		t.Fatalf("fetch of a missing copy answered body %q, error %q, want the read error", got, errText)
 	}
 }

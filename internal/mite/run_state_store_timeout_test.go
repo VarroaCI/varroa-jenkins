@@ -61,13 +61,15 @@ func TestOnRunStateRequest_HangingStoreAnswersAnError(t *testing.T) {
 	h := newRunStateTestHandler(t, newFakeOwnerRequester(), sender)
 	h.logStore = hangingStateStore{Store: h.logStore}
 	h.runStateStoreWait = 20 * time.Millisecond
+	runID := newTestRunID()
+	forwardTestCommand(t, h, "cell1", 1, resumeCommandFor(runID))
 
 	requestID := uint64(1)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		h.OnRunStateRequest("cell1", "ns1", &mitev1.RunStateRequest{
-			RequestId: &requestID, RunId: newTestRunID(), Relpath: "jobs/demo/builds/1/program.dat",
+			RequestId: &requestID, RunId: runID, Relpath: "jobs/demo/builds/1/program.dat",
 			PusherEpoch: oneChunkEpoch, StateGen: 1,
 		}, sender.send)
 	}()
@@ -78,7 +80,10 @@ func TestOnRunStateRequest_HangingStoreAnswersAnError(t *testing.T) {
 	}
 	sender.mu.Lock()
 	defer sender.mu.Unlock()
-	if len(sender.sent) != 1 || sender.sent[0].GetRunStateResponse() == nil || sender.sent[0].GetRunStateResponse().Error == "" {
-		t.Fatalf("sent = %v, want one error response", sender.sent)
+	if len(sender.sent) != 1 || sender.sent[0].GetRunStateResponse() == nil {
+		t.Fatalf("sent = %v, want one run-state response", sender.sent)
+	}
+	if errText := sender.sent[0].GetRunStateResponse().Error; errText == "" || errText == runStateNoCommandError {
+		t.Fatalf("error = %q, want the read error", errText)
 	}
 }

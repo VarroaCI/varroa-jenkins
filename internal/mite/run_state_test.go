@@ -45,6 +45,7 @@ func newRunStateTestHandlerOver(t *testing.T, owner *fakeOwnerRequester, sender 
 		claimCounts:    make(map[string]int),
 		tenantResolver: defaultCellTenantResolver{},
 		stateRuns:      make(map[string]*runStateEntry),
+		pendingAcks:    make(map[string]map[string]pendingImperative),
 		ownerCache:     newOwnerCache(0),
 		ledger:         owner,
 		logStore:       store,
@@ -245,6 +246,7 @@ func TestOnRunStateRequest_FirstFetchInvalidatesOwnerCache(t *testing.T) {
 	owner := newFakeOwnerRequester()
 	runID := newTestRunID()
 	h := newRunStateTestHandler(t, owner, sender)
+	forwardTestCommand(t, h, "cell1", 1, resumeCommandFor(runID))
 
 	cached := ownerCacheEntry{
 		found:   true,
@@ -797,6 +799,7 @@ func TestOnRunStateRequest_ReadsTheRequestedEpoch(t *testing.T) {
 	}
 	push(100, "old-content")
 	push(200, "new-content")
+	forwardTestCommand(t, h, "cell1", 1, resumeCommandFor(runID))
 
 	fetch := func(epoch int64) []*mitev1.RunStateResponse {
 		t.Helper()
@@ -834,6 +837,7 @@ func TestOnRunStateRequest_ReadsTheRequestedEpoch(t *testing.T) {
 func TestOnRunStateRequest_NoEpochIsRefused(t *testing.T) {
 	h := newRunStateTestHandler(t, newFakeOwnerRequester(), &recordingSender{})
 	runID := newTestRunID()
+	forwardTestCommand(t, h, "cell1", 1, resumeCommandFor(runID))
 
 	var got []*mitev1.RunStateResponse
 	requestID := uint64(1)
@@ -980,6 +984,7 @@ func TestOnRunStateRequest_ReadsTheRequestedGeneration(t *testing.T) {
 	const relpath = "jobs/team/jobs/pipeline/builds/1/program.dat"
 	h.OnRunStateChunk("cell1", "ns1", oneChunk(runID, relpath, 5, []byte("generation-5")))
 	h.OnRunStateChunk("cell1", "ns1", oneChunk(runID, relpath, 6, []byte("generation-6")))
+	forwardTestCommand(t, h, "cell1", 1, resumeCommandFor(runID))
 
 	fetcher := &recordingSender{}
 	requestID := uint64(7)
@@ -1008,10 +1013,12 @@ func TestOnRunStateRequest_ReadsTheRequestedGeneration(t *testing.T) {
 // a request names no object.
 func TestOnRunStateRequest_NoGenerationIsRefused(t *testing.T) {
 	h := newRunStateTestHandler(t, newFakeOwnerRequester(), &recordingSender{})
+	runID := newTestRunID()
+	forwardTestCommand(t, h, "cell1", 1, resumeCommandFor(runID))
 	fetcher := &recordingSender{}
 	requestID := uint64(1)
 	h.OnRunStateRequest("cell1", "ns1", &mitev1.RunStateRequest{
-		RequestId: &requestID, RunId: newTestRunID(),
+		RequestId: &requestID, RunId: runID,
 		Relpath:     "jobs/team/jobs/pipeline/builds/1/program.dat",
 		PusherEpoch: 100, StateGen: 0,
 	}, fetcher.send)

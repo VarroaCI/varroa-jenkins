@@ -803,10 +803,66 @@ func (h *BusHandler) publishRunStateEnvelope(ns, name string, chunk *mitev1.RunS
 // to no tenant. The recorder cannot file such an envelope.
 var errRunStateTenantUnresolved = errors.New("run.state tenant unresolved")
 
+// runStateNoCommandError answers a fetch that no pending command of the
+// controller grants.
+const runStateNoCommandError = "the gateway holds no command of this controller for the run"
+
+// runStateGrant names the stored files that one pending command lets its
+// controller fetch. restartSource selects the restart copy of runID. A
+// false value selects the run's mesh state. An empty runID grants nothing.
+type runStateGrant struct {
+	runID         string
+	restartSource bool
+}
+
+// runStateGrantOf answers the grant of one command. Only a RESUME_BUILD
+// and a RESTART_BUILD with source files make a mite fetch stored files.
+// The recorder and the BFF address each of them to a member of the run's
+// own tenant, so a pending command proves that its controller may read
+// the run. A new command that makes a mite fetch stored files needs a
+// case here.
+func runStateGrantOf(imp *mitev1.ImperativeCommand) runStateGrant {
+	switch imp.Type {
+	case mitev1.CommandTypeResumeBuild:
+		if p := imp.ResumeBuild; p != nil {
+			return runStateGrant{runID: p.RunId}
+		}
+	case mitev1.CommandTypeRestartBuild:
+		if p := imp.RestartBuild; p != nil && len(p.SourceFiles) > 0 {
+			return runStateGrant{runID: p.SourceRunId, restartSource: true}
+		}
+	}
+	return runStateGrant{}
+}
+
+// mayReadRunState reports whether controller ns/name holds a pending
+// command that grants the files req names. forwardImperative files the
+// command before it sends it, so a mite never fetches ahead of its grant.
+// The command result and the end of the stream both end the grant.
+func (h *BusHandler) mayReadRunState(ns, name string, req *mitev1.RunStateRequest) bool {
+	if req.RunId == "" {
+		return false
+	}
+	want := runStateGrant{runID: req.RunId, restartSource: req.RestartSource}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, pending := range h.pendingAcks[ns+"/"+name] {
+		if pending.reads == want {
+			return true
+		}
+	}
+	return false
+}
+
 // OnRunStateRequest implements StreamHandler for a mite that fetches one
-// stored file under a resume command. It answers one or more
-// run_state_response messages, each carrying the request's own
+// stored file under a resume command or a restart command. It answers one
+// or more run_state_response messages, each carrying the request's own
 // request_id. A read failure answers one response carrying error.
+//
+// The run id and the path come from the mite, so they prove nothing. The
+// gateway answers only a controller that holds a pending command for the
+// run, and it refuses each other request before it touches the owner
+// cache or the store.
 func (h *BusHandler) OnRunStateRequest(name, ns string, req *mitev1.RunStateRequest, send Sender) {
 	if send == nil {
 		return
@@ -837,6 +893,12 @@ func (h *BusHandler) OnRunStateRequest(name, ns string, req *mitev1.RunStateRequ
 			return
 		}
 		key = blob.RunStateKey(req.RunId, req.PusherEpoch, req.StateGen, req.Relpath)
+	}
+	if !h.mayReadRunState(ns, name, req) {
+		h.log().Warn("run-state request refused: the controller holds no command for the run",
+			"controller", ns+"/"+name, "run_id", req.RunId, "restart_source", req.RestartSource)
+		h.sendRunStateError(send, req, runStateNoCommandError)
+		return
 	}
 
 	h.invalidateOwnerOnFirstFetch(req.RunId, ns, name)
