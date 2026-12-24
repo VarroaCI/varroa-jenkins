@@ -704,6 +704,7 @@ export interface CatalogSourceSpec {
   syncIntervalSeconds?: number;
   secretRef?: string;
   trusted?: boolean;
+  webhook?: { enabled?: boolean };
 }
 
 export type CatalogSyncPhase = "Pending" | "Syncing" | "Ready" | "Error";

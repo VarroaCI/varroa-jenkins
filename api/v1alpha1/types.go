@@ -2528,6 +2528,7 @@ type CatalogSource struct {
 // CatalogSourceSpec defines the desired state of CatalogSource.
 // +kubebuilder:validation:XValidation:rule="!has(self.repoURL) || self.repoURL.startsWith('https://') || self.repoURL.startsWith('ssh://') || self.repoURL.startsWith('git@')",message="repoURL must start with https://, ssh://, or git@ (transport helpers like ext::/file:///fd:: are rejected)"
 // +kubebuilder:validation:XValidation:rule="(has(self.repoURL)?1:0)+(has(self.ociRef)?1:0)<=1",message="at most one of repoURL or ociRef may be set"
+// +kubebuilder:validation:XValidation:rule="!(has(self.webhook) && has(self.webhook.enabled) && self.webhook.enabled) || has(self.repoURL)",message="webhook.enabled requires repoURL; only a git source receives push events"
 type CatalogSourceSpec struct {
 	RepoURL  string `json:"repoURL,omitempty"`
 	OCIRef   string `json:"ociRef,omitempty"`
@@ -2541,6 +2542,16 @@ type CatalogSourceSpec struct {
 	SyncIntervalSeconds int    `json:"syncIntervalSeconds,omitempty"`
 	SecretRef           string `json:"secretRef,omitempty"` // git creds Secret (same ns)
 	Trusted             bool   `json:"trusted,omitempty"`
+	// Webhook lets a forge request a sync with a signed push event.
+	// +optional
+	Webhook *CatalogSourceWebhookSpec `json:"webhook,omitempty"`
+}
+
+// CatalogSourceWebhookSpec is the webhook switch of one git source.
+type CatalogSourceWebhookSpec struct {
+	// Enabled opens the webhook endpoint of the source. The default is false.
+	// +optional
+	Enabled bool `json:"enabled,omitempty"`
 }
 
 // CatalogSyncTrigger names the cause of a sync attempt.

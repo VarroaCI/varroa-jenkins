@@ -46,6 +46,7 @@ func TestNoStreamCapturesCredentialSubjects(t *testing.T) {
 		"assistant key clear": OperatorAssistantKeysSubject("core", "clear"),
 		"desired state":       MiteDesiredSubject("core", "varroa-system", "smoke"),
 		"tenant door":         OperatorTenantsSubject("member-b", "door"),
+		"catalog door":        OperatorCatalogSubject("cluster-b", "sourcedoor"),
 		"controller log":      OperatorControllersSubject("core", "logs"),
 		"controller preview":  OperatorControllersSubject("core", "preview"),
 	}

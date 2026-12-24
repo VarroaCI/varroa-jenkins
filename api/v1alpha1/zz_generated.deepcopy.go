@@ -2456,6 +2456,11 @@ func (in *CatalogSourceList) DeepCopyObject() runtime.Object {
 
 func (in *CatalogSourceSpec) DeepCopyInto(out *CatalogSourceSpec) {
 	*out = *in
+	if in.Webhook != nil {
+		in, out := &in.Webhook, &out.Webhook
+		*out = new(CatalogSourceWebhookSpec)
+		**out = **in
+	}
 }
 
 func (in *CatalogSourceStatus) DeepCopyInto(out *CatalogSourceStatus) {

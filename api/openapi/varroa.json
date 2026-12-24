@@ -1518,6 +1518,16 @@
           },
           "trusted": {
             "type": "boolean"
+          },
+          "webhook": {
+            "additionalProperties": false,
+            "description": "Webhook switch. A forge can request a sync of a git source with a signed push event.",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
           }
         },
         "type": "object"

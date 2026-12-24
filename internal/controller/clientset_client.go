@@ -1487,6 +1487,17 @@ func (c *ClientsetClient) CreateSecretExclusive(ctx context.Context, name, names
 	return err
 }
 
+// CreateOwnedSecretExclusive is CreateSecretExclusive with one owner reference.
+// It answers AlreadyExists when the Secret exists.
+func (c *ClientsetClient) CreateOwnedSecretExclusive(ctx context.Context, name, namespace string, labels map[string]string, data map[string][]byte, owner metav1.OwnerReference) error {
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: labels, OwnerReferences: []metav1.OwnerReference{owner}},
+		Data:       data,
+	}
+	_, err := c.clientset.CoreV1().Secrets(namespace).Create(ctx, secret, metav1.CreateOptions{})
+	return err
+}
+
 // PatchSecretData applies a strategic-merge patch that updates only the given
 // data keys, leaving all other data, labels, and metadata intact. Used for the
 // throttled API-key lastUsed write so it does not clobber the key's labels.

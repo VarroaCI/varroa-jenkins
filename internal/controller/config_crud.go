@@ -26,6 +26,7 @@ type ConfigCRUDClient interface {
 	GetConfigMap(ctx context.Context, name, namespace string) (map[string]string, error)
 	GetSecret(ctx context.Context, name, namespace string) (map[string][]byte, error)
 	GetSecretAnnotations(ctx context.Context, name, namespace string) (map[string]string, error)
+	ReadSecretMeta(ctx context.Context, name, namespace string) (labels map[string]string, data map[string][]byte, found bool, err error)
 }
 
 // ConfigCRUD implements operator-side CRUD handlers for BFF-initiated config

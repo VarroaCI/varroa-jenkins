@@ -43,6 +43,11 @@ type fakeConfigCRUDClient struct {
 	defaults             map[string]*v1alpha1.ProvisioningDefaults
 	profiles             map[string]*v1alpha1.JenkinsVersionProfile
 	configMaps           map[string]map[string]string
+
+	// secretMetaErr is the injected ReadSecretMeta failure. secretLabels holds
+	// the labels of each Secret, by key(namespace, name).
+	secretMetaErr error
+	secretLabels  map[string]map[string]string
 }
 
 func key(ns, name string) string {
@@ -363,6 +368,14 @@ func (f *fakeConfigCRUDClient) GetSecretAnnotations(_ context.Context, name, nam
 		return nil, nil
 	}
 	return s, nil
+}
+
+func (f *fakeConfigCRUDClient) ReadSecretMeta(_ context.Context, name, namespace string) (map[string]string, map[string][]byte, bool, error) {
+	if f.secretMetaErr != nil {
+		return nil, nil, false, f.secretMetaErr
+	}
+	data, ok := f.secrets[namespace+"/"+name]
+	return f.secretLabels[namespace+"/"+name], data, ok, nil
 }
 
 func (f *fakeConfigCRUDClient) GetProvisioningDefaultsCRD(_ context.Context, name string) (*v1alpha1.ProvisioningDefaults, error) {

@@ -86,6 +86,41 @@ A change to `spec` starts a sync at the next controller tick. The sync does not 
 `syncIntervalSeconds` defaults to 300. A set value must be between 30 and 31536000 (one year); 0 or an omitted field means the default. The API, the MCP tools, and kubectl all reject any other value. Private Git uses
 a same-namespace `secretRef`; see [bundle source authentication](bundle-sources.md#reference-git). The catalog copies files the same way as a bundle source; see [Reference Git](bundle-sources.md#reference-git) for `.gitattributes` handling.
 
+## Receive push events
+
+A git source can receive a push event from a forge. Set `spec.webhook.enabled` to `true`. The source needs `repoURL`. An OCI source refuses the switch.
+
+```yaml
+spec:
+  repoURL: https://github.com/example/platform-catalog.git
+  webhook:
+    enabled: true
+```
+
+The operator creates the Secret `<name>-catalog-webhook` in the namespace of the source. The Secret has two keys:
+
+- `token`: 32 hex characters. The webhook address contains it.
+- `secret`: 64 hex characters. It signs the body of each push event.
+
+The condition `WebhookReady` shows the state of the Secret:
+
+| Status | Reason | Meaning |
+|---|---|---|
+| `True` | `WebhookReady` | The Secret holds both keys. |
+| `False` | `SecretConflict` | The Secret has another owner. The operator does not change it. |
+| `False` | `SecretWriteFailed` | A read or a write failed. The operator tries again at the next sync tick. |
+| `False` | `WebhookDisabled` | The switch is off. The operator deletes the Secret. |
+
+To rotate the values, delete the Secret. The next tick creates new values. Copy the new values to the forge.
+
+To read the signing secret, use `kubectl`:
+
+```bash
+kubectl get secret -n varroa-system platform-catalog-catalog-webhook -o jsonpath='{.data.secret}' | base64 -d
+```
+
+No endpoint reads the Secret yet.
+
 ## Publish from OCI
 
 ```yaml
