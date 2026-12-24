@@ -22,7 +22,7 @@ info on success, warning on failure. A refusal reason is the plugin's plain text
 page title, cut at 300 characters. The gateway logs a warning for a refused cancel, input answer,
 or replay.
 
-## Export traces and logs
+## Export traces, metrics, and logs
 
 Set `telemetry.endpoint` to the address of your OpenTelemetry collector:
 
@@ -31,7 +31,21 @@ telemetry:
   endpoint: otel-collector.observability.svc:4317
 ```
 
-The value is `host:port` with no scheme. The operator, gateway, BFF, recorder, and update center send traces and log records to it. They use OTLP over gRPC with no TLS. Their metrics stay on `/metrics`. When an export fails, the component writes the error to its own log.
+The value is `host:port` with no scheme. The components use OTLP over gRPC with no TLS. While the value is empty, no component exports. When an export fails, the component writes the error to its own log.
+
+| Component | Switches | Traces | Metrics | Logs |
+|---|---|---|---|---|
+| Operator, gateway, BFF, recorder | `telemetry.services.<name>` | Yes | On `/metrics` | Yes |
+| Update center | `telemetry.services.operator` | None | On `/metrics` | Yes |
+| Tenant agent runner | `telemetry.services.agentRunner` | None | On `/metrics` | Yes |
+| Mite | `telemetry.services.mite` | Off by default | Yes | Yes |
+| Dashboard | `telemetry.services.frontend` | Yes | None | None |
+
+`telemetry.traces.enabled`, `telemetry.metrics.enabled`, and `telemetry.logs.enabled` turn off a signal for every component. `telemetry.logs.level` is the lowest log level that a component exports, by default `info`. It does not change the container logs. Jenkins itself exports nothing through these values.
+
+**The mite.** The operator writes the values into the pod of each controller. A running controller gets a change at its next provisioning pass, because the change restarts Jenkins. To apply it at once, [reprovision](lifecycle.md) the controller. The attribute `varroa.controller` names the controller of each record. A member cluster uses the `telemetry` values of its own release.
+
+**The dashboard.** The browser of a signed-in user sends its spans to the BFF, and the BFF sends them to the collector with the service name `varroa-frontend`. The BFF removes the query and the fragment of each address, and it keeps only a fixed set of attributes. While the collector is slow, the BFF refuses a batch. The browser tries it again for 10 seconds and then drops it. With browser tracing off, the browser loads no tracing library and the BFF has no route for the spans.
 
 ## Use activity history
 
@@ -91,6 +105,8 @@ The controller page opens on **Overview**. The lane reads in the life order of a
 |---|---|
 | Metrics return `401` | Scraper bearer token and chart value. |
 | Metrics cannot connect | NetworkPolicy and ServiceMonitor or scrape target. |
+| The collector receives nothing | `telemetry.endpoint`, `networkPolicy.telemetryEgress.cidrs`, and the log of the component. |
+| The collector receives nothing from one mite | [Reprovision](lifecycle.md) the controller. |
 | Activity history is missing | `recordStore.enabled` and `VARROA_RECORDSTORE_DSN` on the BFF. |
 | Plugin inventory is incomplete | [Update Center](update-center.md) readiness and version profiles. |
 | `varroa.bus.connected` is 0 | NATS availability, then [Troubleshooting](troubleshooting.md) for credential rotation. |

@@ -84,6 +84,8 @@ spec:
               value: {{ and .Values.telemetry.traces.enabled .Values.telemetry.services.bff.traces.enabled | quote }}
             - name: OTEL_TRACES_SAMPLER_RATIO
               value: {{ .Values.telemetry.services.bff.traces.samplerRatio | quote }}
+            - name: VARROA_BROWSER_TRACES_ENABLED
+              value: {{ include "varroa.telemetry.browserTraces" . | quote }}
             - name: OTEL_METRICS_ENABLED
               value: {{ and .Values.telemetry.metrics.enabled .Values.telemetry.services.bff.metrics.enabled | quote }}
             - name: OTEL_LOGS_ENABLED

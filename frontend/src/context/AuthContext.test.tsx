@@ -13,6 +13,9 @@ vi.mock("../hooks/useApi", () => ({
   logout: vi.fn().mockResolvedValue(undefined),
 }));
 
+const { mockInitTelemetry } = vi.hoisted(() => ({ mockInitTelemetry: vi.fn() }));
+vi.mock("../telemetry", () => ({ initTelemetry: mockInitTelemetry }));
+
 // ---- Test consumer component ----
 
 function AuthTestComponent() {
@@ -93,6 +96,30 @@ describe("AuthContext", () => {
     });
     expect(screen.getByTestId("authenticated")).toHaveTextContent("false");
     expect(screen.getByTestId("user-name")).toHaveTextContent("null");
+  });
+
+  it.each([
+    ["starts the tracing for a signed-in user", true, true, 1],
+    ["starts no tracing for a signed-out user", false, true, 0],
+    ["starts no tracing while the chart turns it off", true, false, 0],
+  ])("%s", async (_name, signedIn, tracesEnabled, calls) => {
+    window.__VARROA_TELEMETRY__ = { tracesEnabled, samplerRatio: 1 };
+    mockInitTelemetry.mockClear();
+    mockBffFetch.mockImplementation((path: string) => {
+      if (path === "/auth-config") return Promise.resolve({ mode: "local" });
+      if (path === "/me") return Promise.resolve(signedIn ? createMeResponse() : null);
+      return Promise.resolve({});
+    });
+
+    renderWithProviders(<AuthTestComponent />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("loading")).toHaveTextContent("false");
+    });
+    // The import of the library settles after the render.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mockInitTelemetry).toHaveBeenCalledTimes(calls);
+    delete window.__VARROA_TELEMETRY__;
   });
 
   it("reports permissionsLoading while a signed-in user's permissions are pending", async () => {

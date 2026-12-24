@@ -799,6 +799,7 @@ spec:
           port: 8080
   egress:
 {{ include "varroa.np.ingressControllerEgress" . | nindent 4 }}
+{{ include "varroa.np.telemetryEgress" . | nindent 4 }}
 {{- if and .Values.updateCenter.pullThrough.enabled .Values.networkPolicy.pullThroughEgress.enabled .Values.networkPolicy.pullThroughEgress.cidrs }}
     # Pull-through egress: UC reaches updates.jenkins.io for plugin metadata/HPIs
     - to:
@@ -858,6 +859,7 @@ spec:
 {{ include "varroa.np.recordStorePostgresEgress" . | nindent 4 }}
 {{ include "varroa.np.recordStoreBlobEgress" . | nindent 4 }}
 {{ include "varroa.np.recorderWebhookEgress" . | nindent 4 }}
+{{ include "varroa.np.telemetryEgress" . | nindent 4 }}
 {{- if eq .Values.recordStore.postgres.mode "cnpg" }}
 ---
 # Policy: record-store Postgres (the CloudNativePG instance pods). The

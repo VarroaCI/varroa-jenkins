@@ -63,6 +63,10 @@ import (
 // session store.
 const minSchemaVersion = 53
 
+// telemetryFlushTimeout bounds the last log export, so a collector that does not
+// answer does not hold the end of the process.
+const telemetryFlushTimeout = 5 * time.Second
+
 // consumerPending is the number of rows the trigger consumer has not read yet.
 var consumerPending = prometheus.NewGauge(prometheus.GaugeOpts{
 	Name: "varroa_agent_consumer_pending",
@@ -82,9 +86,24 @@ func main() {
 	port := flag.Int("port", 8080, "HTTP port for health and metrics")
 	flag.Parse()
 
-	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	if err := run(logger, *busURL, *busCAFile, *busPassFile, *port); err != nil {
+	// The default logger gets the errors of the exporter. It exports nothing, so
+	// a refused export makes no new record to export.
+	local := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	slog.SetDefault(local)
+	_ = os.Setenv("VARROA_SERVICE_NAME", "varroa-agent")
+	telemetryShutdown := telemetry.InitTelemetry(context.Background())
+	logger := telemetry.LogHandler(local)
+	err := run(logger, *busURL, *busCAFile, *busPassFile, *port)
+	if err != nil {
 		logger.Error("varroa-agent stopped", "error", err.Error())
+	}
+	// os.Exit runs no deferred call, so the last export runs before it.
+	ctx, cancel := context.WithTimeout(context.Background(), telemetryFlushTimeout)
+	if serr := telemetryShutdown(ctx); serr != nil {
+		local.Warn("telemetry shutdown failed", "error", serr.Error())
+	}
+	cancel()
+	if err != nil {
 		os.Exit(1)
 	}
 }

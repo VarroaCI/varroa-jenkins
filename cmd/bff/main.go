@@ -10,16 +10,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -39,7 +36,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
-	"golang.org/x/time/rate"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/agent"
@@ -143,7 +139,6 @@ func main() {
 			}
 		}
 	}()
-	_ = os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") // consumed at route registration
 
 	// Validate dashboard URL.
 	if *dashboardURL != "" {
@@ -953,31 +948,12 @@ func main() {
 	// OIDC auth endpoints (registered before /api/v1/ catch-all for priority).
 	mux.HandleFunc("/api/v1/auth/login", apiServer.HandleOIDCLogin)
 	mux.HandleFunc("/api/v1/callback", apiServer.HandleOIDCCallback)
-	otelEndpoint := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
-	if !telemetry.Disabled() && otelEndpoint != "" {
-		var fanoutCh = make(chan []byte, 256)
-		go func() {
-			for range fanoutCh {
-				continue // TODO: deserialize OTLP-HTTP, forward via otlptracegrpc
-			}
-		}()
-		ipLimiter := &ipRateLimiter{limiters: make(map[string]*rateLimiterEntry)}
-		mux.Handle("/api/v1/otel/v1/traces", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !ipLimiter.allow(parseClientIP(r)) {
-				w.WriteHeader(http.StatusTooManyRequests)
-				return
-			}
-			if r.Method != http.MethodPost {
-				w.WriteHeader(http.StatusMethodNotAllowed)
-				return
-			}
-			body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-			select {
-			case fanoutCh <- body:
-			default:
-			}
-			w.WriteHeader(http.StatusOK)
-		}))
+	browserSpans, err := telemetry.StartBrowserSpans(ctx, logger)
+	if err != nil {
+		logger.Error("the browser span export did not start", "error", err)
+	}
+	if browserSpans != nil {
+		mux.Handle("/api/v1/otel/v1/traces", browserSpans)
 	}
 	mux.Handle("/api/v1/", api.NewRouter(apiDeps))
 	// Hibernation wake surface at the host root (unauthenticated, token-guarded;
@@ -1376,40 +1352,6 @@ func runRBACFederationLeaderElection(ctx context.Context, clientset kubernetes.I
 }
 
 var _ = apierrors.IsNotFound // keep apierrors import
-
-type ipRateLimiter struct {
-	mu       sync.Mutex
-	limiters map[string]*rateLimiterEntry
-}
-
-type rateLimiterEntry struct {
-	limiter  *rate.Limiter
-	lastUsed time.Time
-}
-
-func (irl *ipRateLimiter) allow(ip string) bool {
-	irl.mu.Lock()
-	entry, ok := irl.limiters[ip]
-	if !ok {
-		if len(irl.limiters) > 10000 {
-			irl.mu.Unlock()
-			return false // drop under attack
-		}
-		entry = &rateLimiterEntry{limiter: rate.NewLimiter(100, 200), lastUsed: time.Now()}
-		irl.limiters[ip] = entry
-	}
-	entry.lastUsed = time.Now()
-	irl.mu.Unlock()
-	return entry.limiter.Allow()
-}
-
-func parseClientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
-}
 
 // bffKeyStore adapts *ClientsetClient + crdstore.Backend to apikey.keyStore.
 type bffKeyStore struct {

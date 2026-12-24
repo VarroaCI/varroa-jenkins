@@ -85,6 +85,13 @@ type APIServerEgress struct {
 	Ports []int32  `json:"ports"`
 }
 
+// TelemetryEgress names the collector egress CIDRs and ports the cell
+// NetworkPolicy allows. It mirrors chart value networkPolicy.telemetryEgress.
+type TelemetryEgress struct {
+	CIDRs []string `json:"cidrs"`
+	Ports []int32  `json:"ports"`
+}
+
 // IngressControllerEgress names the in-cluster ingress controller pods that
 // the cell NetworkPolicy allows. It mirrors chart values
 // networkPolicy.ingressControllerEgress and
@@ -122,15 +129,17 @@ type CellsConfig struct {
 	NetworkPolicyEnabled    bool
 	APIServerEgress         APIServerEgress
 	IngressControllerEgress IngressControllerEgress
+	TelemetryEgress         TelemetryEgress
 	CellIsolation           CellIsolation
 }
 
-// ParseCellsConfigFromEnv reads the nine cell-related environment variables
+// ParseCellsConfigFromEnv reads the ten cell-related environment variables
 // the chart stamps on the operator Deployment: VARROA_CELLS_WARM_POOL_ENABLED,
 // VARROA_CELLS_WARM_POOL_PER_PROFILE, VARROA_CELLS_MAX_TENANTS,
 // VARROA_CELLS_UNREADY_GRACE, VARROA_CELLS_CELL_TEMPLATE,
 // VARROA_NETWORKPOLICY_ENABLED, VARROA_NETWORKPOLICY_APISERVER_EGRESS,
-// VARROA_NETWORKPOLICY_INGRESS_CONTROLLER_EGRESS, and VARROA_CELL_ISOLATION.
+// VARROA_NETWORKPOLICY_INGRESS_CONTROLLER_EGRESS,
+// VARROA_NETWORKPOLICY_TELEMETRY_EGRESS, and VARROA_CELL_ISOLATION.
 //
 // A missing or unparsable value falls back to its documented default and
 // logs a warning. This function never fails the boot.
@@ -181,6 +190,15 @@ func ParseCellsConfigFromEnv(logger *slog.Logger) CellsConfig {
 			logger.Warn("VARROA_NETWORKPOLICY_INGRESS_CONTROLLER_EGRESS: parse error, using disabled egress", "value", raw, "error", err)
 		} else {
 			cfg.IngressControllerEgress = egress
+		}
+	}
+
+	if raw := os.Getenv("VARROA_NETWORKPOLICY_TELEMETRY_EGRESS"); raw != "" {
+		var egress TelemetryEgress
+		if err := json.Unmarshal([]byte(raw), &egress); err != nil {
+			logger.Warn("VARROA_NETWORKPOLICY_TELEMETRY_EGRESS: parse error, using no telemetry egress", "value", raw, "error", err)
+		} else {
+			cfg.TelemetryEgress = egress
 		}
 	}
 

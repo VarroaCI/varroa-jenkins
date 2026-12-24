@@ -22,6 +22,8 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+
+	"github.com/varroaci/varroa-jenkins/internal/logging"
 )
 
 var logProvider *sdklog.LoggerProvider
@@ -146,15 +148,38 @@ func NewMeterProvider(ctx context.Context, res *resource.Resource) (*sdkmetric.M
 	), nil
 }
 
-// LogHandler wraps a slog.Logger with an OpenTelemetry bridge, teeing output to both.
+// LogHandler adds the log export to logger. The handler of logger keeps its own
+// level. The export takes the records from LogLevel up.
 func LogHandler(logger *slog.Logger) *slog.Logger {
 	if logProvider == nil {
 		return logger
 	}
+	level, err := logging.ParseLevel(LogLevel())
+	if err != nil {
+		level = slog.LevelInfo
+	}
 	bridge := otelslog.NewHandler("varroa-telemetry",
 		otelslog.WithLoggerProvider(logProvider),
 	)
-	return slog.New(&teeHandler{logger.Handler(), bridge})
+	return slog.New(&teeHandler{logger.Handler(), minLevelHandler{bridge, level}})
+}
+
+// minLevelHandler drops each record below min.
+type minLevelHandler struct {
+	slog.Handler
+	min slog.Level
+}
+
+func (h minLevelHandler) Enabled(ctx context.Context, level slog.Level) bool {
+	return level >= h.min && h.Handler.Enabled(ctx, level)
+}
+
+func (h minLevelHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return minLevelHandler{h.Handler.WithAttrs(attrs), h.min}
+}
+
+func (h minLevelHandler) WithGroup(name string) slog.Handler {
+	return minLevelHandler{h.Handler.WithGroup(name), h.min}
 }
 
 type teeHandler struct {
@@ -165,13 +190,16 @@ func (t *teeHandler) Enabled(ctx context.Context, level slog.Level) bool {
 	return t.a.Enabled(ctx, level) || t.b.Enabled(ctx, level)
 }
 
+// Handle checks the level of each handler again, because Enabled is true when
+// only one of them takes the record.
 func (t *teeHandler) Handle(ctx context.Context, r slog.Record) error {
-	err1 := t.a.Handle(ctx, r)
-	err2 := t.b.Handle(ctx, r)
-	if err1 != nil {
-		return err1
+	var errs []error
+	for _, h := range []slog.Handler{t.a, t.b} {
+		if h.Enabled(ctx, r.Level) {
+			errs = append(errs, h.Handle(ctx, r.Clone()))
+		}
 	}
-	return err2
+	return errors.Join(errs...)
 }
 
 func (t *teeHandler) WithAttrs(attrs []slog.Attr) slog.Handler {

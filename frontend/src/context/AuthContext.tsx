@@ -14,6 +14,13 @@ export type AuthPhase =
   | "loggedOut"
   | "error";
 
+declare global {
+  interface Window {
+    /** The value that the chart renders in /telemetry-config.js. */
+    __VARROA_TELEMETRY__?: { tracesEnabled?: boolean; samplerRatio?: number };
+  }
+}
+
 interface AuthState {
   user: MeResponse | null;
   phase: AuthPhase;
@@ -171,6 +178,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [isLoading, user, mode]);
 
   const isAuthenticated = !isLoading && user != null;
+
+  // The span route needs a session, so the tracing starts after the sign-in.
+  // The library loads only when tracing is on. A failed load leaves it off.
+  useEffect(() => {
+    if (isAuthenticated && window.__VARROA_TELEMETRY__?.tracesEnabled) {
+      import("../telemetry").then((m) => m.initTelemetry()).catch(() => undefined);
+    }
+  }, [isAuthenticated]);
+
   const {
     data: permissions,
     isPending: permissionsPending,

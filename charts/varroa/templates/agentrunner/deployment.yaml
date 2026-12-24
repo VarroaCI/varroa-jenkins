@@ -75,6 +75,12 @@ spec:
               value: {{ .Values.telemetry.disabled | quote }}
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: {{ .Values.telemetry.endpoint | quote }}
+            - name: OTEL_LOGS_ENABLED
+              value: {{ and .Values.telemetry.logs.enabled .Values.telemetry.services.agentRunner.logs.enabled | quote }}
+            - name: OTEL_LOG_LEVEL
+              value: {{ .Values.telemetry.logs.level | quote }}
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: "deployment.environment={{ .Values.telemetry.resourceAttributes.deploymentName }},cluster.name={{ .Values.telemetry.resourceAttributes.clusterName }}"
             - name: METRICS_TOKEN
               value: {{ .Values.telemetry.metricsToken | quote }}
           volumeMounts:

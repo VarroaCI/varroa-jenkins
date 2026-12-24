@@ -15,6 +15,9 @@ spec:
       {{- include "varroa.selectorLabels" . | nindent 6 }}
   template:
     metadata:
+      annotations:
+        {{- /* A subPath mount never follows its ConfigMap, so a new telemetry value needs a new pod. */}}
+        checksum/telemetry-config: {{ include (print $.Template.BasePath "/frontend/configmap-telemetry.yaml") . | sha256sum }}
       labels:
         app.kubernetes.io/component: frontend
         {{- include "varroa.selectorLabels" . | nindent 8 }}

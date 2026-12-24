@@ -446,6 +446,15 @@ imagePullSecrets:
 {{- end -}}
 
 {{/*
+"true" when the dashboard makes spans. The BFF serves their route on the same
+value, so the dashboard and the route are always on together.
+*/}}
+{{- define "varroa.telemetry.browserTraces" -}}
+{{- $t := .Values.telemetry -}}
+{{- and (not $t.disabled) (ne $t.endpoint "") $t.traces.enabled $t.services.frontend.traces.enabled -}}
+{{- end -}}
+
+{{/*
 Environment of the agent task rules. The BFF, the agent runner, and the
 operator apply one rule set, so each gets the same values. A Helm integer can
 be a float, so the limit goes through int64.

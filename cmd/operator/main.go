@@ -613,6 +613,14 @@ func main() {
 			reconciler.SetClaimTimeoutMS(ms)
 		}
 	}
+	if raw := os.Getenv("VARROA_MITE_TELEMETRY_ENV"); raw != "" {
+		var env []corev1.EnvVar
+		if err := json.Unmarshal([]byte(raw), &env); err != nil {
+			logger.Warn("VARROA_MITE_TELEMETRY_ENV: parse error, the mites export no telemetry", "value", raw, "error", err)
+		} else {
+			reconciler.SetMiteTelemetryEnv(env)
+		}
+	}
 	reconciler.SetWakeServerPort(int32(*wakePort), wakeEnabled)
 	managedNamespaces := os.Getenv("MANAGED_NAMESPACES")
 	set := tenancy.NewManagedSet(managedNamespaces, operatorNamespace)

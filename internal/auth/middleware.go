@@ -266,10 +266,6 @@ func AuthMiddlewareWith(cfg MiddlewareConfig, next http.Handler, logger *slog.Lo
 			next.ServeHTTP(w, r)
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/api/v1/otel/") {
-			next.ServeHTTP(w, r)
-			return
-		}
 		// OpenAPI spec and docs pages: GET is unauthenticated (the spec is public in
 		// the git repo and the docs page must load before login). Non-GET methods
 		// fall through to the normal 401.
