@@ -16,7 +16,7 @@ import { Tabs, tabPanelProps } from "../../components/Tabs";
 import { age } from "../../components/activityTimeline.util";
 import type { AgentTask, AgentTaskRun } from "../../types/agentTask";
 import { isLiveRun, refusalText, runStateText, taskHref, tasksHref, waitsForApproval } from "./agentTaskText";
-import { RUN_REFRESH_MS, taskRunKeys } from "./agentTaskRuns";
+import { RUN_REFRESH_MS, START_WAIT_MS, TASK_REFRESH_MS, taskRunKeys } from "./agentTaskRuns";
 import { TaskSpecFacts } from "./TaskSpecFacts";
 import { TenantTaskApprovals } from "./TenantTaskApprovals";
 import { TenantTaskRun } from "./TenantTaskRun";
@@ -28,11 +28,6 @@ const TABS = [
   { id: "approvals", label: "Approvals" },
   { id: "settings", label: "Settings" },
 ];
-
-/** TASK_REFRESH_MS is the interval of the task read, and of the run list when no run is live. */
-const TASK_REFRESH_MS = 30_000;
-/** START_WAIT_MS bounds the wait for the run of a start. A start can give no run, for example when the task changes first. */
-export const START_WAIT_MS = 60_000;
 
 /** TenantTaskPage renders one agent task, or one run of it. */
 export default function TenantTaskPage() {

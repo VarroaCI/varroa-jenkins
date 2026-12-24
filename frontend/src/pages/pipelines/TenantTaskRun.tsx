@@ -5,8 +5,8 @@
 // state, the inputs, and the transcript come from the session routes.
 import { Fragment, useState } from "react";
 import { Link } from "react-router-dom";
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { cancelAgentTaskRun, getAssistantSession } from "../../api/client";
+import { keepPreviousData, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { cancelAgentTaskRun, getAgentTaskRun, getAssistantSession, listPullRequestRuns } from "../../api/client";
 import { ApiError } from "../../hooks/useApi";
 import { canAccessTenantPipeline, usePermissions } from "../../hooks/usePermissions";
 import { Button } from "../../components/Button";
@@ -16,10 +16,11 @@ import { labelFor, stateLine } from "../../components/assistant/labels";
 import { TranscriptStream } from "../../components/assistant/TranscriptStream";
 import { TranscriptView } from "../../components/assistant/TranscriptView";
 import { emptyModel, type TranscriptModel } from "../../components/assistant/transcript";
-import type { AgentTask, AgentTaskRun } from "../../types/agentTask";
+import type { AgentTask, AgentTaskRun, AgentTaskRunDetail, AgentTaskRunList } from "../../types/agentTask";
 import type { AssistantSession } from "../../types/assistant";
 import { isLiveRun, refusalText, runStateText, taskHref } from "./agentTaskText";
-import { RUN_REFRESH_MS, findRun, taskRunKeys } from "./agentTaskRuns";
+import { RUN_REFRESH_MS, findRun, pullRequestPollMs, taskRunKeys, type StartedRequest } from "./agentTaskRuns";
+import { PullRequestRunsCard } from "./PullRequestRunsCard";
 import { safeWebUrl } from "./runMeta";
 import styles from "./TenantTaskPage.module.css";
 
@@ -29,6 +30,8 @@ export function TenantTaskRun({ task, runId }: { task: AgentTask; runId: string 
   const canWrite = canAccessTenantPipeline(usePermissions().data, task.tenant, "write");
   const [model, setModel] = useState<TranscriptModel>(emptyModel());
   const [refusal, setRefusal] = useState<string | null>(null);
+  // The last start of this page. The pull request reads poll faster until its row shows.
+  const [started, setStarted] = useState<StartedRequest | null>(null);
   const detail = useQuery({
     queryKey: ["assistant-session", runId],
     queryFn: () => getAssistantSession(runId),
@@ -44,6 +47,35 @@ export function TenantTaskRun({ task, runId }: { task: AgentTask; runId: string 
     queryFn: () => findRun(task, runId),
     enabled: ours,
     placeholderData: keepPreviousData,
+  });
+  // The detail names the pull request of the run. It answers for any run, so no walk of the run list
+  // is needed. Only a run with a pull request reads the rows of that pull request.
+  // Each refetch interval reads the other query from the cache. A query option cannot name the
+  // other query, because react-query reads the interval while the query is still disabled.
+  const runDetail: UseQueryResult<AgentTaskRunDetail> = useQuery({
+    queryKey: taskRunKeys.detail(task, runId),
+    queryFn: () => getAgentTaskRun(task.tenant, task.name, runId, task.namespace),
+    enabled: ours,
+    placeholderData: keepPreviousData,
+    refetchInterval: (q) => pullRequestPollMs(
+      queryClient.getQueryData<AgentTaskRunList>(taskRunKeys.pullRequest(task, q.state.data?.pullRequest?.number ?? 0)),
+      q.state.data?.pullRequest?.activeRun,
+      started,
+      Date.now(),
+    ),
+  });
+  const pullNumber = runDetail.data?.pullRequest?.number;
+  const pullRequests: UseQueryResult<AgentTaskRunList> = useQuery({
+    queryKey: taskRunKeys.pullRequest(task, pullNumber ?? 0),
+    queryFn: () => listPullRequestRuns(task.tenant, task.name, task.namespace, pullNumber ?? 0),
+    enabled: pullNumber !== undefined,
+    placeholderData: keepPreviousData,
+    refetchInterval: (q) => pullRequestPollMs(
+      q.state.data,
+      queryClient.getQueryData<AgentTaskRunDetail>(taskRunKeys.detail(task, runId))?.pullRequest?.activeRun,
+      started,
+      Date.now(),
+    ),
   });
 
   if (detail.isPending) return <p>Loading the run…</p>;
@@ -121,6 +153,18 @@ export function TenantTaskRun({ task, runId }: { task: AgentTask; runId: string 
           <p className={styles.meta}>This run is older than the runs that the page reads. Its exit code and usage do not show.</p>
         )}
       </Card>
+      {runDetail.data?.pullRequest && (
+        <PullRequestRunsCard
+          task={task}
+          runId={runId}
+          state={runDetail.data.pullRequest}
+          runs={pullRequests}
+          onStarted={(requestId) => {
+            setStarted({ requestId, at: Date.now() });
+            refresh();
+          }}
+        />
+      )}
       {inputs.length > 0 && (
         <Card title="Inputs">
           <div className={styles.inputs} role="region" aria-label="Inputs" tabIndex={0}>

@@ -185,6 +185,18 @@ The program in the sandbox wrote the transcript, the result file, and the text o
 
 `cancel_agent_task_run` stops a run. When the run waits for an approval, the cancel denies the pull request.
 
+## Change the pull request of a run
+
+A run can change a pull request that an earlier run of the same task opened.
+
+1. For a change, call `run_agent_task` with `pullRequest` set to the number of the pull request. Put the request in `inputs.prompt`.
+2. For an update from the target branch, call `run_agent_task` with `pullRequest` and `update` set to true. A clean merge needs no model and no approval. A conflict starts the agent of the task, and its commits need an approval.
+3. Never start a second task run to correct a pull request that a run opened.
+4. Wait for the run as the table above says. Read the rows of the pull request with `list_agent_task_runs`.
+
+- `waiting_approval` means that a person must approve the commits. Give the person the `url` of the approval.
+- A 409 with a run id means that this run must end first. Wait for it, then try again.
+
 ## Find the cause of a skipped or failed run
 
 Read `errorMessage` and the end of `transcript` with `get_agent_task_run` first. Then use the tables.

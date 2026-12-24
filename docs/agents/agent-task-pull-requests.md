@@ -36,6 +36,11 @@ A person can ask a task for changes of a pull request that the task opened. The 
 starts at the head of the pull request. Its commits go to the same branch after an
 approval.
 
+In the dashboard, open the run of the pull request. The card **Pull request #N** lists
+its runs. Select **Ask for changes**, type the request, and select **Ask**. The buttons
+are off when the task is disabled or not accepted, when it opens no pull request, or when
+a run works on the pull request. A text under the buttons names the reason.
+
 There are two ways to ask.
 
 - A comment on the pull request. The first line is `/varroa <task>`. The text below
@@ -107,6 +112,9 @@ transcript. A person asks again to retry.
 ## Update from the target branch
 
 A person can merge the present target branch into a pull request that the task opened.
+In the dashboard, select **Update from `<base>`** on the card of the pull request. Confirm
+the merge. A clean update needs no approval.
+
 Three doors start an update.
 
 - A comment on the pull request. The first line is `/varroa <task> update`.
@@ -159,6 +167,11 @@ Accepted limits:
   or `cancelled`.
 - A repository above the size limits gets no update.
 - `limits.timeout` does not end an update. The 10 minute limit above does.
+- A conflict that Varroa finds only at the end of the 10 minutes starts no sandbox. The run
+  ends as `failed` with `start_failed`. Ask again.
+- Varroa reads the head of the pull request at the start of the run. When a person moves the
+  branch back in the seconds after it, an update can end as `completed` with no commit. Ask
+  again.
 
 ## The rules for a bundle
 
@@ -219,7 +232,9 @@ Varroa refuses with a final code ends as `failed` and does not wait.
 
 A cancel stops each push that did not start. A push in progress goes on, and its
 pull request can open. The policy `Replace` cancels a run in the same way. The same is
-true for an update: a cancel during its push waits for the answer of the forge.
+true for an update: a cancel during its push waits for the answer of the forge. With
+`Replace`, the older run ends as `cancelled` at once. Its commits, or the merge commit of
+its update, can still arrive on the branch.
 
 ### Approve in the dashboard
 

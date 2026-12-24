@@ -16,7 +16,7 @@ import {
   createControllerListItem,
   createControllerDetail,
 } from "./factories";
-import type { AgentTask, AgentTaskRun } from "../types/agentTask";
+import type { AgentTask, AgentTaskPullRequestState, AgentTaskRun } from "../types/agentTask";
 import type { AssistantApproval } from "../types/assistant";
 import { createTaskSession } from "./agentTaskFactories";
 
@@ -47,7 +47,7 @@ export function createHandlers(overrides?: {
   fleetPluginsDrilldown?: Record<string, unknown>;
   fleetPluginsStatus?: number;
   /** agentTasks turns the feature on. Absent, GET /features answers off and no task route answers. */
-  agentTasks?: { tasks: AgentTask[]; runs?: AgentTaskRun[]; approvals?: AssistantApproval[] };
+  agentTasks?: { tasks: AgentTask[]; runs?: AgentTaskRun[]; approvals?: AssistantApproval[]; pullRequests?: AgentTaskPullRequestState[] };
 }) {
   const ctrls = overrides?.controllers ?? [createControllerListItem()];
   const bundles = overrides?.composedBundles ?? [createComposedBundle()];
@@ -425,8 +425,14 @@ export function drilldownWithBootstrapApproximate(): Record<string, unknown> {
 }
 
 /** agentTaskHandlers covers the agent task routes, and the session routes that a run page reads. */
-export function agentTaskHandlers(data: { tasks: AgentTask[]; runs?: AgentTaskRun[]; approvals?: AssistantApproval[] }) {
-  const { tasks, runs = [], approvals = [] } = data;
+export function agentTaskHandlers(data: {
+  tasks: AgentTask[];
+  runs?: AgentTaskRun[];
+  approvals?: AssistantApproval[];
+  /** The state of each pull request. The run route attaches the one that the run names. */
+  pullRequests?: AgentTaskPullRequestState[];
+}) {
+  const { tasks, runs = [], approvals = [], pullRequests = [] } = data;
   return [
     http.get(`${BASE}/agents/tasks`, () => HttpResponse.json({ items: tasks })),
     http.put(`${BASE}/agents/tasks/:namespace/:name/unattended`, async ({ params, request }) => {
@@ -444,7 +450,17 @@ export function agentTaskHandlers(data: { tasks: AgentTask[]; runs?: AgentTaskRu
       const found = tasks.find((t) => t.name === params.task && (namespace ? t.namespace === namespace : t.acceptance.accepted));
       return found ? HttpResponse.json(found) : HttpResponse.json({ error: "not found" }, { status: 404 });
     }),
-    http.get(`${BASE}/pipelines/:tenant/tasks/:task/runs`, () => HttpResponse.json({ items: runs, nextCursor: "" })),
+    http.get(`${BASE}/pipelines/:tenant/tasks/:task/runs`, ({ request }) => {
+      const pr = new URL(request.url).searchParams.get("pullRequest");
+      const items = pr ? runs.filter((r) => String(r.pullRequestNumber) === pr) : runs;
+      return HttpResponse.json({ items, nextCursor: "" });
+    }),
+    http.get(`${BASE}/pipelines/:tenant/tasks/:task/runs/:run`, ({ params }) => {
+      const run = runs.find((r) => r.id === params.run);
+      if (!run) return HttpResponse.json({ error: "not found" }, { status: 404 });
+      const pullRequest = pullRequests.find((p) => p.number === run.pullRequestNumber);
+      return HttpResponse.json({ ...run, ...(pullRequest ? { pullRequest } : {}) });
+    }),
     http.post(`${BASE}/pipelines/:tenant/tasks/:task/run`, () => HttpResponse.json({ requestId: "request-1" }, { status: 202 })),
     http.post(`${BASE}/pipelines/:tenant/tasks/:task/runs/:run/cancel`, () => new HttpResponse(null, { status: 202 })),
     http.get(`${BASE}/assistant/sessions/:id`, ({ params }) => {

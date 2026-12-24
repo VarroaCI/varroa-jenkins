@@ -6,11 +6,12 @@ import { setupServer } from "msw/node";
 import { renderWithProviders } from "../../test/render-utils";
 import { createHandlers } from "../../test/handlers";
 import { installMockEventSource, MockEventSource } from "../../test/mockEventSource";
-import { createAgentTask, createAgentTaskRun, createTaskApproval, createTaskSession, TASK_RUN_ID } from "../../test/agentTaskFactories";
-import type { AgentTask, AgentTaskRun } from "../../types/agentTask";
+import { createAgentTask, createAgentTaskRun, createPullRequestState, createTaskApproval, createTaskSession, TASK_RUN_ID } from "../../test/agentTaskFactories";
+import type { AgentTask, AgentTaskPullRequestState, AgentTaskRun } from "../../types/agentTask";
 import type { AssistantApproval } from "../../types/assistant";
 import type { Permissions } from "../../types/auth";
-import TenantTaskPage, { START_WAIT_MS } from "./TenantTaskPage";
+import TenantTaskPage from "./TenantTaskPage";
+import { RUN_REFRESH_MS, START_WAIT_MS } from "./agentTaskRuns";
 
 const server = setupServer();
 installMockEventSource();
@@ -39,6 +40,7 @@ function renderTask(options: {
   task?: Partial<AgentTask>;
   runs?: AgentTaskRun[];
   approvals?: AssistantApproval[];
+  pullRequests?: AgentTaskPullRequestState[];
   permissions?: Permissions;
   query?: string;
   /** handlers answer before the default ones, from the first request on. */
@@ -46,7 +48,7 @@ function renderTask(options: {
 } = {}) {
   const permissions = options.permissions ?? WRITER;
   server.use(...createHandlers({
-    agentTasks: { tasks: [createAgentTask(options.task)], runs: options.runs, approvals: options.approvals },
+    agentTasks: { tasks: [createAgentTask(options.task)], runs: options.runs, approvals: options.approvals, pullRequests: options.pullRequests },
     permissions: permissions as never,
   }));
   server.use(
@@ -375,7 +377,24 @@ describe("the page of one run", () => {
       handlers: [http.get(`${BASE}/runs`, () => HttpResponse.json({ items: [], nextCursor: "more" }))],
     });
     expect(await screen.findByText(/This run is older than the runs that the page reads/)).toBeInTheDocument();
-    expect(calls.filter((c) => c.startsWith(`GET ${BASE}/runs`))).toHaveLength(5);
+    // Only the list walk counts. The read of one run is a separate route.
+    expect(calls.filter((c) => c.startsWith(`GET ${BASE}/runs?`))).toHaveLength(5);
+  });
+
+  it("shows the card of the pull request of a run that the run list does not reach", async () => {
+    renderTask({
+      query,
+      runs: [createAgentTaskRun({ pullRequestNumber: 58 })],
+      handlers: [
+        http.get(`${BASE}/runs`, () => HttpResponse.json({ items: [], nextCursor: "more" })),
+        http.get(`${BASE}/runs/${TASK_RUN_ID}`, () => HttpResponse.json({
+          ...createAgentTaskRun({ pullRequestNumber: 58 }),
+          pullRequest: createPullRequestState(),
+        })),
+      ],
+    });
+    expect(await screen.findByRole("link", { name: "#58" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ask for changes" })).toBeEnabled();
   });
 
   it("says that the facts of the run list could not be read", async () => {
@@ -387,6 +406,43 @@ describe("the page of one run", () => {
     expect((await screen.findByRole("alert")).textContent).toBe("The exit code, the usage, and the pull request could not be read.");
     expect(screen.getByText("Trigger")).toBeInTheDocument();
     expect(screen.queryByText("Exit code")).toBeNull();
+  });
+
+  it("shows no pull request card for a run without a pull request", async () => {
+    renderTask({ query, runs: [createAgentTaskRun({ id: TASK_RUN_ID })] });
+    expect(await screen.findByText("Transcript")).toBeInTheDocument();
+    expect(screen.queryByText(/Pull request #/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Ask for changes" })).toBeNull();
+  });
+
+  it("shows the card of the pull request and polls it until the active run ends, then the buttons are active", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const runs = [createAgentTaskRun({ id: TASK_RUN_ID, pullRequestNumber: 58, state: "completed" })];
+    const pullRequests = [createPullRequestState({ activeRun: "0192f0a1-7c2e-7000-8000-000000000001" })];
+    renderTask({ query, runs, pullRequests });
+    expect(await screen.findByText("The run 0192f0a1 works on this pull request.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ask for changes" })).toBeDisabled();
+    // The run that works on the pull request ends, and a newer run is in the rows.
+    pullRequests[0] = createPullRequestState();
+    runs.unshift(createAgentTaskRun({ id: "run-2", pullRequestNumber: 58, followUp: { cause: "request" }, startedAt: "2026-12-21T10:00:00Z" }));
+    act(() => { vi.advanceTimersByTime(RUN_REFRESH_MS); });
+    expect(await screen.findByText("A person asked for changes")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ask for changes" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Update from main" })).toBeEnabled();
+  });
+
+  it("shows a run of a request that the card starts, with no reload of the page", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const runs = [createAgentTaskRun({ id: TASK_RUN_ID, pullRequestNumber: 58, state: "completed" })];
+    renderTask({ query, runs, pullRequests: [createPullRequestState()] });
+    fireEvent.click(await screen.findByRole("button", { name: "Ask for changes" }));
+    server.use(http.post(`${BASE}/run`, () => {
+      runs.unshift(createAgentTaskRun({ id: "run-3", requestId: "request-1", pullRequestNumber: 58, followUp: { cause: "request" }, startedAt: "2026-12-22T10:00:00Z" }));
+      return HttpResponse.json({ requestId: "request-1" }, { status: 202 });
+    }));
+    fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+    expect(await screen.findByText("A person asked for changes")).toBeInTheDocument();
+    expect(calls.filter((c) => c.startsWith("GET /api/v1/pipelines/tenant-a/tasks/dependency-update/runs/" + TASK_RUN_ID))).not.toHaveLength(0);
   });
 
   it("cancels a run that waits for approval", async () => {

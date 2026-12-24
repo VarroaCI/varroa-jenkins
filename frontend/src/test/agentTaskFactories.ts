@@ -1,5 +1,5 @@
 // Test factories for the agent task shapes.
-import type { AgentTask, AgentTaskRun } from "../types/agentTask";
+import type { AgentTask, AgentTaskPullRequestState, AgentTaskRun } from "../types/agentTask";
 import type { AssistantApproval, AssistantSession } from "../types/assistant";
 import { createAssistantApproval, createAssistantSession } from "./assistantFactories";
 
@@ -45,6 +45,19 @@ export function createAgentTaskRun(overrides: Partial<AgentTaskRun> = {}): Agent
     startedAt: "2026-12-20T10:00:00Z",
     reportedAt: "2026-12-20T10:05:00Z",
     endedAt: "2026-12-20T10:05:00Z",
+    ...overrides,
+  };
+}
+
+/** TASK_PR_NUMBER is the number of the pull request that the factories of a follow-up name. */
+export const TASK_PR_NUMBER = 58;
+
+export function createPullRequestState(overrides: Partial<AgentTaskPullRequestState> = {}): AgentTaskPullRequestState {
+  return {
+    number: TASK_PR_NUMBER,
+    url: "https://git.example/acme/api/pulls/58",
+    branch: "varroa/dependency-update/4d2a6c8e0f17",
+    base: "main",
     ...overrides,
   };
 }

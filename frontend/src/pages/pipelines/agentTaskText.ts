@@ -1,6 +1,6 @@
 // Links and copy that the agent task surfaces share: the task list, the task
 // page, the Tenant home card, and the Tasks tab of /agents.
-import type { AgentTask, AgentTaskGrantReason, AgentTaskRun, AgentTaskTrigger } from "../../types/agentTask";
+import type { AgentTask, AgentTaskGrantReason, AgentTaskPullRequestState, AgentTaskRun, AgentTaskTrigger } from "../../types/agentTask";
 import { ApiError } from "../../hooks/useApi";
 import { WAITING_WORKER_LABEL } from "../../components/assistant/activity";
 import { labelFor } from "../../components/assistant/labels";
@@ -68,6 +68,28 @@ export function waitsForApproval(task: AgentTask): boolean {
 /** needsPerson answers true for a task that shows first: it is not accepted, or its newest run waits for approval. */
 export function needsPerson(task: AgentTask): boolean {
   return !task.acceptance.accepted || waitsForApproval(task);
+}
+
+/** CAUSE_LABELS is the copy of the cause of a run that changes an open pull request. */
+export const CAUSE_LABELS: Record<string, string> = {
+  request: "A person asked for changes",
+  update: "Update from the target branch",
+  conflict: "Conflict with the target branch",
+};
+
+/** causeText names the cause of a run on a pull request. A run with no follow-up opened the pull request. An unknown cause shows as it is. */
+export function causeText(followUp?: { cause: string }): string {
+  if (!followUp) return "Opened the pull request";
+  return CAUSE_LABELS[followUp.cause] ?? followUp.cause;
+}
+
+/** followUpBlockReason names why a button that starts a follow-up is disabled, or answers null when it is enabled. */
+export function followUpBlockReason(task: AgentTask, state: AgentTaskPullRequestState): string | null {
+  if (!task.acceptance.accepted) return "The task is not accepted.";
+  if (task.spec.enabled === false) return "The task is disabled.";
+  if (!task.spec.outputs.pullRequest) return "The task opens no pull request.";
+  if (state.activeRun) return `The run ${state.activeRun.slice(0, 8)} works on this pull request.`;
+  return null;
 }
 
 /** refusalText answers the rule that the server named, or the fallback. */
