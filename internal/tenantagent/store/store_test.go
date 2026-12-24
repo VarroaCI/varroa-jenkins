@@ -98,8 +98,11 @@ func TestLookups_EmptyAnswers(t *testing.T) {
 	pool := freshPool(t)
 	ctx := context.Background()
 	s := New(pool, nil)
-	if id, err := s.RunID(ctx, "t", "build", 7); err != nil || id != "" {
-		t.Fatalf("RunID on an empty table = %q, %v", id, err)
+	if run, err := s.RunOfBuild(ctx, "core", "t", "build", 7); err != nil || run != (Run{}) {
+		t.Fatalf("RunOfBuild on an empty table = %+v, %v", run, err)
+	}
+	if branch, err := s.JobBranch(ctx, "core", "t", "build"); err != nil || branch != "" {
+		t.Fatalf("JobBranch on an empty table = %q, %v", branch, err)
 	}
 	if _, ok, err := s.LivePlacement(ctx, "t"); err != nil || ok {
 		t.Fatalf("LivePlacement on an empty table ok=%v err=%v", ok, err)
@@ -143,5 +146,104 @@ func TestLastSession_ReadsOnlyTheSessionsOfTheObject(t *testing.T) {
 	}
 	if _, ok, err := s.LastSession(ctx, principal, "uid-none"); err != nil || ok {
 		t.Fatalf("LastSession uid-none ok=%v err=%v; want no session", ok, err)
+	}
+}
+
+// insertRun stores one run row for the lookup tests. source is the source branch
+// of the change request in the start event, and "" leaves it out.
+func insertRun(t *testing.T, pool *pgxpool.Pool, cluster, tenant, job string, build int64, branch, source string, at time.Time) string {
+	t.Helper()
+	id := uuid.Must(uuid.NewV7()).String()
+	payload := "{}"
+	if source != "" {
+		payload = `{"run.started":{"payload":{"change_request":{"source_branch":"` + source + `"}}}}`
+	}
+	_, err := pool.Exec(context.Background(), `
+		INSERT INTO varroa.runs (run_id, created_at, intent_key, cluster, namespace, cell, tenant,
+		  job_path, build_number, status, result, branch, payload)
+		VALUES ($1::uuid, $2, 'manual:' || $1, $3, 'ns-a', 'cell-a', $4, $5, $6, 'COMPLETED', 'FAILURE', $7, $8::jsonb)`,
+		id, at, cluster, tenant, job, build, branch, payload)
+	if err != nil {
+		t.Fatalf("insert run: %v", err)
+	}
+	return id
+}
+
+func TestRunOfBuildReadsItsCluster(t *testing.T) {
+	pool := freshPool(t)
+	ctx := context.Background()
+	at := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	core := insertRun(t, pool, "core", "edge", "edge/build", 7, "", "", at)
+	member := insertRun(t, pool, "member-b", "edge", "edge/build", 7, "", "", at)
+	s := New(pool, nil)
+	if run, err := s.RunOfBuild(ctx, "core", "edge", "edge/build", 7); err != nil || run.ID != core {
+		t.Fatalf("core run = %+v, %v; want %s", run, err, core)
+	}
+	if run, err := s.RunOfBuild(ctx, "member-b", "edge", "edge/build", 7); err != nil || run.ID != member {
+		t.Fatalf("member-b run = %+v, %v; want %s", run, err, member)
+	}
+}
+
+func TestJobBranch(t *testing.T) {
+	base := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	const job = "edge/build"
+	// row is one run of the job. age is the number of hours before base.
+	type row struct {
+		build          int64
+		branch, source string
+		age            int
+	}
+	// silent returns n runs that hold no branch, the newest one hour before base.
+	silent := func(n int) []row {
+		out := make([]row, 0, n)
+		for i := range n {
+			out = append(out, row{build: int64(100 + i), age: i + 1})
+		}
+		return out
+	}
+	cases := []struct {
+		name string
+		runs []row
+		want string
+	}{
+		{name: "branch of the newest run", runs: []row{{build: 1, branch: "varroa/a/4d2a6c8e0f17"}}, want: "varroa/a/4d2a6c8e0f17"},
+		{name: "source branch before the branch", runs: []row{{build: 1, branch: "PR-58", source: "varroa/a/4d2a6c8e0f17"}}, want: "varroa/a/4d2a6c8e0f17"},
+		{name: "newest run without a value, older run with one", runs: []row{
+			{build: 2, age: 0}, {build: 1, branch: "varroa/a/4d2a6c8e0f17", age: 1},
+		}, want: "varroa/a/4d2a6c8e0f17"},
+		{name: "run 21 is not read", runs: append(silent(20), row{build: 1, branch: "varroa/a/4d2a6c8e0f17", age: 30}), want: ""},
+		{name: "no run and no value", runs: nil, want: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := freshPool(t)
+			ctx := context.Background()
+			for _, r := range tc.runs {
+				insertRun(t, pool, "core", "edge", job, r.build, r.branch, r.source, base.Add(-time.Duration(r.age)*time.Hour))
+			}
+			got, err := New(pool, nil).JobBranch(ctx, "core", "edge", job)
+			if err != nil || got != tc.want {
+				t.Fatalf("JobBranch = %q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestJobBranchReadsTheInventoryOfItsParent(t *testing.T) {
+	pool := freshPool(t)
+	ctx := context.Background()
+	const heads = `[{"job_path":"edge/org/PR-58","name":"PR-58","change_request":{"source_branch":"varroa/a/4d2a6c8e0f17"}}]`
+	_, err := pool.Exec(ctx, `
+		INSERT INTO varroa.job_branch_projects (cluster, namespace, cell, tenant, job_path, observed_at, heads)
+		VALUES ('core', 'ns-a', 'cell-a', 'edge', 'edge/org', now(), $1::jsonb)`, heads)
+	if err != nil {
+		t.Fatalf("insert inventory: %v", err)
+	}
+	s := New(pool, nil)
+	if got, err := s.JobBranch(ctx, "core", "edge", "edge/org/PR-58"); err != nil || got != "varroa/a/4d2a6c8e0f17" {
+		t.Fatalf("JobBranch on core = %q, %v; want the source branch", got, err)
+	}
+	if got, err := s.JobBranch(ctx, "member-b", "edge", "edge/org/PR-58"); err != nil || got != "" {
+		t.Fatalf("JobBranch on member-b = %q, %v; want no branch", got, err)
 	}
 }

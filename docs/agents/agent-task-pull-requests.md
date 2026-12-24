@@ -22,6 +22,10 @@ that a run for a fork opens no pull request.
 | Base | `outputs.pullRequest.base`, or the default branch of the repository |
 | Title and body | `title` and `body` of the [result file](agent-task-images.md#what-varroa-reads). The default title names the task and the run. |
 
+A branch whose name starts with `varroa/` is a branch of a task. A person who makes
+such a branch gets the same rule: a failed build of it starts no task that opens a
+pull request. See [from a platform event](agent-tasks.md#from-a-platform-event).
+
 The operator creates the branch and never moves or deletes one. It pushes no tag.
 The credential is the Tenant credential for the forge host. It must be able to push.
 

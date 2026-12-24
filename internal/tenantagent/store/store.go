@@ -4,6 +4,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -28,22 +29,68 @@ func New(pool *pgxpool.Pool, now func() time.Time) *Store {
 	return &Store{pool: pool, now: now}
 }
 
-// RunID returns the run that holds one build number of a job. It returns ""
-// when no record matches.
-func (s *Store) RunID(ctx context.Context, tenant, jobPath string, build int64) (string, error) {
-	var id string
+// Run is one build in the record store. Branch and SourceBranch are the branch of
+// the job and the source branch of its change request. Each can be empty.
+type Run struct{ ID, Branch, SourceBranch string }
+
+// RunOfBuild returns the run that holds one build number of a job on one cluster.
+// It returns a zero Run when no record matches.
+func (s *Store) RunOfBuild(ctx context.Context, cluster, tenant, jobPath string, build int64) (Run, error) {
+	var r Run
 	err := s.pool.QueryRow(ctx, `
-		SELECT run_id::text FROM varroa.runs
-		WHERE tenant = $1 AND job_path = $2 AND build_number = $3
-		LIMIT 1`, tenant, jobPath, build).Scan(&id)
+		SELECT run_id::text, COALESCE(branch, ''),
+		       COALESCE(payload #>> '{run.started,payload,change_request,source_branch}', '')
+		FROM varroa.runs
+		WHERE cluster = $1 AND tenant = $2 AND job_path = $3 AND build_number = $4
+		ORDER BY created_at DESC
+		LIMIT 1`, cluster, tenant, jobPath, build).Scan(&r.ID, &r.Branch, &r.SourceBranch)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
+		return Run{}, nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("read run id: %w", err)
+		return Run{}, fmt.Errorf("read the run of a build: %w", err)
 	}
-	return id, nil
+	return r, nil
 }
+
+// JobBranch returns the source branch of a job: from its newest run that holds one,
+// else from the branch inventory of its parent. It returns "" for a job with no
+// branch.
+func (s *Store) JobBranch(ctx context.Context, cluster, tenant, jobPath string) (string, error) {
+	for _, query := range []string{jobBranchOfRuns, jobBranchOfInventory} {
+		var branch, source string
+		err := s.pool.QueryRow(ctx, query, cluster, tenant, jobPath).Scan(&branch, &source)
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && branch == "" && source == "") {
+			continue
+		}
+		if err != nil {
+			return "", fmt.Errorf("read the branch of a job: %w", err)
+		}
+		return cmp.Or(source, branch), nil
+	}
+	return "", nil
+}
+
+const (
+	jobBranchOfRuns = `
+		SELECT branch, source FROM (
+		  SELECT created_at, COALESCE(branch, '') AS branch,
+		         COALESCE(payload #>> '{run.started,payload,change_request,source_branch}', '') AS source
+		  FROM varroa.runs
+		  WHERE cluster = $1 AND tenant = $2 AND job_path = $3
+		  ORDER BY created_at DESC
+		  LIMIT 20
+		) r
+		WHERE branch <> '' OR source <> ''
+		ORDER BY created_at DESC
+		LIMIT 1`
+	jobBranchOfInventory = `
+		SELECT COALESCE(h->>'name', ''), COALESCE(h->'change_request'->>'source_branch', '')
+		FROM varroa.job_branch_projects p, jsonb_array_elements(p.heads) h
+		WHERE p.cluster = $1 AND p.tenant = $2 AND h->>'job_path' = $3
+		  AND p.job_path = left($3, length($3) - strpos(reverse($3), '/'))
+		LIMIT 1`
+)
 
 // RunTenant returns the tenant of one run. It returns "" when no run matches.
 func (s *Store) RunTenant(ctx context.Context, runID string) (string, error) {

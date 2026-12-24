@@ -3,6 +3,7 @@ package triggers
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/startreq"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/starts"
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
+	tenantstore "github.com/varroaci/varroa-jenkins/internal/tenantagent/store"
 )
 
 type fakeTaskCache struct {
@@ -58,19 +60,159 @@ func taskInput(tasks ...v1alpha1.AgentTask) taskaccept.Input {
 	}
 }
 
+// fakeRuns answers the run of build 7 and the branch of a job. It records the
+// cluster of each read and the number of the branch reads.
+type fakeRuns struct {
+	run       tenantstore.Run
+	branch    string
+	runErr    error
+	branchErr error
+	cluster   string
+	branches  int
+}
+
+func (f *fakeRuns) RunOfBuild(_ context.Context, cluster, tenant, job string, build int64) (tenantstore.Run, error) {
+	f.cluster = cluster
+	if f.runErr != nil {
+		return tenantstore.Run{}, f.runErr
+	}
+	if tenant != "obj" || build != 7 {
+		return tenantstore.Run{}, errors.New("unexpected run lookup")
+	}
+	r := f.run
+	if r.ID == "" {
+		r.ID = "run-7"
+	}
+	return r, nil
+}
+
+func (f *fakeRuns) JobBranch(_ context.Context, cluster, tenant, job string) (string, error) {
+	f.cluster = cluster
+	f.branches++
+	if f.branchErr != nil {
+		return "", f.branchErr
+	}
+	if tenant != "obj" {
+		return "", errors.New("unexpected branch lookup")
+	}
+	return f.branch, nil
+}
+
 func taskHandoff(creator *fakeCreator, tasks *fakeTaskCreator, in taskaccept.Input) (*Handoff, *fakeTaskCache) {
 	cache := &fakeTaskCache{in: in}
 	h := handoffFor(&fakePool{reserve: true}, creator)
-	h.Tasks = &TaskStarter{
-		Cache: cache, Creator: tasks,
-		RunID: func(_ context.Context, tenant, job string, build int64) (string, error) {
-			if tenant != "obj" || job != "obj/build" || build != 7 {
-				return "", errors.New("unexpected run lookup")
-			}
-			return "run-7", nil
-		},
-	}
+	h.Tasks = &TaskStarter{Cache: cache, Creator: tasks, Runs: &fakeRuns{}}
 	return h, cache
+}
+
+// pullRequestTask returns a task whose run opens a pull request.
+func pullRequestTask(name string, triggers ...v1alpha1.AgentTaskTrigger) v1alpha1.AgentTask {
+	task := platformTask(name, triggers...)
+	task.Spec.Outputs.PullRequest = &v1alpha1.AgentTaskPullRequest{}
+	return task
+}
+
+// noteTask returns a task that writes only a note.
+func noteTask(name string, triggers ...v1alpha1.AgentTaskTrigger) v1alpha1.AgentTask {
+	task := platformTask(name, triggers...)
+	task.Spec.Outputs.Notes = true
+	return task
+}
+
+// TestVarroaBranchStartsNoPullRequestTask checks that a failed build of a branch
+// that a task made starts no task with the pull request output. A task with only
+// a note still starts.
+func TestVarroaBranchStartsNoPullRequestTask(t *testing.T) {
+	const own = "varroa/a/4d2a6c8e0f17"
+	cases := []struct {
+		name string
+		e    activity.Event
+		runs fakeRuns
+		want []string
+	}{
+		{name: "run branch", e: rowOf("build.failed", "obj/build", "core"), runs: fakeRuns{run: tenantstore.Run{Branch: own}}, want: []string{"n"}},
+		{name: "source branch of a change request", e: rowOf("build.failed", "obj/PR-58", "core"), runs: fakeRuns{run: tenantstore.Run{SourceBranch: own}}, want: []string{"n"}},
+		{name: "newest run of the job", e: rowOf("build.failed", "obj/build", "core"), runs: fakeRuns{branch: own}, want: []string{"n"}},
+		{name: "branch inventory of the parent", e: rowOf("build.failed", "obj/PR-58", "core"), runs: fakeRuns{branch: own}, want: []string{"n"}},
+		{name: "percent-encoded name", e: rowOf("build.failed", "obj/build", "core"), runs: fakeRuns{run: tenantstore.Run{Branch: "varroa%2Fa%2F4d2a6c8e0f17"}}, want: []string{"n"}},
+		{name: "lower-case percent-encoded name", e: rowOf("build.failed", "obj/build", "core"), runs: fakeRuns{run: tenantstore.Run{Branch: "varroa%2fa%2f4d2a6c8e0f17"}}, want: []string{"n"}},
+		{name: "origin name", e: rowOf("build.failed", "obj/build", "core"), runs: fakeRuns{run: tenantstore.Run{Branch: "origin/" + own}}, want: []string{"n"}},
+		{name: "heads name", e: rowOf("build.failed", "obj/build", "core"), runs: fakeRuns{run: tenantstore.Run{Branch: "refs/heads/" + own}}, want: []string{"n"}},
+		{name: "remote name", e: rowOf("build.failed", "obj/build", "core"), runs: fakeRuns{run: tenantstore.Run{Branch: "refs/remotes/upstream/" + own}}, want: []string{"n"}},
+		{name: "a branch that only contains the prefix", e: rowOf("build.failed", "obj/build", "core"), runs: fakeRuns{run: tenantstore.Run{Branch: "feature/varroa/a"}}, want: []string{"a", "b", "n"}},
+		{name: "interrupted run with no build number", e: rowOf("build.interrupted", "obj/build", "core"), runs: fakeRuns{branch: own}, want: []string{"n"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			creator, tasks, msg := &fakeCreator{outcome: Created}, &fakeTaskCreator{}, &fakeMsg{}
+			in := taskInput(pullRequestTask("a", platformTrigger("run.failed", "run.interrupted")),
+				pullRequestTask("b", platformTrigger("run.failed", "run.interrupted")),
+				noteTask("n", platformTrigger("run.failed", "run.interrupted")))
+			h, _ := taskHandoff(creator, tasks, in)
+			runs := tc.runs
+			h.Tasks.Runs = &runs
+			e := tc.e
+			if e.Type == "build.failed" {
+				e.BuildNumber = 7
+			}
+			h.Handle(context.Background(), msg, mustJSON(t, e))
+			if !msg.acked || msg.naked {
+				t.Fatalf("acked = %v, naked = %v; want the row acked", msg.acked, msg.naked)
+			}
+			got := make([]string, 0, len(tasks.starts))
+			for _, r := range tasks.starts {
+				got = append(got, r.Name)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("started tasks = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestVarroaBranchReadFault checks that a read fault starts no task and answers an
+// error, so the row comes again.
+func TestVarroaBranchReadFault(t *testing.T) {
+	creator, tasks, msg := &fakeCreator{outcome: Created}, &fakeTaskCreator{}, &fakeMsg{}
+	in := taskInput(pullRequestTask("a", platformTrigger("run.failed")), noteTask("n", platformTrigger("run.failed")))
+	h, _ := taskHandoff(creator, tasks, in)
+	h.Tasks.Runs = &fakeRuns{branchErr: errors.New("store down")}
+	h.Handle(context.Background(), msg, mustJSON(t, rowOf("build.failed", "obj/build", "core")))
+	if len(tasks.starts) != 0 || msg.acked || !msg.naked {
+		t.Errorf("task starts = %d, acked = %v, naked = %v; want none, not acked, naked", len(tasks.starts), msg.acked, msg.naked)
+	}
+}
+
+// TestVarroaBranchNoLookupWithoutPullRequestTask checks that no branch read runs
+// when no matching task opens a pull request.
+func TestVarroaBranchNoLookupWithoutPullRequestTask(t *testing.T) {
+	creator, tasks, msg := &fakeCreator{outcome: Created}, &fakeTaskCreator{}, &fakeMsg{}
+	in := taskInput(noteTask("n", platformTrigger("run.failed")))
+	h, _ := taskHandoff(creator, tasks, in)
+	runs := &fakeRuns{branch: "varroa/a/4d2a6c8e0f17"}
+	h.Tasks.Runs = runs
+	h.Handle(context.Background(), msg, mustJSON(t, rowOf("build.failed", "obj/build", "core")))
+	if runs.branches != 0 || len(tasks.starts) != 1 {
+		t.Errorf("branch reads = %d, task starts = %d; want no read and one start", runs.branches, len(tasks.starts))
+	}
+}
+
+// TestTaskEventReadsItsCluster checks that each run read names the cluster of
+// the event, so a member event reads the member's runs.
+func TestTaskEventReadsItsCluster(t *testing.T) {
+	creator, tasks, msg := &fakeCreator{outcome: Created}, &fakeTaskCreator{}, &fakeMsg{}
+	in := taskInput(pullRequestTask("a", platformTrigger("run.failed")))
+	h, _ := taskHandoff(creator, tasks, in)
+	runs := &fakeRuns{branch: "main"}
+	h.Tasks.Runs = runs
+	h.Matcher = testMatcher(testTA("run.failed", "manual"), "member-b")
+	h.Cluster = "member-b"
+	e := rowOf("build.failed", "obj/build", "member-b")
+	e.BuildNumber = 7
+	h.Handle(context.Background(), msg, mustJSON(t, e))
+	if runs.cluster != "member-b" {
+		t.Errorf("run read cluster = %q, want member-b", runs.cluster)
+	}
 }
 
 func TestMatchTasks(t *testing.T) {

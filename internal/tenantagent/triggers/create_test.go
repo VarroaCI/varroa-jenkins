@@ -236,3 +236,37 @@ func TestCreate_KillSwitchWritesSkippedRow(t *testing.T) {
 		t.Fatalf("skipped events = %d, %v; want user and done", len(evs), err)
 	}
 }
+
+// TestMemberEventNamesItsCluster stores one job and one build number on two
+// clusters. The session of a member event names the member and the run there.
+func TestMemberEventNamesItsCluster(t *testing.T) {
+	c := testCreator(t, false)
+	pool, _ := freshDB(t)
+	c.Tenants = tenantstore.New(pool, nil)
+	ctx := context.Background()
+	ids := map[string]string{}
+	for _, cluster := range []string{"core", "member-b"} {
+		id := uuid.Must(uuid.NewV7()).String()
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO varroa.runs (run_id, created_at, intent_key, cluster, namespace, cell, tenant, job_path, build_number, status, result, payload)
+			VALUES ($1::uuid, now(), 'manual:' || $1, $2, 'ns-a', 'cell-a', 'obj', 'obj/build', 7, 'COMPLETED', 'FAILURE', '{}')`,
+			id, cluster); err != nil {
+			t.Fatal(err)
+		}
+		ids[cluster] = id
+	}
+	m := testFor("event-1", nil)
+	m.Event = rowOf("build.failed", "obj/build", "member-b")
+	m.Event.BuildNumber = 7
+	s, out, err := c.Create(ctx, m)
+	if err != nil || out != Created {
+		t.Fatalf("Create = %s, %v", out, err)
+	}
+	page, err := c.Store.ListSessions(ctx, agentstore.SessionQuery{Principal: s.Principal})
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("%d sessions, %v; want one", len(page.Items), err)
+	}
+	if got := page.Items[0]; got.Cluster != "member-b" || got.Context["run"] != ids["member-b"] {
+		t.Errorf("session = cluster %q, run %v; want member-b and %s", got.Cluster, got.Context["run"], ids["member-b"])
+	}
+}
