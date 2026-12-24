@@ -244,3 +244,18 @@ cases:
     field: ""
     new: {metadata: {name: overview}, spec: {pipelines: {profile: lts, agentNamespace: tenant-a}}}
     want: reject
+
+  # ServiceAccounts: a name must not start with varroa-agent-, the prefix of
+  # the agent ServiceAccount of another Tenant.
+  - name: listed ServiceAccount accepted
+    rule: |-
+      !self.startsWith('varroa-agent-')
+    field: spec.pipelines.serviceAccounts[0]
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, serviceAccounts: [deployer]}}}
+    want: accept
+  - name: ServiceAccount with the agent prefix refused
+    rule: |-
+      !self.startsWith('varroa-agent-')
+    field: spec.pipelines.serviceAccounts[0]
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, serviceAccounts: [varroa-agent-search]}}}
+    want: reject

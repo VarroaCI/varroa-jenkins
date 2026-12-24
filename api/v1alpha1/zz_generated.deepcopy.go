@@ -874,6 +874,11 @@ func (in *TenantSpec) DeepCopyInto(out *TenantSpec) {
 // DeepCopyInto for TenantPipelinesSpec.
 func (in *TenantPipelinesSpec) DeepCopyInto(out *TenantPipelinesSpec) {
 	*out = *in
+	if in.ServiceAccounts != nil {
+		in, out := &in.ServiceAccounts, &out.ServiceAccounts
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
 	if in.ComposedBundleRef != nil {
 		in, out := &in.ComposedBundleRef, &out.ComposedBundleRef
 		*out = new(ComposedBundleRef)

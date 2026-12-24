@@ -114,7 +114,7 @@ func (r *Reconciler) assembleCellContent(ctx context.Context, cr *v1alpha1.Contr
 			}
 			data = nil
 		}
-		lifted, bundleWarnings := tenantBundleCloudContent(tenant.Name, agentNamespace, data)
+		lifted, bundleWarnings := tenantBundleCloudContent(tenant.Name, agentNamespace, data, tenant.Spec.Pipelines.ServiceAccounts)
 		warnings = append(warnings, bundleWarnings...)
 
 		// A draining tenant loses only its folder here. That is what
@@ -264,8 +264,8 @@ func (r *Reconciler) readTenantBundleContent(ctx context.Context, tenant *v1alph
 // returns the lift's warnings. It also records a BundleKeysIgnored warning
 // for a non-empty plugins.yaml or rbac.yaml, which a cell never applies.
 // It runs for a draining tenant too.
-func tenantBundleCloudContent(tenant, agentNamespace string, data map[string]string) ([]bundle.TenantCloudTemplate, []v1alpha1.TenantWarning) {
-	lift := liftTenantPodTemplates(tenant, agentNamespace, data["jenkins.yaml"], bundle.ParseVariables(data["variables.yaml"]))
+func tenantBundleCloudContent(tenant, agentNamespace string, data map[string]string, listed []string) ([]bundle.TenantCloudTemplate, []v1alpha1.TenantWarning) {
+	lift := liftTenantPodTemplates(tenant, agentNamespace, data["jenkins.yaml"], bundle.ParseVariables(data["variables.yaml"]), listed)
 	warnings := lift.Warnings
 	for _, key := range []string{"plugins.yaml", "rbac.yaml"} {
 		if strings.TrimSpace(data[key]) != "" {

@@ -59,3 +59,24 @@ func TestTenantDeepCopyKeepsNilStaleNamespaces(t *testing.T) {
 		t.Errorf("the copy holds stale agent namespaces %v, want nil", got)
 	}
 }
+
+// TestTenantDeepCopyIsolatesServiceAccounts mutates a deep copy of a Tenant
+// with a ServiceAccount list and asserts the original stays unchanged.
+func TestTenantDeepCopyIsolatesServiceAccounts(t *testing.T) {
+	orig := Tenant{
+		ObjectMeta: metav1.ObjectMeta{Name: "payments"},
+		Spec: TenantSpec{Pipelines: &TenantPipelinesSpec{
+			ServiceAccounts: []string{"deployer", "reporter"},
+		}},
+	}
+	copied := orig.DeepCopy()
+	copied.Spec.Pipelines.ServiceAccounts[0] = "changed"
+	copied.Spec.Pipelines.ServiceAccounts = append(copied.Spec.Pipelines.ServiceAccounts, "extra")
+
+	if got := orig.Spec.Pipelines.ServiceAccounts; len(got) != 2 || got[0] != "deployer" {
+		t.Errorf("the copy changed the original list: %v", got)
+	}
+	if got := (&Tenant{}).DeepCopy().Spec.Pipelines; got != nil {
+		t.Errorf("the copy of a nil pipelines holds %+v, want nil", got)
+	}
+}

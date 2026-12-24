@@ -94,6 +94,11 @@ pipeline {
 
 To build on a machine outside the cluster, register a runner. Select `<tenant>-runner`, or `<tenant>-<label>` for a label the runner declares.
 
+A bundle template that names `default` now runs as `default`. Remove its `serviceAccount` key to keep
+`varroa-agent-<tenant>`. A template that names an unlisted ServiceAccount is skipped. Add the name to
+`spec.pipelines.serviceAccounts`, or remove the key. See
+[Upgrade from an earlier release](../operations/tenant-pod-templates.md#upgrade-from-an-earlier-release).
+
 Read [Tenant pod templates](../operations/tenant-pod-templates.md#what-the-operator-writes), [External runners](../operations/runners.md#labels-and-the-tenant-fence) and [Isolation controls](../operations/cells.md#isolation-controls).
 
 ## 3. Move credentials into Secrets

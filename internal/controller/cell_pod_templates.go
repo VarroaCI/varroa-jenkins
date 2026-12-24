@@ -2,6 +2,7 @@ package controller
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -39,9 +40,11 @@ type tenantPodTemplateEntry struct {
 // unresolved-variable check see the lifted text, so a leftover reference
 // could read a cell value or fail the cell for every tenant. It records one
 // BundleKeysIgnored warning for jenkins.yaml content it does not use, and
-// one PodTemplateSkipped warning for each template it does not lift. It
-// never returns an error: one tenant's content must not fail the cell.
-func liftTenantPodTemplates(tenant, agentNamespace, jenkinsYAML string, vars bundle.Variables) tenantPodTemplateLift {
+// one PodTemplateSkipped warning for each template it does not lift. A
+// template names a ServiceAccount only from the permitted names of the
+// tenant, so the lift skips a template that names any other one. It never
+// returns an error: one tenant's content must not fail the cell.
+func liftTenantPodTemplates(tenant, agentNamespace, jenkinsYAML string, vars bundle.Variables, listed []string) tenantPodTemplateLift {
 	var lift tenantPodTemplateLift
 	if strings.TrimSpace(jenkinsYAML) == "" {
 		return lift
@@ -77,12 +80,14 @@ func liftTenantPodTemplates(tenant, agentNamespace, jenkinsYAML string, vars bun
 	}
 
 	type kept struct {
-		name string
-		raw  map[string]any
+		name           string
+		serviceAccount string
+		raw            map[string]any
 	}
 	var keptTemplates []kept
 	seen := map[string]bool{}
 	resolver := bundle.VarsReplacer(vars)
+	permitted := permittedServiceAccounts(tenant, listed)
 	for _, e := range entries {
 		if _, ok := e.value.(map[string]any); !ok {
 			skip(e.path, "entry is not a map")
@@ -119,12 +124,33 @@ func liftTenantPodTemplates(tenant, agentNamespace, jenkinsYAML string, vars bun
 				continue
 			}
 		}
+		account := tenantAgentServiceAccountName(tenant)
+		if v, ok := resolved["serviceAccount"]; ok && v != nil {
+			sa, isString := v.(string)
+			switch {
+			case !isString:
+				skip(label, "serviceAccount is not a string")
+				continue
+			case sa != "" && !slices.Contains(permitted, sa):
+				skip(label, fmt.Sprintf("serviceAccount %q is not in spec.pipelines.serviceAccounts", sa))
+				continue
+			case sa != "":
+				account = sa
+			}
+		}
 		if seen[name] {
 			skip(label, "an earlier template has the same name")
 			continue
 		}
+		if podYAMLServiceAccountDiffers(resolved["yaml"], account) {
+			lift.Warnings = append(lift.Warnings, v1alpha1.TenantWarning{
+				Tenant:  tenant,
+				Reason:  v1alpha1.TenantReasonBundleKeysIgnored,
+				Message: label + ": serviceAccount in yaml has no effect",
+			})
+		}
 		seen[name] = true
-		keptTemplates = append(keptTemplates, kept{name: name, raw: resolved})
+		keptTemplates = append(keptTemplates, kept{name: name, serviceAccount: account, raw: resolved})
 	}
 
 	for _, k := range keptTemplates {
@@ -142,12 +168,38 @@ func liftTenantPodTemplates(tenant, agentNamespace, jenkinsYAML string, vars bun
 		lift.Templates = append(lift.Templates, bundle.TenantCloudTemplate{
 			Name:           tenant + "-" + k.name,
 			Namespace:      agentNamespace,
-			ServiceAccount: tenantAgentServiceAccountName(tenant),
+			ServiceAccount: k.serviceAccount,
 			Labels:         rewriteTenantLabel(tenant, tenantLabel),
 			Raw:            raw,
 		})
 	}
 	return lift
+}
+
+// podYAMLServiceAccountDiffers reports whether a template's pod yaml names a
+// ServiceAccount, under either key, that is not want. The lift writes the
+// ServiceAccount of the template, so the name in the yaml has no effect. A
+// value that is not a string, and a text that does not parse, report false.
+func podYAMLServiceAccountDiffers(podYAML any, want string) bool {
+	text, ok := podYAML.(string)
+	if !ok {
+		return false
+	}
+	var pod struct {
+		Spec struct {
+			ServiceAccountName any `yaml:"serviceAccountName"`
+			ServiceAccount     any `yaml:"serviceAccount"`
+		} `yaml:"spec"`
+	}
+	if err := yaml.Unmarshal([]byte(text), &pod); err != nil {
+		return false
+	}
+	for _, v := range []any{pod.Spec.ServiceAccountName, pod.Spec.ServiceAccount} {
+		if name, ok := v.(string); ok && name != "" && name != want {
+			return true
+		}
+	}
+	return false
 }
 
 // collectTenantPodTemplates walks jenkins.clouds in list order and each

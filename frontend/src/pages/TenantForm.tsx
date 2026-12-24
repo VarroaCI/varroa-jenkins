@@ -47,6 +47,8 @@ interface FormData {
   pipelinesProfile: string;
   pipelinesCellPool: string;
   pipelinesAgentNamespace: string;
+  /** The ServiceAccounts of the agent namespace that the pipelines may use. */
+  pipelinesServiceAccounts: string[];
   pipelinesBundleName: string;
   pipelinesBundleNamespace: string;
   pipelinesMembers: string;
@@ -80,6 +82,7 @@ function emptyForm(): FormData {
     pipelinesProfile: "",
     pipelinesCellPool: "",
     pipelinesAgentNamespace: "",
+    pipelinesServiceAccounts: [""],
     pipelinesBundleName: "",
     pipelinesBundleNamespace: "",
     pipelinesMembers: "",
@@ -109,6 +112,10 @@ function formFromTenant(tenant: TenantEntry): FormData {
     pipelinesProfile: tenant.pipelines?.profile || "",
     pipelinesCellPool: tenant.pipelines?.cellPool || "",
     pipelinesAgentNamespace: tenant.pipelines?.agentNamespace || "",
+    pipelinesServiceAccounts:
+      tenant.pipelines?.serviceAccounts && tenant.pipelines.serviceAccounts.length > 0
+        ? tenant.pipelines.serviceAccounts
+        : [""],
     pipelinesBundleName: tenant.pipelines?.composedBundleRef?.name || "",
     pipelinesBundleNamespace: tenant.pipelines?.composedBundleRef?.namespace || "",
     pipelinesMembers: tenant.pipelines?.members !== undefined ? String(tenant.pipelines.members) : "",
@@ -207,7 +214,11 @@ export default function TenantForm() {
     setForm((prev) => ({ ...prev, [key]: value }));
   };
 
-  const updateArrayItem = (field: "members" | "namespaces", index: number, value: string) => {
+  const updateArrayItem = (
+    field: "members" | "namespaces" | "pipelinesServiceAccounts",
+    index: number,
+    value: string,
+  ) => {
     setForm((prev) => {
       const arr = [...prev[field]];
       arr[index] = value;
@@ -215,11 +226,14 @@ export default function TenantForm() {
     });
   };
 
-  const addArrayItem = (field: "members" | "namespaces") => {
+  const addArrayItem = (field: "members" | "namespaces" | "pipelinesServiceAccounts") => {
     setForm((prev) => ({ ...prev, [field]: [...prev[field], ""] }));
   };
 
-  const removeArrayItem = (field: "members" | "namespaces", index: number) => {
+  const removeArrayItem = (
+    field: "members" | "namespaces" | "pipelinesServiceAccounts",
+    index: number,
+  ) => {
     setForm((prev) => {
       const arr = prev[field].filter((_, i) => i !== index);
       return { ...prev, [field]: arr.length === 0 ? [""] : arr };
@@ -399,6 +413,7 @@ export default function TenantForm() {
     const errs = validate();
     setErrors(errs);
     if (errs.length > 0) return;
+    const serviceAccounts = form.pipelinesServiceAccounts.map((n) => n.trim()).filter(Boolean);
 
     setSaving(true);
     try {
@@ -419,6 +434,7 @@ export default function TenantForm() {
               profile: form.pipelinesProfile.trim(),
               cellPool: form.pipelinesCellPool.trim() || undefined,
               agentNamespace: form.pipelinesAgentNamespace.trim(),
+              serviceAccounts: serviceAccounts.length > 0 ? serviceAccounts : undefined,
               composedBundleRef: form.pipelinesBundleName
                 ? { name: form.pipelinesBundleName, namespace: form.pipelinesBundleNamespace }
                 : undefined,
@@ -682,6 +698,37 @@ export default function TenantForm() {
                     </option>
                   ))}
               </select>
+            </div>
+
+            <div className={styles.field}>
+              <label>ServiceAccounts</label>
+              <div className={styles.arrayEditor}>
+                {form.pipelinesServiceAccounts.map((sa, i) => (
+                  <div key={i} className={styles.arrayRow}>
+                    <input
+                      type="text"
+                      aria-label={`ServiceAccount ${i + 1}`}
+                      value={sa}
+                      onChange={(e) => updateArrayItem("pipelinesServiceAccounts", i, e.target.value)}
+                      placeholder="ServiceAccount name"
+                    />
+                    <button
+                      className={styles.removeBtn}
+                      aria-label={`Remove ServiceAccount ${i + 1}`}
+                      onClick={() => removeArrayItem("pipelinesServiceAccounts", i)}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+                <button className={styles.addBtn} onClick={() => addArrayItem("pipelinesServiceAccounts")}>
+                  + Add ServiceAccount
+                </button>
+              </div>
+              <div className={styles.hint}>
+                Each pipeline of this tenant can use each listed ServiceAccount. <code>default</code> needs no
+                entry.
+              </div>
             </div>
 
             <div className={styles.field}>

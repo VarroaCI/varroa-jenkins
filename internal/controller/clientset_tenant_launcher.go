@@ -203,6 +203,12 @@ func (c *ClientsetClient) applyTenantLauncherToken(ctx context.Context, tenant *
 	return nil
 }
 
+// GetServiceAccount reads one ServiceAccount. It answers the API error as it
+// is, so the caller can test for NotFound.
+func (c *ClientsetClient) GetServiceAccount(ctx context.Context, name, namespace string) (*corev1.ServiceAccount, error) {
+	return c.clientset.CoreV1().ServiceAccounts(namespace).Get(ctx, name, metav1.GetOptions{})
+}
+
 // DeleteTenantLauncherObject deletes one object of the cloud identity. An absent
 // object is nil. An object of another owner stays, and the call logs a warning
 // and answers nil. Every other error is returned as it is, so the caller can

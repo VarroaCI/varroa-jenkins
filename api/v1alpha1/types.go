@@ -1649,6 +1649,17 @@ type TenantPipelinesSpec struct {
 	// in. Must be one of spec.namespaces.
 	// +kubebuilder:validation:Required
 	AgentNamespace string `json:"agentNamespace,omitempty"`
+	// ServiceAccounts lists the ServiceAccounts of agentNamespace that the
+	// agent pods of this Tenant can use. Each pipeline of the Tenant can
+	// select each name. "default" and "varroa-agent-<tenant>" need no entry.
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=253
+	// +kubebuilder:validation:items:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	// +kubebuilder:validation:items:XValidation:rule="!self.startsWith('varroa-agent-')",message="a name must not start with varroa-agent-"
+	// +listType=set
+	// +optional
+	ServiceAccounts []string `json:"serviceAccounts,omitempty"`
 	// ComposedBundleRef names the ComposedBundle this tenant's items come
 	// from. Only its items.yaml is used. When set, its namespace must be
 	// non-empty and one of spec.namespaces.

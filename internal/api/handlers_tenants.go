@@ -11,6 +11,7 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
@@ -59,6 +60,7 @@ type tenantPipelinesEntry struct {
 	Profile           string                        `json:"profile"`
 	CellPool          string                        `json:"cellPool,omitempty"`
 	AgentNamespace    string                        `json:"agentNamespace"`
+	ServiceAccounts   []string                      `json:"serviceAccounts,omitempty"`
 	ComposedBundleRef *tenantComposedBundleRefEntry `json:"composedBundleRef,omitempty"`
 
 	RehydrateBuilds   *int32           `json:"rehydrateBuilds,omitempty"`
@@ -185,6 +187,7 @@ func tenantPipelinesEntryFromSpec(p *v1alpha1.TenantPipelinesSpec) *tenantPipeli
 		Profile:           p.Profile,
 		CellPool:          p.CellPool,
 		AgentNamespace:    p.AgentNamespace,
+		ServiceAccounts:   p.ServiceAccounts,
 		RehydrateBuilds:   p.RehydrateBuilds,
 		RehydrateDeadline: p.RehydrateDeadline,
 		InterruptedRetry:  p.InterruptedRetry,
@@ -270,6 +273,9 @@ func tenantPipelinesSpecFromEntry(e *tenantPipelinesEntry) *v1alpha1.TenantPipel
 			},
 		}
 	}
+	if len(e.ServiceAccounts) > 0 {
+		spec.ServiceAccounts = slices.Clone(e.ServiceAccounts)
+	}
 	spec.Retention = e.Retention
 	spec.ConcurrencyLimits = e.ConcurrencyLimits
 	spec.Badge = e.Badge
@@ -311,6 +317,9 @@ func validateTenantPipelines(p *tenantPipelinesEntry, namespaces []string) strin
 		if strings.TrimSpace(n.Webhook.SecretRef.Name) == "" {
 			return "pipelines.notifications.webhook.secretRef.name is required"
 		}
+	}
+	if msg := validateServiceAccounts(p.ServiceAccounts); msg != "" {
+		return msg
 	}
 	if msg := validateConcurrencyLimits(p.ConcurrencyLimits); msg != "" {
 		return msg
@@ -739,10 +748,33 @@ func tenantSpecEqualExceptTenantOwned(a, b v1alpha1.TenantSpec) bool {
 			out.Pipelines.ConcurrencyLimits = nil
 			out.Pipelines.Badge = nil
 			out.Pipelines.Triggers = nil
+			// The write path maps an empty list to nil, so a stored empty
+			// list compares equal to the mapped request.
+			if len(out.Pipelines.ServiceAccounts) == 0 {
+				out.Pipelines.ServiceAccounts = nil
+			}
 		}
 		return out
 	}
 	return reflect.DeepEqual(strip(a), strip(b))
+}
+
+// validateServiceAccounts checks spec.pipelines.serviceAccounts. It returns ""
+// for a valid or absent list. A name with the agent prefix belongs to the
+// agent ServiceAccount of another Tenant, so it is refused.
+func validateServiceAccounts(names []string) string {
+	if len(names) > 16 {
+		return "pipelines.serviceAccounts must have at most 16 entries"
+	}
+	for i, name := range names {
+		if len(validation.IsDNS1123Subdomain(name)) > 0 || strings.HasPrefix(name, "varroa-agent-") {
+			return fmt.Sprintf("pipelines.serviceAccounts[%d] is invalid", i)
+		}
+		if slices.Contains(names[:i], name) {
+			return fmt.Sprintf("pipelines.serviceAccounts[%d] is a duplicate", i)
+		}
+	}
+	return ""
 }
 
 // concurrencyLimitNamePattern is the DNS label a limit name must match.

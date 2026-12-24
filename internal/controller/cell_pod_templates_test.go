@@ -74,7 +74,7 @@ func warningMessages(ws []v1alpha1.TenantWarning, reason string) []string {
 }
 
 func TestLiftTenantPodTemplates_GolangCatalogItem(t *testing.T) {
-	lift := liftTenantPodTemplates("payments", "payments-ns", minimalCloud(golangPodTemplate), nil)
+	lift := liftTenantPodTemplates("payments", "payments-ns", minimalCloud(golangPodTemplate), nil, nil)
 	if len(lift.Warnings) != 0 {
 		t.Fatalf("expected no warning, got %+v", lift.Warnings)
 	}
@@ -139,11 +139,11 @@ func TestLiftTenantPodTemplates_Stamps(t *testing.T) {
 			wantAbsent: []string{"labels"},
 		},
 		{
-			name:       "tenant namespace and serviceAccount are dropped",
-			template:   "- name: golang\n  namespace: kube-system\n  serviceAccount: admin\n",
+			name:       "tenant namespace is dropped",
+			template:   "- name: golang\n  namespace: kube-system\n",
 			wantLabel:  "varroa-tenant-payments",
 			wantRaw:    map[string]any{},
-			wantAbsent: []string{"namespace", "serviceAccount", "name", "label"},
+			wantAbsent: []string{"namespace", "name", "label"},
 		},
 		{
 			name:      "a tenant variable resolves",
@@ -163,7 +163,7 @@ func TestLiftTenantPodTemplates_Stamps(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			lift := liftTenantPodTemplates("payments", "payments-ns", minimalCloud(tc.template), tc.vars)
+			lift := liftTenantPodTemplates("payments", "payments-ns", minimalCloud(tc.template), tc.vars, nil)
 			if len(lift.Warnings) != 0 {
 				t.Fatalf("expected no warning, got %+v", lift.Warnings)
 			}
@@ -191,7 +191,7 @@ func TestLiftTenantPodTemplates_Stamps(t *testing.T) {
 
 func TestLiftTenantPodTemplates_InheritFrom(t *testing.T) {
 	doc := minimalCloud("- name: base\n- name: golang\n  inheritFrom: base other\n- name: odd\n  inheritFrom: [base]\n")
-	lift := liftTenantPodTemplates("payments", "payments-ns", doc, nil)
+	lift := liftTenantPodTemplates("payments", "payments-ns", doc, nil, nil)
 	if len(lift.Warnings) != 0 {
 		t.Fatalf("expected no warning, got %+v", lift.Warnings)
 	}
@@ -278,7 +278,7 @@ const volumeFormsPodTemplate = `- name: forms
 // as written. The dependency cache docs rely on each of these keys.
 func TestLiftTenantPodTemplates_VolumeFormsPassThrough(t *testing.T) {
 	templates := cacheDocsPodTemplates + volumeFormsPodTemplate
-	lift := liftTenantPodTemplates("payments", "tenant-payments", minimalCloud(templates), nil)
+	lift := liftTenantPodTemplates("payments", "tenant-payments", minimalCloud(templates), nil, nil)
 	if len(lift.Warnings) != 0 {
 		t.Fatalf("expected no warning, got %+v", lift.Warnings)
 	}
@@ -397,7 +397,7 @@ func TestLiftTenantPodTemplates_SkipRules(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			lift := liftTenantPodTemplates("payments", "payments-ns", tc.doc, tc.vars)
+			lift := liftTenantPodTemplates("payments", "payments-ns", tc.doc, tc.vars, nil)
 			var kept []string
 			for _, tpl := range lift.Templates {
 				kept = append(kept, tpl.Name)
@@ -428,7 +428,7 @@ func TestLiftTenantPodTemplates_ChainedVariableAlwaysSkips(t *testing.T) {
 	doc := minimalCloud("- name: golang\n  yaml: ${a}\n")
 	vars := bundle.Variables{"a": "${b}", "b": "x", "c": "y", "d": "z", "e": "w"}
 	for i := 0; i < 50; i++ {
-		lift := liftTenantPodTemplates("payments", "payments-ns", doc, vars)
+		lift := liftTenantPodTemplates("payments", "payments-ns", doc, vars, nil)
 		if len(lift.Templates) != 0 {
 			t.Fatalf("run %d: expected the chained reference skipped, got %+v", i, lift.Templates)
 		}
@@ -437,7 +437,7 @@ func TestLiftTenantPodTemplates_ChainedVariableAlwaysSkips(t *testing.T) {
 
 func TestLiftTenantPodTemplates_DuplicateKeepsFirst(t *testing.T) {
 	lift := liftTenantPodTemplates("payments", "payments-ns",
-		minimalCloud("- name: golang\n  idleMinutes: 1\n- name: golang\n  idleMinutes: 2\n"), nil)
+		minimalCloud("- name: golang\n  idleMinutes: 1\n- name: golang\n  idleMinutes: 2\n"), nil, nil)
 	if got := liftedByName(lift, "payments-golang").Raw["idleMinutes"]; got != 1 {
 		t.Errorf("expected the first template kept, got idleMinutes %v", got)
 	}
@@ -500,7 +500,7 @@ func TestLiftTenantPodTemplates_Residue(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			lift := liftTenantPodTemplates("payments", "payments-ns", tc.doc, nil)
+			lift := liftTenantPodTemplates("payments", "payments-ns", tc.doc, nil, nil)
 			if len(lift.Templates) != tc.wantKept {
 				t.Errorf("kept %d templates, want %d", len(lift.Templates), tc.wantKept)
 			}
@@ -513,7 +513,7 @@ func TestLiftTenantPodTemplates_Residue(t *testing.T) {
 
 func TestLiftTenantPodTemplates_Unparseable(t *testing.T) {
 	for _, doc := range []string{"jenkins: [unclosed\n", "- a\n- b\n"} {
-		lift := liftTenantPodTemplates("payments", "payments-ns", doc, nil)
+		lift := liftTenantPodTemplates("payments", "payments-ns", doc, nil, nil)
 		if len(lift.Templates) != 0 {
 			t.Errorf("%q: expected no template, got %+v", doc, lift.Templates)
 		}
@@ -522,4 +522,136 @@ func TestLiftTenantPodTemplates_Unparseable(t *testing.T) {
 			t.Errorf("%q: unexpected warnings %q", doc, msgs)
 		}
 	}
+}
+
+// TestLiftTenantPodTemplates_ServiceAccount checks the ServiceAccount of each
+// lifted template against the permitted names of the tenant.
+func TestLiftTenantPodTemplates_ServiceAccount(t *testing.T) {
+	const account = "varroa-agent-payments"
+	golang := func(extra string) string { return "- name: golang\n" + extra }
+
+	t.Run("A listed ServiceAccount stays", func(t *testing.T) {
+		lift := liftTenantPodTemplates("payments", "payments-ns",
+			minimalCloud(golang("  serviceAccount: deployer\n")), nil, []string{"deployer"})
+		if len(lift.Warnings) != 0 {
+			t.Fatalf("expected no warning, got %+v", lift.Warnings)
+		}
+		if got := liftedByName(lift, "payments-golang"); got == nil || got.ServiceAccount != "deployer" {
+			t.Fatalf("want deployer, got %+v", got)
+		}
+	})
+
+	t.Run("The name default stays", func(t *testing.T) {
+		lift := liftTenantPodTemplates("payments", "payments-ns",
+			minimalCloud(golang("  serviceAccount: default\n")), nil, nil)
+		if got := liftedByName(lift, "payments-golang"); got == nil || got.ServiceAccount != "default" {
+			t.Fatalf("want default, got %+v", got)
+		}
+	})
+
+	t.Run("A null ServiceAccount keeps the template", func(t *testing.T) {
+		for _, value := range []string{"null", `""`} {
+			lift := liftTenantPodTemplates("payments", "payments-ns",
+				minimalCloud(golang("  serviceAccount: "+value+"\n")), nil, nil)
+			if len(lift.Warnings) != 0 {
+				t.Fatalf("%s: expected no warning, got %+v", value, lift.Warnings)
+			}
+			if got := liftedByName(lift, "payments-golang"); got == nil || got.ServiceAccount != account {
+				t.Fatalf("%s: want %s, got %+v", value, account, got)
+			}
+		}
+	})
+
+	t.Run("A ServiceAccount from a tenant variable is checked", func(t *testing.T) {
+		listed := []string{"deployer"}
+		lift := liftTenantPodTemplates("payments", "payments-ns",
+			minimalCloud(golang("  serviceAccount: ${sa}\n")), bundle.Variables{"sa": "deployer"}, listed)
+		if got := liftedByName(lift, "payments-golang"); got == nil || got.ServiceAccount != "deployer" {
+			t.Fatalf("listed variable: want deployer, got %+v", got)
+		}
+		lift = liftTenantPodTemplates("payments", "payments-ns",
+			minimalCloud(golang("  serviceAccount: ${sa}\n")), bundle.Variables{"sa": "admin"}, listed)
+		if liftedByName(lift, "payments-golang") != nil {
+			t.Fatalf("unlisted variable: the template must be skipped")
+		}
+	})
+
+	t.Run("An unlisted ServiceAccount skips the template", func(t *testing.T) {
+		doc := minimalCloud("- name: golang\n  serviceAccount: admin\n- name: other\n")
+		lift := liftTenantPodTemplates("payments", "payments-ns", doc, nil, []string{"deployer"})
+		if liftedByName(lift, "payments-golang") != nil {
+			t.Fatalf("the unlisted template is lifted")
+		}
+		if liftedByName(lift, "payments-other") == nil {
+			t.Fatalf("the other template is not lifted: %+v", lift.Templates)
+		}
+		want := []string{`pod template "golang": serviceAccount "admin" is not in spec.pipelines.serviceAccounts`}
+		if got := warningMessages(lift.Warnings, v1alpha1.TenantReasonPodTemplateSkipped); !reflect.DeepEqual(got, want) {
+			t.Errorf("skip messages = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("A ServiceAccount that is not a string skips the template", func(t *testing.T) {
+		doc := minimalCloud(golang("  serviceAccount: 5\n") + "- name: other\n")
+		lift := liftTenantPodTemplates("payments", "payments-ns", doc, nil, nil)
+		if liftedByName(lift, "payments-golang") != nil {
+			t.Fatalf("the template with a number is lifted")
+		}
+		if liftedByName(lift, "payments-other") == nil {
+			t.Fatalf("the other template is not lifted: %+v", lift.Templates)
+		}
+		want := []string{`pod template "golang": serviceAccount is not a string`}
+		if got := warningMessages(lift.Warnings, v1alpha1.TenantReasonPodTemplateSkipped); !reflect.DeepEqual(got, want) {
+			t.Errorf("skip messages = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("A ServiceAccount in the pod yaml gives a warning", func(t *testing.T) {
+		for _, key := range []string{"serviceAccountName", "serviceAccount"} {
+			yamlText := "spec:\\n  " + key + ": deployer\\n"
+			doc := minimalCloud(golang("  yaml: \"" + yamlText + "\"\n"))
+			lift := liftTenantPodTemplates("payments", "payments-ns", doc, nil, []string{"deployer"})
+			if liftedByName(lift, "payments-golang") == nil {
+				t.Fatalf("%s: the template must stay", key)
+			}
+			want := []string{`pod template "golang": serviceAccount in yaml has no effect`}
+			if got := warningMessages(lift.Warnings, v1alpha1.TenantReasonBundleKeysIgnored); !reflect.DeepEqual(got, want) {
+				t.Errorf("%s: warnings = %q, want %q", key, got, want)
+			}
+		}
+	})
+
+	t.Run("A name in the yaml that equals the template ServiceAccount gives no warning", func(t *testing.T) {
+		doc := minimalCloud(golang("  serviceAccount: deployer\n  yaml: \"spec:\\n  serviceAccountName: deployer\\n\"\n"))
+		lift := liftTenantPodTemplates("payments", "payments-ns", doc, nil, []string{"deployer"})
+		if got := warningMessages(lift.Warnings, v1alpha1.TenantReasonBundleKeysIgnored); len(got) != 0 {
+			t.Errorf("expected no warning, got %q", got)
+		}
+	})
+
+	t.Run("A lifted template does not inherit a ServiceAccount", func(t *testing.T) {
+		doc := minimalCloud("- name: base\n  serviceAccount: deployer\n- name: golang\n  inheritFrom: base\n")
+		lift := liftTenantPodTemplates("payments", "payments-ns", doc, nil, []string{"deployer"})
+		got := liftedByName(lift, "payments-golang")
+		if got == nil || got.ServiceAccount != account {
+			t.Fatalf("golang: want %s, got %+v", account, got)
+		}
+		if base := liftedByName(lift, "payments-base"); base == nil || base.ServiceAccount != "deployer" {
+			t.Errorf("base: want deployer, got %+v", base)
+		}
+	})
+
+	t.Run("A template with no ServiceAccount works as before", func(t *testing.T) {
+		lift := liftTenantPodTemplates("payments", "payments-ns", minimalCloud(golang("")), nil, nil)
+		if len(lift.Warnings) != 0 {
+			t.Fatalf("expected no warning, got %+v", lift.Warnings)
+		}
+		got := liftedByName(lift, "payments-golang")
+		if got == nil || got.ServiceAccount != account {
+			t.Fatalf("want %s, got %+v", account, got)
+		}
+		if _, ok := got.Raw["defaultsProviderTemplate"]; ok {
+			t.Errorf("the lifted template carries defaultsProviderTemplate")
+		}
+	})
 }

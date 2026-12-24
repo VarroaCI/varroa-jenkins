@@ -215,6 +215,8 @@ Every runner node also carries `<tenant>-runner`, so a build can select "any run
 with no declared label. Each entry in `spec.labels` becomes `<tenant>-<label>`. The `<tenant>-`
 prefix is a naming convention only. It grants no access.
 
+`spec.pipelines.serviceAccounts` of a tenant does not apply to a runner. A runner is not a pod, so it has no ServiceAccount.
+
 ## Cell egress for an SSH host
 
 The operator adds one `NetworkPolicy` egress rule per `ssh` runner of a placed tenant, to

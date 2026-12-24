@@ -16,6 +16,7 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 
@@ -1202,5 +1203,165 @@ func TestTenantPlacementEntryCarriesTheDrainingFlag(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), `"draining":true`) {
 		t.Errorf("member JSON = %s, want draining:true", raw)
+	}
+}
+
+// pipelinesServiceAccounts reads spec.pipelines.serviceAccounts from a
+// Tenant response body.
+func pipelinesServiceAccounts(t *testing.T, body string) []string {
+	t.Helper()
+	var doc struct {
+		Pipelines struct {
+			ServiceAccounts []string `json:"serviceAccounts"`
+		} `json:"pipelines"`
+	}
+	if err := json.Unmarshal([]byte(body), &doc); err != nil {
+		t.Fatalf("decode Tenant body: %v; body=%s", err, body)
+	}
+	return doc.Pipelines.ServiceAccounts
+}
+
+// TestTenantHandlers_ServiceAccountsRoundTrip proves that the ServiceAccount
+// list survives a create, a read, an update, and an update with no names.
+func TestTenantHandlers_ServiceAccountsRoundTrip(t *testing.T) {
+	srv, store, ctx := adminTenantTestServer(t)
+	create := `{"name":"payments","members":["alice"],"namespaces":["ns1"],
+		"pipelines":{"profile":"lts","agentNamespace":"ns1","serviceAccounts":["deployer","reporter"]}}`
+	req := httptest.NewRequest(http.MethodPost, "/tenants", strings.NewReader(create)).WithContext(ctx)
+	w := httptest.NewRecorder()
+	srv.HandleTenants(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("POST status = %d, want 201; body=%s", w.Code, w.Body.String())
+	}
+	want := []string{"deployer", "reporter"}
+	stored, err := crdstore.Get[v1alpha1.Tenant](context.Background(), store, "payments", "")
+	if err != nil {
+		t.Fatalf("get stored tenant: %v", err)
+	}
+	if !reflect.DeepEqual(stored.Spec.Pipelines.ServiceAccounts, want) {
+		t.Fatalf("stored list = %v, want %v", stored.Spec.Pipelines.ServiceAccounts, want)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/tenants/payments", nil).WithContext(ctx)
+	w = httptest.NewRecorder()
+	srv.HandleTenantDispatch(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET status = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+	if got := pipelinesServiceAccounts(t, w.Body.String()); !reflect.DeepEqual(got, want) {
+		t.Fatalf("GET list = %v, want %v", got, want)
+	}
+
+	put := func(list string) {
+		t.Helper()
+		body := `{"name":"payments","members":["alice"],"namespaces":["ns1"],
+			"pipelines":{"profile":"lts","agentNamespace":"ns1"` + list + `}}`
+		req := httptest.NewRequest(http.MethodPut, "/tenants/payments", bytes.NewReader([]byte(tenantBodyAt(t, body, storedPaymentsVersion(t, store)))))
+		req = req.WithContext(ctx)
+		w := httptest.NewRecorder()
+		srv.HandleTenantDispatch(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("PUT status = %d, want 200; body=%s", w.Code, w.Body.String())
+		}
+	}
+	put(`,"serviceAccounts":["deployer","auditor"]`)
+	stored, err = crdstore.Get[v1alpha1.Tenant](context.Background(), store, "payments", "")
+	if err != nil {
+		t.Fatalf("get stored tenant: %v", err)
+	}
+	if want := []string{"deployer", "auditor"}; !reflect.DeepEqual(stored.Spec.Pipelines.ServiceAccounts, want) {
+		t.Fatalf("PUT stored list = %v, want %v", stored.Spec.Pipelines.ServiceAccounts, want)
+	}
+
+	put(``)
+	stored, err = crdstore.Get[v1alpha1.Tenant](context.Background(), store, "payments", "")
+	if err != nil {
+		t.Fatalf("get stored tenant: %v", err)
+	}
+	if len(stored.Spec.Pipelines.ServiceAccounts) != 0 {
+		t.Fatalf("PUT with no names stored %v, want none", stored.Spec.Pipelines.ServiceAccounts)
+	}
+}
+
+// TestTenantHandlers_ServiceAccountsTenantAdminRefused proves that a tenant
+// pipelines administrator cannot change the ServiceAccount list, and that the
+// stored list stays.
+func TestTenantHandlers_ServiceAccountsTenantAdminRefused(t *testing.T) {
+	srv, store, ctx := tenantPipelinesTenantTestServer(t, "tenant-admin", "pipelines-admin")
+	crdstore.MustSeed(store, &v1alpha1.Tenant{
+		ObjectMeta: metav1.ObjectMeta{Name: "payments"},
+		Spec: v1alpha1.TenantSpec{
+			Members:    []string{"alice"},
+			Namespaces: []string{"ns1"},
+			Pipelines: &v1alpha1.TenantPipelinesSpec{
+				Profile: "lts", AgentNamespace: "ns1", ServiceAccounts: []string{"deployer"},
+			},
+		},
+	})
+	body := `{"name":"payments","members":["alice"],"namespaces":["ns1"],
+		"pipelines":{"profile":"lts","agentNamespace":"ns1","serviceAccounts":["reporter"]}}`
+	req := httptest.NewRequest(http.MethodPut, "/tenants/payments", bytes.NewReader([]byte(tenantBodyAt(t, body, storedPaymentsVersion(t, store)))))
+	req = req.WithContext(ctx)
+	w := httptest.NewRecorder()
+	srv.HandleTenantDispatch(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("PUT status = %d, want 403; body=%s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "a tenant pipelines admin may change only exports, concurrency limits, badge, and triggers") {
+		t.Errorf("refusal text = %s", w.Body.String())
+	}
+	stored, err := crdstore.Get[v1alpha1.Tenant](context.Background(), store, "payments", "")
+	if err != nil {
+		t.Fatalf("get stored tenant: %v", err)
+	}
+	if want := []string{"deployer"}; !reflect.DeepEqual(stored.Spec.Pipelines.ServiceAccounts, want) {
+		t.Fatalf("stored list = %v, want %v", stored.Spec.Pipelines.ServiceAccounts, want)
+	}
+}
+
+// TestUpdateTenant_TenantAdminMayToggleBadgeWithEmptyServiceAccounts proves
+// that a stored empty ServiceAccount list does not block a tenant pipelines
+// administrator's badge change.
+func TestUpdateTenant_TenantAdminMayToggleBadgeWithEmptyServiceAccounts(t *testing.T) {
+	srv, store, ctx := tenantPipelinesTenantTestServer(t, "tenant-admin", "pipelines-admin")
+	// The object holds an explicit empty list, as kubectl writes it. A typed
+	// seed would drop the empty list, so the object is seeded unstructured.
+	gvr, err := crdstore.GVRFor[v1alpha1.Tenant]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SeedObject(gvr, &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "varroa.dev/v1alpha1",
+		"kind":       "Tenant",
+		"metadata":   map[string]any{"name": "payments"},
+		"spec": map[string]any{
+			"members":    []any{"alice"},
+			"namespaces": []any{"ns1"},
+			"pipelines": map[string]any{
+				"profile":         "lts",
+				"agentNamespace":  "ns1",
+				"serviceAccounts": []any{},
+			},
+		},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	body := `{
+		"name": "payments",
+		"members": ["alice"],
+		"namespaces": ["ns1"],
+		"pipelines": {
+			"profile": "lts",
+			"agentNamespace": "ns1",
+			"badge": {"enabled": true}
+		}
+	}`
+	req := httptest.NewRequest(http.MethodPut, "/tenants/payments", bytes.NewReader([]byte(tenantBodyAt(t, body, storedPaymentsVersion(t, store)))))
+	req = req.WithContext(ctx)
+	w := httptest.NewRecorder()
+	srv.HandleTenantDispatch(w, req)
+	if w.Result().StatusCode != http.StatusOK {
+		t.Fatalf("PUT status = %d, want 200; body=%s", w.Result().StatusCode, w.Body.String())
 	}
 }

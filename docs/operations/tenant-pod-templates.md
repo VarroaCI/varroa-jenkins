@@ -19,11 +19,11 @@ The operator writes four keys on each template:
 |---|---|
 | `name` | `<tenant>-<name>` |
 | `namespace` | the tenant's `spec.pipelines.agentNamespace` |
-| `serviceAccount` | `varroa-agent-<tenant>` |
+| `serviceAccount` | the requested name if `spec.pipelines.serviceAccounts` permits it. An absent, null, or empty value uses `varroa-agent-<tenant>`. An unlisted name or a value that is not a string skips the template. |
 | `label` | `varroa-tenant-<tenant>`, then `<tenant>-<token>` for each token of the tenant's `label` |
 
-The tenant's own values of these four keys are not used. The operator drops a label token that
-starts with `varroa-tenant-`. It also drops a `labels` key and records no warning, because the
+The operator does not use the tenant's own values of `name`, `namespace`, or `label`. It drops a
+label token that starts with `varroa-tenant-`. It also drops a `labels` key and records no warning, because the
 plugin attribute is the singular `label`. Every other key, for example `containers`, `volumes`,
 `yaml`, or `idleMinutes`, passes through unchanged.
 
@@ -40,7 +40,18 @@ Do not use the label token `default`. It renders `<tenant>-default`, and the ope
 then answers that label.
 
 In `inheritFrom`, name a template by the name the bundle gives it. The operator changes that token
-to the `<tenant>-<name>` form. It keeps every other token as written.
+to the `<tenant>-<name>` form. It keeps every other token as written. A template does not inherit
+a `serviceAccount` through `inheritFrom`. It takes the ServiceAccount of its own entry.
+
+## ServiceAccounts
+
+A template runs its pods as the ServiceAccount of its `serviceAccount` key. The name must appear in
+`spec.pipelines.serviceAccounts` of the `Tenant`. The names `default` and `varroa-agent-<tenant>`
+need no entry. See [Tenant pod identity](tenant-pod-identity.md#list-the-serviceaccounts-of-a-tenant).
+
+A name in the pod `yaml` of a template has no effect on the ServiceAccount. The operator writes the
+template's `serviceAccount` key, and it keeps the template. It adds a `BundleKeysIgnored` entry that
+names the template.
 
 ## Variables and skipped templates
 
@@ -53,7 +64,11 @@ template, and applies the others, when:
 3. `name` is missing, is not a string, or is empty;
 4. `name` is `default`;
 5. `label` is present and is not a string;
-6. an earlier template of the tenant has the same `name`.
+6. `serviceAccount` is set, is not null, and is not a string;
+7. `serviceAccount` names a ServiceAccount that is neither `default`, `varroa-agent-<tenant>`, nor
+   listed in `spec.pipelines.serviceAccounts`. A null or empty `serviceAccount` keeps the template,
+   and the operator uses `varroa-agent-<tenant>`;
+8. an earlier template of the tenant has the same `name`.
 
 Each skip adds a `PodTemplateSkipped` entry to the `Tenant`'s `TenantWarnings` condition. In a pod
 `yaml`, write a shell variable as `$VAR`, not `${VAR}`.
@@ -61,6 +76,17 @@ Each skip adds a `PodTemplateSkipped` entry to the `Tenant`'s `TenantWarnings` c
 The operator ignores all other content of `jenkins.yaml`. It records one `BundleKeysIgnored`
 entry that names each ignored key path. A `jenkins.yaml` that does not parse gives one
 `BundleKeysIgnored` entry and no template.
+
+### Upgrade from an earlier release
+
+Two kinds of bundle template need a change from the administrator or the author.
+
+- A bundle template that names `default` now runs its pods as `default`. Before this release, the
+  operator replaced that name with `varroa-agent-<tenant>`. To keep `varroa-agent-<tenant>`, remove
+  the `serviceAccount` key.
+- A bundle template that names an unlisted ServiceAccount, or a value that is not a string, is now
+  skipped. Add the name to `spec.pipelines.serviceAccounts`, or remove the key. The tenant warning
+  `PodTemplateSkipped` names each skipped template.
 
 ## Agent pod lifetime
 

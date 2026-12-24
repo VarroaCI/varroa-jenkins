@@ -560,7 +560,7 @@ func (r *TenantReconciler) Reconcile(ctx context.Context, req reconcile.Request)
 		if outcome.SyncCacheUpdate != nil {
 			r.storeSyncCache(tenant.Name, *outcome.SyncCacheUpdate)
 		}
-		r.setTenantWarningsCondition(status, tenant, cellsByKey, r.ownTenantWarnings(status, tenant))
+		r.setTenantWarningsCondition(status, tenant, cellsByKey, r.ownTenantWarnings(ctx, status, tenant))
 		r.runRehydrationPass(status, tenant.Name, cellsByKey)
 
 		// A move to a cell in another namespace leaves an agent Service
@@ -1185,14 +1185,15 @@ func buildCellCandidate(cr *v1alpha1.Controller, profiles []*v1alpha1.JenkinsVer
 // tenantWarningPriority orders the TenantWarnings condition's Reason
 // (tenant-placement spec): the lowest rank wins.
 var tenantWarningPriority = map[string]int{
-	v1alpha1.TenantReasonCloudIdentityFailed: 0,
-	v1alpha1.TenantReasonItemsHeld:           1,
-	v1alpha1.TenantReasonItemsApplyFailed:    2,
-	v1alpha1.TenantReasonBundleKeysIgnored:   3,
-	v1alpha1.TenantReasonPodTemplateSkipped:  4,
-	v1alpha1.TenantReasonCredentialSkipped:   5,
-	v1alpha1.TenantReasonHibernationIgnored:  6,
-	v1alpha1.TenantReasonBranchScanFailed:    7,
+	v1alpha1.TenantReasonCloudIdentityFailed:   0,
+	v1alpha1.TenantReasonItemsHeld:             1,
+	v1alpha1.TenantReasonItemsApplyFailed:      2,
+	v1alpha1.TenantReasonBundleKeysIgnored:     3,
+	v1alpha1.TenantReasonPodTemplateSkipped:    4,
+	v1alpha1.TenantReasonServiceAccountMissing: 5,
+	v1alpha1.TenantReasonCredentialSkipped:     6,
+	v1alpha1.TenantReasonHibernationIgnored:    7,
+	v1alpha1.TenantReasonBranchScanFailed:      8,
 }
 
 // foldedWarning is one distinct tenant warning and the namespace/name keys
@@ -1285,22 +1286,63 @@ func (r *TenantReconciler) setTenantWarningsCondition(status *v1alpha1.TenantSta
 
 // ownTenantWarnings answers the warnings that the Tenant reconciler reports
 // itself. It reads the CloudIdentityReady condition that the previous tick
-// stored, so it must run before this tick writes that condition.
-func (r *TenantReconciler) ownTenantWarnings(status *v1alpha1.TenantStatus, tenant *v1alpha1.Tenant) []v1alpha1.TenantWarning {
+// stored, so it must run before this tick writes that condition. It also
+// reads each listed ServiceAccount of the placed Tenant.
+func (r *TenantReconciler) ownTenantWarnings(ctx context.Context, status *v1alpha1.TenantStatus, tenant *v1alpha1.Tenant) []v1alpha1.TenantWarning {
+	var out []v1alpha1.TenantWarning
 	var cond *v1alpha1.TenantCondition
 	for i := range status.Conditions {
 		if status.Conditions[i].Type == v1alpha1.TenantConditionCloudIdentityReady {
 			cond = &status.Conditions[i]
 		}
 	}
-	if cond == nil || cond.Status != metav1.ConditionFalse {
+	if cond != nil && cond.Status == metav1.ConditionFalse {
+		out = append(out, v1alpha1.TenantWarning{
+			Tenant:  tenant.Name,
+			Reason:  v1alpha1.TenantReasonCloudIdentityFailed,
+			Message: "the cloud identity is not up to date: " + cond.Message,
+		})
+	}
+	return append(out, r.missingServiceAccountWarnings(ctx, status, tenant)...)
+}
+
+// serviceAccountReader is implemented by ResourceClient backends that can
+// read a ServiceAccount. It is checked with a type assertion, as
+// tenantServiceWriter is.
+type serviceAccountReader interface {
+	GetServiceAccount(ctx context.Context, name, namespace string) (*corev1.ServiceAccount, error)
+}
+
+// missingServiceAccountWarnings answers one ServiceAccountMissing warning for
+// each listed ServiceAccount that does not exist in the agent namespace. It
+// reads the names in sorted order, and only for a placed Tenant that is not
+// in teardown. A read that fails for another reason logs one line and adds
+// no warning, so a read fault never reports a missing object.
+func (r *TenantReconciler) missingServiceAccountWarnings(ctx context.Context, status *v1alpha1.TenantStatus, tenant *v1alpha1.Tenant) []v1alpha1.TenantWarning {
+	reader, ok := r.client.(serviceAccountReader)
+	if !ok || status.Placement == nil || tenantTearingDown(tenant) {
 		return nil
 	}
-	return []v1alpha1.TenantWarning{{
-		Tenant:  tenant.Name,
-		Reason:  v1alpha1.TenantReasonCloudIdentityFailed,
-		Message: "the cloud identity is not up to date: " + cond.Message,
-	}}
+	namespace := tenant.Spec.Pipelines.AgentNamespace
+	names := slices.Clone(tenant.Spec.Pipelines.ServiceAccounts)
+	slices.Sort(names)
+	var out []v1alpha1.TenantWarning
+	for _, name := range names {
+		_, err := reader.GetServiceAccount(ctx, name, namespace)
+		switch {
+		case err == nil:
+		case apierrors.IsNotFound(err):
+			out = append(out, v1alpha1.TenantWarning{
+				Tenant:  tenant.Name,
+				Reason:  v1alpha1.TenantReasonServiceAccountMissing,
+				Message: fmt.Sprintf("serviceAccount %q does not exist in namespace %q", name, namespace),
+			})
+		default:
+			r.logger.Warn("failed to read a listed ServiceAccount", "tenant", tenant.Name,
+				"serviceAccount", name, "namespace", namespace, "error", err)
+		}
+	}
+	return out
 }
 
 // resolveTenantWebhook reads the completion webhook a Tenant declares and
@@ -1661,7 +1703,7 @@ func (r *TenantReconciler) syncTenantIdentity(ctx context.Context, tenant *v1alp
 		r.ensureTenantAgentIdentity(ctx, tenant.Name, agentNamespace)
 		if hasStore {
 			writeErr := store.ApplyTenantLauncher(ctx, tenant, r.operatorNamespace, agentNamespace,
-				permittedServiceAccounts(tenant.Name, nil))
+				permittedServiceAccounts(tenant.Name, tenant.Spec.Pipelines.ServiceAccounts))
 			// The cleanup runs also after a failed write: a namespace that the
 			// tenant left must not wait for the identity to converge.
 			cleanErr := r.cleanStaleAgentNamespaces(ctx, tenant, status)
