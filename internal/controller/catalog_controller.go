@@ -109,6 +109,10 @@ type CatalogReconciler struct {
 	// overwritten the phase by then, so an error left by setError would
 	// otherwise be reported alongside Ready until the next derive.
 	ucLastFullPassMessage string
+
+	// webhookSecrets is the Secret client of the catalog webhook. Nil leaves
+	// every webhook alone.
+	webhookSecrets CatalogWebhookSecrets
 }
 
 // httpDoer is the narrow HTTP seam the update-center arm needs.
@@ -142,6 +146,12 @@ func (r *CatalogReconciler) SetBFFServiceAccount(name string) {
 	r.bffServiceAccount = name
 }
 
+// SetWebhookSecrets sets the Secret client of the catalog webhook. With no
+// client, the reconciler leaves every webhook alone.
+func (r *CatalogReconciler) SetWebhookSecrets(s CatalogWebhookSecrets) {
+	r.webhookSecrets = s
+}
+
 // Reconcile syncs a single CatalogSource: clones the repo, parses the index,
 // creates or updates CatalogItem CRDs, and GCs stale items. Errors are
 // communicated by setting the status to CatalogSyncError.
@@ -162,6 +172,7 @@ func (r *CatalogReconciler) Reconcile(ctx context.Context, src *v1alpha1.Catalog
 		}
 	}
 
+	r.reconcileWebhook(ctx, src)
 	cause := syncCause(src, time.Now())
 	if cause == "" {
 		return

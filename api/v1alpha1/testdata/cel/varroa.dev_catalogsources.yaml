@@ -74,3 +74,15 @@ cases:
     field: spec.syncIntervalSeconds
     new: {spec: {syncIntervalSeconds: 60}}
     want: accept
+  - name: webhook on an OCI source refused
+    rule: |-
+      !(has(self.webhook) && has(self.webhook.enabled) && self.webhook.enabled) || has(self.repoURL)
+    field: spec
+    new: {spec: {repoURL: null, ociRef: oci://registry.example.com/catalog:1, webhook: {enabled: true}}}
+    want: reject
+  - name: webhook on a git source accepted
+    rule: |-
+      !(has(self.webhook) && has(self.webhook.enabled) && self.webhook.enabled) || has(self.repoURL)
+    field: spec
+    new: {spec: {webhook: {enabled: true}}}
+    want: accept

@@ -510,6 +510,7 @@ func newContractServer(t *testing.T) (*httptest.Server, *openapi3.T) {
 		Spec: v1alpha1.CatalogSourceSpec{
 			RepoURL: "https://example.com/repo",
 			Path:    "catalog",
+			Webhook: &v1alpha1.CatalogSourceWebhookSpec{Enabled: true},
 		},
 		Status: v1alpha1.CatalogSourceStatus{
 			LastSyncTrigger:        v1alpha1.CatalogSyncTriggerPoll,

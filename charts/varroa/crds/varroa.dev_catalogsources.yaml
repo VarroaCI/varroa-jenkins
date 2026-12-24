@@ -85,6 +85,15 @@ spec:
                   rule: self == 0 || (self >= 30 && self <= 31536000)
               trusted:
                 type: boolean
+              webhook:
+                description: Webhook lets a forge request a sync with a signed push
+                  event.
+                properties:
+                  enabled:
+                    description: Enabled opens the webhook endpoint of the source.
+                      The default is false.
+                    type: boolean
+                type: object
             type: object
             x-kubernetes-validations:
             - message: 'repoURL must start with https://, ssh://, or git@ (transport
@@ -93,6 +102,10 @@ spec:
                 self.repoURL.startsWith(''ssh://'') || self.repoURL.startsWith(''git@'')'
             - message: at most one of repoURL or ociRef may be set
               rule: (has(self.repoURL)?1:0)+(has(self.ociRef)?1:0)<=1
+            - message: webhook.enabled requires repoURL; only a git source receives
+                push events
+              rule: '!(has(self.webhook) && has(self.webhook.enabled) && self.webhook.enabled)
+                || has(self.repoURL)'
           status:
             description: CatalogSourceStatus defines the observed state of CatalogSource.
             properties:

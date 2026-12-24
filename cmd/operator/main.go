@@ -297,6 +297,7 @@ func main() {
 	// grants that read per bundle. An empty name means this deployment runs no
 	// BFF, so it writes no grant.
 	catalogReconciler.SetBFFServiceAccount(os.Getenv("VARROA_BFF_SERVICE_ACCOUNT"))
+	catalogReconciler.SetWebhookSecrets(clientsetClient)
 
 	// Create JenkinsVersionProfile reconciler for plugin set materialization.
 	versionProfileReconciler := controller.NewJenkinsVersionProfileReconciler(clientsetClient, clientsetClient, operatorNamespace, logger)
@@ -1998,6 +1999,10 @@ const cellLintConcurrency = 4
 // forge can send many deliveries at once, and each one waits for an API read.
 const tenantDoorConcurrency = 4
 
+// catalogDoorConcurrency limits the catalog.sourcedoor requests that run at a
+// time. A stranger can send requests, and each one waits for two API reads.
+const catalogDoorConcurrency = 4
+
 // controllerLogsConcurrency limits the controllers.logs requests that run at
 // a time. One read can wait 5 seconds on the kubelet, so a single slot would
 // queue every other log read behind it.
@@ -2204,6 +2209,7 @@ func (r *operatorCommandRunner) commandResponders(ctx context.Context) []command
 		{"catalog.sourceupdate", bus.OperatorCatalogSubject(r.cluster, "sourceupdate"), r.configCrud.HandleSourcesUpdate, serialResponder},
 		{"catalog.sourcedelete", bus.OperatorCatalogSubject(r.cluster, "sourcedelete"), r.configCrud.HandleSourcesDelete, serialResponder},
 		{"catalog.sourcesync", bus.OperatorCatalogSubject(r.cluster, "sourcesync"), r.configCrud.HandleSourceSync, serialResponder},
+		{"catalog.sourcedoor", bus.OperatorCatalogSubject(r.cluster, "sourcedoor"), r.configCrud.HandleCatalogDoor, catalogDoorConcurrency},
 		{"rbac.rolelist", bus.OperatorRbacSubject(r.cluster, "rolelist"), r.configCrud.HandleRolesList, serialResponder},
 		{"rbac.roleget", bus.OperatorRbacSubject(r.cluster, "roleget"), r.configCrud.HandleRolesGet, serialResponder},
 		{"rbac.rolecreate", bus.OperatorRbacSubject(r.cluster, "rolecreate"), r.configCrud.HandleRolesCreate, serialResponder},

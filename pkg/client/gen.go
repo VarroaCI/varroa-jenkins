@@ -4155,6 +4155,11 @@ type CatalogSourceSpec struct {
 	// SyncIntervalSeconds Catalog poll cadence in seconds. 0 or an omitted field means the default (300); any other value must be between 30 and 31536000.
 	SyncIntervalSeconds *int  `json:"syncIntervalSeconds,omitempty"`
 	Trusted             *bool `json:"trusted,omitempty"`
+
+	// Webhook Webhook switch. A forge can request a sync of a git source with a signed push event.
+	Webhook *struct {
+		Enabled *bool `json:"enabled,omitempty"`
+	} `json:"webhook,omitempty"`
 }
 
 // CatalogVariable A variable definition for a catalog item.
