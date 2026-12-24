@@ -65,14 +65,18 @@ func (o *Ops) PullRequest(ctx context.Context, req forgeapi.PullRequestRequest) 
 }
 
 // pullRequestWith opens the pull request with credential w. The bool is true
-// only when the forge refused a write with 403 and the branch is gone, so the
-// next credential may try. Every other outcome returns the reply and false.
+// only when the forge refused a call with 403 and the branch does not exist, so
+// the next credential may try. Every other outcome returns the reply and false.
 func (o *Ops) pullRequestWith(ctx context.Context, w writer, fr forge.Repo, req forgeapi.PullRequestRequest) (forgeapi.PullRequestReply, bool) {
 	fail := func(err error) (forgeapi.PullRequestReply, bool) {
 		return forgeapi.PullRequestReply{Status: asStatus(err)}, false
 	}
 	base := w.Info.DefaultBranch
 	baseSHA, ok, err := w.Client.BranchHead(ctx, fr, base)
+	if errors.Is(err, forge.ErrForbidden) {
+		// A token with no right to the files can come first. No branch exists yet.
+		return forgeapi.PullRequestReply{}, true
+	}
 	if err != nil {
 		return fail(forgeFailure(err, w.CredentialID))
 	}

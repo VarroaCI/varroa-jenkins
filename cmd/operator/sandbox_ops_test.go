@@ -264,7 +264,7 @@ func TestSandboxStartRefusals(t *testing.T) {
 		"tenant secret":   {func(_ *sandboxFixture, r *sandboxapi.StartRequest) { r.Reach[0].SecretName = "forge-read" }, "invalid", "reach[0] (api.example.com)", 0},
 		"failed list":     {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) { fx.secrets.err = down }, "unavailable", "down", 0},
 		"template read":   {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) { fx.runtime.baseErr = down }, "unavailable", "down", 0},
-		"push credential": {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) { fx.forge.err = forgeops.ErrNoReadOnlyCredential }, "no_read_only_credential", "the tenant has no working read-only credential for git.example.com", 1},
+		"push credential": {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) { fx.forge.err = forgeops.ErrNoReadOnlyCredential }, "no_read_only_credential", "for git.example.com. The token must hold only read permissions, and its repository access must include this repository.", 1},
 		"unknown ref":     {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) { fx.forge.err = forgeops.ErrInvalidBase }, "invalid", "no commit", 1},
 		"forge down":      {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) { fx.forge.err = down }, "unavailable", "down", 1},
 		"no worker":       {func(fx *sandboxFixture, _ *sandboxapi.StartRequest) { fx.runtime.startErr = v2.ErrNoWorker }, "no_worker", "no worker of the pool can take the sandbox", 1},

@@ -97,12 +97,26 @@ A cron schedule with no fire time in the next five years, such as 30 February, i
 
 ### Workspace credential
 
-A run with a `workspace` needs a read-only forge credential. Varroa selects a
-tenant credential that reads the repository and cannot push to it. When each
-credential of the Tenant can push, or the read-only one is expired, the run fails
-with `start_failed`. The message says that no read-only credential works for the host.
+A run with a `workspace` needs a tenant credential that reads the files of the
+repository and can write no file of any repository. The token counts, not the role of
+its account, so one account can hold both tokens. Varroa tests a token with a write
+request that changes nothing.
 
-Use an account with the read role, and give its token only the read scope. See
+| Token | GitHub, fine-grained | Gitea and Forgejo |
+|---|---|---|
+| Read | **Contents** and **Pull requests**: read-only | `read:repository` |
+| Push, for a [pull request](agent-task-pull-requests.md) | **Contents** and **Pull requests**: read and write | `write:repository` |
+
+- Varroa takes the first token that fits, in the order of `varroa.dev/credential-id`.
+  It reads a pull request with the first token that can read the repository.
+- For the output `issues`, one token also needs **Issues**: read and write, or `write:issue`.
+- A push that changes a file in `.github/workflows` also needs **Workflows**: read and write.
+- A fine-grained read token must select the repository, also a public one. The installation
+  token of a GitHub App has the same rule. The user token of an app does not fit.
+- A classic GitHub token fits only without `repo`, `public_repo`, `workflow`, and
+  `delete_repo`. It then reads each public repository.
+
+When no token fits, the run fails with `start_failed`. An expired token does not fit. See
 [Agent task credentials](safety.md#an-agent-task-holds-no-credential).
 
 ### Reach credential

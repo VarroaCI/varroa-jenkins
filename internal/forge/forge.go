@@ -33,10 +33,16 @@ type Repo struct {
 	Name  string
 }
 
-// Info holds the repository facts that the write path needs.
+// Info holds the repository facts that the write path needs. Push is the right of the
+// account. The token can hold less, so only CanPush tells whether the token may push.
 type Info struct {
 	DefaultBranch string
 	Push          bool
+	// Private reports that the repository is not public. Only GitHub fills it.
+	Private bool
+	// ReadScopes reports that GitHub lists the scopes of the token and that none of
+	// them writes a file. It has no meaning for a token that holds permissions.
+	ReadScopes bool
 }
 
 // Child is one entry of a directory listing. Type is "file" or "dir".
@@ -77,6 +83,9 @@ var (
 	// ErrListingTruncated reports a directory whose listing reached the
 	// forge's entry cap. The entries past the cap are not readable here.
 	ErrListingTruncated = errors.New("forge: directory listing is truncated")
+	// ErrTokenPermission is an ErrForbidden whose answer names the token: the token
+	// does not hold the permission. Each other cause of a 403 stays ErrForbidden.
+	ErrTokenPermission = fmt.Errorf("%w: the token lacks the permission", ErrForbidden)
 )
 
 // OutcomeUnknown reports whether the forge can have done the write that failed
@@ -103,8 +112,16 @@ func OutcomeUnknown(err error) bool {
 // Client reads and writes one forge. Each method takes the repository and
 // returns an error that never carries a response body or a credential.
 type Client interface {
-	// Repository returns the default branch and the push permission.
+	// Repository returns the default branch and the push right of the account.
 	Repository(ctx context.Context, r Repo) (Info, error)
+	// CanPush asks the forge for a write that it can never do, and it changes
+	// nothing. The answer is false only when the forge says that the token lacks the
+	// permission. Each other refusal is an error, because the token can still hold it.
+	CanPush(ctx context.Context, r Repo) (bool, error)
+	// TokenReadsOnly reports whether the token reads the files of r and is proven to
+	// write the files of no repository. The role of the account is no proof. info is
+	// the answer of Repository for r. An error is no proof.
+	TokenReadsOnly(ctx context.Context, r Repo, info Info) (bool, error)
 	// BranchHead returns the head commit of a branch. ok is false when the
 	// branch does not exist.
 	BranchHead(ctx context.Context, r Repo, branch string) (sha string, ok bool, err error)
@@ -347,6 +364,20 @@ const (
 	StateSuccess = "success"
 	StateFailure = "failure"
 )
+
+// canPush maps the answer of a write that the forge can never do. The forge checks the
+// permission of the token first. An answer about the request itself or about an
+// archived repository (423) thus proves the permission.
+func canPush(err error) (bool, error) {
+	var se *StatusError
+	switch {
+	case err == nil, errors.Is(err, ErrConflict), errors.As(err, &se) && se.Status == http.StatusLocked:
+		return true, nil
+	case errors.Is(err, ErrTokenPermission):
+		return false, nil
+	}
+	return false, err
+}
 
 // CommitStatus is one status on a commit. Context names the check and
 // TargetURL links to the build that reports it.

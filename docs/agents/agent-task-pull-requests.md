@@ -30,7 +30,9 @@ pull request. See [from a platform event](agent-tasks.md#from-a-platform-event) 
 [automatic follow-ups](#automatic-follow-ups).
 
 The operator creates the branch and never moves or deletes one. It pushes no tag.
-The credential is the Tenant credential for the forge host. It must be able to push.
+The credential is the first Tenant credential for the forge host whose token can push.
+The token must also be able to write pull requests. See
+[Workspace credential](agent-tasks.md#workspace-credential).
 
 ## Ask for changes
 

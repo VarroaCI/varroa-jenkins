@@ -220,6 +220,19 @@ func TestPullRequest_ForbiddenCreateBranchFallsBack(t *testing.T) {
 	}
 }
 
+// TestPullRequest_ForbiddenBranchReadFallsBack checks that a token with no right to the
+// files, which comes first, does not stop the request.
+func TestPullRequest_ForbiddenBranchReadFallsBack(t *testing.T) {
+	fx := newFixture(t, "agents-payments")
+	a := pushable()
+	a.headErr = forge.ErrForbidden
+	b := prWriter(fx, pushable())
+	twoCredentials(fx, a, b)
+	if rep := fx.ops.PullRequest(context.Background(), prReq()); !rep.OK || len(a.calls) != 0 {
+		t.Fatalf("reply %+v with the writes %v of a", rep, a.calls)
+	}
+}
+
 // TestPullRequest_AllForbiddenNamesEachCredential checks the refusal when
 // every pushing credential answers 403. It names each credential and never
 // a token.

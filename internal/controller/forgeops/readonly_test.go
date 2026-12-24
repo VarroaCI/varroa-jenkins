@@ -49,6 +49,35 @@ func TestReadOnly_SelectsTheCredentialWithNoPush(t *testing.T) {
 	}
 }
 
+// TestReadOnly_NeedsAProofOfTheToken checks the first credential against a second one
+// that is good. The first credential is of an account that may push, unless the case
+// changes that.
+func TestReadOnly_NeedsAProofOfTheToken(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(*fakeClient)
+		want   string
+	}{
+		"a token that writes no file":       {func(c *fakeClient) { c.tokenRefused = true }, "tok-a"},
+		"a token that may push":             {func(*fakeClient) {}, "tok-b"},
+		"a refusal and an account that may": {func(c *fakeClient) { c.canPushErr = forge.ErrForbidden }, "tok-b"},
+		"a refusal and a read-only account": {func(c *fakeClient) { c.info.Push, c.canPushErr = false, forge.ErrForbidden }, "tok-b"},
+		"no route and a read-only account":  {func(c *fakeClient) { c.info.Push, c.canPushErr = false, forge.ErrNotFound }, "tok-b"},
+		"a rate limit":                      {func(c *fakeClient) { c.canPushErr = rateLimitErr() }, "tok-b"},
+		"a forge fault":                     {func(c *fakeClient) { c.canPushErr = &forge.StatusError{Status: 502} }, "tok-b"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx := newFixture(t, "agents-payments")
+			first := pushable()
+			tc.change(first)
+			twoCredentials(fx, first, readOnlyClient())
+			_, tok, err := fx.ops.ReadOnlyToken(context.Background(), "payments", testRepoURL)
+			if err != nil || tok != tc.want {
+				t.Fatalf("ReadOnlyToken = %q, %v; want %q", tok, err, tc.want)
+			}
+		})
+	}
+}
+
 // TestResolveBase_Errors checks which errors a retry can change.
 func TestResolveBase_Errors(t *testing.T) {
 	for name, tc := range map[string]struct {
@@ -57,11 +86,14 @@ func TestResolveBase_Errors(t *testing.T) {
 		want      error
 		code      string
 	}{
-		"no credential":     {testRepoURL, "main", func(*fixture) {}, ErrNoReadOnlyCredential, ""},
-		"refused token":     {testRepoURL, "main", addClient(&fakeClient{repoErr: forge.ErrAuth}), ErrNoReadOnlyCredential, ""},
-		"unseen repository": {testRepoURL, "main", addClient(&fakeClient{repoErr: forge.ErrNotFound}), ErrNoReadOnlyCredential, ""},
-		"probe error":       {testRepoURL, "main", addClient(&fakeClient{repoErr: errors.New("timeout")}), nil, forgeapi.CodeForgeUnreachable},
-		"forge down":        {testRepoURL, "main", func(fx *fixture) { addClient(readOnlyClient())(fx); fx.detectE = errors.New("timeout") }, nil, forgeapi.CodeForgeUnreachable},
+		"no credential":         {testRepoURL, "main", func(*fixture) {}, ErrNoReadOnlyCredential, ""},
+		"refused token":         {testRepoURL, "main", addClient(&fakeClient{repoErr: forge.ErrAuth}), ErrNoReadOnlyCredential, ""},
+		"unseen repository":     {testRepoURL, "main", addClient(&fakeClient{repoErr: forge.ErrNotFound}), ErrNoReadOnlyCredential, ""},
+		"no proof of the token": {testRepoURL, "main", addClient(&fakeClient{canPushErr: forge.ErrForbidden}), ErrNoReadOnlyCredential, ""},
+		"push right not known": {testRepoURL, "main", addClient(&fakeClient{info: forge.Info{Push: true}, canPushErr: rateLimitErr()}), nil,
+			forgeapi.CodeForgeUnreachable},
+		"probe error": {testRepoURL, "main", addClient(&fakeClient{repoErr: errors.New("timeout")}), nil, forgeapi.CodeForgeUnreachable},
+		"forge down":  {testRepoURL, "main", func(fx *fixture) { addClient(readOnlyClient())(fx); fx.detectE = errors.New("timeout") }, nil, forgeapi.CodeForgeUnreachable},
 		"resolve error": {testRepoURL, "main", addClient(&fakeClient{resolveErr: errors.New("timeout")}), nil,
 			forgeapi.CodeForgeUnreachable},
 		"unknown forge":       {testRepoURL, "main", func(fx *fixture) { addClient(readOnlyClient())(fx); fx.detectE = forge.ErrUnsupported }, ErrInvalidBase, ""},
