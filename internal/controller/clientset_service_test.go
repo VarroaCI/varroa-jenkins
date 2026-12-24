@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -19,7 +20,7 @@ import (
 // plugin agents in TCP inbound mode can never connect back. Multi-port
 // Services also require every port to be named.
 func TestCreateServicePorts(t *testing.T) {
-	c := &ClientsetClient{clientset: fake.NewSimpleClientset()}
+	c := &ClientsetClient{clientset: fake.NewClientset()}
 	if err := c.CreateService(context.Background(), "ci-svc", "team-a", 8080, ""); err != nil {
 		t.Fatalf("CreateService: %v", err)
 	}
@@ -51,7 +52,7 @@ func TestCreateServicePorts(t *testing.T) {
 // http+agent ports while preserving the allocated ClusterIP (immutable) and
 // metadata owned out of band.
 func TestCreateServiceUpdatesExisting(t *testing.T) {
-	c := &ClientsetClient{clientset: fake.NewSimpleClientset()}
+	c := &ClientsetClient{clientset: fake.NewClientset()}
 	ctx := context.Background()
 
 	// Seed a pre-fix Service: single unnamed port, allocated ClusterIP,
@@ -99,13 +100,12 @@ func TestCreateServiceUpdatesExisting(t *testing.T) {
 	}
 }
 
-// TestCreateServiceNoOpWhenConverged verifies the reconcile path skips the
-// Update call when the live Service already matches the owned fields (ports,
-// selector, type, managed annotations). reconcileService runs on every
-// Running/Connected tick fleet-wide, so a converged Service must not generate
-// steady-state write traffic.
+// TestCreateServiceNoOpWhenConverged verifies that a converged Service gives a
+// read and nothing else. reconcileService runs on every Running/Connected tick
+// fleet-wide, so a converged Service must not generate steady-state write
+// traffic. A refused create counts too.
 func TestCreateServiceNoOpWhenConverged(t *testing.T) {
-	fc := fake.NewSimpleClientset()
+	fc := fake.NewClientset()
 	c := &ClientsetClient{clientset: fc}
 	ctx := context.Background()
 
@@ -117,10 +117,8 @@ func TestCreateServiceNoOpWhenConverged(t *testing.T) {
 	if err := c.CreateService(ctx, "ci-svc", "team-a", 8080, ""); err != nil {
 		t.Fatalf("reconcile CreateService: %v", err)
 	}
-	for _, a := range fc.Actions() {
-		if a.GetVerb() == "update" {
-			t.Errorf("converged Service must not be updated, got action %v", a)
-		}
+	if got := verbs(fc.Actions()); !slices.Equal(got, []string{"get"}) {
+		t.Errorf("requests for a converged Service = %v, want one get", got)
 	}
 }
 

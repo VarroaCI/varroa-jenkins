@@ -717,79 +717,28 @@ func desiredService(name, namespace string, port int32, overlayYAML string) (*co
 			return nil, fmt.Errorf("unmarshal merged service: %w", err)
 		}
 	}
+	// The API server reads an unset target port as the port. Without this rule
+	// the live port never equals the desired port.
+	for i := range svc.Spec.Ports {
+		if p := &svc.Spec.Ports[i]; p.TargetPort == (intstr.IntOrString{}) {
+			p.TargetPort = intstr.FromInt32(p.Port)
+		}
+	}
 	return svc, nil
 }
 
-// CreateService creates or updates a ClusterIP Service, optionally applying a
-// strategic-merge overlayYAML first. The Service carries both the Jenkins HTTP
-// port and the fixed inbound agent port: the jenkins/jenkins image pins
-// the TCP agent listener at 50000 (JENKINS_SLAVE_AGENT_PORT image env) and the
-// StatefulSet declares the matching containerPort, so kubernetes-plugin agents
-// in TCP inbound mode dial <svc>:50000. Multi-port Services require every port
-// to be named.
+// CreateService converges the Service of a controller through a server-side
+// apply. The Service carries both the Jenkins HTTP port and the fixed inbound
+// agent port: the jenkins/jenkins image pins the TCP agent listener at 50000
+// (JENKINS_SLAVE_AGENT_PORT image env) and the StatefulSet declares the matching
+// containerPort, so kubernetes-plugin agents in TCP inbound mode dial
+// <svc>:50000. Multi-port Services require every port to be named.
 func (c *ClientsetClient) CreateService(ctx context.Context, name, namespace string, port int32, overlayYAML string) error {
 	svc, err := desiredService(name, namespace, port, overlayYAML)
 	if err != nil {
 		return err
 	}
-	services := c.clientset.CoreV1().Services(namespace)
-	_, err = services.Create(ctx, svc, metav1.CreateOptions{})
-	if !apierrors.IsAlreadyExists(err) {
-		return err
-	}
-
-	// Already exists: update the live object so spec changes converge
-	// (mirroring CreateIngress). Mutate the fetched object to preserve
-	// resourceVersion, ownerReferences, labels, and the immutable ClusterIP
-	// family fields the API server allocated.
-	existing, getErr := services.Get(ctx, name, metav1.GetOptions{})
-	if getErr != nil {
-		return fmt.Errorf("get existing service for update: %w", getErr)
-	}
-	if !convergeService(existing, svc) {
-		return nil
-	}
-	if _, err := services.Update(ctx, existing, metav1.UpdateOptions{}); err != nil {
-		return fmt.Errorf("update service: %w", err)
-	}
-	return nil
-}
-
-// convergeService applies the desired Service to the fetched existing object
-// and reports whether existing needs a write. It keeps the ClusterIP fields
-// that the API server allocated, the labels, and each annotation that desired
-// does not name.
-func convergeService(existing, desired *corev1.Service) bool {
-	// Skip the write when the owned fields already match: this path runs on
-	// every Running/Connected tick fleet-wide, and a converged Service must
-	// not generate steady-state update traffic.
-	annotationsConverged := true
-	for k, v := range desired.Annotations {
-		if existing.Annotations[k] != v {
-			annotationsConverged = false
-			break
-		}
-	}
-	if annotationsConverged &&
-		existing.Spec.Type == desired.Spec.Type &&
-		reflect.DeepEqual(existing.Spec.Ports, desired.Spec.Ports) &&
-		reflect.DeepEqual(existing.Spec.Selector, desired.Spec.Selector) {
-		return false
-	}
-
-	spec := desired.Spec
-	spec.ClusterIP = existing.Spec.ClusterIP
-	spec.ClusterIPs = existing.Spec.ClusterIPs
-	spec.IPFamilies = existing.Spec.IPFamilies
-	spec.IPFamilyPolicy = existing.Spec.IPFamilyPolicy
-	existing.Spec = spec
-	if existing.Annotations == nil {
-		existing.Annotations = map[string]string{}
-	}
-	for k, v := range desired.Annotations {
-		existing.Annotations[k] = v
-	}
-	return true
+	return applyLive(ctx, c.clientset.CoreV1().Services(namespace), svc, serviceGVK, nextService)
 }
 
 // CreateOrUpdateTenantService creates or converges a pipelines tenant's
@@ -1226,48 +1175,15 @@ func desiredIngress(name, namespace, host, pathPrefix, tlsSecret, ingressClass s
 	return ing, nil
 }
 
-// CreateIngress reconciles a networking.k8s.io/v1 Ingress to the desired spec,
-// optionally applying a strategic-merge overlayYAML first. It creates the
-// Ingress when absent and updates it when present, so post-provisioning changes
-// (TLS secret, annotations, host) converge instead of going stale. On
-// update the live object is mutated in place, preserving its resourceVersion,
-// ownerReferences, and labels; desired annotations are merged onto any added by
-// external controllers (cert-manager, ingress-nginx).
+// CreateIngress converges the Ingress of a controller through a server-side
+// apply. An annotation that cert-manager or an ingress controller adds stays,
+// and an annotation that leaves the spec leaves the object.
 func (c *ClientsetClient) CreateIngress(ctx context.Context, name, namespace, host, pathPrefix, tlsSecret, ingressClass string, annotations map[string]string, overlayYAML string) error {
 	ing, err := desiredIngress(name, namespace, host, pathPrefix, tlsSecret, ingressClass, annotations, overlayYAML)
 	if err != nil {
 		return err
 	}
-	ingresses := c.clientset.NetworkingV1().Ingresses(namespace)
-	_, err = ingresses.Create(ctx, ing, metav1.CreateOptions{})
-	if !apierrors.IsAlreadyExists(err) {
-		return err
-	}
-
-	// Already exists: update the live object so spec changes converge. Mutate
-	// the fetched object to preserve resourceVersion, ownerReferences, labels,
-	// and any annotations set by external controllers.
-	existing, getErr := ingresses.Get(ctx, name, metav1.GetOptions{})
-	if getErr != nil {
-		return fmt.Errorf("get existing ingress for update: %w", getErr)
-	}
-	convergeIngress(existing, ing)
-	if _, err := ingresses.Update(ctx, existing, metav1.UpdateOptions{}); err != nil {
-		return fmt.Errorf("update ingress: %w", err)
-	}
-	return nil
-}
-
-// convergeIngress applies the desired Ingress to the fetched existing object.
-// It keeps the labels and each annotation that desired does not name.
-func convergeIngress(existing, desired *networkingv1.Ingress) {
-	existing.Spec = desired.Spec
-	if existing.Annotations == nil {
-		existing.Annotations = map[string]string{}
-	}
-	for k, v := range desired.Annotations {
-		existing.Annotations[k] = v
-	}
+	return applyLive(ctx, c.clientset.NetworkingV1().Ingresses(namespace), ing, ingressGVK, nextIngress)
 }
 
 // CreateSecret creates an opaque Secret with the given labels.

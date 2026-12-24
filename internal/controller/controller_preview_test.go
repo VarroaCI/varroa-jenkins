@@ -80,9 +80,10 @@ func (h *previewHarness) apply(cr *v1alpha1.Controller) {
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	svc.TypeMeta = metav1.TypeMeta{APIVersion: "v1", Kind: "Service"}
+	if svc, _, err = nextService(&corev1.Service{}, svc); err != nil {
+		h.t.Fatal(err)
+	}
 	svc.Spec.ClusterIP, svc.Spec.ClusterIPs = "10.0.0.7", []string{"10.0.0.7"}
-	svc.Spec.SessionAffinity = corev1.ServiceAffinityNone
 	h.seed(serviceGVR, svc)
 
 	in2 := deriveIngressInputs(cr, p.class, p.defaults)
@@ -91,7 +92,9 @@ func (h *previewHarness) apply(cr *v1alpha1.Controller) {
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	ing.TypeMeta = metav1.TypeMeta{APIVersion: "networking.k8s.io/v1", Kind: "Ingress"}
+	if ing, _, err = nextIngress(&networkingv1.Ingress{}, ing); err != nil {
+		h.t.Fatal(err)
+	}
 	h.seed(ingressGVR, ing)
 }
 
@@ -100,7 +103,9 @@ func (h *previewHarness) seed(gvr schema.GroupVersionResource, obj metav1.Object
 	obj.SetUID("live-uid")
 	obj.SetResourceVersion("42")
 	obj.SetGeneration(3)
-	obj.SetManagedFields([]metav1.ManagedFieldsEntry{{Manager: "varroa"}})
+	if obj.GetManagedFields() == nil {
+		obj.SetManagedFields([]metav1.ManagedFieldsEntry{{Manager: "varroa"}})
+	}
 	u, err := toUnstructured(obj)
 	if err != nil {
 		h.t.Fatal(err)
@@ -330,7 +335,7 @@ func TestHandlePreview_EarlierOverlayInTheLiveObject(t *testing.T) {
 	got := h.previewLive(v1alpha1.ControllerSpec{})
 	wantLines(t, got[bus.PreviewStatefulSet],
 		"-- name: EXTRA", `-value: "1"`, "-nodeSelector:", "-disk: ssd", "-priorityClassName: high")
-	wantLines(t, got[bus.PreviewService], "-- name: metrics", "-port: 9000", "-targetPort: 9000")
+	wantLines(t, got[bus.PreviewService], "-- name: metrics", "-port: 9000", "-protocol: TCP", "-targetPort: 9000")
 	wantLines(t, got[bus.PreviewIngress])
 }
 
@@ -380,6 +385,63 @@ func TestHandlePreview_KeepsWhatTheOperatorKeeps(t *testing.T) {
 	}})
 	wantLines(t, got[bus.PreviewStatefulSet],
 		"-rollingUpdate:", "-partition: 0", "-type: RollingUpdate", "+type: OnDelete")
+}
+
+// TestHandlePreview_EqualsTheNextWrite pins that the preview of the Service and
+// of the Ingress shows the object that the next write makes: a removed value
+// goes, a new label and a new spec field come, and a value of another client
+// stays.
+func TestHandlePreview_EqualsTheNextWrite(t *testing.T) {
+	cr := previewController()
+	cr.Spec.ResourceOverlay = &v1alpha1.ResourceOverlay{Service: allThreeOverlays, Ingress: allThreeOverlays}
+	h := newPreviewHarness(t, cr, cr)
+	ctx := context.Background()
+	api := h.rec.client.(*ClientsetClient).clientset
+	foreign := map[string]string{"owner": "a", "example.test/note": "x"}
+	svc, ing := &corev1.Service{}, &networkingv1.Ingress{}
+	h.edit(serviceGVR, "ci-00000000-svc", svc, func() { svc.Annotations = foreign })
+	h.edit(ingressGVR, "ci-00000000-ingress", ing, func() { ing.Annotations = foreign })
+	// The write path reads through the typed client, so it holds the same objects.
+	if err := api.(*k8sfake.Clientset).Tracker().Add(svc); err != nil {
+		t.Fatal(err)
+	}
+	if err := api.(*k8sfake.Clientset).Tracker().Add(ing); err != nil {
+		t.Fatal(err)
+	}
+
+	next := cr.DeepCopy()
+	next.Spec.ResourceOverlay = &v1alpha1.ResourceOverlay{
+		Service: "metadata:\n  labels:\n    tier: ci\nspec:\n  sessionAffinity: ClientIP\n  sessionAffinityConfig:\n    clientIP:\n      timeoutSeconds: 60\n",
+		Ingress: "metadata:\n  labels:\n    tier: ci\nspec:\n  tls:\n  - secretName: s\n",
+	}
+	got := h.previewLive(next.Spec)
+	wantLines(t, got[bus.PreviewService], "-owner: a", "-sessionAffinity: None", "+labels:", "+tier: ci",
+		"+sessionAffinity: ClientIP", "+sessionAffinityConfig:", "+clientIP:", "+timeoutSeconds: 60")
+	wantLines(t, got[bus.PreviewIngress], "-owner: a", "+labels:", "+tier: ci", "+tls:", "+- secretName: s")
+
+	if err := h.rec.reconcileService(ctx, next); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.rec.reconcileIngress(ctx, next); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := api.CoreV1().Services(cr.Namespace).Get(ctx, svc.Name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ing, err = api.NetworkingV1().Ingresses(cr.Namespace).Get(ctx, ing.Name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, obj := range map[string]any{bus.PreviewService: svc, bus.PreviewIngress: ing} {
+		written, err := previewYAML(obj)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if written != got[key].After {
+			t.Errorf("%s: written object:\n%s\npreview:\n%s", key, written, got[key].After)
+		}
+	}
 }
 
 func TestHandlePreview_PodOverridesAndProbes(t *testing.T) {

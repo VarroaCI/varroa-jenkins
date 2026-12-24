@@ -132,6 +132,8 @@ type testClient struct {
 	// profiles stores JenkinsVersionProfiles by name.
 	profiles map[string]*v1alpha1.JenkinsVersionProfile
 
+	// serviceErr and ingressErr are the answers of CreateService and CreateIngress.
+	serviceErr, ingressErr error
 	// ingressCalls records the full CreateIngress arguments for routing-mode assertions.
 	ingressCalls []ingressCall
 	// stsSpecs records the full StatefulSetSpec passed to CreateStatefulSet.
@@ -460,7 +462,7 @@ func testController(name, namespace string, phase v1alpha1.ControllerPhase) *v1a
 
 func (t *testClient) CreateService(_ context.Context, name, namespace string, port int32, overlayYAML string) error {
 	t.services = append(t.services, name)
-	return nil
+	return t.serviceErr
 }
 
 // tenantServiceCall records one agent Service write.
@@ -554,7 +556,7 @@ func (t *testClient) IsStatefulSetReady(_ context.Context, _, _ string) (bool, e
 func (t *testClient) CreateIngress(_ context.Context, name, namespace, host, pathPrefix, tlsSecret, ingressClass string, annotations map[string]string, overlayYAML string) error {
 	t.ingress = append(t.ingress, name)
 	t.ingressCalls = append(t.ingressCalls, ingressCall{name, namespace, host, pathPrefix, tlsSecret, ingressClass, annotations})
-	return nil
+	return t.ingressErr
 }
 func (t *testClient) CreateOrUpdateConfigMap(_ context.Context, name, namespace string, data map[string]string, owners ...metav1.OwnerReference) error {
 	t.existingConfigMaps[name] = true

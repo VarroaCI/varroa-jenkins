@@ -1376,6 +1376,12 @@ const (
 	// creating no Ingress and saying nothing — is indistinguishable from a
 	// broken ingress controller.
 	ConditionNoExternalURL ControllerConditionType = "NoExternalURL"
+	// ConditionServiceUpdateRefused indicates that the API server refuses the
+	// update of the controller Service. The message holds the text of the API
+	// server. The live Service stays as it is, and the condition blocks nothing.
+	ConditionServiceUpdateRefused ControllerConditionType = "ServiceUpdateRefused"
+	// ConditionIngressUpdateRefused is ConditionServiceUpdateRefused for the Ingress.
+	ConditionIngressUpdateRefused ControllerConditionType = "IngressUpdateRefused"
 	// ConditionPluginPinConflict indicates a bundle-pinned plugin version
 	// conflicts with the controller's resolved plugin set. It is a distinct
 	// slot from ConditionPluginConflict: advisory only, never blocking, and
@@ -1402,6 +1408,14 @@ const (
 	ConditionPoolMail ControllerConditionType = "PoolMail"
 	// ConditionPoolGiteaServers reports whether the cell's pool Gitea servers are rendered.
 	ConditionPoolGiteaServers ControllerConditionType = "PoolGiteaServers"
+)
+
+// ServiceUpdateRefused and IngressUpdateRefused reasons.
+const (
+	// ReasonUpdateRefused is set when the API server refuses the update.
+	ReasonUpdateRefused = "UpdateRefused"
+	// ReasonUpdateAccepted is set on the first pass without a refusal.
+	ReasonUpdateAccepted = "UpdateAccepted"
 )
 
 // MiteConnected reasons.

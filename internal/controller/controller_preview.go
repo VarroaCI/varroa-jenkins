@@ -16,7 +16,6 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/yaml"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
@@ -313,13 +312,7 @@ func (p *overlayPreview) service(ctx context.Context) bus.PreviewedResource {
 		if err != nil {
 			return nil, err
 		}
-		svc.TypeMeta = metav1.TypeMeta{APIVersion: "v1", Kind: "Service"}
-		// The API server reads an unset target port as the port.
-		for i := range svc.Spec.Ports {
-			if sp := &svc.Spec.Ports[i]; sp.TargetPort == (intstr.IntOrString{}) {
-				sp.TargetPort = intstr.FromInt32(sp.Port)
-			}
-		}
+		svc.SetGroupVersionKind(serviceGVK)
 		return svc, nil
 	}
 	desired, err := build(p.draft)
@@ -338,29 +331,11 @@ func (p *overlayPreview) service(ctx context.Context) bus.PreviewedResource {
 	if err := decodeLive(liveObj, live); err != nil {
 		return notBuilt(err.Error())
 	}
-	saved, err := build(p.saved)
+	after, _, err := nextService(live, desired)
 	if err != nil {
-		saved = desired
-	}
-	after := live.DeepCopy()
-	if convergeService(after, desired.DeepCopy()) {
-		keepServerFields(&after.Spec, &saved.Spec, &live.Spec)
-		if after.Spec.Type == corev1.ServiceTypeClusterIP {
-			dropExternalFields(&after.Spec, &desired.Spec)
-		}
+		return notBuilt(err.Error())
 	}
 	return previewed(state, msg, live, after)
-}
-
-// dropExternalFields resets the fields that a ClusterIP Service does not have.
-// The API server drops them when a Service changes to that type.
-func dropExternalFields(after, desired *corev1.ServiceSpec) {
-	after.ExternalTrafficPolicy = desired.ExternalTrafficPolicy
-	after.AllocateLoadBalancerNodePorts = desired.AllocateLoadBalancerNodePorts
-	after.HealthCheckNodePort = desired.HealthCheckNodePort
-	for i := range after.Ports {
-		after.Ports[i].NodePort = desired.Ports[i].NodePort
-	}
 }
 
 // ingress reports false when the operator writes no Ingress for the controller
@@ -386,7 +361,7 @@ func (p *overlayPreview) ingress(ctx context.Context) (bus.PreviewedResource, bo
 		if err != nil {
 			return nil, err
 		}
-		ing.TypeMeta = metav1.TypeMeta{APIVersion: "networking.k8s.io/v1", Kind: "Ingress"}
+		ing.SetGroupVersionKind(ingressGVK)
 		return ing, nil
 	}
 	desired, err := build(p.draft)
@@ -405,8 +380,10 @@ func (p *overlayPreview) ingress(ctx context.Context) (bus.PreviewedResource, bo
 	if err := decodeLive(liveObj, live); err != nil {
 		return notBuilt(err.Error()), true
 	}
-	after := live.DeepCopy()
-	convergeIngress(after, desired)
+	after, _, err := nextIngress(live, desired)
+	if err != nil {
+		return notBuilt(err.Error()), true
+	}
 	return previewed(state, msg, live, after), true
 }
 

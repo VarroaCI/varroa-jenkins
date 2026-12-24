@@ -95,6 +95,16 @@ Overlays apply last and can replace managed fields. Conflicts appear in
 `status.overlayWarnings`; `OverlayActive` reports that an overlay is present.
 Changes to immutable StatefulSet fields require recreation.
 
+The operator applies a changed Service or Ingress overlay to the live object of a
+running controller without a restart. When you remove a value from the overlay,
+the operator removes it from the object. A label, annotation, or field that
+another client sets stays, unless the operator writes the same key.
+
+When Kubernetes refuses the change, the live object stays as it is, and the
+controller continues to run. The condition `ServiceUpdateRefused` or
+`IngressUpdateRefused` shows the text of the API server. Correct the overlay, or
+delete the object to apply an immutable field. The operator creates it again.
+
 ## Preview and troubleshoot
 
 Preview an overlay before you save it, in the Spec Editor or with
@@ -117,11 +127,13 @@ Each object shows one state:
 
 `baselineUsed` is `live` only when each compared object has the state `live`.
 A live diff also shows each saved change that the operator has not written yet.
-A value that Kubernetes fills by default shows only after the write.
+Some StatefulSet defaults, and each value that Kubernetes allocates, such as a
+node port, show only after the write.
 
 | Symptom | Check |
 |---|---|
 | Override does not persist | `status.overlayWarnings` and typed alternatives |
 | Pod is unschedulable | Pod events and effective scheduling fields |
 | Overlay is rejected | YAML syntax and immutable fields |
+| Service or Ingress overlay has no effect | The conditions `ServiceUpdateRefused` and `IngressUpdateRefused` |
 | Write reports an ownership conflict | [Canonical field ownership procedure](../agents/writing.md#manage-field-ownership) |
