@@ -121,31 +121,33 @@ cells:
 
 # ---------------------------------------------------------------------------
 # Telemetry — OpenTelemetry observability pipeline
+# Each value below has an effect. charts/varroa/tests/test-telemetry-values.sh
+# fails when no template reads one.
 # ---------------------------------------------------------------------------
 telemetry:
   disabled: false
   # -- OTLP collector endpoint, as host:port with no scheme, for example
   # otel-collector.observability.svc:4317. The components connect over gRPC with
-  # no TLS. Empty = no collector: the BFF does not register
-  # /api/v1/otel/v1/traces (cmd/bff/main.go), and the frontend's advertised
-  # tracesEnabled flag is force-derived false in that case (see
-  # templates/frontend/configmap-telemetry.yaml) so it never POSTs into a 404.
-  # services.*.traces.enabled below only takes effect once this is set.
+  # no TLS. Empty = no collector: no component exports, the BFF serves no route
+  # for the spans of the dashboard, and the dashboard makes no span.
   endpoint: ""
   # -- Bearer token for /metrics endpoints. Set empty to disable auth (rely on NetworkPolicy instead).
   metricsToken: "changeme"
+  # Each switch here turns off its signal for every service below.
   metrics:
     enabled: true
   traces:
     enabled: true
-    samplerRatio: 1.0
   logs:
     enabled: true
+    # The lowest level that a component exports: debug, info, warn, or error.
+    # The container logs do not change.
     level: "info"
   resourceAttributes:
     clusterName: ""
     deploymentName: ""
   services:
+    # The update center uses the values of the operator.
     operator:
       traces:
         enabled: true
@@ -178,6 +180,12 @@ telemetry:
         enabled: true
       logs:
         enabled: true
+    # The Tenant agent runner makes no trace, and its metrics are on /metrics.
+    agentRunner:
+      logs:
+        enabled: true
+    # The mite in each Jenkins pod. A running controller gets a change at its
+    # next provisioning pass. Its metrics have no /metrics endpoint.
     mite:
       traces:
         enabled: false
@@ -186,19 +194,11 @@ telemetry:
         enabled: true
       logs:
         enabled: true
-    plugin:
-      traces:
-        enabled: false
-      metrics:
-        enabled: true
-      logs:
-        enabled: false
+    # The dashboard sends its spans to the BFF, which sends them to the collector.
     frontend:
       traces:
         enabled: true
         samplerRatio: 1.0
-      logs:
-        enabled: false
 
 # ---------------------------------------------------------------------------
 # NetworkPolicy — opt-in default-deny NetworkPolicy set.

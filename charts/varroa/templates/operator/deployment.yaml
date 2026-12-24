@@ -203,6 +203,23 @@ spec:
               value: {{ dict "enabled" ($ice.enabled | default false) "ports" ($ice.ports | default list) "namespaceSelector" (.Values.networkPolicy.ingressControllerNamespaceSelector | default dict) | toJson | quote }}
             - name: VARROA_CELL_ISOLATION
               value: {{ .Values.networkPolicy.cellIsolation | toJson | quote }}
+{{- $t := .Values.telemetry }}
+{{- if and $t.endpoint (not $t.disabled) }}
+            {{- /* The operator sets these variables on the mite container of each controller. */}}
+            {{- $mite := $t.services.mite }}
+            - name: VARROA_MITE_TELEMETRY_ENV
+              value: {{ list
+                (dict "name" "OTEL_EXPORTER_OTLP_ENDPOINT" "value" $t.endpoint)
+                (dict "name" "OTEL_TRACES_ENABLED" "value" (and $t.traces.enabled $mite.traces.enabled | toString))
+                (dict "name" "OTEL_TRACES_SAMPLER_RATIO" "value" ($mite.traces.samplerRatio | toString))
+                (dict "name" "OTEL_METRICS_ENABLED" "value" (and $t.metrics.enabled $mite.metrics.enabled | toString))
+                (dict "name" "OTEL_LOGS_ENABLED" "value" (and $t.logs.enabled $mite.logs.enabled | toString))
+                (dict "name" "OTEL_LOG_LEVEL" "value" $t.logs.level)
+                (dict "name" "OTEL_RESOURCE_ATTRIBUTES" "value" (printf "deployment.environment=%s,cluster.name=%s" $t.resourceAttributes.deploymentName $t.resourceAttributes.clusterName))
+                | toJson | quote }}
+            - name: VARROA_NETWORKPOLICY_TELEMETRY_EGRESS
+              value: {{ .Values.networkPolicy.telemetryEgress | toJson | quote }}
+{{- end }}
 {{- if .Values.recordStore.enabled }}
             - name: VARROA_ACTIVITY_ACK
               value: "1"

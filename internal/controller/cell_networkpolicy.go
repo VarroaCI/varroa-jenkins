@@ -58,6 +58,10 @@ type CellPolicySpec struct {
 	// mirroring chart value networkPolicy.ingressControllerEgress. A cell
 	// reaches a Git host behind that ingress through this rule.
 	IngressControllerEgress IngressControllerEgress
+	// TelemetryEgress names the collector of the mite, mirroring chart value
+	// networkPolicy.telemetryEgress. Empty CIDRs or ports render no rule,
+	// because Kubernetes reads an empty list as every address or every port.
+	TelemetryEgress TelemetryEgress
 	// RunnerPeers is one resolved network destination per delivered ssh
 	// Runner of a placed tenant (design D11), from the same
 	// runners.BuildContribution read that produced the cell's node list.
@@ -143,11 +147,17 @@ func buildCellNetworkPolicy(spec CellPolicySpec) *networkingv1.NetworkPolicy {
 		},
 		{
 			To:    apiServerEgressPeers(spec.APIServerEgress.CIDRs),
-			Ports: apiServerEgressPorts(spec.APIServerEgress.Ports),
+			Ports: tcpPorts(spec.APIServerEgress.Ports),
 		},
 	}
 	if rule, ok := ingressControllerEgressRule(spec.IngressControllerEgress); ok {
 		egress = append(egress, rule)
+	}
+	if len(spec.TelemetryEgress.CIDRs) > 0 && len(spec.TelemetryEgress.Ports) > 0 {
+		egress = append(egress, networkingv1.NetworkPolicyEgressRule{
+			To:    ipBlockPeers(spec.TelemetryEgress.CIDRs),
+			Ports: tcpPorts(spec.TelemetryEgress.Ports),
+		})
 	}
 	if len(agentNamespaces) > 0 {
 		egress = append(egress, networkingv1.NetworkPolicyEgressRule{
@@ -209,6 +219,11 @@ func apiServerEgressPeers(cidrs []string) []networkingv1.NetworkPolicyPeer {
 	if len(cidrs) == 0 {
 		cidrs = []string{"0.0.0.0/0"}
 	}
+	return ipBlockPeers(cidrs)
+}
+
+// ipBlockPeers builds one ipBlock peer per CIDR.
+func ipBlockPeers(cidrs []string) []networkingv1.NetworkPolicyPeer {
 	peers := make([]networkingv1.NetworkPolicyPeer, 0, len(cidrs))
 	for _, cidr := range cidrs {
 		peers = append(peers, networkingv1.NetworkPolicyPeer{IPBlock: &networkingv1.IPBlock{CIDR: cidr}})
@@ -216,10 +231,9 @@ func apiServerEgressPeers(cidrs []string) []networkingv1.NetworkPolicyPeer {
 	return peers
 }
 
-// apiServerEgressPorts builds one TCP port entry per configured apiserver
-// egress port. The chart guard refuses an empty ports list, because Kubernetes
-// reads an empty list as every port.
-func apiServerEgressPorts(ports []int32) []networkingv1.NetworkPolicyPort {
+// tcpPorts builds one TCP port entry per port. The chart guard refuses an
+// empty ports list, because Kubernetes reads an empty list as every port.
+func tcpPorts(ports []int32) []networkingv1.NetworkPolicyPort {
 	tcp := corev1.ProtocolTCP
 	rules := make([]networkingv1.NetworkPolicyPort, 0, len(ports))
 	for _, p := range ports {
@@ -246,7 +260,7 @@ func ingressControllerEgressRule(cfg IngressControllerEgress) (networkingv1.Netw
 		To: []networkingv1.NetworkPolicyPeer{
 			{NamespaceSelector: &metav1.LabelSelector{MatchLabels: labels}},
 		},
-		Ports: apiServerEgressPorts(cfg.Ports),
+		Ports: tcpPorts(cfg.Ports),
 	}, true
 }
 
@@ -380,6 +394,7 @@ func (r *Reconciler) reconcileCellNetworkPolicy(ctx context.Context, cr *v1alpha
 		AgentNamespaces:         r.cellTenantAgentNamespaces(ctx, cr),
 		APIServerEgress:         r.cellsConfig.APIServerEgress,
 		IngressControllerEgress: r.cellsConfig.IngressControllerEgress,
+		TelemetryEgress:         r.cellsConfig.TelemetryEgress,
 		RunnerPeers:             contrib.EgressPeers,
 		LibraryPeers:            poolLibraryEgressPeers(ctx, libs),
 		ExtraIngress:            r.cellsConfig.CellIsolation.ExtraIngress,

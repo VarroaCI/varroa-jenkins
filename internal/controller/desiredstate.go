@@ -331,6 +331,7 @@ func (r *Reconciler) buildStatefulSetSpec(cr *v1alpha1.Controller, class *v1alph
 		PodSettings:               podSettingsStamp(&cr.Spec),
 		ClaimGate:                 r.claimGate,
 		ClaimTimeoutMS:            r.claimTimeoutMS,
+		MiteTelemetryEnv:          r.miteTelemetryEnv,
 		ArtifactSecretName:        in.ArtifactSecretName,
 		ArtifactSecretHash:        in.ArtifactSecretHash,
 		ArtifactSharedCredentials: in.ArtifactSharedCredentials,

@@ -1908,6 +1908,9 @@ func buildStatefulSet(spec StatefulSetSpec) *unstructured.Unstructured {
 											"name": "MITE_CLAIM_TIMEOUT_MS", "value": strconv.Itoa(miteClaimTimeoutMS),
 										})
 									}
+									for _, env := range spec.MiteTelemetryEnv {
+										miteEnv = append(miteEnv, map[string]interface{}{"name": env.Name, "value": env.Value})
+									}
 									return miteEnv
 								}(),
 								"volumeMounts": []map[string]interface{}{

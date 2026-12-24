@@ -28,6 +28,12 @@ func LogsEnabled() bool {
 	return strings.ToLower(os.Getenv("OTEL_LOGS_ENABLED")) == "true"
 }
 
+// BrowserTracesEnabled returns whether the dashboard sends its spans to the
+// BFF, via VARROA_BROWSER_TRACES_ENABLED.
+func BrowserTracesEnabled() bool {
+	return strings.ToLower(os.Getenv("VARROA_BROWSER_TRACES_ENABLED")) == "true"
+}
+
 // SamplerRatio returns the trace sampler ratio from OTEL_TRACES_SAMPLER_RATIO.
 func SamplerRatio() float64 {
 	v := os.Getenv("OTEL_TRACES_SAMPLER_RATIO")
@@ -79,6 +85,11 @@ func ResourceAttributes() []attribute.KeyValue {
 	}
 	if v := os.Getenv("NAMESPACE"); v != "" {
 		attrs = append(attrs, attribute.String("k8s.namespace.name", v))
+	}
+	// Only the mite has this variable. The attribute tells the mites of one
+	// namespace apart.
+	if v := os.Getenv("CONTROLLER_NAME"); v != "" {
+		attrs = append(attrs, attribute.String("varroa.controller", v))
 	}
 
 	return attrs

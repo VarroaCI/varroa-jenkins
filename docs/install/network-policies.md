@@ -26,7 +26,7 @@ External egress depends on enabled features:
 | Operator | OCI registry | 443/TCP | Artifacts |
 | Operator, with `agentTasks.enabled` | Agent Substrate API and identity pods | 443, 8443/TCP | Agent task sandboxes |
 | Dex or BFF | Identity provider | Provider ports | Login |
-| Components | OTLP collector | 4317, 4318/TCP | Telemetry |
+| Components, cells | OTLP collector | 4317, 4318/TCP | Telemetry |
 | Jenkins, control plane | Update center | 8080/TCP | Plugins |
 | Recorder, BFF, gateway | Build record Postgres | 5432/TCP | Build records |
 | Recorder, BFF, gateway | Build record blob storage | 443/TCP | Logs and artifacts |
@@ -249,7 +249,9 @@ networkPolicy:
 cell's policy admits the BFF and the operator on port 8080, and admits every currently placed
 tenant's agent namespace on ports 8080 and 50000. It lets the cell reach cluster DNS, the
 gateway's mite gRPC and API-key-verify ports, the in-cluster update center on port 8080, the
-configured Kubernetes API server addresses, and every placed tenant's agent namespace.
+configured Kubernetes API server addresses, and every placed tenant's agent namespace. While
+`telemetry.endpoint` is set, it also lets the cell reach the `telemetryEgress` addresses,
+because the mite of the cell exports to the collector.
 
 The fixed rules admit no blob store and no Git host. An S3 endpoint or a Git host on port 443 is
 reachable through the default `apiServerEgress` rule only. An endpoint on another port, such as an

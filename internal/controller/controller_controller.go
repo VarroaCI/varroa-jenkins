@@ -181,6 +181,8 @@ type Reconciler struct {
 	claimTimeoutMS      int    // VARROA_CLAIM_TIMEOUT_MS, read once at boot; 0 means unset
 	blobstoreURL        string // VARROA_BLOBSTORE_URL, read once at boot; drives the artifact-storage fragment
 	artifactSecretBase  string // VARROA_ARTIFACT_SECRET, read once at boot; a base Secret name, "" disables artifact storage
+	// miteTelemetryEnv is VARROA_MITE_TELEMETRY_ENV, read once at boot.
+	miteTelemetryEnv []corev1.EnvVar
 	// artifactSTS is the STS issuing configuration; a zero value keeps the
 	// static Secret path. artifactIssuer, artifactNow, and artifactFailures
 	// serve STS mode only (artifactsts.go).
@@ -391,6 +393,11 @@ func (r *Reconciler) SetBuildJobSeedFunc(fn func(jr rehydrate.JobRecords, n int,
 // value (floor of 5000 ms) before it stamps anything.
 func (r *Reconciler) SetClaimTimeoutMS(ms int) {
 	r.claimTimeoutMS = ms
+}
+
+// SetMiteTelemetryEnv sets the telemetry variables of each mite container.
+func (r *Reconciler) SetMiteTelemetryEnv(env []corev1.EnvVar) {
+	r.miteTelemetryEnv = env
 }
 
 // SetBlobstoreURL sets the operator's own VARROA_BLOBSTORE_URL, the same
@@ -952,6 +959,10 @@ type StatefulSetSpec struct {
 	// or below the gateway's 4000 ms default and break the shrink-inward
 	// timeout rule (design D6).
 	ClaimTimeoutMS int
+
+	// MiteTelemetryEnv holds the telemetry variables of the mite container.
+	// Empty means that the mite exports nothing.
+	MiteTelemetryEnv []corev1.EnvVar
 
 	// PodOverrides supplies typed, pod-scoped customizations merged onto the
 	// Jenkins StatefulSet via strategic-merge patch.

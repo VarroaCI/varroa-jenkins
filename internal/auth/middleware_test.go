@@ -213,6 +213,25 @@ func TestAuthMiddleware_OpenAPIDocsExemptions(t *testing.T) {
 	})
 }
 
+// TestAuthMiddleware_BrowserSpansNeedASession checks that the route that sends
+// browser spans to the collector takes no batch from an unknown caller.
+func TestAuthMiddleware_BrowserSpansNeedASession(t *testing.T) {
+	for token, want := range map[string]int{"": http.StatusUnauthorized, "wrong": http.StatusUnauthorized, "valid-jwt": http.StatusOK} {
+		var called bool
+		next := http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) { called = true })
+		mw := AuthMiddleware(&mockProvider{}, &mockKeyVerifier{}, nil, nil, nil, next, slog.Default())
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/otel/v1/traces", nil)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		mw.ServeHTTP(rec, req)
+		if rec.Code != want || called != (want == http.StatusOK) {
+			t.Errorf("token %q: status %d and handler called %v, want %d", token, rec.Code, called, want)
+		}
+	}
+}
+
 func TestAuthMiddleware_OIDCAuthEndpoints(t *testing.T) {
 	mp := &mockProvider{}
 	mkv := &mockKeyVerifier{}
