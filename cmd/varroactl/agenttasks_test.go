@@ -144,6 +144,15 @@ func TestAgentTasksRun(t *testing.T) {
 	if code, _ := taskCommand(t, "run", "acme", "review", "--pull-request", "0"); code != 2 || body != "" {
 		t.Errorf("--pull-request 0 = %d with body %q, want 2 and no request", code, body)
 	}
+	// --update sends the flag with the number. Alone, it exits 2 and sends no request.
+	body = ""
+	if code, out := taskCommand(t, "run", "acme", "review", "--pull-request", "58", "--update"); code != 0 || out != "req-1\n" || strings.TrimSpace(body) != `{"pullRequest":58,"update":true}` {
+		t.Errorf("run with --update = %d %q, body = %s", code, out, body)
+	}
+	body = ""
+	if code, _ := taskCommand(t, "run", "acme", "review", "--update"); code != 2 || body != "" {
+		t.Errorf("--update alone = %d with body %q, want 2 and no request", code, body)
+	}
 	status = http.StatusConflict
 	if code, _ := taskCommand(t, "run", "acme", "review"); code != 1 {
 		t.Errorf("a refused run = %d, want 1", code)

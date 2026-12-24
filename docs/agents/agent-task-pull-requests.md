@@ -13,7 +13,8 @@ that a run for a fork opens no pull request.
 
 1. The shim sends the commits as one git bundle to Varroa.
 2. The operator checks the bundle. It runs no code of the bundle.
-3. A person approves the pull request, or the grant approves it.
+3. For a change, a person approves the pull request, or the grant approves it. A clean
+   update needs neither.
 4. The operator pushes the branch and opens the draft.
 
 | Item | Value |
@@ -53,10 +54,11 @@ There are two ways to ask.
   varroactl agent-tasks run acme review --pull-request 58
   ```
 
-Each push waits for an approval. A present grant `pull_request` removes the approval,
-also for a change that a person asks for. Varroa never forces a push, never merges
-the pull request, and never pushes to another branch. The title and the text of the
-pull request do not change.
+Each push of a change waits for an approval. A present grant `pull_request` removes the
+approval, also for a change that a person asks for. A clean update is not a change. See
+[update from the target branch](#update-from-the-target-branch). Varroa never forces a
+push, never merges the pull request, and never pushes to another branch.
+The title and the text of the pull request do not change.
 
 Who can ask: a person with write permission on the repository, and a user with write
 on the Tenant. A bot login with write permission counts as a person.
@@ -74,12 +76,12 @@ A request or a comment ends in one of these refusals.
 | `pull_request_busy` | A run works on the pull request, or a run waits for an approval on it. |
 
 The route answers `409` when a run works on the pull request, and it names the run. It
-answers `422` when the number is not 1 or more, when the run is a probe, or when Varroa
+answers `422` when the number is not 1 or more, when the run is a probe, when an update names no number, or when Varroa
 holds no record of the pull request. It answers `409` when the task has no pull request
 output.
 
-Varroa refuses a push that no repeat can change. It then decides the approval and ends
-the run as `failed` with the code.
+For a change, Varroa refuses a push that no repeat can change. It then decides the approval
+and ends the run as `failed` with the code.
 
 | Code | Cause | Next step |
 |---|---|---|
@@ -101,6 +103,62 @@ Accepted limits:
 
 When another person changed the branch first, the commits of the run stay in its
 transcript. A person asks again to retry.
+
+## Update from the target branch
+
+A person can merge the present target branch into a pull request that the task opened.
+Three doors start an update.
+
+- A comment on the pull request. The first line is `/varroa <task> update`.
+
+  ```text
+  /varroa fix-tests update
+  ```
+
+- The run route, with `update` set to `true` and `pullRequest` set to the number.
+
+  ```json
+  {"pullRequest": 58, "update": true}
+  ```
+
+- `varroactl agent-tasks run acme review --pull-request 58 --update`, or the MCP tool
+  `run_agent_task` with `update`.
+
+The same people can ask as for changes. An update without `pullRequest` answers `422`.
+
+A clean merge needs no approval, no grant, no sandbox, and no model. Varroa makes the
+merge commit from two commits of the forge. The request of the person is the approval.
+The commit has no signature. A forge rule that requires signed commits refuses it.
+
+A conflict starts the agent in the same run. The agent resolves the conflict in its
+sandbox. Its commits need the approval, or the grant `pull_request`, as for each other
+change of an agent. The approval marks each file in conflict.
+
+The merge follows the `.gitattributes` of the branch. A file with the merge driver
+`-merge` that both sides changed is a conflict. Two merge bases are a conflict too.
+
+Each update ends in one of these results.
+
+| Result | Run state | Meaning |
+|---|---|---|
+| Merge commit pushed | `completed` | The branch has the merge commit, and the record holds its head. Varroa publishes `agent_task.pull_request_updated`. |
+| Up to date | `completed` | The branch already holds the target branch. Varroa pushes nothing. |
+| Conflict | continues | The sandbox starts in the same run. |
+| `branch_moved`, `base_changed`, `branch_gone`, `pull_request_closed` | `failed` | The same code as for a change. |
+| `no_matching_credential`, `forge_unsupported`, `not_found`, `repository_too_large`, `forge_write_denied` | `failed` with `forge_failed` | The message names the forge code. |
+| `bundle_gone`, `fork_run`, `invalid_request`, `repo_url_invalid` | `failed` with `finish_failed` | The message names the code. |
+| `tenant_changed` | `cancelled` | The Tenant object changed. |
+| No answer | `failed` with `forge_failed` | Varroa could not confirm the update in 10 minutes. Look at the pull request. |
+
+A busy pull request, or a forge that does not answer, is repeated. The run keeps running
+until an answer comes, or until the 10 minute limit ends it.
+
+Accepted limits:
+
+- After a lost answer, the merge commit can be on the branch while the run says `failed`
+  or `cancelled`.
+- A repository above the size limits gets no update.
+- `limits.timeout` does not end an update. The 10 minute limit above does.
 
 ## The rules for a bundle
 
@@ -155,12 +213,13 @@ a person closed or merged the first one, a repeated approval can open another. A
 For a follow-up, a refusal with a code of [ask for changes](#ask-for-changes) decides the
 approval and ends the run as `failed`. After each other fault, the approval stays open.
 
-A [grant](agent-tasks.md#grant-unattended-writes) of `pull_request` opens the draft
-with no approval. When that push fails, the run waits for a person. A follow-up that
+A [grant](agent-tasks.md#grant-unattended-writes) of `pull_request` opens the draft of a
+change with no approval. When that push fails, the run waits for a person. A follow-up that
 Varroa refuses with a final code ends as `failed` and does not wait.
 
 A cancel stops each push that did not start. A push in progress goes on, and its
-pull request can open. The policy `Replace` cancels a run in the same way.
+pull request can open. The policy `Replace` cancels a run in the same way. The same is
+true for an update: a cancel during its push waits for the answer of the forge.
 
 ### Approve in the dashboard
 

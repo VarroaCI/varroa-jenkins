@@ -46,12 +46,13 @@ const ClaimFor = 2 * time.Minute
 // TaskOutcome is the result of a store call that decides on the state of a run.
 type TaskOutcome string
 
-// The outcomes of CreateTaskApproval and CancelTaskRun.
+// The outcomes of CreateTaskApproval, CancelTaskRun, and UpdateConflict.
 const (
 	TaskApprovalCreated TaskOutcome = "created"
 	TaskCancelled       TaskOutcome = "cancelled"
 	TaskCancelDeferred  TaskOutcome = "deferred"
 	TaskNotRunning      TaskOutcome = "not_running"
+	TaskConflict        TaskOutcome = "conflict"
 )
 
 // claimTime is the precision that both stores keep, so a claim that comes back

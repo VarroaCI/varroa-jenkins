@@ -35,6 +35,32 @@ func TestKnownAcceptsEveryState(t *testing.T) {
 		}
 	}
 
+	// A run that a conflict of an update turns into a sandbox run also passes the rule.
+	conflict, _, err := f.Create(ctx, request("cron:0"), Facts{})
+	must("conflict create", err)
+	ok, err := f.PG.TakeExpiredLease(ctx, conflict.ID, "pod-a", f.now, f.now.Add(time.Hour))
+	must("conflict lease", err)
+	if !ok {
+		t.Fatal("conflict lease: the lease was refused")
+	}
+	pushing, err := f.PG.BeginPush(ctx, conflict.ID)
+	must("conflict push mark", err)
+	if !pushing {
+		t.Fatal("conflict push mark: the push was not marked")
+	}
+	conflictOutcome, err := f.PG.UpdateConflict(ctx, conflict.ID, f.now)
+	must("update conflict", err)
+	if conflictOutcome != store.TaskConflict {
+		t.Fatalf("update conflict outcome = %s, want %s", conflictOutcome, store.TaskConflict)
+	}
+	known("update conflict", conflict.ID)
+	stopOutcome, err := f.PG.CancelTaskRun(ctx, conflict.ID, f.now)
+	must("conflict cancel", err)
+	if stopOutcome != store.TaskCancelled {
+		t.Fatalf("conflict cancel outcome = %s, want %s", stopOutcome, store.TaskCancelled)
+	}
+	known("conflict cancel", conflict.ID)
+
 	sess, outcome, err := f.Create(ctx, request("cron:1"), Facts{})
 	must("create", err)
 	if outcome != Created {
@@ -43,7 +69,7 @@ func TestKnownAcceptsEveryState(t *testing.T) {
 	run := sess.ID
 	known("create", run)
 
-	ok, err := f.PG.TakeExpiredLease(ctx, run, "pod-a", f.now, f.now.Add(time.Hour))
+	ok, err = f.PG.TakeExpiredLease(ctx, run, "pod-a", f.now, f.now.Add(time.Hour))
 	must("take the lease", err)
 	if !ok {
 		t.Fatal("take the lease: the lease was refused")

@@ -388,6 +388,14 @@ func (t *timeoutStore) ClearClaim(ctx context.Context, id uuid.UUID, at time.Tim
 	return classify(ctx, t.inner.ClearClaim(ctx, id, at))
 }
 
+// UpdateConflict bounds the inner call with the per-call deadline.
+func (t *timeoutStore) UpdateConflict(ctx context.Context, id uuid.UUID, at time.Time) (TaskOutcome, error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)
+	defer cancel()
+	v0, err := t.inner.UpdateConflict(ctx, id, at)
+	return v0, classify(ctx, err)
+}
+
 // PullRequestRow bounds the inner call with the per-call deadline.
 func (t *timeoutStore) PullRequestRow(ctx context.Context, principal string, number int) (PullRequestRow, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)

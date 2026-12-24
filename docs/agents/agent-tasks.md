@@ -216,8 +216,8 @@ the feature again in that hour.
 On the task page, select **Run now**. **Request** is the
 [input `prompt`](agent-task-images.md#the-request-of-a-person). Or send
 `POST /api/v1/pipelines/{tenant}/tasks/{task}/run`, or use the MCP tool
-`run_agent_task` with `tenant`, `task`, and the optional `inputs`, `probe`, and
-`pullRequest`. You need write on the Tenant.
+`run_agent_task` with `tenant`, `task`, and the optional `inputs`, `probe`, `pullRequest`,
+and `update`. You need write on the Tenant.
 
 ```json
 {"inputs": {"prompt": "Fix the rounding of the cart total.", "path": "docs"}, "probe": false}
@@ -228,6 +228,14 @@ it after an approval. See [ask for changes](agent-task-pull-requests.md#ask-for-
 
 ```json
 {"pullRequest": 58, "inputs": {"prompt": "Also fix the tests."}}
+```
+
+To merge the present target branch into that pull request, send `"update": true` with
+`pullRequest`. A clean merge needs no approval, and it starts no sandbox. A conflict starts
+the agent. See [update from the target branch](agent-task-pull-requests.md#update-from-the-target-branch).
+
+```json
+{"pullRequest": 58, "update": true}
 ```
 
 The body is optional. `inputs` is an object with at most 16 keys and 4 KiB. The
@@ -275,7 +283,10 @@ head commit of the pull request.
   repository. Varroa then reads the pull request, so the run gets the head commit
   of that moment. A comment on a closed pull request also starts a run. A comment
   on an open pull request of the task starts a follow-up that adds commits to it.
-  See [ask for changes](agent-task-pull-requests.md#ask-for-changes).
+  See [ask for changes](agent-task-pull-requests.md#ask-for-changes). The first line
+  `/varroa <task> update` merges the present target branch instead. A task named
+  `update` still starts with `/varroa update`, because the word after the task name
+  asks for the update.
 - A pull request from a fork starts no run by itself. Read its changes, and then
   comment `/varroa <task name>`. The run gets only the `reach` credentials whose
   entry sets `allowForks`, and no [granted](#grant-unattended-writes) write tool.

@@ -15,7 +15,7 @@ import (
 // A run that is no follow-up has an empty cause.
 func KnownCause(cause string) bool {
 	switch cause {
-	case "", agent.CauseRequest:
+	case "", agent.CauseRequest, agent.CauseUpdate, agent.CauseConflict:
 		return true
 	}
 	return false

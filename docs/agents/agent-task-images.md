@@ -70,7 +70,7 @@ provider on each node that runs a sandbox worker.
 | `probe` | `true` for a [probe run](#probe-an-image). |
 | `workspace` | `repository` and `fetchRef`, or `null`. A follow-up adds `targetCommit`. |
 | `pullRequest` | `true` when the task declares `outputs.pullRequest`. |
-| `followUp` | Absent for each other run. A follow-up holds `cause`, `round`, `pullRequest` (`number`, `url`, `branch`, `base`), and `targetBranch`. |
+| `followUp` | Absent for each other run. A follow-up holds `cause` (`request`, or `conflict` after an update found a conflict), `round`, `pullRequest` (`number`, `url`, `branch`, `base`), and `targetBranch`. |
 | `reachEnv` | The variables that hold a placeholder. |
 
 A program must ignore a field that it does not know.
@@ -85,6 +85,10 @@ run this command:
 ```sh
 git merge varroa-target
 ```
+
+A run with the cause `conflict` starts because an update of the target branch found a
+conflict. The command of the image must run `git merge varroa-target` on `varroa-work`, resolve each
+conflict, and commit the result. The approval then lists each file in conflict.
 
 Varroa refuses a bundle with a merge of any other commit of the base branch. The
 commits of the run go to the recorded branch after an approval. The text of a comment is

@@ -426,6 +426,29 @@ func (p *Postgres) CancelTaskRun(ctx context.Context, id uuid.UUID, at time.Time
 	return outcome, nil
 }
 
+// UpdateConflict turns an update that git cannot merge into a run with a sandbox.
+func (p *Postgres) UpdateConflict(ctx context.Context, id uuid.UUID, at time.Time) (TaskOutcome, error) {
+	outcome := TaskNotRunning
+	err := p.inTask(ctx, id, agent.CtxReport, func(tx pgx.Tx, row taskRow) error {
+		if row.state != agent.StateRunning {
+			return nil
+		}
+		if reportFlag(row.value, agent.ReportCancelRequested) {
+			outcome = TaskCancelled
+			return cancelTask(ctx, tx, id, at.UTC())
+		}
+		outcome = TaskConflict
+		if err := putTaskKey(ctx, tx, id, agent.CtxCause, agent.CauseConflict); err != nil {
+			return err
+		}
+		return putTaskKey(ctx, tx, id, agent.CtxReport, setPath(row.value, []string{agent.ReportPushing}, false))
+	})
+	if err != nil {
+		return "", err
+	}
+	return outcome, nil
+}
+
 const pullRequestRowSQL = `
 	SELECT id, state, COALESCE(context->'task'->>'uid', ''), COALESCE(context->>'tenantUID', ''), context->'pull_request'
 	FROM varroa.agent_sessions

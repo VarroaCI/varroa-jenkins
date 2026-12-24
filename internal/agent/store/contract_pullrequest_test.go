@@ -179,3 +179,38 @@ func testPullRequestRow(t *testing.T, f factory) {
 		t.Errorf("after the newer rows: row = %+v, %v; want the first run", row, err)
 	}
 }
+
+// testUpdateConflict turns an update of a running task that git cannot merge into a
+// run with a sandbox. A cancel that waits for the push ends the run as cancelled.
+func testUpdateConflict(t *testing.T, f factory) {
+	ctx, clock := context.Background(), newTestClock()
+	s := f(t, Options{Now: clock.Now})
+	run := addRun(t, s, agent.StateRunning, clock.Now())
+	if ok, err := s.BeginPush(ctx, run); err != nil || !ok {
+		t.Fatalf("begin = %t, %v", ok, err)
+	}
+	if out, err := s.UpdateConflict(ctx, run, clock.Now()); err != nil || out != TaskConflict {
+		t.Fatalf("outcome = %s, %v", out, err)
+	}
+	sess, err := s.GetSession(ctx, run)
+	if err != nil || sess.Context[agent.CtxCause] != agent.CauseConflict || sess.TaskReport().Pushing {
+		t.Errorf("context = %v, %v", sess.Context, err)
+	}
+	if out, err := s.CancelTaskRun(ctx, run, clock.Now()); err != nil || out != TaskCancelled {
+		t.Errorf("a cancel after the conflict = %s, %v; want cancelled", out, err)
+	}
+	if out, err := s.UpdateConflict(ctx, run, clock.Now()); err != nil || out != TaskNotRunning {
+		t.Errorf("an ended run = %s, %v", out, err)
+	}
+	clock.Advance(time.Minute)
+	other := addRun(t, s, agent.StateRunning, clock.Now())
+	if _, err := s.BeginPush(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := s.CancelTaskRun(ctx, other, clock.Now()); err != nil || out != TaskCancelDeferred {
+		t.Fatalf("a cancel during the push = %s, %v", out, err)
+	}
+	if out, err := s.UpdateConflict(ctx, other, clock.Now()); err != nil || out != TaskCancelled {
+		t.Errorf("a waiting cancel = %s, %v; want cancelled", out, err)
+	}
+}

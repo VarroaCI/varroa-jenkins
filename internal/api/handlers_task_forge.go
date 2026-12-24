@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/agent"
 	taskaccept "github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/startreq"
 	"github.com/varroaci/varroa-jenkins/internal/forgeurl"
@@ -28,8 +29,8 @@ const (
 // ForgeEvent is one forge delivery that can start a run.
 type ForgeEvent struct {
 	startreq.ForgeInputs
-	// Task is the task that the command line of a comment names.
-	Task string
+	// Task and Cause come from the command line of a comment.
+	Task, Cause string
 }
 
 // forgeDelivery is the part of a delivery that GitHub, Gitea, and Forgejo share.
@@ -103,7 +104,7 @@ func forgeEvent(forge string, h http.Header, body []byte) (ForgeEvent, bool) {
 		if d.Action != "created" || !onPull || d.Issue.Number < 1 || d.Comment.User.Login == "" {
 			return ForgeEvent{}, false
 		}
-		if e.Task, e.Prompt = command(d.Comment.Body); e.Task == "" {
+		if e.Task, e.Cause, e.Prompt = command(d.Comment.Body); e.Task == "" {
 			return ForgeEvent{}, false
 		}
 		// The permission check reads the author of the comment.
@@ -118,15 +119,21 @@ func forgeEvent(forge string, h http.Header, body []byte) (ForgeEvent, bool) {
 	return e, true
 }
 
-// command reads a comment. The first line is /varroa <task>. The prompt is the text
-// below it. Each other comment answers an empty task.
-func command(comment string) (task, prompt string) {
+// command reads a comment. The first line is /varroa <task>, or /varroa <task> update.
+// The prompt is the text below it. Each other comment answers an empty task.
+func command(comment string) (task, cause, prompt string) {
 	line, rest, _ := strings.Cut(comment, "\n")
 	fields := strings.Fields(line)
-	if len(fields) != 2 || fields[0] != taskCommand || !strings.HasPrefix(line, taskCommand) {
-		return "", ""
+	if !strings.HasPrefix(line, taskCommand) || len(fields) < 2 || len(fields) > 3 || fields[0] != taskCommand {
+		return "", "", ""
 	}
-	return fields[1], strings.TrimSpace(rest)
+	if len(fields) == 3 {
+		if fields[2] != agent.CauseUpdate {
+			return "", "", ""
+		}
+		cause = agent.CauseUpdate
+	}
+	return fields[1], cause, strings.TrimSpace(rest)
 }
 
 // forgeMatch is one task that an event starts, and the index of its trigger.
@@ -202,7 +209,7 @@ func (s *Server) startForgeTasks(ctx context.Context, tm *v1alpha1.Tenant, forge
 		if serr := s.startAgentTask(ctx, startreq.StartRequest{
 			Namespace: m.task.Namespace, Name: m.task.Name, Tenant: tm.Name, TenantUID: tm.UID,
 			TriggerType: v1alpha1.AgentTaskTriggerForge, TriggerIndex: m.trigger,
-			TriggerKey: startreq.ForgeKey(m.task.UID, delivery), Inputs: inputs,
+			TriggerKey: startreq.ForgeKey(m.task.UID, delivery), Inputs: inputs, Cause: e.Cause,
 		}); serr != nil {
 			s.deps.Logger.Error("forge trigger: the run is not requested", "task", m.task.Namespace+"/"+m.task.Name, "event", e.Event, "status", serr.Status)
 		}

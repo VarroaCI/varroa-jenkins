@@ -68,6 +68,13 @@ func byHand58() startreq.StartRequest {
 	return r
 }
 
+// byUpdate58 is a request by hand for an update of pull request 58.
+func byUpdate58() startreq.StartRequest {
+	r := byHand58()
+	r.Cause = agent.CauseUpdate
+	return r
+}
+
 // byHandFacts reads the facts of a request by hand, as the consumer does before the lock.
 func (f *fixture) byHandFacts(t *testing.T, forge ForgeRelay, r startreq.StartRequest) Facts {
 	t.Helper()
@@ -91,12 +98,19 @@ func (f *fixture) rowCount(t *testing.T) int {
 // wantFollowUpRow checks the new running row of a follow-up of pull request 58.
 func wantFollowUpRow(t *testing.T, s agent.Session, rec agent.PullRequest) {
 	t.Helper()
+	wantFollowUpRowCause(t, s, rec, agent.CauseRequest)
+}
+
+// wantFollowUpRowCause checks the new running row of a follow-up of pull request 58 with
+// the cause that the caller names.
+func wantFollowUpRowCause(t *testing.T, s agent.Session, rec agent.PullRequest, cause string) {
+	t.Helper()
 	if s.State != agent.StateRunning || s.PullRequest == nil || *s.PullRequest != 58 {
 		t.Fatalf("row = %s, number %v; want running with 58", s.State, s.PullRequest)
 	}
 	snap, err := snapshot.Read(s)
-	if err != nil || snap.Cause != agent.CauseRequest || snap.PullRequest == nil {
-		t.Fatalf("snapshot = %+v, %v; want the cause request and a record", snap, err)
+	if err != nil || snap.Cause != cause || snap.PullRequest == nil {
+		t.Fatalf("snapshot = %+v, %v; want the cause %s and a record", snap, err, cause)
 	}
 	p := snap.PullRequest
 	if p.Head != "head-2" || p.StartHead != "head-2" || p.TargetHead != "target-now" || p.Round != 0 || p.OpenedBy != rec.OpenedBy {
@@ -136,6 +150,94 @@ func TestFollowUpStarts(t *testing.T) {
 			t.Fatalf("message = %+v, want one ack", msg)
 		}
 		wantFollowUpRow(t, s, rec)
+	})
+}
+
+// TestUpdateStarts covers an update of the present target branch. A clean update starts
+// a run with the cause update, with or without a sandbox. A update that has no record of
+// the task, or that names a pull request of a fork or of another repository, is skipped
+// with not_own_pull_request. A comment of a person who cannot write is skipped with not_permitted.
+func TestUpdateStarts(t *testing.T) {
+	t.Run("comment", func(t *testing.T) {
+		f, forge, _, rec := followFixture(t)
+		r := comment58(t)
+		r.Cause = agent.CauseUpdate
+		s, msg := f.deliver(t, forge, r)
+		if msg != (fakeMsg{acks: 1}) {
+			t.Fatalf("message = %+v, want one ack", msg)
+		}
+		wantFollowUpRowCause(t, s, rec, agent.CauseUpdate)
+	})
+	t.Run("request by hand", func(t *testing.T) {
+		f, forge, _, rec := followFixture(t)
+		r := byHand58()
+		r.TriggerKey, r.Cause = "manual:update", agent.CauseUpdate
+		s, msg := f.deliver(t, forge, r)
+		if msg != (fakeMsg{acks: 1}) {
+			t.Fatalf("message = %+v, want one ack", msg)
+		}
+		wantFollowUpRowCause(t, s, rec, agent.CauseUpdate)
+	})
+	t.Run("request by hand with no sandbox", func(t *testing.T) {
+		f, forge, _, rec := followFixture(t)
+		f.ready = false
+		r := byHand58()
+		r.TriggerKey, r.Cause = "manual:update-no-sandbox", agent.CauseUpdate
+		s, msg := f.deliver(t, forge, r)
+		if msg != (fakeMsg{acks: 1}) {
+			t.Fatalf("message = %+v, want one ack", msg)
+		}
+		wantFollowUpRowCause(t, s, rec, agent.CauseUpdate)
+	})
+	t.Run("comment with no record", func(t *testing.T) {
+		f := newFixture(t)
+		f.cache.in.Tasks[0].Spec.Workspace = &v1alpha1.AgentTaskWorkspace{Repository: forgeRepo}
+		f.cache.in.Tasks[0].Spec.Outputs.PullRequest = &v1alpha1.AgentTaskPullRequest{}
+		forge := maintainerForge()
+		r := comment58(t)
+		r.Cause = agent.CauseUpdate
+		s, msg := f.deliver(t, forge, r)
+		if msg != (fakeMsg{acks: 1}) || s.State != agent.StateSkipped || s.SkipReason != agent.SkipNotOwnPullRequest {
+			t.Errorf("%s %s, message %+v; want skipped not_own_pull_request", s.State, s.SkipReason, msg)
+		}
+	})
+	t.Run("pull request of a fork", func(t *testing.T) {
+		f, forge, _, _ := followFixture(t)
+		forge.pull.Fork = true
+		r := comment58(t)
+		r.Cause = agent.CauseUpdate
+		s, msg := f.deliver(t, forge, r)
+		if msg != (fakeMsg{acks: 1}) || s.State != agent.StateSkipped || s.SkipReason != agent.SkipNotOwnPullRequest {
+			t.Errorf("%s %s, message %+v; want skipped not_own_pull_request", s.State, s.SkipReason, msg)
+		}
+	})
+	t.Run("another repository", func(t *testing.T) {
+		f, forge, _, _ := followFixture(t)
+		const other = "https://git.example.com/a/other"
+		forge.permission.Permission = "write"
+		in := startreq.ForgeInputs{Event: startreq.EventIssueCommentCreated, Number: 58, Sender: "ada", Prompt: "fix it"}
+		in.Forge, in.Repository, in.Delivery = "gitea", other, "d-other-update"
+		m, err := in.Map()
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := request(startreq.ForgeKey("uid-1", "d-other-update"))
+		r.TriggerType, r.Inputs, r.Cause = "forge", m, agent.CauseUpdate
+		forge.pull.HeadRef, forge.pull.Fork = "topic-b", false
+		s, msg := f.deliver(t, forge, r)
+		if msg != (fakeMsg{acks: 1}) || s.State != agent.StateSkipped || s.SkipReason != agent.SkipNotOwnPullRequest {
+			t.Errorf("%s %s, message %+v; want skipped not_own_pull_request", s.State, s.SkipReason, msg)
+		}
+	})
+	t.Run("comment of a reader", func(t *testing.T) {
+		f, forge, first, _ := followFixture(t)
+		forge.permission.Permission = "read"
+		r := comment58(t)
+		r.Cause = agent.CauseUpdate
+		s, msg := f.deliver(t, forge, r)
+		if msg != (fakeMsg{acks: 1}) || s.ID == first.ID || s.State != agent.StateSkipped || s.SkipReason != agent.SkipNotPermitted {
+			t.Errorf("%s %s, message %+v; want one row skipped not_permitted", s.State, s.SkipReason, msg)
+		}
 	})
 }
 
@@ -376,10 +478,19 @@ func TestCreateFollowUpOrder(t *testing.T) {
 			f.ready = false
 			return f.byHandFacts(t, forge, byHand58()), "manual:order-11"
 		}, expect{outcome: Skipped, reason: agent.SkipSandboxUnavailable}},
+		{"runs per day of an update", func(t *testing.T, f *fixture, forge *fakeForge) (Facts, string) {
+			f.limits(v1alpha1.AgentTaskLimits{Concurrency: 5, RunsPerDay: 1})
+			return f.byHandFacts(t, forge, byUpdate58()), "manual:order-10u"
+		}, expect{outcome: Skipped, reason: agent.SkipRunsDay}},
 		{"concurrency", func(t *testing.T, f *fixture, forge *fakeForge) (Facts, string) {
 			f.limits(v1alpha1.AgentTaskLimits{Concurrency: 1, ConcurrencyPolicy: "Skip"})
 			f.start(t, "manual:order-12a", Facts{}, Created)
 			return f.byHandFacts(t, forge, byHand58()), "manual:order-12"
+		}, expect{outcome: Skipped, reason: agent.SkipConcurrency}},
+		{"concurrency of an update", func(t *testing.T, f *fixture, forge *fakeForge) (Facts, string) {
+			f.limits(v1alpha1.AgentTaskLimits{Concurrency: 1, ConcurrencyPolicy: "Skip"})
+			f.start(t, "manual:order-12ua", Facts{}, Created)
+			return f.byHandFacts(t, forge, byUpdate58()), "manual:order-12u"
 		}, expect{outcome: Skipped, reason: agent.SkipConcurrency}},
 		{"replace with an active run of the pull request", func(t *testing.T, f *fixture, forge *fakeForge) (Facts, string) {
 			f.limits(v1alpha1.AgentTaskLimits{Concurrency: 1, ConcurrencyPolicy: "Replace"})

@@ -380,6 +380,8 @@ stringData:
               // the push of a task that holds the grant pull_request.
               "operator.*.forge.bundlecheck"
               "operator.*.forge.pullrequest"
+              // The update of a pull request from its target branch.
+              "operator.*.forge.pullupdate"
 {{- end }}
               // The bus health probe: the JetStream account status.
               "$JS.API.INFO"

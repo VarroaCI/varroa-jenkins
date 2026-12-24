@@ -63,6 +63,7 @@ type Store interface {
 	MarkTaskStarted(ctx context.Context, id uuid.UUID, owner, baseCommit string) (marked, ended bool, err error)
 	SetTaskContext(ctx context.Context, id uuid.UUID, path []string, value any) error
 	SetPullRequest(ctx context.Context, id uuid.UUID, rec agent.PullRequest) error
+	UpdateConflict(ctx context.Context, id uuid.UUID, at time.Time) (store.TaskOutcome, error)
 	Events(ctx context.Context, id uuid.UUID, after, limit int) ([]agent.Event, error)
 	BeginPush(ctx context.Context, id uuid.UUID) (bool, error)
 	CreateTaskApproval(ctx context.Context, id uuid.UUID, a agent.Approval, requested agent.EventInput) (store.TaskOutcome, error)
@@ -304,6 +305,10 @@ func (s *Supervisor) visit(ctx context.Context, id uuid.UUID, world *view) {
 		waited = "; the run waited for a free worker"
 	}
 	switch {
+	case started == nil && snap.Cause == agent.CauseUpdate && snap.PullRequest != nil:
+		// An update has no command, so the deadline does not end it.
+		last := now.Sub(sess.StartedAt) > startWindow
+		s.inFlight(ctx, sess, true, func(ctx context.Context) { s.update(ctx, sess, snap, last) })
 	case started == nil && now.After(snap.Deadline):
 		s.end(ctx, sess, agent.StateFailed, agent.CodeDeadline, deadlineText+waited)
 	case started == nil && now.Sub(sess.StartedAt) > startWindow:

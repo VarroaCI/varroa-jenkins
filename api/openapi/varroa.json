@@ -7270,7 +7270,9 @@
         "properties": {
           "cause": {
             "enum": [
-              "request"
+              "request",
+              "update",
+              "conflict"
             ],
             "type": "string"
           },
@@ -7647,6 +7649,10 @@
             "maximum": 2147483647,
             "minimum": 1,
             "type": "integer"
+          },
+          "update": {
+            "description": "Merges the present target branch into the pull request. It needs pullRequest.",
+            "type": "boolean"
           }
         },
         "type": "object"

@@ -57,6 +57,8 @@ type AgentTaskRunOptions struct {
 	Probe  bool            `json:"probe,omitempty"`
 	// PullRequest is the number of a pull request that the task opened.
 	PullRequest *int `json:"pullRequest,omitempty"`
+	// Update merges the target branch into that pull request.
+	Update bool `json:"update,omitempty"`
 }
 
 // RunAgentTask requests one run of an accepted task of tenant.
@@ -131,6 +133,8 @@ func (s *Server) followUpRequest(ctx context.Context, t *v1alpha1.AgentTask, ten
 		return 0, "", &ServiceError{Status: status, Message: fmt.Sprintf(format, args...)}
 	}
 	switch {
+	case o.PullRequest == nil && o.Update:
+		return fail(http.StatusUnprocessableEntity, "update needs pullRequest")
 	case o.PullRequest == nil:
 		return 0, "", nil
 	case *o.PullRequest < 1 || *o.PullRequest > math.MaxInt32:
@@ -150,6 +154,9 @@ func (s *Server) followUpRequest(ctx context.Context, t *v1alpha1.AgentTask, ten
 	}
 	if row.Active() {
 		return fail(http.StatusConflict, "the run %s works on pull request #%d; wait for its end or cancel it", row.ID, number)
+	}
+	if o.Update {
+		return number, agent.CauseUpdate, nil
 	}
 	return number, agent.CauseRequest, nil
 }

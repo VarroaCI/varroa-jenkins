@@ -346,6 +346,10 @@ type Store interface {
 	// PullRequestRow returns the newest row of a pull request of one principal that is
 	// not skipped and that holds a record. It returns ErrNotFound when no row matches.
 	PullRequestRow(ctx context.Context, principal string, number int) (PullRequestRow, error)
+	// UpdateConflict turns an update that git cannot merge into a run with a sandbox: it
+	// sets context.cause to conflict and removes the mark of the push. When a cancel
+	// waits, it ends the run as cancelled instead.
+	UpdateConflict(ctx context.Context, id uuid.UUID, at time.Time) (TaskOutcome, error)
 	// SetPullRequest writes the record of the pull request of a run in any state:
 	// the column, context.pull_request, and context.report.pull_request_url, in one
 	// write. The push is a fact, so an ended run gets its record too.

@@ -5493,6 +5493,8 @@ components:
         cause:
           enum:
           - request
+          - update
+          - conflict
           type: string
         head:
           description: The head after the push. Absent when the run pushed nothing.
@@ -5776,6 +5778,10 @@ components:
           maximum: 2147483647
           minimum: 1
           type: integer
+        update:
+          description: Merges the present target branch into the pull request. It
+            needs pullRequest.
+          type: boolean
       type: object
     components_schemas_AgentTaskRunList:
       properties:

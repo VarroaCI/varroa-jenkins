@@ -244,7 +244,8 @@ func (c *Creator) limit(ctx context.Context, tx pgx.Tx, t *v1alpha1.AgentTask, p
 	if today >= int(snap.Limits.RunsPerDay) {
 		return agent.SkipRunsDay, nil, nil
 	}
-	if !f.sandboxReady {
+	// A clean update needs no sandbox.
+	if !f.sandboxReady && f.Cause != agent.CauseUpdate {
 		return agent.SkipSandboxUnavailable, nil, nil
 	}
 	running, err := runningIDs(ctx, tx, principal)
