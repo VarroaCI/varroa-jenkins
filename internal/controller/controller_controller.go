@@ -1731,6 +1731,22 @@ func (r *Reconciler) setTickHibernated(ctx context.Context, cr *v1alpha1.Control
 
 const reconcileBlockedMessageCap = 2048
 
+// capConditionMessage cuts message to reconcileBlockedMessageCap bytes.
+func capConditionMessage(message string) string {
+	if len(message) <= reconcileBlockedMessageCap {
+		return message
+	}
+	message = message[:reconcileBlockedMessageCap]
+	// The cap is a byte length; a byte-boundary cut can split a multi-byte
+	// UTF-8 rune. Drop the trailing partial rune so the value we persist
+	// into the Kubernetes status stays valid UTF-8 (at most utf8.UTFMax-1
+	// bytes are trimmed, only on the rare over-cap path).
+	for len(message) > 0 && !utf8.ValidString(message) {
+		message = message[:len(message)-1]
+	}
+	return message
+}
+
 // markReconcileBlocked sets ConditionReconcileBlocked=True with the given
 // reason/message, stamps LastReconcileError/LastReconcileErrorAt, records
 // the gauge, and persists via persistStatusDiagnostics. Called immediately
@@ -1738,16 +1754,7 @@ const reconcileBlockedMessageCap = 2048
 // error is unchanged — Reconcile's rate-limited-requeue behavior is
 // unaffected.
 func (r *Reconciler) markReconcileBlocked(ctx context.Context, cr *v1alpha1.Controller, reason, message string) {
-	if len(message) > reconcileBlockedMessageCap {
-		message = message[:reconcileBlockedMessageCap]
-		// The cap is a byte length; a byte-boundary cut can split a multi-byte
-		// UTF-8 rune. Drop the trailing partial rune so the value we persist
-		// into the Kubernetes status stays valid UTF-8 (at most utf8.UTFMax-1
-		// bytes are trimmed, only on the rare over-cap path).
-		for len(message) > 0 && !utf8.ValidString(message) {
-			message = message[:len(message)-1]
-		}
-	}
+	message = capConditionMessage(message)
 	now := metav1Now()
 	// LastTransitionTime is deliberately left zero-valued here: setCondition's
 	// stamp logic only advances it when the condition's Status actually flips,
@@ -6016,16 +6023,51 @@ const controllerServicePort int32 = 8080
 // updates it. Shared by handleProvisioning (initial create) and the
 // post-provisioning reconcile path so port changes converge instead of going
 // stale — a Service missing the inbound agent port must converge to add it.
+// An update that the API server refuses sets ServiceUpdateRefused and returns
+// nil, because the live Service still serves the controller.
 func (r *Reconciler) reconcileService(ctx context.Context, cr *v1alpha1.Controller) error {
-	return r.client.CreateService(ctx, controllerPrefix(cr)+"-svc", cr.Namespace, controllerServicePort, resourceOverlayService(cr))
+	err := r.client.CreateService(ctx, controllerPrefix(cr)+"-svc", cr.Namespace, controllerServicePort, resourceOverlayService(cr))
+	return r.recordRefusedUpdate(cr, v1alpha1.ConditionServiceUpdateRefused, err)
 }
 
-// reconcileIngress derives the desired Ingress for a controller and creates or
+// recordRefusedUpdate turns a refused update of a live object into the condition
+// ctype and returns nil. It clears the condition when err is nil, and it returns
+// each other error.
+func (r *Reconciler) recordRefusedUpdate(cr *v1alpha1.Controller, ctype v1alpha1.ControllerConditionType, err error) error {
+	var refused *refusedUpdateError
+	if errors.As(err, &refused) {
+		r.Logger.Warn("the API server refused an update", "controller", cr.Namespace+"/"+cr.Name, "condition", ctype, "error", err)
+		cr.Status.Conditions = setCondition(cr.Status.Conditions, v1alpha1.ControllerCondition{
+			Type:    ctype,
+			Status:  metav1.ConditionTrue,
+			Reason:  v1alpha1.ReasonUpdateRefused,
+			Message: capConditionMessage(err.Error()),
+		})
+		return nil
+	}
+	if c := findCondition(cr.Status.Conditions, ctype); err == nil && c != nil && c.Status == metav1.ConditionTrue {
+		cr.Status.Conditions = setCondition(cr.Status.Conditions, v1alpha1.ControllerCondition{
+			Type:    ctype,
+			Status:  metav1.ConditionFalse,
+			Reason:  v1alpha1.ReasonUpdateAccepted,
+			Message: "",
+		})
+	}
+	return err
+}
+
+// reconcileIngress converges the Ingress of a controller. An update that the API
+// server refuses sets IngressUpdateRefused and returns nil.
+func (r *Reconciler) reconcileIngress(ctx context.Context, cr *v1alpha1.Controller) error {
+	return r.recordRefusedUpdate(cr, v1alpha1.ConditionIngressUpdateRefused, r.applyIngress(ctx, cr))
+}
+
+// applyIngress derives the desired Ingress for a controller and creates or
 // updates it. It is the single source of truth for ingress derivation,
 // shared by handleProvisioning (initial create) and the post-provisioning
 // reconcile path so changes to TLS, annotations, or host converge instead of
 // going stale. Returns nil when no host resolves (nothing to reconcile).
-func (r *Reconciler) reconcileIngress(ctx context.Context, cr *v1alpha1.Controller) error {
+func (r *Reconciler) applyIngress(ctx context.Context, cr *v1alpha1.Controller) error {
 	if v1alpha1.IsHeadless(cr) {
 		// A headless controller gets no route in. This rule covers a cell and
 		// a one-tenant controller that opts in. Delete an Ingress from an
@@ -6046,9 +6088,11 @@ func (r *Reconciler) reconcileIngress(ctx context.Context, cr *v1alpha1.Controll
 		cr.Status.Endpoint = ""
 		return nil
 	}
-	var defaults *v1alpha1.ProvisioningDefaults
-	if d, err := crdstore.Get[v1alpha1.ProvisioningDefaults](ctx, r.store, provisioningDefaultsName, ""); err == nil && d != nil {
-		defaults = d
+	// A failed read is not an absent object. A write without the values of the
+	// defaults or of the class removes their annotations from the live Ingress.
+	defaults, err := orAbsent(crdstore.Get[v1alpha1.ProvisioningDefaults](ctx, r.store, provisioningDefaultsName, ""))
+	if err != nil {
+		return fmt.Errorf("read provisioning defaults: %w", err)
 	}
 
 	rootDomain := ""
@@ -6086,9 +6130,23 @@ func (r *Reconciler) reconcileIngress(ctx context.Context, cr *v1alpha1.Controll
 	// it from a root domain of another cluster.
 	cr.Status.Endpoint = v1alpha1.ExternalURL(cr, resolvedHost)
 
-	class, _ := r.resolveClassForCr(ctx, cr)
+	var class *v1alpha1.ControllerClass
+	if name := cr.Spec.ClassName; name != "" {
+		if class, err = orAbsent(crdstore.Get[v1alpha1.ControllerClass](ctx, r.store, name, "")); err != nil {
+			return fmt.Errorf("read controller class: %w", err)
+		}
+	}
 	in := deriveIngressInputs(cr, class, defaults)
 	return r.client.CreateIngress(ctx, IngressName(cr), cr.Namespace, resolvedHost, in.pathPrefix, in.tlsSecretName, in.ingressClass, in.annotations, resourceOverlayIngress(cr))
+}
+
+// orAbsent returns nil for an object that does not exist. Each other error of
+// the read stays an error.
+func orAbsent[T any](obj *T, err error) (*T, error) {
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+	return obj, err
 }
 
 // ingressInputs holds the values of a controller Ingress that come from the

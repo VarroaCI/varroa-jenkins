@@ -242,7 +242,7 @@ func TestBuildStatefulSetPreStopDrainBounded(t *testing.T) {
 
 func TestCreateIngressPathRule(t *testing.T) {
 	t.Run("path mode", func(t *testing.T) {
-		c := &ClientsetClient{clientset: fake.NewSimpleClientset()}
+		c := &ClientsetClient{clientset: fake.NewClientset()}
 		err := c.CreateIngress(context.Background(), "ci-ingress", "team-a",
 			"varroa.example.com", "/jenkins/team-a/ci", "", "nginx", nil, "")
 		if err != nil {
@@ -262,7 +262,7 @@ func TestCreateIngressPathRule(t *testing.T) {
 	})
 
 	t.Run("subdomain mode unchanged", func(t *testing.T) {
-		c := &ClientsetClient{clientset: fake.NewSimpleClientset()}
+		c := &ClientsetClient{clientset: fake.NewClientset()}
 		err := c.CreateIngress(context.Background(), "ci-ingress", "team-a",
 			"ci.example.com", "", "ci-tls", "nginx", nil, "")
 		if err != nil {
@@ -287,7 +287,7 @@ func TestCreateIngressPathRule(t *testing.T) {
 // TLS and an annotation must patch the live object, while preserving metadata
 // (resourceVersion, ownerReferences) and annotations added by other controllers.
 func TestCreateIngressUpdatesExisting(t *testing.T) {
-	c := &ClientsetClient{clientset: fake.NewSimpleClientset()}
+	c := &ClientsetClient{clientset: fake.NewClientset()}
 	ctx := context.Background()
 
 	// Initial create: HTTP-only, no TLS.
