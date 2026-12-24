@@ -99,12 +99,14 @@ func tenantAgentEndpoint(tenant, namespace string, slot int32) string {
 // label the agent fence reads. The "<tenant>-" template-name prefix is
 // readability only and carries no authorization meaning. agentEndpoint is
 // the tenant's own agent Service, never the cell's own endpoint.
-func tenantCloudFor(tenant, agentNamespace, agentEndpoint string, lifted []bundle.TenantCloudTemplate) bundle.TenantCloud {
+// credentialsID names the credential of the cloud, as tenantCloudCredentialFor
+// returns it.
+func tenantCloudFor(tenant, agentNamespace, agentEndpoint, credentialsID string, lifted []bundle.TenantCloudTemplate) bundle.TenantCloud {
 	cloud := bundle.TenantCloud{
 		Name:                     tenant,
 		Namespace:                agentNamespace,
 		JenkinsURL:               agentEndpoint,
-		CredentialsID:            tenantCloudCredentialID(tenant),
+		CredentialsID:            credentialsID,
 		UsageRestricted:          true,
 		WebSocket:                true,
 		GarbageCollectionTimeout: tenantAgentGCTimeoutSeconds,

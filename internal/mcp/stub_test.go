@@ -29,9 +29,6 @@ func (s *stubClient) CreateAgentRBAC(ctx context.Context, name, namespace string
 func (s *stubClient) CreateOrUpdateContentReadGrant(ctx context.Context, g controller.ContentReadGrant) error {
 	return nil
 }
-func (s *stubClient) CreateServiceAccountTokenSecret(ctx context.Context, name, namespace, serviceAccount string) error {
-	return nil
-}
 func (s *stubClient) CreateStatefulSet(ctx context.Context, spec controller.StatefulSetSpec, _ func(context.Context) error) error {
 	return nil
 }

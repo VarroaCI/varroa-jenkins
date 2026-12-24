@@ -248,6 +248,7 @@ The coverage and warnings pages of a build stay on the cell. A cell restart lose
 | `agent { docker … }`, `docker.build`, `docker.image().inside` | A [kaniko pod template](../operations/tenant-pod-templates.md#build-a-container-image) builds and pushes an image. A [runner](../operations/runners.md) on a host with Docker runs the rest. An agent pod has no Docker daemon. |
 | Promoted builds, tag-build actions | A later stage with an `input` step. Tag with `git tag` and an `sshPrivateKey` credential in `withCredentials`. |
 | Job DSL seed job | Declare every job in `items.yaml`. The cell lint rejects an inline `jobDsl` step in a job or in a pipeline template body, and a cell does not install the `job-dsl` plugin, so the step fails at run time from any source. Jobs from a seed job leave the folder when the cell restarts. |
+| A step that runs `kubectl` against the cluster | A build step has no right on the Kubernetes API. Ask the administrator for a listed ServiceAccount with a Role. See [Let a build manage pods](../operations/tenant-pod-identity.md#let-a-build-manage-pods). |
 | Pipeline Syntax snippet generator | The [Pipeline steps reference](https://www.jenkins.io/doc/pipeline/steps/). An admin can reach the cell UI with [break-glass](../security/headless-controllers.md#break-glass-runbook). |
 | Inline `kubernetes { yaml … }` agent | A pod template in the bundle (step 2) |
 | `pollSCM` | A webhook (step 5) |

@@ -1042,11 +1042,6 @@ type ResourceClient interface {
 	// name. It replaces the Role rule and the RoleBinding subjects on every
 	// call, so an edit made by hand converges back.
 	CreateOrUpdateContentReadGrant(ctx context.Context, g ContentReadGrant) error
-	// CreateServiceAccountTokenSecret creates a long-lived
-	// kubernetes.io/service-account-token Secret bound to serviceAccount.
-	// Used to project a tenant agent's identity as a Jenkins credential
-	// (design D11).
-	CreateServiceAccountTokenSecret(ctx context.Context, name, namespace, serviceAccount string) error
 	// CreateStatefulSet creates or updates the StatefulSet. fence runs before
 	// a create, or before an update that scales up from 0; see
 	// ClientsetClient.CreateStatefulSet.

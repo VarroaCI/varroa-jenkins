@@ -71,6 +71,7 @@ func tenantTemplateFixtureYAML(name string) string {
 // when the folder disappeared can still provision an agent (design D4).
 func TestAssembleCellContent_DrainingTenantOmitted(t *testing.T) {
 	client := newTestClient()
+	seedAgentToken(client, "clean", "draining")
 	rec := newTestReconciler(client)
 	cr := cellControllerFixture()
 
@@ -366,6 +367,7 @@ func TestResolveBundleForController_CellTwoTenantsSameTemplateBothReachJenkinsYA
 // the cell's namespace, and that webSocket stays true.
 func TestAssembleCellContent_TenantCloudNamesTheAgentService(t *testing.T) {
 	client := newTestClient()
+	seedAgentToken(client, "team-a", "team-b")
 	rec := newTestReconciler(client)
 	cr := cellControllerFixture()
 
@@ -473,6 +475,7 @@ func folderNames(t *testing.T, itemsYAML string) []string {
 
 func TestAssembleCellContent_LiftsTenantPodTemplates(t *testing.T) {
 	client := newTestClient()
+	seedAgentToken(client, "golang", "residue", "plugins", "skipped")
 	rec := newTestReconciler(client)
 	cr := cellControllerFixture()
 
@@ -537,6 +540,7 @@ func equalStrings(a, b []string) bool {
 
 func TestAssembleCellContent_DrainingTenantKeepsLiftedTemplates(t *testing.T) {
 	client := newTestClient()
+	seedAgentToken(client, "draining")
 	rec := newTestReconciler(client)
 	cr := cellControllerFixture()
 
@@ -564,6 +568,7 @@ func TestAssembleCellContent_DrainingTenantKeepsLiftedTemplates(t *testing.T) {
 
 func TestAssembleCellContent_DrainingTenantUnreadableBundle(t *testing.T) {
 	client := newTestClient()
+	seedAgentToken(client, "draining")
 	rec := newTestReconciler(client)
 	cr := cellControllerFixture()
 
@@ -601,6 +606,7 @@ func TestAssembleCellContent_ActiveTenantUnreadableBundleFails(t *testing.T) {
 
 func TestAssembleCellContent_UnparseableJenkinsYAML(t *testing.T) {
 	client := newTestClient()
+	seedAgentToken(client, "broken")
 	rec := newTestReconciler(client)
 	cr := cellControllerFixture()
 
@@ -622,6 +628,7 @@ func TestAssembleCellContent_UnparseableJenkinsYAML(t *testing.T) {
 
 func TestAssembleCellContent_EveryMemberCellRendersTheSameTemplates(t *testing.T) {
 	client := newTestClient()
+	seedAgentToken(client, "payments")
 	rec := newTestReconciler(client)
 
 	tenant := pipelinesTenant("payments")
@@ -654,6 +661,7 @@ func TestAssembleCellContent_EveryMemberCellRendersTheSameTemplates(t *testing.T
 // the cell: the lift skips it, and the other tenant's template renders.
 func TestResolveBundleForController_CellSkipsInterpolatedPodTemplate(t *testing.T) {
 	client := newTestClientWithBundle()
+	seedAgentToken(client, "evil", "good")
 	rec := newTestReconciler(client)
 	cr := cellControllerFixture()
 
@@ -688,6 +696,7 @@ func TestResolveBundleForController_CellSkipsInterpolatedPodTemplate(t *testing.
 // unresolved-variable check then passes.
 func TestResolveBundleForController_CellResolvesTenantVariable(t *testing.T) {
 	client := newTestClientWithBundle()
+	seedAgentToken(client, "payments")
 	rec := newTestReconciler(client)
 	cr := cellControllerFixture()
 
@@ -922,6 +931,7 @@ func TestAssembleCellContent_TenantVariableResolvesItsItems(t *testing.T) {
 
 func TestAssembleCellContent_HeldTenantKeepsCloudAndTemplatesAndCarriesNoCredentials(t *testing.T) {
 	client := newTestClient()
+	seedAgentToken(client, "payments")
 	seedTenantCredentialSecret(t, client, "cred-text",
 		map[string]string{"varroa.dev/credential-id": "token", "varroa.dev/credential-kind": "secretText"},
 		map[string][]byte{"secret": []byte("value")})

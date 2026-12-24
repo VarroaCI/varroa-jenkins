@@ -2,6 +2,8 @@ package controller
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -9,6 +11,7 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
@@ -191,11 +194,19 @@ func (r *Reconciler) assembleCellContent(ctx context.Context, cr *v1alpha1.Contr
 		// the selector, or a first resumed build would find no cloud to
 		// provision from. A standby never launches an agent, because the
 		// claim fence answers NOT_HOME for every job.
-		agentEndpoint := tenantAgentEndpoint(tenant.Name, cr.Namespace, tenantSlotOnCell(tenant, cr))
-		clouds = append(clouds, tenantCloudFor(tenant.Name, agentNamespace, agentEndpoint, lifted))
-		if cred := r.tenantCloudCredentialFor(ctx, tenant.Name, agentNamespace); cred != nil {
-			creds = append(creds, *cred)
+		cred, err := r.tenantCloudCredentialFor(ctx, tenant, agentNamespace)
+		if err != nil {
+			return assembleCellState{}, err
 		}
+		// A Tenant with no credential yet gets no cloud, so no build can
+		// start on a cloud with no valid token. The other Tenants still
+		// get theirs.
+		if cred == nil {
+			continue
+		}
+		agentEndpoint := tenantAgentEndpoint(tenant.Name, cr.Namespace, tenantSlotOnCell(tenant, cr))
+		clouds = append(clouds, tenantCloudFor(tenant.Name, agentNamespace, agentEndpoint, cred.ID, lifted))
+		creds = append(creds, *cred)
 	}
 
 	merged, err := items.Merge(manifests)
@@ -317,16 +328,71 @@ func materializeTenantManifest(tenant string, data map[string]string, coreSet []
 	return rerooted, nil
 }
 
-// tenantCloudCredentialFor reads the tenant agent's ServiceAccount token
-// Secret (design D7/D11) and returns the SYSTEM-scope credential to inject
-// for it, or nil while the token controller has not populated the token
-// key yet (a transient state right after placement, not an error).
-func (r *Reconciler) tenantCloudCredentialFor(ctx context.Context, tenant, agentNamespace string) *tenantCloudCredential {
-	data, err := r.client.GetSecret(ctx, tenantAgentTokenSecretName(tenant), agentNamespace)
-	if err != nil || len(data["token"]) == 0 {
-		return nil
+// secretObjectReader is implemented by ResourceClient backends that read a
+// whole Secret. ClientsetClient implements it. It is checked with a type
+// assertion, so the ResourceClient interface does not grow.
+type secretObjectReader interface {
+	GetSecretObject(ctx context.Context, name, namespace string) (*corev1.Secret, error)
+}
+
+// tenantLauncherToken returns the token of the cloud identity of a tenant. It
+// returns "" when the Secret is absent, belongs to another owner, or has no
+// token yet. A read error other than NotFound is returned.
+func (r *Reconciler) tenantLauncherToken(ctx context.Context, tenant *v1alpha1.Tenant) (string, error) {
+	reader, ok := r.client.(secretObjectReader)
+	if !ok {
+		return "", nil
 	}
-	return &tenantCloudCredential{ID: tenantCloudCredentialID(tenant), Secret: string(data["token"])}
+	secret, err := reader.GetSecretObject(ctx, tenantLauncherTokenSecretName(tenant.Name), r.getOperatorNamespace())
+	if apierrors.IsNotFound(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if secret == nil || !tenantOwnsObject(secret, tenant) {
+		return "", nil
+	}
+	return string(secret.Data["token"]), nil
+}
+
+// tenantLauncherCredentialID returns the credential id of a cloud that uses
+// the token of the cloud identity. The id holds the first eight hex
+// characters of the SHA-256 hash of the token, and never the token itself.
+// The kubernetes plugin keeps its client for ten minutes and knows it by the
+// credential id. The id therefore changes with the token.
+func tenantLauncherCredentialID(tenant, token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return tenantLauncherName(tenant) + "-" + hex.EncodeToString(sum[:4])
+}
+
+// tenantCloudCredentialFor returns the SYSTEM-scope credential of a tenant
+// cloud (design D4, D5). The token of the cloud identity wins, and its
+// credential id follows the token. With no such token, the old token of
+// varroa-agent-<tenant> is used, with its old id. It returns nil, with no
+// error, when neither token exists. An API read error fails the assembly, and
+// the cell keeps its last pushed state.
+func (r *Reconciler) tenantCloudCredentialFor(ctx context.Context, tenant *v1alpha1.Tenant, agentNamespace string) (*tenantCloudCredential, error) {
+	launcher, err := r.tenantLauncherToken(ctx, tenant)
+	if err != nil {
+		return nil, fmt.Errorf("tenant %q: read the token Secret %q: %w", tenant.Name, tenantLauncherTokenSecretName(tenant.Name), err)
+	}
+	if launcher != "" {
+		return &tenantCloudCredential{ID: tenantLauncherCredentialID(tenant.Name, launcher), Secret: launcher}, nil
+	}
+	oldName := tenantAgentTokenSecretName(tenant.Name)
+	data, err := r.client.GetSecret(ctx, oldName, agentNamespace)
+	// Forbidden is the answer for a namespace that the operator does not manage.
+	if apierrors.IsNotFound(err) || apierrors.IsForbidden(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("tenant %q: read the token Secret %q: %w", tenant.Name, oldName, err)
+	}
+	if len(data["token"]) == 0 {
+		return nil, nil
+	}
+	return &tenantCloudCredential{ID: tenantCloudCredentialID(tenant.Name), Secret: string(data["token"])}, nil
 }
 
 // recordCellTenantWarnings rebuilds cr.Status.Cell.TenantWarnings' entries

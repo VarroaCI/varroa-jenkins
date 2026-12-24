@@ -87,6 +87,10 @@ Two kinds of bundle template need a change from the administrator or the author.
 - A bundle template that names an unlisted ServiceAccount, or a value that is not a string, is now
   skipped. Add the name to `spec.pipelines.serviceAccounts`, or remove the key. The tenant warning
   `PodTemplateSkipped` names each skipped template.
+- The agent ServiceAccount `varroa-agent-<tenant>` has no right on the Kubernetes API. A build step
+  that manages pods needs a listed ServiceAccount with a Role. An author finds the remedy in
+  [Let a build manage pods](tenant-pod-identity.md#let-a-build-manage-pods). The upgrade is complete
+  after the [one-time cleanup](tenant-pod-identity.md#clean-up-after-the-upgrade).
 
 ## Agent pod lifetime
 
@@ -284,8 +288,8 @@ Use one of these patterns to keep the cache:
 | A caching proxy in the agent namespace | Parallel builds, several active slots, several tools | One more service to operate |
 | The `varroa.cache` step | Parallel builds with no extra service | The cache must be in the workspace. See [Build cache for pipelines](../config/build-cache.md). |
 
-The agent ServiceAccount can manage pods only, so a user with write access to the agent namespace
-creates the claim or the proxy. Give each tenant its own cache. With a shared cache, the builds of
+The agent ServiceAccount has no right on the Kubernetes API, so a user with write access to the agent
+namespace creates the claim or the proxy. Give each tenant its own cache. With a shared cache, the builds of
 one tenant can change the dependencies of another.
 
 ### Mount a claim at the cache directory

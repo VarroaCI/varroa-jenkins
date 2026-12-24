@@ -68,6 +68,8 @@ spec:
 
 Each pipelines tenant has its own cloud identity. Give no right to the ServiceAccount `default` of the agent namespace. Each pipeline of the tenant can use each right of `default`. See [Give no right to default](tenant-pod-identity.md#give-no-right-to-default).
 
+Keep no ServiceAccount token Secret in an agent namespace. A pod can mount each Secret of its namespace.
+
 `spec.pipelines.serviceAccounts` names each ServiceAccount of the agent namespace that the pipelines
 of the tenant can use. The administrator creates each listed ServiceAccount and its bindings. The
 list applies to each pipeline of the tenant, a pull request build included. A strict separation

@@ -245,6 +245,7 @@ func TestApplyCellContent_NonCellGetsNoGitHostKeyDefault(t *testing.T) {
 // kubernetes folder property naming that one cloud.
 func TestApplyCellContent_TenantCloudRendering(t *testing.T) {
 	client := newTestClient()
+	seedAgentToken(client, "payments")
 	crdstore.MustSeed(client.store, &v1alpha1.Tenant{
 		ObjectMeta: metav1.ObjectMeta{Name: "payments"},
 		Spec: v1alpha1.TenantSpec{
@@ -338,6 +339,7 @@ func TestApplyCellContent_TenantCloudRendering(t *testing.T) {
 // cr.Status.Cell.TenantWarnings as PodTemplateSkipped.
 func TestApplyCellContent_LiftedTemplateRendering(t *testing.T) {
 	client := newTestClient()
+	seedAgentToken(client, "payments")
 	tenant := pipelinesTenant("payments")
 	seedTenantBundleContent(client, tenant, "payments-bundle", map[string]string{
 		"jenkins.yaml": minimalCloud("- name: golang\n  label: golang\n  labels: golang\n  namespace: kube-system\n  idleMinutes: 5\n- name: default\n"),
@@ -398,6 +400,7 @@ func TestApplyCellContent_LiftedTemplateRendering(t *testing.T) {
 // volume forms, envVars, instanceCap, and idleMinutes.
 func TestApplyCellContent_CacheTemplatesRender(t *testing.T) {
 	client := newTestClient()
+	seedAgentToken(client, "payments")
 	tenant := pipelinesTenant("payments")
 	templates := cacheDocsPodTemplates + volumeFormsPodTemplate
 	seedTenantBundleContent(client, tenant, "payments-bundle", map[string]string{

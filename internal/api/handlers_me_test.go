@@ -428,9 +428,6 @@ func (f *fakeResourceClient) CreateAgentRBAC(_ context.Context, n, ns string) er
 func (f *fakeResourceClient) CreateOrUpdateContentReadGrant(_ context.Context, _ controller.ContentReadGrant) error {
 	return nil
 }
-func (f *fakeResourceClient) CreateServiceAccountTokenSecret(_ context.Context, n, ns, sa string) error {
-	return nil
-}
 func (f *fakeResourceClient) CreateStatefulSet(_ context.Context, _ controller.StatefulSetSpec, _ func(context.Context) error) error {
 	return nil
 }

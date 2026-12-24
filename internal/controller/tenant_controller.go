@@ -1798,27 +1798,17 @@ func firstThenSecond(first, second error) error {
 	}
 }
 
-// ensureTenantAgentIdentity creates the per-tenant agent identity in
-// agentNamespace (design D7/D8/D11): the ServiceAccount, a
-// service-account-token Secret bound to it, and the Role and RoleBinding
-// CreateAgentRBAC builds. The placement pass is the one owner: the
-// controller reconciler only reads these objects and never creates them, so
-// a controller tick never restores what teardown removed. Every call is
-// idempotent: an existing object logs nothing. The one exception is a
-// Secret under the token name that is not a token for the ServiceAccount,
-// which logs a warning.
+// ensureTenantAgentIdentity creates the ServiceAccount varroa-agent-<tenant>
+// in agentNamespace (design D8). The operator writes no Role, no RoleBinding,
+// and no token Secret for it, so a build pod of the Tenant has no right on the
+// Kubernetes API. The placement pass is the one owner: the controller
+// reconciler only reads this ServiceAccount and never creates it, so a
+// controller tick never restores what teardown removed. The call is
+// idempotent: an existing ServiceAccount logs nothing.
 func (r *TenantReconciler) ensureTenantAgentIdentity(ctx context.Context, tenant, agentNamespace string) {
 	saName := tenantAgentServiceAccountName(tenant)
 	if err := r.client.CreateServiceAccount(ctx, saName, agentNamespace); err != nil {
 		r.logger.Error("failed to create tenant agent ServiceAccount", "tenant", tenant, "error", err)
-		return
-	}
-	if err := r.client.CreateAgentRBAC(ctx, saName, agentNamespace); err != nil {
-		r.logger.Error("failed to create tenant agent RBAC", "tenant", tenant, "error", err)
-	}
-	tokenName := tenantAgentTokenSecretName(tenant)
-	if err := r.client.CreateServiceAccountTokenSecret(ctx, tokenName, agentNamespace, saName); err != nil {
-		r.logger.Error("failed to create tenant agent token secret", "tenant", tenant, "error", err)
 	}
 }
 
