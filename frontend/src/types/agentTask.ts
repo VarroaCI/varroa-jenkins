@@ -149,7 +149,7 @@ export interface AgentTaskPullRequestState {
 }
 
 /** The events that start a run for an open pull request with no person. */
-export type AgentTaskCause = "build_failed";
+export type AgentTaskCause = "build_failed" | "changes_requested";
 
 /** One run with the state of its pull request. The page reads no other field of the detail. */
 export interface AgentTaskRunDetail extends AgentTaskRun {

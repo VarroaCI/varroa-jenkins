@@ -505,7 +505,7 @@ func TestAgentTaskAnswersMatchTheContract(t *testing.T) {
 	for i := range source.in.Tasks {
 		if source.in.Tasks[i].Name == "review" {
 			source.in.Tasks[i].Spec.Outputs.PullRequest = &v1alpha1.AgentTaskPullRequest{
-				FollowUps: &v1alpha1.AgentTaskFollowUps{Causes: []string{agent.CauseBuildFailed}},
+				FollowUps: &v1alpha1.AgentTaskFollowUps{Causes: []string{agent.CauseBuildFailed, agent.CauseChangesRequested}},
 			}
 		}
 	}
@@ -553,6 +553,14 @@ func TestAgentTaskAnswersMatchTheContract(t *testing.T) {
 		s.Context["cause"] = agent.CauseBuildFailed
 		s.Context["trigger"] = map[string]any{"type": "follow_up", "key": "follow-up:uid-ns-a-review:58:head-1:build_failed"}
 	})
+	// A follow-up of a review that requests changes names its cause.
+	reviewed := addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, time.Now(), func(s *agent.Session) {
+		n := 58
+		s.PullRequest, s.State = &n, agent.StateCompleted
+		s.Context["cause"] = agent.CauseChangesRequested
+		s.Context["trigger"] = map[string]any{"type": "follow_up", "key": "follow-up:uid-ns-a-review:58:head-1:changes_requested:d-1"}
+		s.Context["followUpEvent"] = map[string]any{"review": map[string]any{"author": "bob", "body": "text"}}
+	})
 	for path, schema := range map[string]string{
 		"/pipelines/team-a/tasks":             "AgentTaskList",
 		"/pipelines/team-a/tasks/review":      "AgentTask",
@@ -561,6 +569,7 @@ func TestAgentTaskAnswersMatchTheContract(t *testing.T) {
 		reviewRuns + pushed:                   "AgentTaskRunDetail",
 		reviewRuns + updated:                  "AgentTaskRunDetail",
 		reviewRuns + built:                    "AgentTaskRunDetail",
+		reviewRuns + reviewed:                 "AgentTaskRunDetail",
 	} {
 		var body any
 		decodeBody(t, f.do(t, f.reader, http.MethodGet, path, nil), &body)

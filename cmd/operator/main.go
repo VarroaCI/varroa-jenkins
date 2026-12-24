@@ -975,6 +975,10 @@ func main() {
 				handle: func(ctx context.Context, d []byte) []byte {
 					return handleForgePullUpdate(ctx, logger, forgeAnswerer, enterTenant, forgePullRequestLocks, d)
 				}},
+			{busConn: busConn, cluster: cluster, verb: forgeapi.VerbReviewInfo, limit: forgeConcurrency, logger: logger,
+				handle: func(ctx context.Context, d []byte) []byte {
+					return handleForgeReviewInfo(ctx, logger, forgeAnswerer, enterTenant, d)
+				}},
 			{busConn: busConn, cluster: cluster, verb: forgeapi.VerbReview, limit: forgeConcurrency, logger: logger,
 				handle: func(ctx context.Context, d []byte) []byte {
 					return handleForgeReview(ctx, logger, forgeAnswerer, enterTenant, d)

@@ -66,6 +66,7 @@ type forgeOps interface {
 	Review(ctx context.Context, req forgeapi.ReviewRequest) forgeapi.ReviewReply
 	BundleCheck(ctx context.Context, req forgeapi.BundleCheckRequest) forgeapi.BundleCheckReply
 	PullUpdate(ctx context.Context, req forgeapi.PullUpdateRequest) forgeapi.PullUpdateReply
+	ReviewInfo(ctx context.Context, req forgeapi.ReviewInfoRequest) forgeapi.ReviewInfoReply
 }
 
 // shardEnterer registers work on a held ring shard. It returns false when the
@@ -287,6 +288,23 @@ func handleForgePullRequest(ctx context.Context, logger *slog.Logger, ops forgeO
 	rctx, cancel := context.WithDeadline(wctx, work)
 	defer cancel()
 	return encodeForgeReply(ops.PullRequest(rctx, req))
+}
+
+// handleForgeReviewInfo reads one review with the shorter limit of a plain read.
+func handleForgeReviewInfo(ctx context.Context, logger *slog.Logger, ops forgeOps, enter shardEnterer, data []byte) []byte {
+	var req forgeapi.ReviewInfoRequest
+	if err := json.Unmarshal(data, &req); err != nil {
+		logger.Warn("forge reviewinfo decode failed", "error", err)
+		return encodeForgeReply(forgeapi.ReviewInfoReply{Status: invalidForgeStatus()})
+	}
+	wctx, leave, ok := enter(ctx, forgeops.ShardKey(req.Tenant))
+	if !ok {
+		return nil
+	}
+	defer leave()
+	rctx, cancel := context.WithTimeout(wctx, forgeRequestTimeout)
+	defer cancel()
+	return encodeForgeReply(ops.ReviewInfo(rctx, req))
 }
 
 // handleForgePullUpdate answers one operator.<cluster>.forge.pullupdate request. It

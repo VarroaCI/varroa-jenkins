@@ -230,6 +230,7 @@ spec:
                             items:
                               enum:
                               - build_failed
+                              - changes_requested
                               type: string
                             minItems: 1
                             type: array

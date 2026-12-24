@@ -1,6 +1,7 @@
 package forge
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -248,6 +249,62 @@ func (g *giteaClient) OpenDraftPullRequest(ctx context.Context, r Repo, base, he
 // PullRequest reads the commits and the branches of one pull request.
 func (g *giteaClient) PullRequest(ctx context.Context, r Repo, number int) (PullInfo, error) {
 	return g.pullRequest(ctx, r, number)
+}
+
+// The pages of the list of reviews that Review reads.
+const (
+	reviewPages    = 4
+	reviewPageSize = 50
+)
+
+// Review reads one review and its line comments. The event of Gitea and Forgejo holds no
+// review id, so an id of 0 is the usual case.
+func (g *giteaClient) Review(ctx context.Context, r Repo, number int, id int64, reviewer string, limit int) (Review, error) {
+	list := repoPath(r) + "/pulls/" + strconv.Itoa(number) + "/reviews"
+	type review struct {
+		ID      int64  `json:"id"`
+		State   string `json:"state"`
+		Body    string `json:"body"`
+		HTMLURL string `json:"html_url"`
+		User    *struct {
+			Login string `json:"login"`
+		} `json:"user"`
+	}
+	var found review
+	for page := 1; page <= reviewPages; page++ {
+		var rows []review
+		q := url.Values{"page": {strconv.Itoa(page)}, "limit": {strconv.Itoa(reviewPageSize)}}
+		if err := g.getJSON(ctx, list, q, &rows); err != nil {
+			return Review{}, err
+		}
+		for _, v := range rows {
+			if v.User == nil || v.ID <= found.ID || !strings.EqualFold(v.User.Login, reviewer) ||
+				v.State != "REQUEST_CHANGES" || (id != 0 && v.ID != id) {
+				continue
+			}
+			found = v
+		}
+		if len(rows) < reviewPageSize {
+			break
+		}
+	}
+	if found.ID == 0 {
+		return Review{}, ErrNotFound
+	}
+	var comments []struct {
+		Path    string `json:"path"`
+		Line    int    `json:"position"`
+		OldLine int    `json:"original_position"`
+		Body    string `json:"body"`
+	}
+	if err := g.getJSON(ctx, list+"/"+strconv.FormatInt(found.ID, 10)+"/comments", nil, &comments); err != nil {
+		return Review{}, err
+	}
+	out := Review{Reviewer: found.User.Login, Body: found.Body, URL: found.HTMLURL}
+	for _, c := range comments[:min(limit, len(comments))] {
+		out.Comments = append(out.Comments, ReviewComment{Path: c.Path, Line: cmp.Or(c.Line, c.OldLine), Body: c.Body})
+	}
+	return out, nil
 }
 
 // CreateReview posts one comment review. Gitea names the line of the new file

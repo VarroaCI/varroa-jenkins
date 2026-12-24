@@ -84,6 +84,13 @@ func (r Relay) PullUpdate(ctx context.Context, cluster string, req forgeapi.Pull
 	return reply, err
 }
 
+// ReviewInfo asks the operator of the cluster for one review that requests changes.
+func (r Relay) ReviewInfo(ctx context.Context, cluster string, req forgeapi.ReviewInfoRequest) (forgeapi.ReviewInfoReply, error) {
+	var reply forgeapi.ReviewInfoReply
+	err := r.call(ctx, cluster, forgeapi.VerbReviewInfo, forgeapi.RequestTimeout, req, &reply)
+	return reply, err
+}
+
 // requestDeadline returns the time when this requester stops waiting for a
 // reply. It is now plus timeout, or the caller's deadline when that is
 // earlier.

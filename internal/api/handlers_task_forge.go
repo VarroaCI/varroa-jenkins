@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/agent"
 	taskaccept "github.com/varroaci/varroa-jenkins/internal/agenttask/accept"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/followup"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/startreq"
 	"github.com/varroaci/varroa-jenkins/internal/forgeurl"
 )
@@ -31,6 +33,8 @@ type ForgeEvent struct {
 	startreq.ForgeInputs
 	// Task and Cause come from the command line of a comment.
 	Task, Cause string
+	// Review is set for a review that requests changes. Such an event starts no trigger.
+	Review *startreq.Review
 }
 
 // forgeDelivery is the part of a delivery that GitHub, Gitea, and Forgejo share.
@@ -51,10 +55,18 @@ type forgeDelivery struct {
 		Number      int             `json:"number"`
 		PullRequest json.RawMessage `json:"pull_request"`
 	} `json:"issue"`
-	IsPull      bool `json:"is_pull"`
+	IsPull bool `json:"is_pull"`
+	// GitHub sends id, state, and body. Gitea and Forgejo send content.
+	Review struct {
+		ID      int64  `json:"id"`
+		State   string `json:"state"`
+		Body    string `json:"body"`
+		Content string `json:"content"`
+	} `json:"review"`
 	PullRequest *struct {
-		Head forgeSide `json:"head"`
-		Base forgeSide `json:"base"`
+		Number int       `json:"number"`
+		Head   forgeSide `json:"head"`
+		Base   forgeSide `json:"base"`
 	} `json:"pull_request"`
 	Repository ghRepository `json:"repository"`
 	Sender     struct {
@@ -73,7 +85,7 @@ type forgeSide struct {
 // decode here.
 func forgeEvent(forge string, h http.Header, body []byte) (ForgeEvent, bool) {
 	name := forgeEventName(forge, h)
-	if name != "pull_request" && name != "issue_comment" && name != "push" {
+	if !slices.Contains([]string{"pull_request", "issue_comment", "push", githubReview, giteaRejected}, name) {
 		return ForgeEvent{}, false
 	}
 	var d forgeDelivery
@@ -109,6 +121,17 @@ func forgeEvent(forge string, h http.Header, body []byte) (ForgeEvent, bool) {
 		}
 		// The permission check reads the author of the comment.
 		e.Event, e.Number, e.Sender = startreq.EventIssueCommentCreated, d.Issue.Number, d.Comment.User.Login
+	case githubReview, giteaRejected:
+		asked := name == githubReview && d.Action == "submitted" && strings.EqualFold(d.Review.State, "changes_requested") ||
+			name == giteaRejected && d.Action == "reviewed"
+		if !asked || d.PullRequest == nil || d.PullRequest.Head.SHA == "" || d.Sender.Login == "" {
+			return ForgeEvent{}, false
+		}
+		e.Number, e.HeadSHA = cmp.Or(d.PullRequest.Number, d.Number), d.PullRequest.Head.SHA
+		if e.Number < 1 {
+			return ForgeEvent{}, false
+		}
+		e.Review = &startreq.Review{ID: d.Review.ID, Reviewer: d.Sender.Login, Body: startreq.CutText(cmp.Or(d.Review.Body, d.Review.Content))}
 	case "push":
 		// A deleted ref has no commit to run on.
 		if d.Ref == "" || d.Deleted || strings.Trim(d.After, "0") == "" {
@@ -185,7 +208,57 @@ func (s *Server) startForgeTasks(ctx context.Context, tm *v1alpha1.Tenant, forge
 		return
 	}
 	in := s.deps.AgentTaskSource.Snapshot()
-	matches := matchForgeTasks(in, tm.Name, e)
+	// The forge can end its request early. The one limit covers each start, so
+	// the door still answers inside the wait of the forge.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentTaskStartTimeout)
+	defer cancel()
+	e.Delivery = delivery
+	if e.Review != nil {
+		s.startReviewed(ctx, in, tm, e)
+		return
+	}
+	s.startMatches(ctx, tm, e, in, matchForgeTasks(in, tm.Name, e))
+}
+
+const (
+	githubReview  = "pull_request_review"
+	giteaRejected = "pull_request_rejected"
+)
+
+// followUpTasks returns the accepted, enabled tasks of the Tenant object of the door that
+// have the cause and whose workspace is repo.
+func followUpTasks(in taskaccept.Input, tm *v1alpha1.Tenant, repo, cause string) []*v1alpha1.AgentTask {
+	verdicts := taskaccept.Decide(in)
+	var out []*v1alpha1.AgentTask
+	for _, t := range taskaccept.Find(in, tm.Name, "", "") {
+		if !verdicts[taskaccept.KeyOf(t)].Accepted || !taskaccept.Enabled(t) ||
+			!followup.HasCause(t, cause) || !followup.SameRepository(t, repo) {
+			continue
+		}
+		// The cache can still hold the older object of the same name.
+		if present := taskaccept.TenantOf(in, t); present != nil && present.UID == tm.UID {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// startReviewed publishes one start request for each task with the cause
+// changes_requested. The agent runner drops it when the pull request is not of the task.
+func (s *Server) startReviewed(ctx context.Context, in taskaccept.Input, tm *v1alpha1.Tenant, e ForgeEvent) {
+	for _, t := range followUpTasks(in, tm, e.Repository, agent.CauseChangesRequested) {
+		if serr := s.startAgentTask(ctx, startreq.StartRequest{
+			Namespace: t.Namespace, Name: t.Name, Tenant: tm.Name, TenantUID: tm.UID,
+			TriggerType: startreq.TriggerFollowUp, PullRequest: e.Number, Cause: agent.CauseChangesRequested, Review: e.Review,
+			TriggerKey: followup.Key(t.UID, e.Number, e.HeadSHA, agent.CauseChangesRequested, e.Delivery),
+		}); serr != nil {
+			s.deps.Logger.Error("forge review: the run is not requested", "task", t.Namespace+"/"+t.Name, "status", serr.Status)
+		}
+	}
+}
+
+// startMatches publishes one start request for each match.
+func (s *Server) startMatches(ctx context.Context, tm *v1alpha1.Tenant, e ForgeEvent, in taskaccept.Input, matches []forgeMatch) {
 	if len(matches) == 0 {
 		return
 	}
@@ -195,21 +268,16 @@ func (s *Server) startForgeTasks(ctx context.Context, tm *v1alpha1.Tenant, forge
 		s.deps.Logger.Error("forge trigger: the cache holds another Tenant object", "tenant", tm.Name, "event", e.Event)
 		return
 	}
-	e.Delivery = delivery
 	inputs, err := e.Map()
 	if err != nil {
 		s.deps.Logger.Error("forge trigger: encode the inputs", "tenant", tm.Name, "event", e.Event)
 		return
 	}
-	// The forge can end its request early. The one limit covers all the matches, so
-	// the door still answers inside the wait of the forge.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentTaskStartTimeout)
-	defer cancel()
 	for _, m := range matches {
 		if serr := s.startAgentTask(ctx, startreq.StartRequest{
 			Namespace: m.task.Namespace, Name: m.task.Name, Tenant: tm.Name, TenantUID: tm.UID,
 			TriggerType: v1alpha1.AgentTaskTriggerForge, TriggerIndex: m.trigger,
-			TriggerKey: startreq.ForgeKey(m.task.UID, delivery), Inputs: inputs, Cause: e.Cause,
+			TriggerKey: startreq.ForgeKey(m.task.UID, e.Delivery), Inputs: inputs, Cause: e.Cause,
 		}); serr != nil {
 			s.deps.Logger.Error("forge trigger: the run is not requested", "task", m.task.Namespace+"/"+m.task.Name, "event", e.Event, "status", serr.Status)
 		}

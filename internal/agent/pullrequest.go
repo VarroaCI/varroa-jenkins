@@ -18,6 +18,8 @@ const (
 	CauseConflict = "conflict"
 	// CauseBuildFailed is a failed build at the recorded head.
 	CauseBuildFailed = "build_failed"
+	// CauseChangesRequested is a review that requests changes.
+	CauseChangesRequested = "changes_requested"
 )
 
 // PullRequest is the record of the pull request that a run of an agent task opened.

@@ -27,12 +27,16 @@ const forgeFactsTimeout = 20 * time.Second
 type ForgeRelay interface {
 	Permission(ctx context.Context, cluster string, req forgeapi.PermissionRequest) (forgeapi.PermissionReply, error)
 	PullInfo(ctx context.Context, cluster string, req forgeapi.PullInfoRequest) (forgeapi.PullInfoReply, error)
+	ReviewInfo(ctx context.Context, cluster string, req forgeapi.ReviewInfoRequest) (forgeapi.ReviewInfoReply, error)
 }
 
 // facts reads what the start check needs before its lock. An error is a retry and never
 // a start. The returned request holds the commits that the forge reported for a comment.
 func (h Handler) facts(ctx context.Context, r startreq.StartRequest) (startreq.StartRequest, Facts, error) {
 	switch {
+	case r.Cause == agent.CauseChangesRequested:
+		facts, err := h.review(ctx, r)
+		return r, facts, err
 	case r.TriggerType == v1alpha1.AgentTaskTriggerForge:
 		return h.forgeFacts(ctx, r)
 	case r.PullRequest > 0:
@@ -79,6 +83,56 @@ func (h Handler) forgeFacts(ctx context.Context, r startreq.StartRequest) (start
 		HeadSHA: in.HeadSHA, HeadRef: in.HeadRef, BaseSHA: in.BaseSHA, BaseRef: in.BaseRef, Sender: in.Sender,
 	}
 	return r, facts, nil
+}
+
+// review reads the record, the permission of the reviewer, the pull request, and the text
+// of a review. A review of a pull request that is not of the task is dropped.
+func (h Handler) review(ctx context.Context, r startreq.StartRequest) (Facts, error) {
+	t, tenantUID, err := h.FollowUps.task(r)
+	if err != nil {
+		return Facts{}, err
+	}
+	if t == nil || t.Spec.Workspace == nil || r.Review == nil {
+		return Facts{}, errDrop
+	}
+	row, found, err := h.FollowUps.record(ctx, t, tenantUID, t.Spec.Workspace.Repository, r.PullRequest)
+	if err != nil {
+		return Facts{}, err
+	}
+	if !found || !followup.HasCause(t, r.Cause) {
+		return Facts{}, errDrop
+	}
+	ctx, cancel := context.WithTimeout(ctx, forgeFactsTimeout)
+	defer cancel()
+	repo := row.Record.Repository
+	allowed, detail, err := h.mayStart(ctx, r.Tenant, startreq.ForgeInputs{Repository: repo, Sender: r.Review.Reviewer})
+	if err != nil {
+		return Facts{}, err
+	}
+	if !allowed {
+		return Facts{Cause: r.Cause, PullRequest: r.PullRequest, Skip: agent.SkipNotPermitted, Detail: detail}, nil
+	}
+	facts, ok, err := h.FollowUps.AutomaticFacts(ctx, t, tenantUID, row, r.Cause)
+	if err != nil {
+		return Facts{}, err
+	}
+	if !ok {
+		return Facts{}, errDrop
+	}
+	review := &snapshot.Review{Author: r.Review.Reviewer, Body: r.Review.Body}
+	reply, err := h.FollowUps.Forge.ReviewInfo(ctx, h.FollowUps.Cluster, forgeapi.ReviewInfoRequest{
+		Tenant: r.Tenant, Repo: repo, Number: r.PullRequest, ID: r.Review.ID, Reviewer: r.Review.Reviewer,
+	})
+	switch {
+	case err != nil:
+		return Facts{}, fmt.Errorf("read the review: %w", err)
+	case reply.OK:
+		review.Body, review.URL, review.Comments, review.Truncated = reply.Body, reply.URL, reply.Comments, reply.Truncated
+	case reply.Code != forgeapi.CodeNotFound:
+		return Facts{}, fmt.Errorf("read the review: %s: %s", reply.Code, reply.Error)
+	}
+	facts.Event = &snapshot.FollowUpEvent{Review: review}
+	return facts, nil
 }
 
 // comment reads the record, the permission of the author, and the pull request of a

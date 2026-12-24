@@ -58,6 +58,11 @@ func (f *fixForge) Permission(context.Context, string, forgeapi.PermissionReques
 	return forgeapi.PermissionReply{}, errors.New("unexpected permission read")
 }
 
+// ReviewInfo answers an error: a build failure starts no review read.
+func (f *fixForge) ReviewInfo(context.Context, string, forgeapi.ReviewInfoRequest) (forgeapi.ReviewInfoReply, error) {
+	return forgeapi.ReviewInfoReply{}, errors.New("unexpected review read")
+}
+
 // fixRuns answers one run for each build and one branch for each job.
 type fixRuns struct {
 	run tenantstore.Run

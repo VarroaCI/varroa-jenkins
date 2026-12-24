@@ -26,6 +26,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/snapshot"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/taskbundle"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
+	"github.com/varroaci/varroa-jenkins/internal/forge/forgeapi"
 )
 
 // reportCall sends one request as the credential kind of the session sid.
@@ -411,6 +412,54 @@ func TestTaskFile(t *testing.T) {
 	}
 	if err := doc.Components.Schemas["components_schemas_TaskFile"].Value.VisitJSON(builtBody); err != nil {
 		t.Errorf("the build follow-up task file does not match the contract: %v", err)
+	}
+}
+
+// A follow-up of a review names the review in the task file. The text keeps its line
+// break, its quotation mark, and its control character, because it is data in JSON.
+func TestTaskFileReview(t *testing.T) {
+	f, _ := newAgentTaskFixture(t, nil)
+	f.router = NewRouter(f.deps)
+	doc, err := (&openapi3.Loader{IsExternalRefsAllowed: false}).LoadFromData(openapi.SpecJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const text = "line one\nsaid \"ok\"\x01 end"
+	review := snapshot.Snapshot{
+		Goal: "Fix it.", Model: "m1", Trigger: snapshot.Trigger{Type: "follow_up"},
+		Workspace: &v1alpha1.AgentTaskWorkspace{Repository: "https://git.example.com/a/b", Ref: "main"},
+		Outputs:   v1alpha1.AgentTaskOutputs{PullRequest: &v1alpha1.AgentTaskPullRequest{}},
+		Cause:     agent.CauseChangesRequested,
+		PullRequest: &agent.PullRequest{
+			Repository: "https://git.example.com/a/b", Number: 58, URL: "https://git.example.com/a/b/pulls/58",
+			Branch: "varroa/review/abc123", Base: "main", StartHead: "head-1", Head: "head-1", TargetHead: "target-1",
+		},
+		Event: &snapshot.FollowUpEvent{Review: &snapshot.Review{
+			Author: "bob", Body: text, URL: "https://git.example.com/a/b/pulls/58#review",
+			Comments: []forgeapi.ReviewComment{{Path: "a.go", Line: 3, Body: "why"}, {Path: "b.go", Line: 9, Body: "old"}},
+		}},
+	}
+	values, err := review.Context()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, time.Now(), func(s *agent.Session) { s.Context = values })
+	rec := reportCall(f, auth.CredentialAgentTask, id, http.MethodGet, id+"/task", "")
+	var got TaskFile
+	decodeBody(t, rec, &got)
+	if got.FollowUp == nil || got.FollowUp.Cause != agent.CauseChangesRequested || got.FollowUp.Review == nil {
+		t.Fatalf("follow-up task file = %+v", got.FollowUp)
+	}
+	r := got.FollowUp.Review
+	if r.Body != text || r.Author != "bob" || r.URL != review.Event.Review.URL || !reflect.DeepEqual(r.Comments, review.Event.Review.Comments) {
+		t.Errorf("review = %+v; want the text and the comments that the run got", r)
+	}
+	var body any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if err := doc.Components.Schemas["components_schemas_TaskFile"].Value.VisitJSON(body); err != nil {
+		t.Errorf("the review task file does not match the contract: %v", err)
 	}
 }
 

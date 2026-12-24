@@ -283,9 +283,10 @@ func TestForgeTriggerKeepsTheQueueAnswer(t *testing.T) {
 func TestForgeTriggerNeedsTheSignature(t *testing.T) {
 	d := newForgeDoor(t, forgeTask("review", 0, forgeTestRepo, allForgeEvents...))
 	for event, body := range map[string][]byte{
-		"pull_request":  pullBody(t, "opened", "acme/app", "topic"),
-		"issue_comment": commentBody(t, "created", "/varroa review", true),
-		"push":          pushBody(t, "refs/heads/main", "after1"),
+		"pull_request":        pullBody(t, "opened", "acme/app", "topic"),
+		"issue_comment":       commentBody(t, "created", "/varroa review", true),
+		"push":                pushBody(t, "refs/heads/main", "after1"),
+		"pull_request_review": reviewBody(t, "submitted", "changes_requested", "text"),
 	} {
 		for name, signature := range map[string]string{
 			"no signature":                     "",
@@ -306,7 +307,11 @@ func TestForgeTriggerNeedsTheSignature(t *testing.T) {
 				t.Errorf("%s, %s: status %d, %d starts; want 400 and none", event, name, rec.Code, len(d.sent))
 			}
 		}
-		d.deliver(t, event, "d-1", body, "review")
+		var want []string
+		if event != "pull_request_review" {
+			want = []string{"review"}
+		}
+		d.deliver(t, event, "d-1", body, want...)
 		d.sent = nil
 	}
 }

@@ -76,6 +76,9 @@ func (h Handler) Handle(ctx context.Context, msg Message, data []byte) {
 	if err == nil {
 		_, outcome, err = h.Creator.Create(ctx, r, facts)
 	}
+	if errors.Is(err, errDrop) {
+		outcome, err = Dropped, nil
+	}
 	if err != nil {
 		h.Logger.Warn("agent task start", "task", r.Namespace+"/"+r.Name, "trigger", r.TriggerType, "error", err.Error())
 		_ = msg.NakWithDelay(retryDelay)
