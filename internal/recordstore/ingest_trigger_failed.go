@@ -87,7 +87,7 @@ func (g *Ingester) applyTriggerFailed(ctx context.Context, env IngestEnvelope) (
 		return ApplyResult{}, fmt.Errorf("insert failed trigger run: %w", err)
 	}
 
-	outcome, reason, err := g.healRefiredIntent(ctx, tx, env.IntentKey, payload.ReasonCode)
+	outcome, reason, err := g.healRefiredIntent(ctx, tx, env, payload.ReasonCode)
 	if err != nil {
 		return ApplyResult{}, err
 	}
@@ -108,7 +108,7 @@ func (g *Ingester) applyTriggerFailed(ctx context.Context, env IngestEnvelope) (
 // triggerAttemptTx answers the attempt number of a failed trigger: one
 // more than the TRIGGER_FAILED runs of the same cluster and tenant that
 // already hold its intent key under another run identifier. A cron key
-// names no cluster, so the count filters on it. An empty key answers 1.
+// names neither, so the count filters on both. An empty key answers 1.
 // The predicate names the literal result, so the count uses
 // runs_trigger_failed_intent_key_idx.
 //
@@ -133,12 +133,9 @@ func triggerAttemptTx(ctx context.Context, tx pgx.Tx, env IngestEnvelope, runID 
 	if !ok {
 		return attempt, nil
 	}
-	var fires int
-	if err := tx.QueryRow(ctx, `
-		SELECT count(*) FROM varroa.activity
-		WHERE type = 'build.scheduled.backstop' AND cluster = $1 AND item_path = $2 AND reason = $3 AND ts > $4
-	`, env.Cluster, env.JobPath, occurrenceMinuteKey(occ), env.OccurredAt.Add(-maxBackstopOccurrenceAge)).Scan(&fires); err != nil {
-		return 0, fmt.Errorf("count backstop fires of %q: %w", env.IntentKey, err)
+	fires, _, err := backstopFiresOf(ctx, tx, env.Cluster, env.Tenant, env.JobPath, occurrenceMinuteKey(occ), env.OccurredAt)
+	if err != nil {
+		return 0, err
 	}
 	return max(attempt, fires), nil
 }
@@ -161,15 +158,17 @@ func triggerAttemptTx(ctx context.Context, tx pgx.Tx, env IngestEnvelope, runID 
 // It answers the empty outcome when the intent carries no marker, which
 // is every trigger that no re-fire produced.
 func (g *Ingester) healRefiredIntent(ctx context.Context, tx pgx.Tx,
-	intentKey, reasonCode string) (outcome, reason string, err error) {
+	env IngestEnvelope, reasonCode string) (outcome, reason string, err error) {
+	intentKey := env.IntentKey
 	if intentKey == "" {
 		return "", "", nil
 	}
 	if !isTransientTriggerReason(reasonCode) {
 		var marked bool
 		err := tx.QueryRow(ctx, `
-			SELECT refired_at IS NOT NULL FROM varroa.run_intents WHERE intent_key = $1
-		`, intentKey).Scan(&marked)
+			SELECT refired_at IS NOT NULL FROM varroa.run_intents
+			WHERE intent_key = $1 AND tenant = $2 AND cluster = $3
+		`, intentKey, env.Tenant, env.Cluster).Scan(&marked)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			return "", "", nil
@@ -183,9 +182,9 @@ func (g *Ingester) healRefiredIntent(ctx context.Context, tx pgx.Tx,
 
 	tag, err := tx.Exec(ctx, `
 		UPDATE varroa.run_intents SET refired_at = NULL
-		WHERE intent_key = $1 AND refired_at IS NOT NULL AND state = 'GRANTED'
-		  AND refire_attempts < $2
-	`, intentKey, maxRefireAttempts)
+		WHERE intent_key = $1 AND tenant = $2 AND cluster = $3
+		  AND refired_at IS NOT NULL AND state = 'GRANTED' AND refire_attempts < $4
+	`, intentKey, env.Tenant, env.Cluster, maxRefireAttempts)
 	if err != nil {
 		return "", "", fmt.Errorf("clear the re-fire marker on intent %q: %w", intentKey, err)
 	}
@@ -197,9 +196,9 @@ func (g *Ingester) healRefiredIntent(ctx context.Context, tx pgx.Tx,
 	// its attempts are spent: only the second is reportable.
 	var spent bool
 	err = tx.QueryRow(ctx, `
-		SELECT refired_at IS NOT NULL AND refire_attempts >= $2
-		FROM varroa.run_intents WHERE intent_key = $1
-	`, intentKey, maxRefireAttempts).Scan(&spent)
+		SELECT refired_at IS NOT NULL AND refire_attempts >= $4
+		FROM varroa.run_intents WHERE intent_key = $1 AND tenant = $2 AND cluster = $3
+	`, intentKey, env.Tenant, env.Cluster, maxRefireAttempts).Scan(&spent)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return "", "", nil

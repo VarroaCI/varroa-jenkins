@@ -569,14 +569,14 @@ func TestCrossTenantStatusReadsACancelledQueuedRun(t *testing.T) {
 
 	req := newTestClaimRequest("upstream:"+newTestUUIDv7String()+":s1", 0)
 	seedAcceptedRunRow(t, db, req)
-	if _, _, found, err := readCrossTenantRun(ctx, pool, "intent_key", req.IntentKey); err != nil || found {
+	if _, _, found, err := readCrossTenantRunOfKey(ctx, pool, testKeyOwner, req.IntentKey); err != nil || found {
 		t.Fatalf("read before the cancel: found %v, %v; want a pending run", found, err)
 	}
 
 	if res, err := g.Apply(ctx, newRunCancelledEnvelope(t, req, "alice")); err != nil || !res.RunCancelledStored {
 		t.Fatalf("Apply = %+v, %v; want a stored end", res, err)
 	}
-	runID, rec, found, err := readCrossTenantRun(ctx, pool, "intent_key", req.IntentKey)
+	runID, rec, found, err := readCrossTenantRunOfKey(ctx, pool, testKeyOwner, req.IntentKey)
 	if err != nil || !found || runID != req.RunID {
 		t.Fatalf("read after the cancel = %s, %v, %v; want run %s", runID, found, err, req.RunID)
 	}

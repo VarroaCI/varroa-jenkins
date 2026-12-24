@@ -27,19 +27,20 @@ func TestCrossTenantRunPrefersTheIntentOverATriggerFailedRow(t *testing.T) {
 	}
 	seedSyntheticRowForRun(t, db, uuid.MustParse(granted.RunID), createdAt)
 
-	for _, lookup := range [][2]string{{"run_id", granted.RunID}, {"intent_key", req.IntentKey}} {
-		runID, rec, found, err := readCrossTenantRun(context.Background(), pool, lookup[0], lookup[1])
-		if err != nil {
-			t.Fatalf("readCrossTenantRun(%s): %v", lookup[0], err)
-		}
-		if !found || runID != granted.RunID {
-			t.Fatalf("readCrossTenantRun(%s): found=%v run_id=%q, want %q", lookup[0], found, runID, granted.RunID)
-		}
+	byRunID, found, err := readCrossTenantRunRecord(context.Background(), pool, granted.RunID)
+	if err != nil || !found {
+		t.Fatalf("read by run_id: found=%v, %v; want the run", found, err)
+	}
+	runID, byKey, found, err := readCrossTenantRunOfKey(context.Background(), pool, testKeyOwner, req.IntentKey)
+	if err != nil || !found || runID != granted.RunID {
+		t.Fatalf("read by intent_key: found=%v run_id=%q, %v; want %q", found, runID, err, granted.RunID)
+	}
+	for lookup, rec := range map[string]crossTenantRunRecord{"run_id": byRunID, "intent_key": byKey} {
 		if got := crossTenantRunState(rec); got != CrossTenantStateQueued {
-			t.Fatalf("readCrossTenantRun(%s): state = %q, want %q", lookup[0], got, CrossTenantStateQueued)
+			t.Fatalf("read by %s: state = %q, want %q", lookup, got, CrossTenantStateQueued)
 		}
 		if rec.triggerReasonCode != "" {
-			t.Fatalf("readCrossTenantRun(%s): trigger reason %q, want none", lookup[0], rec.triggerReasonCode)
+			t.Fatalf("read by %s: trigger reason %q, want none", lookup, rec.triggerReasonCode)
 		}
 	}
 }

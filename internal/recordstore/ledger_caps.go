@@ -185,8 +185,8 @@ func checkCaps(ctx context.Context, tx pgx.Tx, req ClaimRequest, runID uuid.UUID
 	var heldCell string
 	var heldRun uuid.UUID
 	err = tx.QueryRow(ctx,
-		`SELECT run_id, COALESCE(cell, '') FROM varroa.run_intents WHERE intent_key = $1`,
-		req.IntentKey).Scan(&heldRun, &heldCell)
+		`SELECT run_id, COALESCE(cell, '')`+claimIntentSQL,
+		req.IntentKey, req.Tenant, req.Cluster, runID).Scan(&heldRun, &heldCell)
 	known := err == nil
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return capVerdict{}, fmt.Errorf("read intent for cap check: %w", err)

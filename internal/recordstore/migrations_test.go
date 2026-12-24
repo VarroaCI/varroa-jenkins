@@ -65,6 +65,7 @@ func TestMigrationsFSListsEveryFile(t *testing.T) {
 		"00052_tenant_placements_tenant_created_at.sql":    false,
 		"00053_agent_tasks.sql":                            false,
 		"00054_agent_task_pull_requests.sql":               false,
+		"00055_run_intents_tenant_key.sql":                 false,
 	}
 	for _, entry := range entries {
 		if _, ok := want[entry.Name()]; !ok {

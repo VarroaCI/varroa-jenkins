@@ -248,10 +248,10 @@ func (t *timeoutReader) JobQualityTrend(ctx context.Context, cluster, tenant, jo
 }
 
 // GetIntentByKey bounds the inner call with the per-read deadline.
-func (t *timeoutReader) GetIntentByKey(ctx context.Context, intentKey string) (Intent, bool, error) {
+func (t *timeoutReader) GetIntentByKey(ctx context.Context, cluster, tenant, intentKey string) (Intent, bool, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errReadDeadline)
 	defer cancel()
-	v0, v1, err := t.r.GetIntentByKey(ctx, intentKey)
+	v0, v1, err := t.r.GetIntentByKey(ctx, cluster, tenant, intentKey)
 	return v0, v1, t.classify(ctx, err)
 }
 

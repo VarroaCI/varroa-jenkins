@@ -25,6 +25,23 @@ const (
 	stateConsumed = "CONSUMED"
 )
 
+// claimIntentSQL selects the intent row that one claim names. A key is unique
+// for one tenant of one cluster, so the row holds the request's tenant and
+// cluster. The row of the request's own run also answers under another
+// cluster, because a tenant can move to another cluster while its run waits.
+// That row wins over the row of another run.
+//
+// $1 is the intent key, $2 the tenant, $3 the cluster, and $4 the run id.
+const claimIntentSQL = `
+	FROM varroa.run_intents
+	WHERE intent_key = $1 AND tenant = $2 AND (cluster = $3 OR run_id = $4)
+	ORDER BY run_id = $4 DESC
+	LIMIT 1`
+
+// errRunIDHeld is the error of a claim whose run identifier names the intent
+// of another key or another tenant. The claim changes no row.
+var errRunIDHeld = errors.New("the run identifier holds an intent under another key or another tenant")
+
 // DBTX is the subset of *pgxpool.Pool and pgx.Tx the ledger's SQL helpers
 // need. A run.started handler passes its own transaction so a watermark
 // raise commits with the run write.
@@ -318,7 +335,9 @@ func (l *Ledger) checkFence(ctx context.Context, tx pgx.Tx, req ClaimRequest) (F
 }
 
 // claimTx runs the fast-path insert, then falls back to the existing-key
-// decision table when the key already exists. A nil hold holds no repeat
+// decision table when the key already exists. The insert names no conflict
+// target: the key and the run identifier are both unique, and the row of the
+// request's own run can hold the key under another cluster. A nil hold holds no repeat
 // claim. reading is the hold's consumer reading, or nil when Claim has not
 // read it yet. The second answer holds what the caller publishes after
 // the commit: the run notification of a runs row that the claim marked
@@ -332,7 +351,7 @@ func claimTx(ctx context.Context, tx pgx.Tx, hold *grantHold, reading *consumerR
 			 cell, cell_instance, placement_generation, state, actor, cause, params_digest, granted_at,
 			 incarnation)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'GRANTED', $11, $12, $13, now(), $14)
-		ON CONFLICT (intent_key) DO NOTHING
+		ON CONFLICT DO NOTHING
 		RETURNING run_id
 	`,
 		req.IntentKey, runID, createdAt, req.Cluster, req.Namespace, req.Tenant, req.JobPath,
@@ -359,8 +378,8 @@ func grantNewIntent(ctx context.Context, tx pgx.Tx, req ClaimRequest, runID uuid
 		return ClaimResponse{}, err
 	}
 	if _, err := tx.Exec(ctx, `
-		UPDATE varroa.run_intents SET build_number = $1 WHERE intent_key = $2
-	`, buildNumber, req.IntentKey); err != nil {
+		UPDATE varroa.run_intents SET build_number = $1 WHERE run_id = $2
+	`, buildNumber, runID); err != nil {
 		return ClaimResponse{}, fmt.Errorf("write reserved build number: %w", err)
 	}
 	return ClaimResponse{Decision: DecisionGranted, RunID: runID.String(), BuildNumber: buildNumber}, nil
@@ -386,21 +405,22 @@ type storedIntent struct {
 }
 
 // existingKeyDecision applies D2's decision table, in order, to the row
-// a repeated intent_key already holds. The second answer holds the run
-// notification of the requesting run's row when Row 4 marked it
-// DUPLICATE, and the stored run when Row 2 or Row 3 moved its owner.
+// that claimIntentSQL selects for a repeated intent_key. The second answer
+// holds the run notification of the requesting run's row when Row 4 marked
+// it DUPLICATE, and the stored run when Row 2 or Row 3 moved its owner.
 func existingKeyDecision(ctx context.Context, tx pgx.Tx, hold *grantHold, reading *consumerReading, req ClaimRequest,
 	reqRunID uuid.UUID, reqCreatedAt time.Time, incarnation string) (ClaimResponse, claimEffects, error) {
 	var row storedIntent
 	err := tx.QueryRow(ctx, `
 		SELECT run_id, created_at, cell_instance, placement_generation, state, build_number, granted_at,
-		       start_marked_at, now()
-		FROM varroa.run_intents
-		WHERE intent_key = $1
+		       start_marked_at, now()`+claimIntentSQL+`
 		FOR UPDATE
-	`, req.IntentKey).Scan(&row.runID, &row.createdAt, &row.cellInstance, &row.placementGeneration, &row.state,
-		&row.buildNumber, &row.grantedAt, &row.startMarkedAt, &row.dbNow)
-	if err != nil {
+	`, req.IntentKey, req.Tenant, req.Cluster, reqRunID).Scan(&row.runID, &row.createdAt, &row.cellInstance,
+		&row.placementGeneration, &row.state, &row.buildNumber, &row.grantedAt, &row.startMarkedAt, &row.dbNow)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return ClaimResponse{}, claimEffects{}, errRunIDHeld
+	case err != nil:
 		return ClaimResponse{}, claimEffects{}, fmt.Errorf("read existing intent: %w", err)
 	}
 
@@ -452,7 +472,7 @@ func existingKeyDecision(ctx context.Context, tx pgx.Tx, hold *grantHold, readin
 			return ClaimResponse{}, claimEffects{}, err
 		}
 		if !exists {
-			resp, cluster, err := transferIntent(ctx, tx, req, reqRunID, reqCreatedAt, incarnation)
+			resp, cluster, err := transferIntent(ctx, tx, req, row.runID, reqRunID, reqCreatedAt, incarnation)
 			// The stored run loses its intent row, so its old owner no
 			// longer holds it.
 			return resp, claimEffects{moved: row.runID.String(), movedCluster: cluster}, err
@@ -612,10 +632,10 @@ func namedOrNullRefresh(ctx context.Context, tx pgx.Tx, req ClaimRequest, row st
 	return *row.buildNumber < next, nil
 }
 
-// transferIntent moves an intent to a new run_id, reserving a new build
-// number for it. It also answers the cluster that the intent row names,
-// which the caller signals the old run's move on.
-func transferIntent(ctx context.Context, tx pgx.Tx, req ClaimRequest, newRunID uuid.UUID, newCreatedAt time.Time, incarnation string) (ClaimResponse, string, error) {
+// transferIntent moves the intent of oldRunID to a new run_id, reserving a
+// new build number for it. It also answers the cluster that the intent row
+// names, which the caller signals the old run's move on.
+func transferIntent(ctx context.Context, tx pgx.Tx, req ClaimRequest, oldRunID, newRunID uuid.UUID, newCreatedAt time.Time, incarnation string) (ClaimResponse, string, error) {
 	buildNumber, err := reserveBuildNumber(ctx, tx, req.Cluster, req.Tenant, req.JobPath, req.JenkinsNextBuildNumber)
 	if err != nil {
 		return ClaimResponse{}, "", err
@@ -628,10 +648,10 @@ func transferIntent(ctx context.Context, tx pgx.Tx, req ClaimRequest, newRunID u
 		SET run_id = $1, created_at = $2, namespace = $9, cell = $3, cell_instance = $4,
 		    placement_generation = $5, build_number = $6, granted_at = now(), start_marked_at = NULL,
 		    incarnation = $8
-		WHERE intent_key = $7
+		WHERE run_id = $7
 		RETURNING cluster
 	`, newRunID, newCreatedAt, nullableString(req.Cell), nullableString(req.CellInstance),
-		req.PlacementGeneration, buildNumber, req.IntentKey, incarnation, req.Namespace).Scan(&cluster); err != nil {
+		req.PlacementGeneration, buildNumber, oldRunID, incarnation, req.Namespace).Scan(&cluster); err != nil {
 		return ClaimResponse{}, "", fmt.Errorf("transfer intent: %w", err)
 	}
 	return ClaimResponse{Decision: DecisionGranted, RunID: newRunID.String(), BuildNumber: buildNumber}, cluster, nil
@@ -718,8 +738,11 @@ func derefInt64(p *int64) int64 {
 
 // classifyDBError maps a database failure to the ClaimResponse code D2
 // pins: CodeUnavailable when Postgres does not answer, CodeInternal for
-// any other server fault.
+// errRunIDHeld and any other server fault.
 func classifyDBError(err error) string {
+	if errors.Is(err, errRunIDHeld) {
+		return CodeInternal
+	}
 	var netErr net.Error
 	if errors.As(err, &netErr) {
 		return CodeUnavailable

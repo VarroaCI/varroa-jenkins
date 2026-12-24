@@ -337,16 +337,18 @@ func TestBackstopOccurrenceOfKey(t *testing.T) {
 }
 
 // TestMergeBackstopRetries asserts a re-fire yields to a newer first fire
-// of the same job, and joins the round otherwise.
+// of the same job, and joins the round otherwise. A job of another tenant with
+// the same path is another job.
 func TestMergeBackstopRetries(t *testing.T) {
 	base := time.Date(2026, 9, 27, 20, 0, 0, 0, time.UTC)
-	fires := []backstopFireCandidate{{cluster: "core", jobPath: "acme/a", occurrence: base.Add(10 * time.Minute)}}
+	fires := []backstopFireCandidate{{cluster: "core", tenant: "ci/east", jobPath: "a", occurrence: base.Add(10 * time.Minute)}}
 	retries := []backstopFireCandidate{
-		{cluster: "core", jobPath: "acme/a", occurrence: base, attempt: 2},
-		{cluster: "core", jobPath: "acme/b", occurrence: base, attempt: 2},
+		{cluster: "core", tenant: "ci/east", jobPath: "a", occurrence: base, attempt: 2},
+		{cluster: "core", tenant: "ci/east", jobPath: "b", occurrence: base, attempt: 2},
+		{cluster: "core", tenant: "ci/west", jobPath: "a", occurrence: base, attempt: 2},
 	}
 	got := mergeBackstopRetries(fires, retries)
-	if len(got) != 2 || got[1].jobPath != "acme/b" {
-		t.Fatalf("merged = %+v, want the first fire and the acme/b re-fire", got)
+	if len(got) != 3 || got[1].jobPath != "b" || got[2].tenant != "ci/west" {
+		t.Fatalf("merged = %+v, want the first fire and the re-fires of the two other jobs", got)
 	}
 }

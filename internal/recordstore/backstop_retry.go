@@ -61,33 +61,32 @@ func backstopOccurrenceOfKey(intentKey, jobPath string) (time.Time, bool) {
 	return occ, true
 }
 
-// hasTriggerFailure reports whether a TRIGGER_FAILED run of cluster
-// holds intentKey. A cron key names no cluster, so the test filters on
-// it. The predicate names the literal result, so the query uses the
+// hasTriggerFailure reports whether a TRIGGER_FAILED run of tenant on
+// cluster holds intentKey. A cron key names neither, so the test filters on
+// both. The predicate names the literal result, so the query uses the
 // partial index runs_trigger_failed_intent_key_idx.
-func hasTriggerFailure(ctx context.Context, pool *pgxpool.Pool, cluster, intentKey string) (bool, error) {
+func hasTriggerFailure(ctx context.Context, pool *pgxpool.Pool, cluster, tenant, intentKey string) (bool, error) {
 	var exists bool
 	if err := pool.QueryRow(ctx, `
 		SELECT EXISTS (
 			SELECT 1 FROM varroa.runs
-			WHERE intent_key = $1 AND result = 'TRIGGER_FAILED' AND cluster = $2
+			WHERE intent_key = $1 AND result = 'TRIGGER_FAILED' AND cluster = $2 AND tenant = $3
 		)
-	`, intentKey, cluster).Scan(&exists); err != nil {
+	`, intentKey, cluster, tenant).Scan(&exists); err != nil {
 		return false, fmt.Errorf("read failed triggers of %q: %w", intentKey, err)
 	}
 	return exists, nil
 }
 
 // backstopFiresOf answers the build.scheduled.backstop rows of one
-// occurrence of cluster/jobPath in the last 24 hours: their count and the
+// occurrence of tenant's jobPath in the last 24 hours: their count and the
 // newest row's time. Each row is one published fire.
-func backstopFiresOf(ctx context.Context, pool *pgxpool.Pool, cluster, jobPath, occurrenceKey string, now time.Time) (int, time.Time, error) {
+func backstopFiresOf(ctx context.Context, db DBTX, cluster, tenant, jobPath, occurrenceKey string, now time.Time) (int, time.Time, error) {
 	var count int
 	var newest *time.Time
-	err := pool.QueryRow(ctx, `
-		SELECT count(*), max(ts) FROM varroa.activity
-		WHERE type = 'build.scheduled.backstop' AND cluster = $1 AND item_path = $2 AND reason = $3 AND ts > $4
-	`, cluster, jobPath, occurrenceKey, now.Add(-maxBackstopOccurrenceAge)).Scan(&count, &newest)
+	err := db.QueryRow(ctx, `
+		SELECT count(*), max(ts) FROM varroa.activity WHERE `+backstopFireOfJobSQL+` AND reason = $4 AND ts > $5
+	`, cluster, tenant, jobPath, occurrenceKey, now.Add(-maxBackstopOccurrenceAge)).Scan(&count, &newest)
 	if err != nil {
 		return 0, time.Time{}, fmt.Errorf("read backstop fires of %q: %w", jobPath, err)
 	}
@@ -183,7 +182,7 @@ func selectBackstopRetries(ctx context.Context, pool *pgxpool.Pool, reader Reade
 
 		// A granted intent means some fire reached a claim, so the
 		// build runs or ran.
-		_, found, err := reader.GetIntentByKey(ctx, r.intentKey)
+		_, found, err := reader.GetIntentByKey(ctx, r.cluster, r.tenant, r.intentKey)
 		if err != nil {
 			logger.Warn("backstop retry: read intent failed", "intent_key", r.intentKey, "error", err)
 			continue
@@ -192,7 +191,7 @@ func selectBackstopRetries(ctx context.Context, pool *pgxpool.Pool, reader Reade
 			continue
 		}
 
-		fires, lastFire, err := backstopFiresOf(ctx, pool, r.cluster, r.jobPath, occurrenceMinuteKey(occ), now)
+		fires, lastFire, err := backstopFiresOf(ctx, pool, r.cluster, r.tenant, r.jobPath, occurrenceMinuteKey(occ), now)
 		if err != nil {
 			logger.Warn("backstop retry: read fires failed", "job_path", r.jobPath, "error", err)
 			continue
@@ -217,7 +216,7 @@ func selectBackstopRetries(ctx context.Context, pool *pgxpool.Pool, reader Reade
 			continue
 		}
 
-		kept, err := dropSupersededCandidates(ctx, pool, r.cluster, r.jobPath, []time.Time{occ}, now)
+		kept, err := dropSupersededCandidates(ctx, pool, r.cluster, r.tenant, r.jobPath, []time.Time{occ}, now)
 		if err != nil {
 			logger.Warn("backstop retry: read superseding fire failed", "job_path", r.jobPath, "error", err)
 			continue
@@ -257,15 +256,15 @@ func selectBackstopRetries(ctx context.Context, pool *pgxpool.Pool, reader Reade
 // drops a re-fire of a job whose first fire this round names a newer
 // occurrence, because cronCatchUp fires the newest miss of a job.
 func mergeBackstopRetries(fires, retries []backstopFireCandidate) []backstopFireCandidate {
-	newest := map[[2]string]time.Time{}
+	newest := map[[3]string]time.Time{}
 	for _, f := range fires {
-		key := [2]string{f.cluster, f.jobPath}
+		key := [3]string{f.cluster, f.tenant, f.jobPath}
 		if cur, ok := newest[key]; !ok || f.occurrence.After(cur) {
 			newest[key] = f.occurrence
 		}
 	}
 	for _, r := range retries {
-		if first, ok := newest[[2]string{r.cluster, r.jobPath}]; ok && !r.occurrence.After(first) {
+		if first, ok := newest[[3]string{r.cluster, r.tenant, r.jobPath}]; ok && !r.occurrence.After(first) {
 			continue
 		}
 		fires = append(fires, r)

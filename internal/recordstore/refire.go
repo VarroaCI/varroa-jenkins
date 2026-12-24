@@ -140,7 +140,7 @@ func RefireLostIntents(ctx context.Context, pool *pgxpool.Pool, conn *bus.Conn,
 		// Rule 4: the conditional marker is the whole idempotency
 		// mechanism. Two recorder replicas therefore publish one action
 		// between them.
-		marked, err := markIntentRefired(ctx, pool, c.intentKey, now)
+		marked, err := markIntentRefired(ctx, pool, c.runID, now)
 		if err != nil {
 			logger.Warn("mark intent refired failed", "intent_key", c.intentKey, "error", err)
 			continue
@@ -167,7 +167,7 @@ func RefireLostIntents(ctx context.Context, pool *pgxpool.Pool, conn *bus.Conn,
 			// loses the queued build forever and stops protecting the
 			// evidence its next attempt needs.
 			logger.Warn("publish re-fire trigger_run action failed", "intent_key", c.intentKey, "error", err)
-			if clearErr := clearIntentRefired(ctx, pool, c.intentKey); clearErr != nil {
+			if clearErr := clearIntentRefired(ctx, pool, c.runID); clearErr != nil {
 				logger.Error("clear the re-fire marker after a failed publish",
 					"intent_key", c.intentKey, "error", clearErr)
 			}
@@ -268,14 +268,14 @@ func refirePlacementForJob(row placementMembers, jobPath string) refirePlacement
 
 // clearIntentRefired rolls the marker back after a failed publish, so a
 // later round selects the intent again. It matches on the state as well
-// as the key, so it never resurrects an intent a claim has consumed
+// as the run, so it never resurrects an intent a claim has consumed
 // since the marker was written.
-func clearIntentRefired(ctx context.Context, pool *pgxpool.Pool, intentKey string) error {
+func clearIntentRefired(ctx context.Context, pool *pgxpool.Pool, runID string) error {
 	if _, err := pool.Exec(ctx, `
 		UPDATE varroa.run_intents SET refired_at = NULL
-		WHERE intent_key = $1 AND state = 'GRANTED'
-	`, intentKey); err != nil {
-		return fmt.Errorf("clear the re-fire marker on intent %q: %w", intentKey, err)
+		WHERE run_id = $1 AND state = 'GRANTED'
+	`, runID); err != nil {
+		return fmt.Errorf("clear the re-fire marker on the intent of run %s: %w", runID, err)
 	}
 	return nil
 }
@@ -293,14 +293,14 @@ func clearIntentRefired(ctx context.Context, pool *pgxpool.Pool, intentKey strin
 // marker cannot restart the retry loop from zero. Past
 // maxRefireAttempts the update matches nothing and the intent stays for
 // a person.
-func markIntentRefired(ctx context.Context, pool *pgxpool.Pool, intentKey string, now time.Time) (bool, error) {
+func markIntentRefired(ctx context.Context, pool *pgxpool.Pool, runID string, now time.Time) (bool, error) {
 	tag, err := pool.Exec(ctx, `
 		UPDATE varroa.run_intents SET refired_at = $2, refire_attempts = refire_attempts + 1
-		WHERE intent_key = $1 AND refired_at IS NULL AND state = 'GRANTED'
+		WHERE run_id = $1 AND refired_at IS NULL AND state = 'GRANTED'
 		  AND refire_attempts < $3
-	`, intentKey, now, maxRefireAttempts)
+	`, runID, now, maxRefireAttempts)
 	if err != nil {
-		return false, fmt.Errorf("mark intent %q refired: %w", intentKey, err)
+		return false, fmt.Errorf("mark the intent of run %s refired: %w", runID, err)
 	}
 	return tag.RowsAffected() == 1, nil
 }

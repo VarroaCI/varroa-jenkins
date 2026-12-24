@@ -289,7 +289,7 @@ func (s *Server) GetRun(ctx context.Context, claims *auth.Claims, runID string) 
 		return RunDetail{}, serr
 	}
 	retryRunID := ""
-	if intent, found, err := s.deps.RecordStore.GetIntentByKey(ctx, "retry:"+run.RunID); err == nil && found {
+	if intent, found, err := s.deps.RecordStore.GetIntentByKey(ctx, run.Cluster, run.Tenant, "retry:"+run.RunID); err == nil && found {
 		retryRunID = intent.RunID
 	}
 	tenantFolder := ""
