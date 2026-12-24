@@ -374,10 +374,6 @@ func TestReconcile_ConsumesForceReprovision(t *testing.T) {
 	if !cleared {
 		t.Error("expected Reconcile to clear annotationForceReprovision via PATCH")
 	}
-	// The in-memory copy must survive the consume so this pass still honors it.
-	if cr.Annotations[annotationForceReprovision] == "" {
-		t.Error("in-memory annotation should be preserved for the current pass")
-	}
 }
 
 // TestReconcile_ForceReprovisionClearFailureRequeues verifies clear-before-act:

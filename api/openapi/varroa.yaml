@@ -14474,7 +14474,8 @@ paths:
           $ref: '#/components/responses/components_responses_ClusterUnreachable'
         "503":
           $ref: '#/components/responses/components_responses_OperatorUnavailable'
-      summary: Triggers a full desired-state re-push to the mite.
+      summary: Pushes the desired state again and writes the StatefulSet from the
+        spec. Jenkins restarts when its pod changes.
       tags:
       - controllers
   /api/v1/clusters/{cluster}/controllers/{ns}/{name}/restart:

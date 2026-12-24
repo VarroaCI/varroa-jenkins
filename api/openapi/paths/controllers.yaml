@@ -573,7 +573,7 @@
   post:
     operationId: reprovisionController
     tags: [controllers]
-    summary: Triggers a full desired-state re-push to the mite.
+    summary: Pushes the desired state again and writes the StatefulSet from the spec. Jenkins restarts when its pod changes.
     parameters:
       - $ref: '../components/parameters.yaml#/cluster'
       - $ref: '../components/parameters.yaml#/ns'

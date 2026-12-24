@@ -619,6 +619,21 @@ func (c *ClientsetClient) GetStatefulSetJenkinsUpstream(ctx context.Context, nam
 	return anns[jenkinsUpstreamAnnotation], env["JAVA_OPTS"], true, nil
 }
 
+// GetStatefulSetPodSettings returns the varroa.dev/pod-settings object
+// annotation of the named StatefulSet, empty when absent. found is false when
+// the StatefulSet does not exist.
+func (c *ClientsetClient) GetStatefulSetPodSettings(ctx context.Context, name, namespace string) (string, bool, error) {
+	gvr := schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "statefulsets"}
+	sts, err := c.dynamic.Resource(gvr).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	return sts.GetAnnotations()[podSettingsAnnotation], true, nil
+}
+
 // stsContainerEnvByName walks spec.template.spec.containers for the named
 // container and returns its env array as a map. found is false when no
 // container by that name exists. An env entry with no string "value" (for
@@ -2421,6 +2436,13 @@ func renderStatefulSet(spec StatefulSetSpec) (*unstructured.Unstructured, error)
 			return nil, fmt.Errorf("marshal resources-source stamp: %w", srcErr)
 		}
 		anns[resourcesSourceAnnotation] = string(srcJSON)
+	}
+	if spec.PodSettings != nil {
+		podJSON, podErr := json.Marshal(spec.PodSettings)
+		if podErr != nil {
+			return nil, fmt.Errorf("marshal pod-settings stamp: %w", podErr)
+		}
+		anns[podSettingsAnnotation] = string(podJSON)
 	}
 	if err := unstructured.SetNestedStringMap(sts.Object, anns, "metadata", "annotations"); err != nil {
 		return nil, fmt.Errorf("set computed-images annotation: %w", err)

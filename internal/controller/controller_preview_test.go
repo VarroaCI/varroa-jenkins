@@ -457,6 +457,9 @@ func TestHandlePreview_PodOverridesAndProbes(t *testing.T) {
 			t.Errorf("after lacks %q", want)
 		}
 	}
+	if strings.Contains(after, podSettingsAnnotation) {
+		t.Error("after shows the pod-settings stamp")
+	}
 }
 
 // TestHandlePreview_UnreadableObject pins the state of an object whose read
