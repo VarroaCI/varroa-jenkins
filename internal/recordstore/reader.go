@@ -123,7 +123,9 @@ type Reader interface {
 	// in the answer.
 	JobQualityTrend(ctx context.Context, cluster, tenant, jobPath string, runIDs []string) (RunQuality, error)
 
-	GetIntentByKey(ctx context.Context, intentKey string) (Intent, bool, error)
+	// GetIntentByKey reads the intent that tenant on cluster holds under
+	// intentKey. Another tenant or cluster can hold the same key.
+	GetIntentByKey(ctx context.Context, cluster, tenant, intentKey string) (Intent, bool, error)
 	NextBuildNumber(ctx context.Context, cluster, tenant, jobPath string) (int64, error)
 	SchemaVersion(ctx context.Context) (int64, error)
 
@@ -359,24 +361,25 @@ func scanRun(row pgx.Row) (Run, error) {
 	return run, nil
 }
 
-// GetIntentByKey is one indexed read on run_intents by intentKey. It
-// returns found false, with no error, for an unknown key.
-func (r *pgReader) GetIntentByKey(ctx context.Context, intentKey string) (Intent, bool, error) {
+// GetIntentByKey is one indexed read on run_intents by its primary key. It
+// returns found false, with no error, for a key that the tenant does not
+// hold on the cluster.
+func (r *pgReader) GetIntentByKey(ctx context.Context, cluster, tenant, intentKey string) (Intent, bool, error) {
 	if err := r.checkSchema(ctx); err != nil {
 		return Intent{}, false, err
 	}
-	var it Intent
+	it := Intent{IntentKey: intentKey}
 	var runID uuid.UUID
 	err := r.pool.QueryRow(ctx, `
-		SELECT run_id, tenant, job_path, state, created_at FROM varroa.run_intents WHERE intent_key = $1
-	`, intentKey).Scan(&runID, &it.Tenant, &it.JobPath, &it.State, &it.CreatedAt)
+		SELECT run_id, job_path, state, created_at FROM varroa.run_intents
+		WHERE intent_key = $1 AND tenant = $2 AND cluster = $3
+	`, intentKey, tenant, cluster).Scan(&runID, &it.JobPath, &it.State, &it.CreatedAt)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return Intent{}, false, nil
 	case err != nil:
 		return Intent{}, false, fmt.Errorf("get intent by key: %w", err)
 	}
-	it.IntentKey = intentKey
 	it.RunID = runID.String()
 	return it, true, nil
 }
@@ -741,7 +744,8 @@ func (r *pgReader) ListRuns(ctx context.Context, q RunQuery) (RunPage, error) {
 
 	join := ""
 	if q.Cause != "" {
-		join = "JOIN varroa.run_intents ri ON ri.intent_key = runs.intent_key"
+		join = "JOIN varroa.run_intents ri ON ri.intent_key = runs.intent_key" +
+			" AND ri.tenant = runs.tenant AND ri.cluster = runs.cluster"
 		addFilter("ri.cause", q.Cause)
 	}
 

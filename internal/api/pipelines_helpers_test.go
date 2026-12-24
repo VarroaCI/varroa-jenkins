@@ -488,11 +488,11 @@ func (f *fakeRecordReader) JobDependencies(_ context.Context, cluster, tenant, j
 	return deps, nil
 }
 
-func (f *fakeRecordReader) GetIntentByKey(_ context.Context, key string) (recordstore.Intent, bool, error) {
+func (f *fakeRecordReader) GetIntentByKey(_ context.Context, cluster, tenant, key string) (recordstore.Intent, bool, error) {
 	if f.schemaTooOld {
 		return recordstore.Intent{}, false, recordstore.ErrSchemaTooOld
 	}
-	it, ok := f.intents[key]
+	it, ok := f.intents[f.tenantKey(cluster, tenant)+"/"+key]
 	return it, ok, nil
 }
 

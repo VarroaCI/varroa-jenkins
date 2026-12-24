@@ -366,7 +366,7 @@ func TestPipelineRequestRoutesWriteNoEventOnRefusal(t *testing.T) {
 	t.Run("existing retry", func(t *testing.T) {
 		reader := newFakeRecordReader()
 		reader.runs["r1"] = requestRun(recordstore.StatusCompleted)
-		reader.intents["retry:r1"] = recordstore.Intent{IntentKey: "retry:r1", RunID: "r2", State: "granted"}
+		reader.intents["core/test-ns/ci/retry:r1"] = recordstore.Intent{IntentKey: "retry:r1", RunID: "r2", State: "granted"}
 		mt := &fakeTriggerTransport{}
 		srv := writeTestServer(reader, mt)
 		sink := &recordingActivitySink{}

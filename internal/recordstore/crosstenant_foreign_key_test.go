@@ -34,15 +34,25 @@ func assertKeyRefused(t *testing.T, resp CrossTenantResponse, storedRunID, store
 	}
 }
 
-// TestCrossTenantBuild_RowOfAnotherTargetIsRefused asserts a build call
-// whose key holds a run of another tenant, or of another job of the target
-// tenant, answers INVALID_KEY and publishes no action.
-func TestCrossTenantBuild_RowOfAnotherTargetIsRefused(t *testing.T) {
+// TestCrossTenantBuild_KeyOfAnotherTargetIsRefused asserts a build call
+// answers INVALID_KEY and publishes no action when its key holds a run of
+// another job of the target tenant, or when the recorder triggered another
+// tenant or another job under the key.
+func TestCrossTenantBuild_KeyOfAnotherTargetIsRefused(t *testing.T) {
 	t.Parallel()
 
-	for name, row := range map[string]struct{ tenant, jobPath string }{
-		"another tenant": {"zeta", "zeta/other"},
-		"another job":    {"alpha", "alpha/other"},
+	for name, seed := range map[string]func(t *testing.T, pool *pgxpool.Pool, key string) string{
+		"a run of another job": func(t *testing.T, pool *pgxpool.Pool, key string) string {
+			return claimKeyFor(t, pool, key, testCluster, "alpha", "alpha/other")
+		},
+		"an origin of another job": func(t *testing.T, pool *pgxpool.Pool, key string) string {
+			seedUpstreamOriginFor(t, pool, key, "alpha", "alpha/other")
+			return "no-run"
+		},
+		"an origin of another tenant": func(t *testing.T, pool *pgxpool.Pool, key string) string {
+			seedUpstreamOriginFor(t, pool, key, "zeta", "zeta/other")
+			return claimKeyFor(t, pool, key, testCluster, "zeta", "zeta/other")
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -51,7 +61,7 @@ func TestCrossTenantBuild_RowOfAnotherTargetIsRefused(t *testing.T) {
 			actions := subscribeLedgerActions(t, deps)
 			callerRun := uuid.Must(uuid.NewV7())
 			insertCallerIntent(t, db, callerRun, "alpha", "alpha/caller")
-			storedRunID := claimKeyFor(t, deps.Pool, "upstream:"+callerRun.String()+":s1", testCluster, row.tenant, row.jobPath)
+			storedRunID := seed(t, deps.Pool, "upstream:"+callerRun.String()+":s1")
 
 			resp, err := handleCrossTenantBuild(context.Background(), deps, originBuildRequest(callerRun.String()))
 			if err != nil {
@@ -63,9 +73,87 @@ func TestCrossTenantBuild_RowOfAnotherTargetIsRefused(t *testing.T) {
 	}
 }
 
-// TestCrossTenantBuild_RowOfAMovedTargetIsAccepted asserts the row test
-// ignores the cluster: a target tenant that moved to another cluster after
-// the claim keeps its run.
+// TestCrossTenantBuild_KeyUsedUpByAnotherTenantStillStarts asserts a cell
+// that claims the key of another caller's build first changes nothing of that
+// build. The call publishes its action, the target's claim is granted, and
+// the status poll and a repeated call answer the target's run.
+func TestCrossTenantBuild_KeyUsedUpByAnotherTenantStillStarts(t *testing.T) {
+	t.Parallel()
+
+	deps, db := buildTestDeps(t)
+	actions := subscribeLedgerActions(t, deps)
+	callerRun := uuid.Must(uuid.NewV7())
+	insertCallerIntent(t, db, callerRun, "alpha", "alpha/caller")
+	key := "upstream:" + callerRun.String() + ":s1"
+	claimKeyFor(t, deps.Pool, key, testCluster, "zeta", "zeta/other")
+	poll := func() CrossTenantResponse {
+		t.Helper()
+		resp, err := handleCrossTenantStatus(context.Background(), deps, CrossTenantRequest{
+			Cluster: testCluster, Namespace: "ns-a", Cell: "cell-a", CallerTenant: "alpha", PlacementGeneration: 1, IntentKey: key,
+		})
+		if err != nil {
+			t.Fatalf("handleCrossTenantStatus: %v", err)
+		}
+		return resp
+	}
+	build := func() CrossTenantResponse {
+		t.Helper()
+		resp, err := handleCrossTenantBuild(context.Background(), deps, originBuildRequest(callerRun.String()))
+		if err != nil {
+			t.Fatalf("handleCrossTenantBuild: %v", err)
+		}
+		return resp
+	}
+
+	if resp := build(); resp.ReasonCode != "" || resp.State != CrossTenantStatePending || resp.RunID != "" {
+		t.Fatalf("build = %+v, want the pending state", resp)
+	}
+	action := <-actions
+	if resp := poll(); resp.ReasonCode != "" || resp.State != CrossTenantStatePending {
+		t.Fatalf("status before the claim = %+v, want the pending state", resp)
+	}
+
+	claim := newTestClaimRequest(action.IntentKey, 1)
+	claim.RunID, claim.Tenant, claim.JobPath = action.RunID, "alpha", action.JobPath
+	mustGrant(t, NewLedger(deps.Pool, nil), claim)
+	for name, resp := range map[string]CrossTenantResponse{"status": poll(), "repeated build": build()} {
+		if resp.ReasonCode != "" || resp.RunID != action.RunID {
+			t.Fatalf("%s after the claim = %+v, want run %s", name, resp, action.RunID)
+		}
+	}
+	assertNoLedgerAction(t, actions)
+}
+
+// TestCrossTenantBuild_MovedTargetTriggersOnItsNewCluster asserts a repeated
+// call for a target that moved before its cell claimed the key triggers the
+// build on the new cluster, and the origin row then names that cluster.
+func TestCrossTenantBuild_MovedTargetTriggersOnItsNewCluster(t *testing.T) {
+	t.Parallel()
+
+	deps, db := buildTestDeps(t)
+	actions := subscribeLedgerActions(t, deps)
+	callerRun := uuid.Must(uuid.NewV7())
+	insertCallerIntent(t, db, callerRun, "alpha", "alpha/caller")
+	key := "upstream:" + callerRun.String() + ":s1"
+	if err := recordUpstreamOrigin(context.Background(), deps.Pool, key, "member-b", "alpha", "alpha/release"); err != nil {
+		t.Fatalf("record upstream origin: %v", err)
+	}
+
+	if _, err := handleCrossTenantBuild(context.Background(), deps, originBuildRequest(callerRun.String())); err != nil {
+		t.Fatalf("handleCrossTenantBuild: %v", err)
+	}
+	if action := <-actions; action.Cluster != testCluster || action.IntentKey != key {
+		t.Fatalf("action = %+v, want the key on cluster %s", action, testCluster)
+	}
+	origin, _, err := readUpstreamOrigin(context.Background(), deps.Pool, key)
+	if err != nil || origin.cluster != testCluster {
+		t.Fatalf("origin = %+v, %v; want cluster %s", origin, err, testCluster)
+	}
+}
+
+// TestCrossTenantBuild_RowOfAMovedTargetIsAccepted asserts the ledger read
+// names the cluster of the first call: a target tenant that moved to another
+// cluster after the claim keeps its run.
 func TestCrossTenantBuild_RowOfAMovedTargetIsAccepted(t *testing.T) {
 	t.Parallel()
 
@@ -73,7 +161,11 @@ func TestCrossTenantBuild_RowOfAMovedTargetIsAccepted(t *testing.T) {
 	actions := subscribeLedgerActions(t, deps)
 	callerRun := uuid.Must(uuid.NewV7())
 	insertCallerIntent(t, db, callerRun, "alpha", "alpha/caller")
-	storedRunID := claimKeyFor(t, deps.Pool, "upstream:"+callerRun.String()+":s1", "member-b", "alpha", "alpha/release")
+	key := "upstream:" + callerRun.String() + ":s1"
+	if err := recordUpstreamOrigin(context.Background(), deps.Pool, key, "member-b", "alpha", "alpha/release"); err != nil {
+		t.Fatalf("record upstream origin: %v", err)
+	}
+	storedRunID := claimKeyFor(t, deps.Pool, key, "member-b", "alpha", "alpha/release")
 
 	resp, err := handleCrossTenantBuild(context.Background(), deps, originBuildRequest(callerRun.String()))
 	if err != nil {
@@ -85,10 +177,10 @@ func TestCrossTenantBuild_RowOfAMovedTargetIsAccepted(t *testing.T) {
 	assertNoLedgerAction(t, actions)
 }
 
-// TestCrossTenantBuild_ForwardTestsTheTenantAlone asserts a forward accepts
-// the row of its own tenant under an earlier job path, and refuses a row of
-// another tenant.
-func TestCrossTenantBuild_ForwardTestsTheTenantAlone(t *testing.T) {
+// TestCrossTenantBuild_ForwardReadsTheOwnTenantAlone asserts a forward
+// accepts the row of its own tenant under an earlier job path, and a row of
+// another tenant does not stop the forward.
+func TestCrossTenantBuild_ForwardReadsTheOwnTenantAlone(t *testing.T) {
 	t.Parallel()
 
 	deps, _ := buildForwardTestDeps(t)
@@ -105,12 +197,17 @@ func TestCrossTenantBuild_ForwardTestsTheTenantAlone(t *testing.T) {
 	}
 
 	foreignKey := "manual:" + newTestUUIDv7String()
-	foreignRunID := claimKeyFor(t, deps.Pool, foreignKey, testCluster, "zeta", "zeta/other")
+	claimKeyFor(t, deps.Pool, foreignKey, testCluster, "zeta", "zeta/other")
 	resp, err = handleCrossTenantBuild(context.Background(), deps, forwardRequest(foreignKey))
 	if err != nil {
 		t.Fatalf("forward with a key of another tenant: %v", err)
 	}
-	assertKeyRefused(t, resp, foreignRunID, "zeta")
+	if resp.ReasonCode != "" || resp.RunID != forwardCallerRunID {
+		t.Fatalf("response = %+v, want the forwarded run %s", resp, forwardCallerRunID)
+	}
+	if action := <-actions; action.IntentKey != foreignKey || action.RunID != forwardCallerRunID {
+		t.Fatalf("action = %+v, want the forward of %s", action, foreignKey)
+	}
 	assertNoLedgerAction(t, actions)
 }
 
@@ -135,19 +232,20 @@ func TestCrossTenantBuild_PendingWithNoTargetCellWritesOrigin(t *testing.T) {
 	if resp.ReasonCode != "" || resp.State != CrossTenantStatePending {
 		t.Fatalf("response = %+v, want the pending state", resp)
 	}
-	origin, found, err := upstreamOriginTenant(context.Background(), deps.Pool, "upstream:"+callerRun.String()+":s1")
-	if err != nil || !found || origin != "platform" {
-		t.Fatalf("origin tenant = %q, %v, %v; want platform, true, nil", origin, found, err)
+	origin, found, err := readUpstreamOrigin(context.Background(), deps.Pool, "upstream:"+callerRun.String()+":s1")
+	if err != nil || !found || origin.tenant != "platform" {
+		t.Fatalf("origin = %+v, %v, %v; want tenant platform", origin, found, err)
 	}
 	assertNoLedgerAction(t, actions)
 }
 
-// TestCrossTenantStatus_KeyWithARowOfAnotherTenantIsRefused asserts a status
-// poll by intent key reads the run of the tenant that the origin row names.
-// A run of another tenant answers INVALID_KEY, also when that tenant exports
-// its job to the caller. A run of the origin tenant answers under a job path
-// that differs from the origin path.
-func TestCrossTenantStatus_KeyWithARowOfAnotherTenantIsRefused(t *testing.T) {
+// TestCrossTenantStatus_KeyReadsTheRunOfItsOrigin asserts a status poll by
+// intent key reads the run of the tenant that the origin row names. With only
+// a run of another tenant it stays pending, also when that tenant exports its
+// job to the caller. A run of the origin tenant answers under a job path that
+// differs from the origin path. A key with no origin row answers its only
+// run, and INVALID_KEY when two tenants hold one.
+func TestCrossTenantStatus_KeyReadsTheRunOfItsOrigin(t *testing.T) {
 	t.Parallel()
 
 	deps, db := statusTestDeps(t)
@@ -169,8 +267,10 @@ func TestCrossTenantStatus_KeyWithARowOfAnotherTenantIsRefused(t *testing.T) {
 
 	foreignKey := "upstream:" + newTestUUIDv7String() + ":s1"
 	seedUpstreamOriginFor(t, deps.Pool, foreignKey, "platform", "platform/release")
-	foreignRunID := claimKeyFor(t, deps.Pool, foreignKey, testCluster, "zeta", "zeta/other")
-	assertKeyRefused(t, poll(foreignKey), foreignRunID, "zeta")
+	claimKeyFor(t, deps.Pool, foreignKey, testCluster, "zeta", "zeta/other")
+	if resp := poll(foreignKey); resp.ReasonCode != "" || resp.RunID != "" || resp.State != CrossTenantStatePending {
+		t.Fatalf("response = %+v, want the pending state", resp)
+	}
 
 	ownKey := "upstream:" + newTestUUIDv7String() + ":s1"
 	seedUpstreamOriginFor(t, deps.Pool, ownKey, "platform", "platform/Release")
@@ -184,4 +284,6 @@ func TestCrossTenantStatus_KeyWithARowOfAnotherTenantIsRefused(t *testing.T) {
 	if resp := poll(bareKey); resp.ReasonCode != "" || resp.RunID != bareRunID {
 		t.Fatalf("response = %+v, want run %s of a key with no origin row", resp, bareRunID)
 	}
+	claimKeyFor(t, deps.Pool, bareKey, testCluster, "zeta", "zeta/other")
+	assertKeyRefused(t, poll(bareKey), bareRunID, "platform")
 }

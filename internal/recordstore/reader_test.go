@@ -150,9 +150,9 @@ func TestListRunsFiltersStatusAndBranchAcrossTheSameCursor(t *testing.T) {
 	}
 }
 
-// TestGetIntentByKeyKnownAndUnknown asserts a known intent key returns
-// its run id, tenant, and job path, and an unknown key returns found false
-// with no error.
+// TestGetIntentByKeyKnownAndUnknown asserts a known intent key returns its
+// run id and job path. An unknown key, and the key under another tenant or
+// cluster, return found false with no error.
 func TestGetIntentByKeyKnownAndUnknown(t *testing.T) {
 	t.Parallel()
 
@@ -163,7 +163,7 @@ func TestGetIntentByKeyKnownAndUnknown(t *testing.T) {
 
 	resp := mustGrant(t, ledger, newTestClaimRequest("manual:intent-lookup-1", 0))
 
-	it, found, err := reader.GetIntentByKey(ctx, "manual:intent-lookup-1")
+	it, found, err := reader.GetIntentByKey(ctx, testCluster, testTenant, "manual:intent-lookup-1")
 	if err != nil {
 		t.Fatalf("GetIntentByKey: %v", err)
 	}
@@ -176,16 +176,18 @@ func TestGetIntentByKeyKnownAndUnknown(t *testing.T) {
 	if it.State != stateGranted {
 		t.Fatalf("State = %s, want %s", it.State, stateGranted)
 	}
-	if it.Tenant != testTenant || it.JobPath != testJobPath {
-		t.Fatalf("tenant and job path = %s, %s, want %s, %s", it.Tenant, it.JobPath, testTenant, testJobPath)
+	if it.JobPath != testJobPath {
+		t.Fatalf("job path = %s, want %s", it.JobPath, testJobPath)
 	}
 
-	_, found2, err := reader.GetIntentByKey(ctx, "manual:no-such-intent")
-	if err != nil {
-		t.Fatalf("GetIntentByKey (unknown): %v", err)
-	}
-	if found2 {
-		t.Fatal("unknown intent key returned found=true")
+	for _, unknown := range [][3]string{
+		{testCluster, testTenant, "manual:no-such-intent"},
+		{testCluster, "zeta", "manual:intent-lookup-1"},
+		{"member-b", testTenant, "manual:intent-lookup-1"},
+	} {
+		if _, found, err := reader.GetIntentByKey(ctx, unknown[0], unknown[1], unknown[2]); err != nil || found {
+			t.Fatalf("GetIntentByKey(%v) = %v, %v; want not found", unknown, found, err)
+		}
 	}
 }
 
@@ -287,7 +289,7 @@ func TestSchemaVersionBelowMinimumFailsEveryMethod(t *testing.T) {
 	}); !errors.Is(err, ErrSchemaTooOld) {
 		t.Fatalf("ListTestCaseHistory error = %v, want ErrSchemaTooOld", err)
 	}
-	if _, _, err := reader.GetIntentByKey(ctx, "manual:whatever"); !errors.Is(err, ErrSchemaTooOld) {
+	if _, _, err := reader.GetIntentByKey(ctx, testCluster, testTenant, "manual:whatever"); !errors.Is(err, ErrSchemaTooOld) {
 		t.Fatalf("GetIntentByKey error = %v, want ErrSchemaTooOld", err)
 	}
 	if _, err := reader.NextBuildNumber(ctx, testCluster, testTenant, testJobPath); !errors.Is(err, ErrSchemaTooOld) {

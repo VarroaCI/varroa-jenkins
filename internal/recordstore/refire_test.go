@@ -304,13 +304,13 @@ func TestRefireMarkerAdmitsOneWriter(t *testing.T) {
 	pool, db := setupLedgerPool(t)
 
 	intentKey := "manual:" + newTestUUIDv7String()
-	seedRefireIntent(t, db, intentKey, refireDeadInstance, "")
+	runID := seedRefireIntent(t, db, intentKey, refireDeadInstance, "").String()
 
 	now := time.Now().UTC()
 	results := make(chan bool, 2)
 	for i := 0; i < 2; i++ {
 		go func() {
-			marked, err := markIntentRefired(context.Background(), pool, intentKey, now)
+			marked, err := markIntentRefired(context.Background(), pool, runID, now)
 			if err != nil {
 				results <- false
 				return

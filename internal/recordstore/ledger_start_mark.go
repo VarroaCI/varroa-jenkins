@@ -66,10 +66,10 @@ func (l *Ledger) MarkStart(ctx context.Context, req ClaimRequest, runID uuid.UUI
 	return resp
 }
 
-// markStartTx reads the intent under FOR UPDATE and stores the mark when
-// the request names the stored run and the stored owner. The second
-// answer is the run notification of the requesting run's row when the
-// answer marked it DUPLICATE, or nil.
+// markStartTx reads the intent that claimIntentSQL selects under FOR
+// UPDATE, and stores the mark when the request names the stored run and the
+// stored owner. The second answer is the run notification of the requesting
+// run's row when the answer marked it DUPLICATE, or nil.
 func markStartTx(ctx context.Context, tx pgx.Tx, req ClaimRequest, runID uuid.UUID, createdAt time.Time) (ClaimResponse, *RunNotification, error) {
 	cancelled, err := runCancelledBeforeBuild(ctx, tx, runID, createdAt)
 	if err != nil {
@@ -81,11 +81,9 @@ func markStartTx(ctx context.Context, tx pgx.Tx, req ClaimRequest, runID uuid.UU
 
 	var row storedIntent
 	err = tx.QueryRow(ctx, `
-		SELECT run_id, cell_instance, placement_generation, state, build_number, start_marked_at
-		FROM varroa.run_intents
-		WHERE intent_key = $1
+		SELECT run_id, cell_instance, placement_generation, state, build_number, start_marked_at`+claimIntentSQL+`
 		FOR UPDATE
-	`, req.IntentKey).Scan(&row.runID, &row.cellInstance, &row.placementGeneration, &row.state,
+	`, req.IntentKey, req.Tenant, req.Cluster, runID).Scan(&row.runID, &row.cellInstance, &row.placementGeneration, &row.state,
 		&row.buildNumber, &row.startMarkedAt)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -118,8 +116,8 @@ func markStartTx(ctx context.Context, tx pgx.Tx, req ClaimRequest, runID uuid.UU
 		return ClaimResponse{Decision: DecisionGranted, RunID: row.runID.String(), BuildNumber: buildNumber}, nil, nil
 	}
 	if _, err := tx.Exec(ctx, `
-		UPDATE varroa.run_intents SET start_marked_at = now() WHERE intent_key = $1
-	`, req.IntentKey); err != nil {
+		UPDATE varroa.run_intents SET start_marked_at = now() WHERE run_id = $1
+	`, row.runID); err != nil {
 		return ClaimResponse{}, nil, fmt.Errorf("store start mark: %w", err)
 	}
 	return ClaimResponse{Decision: DecisionGranted, RunID: row.runID.String(), BuildNumber: buildNumber}, nil, nil

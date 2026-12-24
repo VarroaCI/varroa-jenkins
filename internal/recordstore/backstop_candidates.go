@@ -29,12 +29,13 @@ func cronIntentKey(jobPath string, occ time.Time) string {
 }
 
 // isBackstopCandidate applies D11's candidate rules to one exported
-// occurrence of cluster/jobPath: older than grace, not older than 24
+// occurrence of tenant's jobPath on cluster: older than grace, not older than 24
 // hours, no cron:<job-path>:<occurrence-minute> intent, no failed run
 // under that key, and no build.scheduled.backstop activity row for the
-// same cluster, job path, and occurrence minute newer than the longer of
-// the grace window and backstopAnswerWait.
-func isBackstopCandidate(ctx context.Context, reader Reader, pool *pgxpool.Pool, cluster, jobPath string, occ, now time.Time, grace time.Duration) (bool, error) {
+// same job and occurrence minute newer than the longer of the grace window
+// and backstopAnswerWait. Two controllers can hold one job path, so each
+// test names the tenant.
+func isBackstopCandidate(ctx context.Context, reader Reader, pool *pgxpool.Pool, cluster, tenant, jobPath string, occ, now time.Time, grace time.Duration) (bool, error) {
 	if !occ.Before(now.Add(-grace)) {
 		return false, nil
 	}
@@ -42,7 +43,7 @@ func isBackstopCandidate(ctx context.Context, reader Reader, pool *pgxpool.Pool,
 		return false, nil
 	}
 
-	_, found, err := reader.GetIntentByKey(ctx, cronIntentKey(jobPath, occ))
+	_, found, err := reader.GetIntentByKey(ctx, cluster, tenant, cronIntentKey(jobPath, occ))
 	if err != nil {
 		return false, fmt.Errorf("get intent by key: %w", err)
 	}
@@ -53,7 +54,7 @@ func isBackstopCandidate(ctx context.Context, reader Reader, pool *pgxpool.Pool,
 	// An occurrence with a failed fire belongs to the re-fire pass
 	// (selectBackstopRetries), which bounds its attempts and never
 	// re-fires a permanent failure.
-	failed, err := hasTriggerFailure(ctx, pool, cluster, cronIntentKey(jobPath, occ))
+	failed, err := hasTriggerFailure(ctx, pool, cluster, tenant, cronIntentKey(jobPath, occ))
 	if err != nil {
 		return false, err
 	}
@@ -63,7 +64,7 @@ func isBackstopCandidate(ctx context.Context, reader Reader, pool *pgxpool.Pool,
 
 	// A fire with no answer yet can still wait on a booting cell, so the
 	// suppression lasts at least backstopAnswerWait, like a re-fire's.
-	logged, err := backstopFireRecentlyLogged(ctx, pool, cluster, jobPath, occurrenceMinuteKey(occ),
+	logged, err := backstopFireRecentlyLogged(ctx, pool, cluster, tenant, jobPath, occurrenceMinuteKey(occ),
 		now.Add(-max(grace, backstopAnswerWait)))
 	if err != nil {
 		return false, err
@@ -71,24 +72,24 @@ func isBackstopCandidate(ctx context.Context, reader Reader, pool *pgxpool.Pool,
 	return !logged, nil
 }
 
+// backstopFireOfJobSQL selects the build.scheduled.backstop activity rows of
+// one job: $1 is the cluster, $2 the tenant, and $3 the job path. The tenant
+// column names a pipelines tenant alone. A controller with no cell role is its
+// own tenant "<namespace>/<name>", and its row names it in two columns.
+const backstopFireOfJobSQL = `type = 'build.scheduled.backstop' AND cluster = $1
+	AND COALESCE(NULLIF(tenant, ''), namespace || '/' || controller) = $2 AND item_path = $3`
+
 // backstopFireRecentlyLogged reports whether a build.scheduled.backstop
-// activity row for cluster, jobPath, and occurrenceKey exists with ts
-// newer than since. It matches cluster and jobPath, not jobPath alone,
-// because the activity table holds every cluster's rows together and a
-// job path is unique only within its own cluster. jobPath's own leading
-// segment is the tenant, per the cross-tenant-veto convention, so
-// matching jobPath already scopes the match to one tenant; a separate
-// tenant column does not exist on this table. The test is time-bounded
-// on purpose: an action is at-most-once, so a permanent skip would
-// strand a lost fire.
-func backstopFireRecentlyLogged(ctx context.Context, pool *pgxpool.Pool, cluster, jobPath, occurrenceKey string, since time.Time) (bool, error) {
+// activity row for tenant's jobPath on cluster and occurrenceKey exists with
+// ts newer than since. The test is time-bounded on purpose: an action is
+// at-most-once, so a permanent skip would strand a lost fire.
+func backstopFireRecentlyLogged(ctx context.Context, pool *pgxpool.Pool, cluster, tenant, jobPath, occurrenceKey string, since time.Time) (bool, error) {
 	var exists bool
 	err := pool.QueryRow(ctx, `
 		SELECT EXISTS (
-			SELECT 1 FROM varroa.activity
-			WHERE type = 'build.scheduled.backstop' AND cluster = $1 AND item_path = $2 AND reason = $3 AND ts > $4
+			SELECT 1 FROM varroa.activity WHERE `+backstopFireOfJobSQL+` AND reason = $4 AND ts > $5
 		)
-	`, cluster, jobPath, occurrenceKey, since).Scan(&exists)
+	`, cluster, tenant, jobPath, occurrenceKey, since).Scan(&exists)
 	if err != nil {
 		return false, fmt.Errorf("read backstop activity row: %w", err)
 	}
@@ -96,12 +97,12 @@ func backstopFireRecentlyLogged(ctx context.Context, pool *pgxpool.Pool, cluster
 }
 
 // selectCandidateOccurrences applies isBackstopCandidate to every
-// exported occurrence of one cluster's job schedule row, in the order
+// exported occurrence of one tenant's job schedule row, in the order
 // the plugin exported them.
-func selectCandidateOccurrences(ctx context.Context, reader Reader, pool *pgxpool.Pool, cluster, jobPath string, occurrences []time.Time, now time.Time, grace time.Duration) ([]time.Time, error) {
+func selectCandidateOccurrences(ctx context.Context, reader Reader, pool *pgxpool.Pool, cluster, tenant, jobPath string, occurrences []time.Time, now time.Time, grace time.Duration) ([]time.Time, error) {
 	var out []time.Time
 	for _, occ := range occurrences {
-		ok, err := isBackstopCandidate(ctx, reader, pool, cluster, jobPath, occ, now, grace)
+		ok, err := isBackstopCandidate(ctx, reader, pool, cluster, tenant, jobPath, occ, now, grace)
 		if err != nil {
 			return nil, err
 		}
@@ -113,21 +114,20 @@ func selectCandidateOccurrences(ctx context.Context, reader Reader, pool *pgxpoo
 }
 
 // dropSupersededCandidates removes every candidate before the newest
-// occurrence the backstop already fired for cluster/jobPath in the last
+// occurrence the backstop already fired for tenant's jobPath in the last
 // 24 hours. The fired occurrence itself stays: isBackstopCandidate's
 // time-bounded test decides whether a lost fire runs again. A row keeps passed occurrences, so without this
 // rule each round would fire the next older miss, and cronCatchUp
 // "one" would fire once for every kept miss. The first round already
 // counted those older misses.
-func dropSupersededCandidates(ctx context.Context, pool *pgxpool.Pool, cluster, jobPath string, candidates []time.Time, now time.Time) ([]time.Time, error) {
+func dropSupersededCandidates(ctx context.Context, pool *pgxpool.Pool, cluster, tenant, jobPath string, candidates []time.Time, now time.Time) ([]time.Time, error) {
 	if len(candidates) == 0 {
 		return candidates, nil
 	}
 	var newest *string
 	err := pool.QueryRow(ctx, `
-		SELECT max(reason) FROM varroa.activity
-		WHERE type = 'build.scheduled.backstop' AND cluster = $1 AND item_path = $2 AND ts > $3
-	`, cluster, jobPath, now.Add(-maxBackstopOccurrenceAge)).Scan(&newest)
+		SELECT max(reason) FROM varroa.activity WHERE `+backstopFireOfJobSQL+` AND ts > $4
+	`, cluster, tenant, jobPath, now.Add(-maxBackstopOccurrenceAge)).Scan(&newest)
 	if err != nil {
 		return nil, fmt.Errorf("read newest backstop fire: %w", err)
 	}

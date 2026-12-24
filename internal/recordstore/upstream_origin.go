@@ -19,7 +19,9 @@ type originExecDB interface {
 // recordUpstreamOrigin stores that the recorder published an upstream
 // intent key for the child run of tenant and jobPath. The row lets the
 // run.started ingest stamp an upstream link from that key. A row that
-// already exists keeps its first values.
+// already exists keeps its tenant and its job. It takes the cluster of a
+// later action for the same job, because a target tenant can move to another
+// cluster before its cell claims the key.
 //
 // jobPath is the tenant-qualified job path that the claim stores in
 // run_intents.job_path.
@@ -27,7 +29,8 @@ func recordUpstreamOrigin(ctx context.Context, db originExecDB, intentKey, clust
 	if _, err := db.Exec(ctx, `
 		INSERT INTO varroa.upstream_origins (intent_key, cluster, tenant, job_path)
 		VALUES ($1, $2, $3, $4)
-		ON CONFLICT (intent_key) DO NOTHING
+		ON CONFLICT (intent_key) DO UPDATE SET cluster = EXCLUDED.cluster
+		WHERE upstream_origins.tenant = EXCLUDED.tenant AND upstream_origins.job_path = EXCLUDED.job_path
 	`, intentKey, cluster, tenant, jobPath); err != nil {
 		return fmt.Errorf("record upstream origin: %w", err)
 	}
@@ -52,20 +55,26 @@ func upstreamOriginMatches(ctx context.Context, tx pgx.Tx, intentKey, cluster, t
 	}
 }
 
-// upstreamOriginTenant answers the tenant whose job the recorder triggered
-// under intentKey. It answers found=false, with no error, for a key with no
-// origin row.
-func upstreamOriginTenant(ctx context.Context, db *pgxpool.Pool, intentKey string) (tenant string, found bool, err error) {
+// upstreamOrigin is the target of the last action that the recorder
+// published under one upstream key.
+type upstreamOrigin struct {
+	intentKeyOwner
+	jobPath string
+}
+
+// readUpstreamOrigin answers the origin row of intentKey. It answers
+// found=false, with no error, for a key with no origin row.
+func readUpstreamOrigin(ctx context.Context, db *pgxpool.Pool, intentKey string) (origin upstreamOrigin, found bool, err error) {
 	err = db.QueryRow(ctx, `
-		SELECT tenant FROM varroa.upstream_origins WHERE intent_key = $1
-	`, intentKey).Scan(&tenant)
+		SELECT cluster, tenant, job_path FROM varroa.upstream_origins WHERE intent_key = $1
+	`, intentKey).Scan(&origin.cluster, &origin.tenant, &origin.jobPath)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		return "", false, nil
+		return upstreamOrigin{}, false, nil
 	case err != nil:
-		return "", false, fmt.Errorf("read upstream origin tenant: %w", err)
+		return upstreamOrigin{}, false, fmt.Errorf("read upstream origin: %w", err)
 	default:
-		return tenant, true, nil
+		return origin, true, nil
 	}
 }
 

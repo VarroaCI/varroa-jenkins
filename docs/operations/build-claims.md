@@ -123,6 +123,10 @@ revision Jenkins has recorded for the job at the moment the claim runs. A second
 same revision reuses the same key and reads `granted` again on its own run, or `duplicate` if a
 different run already claimed it.
 
+A key is unique for one tenant on one cluster. A controller that is not a cell is its own tenant.
+Two controllers can therefore hold jobs with the same path and the same schedule, and each
+controller builds its own job.
+
 For a pull-request build, the key keeps the revision text that the branch source reports. A rebuild
 against a new target commit therefore gets a new key. The build record keeps the pull-request
 revision of the run. The completion event sends the same revision. The rule is in

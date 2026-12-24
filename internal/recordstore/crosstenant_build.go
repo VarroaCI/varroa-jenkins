@@ -38,10 +38,11 @@ var crossTenantBuildSeqPattern = regexp.MustCompile(`^s[1-9][0-9]*$`)
 //
 // A cell names both the caller run and the key of each claim, so a key
 // alone proves no target. A caller run of another tenant answers
-// INVALID_KEY before the key is read. A stored row answers only when it
-// belongs to the call (intentNamesTarget), and INVALID_KEY otherwise. The
-// refusal is permanent: a PENDING answer would make the step wait for a
-// run that never appears.
+// INVALID_KEY before the key is read. The ledger read names the target
+// tenant and its cluster, so a row of another tenant changes no answer. A
+// derived key belongs to one job: an origin row of another target, or a
+// stored row of another job, answers INVALID_KEY. The refusal is permanent:
+// a PENDING answer would make the step wait for a run that never appears.
 func handleCrossTenantBuild(ctx context.Context, deps CrossTenantDeps, req CrossTenantRequest) (CrossTenantResponse, error) {
 	if !crossTenantBuildSeqPattern.MatchString(req.Seq) {
 		return CrossTenantResponse{Code: CodeInternal,
@@ -104,12 +105,33 @@ func handleCrossTenantBuild(ctx context.Context, deps CrossTenantDeps, req Cross
 	if intentKey == "" {
 		intentKey = fmt.Sprintf("%s:%s:%s", IntentSchemeUpstream, req.CallerRunID, req.Seq)
 	}
-	intent, found, err := deps.Reader.GetIntentByKey(ctx, intentKey)
+	target, err := resolveCrossTenantTargetPlacement(ctx, deps.Pool, req.Cluster, req.TargetTenant, qualifiedJobPath)
+	if err != nil {
+		return CrossTenantResponse{}, err
+	}
+	// The run of an earlier call stays on the cluster of that call's action,
+	// also after the target tenant moves to another cluster.
+	intentCluster := target.cluster
+	if !forward {
+		origin, originFound, err := readUpstreamOrigin(ctx, deps.Pool, intentKey)
+		if err != nil {
+			return CrossTenantResponse{}, err
+		}
+		if originFound {
+			if origin.tenant != req.TargetTenant || origin.jobPath != qualifiedJobPath {
+				return crossTenantKeyRefusal(intentKey), nil
+			}
+			intentCluster = origin.cluster
+		}
+	}
+	intent, found, err := deps.Reader.GetIntentByKey(ctx, intentCluster, req.TargetTenant, intentKey)
 	if err != nil {
 		return CrossTenantResponse{}, err
 	}
 	if found {
-		if !intentNamesTarget(intent, req.TargetTenant, qualifiedJobPath, forward) {
+		// A forward tests no job, because its job can be renamed between the
+		// claim and a repeated forward.
+		if !forward && intent.JobPath != qualifiedJobPath {
 			return crossTenantKeyRefusal(intentKey), nil
 		}
 		rec, recFound, err := readCrossTenantRunRecord(ctx, deps.Pool, intent.RunID)
@@ -135,10 +157,6 @@ func handleCrossTenantBuild(ctx context.Context, deps CrossTenantDeps, req Cross
 		}
 	}
 
-	target, err := resolveCrossTenantTargetPlacement(ctx, deps.Pool, req.Cluster, req.TargetTenant, qualifiedJobPath)
-	if err != nil {
-		return CrossTenantResponse{}, err
-	}
 	if forward && target.cell == "" {
 		// A forward's caller cancels its own queue item on any answer
 		// with no reason code, so a PENDING answer would drop the build.
@@ -189,21 +207,9 @@ func handleCrossTenantBuild(ctx context.Context, deps CrossTenantDeps, req Cross
 	return CrossTenantResponse{State: CrossTenantStatePending}, nil
 }
 
-// intentNamesTarget reports whether the stored intent is a run of the call's
-// target. A derived key must name the target tenant and the target job. A
-// forward tests the tenant alone, because its job can be renamed between the
-// claim and a repeated forward, and the caller tenant is the target tenant.
-//
-// The test ignores the cluster. A target tenant can move to another cluster
-// between the claim and a repeated call, and a grant names a tenant by its
-// name only.
-func intentNamesTarget(intent Intent, targetTenant, qualifiedJobPath string, forward bool) bool {
-	return intent.Tenant == targetTenant && (forward || intent.JobPath == qualifiedJobPath)
-}
-
-// crossTenantKeyRefusal is the answer for an intent key whose stored run
-// does not belong to the call. The message names the key alone, never the
-// tenant, the job, or the identifier of the stored run.
+// crossTenantKeyRefusal is the answer for an intent key that names another
+// target than the call, or that names no single run. The message names the
+// key alone, never the tenant, the job, or the identifier of a stored run.
 func crossTenantKeyRefusal(intentKey string) CrossTenantResponse {
 	return CrossTenantResponse{ReasonCode: ReasonInvalidKey,
 		Message: fmt.Sprintf("the intent key %s names a run that this call did not start", intentKey)}

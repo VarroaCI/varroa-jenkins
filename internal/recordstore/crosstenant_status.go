@@ -3,6 +3,8 @@ package recordstore
 import (
 	"context"
 	"fmt"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // handleCrossTenantStatus implements the status kind. The request names
@@ -14,11 +16,13 @@ import (
 // runs row, and the same grant runs against that row's tenant and job
 // path.
 //
-// A cell names the key of each claim, so a read by intent key also tests the
-// run against the origin row of the key: a run of another tenant than the
-// origin row names answers INVALID_KEY, before the fence and the grant. The
-// test reads the tenant alone. Jenkins finds a job by more than one spelling
-// of its path, and the claim stores the path of the job itself.
+// Each tenant of each cluster can hold the same key, and a cell names the key
+// of each claim. A read by intent key therefore reads the run of the tenant
+// and cluster that the origin row of the key names. The run of another owner
+// changes no answer. The read tests no job path. Jenkins finds a job by more
+// than one spelling of its path, and the claim stores the path of the job
+// itself. A key with no origin row answers the run of its only owner, and
+// INVALID_KEY when it has two owners.
 //
 // A run that the run fence of its own tenant refuses (crossTenantRunFenced)
 // answers as a missing one: pending for an intent key, NOT_FOUND for a run
@@ -36,22 +40,21 @@ func handleCrossTenantStatus(ctx context.Context, deps CrossTenantDeps, req Cros
 		err   error
 	)
 	if req.IntentKey != "" {
-		runID, rec, found, err = readCrossTenantRun(ctx, deps.Pool, "intent_key", req.IntentKey)
+		var owner intentKeyOwner
+		var ownerFound, ambiguous bool
+		owner, ownerFound, ambiguous, err = resolveStatusKeyOwner(ctx, deps.Pool, req.IntentKey)
+		if ambiguous {
+			return crossTenantKeyRefusal(req.IntentKey), nil
+		}
+		if err == nil && ownerFound {
+			runID, rec, found, err = readCrossTenantRunOfKey(ctx, deps.Pool, owner, req.IntentKey)
+		}
 	} else {
 		runID = req.RunID
 		rec, found, err = readCrossTenantRunRecord(ctx, deps.Pool, runID)
 	}
 	if err != nil {
 		return CrossTenantResponse{}, err
-	}
-	if found && req.IntentKey != "" {
-		origin, originFound, err := upstreamOriginTenant(ctx, deps.Pool, req.IntentKey)
-		if err != nil {
-			return CrossTenantResponse{}, err
-		}
-		if originFound && origin != rec.tenant {
-			return crossTenantKeyRefusal(req.IntentKey), nil
-		}
 	}
 	if found {
 		fenced, err := crossTenantRunFenced(ctx, deps.Pool, rec)
@@ -99,6 +102,22 @@ func handleCrossTenantStatus(ctx context.Context, deps CrossTenantDeps, req Cros
 		TriggerReasonCode: rec.triggerReasonCode,
 		TriggerError:      rec.triggerError,
 	}, nil
+}
+
+// resolveStatusKeyOwner answers the owner whose run a status read by
+// intentKey reports. The origin row of the key names it. A caller run that
+// the recorder could not prove has no origin row, and the only owner of the
+// key then answers. ambiguous reports two owners and no origin row.
+func resolveStatusKeyOwner(ctx context.Context, pool *pgxpool.Pool, intentKey string) (owner intentKeyOwner, found, ambiguous bool, err error) {
+	origin, found, err := readUpstreamOrigin(ctx, pool, intentKey)
+	if err != nil || found {
+		return origin.intentKeyOwner, found, false, err
+	}
+	owners, err := readIntentKeyOwners(ctx, pool, intentKey)
+	if err != nil || len(owners) == 0 {
+		return intentKeyOwner{}, false, false, err
+	}
+	return owners[0], true, len(owners) > 1, nil
 }
 
 // handleCrossTenantLastSuccessful implements the last_successful kind.

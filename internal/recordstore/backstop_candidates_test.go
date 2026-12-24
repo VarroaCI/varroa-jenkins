@@ -20,7 +20,7 @@ func TestIsBackstopCandidateRequiresPastGrace(t *testing.T) {
 	now := time.Now().UTC()
 
 	inside := now.Add(-2 * time.Minute)
-	ok, err := isBackstopCandidate(context.Background(), reader, pool, testCluster, "acme/inside", inside, now, backstopTestGrace)
+	ok, err := isBackstopCandidate(context.Background(), reader, pool, testCluster, testTenant, "acme/inside", inside, now, backstopTestGrace)
 	if err != nil {
 		t.Fatalf("isBackstopCandidate: %v", err)
 	}
@@ -29,7 +29,7 @@ func TestIsBackstopCandidateRequiresPastGrace(t *testing.T) {
 	}
 
 	past := now.Add(-10 * time.Minute)
-	ok, err = isBackstopCandidate(context.Background(), reader, pool, testCluster, "acme/past", past, now, backstopTestGrace)
+	ok, err = isBackstopCandidate(context.Background(), reader, pool, testCluster, testTenant, "acme/past", past, now, backstopTestGrace)
 	if err != nil {
 		t.Fatalf("isBackstopCandidate: %v", err)
 	}
@@ -48,7 +48,7 @@ func TestIsBackstopCandidateRejectsOlderThan24Hours(t *testing.T) {
 	now := time.Now().UTC()
 
 	stale := now.Add(-30 * time.Hour)
-	ok, err := isBackstopCandidate(context.Background(), reader, pool, testCluster, "acme/stale", stale, now, backstopTestGrace)
+	ok, err := isBackstopCandidate(context.Background(), reader, pool, testCluster, testTenant, "acme/stale", stale, now, backstopTestGrace)
 	if err != nil {
 		t.Fatalf("isBackstopCandidate: %v", err)
 	}
@@ -78,7 +78,7 @@ func TestIsBackstopCandidateRejectsWhenIntentExists(t *testing.T) {
 		t.Fatalf("seed intent: want granted, got %+v", resp)
 	}
 
-	ok, err := isBackstopCandidate(context.Background(), reader, pool, testCluster, "acme/self-fired", occ, now, backstopTestGrace)
+	ok, err := isBackstopCandidate(context.Background(), reader, pool, testCluster, testTenant, "acme/self-fired", occ, now, backstopTestGrace)
 	if err != nil {
 		t.Fatalf("isBackstopCandidate: %v", err)
 	}
@@ -106,7 +106,7 @@ func TestIsBackstopCandidateRejectsRecentActivityRow(t *testing.T) {
 		t.Fatalf("write backstop activity: %v", err)
 	}
 
-	ok, err := isBackstopCandidate(context.Background(), reader, pool, testCluster, "acme/already-fired", occ, now, backstopTestGrace)
+	ok, err := isBackstopCandidate(context.Background(), reader, pool, testCluster, testTenant, "acme/already-fired", occ, now, backstopTestGrace)
 	if err != nil {
 		t.Fatalf("isBackstopCandidate: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestSelectCandidateOccurrencesEmptyListProducesNothing(t *testing.T) {
 	reader := NewReader(pool)
 	now := time.Now().UTC()
 
-	got, err := selectCandidateOccurrences(context.Background(), reader, pool, testCluster, "acme/no-occurrences", nil, now, backstopTestGrace)
+	got, err := selectCandidateOccurrences(context.Background(), reader, pool, testCluster, testTenant, "acme/no-occurrences", nil, now, backstopTestGrace)
 	if err != nil {
 		t.Fatalf("selectCandidateOccurrences: %v", err)
 	}
@@ -152,7 +152,7 @@ func TestIsBackstopCandidateWeekdayJobNoCandidateOnSaturday(t *testing.T) {
 	}
 	monday := time.Date(2026, time.September, 14, 8, 0, 0, 0, time.UTC)
 
-	ok, err := isBackstopCandidate(context.Background(), reader, pool, testCluster, "acme/weekday-only", monday, saturday, backstopTestGrace)
+	ok, err := isBackstopCandidate(context.Background(), reader, pool, testCluster, testTenant, "acme/weekday-only", monday, saturday, backstopTestGrace)
 	if err != nil {
 		t.Fatalf("isBackstopCandidate: %v", err)
 	}
@@ -183,7 +183,7 @@ func TestIsBackstopCandidateFiresAgainAfterSuppressionWindowPasses(t *testing.T)
 		t.Fatalf("write backstop activity: %v", err)
 	}
 
-	ok, err := isBackstopCandidate(context.Background(), reader, pool, testCluster, "acme/resuppress", occ, now, backstopTestGrace)
+	ok, err := isBackstopCandidate(context.Background(), reader, pool, testCluster, testTenant, "acme/resuppress", occ, now, backstopTestGrace)
 	if err != nil {
 		t.Fatalf("isBackstopCandidate: %v", err)
 	}
@@ -214,7 +214,7 @@ func TestIsBackstopCandidateIgnoresOtherClusterActivityRow(t *testing.T) {
 		t.Fatalf("write backstop activity: %v", err)
 	}
 
-	ok, err := isBackstopCandidate(context.Background(), reader, pool, testCluster, "acme/cross-cluster", occ, now, backstopTestGrace)
+	ok, err := isBackstopCandidate(context.Background(), reader, pool, testCluster, testTenant, "acme/cross-cluster", occ, now, backstopTestGrace)
 	if err != nil {
 		t.Fatalf("isBackstopCandidate: %v", err)
 	}

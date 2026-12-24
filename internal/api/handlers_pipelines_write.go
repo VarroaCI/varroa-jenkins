@@ -515,7 +515,7 @@ func (s *Server) handleRerunRun(w http.ResponseWriter, r *http.Request) {
 	}
 
 	intentKey := "retry:" + sourceRun.RunID
-	intent, found, err := s.deps.RecordStore.GetIntentByKey(ctx, intentKey)
+	intent, found, err := s.deps.RecordStore.GetIntentByKey(ctx, sourceRun.Cluster, sourceRun.Tenant, intentKey)
 	if s.handleReaderError(w, err, "get intent") {
 		return
 	}

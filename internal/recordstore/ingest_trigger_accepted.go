@@ -81,7 +81,8 @@ func (g *Ingester) applyTriggerAccepted(ctx context.Context, env IngestEnvelope)
 		WITH taken AS (
 			SELECT EXISTS (
 				SELECT 1 FROM varroa.run_intents ri
-				WHERE ri.intent_key = $3::text AND ri.run_id <> $1::uuid
+				WHERE ri.intent_key = $3::text AND ri.tenant = $7::text AND ri.cluster = $4::text
+				  AND ri.run_id <> $1::uuid
 			) AS duplicate
 		)
 		INSERT INTO varroa.runs (

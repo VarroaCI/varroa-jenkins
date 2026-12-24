@@ -37,19 +37,71 @@ type crossTenantRunRecord struct {
 	triggerError      string
 }
 
+// noIntentOfRunSQL is true for a runs row r that no intent of its own tenant
+// and cluster names, by its run identifier or by its intent key.
+const noIntentOfRunSQL = `NOT EXISTS (
+		      SELECT 1 FROM varroa.run_intents ri
+		      WHERE ri.run_id = r.run_id
+		         OR (ri.intent_key = r.intent_key AND ri.tenant = r.tenant AND ri.cluster = r.cluster))`
+
 // readCrossTenantRunRecord reads runID's record through
 // readCrossTenantRun. It answers found=false, with no error, when no
 // run_intents row, no TRIGGER_FAILED runs row, and no runs row that a
 // queued cancel ended name runID.
 func readCrossTenantRunRecord(ctx context.Context, pool *pgxpool.Pool, runID string) (crossTenantRunRecord, bool, error) {
-	_, rec, found, err := readCrossTenantRun(ctx, pool, "run_id", runID)
+	_, rec, found, err := readCrossTenantRun(ctx, pool, func(alias string) string {
+		return alias + ".run_id = $1"
+	}, runID)
 	return rec, found, err
 }
 
-// readCrossTenantRun reads the run whose column equals value, and answers
-// its run identifier. column is "run_id" or "intent_key", and never
-// caller input. It answers found=false, with no error, when no row
-// matches.
+// intentKeyOwner names one holder of an intent key. A key is unique for one
+// tenant of one cluster, so two owners can hold the same key.
+type intentKeyOwner struct {
+	cluster string
+	tenant  string
+}
+
+// readCrossTenantRunOfKey reads the run that owner holds under intentKey
+// through readCrossTenantRun, and answers its run identifier.
+func readCrossTenantRunOfKey(ctx context.Context, pool *pgxpool.Pool, owner intentKeyOwner, intentKey string) (string, crossTenantRunRecord, bool, error) {
+	return readCrossTenantRun(ctx, pool, func(alias string) string {
+		return alias + ".intent_key = $1 AND " + alias + ".tenant = $2 AND " + alias + ".cluster = $3"
+	}, intentKey, owner.tenant, owner.cluster)
+}
+
+// readIntentKeyOwners answers the owners of the rows that readCrossTenantRun
+// can read under intentKey, and at most two of them. Two answers mean that
+// the key alone names no run.
+func readIntentKeyOwners(ctx context.Context, pool *pgxpool.Pool, intentKey string) ([]intentKeyOwner, error) {
+	rows, err := pool.Query(ctx, `
+		SELECT cluster, tenant FROM varroa.run_intents WHERE intent_key = $1
+		UNION
+		SELECT r.cluster, r.tenant FROM varroa.runs r
+		WHERE r.intent_key = $1 AND r.result = '`+ResultTriggerFailed+`'
+		UNION
+		SELECT r.cluster, r.tenant FROM varroa.runs r
+		WHERE r.intent_key = $1 AND `+cancelledBeforeBuildRunSQL+`
+		LIMIT 2
+	`, intentKey)
+	if err != nil {
+		return nil, fmt.Errorf("read intent key owners: %w", err)
+	}
+	owners, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (intentKeyOwner, error) {
+		var o intentKeyOwner
+		err := row.Scan(&o.cluster, &o.tenant)
+		return o, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read intent key owners: %w", err)
+	}
+	return owners, nil
+}
+
+// readCrossTenantRun reads the run that match selects, and answers its run
+// identifier. match renders the test of one row under the given table
+// alias, over args, and holds no caller input. It answers found=false, with
+// no error, when no row matches.
 //
 // The run_intents row comes first: it holds the tenant and job path from
 // the claim onward, left-joined onto the runs row so a run the target
@@ -74,10 +126,7 @@ func readCrossTenantRunRecord(ctx context.Context, pool *pgxpool.Pool, runID str
 // literal result predicates let the intent-key read use
 // runs_trigger_failed_intent_key_idx and
 // runs_cancelled_queued_intent_key_idx.
-func readCrossTenantRun(ctx context.Context, pool *pgxpool.Pool, column, value string) (string, crossTenantRunRecord, bool, error) {
-	if column != "run_id" && column != "intent_key" {
-		return "", crossTenantRunRecord{}, false, fmt.Errorf("read cross-tenant run: unknown column %q", column)
-	}
+func readCrossTenantRun(ctx context.Context, pool *pgxpool.Pool, match func(alias string) string, args ...any) (string, crossTenantRunRecord, bool, error) {
 	var (
 		rec         crossTenantRunRecord
 		runID       uuid.UUID
@@ -91,27 +140,23 @@ func readCrossTenantRun(ctx context.Context, pool *pgxpool.Pool, column, value s
 		       r.started_at, r.ended_at, NULL::text, NULL::text, 0 AS source, ri.created_at
 		FROM varroa.run_intents ri
 		LEFT JOIN varroa.runs r ON r.run_id = ri.run_id AND `+notTriggerFailedRunSQL+`
-		WHERE ri.`+column+` = $1
+		WHERE `+match("ri")+`
 		UNION ALL
 		SELECT r.run_id, r.tenant, r.job_path, r.status, r.result, r.build_number,
 		       r.started_at, r.ended_at, r.payload->>'trigger_reason_code',
 		       r.payload->>'trigger_error', 1 AS source, r.created_at
 		FROM varroa.runs r
-		WHERE r.`+column+` = $1 AND r.result = '`+ResultTriggerFailed+`'
-		  AND NOT EXISTS (
-		      SELECT 1 FROM varroa.run_intents ri
-		      WHERE ri.run_id = r.run_id OR ri.intent_key = r.intent_key)
+		WHERE `+match("r")+` AND r.result = '`+ResultTriggerFailed+`'
+		  AND `+noIntentOfRunSQL+`
 		UNION ALL
 		SELECT r.run_id, r.tenant, r.job_path, r.status, r.result, r.build_number,
 		       r.started_at, r.ended_at, NULL::text, NULL::text, 1 AS source, r.created_at
 		FROM varroa.runs r
-		WHERE r.`+column+` = $1 AND `+cancelledBeforeBuildRunSQL+`
-		  AND NOT EXISTS (
-		      SELECT 1 FROM varroa.run_intents ri
-		      WHERE ri.run_id = r.run_id OR ri.intent_key = r.intent_key)
+		WHERE `+match("r")+` AND `+cancelledBeforeBuildRunSQL+`
+		  AND `+noIntentOfRunSQL+`
 		ORDER BY source, created_at DESC
 		LIMIT 1
-	`, value).Scan(&runID, &rec.tenant, &rec.jobPath, &status, &rec.result, &rec.buildNumber,
+	`, args...).Scan(&runID, &rec.tenant, &rec.jobPath, &status, &rec.result, &rec.buildNumber,
 		&rec.startedAt, &rec.endedAt, &reasonCode, &triggerText, &source, &rec.createdAt)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):

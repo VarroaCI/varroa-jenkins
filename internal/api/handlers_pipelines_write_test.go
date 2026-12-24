@@ -664,8 +664,8 @@ func TestHandleRerunRun_CopiesParamsAndSetsTheRetryKey(t *testing.T) {
 func TestHandleRerunRun_ExistingIntentIsReusedAndNothingIsPublished(t *testing.T) {
 	mt := &fakeTriggerTransport{}
 	reader := newFakeRecordReader()
-	reader.runs["r1"] = recordstore.Run{RunID: "r1", Tenant: "test-ns/ci", JobPath: "svc/main", Status: "COMPLETED"}
-	reader.intents["retry:r1"] = recordstore.Intent{IntentKey: "retry:r1", RunID: "r2", State: "granted"}
+	reader.runs["r1"] = recordstore.Run{RunID: "r1", Cluster: "core", Tenant: "test-ns/ci", JobPath: "svc/main", Status: "COMPLETED"}
+	reader.intents["core/test-ns/ci/retry:r1"] = recordstore.Intent{IntentKey: "retry:r1", RunID: "r2", State: "granted"}
 	srv := writeTestServer(reader, mt)
 
 	req := doWriteRequest("/runs/r1/rerun", map[string]string{"run": "r1"}, testClaims(), nil)

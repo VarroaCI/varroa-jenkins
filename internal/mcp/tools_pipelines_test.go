@@ -142,8 +142,8 @@ func (f *fakePipelineReader) ListRuns(_ context.Context, q recordstore.RunQuery)
 	return recordstore.RunPage{}, nil
 }
 
-func (f *fakePipelineReader) GetIntentByKey(_ context.Context, key string) (recordstore.Intent, bool, error) {
-	intent, ok := f.intents[key]
+func (f *fakePipelineReader) GetIntentByKey(_ context.Context, cluster, tenant, key string) (recordstore.Intent, bool, error) {
+	intent, ok := f.intents[cluster+"/"+tenant+"/"+key]
 	return intent, ok, nil
 }
 
