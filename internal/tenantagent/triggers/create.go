@@ -141,7 +141,7 @@ func (c *Creator) decide(ctx context.Context, tx pgx.Tx, m Match, settings agent
 		ProviderAvailable: reg && snap.Registry.Available(provName),
 	})
 
-	runID, err := c.Tenants.RunID(ctx, m.Tenant, m.Event.ItemPath, m.Event.BuildNumber)
+	run, err := c.Tenants.RunOfBuild(ctx, m.Event.Cluster, m.Tenant, m.Event.ItemPath, m.Event.BuildNumber)
 	if err != nil {
 		return "", agent.Session{}, nil, false, err
 	}
@@ -167,7 +167,7 @@ func (c *Creator) decide(ctx context.Context, tx pgx.Tx, m Match, settings agent
 		DataSharing:           level,
 		TenantAgentGeneration: &gen,
 		Context: map[string]any{
-			"run":           runID,
+			"run":           run.ID,
 			"job":           jobOf(m),
 			"cell":          m.Event.Controller,
 			"repo":          repo,

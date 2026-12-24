@@ -287,6 +287,17 @@ A task and a Tenant agent that name one event both start. The debounce holds bac
 same trigger for the same job. The default is 10 minutes. The inputs are `event`,
 `message`, `cell`, and `item_key`, and for a job or a run also `job`, `build`, and `run`.
 
+A failed build of a `varroa/` branch starts no task that opens a pull request.
+A task with only a note still starts. The rule reads the source branch of the
+run, then the branch of the run, then the branch of the job. Two limits apply:
+
+- A job that a downstream trigger starts can have no branch in the record store.
+  A failed build of that job can then start the task.
+- The branch read looks at the newest 20 runs of a job. An older run with the branch
+  is not read.
+
+`debounce` and `spec.limits.runsPerDay` bound both cases.
+
 ### Limits and skipped runs
 
 A start that a limit stops is a run in the state `skipped`. The

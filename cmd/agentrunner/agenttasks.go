@@ -119,7 +119,7 @@ func startAgentTasks(ctx context.Context, dyn dynamic.Interface, pg *agentstore.
 	supervise.Finish = supervise.FinishPullRequest
 	return agentTasks{
 		elected:    []func(context.Context){ticker.Run, fires.Run},
-		platform:   &triggers.TaskStarter{Cache: tasks, Creator: creator, RunID: tenants.RunID},
+		platform:   &triggers.TaskStarter{Cache: tasks, Creator: creator, Runs: tenants},
 		creator:    creator,
 		tokens:     &tokenreply.Responder{Sessions: pg, Cache: tasks, Key: key, Now: time.Now, Logger: logger},
 		supervisor: supervise,
