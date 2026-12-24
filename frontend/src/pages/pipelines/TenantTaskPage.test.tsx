@@ -457,13 +457,17 @@ describe("the page of one run", () => {
 });
 
 describe("the automatic follow-ups of a task", () => {
-  it("shows the block on the Settings tab", async () => {
+  it("shows the block on the Settings tab with its three causes", async () => {
     const base = createAgentTask().spec;
     renderTask({
       query: "&tab=settings",
-      task: { spec: { ...base, outputs: { notes: true, pullRequest: { followUps: { causes: ["build_failed"] } } } } },
+      task: {
+        spec: { ...base, outputs: { notes: true, pullRequest: { followUps: { causes: ["build_failed", "changes_requested", "conflict"] } } } },
+      },
     });
-    expect(await screen.findByText("Automatic follow-ups: A build failed")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Automatic follow-ups: A build failed, A review requested changes, Conflict with the target branch"),
+    ).toBeInTheDocument();
   });
 
   it("names a run that no person asked for as an automatic follow-up", async () => {

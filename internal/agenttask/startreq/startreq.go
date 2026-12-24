@@ -122,7 +122,7 @@ func Subject(tenant, task string) string { return "agenttasks.start." + tenant +
 func StreamConfig(replicas int) *nats.StreamConfig {
 	return &nats.StreamConfig{
 		Name:       StreamName,
-		Subjects:   []string{SubjectWildcard},
+		Subjects:   []string{SubjectWildcard, ConflictWildcard},
 		Retention:  nats.WorkQueuePolicy,
 		MaxAge:     maxAge,
 		MaxMsgSize: maxMessage,
@@ -149,6 +149,34 @@ func Encode(r StartRequest) ([]byte, error) {
 		return nil, fmt.Errorf("%w: %d bytes", ErrTooLarge, buf.Len())
 	}
 	return buf.Bytes(), nil
+}
+
+// ConflictWildcard selects each conflict check.
+const ConflictWildcard = "agenttasks.conflict.>"
+
+// ConflictCheck asks the agent runner to test one pull request against a new commit of
+// its target branch.
+type ConflictCheck struct {
+	Namespace   string    `json:"namespace"`
+	Name        string    `json:"name"`
+	Tenant      string    `json:"tenant"`
+	TenantUID   types.UID `json:"tenantUID"`
+	TaskUID     types.UID `json:"taskUID"`
+	PullRequest int       `json:"pullRequest"`
+	Target      string    `json:"target"`
+}
+
+// PublishConflict sends one conflict check to the start stream.
+func PublishConflict(ctx context.Context, conn *bus.Conn, c ConflictCheck) error {
+	data, err := json.Marshal(c)
+	if err != nil {
+		return fmt.Errorf("encode conflict check: %w", err)
+	}
+	id := MsgID(fmt.Sprintf("conflict:%s:%d:%s", c.TaskUID, c.PullRequest, c.Target))
+	if _, err := conn.PublishJetStreamMsgID(ctx, "agenttasks.conflict."+c.Tenant+"."+c.Name, data, id); err != nil {
+		return fmt.Errorf("publish conflict check: %w", err)
+	}
+	return nil
 }
 
 // Publish sends r to the start stream and waits for the acknowledgement. The

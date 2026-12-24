@@ -22,6 +22,7 @@ import (
 type BundleChecker interface {
 	Check(ctx context.Context, src agenttasks.BundleSource, then func(push agenttasks.PushBundle) error) (forgeapi.BundleCheckReply, error)
 	Update(ctx context.Context, src agenttasks.UpdateSource) (result, head string, err error)
+	MergeCheck(ctx context.Context, src agenttasks.MergeSource) (string, error)
 }
 
 // BundleCheck checks the bundle of a run with a credential that can read the

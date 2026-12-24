@@ -7848,7 +7848,8 @@
                         "items": {
                           "enum": [
                             "build_failed",
-                            "changes_requested"
+                            "changes_requested",
+                            "conflict"
                           ],
                           "type": "string"
                         },

@@ -67,6 +67,7 @@ type forgeOps interface {
 	BundleCheck(ctx context.Context, req forgeapi.BundleCheckRequest) forgeapi.BundleCheckReply
 	PullUpdate(ctx context.Context, req forgeapi.PullUpdateRequest) forgeapi.PullUpdateReply
 	ReviewInfo(ctx context.Context, req forgeapi.ReviewInfoRequest) forgeapi.ReviewInfoReply
+	MergeCheck(ctx context.Context, req forgeapi.MergeCheckRequest) forgeapi.MergeCheckReply
 }
 
 // shardEnterer registers work on a held ring shard. It returns false when the
@@ -305,6 +306,27 @@ func handleForgeReviewInfo(ctx context.Context, logger *slog.Logger, ops forgeOp
 	rctx, cancel := context.WithTimeout(wctx, forgeRequestTimeout)
 	defer cancel()
 	return encodeForgeReply(ops.ReviewInfo(rctx, req))
+}
+
+// handleForgeMergeCheck needs no lock of the Tenant, because it writes nothing.
+func handleForgeMergeCheck(ctx context.Context, logger *slog.Logger, ops forgeOps, enter shardEnterer, data []byte) []byte {
+	var req forgeapi.MergeCheckRequest
+	if err := json.Unmarshal(data, &req); err != nil {
+		logger.Warn("forge mergecheck decode failed", "error", err)
+		return encodeForgeReply(forgeapi.MergeCheckReply{Status: invalidForgeStatus()})
+	}
+	wctx, leave, ok := enter(ctx, forgeops.ShardKey(req.Tenant))
+	if !ok {
+		return nil
+	}
+	defer leave()
+	work, ok := forgeWorkDeadline(time.Now(), req.Deadline, forgeReplyMargin, forgePullRequestTimeout, forgePullRequestMinBudget)
+	if !ok {
+		return encodeForgeReply(forgeapi.MergeCheckReply{Status: forgeapi.Status{Code: forgeapi.CodeRequestExpired, Error: "too little time was left for the check"}})
+	}
+	rctx, cancel := context.WithDeadline(wctx, work)
+	defer cancel()
+	return encodeForgeReply(ops.MergeCheck(rctx, req))
 }
 
 // handleForgePullUpdate answers one operator.<cluster>.forge.pullupdate request. It

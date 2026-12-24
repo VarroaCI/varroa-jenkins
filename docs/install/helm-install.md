@@ -138,7 +138,7 @@ docker buildx imagetools inspect ghcr.io/varroaci/varroa-jenkins-task-shim:<vers
 ```
 
 Set `agentTasks.shim.image` to `ghcr.io/varroaci/varroa-jenkins-task-shim@<digest>`. Set the digest of
-the new release on each upgrade.
+the new release on each upgrade. An older shim does not make the branch `varroa-target`, so a run that must solve a conflict fails.
 
 ### BFF ConfigMap Access
 

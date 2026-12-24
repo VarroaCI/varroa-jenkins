@@ -199,7 +199,7 @@ path of the forge: `github-webhook/` or `gitea-webhook/post`. The hook needs the
 
 - the pull request events;
 - the comment events of issues and pull requests, for the command `/varroa <task name>`;
-- the push event;
+- the push event, which also starts the cause `conflict` of an automatic follow-up;
 - the pull request review event, for the cause `changes_requested`.
 
 Use the content type `application/json`. A form delivery starts no agent task. A delivery that the

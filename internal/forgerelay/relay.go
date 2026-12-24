@@ -91,6 +91,14 @@ func (r Relay) ReviewInfo(ctx context.Context, cluster string, req forgeapi.Revi
 	return reply, err
 }
 
+// MergeCheck asks the operator of the cluster whether git can merge two commits.
+func (r Relay) MergeCheck(ctx context.Context, cluster string, req forgeapi.MergeCheckRequest) (forgeapi.MergeCheckReply, error) {
+	var reply forgeapi.MergeCheckReply
+	req.Deadline = requestDeadline(ctx, time.Now(), forgeapi.PullRequestTimeout)
+	err := r.call(ctx, cluster, forgeapi.VerbMergeCheck, forgeapi.PullRequestTimeout, req, &reply)
+	return reply, err
+}
+
 // requestDeadline returns the time when this requester stops waiting for a
 // reply. It is now plus timeout, or the caller's deadline when that is
 // earlier.

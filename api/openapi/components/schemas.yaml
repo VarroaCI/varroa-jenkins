@@ -8629,7 +8629,7 @@ AgentTaskSpecInput:
                   type: array
                   minItems: 1
                   uniqueItems: true
-                  items: {type: string, enum: [build_failed, changes_requested]}
+                  items: {type: string, enum: [build_failed, changes_requested, conflict]}
     limits:
       type: object
       properties:

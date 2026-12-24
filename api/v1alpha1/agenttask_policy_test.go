@@ -79,7 +79,9 @@ func TestAgentTaskFollowUpCauses(t *testing.T) {
 	}{
 		{"build_failed", []interface{}{"build_failed"}, true},
 		{"changes_requested", []interface{}{"changes_requested"}, true},
+		{"conflict", []interface{}{"conflict"}, true},
 		{"both causes", []interface{}{"build_failed", "changes_requested"}, true},
+		{"all three causes", []interface{}{"build_failed", "changes_requested", "conflict"}, true},
 		{"an empty list", []interface{}{}, false},
 		{"an unknown cause", []interface{}{"request"}, false},
 		{"a cause two times", []interface{}{"build_failed", "build_failed"}, false},

@@ -28,6 +28,9 @@ const (
 	// VerbReviewInfo reads one review that requests changes. Only an operator with agent
 	// tasks on answers it.
 	VerbReviewInfo = "reviewinfo"
+	// VerbMergeCheck tests whether git can merge the target head into the head of a pull
+	// request. Only an operator with agent tasks on answers it.
+	VerbMergeCheck = "mergecheck"
 	// VerbPullUpdate merges the target branch into the branch of a pull request of an
 	// agent task. Only an install with agent tasks answers it.
 	VerbPullUpdate = "pullupdate"
@@ -267,6 +270,22 @@ type ReviewInfoReply struct {
 	URL       string          `json:"url,omitempty"`
 	Comments  []ReviewComment `json:"comments,omitempty"`
 	Truncated bool            `json:"truncated,omitempty"`
+}
+
+// MergeCheckRequest asks whether git can merge Target into Head. Nothing is pushed.
+type MergeCheckRequest struct {
+	Tenant    string    `json:"tenant"`
+	TenantUID string    `json:"tenant_uid"`
+	Repo      string    `json:"repo"`
+	Head      string    `json:"head"`
+	Target    string    `json:"target"`
+	Deadline  time.Time `json:"deadline"`
+}
+
+// MergeCheckReply holds MergeClean, MergeUpToDate, or MergeConflict.
+type MergeCheckReply struct {
+	Status
+	Result string `json:"result,omitempty"`
 }
 
 // ReviewReply reports the review that the forge stored.

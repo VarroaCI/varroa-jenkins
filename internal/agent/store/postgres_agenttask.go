@@ -466,6 +466,40 @@ func (p *Postgres) PullRequestRowOfBranch(ctx context.Context, principal, branch
 	return scanPullRequestRow(p.pool.QueryRow(ctx, branchRowSQL, principal, branch))
 }
 
+// pullRequestsOfBaseMax bounds the conflict checks of one push for one task.
+const pullRequestsOfBaseMax = 20
+
+// PullRequestsOfBase reads the newest record of each pull request with the target branch.
+func (p *Postgres) PullRequestsOfBase(ctx context.Context, principal, taskUID, tenantUID, base string) ([]agent.PullRequest, error) {
+	rows, err := p.pool.Query(ctx, `
+		SELECT record FROM (
+			SELECT DISTINCT ON (pull_request) pull_request AS number, context->'pull_request' AS record
+			FROM varroa.agent_sessions
+			WHERE principal = $1 AND pull_request IS NOT NULL AND state <> 'skipped'
+			  AND context->'pull_request' IS NOT NULL
+			  AND context->'task'->>'uid' = $2 AND context->>'tenantUID' = $3
+			ORDER BY pull_request, started_at DESC, id DESC
+		) r
+		WHERE record->>'base' = $4
+		ORDER BY number DESC
+		LIMIT $5`, principal, taskUID, tenantUID, base, pullRequestsOfBaseMax)
+	if err != nil {
+		return nil, fmt.Errorf("list the pull requests of a branch: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (agent.PullRequest, error) {
+		var raw []byte
+		var rec agent.PullRequest
+		if err := row.Scan(&raw); err != nil {
+			return rec, err
+		}
+		return rec, json.Unmarshal(raw, &rec)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list the pull requests of a branch: %w", err)
+	}
+	return out, nil
+}
+
 // WaitsForPerson reports whether the round limit stopped an automatic follow-up after row.
 func (p *Postgres) WaitsForPerson(ctx context.Context, principal string, number int, row PullRequestRow) (bool, error) {
 	var waits bool

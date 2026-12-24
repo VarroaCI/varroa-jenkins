@@ -208,8 +208,8 @@ func (s *Server) startForgeTasks(ctx context.Context, tm *v1alpha1.Tenant, forge
 		return
 	}
 	in := s.deps.AgentTaskSource.Snapshot()
-	// The forge can end its request early. The one limit covers each start, so
-	// the door still answers inside the wait of the forge.
+	// The forge can end its request early. The one limit covers each start and each
+	// check, so the door still answers inside the wait of the forge.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentTaskStartTimeout)
 	defer cancel()
 	e.Delivery = delivery
@@ -218,6 +218,9 @@ func (s *Server) startForgeTasks(ctx context.Context, tm *v1alpha1.Tenant, forge
 		return
 	}
 	s.startMatches(ctx, tm, e, in, matchForgeTasks(in, tm.Name, e))
+	if e.Event == startreq.EventPush {
+		s.checkConflicts(ctx, in, tm, e)
+	}
 }
 
 const (
@@ -253,6 +256,31 @@ func (s *Server) startReviewed(ctx context.Context, in taskaccept.Input, tm *v1a
 			TriggerKey: followup.Key(t.UID, e.Number, e.HeadSHA, agent.CauseChangesRequested, e.Delivery),
 		}); serr != nil {
 			s.deps.Logger.Error("forge review: the run is not requested", "task", t.Namespace+"/"+t.Name, "status", serr.Status)
+		}
+	}
+}
+
+// checkConflicts publishes one conflict check for each recorded pull request that has the
+// pushed branch as its target.
+func (s *Server) checkConflicts(ctx context.Context, in taskaccept.Input, tm *v1alpha1.Tenant, e ForgeEvent) {
+	base, ok := strings.CutPrefix(e.HeadRef, branchRefPrefix)
+	if !ok || s.deps.AgentTaskConflict == nil || s.deps.Assistant == nil {
+		return
+	}
+	for _, t := range followUpTasks(in, tm, e.Repository, agent.CauseConflict) {
+		log := s.deps.Logger.With("task", t.Namespace+"/"+t.Name)
+		records, err := s.deps.Assistant.Store.PullRequestsOfBase(ctx, taskaccept.Principal(t), string(t.UID), string(tm.UID), base)
+		if err != nil {
+			log.Error("forge push: read the pull requests of the task", "error", err)
+			continue
+		}
+		for _, rec := range records {
+			if err := s.deps.AgentTaskConflict(ctx, startreq.ConflictCheck{
+				Namespace: t.Namespace, Name: t.Name, Tenant: tm.Name, TenantUID: tm.UID, TaskUID: t.UID,
+				PullRequest: rec.Number, Target: e.HeadSHA,
+			}); err != nil {
+				log.Error("forge push: request the conflict check", "pullRequest", rec.Number, "error", err)
+			}
 		}
 	}
 }

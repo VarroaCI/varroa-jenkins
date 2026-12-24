@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -357,6 +359,32 @@ func (m *Memory) UpdateConflict(_ context.Context, id uuid.UUID, at time.Time) (
 	s.Context[agent.CtxCause] = agent.CauseConflict
 	s.Context[agent.CtxReport] = setPath(report, []string{agent.ReportPushing}, false)
 	return TaskConflict, nil
+}
+
+// PullRequestsOfBase reads the newest record of each pull request with the target branch.
+func (m *Memory) PullRequestsOfBase(ctx context.Context, principal, taskUID, tenantUID, base string) ([]agent.PullRequest, error) {
+	m.mu.Lock()
+	numbers := map[int]bool{}
+	for _, s := range m.sessions {
+		if s.Principal == principal && s.PullRequest != nil {
+			numbers[*s.PullRequest] = true
+		}
+	}
+	m.mu.Unlock()
+	var out []agent.PullRequest
+	for _, number := range slices.Backward(slices.Sorted(maps.Keys(numbers))) {
+		row, err := m.PullRequestRow(ctx, principal, number)
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if row.TaskUID == taskUID && row.TenantUID == tenantUID && row.Record.Base == base && len(out) < pullRequestsOfBaseMax {
+			out = append(out, row.Record)
+		}
+	}
+	return out, nil
 }
 
 // WaitsForPerson reports whether the round limit stopped an automatic follow-up after row.

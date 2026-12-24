@@ -1944,6 +1944,7 @@ func (e ComponentsSchemasAgentTaskSpecLimitsConcurrencyPolicy) Valid() bool {
 const (
 	ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCausesBuildFailed      ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCauses = "build_failed"
 	ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCausesChangesRequested ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCauses = "changes_requested"
+	ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCausesConflict         ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCauses = "conflict"
 )
 
 // Valid indicates whether the value is a known member of the ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCauses enum.
@@ -1952,6 +1953,8 @@ func (e ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCauses) Valid()
 	case ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCausesBuildFailed:
 		return true
 	case ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCausesChangesRequested:
+		return true
+	case ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCausesConflict:
 		return true
 	default:
 		return false
@@ -2070,6 +2073,7 @@ func (e ComponentsSchemasAgentTaskSpecInputLimitsConcurrencyPolicy) Valid() bool
 const (
 	ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCausesBuildFailed      ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCauses = "build_failed"
 	ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCausesChangesRequested ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCauses = "changes_requested"
+	ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCausesConflict         ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCauses = "conflict"
 )
 
 // Valid indicates whether the value is a known member of the ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCauses enum.
@@ -2078,6 +2082,8 @@ func (e ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCauses) Va
 	case ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCausesBuildFailed:
 		return true
 	case ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCausesChangesRequested:
+		return true
+	case ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCausesConflict:
 		return true
 	default:
 		return false

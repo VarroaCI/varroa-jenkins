@@ -244,8 +244,10 @@ stringData:
               "$JS.API.STREAM.UPDATE.varroa_webhooks"
               "$JS.API.STREAM.INFO.varroa_webhooks"
 {{- if .Values.agentTasks.enabled }}
-              // Agent tasks: publish start requests and ensure their stream.
+              // Agent tasks: publish start requests and conflict checks, and
+              // ensure their stream.
               "agenttasks.start.>"
+              "agenttasks.conflict.>"
               "$JS.API.STREAM.CREATE.varroa_agent_tasks"
               "$JS.API.STREAM.UPDATE.varroa_agent_tasks"
               "$JS.API.STREAM.INFO.varroa_agent_tasks"
@@ -384,6 +386,8 @@ stringData:
               "operator.*.forge.pullupdate"
               // The text of a review that starts a follow-up.
               "operator.*.forge.reviewinfo"
+              // The merge check of a conflict check. It pushes nothing.
+              "operator.*.forge.mergecheck"
 {{- end }}
               // The bus health probe: the JetStream account status.
               "$JS.API.INFO"

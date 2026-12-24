@@ -88,15 +88,21 @@ func (h Handler) Handle(ctx context.Context, msg Message, data []byte) {
 	_ = msg.Ack()
 }
 
-// Run pulls the start requests until ctx ends. The BFF owns the stream, so Run
-// tries again while the stream is absent.
+// Run pulls the start requests until ctx ends.
 func Run(ctx context.Context, conn *bus.Conn, h Handler) {
+	pull(ctx, conn, ConsumerConfig(), h.Handle, h.Logger)
+}
+
+// pull gives the messages of one durable consumer to handle until ctx ends. The BFF owns
+// the stream, so pull tries again while the stream is absent.
+func pull(ctx context.Context, conn *bus.Conn, cfg *nats.ConsumerConfig, handle func(context.Context, Message, []byte), logger *slog.Logger) {
+	logger = logger.With("consumer", cfg.Durable)
 	var sub *nats.Subscription
 	for ctx.Err() == nil {
 		if sub == nil {
-			s, err := bind(conn)
+			s, err := bind(conn, cfg)
 			if err != nil {
-				h.Logger.Warn("agent task start consumer: waiting for the stream", "error", err.Error())
+				logger.Warn("agent task consumer: waiting for the stream", "error", err.Error())
 				select {
 				case <-ctx.Done():
 				case <-time.After(ensureDelay):
@@ -110,7 +116,7 @@ func Run(ctx context.Context, conn *bus.Conn, h Handler) {
 			if errors.Is(err, nats.ErrTimeout) {
 				continue
 			}
-			h.Logger.Warn("agent task start consumer: fetch", "error", err.Error())
+			logger.Warn("agent task consumer: fetch", "error", err.Error())
 			_ = sub.Unsubscribe()
 			sub = nil
 			// A lost connection can fail each fetch at once.
@@ -121,19 +127,19 @@ func Run(ctx context.Context, conn *bus.Conn, h Handler) {
 			continue
 		}
 		for _, m := range msgs {
-			h.Handle(ctx, natsMsg{m}, m.Data)
+			handle(ctx, natsMsg{m}, m.Data)
 		}
 	}
 }
 
-func bind(conn *bus.Conn) (*nats.Subscription, error) {
+func bind(conn *bus.Conn, cfg *nats.ConsumerConfig) (*nats.Subscription, error) {
 	if _, err := conn.StreamInfo(startreq.StreamName); err != nil {
 		return nil, err
 	}
-	if err := conn.EnsureConsumer(startreq.StreamName, ConsumerName, ConsumerConfig()); err != nil {
+	if err := conn.EnsureConsumer(startreq.StreamName, cfg.Durable, cfg); err != nil {
 		return nil, err
 	}
-	return conn.PullSubscribe(startreq.SubjectWildcard, startreq.StreamName, ConsumerName)
+	return conn.PullSubscribe(cfg.FilterSubject, startreq.StreamName, cfg.Durable)
 }
 
 type natsMsg struct{ m *nats.Msg }

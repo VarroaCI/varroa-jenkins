@@ -63,7 +63,7 @@ OFF_SET=$(helm template "$ROOT" $RUNNER $SET 2>/dev/null | mask) || { echo "FAIL
 ON=$(helm template "$ROOT" $RUNNER $SET --set agentTasks.enabled=true 2>/dev/null | mask) || { echo "FAIL: helm template (feature on) failed"; exit 1; }
 
 for text in agenttask AGENT_TASKS agent_tasks agent_bundles 'agent tasks:' taskwork tasks-token operator-tasks \
-  sandbox 'forge\.\(permission\|pullinfo\|bundlecheck\|pullrequest\|pullupdate\|reviewinfo\)' projectcalico atenet ate-api-server ate-idp-server podcert \
+  sandbox 'forge\.\(permission\|pullinfo\|bundlecheck\|pullrequest\|pullupdate\|reviewinfo\|mergecheck\)' agenttasks.conflict projectcalico atenet ate-api-server ate-idp-server podcert \
   clustertrustbundle private.example.test 1400Mi '203\.0\.113\.0/24'; do
   rc=0; grep -qi -- "$text" <<< "$ON" || rc=1
   check "$text is in the render with the feature on" "$rc"

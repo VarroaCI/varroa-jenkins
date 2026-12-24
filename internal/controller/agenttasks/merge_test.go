@@ -520,3 +520,32 @@ func TestBundleCheckFollowUp(t *testing.T) {
 		})
 	}
 }
+
+func TestMergeCheck(t *testing.T) {
+	nothing := func(*bundleRig) {}
+	for want, r := range map[string]*followRig{
+		forgeapi.MergeConflict: newFollowRig(t, file("a.txt", "b\n"), file("a.txt", "c\n")),
+		forgeapi.MergeClean:    newFollowRig(t, file("b.txt", "b\n"), file("c.txt", "c\n")),
+		forgeapi.MergeUpToDate: newFollowRig(t, file("a.txt", "b\n"), nothing),
+	} {
+		got, err := r.mergeCheck(context.Background())
+		if err != nil || got != want || r.at() != r.start {
+			t.Errorf("check = %s, %v; want %s and no push", got, err, want)
+		}
+	}
+	// A check that waits for the one merge slot holds no bundle slot.
+	r := newFollowRig(t, file("b.txt", "b\n"), file("c.txt", "c\n"))
+	r.b.mergeSlot <- struct{}{}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := r.mergeCheck(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a second check = %v, want the end of its time", err)
+	}
+	if result, _, err := r.update(r.to()); err != nil || result != forgeapi.MergePushed {
+		t.Errorf("an update beside a check = %s, %v", result, err)
+	}
+}
+
+func (r *followRig) mergeCheck(ctx context.Context) (string, error) {
+	return r.b.MergeCheck(ctx, MergeSource{Repo: r.store(nil).Repo, Auth: Auth{Token: gitTestToken}, Start: r.start, Target: r.target})
+}

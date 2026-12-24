@@ -148,6 +148,44 @@ type UpdateSource struct {
 	To        PushTarget
 }
 
+// MergeSource names the two heads of a merge check.
+type MergeSource struct {
+	Repo          forgeurl.RepoURL
+	Auth          Auth
+	Start, Target string
+}
+
+// MergeCheck answers the result of the merge of the two heads and pushes nothing. The
+// checks of one replica use at most one bundle slot, so a push does not wait for them.
+func (b *Bundles) MergeCheck(ctx context.Context, src MergeSource) (string, error) {
+	select {
+	case b.mergeSlot <- struct{}{}:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	defer func() { <-b.mergeSlot }()
+	r, release, err := b.open(ctx, src.Repo, src.Auth)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	m, err := b.mergeHeads(ctx, r, src.Start, src.Target)
+	return m.result, err
+}
+
+func (b *Bundles) mergeHeads(ctx context.Context, r *checkout, start, target string) (merged, error) {
+	if err := b.reach(ctx, r); err != nil {
+		return merged{}, err
+	}
+	if err := r.makeRepo(ctx, repoDir); err != nil {
+		return merged{}, err
+	}
+	if err := r.fetchCommits(ctx, start, target); err != nil {
+		return merged{}, err
+	}
+	return r.merge(ctx, start, target)
+}
+
 // Update merges the target head into the start head and pushes the merge commit. The
 // result is forgeapi.MergePushed with the pushed head, or another result and no push.
 func (b *Bundles) Update(ctx context.Context, src UpdateSource) (result, head string, err error) {
@@ -156,16 +194,7 @@ func (b *Bundles) Update(ctx context.Context, src UpdateSource) (result, head st
 		return "", "", err
 	}
 	defer release()
-	if err := b.reach(ctx, r); err != nil {
-		return "", "", err
-	}
-	if err := r.makeRepo(ctx, repoDir); err != nil {
-		return "", "", err
-	}
-	if err := r.fetchCommits(ctx, src.Start, src.Target); err != nil {
-		return "", "", err
-	}
-	m, err := r.merge(ctx, src.Start, src.Target)
+	m, err := b.mergeHeads(ctx, r, src.Start, src.Target)
 	if err != nil || m.result != forgeapi.MergeClean {
 		return m.result, "", err
 	}

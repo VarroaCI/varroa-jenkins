@@ -396,6 +396,14 @@ func (t *timeoutStore) UpdateConflict(ctx context.Context, id uuid.UUID, at time
 	return v0, classify(ctx, err)
 }
 
+// PullRequestsOfBase bounds the inner call with the per-call deadline.
+func (t *timeoutStore) PullRequestsOfBase(ctx context.Context, principal, taskUID, tenantUID, base string) ([]agent.PullRequest, error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)
+	defer cancel()
+	v0, err := t.inner.PullRequestsOfBase(ctx, principal, taskUID, tenantUID, base)
+	return v0, classify(ctx, err)
+}
+
 // WaitsForPerson bounds the inner call with the per-call deadline.
 func (t *timeoutStore) WaitsForPerson(ctx context.Context, principal string, number int, row PullRequestRow) (bool, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)

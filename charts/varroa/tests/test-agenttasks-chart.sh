@@ -166,7 +166,8 @@ $O.varroa_agent_bundles.>
 $JS.API.STREAM.CREATE.varroa_agent_tasks
 $JS.API.STREAM.INFO.varroa_agent_tasks
 $JS.API.STREAM.UPDATE.varroa_agent_tasks
-agenttasks.start.>'
+agenttasks.start.>
+agenttasks.conflict.>'
 # shellcheck disable=SC2016 # the subjects hold a literal dollar sign
 RUNNER_GRANTS='$JS.ACK.varroa_agent_tasks.>
 $JS.API.CONSUMER.CREATE.varroa_agent_tasks.>
@@ -186,14 +187,14 @@ equals "operator only reads the bundle bucket" "$(grants operator "${ENABLED[@]}
 for user in gateway recorder; do
   equals "$user holds no task or bundle grant" "$(grants "$user" "${ENABLED[@]}")" ""
 done
-for verb in bundlecheck pullrequest pullupdate reviewinfo; do
+for verb in bundlecheck pullrequest pullupdate reviewinfo mergecheck; do
   equals "agent runner publishes forge.$verb" "$(helm template "$ROOT" "${COMMON[@]}" "${ENABLED[@]}" -s templates/nats-auth-config.yaml |
     awk -F'"' -v want="operator.*.forge.$verb" '/^ *user: "/ { user=$2 } $2 == want { print user }' | grep -c agentrunner)" 1
 done
 equals "bff owns the start stream and the bundle bucket" "$(grants bff "${ENABLED[@]}" | LC_ALL=C sort)" "$(LC_ALL=C sort <<< "$BFF_GRANTS")"
 equals "agent runner reads the start stream" "$(grants agentrunner "${ENABLED[@]}" | LC_ALL=C sort)" "$(LC_ALL=C sort <<< "$RUNNER_GRANTS")"
 out=$(helm template "$ROOT" "${COMMON[@]}" "${RUNNER[@]}" -s templates/nats-auth-config.yaml)
-rc=0; grep -q 'agenttasks.start\|varroa_agent_tasks\|varroa_agent_bundles\|forge.bundlecheck' <<< "$out" && rc=1 || true
+rc=0; grep -q 'agenttasks.start\|agenttasks.conflict\|varroa_agent_tasks\|varroa_agent_bundles\|forge.bundlecheck\|forge.mergecheck' <<< "$out" && rc=1 || true
 check "no start stream, bucket, or bundle check grant with the feature off" "$rc"
 equals "agent runner publishes no pull request with the feature off" \
   "$(awk -F'"' '/^ *user: "/ { user=$2 } user == "agentrunner" && $2 == "operator.*.forge.pullrequest"' <<< "$out")" ""
@@ -201,6 +202,8 @@ equals "agent runner publishes no pull update with the feature off" \
   "$(awk -F'"' '/^ *user: "/ { user=$2 } user == "agentrunner" && $2 == "operator.*.forge.pullupdate"' <<< "$out")" ""
 equals "agent runner publishes no review read with the feature off" \
   "$(awk -F'"' '/^ *user: "/ { user=$2 } user == "agentrunner" && $2 == "operator.*.forge.reviewinfo"' <<< "$out")" ""
+equals "agent runner publishes no merge check with the feature off" \
+  "$(awk -F'"' '/^ *user: "/ { user=$2 } user == "agentrunner" && $2 == "operator.*.forge.mergecheck"' <<< "$out")" ""
 
 echo ""
 echo "=== bundles ==="

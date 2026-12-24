@@ -52,7 +52,7 @@ The object name is a DNS label of at most 40 characters.
 | `spec.triggers` | At most 8. The type is `manual`, `cron`, `webhook`, `forge`, or `platform`. |
 | `spec.workspace` | Optional. `repository` is an `https://` URL. The [Reach](#reach) rules for an IP address, one label, and a public suffix also apply to its host. `ref` is a branch, a tag, or a commit. The default is the default branch. |
 | `spec.reach` | At most 32 hosts that the run may connect to. See [Reach](#reach). |
-| `spec.outputs` | `notes`, `issues`, `webhook`, `review`, and `pullRequest`. Each is off by default. See [Outputs](#outputs). A pull request needs `workspace`. The block `pullRequest.followUps` lets a failed build or a review that requests changes start a round. See [automatic follow-ups](agent-task-pull-requests.md#automatic-follow-ups). |
+| `spec.outputs` | `notes`, `issues`, `webhook`, `review`, and `pullRequest`. Each is off by default. See [Outputs](#outputs). A pull request needs `workspace`. The block `pullRequest.followUps` lets a failed build, a review that requests changes, or a conflict with the target branch start a round. See [automatic follow-ups](agent-task-pull-requests.md#automatic-follow-ups). |
 | `spec.limits.timeout` | Default 30 minutes. The maximum is `agentTasks.maxTimeout`, 4 hours by default. |
 | `spec.limits.cpu`, `spec.limits.memory` | Default 1 CPU and 1 GiB. The maximum is `agentTasks.limits`, 2 CPU and 4 GiB by default. |
 | `spec.limits.concurrency` | From 1 to 3. Default 1. |

@@ -1,6 +1,7 @@
 package bus
 
 import (
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -50,6 +51,7 @@ func startAgentRunnerACLServer(t *testing.T) *server.Server {
 						"operator.*.forge.pullrequest",
 						"operator.*.forge.pullupdate",
 						"operator.*.forge.reviewinfo",
+						"operator.*.forge.mergecheck",
 						"$JS.API.INFO",
 						"$JS.API.STREAM.INFO.varroa_activity",
 						"$JS.API.CONSUMER.CREATE.varroa_activity.>",
@@ -84,6 +86,7 @@ func startAgentRunnerACLServer(t *testing.T) *server.Server {
 					[]string{
 						"$JS.API.INFO",
 						"agenttasks.start.>",
+						"agenttasks.conflict.>",
 						"$JS.API.STREAM.CREATE.varroa_agent_tasks",
 						"$JS.API.STREAM.UPDATE.varroa_agent_tasks",
 						"$JS.API.STREAM.INFO.varroa_agent_tasks",
@@ -238,7 +241,7 @@ func TestACL_AgentRunner(t *testing.T) {
 func TestACL_AgentTaskStarts(t *testing.T) {
 	url := startAgentRunnerACLServer(t).ClientURL()
 	const stream, consumer, subject = "varroa_agent_tasks", "agent-task-starts", "agenttasks.start.tenant-a.review"
-	config := &nats.StreamConfig{Name: stream, Subjects: []string{"agenttasks.start.>"}, Retention: nats.WorkQueuePolicy}
+	config := &nats.StreamConfig{Name: stream, Subjects: []string{"agenttasks.start.>", "agenttasks.conflict.>"}, Retention: nats.WorkQueuePolicy}
 
 	nc, err := nats.Connect(url, nats.UserInfo("agentrunner", "ar_pass"), nats.CustomInboxPrefix("_INBOX_agentrunner"))
 	if err != nil {
@@ -289,6 +292,48 @@ func TestACL_AgentTaskStarts(t *testing.T) {
 		if err := msgs[0].AckSync(); err != nil {
 			t.Fatalf("Ack: %v", err)
 		}
+	}
+
+	// The conflict checks: the BFF publishes them, and the agent runner reads them
+	// through its own consumer. The agent runner publishes none.
+	const conflictSubject = "agenttasks.conflict.tenant-a.review"
+	if _, err := bff.PublishJetStream(conflictSubject, []byte("{}")); err != nil {
+		t.Fatalf("bff publishes a conflict check: %v", err)
+	}
+	if err := ar.EnsureConsumer(stream, "agent-task-conflicts", &nats.ConsumerConfig{
+		Durable: "agent-task-conflicts", FilterSubject: "agenttasks.conflict.>", AckPolicy: nats.AckExplicitPolicy, AckWait: 150 * time.Second, MaxDeliver: -1,
+	}); err != nil {
+		t.Fatalf("EnsureConsumer agent-task-conflicts: %v", err)
+	}
+	conflicts, err := ar.PullSubscribe("agenttasks.conflict.>", stream, "agent-task-conflicts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs, err := conflicts.Fetch(1, nats.MaxWait(5*time.Second))
+	if err != nil || len(msgs) != 1 || msgs[0].Subject != conflictSubject {
+		t.Fatalf("Fetch conflict = %d, %v; want one check on %s", len(msgs), err, conflictSubject)
+	}
+	if err := msgs[0].AckSync(); err != nil {
+		t.Fatalf("Ack conflict: %v", err)
+	}
+	denied := make(chan error, 4)
+	ar2, err := nats.Connect(url, nats.UserInfo("agentrunner", "ar_pass"), nats.CustomInboxPrefix("_INBOX_agentrunner"),
+		nats.ErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, err error) { denied <- err }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(ar2.Close)
+	if err := ar2.Publish(conflictSubject, []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	ar2.Flush()
+	select {
+	case err := <-denied:
+		if !strings.Contains(err.Error(), "Permissions Violation") {
+			t.Errorf("agentrunner publishes a conflict check: %v, want a permissions violation", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("agentrunner published a conflict check without a denial")
 	}
 }
 
@@ -344,7 +389,9 @@ func TestACL_AgentTaskForge(t *testing.T) {
 		{"agentrunner", "ar_pass", "pullrequest", false},
 		{"agentrunner", "ar_pass", "pullupdate", false},
 		{"agentrunner", "ar_pass", "reviewinfo", false},
+		{"agentrunner", "ar_pass", "mergecheck", false},
 		{"agentrunner", "ar_pass", "review", true},
+		{"gateway", "gw_pass", "mergecheck", true},
 		{"gateway", "gw_pass", "reviewinfo", true},
 		{"gateway", "gw_pass", "bundlecheck", true},
 		{"gateway", "gw_pass", "pullrequest", true},
