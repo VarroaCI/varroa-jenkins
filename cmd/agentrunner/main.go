@@ -61,7 +61,7 @@ import (
 // minSchemaVersion is the first record-store schema that holds every table and
 // column the runner reads. It is not below store.MinSchemaVersion of the
 // session store.
-const minSchemaVersion = 53
+const minSchemaVersion = 54
 
 // telemetryFlushTimeout bounds the last log export, so a collector that does not
 // answer does not hold the end of the process.

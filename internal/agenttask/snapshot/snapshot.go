@@ -5,6 +5,7 @@ package snapshot
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -83,6 +84,8 @@ type Snapshot struct {
 	Grants []string      `json:"grants"`
 	Fork   bool          `json:"fork,omitempty"`
 	Forge  *ForgeContext `json:"forge,omitempty"`
+	// PullRequest is the record of the pull request that the run opened.
+	PullRequest *agent.PullRequest `json:"pull_request,omitempty"`
 }
 
 // Limits returns the effective limits of a task. The run route and the start
@@ -196,6 +199,27 @@ func Read(s agent.Session) (Snapshot, error) {
 		return Snapshot{}, fmt.Errorf("read the snapshot of %s: %w", s.ID, err)
 	}
 	return out, nil
+}
+
+// Known reports whether this version knows each part of a run. A run with an
+// unknown part answers an UnknownPartError, and only a newer version can act on it.
+// The rule reads nothing below agent.CtxReport, because the platform adds marks
+// there during a run.
+func Known(s agent.Session) error {
+	values := maps.Clone(s.Context)
+	delete(values, agent.CtxReport)
+	raw, err := json.Marshal(values)
+	if err != nil {
+		return fmt.Errorf("read the snapshot of %s: %w", s.ID, err)
+	}
+	var snap Snapshot
+	if err := startreq.DecodeStrict(raw, &snap); err != nil {
+		return err
+	}
+	if !startreq.KnownTrigger(snap.Trigger.Type) {
+		return &startreq.UnknownPartError{Part: "trigger.type"}
+	}
+	return nil
 }
 
 // SameTenant reports whether a run belongs to the present Tenant object. The

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
 	"slices"
 	"strconv"
@@ -80,6 +81,8 @@ type AgentTaskRunView struct {
 	Usage any `json:"usage,omitempty"`
 	// PullRequestURL is the address of the draft pull request that the run opened.
 	PullRequestURL string `json:"pullRequestUrl,omitempty"`
+	// PullRequestNumber is the number of the pull request that the run opened.
+	PullRequestNumber int `json:"pullRequestNumber,omitempty"`
 }
 
 // AgentTaskRunPage is one page of runs. NextCursor is empty on the last page.
@@ -118,7 +121,7 @@ func (s *Server) GetAgentTask(ctx context.Context, claims *auth.Claims, tenant, 
 
 // ListAgentTaskRuns returns one page of the runs of a task, newest first. A zero
 // limit takes the default of the store.
-func (s *Server) ListAgentTaskRuns(ctx context.Context, claims *auth.Claims, tenant, name, namespace, cursor string, limit int) (AgentTaskRunPage, *ServiceError) {
+func (s *Server) ListAgentTaskRuns(ctx context.Context, claims *auth.Claims, tenant, name, namespace, cursor string, limit int, pullRequest *int) (AgentTaskRunPage, *ServiceError) {
 	out := AgentTaskRunPage{Items: []AgentTaskRunView{}}
 	in, serr := s.readableAgentTasks(ctx, claims, tenant)
 	if serr != nil {
@@ -130,7 +133,7 @@ func (s *Server) ListAgentTaskRuns(ctx context.Context, claims *auth.Claims, ten
 	}
 	st := s.deps.Assistant.Store
 	page, err := st.ListSessions(ctx, store.SessionQuery{
-		Kind: agent.KindAgentTask, Principal: taskaccept.Principal(t), Cursor: cursor, Limit: limit,
+		Kind: agent.KindAgentTask, Principal: taskaccept.Principal(t), Cursor: cursor, Limit: limit, PullRequest: pullRequest,
 		// The run fence keeps the runs of an earlier Tenant object of the name out of the list.
 		Since: s.runReadFence(claims, tenant),
 	})
@@ -176,11 +179,15 @@ func agentTaskRunView(sess agent.Session, code agent.ErrorCode) (AgentTaskRunVie
 	if sess.State == agent.StateRunning && report.WaitsForWorker() {
 		wait = agent.WaitNoWorker
 	}
+	number := 0
+	if sess.PullRequest != nil {
+		number = *sess.PullRequest
+	}
 	return AgentTaskRunView{
 		ID: sess.ID.String(), RequestID: textOrNil(startreq.ManualID(snap.Trigger.Key)), Trigger: sess.Trigger, State: string(sess.State),
 		SkipReason: textOrNil(sess.SkipReason), WaitReason: textOrNil(wait), ErrorCode: textOrNil(code), ExitCode: sess.ExitCode,
 		StartedAt: sess.StartedAt, ReportedAt: sess.ReportedAt, EndedAt: sess.EndedAt,
-		Usage: report.Usage, PullRequestURL: report.PullRequestURL,
+		Usage: report.Usage, PullRequestURL: report.PullRequestURL, PullRequestNumber: number,
 	}, snap, nil
 }
 
@@ -300,8 +307,18 @@ func (s *Server) handleListAgentTaskRuns(w http.ResponseWriter, r *http.Request)
 		}
 		limit = n
 	}
+	var pullRequest *int
+	if q.Has("pullRequest") {
+		raw := q.Get("pullRequest")
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > math.MaxInt32 {
+			s.writeJSONError(w, http.StatusBadRequest, "pullRequest must be a number of 1 or more")
+			return
+		}
+		pullRequest = &n
+	}
 	page, serr := s.ListAgentTaskRuns(r.Context(), auth.ClaimsFromContext(r.Context()), r.PathValue("tenant"), r.PathValue("task"),
-		q.Get("namespace"), q.Get("cursor"), limit)
+		q.Get("namespace"), q.Get("cursor"), limit, pullRequest)
 	if serr != nil {
 		s.writeServiceError(w, serr)
 		return

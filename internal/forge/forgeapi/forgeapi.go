@@ -369,6 +369,10 @@ type PullRequestReply struct {
 	Status
 	URL    string `json:"url,omitempty"`
 	Number int    `json:"number,omitempty"`
+	// Base is the target branch and Head is the pushed commit. Only the reply to a
+	// bundle holds them.
+	Base string `json:"base,omitempty"`
+	Head string `json:"head,omitempty"`
 }
 
 // CommitStatusRequest asks the operator to end the pending commit statuses

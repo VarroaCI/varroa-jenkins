@@ -212,7 +212,7 @@ func registerAgentTaskRunTools(mcpServer *server.MCPServer, deps *api.Dependenci
 		if set && (limit < 1 || limit > 200) {
 			return mcp.NewToolResultError("limit must be between 1 and 200"), nil
 		}
-		page, serr := api.NewServer(deps).ListAgentTaskRuns(ctx, claims, tenant, task, strArg(args, "namespace"), strArg(args, "cursor"), limit)
+		page, serr := api.NewServer(deps).ListAgentTaskRuns(ctx, claims, tenant, task, strArg(args, "namespace"), strArg(args, "cursor"), limit, nil)
 		if serr != nil {
 			return mcp.NewToolResultError(serr.Error()), nil
 		}

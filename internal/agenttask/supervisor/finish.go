@@ -184,7 +184,7 @@ func (s *Supervisor) push(ctx context.Context, sess agent.Session, snap snapshot
 		err = replyError(reply.Code, reply.Error)
 	}
 	if err == nil {
-		if err := s.Store.SetTaskContext(ctx, sess.ID, []string{agent.CtxReport, agent.ReportPullRequestURL}, reply.URL); err != nil {
+		if err := s.Store.SetPullRequest(ctx, sess.ID, approval.Opened(sess.ID, args, reply)); err != nil {
 			return false, fmt.Errorf("record the pull request: %w", err)
 		}
 		s.end(ctx, sess, agent.StateCompleted, "", "")

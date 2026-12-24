@@ -336,3 +336,21 @@ func (m *Memory) CancelTaskRun(_ context.Context, id uuid.UUID, at time.Time) (T
 	m.cancelTaskLocked(s, at.UTC())
 	return TaskCancelled, nil
 }
+
+// SetPullRequest writes the record of the pull request of a run in any state.
+func (m *Memory) SetPullRequest(_ context.Context, id uuid.UUID, rec agent.PullRequest) error {
+	v, err := jsonValue(rec)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, err := m.taskLocked(id)
+	if err != nil {
+		return err
+	}
+	s.PullRequest = &rec.Number
+	s.Context[agent.CtxPullRequest] = v
+	s.Context[agent.CtxReport] = setPath(s.Context[agent.CtxReport], []string{agent.ReportPullRequestURL}, rec.URL)
+	return nil
+}

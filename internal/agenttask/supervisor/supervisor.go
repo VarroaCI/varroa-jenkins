@@ -62,6 +62,7 @@ type Store interface {
 	MarkOnce(ctx context.Context, id uuid.UUID, key string, events ...agent.EventInput) (first bool, err error)
 	MarkTaskStarted(ctx context.Context, id uuid.UUID, owner, baseCommit string) (marked, ended bool, err error)
 	SetTaskContext(ctx context.Context, id uuid.UUID, path []string, value any) error
+	SetPullRequest(ctx context.Context, id uuid.UUID, rec agent.PullRequest) error
 	Events(ctx context.Context, id uuid.UUID, after, limit int) ([]agent.Event, error)
 	BeginPush(ctx context.Context, id uuid.UUID) (bool, error)
 	CreateTaskApproval(ctx context.Context, id uuid.UUID, a agent.Approval, requested agent.EventInput) (store.TaskOutcome, error)
@@ -109,7 +110,9 @@ type Supervisor struct {
 	mu sync.Mutex
 	// busy holds the runs with a start or a finish in flight in this replica.
 	busy map[uuid.UUID]bool
-	wg   sync.WaitGroup
+	// unknown holds the runs of a newer version that this replica logged.
+	unknown map[uuid.UUID]bool
+	wg      sync.WaitGroup
 }
 
 // Run visits the runs every 10 seconds until ctx ends.
@@ -163,13 +166,55 @@ func (s *Supervisor) Tick(ctx context.Context) {
 		g.Go(func() error {
 			if row.State != agent.StateRunning {
 				s.stop(ctx, row)
-			} else if world != nil {
+			} else if world != nil && !s.leaveUnknown(ctx, row) {
 				s.visit(ctx, row.ID, world)
 			}
 			return nil
 		})
 	}
 	_ = g.Wait()
+}
+
+// leaveUnknown handles a running run that a newer version wrote. It answers false
+// for each run that this version knows. The run gets no lease before its deadline,
+// so a newer replica can take it. After the deadline no work is left, and the run
+// ends as each other run does.
+func (s *Supervisor) leaveUnknown(ctx context.Context, sess agent.Session) bool {
+	unknown := snapshot.Known(sess)
+	if unknown == nil {
+		return false
+	}
+	snap, err := snapshot.Read(sess)
+	if err != nil {
+		return false
+	}
+	if s.firstUnknown(sess.ID) {
+		s.warn(ctx, "leave the run to a newer version", sess.ID, unknown)
+	}
+	if !s.Now().After(snap.Deadline) {
+		return true
+	}
+	held, err := s.lease(ctx, sess.ID)
+	if err != nil {
+		s.warn(ctx, "take the lease of the run", sess.ID, err)
+	}
+	if held {
+		s.end(ctx, sess, agent.StateFailed, agent.CodeDeadline, deadlineText)
+	}
+	return true
+}
+
+func (s *Supervisor) firstUnknown(id uuid.UUID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.unknown[id] {
+		return false
+	}
+	if s.unknown == nil {
+		s.unknown = map[uuid.UUID]bool{}
+	}
+	s.unknown[id] = true
+	return true
 }
 
 // view is what one tick knows about the objects and the kill switch.

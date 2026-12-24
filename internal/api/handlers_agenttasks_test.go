@@ -276,6 +276,41 @@ func TestListAgentTaskRuns(t *testing.T) {
 	}
 }
 
+// TestListAgentTaskRunsPullRequest keeps the runs of one pull request. The filter keeps
+// the skipped runs of that number, and it hides a run of an earlier Tenant object. A value
+// that is not a number of 1 or more answers 400.
+func TestListAgentTaskRunsPullRequest(t *testing.T) {
+	f, _ := newAgentTaskFixture(t, nil)
+	at := time.Unix(1700000000, 0).UTC()
+	number := func(n int) *int { return &n }
+	older := addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, at, func(s *agent.Session) { s.PullRequest = number(58) })
+	addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, at.Add(time.Minute), func(s *agent.Session) { s.PullRequest = number(61) })
+	skipped := addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, at.Add(2*time.Minute), func(s *agent.Session) {
+		s.State, s.SkipReason, s.LeaseOwner, s.Trigger, s.PullRequest = agent.StateSkipped, agent.SkipFollowUpLimit, "", "manual", number(58)
+	})
+	addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, at.Add(3*time.Minute), func(s *agent.Session) {
+		s.PullRequest = number(58)
+		s.Context = taskRunContext("tenant-uid-old")
+	})
+
+	const path = "/pipelines/team-a/tasks/review/runs"
+	var page AgentTaskRunPage
+	decodeBody(t, f.do(t, f.reader, http.MethodGet, path+"?pullRequest=58", nil), &page)
+	if len(page.Items) != 2 || page.Items[0].ID != skipped || page.Items[1].ID != older {
+		t.Fatalf("runs of 58 = %+v, want the skipped run then the first run", page.Items)
+	}
+	for _, r := range page.Items {
+		if r.PullRequestNumber != 58 {
+			t.Errorf("run %s: pullRequestNumber = %d, want 58", r.ID, r.PullRequestNumber)
+		}
+	}
+	for _, q := range []string{"", "0", "-1", "x", "99999999999"} {
+		if rec := f.do(t, f.reader, http.MethodGet, path+"?pullRequest="+q, nil); rec.Code != http.StatusBadRequest {
+			t.Errorf("pullRequest=%s = %d, want 400", q, rec.Code)
+		}
+	}
+}
+
 // TestListAgentTaskRunsWaitReason checks that a run names its wait for a worker
 // only until its sandbox starts or the run ends.
 func TestListAgentTaskRunsWaitReason(t *testing.T) {
@@ -433,7 +468,10 @@ func TestAgentTaskAnswersMatchTheContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	f, _ := newAgentTaskFixture(t, nil)
-	addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, time.Now(), nil)
+	addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, time.Now(), func(s *agent.Session) {
+		n := 58
+		s.PullRequest = &n
+	})
 	addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, time.Now(), func(s *agent.Session) {
 		s.Context["trigger"] = map[string]any{"type": "manual", "key": "manual:0198f000-0000-7000-8000-000000000001"}
 	})

@@ -24,7 +24,11 @@ export type AssistantSkipReason =
   | "concurrency"
   | "runs_day"
   | "fork"
-  | "not_permitted";
+  | "not_permitted"
+  | "not_own_pull_request"
+  | "pull_request_closed"
+  | "pull_request_busy"
+  | "follow_up_limit";
 
 /** The machine codes an assistant refusal carries. */
 export type AssistantErrorCode =

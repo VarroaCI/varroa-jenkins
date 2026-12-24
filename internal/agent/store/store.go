@@ -19,9 +19,8 @@ import (
 )
 
 // MinSchemaVersion is the lowest record-store migration that this store
-// reads. Migration 00053 adds the last columns that sessionCols and
-// approvalCols name.
-const MinSchemaVersion = 53
+// reads. Migration 00054 adds the last column that sessionCols names.
+const MinSchemaVersion = 54
 
 // Lease timing. A lease holder renews its lease every LeaseRenewEvery. A lease
 // that is not renewed for LeaseTTL is expired. A waiting session with no
@@ -112,6 +111,8 @@ type SessionQuery struct {
 	Prompt    string
 	Tenant    string
 	State     agent.SessionState
+	// PullRequest, when set, keeps only the runs of one pull request.
+	PullRequest *int
 	// Since, when set, keeps only the sessions that started at or after it.
 	Since  time.Time
 	Limit  int
@@ -329,6 +330,10 @@ type Store interface {
 	// CancelTaskRun ends a running run as cancelled. During a push it only records
 	// the request. It answers TaskCancelled, TaskCancelDeferred, or TaskNotRunning.
 	CancelTaskRun(ctx context.Context, id uuid.UUID, at time.Time) (TaskOutcome, error)
+	// SetPullRequest writes the record of the pull request of a run in any state:
+	// the column, context.pull_request, and context.report.pull_request_url, in one
+	// write. The push is a fact, so an ended run gets its record too.
+	SetPullRequest(ctx context.Context, id uuid.UUID, rec agent.PullRequest) error
 }
 
 // SweptSession names one session that a sweep ended, and the sequence number

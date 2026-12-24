@@ -81,6 +81,8 @@ func runContract(t *testing.T, f factory) {
 		{"TaskClaimIsForTasks", testTaskClaimIsForTasks},
 		{"TaskClaimAndExpiry", testTaskClaimAndExpiry},
 		{"TaskCancelAndPush", testTaskCancelAndPush},
+		{"SetPullRequest", testSetPullRequest},
+		{"ListSessionsPullRequest", testListSessionsPullRequest},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

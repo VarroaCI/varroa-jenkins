@@ -150,7 +150,7 @@ You need read on the Tenant. Each of these shows one run with its transcript:
 
 | Field | Content |
 |---|---|
-| `state`, `waitReason`, `skipReason` | The [state of the run](agent-tasks.md#how-a-run-ends) and its reason. |
+| `state`, `waitReason`, `skipReason` | The [state of the run](agent-task-runs.md#how-a-run-ends) and its reason. |
 | `errorCode`, `errorMessage`, `exitCode` | The cause of a failure. |
 | `inputs` | The inputs of the start request. |
 | `result`, `usage` | The two report files of the program. |

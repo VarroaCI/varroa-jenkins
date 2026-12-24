@@ -223,6 +223,24 @@ func TestGrantOpensThePullRequest(t *testing.T) {
 	if req.Bundle == nil || *req.Bundle != want || req.Task != "review" || req.Base != "release" || req.Tenant != "tenant-a" {
 		t.Errorf("request = %+v, bundle %+v", req, req.Bundle)
 	}
+
+	// The reply holds no base, so the record takes the base of the task.
+	row := f.row()
+	if row.PullRequest == nil || *row.PullRequest != 1 {
+		t.Fatalf("pull request column = %v, want 1", row.PullRequest)
+	}
+	raw, err := json.Marshal(row.Context[agent.CtxPullRequest])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec agent.PullRequest
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Number != 1 || rec.URL != pullURL || rec.Base != "release" || rec.Head != "head-sha" ||
+		rec.Repository != "https://git.example.com/a/b" || rec.OpenedBy != f.run.String() || rec.Branch == "" {
+		t.Errorf("record = %+v", rec)
+	}
 }
 
 // TestForkRunOpensNoPullRequest keeps the commits of a fork out of the branches of

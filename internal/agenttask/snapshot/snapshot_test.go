@@ -1,6 +1,7 @@
 package snapshot
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -138,6 +139,57 @@ func TestPullRequestHead(t *testing.T) {
 		commit, ref, ok := tc.snap.PullRequestHead()
 		if ok != tc.want || ok && (commit != "abc" || ref != "refs/pull/7/head") {
 			t.Errorf("%s = %q %q %v", name, commit, ref, ok)
+		}
+	}
+}
+
+// TestKnown checks the parts of a run that this version knows. An unknown top-level
+// key, an unknown key of the pull request, and an unknown trigger type each answer
+// an error. An unknown key below the report passes, because the platform writes
+// the report during a run.
+func TestKnown(t *testing.T) {
+	task, tenant, r := fixture()
+	settings := agent.Settings{TenantDataSharing: map[string]agent.DataSharing{"tenant-a": agent.DataNone}}
+	base, err := From(task, tenant, r, settings, options, "core", now).Context()
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit := func(f func(m map[string]any)) agent.Session {
+		t.Helper()
+		raw, err := json.Marshal(base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		f(m)
+		return agent.Session{Context: m}
+	}
+	if err := Known(agent.Session{Context: base}); err != nil {
+		t.Fatalf("a snapshot of this version: %v", err)
+	}
+	cases := []struct {
+		name string
+		s    agent.Session
+		ok   bool
+	}{
+		{"unknown top-level key", edit(func(m map[string]any) { m["future"] = "value" }), false},
+		{"unknown key of the pull request", edit(func(m map[string]any) {
+			m["pull_request"] = map[string]any{"number": 1, "future": "value"}
+		}), false},
+		{"unknown trigger type", edit(func(m map[string]any) {
+			m["trigger"].(map[string]any)["type"] = "weekly"
+		}), false},
+		{"unknown key below the report", edit(func(m map[string]any) {
+			m[agent.CtxReport] = map[string]any{"stopped": true, "future": "value"}
+		}), true},
+	}
+	for _, c := range cases {
+		err := Known(c.s)
+		if c.ok != (err == nil) {
+			t.Errorf("%s: Known = %v, want ok %t", c.name, err, c.ok)
 		}
 	}
 }

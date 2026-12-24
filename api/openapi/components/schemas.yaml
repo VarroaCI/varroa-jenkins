@@ -8108,8 +8108,8 @@ AssistantSession:
     skipReason:
       type: string
       nullable: true
-      enum: [budget_day, kill_switch, data_sharing_none, provider_unavailable, sandbox_unavailable, concurrency, runs_day, fork, not_permitted]
-      description: The last five values are only on a run of an agent task.
+      enum: [budget_day, kill_switch, data_sharing_none, provider_unavailable, sandbox_unavailable, concurrency, runs_day, fork, not_permitted, not_own_pull_request, pull_request_closed, pull_request_busy, follow_up_limit]
+      description: The values from sandbox_unavailable on are only on a run of an agent task.
     promptTokens: {type: integer, format: int64}
     completionTokens: {type: integer, format: int64}
     steps: {type: integer}
@@ -8808,6 +8808,7 @@ AgentTaskRun:
     usage:
       description: The usage report of the task image, as the image wrote it. Varroa does not check it. Absent without a report.
     pullRequestUrl: {type: string, description: The address of the draft pull request that the run opened. Absent without one.}
+    pullRequestNumber: {type: integer, description: The number of the pull request of the run. Absent without one.}
 
 AgentTaskRunDetail:
   description: One run of an agent task with its texts.

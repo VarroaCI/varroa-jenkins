@@ -120,6 +120,8 @@ export interface AgentTaskRun {
   /** The usage file as the image wrote it. Varroa does not check it. */
   usage?: unknown;
   pullRequestUrl?: string;
+  /** The number of the pull request of the run. Absent without one. */
+  pullRequestNumber?: number;
 }
 
 export interface AgentTaskRunList {
