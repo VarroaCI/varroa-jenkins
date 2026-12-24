@@ -197,3 +197,42 @@ func TestTenant_EditSendsReadVersion(t *testing.T) {
 		t.Fatalf("PUT metadata = %v, want resourceVersion 7", putBody["metadata"])
 	}
 }
+
+// TestTenant_ServiceAccountsRoundTrip proves that the CLI carries the
+// ServiceAccount list of a Tenant through unchanged.
+func TestTenant_ServiceAccountsRoundTrip(t *testing.T) {
+	testSetup(t)
+	srv := testServer(t, func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{
+			"name":       "payments",
+			"namespaces": []any{"ns1"},
+			"pipelines": map[string]any{
+				"profile":         "lts",
+				"agentNamespace":  "ns1",
+				"serviceAccounts": []any{"deployer", "reporter"},
+			},
+		})
+	})
+	defer srv.Close()
+
+	root := newRootCmd()
+	root.SetArgs([]string{"get", "tenant", "payments", "-o", "json"})
+	out := captureStdout(t, func() {
+		if err := root.Execute(); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("decode CLI output: %v; output=%s", err, out)
+	}
+	pipelines, ok := doc["pipelines"].(map[string]any)
+	if !ok {
+		t.Fatalf("output carries no pipelines object: %v", doc)
+	}
+	got, ok := pipelines["serviceAccounts"].([]any)
+	if !ok || len(got) != 2 || got[0] != "deployer" || got[1] != "reporter" {
+		t.Fatalf("output pipelines.serviceAccounts = %v, want deployer and reporter", pipelines["serviceAccounts"])
+	}
+}

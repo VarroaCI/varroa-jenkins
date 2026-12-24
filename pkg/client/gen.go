@@ -9374,7 +9374,7 @@ type ComponentsSchemasTenantCellWarning struct {
 	// Message The warning message, which names the fault.
 	Message string `json:"message"`
 
-	// Reason The warning reason. One of CloudIdentityFailed, ItemsHeld, ItemsApplyFailed, BundleKeysIgnored, PodTemplateSkipped, CredentialSkipped, HibernationIgnored, or BranchScanFailed.
+	// Reason The warning reason. One of CloudIdentityFailed, ItemsHeld, ItemsApplyFailed, BundleKeysIgnored, PodTemplateSkipped, ServiceAccountMissing, CredentialSkipped, HibernationIgnored, or BranchScanFailed.
 	Reason string `json:"reason"`
 }
 
@@ -9502,6 +9502,9 @@ type ComponentsSchemasTenantPipelines struct {
 
 	// Retention Record-store windows for this tenant's runs. A job rule replaces the tenant window for the jobs it matches. The store-wide window caps both. Only an operator may set it.
 	Retention *ComponentsSchemasTenantPipelinesRetention `json:"retention,omitempty"`
+
+	// ServiceAccounts The ServiceAccounts of agentNamespace that the agent pods of the tenant can use. A tenant pipelines administrator cannot change it. default needs no entry. Each entry is a DNS-1123 subdomain. A name that starts with varroa-agent- gets a 400 answer.
+	ServiceAccounts *[]string `json:"serviceAccounts,omitempty"`
 
 	// Standby The number of warm members this tenant keeps. A standby holds the folder and no slot. It takes a slot whose holder dies. Default 0.
 	Standby *int32 `json:"standby,omitempty"`

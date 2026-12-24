@@ -471,6 +471,11 @@ export interface TenantPipelines {
   /** Kubernetes namespace this tenant's agents run in. Must be one of the tenant's own namespaces. Required. */
   agentNamespace: string;
   /**
+   * The ServiceAccounts of agentNamespace that the agent pods of the tenant
+   * can use. A tenant pipelines admin may not change it. default needs no entry.
+   */
+  serviceAccounts?: string[];
+  /**
    * The ComposedBundle this tenant's items come from. A Tenant is
    * cluster-scoped and has no namespace to default to, so the caller sets
    * both name and namespace explicitly.

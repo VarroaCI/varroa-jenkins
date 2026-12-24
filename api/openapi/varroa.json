@@ -13808,7 +13808,7 @@
             "type": "string"
           },
           "reason": {
-            "description": "The warning reason. One of CloudIdentityFailed, ItemsHeld, ItemsApplyFailed, BundleKeysIgnored, PodTemplateSkipped, CredentialSkipped, HibernationIgnored, or BranchScanFailed.",
+            "description": "The warning reason. One of CloudIdentityFailed, ItemsHeld, ItemsApplyFailed, BundleKeysIgnored, PodTemplateSkipped, ServiceAccountMissing, CredentialSkipped, HibernationIgnored, or BranchScanFailed.",
             "type": "string"
           }
         },
@@ -14067,6 +14067,17 @@
           },
           "retention": {
             "$ref": "#/components/schemas/components_schemas_TenantPipelinesRetention"
+          },
+          "serviceAccounts": {
+            "description": "The ServiceAccounts of agentNamespace that the agent pods of the tenant can use. A tenant pipelines administrator cannot change it. default needs no entry. Each entry is a DNS-1123 subdomain. A name that starts with varroa-agent- gets a 400 answer.",
+            "items": {
+              "maxLength": 253,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 16,
+            "type": "array",
+            "uniqueItems": true
           },
           "standby": {
             "description": "The number of warm members this tenant keeps. A standby holds the folder and no slot. It takes a slot whose holder dies. Default 0.",

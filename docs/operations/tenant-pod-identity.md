@@ -62,6 +62,25 @@ When more than one step fails, the message names the first step. The release nam
 
 An object of another owner stays in every case. The operator logs a warning when it leaves such an object during a cleanup or a teardown.
 
+## List the ServiceAccounts of a tenant
+
+`spec.pipelines.serviceAccounts` lists the ServiceAccounts of the agent namespace that the agent pods
+of the tenant can use. Each pipeline of the tenant can select each listed name. A tenant pipelines
+administrator cannot change the list. An administrator sets it in the Tenant form, through the API,
+or with `varroactl`.
+
+The operator grants the right `use` on each listed name. Every 30 seconds, the operator reads each
+listed name in the agent namespace. A name that has no object gives the tenant warning
+`ServiceAccountMissing`. The warning ends when the object exists.
+
+The operator never creates, changes, or deletes a listed ServiceAccount or its bindings. The
+administrator owns each listed object and each binding of it. A name that the list no longer holds
+keeps its object. A running pod keeps the ServiceAccount that it started with. A pod that starts
+after the name leaves the list cannot use that ServiceAccount.
+
+**Present limit.** The list limits the ServiceAccount of a bundle template. It does not limit an
+inline pod template yet.
+
 ## Give no right to default
 
 Each pipeline of a tenant can use each right that an administrator gives to the ServiceAccount `default` of the agent namespace. The operator cannot limit that right. A pod that names no ServiceAccount runs as `default`.

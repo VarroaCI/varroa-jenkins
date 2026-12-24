@@ -36,6 +36,15 @@ type launcherClient struct {
 	*testClient
 	cs   *fake.Clientset
 	real *ClientsetClient
+	// saReadErr, when set, is the error of every ServiceAccount read.
+	saReadErr error
+}
+
+func (c *launcherClient) GetServiceAccount(ctx context.Context, name, namespace string) (*corev1.ServiceAccount, error) {
+	if c.saReadErr != nil {
+		return nil, c.saReadErr
+	}
+	return c.real.GetServiceAccount(ctx, name, namespace)
 }
 
 func newLauncherClient() *launcherClient {
@@ -670,10 +679,10 @@ func tenantHoldsFinalizer(t *testing.T, c *launcherClient) bool {
 	return containsString(tenant.Finalizers, v1alpha1.TenantFinalizerTenantPlacement)
 }
 
-// tickTeardown runs ticks until the finalizer is released, or until max ticks.
-func tickTeardown(t *testing.T, c *launcherClient, rec *TenantReconciler, limit int) {
+// tickTeardown runs ticks until the finalizer is released, or until five ticks.
+func tickTeardown(t *testing.T, c *launcherClient, rec *TenantReconciler) {
 	t.Helper()
-	for i := 0; i < limit && tenantHoldsFinalizer(t, c); i++ {
+	for i := 0; i < 5 && tenantHoldsFinalizer(t, c); i++ {
 		if _, err := rec.Reconcile(context.Background(), tenantTickReq); err != nil {
 			t.Fatalf("teardown tick %d: %v", i+1, err)
 		}
@@ -689,7 +698,7 @@ func TestTeardownIdentity_CleansALeftNamespace(t *testing.T) {
 		t.Fatalf("delete pod: %v", err)
 	}
 	startTeardown(t, c)
-	tickTeardown(t, c, rec, 5)
+	tickTeardown(t, c, rec)
 	if tenantHoldsFinalizer(t, c) {
 		t.Fatal("the teardown did not release the finalizer")
 	}
@@ -732,7 +741,7 @@ func TestTeardownIdentity_ForeignRoleStays(t *testing.T) {
 		t.Fatalf("create foreign Role: %v", err)
 	}
 	startTeardown(t, c)
-	tickTeardown(t, c, rec, 5)
+	tickTeardown(t, c, rec)
 	if _, err := c.cs.RbacV1().Roles("ns-a").Get(ctx, "varroa-cloud-payments", metav1.GetOptions{}); err != nil {
 		t.Errorf("the foreign Role was deleted: %v", err)
 	}
@@ -782,7 +791,7 @@ func TestTeardownIdentity_FailedDeleteHoldsTheFinalizer(t *testing.T) {
 			}
 
 			c.cs.ReactionChain = c.cs.ReactionChain[1:]
-			tickTeardown(t, c, rec, 5)
+			tickTeardown(t, c, rec)
 			if tenantHoldsFinalizer(t, c) {
 				t.Fatal("the finalizer stays after the refusal ended")
 			}
@@ -951,4 +960,195 @@ func TestSetTenantWarningsCondition_OwnWarningNamesNoCell(t *testing.T) {
 			t.Errorf("the own warning names the cell %s: %q", name, cond.Message)
 		}
 	}
+}
+
+// setListedServiceAccounts replaces the ServiceAccount list of payments.
+func setListedServiceAccounts(t *testing.T, c *launcherClient, names ...string) {
+	t.Helper()
+	ctx := context.Background()
+	tenant, err := crdstore.Get[v1alpha1.Tenant](ctx, c.store, "payments", "")
+	if err != nil {
+		t.Fatalf("get Tenant: %v", err)
+	}
+	tenant.Spec.Pipelines.ServiceAccounts = names
+	if err := crdstore.Update(ctx, c.store, tenant); err != nil {
+		t.Fatalf("update Tenant: %v", err)
+	}
+}
+
+// listedWarnings returns the TenantWarnings condition of payments, or "".
+func listedWarnings(t *testing.T, c *launcherClient) string {
+	t.Helper()
+	cond := conditionOf(lastTenantStatus(c.testClient), v1alpha1.TenantConditionTenantWarnings)
+	if cond == nil {
+		return ""
+	}
+	return cond.Message
+}
+
+// createsServiceAccount reports whether the client created a ServiceAccount of name.
+func createsServiceAccount(c *launcherClient, name string) bool {
+	for _, a := range c.cs.Actions() {
+		if a.GetVerb() != "create" || a.GetResource().Resource != "serviceaccounts" {
+			continue
+		}
+		if ca, ok := a.(clienttesting.CreateAction); ok {
+			if m, ok := ca.GetObject().(metav1.Object); ok && m.GetName() == name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// TestTenantIdentity_ListedNames proves that the Role of the cloud identity
+// names each permitted ServiceAccount, and that an added name reaches the Role.
+func TestTenantIdentity_ListedNames(t *testing.T) {
+	c := newLauncherClient()
+	seedPlacedPayments(c)
+	setListedServiceAccounts(t, c, "deployer")
+	rec := newLauncherReconciler(c)
+	if _, err := rec.Reconcile(context.Background(), tenantTickReq); err != nil {
+		t.Fatalf("tick: %v", err)
+	}
+	roleNames := func() []string {
+		role, err := c.cs.RbacV1().Roles("payments-ns").Get(context.Background(), "varroa-cloud-payments", metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get Role: %v", err)
+		}
+		return role.Rules[1].ResourceNames
+	}
+	t.Run("The Role names each permitted ServiceAccount", func(t *testing.T) {
+		want := []string{"default", "varroa-agent-payments", "deployer"}
+		if got := roleNames(); !reflect.DeepEqual(got, want) {
+			t.Fatalf("Role names = %v, want %v", got, want)
+		}
+	})
+	t.Run("An administrator adds a name", func(t *testing.T) {
+		setListedServiceAccounts(t, c, "deployer", "reporter")
+		if _, err := rec.Reconcile(context.Background(), tenantTickReq); err != nil {
+			t.Fatalf("tick: %v", err)
+		}
+		want := []string{"default", "varroa-agent-payments", "deployer", "reporter"}
+		if got := roleNames(); !reflect.DeepEqual(got, want) {
+			t.Fatalf("Role names = %v, want %v", got, want)
+		}
+	})
+}
+
+// TestListedServiceAccount_Missing proves that a listed ServiceAccount that
+// does not exist is reported, that the operator never creates it, and that
+// the warning ends when the object exists.
+func TestListedServiceAccount_Missing(t *testing.T) {
+	c := newLauncherClient()
+	seedPlacedPayments(c)
+	setListedServiceAccounts(t, c, "deployer")
+	rec := newLauncherReconciler(c)
+	if _, err := rec.Reconcile(context.Background(), tenantTickReq); err != nil {
+		t.Fatalf("tick: %v", err)
+	}
+	want := `ServiceAccountMissing`
+	if got := listedWarnings(t, c); !strings.Contains(got, want) ||
+		!strings.Contains(got, `serviceAccount "deployer" does not exist in namespace "payments-ns"`) {
+		t.Fatalf("TenantWarnings = %q, want a %s warning for deployer", got, want)
+	}
+	if createsServiceAccount(c, "deployer") {
+		t.Error("the operator created the listed ServiceAccount deployer")
+	}
+	if _, err := c.cs.CoreV1().ServiceAccounts("payments-ns").Create(context.Background(),
+		&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "deployer", Namespace: "payments-ns"}},
+		metav1.CreateOptions{}); err != nil {
+		t.Fatalf("create ServiceAccount: %v", err)
+	}
+	if _, err := rec.Reconcile(context.Background(), tenantTickReq); err != nil {
+		t.Fatalf("tick: %v", err)
+	}
+	if got := listedWarnings(t, c); strings.Contains(got, want) {
+		t.Errorf("the warning stays after the object exists: %q", got)
+	}
+}
+
+// TestListedServiceAccount_ReadError proves that a read error other than
+// NotFound is not reported as a missing ServiceAccount.
+func TestListedServiceAccount_ReadError(t *testing.T) {
+	c := newLauncherClient()
+	seedPlacedPayments(c)
+	setListedServiceAccounts(t, c, "deployer")
+	c.saReadErr = apierrors.NewForbidden(corev1.Resource("serviceaccounts"), "deployer", errServiceUnavailable)
+	rec := newLauncherReconciler(c)
+	if _, err := rec.Reconcile(context.Background(), tenantTickReq); err != nil {
+		t.Fatalf("tick: %v", err)
+	}
+	if got := listedWarnings(t, c); strings.Contains(got, "ServiceAccountMissing") ||
+		strings.Contains(got, "does not exist") {
+		t.Errorf("a read error was reported as a missing ServiceAccount: %q", got)
+	}
+}
+
+// TestListedServiceAccount_IsNeverDeleted proves that a removed name keeps its
+// ServiceAccount and its RoleBinding after a teardown.
+func TestListedServiceAccount_IsNeverDeleted(t *testing.T) {
+	c := newLauncherClient()
+	seedPlacedPayments(c)
+	setListedServiceAccounts(t, c, "deployer")
+	ctx := context.Background()
+	if _, err := c.cs.CoreV1().ServiceAccounts("payments-ns").Create(ctx,
+		&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "deployer", Namespace: "payments-ns"}},
+		metav1.CreateOptions{}); err != nil {
+		t.Fatalf("create ServiceAccount: %v", err)
+	}
+	if _, err := c.cs.RbacV1().RoleBindings("payments-ns").Create(ctx,
+		&rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "deployer", Namespace: "payments-ns"}},
+		metav1.CreateOptions{}); err != nil {
+		t.Fatalf("create RoleBinding: %v", err)
+	}
+	rec := newLauncherReconciler(c)
+	if _, err := rec.Reconcile(ctx, tenantTickReq); err != nil {
+		t.Fatalf("tick: %v", err)
+	}
+	setListedServiceAccounts(t, c)
+	if _, err := rec.Reconcile(ctx, tenantTickReq); err != nil {
+		t.Fatalf("tick: %v", err)
+	}
+	startTeardown(t, c)
+	tickTeardown(t, c, rec)
+	if !launcherObjectExists(c.cs, "ServiceAccount", "deployer", "payments-ns") {
+		t.Error("the teardown deleted the listed ServiceAccount deployer")
+	}
+	if _, err := c.cs.RbacV1().RoleBindings("payments-ns").Get(ctx, "deployer", metav1.GetOptions{}); err != nil {
+		t.Errorf("the teardown deleted the RoleBinding deployer: %v", err)
+	}
+}
+
+// TestSetTenantWarningsCondition_ServiceAccountMissingRank proves the rank of
+// ServiceAccountMissing: it ranks below a skipped pod template and above a
+// skipped credential.
+func TestSetTenantWarningsCondition_ServiceAccountMissingRank(t *testing.T) {
+	tenant := &v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: "payments"}}
+	missing := v1alpha1.TenantWarning{Tenant: "payments", Reason: v1alpha1.TenantReasonServiceAccountMissing, Message: "x"}
+	t.Run("A missing ServiceAccount ranks below a skipped pod template", func(t *testing.T) {
+		status := &v1alpha1.TenantStatus{Placement: &v1alpha1.TenantPlacementStatus{Cell: "cell-a", CellNamespace: "cells-ns"}}
+		own := []v1alpha1.TenantWarning{missing,
+			{Tenant: "payments", Reason: v1alpha1.TenantReasonPodTemplateSkipped, Message: "y"}}
+		rec := &TenantReconciler{}
+		rec.setTenantWarningsCondition(status, tenant, nil, own)
+		if cond := conditionOf(status, v1alpha1.TenantConditionTenantWarnings); cond == nil || cond.Reason != v1alpha1.TenantReasonPodTemplateSkipped {
+			t.Fatalf("TenantWarnings = %+v, want reason PodTemplateSkipped", cond)
+		}
+	})
+	t.Run("A missing ServiceAccount ranks above a skipped credential", func(t *testing.T) {
+		status := &v1alpha1.TenantStatus{Placement: &v1alpha1.TenantPlacementStatus{Cell: "cell-a", CellNamespace: "cells-ns"}}
+		cell := &v1alpha1.Controller{
+			ObjectMeta: metav1.ObjectMeta{Name: "cell-a", Namespace: "cells-ns"},
+			Status: v1alpha1.ControllerStatus{Cell: &v1alpha1.CellStatus{TenantWarnings: []v1alpha1.TenantWarning{
+				{Tenant: "payments", Reason: v1alpha1.TenantReasonCredentialSkipped, Message: "z"},
+			}}},
+		}
+		rec := &TenantReconciler{}
+		rec.setTenantWarningsCondition(status, tenant,
+			map[string]*v1alpha1.Controller{tenantCellKey("cells-ns", "cell-a"): cell}, []v1alpha1.TenantWarning{missing})
+		if cond := conditionOf(status, v1alpha1.TenantConditionTenantWarnings); cond == nil || cond.Reason != v1alpha1.TenantReasonServiceAccountMissing {
+			t.Fatalf("TenantWarnings = %+v, want reason ServiceAccountMissing", cond)
+		}
+	})
 }

@@ -105,8 +105,12 @@ const (
 	// TenantReasonPodTemplateSkipped reports a tenant bundle pod template
 	// that the operator does not lift onto the tenant cloud.
 	TenantReasonPodTemplateSkipped = "PodTemplateSkipped"
-	TenantReasonCredentialSkipped  = "CredentialSkipped"
-	TenantReasonHibernationIgnored = "HibernationIgnored"
+	// TenantReasonServiceAccountMissing reports a ServiceAccount of the
+	// tenant's list that does not exist in the agent namespace. The operator
+	// never creates or deletes a listed ServiceAccount.
+	TenantReasonServiceAccountMissing = "ServiceAccountMissing"
+	TenantReasonCredentialSkipped     = "CredentialSkipped"
+	TenantReasonHibernationIgnored    = "HibernationIgnored"
 	// TenantReasonBranchScanFailed reports a tenant whose multibranch project
 	// or organization folder has a last completed branch scan that did not
 	// succeed, while branch jobs of the tenant stay deferred.

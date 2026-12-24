@@ -745,4 +745,87 @@ describe("TenantForm", () => {
     expect(statusCard).not.toBeNull();
     expect(statusCard!.contains(updateButton)).toBe(false);
   });
+
+  it("An admin lists a ServiceAccount", async () => {
+    const user = userEvent.setup();
+    render(<TenantForm />);
+
+    const nameInput = screen.getByText("Name").nextElementSibling as HTMLInputElement;
+    await user.type(nameInput, "alpha-team");
+    await user.type(screen.getAllByPlaceholderText("Username")[0], "alice");
+    await user.type(screen.getAllByPlaceholderText("Namespace")[0], "team-alpha");
+
+    await user.click(screen.getByLabelText(/Pipelines tenant/));
+    await user.type(screen.getByPlaceholderText("JenkinsVersionProfile name"), "lts-2.479");
+    await user.selectOptions(screen.getByText("Select a namespace").closest("select")!, "team-alpha");
+    await user.type(screen.getByPlaceholderText("ServiceAccount name"), "deployer");
+
+    await user.click(screen.getByText("Create"));
+
+    await waitFor(() => {
+      expect(mockCreateTenant).toHaveBeenCalled();
+    });
+    const body = mockCreateTenant.mock.calls[0][0];
+    expect(body.pipelines.serviceAccounts).toEqual(["deployer"]);
+  });
+
+  it("An edit of another field keeps the list", async () => {
+    const user = userEvent.setup();
+    mockParams = { name: "alpha-team" };
+    mockGetTenant.mockResolvedValue({
+      name: "alpha-team",
+      members: ["alice"],
+      namespaces: ["team-alpha"],
+      roleRef: "developer",
+      pipelines: {
+        profile: "lts",
+        agentNamespace: "team-alpha",
+        serviceAccounts: ["deployer"],
+      },
+    });
+
+    render(<TenantForm />);
+    await waitFor(() => {
+      expect(screen.getByDisplayValue("alice")).toBeInTheDocument();
+    });
+
+    const profile = screen.getByDisplayValue("lts");
+    await user.clear(profile);
+    await user.type(profile, "lts-2.479");
+
+    await user.click(screen.getByText("Update"));
+
+    await waitFor(() => {
+      expect(mockUpdateTenant).toHaveBeenCalled();
+    });
+    const body = mockUpdateTenant.mock.calls[0][1];
+    expect(body.pipelines.profile).toBe("lts-2.479");
+    expect(body.pipelines.serviceAccounts).toEqual(["deployer"]);
+  });
+
+  it("shows the message of a refused ServiceAccount list", async () => {
+    const user = userEvent.setup();
+    mockParams = { name: "alpha-team" };
+    mockGetTenant.mockResolvedValue({
+      name: "alpha-team",
+      members: ["alice"],
+      namespaces: ["team-alpha"],
+      roleRef: "developer",
+      pipelines: {
+        profile: "lts",
+        agentNamespace: "team-alpha",
+        serviceAccounts: ["deployer"],
+      },
+    });
+    mockUpdateTenant.mockRejectedValueOnce(new ApiError(400, "pipelines.serviceAccounts[0] is invalid"));
+
+    render(<TenantForm />);
+    await waitFor(() => {
+      expect(screen.getByDisplayValue("alice")).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByText("Update"));
+
+    expect(await screen.findByText("pipelines.serviceAccounts[0] is invalid")).toBeInTheDocument();
+  });
 });
