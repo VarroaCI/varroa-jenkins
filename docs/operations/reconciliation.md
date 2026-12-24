@@ -14,6 +14,15 @@ Configure the policy in `ProvisioningDefaults` or the controller specification. 
 
 ## Approve or investigate a change
 
+In `manual` mode, the controller page shows a banner while a change waits for approval:
+
+- **Reload configuration** applies the change at once, without a restart.
+- **Safe restart** applies the change and restarts the pod.
+
+Without a pending change there is nothing to approve, so the page shows neither button. Start a stopped or hibernated controller before you approve its change. **Reconcile** checks the controller at once, in each mode.
+
+From the command line:
+
 ```bash
 varroactl describe controller <namespace>/<name>
 varroactl approve controller <namespace>/<name>

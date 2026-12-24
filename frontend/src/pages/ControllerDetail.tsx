@@ -366,20 +366,6 @@ export default function ControllerDetail() {
     onError: (e) => toast(`Wake failed: ${e instanceof Error ? e.message : "unknown"}`),
   });
 
-  const reloadConfig = useMutation({
-    mutationFn: () => approveRestart(cluster, namespace, name, "reload", ctrl?.pendingRestart?.contentHash),
-    onSuccess: () => { toast("Reload triggered"); invalidateAll(); },
-    onError: (e) => {
-      const changes = pendingChangeChanged(e);
-      if (changes) {
-        toast(pendingChangedCopy(changes));
-        invalidateAll();
-        return;
-      }
-      toast(`Reload failed: ${e instanceof Error ? e.message : "unknown"}`);
-    },
-  });
-
   const [reconcilePending, setReconcilePending] = useState(false);
   const reconcile = useCallback(async () => {
     setReconcilePending(true);
@@ -453,7 +439,6 @@ export default function ControllerDetail() {
         name={name}
         isCore={isCore}
         canManage={canManage}
-        reloadConfig={reloadConfig}
         reconcile={reconcile}
         reconcilePending={reconcilePending}
         setConfirm={setConfirm}
@@ -483,6 +468,7 @@ export default function ControllerDetail() {
           namespace={namespace}
           name={name}
           kind="drift"
+          asleep={isAsleep(ctrl)}
         />
       )}
       {ctrl.pendingItemDeletions && ctrl.pendingItemDeletions.length > 0 && (
@@ -601,7 +587,7 @@ function endpointHost(endpoint?: string): string | null {
 
 function ControllerHeader({
   ctrl, cluster, namespace, name, isCore,
-  canManage, reloadConfig, reconcile, reconcilePending, setConfirm, power, wake, phaseChangeTs,
+  canManage, reconcile, reconcilePending, setConfirm, power, wake, phaseChangeTs,
 }: {
   ctrl: ControllerData;
   cluster: string;
@@ -609,7 +595,6 @@ function ControllerHeader({
   name: string;
   isCore: boolean;
   canManage: boolean;
-  reloadConfig: { mutate: () => void; isPending: boolean };
   reconcile: () => Promise<void>;
   reconcilePending: boolean;
   setConfirm: (c: "restart" | "power-off" | "hibernate" | "reprovision" | null) => void;
@@ -631,7 +616,6 @@ function ControllerHeader({
   const disruptiveItems: { label: string; sub?: string; action: () => void }[] = [];
 
   if (canManage) {
-    lifecycleItems.push({ label: "Reload configuration", sub: "no restart", action: () => { reloadConfig.mutate(); setOverflowOpen(false); } });
     if (!stopped && !hibernated) {
       lifecycleItems.push({ label: "Hibernate", sub: "reversible", action: () => { setConfirm("hibernate"); setOverflowOpen(false); } });
     }
@@ -735,7 +719,7 @@ function ControllerHeader({
           </Button>
           {overflowOpen && (
             <div className={styles.overflowPop} ref={overflowRef} role="menu">
-              <div className={styles.overflowGroupLabel}>Lifecycle</div>
+              {lifecycleItems.length > 0 && <div className={styles.overflowGroupLabel}>Lifecycle</div>}
               {lifecycleItems.map((item) => (
                 <button
                   key={item.label}
@@ -2511,12 +2495,14 @@ function PendingRestartBanner({
   namespace,
   name,
   kind,
+  asleep,
 }: {
   pendingRestart: NonNullable<ReturnType<typeof useController>["data"]>["pendingRestart"];
   cluster: string;
   namespace: string;
   name: string;
   kind: "drift" | "plugin";
+  asleep: boolean;
 }) {
   const { toast } = useToast();
   const [approving, setApproving] = useState<"reload" | "restart" | null>(null);
@@ -2560,6 +2546,8 @@ function PendingRestartBanner({
           : "Config drift detected"
       }`
     : `Detected ${new Date(pendingRestart.detectedAt).toLocaleString()}`;
+  // An approval goes to the mite, and a controller that is asleep has none.
+  const canApprove = canDoInNamespace(permissions, namespace, "controllers", "approve-restart");
 
   return (
     <div className={styles.pendingBanner}>
@@ -2567,8 +2555,11 @@ function PendingRestartBanner({
       <div className={styles.pendingBody}>
         <div className={styles.pendingTitle}>{title}</div>
         <div className={styles.pendingMeta}>{meta}</div>
+        {canApprove && asleep && (
+          <div className={styles.pendingMeta}>Start the controller before you approve the change.</div>
+        )}
       </div>
-      {canDoInNamespace(permissions, namespace, "controllers", "approve-restart") && (
+      {canApprove && !asleep && (
         <div className={styles.pendingActions}>
         {isDrift && (
           <Button

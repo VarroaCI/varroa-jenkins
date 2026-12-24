@@ -1235,6 +1235,48 @@ describe("ControllerDetail — Permission matrix", () => {
     invalidate.mockRestore();
   });
 
+  it("offers no reload in the header menu when no change is pending", async () => {
+    const user = userEvent.setup();
+    setControllerData({});
+    renderWithProviders(<ControllerDetail />);
+
+    await user.click(screen.getByRole("button", { name: /more actions/i }));
+    expect(screen.getAllByRole("menuitem").map((el) => el.firstChild?.textContent)).toEqual([
+      "Hibernate",
+      "Restart",
+      "Power off",
+      "Reprovision",
+    ]);
+    expect(screen.queryByText(/Reload configuration/)).not.toBeInTheDocument();
+  });
+
+  it("offers the reload of a pending change on the banner alone", async () => {
+    const user = userEvent.setup();
+    setControllerData({ pendingRestart: { detectedAt: new Date().toISOString(), desiredStateHash: "abc", contentHash: "seen", changes: ["config"] } } as any);
+    renderWithProviders(<ControllerDetail />);
+
+    await user.click(screen.getByRole("button", { name: /more actions/i }));
+    expect(within(screen.getByRole("menu")).queryByText(/Reload configuration/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Reload configuration/ })).toBeInTheDocument();
+  });
+
+  it.each([
+    ["stopped", { powerState: "Stopped", phase: "Stopped" }],
+    ["hibernated", { hibernated: true, phase: "Hibernated" }],
+  ])("shows no empty Lifecycle group and no approval for a %s controller", async (_state, asleep) => {
+    const user = userEvent.setup();
+    setControllerData({ ...asleep, pendingRestart: { detectedAt: new Date().toISOString(), desiredStateHash: "abc", changes: ["config"] } } as any);
+    renderWithProviders(<ControllerDetail />);
+
+    expect(screen.getByText("Start the controller before you approve the change.")).toBeInTheDocument();
+    expect(screen.queryByText(/Reload configuration/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Safe restart/)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /more actions/i }));
+    expect(screen.queryByText("Lifecycle")).not.toBeInTheDocument();
+    expect(screen.getByText("Disruptive")).toBeInTheDocument();
+  });
+
   it("hides Reload Configuration when approve-restart is denied", () => {
     mockCanDo.mockImplementation(
       (_perms?: unknown, _ns?: string, resource?: string, verb?: string) =>
