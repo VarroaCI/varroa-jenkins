@@ -3,6 +3,8 @@ package controller
 import (
 	"context"
 	"log/slog"
+	"reflect"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -215,17 +217,64 @@ func TestReapTenantAgentPods_TeardownCount(t *testing.T) {
 func TestReapTenantAgentPodsDue_RateLimitsPerTenant(t *testing.T) {
 	rec := &TenantReconciler{}
 	now := time.Now()
-	if !rec.reapTenantAgentPodsDue("payments", now) {
+	if !rec.reapTenantAgentPodsDue("payments", "ns-a", now) {
 		t.Fatal("the first list was not due")
 	}
-	if rec.reapTenantAgentPodsDue("payments", now.Add(30*time.Second)) {
+	if rec.reapTenantAgentPodsDue("payments", "ns-a", now.Add(30*time.Second)) {
 		t.Error("a second list inside one minute was due")
 	}
-	if !rec.reapTenantAgentPodsDue("search", now.Add(30*time.Second)) {
+	if !rec.reapTenantAgentPodsDue("search", "ns-a", now.Add(30*time.Second)) {
 		t.Error("another tenant's list was held by this tenant's limit")
 	}
-	if !rec.reapTenantAgentPodsDue("payments", now.Add(61*time.Second)) {
+	if !rec.reapTenantAgentPodsDue("payments", "ns-a", now.Add(61*time.Second)) {
 		t.Error("a list after one minute was not due")
+	}
+	if !rec.reapTenantAgentPodsDue("payments", "ns-b", now.Add(61*time.Second)) {
+		t.Error("another namespace of the same tenant was held by the limit of the first")
+	}
+}
+
+// TestUpdateStaleAgentNamespaces has one case for each rule of
+// updateStaleAgentNamespaces, and the cases of a Tenant with no placement.
+func TestUpdateStaleAgentNamespaces(t *testing.T) {
+	withPlacement := &v1alpha1.TenantPlacementStatus{Cell: "cell-a", CellNamespace: "cells"}
+	cases := []struct {
+		name        string
+		placement   *v1alpha1.TenantPlacementStatus
+		before      []string
+		prior       string
+		present     string
+		tearingDown bool
+		want        []string
+	}{
+		{name: "a change adds the namespace it left", placement: withPlacement,
+			prior: "ns-a", present: "ns-b", want: []string{"ns-a"}},
+		{name: "a change back removes the present namespace", placement: withPlacement,
+			before: []string{"ns-a"}, prior: "ns-b", present: "ns-a", want: []string{"ns-b"}},
+		{name: "a present namespace leaves the list when it is current", placement: withPlacement,
+			before: []string{"ns-b"}, prior: "ns-b", present: "ns-b", want: nil},
+		{name: "a change of a Tenant with no placement adds nothing", placement: nil,
+			prior: "ns-a", present: "ns-b", want: nil},
+		{name: "a teardown of a Tenant with no placement adds no present namespace", placement: nil,
+			prior: "", present: "ns-b", tearingDown: true, want: nil},
+		{name: "a teardown with no placement keeps the list it holds", placement: nil,
+			before: []string{"ns-a"}, prior: "", present: "ns-b", tearingDown: true, want: []string{"ns-a"}},
+		{name: "a change just before a delete puts both namespaces on the list", placement: withPlacement,
+			prior: "ns-a", present: "ns-b", tearingDown: true, want: []string{"ns-a", "ns-b"}},
+		{name: "a teardown with a placement adds the present namespace", placement: withPlacement,
+			prior: "", present: "ns-b", tearingDown: true, want: []string{"ns-b"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			status := &v1alpha1.TenantStatus{
+				Placement:            tc.placement,
+				StaleAgentNamespaces: slices.Clone(tc.before),
+			}
+			updateStaleAgentNamespaces(status, tc.prior, tc.present, tc.tearingDown)
+			if !reflect.DeepEqual(status.StaleAgentNamespaces, tc.want) {
+				t.Errorf("list = %v, want %v", status.StaleAgentNamespaces, tc.want)
+			}
+		})
 	}
 }
 

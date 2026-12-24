@@ -668,6 +668,15 @@ spec:
                     format: int32
                     type: integer
                 type: object
+              staleAgentNamespaces:
+                description: |-
+                  StaleAgentNamespaces names every agent namespace that the operator must
+                  still clean. The cleanup removes the cloud identity of this Tenant from
+                  each one, and it keeps a namespace on this list until its last agent pod
+                  has ended.
+                items:
+                  type: string
+                type: array
               staleAgentServiceNamespaces:
                 description: |-
                   StaleAgentServiceNamespaces names every namespace a move left an

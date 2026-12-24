@@ -7899,9 +7899,9 @@ TenantCellWarning:
     reason:
       type: string
       description: >-
-        The warning reason. One of ItemsHeld, ItemsApplyFailed,
-        BundleKeysIgnored, PodTemplateSkipped, CredentialSkipped,
-        HibernationIgnored, or BranchScanFailed.
+        The warning reason. One of CloudIdentityFailed, ItemsHeld,
+        ItemsApplyFailed, BundleKeysIgnored, PodTemplateSkipped,
+        CredentialSkipped, HibernationIgnored, or BranchScanFailed.
     message:
       type: string
       description: The warning message, which names the fault.

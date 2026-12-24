@@ -15,6 +15,11 @@ rules:
   - apiGroups: [""]
     resources: ["pods", "pods/log", "pods/exec", "services", "configmaps", "persistentvolumeclaims", "serviceaccounts"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # The operator grants "use" on each permitted ServiceAccount to a tenant cloud.
+  # Kubernetes lets it grant only a right that it holds.
+  - apiGroups: [""]
+    resources: ["serviceaccounts"]
+    verbs: ["use"]
   {{- end }}
   {{- if not .Values.managedNamespaces }}
   # Cluster-wide Secret access (default mode). When .Values.managedNamespaces is set,

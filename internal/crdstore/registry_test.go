@@ -120,6 +120,34 @@ func TestClearStatusFields_TenantClearsPipelines(t *testing.T) {
 	}
 }
 
+// TestClearStatusFields_TenantClearsStaleAgentNamespaces proves that a clearing
+// status patch removes the list of old agent namespaces. The merge patch of
+// an omitted list keeps the stored list otherwise.
+func TestClearStatusFields_TenantClearsStaleAgentNamespaces(t *testing.T) {
+	ctx := context.Background()
+	f := NewFake()
+	gvr, err := GVRFor[v1alpha1.Tenant]()
+	if err != nil {
+		t.Fatalf("GVRFor[Tenant]: %v", err)
+	}
+	MustSeed(f, &v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: "payments"}})
+	if err := PatchStatus[v1alpha1.Tenant](ctx, f, "payments", "", &v1alpha1.TenantStatus{
+		StaleAgentNamespaces: []string{"agents-old"},
+	}); err != nil {
+		t.Fatalf("PatchStatus (set): %v", err)
+	}
+	if err := f.PatchObjectStatus(ctx, gvr, "", "payments", &v1alpha1.TenantStatus{}); err != nil {
+		t.Fatalf("PatchObjectStatus (clear): %v", err)
+	}
+	got, err := Get[v1alpha1.Tenant](ctx, f, "payments", "")
+	if err != nil {
+		t.Fatalf("Get (after clear): %v", err)
+	}
+	if got.Status.StaleAgentNamespaces != nil {
+		t.Fatalf("status.staleAgentNamespaces = %v, want nil after the clearing patch", got.Status.StaleAgentNamespaces)
+	}
+}
+
 // TestCellPoolRegistered proves the CellPool kind resolves through the
 // registry as a cluster-scoped kind.
 func TestCellPoolRegistered(t *testing.T) {

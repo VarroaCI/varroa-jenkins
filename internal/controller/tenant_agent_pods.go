@@ -3,7 +3,9 @@ package controller
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strconv"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -171,27 +173,73 @@ func (r *TenantReconciler) reapTenantAgentPods(ctx context.Context, tenant, agen
 	return remaining, first
 }
 
-// reapTenantAgentPodsDue reports whether the steady-state reaper may list
-// the tenant's pods on this tick, and records the list time when it may.
-func (r *TenantReconciler) reapTenantAgentPodsDue(tenant string, now time.Time) bool {
+// agentReapKey is the key of the rate limit and of the last result of one
+// agent namespace of one tenant. A tenant with two agent namespaces keeps two
+// entries, so one namespace's list never holds the other's.
+func agentReapKey(tenant, namespace string) string {
+	return tenant + "/" + namespace
+}
+
+// reapTenantAgentPodsDue reports whether the steady-state reaper may list the
+// pods of one agent namespace of the tenant on this tick, and records the list
+// time when it may.
+func (r *TenantReconciler) reapTenantAgentPodsDue(tenant, namespace string, now time.Time) bool {
 	r.reapMu.Lock()
 	defer r.reapMu.Unlock()
 	if r.lastReap == nil {
 		r.lastReap = map[string]time.Time{}
 	}
-	if last, ok := r.lastReap[tenant]; ok && now.Sub(last) < tenantAgentReapInterval {
+	key := agentReapKey(tenant, namespace)
+	if last, ok := r.lastReap[key]; ok && now.Sub(last) < tenantAgentReapInterval {
 		return false
 	}
-	r.lastReap[tenant] = now
+	r.lastReap[key] = now
 	return true
 }
 
-// forgetTenantAgentReap drops the tenant's rate-limit entry after teardown,
-// so a Tenant name that is reused later starts with no stale entry.
+// staleNamespaceResult returns the error of the last cleanup step that ran for
+// one agent namespace that the tenant left. It is nil when the last step
+// succeeded or when no step ran.
+func (r *TenantReconciler) staleNamespaceResult(tenant, namespace string) error {
+	r.reapMu.Lock()
+	defer r.reapMu.Unlock()
+	return r.staleResults[agentReapKey(tenant, namespace)]
+}
+
+// setStaleNamespaceResult records the result of a cleanup step for one agent
+// namespace that the tenant left.
+func (r *TenantReconciler) setStaleNamespaceResult(tenant, namespace string, err error) {
+	r.reapMu.Lock()
+	defer r.reapMu.Unlock()
+	if r.staleResults == nil {
+		r.staleResults = map[string]error{}
+	}
+	if err == nil {
+		delete(r.staleResults, agentReapKey(tenant, namespace))
+		return
+	}
+	r.staleResults[agentReapKey(tenant, namespace)] = err
+}
+
+// forgetAgentNamespaceReap drops the rate limit and the last result of one
+// agent namespace. The cleanup calls it when the namespace enters the list, so
+// the first step runs at once.
+func (r *TenantReconciler) forgetAgentNamespaceReap(tenant, namespace string) {
+	r.reapMu.Lock()
+	defer r.reapMu.Unlock()
+	delete(r.lastReap, agentReapKey(tenant, namespace))
+	delete(r.staleResults, agentReapKey(tenant, namespace))
+}
+
+// forgetTenantAgentReap drops every rate limit and every last result of the
+// tenant after teardown, so a Tenant name that is reused later starts with no
+// stale entry.
 func (r *TenantReconciler) forgetTenantAgentReap(tenant string) {
 	r.reapMu.Lock()
 	defer r.reapMu.Unlock()
-	delete(r.lastReap, tenant)
+	prefix := tenant + "/"
+	maps.DeleteFunc(r.lastReap, func(key string, _ time.Time) bool { return strings.HasPrefix(key, prefix) })
+	maps.DeleteFunc(r.staleResults, func(key string, _ error) bool { return strings.HasPrefix(key, prefix) })
 }
 
 // ReleaseRunAgentPods deletes the tenant agent pods of one ended run. The

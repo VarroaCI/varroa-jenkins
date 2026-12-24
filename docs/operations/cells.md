@@ -116,7 +116,7 @@ Expect `"status":"True","reason":"TenantPlaced"`.
 
   The `Tenant` reports `TenantWarnings=True`, reason `ItemsHeld`. A new held tenant has no
   folder until fixed. A folder held on any member cell shows no job.
-- **Tenant warnings.** `TenantWarnings` folds all member cells; several-cell lines name cells. When Jenkins refuses a tenant item, the Tenant reports `TenantWarnings=True` with the reason `ItemsApplyFailed`. Other tenants still apply. The cell reports those other tenants as applied. The message names each refused item and its error. A successful items apply clears it.
+- **Tenant warnings.** `TenantWarnings` folds all member cells; several-cell lines name cells. A failed write of the tenant's cloud identity adds the reason `CloudIdentityFailed`, and that reason ranks first. When Jenkins refuses a tenant item, the Tenant reports `TenantWarnings=True` with the reason `ItemsApplyFailed`. Other tenants still apply. The cell reports those other tenants as applied. The message names each refused item and its error. A successful items apply clears it.
   A new cell pod drops a refused tenant from the applied list. The tenant returns when all its items apply.
 - **Branch scan warnings.** A failed or aborted branch scan keeps the branch jobs deferred until a scan succeeds or `rehydrateDeadline` passes. The Tenant reports `TenantWarnings=True`, reason `BranchScanFailed`. Gitea/Forgejo: owner 404 with private-repo proof releases them. GitHub keeps.
 - **Item role.** The operator grants the service identity build, read, and replay permissions
@@ -280,6 +280,8 @@ event carries it. The cause names the age of the last mite heartbeat that the op
 event also names the deleted pod in its `instance` field.
 
 **Teardown** frees the placement record and the name at once.
+
+A failed delete of the cloud identity holds the finalizer after the placement is gone. The condition `CloudIdentityReady` and the tenant warning `CloudIdentityFailed` name the object. The remedy is to give the operator the right that the error names. See [The identity of a tenant cloud](tenant-pod-identity.md#delete-a-tenant).
 
 **Eviction.** Past twice that grace period, the operator sets `status.cell.evacuate`, and every
 tenant moves off on its next placement tick. The init wait and the `MiteUnreachable` wait apply here too. Only recovery clears

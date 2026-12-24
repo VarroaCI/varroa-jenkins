@@ -312,27 +312,37 @@ func (r *Reconciler) gatewayGRPCPort() int32 {
 }
 
 // cellTenantAgentNamespaces resolves a cell's placed tenants
-// (cr.Status.Cell.Tenants) to their spec.pipelines.agentNamespace,
-// deduplicated and sorted. A tenant whose Tenant no longer exists, or that
-// carries no pipelines tenancy, is skipped: the admitted namespace set
-// must never include one a tenant does not actually use.
+// (cr.Status.Cell.Tenants) to their agent namespaces, deduplicated and sorted.
+// Each tenant contributes its spec.pipelines.agentNamespace, the namespace that
+// status.pipelines.agentNamespace still holds, and every namespace on its
+// status.staleAgentNamespaces list. The status value covers the time between an
+// edit of the spec and the next Tenant pass. The stale list keeps a namespace
+// the tenant left until its last agent pod ends. A tenant whose Tenant no
+// longer exists, or that carries no pipelines tenancy, is skipped: the admitted
+// namespace set must never include one a tenant does not actually use.
 func (r *Reconciler) cellTenantAgentNamespaces(ctx context.Context, cr *v1alpha1.Controller) []string {
 	if cr.Status.Cell == nil {
 		return nil
 	}
 	seen := make(map[string]bool)
 	var namespaces []string
-	for _, tenant := range cr.Status.Cell.Tenants {
-		tenant, err := crdstore.Get[v1alpha1.Tenant](ctx, r.store, tenant, "")
+	for _, tenantName := range cr.Status.Cell.Tenants {
+		tenant, err := crdstore.Get[v1alpha1.Tenant](ctx, r.store, tenantName, "")
 		if err != nil || tenant == nil || tenant.Spec.Pipelines == nil {
 			continue
 		}
-		ns := tenant.Spec.Pipelines.AgentNamespace
-		if ns == "" || seen[ns] {
-			continue
+		candidates := []string{tenant.Spec.Pipelines.AgentNamespace}
+		if tenant.Status.Pipelines != nil {
+			candidates = append(candidates, tenant.Status.Pipelines.AgentNamespace)
 		}
-		seen[ns] = true
-		namespaces = append(namespaces, ns)
+		candidates = append(candidates, tenant.Status.StaleAgentNamespaces...)
+		for _, ns := range candidates {
+			if ns == "" || seen[ns] {
+				continue
+			}
+			seen[ns] = true
+			namespaces = append(namespaces, ns)
+		}
 	}
 	sort.Strings(namespaces)
 	return namespaces
