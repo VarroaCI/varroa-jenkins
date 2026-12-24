@@ -75,6 +75,11 @@ describe("PullRequestRunsCard", () => {
     expect(within(rows[1]).getByRole("link")).not.toHaveAttribute("aria-current");
   });
 
+  it("names the cause changes_requested as a review that requested changes", async () => {
+    renderCard({ rows: [createAgentTaskRun({ id: "run-review", followUp: { cause: "changes_requested" } })] });
+    expect(await screen.findByText("A review requested changes")).toBeInTheDocument();
+  });
+
   it("names an unknown cause as it is", async () => {
     renderCard({ rows: [createAgentTaskRun({ id: "run-x", followUp: { cause: "rebase" } })] });
     expect(await screen.findByText("rebase")).toBeInTheDocument();

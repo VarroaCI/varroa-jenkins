@@ -76,6 +76,7 @@ export const CAUSE_LABELS: Record<string, string> = {
   update: "Update from the target branch",
   conflict: "Conflict with the target branch",
   build_failed: "A build failed",
+  changes_requested: "A review requested changes",
 };
 
 /** runTriggerText names the trigger of a run. A follow-up that no person asked shows its own name. */

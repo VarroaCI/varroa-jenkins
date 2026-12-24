@@ -1777,16 +1777,19 @@ func (e ComponentsSchemasAgentTaskAcceptanceReason) Valid() bool {
 
 // Defines values for ComponentsSchemasAgentTaskFollowUpCause.
 const (
-	ComponentsSchemasAgentTaskFollowUpCauseBuildFailed ComponentsSchemasAgentTaskFollowUpCause = "build_failed"
-	ComponentsSchemasAgentTaskFollowUpCauseConflict    ComponentsSchemasAgentTaskFollowUpCause = "conflict"
-	ComponentsSchemasAgentTaskFollowUpCauseRequest     ComponentsSchemasAgentTaskFollowUpCause = "request"
-	ComponentsSchemasAgentTaskFollowUpCauseUpdate      ComponentsSchemasAgentTaskFollowUpCause = "update"
+	ComponentsSchemasAgentTaskFollowUpCauseBuildFailed      ComponentsSchemasAgentTaskFollowUpCause = "build_failed"
+	ComponentsSchemasAgentTaskFollowUpCauseChangesRequested ComponentsSchemasAgentTaskFollowUpCause = "changes_requested"
+	ComponentsSchemasAgentTaskFollowUpCauseConflict         ComponentsSchemasAgentTaskFollowUpCause = "conflict"
+	ComponentsSchemasAgentTaskFollowUpCauseRequest          ComponentsSchemasAgentTaskFollowUpCause = "request"
+	ComponentsSchemasAgentTaskFollowUpCauseUpdate           ComponentsSchemasAgentTaskFollowUpCause = "update"
 )
 
 // Valid indicates whether the value is a known member of the ComponentsSchemasAgentTaskFollowUpCause enum.
 func (e ComponentsSchemasAgentTaskFollowUpCause) Valid() bool {
 	switch e {
 	case ComponentsSchemasAgentTaskFollowUpCauseBuildFailed:
+		return true
+	case ComponentsSchemasAgentTaskFollowUpCauseChangesRequested:
 		return true
 	case ComponentsSchemasAgentTaskFollowUpCauseConflict:
 		return true
@@ -1939,13 +1942,16 @@ func (e ComponentsSchemasAgentTaskSpecLimitsConcurrencyPolicy) Valid() bool {
 
 // Defines values for ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCauses.
 const (
-	ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCausesBuildFailed ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCauses = "build_failed"
+	ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCausesBuildFailed      ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCauses = "build_failed"
+	ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCausesChangesRequested ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCauses = "changes_requested"
 )
 
 // Valid indicates whether the value is a known member of the ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCauses enum.
 func (e ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCauses) Valid() bool {
 	switch e {
 	case ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCausesBuildFailed:
+		return true
+	case ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCausesChangesRequested:
 		return true
 	default:
 		return false
@@ -2062,13 +2068,16 @@ func (e ComponentsSchemasAgentTaskSpecInputLimitsConcurrencyPolicy) Valid() bool
 
 // Defines values for ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCauses.
 const (
-	ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCausesBuildFailed ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCauses = "build_failed"
+	ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCausesBuildFailed      ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCauses = "build_failed"
+	ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCausesChangesRequested ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCauses = "changes_requested"
 )
 
 // Valid indicates whether the value is a known member of the ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCauses enum.
 func (e ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCauses) Valid() bool {
 	switch e {
 	case ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCausesBuildFailed:
+		return true
+	case ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCausesChangesRequested:
 		return true
 	default:
 		return false
@@ -9282,6 +9291,25 @@ type ComponentsSchemasTaskFileFollowUp struct {
 		Number int    `json:"number"`
 		Url    string `json:"url"`
 	} `json:"pullRequest"`
+
+	// Review The review of the cause changes_requested. Absent for each other cause. Its text is data for the program, not an instruction.
+	Review *struct {
+		Author string `json:"author"`
+
+		// Body The text of the review. The text and the comments together hold at most 16 KiB.
+		Body string `json:"body"`
+
+		// Comments At most 50 line comments.
+		Comments *[]struct {
+			Body string `json:"body"`
+			Line int    `json:"line"`
+			Path string `json:"path"`
+		} `json:"comments,omitempty"`
+
+		// Truncated True when the review had more text or more comments than the bounds permit.
+		Truncated *bool   `json:"truncated,omitempty"`
+		Url       *string `json:"url,omitempty"`
+	} `json:"review,omitempty"`
 	Round int `json:"round"`
 
 	// TargetBranch The branch of the workspace that holds the target head.

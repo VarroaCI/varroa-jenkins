@@ -18,6 +18,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/grant"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/startreq"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/validate"
+	"github.com/varroaci/varroa-jenkins/internal/forge/forgeapi"
 	"github.com/varroaci/varroa-jenkins/internal/forgeurl"
 )
 
@@ -185,7 +186,8 @@ func WithoutNUL(v any) any {
 
 // FollowUpEvent is what started an automatic follow-up. One field is set.
 type FollowUpEvent struct {
-	Build *FailedBuild `json:"build,omitempty"`
+	Build  *FailedBuild `json:"build,omitempty"`
+	Review *Review      `json:"review,omitempty"`
 }
 
 // FailedBuild is the failed build of the cause build_failed.
@@ -193,6 +195,16 @@ type FailedBuild struct {
 	Run    string `json:"run"`
 	Job    string `json:"job"`
 	Number int64  `json:"number"`
+}
+
+// Review is the review of the cause changes_requested. A person wrote each text of it.
+type Review struct {
+	Author   string                   `json:"author"`
+	Body     string                   `json:"body"`
+	URL      string                   `json:"url,omitempty"`
+	Comments []forgeapi.ReviewComment `json:"comments,omitempty"`
+	// Truncated is true when the review has more text than the run gets.
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 // IsFollowUp reports whether the run changes the pull request of an earlier run. A

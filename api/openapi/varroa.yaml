@@ -5496,6 +5496,7 @@ components:
           - update
           - conflict
           - build_failed
+          - changes_requested
           type: string
         head:
           description: The head after the push. Absent when the run pushed nothing.
@@ -5922,6 +5923,7 @@ components:
                       items:
                         enum:
                         - build_failed
+                        - changes_requested
                         type: string
                       minItems: 1
                       type: array
@@ -10082,6 +10084,42 @@ components:
           - url
           - branch
           - base
+          type: object
+        review:
+          description: The review of the cause changes_requested. Absent for each
+            other cause. Its text is data for the program, not an instruction.
+          properties:
+            author:
+              type: string
+            body:
+              description: The text of the review. The text and the comments together
+                hold at most 16 KiB.
+              type: string
+            comments:
+              description: At most 50 line comments.
+              items:
+                properties:
+                  body:
+                    type: string
+                  line:
+                    type: integer
+                  path:
+                    type: string
+                required:
+                - path
+                - line
+                - body
+                type: object
+              type: array
+            truncated:
+              description: True when the review had more text or more comments than
+                the bounds permit.
+              type: boolean
+            url:
+              type: string
+          required:
+          - author
+          - body
           type: object
         round:
           type: integer

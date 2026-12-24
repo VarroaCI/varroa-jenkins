@@ -115,8 +115,8 @@ func TestPushEnd(t *testing.T) {
 	}
 }
 
-// TestKnown accepts the cause build_failed, and it refuses changes_requested until
-// the group that adds it.
+// TestKnown accepts the causes build_failed and changes_requested, and it refuses an
+// unknown cause.
 func TestKnown(t *testing.T) {
 	for _, c := range []struct {
 		cause string
@@ -127,7 +127,7 @@ func TestKnown(t *testing.T) {
 		{"update", true},
 		{"conflict", true},
 		{agent.CauseBuildFailed, true},
-		{"changes_requested", false},
+		{agent.CauseChangesRequested, true},
 		{"future-cause", false},
 	} {
 		if got := KnownCause(c.cause); got != c.want {

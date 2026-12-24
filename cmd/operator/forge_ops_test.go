@@ -123,6 +123,46 @@ func (s stampOps) PullUpdate(ctx context.Context, _ forgeapi.PullUpdateRequest) 
 	return forgeapi.PullUpdateReply{Status: forgeapi.Status{OK: true}, Result: forgeapi.MergePushed, Head: s.id}
 }
 
+func (s stampOps) ReviewInfo(ctx context.Context, _ forgeapi.ReviewInfoRequest) forgeapi.ReviewInfoReply {
+	if s.deadline != nil {
+		if d, ok := ctx.Deadline(); ok {
+			*s.deadline = d
+		}
+	}
+	return forgeapi.ReviewInfoReply{Status: forgeapi.Status{OK: true}, Author: s.id}
+}
+
+// TestHandleForgeReviewInfo checks the decode fault, the shard rule, and the deadline
+// of the review read.
+func TestHandleForgeReviewInfo(t *testing.T) {
+	ring := sharding.NewRing(8)
+	held := map[int]bool{ring.ShardFor(forgeops.ShardKey("payments")): true}
+	body, err := json.Marshal(forgeapi.ReviewInfoRequest{Tenant: "payments", Repo: "https://git.example.org/a/b", Number: 4, Reviewer: "bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := handleForgeReviewInfo(context.Background(), slog.Default(), stampOps{id: "x"}, ownerEnter(held, ring), []byte("{not json"))
+	var bad forgeapi.ReviewInfoReply
+	if err := json.Unmarshal(got, &bad); err != nil || bad.Code != forgeapi.CodeInvalidRequest {
+		t.Fatalf("decode fault: reply %q: %v", got, err)
+	}
+
+	if got := handleForgeReviewInfo(context.Background(), slog.Default(), stampOps{id: "x"}, ownerEnter(map[int]bool{}, ring), body); got != nil {
+		t.Fatalf("a replica that does not own the shard answered %q", got)
+	}
+
+	var seen time.Time
+	before := time.Now()
+	handleForgeReviewInfo(context.Background(), slog.Default(), stampOps{deadline: &seen}, ownerEnter(held, ring), body)
+	if seen.IsZero() {
+		t.Fatal("no deadline on the forge call")
+	}
+	if d := seen.Sub(before); d < forgeRequestTimeout || d > forgeRequestTimeout+2*time.Second {
+		t.Fatalf("deadline %v after the call start, want about %v", d, forgeRequestTimeout)
+	}
+}
+
 // updateBody returns a pull-update request for the payments Tenant that carries
 // the deadline d.
 func updateBody(t *testing.T, d time.Time) []byte {

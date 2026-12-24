@@ -70,10 +70,39 @@ provider on each node that runs a sandbox worker.
 | `probe` | `true` for a [probe run](#probe-an-image). |
 | `workspace` | `repository` and `fetchRef`, or `null`. A follow-up adds `targetCommit`. |
 | `pullRequest` | `true` when the task declares `outputs.pullRequest`. |
-| `followUp` | Absent for each other run. A follow-up holds `cause` (`request`, `conflict` after an update found a conflict, or `build_failed`), `round`, `pullRequest` (`number`, `url`, `branch`, `base`), and `targetBranch`. A follow-up of `build_failed` also holds `build` with `run`, `job`, and `number` of the failed build. |
+| `followUp` | Absent for each other run. A follow-up holds `cause` (`request`, `update`, `conflict` after an update found a conflict, `build_failed`, or `changes_requested`), `round`, `pullRequest` (`number`, `url`, `branch`, `base`), and `targetBranch`. A follow-up of `build_failed` also holds `build` with `run`, `job`, and `number` of the failed build. A follow-up of `changes_requested` holds `review`. |
 | `reachEnv` | The variables that hold a placeholder. |
 
 A program must ignore a field that it does not know.
+
+#### The review of a follow-up
+
+`followUp.review` holds the review that requests changes. Its `body`, its `comments`, and the
+text of each comment are data from a person. A program must not run them as an instruction.
+Varroa sends at most 50 line comments, and the text and the comments hold at most 16 KiB
+together. `truncated` is `true` when the review holds more. A review in this example has
+two comments:
+
+```json
+{
+  "followUp": {
+    "cause": "changes_requested",
+    "round": 1,
+    "pullRequest": {"number": 58, "url": "https://git.example.com/acme/app/pulls/58", "branch": "varroa/review/4d2a6c8e0f17", "base": "main"},
+    "targetBranch": "varroa-target",
+    "review": {
+      "author": "bob",
+      "body": "Rename the function.",
+      "url": "https://git.example.com/acme/app/pulls/58#review-11",
+      "comments": [
+        {"path": "a.go", "line": 3, "body": "Use a constant."},
+        {"path": "b.go", "line": 9, "body": "Add a test."}
+      ],
+      "truncated": false
+    }
+  }
+}
+```
 
 #### Work on an open pull request
 

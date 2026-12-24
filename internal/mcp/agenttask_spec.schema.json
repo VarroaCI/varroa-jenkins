@@ -164,7 +164,8 @@
                   "description": "Causes are the events.",
                   "items": {
                     "enum": [
-                      "build_failed"
+                      "build_failed",
+                      "changes_requested"
                     ],
                     "type": "string"
                   },

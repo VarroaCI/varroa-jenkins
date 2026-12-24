@@ -25,6 +25,18 @@ type fakeForge struct {
 	asked      []forgeapi.PermissionRequest
 	pulls      []forgeapi.PullInfoRequest
 	clusters   []string
+	// review is the answer of ReviewInfo. reviewErr is its relay fault. reviews counts
+	// the calls, and reviewAsked holds each request.
+	review      forgeapi.ReviewInfoReply
+	reviewErr   error
+	reviews     int
+	reviewAsked []forgeapi.ReviewInfoRequest
+}
+
+func (f *fakeForge) ReviewInfo(_ context.Context, cluster string, r forgeapi.ReviewInfoRequest) (forgeapi.ReviewInfoReply, error) {
+	f.reviews++
+	f.reviewAsked, f.clusters = append(f.reviewAsked, r), append(f.clusters, cluster)
+	return f.review, f.reviewErr
 }
 
 func (f *fakeForge) Permission(_ context.Context, cluster string, r forgeapi.PermissionRequest) (forgeapi.PermissionReply, error) {

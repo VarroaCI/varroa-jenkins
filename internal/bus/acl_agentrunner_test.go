@@ -49,6 +49,7 @@ func startAgentRunnerACLServer(t *testing.T) *server.Server {
 						"operator.*.forge.bundlecheck",
 						"operator.*.forge.pullrequest",
 						"operator.*.forge.pullupdate",
+						"operator.*.forge.reviewinfo",
 						"$JS.API.INFO",
 						"$JS.API.STREAM.INFO.varroa_activity",
 						"$JS.API.CONSUMER.CREATE.varroa_activity.>",
@@ -329,8 +330,8 @@ func TestACL_Sandbox(t *testing.T) {
 }
 
 // TestACL_AgentTaskForge proves that the agentrunner user reads the permission of
-// a person and a pull request, asks for a bundle check and a push, and that only
-// the BFF tier can ask for a review.
+// a person, a pull request, and the text of a review, asks for a bundle check and a
+// push, and that only the BFF tier can ask for a review comment.
 func TestACL_AgentTaskForge(t *testing.T) {
 	srv := startAgentRunnerACLServer(t)
 	for _, tc := range []struct {
@@ -342,22 +343,26 @@ func TestACL_AgentTaskForge(t *testing.T) {
 		{"agentrunner", "ar_pass", "bundlecheck", false},
 		{"agentrunner", "ar_pass", "pullrequest", false},
 		{"agentrunner", "ar_pass", "pullupdate", false},
+		{"agentrunner", "ar_pass", "reviewinfo", false},
 		{"agentrunner", "ar_pass", "review", true},
+		{"gateway", "gw_pass", "reviewinfo", true},
 		{"gateway", "gw_pass", "bundlecheck", true},
 		{"gateway", "gw_pass", "pullrequest", true},
 		{"gateway", "gw_pass", "pullupdate", true},
 		{"gateway", "gw_pass", "pullinfo", true},
 		{"gateway", "gw_pass", "review", true},
 	} {
-		nc, denied := asyncDenial(t, srv.ClientURL(), tc.user, tc.pass)
-		if err := nc.Publish(OperatorForgeSubject("core", tc.verb), []byte("{}")); err != nil {
-			t.Fatalf("Publish: %v", err)
-		}
-		nc.Flush()
-		time.Sleep(200 * time.Millisecond)
-		if got := denied() != nil; got != tc.denied {
-			t.Errorf("%s publishes forge.%s: denied = %v, want %v", tc.user, tc.verb, got, tc.denied)
-		}
+		t.Run(tc.user+" "+tc.verb, func(t *testing.T) {
+			nc, denied := asyncDenial(t, srv.ClientURL(), tc.user, tc.pass)
+			if err := nc.Publish(OperatorForgeSubject("core", tc.verb), []byte("{}")); err != nil {
+				t.Fatalf("Publish: %v", err)
+			}
+			nc.Flush()
+			time.Sleep(200 * time.Millisecond)
+			if got := denied() != nil; got != tc.denied {
+				t.Errorf("%s publishes forge.%s: denied = %v, want %v", tc.user, tc.verb, got, tc.denied)
+			}
+		})
 	}
 }
 

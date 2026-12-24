@@ -199,7 +199,8 @@ path of the forge: `github-webhook/` or `gitea-webhook/post`. The hook needs the
 
 - the pull request events;
 - the comment events of issues and pull requests, for the command `/varroa <task name>`;
-- the push event.
+- the push event;
+- the pull request review event, for the cause `changes_requested`.
 
 Use the content type `application/json`. A form delivery starts no agent task. A delivery that the
 door does not [consume itself](#re-run-from-a-forge) also reaches Jenkins. An agent task never

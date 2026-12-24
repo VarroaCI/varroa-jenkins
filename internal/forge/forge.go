@@ -171,6 +171,19 @@ type ReviewComment struct {
 	Body string
 }
 
+// Review is one review that requests changes. Comments holds its line comments.
+type Review struct {
+	Reviewer, Body, URL string
+	Comments            []ReviewComment
+}
+
+// ReviewReader is implemented by a client that reads one review of a pull request. An
+// id of 0 selects the newest review of reviewer that requests changes. The answer holds
+// at most limit comments.
+type ReviewReader interface {
+	Review(ctx context.Context, r Repo, number int, id int64, reviewer string, limit int) (Review, error)
+}
+
 // ReviewWriter is implemented by a client that posts a comment review on a
 // pull request. The review never approves and never requests a change. A line
 // that is not in the diff answers ErrConflict on a forge that checks it.

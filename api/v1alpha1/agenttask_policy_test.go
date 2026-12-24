@@ -78,6 +78,8 @@ func TestAgentTaskFollowUpCauses(t *testing.T) {
 		want   bool
 	}{
 		{"build_failed", []interface{}{"build_failed"}, true},
+		{"changes_requested", []interface{}{"changes_requested"}, true},
+		{"both causes", []interface{}{"build_failed", "changes_requested"}, true},
 		{"an empty list", []interface{}{}, false},
 		{"an unknown cause", []interface{}{"request"}, false},
 		{"a cause two times", []interface{}{"build_failed", "build_failed"}, false},

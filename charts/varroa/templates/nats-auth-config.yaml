@@ -382,6 +382,8 @@ stringData:
               "operator.*.forge.pullrequest"
               // The update of a pull request from its target branch.
               "operator.*.forge.pullupdate"
+              // The text of a review that starts a follow-up.
+              "operator.*.forge.reviewinfo"
 {{- end }}
               // The bus health probe: the JetStream account status.
               "$JS.API.INFO"

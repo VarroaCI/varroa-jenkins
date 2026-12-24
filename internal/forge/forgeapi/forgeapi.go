@@ -25,6 +25,9 @@ const (
 	// VerbBundleCheck checks the bundle of an agent task run. Only an install with
 	// agent tasks serves it.
 	VerbBundleCheck = "bundlecheck"
+	// VerbReviewInfo reads one review that requests changes. Only an operator with agent
+	// tasks on answers it.
+	VerbReviewInfo = "reviewinfo"
 	// VerbPullUpdate merges the target branch into the branch of a pull request of an
 	// agent task. Only an install with agent tasks answers it.
 	VerbPullUpdate = "pullupdate"
@@ -237,6 +240,33 @@ type ReviewRequest struct {
 	// operator refuses a request that has too little time left before it, and
 	// makes no forge call.
 	Deadline time.Time `json:"deadline"`
+}
+
+// ReviewInfoRequest asks for one review that requests changes. ID is 0 for a forge whose
+// event holds no review id. The newest such review of Reviewer then counts.
+type ReviewInfoRequest struct {
+	Tenant   string `json:"tenant"`
+	Repo     string `json:"repo"`
+	Number   int    `json:"number"`
+	ID       int64  `json:"id,omitempty"`
+	Reviewer string `json:"reviewer"`
+}
+
+// The bounds of the text of a ReviewInfoReply.
+const (
+	MaxReviewInfoComments = 50
+	MaxReviewInfoBytes    = 16 << 10
+)
+
+// ReviewInfoReply holds the text of one review. Truncated is true when the review has
+// more text or more comments than the bounds permit.
+type ReviewInfoReply struct {
+	Status
+	Author    string          `json:"author,omitempty"`
+	Body      string          `json:"body,omitempty"`
+	URL       string          `json:"url,omitempty"`
+	Comments  []ReviewComment `json:"comments,omitempty"`
+	Truncated bool            `json:"truncated,omitempty"`
 }
 
 // ReviewReply reports the review that the forge stored.

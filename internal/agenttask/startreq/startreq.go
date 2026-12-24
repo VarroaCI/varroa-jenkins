@@ -61,6 +61,16 @@ type StartRequest struct {
 	// Cause is the cause of a follow-up. A comment with an empty cause is a follow-up
 	// only when the pull request is of the task.
 	Cause string `json:"cause,omitempty"`
+	// Review names the review of the cause changes_requested.
+	Review *Review `json:"review,omitempty"`
+}
+
+// Review is a review that requests changes. ID is 0 for a forge whose event holds no
+// review id. Body is the text of the event, at most 4 KiB.
+type Review struct {
+	ID       int64  `json:"id,omitempty"`
+	Reviewer string `json:"reviewer"`
+	Body     string `json:"body,omitempty"`
 }
 
 // ManualKey returns the trigger key of one manual request.

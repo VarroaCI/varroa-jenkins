@@ -66,6 +66,9 @@ func ReadForgeInputs(inputs map[string]any) (ForgeInputs, error) {
 	return out, nil
 }
 
+// CutText returns the first 4 KiB of a text of a person.
+func CutText(s string) string { return cutPrompt(s) }
+
 func cutPrompt(s string) string {
 	if len(s) <= maxPrompt {
 		return s

@@ -1,6 +1,7 @@
 package forge
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -169,6 +170,36 @@ func (g *githubClient) CollaboratorPermission(ctx context.Context, r Repo, login
 // PullRequest reads the commits and the branches of one pull request.
 func (g *githubClient) PullRequest(ctx context.Context, r Repo, number int) (PullInfo, error) {
 	return g.pullRequest(ctx, r, number)
+}
+
+// Review reads one review and its line comments. An outdated comment has only the line
+// of the commit that it was written on.
+func (g *githubClient) Review(ctx context.Context, r Repo, number int, id int64, _ string, limit int) (Review, error) {
+	p := repoPath(r) + "/pulls/" + strconv.Itoa(number) + "/reviews/" + strconv.FormatInt(id, 10)
+	var head struct {
+		Body    string `json:"body"`
+		HTMLURL string `json:"html_url"`
+		User    struct {
+			Login string `json:"login"`
+		} `json:"user"`
+	}
+	if err := g.getJSON(ctx, p, nil, &head); err != nil {
+		return Review{}, err
+	}
+	var comments []struct {
+		Path         string `json:"path"`
+		Line         int    `json:"line"`
+		OriginalLine int    `json:"original_line"`
+		Body         string `json:"body"`
+	}
+	if err := g.getJSON(ctx, p+"/comments", url.Values{"per_page": {strconv.Itoa(limit)}}, &comments); err != nil {
+		return Review{}, err
+	}
+	out := Review{Reviewer: head.User.Login, Body: head.Body, URL: head.HTMLURL}
+	for _, c := range comments {
+		out.Comments = append(out.Comments, ReviewComment{Path: c.Path, Line: cmp.Or(c.Line, c.OriginalLine), Body: c.Body})
+	}
+	return out, nil
 }
 
 // CreateReview posts one comment review. GitHub answers 422 for a line that is

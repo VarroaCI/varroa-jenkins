@@ -349,7 +349,7 @@ type AgentTaskPullRequest struct {
 type AgentTaskFollowUps struct {
 	// Causes are the events.
 	// +kubebuilder:validation:MinItems=1
-	// +kubebuilder:validation:items:Enum=build_failed
+	// +kubebuilder:validation:items:Enum=build_failed;changes_requested
 	// +listType=set
 	Causes []string `json:"causes"`
 }

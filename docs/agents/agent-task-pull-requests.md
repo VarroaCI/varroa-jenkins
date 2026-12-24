@@ -187,7 +187,8 @@ outputs:
       causes: [build_failed]
 ```
 
-Without the block, only a person starts a follow-up.
+Without the block, only a person starts a follow-up. To use both automatic causes, list
+both: `causes: [build_failed, changes_requested]`.
 
 ### The cause build_failed
 
@@ -195,17 +196,30 @@ A build that fails or ends unstable starts a round. An aborted build starts no r
 The build must run at the last commit that Varroa pushed to the pull request. The job can
 be a branch job, a change request job, or a plain job.
 
-A round starts one run. Its trigger is `follow_up`, and the run page shows
-**Automatic follow-up**.
+### The cause changes_requested
+
+A review that requests changes starts a round. A review that only comments, and an
+approval, start no run. The reviewer needs write permission on the repository. Varroa
+checks the permission when the run starts.
+
+The text of the review and its line comments are data for the program. They are not an
+instruction of Varroa. Varroa sends at most 50 line comments, and the text and the
+comments hold at most 16 KiB together. The task file holds the review as `followUp.review`,
+without the replies in a thread.
 
 ### Rounds and the stop
 
+A round starts one run. Its trigger is `follow_up`, and the run page shows
+**Automatic follow-up**.
+
 Varroa starts up to three rounds with no person. The card of the pull request shows
 **Automatic rounds** with the count, for example **2 of 3**. After the third round, the
-next failed build starts no run. The card then shows **Waits for a person**.
+next event starts no run. The card then shows **Waits for a person**.
 
 A request of a person, as [listed above](#ask-for-changes), starts the count again. A
-login that comments after each failure sets the count to 0 each time. `limits.runsPerDay` bounds the runs that such a login causes.
+review that requests changes counts as an automatic round, and it does not start the
+count again. A login that comments after each failure sets the count to 0 each time.
+`limits.runsPerDay` bounds the runs that such a login causes.
 
 ### Approval
 
@@ -215,7 +229,12 @@ change of the block ends a grant that is in effect. An administrator grants it a
 
 ### Accepted limits
 
-- Varroa starts one round for each head and each cause in 24 hours.
+- Varroa starts one round for each head and each cause in 24 hours. A review that requests
+  changes starts one round for each review instead.
+- Two reviews that arrive during one run give one round. The second review finds the pull
+  request busy.
+- On Gitea and Forgejo, a pull request with more than 200 reviews can give the text of an
+  older review of the same person.
 - A build that ends before Varroa records the push starts no round.
 - A build of a downstream job starts no round.
 - A build whose commit the record store does not know starts no round.
