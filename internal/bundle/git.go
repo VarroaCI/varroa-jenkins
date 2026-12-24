@@ -261,7 +261,7 @@ func (g *GitCloner) Clone(ctx context.Context, repoURL, revision, targetDir stri
 // resolveRevision returns the commit SHA for revision. A full commit SHA is
 // returned as it is, so no remote call runs. An empty revision resolves HEAD.
 func (g *GitCloner) resolveRevision(ctx context.Context, repoURL, revision string, auth *GitAuth) (string, error) {
-	if isCommitSHA(revision) {
+	if IsCommitSHA(revision) {
 		return revision, nil
 	}
 	if revision == "" {
@@ -384,7 +384,7 @@ func (g *GitCloner) RemoteSHA(ctx context.Context, repoURL, revision string, aut
 	if revision == "" {
 		return "", fmt.Errorf("revision is required for git ls-remote")
 	}
-	if isCommitSHA(revision) {
+	if IsCommitSHA(revision) {
 		return revision, nil
 	}
 
@@ -446,8 +446,8 @@ func lsRemoteSHA(out string) (string, bool) {
 	return firstSHA, true
 }
 
-// isCommitSHA returns true if s is a 40-character hex string (a pinned commit SHA).
-func isCommitSHA(s string) bool {
+// IsCommitSHA returns true if s is a 40-character hex string (a pinned commit SHA).
+func IsCommitSHA(s string) bool {
 	if len(s) != 40 {
 		return false
 	}
@@ -489,6 +489,27 @@ func RepoHost(repoURL string) (string, error) {
 	}
 
 	return "", fmt.Errorf("unrecognized repo URL format: %s", redactURL(u))
+}
+
+// RepoPath extracts the repository path of a git repository URL, without the
+// outer slashes and without a .git suffix. It accepts the URL forms of RepoHost.
+func RepoPath(repoURL string) (string, error) {
+	u := strings.TrimSpace(repoURL)
+	var p string
+	if strings.Contains(u, "://") {
+		parsed, err := url.Parse(u)
+		if err != nil {
+			return "", fmt.Errorf("parse repo URL %s", redactURL(u))
+		}
+		p = parsed.Path
+	} else if i := strings.Index(u, ":"); i > 0 && !strings.Contains(u[:i], "/") {
+		p = u[i+1:]
+	}
+	p = strings.Trim(strings.TrimSuffix(strings.Trim(p, "/"), ".git"), "/")
+	if p == "" {
+		return "", fmt.Errorf("no repository path in %s", redactURL(u))
+	}
+	return p, nil
 }
 
 // CheckHostAllowed verifies that host is present in the comma-separated,

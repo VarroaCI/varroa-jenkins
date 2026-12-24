@@ -66,6 +66,7 @@ const maxWebhookBodyBytes = 1 << 20 // 1 MiB
 //	/hibernation/{token}/clusters/{cluster}/ns/{ns}/queue/{ctrl}/{path...}
 //	/hibernation/{token}/clusters/{cluster}/ns/{ns}/redirect/{ctrl}/{path...}
 //	/hibernation/{token}/clusters/{cluster}/ns/{ns}/status/{ctrl}
+//	/hibernation/{token}/clusters/{cluster}/ns/{ns}/catalogsources/{name}
 //	/hibernation/{token}/tenants/{tenant}/queue/{path...}
 //	/hibernation/{token}/tenants/{tenant}/tasks/{task}  (only with agent tasks on)
 //
@@ -93,6 +94,8 @@ func (s *Server) HandleHibernationDispatch(w http.ResponseWriter, r *http.Reques
 
 // handleControllerHibernationDispatch implements the controller shape:
 // {token}/clusters/{cluster}/ns/{ns}/{action}/{ctrl}[/{path...}].
+// The catalogsources action has the shape /catalogsources/{name} and takes a
+// signed push event of a git CatalogSource.
 func (s *Server) handleControllerHibernationDispatch(w http.ResponseWriter, r *http.Request, parts []string) {
 	token := parts[0]
 	cluster := parts[2]
@@ -118,6 +121,12 @@ func (s *Server) handleControllerHibernationDispatch(w http.ResponseWriter, r *h
 		s.handleHibernationRedirect(w, r, token, cluster, ns, ctrl, path)
 	case "status":
 		s.handleHibernationStatus(w, r, token, cluster, ns, ctrl)
+	case "catalogsources":
+		if token == "" || strings.Contains(parts[6], "/") {
+			http.Error(w, "404 not found", http.StatusNotFound)
+			return
+		}
+		s.handleCatalogWebhook(w, r, token, catalogDoorKey{Cluster: cluster, Namespace: ns, Name: ctrl})
 	default:
 		http.Error(w, "404 not found", http.StatusNotFound)
 	}

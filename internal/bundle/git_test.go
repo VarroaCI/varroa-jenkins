@@ -394,8 +394,8 @@ func TestIsCommitSHA(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.s, func(t *testing.T) {
-			if got := isCommitSHA(tt.s); got != tt.want {
-				t.Errorf("isCommitSHA(%q) = %v, want %v", tt.s, got, tt.want)
+			if got := IsCommitSHA(tt.s); got != tt.want {
+				t.Errorf("IsCommitSHA(%q) = %v, want %v", tt.s, got, tt.want)
 			}
 		})
 	}
@@ -647,5 +647,39 @@ func TestRemoteSHA_PeelsAnnotatedTag(t *testing.T) {
 		if got != tt.want {
 			t.Errorf("RemoteSHA(%q) = %q, want %q", tt.revision, got, tt.want)
 		}
+	}
+}
+
+func TestRepoPath(t *testing.T) {
+	tests := []struct {
+		name    string
+		url     string
+		want    string
+		wantErr bool
+	}{
+		{name: "https with .git", url: "https://h/a/b.git", want: "a/b"},
+		{name: "ssh with port and slashes", url: "ssh://git@h:22/a/b/", want: "a/b"},
+		{name: "scp-like", url: "git@h:a/b.git", want: "a/b"},
+		{name: "user info is dropped", url: "https://u:p@h/a/b", want: "a/b"},
+		{name: "prefix and trailing slash", url: "https://h/pre/a/b.git/", want: "pre/a/b"},
+		{name: "host only", url: "https://h/", wantErr: true},
+		{name: "secret not in error", url: "https://u:pw@h/", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := RepoPath(tt.url)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("RepoPath(%q) error = %v, wantErr %v", tt.url, err, tt.wantErr)
+			}
+			if err != nil {
+				if strings.Contains(err.Error(), "pw") {
+					t.Fatalf("RepoPath(%q) error holds the password: %v", tt.url, err)
+				}
+				return
+			}
+			if got != tt.want {
+				t.Errorf("RepoPath(%q) = %q, want %q", tt.url, got, tt.want)
+			}
+		})
 	}
 }

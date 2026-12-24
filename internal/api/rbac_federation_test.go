@@ -770,3 +770,7 @@ func TestRBACFederationReconcilerWritesAndDeletesAllTenantsCopy(t *testing.T) {
 		t.Fatalf("hive bindings = %v, want only the bind-admin child", brood.bindings["dev-cluster"])
 	}
 }
+
+func (f *fakeConfigBrood) CatalogDoor(context.Context, string, string, string, string) (bus.CatalogDoorResponse, error) {
+	return bus.CatalogDoorResponse{}, nil
+}

@@ -59,6 +59,9 @@ type ConfigBrood interface {
 	UpdateCatalogSource(ctx context.Context, cluster, ns, name string, obj json.RawMessage) (json.RawMessage, error)
 	DeleteCatalogSource(ctx context.Context, cluster, ns, name string) error
 	SyncCatalogSource(ctx context.Context, cluster string, req bus.CatalogSyncRequest) error
+	// CatalogDoor asks the operator of cluster to check a webhook token. Each
+	// refusal answers the same not_found BroodError.
+	CatalogDoor(ctx context.Context, cluster, ns, name, token string) (bus.CatalogDoorResponse, error)
 
 	// --- JenkinsRoles (cluster-scoped) ---
 	ListJenkinsRoles(ctx context.Context, cluster string) ([]json.RawMessage, error)
@@ -763,6 +766,19 @@ func (f *busConfigBrood) SyncCatalogSource(ctx context.Context, cluster string, 
 		return fmt.Errorf("sync source decode: %w", err)
 	}
 	return f.codeToErr(resp.Code, resp.Error)
+}
+
+func (f *busConfigBrood) CatalogDoor(ctx context.Context, cluster, ns, name, token string) (bus.CatalogDoorResponse, error) {
+	respData, err := f.readTo(ctx, bus.OperatorCatalogSubject(cluster, "sourcedoor"),
+		bus.CatalogDoorRequest{Namespace: ns, Name: name, Token: token}, configGetTimeout)
+	if err != nil {
+		return bus.CatalogDoorResponse{}, err
+	}
+	var resp bus.CatalogDoorResponse
+	if err := json.Unmarshal(respData, &resp); err != nil {
+		return bus.CatalogDoorResponse{}, fmt.Errorf("catalog door decode: %w", err)
+	}
+	return resp, f.codeToErr(resp.Code, resp.Error)
 }
 
 func (f *busConfigBrood) CreateJenkinsRole(ctx context.Context, cluster, name string, obj json.RawMessage) (json.RawMessage, error) {

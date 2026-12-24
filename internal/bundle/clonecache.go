@@ -381,7 +381,7 @@ func fetchCommit(ctx context.Context, bare, repoURL, sha, revision string, auth 
 		return "", err
 	}
 	peeled, ok := peelCommit(ctx, bare, sha)
-	if !ok && !isCommitSHA(revision) {
+	if !ok && !IsCommitSHA(revision) {
 		ref := revision
 		if ref == "" {
 			ref = "HEAD"
@@ -414,7 +414,7 @@ func fetchBareRef(ctx context.Context, bare, repoURL, sha, revision string, auth
 
 	var stderr bytes.Buffer
 
-	if isCommitSHA(revision) {
+	if IsCommitSHA(revision) {
 		// Pinned SHA: fetch into a ref so it's reachable for clone.
 		ref := "refs/varroa/pinned/" + sha
 		cmd := gitCommand(ctx, "-C", bare, "fetch", "--depth=1", "--no-tags", repoURL, "+"+sha+":"+ref)

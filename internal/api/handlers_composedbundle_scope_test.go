@@ -304,3 +304,7 @@ func TestDispatchComposedBundles_Admin_ListSeesAll(t *testing.T) {
 		t.Errorf("admin list namespaces = %v, want both namespaces", got)
 	}
 }
+
+func (f *scopeTestConfigBrood) CatalogDoor(context.Context, string, string, string, string) (bus.CatalogDoorResponse, error) {
+	return bus.CatalogDoorResponse{}, nil
+}

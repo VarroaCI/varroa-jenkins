@@ -755,3 +755,7 @@ func baselinePluginVersion(t *testing.T, artifactID string) string {
 	t.Fatalf("baseline has no pin for %q", artifactID)
 	return ""
 }
+
+func (f *fakeConfigBroodForTest) CatalogDoor(context.Context, string, string, string, string) (bus.CatalogDoorResponse, error) {
+	return bus.CatalogDoorResponse{}, nil
+}

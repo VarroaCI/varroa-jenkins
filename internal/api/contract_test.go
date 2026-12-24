@@ -1287,3 +1287,7 @@ const contractTenantVersion = "300"
 // contractPreflightFailVersion makes the fake operator fail the preflight of
 // a patch. The fake answers the refusal with the checks, as the operator does.
 const contractPreflightFailVersion = "contract-preflight-fail"
+
+func (f *stubConfigBrood) CatalogDoor(context.Context, string, string, string, string) (bus.CatalogDoorResponse, error) {
+	return bus.CatalogDoorResponse{}, nil
+}

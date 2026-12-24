@@ -119,7 +119,47 @@ To read the signing secret, use `kubectl`:
 kubectl get secret -n varroa-system platform-catalog-catalog-webhook -o jsonpath='{.data.secret}' | base64 -d
 ```
 
-No endpoint reads the Secret yet.
+The forge sends each push event to the webhook address of the source:
+
+```
+https://<dashboard host>/hibernation/<token>/clusters/<cluster>/ns/<namespace>/catalogsources/<name>
+```
+
+Replace `<token>` with the `token` key of the Secret. Replace `<cluster>`, `<namespace>`, and `<name>` with the cluster, the namespace, and the name of the source. The address needs no login. Keep it private.
+
+To set up the webhook in your forge:
+
+- **GitHub:** open the repository settings, then **Webhooks**, then **Add webhook**. Set the payload URL, the content type `application/json`, and the secret (the `secret` key of the Secret). Select the push event only.
+- **Gitea and Forgejo:** open the repository settings, then **Webhooks**. Add a Gitea or Forgejo webhook. Set the target URL, the content type `application/json`, and the secret. Select the push event only.
+
+A push starts a sync only when it moves the ref that the source tracks:
+
+- An empty `revision` tracks the default branch of the repository.
+- A branch name or a tag name tracks that ref.
+- A full `refs/...` name tracks that ref.
+- A commit SHA tracks no ref. A push never starts a sync for it.
+
+The poll still syncs the source every `syncIntervalSeconds`. A push that Varroa does not accept is not lost: the next poll syncs the source.
+
+The forge gets one of these answers:
+
+| Status | Body | Meaning |
+|---|---|---|
+| `202` | `{"status":"accepted"}` | The push starts a sync at the next controller tick. |
+| `200` | `{"status":"ignored"}` | The event is not a push, or the push does not move the tracked ref. |
+| `400` | Plain text | The body of a push is not JSON. |
+| `401` | `{"error":"unauthorized"}` | The token, the source, the forge, or the signature is wrong. Each cause gives this answer. |
+| `405` | Plain text | The method is not `POST`. |
+| `413` | Plain text | The body is larger than 1 MiB. |
+| `429` | Plain text | The source got more than 60 accepted pushes in one minute. |
+| `503` | Plain text | Varroa cannot check the request now. The poll still syncs the source. |
+
+Symptoms and their causes:
+
+- `401` for each delivery: the token in the address, the `secret` value, or the forge is wrong. Check the Secret and the webhook settings of the forge.
+- `200` with `ignored`: the push moved another ref, or the source tracks a commit SHA.
+- `429`: more pushes arrive than the limit allows. The poll still syncs the source.
+- `503`: the cluster list or the operator of the source cluster does not answer. Check the cluster.
 
 ## Publish from OCI
 
