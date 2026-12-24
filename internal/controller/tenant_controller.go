@@ -518,6 +518,7 @@ func (r *TenantReconciler) Reconcile(ctx context.Context, req reconcile.Request)
 			Pools:              poolSummaries,
 			ProfileExists:      r.profileExists(ctx),
 			ManagedNamespaces:  r.managedSet,
+			ReleaseNamespace:   r.operatorNamespace,
 			RecordStoreEnabled: r.claimGate == "1",
 			BlobsModeS3:        r.blobsModeS3(),
 			MaxTenantsDefault:  int32(r.cellsConfig.MaxTenantsPerCell),
@@ -1185,15 +1186,16 @@ func buildCellCandidate(cr *v1alpha1.Controller, profiles []*v1alpha1.JenkinsVer
 // tenantWarningPriority orders the TenantWarnings condition's Reason
 // (tenant-placement spec): the lowest rank wins.
 var tenantWarningPriority = map[string]int{
-	v1alpha1.TenantReasonCloudIdentityFailed:   0,
-	v1alpha1.TenantReasonItemsHeld:             1,
-	v1alpha1.TenantReasonItemsApplyFailed:      2,
-	v1alpha1.TenantReasonBundleKeysIgnored:     3,
-	v1alpha1.TenantReasonPodTemplateSkipped:    4,
-	v1alpha1.TenantReasonServiceAccountMissing: 5,
-	v1alpha1.TenantReasonCredentialSkipped:     6,
-	v1alpha1.TenantReasonHibernationIgnored:    7,
-	v1alpha1.TenantReasonBranchScanFailed:      8,
+	v1alpha1.TenantReasonCloudIdentityFailed:    0,
+	v1alpha1.TenantReasonAgentNamespaceReserved: 1,
+	v1alpha1.TenantReasonItemsHeld:              2,
+	v1alpha1.TenantReasonItemsApplyFailed:       3,
+	v1alpha1.TenantReasonBundleKeysIgnored:      4,
+	v1alpha1.TenantReasonPodTemplateSkipped:     5,
+	v1alpha1.TenantReasonServiceAccountMissing:  6,
+	v1alpha1.TenantReasonCredentialSkipped:      7,
+	v1alpha1.TenantReasonHibernationIgnored:     8,
+	v1alpha1.TenantReasonBranchScanFailed:       9,
 }
 
 // foldedWarning is one distinct tenant warning and the namespace/name keys
@@ -1301,6 +1303,14 @@ func (r *TenantReconciler) ownTenantWarnings(ctx context.Context, status *v1alph
 			Tenant:  tenant.Name,
 			Reason:  v1alpha1.TenantReasonCloudIdentityFailed,
 			Message: "the cloud identity is not up to date: " + cond.Message,
+		})
+	}
+	if status.Placement != nil && !tenantTearingDown(tenant) && r.operatorNamespace != "" &&
+		tenant.Spec.Pipelines != nil && tenant.Spec.Pipelines.AgentNamespace == r.operatorNamespace {
+		out = append(out, v1alpha1.TenantWarning{
+			Tenant:  tenant.Name,
+			Reason:  v1alpha1.TenantReasonAgentNamespaceReserved,
+			Message: cells.AgentNamespaceReservedMessage,
 		})
 	}
 	return append(out, r.missingServiceAccountWarnings(ctx, status, tenant)...)
@@ -1702,8 +1712,12 @@ func (r *TenantReconciler) syncTenantIdentity(ctx context.Context, tenant *v1alp
 	case status.Placement != nil && agentNamespace != "":
 		r.ensureTenantAgentIdentity(ctx, tenant.Name, agentNamespace)
 		if hasStore {
-			writeErr := store.ApplyTenantLauncher(ctx, tenant, r.operatorNamespace, agentNamespace,
-				permittedServiceAccounts(tenant.Name, tenant.Spec.Pipelines.ServiceAccounts))
+			// The release namespace gets no "use" rule: a pod there is refused.
+			var use []string
+			if agentNamespace != r.operatorNamespace {
+				use = permittedServiceAccounts(tenant.Name, tenant.Spec.Pipelines.ServiceAccounts)
+			}
+			writeErr := store.ApplyTenantLauncher(ctx, tenant, r.operatorNamespace, agentNamespace, use)
 			// The cleanup runs also after a failed write: a namespace that the
 			// tenant left must not wait for the identity to converge.
 			cleanErr := r.cleanStaleAgentNamespaces(ctx, tenant, status)

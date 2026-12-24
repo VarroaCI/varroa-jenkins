@@ -164,6 +164,11 @@ type Inputs struct {
 	// needs no separate "scoped RBAC is on" flag.
 	ManagedNamespaces tenancy.ManagedSet
 
+	// ReleaseNamespace is the namespace of the Varroa release. A tenant whose
+	// agent namespace is this namespace gets no cell. An empty value turns the
+	// gate off.
+	ReleaseNamespace string
+
 	// RecordStoreEnabled and BlobsModeS3 are the operator's own boot-time
 	// record-store gate values (refusal gates 1 and 2).
 	RecordStoreEnabled bool
@@ -628,7 +633,7 @@ func keepsMembership(in Inputs, tenant *v1alpha1.Tenant, c CellCandidate) bool {
 	return owner == nil || owner.Name == ResolvedPoolName(tenant.Spec.Pipelines)
 }
 
-// refuse applies the six refusal gates in order (tenant-placement spec). It
+// refuse applies the seven refusal gates in order (tenant-placement spec). It
 // returns the reason and the message together, because gate 4 names the pool
 // and the profile that pool actually serves, values refusalMessage cannot
 // reach from a reason alone.
@@ -657,6 +662,9 @@ func refuse(in Inputs, tenant *v1alpha1.Tenant) (string, string, bool) {
 				fmt.Sprintf("the CellPool %q serves profile %q, not %q", p.CellPool, owner.ProfileRef, p.Profile), true
 		}
 	}
+	if in.ReleaseNamespace != "" && p.AgentNamespace == in.ReleaseNamespace {
+		return refused(v1alpha1.TenantReasonAgentNamespaceReserved)
+	}
 	if !containsString(tenant.Spec.Namespaces, p.AgentNamespace) {
 		return refused(v1alpha1.TenantReasonAgentNamespaceUnmanaged)
 	}
@@ -665,6 +673,10 @@ func refuse(in Inputs, tenant *v1alpha1.Tenant) (string, string, bool) {
 	}
 	return "", "", false
 }
+
+// AgentNamespaceReservedMessage is the text of the refusal and of the tenant
+// warning for an agent namespace that is the namespace of the release.
+const AgentNamespaceReservedMessage = "agentNamespace is the namespace of the Varroa release; set a different namespace"
 
 // refused pairs a fixed reason with its fixed message.
 func refused(reason string) (string, string, bool) {
@@ -681,6 +693,8 @@ func refusalMessage(reason string) string {
 		return "the named JenkinsVersionProfile does not exist"
 	case v1alpha1.TenantReasonAgentNamespaceUnmanaged:
 		return "agentNamespace must be one of spec.namespaces and must be a managed namespace"
+	case v1alpha1.TenantReasonAgentNamespaceReserved:
+		return AgentNamespaceReservedMessage
 	default:
 		return ""
 	}

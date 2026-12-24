@@ -69,6 +69,7 @@ const (
 	TenantReasonCellPoolNotFound        = "CellPoolNotFound"
 	TenantReasonCellCapReached          = "CellCapReached"
 	TenantReasonAgentNamespaceUnmanaged = "AgentNamespaceUnmanaged"
+	TenantReasonAgentNamespaceReserved  = "AgentNamespaceReserved"
 	TenantReasonRecordStoreUnsupported  = "RecordStoreUnsupported"
 	TenantReasonBlobTierUnsupported     = "BlobTierUnsupported"
 	TenantReasonCellNotReady            = "CellNotReady"

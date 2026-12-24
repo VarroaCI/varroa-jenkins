@@ -115,6 +115,11 @@ func TestPlace_RefusalGates(t *testing.T) {
 		{"agentNamespaceUnmanaged", func(in *Inputs, _ *v1alpha1.Tenant) {
 			in.ManagedNamespaces = tenancy.NewManagedSet("some-other-ns", "op-ns")
 		}, v1alpha1.TenantReasonAgentNamespaceUnmanaged},
+		{"A new tenant in the release namespace gets no cell", func(in *Inputs, tenant *v1alpha1.Tenant) {
+			in.ReleaseNamespace = "varroa-system"
+			tenant.Spec.Pipelines.AgentNamespace = "varroa-system"
+			tenant.Spec.Namespaces = nil
+		}, v1alpha1.TenantReasonAgentNamespaceReserved},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -160,6 +165,29 @@ func TestPlace_Refusal_LeavesExistingPlacementUntouched(t *testing.T) {
 	if len(out.CellPatches) != 0 {
 		t.Error("a refusal must patch no cell")
 	}
+
+	t.Run("A placed tenant in the release namespace keeps its cell", func(t *testing.T) {
+		in := testInputs()
+		in.Cells = []CellCandidate{readyCell("cell-a")}
+		in.ReleaseNamespace = "payments-ns"
+		tenant := testTenant()
+		status := placedStatus(1)
+
+		out, err := Place(context.Background(), in, tenant, status)
+		if err != nil {
+			t.Fatalf("Place returned error: %v", err)
+		}
+		if status.Placement == nil || status.Placement.Cell != "cell-a" || status.Placement.Generation != 1 {
+			t.Errorf("existing placement changed: %+v", status.Placement)
+		}
+		cond := condition(status)
+		if cond == nil || cond.Reason != v1alpha1.TenantReasonAgentNamespaceReserved {
+			t.Errorf("expected reason AgentNamespaceReserved, got %+v", cond)
+		}
+		if len(out.CellPatches) != 0 {
+			t.Error("a refusal must patch no cell")
+		}
+	})
 }
 
 // --- keep rule (task 6.3) ---

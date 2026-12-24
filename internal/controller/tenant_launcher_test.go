@@ -1152,3 +1152,61 @@ func TestSetTenantWarningsCondition_ServiceAccountMissingRank(t *testing.T) {
 		}
 	})
 }
+
+// TestTenantIdentity_ReleaseNamespace proves that a tenant whose agent namespace
+// is the release namespace gets no "use" rule there. The placement stays, and
+// both the Placed condition and the TenantWarnings condition name the reason.
+func TestTenantIdentity_ReleaseNamespace(t *testing.T) {
+	c := newLauncherClient()
+	seedPlacedPayments(c)
+	c.namespaces[tenantTestNS] = true
+	rec := newLauncherReconciler(c)
+	if _, err := rec.Reconcile(context.Background(), tenantTickReq); err != nil {
+		t.Fatalf("tick: %v", err)
+	}
+	role, err := c.cs.RbacV1().Roles("payments-ns").Get(context.Background(), "varroa-cloud-payments", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get Role: %v", err)
+	}
+	if len(role.Rules) != 2 {
+		t.Fatalf("start: Role in payments-ns has %d rules, want 2", len(role.Rules))
+	}
+
+	t.Run("The release namespace has no use rule", func(t *testing.T) {
+		// Keep the placed status of the first tick and change only the spec.
+		cur := c.tenants["payments"]
+		cur.Spec.Namespaces = []string{tenantTestNS}
+		cur.Spec.Pipelines.AgentNamespace = tenantTestNS
+		cur.Status = *lastTenantStatus(c.testClient)
+		crdstore.MustSeed(c.store, cur)
+		if _, err := rec.Reconcile(context.Background(), tenantTickReq); err != nil {
+			t.Fatalf("tick: %v", err)
+		}
+		role, err := c.cs.RbacV1().Roles(tenantTestNS).Get(context.Background(), "varroa-cloud-payments", metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get Role: %v", err)
+		}
+		if len(role.Rules) != 1 {
+			t.Fatalf("Role in the release namespace has %d rules, want 1", len(role.Rules))
+		}
+		for _, r := range role.Rules {
+			for _, verb := range r.Verbs {
+				if verb == "use" {
+					t.Fatal("Role in the release namespace grants use")
+				}
+			}
+		}
+		status := lastTenantStatus(c.testClient)
+		placed := conditionOf(status, v1alpha1.TenantConditionPlaced)
+		if placed == nil || placed.Reason != v1alpha1.TenantReasonAgentNamespaceReserved {
+			t.Fatalf("Placed = %+v, want reason AgentNamespaceReserved", placed)
+		}
+		warnings := conditionOf(status, v1alpha1.TenantConditionTenantWarnings)
+		if warnings == nil || warnings.Reason != v1alpha1.TenantReasonAgentNamespaceReserved {
+			t.Fatalf("TenantWarnings = %+v, want reason AgentNamespaceReserved", warnings)
+		}
+		if status.Placement == nil {
+			t.Fatal("the refusal removed the existing placement")
+		}
+	})
+}

@@ -10488,8 +10488,8 @@ components:
           description: The warning message, which names the fault.
           type: string
         reason:
-          description: The warning reason. One of CloudIdentityFailed, ItemsHeld,
-            ItemsApplyFailed, BundleKeysIgnored, PodTemplateSkipped, ServiceAccountMissing,
+          description: The warning reason. One of CloudIdentityFailed, AgentNamespaceReserved,
+            ItemsHeld, ItemsApplyFailed, BundleKeysIgnored, PodTemplateSkipped, ServiceAccountMissing,
             CredentialSkipped, HibernationIgnored, or BranchScanFailed.
           type: string
       required:
@@ -10630,8 +10630,9 @@ components:
         exactly one cell.'
       properties:
         agentNamespace:
-          description: Kubernetes namespace this tenant's agents run in. Must be one
-            of the tenant's own namespaces. Required when pipelines is set.
+          description: 'Kubernetes namespace this tenant''s agents run in. Must be
+            one of the tenant''s own namespaces. Required when pipelines is set. It
+            must not be the namespace of the Varroa release: a 400 answer names it.'
           minLength: 1
           type: string
         badge:

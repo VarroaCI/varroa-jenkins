@@ -162,8 +162,69 @@ administrator owns each listed object and each binding of it. A name that the li
 keeps its object. A running pod keeps the ServiceAccount that it started with. A pod that starts
 after the name leaves the list cannot use that ServiceAccount.
 
-**Present limit.** The list limits the ServiceAccount of a bundle template. It does not limit an
-inline pod template yet.
+The list holds for a bundle template, an inline pod template, and a pod `yaml`. A pod that names an
+unlisted ServiceAccount is refused. A bundle template that names one is skipped, and the tenant
+warning `PodTemplateSkipped` names it. See [Refusal texts](#refusal-texts-and-their-remedies).
+
+## Check the policy
+
+The chart installs a `ValidatingAdmissionPolicy` and its binding, both named `varroa-tenant-pod-identity`
+in the default release. The API server runs the policy on each pod create by a cloud identity. A
+server dry run checks that the policy acts. A dry run creates no pod.
+
+Create the ServiceAccount `not-listed` in the agent namespace. It has no binding and no right. It is not in the list of the Tenant `payments`:
+
+```bash
+kubectl -n tenant-payments create serviceaccount not-listed
+```
+
+Save this manifest as `pod.yaml`:
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: policy-check
+  namespace: tenant-payments
+spec:
+  serviceAccountName: not-listed
+  containers:
+    - name: check
+      image: busybox
+      command: ["true"]
+```
+
+Run the dry run as the cloud identity of the Tenant:
+
+```bash
+kubectl create --dry-run=server -f pod.yaml \
+  --as=system:serviceaccount:varroa-system:varroa-cloud-payments
+```
+
+The API server refuses the pod with this text:
+
+```text
+pods "policy-check" is forbidden: ValidatingAdmissionPolicy 'varroa-tenant-pod-identity' with binding 'varroa-tenant-pod-identity' denied request: the ServiceAccount "not-listed" is not in spec.pipelines.serviceAccounts of the Tenant "payments".
+```
+
+Only this text shows that the policy acts. The answer `serviceaccount "not-listed" not found` means that the object is absent, and it says nothing about the policy.
+
+If the dry run answers `created`, the policy does not act. Check that the admission plugin `ValidatingAdmissionPolicy` is on. See [Prerequisites](../install/prerequisites.md#cluster-requirements).
+
+Delete the ServiceAccount when the check ends:
+
+```bash
+kubectl -n tenant-payments delete serviceaccount not-listed
+```
+
+## Refusal texts and their remedies
+
+The policy refuses a pod with one of these texts. The build log shows the text for an inline pod template.
+
+| Text | Remedy |
+|---|---|
+| `the ServiceAccount "<name>" is not in spec.pipelines.serviceAccounts of the Tenant "<tenant>".` | Add the name to `spec.pipelines.serviceAccounts`, or change the pod to a listed name. The operator grants `use` at most 30 seconds after the change. |
+| `the agent namespace of the Tenant "<tenant>" is the namespace of the Varroa release. Set spec.pipelines.agentNamespace to a different namespace.` | Set `spec.pipelines.agentNamespace` to another namespace. See [the release namespace](#an-agent-namespace-that-is-the-release-namespace). |
 
 ## Give no right to default
 
@@ -207,6 +268,44 @@ kubectl -n tenant-payments delete rolebinding,role varroa-agent-payments
 kubectl -n tenant-payments delete secret varroa-agent-payments-token
 ```
 
+## An agent namespace that is the release namespace
+
+A pipelines tenant must not use the namespace of the Varroa release as its agent namespace. The
+operator gives no right `use` in that namespace, and the policy refuses each new pod there. The
+Tenant keeps its cell and its running builds. Its tenant warning is `AgentNamespaceReserved`.
+
+Before you upgrade the chart, make two changes:
+
+1. Change each Tenant that uses the release namespace, as described below.
+2. Rename each Controller of the release namespace that is not a cell and whose name starts with
+   `varroa-cloud-`. The policy refuses the pods of such a Controller.
+
+Find each Tenant that uses the release namespace. Run this command on each cluster with a release
+namespace. This example uses `varroa-system`:
+
+```bash
+kubectl get tenants -o jsonpath='{range .items[?(@.spec.pipelines.agentNamespace=="varroa-system")]}{.metadata.name}{"\n"}{end}'
+```
+
+For each Tenant, an administrator does these steps:
+
+1. Create a namespace, or select one that no Varroa release uses. In scoped mode, add it to `managedNamespaces`. The policy of a release knows only the namespace of that release. Do not use the namespace of another Varroa release as an agent namespace: no policy refuses it.
+2. Copy the labelled credential Secrets, the image pull secrets, and the ServiceAccounts of the Tenant to the new namespace.
+3. Add the new namespace to `spec.namespaces`, and set `spec.pipelines.agentNamespace` to it.
+4. Delete the ServiceAccount, the Role, the RoleBinding, and the token Secret of `varroa-agent-<tenant>` in the release namespace.
+
+Run steps 3 and 4 when no build of the Tenant runs. A running build keeps its rights until its last
+pod ends, so step 4 can wait for that pod.
+
+Before you upgrade the chart, start one build of the Tenant and make sure that its pod starts in the new namespace. Helm writes the policy before the operator and the BFF are ready.
+
+The upgrade rolls the operator and the BFF, and it writes the policy and its binding. No cell receives a push, and no Jenkins pod rolls. A Tenant that still uses the release namespace after the upgrade shows the
+reason `AgentNamespaceReserved`. This command prints each such Tenant:
+
+```bash
+kubectl get tenants -o custom-columns='TENANT:.metadata.name,PLACED:.status.conditions[?(@.type=="Placed")].reason'
+```
+
 ## Delete a tenant
 
 When a pipelines tenant is deleted, or its `spec.pipelines` is removed, the operator tears down the cloud identity:
@@ -241,4 +340,8 @@ kubectl -n tenant-payments delete rolebinding varroa-cloud-payments
 ## Limits
 
 - A pod can mount each Secret of its namespace. Keep no ServiceAccount token Secret in an agent namespace.
+- An identity that can create pods in a namespace can use each ServiceAccount of that namespace. Give this right in a separate namespace only, where no other ServiceAccount holds a right.
 - A cell that waits for the cloud identity token has no cloud of the new Tenant. The builds of the Tenant wait in the queue.
+- The policy limits the ServiceAccount of a pod only. It does not limit other pod content. Pod Security Admission limits that content.
+- A webhook authorizer of the cluster takes part in the check. A slow call can delay a tenant pod start, and a failed call can refuse it. Such an authorizer can also grant `use` itself, and the policy then permits that ServiceAccount.
+- Give no Controller a name that starts with `varroa-cloud-`.

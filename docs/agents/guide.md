@@ -49,14 +49,14 @@ A `Stopped` or `Hibernated` controller shows no label.
 
 `ReconcileBlocked` carries a reason that names the blocked step. Examples are `BundleUnreadable`, `StatefulSetCreateFailed`, `MiteConnectTimeout`, `DesiredStatePushFailed`, `CellSecretsFailed`, and `PluginConflict`. The condition message names the object and the error.
 
-Other conditions that explain a held change: `ApplyDeferred`, `RestartDeferred`, `RolloutBlocked`, `RolloutPaused`, `PluginRollPending`, `VersionRollPending`, `UpgradePending`, `WaitingForUpdateCenter`, `UpdateCenterFallback`, `PluginPinConflict`, `MiteStreamDegraded`, `PodChangePending`, and `CellReady`.
+Conditions of a held change: `ApplyDeferred`, `RestartDeferred`, `RolloutBlocked`, `RolloutPaused`, `PluginRollPending`, `VersionRollPending`, `UpgradePending`, `WaitingForUpdateCenter`, `UpdateCenterFallback`, `PluginPinConflict`, `MiteStreamDegraded`, `PodChangePending`, and `CellReady`.
 
 ## Tenant and run state
 
-A pipelines tenant is a Tenant on a cell. `get_tenant_cell` returns its cell, its placement reason, and its tenant warning.
+A pipelines tenant is a Tenant on a cell. `get_tenant_cell` returns its cell, its placement reason, and its warning.
 
-- Placement reasons include `TenantPlaced`, `AwaitingCell`, `CellCapReached`, `CellNotReady`, `SlotPending`, `StandbyPending`, `MembersApplied`, and `MembersStale`.
-- Tenant warning reasons include `CloudIdentityFailed`, `ItemsHeld`, `ItemsApplyFailed`, `BundleKeysIgnored`, `PodTemplateSkipped`, `ServiceAccountMissing`, `CredentialSkipped`, and `BranchScanFailed`.
+- Placement reasons include `TenantPlaced`, `AwaitingCell`, `AgentNamespaceReserved`, `CellCapReached`, `CellNotReady`, `SlotPending`, `StandbyPending`, `MembersApplied`, and `MembersStale`.
+- Warning reasons include `CloudIdentityFailed`, `AgentNamespaceReserved`, `ItemsHeld`, `ItemsApplyFailed`, `BundleKeysIgnored`, `PodTemplateSkipped`, `ServiceAccountMissing`, `CredentialSkipped`, and `BranchScanFailed`.
 
 A run has a `status`: `QUEUED`, `RUNNING`, `COMPLETED`, or `DUPLICATE`. A completed run has a `result`, such as `SUCCESS`, `FAILURE`, `ABORTED`, or `INTERRUPTED`. `TRIGGER_FAILED` means no build exists, and `triggerError` gives the cause. An `INTERRUPTED` run names its `interruptedReason`: `cell-lost`, `cell-rolled`, `tenant-moved`, `start-lost`, `heartbeat-lost`, `resume-timeout`, or `resume-failed`.
 

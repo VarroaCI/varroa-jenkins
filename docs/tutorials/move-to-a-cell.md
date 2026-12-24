@@ -54,7 +54,7 @@ See [Jobs and items](../config/items.md#define-a-pipeline) for every field.
 
 Replace `agent any` and every inline `kubernetes { yaml … }` agent with a label from your own cloud. The operator gives every tenant the `<tenant>-default` template. That template has one container and no build tools.
 
-An inline pod has no tenant label. The agent fence keeps such a build in the queue.
+An inline pod has no tenant label. The agent fence keeps such a build in the queue. An inline pod template works only on a node that carries the label `varroa-tenant-<tenant>`. The template names no other tenant.
 
 ```groovy
 pipeline {
@@ -98,6 +98,8 @@ A bundle template that names `default` now runs as `default`. Remove its `servic
 `varroa-agent-<tenant>`. A template that names an unlisted ServiceAccount is skipped. Add the name to
 `spec.pipelines.serviceAccounts`, or remove the key. See
 [Upgrade from an earlier release](../operations/tenant-pod-templates.md#upgrade-from-an-earlier-release).
+
+An inline pod template with a ServiceAccount must name a listed ServiceAccount. The names `default` and `varroa-agent-<tenant>` need no entry. The cluster refuses the pod in each other case, and the build log shows the reason. An inline pod template that names no ServiceAccount and has no `inheritFrom` runs as `default`. With `inheritFrom`, it uses the ServiceAccount of that template. Nothing changes.
 
 Read [Tenant pod templates](../operations/tenant-pod-templates.md#what-the-operator-writes), [External runners](../operations/runners.md#labels-and-the-tenant-fence) and [Isolation controls](../operations/cells.md#isolation-controls).
 

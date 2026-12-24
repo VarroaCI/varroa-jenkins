@@ -286,6 +286,19 @@ func tenantPipelinesSpecFromEntry(e *tenantPipelinesEntry) *v1alpha1.TenantPipel
 // validateTenantPipelines checks the spec.pipelines rules that a caller breaks
 // by omission. The apiserver enforces the same rules. This check names the
 // field in a 400 before the write. It returns "" for a valid or absent block.
+// tenantPipelinesRefusal answers the message that refuses a pipelines entry.
+// It runs the rules of validateTenantPipelines first. Then it refuses the
+// namespace of the Varroa release as the agent namespace.
+func (s *Server) tenantPipelinesRefusal(p *tenantPipelinesEntry, namespaces []string) string {
+	if msg := validateTenantPipelines(p, namespaces); msg != "" {
+		return msg
+	}
+	if p != nil && s.deps.OperatorNamespace != "" && strings.TrimSpace(p.AgentNamespace) == s.deps.OperatorNamespace {
+		return "pipelines.agentNamespace must not be the namespace of the Varroa release"
+	}
+	return ""
+}
+
 func validateTenantPipelines(p *tenantPipelinesEntry, namespaces []string) string {
 	if p == nil {
 		return ""
@@ -507,7 +520,7 @@ func (s *Server) handleCreateTenant(w http.ResponseWriter, r *http.Request) {
 		s.writeJSONError(w, http.StatusBadRequest, "roleRef 'admin' is not permitted on a Tenant")
 		return
 	}
-	if msg := validateTenantPipelines(req.Pipelines, req.Namespaces); msg != "" {
+	if msg := s.tenantPipelinesRefusal(req.Pipelines, req.Namespaces); msg != "" {
 		s.writeJSONError(w, http.StatusBadRequest, msg)
 		return
 	}
@@ -641,7 +654,7 @@ func (s *Server) handleUpdateTenant(w http.ResponseWriter, r *http.Request, name
 		s.writeJSONError(w, http.StatusBadRequest, "roleRef 'admin' is not permitted on a Tenant")
 		return
 	}
-	if msg := validateTenantPipelines(req.Pipelines, req.Namespaces); msg != "" {
+	if msg := s.tenantPipelinesRefusal(req.Pipelines, req.Namespaces); msg != "" {
 		s.writeJSONError(w, http.StatusBadRequest, msg)
 		return
 	}
