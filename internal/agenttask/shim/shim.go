@@ -32,6 +32,8 @@ const (
 	placeholder = "placeholder"
 	// workBranch holds the commits of the command.
 	workBranch = "varroa-work"
+	// targetBranch holds the target head of a follow-up. The command can merge it.
+	targetBranch = "varroa-target"
 
 	taskFileMax   = 256 << 10
 	resultFileMax = 64 << 10
@@ -118,6 +120,8 @@ type task struct {
 type workspace struct {
 	Repository string `json:"repository"`
 	FetchRef   string `json:"fetchRef"`
+	// TargetCommit is the target head of a follow-up. It is empty for a first run.
+	TargetCommit string `json:"targetCommit"`
 }
 
 // Run does the steps of one run and returns the exit code that it reported. When
@@ -177,7 +181,7 @@ func execute(ctx, reports context.Context, cfg Config, rep *reporter, argv []str
 	// A failed command opens no pull request, so its commits stay in the sandbox.
 	// A bundle that Varroa cannot store changes no exit code.
 	if t.PullRequest && t.Workspace != nil && !t.Probe && code == 0 {
-		if err := sendBundle(reports, cfg, rep, env); err != nil {
+		if err := sendBundle(reports, cfg, rep, t.Workspace.TargetCommit, env); err != nil {
 			rep.note(reports, "the commits are not stored: "+err.Error())
 		}
 	}
@@ -271,7 +275,16 @@ func prepareWorkspace(ctx context.Context, cfg Config, w workspace, env []string
 			return err
 		}
 	}
-	return nil
+	if w.TargetCommit == "" {
+		return nil
+	}
+	// The clone holds the target head, unless its branch moved after the start.
+	if _, err := gitOutput(ctx, cfg.Workspace, env, []string{"rev-parse", "--verify", "--quiet", w.TargetCommit + "^{commit}"}); err != nil {
+		if err := git(ctx, cfg.Workspace, env, []string{"fetch", "--no-tags", "origin", w.TargetCommit}); err != nil {
+			return err
+		}
+	}
+	return git(ctx, cfg.Workspace, env, []string{"branch", "--no-track", targetBranch, w.TargetCommit})
 }
 
 // git runs one step. Each step has the header, because a checkout can also read

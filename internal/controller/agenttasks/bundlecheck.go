@@ -67,11 +67,13 @@ type BundleObjects interface {
 	Get(ctx context.Context, name string) (io.ReadCloser, error)
 }
 
-// BundleSource names one bundle and the commit that it must descend from.
+// BundleSource names one bundle and the commit that it must descend from. Target is
+// the only other commit of the forge that the bundle can merge, or empty.
 type BundleSource struct {
 	RunID      string
 	SHA256     string
 	BaseCommit string
+	Target     string
 	// Head is the only head that the check accepts. Empty accepts each head.
 	Head string
 	Repo forgeurl.RepoURL
@@ -108,38 +110,29 @@ func NewBundles(workDir string, objects BundleObjects, maxBytes int64) *Bundles 
 	}
 }
 
-// PushBundle pushes the checked head to a new branch. It calls confirm directly
-// before the push, and an error of confirm stops it.
-type PushBundle func(ctx context.Context, branch string, confirm func(context.Context) error) error
+// PushBundle pushes the checked head.
+type PushBundle func(ctx context.Context, to PushTarget) error
 
 // Check checks one bundle in a bare repository of its own, and never checks a
 // file out. When the bundle passes and then is not nil, Check calls it before it
 // removes the repository.
 func (b *Bundles) Check(ctx context.Context, src BundleSource, then func(push PushBundle) error) (forgeapi.BundleCheckReply, error) {
 	var none forgeapi.BundleCheckReply
-	if !forgeurl.IsCommitSHA(src.BaseCommit) {
-		return none, refuse(forgeapi.CodeInvalidRequest, "the base commit is not a full commit SHA")
+	if !forgeurl.IsCommitSHA(src.BaseCommit) || src.Target != "" && !forgeurl.IsCommitSHA(src.Target) {
+		return none, refuse(forgeapi.CodeInvalidRequest, "the base commit or the target commit is not a full commit SHA")
 	}
-	select {
-	case b.slots <- struct{}{}:
-		defer func() { <-b.slots }()
-	case <-ctx.Done():
-		return none, ctx.Err()
-	}
-	dir, err := os.MkdirTemp(b.git.WorkDir, workDirStart)
+	r, release, err := b.open(ctx, src.Repo, src.Auth)
 	if err != nil {
-		return none, fmt.Errorf("make the work directory: %w", err)
-	}
-	defer os.RemoveAll(dir) //nolint:errcheck // NewBundles removes the rest at the next start.
-
-	if err := b.load(ctx, filepath.Join(dir, "bundle"), src); err != nil {
 		return none, err
 	}
-	addr, err := b.checkHost(ctx, src.Repo.Host)
-	if err != nil {
-		return none, fmt.Errorf("%w: %w", ErrForge, err)
+	defer release()
+	r.base, r.target = src.BaseCommit, src.Target
+	if err := b.load(ctx, filepath.Join(r.dir, "bundle"), src); err != nil {
+		return none, err
 	}
-	r := &checkout{git: b.git, dir: dir, url: b.remoteURL(src.Repo), host: src.Repo.Host, addr: addr, auth: src.Auth, base: src.BaseCommit, left: b.localTime}
+	if err := b.reach(ctx, r); err != nil {
+		return none, err
+	}
 	reply, err := r.check(ctx)
 	if err != nil {
 		return none, err
@@ -148,11 +141,37 @@ func (b *Bundles) Check(ctx context.Context, src BundleSource, then func(push Pu
 		return none, refuse(forgeapi.CodeBundleHash, "the head of the bundle is not the head that was checked before")
 	}
 	if then != nil {
-		err = then(func(ctx context.Context, branch string, confirm func(context.Context) error) error {
-			return r.push(ctx, reply.Head, branch, confirm)
-		})
+		err = then(func(ctx context.Context, to PushTarget) error { return r.push(ctx, reply.Head, to) })
 	}
 	return reply, err
+}
+
+// open takes a slot and makes the work directory. The caller calls release at the end.
+func (b *Bundles) open(ctx context.Context, repo forgeurl.RepoURL, auth Auth) (r *checkout, release func(), err error) {
+	select {
+	case b.slots <- struct{}{}:
+	case <-ctx.Done():
+		return nil, nil, ctx.Err()
+	}
+	dir, err := os.MkdirTemp(b.git.WorkDir, workDirStart)
+	if err != nil {
+		<-b.slots
+		return nil, nil, fmt.Errorf("make the work directory: %w", err)
+	}
+	return &checkout{git: b.git, dir: dir, url: b.remoteURL(repo), host: repo.Host, auth: auth, left: b.localTime}, func() {
+		_ = os.RemoveAll(dir) // NewBundles removes the rest at the next start.
+		<-b.slots
+	}, nil
+}
+
+// reach finds the address of the forge for each remote command.
+func (b *Bundles) reach(ctx context.Context, r *checkout) error {
+	addr, err := b.checkHost(ctx, r.host)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrForge, err)
+	}
+	r.addr = addr
+	return nil
 }
 
 // load writes the object to a file and tests its size and its hash.
@@ -189,6 +208,8 @@ type checkout struct {
 	addr netip.Addr
 	auth Auth
 	base string
+	// target is the target head of a follow-up, or empty.
+	target string
 	// left is the time that the local commands can still use.
 	left time.Duration
 }
@@ -196,15 +217,30 @@ type checkout struct {
 // localTo runs one command over the bundle. A command that reaches a bound does it
 // again on each retry, so the bundle is refused.
 func (r *checkout) localTo(ctx context.Context, out io.Writer, args ...string) error {
+	return bundleBound(r.localInTo(ctx, repoDir, out, args...))
+}
+
+// localInTo runs one local command in the repository dir. The time limit of the local
+// commands is a bound of git too.
+func (r *checkout) localInTo(ctx context.Context, dir string, out io.Writer, args ...string) error {
 	start := time.Now()
 	lctx, cancel := context.WithTimeout(ctx, r.left)
 	defer cancel()
-	err := r.git.run(lctx, r.dir, nil, "", netip.Addr{}, out, append([]string{"--git-dir=repo"}, args...)...)
+	err := r.git.run(lctx, r.dir, nil, "", netip.Addr{}, out, append([]string{"--git-dir=" + dir}, args...)...)
 	r.left -= time.Since(start)
-	if err != nil && (errors.Is(err, errGitBound) || lctx.Err() != nil && ctx.Err() == nil) {
-		return refuse(forgeapi.CodeBundleInvalid, "git cannot check the bundle inside its limits of memory, disk, and time")
+	if err != nil && lctx.Err() != nil && ctx.Err() == nil {
+		return fmt.Errorf("%w: %w", errGitBound, err)
 	}
 	return err
+}
+
+func (r *checkout) localIn(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	out := &cappedBuffer{limit: gitMaxOutput}
+	err := r.localInTo(ctx, dir, out, args...)
+	if out.over {
+		return nil, errGitOutput
+	}
+	return out.buf.Bytes(), err
 }
 
 func (r *checkout) local(ctx context.Context, args ...string) ([]byte, error) {
@@ -230,11 +266,11 @@ func (r *checkout) count(ctx context.Context, args ...string) (int, error) {
 }
 
 // addsTooMany reports whether the head holds more than maxBundleFiles files above
-// the base. git prints a tree while it reads it, but a diff first holds each
+// the commit or the tree point. git prints a tree while it reads it, but a diff first holds each
 // changed name in memory.
-func (r *checkout) addsTooMany(ctx context.Context) (bool, error) {
+func (r *checkout) addsTooMany(ctx context.Context, point string) (bool, error) {
 	base := &nameCounter{limit: math.MaxInt}
-	if err := r.localTo(ctx, base, "ls-tree", "-r", "-z", "--name-only", r.base); err != nil {
+	if err := r.localTo(ctx, base, "ls-tree", "-r", "-z", "--name-only", point); err != nil {
 		return false, unreadable(err)
 	}
 	head := &nameCounter{limit: base.names + maxBundleFiles}
@@ -246,7 +282,11 @@ func (r *checkout) addsTooMany(ctx context.Context) (bool, error) {
 }
 
 func (r *checkout) remote(ctx context.Context, args ...string) ([]byte, error) {
-	out, err := r.git.Run(ctx, r.dir, &r.auth, r.host, r.addr, append([]string{"--git-dir=repo"}, args...)...)
+	return r.remoteIn(ctx, repoDir, args...)
+}
+
+func (r *checkout) remoteIn(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	out, err := r.git.Run(ctx, r.dir, &r.auth, r.host, r.addr, append([]string{"--git-dir=" + dir}, args...)...)
 	switch {
 	case errors.Is(err, errGitBound):
 		return nil, refuse(forgeapi.CodeRepositoryTooLarge, "the repository is too large: git cannot read one commit of it inside its limits of memory and disk")
@@ -260,9 +300,24 @@ func (r *checkout) remote(ctx context.Context, args ...string) ([]byte, error) {
 
 var shortstat = regexp.MustCompile(`(\d+) (insertion|deletion)`)
 
+// makeRepo makes an empty bare repository in the work directory.
+func (r *checkout) makeRepo(ctx context.Context, dir string) error {
+	_, err := r.git.Run(ctx, r.dir, nil, "", netip.Addr{}, "init", "--quiet", "--bare", "--template=", dir)
+	return err
+}
+
+// fetchCommits puts some commits of the forge into the repository repo, with no history.
+func (r *checkout) fetchCommits(ctx context.Context, commits ...string) error {
+	args := append([]string{"fetch", "--quiet", "--depth=1", "--no-tags", "--no-recurse-submodules", r.url}, commits...)
+	if _, err := r.remote(ctx, args...); err != nil {
+		return fmt.Errorf("fetch the base commit: %w", err)
+	}
+	return nil
+}
+
 func (r *checkout) check(ctx context.Context) (reply forgeapi.BundleCheckReply, err error) {
 	file := filepath.Join(r.dir, "bundle")
-	if _, err := r.git.Run(ctx, r.dir, nil, "", netip.Addr{}, "init", "--quiet", "--bare", "--template=", "repo"); err != nil {
+	if err := r.makeRepo(ctx, repoDir); err != nil {
 		return reply, err
 	}
 	out, err := r.local(ctx, "bundle", "list-heads", file)
@@ -275,8 +330,12 @@ func (r *checkout) check(ctx context.Context) (reply forgeapi.BundleCheckReply, 
 		forgeurl.ValidateBranch(strings.TrimPrefix(ref, "refs/heads/")) != nil {
 		return reply, refuse(forgeapi.CodeBundleRefs, "the bundle must hold exactly one branch")
 	}
-	if _, err := r.remote(ctx, "fetch", "--quiet", "--depth=1", "--no-tags", "--no-recurse-submodules", r.url, r.base); err != nil {
-		return reply, fmt.Errorf("fetch the base commit: %w", err)
+	known := []string{r.base}
+	if r.target != "" {
+		known = append(known, r.target)
+	}
+	if err := r.fetchCommits(ctx, known...); err != nil {
+		return reply, err
 	}
 	if _, err := r.local(ctx, "bundle", "verify", "--quiet", file); err != nil {
 		return reply, refused(err, forgeapi.CodeBundleInvalid, "the bundle needs a commit that is not the base commit of the run")
@@ -285,16 +344,22 @@ func (r *checkout) check(ctx context.Context) (reply forgeapi.BundleCheckReply, 
 		file, ref+":"+checkRef); err != nil {
 		return reply, refused(err, forgeapi.CodeBundleInvalid, "the bundle holds an object that git refuses")
 	}
-	if _, err := r.local(ctx, "merge-base", "--is-ancestor", r.base, checkRef); err != nil {
-		// git answers 1 for no, and another code for a fault.
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && exit.ExitCode() == 1 {
-			return reply, refuse(forgeapi.CodeBundleHistory, "the commits do not start at the base commit of the run")
-		}
-		return reply, unreadable(err)
+	// The bundle is not needed any more, and a merge needs its space.
+	if err := os.Remove(file); err != nil {
+		return reply, fmt.Errorf("remove the bundle: %w", err)
 	}
-	commits := r.base + ".." + checkRef
-	count, err := r.count(ctx, commits)
+	follows, err := r.isAncestor(ctx, repoDir, r.base, checkRef)
+	if err != nil {
+		return reply, unreadable(bundleBound(err))
+	}
+	if !follows {
+		return reply, refuse(forgeapi.CodeBundleHistory, "the commits do not start at the base commit of the run")
+	}
+	commits := []string{checkRef}
+	for _, sha := range known {
+		commits = append(commits, "^"+sha)
+	}
+	count, err := r.count(ctx, commits...)
 	if err != nil {
 		return reply, err
 	}
@@ -302,38 +367,28 @@ func (r *checkout) check(ctx context.Context) (reply forgeapi.BundleCheckReply, 
 		return reply, refuse(forgeapi.CodeBundleCommits, "the bundle holds %d commits, and the limit is %d", count, maxBundleCommits)
 	}
 	// A merge can bring in a history of its own, and the file list does not show it.
-	descend, err := r.count(ctx, "--ancestry-path", commits)
+	descend, err := r.count(ctx, append([]string{"--ancestry-path=" + r.base}, commits...)...)
 	if err != nil {
 		return reply, err
 	}
 	if descend != count {
 		return reply, refuse(forgeapi.CodeBundleInvalid, "%d commits of the bundle do not descend from the base commit of the run", count-descend)
 	}
-	tooMany, err := r.addsTooMany(ctx)
+	points, conflicts, err := r.comparePoints(ctx)
 	if err != nil {
 		return reply, err
 	}
-	if tooMany {
-		return reply, refuse(forgeapi.CodeBundleFiles, "the bundle changes more than %d files", maxBundleFiles)
-	}
-	diff := []string{"--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", r.base, checkRef}
-	out, err = r.local(ctx, append([]string{"diff", "--name-only", "-z"}, diff...)...)
-	names := bytes.Count(out, []byte{0})
-	if errors.Is(err, errGitOutput) || names > maxBundleFiles || len(out) > maxBundleNames {
-		return reply, refuse(forgeapi.CodeBundleFiles, "the bundle changes more than %d files, or its file names are too long", maxBundleFiles)
-	}
+	reply.Files, err = r.changedFiles(ctx, points, conflicts)
 	if err != nil {
-		return reply, unreadable(err)
+		return reply, err
 	}
-	for name := range strings.SplitSeq(strings.TrimSuffix(string(out), "\x00"), "\x00") {
-		if name != "" {
-			reply.Files = append(reply.Files, strings.ToValidUTF8(name, "\uFFFD"))
-		}
+	for _, name := range conflicts {
+		reply.Conflicts = append(reply.Conflicts, strings.ToValidUTF8(name, "\uFFFD"))
 	}
-	if raw, err := json.Marshal(reply.Files); err != nil || len(raw) > maxBundleNames {
+	if raw, err := json.Marshal([][]string{reply.Files, reply.Conflicts}); err != nil || len(raw) > maxBundleNames {
 		return reply, refuse(forgeapi.CodeBundleFiles, "the file names of the bundle are too long")
 	}
-	if out, err = r.local(ctx, append([]string{"diff", "--shortstat"}, diff...)...); err != nil {
+	if out, err = r.local(ctx, append([]string{"diff", "--shortstat"}, diffArgs(points[0])...)...); err != nil {
 		return reply, unreadable(err)
 	}
 	for _, m := range shortstat.FindAllStringSubmatch(string(out), -1) {
@@ -345,7 +400,8 @@ func (r *checkout) check(ctx context.Context) (reply forgeapi.BundleCheckReply, 
 		}
 	}
 	// The width keeps a long subject out of the memory of the operator.
-	if out, err = r.local(ctx, "log", "--no-show-signature", "--format=%H%x09%<("+strconv.Itoa(maxBundleSubject)+",trunc)%s", commits); err != nil {
+	format := "--format=%H%x09%<(" + strconv.Itoa(maxBundleSubject) + ",trunc)%s"
+	if out, err = r.local(ctx, append([]string{"log", "--no-show-signature", format}, commits...)...); err != nil {
 		return reply, unreadable(err)
 	}
 	for line := range strings.Lines(string(out)) {
@@ -354,6 +410,85 @@ func (r *checkout) check(ctx context.Context) (reply forgeapi.BundleCheckReply, 
 	}
 	reply.OK, reply.Head = true, sha
 	return reply, nil
+}
+
+// comparePoints returns the commits or the tree that the file list compares the head
+// with, and the files in conflict of an automatic merge. With a merge of the target
+// head, the point is the automatic merge, so the list shows only the work of the run.
+func (r *checkout) comparePoints(ctx context.Context) (points, conflicts []string, err error) {
+	if r.target == "" {
+		return []string{r.base}, nil, nil
+	}
+	merges, err := r.isAncestor(ctx, repoDir, r.target, checkRef)
+	if err != nil {
+		return nil, nil, unreadable(bundleBound(err))
+	}
+	if !merges {
+		return []string{r.base}, nil, nil
+	}
+	m, err := r.merge(ctx, r.base, r.target)
+	switch {
+	case err != nil:
+		return nil, nil, err
+	case m.result == forgeapi.MergeUpToDate:
+		// The start head already held the target head, so the run merged nothing.
+		return []string{r.base}, nil, nil
+	case m.tree == "":
+		return []string{r.base, r.target}, nil, nil
+	}
+	return []string{m.tree}, m.conflicts, nil
+}
+
+// changedFiles returns each file that differs from one of the points, and then each
+// file in conflict that no difference names.
+func (r *checkout) changedFiles(ctx context.Context, points, conflicts []string) ([]string, error) {
+	var files []string
+	seen := map[string]bool{}
+	add := func(name string) {
+		if name != "" && !seen[name] {
+			seen[name] = true
+			files = append(files, strings.ToValidUTF8(name, "\uFFFD"))
+		}
+	}
+	tooMany := refuse(forgeapi.CodeBundleFiles, "the bundle changes more than %d files, or its file names are too long", maxBundleFiles)
+	for _, point := range points {
+		over, err := r.addsTooMany(ctx, point)
+		if err != nil {
+			return nil, err
+		}
+		if over {
+			return nil, tooMany
+		}
+		out, err := r.local(ctx, append([]string{"diff", "--name-only", "-z"}, diffArgs(point)...)...)
+		if errors.Is(err, errGitOutput) || bytes.Count(out, []byte{0}) > maxBundleFiles || len(out) > maxBundleNames {
+			return nil, tooMany
+		}
+		if err != nil {
+			return nil, unreadable(err)
+		}
+		for name := range strings.SplitSeq(string(out), "\x00") {
+			add(name)
+		}
+	}
+	for _, name := range conflicts {
+		add(name)
+	}
+	if len(files) > maxBundleFiles {
+		return nil, tooMany
+	}
+	return files, nil
+}
+
+func diffArgs(point string) []string {
+	return []string{"--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", point, checkRef}
+}
+
+// bundleBound refuses the bundle for a command that reached a bound.
+func bundleBound(err error) error {
+	if errors.Is(err, errGitBound) {
+		return refuse(forgeapi.CodeBundleInvalid, "git cannot check the bundle inside its limits of memory, disk, and time")
+	}
+	return err
 }
 
 // cleanSubject returns the subject as valid text of at most maxSubjectBytes bytes.

@@ -17,9 +17,11 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/forgeurl"
 )
 
-// BundleChecker checks the bundle of a run and can push its head.
+// BundleChecker checks the bundle of a run and can push its head. It also merges the
+// target branch into the branch of a pull request.
 type BundleChecker interface {
 	Check(ctx context.Context, src agenttasks.BundleSource, then func(push agenttasks.PushBundle) error) (forgeapi.BundleCheckReply, error)
+	Update(ctx context.Context, src agenttasks.UpdateSource) (result, head string, err error)
 }
 
 // BundleCheck checks the bundle of a run with a credential that can read the
@@ -41,7 +43,7 @@ func (o *Ops) BundleCheck(ctx context.Context, req forgeapi.BundleCheckRequest) 
 		return fail(err)
 	}
 	reply, err := o.Bundles.Check(ctx, agenttasks.BundleSource{
-		RunID: req.RunID, SHA256: req.SHA256, BaseCommit: req.BaseCommit, Repo: repo, Auth: gitAuth(w.credential),
+		RunID: req.RunID, SHA256: req.SHA256, BaseCommit: req.BaseCommit, Target: req.Target, Repo: repo, Auth: gitAuth(w.credential),
 	}, nil)
 	if err != nil {
 		return fail(err)
@@ -54,6 +56,9 @@ func (o *Ops) BundleCheck(ctx context.Context, req forgeapi.BundleCheckRequest) 
 // call, so a repeat after a lost answer makes no second branch and no second pull
 // request.
 func (o *Ops) bundlePullRequest(ctx context.Context, req forgeapi.PullRequestRequest) forgeapi.PullRequestReply {
+	if req.Number != 0 {
+		return o.followUpPush(ctx, req)
+	}
 	b := req.Bundle
 	fail := func(err error) forgeapi.PullRequestReply {
 		return forgeapi.PullRequestReply{Status: o.bundleStatus(err, req.Tenant, b.RunID)}
@@ -90,7 +95,10 @@ func (o *Ops) bundlePullRequest(ctx context.Context, req forgeapi.PullRequestReq
 	_, err = o.Bundles.Check(ctx, agenttasks.BundleSource{
 		RunID: b.RunID, SHA256: b.SHA256, BaseCommit: b.BaseCommit, Head: b.Head, Repo: repo, Auth: gitAuth(w.credential),
 	}, func(push agenttasks.PushBundle) error {
-		return push(ctx, branch, func(ctx context.Context) error { return o.sameTenant(ctx, req.Tenant, b.TenantUID) })
+		return push(ctx, agenttasks.PushTarget{
+			Branch:  branch,
+			Confirm: func(ctx context.Context) error { return o.sameTenant(ctx, req.Tenant, b.TenantUID) },
+		})
 	})
 	if err != nil {
 		return fail(err)

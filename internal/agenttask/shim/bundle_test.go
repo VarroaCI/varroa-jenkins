@@ -75,6 +75,61 @@ func TestNoBundle(t *testing.T) {
 			t.Errorf("%s: %d bundles, stderr %q", name, s.count["bundle"], s.text("stderr"))
 		}
 	}
+	// A fast-forward to the target head adds no commit above the target.
+	s, cfg, _, _ := targetServer(t, git, true)
+	ff := "git -c user.name=a -c user.email=a@example.com merge -q --ff-only varroa-target"
+	if code := Run(context.Background(), cfg, []string{"sh", "-c", ff}); code != 0 {
+		t.Fatalf("fast-forward: exit code = %d: %s", code, s.text("stderr"))
+	}
+	if s.count["bundle"] != 0 {
+		t.Errorf("fast-forward: %d bundles, want none", s.count["bundle"])
+	}
+}
+
+// targetServer returns a server whose workspace follows a target commit. The forge
+// holds the start commit on main and the target commit on a side branch. The side
+// branch stays only when held is true, so a false value leaves the target on no branch.
+func targetServer(t *testing.T, git func(string, ...string) string, held bool) (*server, Config, string, string) {
+	t.Helper()
+	forge := t.TempDir()
+	git(forge, "init", "-q", "-b", "main")
+	git(forge, "config", "uploadpack.allowAnySHA1InWant", "true")
+	git(forge, "commit", "-q", "--allow-empty", "-m", "one")
+	base := git(forge, "rev-parse", "HEAD")
+	git(forge, "checkout", "-q", "-b", "side")
+	git(forge, "commit", "-q", "--allow-empty", "-m", "two")
+	target := git(forge, "rev-parse", "HEAD")
+	git(forge, "checkout", "-q", "main")
+	if !held {
+		git(forge, "branch", "-D", "side")
+	}
+	s := newServer(t, fmt.Sprintf(`{"workspace":{"repository":%q,"targetCommit":%q},"pullRequest":true}`, forge, target))
+	cfg := s.config(t)
+	cfg.BaseCommit = base
+	return s, cfg, forge, target
+}
+
+// TestBundleWithTheTarget merges the target branch and commits. The bundle holds the
+// two commits above both the base commit and the target, and no ref of the target.
+func TestBundleWithTheTarget(t *testing.T) {
+	git := gitOrSkip(t)
+	s, cfg, forge, target := targetServer(t, git, true)
+	script := commitScript + " && git -c user.name=a -c user.email=a@example.com merge -q --no-edit varroa-target"
+	if code := Run(context.Background(), cfg, []string{"sh", "-c", script}); code != 0 {
+		t.Fatalf("exit code = %d: %s", code, s.text("stderr"))
+	}
+	file := filepath.Join(t.TempDir(), "bundle")
+	if err := os.WriteFile(file, []byte(s.bodies["bundle"]), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	head := git(cfg.Workspace, "rev-parse", "HEAD")
+	if got := git(forge, "bundle", "list-heads", file); got != head+" refs/heads/varroa-out" {
+		t.Errorf("heads = %q, want only the work ref at %s", got, head)
+	}
+	git(forge, "fetch", "-q", file, "refs/heads/varroa-out:refs/check")
+	if got := git(forge, "rev-list", "--count", "refs/check", "^"+cfg.BaseCommit, "^"+target); got != "2" {
+		t.Errorf("commits above the base and the target = %s, want 2", got)
+	}
 }
 
 // TestAFailedBundleKeepsTheExitCode checks the one output line of a refused
@@ -83,7 +138,7 @@ func TestAFailedBundleKeepsTheExitCode(t *testing.T) {
 	git := gitOrSkip(t)
 	for script, want := range map[string]string{
 		commitScript:                  "varroa: the commits are not stored: the server answered 413\n",
-		commitScript + "; rm -r .git": "varroa: the commits are not stored: git rev-parse:",
+		commitScript + "; rm -r .git": "varroa: the commits are not stored: git update-ref:",
 	} {
 		s, cfg, _ := bundleServer(t, git, `"pullRequest":true`)
 		s.answer = func(route string, _ int) int {

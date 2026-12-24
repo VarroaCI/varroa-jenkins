@@ -50,6 +50,8 @@ type Ops struct {
 	// before the first request.
 	Bundles           BundleChecker
 	PullRequestOpened func(req forgeapi.PullRequestRequest, reply forgeapi.PullRequestReply)
+	// PullRequestUpdated gets each push to the branch of an open pull request.
+	PullRequestUpdated func(PullRequestUpdate)
 
 	store     crdstore.Backend
 	secrets   SecretReader

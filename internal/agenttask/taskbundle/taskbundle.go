@@ -22,6 +22,10 @@ const (
 	shortIDLen = 12
 )
 
+// TargetBranch is the branch of a workspace that holds the target head of a follow-up.
+// The in-sandbox program holds the same name.
+const TargetBranch = "varroa-target"
+
 // MaxBytesFromEnv returns the maximum size of one bundle.
 func MaxBytesFromEnv() (int64, error) { return sizeEnv(EnvMaxBundleBytes, defaultMaxBundleBytes) }
 

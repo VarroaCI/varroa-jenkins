@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -77,6 +78,16 @@ func TestRunBuildsTheWholeEnvironment(t *testing.T) {
 	if err != nil || strings.Contains(string(out), gitTestToken) || !strings.Contains(string(out), "GIT_ALLOW_PROTOCOL=file\n") ||
 		strings.Contains(string(out), "curloptResolve") {
 		t.Errorf("local command = %s, %v", out, err)
+	}
+	// A local command never fetches a missing object from the forge.
+	if !strings.Contains(string(out), "GIT_NO_LAZY_FETCH=1\n") {
+		t.Errorf("local command has no GIT_NO_LAZY_FETCH=1: %s", out)
+	}
+	// A command that reaches a host does not set it.
+	for _, l := range lines {
+		if strings.HasPrefix(l, "GIT_NO_LAZY_FETCH=") {
+			t.Errorf("remote command holds %s", l)
+		}
 	}
 }
 
@@ -161,5 +172,50 @@ func TestRunPinsTheAddress(t *testing.T) {
 	_, err := Git{}.Run(context.Background(), t.TempDir(), nil, "forge.invalid", netip.MustParseAddr("127.0.0.1"), "ls-remote", "https://forge.invalid/a/b")
 	if err == nil || strings.Contains(err.Error(), "resolve host") || !strings.Contains(err.Error(), "forge.invalid") {
 		t.Errorf("err = %v, want a failed connection with no name lookup", err)
+	}
+}
+
+// TestLocalGitReachesNoHost makes a partial clone whose promisor remote is an
+// HTTP server. A local command with a missing object must not ask the server.
+// A control command without the local limits must ask it, so the rig is proven.
+func TestLocalGitReachesNoHost(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		http.Error(w, "no", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	const absent = "0123456789abcdef0123456789abcdef01234567"
+
+	repo := t.TempDir()
+	gitRaw(t, repo, "init", "--quiet", "--bare")
+	gitRaw(t, repo, "config", "extensions.partialClone", "origin")
+	gitRaw(t, repo, "config", "remote.origin.url", srv.URL+"/a/b")
+	gitRaw(t, repo, "config", "remote.origin.promisor", "true")
+	gitRaw(t, repo, "config", "remote.origin.partialclonefilter", "blob:none")
+
+	// Control: plain git, with no limit, asks the promisor remote.
+	control := exec.Command("git", "--git-dir="+repo, "cat-file", "-p", absent)
+	control.Env = append(os.Environ(), "GIT_ALLOW_PROTOCOL=http:https:file", "GIT_TERMINAL_PROMPT=0")
+	_ = control.Run()
+	if requests.Load() == 0 {
+		t.Fatal("the control command did not reach the promisor remote, so the rig proves nothing")
+	}
+	before := requests.Load()
+
+	// The local command of the runner must fail without a request.
+	if _, err := (Git{}).Run(context.Background(), t.TempDir(), nil, "", netip.Addr{}, "--git-dir="+repo, "cat-file", "-p", absent); err == nil {
+		t.Fatal("cat-file of an absent object succeeded")
+	}
+	if n := requests.Load() - before; n != 0 {
+		t.Fatalf("the local command made %d requests to the forge, want 0", n)
+	}
+}
+
+// gitRaw runs git in dir with no limit and fails the test on an error.
+func gitRaw(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, out)
 	}
 }

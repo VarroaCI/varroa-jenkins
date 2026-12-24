@@ -39,8 +39,16 @@ func (o *Ops) PullInfo(ctx context.Context, req forgeapi.PullInfoRequest) forgea
 	if err != nil {
 		return fail(forgeFailure(err, w.CredentialID))
 	}
+	target, ok, err := w.Client.BranchHead(ctx, fr, info.BaseRef)
+	if err != nil {
+		return fail(forgeFailure(err, w.CredentialID))
+	}
+	if !ok {
+		return fail(replyErr(forgeapi.CodeNotFound, "the base branch %q does not exist", info.BaseRef))
+	}
 	return forgeapi.PullInfoReply{
-		Status:  forgeapi.Status{OK: true},
+		Status: forgeapi.Status{OK: true},
+		State:  info.State, URL: info.URL, TargetSHA: target,
 		HeadSHA: info.HeadSHA, HeadRef: info.HeadRef,
 		BaseSHA: info.BaseSHA, BaseRef: info.BaseRef,
 		Fork: info.Fork,

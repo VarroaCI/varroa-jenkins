@@ -18,16 +18,25 @@ const (
 	bundleTimeout = 5 * time.Minute
 )
 
-// sendBundle sends the commits above the base commit. A change that is not
-// committed is not in the bundle. No new commit means no bundle.
-func sendBundle(ctx context.Context, cfg Config, rep *reporter, env []string) error {
+// sendBundle sends the commits above the base commit and above target, the target
+// head of a follow-up or an empty string. A change that is not committed is not in the
+// bundle. No new commit means no bundle.
+func sendBundle(ctx context.Context, cfg Config, rep *reporter, target string, env []string) error {
 	gitCtx, cancel := context.WithTimeout(ctx, bundleTimeout)
 	defer cancel()
-	head, err := gitOutput(gitCtx, cfg.Workspace, env, []string{"rev-parse", "HEAD"})
+	commits := []string{bundleRef, "^" + cfg.BaseCommit}
+	if target != "" {
+		commits = append(commits, "^"+target)
+	}
+	if err := git(gitCtx, cfg.Workspace, env, []string{"update-ref", bundleRef, "HEAD"}); err != nil {
+		return err
+	}
+	count, err := gitOutput(gitCtx, cfg.Workspace, env, append([]string{"rev-list", "--count"}, commits...))
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(head) == cfg.BaseCommit {
+	// git refuses a bundle with no commit.
+	if strings.TrimSpace(count) == "0" {
 		return nil
 	}
 	dir, err := os.MkdirTemp("", "varroa-bundle-")
@@ -36,13 +45,8 @@ func sendBundle(ctx context.Context, cfg Config, rep *reporter, env []string) er
 	}
 	defer os.RemoveAll(dir) //nolint:errcheck // The sandbox ends after this step.
 	file := filepath.Join(dir, "bundle")
-	for _, args := range [][]string{
-		{"update-ref", bundleRef, "HEAD"},
-		{"bundle", "create", file, cfg.BaseCommit + ".." + bundleRef},
-	} {
-		if err := git(gitCtx, cfg.Workspace, env, args); err != nil {
-			return err
-		}
+	if err := git(gitCtx, cfg.Workspace, env, append([]string{"bundle", "create", file}, commits...)); err != nil {
+		return err
 	}
 	return rep.bundle(ctx, file)
 }
