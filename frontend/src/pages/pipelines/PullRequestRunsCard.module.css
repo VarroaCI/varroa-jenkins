@@ -1,0 +1,103 @@
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+}
+
+.facts dt {
+  font-weight: 600;
+}
+
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Phone: the time and the state share a line, and the cause sits below them. The space between
+   two rows is larger than the space between the lines of one row. */
+.rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  column-gap: 12px;
+  row-gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+/* On a phone the time wraps, and the state keeps one line. */
+.time {
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+
+.state {
+  white-space: nowrap;
+}
+
+.cause {
+  min-width: 0;
+}
+
+.cause {
+  grid-column: 1 / -1;
+}
+
+.here {
+  color: var(--text-2);
+  font-size: 0.875rem;
+}
+
+/* Desktop: one grid for the list, so the time, the state, and the cause start in one column each.
+   Each row takes the columns of the list with subgrid. */
+@media (min-width: 600px) {
+  .rows {
+    display: grid;
+    grid-template-columns: max-content max-content minmax(0, 1fr);
+    column-gap: 16px;
+  }
+
+  .row {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    column-gap: 16px;
+    row-gap: 0;
+  }
+
+  .time {
+    white-space: nowrap;
+  }
+
+  .cause {
+    grid-column: auto;
+  }
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.meta {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--text-2);
+}

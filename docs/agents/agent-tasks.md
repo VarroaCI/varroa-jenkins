@@ -187,7 +187,8 @@ without the build record store.
 
 The home page of a Tenant with a task shows the card **Agent tasks**, which opens
 the task list. A task page has the tabs **Runs**, **Approvals**, and **Settings**. No
-page edits a task. A run shows its inputs and its transcript as plain text.
+page edits a task. A run shows its inputs and its transcript as plain text. A run of a pull request
+also shows the card of that pull request, with its buttons. See [the pull request of a task](agent-task-pull-requests.md).
 
 [**Run now**](#by-hand), **Cancel**, and
 [**Approve**](agent-task-pull-requests.md#approve-in-the-dashboard) need write on the Tenant.

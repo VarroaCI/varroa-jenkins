@@ -15,17 +15,23 @@ export interface TenantTaskRunDialogProps {
   onClose: () => void;
   /** Called with the request id of the accepted start. */
   onStarted: (requestId: string) => void;
+  /** With a number, the start asks for changes of that pull request of the task. */
+  pullRequest?: number;
 }
 
 /** TenantTaskRunDialog renders the dialog of Run now. */
-export function TenantTaskRunDialog({ task, onClose, onStarted }: TenantTaskRunDialogProps) {
+export function TenantTaskRunDialog({ task, onClose, onStarted, pullRequest }: TenantTaskRunDialogProps) {
   const [request, setRequest] = useState("");
   const [rows, setRows] = useState<InputRow[]>([]);
   const nextId = useRef(0);
   const addRef = useRef<HTMLButtonElement>(null);
   const { inputs, problem } = runInputs(request, rows);
   const start = useMutation({
-    mutationFn: () => runAgentTask(task.tenant, task.name, inputs && { inputs }),
+    mutationFn: () => runAgentTask(
+      task.tenant,
+      task.name,
+      pullRequest === undefined ? inputs && { inputs } : { ...(inputs && { inputs }), pullRequest },
+    ),
     onSuccess: (res) => onStarted(res.requestId),
   });
   const { isPending } = start;
@@ -48,7 +54,9 @@ export function TenantTaskRunDialog({ task, onClose, onStarted }: TenantTaskRunD
   return (
     <div className={styles.overlay}>
       <div className={styles.dialog} role="dialog" aria-modal="true" aria-labelledby="run-task-title">
-        <h2 id="run-task-title" className={styles.title}>Run {task.name}</h2>
+        <h2 id="run-task-title" className={styles.title}>
+          {pullRequest === undefined ? `Run ${task.name}` : `Ask for changes of pull request #${pullRequest}`}
+        </h2>
         <div className={styles.field}>
           <label htmlFor="run-task-request">Request</label>
           <textarea
@@ -103,7 +111,7 @@ export function TenantTaskRunDialog({ task, onClose, onStarted }: TenantTaskRunD
         <div className={styles.actions}>
           <Button variant="ghost" disabled={isPending} onClick={onClose}>Cancel</Button>
           <Button variant="primary" disabled={isPending || problem !== undefined} onClick={() => start.mutate()}>
-            {isPending ? "Starting…" : "Start run"}
+            {isPending ? "Starting…" : pullRequest === undefined ? "Start run" : "Ask"}
           </Button>
         </div>
       </div>

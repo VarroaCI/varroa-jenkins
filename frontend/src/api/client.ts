@@ -122,6 +122,7 @@ import type {
   AgentTaskGrantRequest,
   AgentTaskGrantResult,
   AgentTaskList,
+  AgentTaskRunDetail,
   AgentTaskRunInput,
   AgentTaskRunList,
   AgentTaskRunRequest,
@@ -1715,11 +1716,13 @@ export function runTenantAgent(tenant: string, body: { job?: string; run?: strin
 const taskBase = (tenant: string, task: string) => `${pipelinesBase(tenant)}/tasks/${enc(task)}`;
 
 /** taskQuery builds the query of a task route. The namespace names one task when two namespaces hold its name. */
-function taskQuery(params: { namespace?: string; cursor?: string; limit?: number }): string {
+function taskQuery(params: { namespace?: string; cursor?: string; limit?: number; pullRequest?: number; lines?: number }): string {
   const q = new URLSearchParams();
   if (params.namespace) q.set("namespace", params.namespace);
   if (params.cursor) q.set("cursor", params.cursor);
   if (params.limit) q.set("limit", String(params.limit));
+  if (params.pullRequest) q.set("pullRequest", String(params.pullRequest));
+  if (params.lines) q.set("lines", String(params.lines));
   const qs = q.toString();
   return qs ? `?${qs}` : "";
 }
@@ -1742,6 +1745,16 @@ export function listAgentTaskRuns(
   limit?: number,
 ): Promise<AgentTaskRunList> {
   return bffFetch<AgentTaskRunList>(`${taskBase(tenant, task)}/runs${taskQuery({ namespace, cursor, limit })}`);
+}
+
+/** Lists the newest runs of one pull request of a task. The rows include each skipped run of that pull request. */
+export function listPullRequestRuns(tenant: string, task: string, namespace: string, pullRequest: number, limit = 50): Promise<AgentTaskRunList> {
+  return bffFetch<AgentTaskRunList>(`${taskBase(tenant, task)}/runs${taskQuery({ namespace, limit, pullRequest })}`);
+}
+
+/** Reads one run. lines=1 keeps the answer small, because the page reads the transcript from the session. */
+export function getAgentTaskRun(tenant: string, task: string, run: string, namespace: string): Promise<AgentTaskRunDetail> {
+  return bffFetch<AgentTaskRunDetail>(`${taskBase(tenant, task)}/runs/${enc(run)}${taskQuery({ namespace, lines: 1 })}`);
 }
 
 /** Asks for a run of the accepted task. The run can start later, or not at all. */

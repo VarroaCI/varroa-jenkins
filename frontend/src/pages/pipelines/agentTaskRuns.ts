@@ -3,6 +3,7 @@
 // walk ends after RUN_WALK_PAGES pages.
 import { listAgentTaskRuns } from "../../api/client";
 import type { AgentTask, AgentTaskRun } from "../../types/agentTask";
+import { isLiveRun } from "./agentTaskText";
 
 /** RUN_WALK_LIMIT is the largest page that the server answers. */
 const RUN_WALK_LIMIT = 200;
@@ -10,6 +11,10 @@ const RUN_WALK_LIMIT = 200;
 export const RUN_WALK_PAGES = 5;
 /** RUN_REFRESH_MS is the interval of a run read while a run has not ended. */
 export const RUN_REFRESH_MS = 5000;
+/** TASK_REFRESH_MS is the interval of the task read, and of the run list when no run is live. */
+export const TASK_REFRESH_MS = 30_000;
+/** START_WAIT_MS bounds the wait for the run of a start. A start can give no run, for example when the task changes first. */
+export const START_WAIT_MS = 60_000;
 
 /** walkRuns calls visit for each page, newest first. It ends when visit answers true. It answers false when older runs remain unread. */
 async function walkRuns(task: AgentTask, visit: (runs: AgentTaskRun[]) => boolean): Promise<boolean> {
@@ -42,10 +47,32 @@ export async function listWaitingRuns(task: AgentTask): Promise<{ runs: AgentTas
   return { runs, complete };
 }
 
+/** StartedRequest is the start that this page made, and the time of the start. */
+export interface StartedRequest {
+  requestId: string;
+  at: number;
+}
+
+/** pullRequestPollMs is the interval of the reads of one pull request. A run that works, or a live row, or a start with no row yet, reads at RUN_REFRESH_MS. */
+export function pullRequestPollMs(
+  rows: { items: AgentTaskRun[] } | undefined,
+  activeRun: string | undefined,
+  started: StartedRequest | null,
+  now: number,
+): number {
+  if (activeRun) return RUN_REFRESH_MS;
+  // A row can be live before the detail names it. The two reads then agree at the fast interval.
+  if ((rows?.items ?? []).some(isLiveRun)) return RUN_REFRESH_MS;
+  const waits = started !== null && now - started.at < START_WAIT_MS && !(rows?.items ?? []).some((r) => r.requestId === started.requestId);
+  return waits ? RUN_REFRESH_MS : TASK_REFRESH_MS;
+}
+
 /** taskRunKeys are the query keys of the runs of one task. A change of a run refreshes all of them. */
 export const taskRunKeys = {
   all: (t: AgentTask) => ["agent-task-runs", t.tenant, t.namespace, t.name] as const,
   list: (t: AgentTask) => [...taskRunKeys.all(t), "list"] as const,
   run: (t: AgentTask, id: string) => [...taskRunKeys.all(t), "run", id] as const,
+  detail: (t: AgentTask, id: string) => [...taskRunKeys.all(t), "detail", id] as const,
+  pullRequest: (t: AgentTask, n: number) => [...taskRunKeys.all(t), "pull-request", n] as const,
   approvals: (t: AgentTask) => [...taskRunKeys.all(t), "approvals"] as const,
 };

@@ -132,6 +132,21 @@ export interface AgentTaskRunList {
   nextCursor: string;
 }
 
+/** What Varroa knows now about the pull request of a run. */
+export interface AgentTaskPullRequestState {
+  number: number;
+  url: string;
+  branch: string;
+  base: string;
+  /** The run that works on the pull request. No other run can start. */
+  activeRun?: string;
+}
+
+/** One run with the state of its pull request. The page reads no other field of the detail. */
+export interface AgentTaskRunDetail extends AgentTaskRun {
+  pullRequest?: AgentTaskPullRequestState;
+}
+
 export interface AgentTaskRunInput {
   inputs?: Record<string, unknown>;
   probe?: boolean;
