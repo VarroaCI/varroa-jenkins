@@ -338,6 +338,27 @@ func (m *Memory) CancelTaskRun(_ context.Context, id uuid.UUID, at time.Time) (T
 	return TaskCancelled, nil
 }
 
+// UpdateConflict turns an update that git cannot merge into a run with a sandbox.
+func (m *Memory) UpdateConflict(_ context.Context, id uuid.UUID, at time.Time) (TaskOutcome, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, err := m.taskLocked(id)
+	if err != nil {
+		return "", err
+	}
+	report := s.Context[agent.CtxReport]
+	switch {
+	case s.State != agent.StateRunning:
+		return TaskNotRunning, nil
+	case reportFlag(report, agent.ReportCancelRequested):
+		m.cancelTaskLocked(s, at.UTC())
+		return TaskCancelled, nil
+	}
+	s.Context[agent.CtxCause] = agent.CauseConflict
+	s.Context[agent.CtxReport] = setPath(report, []string{agent.ReportPushing}, false)
+	return TaskConflict, nil
+}
+
 // PullRequestRow reads the row that holds the record of a pull request.
 func (m *Memory) PullRequestRow(_ context.Context, principal string, number int) (PullRequestRow, error) {
 	m.mu.Lock()

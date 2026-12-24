@@ -176,26 +176,49 @@ func TestForgeTriggerComment(t *testing.T) {
 	}
 }
 
-// TestCommand covers the first line of a comment. Only a line of two words, the command
-// and the task, starts a task. The prompt is the text below the first line.
+// TestCommand covers the first line of a comment. A line of two words, the command
+// and the task, or of three words with the word update, starts a task. The prompt is the
+// text below the first line.
 func TestCommand(t *testing.T) {
 	for _, c := range []struct {
-		name, comment, task, prompt string
+		name, comment, task, cause, prompt string
 	}{
-		{"the command alone", "/varroa fix-tests", "fix-tests", ""},
-		{"a carriage return", "/varroa fix-tests\r", "fix-tests", ""},
-		{"two lines below it", "/varroa fix-tests\nfirst\nsecond", "fix-tests", "first\nsecond"},
-		{"four words", "/varroa fix-tests rebase", "", ""},
-		{"a space first", " /varroa fix", "", ""},
-		{"no space after the command", "/varroafix", "", ""},
-		{"no command", "thanks", "", ""},
+		{"the command alone", "/varroa fix-tests", "fix-tests", "", ""},
+		{"a carriage return", "/varroa fix-tests\r", "fix-tests", "", ""},
+		{"two lines below it", "/varroa fix-tests\nfirst\nsecond", "fix-tests", "", "first\nsecond"},
+		{"four words", "/varroa fix-tests rebase", "", "", ""},
+		{"a space first", " /varroa fix", "", "", ""},
+		{"no space after the command", "/varroafix", "", "", ""},
+		{"no command", "thanks", "", "", ""},
+		{"an update line", "/varroa fix-tests update", "fix-tests", "update", ""},
+		{"update as a task name", "/varroa update", "update", "", ""},
+		{"update as a task and a word", "/varroa update update", "update", "update", ""},
+		{"a third word in capitals", "/varroa fix-tests UPDATE", "", "", ""},
+		{"text below an update line", "/varroa fix-tests update\nmore", "fix-tests", "update", "more"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			task, prompt := command(c.comment)
-			if task != c.task || prompt != c.prompt {
-				t.Errorf("command = %q, %q; want %q, %q", task, prompt, c.task, c.prompt)
+			task, cause, prompt := command(c.comment)
+			if task != c.task || cause != c.cause || prompt != c.prompt {
+				t.Errorf("command = %q, %q, %q; want %q, %q, %q", task, cause, prompt, c.task, c.cause, c.prompt)
 			}
 		})
+	}
+}
+
+// TestForgeTriggerUpdate checks that a comment with the word update sends a request with the
+// cause update. With the feature off, the door accepts the delivery and sends nothing.
+func TestForgeTriggerUpdate(t *testing.T) {
+	d := newForgeDoor(t, forgeTask("review", 0, forgeTestRepo, allForgeEvents...))
+	d.deliver(t, "issue_comment", "d-1", commentBody(t, "created", "/varroa review update", true), "review")
+	if r := d.sent[0]; r.Cause != agent.CauseUpdate || r.TriggerType != "forge" {
+		t.Errorf("request = cause %q, trigger %q; want update and forge", r.Cause, r.TriggerType)
+	}
+
+	off := newForgeDoor(t, forgeTask("review", 0, forgeTestRepo, allForgeEvents...))
+	off.srv.deps.AgentTasks = false
+	off.deliver(t, "issue_comment", "d-2", commentBody(t, "created", "/varroa review update", true))
+	if len(off.sent) != 0 {
+		t.Errorf("the feature off sent %d requests", len(off.sent))
 	}
 }
 

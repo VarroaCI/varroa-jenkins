@@ -266,6 +266,7 @@ func registerAgentTaskRunTools(mcpServer *server.MCPServer, deps *api.Dependenci
 		mcp.WithObject("inputs", mcp.Description("Inputs of the run: an object with at most 16 keys and 4 KiB. By convention, prompt is the request of a person")),
 		mcp.WithBoolean("probe", mcp.Description("Mark the run as a check of the task")),
 		mcp.WithNumber("pullRequest", mcp.Description("Number of a pull request that this task opened. The run adds commits to it after an approval")),
+		mcp.WithBoolean("update", mcp.Description("Merge the present target branch into the pull request. It needs pullRequest")),
 	)
 	addTool(mcpServer, kindAction, run, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		claims, toolErr := requirePipelineCaller(ctx, deps)
@@ -294,6 +295,7 @@ func registerAgentTaskRunTools(mcpServer *server.MCPServer, deps *api.Dependenci
 		}
 		opts := api.AgentTaskRunOptions{Inputs: raw}
 		opts.Probe, _ = boolArg(args, "probe")
+		opts.Update, _ = boolArg(args, "update")
 		number, present, err := intArg(args, "pullRequest")
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil //nolint:nilerr // a bad argument is a tool error, not a Go error

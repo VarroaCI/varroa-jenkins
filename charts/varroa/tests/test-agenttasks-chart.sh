@@ -186,7 +186,7 @@ equals "operator only reads the bundle bucket" "$(grants operator "${ENABLED[@]}
 for user in gateway recorder; do
   equals "$user holds no task or bundle grant" "$(grants "$user" "${ENABLED[@]}")" ""
 done
-for verb in bundlecheck pullrequest; do
+for verb in bundlecheck pullrequest pullupdate; do
   equals "agent runner publishes forge.$verb" "$(helm template "$ROOT" "${COMMON[@]}" "${ENABLED[@]}" -s templates/nats-auth-config.yaml |
     awk -F'"' -v want="operator.*.forge.$verb" '/^ *user: "/ { user=$2 } $2 == want { print user }' | grep -c agentrunner)" 1
 done
@@ -197,6 +197,8 @@ rc=0; grep -q 'agenttasks.start\|varroa_agent_tasks\|varroa_agent_bundles\|forge
 check "no start stream, bucket, or bundle check grant with the feature off" "$rc"
 equals "agent runner publishes no pull request with the feature off" \
   "$(awk -F'"' '/^ *user: "/ { user=$2 } user == "agentrunner" && $2 == "operator.*.forge.pullrequest"' <<< "$out")" ""
+equals "agent runner publishes no pull update with the feature off" \
+  "$(awk -F'"' '/^ *user: "/ { user=$2 } user == "agentrunner" && $2 == "operator.*.forge.pullupdate"' <<< "$out")" ""
 
 echo ""
 echo "=== bundles ==="

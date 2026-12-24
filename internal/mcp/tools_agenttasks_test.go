@@ -485,6 +485,19 @@ func TestRunAgentTaskTool(t *testing.T) {
 	if r := followSent[len(followSent)-1]; r.PullRequest != 58 || r.Cause != agent.CauseRequest {
 		t.Errorf("request = pullRequest %d, cause %q; want 58 and request", r.PullRequest, r.Cause)
 	}
+	// An update merges the target branch. It needs the number, and the tool sends no request without it.
+	before = len(followSent)
+	tr = callPipelineTool(t, fu, "run_agent_task", map[string]any{"tenant": "team-a", "task": "triage", "pullRequest": 58, "update": true})
+	if tr.IsError || len(followSent) != before+1 {
+		t.Fatalf("an update = %s, requests = %d", toolText(tr), len(followSent)-before)
+	}
+	if r := followSent[len(followSent)-1]; r.PullRequest != 58 || r.Cause != agent.CauseUpdate {
+		t.Errorf("request = pullRequest %d, cause %q; want 58 and update", r.PullRequest, r.Cause)
+	}
+	before = len(followSent)
+	if tr := callPipelineTool(t, fu, "run_agent_task", map[string]any{"tenant": "team-a", "task": "triage", "update": true}); !tr.IsError || len(followSent) != before {
+		t.Errorf("an update with no pullRequest = %s with %d requests; want a tool error and no request", toolText(tr), len(followSent)-before)
+	}
 	for _, bad := range []any{"x", 1.5, 0} {
 		before := len(followSent)
 		if tr := callPipelineTool(t, fu, "run_agent_task", map[string]any{"tenant": "team-a", "task": "triage", "pullRequest": bad}); !tr.IsError || len(followSent) != before {

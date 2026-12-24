@@ -5,14 +5,16 @@ import (
 	"testing"
 )
 
-// TestRunRequestOfAFollowUp checks the JSON of a run request with a pull request number.
+// TestRunRequestOfAFollowUp proves that a generated request can name a pull
+// request and ask for an update.
 func TestRunRequestOfAFollowUp(t *testing.T) {
-	number := 58
-	raw, err := json.Marshal(RunAgentTaskJSONRequestBody{PullRequest: &number})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(raw) != `{"pullRequest":58}` {
-		t.Errorf("body = %s, want {\"pullRequest\":58}", raw)
+	number, update := 58, true
+	for want, body := range map[string]RunAgentTaskJSONRequestBody{
+		`{"pullRequest":58}`:               {PullRequest: &number},
+		`{"pullRequest":58,"update":true}`: {PullRequest: &number, Update: &update},
+	} {
+		if got, err := json.Marshal(body); err != nil || string(got) != want {
+			t.Errorf("request = %s, %v; want %s", got, err, want)
+		}
 	}
 }

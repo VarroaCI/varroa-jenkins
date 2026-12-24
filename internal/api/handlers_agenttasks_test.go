@@ -477,6 +477,8 @@ func TestFollowUpViews(t *testing.T) {
 		{"a follow-up that pushed", snapshot.Snapshot{Cause: agent.CauseRequest, PullRequest: &agent.PullRequest{Round: 0, StartHead: "head-1", Head: "head-2"}}, &[]int{0}[0], "head-2", true},
 		{"a follow-up that pushed nothing", snapshot.Snapshot{Cause: agent.CauseRequest, PullRequest: &agent.PullRequest{Round: 1, StartHead: "head-1", Head: "head-1"}}, &[]int{1}[0], "", true},
 		{"a skipped follow-up", snapshot.Snapshot{Cause: agent.CauseRequest}, nil, "", true},
+		{"an update that pushed", snapshot.Snapshot{Cause: agent.CauseUpdate, PullRequest: &agent.PullRequest{Round: 0, StartHead: "head-1", Head: "head-2"}}, &[]int{0}[0], "head-2", true},
+		{"a conflict that pushed", snapshot.Snapshot{Cause: agent.CauseConflict, PullRequest: &agent.PullRequest{Round: 0, StartHead: "head-1", Head: "head-2"}}, &[]int{0}[0], "head-2", true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -487,7 +489,7 @@ func TestFollowUpViews(t *testing.T) {
 			if got == nil {
 				return
 			}
-			if got.Cause != agent.CauseRequest || got.Head != c.head || (got.Round == nil) != (c.round == nil) || got.Round != nil && *got.Round != *c.round {
+			if got.Cause != c.snap.Cause || got.Head != c.head || (got.Round == nil) != (c.round == nil) || got.Round != nil && *got.Round != *c.round {
 				t.Errorf("view = cause %q, round %v, head %q; want round %v, head %q", got.Cause, got.Round, got.Head, c.round, c.head)
 			}
 		})
@@ -511,6 +513,17 @@ func TestAgentTaskAnswersMatchTheContract(t *testing.T) {
 		taskEvent(t, agent.EventOutput, agent.OutputPayload{Stream: "stdout", Text: "x\n"}),
 		taskEvent(t, agent.EventResult, agent.ResultPayload{Result: map[string]any{"a": 1}}),
 		taskEvent(t, agent.EventError, agent.ErrorPayload{Code: agent.CodeExitNonzero, Message: "m"}))
+	// An update that pushed, so the contract holds the cause update.
+	updated := addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, time.Now(), func(s *agent.Session) {
+		n := 58
+		s.PullRequest, s.State = &n, agent.StateCompleted
+		s.Context["cause"] = agent.CauseUpdate
+		s.Context[agent.CtxPullRequest] = map[string]any{
+			"repository": "https://git.example.org/acme/app", "number": 58, "url": "https://git.example.org/acme/app/pulls/58",
+			"branch": "varroa/review/abc123", "base": "main", "opened_by": "run", "head": "head-3", "start_head": "head-2",
+			"target_head": "target-2", "round": 1,
+		}
+	})
 	// One follow-up that pushed, one that pushed nothing, and one that was skipped.
 	pushed := addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, time.Now(), func(s *agent.Session) {
 		n := 58
@@ -532,6 +545,7 @@ func TestAgentTaskAnswersMatchTheContract(t *testing.T) {
 		"/pipelines/team-a/tasks/review/runs": "AgentTaskRunList",
 		reviewRuns + run:                      "AgentTaskRunDetail",
 		reviewRuns + pushed:                   "AgentTaskRunDetail",
+		reviewRuns + updated:                  "AgentTaskRunDetail",
 	} {
 		var body any
 		decodeBody(t, f.do(t, f.reader, http.MethodGet, path, nil), &body)

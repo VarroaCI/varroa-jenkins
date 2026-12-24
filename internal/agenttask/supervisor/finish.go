@@ -31,10 +31,11 @@ const (
 	systemActor = "system"
 )
 
-// ForgeRelay sends the two forge requests of a bundle to the operator.
+// ForgeRelay sends the forge requests of a push to the operator.
 type ForgeRelay interface {
 	BundleCheck(ctx context.Context, cluster string, req forgeapi.BundleCheckRequest) (forgeapi.BundleCheckReply, error)
 	PullRequest(ctx context.Context, cluster string, req forgeapi.PullRequestRequest) (forgeapi.PullRequestReply, error)
+	PullUpdate(ctx context.Context, cluster string, req forgeapi.PullUpdateRequest) (forgeapi.PullUpdateReply, error)
 }
 
 // FinishPullRequest handles the bundle of a run that ended with the exit code 0.

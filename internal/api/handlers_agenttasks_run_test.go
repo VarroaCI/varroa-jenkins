@@ -332,6 +332,17 @@ func TestRunAgentTaskFollowUp(t *testing.T) {
 	if r := (*sent)[0]; r.PullRequest != 58 || r.Cause != agent.CauseRequest {
 		t.Errorf("request = pullRequest %d, cause %q; want 58 and request", r.PullRequest, r.Cause)
 	}
+	t.Run("an update", func(t *testing.T) {
+		f, sent, _ := followUpFixture(t)
+		recordRun(t, f, agent.StateCompleted, "uid-ns-a-review", "https://git.example.org/acme/app")
+		rec := f.do(t, f.writer, http.MethodPost, "/pipelines/team-a/tasks/review/run", map[string]any{"pullRequest": 58, "update": true})
+		if rec.Code != http.StatusAccepted || len(*sent) != 1 {
+			t.Fatalf("run = %d %s, requests = %d", rec.Code, rec.Body, len(*sent))
+		}
+		if r := (*sent)[0]; r.PullRequest != 58 || r.Cause != agent.CauseUpdate {
+			t.Errorf("request = pullRequest %d, cause %q; want 58 and update", r.PullRequest, r.Cause)
+		}
+	})
 }
 
 // TestRunAgentTaskFollowUpRefusals gives each refusal of the number its own case. No
@@ -349,6 +360,7 @@ func TestRunAgentTaskFollowUpRefusals(t *testing.T) {
 		{name: "a negative number", body: map[string]any{"pullRequest": -1}, code: 422, text: "pullRequest must be a number of 1 or more"},
 		{name: "a number above the limit", body: map[string]any{"pullRequest": 2147483648}, code: 422, text: "pullRequest must be a number of 1 or more"},
 		{name: "a probe", body: map[string]any{"pullRequest": 58, "probe": true}, code: 422, text: "a probe run changes no pull request"},
+		{name: "an update with no pull request", body: map[string]any{"update": true}, code: 422, text: "update needs pullRequest"},
 		{name: "no pull request output", body: map[string]any{"pullRequest": 58}, code: 409, text: "the agent task has no pull request output",
 			setup: func(_ *testing.T, _ *tenantAgentFixture, source *fakeAgentTaskSource) {
 				source.in.Tasks[3].Spec.Outputs.PullRequest = nil

@@ -26,10 +26,12 @@ const pullURL = "https://git.example.com/a/b/pulls/1"
 // fakeForge records the two requests of a bundle. Each hook runs inside its
 // request, before the answer.
 type fakeForge struct {
-	checks  []forgeapi.BundleCheckRequest
-	pulls   []forgeapi.PullRequestRequest
-	onCheck func() (forgeapi.BundleCheckReply, error)
-	onPull  func() (forgeapi.PullRequestReply, error)
+	checks   []forgeapi.BundleCheckRequest
+	pulls    []forgeapi.PullRequestRequest
+	updates  []forgeapi.PullUpdateRequest
+	onCheck  func() (forgeapi.BundleCheckReply, error)
+	onPull   func() (forgeapi.PullRequestReply, error)
+	onUpdate func() (forgeapi.PullUpdateReply, error)
 }
 
 func (r *fakeForge) BundleCheck(_ context.Context, _ string, req forgeapi.BundleCheckRequest) (forgeapi.BundleCheckReply, error) {
@@ -46,6 +48,15 @@ func (r *fakeForge) PullRequest(_ context.Context, _ string, req forgeapi.PullRe
 		return r.onPull()
 	}
 	return forgeapi.PullRequestReply{Status: forgeapi.Status{OK: true}, URL: pullURL, Number: 1}, nil
+}
+
+// PullUpdate records the request. Without a hook, the target branch is up to date.
+func (r *fakeForge) PullUpdate(_ context.Context, _ string, req forgeapi.PullUpdateRequest) (forgeapi.PullUpdateReply, error) {
+	r.updates = append(r.updates, req)
+	if r.onUpdate != nil {
+		return r.onUpdate()
+	}
+	return forgeapi.PullUpdateReply{Status: forgeapi.Status{OK: true}, Result: forgeapi.MergeUpToDate}, nil
 }
 
 func goodCheck() forgeapi.BundleCheckReply {

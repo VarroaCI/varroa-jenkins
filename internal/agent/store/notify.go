@@ -194,6 +194,14 @@ func (n notifyingStore) CreateTaskApproval(ctx context.Context, id uuid.UUID, a 
 	return out, err
 }
 
+func (n notifyingStore) UpdateConflict(ctx context.Context, id uuid.UUID, at time.Time) (TaskOutcome, error) {
+	out, err := n.Store.UpdateConflict(ctx, id, at)
+	if err == nil && out == TaskCancelled {
+		n.notify(ctx, id, 0)
+	}
+	return out, err
+}
+
 func (n notifyingStore) CancelTaskRun(ctx context.Context, id uuid.UUID, at time.Time) (TaskOutcome, error) {
 	out, err := n.Store.CancelTaskRun(ctx, id, at)
 	if err == nil && out == TaskCancelled {

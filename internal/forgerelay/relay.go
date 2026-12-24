@@ -75,6 +75,15 @@ func (r Relay) BundleCheck(ctx context.Context, cluster string, req forgeapi.Bun
 	return reply, err
 }
 
+// PullUpdate asks the operator of the cluster to merge the target branch into the
+// branch of a pull request. The caller can repeat the request.
+func (r Relay) PullUpdate(ctx context.Context, cluster string, req forgeapi.PullUpdateRequest) (forgeapi.PullUpdateReply, error) {
+	var reply forgeapi.PullUpdateReply
+	req.Deadline = requestDeadline(ctx, time.Now(), forgeapi.PullRequestTimeout)
+	err := r.call(ctx, cluster, forgeapi.VerbPullUpdate, forgeapi.PullRequestTimeout, req, &reply)
+	return reply, err
+}
+
 // requestDeadline returns the time when this requester stops waiting for a
 // reply. It is now plus timeout, or the caller's deadline when that is
 // earlier.

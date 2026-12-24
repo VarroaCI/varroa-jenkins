@@ -12,6 +12,10 @@ const CtxCause = "cause"
 const (
 	// CauseRequest is a person who asks for changes.
 	CauseRequest = "request"
+	// CauseUpdate is a person who asks for the present target branch.
+	CauseUpdate = "update"
+	// CauseConflict is an update or a push to the target branch that git cannot merge.
+	CauseConflict = "conflict"
 )
 
 // PullRequest is the record of the pull request that a run of an agent task opened.

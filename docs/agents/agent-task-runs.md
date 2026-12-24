@@ -34,7 +34,7 @@ end. When the agent runner restarts, a replica continues the run in less than on
 |---|---|
 | `completed` | The command ended with the exit code 0. |
 | `failed` | The `errorCode` of the run gives the cause. |
-| `cancelled` | A person cancelled the run, a new run replaced it, or the kill switch is on. A denied pull request and a deleted or replaced task or Tenant also cancel the run. |
+| `cancelled` | A person cancelled the run, a new run replaced it, or the kill switch is on. A denied pull request and a deleted or replaced task or Tenant also cancel the run. A cancel that arrives while an update pushes does not stop the merge. The run then ends as `completed`, or as `cancelled` when the answer is a conflict. |
 | `waiting_approval` | The command ended, and a person must approve the [pull request](agent-task-pull-requests.md). The sandbox is stopped. |
 | `expired` | No person approved the pull request before `approvalExpiry`. |
 
@@ -74,7 +74,7 @@ Each run in the list has the field `pullRequestNumber`. The field is absent when
 run opened no pull request.
 
 A run that changes an open pull request has the field `followUp`. It holds `cause`
-(`request`), `round`, and `head` after a push. The field `round` is absent for a skipped
+(`request`, `update`, or `conflict`), `round`, and `head` after a push. The field `round` is absent for a skipped
 run. The field `head` is absent when the run pushed nothing.
 
 A request or a run with a part that this version does not know starts no run and gets

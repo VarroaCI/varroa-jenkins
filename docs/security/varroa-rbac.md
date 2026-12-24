@@ -126,6 +126,9 @@ The built-in roles `admin` and `operator` hold it. The binding must have no scop
 namespace scope or a tenant scope does not grant it. To define a task, a caller needs `pipelines`
 `write` on its Tenant.
 
+An update of a pull request from its target branch needs write on the Tenant, or write permission on the repository for a comment. A clean update needs
+no grant. A conflict asks for the approval of its commits, unless the grant `pull_request` applies.
+
 ## Read and scale a cell pool
 
 `cellpools` carries two verbs. `read` lists and gets a [cell pool](../operations/cells.md);

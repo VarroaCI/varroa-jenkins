@@ -1777,13 +1777,19 @@ func (e ComponentsSchemasAgentTaskAcceptanceReason) Valid() bool {
 
 // Defines values for ComponentsSchemasAgentTaskFollowUpCause.
 const (
-	ComponentsSchemasAgentTaskFollowUpCauseRequest ComponentsSchemasAgentTaskFollowUpCause = "request"
+	ComponentsSchemasAgentTaskFollowUpCauseConflict ComponentsSchemasAgentTaskFollowUpCause = "conflict"
+	ComponentsSchemasAgentTaskFollowUpCauseRequest  ComponentsSchemasAgentTaskFollowUpCause = "request"
+	ComponentsSchemasAgentTaskFollowUpCauseUpdate   ComponentsSchemasAgentTaskFollowUpCause = "update"
 )
 
 // Valid indicates whether the value is a known member of the ComponentsSchemasAgentTaskFollowUpCause enum.
 func (e ComponentsSchemasAgentTaskFollowUpCause) Valid() bool {
 	switch e {
+	case ComponentsSchemasAgentTaskFollowUpCauseConflict:
+		return true
 	case ComponentsSchemasAgentTaskFollowUpCauseRequest:
+		return true
+	case ComponentsSchemasAgentTaskFollowUpCauseUpdate:
 		return true
 	default:
 		return false
@@ -6802,6 +6808,9 @@ type ComponentsSchemasAgentTaskRunInput struct {
 
 	// PullRequest The number of a pull request that the task opened. The run adds commits to it.
 	PullRequest *int `json:"pullRequest,omitempty"`
+
+	// Update Merges the present target branch into the pull request. It needs pullRequest.
+	Update *bool `json:"update,omitempty"`
 }
 
 // ComponentsSchemasAgentTaskRunList defines model for components_schemas_AgentTaskRunList.

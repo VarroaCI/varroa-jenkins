@@ -137,6 +137,8 @@ export interface AgentTaskRunInput {
   probe?: boolean;
   /** The number of a pull request that the task opened. The run adds commits to it. */
   pullRequest?: number;
+  /** Merges the present target branch into the pull request. It needs pullRequest. */
+  update?: boolean;
 }
 
 /** The answer of a start. The run holds the same requestId in the run list. */
