@@ -60,7 +60,16 @@ The new controller wizard composes a bundle when you select **Compose new**. Its
 ## Supply variables
 
 `spec.variables` applies across the composition. Variables on an `itemRef`
-take precedence. Varroa also supplies:
+take precedence.
+
+A value is one line. Varroa accepts and removes a line break at its end, and the space at its start and end. A name has no colon, no line break,
+no space at its start or end, and no `#` at its start. A bundle with another name or value is `Invalid`
+and keeps its last content. `errors` never shows a value. It names the variable, but not a name that
+has a colon or a line break, because such a name can hold a part of a value.
+For a line of a variable file, it gives the line number and no text of the line. Put a text of more than one line,
+such as a certificate, directly in the JCasC or item content.
+
+Varroa also supplies:
 
 | Variable | Value |
 |---|---|
@@ -181,6 +190,7 @@ is still being authored, before it's ever attached to a controller. See
 | Symptom | Check |
 |---|---|
 | Merge conflict | Input order or deliberate `override` strategy |
+| `errors` names a variable | Give the variable a one-line value. See [Supply variables](#supply-variables) |
 | Missing item | `status.missingItems` and namespace resolution |
 | Ready bundle is not applied | Variables, rollout pause, waves, and reconciliation mode |
 | Authorization content disappears | Configure [Jenkins RBAC](../security/jenkins-rbac.md) |

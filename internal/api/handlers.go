@@ -3911,19 +3911,7 @@ func (s *Server) handleControllerDiff(w http.ResponseWriter, r *http.Request, cl
 				items := data["items.yaml"]
 				plugins := data["plugins.yaml"]
 
-				vars := make(bundle.Variables)
-				if varYAML := data["variables.yaml"]; varYAML != "" {
-					for _, line := range strings.Split(varYAML, "\n") {
-						line = strings.TrimSpace(line)
-						if line == "" || strings.HasPrefix(line, "#") {
-							continue
-						}
-						parts := strings.SplitN(line, ":", 2)
-						if len(parts) == 2 {
-							vars[strings.TrimSpace(parts[0])] = strings.TrimSpace(parts[1])
-						}
-					}
-				}
+				vars := bundle.ParseVariables(data["variables.yaml"])
 				// Inject varroa_controller_* vars (subset available to BFF).
 				vars["varroa_controller_name"] = name
 				vars["varroa_controller_namespace"] = namespace

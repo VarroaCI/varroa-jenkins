@@ -171,11 +171,16 @@ func validateFileContent(bundleDir, path string) error {
 }
 
 // ValidateContent runs the materialize-time validation floor on merged bundle
-// content. It checks: YAML parseability of each section, plugin entry
-// well-formedness, and unresolved ${var} placeholders (excluding the varroa_*
-// family). Returns structured errors and warnings.
+// content. It checks: variable names and values, YAML parseability of each
+// section, plugin entry well-formedness, and unresolved ${var} placeholders
+// (excluding the varroa_* family). Returns structured errors and warnings.
 func ValidateContent(jenkinsYAML, pluginsYAML, itemsYAML, rbacYAML string, definedVars Variables) *ValidateResult {
 	result := &ValidateResult{Valid: true}
+
+	if errs := CheckVariables(definedVars); len(errs) > 0 {
+		result.Valid = false
+		result.Errors = append(result.Errors, errs...)
+	}
 
 	// Build set of defined variable names (from variable files and spec).
 	definedNames := make(map[string]bool)

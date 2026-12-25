@@ -2,6 +2,8 @@ package bundle
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -10,10 +12,69 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/jenkins/items/lint"
 )
 
+// lineBreaks holds each character that ends a line in the content key or in a
+// YAML document that takes the value.
+const lineBreaks = "\n\r\u0085\u2028\u2029"
+
+// CheckVariables returns one error for each variable that FormatVariables
+// cannot hold: ParseVariables would lose text or change another variable. An
+// error never quotes a value, which can be a secret by mistake. A name with a
+// colon or a line break can hold a part of a value, so no error quotes it.
+// The space at the start and the end of a value is not content.
+func CheckVariables(vars Variables) []string {
+	var errs []string
+	for _, name := range slices.Sorted(maps.Keys(vars)) {
+		if strings.ContainsAny(name, ":"+lineBreaks) {
+			errs = append(errs, "a variable name of the bundle or of a catalog item has a colon or a line break")
+			continue
+		}
+		if name != strings.TrimSpace(name) || strings.HasPrefix(name, "#") {
+			errs = append(errs, fmt.Sprintf("variable %q: the name cannot have a space at its start or end, or a \"#\" at its start", name))
+		}
+		if strings.ContainsAny(strings.TrimSpace(vars[name]), lineBreaks) {
+			errs = append(errs, fmt.Sprintf("variable %q: the value has a line break; a variable value is one line", name))
+		}
+	}
+	return errs
+}
+
+// FormatVariables writes the variables.yaml of a content ConfigMap, sorted by
+// name. ParseVariables reads it back. The caller refuses each variable that
+// CheckVariables reports.
+func FormatVariables(vars Variables) string {
+	lines := make([]string, 0, len(vars))
+	for _, name := range slices.Sorted(maps.Keys(vars)) {
+		lines = append(lines, name+": "+strings.TrimSpace(vars[name]))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// parseVariablesFile reads a variable file of a bundle source. The format is
+// that of ParseVariables, but a line that is no variable is an error, because
+// a YAML block or a folded value would lose it. The error names the line and
+// never quotes it.
+func parseVariablesFile(text string) (Variables, error) {
+	indent, hasValue := 0, false
+	for i, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		broken := strings.ContainsAny(trimmed, lineBreaks)
+		if !broken && (trimmed == "" || strings.HasPrefix(trimmed, "#") || trimmed == "---" || trimmed == "...") {
+			continue
+		}
+		lineIndent := len(line) - len(strings.TrimLeft(line, " \t"))
+		_, value, ok := strings.Cut(trimmed, ":")
+		if broken || !ok || (hasValue && lineIndent > indent) {
+			return nil, fmt.Errorf("line %d is not a variable; write each variable as one \"name: value\" line", i+1)
+		}
+		value = strings.TrimSpace(value)
+		indent, hasValue = lineIndent, value != "" && !strings.HasPrefix(value, "#")
+	}
+	return ParseVariables(text), nil
+}
+
 // ParseVariables reads the "name: value" lines of a content ConfigMap's
-// variables.yaml. It skips blank lines and "#" comments. The controller's
-// own bundle and a cell tenant's pod-template lift both use it, so both
-// read one format the same way.
+// variables.yaml. It skips blank lines and "#" comments. Each reader of the
+// key uses it, so all read one format the same way.
 func ParseVariables(varYAML string) Variables {
 	vars := make(Variables)
 	for _, line := range strings.Split(varYAML, "\n") {

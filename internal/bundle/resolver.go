@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -345,16 +346,11 @@ func (r *Resolver) materializeDir(bundleDir string) (*MaterializedBundle, error)
 		if err != nil {
 			return nil, fmt.Errorf("read variables file %s: %w", p, err)
 		}
-		for _, line := range strings.Split(string(data), "\n") {
-			line = strings.TrimSpace(line)
-			if line == "" || strings.HasPrefix(line, "#") {
-				continue
-			}
-			parts := strings.SplitN(line, ":", 2)
-			if len(parts) == 2 {
-				vars[strings.TrimSpace(parts[0])] = strings.TrimSpace(parts[1])
-			}
+		fileVars, err := parseVariablesFile(string(data))
+		if err != nil {
+			return nil, fmt.Errorf("variables file %s: %w", p, err)
 		}
+		maps.Copy(vars, fileVars)
 	}
 
 	return &MaterializedBundle{
