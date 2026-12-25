@@ -191,6 +191,11 @@ public final class VarroaCellAgentRelease {
         return t;
     }
 
+    /** Reports whether this Jenkins is a cell, whose home does not outlive the pod. */
+    static boolean onCell() {
+        return cellEnabled;
+    }
+
     /** Sets the cell flag for a test. */
     static void setCellForTest(boolean v) {
         cellEnabled = v;

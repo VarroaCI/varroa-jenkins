@@ -26,6 +26,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
@@ -150,11 +151,6 @@ type Agent struct {
 	deferDeadline          time.Time
 	deferHash              string
 	appliedDrainTimeoutSec int64
-
-	// drainMu serialises the termination drain (SIGTERM handler) against
-	// the SAFE_RESTART drain (command worker) so the two never run
-	// concurrently against the same Jenkins.
-	drainMu sync.Mutex
 
 	// stopping is set when the termination drain starts. A cell refuses a
 	// fresh webhook replay while it stops, because a build that Jenkins
@@ -491,8 +487,8 @@ func (a *Agent) removeDrainMarker() {
 }
 
 // drainForTermination is the SIGTERM/SIGINT handler entry point. It
-// authenticates with the cached JWT, quiet-downs Jenkins, waits for
-// running builds to finish (up to the drain timeout), then writes the
+// authenticates with the cached JWT, quiet-downs Jenkins, waits for the
+// builds that a restart breaks (up to the drain timeout), then writes the
 // done-marker so the jenkins preStop can proceed. On any early-return
 // path (no token, zero timeout, error) the deferred writeDrainMarker
 // still fires so preStop is always released (design D2/D5).
@@ -507,21 +503,17 @@ func (a *Agent) drainForTermination() {
 		return
 	}
 
-	a.drainMu.Lock() // D8: serialize with SAFE_RESTART
-	defer a.drainMu.Unlock()
-
-	client := a.getJenkinsClient()
-	// Background ctx (NOT root ctx): best-effort; kubelet SIGKILLs at grace if needed.
-	if err := client.QuietDown(context.Background()); err != nil {
-		a.Logger.Warn("termination quiet-down failed", "error", err)
-		return // defer still writes marker
-	}
 	// D6: fresh Background ctx (NOT root ctx), int64 secs -> Duration
 	dctx, dcancel := context.WithTimeout(context.Background(), time.Duration(timeoutSec)*time.Second)
 	defer dcancel()
-	drained, remaining := pollDrain(dctx, client)
-	// D5/termination: do NOT CancelQuietDown, do NOT defer, regardless of drained
-	a.Logger.Info("termination drain complete", "drained", drained, "remaining", remaining)
+	builds, err := a.drainBuilds(dctx, a.getJenkinsClient(), defaultDrainTiming)
+	// D5/termination: do NOT CancelQuietDown, do NOT defer, regardless of the outcome
+	if err != nil {
+		a.Logger.Warn("termination drain ended before the builds did",
+			"restart_blocking", builds.RestartBlocking, "running", builds.Running, "error", err)
+		return // defer still writes marker
+	}
+	a.Logger.Info("termination drain complete", "running", builds.Running)
 }
 
 // Run executes the main agent loop: load/create identity once, then
@@ -1567,7 +1559,7 @@ func (a *Agent) processCommands(ctx context.Context) {
 			w := commandWork{desiredStateCmd: m.DesiredState, ctx: cmdCtx, span: span, mailbox: mb}
 			mb.putDesired(w) // never ends session; coalescing is the back-pressure
 
-			// Cache drain timeout so the SAFE_RESTART path reads the latest.
+			// Cache the drain timeout for the termination drain.
 			// Newest-wins: a newer desired command always wins.
 			if m.DesiredState.DrainTimeoutSec > 0 {
 				a.deferMu.Lock()
@@ -3310,19 +3302,6 @@ func toProtoDeferredDeletions(dds []items.DeferredDeletion) []*mitev1.DeferredDe
 	return out
 }
 
-// runningBuilds queries Jenkins for the current running-build count.
-// On error it returns a non-zero sentinel so the caller treats the
-// controller as busy (conservative-on-error contract).
-func (a *Agent) runningBuilds(ctx context.Context) int {
-	jenkinsClient := a.getJenkinsClient()
-	summary, err := jenkinsClient.GetJobSummary(ctx)
-	if err != nil {
-		a.Logger.Warn("failed to query running builds, assuming busy", "error", err)
-		return 9999
-	}
-	return summary.RunningBuilds
-}
-
 // setDeferState updates the idle-defer flags under deferMu.
 func (a *Agent) setDeferState(deferred bool, reason string) {
 	a.deferMu.Lock()
@@ -3336,7 +3315,8 @@ func (a *Agent) setDeferState(deferred bool, reason string) {
 }
 
 // shouldApplyNow returns true when an idle-mode apply should proceed:
-// no builds running, or max-defer deadline exceeded.
+// no builds running, or max-defer deadline exceeded. A failed count defers
+// the apply, because builds can run.
 // When the hash or apply_when changes, it resets the defer deadline.
 func (a *Agent) shouldApplyNow(cmd *mitev1.DesiredStateCommand) bool {
 	a.deferMu.Lock()
@@ -3358,7 +3338,12 @@ func (a *Agent) shouldApplyNow(cmd *mitev1.DesiredStateCommand) bool {
 		return true
 	}
 
-	running := a.runningBuildsLocked()
+	running, err := a.runningBuildsLocked()
+	if err != nil {
+		a.Logger.Warn("failed to count the running builds, deferring the apply", "error", err)
+		a.deferReason = deferUnknownBuildsText
+		return false
+	}
 	if running == 0 {
 		return true
 	}
@@ -3366,6 +3351,9 @@ func (a *Agent) shouldApplyNow(cmd *mitev1.DesiredStateCommand) bool {
 	a.deferReason = deferBuildsText(running)
 	return false
 }
+
+// deferUnknownBuildsText is the idle-defer reason after a failed count.
+const deferUnknownBuildsText = "the count of running builds is not available"
 
 // deferBuildsText answers the idle-defer reason for a count of running
 // builds, for example "1 build running" or "2 builds running".
@@ -3376,14 +3364,16 @@ func deferBuildsText(running int) string {
 	return fmt.Sprintf("%d builds running", running)
 }
 
-// runningBuildsLocked is like runningBuilds but assumes deferMu is held.
-func (a *Agent) runningBuildsLocked() int {
+// runningBuildsLocked reads the number of builds in progress from Jenkins. A
+// Pipeline that waits for an agent or an input counts. The caller holds
+// deferMu, which the function releases during the request.
+func (a *Agent) runningBuildsLocked() (int, error) {
 	a.deferMu.Unlock()
-	boundedCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	n := a.runningBuilds(boundedCtx)
-	cancel()
-	a.deferMu.Lock()
-	return n
+	defer a.deferMu.Lock()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	builds, err := a.getJenkinsClient().GetRunningBuilds(ctx)
+	return builds.Running, err
 }
 
 // loadDeferState reads the current idle-defer flags (for snapshot).
@@ -3393,25 +3383,67 @@ func (a *Agent) loadDeferState() (deferred bool, reason string) {
 	return a.applyDeferred, a.deferReason
 }
 
-// pollDrain polls the running-build count every ~5s until zero or ctx expiry.
-// Returns (true, 0) when drained, (false, remaining) on timeout/error.
-// Never kills a build.
-func pollDrain(ctx context.Context, client *jenkins.Client) (bool, int) {
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
+// drainTiming holds the time bounds of a termination drain.
+type drainTiming struct {
+	// poll is the wait between two counts.
+	poll time.Duration
+	// request bounds one try, so a request with no answer leaves time for
+	// more tries inside errorBudget.
+	request time.Duration
+	// errorBudget is the longest time without a good answer. A Jenkins that
+	// is broken for good must not hold the pod for the full drain timeout.
+	errorBudget time.Duration
+}
 
+var defaultDrainTiming = drainTiming{
+	poll:        2 * time.Second,
+	request:     15 * time.Second,
+	errorBudget: time.Minute,
+}
+
+// drainBuilds quiets Jenkins down and waits until no build that a restart
+// breaks is in progress. It never stops a build. Every other build in
+// progress is a Pipeline that quiet-down pauses before its next step, so a
+// wait for its end lasts until ctx expires.
+//
+// A failed request does not end the wait before errorBudget passes. A refused
+// connection ends it at once, because no Jenkins process listens.
+//
+// It answers the last count, and an error when builds can still be in
+// progress.
+func (a *Agent) drainBuilds(ctx context.Context, client *jenkins.Client, timing drainTiming) (jenkins.RunningBuilds, error) {
+	var last jenkins.RunningBuilds
+	quiet := false
+	lastAnswer := time.Now()
 	for {
-		summary, err := client.GetJobSummary(ctx)
-		if err != nil {
-			return false, 9999
+		builds, err := func() (jenkins.RunningBuilds, error) {
+			rctx, cancel := context.WithTimeout(ctx, timing.request)
+			defer cancel()
+			if !quiet {
+				if err := client.QuietDown(rctx); err != nil {
+					return last, err
+				}
+				quiet = true
+			}
+			return client.GetRunningBuilds(rctx)
+		}()
+		switch {
+		case err == nil && builds.RestartBlocking == 0:
+			return builds, nil
+		case err == nil:
+			if builds != last {
+				a.Logger.Info("termination drain waits for builds",
+					"restart_blocking", builds.RestartBlocking, "running", builds.Running)
+			}
+			last = builds
+			lastAnswer = time.Now()
+		case errors.Is(err, syscall.ECONNREFUSED), time.Since(lastAnswer) >= timing.errorBudget:
+			return last, err
+		default:
+			a.Logger.Warn("termination drain request failed, trying again", "error", err)
 		}
-		if summary.RunningBuilds == 0 {
-			return true, 0
-		}
-		select {
-		case <-ctx.Done():
-			return false, summary.RunningBuilds
-		case <-ticker.C:
+		if !sleepContext(ctx, timing.poll) {
+			return last, fmt.Errorf("drain timeout: %w", ctx.Err())
 		}
 	}
 }
@@ -4096,6 +4128,10 @@ func (a *Agent) collectJenkinsSummary(ctx context.Context, client *jenkins.Clien
 	if js == nil || js.TotalJobs == 0 {
 		return nil
 	}
+	running, err := client.GetRunningBuilds(ctx)
+	if err != nil {
+		return nil
+	}
 	var builds []*mitev1.ObservabilityBuild
 	for _, b := range js.RecentBuilds {
 		builds = append(builds, &mitev1.ObservabilityBuild{
@@ -4109,7 +4145,7 @@ func (a *Agent) collectJenkinsSummary(ctx context.Context, client *jenkins.Clien
 	}
 	return &mitev1.ObservabilitySummary{
 		TotalJobs:     js.TotalJobs,
-		RunningBuilds: js.RunningBuilds,
+		RunningBuilds: running.Running,
 		RecentBuilds:  builds,
 	}
 }

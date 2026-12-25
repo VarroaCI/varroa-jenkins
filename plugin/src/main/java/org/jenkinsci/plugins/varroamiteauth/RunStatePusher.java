@@ -179,6 +179,9 @@ public final class RunStatePusher {
     /** Size and modification time of each named node's config at its last push. */
     private final Map<String, long[]> seenNodeFiles = new ConcurrentHashMap<>();
 
+    /** Size and modification time of the flow program at its last push. */
+    private volatile long[] seenProgram;
+
     /** The build's durability, read once at the first schedule. */
     private volatile Boolean durable;
 
@@ -276,6 +279,37 @@ public final class RunStatePusher {
                 LOGGER.log(Level.WARNING, "RunStatePusher: failed to clear the spool of run " + runId, e);
             }
         }
+    }
+
+    /**
+     * Reports whether the stored copy of the run misses a change that a push can still store, and
+     * schedules that push. A run with no pusher owes none.
+     */
+    static boolean owesPush(String runId) {
+        RunStatePusher pusher = PUSHERS.get(runId);
+        return pusher != null && pusher.owesPush();
+    }
+
+    /**
+     * A step that ends while Jenkins quiets down rewrites the flow program and names no flow
+     * node, so no window follows it before the next refresh.
+     *
+     * <p>A run that replicates nothing owes no push, and one failed window ends the debt. A caller
+     * holds the pod for this answer, and a gateway outage must not hold it.
+     */
+    boolean owesPush() {
+        if (stopped.get() || !Boolean.TRUE.equals(durable) || retryDelayMillis.get() > WINDOW_MILLIS) {
+            return false;
+        }
+        if (armed.get() || running.get()) {
+            return true;
+        }
+        long[] program = sizeAndTime(rootDir.resolve(PROGRAM_DAT));
+        if (program == null || !changedSince(seenProgram, program)) {
+            return false;
+        }
+        armWindow();
+        return true;
     }
 
     /** Registers a pusher directly, bypassing a real build. Package-private for testing. */
@@ -760,10 +794,16 @@ public final class RunStatePusher {
         if (marker == null) {
             return true;
         }
+        // The kind comes from the build prefix, the same prefix that the
+        // file set and resolveLocalPath use. A job or folder name cannot
+        // change it.
+        String buildPrefix = buildRelPathPrefix();
         if (relPath.startsWith("nodes/")) {
             seenNodeFiles.put(nodeNameOfPath(relPath), marker);
-        } else if (relPath.contains("/workflow/")) {
+        } else if (relPath.startsWith(buildPrefix + "workflow/")) {
             seenWorkflowFiles.put(workflowNameOf(relPath), marker);
+        } else if (relPath.equals(buildPrefix + PROGRAM_DAT)) {
+            seenProgram = marker;
         }
         return true;
     }

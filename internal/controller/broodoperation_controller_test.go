@@ -567,6 +567,49 @@ func TestBrood7_CompletionPredicates(t *testing.T) {
 		}
 	})
 
+	t.Run("restart-drains-builds", func(t *testing.T) {
+		// Old pod terminating past the observe window: the delete took
+		// effect, and the pod waits for its builds.
+		ctrl := testCtrl2("a", "ns", v1alpha1.ControllerPhaseConnected)
+		op := testBroodOp("rd", "ns", v1alpha1.BroodOperationSpec{Action: v1alpha1.BroodAction{Verb: v1alpha1.BroodVerbRestart}}, v1alpha1.BroodOperationPhaseRunning)
+		op.Status.Targets = []v1alpha1.BroodTargetStatus{
+			{Namespace: "ns", Name: "a", State: v1alpha1.BroodTargetStateDispatched, DispatchedAt: &metav1.Time{Time: frozenNow.Add(-4 * time.Minute)}},
+		}
+		rec, fc, cl := newBORec(t, op, ctrl)
+		fc.pods = map[string]*corev1.Pod{"ns/a": {ObjectMeta: metav1.ObjectMeta{
+			Name: "a-0", Namespace: "ns",
+			CreationTimestamp: metav1.Time{Time: frozenNow.Add(-24 * time.Hour)},
+			DeletionTimestamp: &metav1.Time{Time: frozenNow.Add(-4 * time.Minute)},
+		}}}
+		rec.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Name: "rd", Namespace: "ns"}})
+		var got v1alpha1.BroodOperation
+		cl.Get(ctx, types.NamespacedName{Name: "rd", Namespace: "ns"}, &got)
+		if got.Status.Targets[0].State != v1alpha1.BroodTargetStateDispatched {
+			t.Errorf("expected Dispatched while the pod drains, got %s/%s", got.Status.Targets[0].State, got.Status.Targets[0].Reason)
+		}
+	})
+
+	t.Run("restart-after-a-full-drain", func(t *testing.T) {
+		// The old pod drained for its full 15 minutes, and the new pod is
+		// Ready two minutes later.
+		ctrl := testCtrl2("a", "ns", v1alpha1.ControllerPhaseConnected)
+		op := testBroodOp("rl", "ns", v1alpha1.BroodOperationSpec{Action: v1alpha1.BroodAction{Verb: v1alpha1.BroodVerbRestart}}, v1alpha1.BroodOperationPhaseRunning)
+		op.Status.Targets = []v1alpha1.BroodTargetStatus{
+			{Namespace: "ns", Name: "a", State: v1alpha1.BroodTargetStateDispatched, DispatchedAt: &metav1.Time{Time: frozenNow.Add(-17 * time.Minute)}},
+		}
+		rec, fc, cl := newBORec(t, op, ctrl)
+		fc.pods = map[string]*corev1.Pod{"ns/a": {
+			ObjectMeta: metav1.ObjectMeta{Name: "a-0", Namespace: "ns", CreationTimestamp: metav1.Time{Time: frozenNow.Add(-2 * time.Minute)}},
+			Status:     corev1.PodStatus{Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
+		}}
+		rec.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Name: "rl", Namespace: "ns"}})
+		var got v1alpha1.BroodOperation
+		cl.Get(ctx, types.NamespacedName{Name: "rl", Namespace: "ns"}, &got)
+		if got.Status.Targets[0].State != v1alpha1.BroodTargetStateSucceeded {
+			t.Errorf("expected Succeeded after a full drain, got %s/%s", got.Status.Targets[0].State, got.Status.Targets[0].Reason)
+		}
+	})
+
 	t.Run("restart-timeout", func(t *testing.T) {
 		// Pod gone (delete worked, recreation wedged) and never came back
 		// within the verb timeout. A missing pod must NOT fail the observe
@@ -574,7 +617,7 @@ func TestBrood7_CompletionPredicates(t *testing.T) {
 		ctrl := testCtrl2("a", "ns", v1alpha1.ControllerPhaseProvisioning)
 		op := testBroodOp("rt", "ns", v1alpha1.BroodOperationSpec{Action: v1alpha1.BroodAction{Verb: v1alpha1.BroodVerbRestart}}, v1alpha1.BroodOperationPhaseRunning)
 		op.Status.Targets = []v1alpha1.BroodTargetStatus{
-			{Namespace: "ns", Name: "a", State: v1alpha1.BroodTargetStateDispatched, DispatchedAt: &metav1.Time{Time: frozenNow.Add(-16 * time.Minute)}},
+			{Namespace: "ns", Name: "a", State: v1alpha1.BroodTargetStateDispatched, DispatchedAt: &metav1.Time{Time: frozenNow.Add(-31 * time.Minute)}},
 		}
 		rec, _, cl := newBORec(t, op, ctrl)
 		rec.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Name: "rt", Namespace: "ns"}})

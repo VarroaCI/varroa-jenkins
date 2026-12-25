@@ -1999,6 +1999,16 @@ func (r *Reconciler) effectiveInterval(cr *v1alpha1.Controller) time.Duration {
 	return defaultReconcileInterval
 }
 
+// idleApplyWhen returns the ApplyWhen value of a push that waits for the
+// running builds. It is empty for a cell, so a cell applies the push at once:
+// a build of one tenant must not hold the folder of another tenant.
+func idleApplyWhen(cr *v1alpha1.Controller) string {
+	if isCellController(cr) {
+		return ""
+	}
+	return "idle"
+}
+
 // wakeController enqueues a reconcile for the controller at key "namespace/name".
 // If this replica owns the controller (or sharding is not wired), it enqueues
 // locally with no API write. Otherwise it stamps the wake-requested annotation
@@ -2304,11 +2314,11 @@ func (r *Reconciler) ApproveRestart(ctx context.Context, cluster, namespace, nam
 	// safe restart (re-honors idle gating).
 	switch action {
 	case "restart":
-		desired.ApplyWhen = "idle"
+		desired.ApplyWhen = idleApplyWhen(cr)
 		desired.MaxDeferSec = int64(pol.MaxDeferSeconds)
 		desired.DrainTimeoutSec = int64(pol.DrainTimeoutSeconds)
 	case "approve":
-		desired.ApplyWhen = "idle"
+		desired.ApplyWhen = idleApplyWhen(cr)
 		desired.MaxDeferSec = int64(pol.MaxDeferSeconds)
 		desired.DrainTimeoutSec = int64(pol.DrainTimeoutSeconds)
 	case "force":
@@ -4887,7 +4897,7 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 	// A manual-mode redelivery keeps the idle gating its approval carried.
 	if policy.Mode == v1alpha1.ReconciliationModeIdle ||
 		(redeliver && policy.Mode == v1alpha1.ReconciliationModeManual) {
-		desired.ApplyWhen = "idle"
+		desired.ApplyWhen = idleApplyWhen(cr)
 	}
 	desired.MaxDeferSec = int64(policy.MaxDeferSeconds)
 	desired.DrainTimeoutSec = int64(policy.DrainTimeoutSeconds)

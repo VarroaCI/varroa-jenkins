@@ -46,7 +46,15 @@ The gateway sends a mite at most 8 one-shot commands that have no result. The ot
 
 The mite runs one command at a time. While the items gate is open, a one-shot command runs before a waiting desired-state command. A desired-state command waits behind at most 8 one-shot commands. An `idle` apply that waits for builds lets one-shot commands run. The mite checks the deferred apply again after at most 9 one-shot commands. With no one-shot command, it checks again after 15 seconds.
 
-The effective reconciliation policy controls termination draining. The default drain timeout is 900 seconds. During termination the mite places Jenkins in quiet-down mode, waits for running builds, then exits when builds finish or the timeout expires.
+The effective reconciliation policy controls termination draining. The default drain timeout is 900 seconds. During termination the mite places Jenkins in quiet-down mode. It then waits for each build that a restart breaks, at any folder depth. It exits when no such build runs or the timeout expires.
+
+- A freestyle build holds the pod until the build ends.
+- A Pipeline holds the pod only while it runs a step that cannot resume, such as a checkout.
+- Every other Pipeline pauses, and it resumes after the restart. A Pipeline that waits for an input is one example.
+- On a cell, the next pod resumes a Pipeline from its [stored copy](../operations/pipeline-mesh.md). The mite waits a few seconds until that copy is current. A Pipeline with no copy ends.
+- A Pipeline with resume disabled fails after the restart. A longer drain does not save it, because it pauses too.
+
+The mite tries a failed request again. It ends the wait when Jenkins gives no good answer for one minute.
 
 ## Credential Delivery
 

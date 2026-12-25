@@ -49,9 +49,10 @@ const (
 // "no defaults" rather than as an error.
 const provisioningDefaultsName = "varroa-defaults"
 
-// broodVerbTimeouts is the per-verb timeout map per D4.
+// broodVerbTimeouts is the per-verb timeout map per D4. The restart limit covers
+// the default drain limit (15 minutes) and the boot of the new pod.
 var broodVerbTimeouts = map[v1alpha1.BroodVerb]time.Duration{
-	v1alpha1.BroodVerbRestart:       15 * time.Minute,
+	v1alpha1.BroodVerbRestart:       30 * time.Minute,
 	v1alpha1.BroodVerbReprovision:   30 * time.Minute,
 	v1alpha1.BroodVerbReconcile:     5 * time.Minute,
 	v1alpha1.BroodVerbStop:          10 * time.Minute,
@@ -645,9 +646,9 @@ func (r *BroodOperationReconciler) evaluateDispatchedTarget(
 		}
 		// Old pod still standing past the observe window: the delete never
 		// took effect. (A nil pod means the delete worked and the
-		// StatefulSet is still recreating — keep waiting on the verb
-		// timeout.)
-		if !recreated && pod != nil &&
+		// StatefulSet is still recreating, and a terminating pod drains its
+		// builds — keep waiting on the verb timeout.)
+		if !recreated && pod != nil && pod.DeletionTimestamp == nil &&
 			dispatchedAt != nil && now.Sub(dispatchedAt.Time) > restartObserveWindow {
 			t.State = v1alpha1.BroodTargetStateFailed
 			t.Reason = "restart not observed"

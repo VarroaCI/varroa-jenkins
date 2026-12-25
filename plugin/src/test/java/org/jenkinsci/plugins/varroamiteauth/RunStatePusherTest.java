@@ -406,6 +406,60 @@ public class RunStatePusherTest {
         waitUntil(() -> sender.postCount() > first, 10_000);
     }
 
+    /** The drain of a cell asks this question. A wrong yes holds the pod, and a wrong no loses work. */
+    @Test
+    public void aRunOwesAPushUntilTheStoreHoldsTheFlowProgram() throws Exception {
+        Path rootDir = tmp.newFolder("run-owes").toPath();
+        Path program = Files.writeString(rootDir.resolve(RunStatePusher.PROGRAM_DAT), "one");
+        FakeSender sender = new FakeSender();
+        RunStatePusher pusher = newPusher(rootDir, sender, newSpool("spool-owes"));
+
+        assertFalse("a run that never scheduled a push replicates nothing", pusher.owesPush());
+        pusher.schedule(null);
+        assertTrue("a scheduled window did not post yet", pusher.owesPush());
+        waitUntil(() -> !pusher.owesPush(), 10_000);
+        assertEquals(1, sender.postCount());
+
+        Files.writeString(program, "one step later");
+        assertTrue("the flow program changed after its push", pusher.owesPush());
+        waitUntil(() -> !pusher.owesPush(), 10_000);
+        assertEquals("the question itself schedules the push", 2, sender.postCount());
+
+        sender.alwaysAnswer(RunStatePusher.RunStateSender.Answer.refused("transport", 0));
+        Files.writeString(program, "one more step later");
+        assertTrue(pusher.owesPush());
+        waitUntil(() -> sender.postCount() == 3, 10_000);
+        waitUntil(() -> !pusher.owesPush(), 1_000);
+    }
+
+    /** A job or folder named workflow must not change the kind of its program file. */
+    @Test
+    public void aJobNamedWorkflowOwesNoPushOnceItsProgramIsStored() throws Exception {
+        Path rootDir = tmp.newFolder("run-workflow-folder").toPath();
+        Files.writeString(rootDir.resolve(RunStatePusher.PROGRAM_DAT), "one");
+        FakeSender sender = new FakeSender();
+        RunStatePusher pusher = new RunStatePusher(RUN_ID, "acme/workflow", BUILD_NUMBER, rootDir,
+                "http://127.0.0.1:0", sender, newSpool("spool-workflow-folder"));
+
+        pusher.schedule(null);
+        waitUntil(() -> !pusher.owesPush(), 10_000);
+        assertEquals(1, sender.postCount());
+        assertTrue(sender.posts().get(0).getString("relpath").endsWith(RunStatePusher.PROGRAM_DAT));
+        assertFalse("the stored program of a job named workflow owes no push", pusher.owesPush());
+    }
+
+    @Test
+    public void aRunThatReplicatesNothingOwesNoPush() throws Exception {
+        Path rootDir = tmp.newFolder("run-owes-none").toPath();
+        Files.writeString(rootDir.resolve(RunStatePusher.PROGRAM_DAT), "one");
+        RunStatePusher pusher = newPusher(rootDir, new FakeSender(), newSpool("spool-owes-none"));
+        FlowExecution execution = mock(FlowExecution.class);
+        when(execution.getDurabilityHint()).thenReturn(FlowDurabilityHint.PERFORMANCE_OPTIMIZED);
+        pusher.scheduleResumed(execution);
+        assertFalse(pusher.owesPush());
+        assertFalse("a run with no pusher", RunStatePusher.owesPush("no-such-run"));
+    }
+
     @Test
     public void aStoppedPusherArmsNoRefresh() throws Exception {
         Path rootDir = tmp.newFolder("run-o").toPath();
