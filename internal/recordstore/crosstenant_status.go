@@ -27,6 +27,11 @@ import (
 // A run that the run fence of its own tenant refuses (crossTenantRunFenced)
 // answers as a missing one: pending for an intent key, NOT_FOUND for a run
 // identifier.
+//
+// A key with no run answers NOT_READY in place of pending when the home of
+// the target job moved away from the controller of the trigger
+// (upstreamTriggerLost). The caller then sends its build call again, because
+// the recorder stores no parameters of that call.
 func handleCrossTenantStatus(ctx context.Context, deps CrossTenantDeps, req CrossTenantRequest) (CrossTenantResponse, error) {
 	if (req.RunID == "") == (req.IntentKey == "") {
 		return CrossTenantResponse{Code: CodeInternal,
@@ -55,6 +60,16 @@ func handleCrossTenantStatus(ctx context.Context, deps CrossTenantDeps, req Cros
 	}
 	if err != nil {
 		return CrossTenantResponse{}, err
+	}
+	if !found && req.IntentKey != "" {
+		lost, err := upstreamTriggerLost(ctx, deps.Pool, req.IntentKey)
+		if err != nil {
+			return CrossTenantResponse{}, err
+		}
+		if lost {
+			return CrossTenantResponse{ReasonCode: ReasonNotReady,
+				Message: "the target job left the cell of its trigger before a build started"}, nil
+		}
 	}
 	if found {
 		fenced, err := crossTenantRunFenced(ctx, deps.Pool, rec)
@@ -92,6 +107,11 @@ func handleCrossTenantStatus(ctx context.Context, deps CrossTenantDeps, req Cros
 		return CrossTenantResponse{ReasonCode: grant.ReasonCode, Message: grant.Message}, nil
 	}
 
+	return crossTenantRunAnswer(runID, rec), nil
+}
+
+// crossTenantRunAnswer is the reply that reports one stored run.
+func crossTenantRunAnswer(runID string, rec crossTenantRunRecord) CrossTenantResponse {
 	return CrossTenantResponse{
 		RunID:             runID,
 		State:             crossTenantRunState(rec),
@@ -101,7 +121,7 @@ func handleCrossTenantStatus(ctx context.Context, deps CrossTenantDeps, req Cros
 		URL:               crossTenantRunURL(rec.tenant, rec.jobPath, runID),
 		TriggerReasonCode: rec.triggerReasonCode,
 		TriggerError:      rec.triggerError,
-	}, nil
+	}
 }
 
 // resolveStatusKeyOwner answers the owner whose run a status read by

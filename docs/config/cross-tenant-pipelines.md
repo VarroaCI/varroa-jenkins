@@ -67,6 +67,11 @@ start yet` and the reason to the build log, and it tries again. It fails after 2
 `wait: false`, the step returns only after Varroa accepts the build. Each call starts at most one
 build.
 
+A target job can move to another cell before its build starts, for example when its cell is lost. A
+waiting step then sends the trigger to the new cell. With `wait: false`, no step waits, so that
+build does not start, and `handle.refresh()` fails with `NOT_READY`. When the lost cell already
+queued the build, the run ends `INTERRUPTED`, and a waiting step fails.
+
 ### Read the last successful run
 
 ```groovy
@@ -172,7 +177,10 @@ A `Jenkinsfile` `triggers {}` block also works, but only the items form
 this result or better. A job declares one `varroaUpstream` trigger. A job that needs
 two producers calls `varroa.build` from each producer's pipeline instead.
 
-The trigger reaches the subscriber job's home slot.
+The trigger reaches the subscriber job's home slot. When that slot has no cell, or when the job
+moves to another cell before the build starts, Varroa sends the trigger again. It stops 24 hours
+after the producer run completed. Each producer run starts at most one build of the job. When a lost
+cell already queued the build, the run ends `INTERRUPTED`. Run it again from its build page.
 
 A new trigger goes live only after the subscriber's cell exports its schedules, within ten
 minutes. A producer run that completes before that export starts no subscriber build. A

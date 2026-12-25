@@ -135,8 +135,10 @@ func TestCrossTenantBuild_MovedTargetTriggersOnItsNewCluster(t *testing.T) {
 	callerRun := uuid.Must(uuid.NewV7())
 	insertCallerIntent(t, db, callerRun, "alpha", "alpha/caller")
 	key := "upstream:" + callerRun.String() + ":s1"
-	if err := recordUpstreamOrigin(context.Background(), deps.Pool, key, "member-b", "alpha", "alpha/release"); err != nil {
-		t.Fatalf("record upstream origin: %v", err)
+	recordTestOrigin(t, deps.Pool, key, "member-b", "alpha", "alpha/release")
+	// The cell of the first action has the name of the new home.
+	if err := storeUpstreamAddress(context.Background(), deps.Pool, key, "ns-a", "cell-a"); err != nil {
+		t.Fatalf("store address: %v", err)
 	}
 
 	if _, err := handleCrossTenantBuild(context.Background(), deps, originBuildRequest(callerRun.String())); err != nil {
@@ -162,9 +164,7 @@ func TestCrossTenantBuild_RowOfAMovedTargetIsAccepted(t *testing.T) {
 	callerRun := uuid.Must(uuid.NewV7())
 	insertCallerIntent(t, db, callerRun, "alpha", "alpha/caller")
 	key := "upstream:" + callerRun.String() + ":s1"
-	if err := recordUpstreamOrigin(context.Background(), deps.Pool, key, "member-b", "alpha", "alpha/release"); err != nil {
-		t.Fatalf("record upstream origin: %v", err)
-	}
+	recordTestOrigin(t, deps.Pool, key, "member-b", "alpha", "alpha/release")
 	storedRunID := claimKeyFor(t, deps.Pool, key, "member-b", "alpha", "alpha/release")
 
 	resp, err := handleCrossTenantBuild(context.Background(), deps, originBuildRequest(callerRun.String()))
@@ -304,6 +304,9 @@ func TestCrossTenantStatus_KeyReadsTheRunOfItsOrigin(t *testing.T) {
 
 	foreignKey := "upstream:" + newTestUUIDv7String() + ":s1"
 	seedUpstreamOriginFor(t, deps.Pool, foreignKey, "platform", "platform/release")
+	if err := storeUpstreamAddress(context.Background(), deps.Pool, foreignKey, "ns-platform", "cell-platform"); err != nil {
+		t.Fatalf("store address: %v", err)
+	}
 	claimKeyFor(t, deps.Pool, foreignKey, testCluster, "zeta", "zeta/other")
 	if resp := poll(foreignKey); resp.ReasonCode != "" || resp.RunID != "" || resp.State != CrossTenantStatePending {
 		t.Fatalf("response = %+v, want the pending state", resp)

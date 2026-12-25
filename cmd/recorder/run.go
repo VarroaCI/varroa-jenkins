@@ -229,6 +229,7 @@ func run(ctx context.Context, cfg Config) error {
 		return fmt.Errorf("register upstream fan-out metrics: %w", err)
 	}
 	ingester.SetUpstreamFanout(recordstore.NewGrantEvaluator(pool), fanoutMetrics)
+	backstopCfg.FanoutMetrics = fanoutMetrics
 	ingester.SetSweepMetrics(sweepMetrics)
 	ingester.SetStateDeleter(store)
 	ingester.SetRunNotifier(runNotifier)

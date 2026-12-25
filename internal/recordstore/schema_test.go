@@ -398,6 +398,10 @@ var expectedColumns = map[string][]columnSpec{
 		{"tenant", "text", false},
 		{"job_path", "text", false},
 		{"created_at", "timestamp with time zone", false},
+		{"run_id", "uuid", true},
+		{"actor", "text", false},
+		{"namespace", "text", false},
+		{"cell", "text", false},
 	},
 	"webhook_deliveries": {
 		{"delivery_id", "uuid", false},
@@ -632,7 +636,7 @@ func TestIndexesExist(t *testing.T) {
 
 	want := map[string][]string{
 		"run_intents":         {"run_intents_conflict_idx", "run_intents_orphan_idx"},
-		"runs":                {"runs_run_id_idx", "runs_job_idx", "runs_tenant_idx", "runs_scm_revision_idx", "runs_search_tsv_idx", "runs_upstream_run_id_idx", "runs_upstream_edge_idx", "runs_cancelled_queued_intent_key_idx"},
+		"runs":                {"runs_run_id_idx", "runs_job_idx", "runs_tenant_idx", "runs_scm_revision_idx", "runs_search_tsv_idx", "runs_upstream_run_id_idx", "runs_upstream_edge_idx", "runs_cancelled_queued_intent_key_idx", "runs_interrupted_queued_intent_key_idx"},
 		"run_stages":          {"run_stages_created_at_idx"},
 		"run_tests":           {"run_tests_created_at_idx"},
 		"run_artifacts":       {"run_artifacts_created_at_idx"},
