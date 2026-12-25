@@ -29,7 +29,7 @@ import (
 // The existing phase state machine (Pending→Provisioning→Running→Connected→Failed)
 // becomes the Reconcile body.
 func (r *Reconciler) SetupWithManager(mgr manager.Manager) error {
-	return builder.ControllerManagedBy(mgr).
+	b := builder.ControllerManagedBy(mgr).
 		For(&v1alpha1.Controller{}).
 		WithOptions(controller.Options{
 			MaxConcurrentReconciles: r.maxConcurrentReconciles,
@@ -69,8 +69,44 @@ func (r *Reconciler) SetupWithManager(mgr manager.Manager) error {
 		// React immediately when a ControllerClass changes: re-enqueue only
 		// Controllers referencing that class so class edits converge without
 		// waiting for the next periodic tick.
-		Watches(&v1alpha1.ControllerClass{}, handler.EnqueueRequestsFromMapFunc(r.enqueueControllersForClass)).
-		Complete(r)
+		Watches(&v1alpha1.ControllerClass{}, handler.EnqueueRequestsFromMapFunc(r.enqueueControllersForClass))
+	for _, w := range r.featureWatches() {
+		b = b.Watches(w.object, handler.EnqueueRequestsFromMapFunc(w.enqueue), builder.WithPredicates(w.filter))
+	}
+	return b.Complete(r)
+}
+
+// featureWatch is a watch that exists only with its feature on.
+type featureWatch struct {
+	object  client.Object
+	enqueue handler.MapFunc
+	filter  predicate.Predicate
+}
+
+// featureWatches answers the watches of the features that are on.
+func (r *Reconciler) featureWatches() []featureWatch {
+	if r.secretsState == nil {
+		return nil
+	}
+	// The check of the engine writes its status each 30 seconds. Only a change
+	// of the spec starts a pass.
+	return []featureWatch{{&v1alpha1.SecretsEngine{}, r.enqueueCells, predicate.GenerationChangedPredicate{}}}
+}
+
+// enqueueCells returns a request for each cell.
+func (r *Reconciler) enqueueCells(ctx context.Context, _ client.Object) []reconcile.Request {
+	controllers, err := crdstore.List[v1alpha1.Controller](ctx, r.store, "", "")
+	if err != nil {
+		r.Logger.Error("enqueueCells: list failed", "error", err)
+		return nil
+	}
+	var reqs []reconcile.Request
+	for _, cr := range controllers {
+		if v1alpha1.IsCell(cr) {
+			reqs = append(reqs, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: cr.Namespace, Name: cr.Name}})
+		}
+	}
+	return reqs
 }
 
 // enqueueAllControllers returns a reconcile.Request for every Controller CR

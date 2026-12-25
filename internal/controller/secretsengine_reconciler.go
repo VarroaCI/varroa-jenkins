@@ -1,12 +1,10 @@
 package controller
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 	"time"
 
@@ -316,10 +314,7 @@ func (r *EngineReconciler) publishCore(ctx context.Context, engines []*v1alpha1.
 // rotationRequest returns the rotation annotation of the oldest object. All
 // objects share one key set, so the values of two objects must not take turns.
 func rotationRequest(engines []*v1alpha1.SecretsEngine) string {
-	oldest := slices.MinFunc(engines, func(a, b *v1alpha1.SecretsEngine) int {
-		return cmp.Or(a.CreationTimestamp.Compare(b.CreationTimestamp.Time), strings.Compare(a.Name, b.Name))
-	})
-	return oldest.Annotations[v1alpha1.AnnotationRotateIdentityKey]
+	return v1alpha1.OldestSecretsEngine(engines).Annotations[v1alpha1.AnnotationRotateIdentityKey]
 }
 
 // writeIdentity writes the identity block and the IdentityReady condition when

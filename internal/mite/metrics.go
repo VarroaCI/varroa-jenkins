@@ -18,6 +18,9 @@ type gatewayMetrics struct {
 	// tenant that the cell hosts.
 	claimsRejected metric.Int64Counter
 
+	// identityRequests counts the identity requests of the cells, by result.
+	identityRequests metric.Int64Counter
+
 	logChunksRejected metric.Int64Counter
 	logChunksBusy     metric.Int64Counter
 	logAppendRetries  metric.Int64Counter
@@ -54,6 +57,8 @@ func newGatewayMetrics(mp metric.MeterProvider) (gatewayMetrics, error) {
 	}{
 		{&m.claimsRejected, "varroa.gateway.claims.rejected",
 			"Claims the gateway refused before making a ledger request"},
+		{&m.identityRequests, "varroa.gateway.identity.requests",
+			"Identity requests of the cells, by result"},
 		{&m.logChunksRejected, "varroa.gateway.log.chunk.rejected",
 			"Console-log chunks the gateway rejected (foreign run, empty run id, or the finalize deadline)"},
 		{&m.logChunksBusy, "varroa.gateway.log.chunk.busy",

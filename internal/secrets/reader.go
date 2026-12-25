@@ -55,6 +55,8 @@ func NewReaderWithLimits(engines map[string]Provider, tokens TokenSource, limits
 type target struct {
 	role, path string
 	fields     []string
+	// uses counts the references to each field.
+	uses map[string]int
 }
 
 type targetKey struct{ role, path string }
@@ -89,6 +91,9 @@ func (r *reader) plan(refs []Ref) (Provider, []*target, error) {
 	if !ok {
 		return nil, nil, NewError(ReasonInvalidReference)
 	}
+	if !namesFit(refs) {
+		return nil, nil, NewError(ReasonInvalidReference)
+	}
 	var targets []*target
 	byKey := map[targetKey]*target{}
 	for _, ref := range refs {
@@ -102,20 +107,40 @@ func (r *reader) plan(refs []Ref) (Provider, []*target, error) {
 		key := targetKey{ref.Role, ref.Path}
 		t := byKey[key]
 		if t == nil {
-			t = &target{role: ref.Role, path: ref.Path}
+			t = &target{role: ref.Role, path: ref.Path, uses: map[string]int{}}
 			byKey[key] = t
 			targets = append(targets, t)
 		}
 		for _, f := range ref.Fields {
-			if !slices.Contains(t.fields, f) {
+			if t.uses[f] == 0 {
 				t.fields = append(t.fields, f)
 			}
+			t.uses[f]++
 		}
 	}
 	if len(targets) > MaxReadPaths {
 		return nil, nil, NewError(ReasonInvalidReference)
 	}
 	return provider, targets, nil
+}
+
+// namesFit tests the number of the fields and the size of the names before any
+// work, because the consumer copies the value and the names for each reference.
+func namesFit(refs []Ref) bool {
+	fields, names := 0, 0
+	for _, ref := range refs {
+		fields += len(ref.Fields)
+		if fields > MaxReadFields {
+			return false
+		}
+		for _, f := range ref.Fields {
+			names += len(ref.Path) + len(f)
+		}
+		if names > MaxReadNames {
+			return false
+		}
+	}
+	return true
 }
 
 func (r *reader) token(ctx context.Context, by Subject, engine string) (Token, error) {
@@ -167,7 +192,7 @@ func (r *reader) readTargets(ctx context.Context, provider Provider, token Token
 				missing.Field = f
 				return nil, missing
 			}
-			total += v.Len()
+			total += v.Len() * t.uses[f]
 			if v.Len() > MaxFieldBytes || total > MaxAnswerBytes {
 				return nil, NewError(ReasonTooLarge)
 			}

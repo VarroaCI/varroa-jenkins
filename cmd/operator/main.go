@@ -630,6 +630,9 @@ func main() {
 	cellsConfig := controller.ParseCellsConfigFromEnv(logger)
 	reconciler.SetCellsConfig(cellsConfig)
 	reconciler.Logger = logger
+	// SetupWithManager reads the setting for the watch of the engine.
+	secretsEngineOn := envBool("VARROA_SECRETS_ENGINE", false)
+	engineEgress := secretsEngineCells(secretsEngineOn, reconciler, clientsetClient, clientsetClient, miteTransport, logger)
 
 	// --- Pipelines placement pass wiring (design D4): the Tenant reconciler
 	// needs its own cluster identity, gate values, and cells tunables before
@@ -856,7 +859,7 @@ func main() {
 		}
 	}
 	engineKeys, identityIssuer := identityKeys(clientsetClient.Clientset(), operatorNamespace)
-	if err := mgr.Add(secretsEngineRunnable(envBool("VARROA_SECRETS_ENGINE", false), clientsetClient, clientsetClient,
+	if err := mgr.Add(secretsEngineRunnable(secretsEngineOn, clientsetClient, clientsetClient, engineEgress,
 		engineKeys, coreIdentity(busConn, cluster), identityIssuer, operatorNamespace, envBool("VARROA_NETWORKPOLICY_ENABLED", false), logger)); err != nil {
 		logger.Error("failed to add secrets engine runnable", "error", err)
 		os.Exit(1)

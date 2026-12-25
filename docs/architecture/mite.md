@@ -60,22 +60,28 @@ The mite tries a failed request again. It ends the wait when Jenkins gives no go
 
 The desired-state command carries tenant credentials, runner SSH keys, and the mite's Jenkins token. NATS stores no copy. The operator sends each command to the gateway that holds the mite stream. The operator usually pushes the command to a reconnecting mite in the reconcile that sees the new connection. A failed runner read, an armed force-reprovision annotation, or a pod roll moves the push to a later reconcile. While the operator is down, it gets no desired state, and a restarted cell starts without tenant credentials. The token grant travels the same way. The mite asks for a new token when less than 10 minutes of its 60-minute token remain. It asks again every 30 seconds until a grant arrives. When no gateway confirms a grant, the operator drops it.
 
+With the [secrets engine](../operations/secrets-engine.md) on, a cell also gets the settings of the engine as a message of its own. A held change does not hold this message. The operator sends it after each connect, after each change, and every five minutes. It holds no value.
+
 ## Build Claims and Build Events
 
 The mite runs a second listener, bound to `127.0.0.1:9095` only, so nothing outside the pod can
-reach it. The Jenkins plugin is its only caller. Two routes serve it:
+reach it. The Jenkins plugin is its only caller. These routes serve builds and secrets:
 
 | Route | Method | Purpose |
 |---|---|---|
 | `/v1/events` | POST | forward one or more build events toward the [build record store](../operations/build-records.md) |
 | `/v1/claim` | POST | ask the ledger for permission to run a queued build, see [Build claims](../operations/build-claims.md) |
+| `/v1/secrets/read` | POST | read fields from the [secrets engine](../operations/secrets-engine.md#reads-of-a-cell) for one run or one job |
+| `/v1/secrets/declarations` | GET | list the declared credentials of the cell; the list is empty in this version |
+
+The two secrets routes answer `404` when the secrets engine is off. Before the first message of the operator, a read answers `IdentityUnavailable`. The mite asks for each identity on its stream to the gateway and calls the engine itself.
 
 The mite writes a random bearer token to `/var/run/varroa/loopback-token`, on the `varroa-loopback`
 volume it shares with the Jenkins container. It writes the file before it opens the listener, so
 no request can arrive before the token exists. The plugin caches the token and re-reads the file
 after a `401`, at most once per second, so a mite restart heals after one failed request.
 
-Both routes travel over the stream the mite already holds to the gateway. The listener runs
+The event route and the claim route travel over the stream the mite already holds to the gateway. The listener runs
 whether or not the [build claim gate](../operations/build-claims.md#turn-on-the-gate) is on.
 
 The claim path carries a shrinking timeout budget across all four hops:

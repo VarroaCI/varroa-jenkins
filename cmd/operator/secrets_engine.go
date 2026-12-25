@@ -12,7 +12,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/bus"
 	"github.com/varroaci/varroa-jenkins/internal/controller"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
-	"github.com/varroaci/varroa-jenkins/internal/secrets/identity"
+	"github.com/varroaci/varroa-jenkins/internal/secrets/identityrelay"
 	"github.com/varroaci/varroa-jenkins/internal/secrets/providers"
 )
 
@@ -35,7 +35,19 @@ func identityKeys(client kubernetes.Interface, namespace string) (*controller.Id
 
 // coreIdentity asks the recorder of the core cluster for the public keys.
 func coreIdentity(conn *bus.Conn, cluster string) controller.CoreIdentity {
-	return identity.Relay{Conn: conn, Cluster: cluster, Kind: bus.IdentityKindOperator}
+	return identityrelay.Relay{Conn: conn, Cluster: cluster, Kind: bus.IdentityKindOperator}
+}
+
+// secretsEngineCells turns the engine on for the cells, and answers the rules of
+// the egress policies, which the cells and the check of the engine share. It does
+// nothing and answers nil with the feature off.
+func secretsEngineCells(enabled bool, reconciler *controller.Reconciler, store crdstore.Backend, network controller.EngineNetworkStore, tr controller.SecretsStateTransport, logger *slog.Logger) *controller.EngineEgress {
+	if !enabled {
+		return nil
+	}
+	egress := controller.NewEngineEgress(network, time.Now)
+	reconciler.SetSecretsState(&controller.SecretsStateSender{Store: store, Transport: tr, Now: time.Now, Logger: logger}, egress)
+	return egress
 }
 
 // secretsEngineRunnable returns the runnable of the secrets engine for the
@@ -43,7 +55,7 @@ func coreIdentity(conn *bus.Conn, cluster string) controller.CoreIdentity {
 // feature off, it only removes the network policy that an earlier install made.
 // The Secret of the identity keys stays, so the trust of the engine stays too.
 // keys is nil on a member cluster, which asks core for the public keys.
-func secretsEngineRunnable(enabled bool, store crdstore.Backend, network controller.EngineNetworkStore, keys *controller.IdentityKeyReconciler, core controller.CoreIdentity, issuer, namespace string, policyEnabled bool, logger *slog.Logger) manager.Runnable {
+func secretsEngineRunnable(enabled bool, store crdstore.Backend, network controller.EngineNetworkStore, egress *controller.EngineEgress, keys *controller.IdentityKeyReconciler, core controller.CoreIdentity, issuer, namespace string, policyEnabled bool, logger *slog.Logger) manager.Runnable {
 	if !enabled {
 		return &onceRunnable{
 			name:  "secrets-engine-off",
@@ -58,7 +70,7 @@ func secretsEngineRunnable(enabled bool, store crdstore.Backend, network control
 		Store:         store,
 		Network:       network,
 		Open:          providers.Open,
-		Egress:        controller.NewEngineEgress(network, time.Now),
+		Egress:        egress,
 		Namespace:     namespace,
 		PolicyEnabled: policyEnabled,
 		Keys:          keys,

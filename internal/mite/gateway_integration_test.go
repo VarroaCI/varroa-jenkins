@@ -86,6 +86,9 @@ func startGatewayWrapped(t *testing.T, natsURL string, wrap func(*BusHandler) St
 	srv := NewServer(certAuth, tokenSigner, served, "localhost")
 	srv.ServerEndpoint = "127.0.0.1:0"
 	srv.Logger = slog.New(slog.NewTextHandler(os.Stderr, nil))
+	if handler.Logger != nil {
+		srv.Logger = handler.Logger
+	}
 
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

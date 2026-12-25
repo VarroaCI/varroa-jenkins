@@ -316,6 +316,32 @@ func (b *BusTransport) Send(ctx context.Context, ns, name string, msg *mitev1.Op
 	return nil
 }
 
+// OfferSecretsState sends the secrets state of a cell on the subject of the
+// desired state and returns with no wait for the gateway. A later Send follows
+// it, because both use one subject and one connection. done gets nil after the
+// gateway forwarded the command to the mite stream. When the command cannot be
+// published, done runs before the return. Else it runs in another goroutine,
+// after at most desiredRequestTimeout.
+func (b *BusTransport) OfferSecretsState(ns, name string, state *mitev1.SecretsState, done func(error)) {
+	data, err := json.Marshal(&mitev1.OperatorMessage{Message: &mitev1.OperatorMessage_SecretsState{SecretsState: state}})
+	if err != nil {
+		done(err)
+		return
+	}
+	err = b.conn.RequestAsync(bus.MiteDesiredSubject(b.cluster, ns, name), data, desiredRequestTimeout, func(_ []byte, err error) {
+		if bus.IsNoReply(err) {
+			err = fmt.Errorf("%w: %v", ErrMiteUnreachable, err)
+		}
+		done(err)
+	})
+	switch {
+	case errors.Is(err, nats.ErrMaxPayload):
+		done(fmt.Errorf("secrets state is %d bytes, above the NATS max payload: %w", len(data), err))
+	case err != nil:
+		done(fmt.Errorf("secrets state request: %w", err))
+	}
+}
+
 // SendImperative publishes an edge-triggered one-shot command to the JetStream
 // durable subject (NOT the desired-state request path), so the command survives
 // gateway restarts. JetStream delivery is at-least-once (a lost ack triggers

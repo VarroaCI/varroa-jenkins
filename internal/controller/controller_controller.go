@@ -153,18 +153,21 @@ type miteTokenEntry struct {
 
 // Reconciler reconciles Controller CRs.
 type Reconciler struct {
-	metrics             controllerMetrics
-	Resolver            *bundle.Resolver
-	Composer            *bundle.Composer
-	rbacGenerator       *rbac.Generator
-	client              ResourceClient
-	store               crdstore.Backend
-	miteTransport       transport.Transport
-	tokenSigner         *mite.TokenSigner
-	miteTokenSigner     *mite.MiteTokenSigner
-	miteTokenMu         sync.Mutex
-	miteTokens          map[string]miteTokenEntry // key "ns/name"; cached signed JWT
-	lastMiteEpoch       map[string]int64          // key "ns/name"; for reconnect detect
+	metrics         controllerMetrics
+	Resolver        *bundle.Resolver
+	Composer        *bundle.Composer
+	rbacGenerator   *rbac.Generator
+	client          ResourceClient
+	store           crdstore.Backend
+	miteTransport   transport.Transport
+	tokenSigner     *mite.TokenSigner
+	miteTokenSigner *mite.MiteTokenSigner
+	miteTokenMu     sync.Mutex
+	miteTokens      map[string]miteTokenEntry // key "ns/name"; cached signed JWT
+	lastMiteEpoch   map[string]int64          // key "ns/name"; for reconnect detect
+	// secretsState and engineEgress are nil with the secrets engine off.
+	secretsState        *SecretsStateSender
+	engineEgress        *EngineEgress
 	varroaEndpoint      string
 	varroaRedirectURL   string
 	clusterName         string
@@ -1491,6 +1494,9 @@ func (r *Reconciler) forgetMite(ns, name string) {
 	if r.miteTransport != nil {
 		r.miteTransport.Forget(ns, name)
 	}
+	if r.secretsState != nil {
+		r.secretsState.Forget(ns, name)
+	}
 	r.cellResultMu.Lock()
 	delete(r.parkedCellResults, ns+"/"+name)
 	r.cellResultMu.Unlock()
@@ -2787,6 +2793,9 @@ func (r *Reconciler) reconcileController(ctx context.Context, cr *v1alpha1.Contr
 	)
 	defer span.End()
 
+	// secretsStateErr does not stop the pass, because the cell keeps its last
+	// state. A pass that ends well reports it.
+	var secretsStateErr error
 	defer func() {
 		duration := time.Since(start)
 		result := "success"
@@ -2795,6 +2804,8 @@ func (r *Reconciler) reconcileController(ctx context.Context, cr *v1alpha1.Contr
 			r.metrics.reconcileErrors.Add(ctx, 1, metric.WithAttributes(
 				attribute.String("phase", string(cr.Status.Phase)),
 			))
+		} else if secretsStateErr != nil {
+			r.markReconcileBlocked(ctx, cr, v1alpha1.ReasonReconcileBlockedDesiredStatePushFailed, secretsStateErr.Error())
 		} else if oldPhase != v1alpha1.ControllerPhaseFailed {
 			if existing := findCondition(cr.Status.Conditions, v1alpha1.ConditionReconcileBlocked); existing != nil && existing.Status == metav1.ConditionTrue {
 				cr.Status.Conditions = setCondition(cr.Status.Conditions, v1alpha1.ControllerCondition{
@@ -3006,6 +3017,7 @@ func (r *Reconciler) reconcileController(ctx context.Context, cr *v1alpha1.Contr
 		if r.miteTransport != nil {
 			r.miteTransport.EnsureInbound(cr.Namespace, cr.Name)
 		}
+		secretsStateErr = r.offerSecretsState(ctx, cr)
 	}
 
 	// reconcileSharedHostMismatch for all active phases: set Degraded/True
@@ -6644,6 +6656,8 @@ func (r *Reconciler) buildDesiredStateCommand(cr *v1alpha1.Controller, resolved 
 		// proto for compatibility.
 		Reload: true,
 		Cell:   isCellController(cr),
+		// The hashes leave this field out, as they leave out Cell.
+		SecretsEngine: r.secretsState != nil && isCellController(cr),
 	}
 
 	// JCasC and items YAML from resolved bundle.

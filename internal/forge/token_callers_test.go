@@ -21,6 +21,7 @@ import (
 func TestRevealCallers(t *testing.T) {
 	want := map[string][]string{
 		"Reveal": {
+			"cmd/mite/secrets.go",
 			"internal/controller/forgeops/bundle.go", "internal/controller/forgeops/readonly.go", "internal/forge/http.go",
 			"internal/secrets/openbao/openbao.go", "internal/secrets/secretstest/conformance.go",
 		},

@@ -8,12 +8,14 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -61,11 +63,12 @@ func New(spec v1alpha1.OpenBaoSpec) (*Provider, error) {
 	}
 	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
 	if spec.CABundle != "" {
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM([]byte(spec.CABundle)) {
-			return nil, errors.New("caBundle holds no PEM certificate")
+		certificates, err := Certificates(spec.CABundle)
+		if err != nil {
+			return nil, err
 		}
-		tlsConfig.RootCAs = pool
+		tlsConfig.RootCAs = x509.NewCertPool()
+		tlsConfig.RootCAs.AppendCertsFromPEM([]byte(certificates))
 	}
 	p := &Provider{
 		base:      base,
@@ -101,6 +104,44 @@ func New(spec v1alpha1.OpenBaoSpec) (*Provider, error) {
 		p.mounts = append(p.mounts, mount{path: path, version: m.Version})
 	}
 	return p, nil
+}
+
+// blockType is a PEM type that an error can show.
+var blockType = regexp.MustCompile(`^[A-Z0-9 ]{1,40}$`)
+
+// Certificates returns the certificates of a caBundle and no other byte of it. A
+// block of another type is an error, because it can be a private key. The error
+// names the type and holds no byte of the block.
+func Certificates(bundle string) (string, error) {
+	var out bytes.Buffer
+	blocks := 0
+	for rest := []byte(bundle); ; blocks++ {
+		var block *pem.Block
+		if block, rest = pem.Decode(rest); block == nil {
+			break
+		}
+		if block.Type != "CERTIFICATE" {
+			name := "of an unknown type"
+			if blockType.MatchString(block.Type) {
+				name = block.Type
+			}
+			return "", fmt.Errorf("caBundle holds a PEM block %s, and only CERTIFICATE is allowed", name)
+		}
+		// The pool of crypto/x509 also leaves out a certificate that it cannot read.
+		if _, err := x509.ParseCertificate(block.Bytes); err != nil {
+			continue
+		}
+		if err := pem.Encode(&out, &pem.Block{Type: block.Type, Bytes: block.Bytes}); err != nil {
+			return "", errors.New("caBundle is not readable")
+		}
+	}
+	if strings.Count(bundle, "-----BEGIN") != blocks {
+		return "", errors.New("caBundle holds a PEM block that is not complete")
+	}
+	if out.Len() == 0 {
+		return "", errors.New("caBundle holds no PEM certificate")
+	}
+	return out.String(), nil
 }
 
 // baseURL tests the parts of the address that the rule of the CRD does not

@@ -49,12 +49,14 @@ func TestNoStreamCapturesCredentialSubjects(t *testing.T) {
 	credential := map[string]string{
 		"assistant key set":   OperatorAssistantKeysSubject("core", "set"),
 		"assistant key clear": OperatorAssistantKeysSubject("core", "clear"),
+		// SecretsState and the token grant use this subject too.
 		"desired state":       MiteDesiredSubject("core", "varroa-system", "smoke"),
 		"tenant door":         OperatorTenantsSubject("member-b", "door"),
 		"catalog door":        OperatorCatalogSubject("cluster-b", "sourcedoor"),
 		"catalog webhook":     OperatorCatalogSubject("core", "sourcewebhook"),
 		"controller log":      OperatorControllersSubject("core", "logs"),
 		"controller preview":  OperatorControllersSubject("core", "preview"),
+		"cell identity reply": "_INBOX_gateway.request.1",
 		"cell identity":       LedgerIdentitySubject("core", IdentityKindCell),
 		"operator identity":   LedgerIdentitySubject("member-b", IdentityKindOperator),
 		"assistant identity":  LedgerIdentitySubject("core", IdentityKindAssistant),

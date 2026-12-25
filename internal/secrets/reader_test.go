@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -182,6 +183,8 @@ func TestReferenceIsCheckedFirst(t *testing.T) {
 		"bad path":       {testRef("r", "a", "f"), testRef("r", "bad", "f")},
 		"no field":       {testRef("r", "a")},
 		"33 paths":       many,
+		"257 fields":     {testRef("r", "a", slices.Repeat([]string{"f"}, MaxReadFields+1)...)},
+		"long names":     {testRef("r", strings.Repeat("p", MaxReadNames/2), "f", "f")},
 	} {
 		_, err := r.Read(t.Context(), subject("payments"), refs)
 		if got, _ := ReasonOf(err); got != ReasonInvalidReference {
@@ -314,4 +317,24 @@ func TestOneRetryOfAFailedConnection(t *testing.T) {
 			t.Errorf("the identity: %d requests, %v", tokens, err)
 		}
 	})
+}
+
+// TestRepeatedFieldsCount pins that a field counts for each reference to it, because
+// the consumer copies it for each.
+func TestRepeatedFieldsCount(t *testing.T) {
+	p := &fakeProvider{read: func(context.Context, string, []string) (Secret, error) {
+		return Secret{Fields: map[string]Value{"f": NewValue(make([]byte, MaxFieldBytes))}}, nil
+	}}
+	for name, refs := range map[string][]Ref{
+		"in one reference":  {testRef("r", "a", "f", "f", "f", "f", "f")},
+		"in two references": {testRef("r", "a", "f", "f", "f"), testRef("r", "a", "f", "f")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := newTestReader(p).Read(t.Context(), subject("payments"), refs)
+			wantReason(t, err, ReasonTooLarge)
+		})
+	}
+	if _, err := newTestReader(p).Read(t.Context(), subject("payments"), []Ref{testRef("r", "a", "f", "f"), testRef("r", "a", "f", "f")}); err != nil {
+		t.Errorf("four references to 64 KiB: %v", err)
+	}
 }

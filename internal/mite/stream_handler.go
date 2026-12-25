@@ -95,6 +95,11 @@ type StreamHandler interface {
 	// the value OnConnect returned for this stream.
 	OnCrossTenantRequest(name, ns string, connToken int64, req *mitev1.CrossTenantRequest, send Sender)
 
+	// OnIdentityRequest is called for each identity request of a mite. send is
+	// the same stream-bound sender OnConnect received, so the handler answers
+	// from a background goroutine. connToken is the value OnConnect returned.
+	OnIdentityRequest(name, ns string, connToken int64, req *mitev1.IdentityRequest, send Sender)
+
 	// OnRunStateChunk is called for each run-state chunk a mite forwards
 	// from the Jenkins plugin. The handler stores the chunk and answers
 	// through OperatorMessage.run_state_ack.
@@ -130,6 +135,14 @@ type streamBuildEventHandler interface {
 type streamInstanceHandler interface {
 	OnStreamRunStateChunk(name, ns, cellInstance string, chunk *mitev1.RunStateChunk)
 	OnStreamCommandResult(name, ns, cellInstance string, result *mitev1.CommandResult)
+}
+
+// streamIdentityHandler is an optional capability of a StreamHandler. The
+// server calls OnStreamIdentityRequest in place of OnIdentityRequest, with the
+// cell instance of the stream's own verified certificate. BusHandler
+// implements it.
+type streamIdentityHandler interface {
+	OnStreamIdentityRequest(name, ns, cellInstance string, connToken int64, req *mitev1.IdentityRequest, send Sender)
 }
 
 // presenceKeeper is an optional capability of a StreamHandler. The server

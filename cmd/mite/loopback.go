@@ -303,6 +303,8 @@ func (a *Agent) startLoopback(ctx context.Context) error {
 	mux.HandleFunc("/v1/log", a.handleLog)
 	mux.HandleFunc("/v1/run-state", a.handleRunState)
 	mux.HandleFunc("/v1/homes", a.handleHomes)
+	mux.HandleFunc("/v1/secrets/read", a.handleSecretsRead)
+	mux.HandleFunc("/v1/secrets/declarations", a.handleSecretsDeclarations)
 	mux.HandleFunc("/v1/cross-tenant/build", a.crossTenantHandler("build"))
 	mux.HandleFunc("/v1/cross-tenant/status", a.crossTenantHandler("status"))
 	mux.HandleFunc("/v1/cross-tenant/artifact", a.crossTenantHandler("artifact"))
@@ -311,7 +313,7 @@ func (a *Agent) startLoopback(ctx context.Context) error {
 	srv := &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: loopbackReadHeaderTimeout,
-		WriteTimeout:      loopbackWriteTimeout,
+		WriteTimeout:      a.loopbackWrite,
 	}
 	a.loopbackServer = srv
 	a.loopbackListener = ln

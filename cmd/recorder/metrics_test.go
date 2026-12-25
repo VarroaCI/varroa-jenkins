@@ -57,7 +57,7 @@ func TestMetricsEndpointExposesOTelCounters(t *testing.T) {
 
 	var migrated atomic.Bool
 	migrated.Store(true)
-	mux := newMux(&migrated, nil, func() bool { return true })
+	mux := newMux(&migrated, nil, func() bool { return true }, nil)
 
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))

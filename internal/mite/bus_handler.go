@@ -188,6 +188,17 @@ type BusHandler struct {
 	crossTenantMu     sync.Mutex
 	crossTenantCounts map[string]int // keyed "ns/name#epoch"
 
+	// identityRelay says that the secrets engine is on (SetIdentityRelay).
+	identityRelay bool
+	// identityMu guards identityConns and identityNotes. It is a leaf lock.
+	identityMu    sync.Mutex
+	identityConns map[string]*identityConn // keyed "ns/name#epoch"
+	identityNotes map[string]identityNote  // keyed "ns/name"
+	// identityWait overrides identityTimeout when above zero, and identityNow
+	// is the clock of the log limit. Only a test sets them.
+	identityWait time.Duration
+	identityNow  func() time.Time
+
 	// tenantResolver resolves a claim's or a job-schedule row's ledger
 	// tenant and placement generation. Nil means the single-tenant
 	// placeholder.
@@ -1634,6 +1645,7 @@ func (h *BusHandler) OnDisconnect(name, ns string, token int64) {
 	h.clearBuildWorker(ns, name, token)
 	h.clearClaimSlots(ns, name, token)
 	h.clearCrossTenantSlots(ns, name, token)
+	h.clearIdentitySlots(ns, name, token)
 
 	// Deferred, so the nak lands after this stream's watch goroutines are
 	// cancelled — the superseded branch below returns early, and the live
