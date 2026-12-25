@@ -28,6 +28,8 @@ To name controllers on more than one cluster, write each name as `cluster/namesp
 
 `upgrade` applies only to `Connected` controllers; anything else is skipped, not failed. With `spec.action.upgrade.targetVersion` set, every target moves to that version; left unset, each target releases whatever version its own profile already resolves to, which is how a `manual` upgrade policy hold gets released without flipping the cluster-wide dial. See [Jenkins upgrades](jenkins-upgrades.md) for both granularities and the plugin-pin pre-flight that runs before either one writes anything.
 
+A `reprovision` target fails when Varroa refuses the controller's Jenkins version, because no pod changes. An `upgrade` target fails too, unless `targetVersion` moves it to another version that Varroa accepts. The reason starts with `version refused:` and gives the message of the `VersionUpgradeBlocked` condition. Varroa reads that condition as recorded. After you correct the version, run the operation again when the condition is gone. See [Supported floor](../config/jenkins-versions.md#supported-floor).
+
 ## Monitor and control a run
 
 ```bash

@@ -273,6 +273,9 @@ func (f *fakeBroodClient) GetStatefulSetContainerSpecs(_ context.Context, _, _ s
 func (f *fakeBroodClient) ScaleStatefulSetToZero(_ context.Context, _, _ string, _ func(context.Context) error) error {
 	return nil
 }
+func (f *fakeBroodClient) StartStatefulSet(_ context.Context, _, _ string, _ func(context.Context) error) (bool, error) {
+	return false, nil
+}
 func (f *fakeBroodClient) CreateSecret(_ context.Context, _, _ string, _ map[string]string, _ map[string][]byte) error {
 	return nil
 }

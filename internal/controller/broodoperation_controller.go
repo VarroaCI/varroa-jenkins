@@ -683,6 +683,9 @@ func (r *BroodOperationReconciler) evaluateDispatchedTarget(
 		}
 		// Success: returned to Connected after leaving.
 		if ctrl.Status.Phase == v1alpha1.ControllerPhaseConnected {
+			if r.failRefusedTarget(op, t, ctrl) {
+				return
+			}
 			t.State = v1alpha1.BroodTargetStateSucceeded
 			t.Reason = ""
 			finished := metav1.NewTime(now)
@@ -751,6 +754,9 @@ func (r *BroodOperationReconciler) evaluateDispatchedTarget(
 			return
 		}
 		if ctrl.Status.Phase == v1alpha1.ControllerPhaseConnected {
+			if r.failRefusedTarget(op, t, ctrl) {
+				return
+			}
 			t.State = v1alpha1.BroodTargetStateSucceeded
 			t.Reason = ""
 			finished := metav1.NewTime(now)
@@ -1076,6 +1082,12 @@ func (r *BroodOperationReconciler) dispatchUpgrade(ctx context.Context, op *v1al
 		}
 	}
 
+	// The recorded refusal belongs to spec.version, so it says nothing about a
+	// move to another version.
+	if pinVersion == cr.Spec.Version && r.failRefusedTarget(op, t, cr) {
+		return nil
+	}
+
 	// A target already running the resolved image has nothing to release: the
 	// version-roll gate never sees a delta to hold or apply, the annotation it
 	// would otherwise consume never clears, and the phase never leaves
@@ -1129,6 +1141,18 @@ func (r *BroodOperationReconciler) failUpgradeTarget(op *v1alpha1.BroodOperation
 	finished := metav1.NewTime(r.now())
 	t.FinishedAt = &finished
 	r.emitTargetFinished(op, t)
+}
+
+// failRefusedTarget fails t when the core-compat gate refuses the version of
+// ctrl, and reports whether it did. The operator changes no pod of such a
+// controller, so its return to Connected proves no upgrade and no reprovision.
+func (r *BroodOperationReconciler) failRefusedTarget(op *v1alpha1.BroodOperation, t *v1alpha1.BroodTargetStatus, ctrl *v1alpha1.Controller) bool {
+	if !versionRefused(ctrl) {
+		return false
+	}
+	r.failUpgradeTarget(op, t, "version refused: "+
+		findCondition(ctrl.Status.Conditions, v1alpha1.ConditionVersionUpgradeBlocked).Message)
+	return true
 }
 
 // upgradeAppliedImage returns cr's currently applied jenkins image, the

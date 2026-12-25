@@ -36,6 +36,8 @@ On a dedicated controller, a GitLab delivery to the queue URL's `generic-webhook
 
 After a wake, a webhook delivery waits until the controller applies its items.
 
+A wake or a start also works when Varroa refuses the Jenkins version. Jenkins starts with the version that ran before. See [Supported floor](../config/jenkins-versions.md#supported-floor).
+
 A browser request to a hibernated controller shows a wait page. The page shows the wake progress. The page waits a short time after the controller is ready, then it opens Jenkins. It uses the theme and the accent that you chose in the dashboard. A controller host outside `auth.cookieDomain` does not receive them. The page then follows the light or dark setting of the browser.
 
 A [headless](../security/headless-controllers.md) controller hibernates the same way. Webhooks still queue and replay once it wakes. The human wake redirect page is not served for it. It answers `404` instead. A headless controller has no URL to redirect the browser to.

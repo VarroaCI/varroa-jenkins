@@ -44,6 +44,9 @@ func (s *stubClient) IsStatefulSetReady(ctx context.Context, name, namespace str
 func (s *stubClient) ScaleStatefulSetToZero(ctx context.Context, name, namespace string, fence func(context.Context) error) error {
 	return nil
 }
+func (s *stubClient) StartStatefulSet(ctx context.Context, name, namespace string, fence func(context.Context) error) (bool, error) {
+	return false, nil
+}
 func (s *stubClient) CreateSecret(ctx context.Context, name, namespace string, labels map[string]string, data map[string][]byte) error {
 	return nil
 }

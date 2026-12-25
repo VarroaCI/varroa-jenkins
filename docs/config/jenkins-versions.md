@@ -59,7 +59,7 @@ An operator upgrade can drop a default profile. The seeder does not delete the o
 
 ## Supported floor
 
-The supported floor is the oldest Jenkins core that the embedded default profiles deploy. The operator computes it at build time from those profiles. A controller whose core is below the floor is refused at provisioning and at a version roll. Its `VersionUpgradeBlocked` condition is `True` with reason `CoreBelowSupportedFloor`. The running pod is not changed. A brood upgrade whose `targetVersion` matches a profile, but resolves below the floor, fails with reason `TargetVersionBelowFloor`. The `varroa-mite-auth` plugin builds against the current LTS core, so a controller on an older core cannot run it.
+The supported floor is the oldest Jenkins core that the embedded default profiles deploy. The operator computes it at build time from those profiles. A controller whose core is below the floor is refused at provisioning and at a version roll. Its `VersionUpgradeBlocked` condition is `True` with reason `CoreBelowSupportedFloor`. The running pod is not changed. After a stop or a sleep, the same pod starts again, with its earlier Jenkins version, plugins, and mite image. Other pod changes wait until you set a supported version. A new controller below the floor does not start. The same rules apply to each version that `VersionUpgradeBlocked` refuses. A brood upgrade whose `targetVersion` matches a profile, but resolves below the floor, fails with reason `TargetVersionBelowFloor`. The `varroa-mite-auth` plugin builds against the current LTS core, so a controller on an older core cannot run it.
 
 ## Create a profile
 
