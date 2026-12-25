@@ -4550,6 +4550,8 @@ func TestRecordApplyResult(t *testing.T) {
 	})
 
 	t.Run("newest-first-and-dedup", func(t *testing.T) {
+		// The earlier subtests store no status, so their results still wait.
+		rec.forgetMite("ns", "test")
 		cr := &v1alpha1.Controller{
 			ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "ns", UID: testUID, CreationTimestamp: metav1.NewTime(time.Now())},
 			Spec:       v1alpha1.ControllerSpec{ComposedBundleRef: &v1alpha1.ComposedBundleRef{Name: "test-bundle"}},

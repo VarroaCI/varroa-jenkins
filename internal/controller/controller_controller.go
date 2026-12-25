@@ -11,6 +11,7 @@ import (
 	"hash"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/url"
 	"os"
@@ -306,6 +307,12 @@ type Reconciler struct {
 	// and hash still match. A result lost on an operator restart or a
 	// shard move costs one more push.
 	parkedCellResults map[string]*mitev1.DesiredStateResult
+	// unstoredResultsMu guards unstoredResults.
+	unstoredResultsMu sync.Mutex
+	// unstoredResults holds, per controller key, the command results that no
+	// status write stored yet. An operator restart or a shard move loses
+	// them, and the redelivery to the mite then brings a new apply result.
+	unstoredResults map[string][]*unstoredResult
 	// replayResultWait and replayProbeEvery replace replayResultTimeout and
 	// replayProbeInterval when they are above zero. Only tests set them.
 	replayResultWait time.Duration
@@ -1488,8 +1495,8 @@ func (r *Reconciler) SetShardOwnership(ring *sharding.Ring, held *sharding.Shard
 	r.shardSet = held
 }
 
-// forgetMite drops the per-mite entries that the transport keeps for a
-// deleted controller.
+// forgetMite drops the per-mite entries that the transport and the reconciler
+// keep for a deleted controller.
 func (r *Reconciler) forgetMite(ns, name string) {
 	if r.miteTransport != nil {
 		r.miteTransport.Forget(ns, name)
@@ -1500,6 +1507,9 @@ func (r *Reconciler) forgetMite(ns, name string) {
 	r.cellResultMu.Lock()
 	delete(r.parkedCellResults, ns+"/"+name)
 	r.cellResultMu.Unlock()
+	r.unstoredResultsMu.Lock()
+	delete(r.unstoredResults, ns+"/"+name)
+	r.unstoredResultsMu.Unlock()
 }
 
 // forgetIfDeleted forgets the mite of ns/name when the Controller is gone or
@@ -1525,6 +1535,13 @@ func (r *Reconciler) ForgetUnowned() {
 		return
 	}
 	r.miteTransport.ForgetMatching(func(ns, name string) bool {
+		return !r.ownsController(ns, name)
+	})
+	// A later owner writes newer results, so an old one must not come back.
+	r.unstoredResultsMu.Lock()
+	defer r.unstoredResultsMu.Unlock()
+	maps.DeleteFunc(r.unstoredResults, func(key string, _ []*unstoredResult) bool {
+		ns, name, _ := strings.Cut(key, "/")
 		return !r.ownsController(ns, name)
 	})
 }
@@ -1713,7 +1730,8 @@ func (r *Reconciler) persistStatusDiagnostics(ctx context.Context, cr *v1alpha1.
 // conflict. A replica that stalled past its shard lease therefore cannot
 // write a status that it computed before the new owner wrote. A conflict
 // cancels the tick context through fenceTick, so the tick sends no further
-// write.
+// write. A write that succeeds ends the wait of the command results that
+// cr.Status has.
 func (r *Reconciler) writeTickStatus(ctx context.Context, cr *v1alpha1.Controller) error {
 	rv, err := r.client.PatchControllerStatus(ctx, cr.Name, cr.Namespace, cr.ResourceVersion, &cr.Status)
 	if err != nil {
@@ -1721,6 +1739,7 @@ func (r *Reconciler) writeTickStatus(ctx context.Context, cr *v1alpha1.Controlle
 		return err
 	}
 	cr.ResourceVersion = rv
+	r.dropStoredResults(cr)
 	return nil
 }
 
@@ -2620,9 +2639,10 @@ func markDeletionApproved(status *v1alpha1.ControllerStatus, path, cmdID string,
 }
 
 // applyDeleteItemResult applies a mite delete_item result to the pending
-// deletion list. A success removes the entry. A failure records the error
-// on the entry, unless the error belongs to an older approval. It reports
-// whether status changed.
+// deletion list. A success removes the entry, also when it answers an older
+// approval, because the item is gone. A failure records the error on the
+// entry, unless the error belongs to an older approval. It reports whether
+// status changed.
 func applyDeleteItemResult(status *v1alpha1.ControllerStatus, res *mitev1.CommandResult, now metav1.Time) bool {
 	if res.CommandType != mitev1.CommandTypeDeleteItem || res.JobPath == "" {
 		return false
@@ -4405,8 +4425,8 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 	// next-boot CASC seed advances on it once the desired state of this
 	// tick is built.
 	var seedResult *mitev1.DesiredStateResult
-	results := r.miteTransport.DrainResults(cr.Namespace, cr.Name)
-	for _, res := range results {
+	for _, taken := range r.takeCommandResults(ctx, cr) {
+		res := taken.res
 		switch r := res.Result.(type) {
 		case *mitev1.CommandResult_DesiredState:
 			if r.DesiredState != nil {
@@ -4436,7 +4456,7 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 					if cellResultFromCurrentInstance(cr, r.DesiredState) {
 						applyCellItemsResult(cr, r.DesiredState)
 					} else if r.DesiredState.CellInstance != "" &&
-						(r.DesiredState.ItemsSuccess || len(r.DesiredState.ItemFailures) > 0) {
+						(r.DesiredState.ItemsSuccess || len(r.DesiredState.ItemFailures) > 0) && !taken.repeat {
 						// Only a walk result is worth replaying. A result without a walk
 						// changes nothing, so it must not overwrite a parked walk.
 						recv.parkCellResult(cr.Namespace+"/"+cr.Name, r.DesiredState)
@@ -4455,8 +4475,11 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 				var resultMatch rehydrationResultMatch
 				if isCellController(cr) {
 					if match, ok := recv.takeRehydrationResult(cr.Namespace+"/"+cr.Name, res.CommandId); ok {
-						rehydrationID = match.StampedID
-						resultMatch = match
+						taken.push = &match
+					}
+					if taken.push != nil {
+						rehydrationID = taken.push.StampedID
+						resultMatch = *taken.push
 					}
 				}
 				if isCellController(cr) && cr.Status.Cell != nil && len(cr.Status.Cell.Rehydration) > 0 {
@@ -4476,19 +4499,21 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 					cr.Status.Cell.Rehydration = applyRehydrationResult(
 						cr.Status.Cell.Rehydration, rehydrationID,
 						r.DesiredState.RehydrationSuccess, r.DesiredState.RehydrationError,
-						deferredByTenant, coveredByTenant, reloadFailedByTenant, time.Now(),
+						deferredByTenant, coveredByTenant, reloadFailedByTenant, taken.takenAt.Time,
 					)
 					cr.Status.Cell.TenantWarnings = branchScanFailedAfter(
 						cr.Status.Cell.TenantWarnings, cr.Status.Cell, r.DesiredState, matchedTenants)
 					pruneBranchScanFailedWarnings(cr.Status.Cell)
-					recv.noteRepoScans(cr.Namespace+"/"+cr.Name, r.DesiredState, matchedTenants, tenants, time.Now())
+					if !taken.repeat {
+						recv.noteRepoScans(cr.Namespace+"/"+cr.Name, r.DesiredState, matchedTenants, tenants, time.Now())
+					}
 				}
 				// Number-only progress (design D4, task 5.7): a block
 				// counts as seeded only once this matching, successful
 				// result confirms it. A job whose reload failed is not
 				// confirmed either, so the number cache never marks it seeded
 				// and the next push resends it. See commitNumberOnlyProgress.
-				if isCellController(cr) {
+				if isCellController(cr) && !taken.repeat {
 					unconfirmed := append([]string(nil), r.DesiredState.RehydrationDeferredJobs...)
 					for _, failure := range r.DesiredState.RehydrationReloadFailures {
 						if failure != nil {
@@ -4499,7 +4524,7 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 						r.DesiredState.RehydrationSuccess, r.DesiredState.RehydrationError, unconfirmed)
 				}
 				// DeletionPending: surface deferred item deletions from the mite.
-				applyDeferredDeletionsResult(cr, r.DesiredState, metav1Now())
+				applyDeferredDeletionsResult(cr, r.DesiredState, taken.takenAt)
 				// Build ApplyResult from the mite's per-section outcomes — records
 				// per-section errors structurally on status (config, rbac, plugins, items).
 				d := r.DesiredState
@@ -4515,7 +4540,7 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 				// with no rbac.yaml reports the section as converged.
 				ar := v1alpha1.ApplyResult{
 					Hash:      d.AppliedHash,
-					Timestamp: metav1.Now(),
+					Timestamp: taken.takenAt,
 					Instance:  d.CellInstance,
 					Succeeded: d.ConfigSuccess && d.RbacSuccess && pluginsOK && d.ItemsSuccess,
 					Sections: []v1alpha1.ApplySectionResult{
@@ -4526,6 +4551,9 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 						{Name: "plugins", OK: pluginsOK, Error: truncate(d.PluginsError, 1024)},
 						{Name: "items", OK: d.ItemsSuccess, Error: truncate(d.ItemsError, 1024)},
 					},
+				}
+				if taken.inHistory {
+					continue
 				}
 				if sameOutcome(cr.Status.LastApplyResult, ar) {
 					cr.Status.LastApplyResult.Timestamp = ar.Timestamp
@@ -4546,13 +4574,15 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 			// Every CommandResult without a DesiredState payload is an imperative
 			// ack (DELETE_ITEM, TRIGGER_BUILD, etc.). Always record it
 			// last-one-wins on LastImperativeResult.
-			recv.recordImperativeOutcome(ctx, cr, res)
-			applyDeleteItemResult(&cr.Status, res, metav1Now())
+			if !taken.repeat {
+				recv.recordImperativeOutcome(ctx, cr, res)
+			}
+			applyDeleteItemResult(&cr.Status, res, taken.takenAt)
 			cr.Status.LastImperativeResult = &v1alpha1.ImperativeResult{
 				CommandID:  res.CommandId,
 				Success:    res.Success,
 				Error:      res.Error,
-				FinishedAt: metav1.Now(),
+				FinishedAt: taken.takenAt,
 			}
 		}
 	}
