@@ -12,6 +12,8 @@ Reconciliation compares a controller's desired configuration with its running Je
 
 Configure the policy in `ProvisioningDefaults` or the controller specification. `interval` sets the check interval, `drainTimeoutSeconds` limits the drain before a restart, and `maxDeferSeconds` limits idle-mode delay.
 
+In `idle` mode, each running build at any folder depth defers an apply. A Pipeline that waits for an input is a running build. A [cell](cells.md) never defers an apply, because a build of one tenant must not delay another tenant. The drain waits for fewer builds than `idle` mode does. See [Mite](../architecture/mite.md).
+
 ## Approve or investigate a change
 
 In `manual` mode, the controller page shows a banner while a change waits for approval:

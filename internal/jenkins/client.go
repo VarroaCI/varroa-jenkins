@@ -344,11 +344,48 @@ func (c *Client) DoGet(ctx context.Context, path string) (*http.Response, error)
 	return c.do(ctx, http.MethodGet, path, nil, "")
 }
 
-// JobSummary holds a bounded snapshot of Jenkins jobs and recent builds.
+// RunningBuilds holds the builds in progress on the controller, at any
+// folder depth. A build counts once.
+type RunningBuilds struct {
+	// Running is every build in progress.
+	Running int
+	// RestartBlocking is the part of Running that a restart breaks: a build
+	// that cannot resume, and a Pipeline whose step in progress cannot
+	// resume. Quiet-down pauses every other Pipeline before its next step.
+	RestartBlocking int
+}
+
+// GetRunningBuilds reads the builds in progress from the running-builds
+// route of the Varroa plugin. An answer without both counts is an error,
+// because a caller releases the pod or applies a change on a zero.
+func (c *Client) GetRunningBuilds(ctx context.Context) (RunningBuilds, error) {
+	resp, err := c.do(ctx, http.MethodGet, "/varroa-activity/running-builds", nil, "")
+	if err != nil {
+		return RunningBuilds{}, fmt.Errorf("get running builds: %w", err)
+	}
+	defer c.closeResponseBody(resp)
+	if resp.StatusCode != http.StatusOK {
+		return RunningBuilds{}, fmt.Errorf("get running builds: HTTP %d", resp.StatusCode)
+	}
+	var raw struct {
+		Running         *int `json:"running_builds"`
+		RestartBlocking *int `json:"restart_blocking_builds"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+		return RunningBuilds{}, fmt.Errorf("decode running builds: %w", err)
+	}
+	if raw.Running == nil || raw.RestartBlocking == nil {
+		return RunningBuilds{}, errors.New("decode running builds: the answer holds no count")
+	}
+	return RunningBuilds{Running: *raw.Running, RestartBlocking: *raw.RestartBlocking}, nil
+}
+
+// JobSummary holds a bounded snapshot of the top-level Jenkins jobs and
+// their last builds. It holds no job of a folder, so it does not count the
+// builds in progress; GetRunningBuilds does.
 type JobSummary struct {
-	TotalJobs     int               `json:"totalJobs"`
-	RunningBuilds int               `json:"runningBuilds"`
-	RecentBuilds  []JobBuildSummary `json:"recentBuilds"`
+	TotalJobs    int               `json:"totalJobs"`
+	RecentBuilds []JobBuildSummary `json:"recentBuilds"`
 }
 
 // JobBuildSummary holds a single recent build entry.
@@ -362,11 +399,11 @@ type JobBuildSummary struct {
 }
 
 // GetJobSummary fetches a bounded job summary from Jenkins.
-// Uses a tree query to get job names, statuses, and last build details
+// Uses a tree query to get job names and last build details
 // without traversing deep job trees.
 func (c *Client) GetJobSummary(ctx context.Context) (*JobSummary, error) {
 	resp, err := c.do(ctx, http.MethodGet,
-		"/api/json?tree=jobs[name,color,lastBuild[number,result,timestamp,duration,url]]", nil, "")
+		"/api/json?tree=jobs[name,lastBuild[number,result,timestamp,duration,url]]", nil, "")
 	if err != nil {
 		return nil, fmt.Errorf("get job summary: %w", err)
 	}
@@ -377,7 +414,6 @@ func (c *Client) GetJobSummary(ctx context.Context) (*JobSummary, error) {
 	var raw struct {
 		Jobs []struct {
 			Name      string `json:"name"`
-			Color     string `json:"color"`
 			LastBuild *struct {
 				Number    int    `json:"number"`
 				Result    string `json:"result"`
@@ -392,9 +428,6 @@ func (c *Client) GetJobSummary(ctx context.Context) (*JobSummary, error) {
 	}
 	summary := &JobSummary{TotalJobs: len(raw.Jobs)}
 	for _, j := range raw.Jobs {
-		if j.Color != "" && strings.Contains(j.Color, "anime") {
-			summary.RunningBuilds++
-		}
 		if j.LastBuild != nil {
 			status := ""
 			switch {

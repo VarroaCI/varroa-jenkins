@@ -14,6 +14,9 @@ push every 30 seconds. A resumed build starts again from its last push, so **the
 repeats**. The resumed build replicates from its own process, so a second loss repeats only the work
 since the resume.
 
+A planned stop of a cell pauses each Pipeline and waits for its last push, so no finished step
+repeats. A failed push does not hold the pod, and the build then resumes from the push before it.
+
 A step that is not safe to repeat should hold a fleet lock, whose token survives the resume:
 
 ```groovy

@@ -204,12 +204,12 @@ func TestCommandMailboxReplacedDesiredKeepsSkipCount(t *testing.T) {
 	}
 }
 
-// idleGateJenkins answers the job summary that the idle check reads. Call n
+// idleGateJenkins answers the build count that the idle check reads. Call n
 // (1-based) is busy when busy(n) is true.
 type idleGateJenkins struct {
-	srv          *httptest.Server
-	summaryCalls atomic.Int32
-	busy         func(call int32) bool
+	srv        *httptest.Server
+	countCalls atomic.Int32
+	busy       func(call int32) bool
 }
 
 func newIdleGateJenkins(t *testing.T, busy func(call int32) bool) *idleGateJenkins {
@@ -217,14 +217,14 @@ func newIdleGateJenkins(t *testing.T, busy func(call int32) bool) *idleGateJenki
 	f := &idleGateJenkins{busy: busy}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Jenkins-Session", "sess-1")
-		if r.URL.Path == "/api/json" && strings.HasPrefix(r.URL.Query().Get("tree"), "jobs[name,color") {
-			n := f.summaryCalls.Add(1)
-			color := "blue"
-			if f.busy(n) {
-				color = "blue_anime"
+		if r.URL.Path == "/varroa-activity/running-builds" {
+			running := 0
+			if f.busy(f.countCalls.Add(1)) {
+				running = 1
 			}
-			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprintf(w, `{"jobs":[{"name":"j","color":%q}]}`, color)
+			// The build can resume, so no restart breaks it. An idle apply
+			// waits for it all the same.
+			fmt.Fprintf(w, `{"running_builds":%d,"restart_blocking_builds":0}`, running)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -327,8 +327,8 @@ func TestCommandWorkerIdleDeferralUnderImperativeBacklog(t *testing.T) {
 			t.Fatalf("desired state applied while Jenkins was busy: %v", got())
 		}
 	}
-	if calls := f.summaryCalls.Load(); calls < phase1/(desiredSkipLimit+1) {
-		t.Fatalf("summary calls = %d during the backlog, want at least %d", calls, phase1/(desiredSkipLimit+1))
+	if calls := f.countCalls.Load(); calls < phase1/(desiredSkipLimit+1) {
+		t.Fatalf("count calls = %d during the backlog, want at least %d", calls, phase1/(desiredSkipLimit+1))
 	}
 
 	// Phase 2: Jenkins idle. The deferred apply must run within the bound.
@@ -369,7 +369,7 @@ func TestCommandWorkerDeferredIdleApplyLetsQueuedImperativesRun(t *testing.T) {
 	atI8.Store(-1)
 	got := newIdleGateWorker(t, f, mb, func(id string) {
 		if id == "i8" {
-			atI8.Store(f.summaryCalls.Load())
+			atI8.Store(f.countCalls.Load())
 		}
 	})
 
@@ -381,7 +381,7 @@ func TestCommandWorkerDeferredIdleApplyLetsQueuedImperativesRun(t *testing.T) {
 		}
 	}
 	if calls := atI8.Load(); calls < 1 {
-		t.Fatalf("summary calls at the i8 result = %d, want at least 1 (the worker must wake on the queue)", calls)
+		t.Fatalf("count calls at the i8 result = %d, want at least 1 (the worker must wake on the queue)", calls)
 	}
 }
 
@@ -401,7 +401,7 @@ func TestCommandWorkerIdleDeferralKeepsNewerDesired(t *testing.T) {
 	mb.putDesired(idleGateDesired("d1"))
 	got := newIdleGateWorker(t, f, mb, nil)
 
-	waitForFairness(t, "the first summary call", func() bool { return f.summaryCalls.Load() >= 1 })
+	waitForFairness(t, "the first count call", func() bool { return f.countCalls.Load() >= 1 })
 	mb.putDesired(idleGateDesired("d2"))
 	mb.putImperative(fairnessImp("i1"))
 	close(release)

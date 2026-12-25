@@ -72,6 +72,9 @@ import org.springframework.security.core.GrantedAuthority;
  * (D1): {@code lastHttpActivityUnix}, {@code lastEventUnix}, {@code runningBuilds},
  * {@code queueLength}, and {@code timerTriggerJobs}.
  *
+ * <p>This class also serves {@code GET /varroa-activity/running-builds}, the count of the
+ * builds in progress. That route drains nothing.
+ *
  * <p>This class also serves {@code GET /varroa-activity/schedules}, the live job-schedule
  * export. It requires the same {@code ROLE:varroa:system-mite} authority and reports, for
  * every job, every trigger's type, specification, time zone, disabled state, and next three
@@ -168,6 +171,47 @@ public class ActivityEndpoint implements RootAction {
             rsp.getWriter().write(writer.toString());
         } catch (Exception e) {
             LOGGER.log(Level.WARNING, "ActivityEndpoint.doEvents caught exception", e);
+            try {
+                PlainTextRefusal.refuse(rsp, 500, "Internal server error");
+            } catch (Exception ignored) {
+                // Best-effort error response.
+            }
+        }
+    }
+
+    /**
+     * Handles {@code GET /varroa-activity/running-builds}. Counts the builds in progress at any
+     * folder depth and returns {@code { "running_builds": R, "restart_blocking_builds": B }} as
+     * JSON. See {@link RunningBuilds}. A failed count answers 500 and never a zero, because the
+     * mite releases the pod on a zero.
+     */
+    @WebMethod(name = "running-builds")
+    public void doRunningBuilds(StaplerRequest2 req, StaplerResponse2 rsp) {
+        try {
+            if (!"GET".equalsIgnoreCase(req.getMethod())) {
+                PlainTextRefusal.refuse(rsp, 405, "Method Not Allowed: only GET is served");
+                return;
+            }
+            if (!isMitePrincipal()) {
+                PlainTextRefusal.refuse(rsp, 403, "Forbidden: requires ROLE:varroa:system-mite authority");
+                return;
+            }
+
+            RunningBuilds builds;
+            try (ACLContext ignored = ACL.as2(ACL.SYSTEM2)) {
+                builds = RunningBuilds.count(Jenkins.get());
+            }
+            JSONObject envelope = new JSONObject();
+            envelope.put("running_builds", builds.running);
+            envelope.put("restart_blocking_builds", builds.restartBlocking);
+
+            rsp.setContentType("application/json");
+            rsp.setStatus(200);
+            StringWriter writer = new StringWriter();
+            envelope.write(writer);
+            rsp.getWriter().write(writer.toString());
+        } catch (Exception e) {
+            LOGGER.log(Level.WARNING, "ActivityEndpoint.doRunningBuilds caught exception", e);
             try {
                 PlainTextRefusal.refuse(rsp, 500, "Internal server error");
             } catch (Exception ignored) {
