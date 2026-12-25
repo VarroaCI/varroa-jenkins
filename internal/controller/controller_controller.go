@@ -551,6 +551,7 @@ func (r *Reconciler) effectiveBundleRef(cr *v1alpha1.Controller) bundleIdentity 
 // - The ComposedBundle does not exist
 // - The bundle is not Ready (controller should wait in Provisioning)
 // - The content ConfigMap is missing
+// - The content belongs to another version than the status (errBundleVersionSplit)
 // - Unresolved ${var} placeholders remain after injection
 //
 // It also returns the bundle's ResolvedHash and resolved identity so callers can
@@ -585,6 +586,11 @@ func (r *Reconciler) resolveBundleForController(ctx context.Context, cr *v1alpha
 	data, err := r.client.GetConfigMap(ctx, cb.Status.ContentRef, cb.Namespace)
 	if err != nil {
 		return nil, "", bundleIdentity{}, v1alpha1.ControllerCondition{}, fmt.Errorf("read content configmap %s: %w", cb.Status.ContentRef, err)
+	}
+	// The rollout gates decide on the hash, so the content of another version
+	// must not travel with it.
+	if !contentMatchesStatus(cb, data) {
+		return nil, "", bundleIdentity{}, v1alpha1.ControllerCondition{}, fmt.Errorf("composed bundle %s: %w", cb.Name, errBundleVersionSplit)
 	}
 
 	// Build MaterializedBundle from ConfigMap data.
@@ -4593,16 +4599,19 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 		return nil //nolint:nilerr // non-fatal in Connected phase
 	}
 	if bundleErr != nil {
-		reason := "BundleResolutionFailed"
-		if errors.Is(bundleErr, errItemsRefused) {
-			reason = v1alpha1.ReasonItemsRefused
+		// A version between its two writes is a wait, not a failure.
+		if !errors.Is(bundleErr, errBundleVersionSplit) {
+			reason := "BundleResolutionFailed"
+			if errors.Is(bundleErr, errItemsRefused) {
+				reason = v1alpha1.ReasonItemsRefused
+			}
+			cr.Status.Conditions = setCondition(cr.Status.Conditions, v1alpha1.ControllerCondition{
+				Type:    v1alpha1.ConditionBundleFailed,
+				Status:  metav1.ConditionTrue,
+				Reason:  reason,
+				Message: bundleErr.Error(),
+			})
 		}
-		cr.Status.Conditions = setCondition(cr.Status.Conditions, v1alpha1.ControllerCondition{
-			Type:    v1alpha1.ConditionBundleFailed,
-			Status:  metav1.ConditionTrue,
-			Reason:  reason,
-			Message: bundleErr.Error(),
-		})
 		// Non-fatal in Connected: surface the error on status but don't
 		// crash the reconcile loop. The controller keeps serving last-good.
 		logger.Warn("bundle resolution failed in connected phase", "error", bundleErr)
@@ -5182,13 +5191,14 @@ func (r *Reconciler) checkPluginRollFailed(ctx context.Context, cr *v1alpha1.Con
 		resolved, _, _, _, resolveErr = r.resolveBundleForController(ctx, cr)
 		if resolveErr != nil {
 			// Only the read of the artifact Secret, of the version profile,
-			// or of the provisioning defaults failed. A verdict computed
+			// or of the provisioning defaults failed, or the bundle is
+			// between the two writes of a version. A verdict computed
 			// without the bundle's own plugin pins would be wrong, so the
 			// check gives no verdict and waits for the next tick instead of
 			// clearing or flagging PluginRollFailed on an incomplete plugin
 			// set.
 			if errors.Is(resolveErr, errArtifactSecretRead) || errors.Is(resolveErr, errProfileRead) ||
-				errors.Is(resolveErr, errDefaultsRead) {
+				errors.Is(resolveErr, errDefaultsRead) || errors.Is(resolveErr, errBundleVersionSplit) {
 				return
 			}
 			resolved = nil

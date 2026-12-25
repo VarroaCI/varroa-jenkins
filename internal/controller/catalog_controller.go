@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -402,6 +403,21 @@ func composedContentSize(data map[string]string) (total int, largestKey string, 
 	return total, largestKey, largestLen
 }
 
+// errBundleVersionSplit marks content of another bundle version than the one
+// that status.resolvedHash names. The catalog reconciler writes the content
+// first and the status second, so a reader can meet the time between the two.
+// The caller applies nothing and gives no verdict in that pass.
+var errBundleVersionSplit = errors.New("the bundle content and the bundle status hold different versions")
+
+// contentMatchesStatus reports whether data, the content ConfigMap of cb,
+// holds the version that status.resolvedHash names. Content with no hash
+// matches: only an operator without this key wrote it, and the next version
+// adds the key.
+func contentMatchesStatus(cb *v1alpha1.ComposedBundle, data map[string]string) bool {
+	hash := data[bundle.ResolvedHashConfigMapKey]
+	return hash == "" || hash == cb.Status.ResolvedHash
+}
+
 // ReconcileComposedBundle updates the status of a ComposedBundle by composing
 // its referenced items, materializing git inputs, and storing merged unresolved
 // content in a ConfigMap.
@@ -679,7 +695,12 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 		previousContentRef != "" &&
 		!r.hasNewGitInputs(cb, observedRevisions) &&
 		!r.hasNewOCIInputs(cb, observedRevisions) {
-		if _, err := r.client.GetConfigMap(ctx, previousContentRef, cb.Namespace); err == nil {
+		data, err := r.client.GetConfigMap(ctx, previousContentRef, cb.Namespace)
+		// An Invalid bundle keeps the content of an earlier version, so only
+		// the content of a usable bundle must match the status.
+		usable := cb.Status.Phase == v1alpha1.ComposedBundleReady || cb.Status.Phase == v1alpha1.ComposedBundleDrifted
+		split := err == nil && usable && !contentMatchesStatus(cb, data)
+		if err == nil && !split {
 			// This tick patches no status, so the grant is reconciled here. A
 			// steady bundle takes this path on almost every tick, and a grant
 			// removed by hand must still converge.
@@ -707,7 +728,14 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 			r.patchStatus(ctx, cb, status)
 			return
 		}
-		logger.Info("content ConfigMap missing, re-materializing", "contentRef", previousContentRef)
+		if split {
+			// A status write failed after its content write, and the inputs
+			// then went back to the version of the status. No drift shows
+			// this, and each controller of the bundle holds until the repair.
+			logger.Warn("content ConfigMap holds another version than the status, re-materializing", "contentRef", previousContentRef)
+		} else {
+			logger.Info("content ConfigMap missing, re-materializing", "contentRef", previousContentRef)
+		}
 	}
 
 	// Run the composition pipeline with pre-resolved git auth.
@@ -768,6 +796,9 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 				r.applyStatusAndGrant(ctx, cb, status)
 				return
 			}
+			// The limit bounds the content of the user. The desired state does
+			// not carry this key, so the key does not count.
+			contentData[bundle.ResolvedHashConfigMapKey] = result.ResolvedHash
 
 			if err := r.client.CreateOrUpdateConfigMap(ctx, contentName, cb.Namespace, contentData, composedBundleOwnerRef(cb)); err != nil {
 				logger.Warn("failed to write content configmap", "error", err)

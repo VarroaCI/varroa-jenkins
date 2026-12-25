@@ -560,6 +560,12 @@ var InjectedVariableNames = []string{
 // DroppedItemKey list of a composed bundle.
 const DroppedItemKeysConfigMapKey = "dropped-item-keys.yaml"
 
+// ResolvedHashConfigMapKey is the content ConfigMap key that holds the
+// ComposeResult.ResolvedHash of the content beside it. A reader that decides
+// on status.resolvedHash compares the two, because the content and the status
+// are two writes.
+const ResolvedHashConfigMapKey = "resolved-hash"
+
 // DroppedItemKey names one top-level key of an item manifest that the
 // composer drops, and the source that declared it.
 type DroppedItemKey struct {
