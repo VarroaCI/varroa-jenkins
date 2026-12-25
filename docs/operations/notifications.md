@@ -284,7 +284,9 @@ stringData:
 The operator writes the login only into the cell's desired-state command.
 The cell's configuration map never holds it. A cell that renders no mail
 setting shows the `PoolMail` condition on its controller. The condition
-names the fault, such as a missing Secret.
+names the fault, such as a missing Secret. When the API server fails
+during the read of the Secret, the cell keeps its last mail setting and
+shows the condition `BundleFailed`.
 
 Use the `mail` step in a pipeline to send through the pool login:
 

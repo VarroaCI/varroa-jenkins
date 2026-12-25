@@ -23,6 +23,9 @@ type RunnerContribution struct {
 	// runner placed on this cell, for the cell NetworkPolicy egress builder
 	// (design D11). A runner whose host does not resolve contributes none.
 	EgressPeers []RunnerEgressPeer
+	// ReadErr is set when a read failed and the runner set is unknown. The
+	// other fields are then empty, and no desired state may use them.
+	ReadErr error
 }
 
 // RunnerEgressPeer is one resolved address an ssh runner's cell must be
@@ -44,6 +47,9 @@ type RunnerEgressPeer struct {
 // non-leader render an empty node list and delete the cell's runners. A
 // deleted or moved runner is simply absent from the next call's read, so
 // its node disappears with no bookkeeping.
+//
+// A failed read is an error and gives no set. A set without a runner removes
+// its node from Jenkins, and that closes the connection of a running build.
 func BuildContribution(ctx context.Context, backend crdstore.Backend, secrets SecretReader, cell *v1alpha1.Controller) (RunnerContribution, error) {
 	tenants, err := crdstore.List[v1alpha1.Tenant](ctx, backend, "", "")
 	if err != nil {
@@ -76,7 +82,10 @@ func BuildContribution(ctx context.Context, backend crdstore.Backend, secrets Se
 			if tenant != nil && tenant.Spec.Pipelines != nil {
 				agentNamespace = tenant.Spec.Pipelines.AgentNamespace
 			}
-			cred, fault := readCredential(ctx, secrets, runner, agentNamespace)
+			cred, fault, err := readCredential(ctx, secrets, runner, agentNamespace)
+			if err != nil {
+				return RunnerContribution{}, fmt.Errorf("runners: %w", err)
+			}
 			if fault != nil {
 				continue
 			}

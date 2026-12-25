@@ -178,7 +178,7 @@ Expect `"status":"True","reason":"TenantPlaced"`.
 
   Varroa skips a `Secret` with a missing key, an unknown kind, or a duplicate id, and records
   it in `TenantWarnings`. It also skips `secretFile`, `certificate`, or `githubApp`
-  values over 64 KiB, and a keystore that is not binary PKCS#12. Projected credentials share a 512 KiB budget per cell; a credential that does not fit is skipped with a `TenantWarnings` entry. A library that names a skipped credential holds the folder (`ItemsHeld`). A value reaches Jenkins as written, `${`
+  values over 64 KiB, and a keystore that is not binary PKCS#12. A namespace whose Secrets the operator may not read gives one such entry. Projected credentials share a 512 KiB budget per cell; a credential that does not fit is skipped with a `TenantWarnings` entry. A library that names a skipped credential holds the folder (`ItemsHeld`). When a read of a `Secret` fails, for example during a restart of the API server, Varroa skips nothing. The cell keeps its last configuration, and its controller shows `BundleFailed` until a read works again. An approval, a rollout pause, or an earlier wave can still hold the change after that. A change of another tenant on that cell waits too. A value reaches Jenkins as written, `${`
   included. The controller diff drops comments and shows each credential as
   `<redacted>`, so a rotation shows no change. A GitHub deploy key:
 

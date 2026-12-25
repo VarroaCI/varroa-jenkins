@@ -12,6 +12,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/bundle"
 	"github.com/varroaci/varroa-jenkins/internal/controller/cells"
 	"github.com/varroaci/varroa-jenkins/internal/controller/pluginlock"
+	"github.com/varroaci/varroa-jenkins/internal/controller/secretread"
 )
 
 // poolLibraryCredentialLabelSelector marks a Secret as the git login of a
@@ -94,7 +95,7 @@ func renderPoolLibraries(libs []v1alpha1.CellPoolLibrary, secrets []map[string][
 			if listErr != nil {
 				faults = append(faults, poolLibraryFault{
 					reason:  ReasonPoolLibraryCredentialMissing,
-					message: fmt.Sprintf("library %q: list pool-library credential secrets: %v", lib.Name, listErr),
+					message: fmt.Sprintf("library %q: list pool-library credential secrets: %s", lib.Name, secretread.Cause(listErr)),
 				})
 				continue
 			}
@@ -302,6 +303,10 @@ func (r *Reconciler) applyPoolLibraries(ctx context.Context, cr *v1alpha1.Contro
 			secrets, listErr = r.client.ListSecrets(ctx, r.getOperatorNamespace(), poolLibraryCredentialLabelSelector)
 			break
 		}
+	}
+
+	if err := credentialReadError(listErr); err != nil {
+		return err
 	}
 
 	set := renderPoolLibraries(libs, secrets, listErr, coreSet)

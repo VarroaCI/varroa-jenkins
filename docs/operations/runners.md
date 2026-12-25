@@ -244,6 +244,12 @@ and credential list without it.
 
 ## Troubleshoot a runner
 
+When the operator cannot read the credential Secrets because the API server fails, each runner keeps
+its node and its last status. The cell's controller shows the condition `BundleFailed`, and the cell
+gets no new configuration before a read works again. An approval, a rollout pause, or an earlier wave
+can still hold the change after that. A reprovision request can be lost during the fault. Send it again
+when the condition is gone.
+
 Every `Ready` reason a `Runner` can report:
 
 | Reason | Status | Meaning | Action |
@@ -254,6 +260,6 @@ Every `Ready` reason a `Runner` can report:
 | `LauncherUnsupported` | False | `spec.launcher` is neither `ssh` nor `inbound`. | Fix `spec.launcher`. |
 | `TenantNameUnsupported` | False | The `Tenant` name or the `Runner` name is not a DNS-1123 label. | Rename the object. A dotted name is the usual cause. |
 | `AwaitingPlacement` | False | The `Tenant` is not yet placed on a cell. | Wait, or diagnose placement. See [Cells](cells.md#troubleshoot-placement). |
-| `CredentialMissing` | False | The Secret named by `credentialRef` is absent, or lacks the `varroa.dev/runner-credential: "true"` label. | Create or label the Secret. |
+| `CredentialMissing` | False | The Secret named by `credentialRef` is absent, or lacks the `varroa.dev/runner-credential: "true"` label. The operator can also have no permission to list the Secrets of the namespace. | Create or label the Secret, or repair the permission that the message names. |
 | `CredentialMalformed` | False | The Secret is missing `username` or `privateKey`, or a value contains `${`. | Fix the Secret's data. |
 | `Offline` | False | The last liveness probe found the node offline, or none has succeeded yet. | Check the machine and its network path to the cell. |

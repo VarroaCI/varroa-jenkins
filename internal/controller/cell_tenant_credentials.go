@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/bundle"
 	"github.com/varroaci/varroa-jenkins/internal/controller/rehydrate"
+	"github.com/varroaci/varroa-jenkins/internal/controller/secretread"
 	"github.com/varroaci/varroa-jenkins/internal/jenkins/items"
 )
 
@@ -49,6 +51,22 @@ const (
 	// one cell, measured as they travel in the request.
 	cellCredentialBudgetBytes = desiredStateMaxBytes - rehydrate.BundleBudgetBytes - cellDesiredStateReserveBytes
 )
+
+// errCredentialRead marks a failed read of a credential Secret that a cell
+// needs. It does not mean that the Secret is absent: a caller stops its
+// decision for this tick and keeps the present state of the cell. The text
+// holds the class of the cause only, because the condition of a cell must not
+// name a Secret of a tenant.
+var errCredentialRead = errors.New("credential Secret read failed")
+
+// credentialReadError returns the error for a failed read of a credential
+// Secret, or nil when err is nil or an answer about the Secret.
+func credentialReadError(err error) error {
+	if err == nil || secretread.IsAnswer(err) {
+		return nil
+	}
+	return fmt.Errorf("%w: %s", errCredentialRead, secretread.Cause(err))
+}
 
 // cellCredentialBudget tracks the wire bytes of the projected tenant
 // credentials of one cell. A credential that does not fit is skipped, and
@@ -136,15 +154,20 @@ func (b *cellCredentialBudget) refund(n int) {
 // GLOBAL (design D8). folder must be the tenant's re-rooted folder item. A
 // malformed, unknown-kind, or duplicate-id Secret is skipped, and reported
 // through the returned CredentialSkipped warnings, sorted by Secret name for
-// a deterministic order.
-func (r *Reconciler) projectTenantCredentials(ctx context.Context, tenant, agentNamespace string, folder *items.Item) []v1alpha1.TenantWarning {
+// a deterministic order. A namespace that the operator may not read gives one
+// such warning. A failed read wraps errCredentialRead, because a build cannot
+// find a credential that the desired state leaves out.
+func (r *Reconciler) projectTenantCredentials(ctx context.Context, tenant, agentNamespace string, folder *items.Item) ([]v1alpha1.TenantWarning, error) {
 	records, err := r.client.ListSecrets(ctx, agentNamespace, tenantCredentialLabelSelector)
+	if fault := credentialReadError(err); fault != nil {
+		return nil, fmt.Errorf("tenant %q: %w", tenant, fault)
+	}
 	if err != nil {
-		if r.Logger != nil {
-			r.Logger.Warn("cell content: list tenant credential secrets failed",
-				"tenant", tenant, "namespace", agentNamespace, "error", err)
-		}
-		return nil
+		return []v1alpha1.TenantWarning{{
+			Tenant:  tenant,
+			Reason:  v1alpha1.TenantReasonCredentialSkipped,
+			Message: fmt.Sprintf("the operator cannot list the credential Secrets of namespace %q: %s", agentNamespace, secretread.Cause(err)),
+		}}, nil
 	}
 	names := make([]string, 0, len(records))
 	byName := make(map[string]map[string][]byte, len(records))
@@ -162,7 +185,10 @@ func (r *Reconciler) projectTenantCredentials(ctx context.Context, tenant, agent
 	var warnings []v1alpha1.TenantWarning
 	seenIDs := make(map[string]bool, len(names))
 	for _, name := range names {
-		cred, warning := r.buildTenantCredential(ctx, tenant, agentNamespace, name, byName[name], seenIDs)
+		cred, warning, err := r.buildTenantCredential(ctx, tenant, agentNamespace, name, byName[name], seenIDs)
+		if err != nil {
+			return nil, err
+		}
 		if warning != nil {
 			warnings = append(warnings, *warning)
 			continue
@@ -172,19 +198,20 @@ func (r *Reconciler) projectTenantCredentials(ctx context.Context, tenant, agent
 		}
 	}
 	if len(creds) == 0 {
-		return warnings
+		return warnings, nil
 	}
 
 	prop := folderCredentialsPropertyOf(folder)
 	prop.FolderCredentials = append(prop.FolderCredentials, items.FolderCredentialEntry{Credentials: creds})
-	return warnings
+	return warnings, nil
 }
 
 // buildTenantCredential validates one labelled Secret and returns either the
 // FolderCredential it projects, or the CredentialSkipped warning explaining
 // why it was skipped. seenIDs is mutated on acceptance, so a later duplicate
-// id in the same call is skipped.
-func (r *Reconciler) buildTenantCredential(ctx context.Context, tenant, agentNamespace, name string, data map[string][]byte, seenIDs map[string]bool) (*items.FolderCredential, *v1alpha1.TenantWarning) {
+// id in the same call is skipped. A failed read of the annotations wraps
+// errCredentialRead.
+func (r *Reconciler) buildTenantCredential(ctx context.Context, tenant, agentNamespace, name string, data map[string][]byte, seenIDs map[string]bool) (*items.FolderCredential, *v1alpha1.TenantWarning, error) {
 	skip := func(reason string) *v1alpha1.TenantWarning {
 		return &v1alpha1.TenantWarning{
 			Tenant:  tenant,
@@ -194,13 +221,16 @@ func (r *Reconciler) buildTenantCredential(ctx context.Context, tenant, agentNam
 	}
 
 	ann, err := r.client.GetSecretAnnotations(ctx, name, agentNamespace)
+	if fault := credentialReadError(err); fault != nil {
+		return nil, nil, fmt.Errorf("tenant %q: %w", tenant, fault)
+	}
 	if err != nil {
-		return nil, skip(fmt.Sprintf("failed to read annotations: %v", err))
+		return nil, skip("failed to read annotations: " + secretread.Cause(err)), nil
 	}
 	id := ann[annotationCredentialID]
 	kind := ann[annotationCredentialKind]
 	if id == "" || kind == "" {
-		return nil, skip("missing the credential-id or credential-kind annotation")
+		return nil, skip("missing the credential-id or credential-kind annotation"), nil
 	}
 
 	var cred items.FolderCredential
@@ -208,7 +238,7 @@ func (r *Reconciler) buildTenantCredential(ctx context.Context, tenant, agentNam
 	case credentialKindUsernamePassword:
 		username, password := data["username"], data["password"]
 		if len(username) == 0 || len(password) == 0 {
-			return nil, skip("usernamePassword secret missing the username or password data key")
+			return nil, skip("usernamePassword secret missing the username or password data key"), nil
 		}
 		cred.UsernamePassword = &items.UsernamePasswordCredential{
 			ID:          id,
@@ -220,7 +250,7 @@ func (r *Reconciler) buildTenantCredential(ctx context.Context, tenant, agentNam
 	case credentialKindSecretText:
 		secret := data["secret"]
 		if len(secret) == 0 {
-			return nil, skip("secretText secret missing the secret data key")
+			return nil, skip("secretText secret missing the secret data key"), nil
 		}
 		cred.SecretText = &items.SecretTextCredential{
 			ID:          id,
@@ -231,10 +261,10 @@ func (r *Reconciler) buildTenantCredential(ctx context.Context, tenant, agentNam
 	case credentialKindSSHPrivateKey:
 		privateKey, username := data["privateKey"], data["username"]
 		if len(privateKey) == 0 {
-			return nil, skip("sshPrivateKey secret missing the privateKey data key")
+			return nil, skip("sshPrivateKey secret missing the privateKey data key"), nil
 		}
 		if len(username) == 0 {
-			return nil, skip("sshPrivateKey secret missing the username data key")
+			return nil, skip("sshPrivateKey secret missing the username data key"), nil
 		}
 		// An empty or missing passphrase means a key with no passphrase.
 		cred.BasicSSHUserPrivateKey = &items.BasicSSHUserPrivateKeyCredential{
@@ -250,17 +280,17 @@ func (r *Reconciler) buildTenantCredential(ctx context.Context, tenant, agentNam
 	case credentialKindSecretFile:
 		content := data["file"]
 		if len(content) == 0 {
-			return nil, skip("secretFile secret missing the file data key")
+			return nil, skip("secretFile secret missing the file data key"), nil
 		}
 		if len(content) > maxBinaryCredentialBytes {
-			return nil, skip(fmt.Sprintf("secretFile secret file data key exceeds %d bytes", maxBinaryCredentialBytes))
+			return nil, skip(fmt.Sprintf("secretFile secret file data key exceeds %d bytes", maxBinaryCredentialBytes)), nil
 		}
 		fileName := ann[annotationCredentialFilename]
 		if fileName == "" {
 			fileName = name
 		}
 		if !validCredentialFilename(fileName) {
-			return nil, skip(fmt.Sprintf("secretFile secret has an invalid credential-filename %q", fileName))
+			return nil, skip(fmt.Sprintf("secretFile secret has an invalid credential-filename %q", fileName)), nil
 		}
 		cred.File = &items.FileCredential{
 			ID:          id,
@@ -272,14 +302,14 @@ func (r *Reconciler) buildTenantCredential(ctx context.Context, tenant, agentNam
 	case credentialKindCertificate:
 		keystore := data["keystore"]
 		if len(keystore) == 0 {
-			return nil, skip("certificate secret missing the keystore data key")
+			return nil, skip("certificate secret missing the keystore data key"), nil
 		}
 		if len(keystore) > maxBinaryCredentialBytes {
-			return nil, skip(fmt.Sprintf("certificate secret keystore data key exceeds %d bytes", maxBinaryCredentialBytes))
+			return nil, skip(fmt.Sprintf("certificate secret keystore data key exceeds %d bytes", maxBinaryCredentialBytes)), nil
 		}
 		// A PKCS12 keystore is a DER SEQUENCE, so its first byte is 0x30.
 		if keystore[0] != 0x30 {
-			return nil, skip("certificate secret keystore data key is not a binary PKCS#12 keystore")
+			return nil, skip("certificate secret keystore data key is not a binary PKCS#12 keystore"), nil
 		}
 		// An empty or missing password means a keystore with no password.
 		cred.Certificate = &items.CertificateCredential{
@@ -296,16 +326,16 @@ func (r *Reconciler) buildTenantCredential(ctx context.Context, tenant, agentNam
 	case credentialKindGitHubApp:
 		appID, privateKey := strings.TrimSpace(string(data["appID"])), data["privateKey"]
 		if appID == "" || !isDecimal(appID) {
-			return nil, skip("githubApp secret missing a numeric appID data key")
+			return nil, skip("githubApp secret missing a numeric appID data key"), nil
 		}
 		if len(privateKey) == 0 {
-			return nil, skip("githubApp secret missing the privateKey data key")
+			return nil, skip("githubApp secret missing the privateKey data key"), nil
 		}
 		if len(privateKey) > maxBinaryCredentialBytes {
-			return nil, skip(fmt.Sprintf("githubApp secret privateKey data key exceeds %d bytes", maxBinaryCredentialBytes))
+			return nil, skip(fmt.Sprintf("githubApp secret privateKey data key exceeds %d bytes", maxBinaryCredentialBytes)), nil
 		}
 		if !strings.HasPrefix(strings.TrimSpace(string(privateKey)), "-----BEGIN PRIVATE KEY-----") {
-			return nil, skip("githubApp secret privateKey is not a PKCS#8 PEM key")
+			return nil, skip("githubApp secret privateKey is not a PKCS#8 PEM key"), nil
 		}
 		cred.GitHubApp = &items.GitHubAppCredential{
 			ID:          id,
@@ -317,14 +347,14 @@ func (r *Reconciler) buildTenantCredential(ctx context.Context, tenant, agentNam
 			APIURI:      strings.TrimSpace(string(data["apiUri"])),
 		}
 	default:
-		return nil, skip(fmt.Sprintf("unknown credential-kind %q", kind))
+		return nil, skip(fmt.Sprintf("unknown credential-kind %q", kind)), nil
 	}
 
 	if seenIDs[id] {
-		return nil, skip(fmt.Sprintf("duplicate credential id %q", id))
+		return nil, skip(fmt.Sprintf("duplicate credential id %q", id)), nil
 	}
 	seenIDs[id] = true
-	return &cred, nil
+	return &cred, nil, nil
 }
 
 // isDecimal reports whether s is a non-empty run of ASCII digits.
