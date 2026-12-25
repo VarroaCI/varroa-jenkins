@@ -14,7 +14,7 @@ func TestCellRollCauseShapeAdmitsTheOperatorReasons(t *testing.T) {
 	for _, reason := range []string{
 		v1alpha1.ReasonMiteUnreachable, v1alpha1.ReasonNotProvisioned, v1alpha1.ReasonJenkinsBootFailed,
 		v1alpha1.ReasonRestartRequested, v1alpha1.ReasonRestartApproved, v1alpha1.ReasonForceRestartApproved,
-		v1alpha1.ReasonRestartRetried, v1alpha1.ReasonBroodRestart,
+		v1alpha1.ReasonBroodRestart,
 	} {
 		if !cellRollCauseShape.MatchString(reason) {
 			t.Errorf("the shape refuses the operator reason %q", reason)

@@ -2787,7 +2787,7 @@ function PolicyEditForm({
       </div>
       <div className={styles.statLine}>
         <span className={styles.sk} />
-        <span className={styles.muted}>seconds to drain builds before restart (0 = immediate)</span>
+        <span className={styles.muted}>seconds to drain builds before restart (0 = default, 900)</span>
       </div>
       <div style={{ marginTop: 8 }}>
         <PreflightCheckList checks={refusal.checks} />

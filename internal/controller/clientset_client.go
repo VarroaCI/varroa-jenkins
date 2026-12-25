@@ -3780,7 +3780,6 @@ func controllerStatusPatch(status *v1alpha1.ControllerStatus) map[string]interfa
 		pendingItemDeletions = []v1alpha1.PendingDeletion{}
 	}
 	statusPatch["pendingItemDeletions"] = pendingItemDeletions
-	statusPatch["restartDrain"] = status.RestartDrain
 	// lastImperativeResult is always sent: a merge patch keeps an omitted key,
 	// so a nil result must go out as null to clear a stale one.
 	statusPatch["lastImperativeResult"] = status.LastImperativeResult

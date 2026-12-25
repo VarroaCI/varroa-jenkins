@@ -316,8 +316,8 @@ type ReconciliationPolicy struct {
 	// +optional
 	MaxDeferSeconds int `json:"maxDeferSeconds,omitempty"`
 
-	// DrainTimeoutSeconds bounds the quietDown build-drain before a restart-class change.
-	// 0 ⇒ disabled (restart immediately, today's behavior). Default seeded to 900.
+	// DrainTimeoutSeconds bounds the build drain of a pod that terminates.
+	// 0 ⇒ default (900).
 	// +optional
 	DrainTimeoutSeconds int `json:"drainTimeoutSeconds,omitempty"`
 
@@ -528,13 +528,8 @@ type ControllerStatus struct {
 	// +optional
 	PendingItemDeletions []PendingDeletion `json:"pendingItemDeletions,omitempty"`
 
-	// RestartDrain tracks drain-and-restart backoff when a SAFE_RESTART
-	// drain times out. Cleared on success or force-restart.
-	// +optional
-	RestartDrain *RestartDrainStatus `json:"restartDrain,omitempty"`
-
-	// LastImperativeResult records the most recent imperative command result
-	// (e.g. SAFE_RESTART) for brood operation completion predicates.
+	// LastImperativeResult records the most recent imperative command result,
+	// for example the result of a DELETE_ITEM.
 	// Last-one-wins; sufficient because commands to one controller serialize
 	// through the mite.
 	// +optional
@@ -575,7 +570,7 @@ type ControllerStatus struct {
 	AppliedBundleHash string `json:"appliedBundleHash,omitempty"`
 
 	// Rollout, when non-nil, reports this controller's wave-rollout gate state (pointer-struct
-	// convention, cf. RestartDrain *RestartDrainStatus). nil => not blocked.
+	// convention, cf. PendingRestart *PendingRestart). nil => not blocked.
 	// +optional
 	Rollout *RolloutStatus `json:"rollout,omitempty"`
 
@@ -965,22 +960,8 @@ type DeletionApproval struct {
 	FailedAt *metav1.Time `json:"failedAt,omitempty"`
 }
 
-// RestartDrainStatus tracks the backoff state for a drain-timeout restart deferral.
-type RestartDrainStatus struct {
-	// DesiredStateHash is the hash that triggered the restart attempt.
-	DesiredStateHash string `json:"desiredStateHash,omitempty"`
-	// CommandID is the outstanding SAFE_RESTART command_id for correlation.
-	CommandID string `json:"commandId,omitempty"`
-	// AttemptCount is the number of drain attempts made so far.
-	AttemptCount int `json:"attemptCount,omitempty"`
-	// NextRetryAt is the time after which the operator may re-issue the restart.
-	NextRetryAt *metav1.Time `json:"nextRetryAt,omitempty"`
-	// LastReason describes why the last attempt did not succeed.
-	LastReason string `json:"lastReason,omitempty"`
-}
-
-// ImperativeResult records the outcome of an imperative command (e.g. SAFE_RESTART).
-// Shape-aligned with RestartDrainStatus.CommandID for correlation.
+// ImperativeResult records the outcome of an imperative command, for example
+// a DELETE_ITEM.
 type ImperativeResult struct {
 	// CommandID is the imperative command identifier for correlation.
 	CommandID string `json:"commandId,omitempty"`
@@ -1151,9 +1132,6 @@ const (
 	// ReasonForceRestartApproved names the force-restart action of a restart
 	// approval.
 	ReasonForceRestartApproved = "ForceRestartApproved"
-	// ReasonRestartRetried names the second delete of a restart whose drain
-	// passed its retry time.
-	ReasonRestartRetried = "RestartRetried"
 	// ReasonBroodRestart names the restart verb of a brood operation.
 	ReasonBroodRestart = "BroodRestart"
 )
@@ -1268,8 +1246,6 @@ const (
 	ConditionDeletionPending ControllerConditionType = "DeletionPending"
 	// ConditionApplyDeferred indicates a config apply is deferred because builds are running.
 	ConditionApplyDeferred ControllerConditionType = "ApplyDeferred"
-	// ConditionRestartDeferred indicates a restart drain timed out and is pending retry.
-	ConditionRestartDeferred ControllerConditionType = "RestartDeferred"
 	// ConditionLiveDrift indicates the live JCasC config diverged from what Varroa applied.
 	ConditionLiveDrift ControllerConditionType = "LiveDrift"
 	// ConditionRolloutBlocked indicates the controller is held by the wave rollout gate and

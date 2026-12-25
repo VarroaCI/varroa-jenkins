@@ -144,32 +144,6 @@ func TestApproveRestartPublishesTheRestartCause(t *testing.T) {
 	}
 }
 
-// TestBackoffRestartPublishesTheRestartCause asserts that the second delete
-// of a restart whose drain passed its retry time names the pod and the cause
-// RestartRetried.
-func TestBackoffRestartPublishesTheRestartCause(t *testing.T) {
-	client := newTestClientWithBundle()
-	rec := newTestReconciler(client)
-	collect := captureActivity(t, rec, "ns", "mine")
-	client.controllerPod = startedCellPod("pod-uid-1")
-	cr := testController("mine", "ns", v1alpha1.ControllerPhaseConnected)
-
-	if err := rec.issueSafeRestart(context.Background(), cr, 60); err != nil {
-		t.Fatalf("issueSafeRestart: %v", err)
-	}
-
-	if len(client.podUIDDeletes) != 1 || client.podUIDDeletes[0].uid != "pod-uid-1" {
-		t.Fatalf("UID deletes = %+v, want one UID delete of pod-uid-1", client.podUIDDeletes)
-	}
-	if cr.Status.RestartDrain == nil || cr.Status.RestartDrain.CommandID == "" {
-		t.Fatalf("restart drain = %+v, want a command ID", cr.Status.RestartDrain)
-	}
-	replaced := eventsOfType(collect(time.Second), "pod.replaced")
-	if len(replaced) != 1 || replaced[0].Reason != v1alpha1.ReasonRestartRetried || replaced[0].Instance != "pod-uid-1" {
-		t.Fatalf("pod.replaced events = %+v, want one with RestartRetried and instance pod-uid-1", replaced)
-	}
-}
-
 // TestHandleDeletePodPublishesTheRestartCause asserts the restart of the
 // controller restart route: the operator deletes the pod that its read found
 // and publishes one pod.replaced event with RestartRequested and that pod's

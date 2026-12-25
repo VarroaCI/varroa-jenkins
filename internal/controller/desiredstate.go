@@ -495,7 +495,6 @@ func deriveMiteHealth(obs miteObservation, prevDrift *v1alpha1.LiveDriftStatus, 
 		res.MiteStatus.LastHealthCheck = &metav1.Time{Time: obs.LastHeartbeat}
 
 		// ApplyDeferred condition: surface idle-defer state from the snapshot.
-		// Independent from RestartDeferred (set/cleared in the result drain).
 		if snapshot.ApplyDeferred {
 			res.Conditions = append(res.Conditions, v1alpha1.ControllerCondition{
 				Type:    v1alpha1.ConditionApplyDeferred,

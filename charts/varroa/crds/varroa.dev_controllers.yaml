@@ -3867,8 +3867,8 @@ spec:
                 properties:
                   drainTimeoutSeconds:
                     description: |-
-                      DrainTimeoutSeconds bounds the quietDown build-drain before a restart-class change.
-                      0 ⇒ disabled (restart immediately, today's behavior). Default seeded to 900.
+                      DrainTimeoutSeconds bounds the build drain of a pod that terminates.
+                      0 ⇒ default (900).
                     type: integer
                   interval:
                     description: |-
@@ -4512,8 +4512,8 @@ spec:
                 type: string
               lastImperativeResult:
                 description: |-
-                  LastImperativeResult records the most recent imperative command result
-                  (e.g. SAFE_RESTART) for brood operation completion predicates.
+                  LastImperativeResult records the most recent imperative command result,
+                  for example the result of a DELETE_ITEM.
                   Last-one-wins; sufficient because commands to one controller serialize
                   through the mite.
                 properties:
@@ -4900,37 +4900,10 @@ spec:
               rbacHash:
                 description: RBACHash is the hash of the RBAC configuration.
                 type: string
-              restartDrain:
-                description: |-
-                  RestartDrain tracks drain-and-restart backoff when a SAFE_RESTART
-                  drain times out. Cleared on success or force-restart.
-                properties:
-                  attemptCount:
-                    description: AttemptCount is the number of drain attempts made
-                      so far.
-                    type: integer
-                  commandId:
-                    description: CommandID is the outstanding SAFE_RESTART command_id
-                      for correlation.
-                    type: string
-                  desiredStateHash:
-                    description: DesiredStateHash is the hash that triggered the restart
-                      attempt.
-                    type: string
-                  lastReason:
-                    description: LastReason describes why the last attempt did not
-                      succeed.
-                    type: string
-                  nextRetryAt:
-                    description: NextRetryAt is the time after which the operator
-                      may re-issue the restart.
-                    format: date-time
-                    type: string
-                type: object
               rollout:
                 description: |-
                   Rollout, when non-nil, reports this controller's wave-rollout gate state (pointer-struct
-                  convention, cf. RestartDrain *RestartDrainStatus). nil => not blocked.
+                  convention, cf. PendingRestart *PendingRestart). nil => not blocked.
                 properties:
                   blocked:
                     description: Blocked is true while the wave gate holds this controller

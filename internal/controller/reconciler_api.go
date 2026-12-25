@@ -21,7 +21,7 @@ type ReconcilerAPI interface {
 	Reprovision(ctx context.Context, cluster, namespace, name string) error
 
 	// ApproveRestart applies a pending configuration change. action must be
-	// "reload" (JCasC reload) or "restart" (Jenkins safe restart). A
+	// "reload" (JCasC reload) or "restart" (a push and a pod delete). A
 	// non-empty expectedContentHash is the content hash of the pending change
 	// that the caller reviewed. A refusal for changed content is a
 	// *PendingRestartChangedError.

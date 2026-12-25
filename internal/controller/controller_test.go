@@ -4295,29 +4295,6 @@ func mkDSR(cfgOk, rbacOk, pluginsOk, itemsOk bool, cfgErr, rbacErr, pluginsErr, 
 	}
 }
 
-// TestIssueSafeRestartDeletesPod verifies the operator restart helper performs a
-// Kubernetes pod delete rather than sending a SAFE_RESTART imperative the mite
-// cannot service (its role lacks Jenkins.ADMINISTER).
-func TestIssueSafeRestartDeletesPod(t *testing.T) {
-	client := newTestClientWithBundle()
-	rec := newTestReconcilerWithTokenSigner(client)
-	rec.miteTransport = &captureTransport{}
-
-	client.controllerPod = &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "test-0", Namespace: "ns", UID: "pod-uid-1"}}
-
-	cr := &v1alpha1.Controller{
-		ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "ns", UID: testUID},
-		Status:     v1alpha1.ControllerStatus{Phase: v1alpha1.ControllerPhaseConnected},
-	}
-	if err := rec.issueSafeRestart(context.Background(), cr, 30); err != nil {
-		t.Fatalf("issueSafeRestart: %v", err)
-	}
-	if len(client.podUIDDeletes) != 1 || client.podUIDDeletes[0].uid != "pod-uid-1" || client.deleteControllerPodCalls != 0 {
-		t.Errorf("UID deletes = %+v, deletes by name = %d, want exactly one UID delete of pod-uid-1 from issueSafeRestart",
-			client.podUIDDeletes, client.deleteControllerPodCalls)
-	}
-}
-
 func TestRecordApplyResult(t *testing.T) {
 	client := newTestClientWithBundle()
 	rec := newTestReconcilerWithTokenSigner(client)
@@ -6791,8 +6768,7 @@ func mkImperativeResult(cmdID string, success bool, errMsg string) *mitev1.Comma
 
 // TestLastImperativeResultRecordsImperativeAcks verifies that every
 // DesiredState-less CommandResult (imperative ack) is recorded last-one-wins
-// on Controller.status.lastImperativeResult, and that existing RestartDrain
-// correlation still works.
+// on Controller.status.lastImperativeResult.
 func TestLastImperativeResultRecordsImperativeAcks(t *testing.T) {
 	client := newTestClientWithBundle()
 	rec := newTestReconcilerWithTokenSigner(client)
@@ -6806,21 +6782,12 @@ func TestLastImperativeResultRecordsImperativeAcks(t *testing.T) {
 		Status: v1alpha1.ControllerStatus{
 			Phase:      v1alpha1.ControllerPhaseConnected,
 			Conditions: []v1alpha1.ControllerCondition{{Type: v1alpha1.ConditionReady, Status: metav1.ConditionTrue, Reason: "MiteConnected"}},
-			// Pre-seed a RestartDrain to test correlation still works.
-			RestartDrain: &v1alpha1.RestartDrainStatus{
-				CommandID:        "restart-cmd-1",
-				AttemptCount:     2,
-				NextRetryAt:      &metav1.Time{Time: time.Now().Add(30 * time.Second)},
-				LastReason:       "build-running",
-				DesiredStateHash: "hash-abc",
-			},
 		},
 	}
 
 	t.Run("imperative-ack-sets-last-result", func(t *testing.T) {
-		// Feed a single imperative ack matching the outstanding RestartDrain.
 		muteTransport.drainResults = []*mitev1.CommandResult{
-			mkImperativeResult("restart-cmd-1", true, ""),
+			mkImperativeResult("cmd-1", true, ""),
 		}
 		_ = rec.reconcileController(context.Background(), cr)
 
@@ -6828,8 +6795,8 @@ func TestLastImperativeResultRecordsImperativeAcks(t *testing.T) {
 		if cr.Status.LastImperativeResult == nil {
 			t.Fatal("expected LastImperativeResult to be set")
 		}
-		if cr.Status.LastImperativeResult.CommandID != "restart-cmd-1" {
-			t.Errorf("CommandID = %q, want %q", cr.Status.LastImperativeResult.CommandID, "restart-cmd-1")
+		if cr.Status.LastImperativeResult.CommandID != "cmd-1" {
+			t.Errorf("CommandID = %q, want %q", cr.Status.LastImperativeResult.CommandID, "cmd-1")
 		}
 		if !cr.Status.LastImperativeResult.Success {
 			t.Error("expected Success=true")
@@ -6840,30 +6807,14 @@ func TestLastImperativeResultRecordsImperativeAcks(t *testing.T) {
 		if cr.Status.LastImperativeResult.FinishedAt.IsZero() {
 			t.Error("expected FinishedAt to be set")
 		}
-
-		// Assert existing RestartDrain correlation still works (cleared on success).
-		if cr.Status.RestartDrain != nil {
-			t.Error("expected RestartDrain to be nil (cleared on success)")
-		}
-		// Verify the RestartDeferred condition was cleared.
-		cond := findCondition(cr.Status.Conditions, v1alpha1.ConditionRestartDeferred)
-		if cond == nil || cond.Status != metav1.ConditionFalse {
-			t.Errorf("expected RestartDeferred=False, got %+v", cond)
-		}
 	})
 
 	t.Run("imperative-ack-last-one-wins", func(t *testing.T) {
-		// Restore RestartDrain for this sub-test.
-		cr.Status.RestartDrain = &v1alpha1.RestartDrainStatus{
-			CommandID:        "restart-cmd-2",
-			AttemptCount:     0,
-			DesiredStateHash: "hash-xyz",
-		}
 		cr.Status.Conditions = []v1alpha1.ControllerCondition{{Type: v1alpha1.ConditionReady, Status: metav1.ConditionTrue, Reason: "MiteConnected"}}
 
 		// Two imperative acks in one tick: last one wins.
 		muteTransport.drainResults = []*mitev1.CommandResult{
-			mkImperativeResult("restart-cmd-2", false, "build-still-running"),
+			mkImperativeResult("cmd-2", false, "build-still-running"),
 			mkImperativeResult("other-cmd", true, ""),
 		}
 		_ = rec.reconcileController(context.Background(), cr)
@@ -6878,23 +6829,9 @@ func TestLastImperativeResultRecordsImperativeAcks(t *testing.T) {
 		if !cr.Status.LastImperativeResult.Success {
 			t.Error("expected Success=true (last result succeeded)")
 		}
-
-		// The first result (restart-cmd-2, failed) should still have been
-		// correlated to RestartDrain (same CommandID), so RestartDrain should
-		// reflect the deferral, not nil.
-		if cr.Status.RestartDrain == nil {
-			t.Fatal("expected RestartDrain to still be set (first result matched and deferred)")
-		}
-		if cr.Status.RestartDrain.AttemptCount != 1 {
-			t.Errorf("expected AttemptCount=1, got %d", cr.Status.RestartDrain.AttemptCount)
-		}
-		if cr.Status.RestartDrain.LastReason != "build-still-running" {
-			t.Errorf("expected LastReason='build-still-running', got %q", cr.Status.RestartDrain.LastReason)
-		}
 	})
 
 	t.Run("imperative-ack-error-propagation", func(t *testing.T) {
-		cr.Status.RestartDrain = nil
 		cr.Status.Conditions = []v1alpha1.ControllerCondition{{Type: v1alpha1.ConditionReady, Status: metav1.ConditionTrue, Reason: "MiteConnected"}}
 
 		muteTransport.drainResults = []*mitev1.CommandResult{

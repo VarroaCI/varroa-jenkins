@@ -85,8 +85,9 @@ const (
 	// defaultReconcileInterval is used when no policy or ProvisioningDefaults are configured.
 	defaultReconcileInterval = 30 * time.Second
 
-	// restartHeadroomSec is the budget added to DrainTimeoutSeconds for
-	// SafeRestart+WaitForJenkins so drain never starves the restart wait.
+	// restartHeadroomSec is the budget that the termination grace of the pod
+	// adds to DrainTimeoutSeconds, so the kubelet does not kill the pod
+	// during the drain.
 	restartHeadroomSec int64 = 600
 )
 
@@ -1960,22 +1961,6 @@ func (r *Reconciler) effectiveInterval(cr *v1alpha1.Controller) time.Duration {
 	return defaultReconcileInterval
 }
 
-// backoff returns the retry delay for a drain-timeout restart deferral.
-// schedule: min(60s * 2^(attempt-1), 1800s) → 60s, 2m, 4m, 8m, 16m, 30m cap.
-func backoff(attempt int) time.Duration {
-	if attempt < 1 {
-		attempt = 1
-	}
-	d := time.Duration(60) * time.Second
-	for i := 1; i < attempt; i++ {
-		d *= 2
-		if d > 30*time.Minute {
-			return 30 * time.Minute
-		}
-	}
-	return d
-}
-
 // wakeController enqueues a reconcile for the controller at key "namespace/name".
 // If this replica owns the controller (or sharding is not wired), it enqueues
 // locally with no API write. Otherwise it stamps the wake-requested annotation
@@ -2187,9 +2172,12 @@ func pendingChanges(p *v1alpha1.PendingRestart) []string {
 }
 
 // ApproveRestart applies a pending configuration change. action must be
-// "reload" (JCasC reload), "restart" (drain-aware safe restart),
-// "force-restart" (immediate restart), "approve" (release manual-drift push with idle gating),
-// or "force" (release manual-drift push immediately). A non-empty
+// "reload" (JCasC reload), "restart" (push, then a pod delete),
+// "force-restart" (a pod delete with no push and no pending change),
+// "approve" (release manual-drift push with idle gating),
+// or "force" (release manual-drift push immediately). A restart is one pod
+// delete: no later pass repeats it, and the mite drains the builds when the
+// pod terminates. A non-empty
 // expectedContentHash is the content hash of the pending change that the
 // caller reviewed; the approval refuses when the pending change differs.
 func (r *Reconciler) ApproveRestart(ctx context.Context, cluster, namespace, name, action, expectedContentHash string) error {
@@ -2219,25 +2207,13 @@ func (r *Reconciler) ApproveRestart(ctx context.Context, cluster, namespace, nam
 	}
 
 	pol := r.effectivePolicy(cr)
-	drainSec := int64(pol.DrainTimeoutSeconds)
 
-	// force-restart: immediate restart, no drain, clear any backoff state.
 	if action == "force-restart" {
-		cmdID := fmt.Sprintf("%d", time.Now().UnixNano())
 		if err := r.restartPod(ctx, cr, v1alpha1.ReasonForceRestartApproved,
 			"deleted the pod for an approved force restart"); err != nil {
 			return fmt.Errorf("force-restart via pod delete: %w", err)
 		}
-		logger.Info("force-restart issued", "commandId", cmdID)
-		if _, err := crdstore.MutateStatus(ctx, r.store, name, namespace, func(fresh *v1alpha1.Controller) (bool, error) {
-			fresh.Status.RestartDrain = nil
-			fresh.Status.Conditions = setCondition(fresh.Status.Conditions, v1alpha1.ControllerCondition{
-				Type: v1alpha1.ConditionRestartDeferred, Status: metav1.ConditionFalse, Reason: "ForceRestarted",
-			})
-			return true, nil
-		}); err != nil {
-			logger.Warn("failed to patch status after force-restart", "error", err)
-		}
+		logger.Info("force-restart issued")
 		r.emitOperatorEvent("restart.approved", cr, "force restart approved by user", "")
 		r.wakeController(key)
 		return nil
@@ -2335,15 +2311,12 @@ func (r *Reconciler) ApproveRestart(ctx context.Context, cluster, namespace, nam
 		return fmt.Errorf("send desired state: %w", sendErr)
 	}
 
-	var restartCmdID string
-	var restartAt time.Time
 	if action == "restart" {
-		var err error
-		if restartCmdID, restartAt, err = r.deletePodForSafeRestart(ctx, cr, v1alpha1.ReasonRestartApproved,
+		if err := r.restartPod(ctx, cr, v1alpha1.ReasonRestartApproved,
 			"deleted the pod for an approved restart"); err != nil {
-			return fmt.Errorf("issue safe-restart: %w", err)
+			return fmt.Errorf("restart via pod delete: %w", err)
 		}
-		logger.Info("restart requested, desired state pushed with idle gating + safe-restart")
+		logger.Info("restart requested, desired state pushed with idle gating + pod delete")
 	} else {
 		logger.Info("manual config action completed", "action", action)
 	}
@@ -2364,9 +2337,6 @@ func (r *Reconciler) ApproveRestart(ctx context.Context, cluster, namespace, nam
 		// does not raise the failure that this approval answers again.
 		fresh.Status.LastDesiredPushAt = &pushedAt
 		recordCellDrainingTenants(&fresh.Status, isCellController(cr), draining)
-		if action == "restart" {
-			setRestartDrain(&fresh.Status, restartCmdID, restartAt, drainSec)
-		}
 		return true, nil
 	}); err != nil {
 		logger.Warn("failed to clear pending restart", "action", action, "error", err)
@@ -2452,47 +2422,6 @@ func (r *Reconciler) checkPendingContent(ctx context.Context, cr *v1alpha1.Contr
 		return &PendingRestartChangedError{Changes: pendingChanges(cr.Status.PendingRestart)}
 	}
 	return nil
-}
-
-// issueSafeRestart deletes the controller pod again for a restart whose drain
-// passed its retry time, and sets RestartDrain for backoff tracking. This is
-// the single owner of CommandID+cooldown bookkeeping.
-func (r *Reconciler) issueSafeRestart(ctx context.Context, cr *v1alpha1.Controller, drainTimeoutSec int64) error {
-	cmdID, now, err := r.deletePodForSafeRestart(ctx, cr, v1alpha1.ReasonRestartRetried,
-		"deleted the pod again: the restart drain passed its retry time")
-	if err != nil {
-		return err
-	}
-	setRestartDrain(&cr.Status, cmdID, now, drainTimeoutSec)
-	return nil
-}
-
-// deletePodForSafeRestart deletes the controller pod through restartPod,
-// with cause as the reason of its pod.replaced event, and returns the command
-// ID and the time of the restart.
-func (r *Reconciler) deletePodForSafeRestart(ctx context.Context, cr *v1alpha1.Controller, cause, message string) (string, time.Time, error) {
-	now := time.Now()
-	cmdID := fmt.Sprintf("%d", now.UnixNano())
-	if err := r.restartPod(ctx, cr, cause, message); err != nil {
-		return "", time.Time{}, fmt.Errorf("restart via pod delete: %w", err)
-	}
-	return cmdID, now, nil
-}
-
-// setRestartDrain records the backoff state of a safe restart. It keeps the
-// attempt count of the current drain and takes the hash from
-// status.DesiredStateHash, so the caller sets that hash first.
-func setRestartDrain(status *v1alpha1.ControllerStatus, cmdID string, now time.Time, drainTimeoutSec int64) {
-	attempt := 0
-	if status.RestartDrain != nil {
-		attempt = status.RestartDrain.AttemptCount
-	}
-	status.RestartDrain = &v1alpha1.RestartDrainStatus{
-		DesiredStateHash: status.DesiredStateHash,
-		CommandID:        cmdID,
-		AttemptCount:     attempt,
-		NextRetryAt:      &metav1.Time{Time: now.Add(time.Duration(drainTimeoutSec+restartHeadroomSec) * time.Second)},
-	}
 }
 
 // ErrNoPendingPluginRoll is the answer to a plugin-roll approval that finds
@@ -4152,17 +4081,6 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 	}
 	r.reconcileFleetPodLabel(ctx, cr)
 
-	// Backoff retry: if a restart drain timed out, re-issue at NextRetryAt.
-	if cr.Status.RestartDrain != nil && cr.Status.RestartDrain.NextRetryAt != nil && time.Now().After(cr.Status.RestartDrain.NextRetryAt.Time) {
-		pol := r.effectivePolicy(cr)
-		drainSec := int64(pol.DrainTimeoutSeconds)
-		if err := r.issueSafeRestart(ctx, cr, drainSec); err != nil {
-			logger.Error("failed to re-issue safe-restart on backoff", "error", err)
-		} else {
-			logger.Info("re-issued safe-restart on backoff schedule", "attempt", cr.Status.RestartDrain.AttemptCount+1)
-		}
-	}
-
 	// Gather the transport observation; derivation is table-tested in
 	// desiredstate_test.go.
 	info, transportConnected, readErr := r.readPresence(cr.Namespace, cr.Name)
@@ -4402,8 +4320,8 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 			}
 		default:
 			// Every CommandResult without a DesiredState payload is an imperative
-			// ack (SAFE_RESTART, DELETE_ITEM, etc.). Always record it last-one-wins
-			// on LastImperativeResult for brood operation completion predicates.
+			// ack (DELETE_ITEM, TRIGGER_BUILD, etc.). Always record it
+			// last-one-wins on LastImperativeResult.
 			recv.recordImperativeOutcome(ctx, cr, res)
 			applyDeleteItemResult(&cr.Status, res, metav1Now())
 			cr.Status.LastImperativeResult = &v1alpha1.ImperativeResult{
@@ -4411,35 +4329,6 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 				Success:    res.Success,
 				Error:      res.Error,
 				FinishedAt: metav1.Now(),
-			}
-			// Also correlate imperative results to the outstanding SAFE_RESTART
-			// by command_id. A result without a matching RestartDrain.CommandID
-			// (e.g. a DELETE_ITEM result) is ignored by this arm.
-			if cr.Status.RestartDrain != nil && res.CommandId == cr.Status.RestartDrain.CommandID {
-				now := metav1Now()
-				if res.Success {
-					cr.Status.RestartDrain = nil
-					cr.Status.Conditions = setCondition(cr.Status.Conditions, v1alpha1.ControllerCondition{
-						Type:   v1alpha1.ConditionRestartDeferred,
-						Status: metav1.ConditionFalse,
-						Reason: "RestartSucceeded",
-					})
-				} else {
-					reason := res.Error
-					if res.Deferred && res.DeferReason != "" {
-						reason = res.DeferReason
-					}
-					attempt := cr.Status.RestartDrain.AttemptCount + 1
-					cr.Status.RestartDrain.AttemptCount = attempt
-					cr.Status.RestartDrain.NextRetryAt = &metav1.Time{Time: now.Add(backoff(attempt))}
-					cr.Status.RestartDrain.LastReason = reason
-					cr.Status.Conditions = setCondition(cr.Status.Conditions, v1alpha1.ControllerCondition{
-						Type:    v1alpha1.ConditionRestartDeferred,
-						Status:  metav1.ConditionTrue,
-						Reason:  "RestartDrainDeferred",
-						Message: fmt.Sprintf("attempt %d: %s (retry at %s)", attempt, reason, cr.Status.RestartDrain.NextRetryAt.Format(time.RFC3339)),
-					})
-				}
 			}
 		}
 	}

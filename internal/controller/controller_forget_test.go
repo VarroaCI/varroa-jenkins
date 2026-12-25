@@ -567,24 +567,20 @@ func TestApproveRestart_PluginRollRefusesAChangedTarget(t *testing.T) {
 	}
 }
 
-// TestApproveRestart_RestartTakesTheAttemptCountFromTheFreshRead pins that
-// a restart approval builds the drain state on a fresh read, so an owner
-// write during the send survives.
-func TestApproveRestart_RestartTakesTheAttemptCountFromTheFreshRead(t *testing.T) {
+// TestApproveRestart_RestartKeepsAnOwnerWriteThatLandsDuringTheSend pins that
+// a restart approval writes the status on a fresh read, so an owner write
+// during the send survives.
+func TestApproveRestart_RestartKeepsAnOwnerWriteThatLandsDuringTheSend(t *testing.T) {
 	client := newTestClientWithBundle()
 	rec := newTestReconciler(client)
 	cr := testController("mine", "ns", v1alpha1.ControllerPhaseConnected)
 	cr.ResourceVersion = "1"
 	cr.Status.PendingRestart = pendingRestartFor(t, rec, cr)
-	cr.Status.RestartDrain = &v1alpha1.RestartDrainStatus{AttemptCount: 1}
 	crdstore.MustSeed(client.store, cr)
 	// The second read after the send is the compare-and-swap read: the
 	// first is the deletion check.
 	arm, fired := afterNthControllerGet(t, client.store, 2, func() {
-		ownerStatusWrite(t, client.store, map[string]any{
-			"configHash":   "owner",
-			"restartDrain": map[string]any{"attemptCount": 3},
-		})
+		ownerStatusWrite(t, client.store, map[string]any{"configHash": "owner"})
 	})
 	tr := &deletingSendTransport{captureTransport: &captureTransport{}, onSend: arm}
 	rec.miteTransport = tr
@@ -605,12 +601,8 @@ func TestApproveRestart_RestartTakesTheAttemptCountFromTheFreshRead(t *testing.T
 	if got.Status.PendingRestart != nil {
 		t.Fatalf("pending restart = %v, want none", got.Status.PendingRestart)
 	}
-	d := got.Status.RestartDrain
-	if d == nil || d.AttemptCount != 3 || d.CommandID == "" {
-		t.Fatalf("restart drain = %+v, want attempt 3 with a command ID", d)
-	}
-	if d.DesiredStateHash == "" || d.DesiredStateHash != got.Status.DesiredStateHash {
-		t.Fatalf("drain hash = %q, status hash = %q, want the same non-empty hash", d.DesiredStateHash, got.Status.DesiredStateHash)
+	if got.Status.DesiredStateHash == "" {
+		t.Fatal("desiredStateHash is empty, want the hash of the approved push")
 	}
 }
 

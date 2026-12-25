@@ -13,9 +13,8 @@ import (
 // OpenAPI, and frontend use.
 func TestDeletionApprovalJSONUsesCommandId(t *testing.T) {
 	cases := map[string]any{
-		"DeletionApproval":   DeletionApproval{CommandID: "c1", ApprovedAt: metav1.Now()},
-		"RestartDrainStatus": RestartDrainStatus{CommandID: "c1"},
-		"ImperativeResult":   ImperativeResult{CommandID: "c1"},
+		"DeletionApproval": DeletionApproval{CommandID: "c1", ApprovedAt: metav1.Now()},
+		"ImperativeResult": ImperativeResult{CommandID: "c1"},
 	}
 	for name, v := range cases {
 		raw, err := json.Marshal(v)
