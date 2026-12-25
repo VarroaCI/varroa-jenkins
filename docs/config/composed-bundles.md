@@ -92,7 +92,9 @@ body: a template takes its input from its own parameter schema and a marker's `v
 ```
 
 When the catalog item changes, the composed bundle enters `Drifted` until the
-pin is updated. Unpinned items track current catalog content.
+pin is updated. Unpinned items track current catalog content. A pin does not cover a variable default in
+`catalog.yaml`. If an input also has an error, the bundle is `Invalid` and keeps its last content.
+`warnings` names the drifted item too, except after a merge error or for content that is too large.
 
 ## Inspect and control rollout
 
@@ -101,7 +103,7 @@ pin is updated. Unpinned items track current catalog content.
 | `phase` | `Pending`, `Ready`, `Drifted`, or `Invalid` |
 | `resolvedHash` | Digest of merged unresolved content |
 | `contentRef` | ConfigMap containing that content |
-| `observedRevisions` | Resolved item hashes, Git commits, and OCI digests |
+| `observedRevisions` | Resolved item hashes, Git commits, and OCI digests. `<index>/fields` is a hash of the item type and variable defaults |
 | `missingItems`, `errors`, `warnings` | Resolution and validation findings |
 
 A `warnings` entry also names each top-level item manifest key other than `items`, which the bundle drops. See [Top-level keys](items.md#top-level-keys).
@@ -115,6 +117,12 @@ kubectl annotate composedbundle platform-baseline -n tenants-platform \
 
 Remove the annotation to resume. See [rollout waves](../operations/rollout-waves.md)
 for staged application.
+
+### When a bundle composes
+
+A bundle composes again when its spec or an input changes. A Git input with no `revision` tracks the
+default branch. An operator that finds no recorded revision for an input composes the bundle one time, for
+example after an upgrade. Equal content keeps `resolvedHash`, and no controller gets a change.
 
 ### Failed passes
 

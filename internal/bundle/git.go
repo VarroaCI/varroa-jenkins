@@ -394,8 +394,9 @@ func repoUserInfo(repoURL string) []string {
 }
 
 // RemoteSHA returns the commit SHA for a remote branch or tag with git
-// ls-remote. For an annotated tag it returns the commit that the tag points
-// to. A 40-hex revision is returned as it is, without a remote call, and it
+// ls-remote. An empty revision names HEAD.
+//
+// For an annotated tag it returns the commit that the tag points to. A 40-hex revision is returned as it is, without a remote call, and it
 // can be a tag object SHA. auth may be nil for public repositories. The git
 // process stops when ctx is done, and the returned error then wraps ctx.Err().
 func (g *GitCloner) RemoteSHA(ctx context.Context, repoURL, revision string, auth *GitAuth) (string, error) {
@@ -403,7 +404,7 @@ func (g *GitCloner) RemoteSHA(ctx context.Context, repoURL, revision string, aut
 		return "", err
 	}
 	if revision == "" {
-		return "", fmt.Errorf("revision is required for git ls-remote")
+		revision = "HEAD"
 	}
 	if IsCommitSHA(revision) {
 		return revision, nil

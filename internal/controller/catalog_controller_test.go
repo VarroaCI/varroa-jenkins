@@ -590,7 +590,7 @@ func TestReconcileComposedBundle_ItemRefStableContentSkipsRecompose(t *testing.T
 			ObservedGeneration: 1, // matches Generation
 			Phase:              v1alpha1.ComposedBundleReady,
 			ContentRef:         "item-stable-cb-content",
-			ObservedRevisions:  map[string]string{"0": "hash-v1"},
+			ObservedRevisions:  itemRevisions(item),
 		},
 	}
 	tc.configMapData["item-stable-cb-content"] = map[string]string{"jenkins.yaml": "existing"}
@@ -728,7 +728,8 @@ func TestReconcileComposedBundle_GenerationBumpForcesRecompose(t *testing.T) {
 func TestReconcileComposedBundle_NoChangeSkipsRecompose(t *testing.T) {
 	// (b) Generation == ObservedGeneration, no drift, contentRef exists → no rewrite.
 	tc := newCatalogTestClient()
-	tc.seedItem(jcascItem("jcasc-1", "jenkins:\n  systemMessage: \"v1\"\n"))
+	item := jcascItem("jcasc-1", "jenkins:\n  systemMessage: \"v1\"\n")
+	tc.seedItem(item)
 
 	cb := &v1alpha1.ComposedBundle{
 		ObjectMeta: metav1.ObjectMeta{Name: "skip-cb", Namespace: "ns", Generation: 1},
@@ -739,6 +740,7 @@ func TestReconcileComposedBundle_NoChangeSkipsRecompose(t *testing.T) {
 			ObservedGeneration: 1, // matches Generation
 			Phase:              v1alpha1.ComposedBundleReady,
 			ContentRef:         "skip-cb-content",
+			ObservedRevisions:  itemRevisions(item),
 		},
 	}
 	// Pre-populate content ConfigMap.

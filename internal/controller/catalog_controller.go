@@ -44,6 +44,11 @@ const (
 	// valid sha256 hex, so it can never collide with a real content hash.
 	ItemMissingRevision = "<missing>"
 
+	// itemFieldsKeySuffix follows the input index in the observedRevisions key
+	// of bundle.ItemFieldsRevision. The plain index keeps the content hash,
+	// which the API shows as the revision of the input.
+	itemFieldsKeySuffix = "/fields"
+
 	// ucFullPassInterval bounds how long the update-center arm may rely on its
 	// digest before deriving every item again. The digest covers the inventory
 	// and the version profiles, so it catches every upstream change; this pass
@@ -116,22 +121,22 @@ type CatalogReconciler struct {
 	webhookSecrets CatalogWebhookSecrets
 
 	// composeWaits holds the wait of each bundle whose last compose hit a
-	// fault, by "namespace/name". A restart loses it, which costs one early
-	// compose. Only the leader-elected catalog ticker touches it,
-	// single-threaded.
+	// fault or had an input with no revision to record, by "namespace/name".
+	// A restart loses it, which costs one early compose. Only the
+	// leader-elected catalog ticker touches it, single-threaded.
 	composeWaits map[string]composeWait
 }
 
-// maxComposeWait is the most passes that a bundle waits between two composes
-// after faults. It is about 4 minutes at the 15-second ticker.
+// maxComposeWait is the most passes that a bundle waits between two composes of
+// one change. It is about 4 minutes at the 15-second ticker.
 const maxComposeWait = 15
 
-// composeWait spaces the composes of one bundle after faults, because each one
-// can pull every layer again.
+// composeWait spaces the composes of one change of a bundle, because each one can
+// pull every layer again.
 type composeWait struct {
-	change string // the change that the failed compose tried to apply
+	change string // the change that the last compose tried to apply
 	skip   int    // passes left to skip
-	next   int    // passes to skip after one more fault
+	next   int    // passes to skip after one more compose
 }
 
 // httpDoer is the narrow HTTP seam the update-center arm needs.
@@ -503,8 +508,8 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 	}
 
 	// Check for git input drift via ls-remote and itemRef drift via the
-	// referenced CatalogItem's content hash. Collect resolved auth for the
-	// composition pass. Skip compose entirely if all inputs are unchanged
+	// referenced CatalogItem's content hash and fields. Collect resolved
+	// auth for the composition pass. Skip compose entirely if all inputs are unchanged
 	// and content exists.
 	driftDetected := false
 	// inputUnread is true when one drift check gave no answer in this pass.
@@ -538,10 +543,10 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 			// makes the disappearance itself a drift event exactly once — the
 			// composer then reports it via result.Missing — while the recorded
 			// value stops it from forcing a recompose on every later tick.
-			hash := ItemMissingRevision
+			hash, fields := ItemMissingRevision, ItemMissingRevision
 			switch {
 			case err == nil && item != nil:
-				hash = item.Status.ContentHash
+				hash, fields = item.Status.ContentHash, bundle.ItemFieldsRevision(item)
 			case err != nil && !apierrors.IsNotFound(err):
 				// A transient read failure is not a deletion. Recording the
 				// sentinel here would flip a healthy bundle to Invalid on an
@@ -553,20 +558,13 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 				inputUnread = true
 				continue
 			}
-			prevHash := observedRevisions[inputKey]
-			if prevHash == hash && previousContentRef != "" {
-				// Unchanged — skip re-materialization for this input.
-				continue
-			}
-			if prevHash != hash {
-				// Covers both an actual content change and a bundle that
-				// reached Ready before itemRef hashes were tracked (no
-				// observedRevisions entry yet) — either way, force one
-				// recompose so the baseline gets persisted via patchStatus
-				// instead of being silently discarded by the skip path below.
+			// A missing entry differs too. Its bundle composes one time, because
+			// the skip path below stores no revision.
+			fieldsKey := inputKey + itemFieldsKeySuffix
+			if observedRevisions[inputKey] != hash || observedRevisions[fieldsKey] != fields {
 				driftDetected = true
 			}
-			observedRevisions[inputKey] = hash
+			observedRevisions[inputKey], observedRevisions[fieldsKey] = hash, fields
 			continue
 		}
 
@@ -622,7 +620,9 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 			if prevSHA == sha && previousContentRef != "" {
 				continue
 			}
-			if prevSHA != "" && prevSHA != sha {
+			// An input with no recorded revision composes one time, because the
+			// skip path below stores no revision.
+			if prevSHA != sha {
 				driftDetected = true
 			}
 			observedRevisions[inputKey] = sha
@@ -671,7 +671,8 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 				Insecure:             false,
 			})
 			if err != nil {
-				logger.Warn("OCI registry store failed", "input", i, "ref", ocs.Ref, "error", err)
+				// The reference and the error can hold a login, also with no URL scheme.
+				logger.Warn("OCI registry store failed", "input", i)
 				inputUnread = true
 				continue
 			}
@@ -688,7 +689,7 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 			if prevDigest == digest && previousContentRef != "" {
 				continue
 			}
-			if prevDigest != "" && prevDigest != digest {
+			if prevDigest != digest {
 				driftDetected = true
 			}
 			observedRevisions[inputKey] = digest
@@ -771,8 +772,13 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 		return
 	}
 	delete(r.composeWaits, waitKey)
+	nextWait := composeWait{change: change, skip: wait.next, next: min(2*wait.next+1, maxComposeWait)}
+	// Without a revision to record, each later pass finds the input new again.
+	if r.hasNewGitInputs(cb, observedRevisions) || r.hasNewOCIInputs(cb, observedRevisions) {
+		r.composeWaits[waitKey] = nextWait
+	}
 	composeFault := func(fault string) {
-		r.composeWaits[waitKey] = composeWait{change: change, skip: wait.next, next: min(2*wait.next+1, maxComposeWait)}
+		r.composeWaits[waitKey] = nextWait
 		r.keepAfterFault(ctx, cb, fault, inputSummary)
 	}
 
@@ -799,13 +805,15 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 	var allWarnings []string
 	allWarnings = append(allWarnings, result.Warnings...)
 
-	if len(result.Missing) > 0 {
-		phase = v1alpha1.ComposedBundleInvalid
-		allErrors = append(allErrors, fmt.Sprintf("missing items: %s", strings.Join(result.Missing, ", ")))
-	} else if len(result.Drifted) > 0 {
+	if len(result.Drifted) > 0 {
 		phase = v1alpha1.ComposedBundleDrifted
 		allWarnings = append(allWarnings, fmt.Sprintf("drifted items: %s", strings.Join(result.Drifted, ", ")))
-	} else if len(result.Errors) > 0 {
+	}
+	if len(result.Missing) > 0 {
+		allErrors = append(allErrors, fmt.Sprintf("missing items: %s", strings.Join(result.Missing, ", ")))
+	}
+	// Content with an error can lack an item, so a drift must not make it usable.
+	if len(allErrors) > 0 {
 		phase = v1alpha1.ComposedBundleInvalid
 	}
 
@@ -859,8 +867,9 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 		contentRef = previousContentRef // keep last-good
 	}
 
+	// The status hash names the content that the bundle keeps, not a refused one.
 	resolvedHash := result.ResolvedHash
-	if resolvedHash == "" {
+	if resolvedHash == "" || phase == v1alpha1.ComposedBundleInvalid {
 		resolvedHash = cb.Status.ResolvedHash
 	}
 	status := r.buildStatus(cb, phase, len(cb.Spec.Inputs), resolvedHash, contentRef,

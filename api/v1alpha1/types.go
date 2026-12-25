@@ -2898,8 +2898,10 @@ type ComposedBundleStatus struct {
 	// +optional
 	ContentRef string `json:"contentRef,omitempty"`
 
-	// ObservedRevisions records the resolved SHA for each git input.
-	// Key is the input index (e.g. "0", "1") or the item ref name.
+	// ObservedRevisions records the resolved revision of each input.
+	// Key is the input index (e.g. "0", "1"). The value is a git commit, an
+	// OCI digest, or the content hash of a catalog item. The key "0/fields"
+	// holds a hash of the other catalog item fields that the bundle uses.
 	// +optional
 	ObservedRevisions map[string]string `json:"observedRevisions,omitempty"`
 
