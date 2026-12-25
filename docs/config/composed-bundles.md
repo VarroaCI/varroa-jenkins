@@ -57,6 +57,10 @@ replaces that bundle.
 
 The new controller wizard composes a bundle when you select **Compose new**. Its catalog picker groups items by namespace, with the platform namespace first. Each row shows the item type, name, namespace, catalog source, and version. Update-center plugin versions sit behind one row at the end of the platform group. A search or a type filter opens that row.
 
+The wizard saves the bundle as `<controller>-bundle` in the namespace of the controller. The annotation `varroa.dev/inline-bundle-controller-uid` on a bundle names the controller that Varroa made it for. The delete of a controller removes its bundle only when the bundle has the annotation of this controller and no other controller or Tenant uses it. An edit of the bundle does not change this rule.
+
+A bundle without this annotation stays. A bundle also stays when you delete a controller that you created as stopped and never started, or when you delete a controller in the first seconds after the create. To keep a bundle of the wizard, remove the annotation. To delete a bundle that stays, run `kubectl delete composedbundle <name> -n <namespace>`.
+
 ## Supply variables
 
 `spec.variables` applies across the composition. Variables on an `itemRef`

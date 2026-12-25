@@ -254,7 +254,7 @@ func (c *CommandCRUD) inlineBundleMatches(bundle *v1alpha1.ComposedBundleSpec, n
 	if bundle == nil {
 		return true
 	}
-	existing, err := crdstore.Get[v1alpha1.ComposedBundle](context.Background(), c.Store, name+"-bundle", namespace)
+	existing, err := crdstore.Get[v1alpha1.ComposedBundle](context.Background(), c.Store, inlineBundleName(name), namespace)
 	if err != nil {
 		return false
 	}
@@ -330,7 +330,7 @@ func (c *CommandCRUD) HandleCreate(data []byte) []byte {
 			// reassigned on the copy, never mutated through.
 			want := cr.Spec
 			if bundle != nil {
-				want.ComposedBundleRef = &v1alpha1.ComposedBundleRef{Name: cr.Name + "-bundle"}
+				want.ComposedBundleRef = &v1alpha1.ComposedBundleRef{Name: inlineBundleName(cr.Name)}
 			}
 			if reflect.DeepEqual(existing.Spec, want) && c.inlineBundleMatches(bundle, cr.Name, req.Namespace) {
 				out := existing.DeepCopy()
@@ -391,19 +391,19 @@ func (c *CommandCRUD) HandleCreate(data []byte) []byte {
 		return c.crudReply(bus.ControllersCreateResponse{Checks: []bus.Check{}})
 	}
 
-	// bundleCreated records whether THIS invocation authored the inline bundle.
-	// It is false when the bundle already existed with an equal spec (the
-	// idempotent-replay path reuses it), and every cleanup below is gated on it
-	// so a reused bundle is never deleted on rollback or apply failure.
-	bundleCreated := false
+	// madeBundle is the inline bundle object that THIS invocation created, with
+	// the UID and resourceVersion of the create. It is nil when the bundle
+	// already existed with an equal spec, so a reused bundle is never marked
+	// and never deleted on rollback.
+	var madeBundle *v1alpha1.ComposedBundle
 
 	// Inline bundle: create the ComposedBundle first.
 	if req.Bundle != nil {
-		bundleName := cr.Name + "-bundle"
+		bundleName := inlineBundleName(cr.Name)
 		existing, err := crdstore.Get[v1alpha1.ComposedBundle](context.Background(), c.Store, bundleName, req.Namespace)
 		if err == nil {
 			// Equal spec: reuse the existing bundle. This invocation did not
-			// create it, so bundleCreated stays false and rollback leaves it.
+			// create it, so madeBundle stays nil and rollback leaves it.
 			if !reflect.DeepEqual(existing.Spec, *bundle) {
 				return c.crudReply(bus.ControllersCreateResponse{
 					Error: "bundle " + bundleName + " exists with different spec",
@@ -427,7 +427,7 @@ func (c *CommandCRUD) HandleCreate(data []byte) []byte {
 				c.Logger.Error("create inline bundle failed", "bundle", bundleName, "error", err)
 				return c.crudReply(bus.ControllersCreateResponse{Error: "failed to create bundle", Code: bus.CodeInternal})
 			}
-			bundleCreated = true
+			madeBundle = cb
 		} else {
 			c.Logger.Error("get inline bundle failed", "bundle", bundleName, "error", err)
 			return c.crudReply(bus.ControllersCreateResponse{Error: "failed to check existing bundle", Code: bus.CodeInternal})
@@ -468,10 +468,9 @@ func (c *CommandCRUD) HandleCreate(data []byte) []byte {
 		// Best-effort cleanup of the inline bundle — only when this invocation
 		// created it; a reused bundle is never deleted. A replaced Controller
 		// may reference the bundle, so a replaced create keeps it.
-		if bundleCreated && !errors.Is(err, errControllerReplaced) {
-			bundleName := cr.Name + "-bundle"
-			if delErr := crdstore.Delete[v1alpha1.ComposedBundle](context.Background(), c.Store, bundleName, req.Namespace); delErr != nil {
-				c.Logger.Warn("failed to clean up orphaned bundle", "bundle", bundleName, "error", delErr)
+		if madeBundle != nil && !errors.Is(err, errControllerReplaced) {
+			if delErr := c.rollbackInlineBundle(context.Background(), cr.Name, madeBundle); delErr != nil {
+				c.Logger.Warn("failed to clean up orphaned bundle", "bundle", madeBundle.Name, "error", delErr)
 			}
 		}
 		if k8serrors.IsAlreadyExists(err) {
@@ -487,6 +486,15 @@ func (c *CommandCRUD) HandleCreate(data []byte) []byte {
 			Error: fmt.Sprintf("failed to create controller: %s", err.Error()),
 			Code:  k8sErrToCode(err),
 		})
+	}
+
+	// Only a bundle that this call made gets the mark. A reused bundle can be
+	// one that a person wrote.
+	if madeBundle != nil {
+		if merr := c.markInlineBundle(context.Background(), madeBundle, applied.UID); merr != nil {
+			c.Logger.Warn("inline bundle not marked; it stays when the controller is deleted",
+				"namespace", req.Namespace, "bundle", madeBundle.Name, "error", merr)
+		}
 	}
 
 	// Request-supplied labels/annotations are written in a SEPARATE metadata

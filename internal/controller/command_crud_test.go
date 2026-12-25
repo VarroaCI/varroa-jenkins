@@ -304,7 +304,7 @@ func mustMarshal(t *testing.T, v any) []byte {
 }
 
 // flakyMetaStore wraps a crdstore.Backend and fails the first failN
-// PatchObjectMeta calls with err, then delegates to the wrapped backend. It
+// PatchObjectMeta calls on a Controller with err, then delegates to the wrapped backend. It
 // counts every attempt so tests can assert the retry loop was exercised.
 // Test-local only: HandleCreate runs synchronously in one goroutine.
 type flakyMetaStore struct {
@@ -315,6 +315,9 @@ type flakyMetaStore struct {
 }
 
 func (f *flakyMetaStore) PatchObjectMeta(ctx context.Context, gvr schema.GroupVersionResource, namespace, name string, meta map[string]any) error {
+	if gvr != controllerGVR {
+		return f.Backend.PatchObjectMeta(ctx, gvr, namespace, name, meta)
+	}
 	f.attempts++
 	if f.attempts <= f.failN {
 		return f.err

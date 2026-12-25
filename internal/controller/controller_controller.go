@@ -5948,11 +5948,6 @@ func (r *Reconciler) Finalize(ctx context.Context, cr *v1alpha1.Controller) erro
 
 	pre := controllerPrefix(cr)
 
-	// Delete auto-generated inline ComposedBundle ({name}-bundle) if it exists.
-	if cr.Spec.ComposedBundleRef != nil && cr.Spec.ComposedBundleRef.Name == cr.Name+"-bundle" {
-		_ = crdstore.Delete[v1alpha1.ComposedBundle](ctx, r.store, cr.Spec.ComposedBundleRef.Name, cr.Namespace)
-	}
-
 	// Delete StatefulSet
 	if err := r.client.DeleteResource(ctx, "StatefulSet", pre, cr.Namespace); err != nil {
 		return err
@@ -5984,6 +5979,11 @@ func (r *Reconciler) Finalize(ctx context.Context, cr *v1alpha1.Controller) erro
 		if err := r.client.DeleteResource(ctx, kind, agentName, cr.Namespace); err != nil {
 			return fmt.Errorf("delete agent %s %q: %w", kind, agentName, err)
 		}
+	}
+	// The bundle is last, so a failed read of its users never holds the delete
+	// of the workload.
+	if err := r.deleteInlineBundle(ctx, cr); err != nil {
+		return fmt.Errorf("delete inline bundle: %w", err)
 	}
 	return nil
 }

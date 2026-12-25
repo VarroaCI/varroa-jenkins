@@ -57,6 +57,11 @@ const (
 	// Set to "true" to bypass; persists until removed by the operator.
 	AnnotationRolloutOverride = "varroa.dev/rollout-override"
 
+	// AnnotationInlineBundleControllerUID holds the UID of the Controller that
+	// Varroa made a ComposedBundle for. Only this Controller object can delete
+	// the bundle with itself, and only while no other object uses the bundle.
+	AnnotationInlineBundleControllerUID = "varroa.dev/inline-bundle-controller-uid"
+
 	// LabelTenantName marks a resource as belonging to a specific Tenant.
 	LabelTenantName = "varroa.dev/tenant-name"
 
