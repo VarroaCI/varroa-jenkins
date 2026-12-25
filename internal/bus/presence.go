@@ -63,7 +63,9 @@ type Presence struct {
 	// heartbeat, or empty if none have been received.
 	IdleGaugesJSON string `json:"idleGauges,omitempty"`
 
-	// IdleGaugesReceivedAt is the time the idle gauges were received.
+	// IdleGaugesReceivedAt is the arrival time of the heartbeat that
+	// carried the idle gauges. A heartbeat with no gauges keeps it, so the
+	// time ages while the activity polls of the mite fail.
 	IdleGaugesReceivedAt time.Time `json:"idleGaugesReceivedAt,omitempty"`
 
 	// InstalledPluginsHash is the installed_plugins_hash from the mite's most

@@ -37,6 +37,10 @@ type drainEvent struct {
 // Cadence is tied to the heartbeat tick; the poller shares the agent's sendMu
 // so sends do not race with heartbeat/observability goroutines.
 func (a *Agent) startActivityPoller(ctx context.Context) {
+	// An unsent result of an earlier session can be as old as the
+	// disconnect, and the gateway would stamp it as new.
+	a.idleGauges.Store(nil)
+
 	maxBatch := defaultActivityMaxBatch()
 	logger := a.Logger.With("component", "activity-poller")
 
@@ -56,10 +60,9 @@ func (a *Agent) startActivityPoller(ctx context.Context) {
 		}
 
 		// Cache idle gauges from every successful poll — even when there are
-		// zero events — so sendHeartbeats always has the latest snapshot.
+		// zero events — for the next heartbeat.
 		if resp.Idle != nil {
 			a.idleGauges.Store(resp.Idle)
-			a.idleGaugesReceivedAt.Store(time.Now().Unix())
 		}
 
 		if resp.Dropped > 0 {

@@ -13,7 +13,8 @@ import (
 // TestBusHandler_HeartbeatKeepsPresenceFields asserts that a heartbeat with
 // no installed plugins hash and no idle gauges keeps the values that an
 // earlier heartbeat wrote into the presence record. The operator reads both
-// values from that record.
+// values from that record. The gauges keep their earlier time, because the
+// operator rejects old gauges by that time.
 func TestBusHandler_HeartbeatKeepsPresenceFields(t *testing.T) {
 	natsSrv := startNATS(t)
 	busConn, err := bus.Connect(natsSrv.ClientURL())
@@ -36,20 +37,29 @@ func TestBusHandler_HeartbeatKeepsPresenceFields(t *testing.T) {
 	token := h.OnConnect("ctl", "ns", "v1", time.Now().Add(time.Hour), send)
 	t.Cleanup(func() { h.OnDisconnect("ctl", "ns", token) })
 
+	readPresence := func() bus.Presence {
+		t.Helper()
+		p, _, found := readPresenceRecord(t, presenceKV, "ctl")
+		if !found {
+			t.Fatal("no presence record")
+		}
+		return p
+	}
 	h.OnHeartbeat("ctl", "ns", &mitev1.Heartbeat{
 		Version:              "v1",
 		InstalledPluginsHash: "v1:abc123",
 		Idle:                 &mitev1.IdleGauges{RunningBuilds: 2},
 	})
+	first := readPresence()
+	if first.IdleGaugesReceivedAt.IsZero() {
+		t.Fatal("IdleGaugesReceivedAt is not set")
+	}
 	h.OnHeartbeat("ctl", "ns", &mitev1.Heartbeat{Version: "v1"})
 
-	data, err := presenceKV.Get(bus.PresenceKey(bus.DefaultCluster, "ns", "ctl"))
-	if err != nil || data == nil {
-		t.Fatalf("presence record: data=%v err=%v", data, err)
-	}
-	var p bus.Presence
-	if err := json.Unmarshal(data, &p); err != nil {
-		t.Fatalf("decode presence: %v", err)
+	p := readPresence()
+	if !p.IdleGaugesReceivedAt.Equal(first.IdleGaugesReceivedAt) {
+		t.Errorf("IdleGaugesReceivedAt = %v, want the time of the first heartbeat %v",
+			p.IdleGaugesReceivedAt, first.IdleGaugesReceivedAt)
 	}
 	if p.InstalledPluginsHash != "v1:abc123" {
 		t.Errorf("InstalledPluginsHash = %q, want v1:abc123", p.InstalledPluginsHash)

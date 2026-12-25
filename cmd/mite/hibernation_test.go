@@ -105,7 +105,6 @@ func TestGaugesMatchFixture(t *testing.T) {
 
 	// Store as the real poller would.
 	agent.idleGauges.Store(resp.Idle)
-	agent.idleGaugesReceivedAt.Store(time.Now().Unix())
 
 	got := agent.idleGauges.Load()
 	if got == nil {
@@ -128,54 +127,111 @@ func TestGaugesMatchFixture(t *testing.T) {
 	}
 }
 
-// TestHeartbeatIncludesIdleAfterPoll verifies that after a successful poll
-// populates the cache, subsequent heartbeats include the idle gauges.
-func TestHeartbeatIncludesIdleAfterPoll(t *testing.T) {
-	var captured *mitev1.Heartbeat
+// gaugeAgent returns an agent with a short heartbeat interval whose Jenkins
+// is h, and the channel that receives each heartbeat it sends.
+func gaugeAgent(ctx context.Context, t *testing.T, h http.HandlerFunc) (*Agent, <-chan *mitev1.Heartbeat) {
+	t.Helper()
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	beats := make(chan *mitev1.Heartbeat)
 	stream := &concurrentSendStream{}
 	stream.sendFn = func(m *mitev1.MiteMessage) error {
 		if hb := m.GetHeartbeat(); hb != nil {
-			captured = hb
+			select {
+			case beats <- hb:
+			case <-ctx.Done():
+			}
 		}
 		return nil
 	}
-	stream.recvFn = func() (*mitev1.OperatorMessage, error) {
-		<-time.After(200 * time.Millisecond)
-		return nil, context.DeadlineExceeded
-	}
-
-	agent := mustNewAgent(t, Config{
-		ControllerName: "test",
-		Namespace:      "ns",
-		JenkinsURL:     "http://localhost:1",
-	})
+	agent := mustNewAgent(t, Config{ControllerName: "test", Namespace: "ns", JenkinsURL: srv.URL})
 	agent.Logger = slog.Default()
 	setTestStream(agent, stream)
-	agent.heartbeatInterval = 30 * time.Millisecond
+	agent.heartbeatInterval = 10 * time.Millisecond
+	return agent, beats
+}
 
-	gauges := &mitev1.IdleGauges{
-		LastHttpActivityUnix: 1719000000,
-		LastEventUnix:        1719000100,
-		RunningBuilds:        2,
-		QueueLength:          5,
-		TimerTriggerJobs:     1,
+// nextBeat returns the next heartbeat.
+func nextBeat(ctx context.Context, t *testing.T, beats <-chan *mitev1.Heartbeat) *mitev1.Heartbeat {
+	t.Helper()
+	select {
+	case hb := <-beats:
+		return hb
+	case <-ctx.Done():
+		t.Fatal("no heartbeat before the deadline")
+		return nil
 	}
-	agent.idleGauges.Store(gauges)
-	agent.idleGaugesReceivedAt.Store(time.Now().Unix())
+}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+// TestHeartbeatCarriesEachPollResultOnce pins that a heartbeat after a
+// failed poll carries no gauges. The gateway stamps gauges with the arrival
+// time of the heartbeat, so an old count of zero builds would look new, and
+// the operator could hibernate a controller that runs a build.
+func TestHeartbeatCarriesEachPollResultOnce(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	var polls atomic.Int32
+	var recovered atomic.Bool
+	agent, beats := gaugeAgent(ctx, t, func(w http.ResponseWriter, _ *http.Request) {
+		idle := map[string]int{"last_event_unix": 1719000100}
+		switch {
+		case recovered.Load():
+			idle["running_builds"] = 1
+		case polls.Add(1) > 1:
+			http.Error(w, "too busy", http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"events": []any{}, "idle": idle})
+	})
+	go agent.startActivityPoller(ctx)
+	go agent.sendHeartbeats(ctx)
 
-	agent.sendHeartbeats(ctx)
+	hb := nextBeat(ctx, t, beats)
+	for hb.Idle == nil {
+		hb = nextBeat(ctx, t, beats)
+	}
+	if hb.Idle.LastEventUnix != 1719000100 || hb.Idle.RunningBuilds != 0 {
+		t.Fatalf("Idle = %+v, want the gauges of the first poll", hb.Idle)
+	}
+	for range 3 {
+		if hb = nextBeat(ctx, t, beats); hb.Idle != nil {
+			t.Fatalf("Idle = %+v after the poll result was sent, want nil", hb.Idle)
+		}
+	}
+	recovered.Store(true)
+	for hb.Idle == nil {
+		hb = nextBeat(ctx, t, beats)
+	}
+	if hb.Idle.RunningBuilds != 1 {
+		t.Fatalf("RunningBuilds = %d after the poll works again, want 1", hb.Idle.RunningBuilds)
+	}
+}
 
-	if captured == nil {
-		t.Fatal("expected at least one heartbeat to be sent")
+// TestNewSessionDropsUnsentGauges pins that a poll result that an earlier
+// session did not send is not sent by the next session.
+func TestNewSessionDropsUnsentGauges(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	polled := make(chan struct{}, 1)
+	agent, beats := gaugeAgent(ctx, t, func(w http.ResponseWriter, _ *http.Request) {
+		select {
+		case polled <- struct{}{}:
+		default:
+		}
+		http.Error(w, "too busy", http.StatusNotFound)
+	})
+	agent.idleGauges.Store(&mitev1.IdleGauges{LastEventUnix: 1719000100})
+	go agent.startActivityPoller(ctx)
+	select {
+	case <-polled:
+	case <-ctx.Done():
+		t.Fatal("no poll before the deadline")
 	}
-	if captured.Idle == nil {
-		t.Fatal("expected non-nil Idle in heartbeat after poll")
-	}
-	if captured.Idle.LastHttpActivityUnix != 1719000000 {
-		t.Errorf("Idle.LastHttpActivityUnix = %d, want 1719000000", captured.Idle.LastHttpActivityUnix)
+	go agent.sendHeartbeats(ctx)
+	for range 2 {
+		if hb := nextBeat(ctx, t, beats); hb.Idle != nil {
+			t.Fatalf("Idle = %+v, want nil: the gauges are of an earlier session", hb.Idle)
+		}
 	}
 }
 
