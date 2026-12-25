@@ -151,7 +151,11 @@
             $ref: '../components/schemas.yaml#/CreateControllerRequest'
     responses:
       "200":
-        description: Rendered controller CR YAML.
+        description: >
+          YAML of the Controller that a create with the same body makes. For the
+          core cluster, the provisioning defaults are also filled in. With an inline
+          `bundle`, the ComposedBundle is the first document, and the Controller
+          refers to it.
         content:
           application/yaml:
             schema:

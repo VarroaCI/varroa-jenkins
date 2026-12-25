@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
 
@@ -17,6 +18,20 @@ import (
 // name is never proof of the origin.
 func inlineBundleName(controllerName string) string {
 	return controllerName + "-bundle"
+}
+
+// AttachInlineBundle points cr at its inline bundle and returns the bundle
+// object. It replaces a reference that cr has. The create and the YAML render
+// both call it, so the downloaded file and the created objects agree. cr needs
+// its name and its namespace.
+func AttachInlineBundle(cr *v1alpha1.Controller, spec v1alpha1.ComposedBundleSpec) *v1alpha1.ComposedBundle {
+	name := inlineBundleName(cr.Name)
+	cr.Spec.ComposedBundleRef = &v1alpha1.ComposedBundleRef{Name: name}
+	return &v1alpha1.ComposedBundle{
+		TypeMeta:   metav1.TypeMeta{APIVersion: "varroa.dev/v1alpha1", Kind: "ComposedBundle"},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: cr.Namespace},
+		Spec:       spec,
+	}
 }
 
 // markInlineBundle records on the inline bundle the UID of the Controller that
