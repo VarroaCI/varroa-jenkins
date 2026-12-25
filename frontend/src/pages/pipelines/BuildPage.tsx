@@ -967,8 +967,8 @@ export default function BuildPage() {
                 ? abortInputMutation.variables
                 : null
           }
-          onProceed={(inputId, parameters) => proceedInputMutation.mutate({ inputId, parameters })}
-          onAbort={(inputId) => abortInputMutation.mutate(inputId)}
+          onProceed={(inputId, parameters) => proceedInputMutation.mutateAsync({ inputId, parameters })}
+          onAbort={(inputId) => abortInputMutation.mutateAsync(inputId)}
         />
       )}
 

@@ -82,6 +82,10 @@ import java.util.Map;
  * stopped the run. Only a {@code COMPLETED} event with the result {@code
  * ABORTED} carries it. {@link #toJson()} writes no key for it when it is empty.
  *
+ * <p>Field 66, {@code parameter_definitions}, holds the parameter definitions
+ * the job holds when the run completes. Only the {@code COMPLETED} event
+ * carries it. {@link #toJson()} writes no key for an empty list.
+ *
  * <p>Field 56, {@code change_request}, names the change request a
  * multibranch pull-request run builds. Only the {@code STARTED} event
  * carries it. {@link #toJson()} writes no key for a null value or an
@@ -165,6 +169,7 @@ public final class BuildEvent implements PostableEvent {
     private final int warningsReportsDropped;
     private final boolean sourceGone;
     private final String cancelledBy;
+    private final List<BuildInputParameter> parameterDefinitions;
 
     private BuildEvent(Builder b) {
         this.phase = orEmpty(b.phase);
@@ -232,6 +237,7 @@ public final class BuildEvent implements PostableEvent {
         this.warningsReportsDropped = b.warningsReportsDropped;
         this.sourceGone = b.sourceGone;
         this.cancelledBy = orEmpty(b.cancelledBy);
+        this.parameterDefinitions = List.copyOf(b.parameterDefinitions);
     }
 
     private static String orEmpty(String s) {
@@ -512,6 +518,11 @@ public final class BuildEvent implements PostableEvent {
         return cancelledBy;
     }
 
+    /** Field 66: the parameter definitions the job holds at the completion. Empty when none. */
+    public List<BuildInputParameter> getParameterDefinitions() {
+        return parameterDefinitions;
+    }
+
     /** Field 51: the grant the run applied. Zero for a run with no grant. */
     public long getGrantedBuildNumber() {
         return grantedBuildNumber;
@@ -698,6 +709,13 @@ public final class BuildEvent implements PostableEvent {
         if (!cancelledBy.isEmpty()) {
             o.put("cancelled_by", cancelledBy);
         }
+        if (!parameterDefinitions.isEmpty()) {
+            JSONArray arr = new JSONArray();
+            for (BuildInputParameter d : parameterDefinitions) {
+                arr.add(d.toJson());
+            }
+            o.put("parameter_definitions", arr);
+        }
         return o;
     }
 
@@ -780,7 +798,8 @@ public final class BuildEvent implements PostableEvent {
                 .coverageReportsDropped(coverageReportsDropped)
                 .warningsReportsDropped(warningsReportsDropped)
                 .sourceGone(sourceGone)
-                .cancelledBy(cancelledBy);
+                .cancelledBy(cancelledBy)
+                .parameterDefinitions(parameterDefinitions);
     }
 
     /**
@@ -908,6 +927,7 @@ public final class BuildEvent implements PostableEvent {
         private int warningsReportsDropped;
         private boolean sourceGone;
         private String cancelledBy;
+        private List<BuildInputParameter> parameterDefinitions = new ArrayList<>();
 
         private Builder() {
         }
@@ -1235,6 +1255,12 @@ public final class BuildEvent implements PostableEvent {
         /** Field 65: the actor of the Varroa cancel that stopped the run. */
         public Builder cancelledBy(String v) {
             this.cancelledBy = v;
+            return this;
+        }
+
+        /** Field 66: the parameter definitions the job holds at the completion. */
+        public Builder parameterDefinitions(List<BuildInputParameter> v) {
+            this.parameterDefinitions = v != null ? new ArrayList<>(v) : new ArrayList<>();
             return this;
         }
 

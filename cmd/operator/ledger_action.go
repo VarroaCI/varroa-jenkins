@@ -113,6 +113,19 @@ func ledgerActionParameters(logger *slog.Logger, runID string, raw json.RawMessa
 	return params
 }
 
+// ledgerActionParameterDefinitions renders an action's parameter definitions
+// as the command payload's own entries.
+func ledgerActionParameterDefinitions(definitions []recordstore.StoredRunInputParameter) []*mitev1.BuildInputParameter {
+	if len(definitions) == 0 {
+		return nil
+	}
+	out := make([]*mitev1.BuildInputParameter, 0, len(definitions))
+	for _, d := range definitions {
+		out = append(out, &mitev1.BuildInputParameter{Name: d.Name, Type: d.Type, Choices: d.Choices})
+	}
+	return out
+}
+
 // ledgerActionDeadlineUnix renders an action's deadline as unix
 // seconds, or 0 when the action carries none.
 func ledgerActionDeadlineUnix(deadline *time.Time) int64 {
@@ -340,11 +353,12 @@ func handleLedgerAction(ctx context.Context, logger *slog.Logger, metrics *ledge
 			CommandId: "trigger-build-" + action.RunID,
 			Type:      mitev1.CommandTypeTriggerBuild,
 			TriggerBuild: &mitev1.TriggerBuildPayload{
-				RunId:      action.RunID,
-				IntentKey:  action.IntentKey,
-				JobPath:    action.JobPath,
-				Parameters: ledgerActionParameters(logger, action.RunID, action.Parameters),
-				Actor:      action.Actor,
+				RunId:                action.RunID,
+				IntentKey:            action.IntentKey,
+				JobPath:              action.JobPath,
+				Parameters:           ledgerActionParameters(logger, action.RunID, action.Parameters),
+				Actor:                action.Actor,
+				ParameterDefinitions: ledgerActionParameterDefinitions(action.ParameterDefinitions),
 			},
 		}
 		if err := rec.SendImperativeCommand(ctx, action.Namespace, action.Controller, cmd); err != nil {
@@ -362,11 +376,12 @@ func handleLedgerAction(ctx context.Context, logger *slog.Logger, metrics *ledge
 			CommandId: "trigger-build-" + action.RunID,
 			Type:      mitev1.CommandTypeTriggerBuild,
 			TriggerBuild: &mitev1.TriggerBuildPayload{
-				RunId:      action.RunID,
-				IntentKey:  action.IntentKey,
-				JobPath:    action.JobPath,
-				Parameters: ledgerActionParameters(logger, action.RunID, action.Parameters),
-				Actor:      action.Actor,
+				RunId:                action.RunID,
+				IntentKey:            action.IntentKey,
+				JobPath:              action.JobPath,
+				Parameters:           ledgerActionParameters(logger, action.RunID, action.Parameters),
+				Actor:                action.Actor,
+				ParameterDefinitions: ledgerActionParameterDefinitions(action.ParameterDefinitions),
 			},
 		}
 		if err := rec.SendImperativeCommand(ctx, action.Namespace, action.Controller, cmd); err != nil {

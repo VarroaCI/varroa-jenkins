@@ -722,6 +722,11 @@ message BuildEvent {
   // a COMPLETED event with the result ABORTED carries it. Empty when no
   // Varroa cancel named an actor.
   string cancelled_by = 65;
+  // parameter_definitions holds the parameters that the job declares when the
+  // run completes. The Jenkinsfile of the run declared them, or the item
+  // definition did. Only COMPLETED carries it. The default value of a password
+  // parameter is always empty.
+  repeated BuildInputParameter parameter_definitions = 66;
 }
 
 message ClaimRequest {
@@ -1038,6 +1043,10 @@ message TriggerBuildPayload {
   // The commit this one build checks out: 40 hex characters. Empty means
   // the present head of the job.
   string revision = 7;
+  // The recorded definitions of the supplied parameters. A cell that lost its
+  // home does not know the parameters of a Jenkinsfile, so the plugin binds a
+  // supplied value through its recorded definition.
+  repeated BuildInputParameter parameter_definitions = 8;
 }
 
 message ActingUser {
@@ -1091,6 +1100,9 @@ message ReplayBuildPayload {
   string script = 5;
   ActingUser acting_user = 6;
   map<string, string> parameters = 7;
+  // The recorded definitions of the supplied parameters, as in
+  // TriggerBuildPayload.
+  repeated BuildInputParameter parameter_definitions = 8;
 }
 
 message RestartBuildPayload {

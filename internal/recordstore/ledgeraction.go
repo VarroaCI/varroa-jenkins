@@ -63,6 +63,12 @@ type LedgerAction struct {
 	IntentKey  string          `json:"intent_key,omitempty"`
 	Parameters json.RawMessage `json:"parameters,omitempty"`
 
+	// ParameterDefinitions applies to retry_run and trigger_run. It holds
+	// the recorded definition of each name in Parameters. A new cell pod
+	// does not know the parameters of a Jenkinsfile before the first build
+	// of the job, and without a definition it drops the value.
+	ParameterDefinitions []StoredRunInputParameter `json:"parameter_definitions,omitempty"`
+
 	// Instance, Files, and Deadline apply to resume_run alone. Instance
 	// names the cell instance that must adopt the run. Instance also names
 	// the gone cell instance of release_instance_agents, for the log only.

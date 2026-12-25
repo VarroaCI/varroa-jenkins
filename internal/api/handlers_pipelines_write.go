@@ -375,16 +375,21 @@ func (s *Server) createRun(ctx context.Context, claims *auth.Claims, tenant, job
 	if verr != nil {
 		return "", "", RequestTarget{}, &ServiceError{Status: http.StatusBadRequest, Message: verr.Error()}
 	}
+	definitions, serr := s.startParameterDefinitions(ctx, claims, ref, jobPath, parameters)
+	if serr != nil {
+		return "", "", RequestTarget{}, serr
+	}
 
 	cmd := &mitev1.ImperativeCommand{
 		CommandId: "trigger-build-" + runID,
 		Type:      mitev1.CommandTypeTriggerBuild,
 		TriggerBuild: &mitev1.TriggerBuildPayload{
-			RunId:      runID,
-			IntentKey:  intentKey,
-			JobPath:    jobPath,
-			Parameters: parameters,
-			Actor:      ActorFrom(claims),
+			RunId:                runID,
+			IntentKey:            intentKey,
+			JobPath:              jobPath,
+			Parameters:           parameters,
+			ParameterDefinitions: definitions,
+			Actor:                ActorFrom(claims),
 		},
 	}
 	home, homeErr := s.homeRef(ctx, ref, jobPath)
@@ -540,16 +545,23 @@ func (s *Server) handleRerunRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	runID := id.String()
+	params := runParams(sourceRun.Params)
+	definitions, serr := s.startParameterDefinitions(ctx, claims, ref, sourceRun.JobPath, params)
+	if serr != nil {
+		s.writeServiceError(w, serr)
+		return
+	}
 
 	cmd := &mitev1.ImperativeCommand{
 		CommandId: "trigger-build-" + runID,
 		Type:      mitev1.CommandTypeTriggerBuild,
 		TriggerBuild: &mitev1.TriggerBuildPayload{
-			RunId:      runID,
-			IntentKey:  intentKey,
-			JobPath:    sourceRun.JobPath,
-			Parameters: runParams(sourceRun.Params),
-			Actor:      ActorFrom(claims),
+			RunId:                runID,
+			IntentKey:            intentKey,
+			JobPath:              sourceRun.JobPath,
+			Parameters:           params,
+			ParameterDefinitions: definitions,
+			Actor:                ActorFrom(claims),
 		},
 	}
 	home, homeErr := s.homeRef(ctx, ref, sourceRun.JobPath)
@@ -628,6 +640,12 @@ func (s *Server) replayRun(ctx context.Context, claims *auth.Claims, runID, scri
 	newRunID = id.String()
 	intentKey = "replay:" + sourceRun.RunID + ":" + newRunID
 
+	params := runParams(sourceRun.Params)
+	definitions, serr := s.startParameterDefinitions(ctx, claims, ref, sourceRun.JobPath, params)
+	if serr != nil {
+		return "", "", RequestTarget{}, serr
+	}
+
 	home, homeErr := s.homeRef(ctx, ref, sourceRun.JobPath)
 	if homeErr != nil {
 		return "", "", RequestTarget{}, homeErr
@@ -636,13 +654,14 @@ func (s *Server) replayRun(ctx context.Context, claims *auth.Claims, runID, scri
 		CommandId: "replay-build-" + newRunID,
 		Type:      mitev1.CommandTypeReplayBuild,
 		ReplayBuild: &mitev1.ReplayBuildPayload{
-			RunId:       newRunID,
-			IntentKey:   intentKey,
-			JobPath:     sourceRun.JobPath,
-			SourceRunId: sourceRun.RunID,
-			Script:      script,
-			ActingUser:  actingUserFrom(claims),
-			Parameters:  runParams(sourceRun.Params),
+			RunId:                newRunID,
+			IntentKey:            intentKey,
+			JobPath:              sourceRun.JobPath,
+			SourceRunId:          sourceRun.RunID,
+			Script:               script,
+			ActingUser:           actingUserFrom(claims),
+			Parameters:           params,
+			ParameterDefinitions: definitions,
 		},
 	}
 	if err := s.publishStartCommand(ctx, home, cmd); err != nil {

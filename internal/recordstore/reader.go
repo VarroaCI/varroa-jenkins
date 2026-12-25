@@ -158,6 +158,13 @@ type Reader interface {
 	// created before it.
 	LatestRunsForJobs(ctx context.Context, cluster, tenant string, jobPaths []string, notBefore time.Time) (map[string]Run, error)
 
+	// JobParameterDefinitions answers the recorded parameter definitions of
+	// one job, from its newest completed run down to its newest passed run.
+	// The newest definition of a name wins. The answer is empty when those
+	// runs recorded none, or when no completed run exists. A non-zero
+	// notBefore leaves out every run created before it.
+	JobParameterDefinitions(ctx context.Context, cluster, tenant, jobPath string, notBefore time.Time) ([]StoredRunInputParameter, error)
+
 	// SearchRecords returns up to five job, run, and activity rows
 	// matching q.Query, scoped by q.Scope. It backs the "job", "run", and
 	// "activity" global-search kinds.

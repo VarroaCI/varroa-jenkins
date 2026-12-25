@@ -62,6 +62,11 @@ const interruptedRetryAutomatic = "automatic"
 // with no home cell to address.
 const retrySkipUnplaced = "unplaced"
 
+// retrySkipParameterRead is recorder_retry_skipped_total's reason for a
+// retry whose parameter definitions the recorder failed to read. A retry
+// without them can build the job with default values.
+const retrySkipParameterRead = "parameter-read-failed"
+
 // DefaultSweepMaxPending is VARROA_SWEEP_MAX_PENDING's default. The
 // interrupted sweep skips its round when the recorder's own
 // varroa_builds consumer holds at least this many pending messages.
@@ -798,16 +803,24 @@ func afterMark(ctx context.Context, conn *bus.Conn, q restoreQuerier, home JobHo
 		if !ok {
 			return
 		}
+		definitions, err := readActionParameterDefinitions(ctx, q, run.cluster, run.tenant, run.jobPath, run.params)
+		if err != nil {
+			logger.Warn("automatic retry skipped: read the parameter definitions of the job failed",
+				"run_id", run.runID, "job_path", run.jobPath, "error", err)
+			metrics.addRetrySkipped(ctx, retrySkipParameterRead)
+			return
+		}
 		action := LedgerAction{
-			Kind:       LedgerActionRetryRun,
-			Cluster:    run.cluster,
-			Namespace:  namespace,
-			Controller: cell,
-			Actor:      run.actor,
-			RunID:      retryID.String(),
-			IntentKey:  "retry:" + run.runID.String(),
-			JobPath:    run.jobPath,
-			Parameters: run.params,
+			Kind:                 LedgerActionRetryRun,
+			Cluster:              run.cluster,
+			Namespace:            namespace,
+			Controller:           cell,
+			Actor:                run.actor,
+			RunID:                retryID.String(),
+			IntentKey:            "retry:" + run.runID.String(),
+			JobPath:              run.jobPath,
+			Parameters:           run.params,
+			ParameterDefinitions: definitions,
 		}
 		if err := PublishLedgerAction(conn, action); err != nil {
 			logger.Warn("publish retry_run action failed", "run_id", run.runID, "error", err)

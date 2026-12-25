@@ -1,6 +1,7 @@
 package org.jenkinsci.plugins.varroamiteauth;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -16,8 +17,8 @@ import hudson.security.ACLContext;
 import java.io.BufferedReader;
 import java.io.StringReader;
 import java.io.StringWriter;
+import java.util.logging.Level;
 
-import net.sf.json.JSONArray;
 import net.sf.json.JSONObject;
 
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
@@ -30,6 +31,7 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.jvnet.hudson.test.JenkinsRule;
+import org.jvnet.hudson.test.LoggerRule;
 import org.jvnet.hudson.test.MockAuthorizationStrategy;
 import org.kohsuke.stapler.StaplerRequest2;
 import org.kohsuke.stapler.StaplerResponse2;
@@ -50,6 +52,9 @@ public class VarroaRunInputRouteTest {
     @Rule
     public JenkinsRule j = new JenkinsRule();
 
+    @Rule
+    public LoggerRule logging = new LoggerRule();
+
     private static final String MITE_AUTHORITY = "ROLE:varroa:system-mite";
     private static final String PAYMENTS_GROUP = "varroa-payments";
 
@@ -57,6 +62,12 @@ public class VarroaRunInputRouteTest {
     private static final String ENV_INPUT_SCRIPT =
             "def v = input message: 'Deploy?', submitter: 'varroa-payments', "
                     + "parameters: [string(name: 'ENV', defaultValue: 'staging')]\n"
+                    + "echo 'ENV=' + v\n";
+
+    /** A paused step with a group-scoped submitter and one choice parameter. */
+    private static final String CHOICE_INPUT_SCRIPT =
+            "def v = input message: 'Deploy?', submitter: 'varroa-payments', "
+                    + "parameters: [choice(name: 'ENV', choices: ['staging', 'prod'])]\n"
                     + "echo 'ENV=' + v\n";
 
     /** A paused step with a group-scoped submitter and no parameter. */
@@ -190,24 +201,49 @@ public class VarroaRunInputRouteTest {
     }
 
     @Test
-    public void anUndeclaredParameterIsDroppedAndNamed() throws Exception {
+    public void anUndeclaredParameterIsRefusedAndTheInputStaysPending() throws Exception {
         WorkflowRun run = start(ENV_INPUT_SCRIPT, true);
         String inputId = awaitPendingInput(run);
-        StringWriter out = new StringWriter();
+        String ada = actingUser("ada", PAYMENTS_GROUP);
 
-        StaplerResponse2 rsp = proceed(
-                body(run, inputId, actingUser("ada", PAYMENTS_GROUP), "{\"ENV\":\"prod\",\"NOPE\":\"x\"}"), out);
+        StaplerResponse2 refused = proceed(
+                body(run, inputId, ada, "{\"ENV\":\"prod\",\"NOPE\":\"s3cret\",\"OTHER\":\"s3cret\"}"),
+                new StringWriter());
 
-        verify(rsp).setStatus(202);
-        JSONArray dropped = JSONObject.fromObject(out.toString()).getJSONArray("droppedParameters");
-        assertEquals(1, dropped.size());
-        assertEquals("NOPE", dropped.getString(0));
+        RefusalAssert.assertRefused(refused, 400,
+                "Bad Request: the input step declares no parameter named NOPE, OTHER");
+        assertEquals(1, pendingCount(run));
+
+        verify(proceed(body(run, inputId, ada, "{\"ENV\":\"prod\"}"), new StringWriter())).setStatus(202);
         j.waitForCompletion(run);
         j.assertLogContains("ENV=prod", run);
     }
 
     @Test
-    public void aFileParameterIsDroppedAndNamed() throws Exception {
+    public void anIllegalChoiceIsRefusedWithoutTheValue() throws Exception {
+        logging.record(VarroaRunTriggerAction.class, Level.ALL).capture(20);
+        WorkflowRun run = start(CHOICE_INPUT_SCRIPT, true);
+        String inputId = awaitPendingInput(run);
+        String ada = actingUser("ada", PAYMENTS_GROUP);
+
+        StaplerResponse2 refused = proceed(body(run, inputId, ada, "{\"ENV\":\"s3cret\"}"), new StringWriter());
+
+        RefusalAssert.assertRefused(refused, 400,
+                "Bad Request: the value of the parameter ENV is not one of its choices");
+        assertEquals(1, pendingCount(run));
+        assertFalse("the refusal must write a log line", logging.getMessages().isEmpty());
+        for (String message : logging.getMessages()) {
+            assertFalse("the Jenkins log must hold no value, got: " + message, message.contains("s3cret"));
+        }
+
+        verify(proceed(body(run, inputId, ada, "{\"ENV\":\"prod\"}"), new StringWriter())).setStatus(202);
+        j.waitForCompletion(run);
+        j.assertLogContains("ENV=prod", run);
+        j.assertLogNotContains("s3cret", run);
+    }
+
+    @Test
+    public void aFileParameterTakesNoValue() throws Exception {
         // The input step refuses a file parameter unless this property
         // allows it, so the case enables it for its own run only.
         String property = InputStepExecution.class.getName() + ".supportUnsafeParameters";
@@ -216,15 +252,16 @@ public class VarroaRunInputRouteTest {
         try {
             WorkflowRun run = start(FILE_INPUT_SCRIPT, true);
             String inputId = awaitPendingInput(run);
-            StringWriter out = new StringWriter();
+            String ada = actingUser("ada", PAYMENTS_GROUP);
 
-            StaplerResponse2 rsp = proceed(
-                    body(run, inputId, actingUser("ada", PAYMENTS_GROUP), "{\"F\":\"upload\",\"ENV\":\"prod\"}"), out);
+            StaplerResponse2 refused = proceed(
+                    body(run, inputId, ada, "{\"F\":\"upload\",\"ENV\":\"prod\"}"), new StringWriter());
 
-            verify(rsp).setStatus(202);
-            JSONArray dropped = JSONObject.fromObject(out.toString()).getJSONArray("droppedParameters");
-            assertEquals(1, dropped.size());
-            assertEquals("F", dropped.getString(0));
+            RefusalAssert.assertRefused(refused, 400,
+                    "Bad Request: the parameter F takes a file, and Varroa sends text only");
+            assertEquals(1, pendingCount(run));
+
+            verify(proceed(body(run, inputId, ada, "{\"ENV\":\"prod\"}"), new StringWriter())).setStatus(202);
             j.waitForCompletion(run);
             j.assertLogContains("ENV=prod", run);
         } finally {

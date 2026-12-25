@@ -203,6 +203,23 @@ A step's `submitter` accepts a user name or a Varroa group name. A `submitter` t
 Varroa group admits any caller who holds that group. A Jenkins administrator on the controller can answer
 every input, whatever the `submitter` names.
 
+## Parameters in the Run drawer
+
+The [**Run** drawer](pipelines.md#run-a-job-with-parameters) shows the parameters of the job item and
+of the Jenkinsfile. Each field shows its default value. The build receives the values that you
+change. Jenkins applies the default of each other parameter.
+
+The drawer reads the parameters of a Jenkinsfile from the record of the last builds, so it wakes no
+cell. This has three effects:
+
+- A job or a branch that never completed a build shows no parameter of its Jenkinsfile.
+- The drawer shows a new parameter when the next build completes. It shows a removed parameter until
+  the next build passes.
+- The drawer shows none when the retention period deletes the last builds.
+- A parameter keeps the type of the last completed build. After a change to a password, let one build with the new Jenkinsfile complete before you supply it. Until then, the record holds the value as text.
+
+A password field starts empty, because Varroa never records its default. An empty field uses the default. Varroa sends the typed value to Jenkins, not to the record. While the Jenkins pod sleeps or restarts, the start command with its values waits in the message store of Varroa, for up to 24 hours. The command leaves the store when the pod takes it. A file parameter takes no value in the drawer.
+
 ## Re-run a build with a password parameter
 
 **Re-run** repeats the stored parameter values of a build. Varroa does not store the value of a
@@ -210,7 +227,8 @@ password parameter, so **Re-run** is disabled for a build that used one. The pag
 An automatic retry skips such a build too. A text parameter with the value `<masked>` has the same
 effect.
 
-Start the job again and give the value:
+Start the job again and give the value. On the pipeline page, select **Run** and fill in the
+password field. Or use the CLI:
 
 ```bash
 read -rs VALUE
@@ -218,6 +236,21 @@ varroactl run <tenant>/<job> --param <NAME>="$VALUE"
 ```
 
 The value stays out of the shell history. Other users of this computer can still see it in the process list while the command runs.
+
+## Start a build with a wrong parameter
+
+Jenkins refuses a start that names a parameter the job does not declare. It also refuses an illegal
+value, such as an unknown choice. A `file` parameter and a Jenkins `run` parameter take no value,
+because Varroa sends text only. The build page then shows **Build not started**, and its text names
+the parameter. The rule covers the dashboard, the API, MCP, `varroactl run`, and `varroa.build`.
+
+Jenkins reads the parameters of a Jenkinsfile in the first build of the job. Varroa records them when
+a build completes, and it gives the record to each new cell pod. A job with no completed build has no
+record, so Jenkins refuses each start with parameters. Start the job once without parameters, or declare
+the parameters [in the items file](../config/items.md#set-build-parameters).
+
+A re-run, a replay, and an automatic retry copy the parameters of the old run. They start without a
+parameter that the job does not declare, and the build log names that parameter.
 
 ## Re-run a build with a long parameter value
 

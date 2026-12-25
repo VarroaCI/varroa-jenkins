@@ -690,3 +690,34 @@ func TestHandleLedgerAction_ReleaseInstanceAgentsIncompleteDoesNothing(t *testin
 		}
 	})
 }
+
+// TestHandleLedgerAction_CarriesTheParameterDefinitions asserts each kind
+// that starts a build copies the parameter definitions onto the command.
+func TestHandleLedgerAction_CarriesTheParameterDefinitions(t *testing.T) {
+	for _, kind := range []string{recordstore.LedgerActionRetryRun, recordstore.LedgerActionTriggerRun} {
+		t.Run(kind, func(t *testing.T) {
+			rec := &fakeLedgerActionRunner{}
+			data, err := json.Marshal(recordstore.LedgerAction{
+				Kind: kind, Cluster: "core", Namespace: "cells-ns", Controller: "cell-a", RunID: "run-6", JobPath: "beta/deploy",
+				Parameters: json.RawMessage(`{"REGION":"south"}`),
+				ParameterDefinitions: []recordstore.StoredRunInputParameter{
+					{Name: "REGION", Type: "ChoiceParameterDefinition", Choices: []string{"north", "south"}},
+				},
+			})
+			if err != nil {
+				t.Fatalf("marshal the action: %v", err)
+			}
+			handleLedgerAction(context.Background(), testLogger(), noopLedgerActionMetrics(t), "varroa.ledger.actions.core", "core", rec, nil, data)
+
+			if len(rec.sent) != 1 || rec.sent[0].TriggerBuild == nil {
+				t.Fatalf("commands = %+v, want one TRIGGER_BUILD", rec.sent)
+			}
+			want := []*mitev1.BuildInputParameter{
+				{Name: "REGION", Type: "ChoiceParameterDefinition", Choices: []string{"north", "south"}},
+			}
+			if got := rec.sent[0].TriggerBuild.ParameterDefinitions; !reflect.DeepEqual(got, want) {
+				t.Fatalf("definitions = %+v, want %+v", got, want)
+			}
+		})
+	}
+}

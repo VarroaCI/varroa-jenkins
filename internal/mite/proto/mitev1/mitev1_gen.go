@@ -147,6 +147,7 @@ type BuildEvent struct {
 	WarningsReportsDropped  int                    `json:"warnings_reports_dropped,omitempty"`
 	SourceGone              bool                   `json:"source_gone,omitempty"`
 	CancelledBy             string                 `json:"cancelled_by,omitempty"`
+	ParameterDefinitions    []*BuildInputParameter `json:"parameter_definitions,omitempty"`
 }
 
 type BuildInput struct {
@@ -1303,13 +1304,14 @@ type RehydrationReloadFailure struct {
 }
 
 type ReplayBuildPayload struct {
-	RunId       string            `json:"run_id"`
-	IntentKey   string            `json:"intent_key"`
-	JobPath     string            `json:"job_path"`
-	SourceRunId string            `json:"source_run_id"`
-	Script      string            `json:"script"`
-	ActingUser  *ActingUser       `json:"acting_user,omitempty"`
-	Parameters  map[string]string `json:"parameters,omitempty"`
+	RunId                string                 `json:"run_id"`
+	IntentKey            string                 `json:"intent_key"`
+	JobPath              string                 `json:"job_path"`
+	SourceRunId          string                 `json:"source_run_id"`
+	Script               string                 `json:"script"`
+	ActingUser           *ActingUser            `json:"acting_user,omitempty"`
+	Parameters           map[string]string      `json:"parameters,omitempty"`
+	ParameterDefinitions []*BuildInputParameter `json:"parameter_definitions,omitempty"`
 }
 
 type ReplayWebhookPayload struct {
@@ -1459,13 +1461,14 @@ type TokenRefreshRequest struct {
 }
 
 type TriggerBuildPayload struct {
-	RunId      string            `json:"run_id"`
-	IntentKey  string            `json:"intent_key"`
-	JobPath    string            `json:"job_path"`
-	Parameters map[string]string `json:"parameters,omitempty"`
-	Actor      string            `json:"actor,omitempty"`
-	Cause      string            `json:"cause,omitempty"`
-	Revision   string            `json:"revision,omitempty"`
+	RunId                string                 `json:"run_id"`
+	IntentKey            string                 `json:"intent_key"`
+	JobPath              string                 `json:"job_path"`
+	Parameters           map[string]string      `json:"parameters,omitempty"`
+	Actor                string                 `json:"actor,omitempty"`
+	Cause                string                 `json:"cause,omitempty"`
+	Revision             string                 `json:"revision,omitempty"`
+	ParameterDefinitions []*BuildInputParameter `json:"parameter_definitions,omitempty"`
 }
 
 type CommandType int32

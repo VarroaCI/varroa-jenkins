@@ -1949,13 +1949,14 @@ func (a *Agent) runCommand(_ context.Context, w commandWork) {
 				break
 			}
 			triggerStatus, triggerErr := a.triggerUntilJobExists(cctx, w.mailbox, jenkins.TriggerBuildRequest{
-				RunID:      payload.RunId,
-				IntentKey:  payload.IntentKey,
-				JobPath:    payload.JobPath,
-				Parameters: payload.Parameters,
-				Actor:      payload.Actor,
-				Cause:      payload.Cause,
-				Revision:   payload.Revision,
+				RunID:                payload.RunId,
+				IntentKey:            payload.IntentKey,
+				JobPath:              payload.JobPath,
+				Parameters:           payload.Parameters,
+				ParameterDefinitions: parameterDefinitionsOf(payload.ParameterDefinitions),
+				Actor:                payload.Actor,
+				Cause:                payload.Cause,
+				Revision:             payload.Revision,
 			})
 			httpStatus = triggerStatus
 			if triggerErr != nil {
@@ -2036,13 +2037,14 @@ func (a *Agent) runCommand(_ context.Context, w commandWork) {
 			}
 			jenkinsClient := a.getJenkinsClient()
 			replayStatus, replayErr := jenkinsClient.ReplayBuild(cctx, jenkins.ReplayBuildRequest{
-				RunID:       payload.RunId,
-				IntentKey:   payload.IntentKey,
-				JobPath:     payload.JobPath,
-				SourceRunID: payload.SourceRunId,
-				Script:      payload.Script,
-				Parameters:  payload.Parameters,
-				ActingUser:  acting,
+				RunID:                payload.RunId,
+				IntentKey:            payload.IntentKey,
+				JobPath:              payload.JobPath,
+				SourceRunID:          payload.SourceRunId,
+				Script:               payload.Script,
+				Parameters:           payload.Parameters,
+				ParameterDefinitions: parameterDefinitionsOf(payload.ParameterDefinitions),
+				ActingUser:           acting,
 			})
 			httpStatus = replayStatus
 			if replayErr != nil {
@@ -2574,6 +2576,19 @@ func actingUserOf(user *mitev1.ActingUser) jenkins.ActingUser {
 		return jenkins.ActingUser{}
 	}
 	return jenkins.ActingUser{Name: user.Name, Email: user.Email, Groups: user.Groups}
+}
+
+// parameterDefinitionsOf maps the recorded parameter definitions of a start
+// command onto the Jenkins request value. An empty list answers nil.
+func parameterDefinitionsOf(definitions []*mitev1.BuildInputParameter) []jenkins.ParameterDefinition {
+	var out []jenkins.ParameterDefinition
+	for _, d := range definitions {
+		if d == nil {
+			continue
+		}
+		out = append(out, jenkins.ParameterDefinition{Name: d.Name, Type: d.Type, Choices: d.Choices})
+	}
+	return out
 }
 
 // handleDesiredState applies a desired-state command: JCasC configuration,

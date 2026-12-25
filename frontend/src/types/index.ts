@@ -2137,11 +2137,12 @@ export interface PipelineTriggers {
   concurrency?: number;
 }
 
-export type PipelineParameterKind = "string" | "boolean" | "choice" | "text" | "password";
+export type PipelineParameterKind = "string" | "boolean" | "choice" | "text" | "password" | "file";
 
 /**
- * One declared build parameter, converted from the items engine's parameter
- * kind into a JSON Schema fragment the frontend's form renders directly.
+ * One build parameter of a job, converted into a JSON Schema fragment that
+ * the form renders. The item declares it, or the last completed runs recorded
+ * it. A password carries no defaultValue.
  */
 export interface PipelineParameter {
   name: string;

@@ -272,8 +272,8 @@ absent when the build published no report.
 On the pipeline page, select **Run**. This control is present only for a caller who holds the
 tenant's `pipelines` write grant.
 
-The drawer renders the job's declared parameters: a text field, a checkbox, a choice selection,
-a text area, or a password field. Fill them in and submit. A repeated submit of the same drawer
+The drawer renders the [parameters of the job](run-operations.md#parameters-in-the-run-drawer): a text field, a checkbox, a choice selection,
+a text area, or a password field. Change them and submit. A repeated submit of the same drawer
 starts one build, not two.
 
 You can start a pending job, but the run can fail until the cell creates the job.

@@ -869,6 +869,15 @@ func (s *Server) handleGetPipelineJob(w http.ResponseWriter, r *http.Request) {
 		detail.Triggers = buildPipelineTriggers(item)
 		detail.Parameters = buildPipelineParameters(item)
 	}
+	// The recorded definitions serve the run drawer alone, so only a caller
+	// who may start the job reads them. A branch container builds nothing.
+	if !hasBranches && s.canWritePipeline(claims, ref, jobPath) {
+		recorded, err := s.deps.RecordStore.JobParameterDefinitions(ctx, ref.Cluster, ref.Tenant, jobPath, fence)
+		if s.handleReaderError(w, err, "get job parameters") {
+			return
+		}
+		detail.Parameters = addRecordedParameters(detail.Parameters, recorded)
+	}
 	detail.Template = s.buildPipelineTemplateInfo(ctx, ref, jobPath, item, summary.LastRun)
 
 	detail.Last30Days = s.buildLast30Days(ctx, ref, jobPath, fence)
