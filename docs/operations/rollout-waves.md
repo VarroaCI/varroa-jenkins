@@ -35,9 +35,9 @@ A controller that already runs the whole version is not held for that version. I
 
 A plugin change from another source, such as a version profile, also waits while a version is held.
 
-Webhooks and runs that Varroa sends still start builds on the items that the controller keeps, also after a wake or a new pod. A new pod of a [cell](cells.md) has no tenant jobs until the hold ends.
+Webhooks and runs that Varroa sends still start builds on the items that the controller keeps, also after a wake or a new pod.
 
-Some starts still use the new JCasC, RBAC, and plugins. These are a start on another Jenkins image and a new pod of a [cell](cells.md). To apply the version before the hold ends, reprovision the controller. In `manual` mode, a change that waits for your approval still waits. The annotation `varroa.dev/rollout-override: "true"` passes a wave but not a pause.
+Two starts still use content of the new version. A start on another Jenkins image uses the new JCasC, RBAC, and plugins. A new pod of a [cell](cells.md) gets the new JCasC, RBAC, and items. Its plugin roll still waits, unless Varroa provisions the cell again during the wait. A cell of a later wave can thus run the version before its wave, also after a failed canary. See [A new pod of a cell](reconciliation.md#a-new-pod-of-a-cell). To apply the version before the hold ends, reprovision the controller. In `manual` mode, a change that waits for your approval still waits. The annotation `varroa.dev/rollout-override: "true"` passes a wave but not a pause.
 
 ## Operate a rollout
 

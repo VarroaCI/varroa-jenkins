@@ -1496,7 +1496,7 @@ func TestPatchControllerStatus_CellPatchShape(t *testing.T) {
 	}
 	for _, key := range []string{
 		"warm", "appliedTenants", "drainingTenants", "evacuate", "unreadySince", "rolledAt", "tenantWarnings",
-		"instance", "previousInstance", "previousInstanceLastSeen", "rehydration",
+		"instance", "pushedInstance", "previousInstance", "previousInstanceLastSeen", "rehydration",
 	} {
 		if _, present := cell[key]; !present {
 			t.Errorf("patch body's status.cell missing key %q: %v", key, cell)

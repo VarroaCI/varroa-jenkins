@@ -1,12 +1,14 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	mitev1 "github.com/varroaci/varroa-jenkins/internal/mite/proto/mitev1"
 )
 
@@ -40,6 +42,7 @@ import (
 // the next tick.
 func (r *Reconciler) updateCellInstance(ctx context.Context, cr *v1alpha1.Controller) {
 	key := cr.Namespace + "/" + cr.Name
+	adoptPushedInstance(cr)
 	pod, err := r.client.GetControllerPod(ctx, cr.Namespace, cr.Name)
 	if err != nil {
 		if r.Logger != nil {
@@ -88,6 +91,66 @@ func resultFromReplacedPod(cr *v1alpha1.Controller, d *mitev1.DesiredStateResult
 	cell, last := cr.Status.Cell, cr.Status.LastApplyResult
 	return d.CellInstance != "" && cell != nil && d.CellInstance == cell.PreviousInstance &&
 		last != nil && last.Instance != "" && last.Instance == cell.Instance
+}
+
+// adoptPushedInstance records the pod that the status names as the pod that
+// got its first push, for a cell that got a push and has no pushedInstance.
+// Such a status does not prove which pod got the push, and a held change must
+// not go to a running pod. Call it before the pod read of the tick, so a pod
+// that replaced the named one still counts as new. After a confirmed absence,
+// previousInstance names the pod.
+func adoptPushedInstance(cr *v1alpha1.Controller) {
+	cell := cr.Status.Cell
+	if !isCellController(cr) || cell == nil || cell.PushedInstance != "" || cr.Status.LastDesiredPushAt == nil {
+		return
+	}
+	cell.PushedInstance = cmp.Or(cell.Instance, cell.PreviousInstance)
+}
+
+// cellStartPushDue reports whether the present pod of a cell got no desired
+// state yet. The caller also checks for a new mite stream, because
+// status.cell.instance can name the new pod while the stream of the old pod is
+// still open. A cell that got a push but has no pushedInstance proves no new
+// pod (adoptPushedInstance). An apply result of the pod proves an earlier push
+// whose status write failed.
+func cellStartPushDue(cr *v1alpha1.Controller) bool {
+	cell, last := cr.Status.Cell, cr.Status.LastApplyResult
+	return isCellController(cr) && cell != nil && cell.Instance != "" &&
+		cell.PushedInstance != cell.Instance &&
+		(cell.PushedInstance != "" || cr.Status.LastDesiredPushAt == nil) &&
+		(last == nil || last.Instance != cell.Instance)
+}
+
+// recordCellStartPush publishes the audit event of a first push that passed a
+// gate with new content. Call it before the push is stamped on the status,
+// because it compares the content with the content that was delivered before.
+func (r *Reconciler) recordCellStartPush(cr *v1alpha1.Controller, mode v1alpha1.ReconciliationMode,
+	contentHash string, heldByRollout bool, hold rolloutHold) {
+	if cr.Status.DesiredContentHash == contentHash {
+		return
+	}
+	var cause string
+	switch {
+	case heldByRollout:
+		cause = hold.reason()
+	case mode == v1alpha1.ReconciliationModeManual:
+		cause = "waiting for an approval"
+	default:
+		return
+	}
+	message := "the new cell pod got the present content, which was " + cause
+	r.Logger.Info(message, "controller", cr.Namespace+"/"+cr.Name, "instance", cr.Status.Cell.Instance)
+	if r.activityPublisher != nil {
+		r.activityPublisher.Publish(activity.Event{
+			Type:       "cell.held_content_applied",
+			Source:     "operator",
+			Controller: cr.Name,
+			Namespace:  cr.Namespace,
+			Message:    message,
+			Instance:   cr.Status.Cell.Instance,
+			Severity:   "warning",
+		})
+	}
 }
 
 // applyCellItemsResult applies the items walk of a desired-state result to

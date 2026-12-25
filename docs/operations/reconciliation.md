@@ -56,8 +56,20 @@ These starts use the current JCasC, RBAC, and plugins without an approval:
 - **The first start.** No approved content exists yet.
 - **A missing ConfigMap.** Varroa keeps the approved content in the ConfigMaps of the controller whose names end in `-casc` and `-plugins`. If one of them does not exist, the start uses the current content for it, and the operator logs an error.
 - **A reprovision request on a sleeping or stopped controller.** The next start applies the current content. Use it when the approved content does not start.
-- **A cell.** A cell keeps no items on its disk. While a change waits in `manual` mode, or while a rollout holds a change, a new cell pod has no tenant jobs. Approve the change or end the hold to restore them. A bundle that does not resolve has the same effect.
+- **A cell.** A cell keeps no items on its disk, so a new cell pod also gets the current items. Its plugins can be the earlier ones. See [A new pod of a cell](#a-new-pod-of-a-cell).
 
-The items are not part of these starts. In `manual` mode, a waiting change stays pending until you approve it.
+On a controller that is not a cell, the items are not part of these starts. In `manual` mode, a waiting change stays pending until you approve it.
 
-The plugins and the JCasC have separate approvals. When you approve only the plugin roll, Jenkins starts with the new plugins and the approved JCasC. If a plugin that you remove still has approved JCasC, approve the JCasC change first. On a cell, approve the JCasC change first, because the new pod has no tenant jobs while that change waits. If Jenkins refuses the change for a missing plugin, approve the plugin roll next. Then approve the change again if it still waits.
+The plugins and the JCasC have separate approvals. When you approve only the plugin roll, Jenkins starts with the new plugins and the approved JCasC. If a plugin that you remove still has approved JCasC, approve the JCasC change first. On a cell, the approval of the plugin roll applies both changes, because the roll starts a new pod.
+
+### A new pod of a cell
+
+A new pod of a [cell](cells.md) gets the current JCasC, RBAC, and items without an approval. This is also true while a rollout pause or an earlier wave holds the change, and after a failed canary. The waiting change ends, and the next change waits again. A reconnect of the same pod ends no wait. Varroa then sends only content that the pod already got, and Jenkins can apply a part that it did not apply before.
+
+The activity event `cell.held_content_applied` names the pod and the hold. If the operator stops before it saves the status, the event can occur two times. `status.cell.pushedInstance` holds the UID of the last pod that got its first push. After the first start of an operator version with this rule, it holds the UID of the pod that ran at that time.
+
+A plugin roll still waits. A new pod installs the plugin list that Varroa wrote when it last provisioned the cell. After a node drain or a deleted pod, that is the earlier list. If Varroa provisions the cell again during the wait, for example for a start from Stopped or another pod setting, the new pod installs the current list. If the current JCasC needs a plugin of that roll, Jenkins refuses the JCasC, and `ConfigApplyFailed` is `True`. The tenant jobs still apply, except a job whose type needs the plugin. Approve the plugin roll, or end the rollout hold, to repair it.
+
+A new pod has no tenant jobs while the bundle does not resolve, or while Varroa cannot read a `Tenant` of the cell.
+
+The first start of an operator version with this rule changes no running pod. A pod that was replaced during a wait before that upgrade can have no tenant jobs. It gets them when the wait ends or at its next replacement.

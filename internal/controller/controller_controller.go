@@ -4935,6 +4935,14 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 	// pause, manual-mode, and wave gates. Those gates hold back a new
 	// state, and this one was already delivered.
 	redeliver := reconnected && cr.Status.DesiredStateHash == desiredHash
+	// The home of a new cell pod holds no items, so the first push to that
+	// pod passes the same gates with the present state.
+	startPush := reconnected && cellStartPushDue(cr)
+	if isCellController(cr) && cr.Status.DesiredStateHash == desiredHash {
+		// The cell got this state, so there is nothing to hold, and the
+		// drift window sends it again when its apply gives no result.
+		holdsPush = false
+	}
 
 	// An explicit reprovision request forces a re-push regardless of the
 	// convergence window. Reconcile consumed the annotation one-shot before
@@ -5026,7 +5034,7 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 	// Rollout gates: rolloutHoldFor decided them before the plugin check, so
 	// one answer covers the plugins and the push. They run before the
 	// manual-mode check, because a pause applies in each mode.
-	if holdsPush && !redeliver {
+	if holdsPush && !redeliver && !startPush {
 		if reconnected {
 			r.sendContentHeld(ctx, cr, policy, logger)
 		}
@@ -5044,7 +5052,7 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 	}
 
 	// Check reconciliation mode.
-	if policy.Mode == v1alpha1.ReconciliationModeManual && !redeliver {
+	if policy.Mode == v1alpha1.ReconciliationModeManual && !redeliver && !startPush {
 		// An unchanged hash means that the mite holds this desired state.
 		// The pending restart of a failed apply is decided above.
 		if cr.Status.DesiredStateHash == desiredHash {
@@ -5123,6 +5131,10 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 		r.markReconcileBlocked(ctx, cr, v1alpha1.ReasonReconcileBlockedDesiredStatePushFailed, sendErr.Error())
 		return fmt.Errorf("send desired state: %w", sendErr)
 	default:
+		if startPush {
+			r.recordCellStartPush(cr, policy.Mode, contentHash, holdsPush, hold)
+			cr.Status.PendingRestart = nil
+		}
 		cr.Status.DesiredStateHash = desiredHash
 		cr.Status.DesiredContentHash = computeDesiredContentHash(desired)
 		recordCellDrainingTenants(&cr.Status, isCellController(cr), drainingTenants)
@@ -5134,6 +5146,9 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 			r.miteTokenMu.Lock()
 			r.lastMiteEpoch[key] = connEpoch
 			r.miteTokenMu.Unlock()
+			if isCellController(cr) && cr.Status.Cell != nil {
+				cr.Status.Cell.PushedInstance = cr.Status.Cell.Instance
+			}
 		}
 	}
 

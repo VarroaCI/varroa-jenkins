@@ -408,7 +408,7 @@ const BACKEND_EMITTED_TYPES = [
   "controller.breakglass.granted", "controller.hibernated", "controller.woken",
   "controller.restarted", "controller.reprovisioned",
   "deletion.approved", "pluginRoll.approved",
-  "cell.rolled", "tenant.placed", "tenant.moved", "tenant.purge_failed", "cellpool.updated",
+  "cell.rolled", "cell.held_content_applied", "tenant.placed", "tenant.moved", "tenant.purge_failed", "cellpool.updated",
   "cluster.drain.started", "cluster.drain.completed", "cluster.drain.canceled",
   "broodop.run.started", "broodop.run.finished", "broodop.target.finished",
   "command.succeeded", "command.failed",

@@ -196,7 +196,7 @@ describe("PluginRollBanner", () => {
   it.each<[string, Partial<ControllerDetail>, RegExp]>([
     ["the plugin roll for a new version", {}, /^Approve the plugin roll first\./],
     ["the configuration for a removed plugin", { pendingPluginRoll: { ...PENDING, changes: ["-sonar:2.17"] } }, /^The roll removes a plugin\..*approve that change first\.$/],
-    ["the configuration on a cell", { kind: "cell" }, /^Approve the configuration change first, .* approve the plugin roll next\.$/],
+    ["the plugin roll for both changes on a cell", { kind: "cell" }, /^Approve the plugin roll to apply both changes\./],
   ])("names the first approval when both changes wait: %s", (_name, over, text) => {
     const alone = show({ pendingPluginRoll: PENDING, ...over });
     expect(screen.queryByText(text)).not.toBeInTheDocument();

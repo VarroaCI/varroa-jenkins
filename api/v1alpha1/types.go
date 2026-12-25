@@ -695,6 +695,14 @@ type CellStatus struct {
 	// +optional
 	Instance string `json:"instance,omitempty"`
 
+	// PushedInstance is the pod uid that got the first desired state of its
+	// pod. While it differs from Instance, the next push goes to a new pod and
+	// waits for no approval and no rollout. The controller reconciler replaces
+	// it after that push and never clears it. For a cell that got a push and
+	// has no value here, the reconciler records the pod that the status names.
+	// +optional
+	PushedInstance string `json:"pushedInstance,omitempty"`
+
 	// PreviousInstance is the pod uid Instance held before its last
 	// change. A controller with no cell role reports it as a dead
 	// instance in its own tenant.sync announcement, so the recorder's
