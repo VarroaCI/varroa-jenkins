@@ -14,7 +14,6 @@ import (
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/controller/runners"
-	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 )
 
 // defaultCellGatewayGRPCPort is the gateway's built-in gRPC listen port,
@@ -333,16 +332,18 @@ func (r *Reconciler) gatewayGRPCPort() int32 {
 // edit of the spec and the next Tenant pass. The stale list keeps a namespace
 // the tenant left until its last agent pod ends. A tenant whose Tenant no
 // longer exists, or that carries no pipelines tenancy, is skipped: the admitted
-// namespace set must never include one a tenant does not actually use.
-func (r *Reconciler) cellTenantAgentNamespaces(ctx context.Context, cr *v1alpha1.Controller) []string {
-	if cr.Status.Cell == nil {
-		return nil
+// namespace set must never include one a tenant does not actually use. A failed
+// read of a Tenant is an error, because a set without its namespaces cuts off
+// its running agents.
+func (r *Reconciler) cellTenantAgentNamespaces(ctx context.Context, cr *v1alpha1.Controller) ([]string, error) {
+	tenants, err := r.listPlacedTenants(ctx, cr)
+	if err != nil {
+		return nil, err
 	}
 	seen := make(map[string]bool)
 	var namespaces []string
-	for _, tenantName := range cr.Status.Cell.Tenants {
-		tenant, err := crdstore.Get[v1alpha1.Tenant](ctx, r.store, tenantName, "")
-		if err != nil || tenant == nil || tenant.Spec.Pipelines == nil {
+	for _, tenant := range tenants {
+		if tenant.Spec.Pipelines == nil {
 			continue
 		}
 		candidates := []string{tenant.Spec.Pipelines.AgentNamespace}
@@ -359,7 +360,7 @@ func (r *Reconciler) cellTenantAgentNamespaces(ctx context.Context, cr *v1alpha1
 		}
 	}
 	sort.Strings(namespaces)
-	return namespaces
+	return namespaces, nil
 }
 
 // reconcileCellNetworkPolicy creates, updates, or deletes a cell's
@@ -386,12 +387,16 @@ func (r *Reconciler) reconcileCellNetworkPolicy(ctx context.Context, cr *v1alpha
 	if err != nil {
 		return fmt.Errorf("read cell pool libraries: %w", err)
 	}
+	agentNamespaces, err := r.cellTenantAgentNamespaces(ctx, cr)
+	if err != nil {
+		return err
+	}
 	spec := CellPolicySpec{
 		ControllerName:          controllerPrefix(cr),
 		Namespace:               cr.Namespace,
 		ReleaseNamespace:        r.getOperatorNamespace(),
 		GatewayGRPCPort:         r.gatewayGRPCPort(),
-		AgentNamespaces:         r.cellTenantAgentNamespaces(ctx, cr),
+		AgentNamespaces:         agentNamespaces,
 		APIServerEgress:         r.cellsConfig.APIServerEgress,
 		IngressControllerEgress: r.cellsConfig.IngressControllerEgress,
 		TelemetryEgress:         r.cellsConfig.TelemetryEgress,

@@ -10,6 +10,16 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 )
 
+// mustPlacedTenants reads the placed tenants of cr as one reconcile tick does.
+func mustPlacedTenants(t *testing.T, rec *Reconciler, cr *v1alpha1.Controller) []*v1alpha1.Tenant {
+	t.Helper()
+	tenants, err := rec.listPlacedTenants(context.Background(), cr)
+	if err != nil {
+		t.Fatalf("listPlacedTenants: %v", err)
+	}
+	return tenants
+}
+
 // TestListPlacedTenants_OneReadPerTenant is task 8.11a's acceptance: one Tenant
 // read per name in status.cell.tenants, and a missing Tenant leaves every
 // other tenant unaffected.
@@ -29,7 +39,7 @@ func TestListPlacedTenants_OneReadPerTenant(t *testing.T) {
 	cr := cellControllerFixture()
 	cr.Status.Cell = &v1alpha1.CellStatus{Tenants: []string{"payments", "ghost", "search"}}
 
-	tenants := rec.listPlacedTenants(context.Background(), cr)
+	tenants := mustPlacedTenants(t, rec, cr)
 
 	names := map[string]bool{}
 	for _, tm := range tenants {
@@ -47,7 +57,7 @@ func TestListPlacedTenants_NilCellStatus(t *testing.T) {
 	rec := newTestReconciler(client)
 	cr := cellControllerFixture()
 
-	tenants := rec.listPlacedTenants(context.Background(), cr)
+	tenants := mustPlacedTenants(t, rec, cr)
 	if len(tenants) != 0 {
 		t.Errorf("expected no tenants, got %+v", tenants)
 	}

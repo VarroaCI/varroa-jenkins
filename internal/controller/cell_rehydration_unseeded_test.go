@@ -74,7 +74,7 @@ func TestAttachCellRehydration_NumberOnlyRoundHoldsOnlyUncoveredJobs(t *testing.
 	send := func(cmdID string) *mitev1.DesiredStateCommand {
 		t.Helper()
 		desired := &mitev1.DesiredStateCommand{CommandId: cmdID}
-		plan := rec.attachCellRehydration(context.Background(), cr, desired, false, now)
+		plan := rec.attachCellRehydration(context.Background(), cr, mustPlacedTenants(t, rec, cr), desired, false, now)
 		if plan == nil || desired.Rehydration == nil {
 			t.Fatalf("%s: expected a bundle sent", cmdID)
 		}
@@ -136,7 +136,7 @@ func TestAttachCellRehydration_NumberOnlyRoundHoldsOnlyUncoveredJobs(t *testing.
 	for ; tick <= jobCount+5; tick++ {
 		cmdID := fmt.Sprintf("cmd-%d", tick)
 		desired := &mitev1.DesiredStateCommand{CommandId: cmdID}
-		plan := rec.attachCellRehydration(context.Background(), cr, desired, false, now)
+		plan := rec.attachCellRehydration(context.Background(), cr, mustPlacedTenants(t, rec, cr), desired, false, now)
 		if plan == nil {
 			break
 		}
@@ -175,7 +175,7 @@ func TestAttachCellRehydration_LostInFlightRecordSelfHeals(t *testing.T) {
 	now := time.Now()
 
 	desired1 := &mitev1.DesiredStateCommand{CommandId: "cmd-1"}
-	plan1 := rec.attachCellRehydration(context.Background(), cr, desired1, false, now)
+	plan1 := rec.attachCellRehydration(context.Background(), cr, mustPlacedTenants(t, rec, cr), desired1, false, now)
 	if plan1 == nil {
 		t.Fatal("tick 1: expected a send plan")
 	}
@@ -186,7 +186,7 @@ func TestAttachCellRehydration_LostInFlightRecordSelfHeals(t *testing.T) {
 	rec.dropRehydrationInFlight(cr.Namespace + "/" + cr.Name)
 
 	desired2 := &mitev1.DesiredStateCommand{CommandId: "cmd-2"}
-	plan2 := rec.attachCellRehydration(context.Background(), cr, desired2, false, now)
+	plan2 := rec.attachCellRehydration(context.Background(), cr, mustPlacedTenants(t, rec, cr), desired2, false, now)
 	if plan2 == nil || desired2.Rehydration == nil {
 		t.Fatal("tick 2: expected the pending tenant to send its next block")
 	}
@@ -203,7 +203,7 @@ func TestAttachCellRehydration_RolledInstanceRenumbersEveryJob(t *testing.T) {
 	now := time.Now()
 
 	desired1 := &mitev1.DesiredStateCommand{CommandId: "cmd-1"}
-	plan1 := rec.attachCellRehydration(context.Background(), cr, desired1, false, now)
+	plan1 := rec.attachCellRehydration(context.Background(), cr, mustPlacedTenants(t, rec, cr), desired1, false, now)
 	if plan1 == nil {
 		t.Fatal("tick 1: expected a send plan")
 	}
@@ -213,7 +213,7 @@ func TestAttachCellRehydration_RolledInstanceRenumbersEveryJob(t *testing.T) {
 
 	cr.Status.Cell.Instance = "uid-2"
 	desired2 := &mitev1.DesiredStateCommand{CommandId: "cmd-2"}
-	plan2 := rec.attachCellRehydration(context.Background(), cr, desired2, false, now)
+	plan2 := rec.attachCellRehydration(context.Background(), cr, mustPlacedTenants(t, rec, cr), desired2, false, now)
 	if plan2 == nil || desired2.Rehydration == nil {
 		t.Fatal("rolled instance: expected a bundle")
 	}

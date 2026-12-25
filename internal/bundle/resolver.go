@@ -18,6 +18,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	"gopkg.in/yaml.v3"
 
+	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/jenkins/items"
 	"github.com/varroaci/varroa-jenkins/internal/oci"
 )
@@ -89,6 +90,11 @@ type MaterializedBundle struct {
 	// after both steps. No code path that writes a ConfigMap reads this
 	// field.
 	CellFolderCredentials []CellFolderCredentials
+
+	// CellTenants holds the placed tenants that the cell content was built
+	// from. The caller that builds the desired-state command uses this list
+	// and reads no Tenant again. The ConfigMap write path does not read it.
+	CellTenants []*v1alpha1.Tenant
 
 	// CellDrainingTenants names the placed tenants whose folder the cell
 	// content leaves out, because each one moves to another cell. The

@@ -2,35 +2,45 @@ package controller
 
 import (
 	"context"
+	"errors"
+	"fmt"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/controller/cells"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 )
 
-// listPlacedTenants reads each Tenant named in cr.Status.Cell.Tenants, once per
-// tick (design D7). A missing Tenant is skipped and logged: it does not fail
-// the tick, and it leaves every other tenant unaffected. The controller
-// reconciler needs each Tenant's spec.pipelines for the bundle reference and
-// the agent namespace, and each Tenant's Placed condition for the drain
-// filter (design D4).
-func (r *Reconciler) listPlacedTenants(ctx context.Context, cr *v1alpha1.Controller) []*v1alpha1.Tenant {
+// errTenantRead marks a failed read of a placed Tenant. It does not mean that
+// the Tenant does not exist: a caller stops its decision for this tick and
+// keeps the present state of the cell.
+var errTenantRead = errors.New("tenant read failed")
+
+// listPlacedTenants reads each Tenant named in cr.Status.Cell.Tenants. A Tenant
+// that does not exist is skipped and logged, and leaves every other tenant
+// unaffected. Each other error wraps errTenantRead and returns no list, because
+// the mite deletes the jobs of a tenant that the desired state leaves out.
+func (r *Reconciler) listPlacedTenants(ctx context.Context, cr *v1alpha1.Controller) ([]*v1alpha1.Tenant, error) {
 	if cr.Status.Cell == nil {
-		return nil
+		return nil, nil
 	}
 	tenants := make([]*v1alpha1.Tenant, 0, len(cr.Status.Cell.Tenants))
 	for _, name := range cr.Status.Cell.Tenants {
 		tenant, err := crdstore.Get[v1alpha1.Tenant](ctx, r.store, name, "")
-		if err != nil {
+		if apierrors.IsNotFound(err) {
 			if r.Logger != nil {
-				r.Logger.Warn("cell content: tenant Tenant not found", "tenant", name,
-					"controller", cr.Namespace+"/"+cr.Name, "error", err)
+				r.Logger.Warn("cell content: placed tenant does not exist", "tenant", name,
+					"controller", cr.Namespace+"/"+cr.Name)
 			}
 			continue
 		}
+		if err != nil {
+			return nil, fmt.Errorf("tenant %q: %w: %w", name, errTenantRead, err)
+		}
 		tenants = append(tenants, tenant)
 	}
-	return tenants
+	return tenants, nil
 }
 
 // tenantIsDrainingFromCell reports whether tenant drains from cr (design D4,
