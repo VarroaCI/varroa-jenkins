@@ -11,7 +11,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
-	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 )
 
 // The provisioning budget counts two steps of the current pod as zero, up to
@@ -39,14 +38,14 @@ func provisioningLimitsFrom(defaults *v1alpha1.ProvisioningDefaults) provisionin
 	return provisioningLimits{Base: base, Hard: base + maxProvisioningCredit}
 }
 
-// currentProvisioningLimits reads ProvisioningDefaults now. A failed read
-// gives the default limits, the same rule as every optional defaults field.
-func (r *Reconciler) currentProvisioningLimits(ctx context.Context) provisioningLimits {
-	d, err := crdstore.Get[v1alpha1.ProvisioningDefaults](ctx, r.store, provisioningDefaultsName, "")
+// currentProvisioningLimits reads ProvisioningDefaults now. An absent object
+// gives the default limits. A failed read is an error.
+func (r *Reconciler) currentProvisioningLimits(ctx context.Context) (provisioningLimits, error) {
+	d, err := r.readProvisioningDefaults(ctx)
 	if err != nil {
-		return provisioningLimitsFrom(nil)
+		return provisioningLimits{}, err
 	}
-	return provisioningLimitsFrom(d)
+	return provisioningLimitsFrom(d), nil
 }
 
 // provisioningBudget is the provisioning timeout verdict of one tick.

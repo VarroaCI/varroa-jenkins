@@ -2,14 +2,10 @@ package controller
 
 import (
 	"context"
-	"fmt"
 	"strings"
-
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/bundle"
-	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 )
 
 // resolveRuntimeUpdateSiteURL returns the URL of the runtime update site that
@@ -46,9 +42,9 @@ func resolveRuntimeUpdateSiteURL(defaults *v1alpha1.ProvisioningDefaults, ucBase
 // bundle set, because the update site decides where Jenkins fetches plugin
 // metadata.
 func (r *Reconciler) applyRuntimeUpdateSite(ctx context.Context, cr *v1alpha1.Controller, mat *bundle.MaterializedBundle) error {
-	defaults, err := crdstore.Get[v1alpha1.ProvisioningDefaults](ctx, r.store, provisioningDefaultsName, "")
-	if err != nil && !apierrors.IsNotFound(err) {
-		return fmt.Errorf("read provisioning defaults: %w", err)
+	defaults, err := r.readProvisioningDefaults(ctx)
+	if err != nil {
+		return err
 	}
 	url := resolveRuntimeUpdateSiteURL(defaults, r.ucBaseURL, r.jenkinsUpstreamURL)
 	out, overrode, err := bundle.InjectUpdateSites(mat.JenkinsYAML, url)
