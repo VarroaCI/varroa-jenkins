@@ -9,23 +9,32 @@ import com.sun.net.httpserver.HttpServer;
 import hudson.model.Result;
 
 import java.io.OutputStream;
+import java.lang.reflect.Field;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.logging.Level;
 
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
+import org.jenkinsci.plugins.workflow.cps.CpsStepContext;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
 import org.jenkinsci.plugins.workflow.job.WorkflowRun;
+import org.jenkinsci.plugins.workflow.steps.StepExecution;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 import org.jvnet.hudson.test.JenkinsRule;
+import org.jvnet.hudson.test.LoggerRule;
 
 /**
  * Tests for {@link VarroaBuildStep} (tasks 9.5, 9.6): the asynchronous
@@ -38,6 +47,9 @@ public class VarroaBuildStepTest {
 
     @Rule
     public TemporaryFolder tmp = new TemporaryFolder();
+
+    @Rule
+    public LoggerRule logs = new LoggerRule();
 
     private HttpServer server;
 
@@ -261,6 +273,228 @@ public class VarroaBuildStepTest {
 
         WorkflowRun run = scheduleAndWait("node { varroa.build(tenant: 'beta', job: 'deploy') }", Result.FAILURE);
         j.assertLogContains("varroaBuild: CROSS_TENANT: Tenant beta exports no job matching deploy.", run);
+    }
+
+    // ---- a retryable veto on the build call: no build exists, so the step sends the call again ----
+
+    private static final String NO_CELL =
+            "{\"reason_code\":\"NOT_READY\",\"message\":\"the home slot of job beta/deploy holds no cell\"}";
+
+    /**
+     * Serves the build route with {@code replies} in order, and then with the
+     * last one again. It answers the recorded request bodies.
+     */
+    private List<String> serveBuildReplies(String... replies) {
+        List<String> bodies = new CopyOnWriteArrayList<>();
+        server.createContext("/v1/cross-tenant/build", ex -> {
+            bodies.add(new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            respond(ex, replies[Math.min(bodies.size(), replies.length) - 1]);
+        });
+        return bodies;
+    }
+
+    @Test
+    public void aRetryableVetoOnTheBuildCallSendsTheSameCallAgain() throws Exception {
+        installClient();
+        List<String> bodies = serveBuildReplies(NO_CELL, "{\"code\":\"UNAVAILABLE\"}",
+                "{\"run_id\":\"\",\"state\":\"pending\"}");
+        AtomicInteger buildCallsAtFirstPoll = new AtomicInteger();
+        server.createContext("/v1/cross-tenant/status", ex -> {
+            buildCallsAtFirstPoll.compareAndSet(0, bodies.size());
+            respond(ex, "{\"run_id\":\"run-1\",\"state\":\"completed\",\"result\":\"SUCCESS\",\"build_number\":3}");
+        });
+        server.createContext("/v1/cross-tenant/artifact", ex -> respond(ex, "{\"artifacts\":[]}"));
+
+        WorkflowRun run = scheduleAndWait("node { def h = varroa.build(tenant: 'beta', job: 'deploy', "
+                + "params: [version: '1.4.0']); echo(\"RESULT=${h.result}\") }", Result.SUCCESS);
+        j.assertLogContains("varroaBuild: deploy did not start yet "
+                + "(NOT_READY: the home slot of job beta/deploy holds no cell); the step tries again", run);
+        j.assertLogContains("RESULT=SUCCESS", run);
+        assertEquals("the step sends no build call after the accepted one", 3, bodies.size());
+        assertEquals("each call carries the same sequence and parameters", 1, Set.copyOf(bodies).size());
+        assertTrue("the call carries the parameters", bodies.get(0).contains("\"version\":\"1.4.0\""));
+        assertEquals("the step polls no status before the accepted call", 3, buildCallsAtFirstPoll.get());
+    }
+
+    @Test
+    public void waitFalseReturnsOnlyAfterTheBuildCallIsAccepted() throws Exception {
+        installClient();
+        List<String> bodies = serveBuildReplies(NO_CELL, "{\"run_id\":\"\",\"state\":\"pending\"}");
+        AtomicInteger statusCalls = new AtomicInteger();
+        server.createContext("/v1/cross-tenant/status", ex -> {
+            statusCalls.incrementAndGet();
+            respond(ex, "{\"run_id\":\"run-1\",\"state\":\"running\"}");
+        });
+
+        WorkflowRun run = scheduleAndWait("node { def h = varroa.build(tenant: 'beta', job: 'deploy', wait: false); "
+                + "echo(\"STATE=${h.state}\") }", Result.SUCCESS);
+        j.assertLogContains("STATE=pending", run);
+        assertEquals(2, bodies.size());
+        assertEquals("wait:false must never poll the status", 0, statusCalls.get());
+    }
+
+    @Test
+    public void aPermanentVetoOnARepeatedBuildCallFailsTheStep() throws Exception {
+        installClient();
+        List<String> bodies = serveBuildReplies(NO_CELL,
+                "{\"reason_code\":\"CROSS_TENANT\",\"message\":\"Tenant beta exports no job matching deploy.\"}");
+
+        WorkflowRun run = scheduleAndWait("node { varroa.build(tenant: 'beta', job: 'deploy') }", Result.FAILURE);
+        j.assertLogContains("varroaBuild: CROSS_TENANT: Tenant beta exports no job matching deploy.", run);
+        assertEquals(2, bodies.size());
+    }
+
+    /** The home slot gets its cell after the ceiling, so the second reply accepts a call that is too late. */
+    @Test
+    public void aBuildThatDoesNotStartInTimeFailsAtTheCeiling() throws Exception {
+        VarroaPollPolicy.setBoundsForTesting(30L, 150L, 60_000L);
+        installClient();
+        List<String> bodies = serveBuildReplies(NO_CELL, "{\"run_id\":\"\",\"state\":\"pending\"}");
+
+        WorkflowRun run = scheduleAndWait("node { varroa.build(tenant: 'beta', job: 'deploy', wait: false) }",
+                Result.FAILURE);
+        j.assertLogContains("varroaBuild: no build of deploy started within 24 hours: "
+                + "NOT_READY: the home slot of job beta/deploy holds no cell", run);
+        assertEquals("the step sends no build call past the ceiling", 1, bodies.size());
+    }
+
+    /**
+     * After five minutes the step waits 12 to 18 seconds between two calls.
+     * With 3 seconds left, it waits only until the ceiling.
+     */
+    @Test
+    public void theLastDelayEndsAtTheCeiling() throws Exception {
+        long sixMinutes = Duration.ofMinutes(6).toMillis();
+        VarroaPollPolicy.setBoundsForTesting(sixMinutes, sixMinutes + 3_000L, 60_000L);
+        installClient();
+        serveBuildReplies(NO_CELL);
+        WorkflowJob p = j.jenkins.createProject(WorkflowJob.class, "p-" + System.nanoTime());
+        p.setDefinition(new CpsFlowDefinition("varroa.build(tenant: 'beta', job: 'deploy', wait: false)", true));
+        WorkflowRun run = p.scheduleBuild2(0).waitForStart();
+        j.waitForMessage("did not start yet", run);
+        StepExecution step = run.getExecution().getCurrentExecutions(false).get().get(0);
+        Field startedAt = step.getClass().getDeclaredField("startedAtMillis");
+        startedAt.setAccessible(true);
+        startedAt.set(step, System.currentTimeMillis() - sixMinutes);
+
+        long from = System.nanoTime();
+        j.assertBuildStatus(Result.FAILURE, j.waitForCompletion(run));
+        long seconds = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - from);
+        j.assertLogContains("no build of deploy started within 24 hours", run);
+        assertTrue("the step fails at the ceiling, not " + seconds + " seconds later", seconds < 12);
+    }
+
+    /** Holds the second build call of a step until {@link #release}, so a test can act while it is in flight. */
+    private final class HeldBuildCall {
+        private final AtomicInteger calls = new AtomicInteger();
+        private final CountDownLatch arrived = new CountDownLatch(1);
+        private final CountDownLatch released = new CountDownLatch(1);
+
+        HeldBuildCall() {
+            server.createContext("/v1/cross-tenant/build", ex -> {
+                if (calls.incrementAndGet() == 1) {
+                    respond(ex, NO_CELL);
+                    return;
+                }
+                arrived.countDown();
+                try {
+                    released.await(4, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                respond(ex, "{\"run_id\":\"\",\"state\":\"pending\"}");
+            });
+        }
+
+        void awaitInFlight() throws InterruptedException {
+            assertTrue("the step repeats the build call", arrived.await(30, TimeUnit.SECONDS));
+        }
+
+        void release() {
+            released.countDown();
+        }
+
+        /** The name of the thread that sends the build call, or the empty string when none does. */
+        String sender() {
+            for (var entry : Thread.getAllStackTraces().entrySet()) {
+                for (StackTraceElement frame : entry.getValue()) {
+                    if (frame.getClassName().endsWith("VarroaBuildStep$Execution") && "trigger".equals(frame.getMethodName())) {
+                        return entry.getKey().getName();
+                    }
+                }
+            }
+            return "";
+        }
+    }
+
+    @Test
+    public void aBuildCallHoldsNoTimerThread() throws Exception {
+        installClient();
+        HeldBuildCall held = new HeldBuildCall();
+        WorkflowJob p = j.jenkins.createProject(WorkflowJob.class, "p-" + System.nanoTime());
+        p.setDefinition(new CpsFlowDefinition("varroa.build(tenant: 'beta', job: 'deploy', wait: false)", true));
+        WorkflowRun run = p.scheduleBuild2(0).waitForStart();
+
+        held.awaitInFlight();
+        String sender = held.sender();
+        held.release();
+        j.assertBuildStatusSuccess(j.waitForCompletion(run));
+        assertTrue("the call runs on the remoting pool, not on " + sender,
+                sender.startsWith("Computer.threadPoolForRemoting"));
+    }
+
+    /** The recorder accepts a call that was in flight at the abort. The abort stays the one outcome of the step. */
+    @Test
+    public void aReplyAfterAnAbortGivesNoSecondOutcome() throws Exception {
+        logs.record(CpsStepContext.class, Level.FINE).capture(100);
+        installClient();
+        HeldBuildCall held = new HeldBuildCall();
+        WorkflowJob p = j.jenkins.createProject(WorkflowJob.class, "p-" + System.nanoTime());
+        p.setDefinition(new CpsFlowDefinition("varroa.build(tenant: 'beta', job: 'deploy', wait: false)", true));
+        WorkflowRun run = p.scheduleBuild2(0).waitForStart();
+
+        held.awaitInFlight();
+        run.doStop();
+        j.assertBuildStatus(Result.ABORTED, j.waitForCompletion(run));
+        assertTrue("the call is still in flight after the abort", !held.sender().isEmpty());
+        held.release();
+        while (!held.sender().isEmpty()) {
+            Thread.sleep(50L);
+        }
+        assertTrue("the step completes one time; log: " + logs.getMessages(),
+                logs.getMessages().stream().noneMatch(m -> m.startsWith("already completed")));
+    }
+
+    @Test
+    public void anAbortedBuildStartsNoTargetBuild() throws Exception {
+        assertSendsNoBuildCallAfter(WorkflowRun::doStop);
+    }
+
+    @Test
+    public void aKilledBuildStartsNoTargetBuild() throws Exception {
+        assertSendsNoBuildCallAfter(WorkflowRun::doKill);
+    }
+
+    /** One way to end a run. */
+    private interface RunEnd {
+        void end(WorkflowRun run) throws Exception;
+    }
+
+    /** Ends a run that waits on a retryable veto, and asserts that its step sends no later build call. */
+    private void assertSendsNoBuildCallAfter(RunEnd how) throws Exception {
+        installClient();
+        List<String> bodies = serveBuildReplies(NO_CELL);
+        WorkflowJob p = j.jenkins.createProject(WorkflowJob.class, "p-" + System.nanoTime());
+        p.setDefinition(new CpsFlowDefinition("varroa.build(tenant: 'beta', job: 'deploy')", true));
+        WorkflowRun run = p.scheduleBuild2(0).waitForStart();
+        j.waitForMessage("did not start yet", run);
+
+        how.end(run);
+        j.waitForCompletion(run);
+        int callsAtTheEnd = bodies.size();
+        // The first retry interval is at most 2.4 seconds.
+        Thread.sleep(4_000L);
+        assertEquals("a run that ended sends no build call", callsAtTheEnd, bodies.size());
     }
 
     @Test

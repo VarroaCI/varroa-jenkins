@@ -211,30 +211,67 @@ func TestCrossTenantBuild_ForwardReadsTheOwnTenantAlone(t *testing.T) {
 	assertNoLedgerAction(t, actions)
 }
 
-// TestCrossTenantBuild_PendingWithNoTargetCellWritesOrigin asserts a call
-// whose target slot holds no cell stores the origin row with its pending
-// answer, so the later status polls can test the run of the key.
-func TestCrossTenantBuild_PendingWithNoTargetCellWritesOrigin(t *testing.T) {
+// TestCrossTenantBuild_UnboundHomeStartsOneBuildAfterItsCellArrives asserts a
+// call whose target slot holds no cell answers NOT_READY, publishes nothing,
+// and stores no origin row. The same call then publishes its one action when
+// the slot holds a cell. A call after the claim answers the run of that action.
+func TestCrossTenantBuild_UnboundHomeStartsOneBuildAfterItsCellArrives(t *testing.T) {
 	t.Parallel()
 
 	deps, db := buildTestDeps(t)
-	seedGrantPlacement(t, db, "core", "platform", "", "", 1, `{"exports":[{"job":"release","callers":["alpha"]}]}`)
+	// The last member holds the home slot of the job.
+	members := []member{
+		{Cell: "cell-0", Namespace: "ns-t", Role: MemberRoleActive, Slot: slotPtr(0), Instance: "pod-0", RehydratedInstance: "pod-0"},
+		{Cell: "cell-2", Namespace: "ns-t", Role: MemberRoleActive, Slot: slotPtr(2), Instance: "pod-2", RehydratedInstance: "pod-2"},
+		{Cell: "cell-1", Namespace: "ns-t", Role: MemberRoleActive, Slot: slotPtr(1), Instance: "pod-1", RehydratedInstance: "pod-1"},
+	}
+	homes := map[string]int32{"platform/release": 1}
+	seedTenantPlacementMembers(t, db, "platform", 1, members[:2], homes)
+	if _, err := db.Exec(`UPDATE varroa.tenant_placements SET policy = $1::jsonb WHERE tenant = 'platform'`,
+		`{"exports":[{"job":"release","callers":["alpha"]}]}`); err != nil {
+		t.Fatalf("seed export: %v", err)
+	}
 	actions := subscribeLedgerActions(t, deps)
 	callerRun := uuid.Must(uuid.NewV7())
 	insertCallerIntent(t, db, callerRun, "alpha", "alpha/caller")
+	key := "upstream:" + callerRun.String() + ":s1"
+	build := func() CrossTenantResponse {
+		t.Helper()
+		req := originBuildRequest(callerRun.String())
+		req.TargetTenant = "platform"
+		resp, err := handleCrossTenantBuild(context.Background(), deps, req)
+		if err != nil {
+			t.Fatalf("handleCrossTenantBuild: %v", err)
+		}
+		return resp
+	}
 
-	req := originBuildRequest(callerRun.String())
-	req.TargetTenant = "platform"
-	resp, err := handleCrossTenantBuild(context.Background(), deps, req)
-	if err != nil {
-		t.Fatalf("handleCrossTenantBuild: %v", err)
+	resp := build()
+	if resp.ReasonCode != ReasonNotReady || resp.State != "" || !strings.Contains(resp.Message, "platform/release") {
+		t.Fatalf("response with no cell = %+v, want NOT_READY that names the job", resp)
 	}
-	if resp.ReasonCode != "" || resp.State != CrossTenantStatePending {
-		t.Fatalf("response = %+v, want the pending state", resp)
+	if n := countOriginsFor(t, db, key); n != 0 {
+		t.Fatalf("origin rows with no cell = %d, want 0", n)
 	}
-	origin, found, err := readUpstreamOrigin(context.Background(), deps.Pool, "upstream:"+callerRun.String()+":s1")
-	if err != nil || !found || origin.tenant != "platform" {
-		t.Fatalf("origin = %+v, %v, %v; want tenant platform", origin, found, err)
+	assertNoLedgerAction(t, actions)
+
+	seedTenantPlacementMembers(t, db, "platform", 1, members, homes)
+	if resp := build(); resp.ReasonCode != "" || resp.State != CrossTenantStatePending {
+		t.Fatalf("response with a cell = %+v, want the pending state", resp)
+	}
+	action := <-actions
+	if action.Controller != "cell-1" || action.IntentKey != key || action.JobPath != "platform/release" {
+		t.Fatalf("action = %+v, want platform/release on cell-1 under %s", action, key)
+	}
+	if n := countOriginsFor(t, db, key); n != 1 {
+		t.Fatalf("origin rows after the action = %d, want 1", n)
+	}
+
+	claim := newTestClaimRequest(action.IntentKey, 1)
+	claim.RunID, claim.Tenant, claim.JobPath = action.RunID, "platform", action.JobPath
+	mustGrant(t, NewLedger(deps.Pool, nil), claim)
+	if resp := build(); resp.ReasonCode != "" || resp.RunID != action.RunID {
+		t.Fatalf("response after the claim = %+v, want run %s", resp, action.RunID)
 	}
 	assertNoLedgerAction(t, actions)
 }
