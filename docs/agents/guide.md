@@ -49,7 +49,7 @@ A `Stopped` or `Hibernated` controller shows no label.
 
 `ReconcileBlocked` carries a reason that names the blocked step. Examples are `BundleUnreadable`, `StatefulSetCreateFailed`, `MiteConnectTimeout`, `DesiredStatePushFailed`, `CellSecretsFailed`, and `PluginConflict`. The condition message names the object and the error.
 
-Conditions of a held change: `ApplyDeferred`, `RestartDeferred`, `RolloutBlocked`, `RolloutPaused`, `PluginRollPending`, `VersionRollPending`, `UpgradePending`, `WaitingForUpdateCenter`, `UpdateCenterFallback`, `PluginPinConflict`, `MiteStreamDegraded`, `PodChangePending`, and `CellReady`.
+Conditions of a held change: `ApplyDeferred`, `RolloutBlocked`, `RolloutPaused`, `PluginRollPending`, `VersionRollPending`, `UpgradePending`, `WaitingForUpdateCenter`, `UpdateCenterFallback`, `PluginPinConflict`, `MiteStreamDegraded`, `PodChangePending`, and `CellReady`.
 
 ## Tenant and run state
 

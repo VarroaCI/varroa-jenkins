@@ -6466,9 +6466,9 @@ RunDetail:
         The reason word of the operator pod delete that removed the pod of a
         cell-lost or cell-rolled run: MiteUnreachable or NotProvisioned for a
         cell roll, JenkinsBootFailed for a replaced boot-failed pod, and
-        RestartRequested, RestartApproved, ForceRestartApproved,
-        RestartRetried, or BroodRestart for a restart. Set only when result
-        is INTERRUPTED and the record store held the delete at the mark.
+        RestartRequested, RestartApproved, ForceRestartApproved, or
+        BroodRestart for a restart. Set only when result is INTERRUPTED and
+        the record store held the delete at the mark.
     triggerError:
       type: string
       description: The error text a refused build trigger reported. Set only when result is TRIGGER_FAILED.

@@ -81,7 +81,6 @@ that the operator makes writes an activity row that names the deleted pod:
 | `pod.replaced` | a restart from the controller page, `POST /controllers/{namespace}/{name}/restart`, or `restart_controller` with no pending restart | `RestartRequested` |
 | `pod.replaced` | a `restart` approval, also from `restart_controller` with a pending restart | `RestartApproved` |
 | `pod.replaced` | a `force-restart` approval | `ForceRestartApproved` |
-| `pod.replaced` | the operator deletes the pod again after the restart drain passes its retry time | `RestartRetried` |
 | `pod.replaced` | a brood operation with the verb `restart` | `BroodRestart` |
 
 A restart can end its build as `cell-lost` or as `cell-rolled`, so both marks read the cause. At

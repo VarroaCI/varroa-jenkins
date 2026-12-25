@@ -324,11 +324,6 @@ func (in *ControllerStatus) DeepCopyInto(out *ControllerStatus) {
 			(*in)[i].DeepCopyInto(&(*out)[i])
 		}
 	}
-	if in.RestartDrain != nil {
-		in, out := &in.RestartDrain, &out.RestartDrain
-		*out = new(RestartDrainStatus)
-		(*in).DeepCopyInto(*out)
-	}
 	if in.LastImperativeResult != nil {
 		in, out := &in.LastImperativeResult, &out.LastImperativeResult
 		*out = new(ImperativeResult)
@@ -1935,25 +1930,6 @@ func (in *DeletionApproval) DeepCopy() *DeletionApproval {
 		return nil
 	}
 	out := new(DeletionApproval)
-	in.DeepCopyInto(out)
-	return out
-}
-
-// DeepCopyInto for RestartDrainStatus.
-func (in *RestartDrainStatus) DeepCopyInto(out *RestartDrainStatus) {
-	*out = *in
-	if in.NextRetryAt != nil {
-		in, out := &in.NextRetryAt, &out.NextRetryAt
-		*out = (*in).DeepCopy()
-	}
-}
-
-// DeepCopy creates a deep copy of RestartDrainStatus.
-func (in *RestartDrainStatus) DeepCopy() *RestartDrainStatus {
-	if in == nil {
-		return nil
-	}
-	out := new(RestartDrainStatus)
 	in.DeepCopyInto(out)
 	return out
 }

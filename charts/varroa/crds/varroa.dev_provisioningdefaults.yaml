@@ -117,8 +117,8 @@ spec:
                 properties:
                   drainTimeoutSeconds:
                     description: |-
-                      DrainTimeoutSeconds bounds the quietDown build-drain before a restart-class change.
-                      0 ⇒ disabled (restart immediately, today's behavior). Default seeded to 900.
+                      DrainTimeoutSeconds bounds the build drain of a pod that terminates.
+                      0 ⇒ default (900).
                     type: integer
                   interval:
                     description: |-
