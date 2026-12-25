@@ -642,6 +642,36 @@ describe("BuildPage — pending and not-found states", () => {
     expect(screen.getByRole("button", { name: /Re-run/ })).toBeDisabled();
   });
 
+  it("disables Re-run with the reason for a run with a password parameter", async () => {
+    mockGetRun.mockResolvedValue(baseRun({ rerunRefusal: "masked-parameter" }));
+    renderPage();
+    await screen.findByText(/Build #42/);
+    const button = screen.getByRole("button", { name: /Re-run/ });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAccessibleDescription(/does not store the value of a password parameter/);
+    expect(screen.getAllByText(/varroactl run/)).toHaveLength(1);
+  });
+
+  it("names the refusal once, in the banner, for an interrupted run with a password parameter", async () => {
+    mockGetRun.mockResolvedValue(
+      baseRun({ result: "INTERRUPTED", interruptedReason: "cell-lost", rerunRefusal: "masked-parameter" }),
+    );
+    renderPage();
+    await screen.findByText(/Build #42/);
+    const alert = screen.getByText(/Interrupted: cell-lost/).closest("[role=alert]") as HTMLElement;
+    expect(within(alert).getByText(/does not store the value of a password parameter/)).toBeInTheDocument();
+    expect(screen.getAllByText(/does not store the value of a password parameter/)).toHaveLength(1);
+    expect(screen.getByRole("button", { name: /Re-run/ })).toHaveAccessibleDescription(/password parameter/);
+  });
+
+  it("names no refusal for a run with a retry", async () => {
+    mockGetRun.mockResolvedValue(baseRun({ rerunRefusal: "masked-parameter", retryRunId: "run-2" }));
+    renderPage();
+    await screen.findByText(/Build #42/);
+    expect(screen.getByRole("button", { name: /Re-run/ })).toBeDisabled();
+    expect(screen.queryByText(/password parameter/)).not.toBeInTheDocument();
+  });
+
   it("names the cause of a cell roll beside the interrupted reason", async () => {
     mockGetRun.mockResolvedValue(
       baseRun({ result: "INTERRUPTED", interruptedReason: "cell-rolled", interruptedDetail: "MiteUnreachable" }),

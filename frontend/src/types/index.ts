@@ -2343,6 +2343,8 @@ export interface RunDetail {
   triggerReasonCode?: string;
   /** An existing retry's run id, when one already exists. */
   retryRunId?: string;
+  /** Why the rerun route refuses the run, such as masked-parameter. Absent when it accepts the run. */
+  rerunRefusal?: string;
   stages?: RunStage[];
   /** How the run was defined, from the record's source column. Absent until
    * a run.source event arrives. */
@@ -2935,6 +2937,8 @@ export interface FleetRunRow extends RunSummary {
   pendingInput: boolean;
   queueWaitMs?: number;
   interruptedReason?: string;
+  /** Why the rerun route refuses the run, such as masked-parameter. Absent when it accepts the run. */
+  rerunRefusal?: string;
   upstream?: { tenant: string; job: string; buildNumber?: number; runId?: string };
   canWrite: boolean;
   createdAt: string;

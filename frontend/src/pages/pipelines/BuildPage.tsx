@@ -28,6 +28,7 @@ import { Card } from "../../components/Card";
 import { plural } from "../../lib/plural";
 import { Tabs, tabPanelProps } from "../../components/Tabs";
 import { ForbiddenPage, GenericErrorPage, RecordStoreUnreachablePage, RecoveryState } from "../../components/RecoveryState";
+import { rerunRefusalText } from "../../components/runs/rerunRefusal";
 import type {
   RunCommandRefusal,
   RunDetail,
@@ -738,7 +739,10 @@ export default function BuildPage() {
 
   const desc = describeRunState(run);
   const interrupted = runGlyph({ status: run.status, result: run.result }) === "interrupted";
-  const rerunDisabled = !!run.retryRunId || !isTerminal(run);
+  // The page names the reason only when nothing else explains the button: an
+  // unfinished run and a run with a retry have their own signs.
+  const rerunRefusal = isTerminal(run) && !run.retryRunId ? rerunRefusalText(run.rerunRefusal) : undefined;
+  const rerunDisabled = !!run.retryRunId || !!run.rerunRefusal || !isTerminal(run);
   const cancelable = !isTerminal(run);
   const replayable = canWrite && isTerminal(run) && scriptQuery.data?.replayable === true;
   const restartable = canWrite && isTerminal(run) && restartQuery.data?.restartable === true;
@@ -833,6 +837,7 @@ export default function BuildPage() {
               size="sm"
               onClick={() => rerunMutation.mutate()}
               disabled={rerunDisabled || rerunMutation.isPending}
+              aria-describedby={rerunRefusal ? "rerun-refusal" : undefined}
             >
               <RotateCcw size={14} aria-hidden="true" /> Re-run
             </Button>
@@ -847,6 +852,12 @@ export default function BuildPage() {
               </Button>
             )}
           </div>
+        )}
+        {/* The interrupted banner carries the sentence for its own run. */}
+        {canWrite && !interrupted && rerunRefusal && (
+          <p id="rerun-refusal" className={styles.actionNote}>
+            {rerunRefusal}
+          </p>
         )}
       </div>
 
@@ -867,6 +878,7 @@ export default function BuildPage() {
             </a>
           )}
           {!run.startedAt && <p>Re-run starts with each parameter&apos;s declared default.</p>}
+          {rerunRefusal && <p id="rerun-refusal">{rerunRefusal}</p>}
         </div>
       )}
 

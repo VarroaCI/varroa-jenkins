@@ -2902,6 +2902,13 @@
             "format": "date-time",
             "type": "string"
           },
+          "rerunRefusal": {
+            "description": "Why the rerun route refuses the run, as in RunDetail. Absent when the route accepts the run.",
+            "enum": [
+              "masked-parameter"
+            ],
+            "type": "string"
+          },
           "result": {
             "type": "string"
           },
@@ -5615,6 +5622,13 @@
           },
           "replayOf": {
             "description": "The identifier of the run whose script this build replayed. The field is absent for a build that is not a replay.\n",
+            "type": "string"
+          },
+          "rerunRefusal": {
+            "description": "Why the rerun route refuses the run. masked-parameter names a run with a password parameter, whose value the store does not hold. An automatic retry skips the same run. When a retry of the run already exists, the rerun route answers 202 with that retry's run id, even when this field is set.\n",
+            "enum": [
+              "masked-parameter"
+            ],
             "type": "string"
           },
           "restart": {
@@ -27106,7 +27120,7 @@
     },
     "/api/v1/runs/{run}/rerun": {
       "post": {
-        "description": "Reads the ledger by the retry intent key first: when a retry already exists, its run id is returned and no command is published.\n",
+        "description": "Reads the ledger by the retry intent key first: when a retry already exists, its run id is returned and no command is published. The new build takes the stored parameters of the source run. The store holds no real value of a password parameter, so a run with one is refused.\n",
         "operationId": "rerunRun",
         "parameters": [
           {
@@ -27139,6 +27153,16 @@
               }
             },
             "description": "The run does not exist, or the caller may not read it."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The run does not rerun. The message names the reason, the rerunRefusal value of the run detail.\n"
           },
           "503": {
             "$ref": "#/components/responses/components_responses_ServiceUnavailable"

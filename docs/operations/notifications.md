@@ -104,6 +104,7 @@ The body is a JSON object:
 | `url` | no | A link to the run page in the dashboard. Absent when the dashboard URL is not set. |
 | `synthetic` | no | `true` for a synthetic delivery. |
 | `interrupted_reason` | no | The mark reason, for example `start-lost`. |
+| `rerun_refusal` | no | `masked-parameter` on a synthetic delivery of a run with a password parameter. Varroa cannot repeat such a run, and it sends no automatic retry. |
 | `supersedes` | no | The `delivery_id` of the synthetic delivery that this completion replaces. |
 
 ## Headers

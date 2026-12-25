@@ -370,7 +370,9 @@ The recorder marks a `RUNNING` run interrupted only when its cell process is gon
 apply to a single-tenant controller whose pod is replaced.
 
 Set `interruptedRetry: automatic` to retry an interrupted run once on the job's home slot; the
-default, `manual`, leaves the retry to a user.
+default, `manual`, leaves the retry to a user. A run with a password parameter gets no automatic
+retry, because Varroa does not store the value. See
+[Re-run a build with a password parameter](../tutorials/run-operations.md#re-run-a-build-with-a-password-parameter).
 
 ## Backstop scheduler
 

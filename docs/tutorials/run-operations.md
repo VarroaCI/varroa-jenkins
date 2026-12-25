@@ -203,6 +203,22 @@ A step's `submitter` accepts a user name or a Varroa group name. A `submitter` t
 Varroa group admits any caller who holds that group. A Jenkins administrator on the controller can answer
 every input, whatever the `submitter` names.
 
+## Re-run a build with a password parameter
+
+**Re-run** repeats the stored parameter values of a build. Varroa does not store the value of a
+password parameter, so **Re-run** is disabled for a build that used one. The page gives the reason.
+An automatic retry skips such a build too. A text parameter with the value `<masked>` has the same
+effect.
+
+Start the job again and give the value:
+
+```bash
+read -rs VALUE
+varroactl run <tenant>/<job> --param <NAME>="$VALUE"
+```
+
+The value stays out of the shell history. Other users of this computer can still see it in the process list while the command runs.
+
 ## Replay a build with an edited script
 
 The **Replay** control on the build page starts a new build of the job with a script you edit. The

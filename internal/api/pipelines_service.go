@@ -107,6 +107,7 @@ type RunDetail struct {
 	TriggerError      string                   `json:"triggerError,omitempty"`
 	TriggerReasonCode string                   `json:"triggerReasonCode,omitempty"`
 	RetryRunID        string                   `json:"retryRunId,omitempty"`
+	RerunRefusal      string                   `json:"rerunRefusal,omitempty"`
 	Stages            []RunStage               `json:"stages,omitempty"`
 	Source            *runSourceJSON           `json:"source,omitempty"`
 	Summary           string                   `json:"summary,omitempty"`

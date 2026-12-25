@@ -131,6 +131,18 @@ describe("RunRow", () => {
     await user.click(screen.getByRole("menuitem", { name: "Re-run" }));
     expect(handlers.onRerun).toHaveBeenCalledWith(r);
   });
+
+  it("disables Re-run with the reason for a run with a password parameter", async () => {
+    const user = userEvent.setup();
+    const handlers = { onRerun: vi.fn(), onCancel: vi.fn() };
+    renderRow(row({ rerunRefusal: "masked-parameter" }), handlers);
+    await user.click(screen.getByRole("button", { name: /Actions for/ }));
+    const item = screen.getByRole("menuitem", { name: "Re-run" });
+    expect(item).toBeDisabled();
+    expect(item).toHaveAttribute("title", expect.stringContaining("password parameter"));
+    await user.click(item);
+    expect(handlers.onRerun).not.toHaveBeenCalled();
+  });
 });
 
 const css = fs.readFileSync(path.join(__dirname, "RunRow.module.css"), "utf-8");

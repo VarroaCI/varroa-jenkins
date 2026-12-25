@@ -449,6 +449,31 @@ func TestGetRunToolCarriesUpstream(t *testing.T) {
 	}
 }
 
+// TestGetRunCarriesRerunRefusal asserts get_run names the reason that a run
+// with a password parameter has no re-run.
+func TestGetRunCarriesRerunRefusal(t *testing.T) {
+	reader := newFakePipelineReader()
+	reader.runs["run-a"] = recordstore.Run{
+		RunID: "run-a", Tenant: "team-a", JobPath: "team-a/build", Status: "COMPLETED",
+		Params: json.RawMessage(`{"TOKEN":"<masked>"}`),
+	}
+	deps := &api.Dependencies{Authorizer: pipelinesTestAuthorizer("read"), RecordStore: reader}
+
+	tr := callPipelineTool(t, deps, "get_run", map[string]interface{}{"run": "run-a"})
+	if tr.IsError {
+		t.Fatalf("get_run returned error: %v", tr.Content)
+	}
+	var detail struct {
+		RerunRefusal string `json:"rerunRefusal"`
+	}
+	if err := json.Unmarshal(tr.StructuredContent, &detail); err != nil {
+		t.Fatalf("unmarshal structuredContent: %v", err)
+	}
+	if detail.RerunRefusal != recordstore.RerunRefusalMaskedParameter {
+		t.Fatalf("rerunRefusal = %q, want %q", detail.RerunRefusal, recordstore.RerunRefusalMaskedParameter)
+	}
+}
+
 // --- The get_run tool reads the same record as GET /runs/{run}, so its
 // result carries the same source object. ---
 

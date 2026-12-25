@@ -13,6 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/bus"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 	mitev1 "github.com/varroaci/varroa-jenkins/internal/mite/proto/mitev1"
 )
@@ -329,7 +330,7 @@ func TestStartedPayload_MasksParameters(t *testing.T) {
 	if !ok {
 		t.Fatalf("params missing or wrong type: %+v", p)
 	}
-	if params["TOKEN"] != MaskedParamValue {
+	if params["TOKEN"] != bus.MaskedParamValue {
 		t.Fatalf("TOKEN = %q, want masked", params["TOKEN"])
 	}
 	if params["BRANCH"] != "main" {

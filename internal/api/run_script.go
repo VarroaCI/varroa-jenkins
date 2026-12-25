@@ -4,14 +4,12 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
 	"strings"
 
-	"github.com/varroaci/varroa-jenkins/internal/mite"
 	"github.com/varroaci/varroa-jenkins/internal/recordstore"
 	"github.com/varroaci/varroa-jenkins/internal/recordstore/blob"
 )
@@ -32,7 +30,7 @@ const (
 const (
 	replayReasonNotTerminal     = "not-terminal"
 	replayReasonTemplateDefined = "template-defined"
-	replayReasonMaskedParameter = "masked-parameter"
+	replayReasonMaskedParameter = recordstore.RerunRefusalMaskedParameter
 	replayReasonNoReplica       = "no-replica"
 	replayReasonUnreadable      = "unreadable"
 	replayReasonNotSandbox      = "not-sandbox"
@@ -74,25 +72,6 @@ func definitionKind(run recordstore.Run) string {
 	return definitionKindScript
 }
 
-// hasMaskedParameter reports whether a stored parameter value is the
-// masked sentinel. Replaying such a run would pass the sentinel as the
-// value.
-func hasMaskedParameter(raw json.RawMessage) bool {
-	if len(raw) == 0 {
-		return false
-	}
-	var params map[string]any
-	if json.Unmarshal(raw, &params) != nil {
-		return false
-	}
-	for _, v := range params {
-		if s, ok := v.(string); ok && s == mite.MaskedParamValue {
-			return true
-		}
-	}
-	return false
-}
-
 // runScriptSource reads a run's script replica and decides whether the run
 // replays. The read path answers its result to the caller. The write path
 // refuses a replay whose result is not replayable, so one rule set governs
@@ -114,8 +93,8 @@ func (s *Server) runScriptSource(ctx context.Context, run recordstore.Run) (RunS
 	if kind == definitionKindTemplate {
 		return refusedRunScript(kind, replayReasonTemplateDefined), nil
 	}
-	if hasMaskedParameter(run.Params) {
-		return refusedRunScript(kind, replayReasonMaskedParameter), nil
+	if reason := recordstore.RerunRefusal(run.Params); reason != "" {
+		return refusedRunScript(kind, reason), nil
 	}
 	key, size, ok := recordstore.RunScriptObject(run)
 	if !ok {

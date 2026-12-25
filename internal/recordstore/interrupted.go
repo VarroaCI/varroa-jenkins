@@ -731,6 +731,10 @@ func decodeInterruptedRetry(policy json.RawMessage) string {
 // still hold the build, so a cancel would stop a live build and a retry
 // would run the job twice. An automatic retry it skips is counted.
 //
+// A run whose parameters RerunRefusal refuses gets no automatic retry. The
+// skip is counted under that reason, and the webhook delivery of the mark
+// carries it.
+//
 // The cancel names the run's own cell, which holds the process to stop.
 // The retry names home, the job's home member (retryAddress). The caller
 // answers home through jobHomeOf over the placement its mark decision
@@ -779,6 +783,12 @@ func afterMark(ctx context.Context, conn *bus.Conn, q restoreQuerier, home JobHo
 	}
 
 	if interruptedRetry == interruptedRetryAutomatic {
+		if refusal := RerunRefusal(run.params); refusal != "" {
+			logger.Warn("automatic retry skipped: the store does not hold a parameter value of the run",
+				"run_id", run.runID, "job_path", run.jobPath, "reason", refusal)
+			metrics.addRetrySkipped(ctx, refusal)
+			return
+		}
 		retryID, err := uuid.NewV7()
 		if err != nil {
 			logger.Warn("generate automatic retry run id failed", "run_id", run.runID, "error", err)

@@ -176,10 +176,6 @@ const (
 	eventAckRejected = "REJECTED"
 )
 
-// MaskedParamValue replaces the value of a sensitive parameter. The BFF
-// reads the same constant to refuse a replay of a masked run.
-const MaskedParamValue = "<masked>"
-
 // gatewayEnvelopeBudget is the byte budget for one marshaled envelope,
 // matching the plugin-inventory degradation path's headroom below NATS'
 // 1 MiB message limit.
@@ -370,7 +366,7 @@ func truncateError(s string) string {
 }
 
 // maskParameters copies params, replacing the value of every name in
-// masked with the literal <masked>. It returns nil for an empty map, so
+// masked with bus.MaskedParamValue. It returns nil for an empty map, so
 // callers can omit the payload key entirely.
 func maskParameters(params map[string]string, masked []string) map[string]string {
 	if len(params) == 0 {
@@ -383,7 +379,7 @@ func maskParameters(params map[string]string, masked []string) map[string]string
 	out := make(map[string]string, len(params))
 	for k, v := range params {
 		if maskedSet[k] {
-			out[k] = MaskedParamValue
+			out[k] = bus.MaskedParamValue
 		} else {
 			out[k] = v
 		}

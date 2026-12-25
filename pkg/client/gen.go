@@ -755,6 +755,21 @@ func (e CreateUserRequestPurpose) Valid() bool {
 	}
 }
 
+// Defines values for FleetRunRowRerunRefusal.
+const (
+	FleetRunRowRerunRefusalMaskedParameter FleetRunRowRerunRefusal = "masked-parameter"
+)
+
+// Valid indicates whether the value is a known member of the FleetRunRowRerunRefusal enum.
+func (e FleetRunRowRerunRefusal) Valid() bool {
+	switch e {
+	case FleetRunRowRerunRefusalMaskedParameter:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for FleetRunRowScmForge.
 const (
 	FleetRunRowScmForgeGitea  FleetRunRowScmForge = "gitea"
@@ -1484,6 +1499,21 @@ func (e RunCommandRefusalCommand) Valid() bool {
 	case Cancel:
 		return true
 	case ProceedInput:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RunDetailRerunRefusal.
+const (
+	RunDetailRerunRefusalMaskedParameter RunDetailRerunRefusal = "masked-parameter"
+)
+
+// Valid indicates whether the value is a known member of the RunDetailRerunRefusal enum.
+func (e RunDetailRerunRefusal) Valid() bool {
+	switch e {
+	case RunDetailRerunRefusalMaskedParameter:
 		return true
 	default:
 		return false
@@ -4882,8 +4912,11 @@ type FleetRunRow struct {
 	// QueueWaitMs Milliseconds from queue to start. Absent until the run starts.
 	QueueWaitMs *int64     `json:"queueWaitMs,omitempty"`
 	QueuedAt    *time.Time `json:"queuedAt,omitempty"`
-	Result      *string    `json:"result,omitempty"`
-	RunId       string     `json:"runId"`
+
+	// RerunRefusal Why the rerun route refuses the run, as in RunDetail. Absent when the route accepts the run.
+	RerunRefusal *FleetRunRowRerunRefusal `json:"rerunRefusal,omitempty"`
+	Result       *string                  `json:"result,omitempty"`
+	RunId        string                   `json:"runId"`
 
 	// ScmForge The forge that hosts scmUrl. A Forgejo host reads gitea. The field is absent when the forge is unknown.
 	ScmForge    *FleetRunRowScmForge `json:"scmForge,omitempty"`
@@ -4909,6 +4942,9 @@ type FleetRunRow struct {
 	// Upstream The run that started a fleet run. Job is the tenant-qualified job path.
 	Upstream *FleetRunUpstream `json:"upstream,omitempty"`
 }
+
+// FleetRunRowRerunRefusal Why the rerun route refuses the run, as in RunDetail. Absent when the route accepts the run.
+type FleetRunRowRerunRefusal string
 
 // FleetRunRowScmForge The forge that hosts scmUrl. A Forgejo host reads gitea. The field is absent when the forge is unknown.
 type FleetRunRowScmForge string
@@ -5960,6 +5996,9 @@ type RunDetail struct {
 	// ReplayOf The identifier of the run whose script this build replayed. The field is absent for a build that is not a replay.
 	ReplayOf *string `json:"replayOf,omitempty"`
 
+	// RerunRefusal Why the rerun route refuses the run. masked-parameter names a run with a password parameter, whose value the store does not hold. An automatic retry skips the same run. When a retry of the run already exists, the rerun route answers 202 with that retry's run id, even when this field is set.
+	RerunRefusal *RunDetailRerunRefusal `json:"rerunRefusal,omitempty"`
+
 	// Restart GET /runs/{run}/restart. Whether a completed declarative run restarts from a stage. The stages list is always present, and it is empty when the run does not restart.
 	Restart *ComponentsSchemasRunRestart `json:"restart,omitempty"`
 
@@ -6040,6 +6079,9 @@ type RunDetail struct {
 	// Waiting The concurrency cap that holds a queued run. Absent from a run that no cap holds.
 	Waiting *ComponentsSchemasRunWait `json:"waiting,omitempty"`
 }
+
+// RunDetailRerunRefusal Why the rerun route refuses the run. masked-parameter names a run with a password parameter, whose value the store does not hold. An automatic retry skips the same run. When a retry of the run already exists, the rerun route answers 202 with that retry's run id, even when this field is set.
+type RunDetailRerunRefusal string
 
 // RunDetailScmForge The forge that hosts scmUrl. A Forgejo host reads gitea. The field is absent when the forge is unknown.
 type RunDetailScmForge string
@@ -13506,7 +13548,7 @@ type ClientInterface interface {
 
 	// RerunRun Requests a retry of a finished run. One retry per source run, fleet-wide.
 	//
-	// Reads the ledger by the retry intent key first: when a retry already exists, its run id is returned and no command is published.
+	// Reads the ledger by the retry intent key first: when a retry already exists, its run id is returned and no command is published. The new build takes the stored parameters of the source run. The store holds no real value of a password parameter, so a run with one is refused.
 	//
 	// Corresponds with POST /api/v1/runs/{run}/rerun (the `RerunRun` operationId).
 	RerunRun(ctx context.Context, run ComponentsParametersRun, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -18464,7 +18506,7 @@ func (c *Client) ReplayRun(ctx context.Context, run ComponentsParametersRun, bod
 
 // RerunRun Requests a retry of a finished run. One retry per source run, fleet-wide.
 //
-// Reads the ledger by the retry intent key first: when a retry already exists, its run id is returned and no command is published.
+// Reads the ledger by the retry intent key first: when a retry already exists, its run id is returned and no command is published. The new build takes the stored parameters of the source run. The store holds no real value of a password parameter, so a run with one is refused.
 //
 // Corresponds with POST /api/v1/runs/{run}/rerun (the `RerunRun` operationId).
 func (c *Client) RerunRun(ctx context.Context, run ComponentsParametersRun, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -32924,7 +32966,7 @@ type ClientWithResponsesInterface interface {
 
 	// RerunRunWithResponse Requests a retry of a finished run. One retry per source run, fleet-wide.
 	//
-	// Reads the ledger by the retry intent key first: when a retry already exists, its run id is returned and no command is published.
+	// Reads the ledger by the retry intent key first: when a retry already exists, its run id is returned and no command is published. The new build takes the stored parameters of the source run. The store holds no real value of a password parameter, so a run with one is refused.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -47525,6 +47567,8 @@ type RerunRunResponse struct {
 	JSON403 *Forbidden
 	// JSON404 the response for an HTTP 404 `application/json` response
 	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
 	// JSON503 the response for an HTTP 503 `application/json` response
 	JSON503 *ComponentsResponsesServiceUnavailable
 }
@@ -47547,6 +47591,11 @@ func (r RerunRunResponse) GetJSON403() *Forbidden {
 // GetJSON404 returns the response for an HTTP 404 `application/json` response
 func (r RerunRunResponse) GetJSON404() *Error {
 	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r RerunRunResponse) GetJSON409() *Error {
+	return r.JSON409
 }
 
 // GetJSON503 returns the response for an HTTP 503 `application/json` response
@@ -53946,7 +53995,7 @@ func (c *ClientWithResponses) ReplayRunWithResponse(ctx context.Context, run Com
 
 // RerunRunWithResponse Requests a retry of a finished run. One retry per source run, fleet-wide.
 //
-// Reads the ledger by the retry intent key first: when a retry already exists, its run id is returned and no command is published.
+// Reads the ledger by the retry intent key first: when a retry already exists, its run id is returned and no command is published. The new build takes the stored parameters of the source run. The store holds no real value of a password parameter, so a run with one is refused.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -65786,6 +65835,13 @@ func ParseRerunRunResponse(rsp *http.Response) (*RerunRunResponse, error) {
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest ComponentsResponsesServiceUnavailable

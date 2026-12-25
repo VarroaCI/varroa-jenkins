@@ -5,6 +5,7 @@ import type { FleetRunRow } from "../../types";
 import { age } from "../activityTimeline.util";
 import { runActorText, runHref, runSecondLine, runTiming, runTitle } from "./runRowText";
 import { RunGlyphMark } from "./RunGlyphMark";
+import { rerunRefusalText } from "./rerunRefusal";
 import { isTerminalRunStatus } from "./runGlyph";
 import styles from "./RunRow.module.css";
 
@@ -71,6 +72,7 @@ export function RunRow({ run, now, localCluster, onRerun, onCancel, nested = fal
   const href = runHref(run.tenant, run.jobPath ?? "", run.runId);
   const started = run.startedAt ?? run.queuedAt ?? run.createdAt;
   const canRerun = run.canWrite && isTerminalRunStatus(run.status);
+  const rerunRefusal = rerunRefusalText(run.rerunRefusal);
   const canCancel = run.canWrite && (run.status === "QUEUED" || run.status === "RUNNING");
 
   const closeMenu = () => setMenuOpen(false);
@@ -119,6 +121,8 @@ export function RunRow({ run, now, localCluster, onRerun, onCancel, nested = fal
                   type="button"
                   role="menuitem"
                   className={styles.menuItem}
+                  disabled={!!rerunRefusal}
+                  title={rerunRefusal}
                   onClick={() => {
                     closeMenu();
                     onRerun(run);

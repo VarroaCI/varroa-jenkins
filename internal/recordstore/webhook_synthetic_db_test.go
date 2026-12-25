@@ -81,6 +81,34 @@ func TestMarkInterrupted_EnqueuesSyntheticDelivery(t *testing.T) {
 	}
 }
 
+// TestMarkInterrupted_DeliveryNamesTheRerunRefusal asserts the synthetic
+// delivery of a run with a masked parameter names the refusal, and that the
+// delivery of a run with plain values names none.
+func TestMarkInterrupted_DeliveryNamesTheRerunRefusal(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+	seedSyntheticWebhookPlacement(t, db, "https://hooks.example.test/r", "uid-a")
+	for params, want := range map[string]string{
+		`{"BRANCH":"main","TOKEN":"<masked>"}`: RerunRefusalMaskedParameter,
+		`{"BRANCH":"main"}`:                    "",
+	} {
+		runID := startRunForFinalize(t, pool, "manual:"+newTestUUIDv7String())
+		if _, err := db.Exec(`UPDATE varroa.runs SET params = $2::jsonb WHERE run_id = $1`, runID, params); err != nil {
+			t.Fatalf("seed params: %v", err)
+		}
+		c := fetchRunningCandidate(t, pool, runID)
+		stampRunIntentIncarnation(t, db, runID)
+		if changed, err := markInterrupted(context.Background(), pool, c, ReasonCellLost, time.Now(), ""); err != nil || !changed {
+			t.Fatalf("markInterrupted: changed=%v err=%v", changed, err)
+		}
+		body := readWebhookBody(t, db, runID, webhookKeyInterruptedPrefix+ReasonCellLost)
+		if body.RerunRefusal != want {
+			t.Fatalf("params %s: rerun_refusal = %q, want %q", params, body.RerunRefusal, want)
+		}
+	}
+}
+
 // TestMarkInterrupted_NoWebhookEnqueuesNothing asserts a tenant with no
 // webhook gets no synthetic row.
 func TestMarkInterrupted_NoWebhookEnqueuesNothing(t *testing.T) {

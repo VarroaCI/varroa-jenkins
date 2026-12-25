@@ -5,6 +5,7 @@ import { CircleAlert, CircleHelp, CircleX, PackageX, Unplug } from "lucide-react
 import { abortRunInput, dismissRunFailure, getUpdateCenterStatus, proceedRunInput, rerunRun } from "../../api/client";
 import { useToast } from "../../components/Toast";
 import { StatusPill } from "../../components/StatusPill";
+import { rerunRefusalText } from "../../components/runs/rerunRefusal";
 import { runHref } from "../../components/runs/runRowText";
 import { useClusters } from "../../hooks/useClusters";
 import { useControllers } from "../../hooks/useControllers";
@@ -199,13 +200,20 @@ function AttentionRow({ item, now, busy, onProceed, onAbort, onRerun, onDismiss 
     case "failing": {
       const { run } = item.job;
       const inFlight = busy.has(run.runId);
+      const rerunRefusal = rerunRefusalText(run.rerunRefusal);
       return (
         <Row tone="bad" icon={<CircleX size={16} />} title={failingTitle(item.job)} detail={failingDetail(item.job, now)}>
           <Link className={styles.btn} to={runHref(run.tenant, run.jobPath ?? "", run.runId)}>
             Open log
           </Link>
           {run.canWrite && (
-            <button type="button" className={styles.btnGhost} disabled={inFlight} onClick={() => onRerun(run.runId)}>
+            <button
+              type="button"
+              className={styles.btnGhost}
+              disabled={inFlight || !!rerunRefusal}
+              title={rerunRefusal}
+              onClick={() => onRerun(run.runId)}
+            >
               Re-run
             </button>
           )}
