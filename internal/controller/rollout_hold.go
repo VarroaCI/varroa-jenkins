@@ -5,10 +5,15 @@ import (
 	"fmt"
 	"strings"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 )
+
+// annotationPluginsChecksum is the pod-template annotation with the checksum
+// of the plugin list that the pod starts with.
+const annotationPluginsChecksum = "varroa.dev/plugins-checksum"
 
 // maxWaitingOn bounds status.rollout.waitingOn.
 const maxWaitingOn = 10
@@ -78,6 +83,66 @@ func (r *Reconciler) rolloutHoldFor(ctx context.Context, cr *v1alpha1.Controller
 	}
 	h.waveOpen, h.waitingOn, h.err = r.waveGateCleared(ctx, cr, ident, wave, target)
 	return h
+}
+
+// pluginInstallRequired reports whether the last Connected pass of cr found
+// plugins that its pod does not run. The condition stays True through a plugin
+// roll and through a failed roll.
+func pluginInstallRequired(cr *v1alpha1.Controller) bool {
+	c := findCondition(cr.Status.Conditions, v1alpha1.ConditionPluginInstallRequired)
+	return c != nil && c.Status == metav1.ConditionTrue
+}
+
+// rollsPluginsTo reports whether s left Connected with a plugin change that
+// its pod does not run yet, and is not on target. A stopped or a hibernated
+// controller has no pod, so it rolls nothing.
+func rollsPluginsTo(s *v1alpha1.Controller, target string) bool {
+	switch s.Status.Phase {
+	case v1alpha1.ControllerPhaseStopped, v1alpha1.ControllerPhaseHibernated:
+		return false
+	}
+	return s.Status.AppliedBundleHash != target && pluginInstallRequired(s)
+}
+
+// podWithPlugins returns the pod of cr when it is ready and no plugin roll is
+// in flight. The caller has compared the plugins ConfigMap with the desired
+// list. The ConfigMap and the StatefulSet change before the pod does, so the
+// checksum of the pod must also equal the one of the StatefulSet template. It
+// is not compared with the desired list: the template of a controller that an
+// earlier release provisioned while a roll waited keeps an older checksum. A
+// failed read proves nothing and returns nil.
+func (r *Reconciler) podWithPlugins(ctx context.Context, cr *v1alpha1.Controller) *corev1.Pod {
+	pod, err := r.client.GetControllerPod(ctx, cr.Namespace, cr.Name)
+	var template string
+	if err == nil {
+		template, err = r.client.GetStatefulSetPluginsChecksum(ctx, controllerPrefix(cr), cr.Namespace)
+	}
+	if err != nil {
+		r.Logger.Warn("read the controller pod for its plugins", "controller", cr.Namespace+"/"+cr.Name, "error", err)
+		return nil
+	}
+	if pod == nil || pod.DeletionTimestamp != nil || !isPodReady(pod) ||
+		pod.Annotations[annotationPluginsChecksum] != template {
+		return nil
+	}
+	return pod
+}
+
+// podAppliedVersion reports whether the last apply result comes from the pod
+// that podWithPlugins returns. A result of an earlier pod says nothing about
+// Jenkins with the new plugins, and the operator can read it after the new pod
+// is ready. Each new pod gets the desired state again, so its own result
+// always follows. A result with no instance decides by its time.
+func (r *Reconciler) podAppliedVersion(ctx context.Context, cr *v1alpha1.Controller) bool {
+	pod := r.podWithPlugins(ctx, cr)
+	if pod == nil {
+		return false
+	}
+	last := cr.Status.LastApplyResult
+	if last.Instance != "" {
+		return last.Instance == string(pod.UID)
+	}
+	return !last.Timestamp.Before(&pod.CreationTimestamp)
 }
 
 // markRolloutHold records the hold on status. Only one of RolloutPaused and

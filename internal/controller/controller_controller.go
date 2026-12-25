@@ -4490,6 +4490,9 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 				// Build ApplyResult from the mite's per-section outcomes — records
 				// per-section errors structurally on status (config, rbac, plugins, items).
 				d := r.DesiredState
+				if resultFromReplacedPod(cr, d) {
+					continue
+				}
 				// The mite no longer runs a plugins section (managed plugins converge
 				// via the init-container pod roll), so the plugins section is
 				// always reported OK and never penalizes Succeeded.
@@ -4500,6 +4503,7 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 				ar := v1alpha1.ApplyResult{
 					Hash:      d.AppliedHash,
 					Timestamp: metav1.Now(),
+					Instance:  d.CellInstance,
 					Succeeded: d.ConfigSuccess && d.RbacSuccess && pluginsOK && d.ItemsSuccess,
 					Sections: []v1alpha1.ApplySectionResult{
 						{Name: "config", OK: d.ConfigSuccess, Error: truncate(d.ConfigError, 1024)},
@@ -4512,8 +4516,10 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 				}
 				if sameOutcome(cr.Status.LastApplyResult, ar) {
 					cr.Status.LastApplyResult.Timestamp = ar.Timestamp
+					cr.Status.LastApplyResult.Instance = ar.Instance
 					if len(cr.Status.ApplyHistory) > 0 {
 						cr.Status.ApplyHistory[0].Timestamp = ar.Timestamp
+						cr.Status.ApplyHistory[0].Instance = ar.Instance
 					}
 					continue
 				}
@@ -4640,6 +4646,7 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 	desiredLines := managedPluginLines(cr, resolvedBundle, coreSet)
 	// An unusable baseline proves no match, so it leaves this false.
 	pluginsInstalled := false
+	var pluginConflict string
 	policy := r.effectivePolicy(cr)
 	hold := r.rolloutHoldFor(ctx, cr, bundleIdent, targetBundleHash, policy.Mode,
 		cr.Annotations[annotationForceReprovision] != "")
@@ -4647,8 +4654,8 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 		// Detection-only plugin lock conflict check (C4): surface the condition,
 		// metric, and edge event but do NOT disrupt a running Connected controller.
 		// The provisioning path (handleProvisioning) blocks on this same check.
-		if conflict := pluginVersionConflict(cr, resolvedBundle, cellInstalledSet(cr, coreSet)); conflict != "" {
-			r.surfacePluginConflict(ctx, cr, conflict)
+		if pluginConflict = pluginVersionConflict(cr, resolvedBundle, cellInstalledSet(cr, coreSet)); pluginConflict != "" {
+			r.surfacePluginConflict(ctx, cr, pluginConflict)
 		} else {
 			r.clearPluginConflict(ctx, cr)
 		}
@@ -4675,18 +4682,32 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 				"cmErr", cmErr, "bakedLinesLen", len(bakedLines))
 		} else {
 			bakedChecksum := sha256Hex([]byte(strings.Join(bakedLines, "\n")))
+			diff := pluginChangeDiff(desiredLines, bakedLines)
+			// A provisioning pass of a cell writes the present list also while
+			// its roll waits for an approval. Only the template checksum then
+			// records that the roll still waits.
+			if isCellController(cr) && desiredChecksum == bakedChecksum {
+				if applied, err := r.client.GetStatefulSetPluginsChecksum(ctx, controllerPrefix(cr), cr.Namespace); err == nil && applied != "" && applied != desiredChecksum {
+					bakedChecksum = applied
+					diff = []string{"the plugin list changed"}
+				}
+			}
 			automatic := policy.Mode == v1alpha1.ReconciliationModeAutomatic
 			approved := desiredChecksum == cr.Status.ApprovedPluginRollChecksum
 
 			switch {
 			case desiredChecksum == bakedChecksum:
-				// Converged — the only true "installed" state.
-				pluginsInstalled = true
-				cr.Status.Conditions = setCondition(cr.Status.Conditions, v1alpha1.ControllerCondition{
-					Type:   v1alpha1.ConditionPluginInstallRequired,
-					Status: metav1.ConditionFalse,
-					Reason: v1alpha1.ReasonPluginsInstalled,
-				})
+				// Provisioning writes the list before the pod rolls, and the
+				// mite of the old pod can still be connected then. A recorded
+				// difference therefore ends only when the new pod is ready.
+				pluginsInstalled = !pluginInstallRequired(cr) || r.podWithPlugins(ctx, cr) != nil
+				if pluginsInstalled {
+					cr.Status.Conditions = setCondition(cr.Status.Conditions, v1alpha1.ControllerCondition{
+						Type:   v1alpha1.ConditionPluginInstallRequired,
+						Status: metav1.ConditionFalse,
+						Reason: v1alpha1.ReasonPluginsInstalled,
+					})
+				}
 				cr.Status.PendingPluginRoll = nil // drop any stale pending roll
 				if c := findCondition(cr.Status.Conditions, v1alpha1.ConditionPluginRollPending); c != nil && c.Status == metav1.ConditionTrue {
 					cr.Status.Conditions = setCondition(cr.Status.Conditions, v1alpha1.ControllerCondition{
@@ -4699,7 +4720,6 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 			case hold.active():
 				// The new pod would start with the JCasC and the RBAC of the
 				// held bundle version too, so the roll waits for the gates.
-				diff := pluginChangeDiff(desiredLines, bakedLines)
 				message := strings.Join(diff, ", ") + " — " + hold.reason()
 				if automatic || approved {
 					endPendingPluginRoll(&cr.Status)
@@ -4729,7 +4749,6 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 				// A roll is warranted — hand off to handleProvisioning via a phase
 				// transition. PluginInstallRequired stays True until the rolled pod
 				// re-bakes a matching <controller>-plugins set.
-				diff := pluginChangeDiff(desiredLines, bakedLines)
 				cr.Status.Conditions = setCondition(cr.Status.Conditions, v1alpha1.ControllerCondition{
 					Type:    v1alpha1.ConditionPluginInstallRequired,
 					Status:  metav1.ConditionTrue,
@@ -4746,11 +4765,12 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 					Reason:             "ProvisioningStarted",
 					Message:            "re-provisioning to install plugin-set change",
 				})
+				// No gate holds this roll, and this return skips the clear below.
+				clearRolloutHold(&cr.Status, hold)
 				return nil // skip the rest of handleConnected this tick; next tick rolls
 
 			default:
 				// Manual, unapproved — stay Connected, surface an approvable pending roll.
-				diff := pluginChangeDiff(desiredLines, bakedLines)
 				message := strings.Join(diff, ", ") + " — approve the pending plugin roll (the `plugin-roll` action) or set reconciliationPolicy.mode: automatic"
 				cr.Status.Conditions = setCondition(cr.Status.Conditions, v1alpha1.ControllerCondition{
 					Type:    v1alpha1.ConditionPluginInstallRequired,
@@ -4800,12 +4820,14 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 	}
 	// The wave gate compares bundle versions, so only the bundle sections
 	// decide. A refused rbac.yaml does not hold the bundle back. The mite
-	// result does not cover the plugins, so a held plugin change keeps the
-	// previous version. A version that only the plugins change would
-	// otherwise pass both gates on the next tick.
+	// result does not cover the plugins, so the version counts as applied only
+	// when a ready pod with its plugins gave the result. Until then the
+	// previous version stays, and both gates still cover the plugin roll. The
+	// plugin list leaves a conflicting pin out, so a conflict also stops it.
 	contentApplied := bundleSectionsApplied(cr.Status.LastApplyResult) &&
 		cr.Status.LastApplyResult.Hash == desiredHash
-	if contentApplied && (pluginsInstalled || !hold.active()) {
+	if contentApplied && pluginsInstalled && pluginConflict == "" && cr.Status.AppliedBundleHash != targetBundleHash &&
+		r.podAppliedVersion(ctx, cr) {
 		cr.Status.AppliedBundleHash = targetBundleHash
 		hold = rolloutHold{}
 	}
@@ -7659,9 +7681,9 @@ func siblingHealthyOn(s *v1alpha1.Controller, targetBundleHash string) bool {
 	return time.Since(ms.LastSeen.Time) <= staleMiteThreshold
 }
 
-// waveGateCleared returns cleared=true when every earlier-wave Connected sibling is
-// healthy on targetBundleHash. waitingOn lists "namespace/name" of the earlier-wave
-// Connected siblings that are NOT yet healthy.
+// waveGateCleared returns cleared=true when every earlier-wave sibling that is
+// Connected or rolls its plugins is healthy on targetBundleHash. waitingOn lists
+// "namespace/name" of the siblings that are NOT yet healthy.
 func (r *Reconciler) waveGateCleared(ctx context.Context, cr *v1alpha1.Controller, ident bundleIdentity, myWave int, targetBundleHash string) (cleared bool, waitingOn []string, err error) {
 	sibs, err := crdstore.List[v1alpha1.Controller](ctx, r.store, "", "")
 	if err != nil {
@@ -7681,7 +7703,7 @@ func (r *Reconciler) waveGateCleared(ctx context.Context, cr *v1alpha1.Controlle
 		if sWave >= myWave {
 			continue
 		}
-		if s.Status.Phase != v1alpha1.ControllerPhaseConnected {
+		if s.Status.Phase != v1alpha1.ControllerPhaseConnected && !rollsPluginsTo(s, targetBundleHash) {
 			continue
 		}
 		if !siblingHealthyOn(s, targetBundleHash) {

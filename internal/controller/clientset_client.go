@@ -521,7 +521,7 @@ func (c *ClientsetClient) GetStatefulSetPluginsChecksum(ctx context.Context, nam
 		return "", err
 	}
 	if sts.Spec.Template.Annotations != nil {
-		return sts.Spec.Template.Annotations["varroa.dev/plugins-checksum"], nil
+		return sts.Spec.Template.Annotations[annotationPluginsChecksum], nil
 	}
 	return "", nil
 }
@@ -1640,7 +1640,7 @@ func buildStatefulSet(spec StatefulSetSpec) *unstructured.Unstructured {
 						}
 						if spec.PluginsChecksum != "" {
 							m["annotations"] = map[string]interface{}{
-								"varroa.dev/plugins-checksum": spec.PluginsChecksum,
+								annotationPluginsChecksum: spec.PluginsChecksum,
 							}
 						}
 						return m

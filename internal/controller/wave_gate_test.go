@@ -1059,6 +1059,7 @@ func TestGate_AppliedBundleHashAdvancesPastRefusedRBAC(t *testing.T) {
 			}
 
 			cr.Status.LastApplyResult = applyResultRefusing(cr.Status.DesiredStateHash, tc.refused)
+			runDesiredPlugins(t, rec, client, cr)
 			_ = rec.handleConnected(context.Background(), cr, runners.RunnerContribution{})
 			if cr.Status.AppliedBundleHash != tc.want {
 				t.Fatalf("AppliedBundleHash = %q, want %q", cr.Status.AppliedBundleHash, tc.want)
@@ -1129,6 +1130,14 @@ func TestGate_RolloutBlockedNeverFlipsPhase(t *testing.T) {
 	}
 }
 
+// runDesiredPlugins stores the desired plugin set of cr and gives cr a ready
+// pod of the present StatefulSet template, which has no checksum here.
+func runDesiredPlugins(t *testing.T, rec *Reconciler, client *testClient, cr *v1alpha1.Controller) {
+	t.Helper()
+	bakePlugins(t, rec, cr)
+	client.controllerPod = podRunning("")
+}
+
 func TestGate_AppliedBundleHashAdvanceOnSuccessMatch(t *testing.T) {
 	client := newTestClientWithGateBundle()
 	bndl := client.composedBundles["gate-bundle"]
@@ -1152,6 +1161,8 @@ func TestGate_AppliedBundleHashAdvanceOnSuccessMatch(t *testing.T) {
 	if cr.Status.AppliedBundleHash != "" {
 		t.Fatalf("AppliedBundleHash should not advance without a successful apply result, got %s", cr.Status.AppliedBundleHash)
 	}
+
+	runDesiredPlugins(t, rec, client, cr)
 
 	// Tick 2: simulate a successful apply of the pushed desired hash.
 	cr.Status.LastApplyResult = &v1alpha1.ApplyResult{

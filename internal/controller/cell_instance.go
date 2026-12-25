@@ -78,6 +78,18 @@ func (r *Reconciler) updateCellInstance(ctx context.Context, cr *v1alpha1.Contro
 	}
 }
 
+// resultFromReplacedPod reports whether d comes from the pod before the
+// present one, while the stored apply result comes from the present pod. Such
+// a late result must not replace the stored one, because in manual mode no
+// push follows that corrects it. The rule names the previous pod: when a
+// failed pod read leaves status.cell.instance old, a result of the new pod
+// must still count.
+func resultFromReplacedPod(cr *v1alpha1.Controller, d *mitev1.DesiredStateResult) bool {
+	cell, last := cr.Status.Cell, cr.Status.LastApplyResult
+	return d.CellInstance != "" && cell != nil && d.CellInstance == cell.PreviousInstance &&
+		last != nil && last.Instance != "" && last.Instance == cell.Instance
+}
+
 // applyCellItemsResult applies the items walk of a desired-state result to
 // status.cell. The caller has checked that the result is for a cell
 // controller, that its hash matches the tracked desired-state hash, and that

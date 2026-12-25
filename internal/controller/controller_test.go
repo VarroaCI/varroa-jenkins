@@ -1030,7 +1030,27 @@ func (t *testClient) GetControllerPod(_ context.Context, _, _ string) (*corev1.P
 	if t.controllerPodErr != nil {
 		return nil, t.controllerPodErr
 	}
+	if live := t.liveSpec(); t.controllerPod == nil && live != nil {
+		return podOfTemplate(*live), nil
+	}
 	return t.controllerPod, nil
+}
+
+// podOfTemplate answers a ready pod with the annotations of the pod template
+// that the operator renders for spec.
+func podOfTemplate(spec StatefulSetSpec) *corev1.Pod {
+	pod := podRunning("")
+	pod.Annotations, _, _ = unstructured.NestedStringMap(buildStatefulSet(spec).Object, "spec", "template", "metadata", "annotations")
+	return pod
+}
+
+// podRunning answers a ready pod that started with the plugin list of
+// checksum.
+func podRunning(checksum string) *corev1.Pod {
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{annotationPluginsChecksum: checksum}},
+		Status:     corev1.PodStatus{Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
+	}
 }
 
 func (t *testClient) ListPodPullEvents(_ context.Context, _ string, _ types.UID) ([]corev1.Event, error) {
