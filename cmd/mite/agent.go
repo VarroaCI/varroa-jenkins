@@ -174,16 +174,14 @@ type Agent struct {
 	liveConfigHash             string
 	liveDrift                  bool
 
-	// idleGauges caches the last successfully-polled IdleGauges from the
-	// Jenkins plugin drain response. Set by startActivityPoller after a
-	// successful poll; read (non-nil) by sendHeartbeats to include in the
-	// Heartbeat message. Nil before the first successful poll, meaning the
-	// heartbeat omits the idle field entirely — never send zeroed gauges.
+	// idleGauges holds the IdleGauges of the last successful activity poll
+	// until one heartbeat takes them. startActivityPoller sets it, and
+	// sendHeartbeats takes it. The gateway stamps gauges with the arrival
+	// time of their heartbeat, and the operator rejects old gauges by that
+	// stamp. A second send would therefore make an old count look new. Nil
+	// means no new poll result: the heartbeat then omits the idle field and
+	// never sends zeroed gauges.
 	idleGauges atomic.Pointer[mitev1.IdleGauges]
-
-	// idleGaugesReceivedAt is the Unix timestamp (seconds) when the cached
-	// idleGauges were polled. Written atomically alongside idleGauges.
-	idleGaugesReceivedAt atomic.Int64
 
 	// pluginInventory caches the last successfully-collected plugin inventory.
 	// Set by the collection goroutine; read by sendHeartbeats (hash) and the
@@ -1233,12 +1231,9 @@ func (a *Agent) sendHeartbeats(ctx context.Context) {
 				Version:         a.version,
 				ActualStateHash: snap.ActualStateHash,
 			}
-			// Attach cached idle gauges when available. Nil before the first
-			// successful activity poll — the heartbeat omits the idle field
-			// entirely rather than sending zeroed gauges.
-			if idle := a.idleGauges.Load(); idle != nil {
-				hb.Idle = idle
-			}
+			// Take the idle gauges of the last poll. Nil when no poll
+			// succeeded since the last heartbeat.
+			hb.Idle = a.idleGauges.Swap(nil)
 			// Attach the installed plugins hash when available.
 			if inv := a.pluginInventory.Load(); inv != nil {
 				hb.InstalledPluginsHash = inv.Hash()
