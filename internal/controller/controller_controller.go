@@ -2383,7 +2383,7 @@ func (r *Reconciler) ApproveRestart(ctx context.Context, cluster, namespace, nam
 	if sendErr != nil {
 		return fmt.Errorf("send desired state: %w", sendErr)
 	}
-	r.updatePushedSeed(ctx, cr, pol.Mode, desired)
+	r.updatePushedSeed(ctx, cr, desired)
 
 	if action == "restart" {
 		if err := r.restartPod(ctx, cr, v1alpha1.ReasonRestartApproved,
@@ -3135,6 +3135,11 @@ func (r *Reconciler) reconcileController(ctx context.Context, cr *v1alpha1.Contr
 		}
 	}
 
+	if cr.Annotations[annotationForceReprovision] != "" && (oldPhase == v1alpha1.ControllerPhaseProvisioning ||
+		oldPhase == v1alpha1.ControllerPhaseConnected && cr.Status.Phase == v1alpha1.ControllerPhaseProvisioning) {
+		markProvisioningOnRequest(cr)
+	}
+
 	if err != nil {
 		return err
 	}
@@ -3603,7 +3608,7 @@ func (r *Reconciler) handleProvisioning(ctx context.Context, cr *v1alpha1.Contro
 		oldLines = nil
 	}
 
-	resolved, _, bundleIdent, artifactCond, resolveErr := r.resolveBundleForController(ctx, cr)
+	resolved, targetBundleHash, bundleIdent, artifactCond, resolveErr := r.resolveBundleForController(ctx, cr)
 	// A Secret read fault surfaces as ReconcileBlocked, not as a bundle wait:
 	// the bundle itself resolved fine, and cellConfigGateReason below would
 	// otherwise return nil on this same tick, before resolveArtifactSecret
@@ -3707,20 +3712,19 @@ func (r *Reconciler) handleProvisioning(ctx context.Context, cr *v1alpha1.Contro
 			r.clearPluginPinConflict(ctx, cr, bundleIdent)
 		}
 	}
-	if conflict := pluginVersionConflict(cr, resolved, installedSet); conflict != "" {
-		r.surfacePluginConflict(ctx, cr, conflict)
-		r.markReconcileBlocked(ctx, cr, v1alpha1.ReasonReconcileBlockedPluginConflict, conflict)
-		return fmt.Errorf("plugin version conflict: %s", conflict)
-	}
-	r.clearPluginConflict(ctx, cr)
-
 	lines := managedPluginLines(cr, resolved, coreSet)
 	pluginsTxt = strings.Join(lines, "\n")
 
 	// plugins-init and casc-seed read the two ConfigMaps at each pod start,
-	// so a held change must stay out of them until its approval.
+	// so a held change must stay out of them until its approval, the end of
+	// the rollout pause, or its wave.
 	pol := r.effectivePolicy(cr)
-	source, err := r.podStartSourceFor(ctx, cr, pol.Mode)
+	hold := r.rolloutHoldFor(ctx, cr, bundleIdent, targetBundleHash, pol.Mode, provisioningOnRequest(cr))
+	if hold.err != nil {
+		r.markReconcileBlocked(ctx, cr, v1alpha1.ReasonReconcileBlockedWaveGateCheckFailed, hold.err.Error())
+		return fmt.Errorf("check the rollout gates of the pod start: %w", hold.err)
+	}
+	source, err := r.podStartSourceFor(ctx, cr, pol.Mode, hold.active())
 	if err != nil {
 		if errors.Is(err, errProfileRead) {
 			return r.blockOnProfileRead(ctx, cr, err)
@@ -3745,6 +3749,13 @@ func (r *Reconciler) handleProvisioning(ctx context.Context, cr *v1alpha1.Contro
 			cr.Status.ApprovedPluginRollChecksum, pol.Mode, pass)
 	}
 	roll := pluginRoll(cr.Annotations[annotationForceReprovision] != "" || source == podStartPresent)
+	// A rollout hold defers the roll in each mode and past an approval. It
+	// asks the gate as manual mode with no approval, so a recorded approval
+	// stays for the pass after the hold.
+	rolloutHeld := hold.active() && source == podStartApproved
+	if rolloutHeld {
+		roll = computePluginRollGate(desiredChecksum, appliedChecksum, "", v1alpha1.ReconciliationModeManual, false)
+	}
 	podPluginsTxt := pluginsTxt
 	if roll.RaisePending && source == podStartApproved {
 		if oldCMErr != nil && !apierrors.IsNotFound(oldCMErr) {
@@ -3765,15 +3776,27 @@ func (r *Reconciler) handleProvisioning(ctx context.Context, cr *v1alpha1.Contro
 			podPluginsTxt = old
 		}
 	}
+	// A held pod start uses nothing of the target version, so a conflicting
+	// pin of that version does not block it.
+	if conflict := pluginVersionConflict(cr, resolved, installedSet); conflict != "" {
+		r.surfacePluginConflict(ctx, cr, conflict)
+		if !rolloutHeld {
+			r.markReconcileBlocked(ctx, cr, v1alpha1.ReasonReconcileBlockedPluginConflict, conflict)
+			return fmt.Errorf("plugin version conflict: %s", conflict)
+		}
+	} else {
+		r.clearPluginConflict(ctx, cr)
+	}
 	// In manual mode, the existing seed holds the content that was approved
+	// last. During a rollout hold, it holds the content that Jenkins accepted
 	// last. A document that the live reload refused also keeps its existing
 	// seed value, so this pod does not boot on a configuration that Jenkins
 	// refused. An image change that fails puts both ConfigMaps back. Each of
 	// these needs the existing content, so a failed read stops the pass before
 	// the first write.
 	refusal := cr.Status.CascRefusal
-	keepSeed := source == podStartApproved && pol.Mode == v1alpha1.ReconciliationModeManual &&
-		cr.Status.LastDesiredPushAt != nil
+	keepSeed := source == podStartApproved && cr.Status.LastDesiredPushAt != nil &&
+		(rolloutHeld || pol.Mode == v1alpha1.ReconciliationModeManual)
 	putBack := source == podStartPresent && cr.Status.FirstConnectedAt != nil
 	if putBack && oldCMErr != nil && !apierrors.IsNotFound(oldCMErr) {
 		r.markReconcileBlocked(ctx, cr, v1alpha1.ReasonReconcileBlockedPluginsConfigMapFailed, oldCMErr.Error())
@@ -3789,7 +3812,7 @@ func (r *Reconciler) handleProvisioning(ctx context.Context, cr *v1alpha1.Contro
 	if putBack {
 		defer func() {
 			if !stsWritten {
-				r.restorePodStart(ctx, cr, pol.Mode, oldCMData, oldSeed)
+				r.restorePodStart(ctx, cr, pol.Mode, hold.active(), oldCMData, oldSeed)
 			}
 		}()
 	}
@@ -3906,17 +3929,16 @@ log.info('Varroa init: realm and RBAC are managed declaratively by JCasC')
 	stsPluginsChecksum := roll.STSChecksum
 
 	// Task 6.1: Raise/clear PluginRollPending condition.
-	if roll.RaisePending {
+	if rolloutHeld && roll.RaisePending {
+		markRolloutHold(&cr.Status, hold)
+	}
+	if roll.RaisePending && (pol.Mode == v1alpha1.ReconciliationModeAutomatic ||
+		desiredChecksum == cr.Status.ApprovedPluginRollChecksum) {
+		// Only the rollout hold defers this roll.
+		endPendingPluginRoll(&cr.Status)
+	} else if roll.RaisePending {
 		// Manual/idle — defer the roll and surface pending condition.
-		now := metav1Now()
-		changes := pluginChangeDiff(lines, oldLines)
-		if cr.Status.PendingPluginRoll == nil || cr.Status.PendingPluginRoll.TargetChecksum != desiredChecksum {
-			cr.Status.PendingPluginRoll = &v1alpha1.PendingPluginRoll{
-				TargetChecksum: desiredChecksum,
-				Since:          now,
-				Changes:        changes,
-			}
-		}
+		raisePendingPluginRoll(&cr.Status, desiredChecksum, pluginChangeDiff(lines, oldLines))
 		cr.Status.Conditions = setCondition(cr.Status.Conditions, v1alpha1.ControllerCondition{
 			Type:    v1alpha1.ConditionPluginRollPending,
 			Status:  metav1.ConditionTrue,
@@ -4591,6 +4613,9 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 	desiredLines := managedPluginLines(cr, resolvedBundle, coreSet)
 	// An unusable baseline proves no match, so it leaves this false.
 	pluginsInstalled := false
+	policy := r.effectivePolicy(cr)
+	hold := r.rolloutHoldFor(ctx, cr, bundleIdent, targetBundleHash, policy.Mode,
+		cr.Annotations[annotationForceReprovision] != "")
 	{
 		// Detection-only plugin lock conflict check (C4): surface the condition,
 		// metric, and edge event but do NOT disrupt a running Connected controller.
@@ -4623,8 +4648,7 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 				"cmErr", cmErr, "bakedLinesLen", len(bakedLines))
 		} else {
 			bakedChecksum := sha256Hex([]byte(strings.Join(bakedLines, "\n")))
-			mode := r.effectivePolicy(cr).Mode
-			automatic := mode == v1alpha1.ReconciliationModeAutomatic
+			automatic := policy.Mode == v1alpha1.ReconciliationModeAutomatic
 			approved := desiredChecksum == cr.Status.ApprovedPluginRollChecksum
 
 			switch {
@@ -4644,6 +4668,25 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 						Reason: v1alpha1.ReasonPluginsInstalled,
 					})
 				}
+
+			case hold.active():
+				// The new pod would start with the JCasC and the RBAC of the
+				// held bundle version too, so the roll waits for the gates.
+				diff := pluginChangeDiff(desiredLines, bakedLines)
+				message := strings.Join(diff, ", ") + " — " + hold.reason()
+				if automatic || approved {
+					endPendingPluginRoll(&cr.Status)
+				} else {
+					raisePendingPluginRoll(&cr.Status, desiredChecksum, diff)
+					message += "; the plugin roll also waits for an approval (the `plugin-roll` action)"
+				}
+				cr.Status.Conditions = setCondition(cr.Status.Conditions, v1alpha1.ControllerCondition{
+					Type:    v1alpha1.ConditionPluginInstallRequired,
+					Status:  metav1.ConditionTrue,
+					Reason:  v1alpha1.ReasonPluginInstallRequired,
+					Message: message,
+				})
+				markRolloutHold(&cr.Status, hold)
 
 			case automatic || approved:
 				// A roll is warranted — hand off to handleProvisioning via a phase
@@ -4678,15 +4721,7 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 					Reason:  v1alpha1.ReasonPluginInstallRequired,
 					Message: message,
 				})
-				if cr.Status.PendingPluginRoll == nil ||
-					cr.Status.PendingPluginRoll.TargetChecksum != desiredChecksum {
-					now := metav1Now()
-					cr.Status.PendingPluginRoll = &v1alpha1.PendingPluginRoll{
-						TargetChecksum: desiredChecksum,
-						Since:          now,
-						Changes:        diff,
-					}
-				}
+				raisePendingPluginRoll(&cr.Status, desiredChecksum, diff)
 			}
 		}
 	}
@@ -4727,18 +4762,36 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 		return fmt.Errorf("build desired state: %w", err)
 	}
 	// The wave gate compares bundle versions, so only the bundle sections
-	// decide. A refused rbac.yaml does not hold the bundle back.
-	if bundleSectionsApplied(cr.Status.LastApplyResult) &&
-		cr.Status.LastApplyResult.Hash == desiredHash {
+	// decide. A refused rbac.yaml does not hold the bundle back. The mite
+	// result does not cover the plugins, so a held plugin change keeps the
+	// previous version. A version that only the plugins change would
+	// otherwise pass both gates on the next tick.
+	contentApplied := bundleSectionsApplied(cr.Status.LastApplyResult) &&
+		cr.Status.LastApplyResult.Hash == desiredHash
+	if contentApplied && (pluginsInstalled || !hold.active()) {
 		cr.Status.AppliedBundleHash = targetBundleHash
+		hold = rolloutHold{}
 	}
+	if !hold.active() {
+		clearRolloutHold(&cr.Status, hold)
+	}
+	// holdsPush is false when the hold covers only the plugins. The mite then
+	// runs the desired state of this tick, so a redelivery changes nothing. It
+	// is also false for the first push after a reprovision request, while the
+	// pod has the plugins of the version. Without that push, the new pod keeps
+	// the items of the previous version until the hold ends.
+	onRequest := pushOnRequest(cr, policy.Mode) && pluginsInstalled
+	holdsPush := hold.active() && !contentApplied && !onRequest
 	// The seed advances only on a mite verdict for this desired state, never
 	// before the push. This runs before the convergence short-circuit, so a
 	// verdict that arrives inside the drift window still moves the seed.
 	r.advanceCascSeed(ctx, cr, resolvedBundle, desired, seedResult, logger)
 	// The bundle can change again before the verdict of a push, and that
-	// verdict then answers an earlier desired state.
-	r.updatePushedSeed(ctx, cr, r.effectivePolicy(cr).Mode, nil)
+	// verdict then answers an earlier desired state. Only a pod start in manual
+	// mode or during a rollout hold keeps the seed.
+	if policy.Mode == v1alpha1.ReconciliationModeManual || hold.active() {
+		r.updatePushedSeed(ctx, cr, nil)
+	}
 
 	// Set FirstConnectedAt on first handshake.
 	now := metav1Now()
@@ -4784,11 +4837,9 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 	// An explicit reprovision request forces a re-push regardless of the
 	// convergence window. Reconcile consumed the annotation one-shot before
 	// dispatching here; the in-memory copy carries the request for this pass.
-	reprovisionRequested := false
 	if cr.Annotations[annotationForceReprovision] != "" {
 		forcePush = true
 		desired.Reload = true
-		reprovisionRequested = true
 	}
 
 	configH := sha256Hex([]byte(desired.JcascYaml))
@@ -4802,7 +4853,6 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 	// content. An approval for that content is due only when its push
 	// failed. The decision reads the stored apply result, because a tick
 	// drains each command result only once.
-	policy := r.effectivePolicy(cr)
 	contentHash := computeDesiredContentHash(desired)
 	switch {
 	case policy.Mode != v1alpha1.ReconciliationModeManual,
@@ -4871,45 +4921,21 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 		"config", short(configH), "rbac", short(rbacH),
 		"items", short(itemsH))
 
-	// Rollout pause gate: when the ComposedBundle is annotated
-	// varroa.dev/rollout-paused=true, hold all not-on-target controllers
-	// including wave 0. Pause wins over per-controller override. First-provision
-	// (empty AppliedBundleHash) and explicit reprovision still proceed.
-	// Evaluated before the manual-mode and wave-gate checks so pause supersedes
-	// all other gating behavior.
-	if targetBundleHash != "" && bundleErr == nil && !redeliver {
-		cb, cbErr := r.getComposedBundle(ctx, bundleIdent.Name, bundleIdent.Namespace)
-		paused := cbErr == nil && cb != nil &&
-			strings.EqualFold(strings.TrimSpace(cb.Annotations["varroa.dev/rollout-paused"]), "true")
-		isFirstProvision := cr.Status.AppliedBundleHash == ""
-		alreadyOnTarget := cr.Status.AppliedBundleHash == targetBundleHash
-		if paused && !isFirstProvision && !alreadyOnTarget && !reprovisionRequested {
-			cr.Status.Rollout = &v1alpha1.RolloutStatus{
-				TargetBundleHash: targetBundleHash,
-				Paused:           true,
-			}
-			cr.Status.Conditions = setCondition(cr.Status.Conditions, v1alpha1.ControllerCondition{
-				Type:    v1alpha1.ConditionRolloutPaused,
-				Status:  metav1.ConditionTrue,
-				Reason:  v1alpha1.ReasonRolloutPaused,
-				Message: fmt.Sprintf("rollout paused via annotation on %s/%s", bundleIdent.Namespace, bundleIdent.Name),
-			})
-			if cr.Status.DesiredStateHash == desiredHash {
-				cr.Status.DesiredStateHash = "" // clear stale desired hash so manual mode re-flags on resume
-				cr.Status.DesiredContentHash = ""
-			}
-			logger.Info("rollout paused by bundle annotation", "bundle", bundleIdent.Namespace+"/"+bundleIdent.Name)
-			return nil
+	// Rollout gates: rolloutHoldFor decided them before the plugin check, so
+	// one answer covers the plugins and the push. They run before the
+	// manual-mode check, because a pause applies in each mode.
+	if holdsPush && !redeliver {
+		if hold.err != nil {
+			r.markReconcileBlocked(ctx, cr, v1alpha1.ReasonReconcileBlockedWaveGateCheckFailed, hold.err.Error())
+			return hold.err
 		}
-		// On resume (annotation absent or not "true"): clear paused-only state.
-		if cr.Status.Rollout != nil && cr.Status.Rollout.Paused && !paused {
-			cr.Status.Rollout.Paused = false
-			cr.Status.Conditions = setCondition(cr.Status.Conditions, v1alpha1.ControllerCondition{
-				Type:   v1alpha1.ConditionRolloutPaused,
-				Status: metav1.ConditionFalse,
-				Reason: v1alpha1.ReasonWaveCleared,
-			})
+		markRolloutHold(&cr.Status, hold)
+		if hold.paused && cr.Status.DesiredStateHash == desiredHash {
+			cr.Status.DesiredStateHash = "" // clear stale desired hash so manual mode re-flags on resume
+			cr.Status.DesiredContentHash = ""
 		}
+		logger.Info("rollout held", "bundle", bundleIdent.Namespace+"/"+bundleIdent.Name, "cause", hold.reason())
+		return nil
 	}
 
 	// Check reconciliation mode.
@@ -4944,70 +4970,6 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 				return nil
 			}
 		}
-	}
-
-	// Wave rollout gate: for controllers with rolloutWave > 0, block the push
-	// until every earlier-wave Connected sibling is healthy on targetBundleHash.
-	wave := 0
-	if cr.Spec.ReconciliationPolicy != nil {
-		wave = cr.Spec.ReconciliationPolicy.RolloutWave
-	}
-	gateEvaluated := false
-	hadBlocked := cr.Status.Rollout != nil
-	overrideActive := strings.EqualFold(strings.TrimSpace(cr.Annotations[v1alpha1.AnnotationRolloutOverride]), "true")
-	gateWouldApply := !redeliver && wave > 0 &&
-		cr.Status.AppliedBundleHash != "" &&
-		cr.Status.AppliedBundleHash != targetBundleHash &&
-		!reprovisionRequested
-	if overrideActive && gateWouldApply {
-		logger.Info("rollout-override honored, bypassing wave gate")
-	}
-	if gateWouldApply && !overrideActive {
-		gateEvaluated = true
-		cleared, waitingOn, err := r.waveGateCleared(ctx, cr, bundleIdent, wave, targetBundleHash)
-		if err != nil {
-			r.markReconcileBlocked(ctx, cr, v1alpha1.ReasonReconcileBlockedWaveGateCheckFailed, err.Error())
-			return err
-		}
-		if !cleared {
-			now := metav1Now()
-			since := &now
-			if cr.Status.Rollout != nil && cr.Status.Rollout.Blocked &&
-				cr.Status.Rollout.TargetBundleHash == targetBundleHash && cr.Status.Rollout.BlockedSince != nil {
-				since = cr.Status.Rollout.BlockedSince
-			}
-			if len(waitingOn) > 10 {
-				waitingOn = waitingOn[:10]
-			}
-			cr.Status.Rollout = &v1alpha1.RolloutStatus{
-				TargetBundleHash: targetBundleHash,
-				Blocked:          true,
-				WaitingOn:        waitingOn,
-				BlockedSince:     since,
-			}
-			cr.Status.Conditions = setCondition(cr.Status.Conditions, v1alpha1.ControllerCondition{
-				Type:    v1alpha1.ConditionRolloutBlocked,
-				Status:  metav1.ConditionTrue,
-				Reason:  v1alpha1.ReasonBlockedByWave,
-				Message: fmt.Sprintf("waiting on %d earlier-wave controller(s): %s", len(waitingOn), strings.Join(waitingOn, ", ")),
-			})
-			return nil
-		}
-		cr.Status.Rollout = nil
-	} else if !redeliver {
-		// Clear any stale rollout state if we're no longer gated (wave 0,
-		// override active, reprovision, already on target, etc.).
-		cr.Status.Rollout = nil
-	}
-	// Emit RolloutBlocked=False only when the gate just cleared or a previous
-	// block is being resolved by a bypass. Unconfigured (wave-0) controllers
-	// never get the condition unless they had a prior block.
-	if (gateEvaluated && cr.Status.Rollout == nil) || (hadBlocked && cr.Status.Rollout == nil) {
-		cr.Status.Conditions = setCondition(cr.Status.Conditions, v1alpha1.ControllerCondition{
-			Type:   v1alpha1.ConditionRolloutBlocked,
-			Status: metav1.ConditionFalse,
-			Reason: v1alpha1.ReasonWaveCleared,
-		})
 	}
 
 	// Automatic mode: push desired state to mite.
@@ -5058,7 +5020,8 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 		recordCellDrainingTenants(&cr.Status, isCellController(cr), drainingTenants)
 		cr.Status.LastDesiredPushAt = &now
 		r.markRehydrationSent(cr, rehydrationPlan, desired, now.Time)
-		r.updatePushedSeed(ctx, cr, policy.Mode, desired)
+		r.updatePushedSeed(ctx, cr, desired)
+		endReprovisionRequest(cr)
 		if reconnected {
 			r.miteTokenMu.Lock()
 			r.lastMiteEpoch[key] = connEpoch
@@ -7524,10 +7487,11 @@ func failedSections(ar *v1alpha1.ApplyResult) []string {
 }
 
 // changeHoldsSleep reports whether a change keeps an idle controller awake.
-// A wake keeps a change that waits for an approval out of the pod, but it
-// applies a change that a rollout pause or a wave holds. An approval of a
-// pending restart also needs an awake controller. A push in flight applies
-// before the sleep.
+// A wake keeps a change that waits for an approval, a rollout pause, or a wave
+// out of the pod. While such a change is held, the operator delivers no
+// desired state to the new mite, so no build that Varroa sends can start. An
+// approval of a pending restart also needs an awake controller. A push in
+// flight applies before the sleep.
 // pluginsInstalled is false for a pending plugin roll and for a plugin set
 // that this pass could not compare.
 func changeHoldsSleep(status *v1alpha1.ControllerStatus, mode v1alpha1.ReconciliationMode, contentHash string, pluginsInstalled bool) bool {
