@@ -2367,7 +2367,10 @@ func (r *Reconciler) ApproveRestart(ctx context.Context, cluster, namespace, nam
 		desired.Reload = true
 	}
 
+	// The mite answers with the hash of the command. The status keeps the hash
+	// with the tenant homes, so the command must carry the same one.
 	desiredHash := computeDesiredStateHash(desired)
+	desired.DesiredStateHash = desiredHash
 
 	// The approval sends only the content that the pending restart holds.
 	// Tenant homes are placement data, so they go out as current.
