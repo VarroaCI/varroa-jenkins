@@ -161,11 +161,15 @@ func (r *RegistryStore) Pull(ctx context.Context, ref string) (Manifest, error) 
 	if err != nil {
 		return Manifest{}, fmt.Errorf("read manifest %q: %w", ref, secretredact.URLError(err))
 	}
+	// The client trusts the digest header of the response, when there is one.
+	if err := matchDigest(desc.Digest.Algorithm().FromBytes(ociManifestBytes), desc.Digest); err != nil {
+		return Manifest{}, fmt.Errorf("read manifest %q: %w", ref, err)
+	}
 	var ociManifest ocispec.Manifest
 	if err := json.Unmarshal(ociManifestBytes, &ociManifest); err != nil {
 		err = fmt.Errorf("unmarshal manifest %q: %w", ref, err)
 		// A web page of a proxy also does not decode, and it is no artifact.
-		if strings.HasSuffix(desc.MediaType, "json") && desc.Digest == godigest.FromBytes(ociManifestBytes) {
+		if strings.HasSuffix(desc.MediaType, "json") {
 			err = fmt.Errorf("%w: %w", ErrInvalidArtifact, err)
 		}
 		return Manifest{}, err
@@ -192,7 +196,11 @@ func (r *RegistryStore) FetchBlob(ctx context.Context, digest string) (io.ReadCl
 	if err != nil {
 		return nil, fmt.Errorf("fetch blob %q: %w", digest, secretredact.URLError(err))
 	}
-	return rc, nil
+	blob, err := checkedBlob(rc, d)
+	if err != nil {
+		return nil, fmt.Errorf("read blob %q: %w", digest, secretredact.URLError(err))
+	}
+	return blob, nil
 }
 
 // ListManifests lists all manifests in the repository (via tag listing).

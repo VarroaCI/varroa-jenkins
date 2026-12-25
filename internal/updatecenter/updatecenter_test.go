@@ -1390,6 +1390,107 @@ func TestImport_RejectsMissingLayerBlob(t *testing.T) {
 	assertImportStoreEmpty(t, ts)
 }
 
+// alterBlob replaces a stored blob with other bytes of the same length.
+func alterBlob(t *testing.T, dir string, content []byte) {
+	t.Helper()
+	path := filepath.Join(dir, "blobs", "sha256", sha256Hex(content))
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, bytes.Repeat([]byte("x"), len(content)), 0o444); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestImport_RejectsAlteredLayerBlob(t *testing.T) {
+	ts := newTestServer(t, newTestStore(t), WithImportToken("correct-token"))
+	hpi := newPluginBytes("altered", "1.0.0")
+	tarGz := buildImportTarballWith(t, func(t *testing.T, dir string, ls *oci.LayoutStore) {
+		seedPluginPack(t, ls, "altered-pack:v1", []testPlugin{{name: "altered", version: "1.0.0", hpiBytes: hpi}})
+		alterBlob(t, dir, hpi)
+	})
+	postImportExpectRejected(t, ts, tarGz, "digest mismatch")
+	assertImportStoreEmpty(t, ts)
+}
+
+// TestImport_BadIndexDigestAnswers400 pins that an index with a digest that no
+// code can compute is wrong content, and that it does not stop the handler.
+func TestImport_BadIndexDigestAnswers400(t *testing.T) {
+	ts := newTestServer(t, newTestStore(t), WithImportToken("correct-token"))
+	for _, mediaType := range []string{"application/vnd.oci.image.manifest.v1+json", "text/plain"} {
+		for _, bad := range []string{"", "sha256", "sha256:abc", "md5:d41d8cd98f00b204e9800998ecf8427e"} {
+			tarGz := buildImportTarballWith(t, func(t *testing.T, dir string, _ *oci.LayoutStore) {
+				index := fmt.Sprintf(`{"schemaVersion":2,"manifests":[{"mediaType":%q,"digest":%q,"size":3,"annotations":{"org.opencontainers.image.ref.name":"v1"}}]}`, mediaType, bad)
+				if err := os.WriteFile(filepath.Join(dir, "index.json"), []byte(index), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			})
+			postImportExpectRejected(t, ts, tarGz, bad+": "+mediaType+": invalid digest")
+		}
+	}
+	assertImportStoreEmpty(t, ts)
+}
+
+// TestDownload_AlteredBlobIsNotServed pins that the check ends before the
+// response starts, so no client gets wrong bytes with status 200.
+func TestDownload_AlteredBlobIsNotServed(t *testing.T) {
+	dir := t.TempDir()
+	store, err := oci.NewLayoutStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hpi := newPluginBytes("altered", "1.0.0")
+	seedPluginPack(t, store, "altered-pack:v1", []testPlugin{{name: "altered", version: "1.0.0", hpiBytes: hpi}})
+	alterBlob(t, dir, hpi)
+	ts := newTestServer(t, store, WithImportToken("correct-token"))
+	requireDownload := func(want int) {
+		t.Helper()
+		resp, err := http.Get(ts.baseURL + "/download/plugins/altered/1.0.0/altered.hpi")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != want {
+			t.Errorf("status = %d, want %d", resp.StatusCode, want)
+		}
+	}
+	requireDownload(http.StatusInternalServerError)
+
+	// The documented repair: remove the file, and then import a pack with a new
+	// manifest. An import skips a blob and a manifest that the store holds.
+	importPack := func(ref string, extra ...testPlugin) {
+		t.Helper()
+		tarGz := buildImportTarballWith(t, func(t *testing.T, _ string, ls *oci.LayoutStore) {
+			seedPluginPack(t, ls, ref, append(extra, testPlugin{name: "altered", version: "1.0.0", hpiBytes: hpi}))
+		})
+		req, err := http.NewRequest(http.MethodPost, ts.baseURL+"/api/v1/import", bytes.NewReader(tarGz))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer correct-token")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("import = %d", resp.StatusCode)
+		}
+	}
+	extra := func(name string) testPlugin {
+		return testPlugin{name: name, version: "1.0.0", hpiBytes: newPluginBytes(name, "1.0.0")}
+	}
+	importPack("second-pack:v1", extra("second"))
+	requireDownload(http.StatusInternalServerError)
+	if err := os.Remove(filepath.Join(dir, "blobs", "sha256", sha256Hex(hpi))); err != nil {
+		t.Fatal(err)
+	}
+	importPack("altered-pack:v1")
+	requireDownload(http.StatusInternalServerError)
+	importPack("third-pack:v1", extra("third"))
+	requireDownload(http.StatusOK)
+}
+
 func TestImport_RejectsUnsupportedLayerMediaType(t *testing.T) {
 	store := newTestStore(t)
 	ts := newTestServer(t, store, WithImportToken("correct-token"))

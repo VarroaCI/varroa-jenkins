@@ -87,7 +87,8 @@ func FetchCatalogLayer(ctx context.Context, store oci.BlobStore, ref, dir string
 		return "", fmt.Errorf("resolve OCI ref %q: %w", ref, err)
 	}
 
-	manifest, err := store.Pull(ctx, ref)
+	// A tag can move after Resolve, and the returned digest must name this content.
+	manifest, err := store.Pull(ctx, desc.Digest)
 	if err != nil {
 		return "", fmt.Errorf("pull OCI artifact %q: %w", ref, err)
 	}

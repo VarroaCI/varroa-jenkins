@@ -93,6 +93,9 @@ func (l *LayoutStore) Pull(ctx context.Context, ref string) (Manifest, error) {
 	if err != nil {
 		return Manifest{}, fmt.Errorf("read manifest %q: %w", ref, err)
 	}
+	if err := matchDigest(src.Digest.Algorithm().FromBytes(ociManifestBytes), src.Digest); err != nil {
+		return Manifest{}, fmt.Errorf("read manifest %q: %w", ref, err)
+	}
 	var ociManifest ocispec.Manifest
 	if err := json.Unmarshal(ociManifestBytes, &ociManifest); err != nil {
 		return Manifest{}, fmt.Errorf("unmarshal manifest %q: %w", ref, err)
@@ -120,7 +123,11 @@ func (l *LayoutStore) FetchBlob(ctx context.Context, digest string) (io.ReadClos
 	if err != nil {
 		return nil, fmt.Errorf("fetch blob %q: %w", digest, err)
 	}
-	return rc, nil
+	blob, err := checkedBlob(rc, d)
+	if err != nil {
+		return nil, fmt.Errorf("read blob %q: %w", digest, err)
+	}
+	return blob, nil
 }
 
 // ListManifests lists all manifests in the store by reading index.json.
