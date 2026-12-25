@@ -171,11 +171,15 @@ func TestForgetUnowned_ForgetsOnlyMitesOfUnheldShards(t *testing.T) {
 	}
 	tr := &captureTransport{known: []string{"ns/" + owned, "ns/" + moved}}
 	rec.miteTransport = tr
+	rec.unstoredResults = map[string][]*unstoredResult{"ns/" + owned: {{}}, "ns/" + moved: {{}}}
 
 	rec.ForgetUnowned()
 
 	if len(tr.forgotten) != 1 || tr.forgotten[0] != "ns/"+moved {
 		t.Fatalf("forgotten = %v, want [ns/%s]", tr.forgotten, moved)
+	}
+	if len(rec.unstoredResults) != 1 || rec.unstoredResults["ns/"+owned] == nil {
+		t.Fatalf("unstored results = %v, want only ns/%s", rec.unstoredResults, owned)
 	}
 }
 

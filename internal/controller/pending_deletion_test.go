@@ -91,6 +91,25 @@ func TestApplyDeleteItemResult_FailureFromAnOlderApprovalIsIgnored(t *testing.T)
 	}
 }
 
+// A success says that the item is gone, so no approval of it still waits. The
+// newer approval finds no item, and the mite reports that as a success too.
+func TestApplyDeleteItemResult_SuccessOfAnOlderApprovalRemovesTheEntry(t *testing.T) {
+	st := &v1alpha1.ControllerStatus{
+		PendingItemDeletions: []v1alpha1.PendingDeletion{
+			{Path: "acme/job", Approval: &v1alpha1.DeletionApproval{CommandID: "c2"}},
+		},
+	}
+	if !applyDeleteItemResult(st, deleteItemResult("c1", "acme/job", true, ""), metav1Now()) {
+		t.Fatal("success result changed nothing")
+	}
+	if len(st.PendingItemDeletions) != 0 {
+		t.Fatalf("pending deletions = %v, want none", st.PendingItemDeletions)
+	}
+	if applyDeleteItemResult(st, deleteItemResult("c2", "acme/job", true, ""), metav1Now()) {
+		t.Fatal("the result of the newer approval changed the status")
+	}
+}
+
 func TestApplyDeleteItemResult_FailureWithoutAnApprovalRecordsIt(t *testing.T) {
 	st := &v1alpha1.ControllerStatus{
 		PendingItemDeletions: []v1alpha1.PendingDeletion{{Path: "team/job"}},

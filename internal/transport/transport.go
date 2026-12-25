@@ -70,7 +70,9 @@ type Transport interface {
 	// Unlike Send (last-value desired state), this must not be replayed on reconnect.
 	SendImperative(ctx context.Context, ns, name string, cmd *mitev1.ImperativeCommand) error
 
-	// DrainResults returns command results received since the last drain.
+	// DrainResults returns command results received since the last drain and
+	// keeps no copy. The caller must keep each result until a status write
+	// stores its effect.
 	DrainResults(ns, name string) []*mitev1.CommandResult
 
 	// Snapshot returns the latest state snapshot, or nil.
