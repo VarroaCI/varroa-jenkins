@@ -23,6 +23,7 @@ const TYPE_ICONS: Record<string, string> = {
   jcasc: "⚙",
   rbac: "⚇",
   "pipeline-template": "▶",
+  groovy: "λ",
 };
 
 export default function CatalogItemDetail() {

@@ -1,8 +1,10 @@
 package bundle
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 
@@ -25,6 +27,8 @@ import (
 //     internal/bundle/pipelinetemplate; declared variables' Type/AllowedValues are
 //     validated for internal consistency, and a declared variable warns because
 //     pipeline-template content never resolves a ${var} placeholder.
+//   - groovy:             must be a UTF-8 script of at most MaxGroovyItemBytes
+//     that is not blank, with no declared variable.
 func ValidateCatalogItem(itemType string, content []byte, variables []CatalogVarDecl, indexVersion string) (valid bool, message string) {
 	switch itemType {
 	case "plugin":
@@ -39,6 +43,8 @@ func ValidateCatalogItem(itemType string, content []byte, variables []CatalogVar
 		return validateRBACContent(content)
 	case "pipeline-template":
 		return validatePipelineTemplateContent(content, variables, indexVersion)
+	case "groovy":
+		return validateGroovyContent(content, variables)
 	default:
 		return false, fmt.Sprintf("unknown type: %s", itemType)
 	}
@@ -163,6 +169,28 @@ func validatePipelineTemplateContent(content []byte, variables []CatalogVarDecl,
 			indexVersion, doc.Spec.Version))
 	}
 	return true, strings.Join(warnings, "; ")
+}
+
+// MaxGroovyItemBytes is the largest script that executeGroovy can run. The
+// operator sends a script as one base64 string constant, and the Groovy
+// compiler refuses a constant of more than 65535 characters.
+const MaxGroovyItemBytes = 65535 / 4 * 3
+
+// validateGroovyContent validates a groovy item. The script can hold a secret,
+// so no message quotes it. ${name} is Groovy text in a script and never a
+// catalog variable, so a declared variable has no effect and is an error.
+func validateGroovyContent(content []byte, variables []CatalogVarDecl) (bool, string) {
+	switch {
+	case len(variables) > 0:
+		return false, "a groovy item cannot declare variables"
+	case len(content) > MaxGroovyItemBytes:
+		return false, fmt.Sprintf("the script has %d bytes; the limit is %d", len(content), MaxGroovyItemBytes)
+	case !utf8.Valid(content):
+		return false, "the script is not UTF-8 text"
+	case len(bytes.TrimSpace(content)) == 0:
+		return false, "the script is empty"
+	}
+	return true, ""
 }
 
 // validateVariableTypes checks Type/AllowedValues internal consistency on a

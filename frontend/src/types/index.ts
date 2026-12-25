@@ -1380,7 +1380,6 @@ export interface BroodGroovyItemRef {
   name: string;
   namespace?: string;
   pinnedContentHash?: string;
-  variables?: Record<string, string>;
 }
 
 export interface BroodGroovyAction {

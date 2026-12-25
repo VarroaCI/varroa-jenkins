@@ -27,7 +27,8 @@ func registerCatalogItemTools(mcpServer *server.MCPServer, deps *api.Dependencie
 			"sourceRef, contentHash, valid) rather than raw CRs. For an item whose "+
 			"type is pipeline-template, the content this tool does not return is "+
 			"one PipelineTemplate document, not items YAML; this tool does not "+
-			"parse it. With cluster, the tool lists the items of that cluster only."),
+			"parse it. An item of type groovy is a script for the executeGroovy "+
+			"brood operation, and a bundle cannot use it. With cluster, the tool lists the items of that cluster only."),
 		mcp.WithString("namespace", mcp.Description("Optional namespace to filter by")),
 		mcp.WithString("source", mcp.Description("Optional catalog source name filter")),
 		mcp.WithString("cluster", mcp.Description(clusterArgDescription)),
@@ -72,7 +73,8 @@ func registerCatalogItemTools(mcpServer *server.MCPServer, deps *api.Dependencie
 	getCI := mcp.NewTool("get_catalog_item",
 		mcp.WithDescription("Get a specific catalog item, as its raw CR. When "+
 			"spec.type is pipeline-template, status.content is one PipelineTemplate "+
-			"document, not items YAML; this tool does not parse it. With cluster, the "+
+			"document, not items YAML; this tool does not parse it. When it is groovy, "+
+			"status.content is a Groovy script. With cluster, the "+
 			"tool reads the item on that cluster only."),
 		mcp.WithString("namespace", mcp.Required(), mcp.Description("Item namespace")),
 		mcp.WithString("name", mcp.Required(), mcp.Description("Item name")),
@@ -144,7 +146,7 @@ var catalogItemListOutputSchema = listOutputSchema("Catalog item projection.", [
 	{Name: "namespace", Type: "string", Desc: "Item namespace."},
 	{Name: "displayName", Type: "string", Desc: "Human-readable name."},
 	{Name: "description", Type: "string", Desc: "Item description."},
-	{Name: "type", Type: "string", Desc: "Item type. For \"pipeline-template\", the item's content is one PipelineTemplate document, not items YAML."},
+	{Name: "type", Type: "string", Desc: "Item type. For \"pipeline-template\", the item's content is one PipelineTemplate document, not items YAML. For \"groovy\", it is a script that a bundle cannot use."},
 	{Name: "version", Type: "string", Desc: "Item version."},
 	{Name: "sourceRef", Type: "string", Desc: "Owning CatalogSource."},
 	{Name: "contentHash", Type: "string", Desc: "Hash of the item content."},

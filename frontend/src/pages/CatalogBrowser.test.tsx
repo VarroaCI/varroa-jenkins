@@ -301,6 +301,21 @@ describe("CatalogBrowser", () => {
       expect(screen.getByText(/Invalid/)).toHaveAttribute("title", message);
     });
 
+    it("offers the groovy filter and disables Add to bundle for a groovy item", () => {
+      mockUseCatalogItems.mockReturnValue({
+        data: { items: [mockCatalogItem("greet", { type: "groovy" })] },
+        isLoading: false,
+        error: null,
+      });
+      renderPage();
+
+      expect(screen.getByRole("option", { name: "Groovy scripts" })).toHaveValue("groovy");
+      const addButton = screen.getByRole("button", { name: "+ Add to bundle" });
+      expect(addButton).toBeDisabled();
+      expect(addButton).toHaveAttribute("title", expect.stringContaining("executeGroovy"));
+      expect(screen.queryByText(/Invalid/)).not.toBeInTheDocument();
+    });
+
     it("uses a fallback hint when an invalid item has no message", () => {
       mockUseCatalogItems.mockReturnValue({
         data: { items: [mockCatalogItem("bad-item", { valid: false })] },

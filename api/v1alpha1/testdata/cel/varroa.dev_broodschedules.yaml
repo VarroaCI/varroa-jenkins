@@ -53,6 +53,19 @@ cases:
     new: {spec: {template: {action: {verb: executeGroovy, groovy: {script: "println 'x'"}}}}}
     want: accept
 
+  - name: template groovy item with variables refused
+    rule: |-
+      !has(self.itemRef) || !has(self.itemRef.variables)
+    field: spec.template.action.groovy
+    new: {spec: {template: {action: {verb: executeGroovy, groovy: {itemRef: {name: greet, variables: {a: b}}}}}}}
+    want: reject
+  - name: template groovy item without variables accepted
+    rule: |-
+      !has(self.itemRef) || !has(self.itemRef.variables)
+    field: spec.template.action.groovy
+    new: {spec: {template: {action: {verb: executeGroovy, groovy: {itemRef: {name: greet}}}}}}
+    want: accept
+
   - name: template targets with neither names nor selector refused
     rule: |-
       has(self.names) != has(self.selector)

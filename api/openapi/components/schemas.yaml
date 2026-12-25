@@ -4128,10 +4128,6 @@ BroodOperationDetail:
                       type: string
                     pinnedContentHash:
                       type: string
-                    variables:
-                      type: object
-                      additionalProperties:
-                        type: string
             upgrade:
               type: object
               description: Granularity selection for verb=upgrade. An absent targetVersion releases each target's own held promoted revision; a set targetVersion bulk-writes that version to every target.

@@ -831,10 +831,6 @@ components:
                           type: string
                         pinnedContentHash:
                           type: string
-                        variables:
-                          additionalProperties:
-                            type: string
-                          type: object
                       type: object
                     script:
                       type: string

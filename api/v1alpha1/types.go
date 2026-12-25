@@ -2945,7 +2945,7 @@ type InputSummaryEntry struct {
 	// Kind is "itemRef", "gitSource", or "ociSource".
 	Kind string `json:"kind"`
 	// Type is the referenced CatalogItem's spec.type verbatim
-	// ("jcasc"|"plugin"|"podtemplate"|"rbac"|"item"|"pipeline-template") for itemRef, or
+	// ("jcasc"|"plugin"|"podtemplate"|"rbac"|"item"|"pipeline-template"|"groovy") for itemRef, or
 	// "git" for gitSource.
 	Type string `json:"type"`
 	// Namespace the itemRef resolved in (explicit, bundle, or operator namespace);
@@ -4084,13 +4084,15 @@ type BroodAction struct {
 // BroodGroovyAction selects the script to run for verb=executeGroovy. Exactly
 // one of Script or ItemRef must be set.
 // +kubebuilder:validation:XValidation:rule="(has(self.script) ? 1 : 0) + (has(self.itemRef) ? 1 : 0) == 1",message="exactly one of script or itemRef must be set"
+// +kubebuilder:validation:XValidation:rule="!has(self.itemRef) || !has(self.itemRef.variables)",message="itemRef.variables is not supported: a groovy item takes no variables"
 type BroodGroovyAction struct {
 	// Script is an inline Groovy script.
 	// +optional
 	Script string `json:"script,omitempty"`
 	// ItemRef resolves a CatalogItem of type groovy, using the same
 	// local-first/operator-namespace-fallback resolution mechanics as
-	// ComposedBundle itemRef inputs.
+	// ComposedBundle itemRef inputs. The script runs as it is in the item, so
+	// itemRef.variables must be absent.
 	// +optional
 	ItemRef *ComposedItemRef `json:"itemRef,omitempty"`
 }
