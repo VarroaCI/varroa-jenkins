@@ -656,9 +656,20 @@ func (r *Reconciler) resolveBundleForController(ctx context.Context, cr *v1alpha
 		}
 	}
 
+	// The overlay, the artifact-storage step, and the items checks all follow
+	// the version profile. A failed read fails the whole resolve.
+	profile, _, err := r.resolveProfileForCr(ctx, cr)
+	if err != nil {
+		return nil, "", bundleIdentity{}, v1alpha1.ControllerCondition{}, err
+	}
+	coreSet, err := r.resolveCoreSet(ctx, cr, profile, r.Logger)
+	if err != nil {
+		return nil, "", bundleIdentity{}, v1alpha1.ControllerCondition{}, err
+	}
+
 	// Merge version-profile JCasC overlay before ResolveVars so that
 	// ${varroa_controller_*} injected variables resolve in the overlay too.
-	if profile, _ := r.resolveProfileForCr(cr); profile != nil && profile.Spec.JCasC != nil && strings.TrimSpace(profile.Spec.JCasC.Content) != "" {
+	if profile != nil && profile.Spec.JCasC != nil && strings.TrimSpace(profile.Spec.JCasC.Content) != "" {
 		if merged, mErr := bundle.MergeJenkinsYAML(mat.JenkinsYAML, profile.Spec.JCasC.Content); mErr == nil {
 			mat.JenkinsYAML = merged
 		} else if r.Logger != nil {
@@ -673,7 +684,7 @@ func (r *Reconciler) resolveBundleForController(ctx context.Context, cr *v1alpha
 	// like every other JCasC secret source. A no-op when the operator emits
 	// no fragment for this controller.
 	artifactCond, artifactErr := func() (v1alpha1.ControllerCondition, error) {
-		merged, cond, aErr := r.applyArtifactStorage(ctx, cr, mat.JenkinsYAML)
+		merged, cond, aErr := r.applyArtifactStorage(ctx, cr, coreSet, mat.JenkinsYAML)
 		mat.JenkinsYAML = merged
 		return cond, aErr
 	}()
@@ -695,7 +706,6 @@ func (r *Reconciler) resolveBundleForController(ctx context.Context, cr *v1alpha
 	// a controller that is not a cell. A fault in one tenant's items holds
 	// only that tenant. A failure returned here is a fault of the cell
 	// itself, and it fails the whole resolve.
-	coreSet := r.coreSetForCr(ctx, cr, r.Logger)
 	if cellErr := r.applyCellContent(ctx, cr, mat, coreSet); cellErr != nil {
 		return nil, "", bundleIdentity{}, v1alpha1.ControllerCondition{}, fmt.Errorf("assemble cell content: %w", cellErr)
 	}
@@ -1610,14 +1620,25 @@ func ResolveOperatorNamespace(logger *slog.Logger) string {
 	return "varroa-system"
 }
 
+// errProfileRead marks a failed read of the version profiles, or of the
+// plugin set of a ready profile. It does not mean that no profile matches.
+// The embedded baseline is then the wrong image and the wrong plugin set, so
+// a caller stops its decision for this tick and keeps the present state.
+var errProfileRead = errors.New("version profile read failed")
+
 // resolveProfileForCr lists JenkinsVersionProfile CRDs and resolves the
 // profile matching the controller's spec.version using the Resolution ladder.
-func (r *Reconciler) resolveProfileForCr(cr *v1alpha1.Controller) (*v1alpha1.JenkinsVersionProfile, MatchKind) {
-	profiles, err := crdstore.List[v1alpha1.JenkinsVersionProfile](context.Background(), r.store, "", "")
-	if err != nil {
-		return nil, MatchBaseline
+// Each call is a request to the API server. A failed one wraps errProfileRead.
+func (r *Reconciler) resolveProfileForCr(ctx context.Context, cr *v1alpha1.Controller) (*v1alpha1.JenkinsVersionProfile, MatchKind, error) {
+	if unpinnedVersion(cr.Spec.Version) {
+		return nil, MatchBaseline, nil
 	}
-	return ResolveProfile(cr.Spec.Version, profiles)
+	profiles, err := crdstore.List[v1alpha1.JenkinsVersionProfile](ctx, r.store, "", "")
+	if err != nil {
+		return nil, MatchBaseline, fmt.Errorf("%w: %w", errProfileRead, err)
+	}
+	profile, kind := ResolveProfile(cr.Spec.Version, profiles)
+	return profile, kind, nil
 }
 
 // resolveClassForCr resolves cr.Spec.ClassName to a ControllerClass.
@@ -1760,7 +1781,7 @@ func capConditionMessage(message string) string {
 // markReconcileBlocked sets ConditionReconcileBlocked=True with the given
 // reason/message, stamps LastReconcileError/LastReconcileErrorAt, records
 // the gauge, and persists via persistStatusDiagnostics. Called immediately
-// before each of the 20 in-scope sites' existing `return`, so the returned
+// before each in-scope site's existing `return`, so the returned
 // error is unchanged — Reconcile's rate-limited-requeue behavior is
 // unaffected.
 func (r *Reconciler) markReconcileBlocked(ctx context.Context, cr *v1alpha1.Controller, reason, message string) {
@@ -1784,6 +1805,15 @@ func (r *Reconciler) markReconcileBlocked(ctx context.Context, cr *v1alpha1.Cont
 		attribute.String("controller", cr.Name),
 	))
 	r.persistStatusDiagnostics(ctx, cr)
+}
+
+// blockOnProfileRead reports a provisioning pass that a failed read of the
+// version profile stops, and returns the error of the pass. It runs before
+// any write that the profile decides, so no pod starts on another image or
+// plugin set.
+func (r *Reconciler) blockOnProfileRead(ctx context.Context, cr *v1alpha1.Controller, err error) error {
+	r.markReconcileBlocked(ctx, cr, v1alpha1.ReasonReconcileBlockedVersionProfileUnreadable, err.Error())
+	return fmt.Errorf("provisioning blocked: %w", err)
 }
 
 // refreshClassResolvedCondition re-evaluates the ClassResolved condition from
@@ -1853,27 +1883,32 @@ func mergeClassPodDefaults(class *v1alpha1.ControllerClass, po *v1alpha1.PodOver
 
 // resolveCoreSet returns the resolved plugin set for the controller's version.
 // When a profile is matched and PluginSetReady, it reads the materialized
-// ConfigMap. Otherwise it falls back to the embedded baseline.
-func (r *Reconciler) resolveCoreSet(ctx context.Context, cr *v1alpha1.Controller, profile *v1alpha1.JenkinsVersionProfile, logger *slog.Logger) []pluginlock.PluginEntry {
+// ConfigMap. No profile, a profile that is not ready, and an empty set fall
+// back to the embedded baseline. A failed read of the ConfigMap wraps
+// errProfileRead. An absent ConfigMap is a failed read too, because the
+// profile controller writes it again on its next tick.
+func (r *Reconciler) resolveCoreSet(ctx context.Context, cr *v1alpha1.Controller, profile *v1alpha1.JenkinsVersionProfile, logger *slog.Logger) ([]pluginlock.PluginEntry, error) {
 	if profile != nil && profileIsPluginSetReady(profile) && profile.Status.ContentRef != "" {
+		var lockSet struct {
+			Plugins []pluginlock.PluginEntry `yaml:"plugins"`
+		}
 		cmData, err := r.client.GetConfigMap(ctx, profile.Status.ContentRef, r.getOperatorNamespace())
 		if err == nil {
-			if pluginsYAML, ok := cmData["plugins.yaml"]; ok && pluginsYAML != "" {
-				var lockSet struct {
-					Plugins []pluginlock.PluginEntry `yaml:"plugins"`
-				}
-				if err := yaml.Unmarshal([]byte(pluginsYAML), &lockSet); err == nil && len(lockSet.Plugins) > 0 {
-					return lockSet.Plugins
-				}
-			}
+			err = yaml.Unmarshal([]byte(cmData["plugins.yaml"]), &lockSet)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%w: plugin set of profile %s: %w", errProfileRead, profile.Name, err)
+		}
+		if len(lockSet.Plugins) > 0 {
+			return lockSet.Plugins, nil
 		}
 		if logger != nil {
-			logger.Warn("failed to read profile contentRef, falling back to embedded baseline",
-				"profile", profile.Name, "contentRef", profile.Status.ContentRef, "error", err)
+			logger.Warn("profile plugin set is empty, falling back to embedded baseline",
+				"profile", profile.Name, "contentRef", profile.Status.ContentRef)
 		}
 	}
 	coreSet, _ := pluginlock.Resolve(cr.Spec.Version)
-	return coreSet
+	return coreSet, nil
 }
 
 // coreSetForCr resolves a controller's pinned plugin core set via its
@@ -1882,8 +1917,11 @@ func (r *Reconciler) resolveCoreSet(ctx context.Context, cr *v1alpha1.Controller
 // baked plugins.txt is identical to what provisioning installed; otherwise a
 // profile whose pinned set differs from the embedded baseline would report
 // permanent spurious plugin drift.
-func (r *Reconciler) coreSetForCr(ctx context.Context, cr *v1alpha1.Controller, logger *slog.Logger) []pluginlock.PluginEntry {
-	profile, _ := r.resolveProfileForCr(cr)
+func (r *Reconciler) coreSetForCr(ctx context.Context, cr *v1alpha1.Controller, logger *slog.Logger) ([]pluginlock.PluginEntry, error) {
+	profile, _, err := r.resolveProfileForCr(ctx, cr)
+	if err != nil {
+		return nil, err
+	}
 	return r.resolveCoreSet(ctx, cr, profile, logger)
 }
 
@@ -3539,6 +3577,9 @@ func (r *Reconciler) handleProvisioning(ctx context.Context, cr *v1alpha1.Contro
 		r.markReconcileBlocked(ctx, cr, v1alpha1.ReasonReconcileBlockedArtifactSecretFailed, resolveErr.Error())
 		return fmt.Errorf("resolve artifact secret: %w", resolveErr)
 	}
+	if errors.Is(resolveErr, errProfileRead) {
+		return r.blockOnProfileRead(ctx, cr, resolveErr)
+	}
 	// Every Controller now has an effective bundle — a named one or the built-in
 	// starter — so a resolve failure is always worth blocking on. The former
 	// `&& ComposedBundleRef != nil` exemption existed only for the no-bundle
@@ -3598,7 +3639,10 @@ func (r *Reconciler) handleProvisioning(ctx context.Context, cr *v1alpha1.Contro
 		return nil
 	}
 	// Resolve the plugin set from JenkinsVersionProfile (or embedded baseline).
-	profile, matchKind := r.resolveProfileForCr(cr)
+	profile, matchKind, err := r.resolveProfileForCr(ctx, cr)
+	if err != nil {
+		return r.blockOnProfileRead(ctx, cr, err)
+	}
 	// Bake-time compat gate (guard-version-upgrade-path §7): a provably-unsafe
 	// core (older than the effective plugin-set source, or unparseable with no
 	// vouching profile) would crash-loop plugins-init. Block BEFORE the
@@ -3610,7 +3654,10 @@ func (r *Reconciler) handleProvisioning(ctx context.Context, cr *v1alpha1.Contro
 		r.persistStatusDiagnostics(ctx, cr)
 		return fmt.Errorf("version upgrade blocked: %s", compat.Message)
 	}
-	coreSet := r.resolveCoreSet(ctx, cr, profile, r.Logger)
+	coreSet, err := r.resolveCoreSet(ctx, cr, profile, r.Logger)
+	if err != nil {
+		return r.blockOnProfileRead(ctx, cr, err)
+	}
 	// The pin gates judge only the plugins this controller installs. A cell
 	// never installs a cellExcludedPlugins entry, so its pin is not a conflict.
 	installedSet := cellInstalledSet(cr, coreSet)
@@ -4374,6 +4421,7 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 		targetBundleHash string
 		bundleIdent      bundleIdentity
 		artifactCond     v1alpha1.ControllerCondition
+		coreSet          []pluginlock.PluginEntry
 		bundleErr        error
 	)
 	func() {
@@ -4386,6 +4434,9 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 			)
 		}
 	}()
+	if bundleErr == nil {
+		coreSet, bundleErr = r.coreSetForCr(ctx, cr, logger)
+	}
 	if errors.Is(bundleErr, errArtifactSecretRead) {
 		// The bundle resolved; only the artifact Secret read failed. Retire
 		// a stale BundleFailed from an earlier tick — this path never
@@ -4419,7 +4470,6 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 	// the baked plugins.txt ConfigMap. Skip on unusable baseline (ConfigMap read error
 	// or empty baked set); the BundleFailed condition already covers the bundle-err
 	// early-return case.
-	coreSet := r.coreSetForCr(ctx, cr, logger)
 	desiredLines := managedPluginLines(cr, resolvedBundle, coreSet)
 	// An unusable baseline proves no match, so it leaves this false.
 	pluginsInstalled := false
@@ -4908,21 +4958,19 @@ func (r *Reconciler) hibernateWhenIdle(ctx context.Context, cr *v1alpha1.Control
 // wakeKeepsJenkinsImage reports whether a wake starts the Jenkins image that
 // the StatefulSet of cr was built with. Provisioning does not ask
 // versionRollGate, so a wake installs an upgrade that the gate holds back. A
-// failed read proves nothing and answers false. resolveProfileForCr hides a
-// failed list, so this check lists the profiles itself.
+// failed read proves nothing and answers false.
 func (r *Reconciler) wakeKeepsJenkinsImage(ctx context.Context, cr *v1alpha1.Controller) bool {
 	computed, live, err := r.client.GetStatefulSetImages(ctx, controllerPrefix(cr), cr.Namespace)
-	var profiles []*v1alpha1.JenkinsVersionProfile
+	var desired string
 	if err == nil {
-		profiles, err = crdstore.List[v1alpha1.JenkinsVersionProfile](ctx, r.store, "", "")
+		desired, err = r.effectiveDesiredJenkinsImage(ctx, cr)
 	}
 	if err != nil {
 		r.Logger.Warn("automatic hibernation held: jenkins image not comparable",
 			"controller", cr.Namespace+"/"+cr.Name, "error", err)
 		return false
 	}
-	profile, _ := ResolveProfile(cr.Spec.Version, profiles)
-	return live == nil || appliedJenkinsImage(computed, live) == r.desiredJenkinsImage(cr, profile)
+	return live == nil || appliedJenkinsImage(computed, live) == desired
 }
 
 // evaluateHibernationPolicy runs the ordinary (non-cell) auto-hibernate
@@ -4994,18 +5042,21 @@ func (r *Reconciler) checkPluginRollFailed(ctx context.Context, cr *v1alpha1.Con
 		var resolveErr error
 		resolved, _, _, _, resolveErr = r.resolveBundleForController(ctx, cr)
 		if resolveErr != nil {
-			// The bundle resolved; only the artifact Secret read failed. A
-			// verdict computed without the bundle's own plugin pins would
-			// be wrong, so the check gives no verdict and waits for the
-			// next tick instead of clearing or flagging PluginRollFailed
-			// on an incomplete plugin set.
-			if errors.Is(resolveErr, errArtifactSecretRead) {
+			// Only the read of the artifact Secret or of the version
+			// profile failed. A verdict computed without the bundle's own
+			// plugin pins would be wrong, so the check gives no verdict and
+			// waits for the next tick instead of clearing or flagging
+			// PluginRollFailed on an incomplete plugin set.
+			if errors.Is(resolveErr, errArtifactSecretRead) || errors.Is(resolveErr, errProfileRead) {
 				return
 			}
 			resolved = nil
 		}
 	}
-	coreSet := r.coreSetForCr(ctx, cr, logger)
+	coreSet, err := r.coreSetForCr(ctx, cr, logger)
+	if err != nil {
+		return
+	}
 	lines := managedPluginLines(cr, resolved, coreSet)
 	desiredChecksum := sha256Hex([]byte(strings.Join(lines, "\n")))
 
@@ -6180,8 +6231,11 @@ func (r *Reconciler) reconcileVersionRoll(ctx context.Context, cr *v1alpha1.Cont
 	if gate == nil {
 		gate = allowAllVersionRolls
 	}
-	desired := r.effectiveDesiredJenkinsImage(cr)
-	computed, live, err := r.client.GetStatefulSetImages(ctx, controllerPrefix(cr), cr.Namespace)
+	desired, err := r.effectiveDesiredJenkinsImage(ctx, cr)
+	var computed, live map[string]string
+	if err == nil {
+		computed, live, err = r.client.GetStatefulSetImages(ctx, controllerPrefix(cr), cr.Namespace)
+	}
 	if err != nil {
 		r.Logger.Warn("version-roll evaluation skipped", "controller", cr.Namespace+"/"+cr.Name, "error", err)
 		return false
@@ -7189,13 +7243,11 @@ func (r *Reconciler) reconcileContainerSpecRoll(ctx context.Context, cr *v1alpha
 // jenkins container to: jenkinsImageForVersion(spec.version, matched profile),
 // unless resourceOverlay.statefulSet declares a jenkins-container image
 // (design section 1).
-func (r *Reconciler) effectiveDesiredJenkinsImage(cr *v1alpha1.Controller) string {
-	profile, _ := r.resolveProfileForCr(cr)
-	return r.desiredJenkinsImage(cr, profile)
-}
-
-// desiredJenkinsImage is effectiveDesiredJenkinsImage for a resolved profile.
-func (r *Reconciler) desiredJenkinsImage(cr *v1alpha1.Controller, profile *v1alpha1.JenkinsVersionProfile) string {
+func (r *Reconciler) effectiveDesiredJenkinsImage(ctx context.Context, cr *v1alpha1.Controller) (string, error) {
+	profile, _, err := r.resolveProfileForCr(ctx, cr)
+	if err != nil {
+		return "", err
+	}
 	desired := jenkinsImageForVersion(cr.Spec.Version, profile)
 	if cr.Spec.ResourceOverlay != nil && cr.Spec.ResourceOverlay.StatefulSet != "" {
 		if img, ok, err := overlay.ImageOverride([]byte(cr.Spec.ResourceOverlay.StatefulSet), "jenkins"); err != nil {
@@ -7204,7 +7256,7 @@ func (r *Reconciler) desiredJenkinsImage(cr *v1alpha1.Controller, profile *v1alp
 			desired = img
 		}
 	}
-	return desired
+	return desired, nil
 }
 
 // inClusterEndpoint returns the Service address of a controller's Jenkins

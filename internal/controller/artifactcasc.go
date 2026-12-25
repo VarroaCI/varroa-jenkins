@@ -415,11 +415,11 @@ var errArtifactSecretRead = errors.New("artifact secret read failed")
 // (task 5.3). It emits an empty fragment — and a False condition — unless
 // all four conditions hold (design D6, "When the operator emits nothing"):
 // the blob mode is S3, a candidate artifact Secret exists (design D1), the
-// resolved profile pins artifact-manager-s3, and VARROA_BLOBSTORE_URL parses.
+// resolved plugin set coreSet pins artifact-manager-s3, and VARROA_BLOBSTORE_URL parses.
 // Every return carries a nil error except a candidate read fault, which
 // wraps errArtifactSecretRead so the caller can tell it apart from an
 // ordinary "nothing configured" LocalOnly case.
-func (r *Reconciler) artifactStorageFragment(ctx context.Context, cr *v1alpha1.Controller) (string, v1alpha1.ControllerCondition, error) {
+func (r *Reconciler) artifactStorageFragment(ctx context.Context, cr *v1alpha1.Controller, coreSet []pluginlock.PluginEntry) (string, v1alpha1.ControllerCondition, error) {
 	params, parsed := parseBlobstoreURL(r.blobstoreURL)
 	if !parsed {
 		if r.Logger != nil {
@@ -434,7 +434,7 @@ func (r *Reconciler) artifactStorageFragment(ctx context.Context, cr *v1alpha1.C
 	}
 
 	if r.artifactSTS.Enabled() {
-		return r.artifactSTSFragment(ctx, cr, params)
+		return r.artifactSTSFragment(ctx, cr, coreSet, params)
 	}
 
 	if r.artifactSecretBase == "" {
@@ -453,7 +453,6 @@ func (r *Reconciler) artifactStorageFragment(ctx context.Context, cr *v1alpha1.C
 			fmt.Sprintf("artifact secret not found: tried %s", quotedCandidates(candidates))), nil
 	}
 
-	coreSet := r.coreSetForCr(ctx, cr, r.Logger)
 	if !pluginPinned(coreSet, "artifact-manager-s3") {
 		return "", artifactStorageCondition(metav1.ConditionFalse, "PluginMissing",
 			"resolved plugin set does not pin artifact-manager-s3"), nil
@@ -484,9 +483,14 @@ func BlobstoreIsS3(raw string) bool {
 // version would resolve pins artifactID. The pool fill gate calls this
 // before it creates a cell, resolving by version rather than by the pool's
 // own profileRef, because a cell never resolves by profile name (design D4).
+// A failed read of the profile proves no pin, so it answers false and the
+// pool creates no cell on this pass.
 func (r *Reconciler) VersionPinsPlugin(ctx context.Context, version, artifactID string) bool {
 	cr := &v1alpha1.Controller{Spec: v1alpha1.ControllerSpec{Version: version}}
-	coreSet := r.coreSetForCr(ctx, cr, r.Logger)
+	coreSet, err := r.coreSetForCr(ctx, cr, r.Logger)
+	if err != nil {
+		r.Logger.Warn("cell pool: plugin pin check failed", "version", version, "plugin", artifactID, "error", err)
+	}
 	return pluginPinned(coreSet, artifactID)
 }
 
@@ -497,8 +501,8 @@ func (r *Reconciler) VersionPinsPlugin(ctx context.Context, version, artifactID 
 // step — including the strip — is skipped when artifactStorageFragment
 // returns no fragment, so yamlDoc passes through unchanged in that case
 // (task 5.3a).
-func (r *Reconciler) applyArtifactStorage(ctx context.Context, cr *v1alpha1.Controller, yamlDoc string) (string, v1alpha1.ControllerCondition, error) {
-	fragment, cond, fragmentErr := r.artifactStorageFragment(ctx, cr)
+func (r *Reconciler) applyArtifactStorage(ctx context.Context, cr *v1alpha1.Controller, coreSet []pluginlock.PluginEntry, yamlDoc string) (string, v1alpha1.ControllerCondition, error) {
+	fragment, cond, fragmentErr := r.artifactStorageFragment(ctx, cr, coreSet)
 	if fragment == "" {
 		return yamlDoc, cond, fragmentErr
 	}

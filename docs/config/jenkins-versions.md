@@ -27,6 +27,8 @@ kubectl patch controller demo -n tenants-platform --type merge \
 Version changes follow the controller's reconciliation policy and may require
 approval.
 
+When the operator cannot read the profiles, it does not use the baseline. A running controller keeps its image, its plugins, and its configuration, and the operator tries again. A controller that starts waits until the operator can read the profiles.
+
 ## Default profiles
 
 The operator seeds a small set of default `JenkinsVersionProfile` resources
@@ -133,3 +135,4 @@ custom `plugins.yaml` to keep artifact storage available on that profile's contr
 | Prerequisites fail | Resolve the closure against the core |
 | Unexpected version | Profile match and [plugin precedence](plugin-pinning.md) |
 | Change is held | Reconciliation policy and conditions |
+| `ReconcileBlocked` with reason `VersionProfileUnreadable`, or `BundleFailed` with `version profile read failed` | The condition message names the failed read. Check the Kubernetes API server and the plugin set ConfigMap that `status.contentRef` of the profile names. The operator tries again by itself. |

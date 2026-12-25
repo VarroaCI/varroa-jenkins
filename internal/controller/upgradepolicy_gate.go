@@ -21,7 +21,7 @@ const annotationUpgradeRelease = "varroa.dev/upgrade-release"
 // package-level function value, since controller_controller.go wires
 // `rec.versionRollGate` to upgradePolicyVersionRollGate instead. Without a
 // value-usage somewhere, evaluateVersionRollGate would only ever be called
-// directly and unparam would flag its unused ctx parameter — corecompat.go
+// directly and unparam would flag its unused image parameters — corecompat.go
 // itself must not change to work around that.
 var evaluateVersionRollGateFn = (*Reconciler).evaluateVersionRollGate
 
@@ -47,7 +47,12 @@ func (r *Reconciler) upgradePolicyVersionRollGate(ctx context.Context, cr *v1alp
 	// resourceOverlay image always proceeds regardless of what any profile
 	// says, matching effectiveDesiredJenkinsImage's own overlay-wins
 	// precedence.
-	profile, _ := r.resolveProfileForCr(cr)
+	profile, _, err := r.resolveProfileForCr(ctx, cr)
+	if err != nil {
+		msg := "upgrade held: " + err.Error()
+		setUpgradePending(cr, msg)
+		return false, "UpgradePending", msg
+	}
 	overlayGoverns := false
 	if cr.Spec.ResourceOverlay != nil && cr.Spec.ResourceOverlay.StatefulSet != "" {
 		if _, ok, ovErr := overlay.ImageOverride([]byte(cr.Spec.ResourceOverlay.StatefulSet), "jenkins"); ovErr == nil && ok {

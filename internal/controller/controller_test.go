@@ -5415,16 +5415,16 @@ func TestJenkinsImageAndEffectiveDesired(t *testing.T) {
 		rec := newTestReconciler(client)
 		cr := testController("c", "ns", v1alpha1.ControllerPhaseConnected)
 		cr.Spec.Version = "2.555"
-		if got := rec.effectiveDesiredJenkinsImage(cr); got != "jenkins/jenkins:2.555.1" {
-			t.Errorf("effectiveDesiredJenkinsImage = %q, want %q", got, "jenkins/jenkins:2.555.1")
+		if got, err := rec.effectiveDesiredJenkinsImage(context.Background(), cr); err != nil || got != "jenkins/jenkins:2.555.1" {
+			t.Errorf("effectiveDesiredJenkinsImage = %q, %v, want %q", got, err, "jenkins/jenkins:2.555.1")
 		}
 	})
 	t.Run("effectiveDesiredJenkinsImage version-only", func(t *testing.T) {
 		rec := newTestReconciler(newTestClient())
 		cr := testController("c", "ns", v1alpha1.ControllerPhaseConnected)
 		cr.Spec.Version = "2.570.2"
-		if got := rec.effectiveDesiredJenkinsImage(cr); got != "jenkins/jenkins:2.570.2" {
-			t.Errorf("effectiveDesiredJenkinsImage = %q, want %q", got, "jenkins/jenkins:2.570.2")
+		if got, err := rec.effectiveDesiredJenkinsImage(context.Background(), cr); err != nil || got != "jenkins/jenkins:2.570.2" {
+			t.Errorf("effectiveDesiredJenkinsImage = %q, %v, want %q", got, err, "jenkins/jenkins:2.570.2")
 		}
 	})
 	t.Run("overlay-declared image wins", func(t *testing.T) {
@@ -5434,8 +5434,8 @@ func TestJenkinsImageAndEffectiveDesired(t *testing.T) {
 		cr.Spec.ResourceOverlay = &v1alpha1.ResourceOverlay{
 			StatefulSet: "spec:\n  template:\n    spec:\n      containers:\n      - name: jenkins\n        image: my-reg/custom:1.0\n",
 		}
-		if got := rec.effectiveDesiredJenkinsImage(cr); got != "my-reg/custom:1.0" {
-			t.Errorf("effectiveDesiredJenkinsImage = %q, want %q", got, "my-reg/custom:1.0")
+		if got, err := rec.effectiveDesiredJenkinsImage(context.Background(), cr); err != nil || got != "my-reg/custom:1.0" {
+			t.Errorf("effectiveDesiredJenkinsImage = %q, %v, want %q", got, err, "my-reg/custom:1.0")
 		}
 	})
 	t.Run("invalid overlay falls back", func(t *testing.T) {
@@ -5445,8 +5445,8 @@ func TestJenkinsImageAndEffectiveDesired(t *testing.T) {
 		cr.Spec.ResourceOverlay = &v1alpha1.ResourceOverlay{
 			StatefulSet: "spec: [bad",
 		}
-		if got := rec.effectiveDesiredJenkinsImage(cr); got != "jenkins/jenkins:2.570.2" {
-			t.Errorf("effectiveDesiredJenkinsImage = %q, want %q", got, "jenkins/jenkins:2.570.2")
+		if got, err := rec.effectiveDesiredJenkinsImage(context.Background(), cr); err != nil || got != "jenkins/jenkins:2.570.2" {
+			t.Errorf("effectiveDesiredJenkinsImage = %q, %v, want %q", got, err, "jenkins/jenkins:2.570.2")
 		}
 	})
 }

@@ -134,7 +134,10 @@ func EvaluateCoreCompat(version string, profile *v1alpha1.JenkinsVersionProfile,
 // the gate function field so it can be plugged directly into the version-roll
 // reconciliation path.
 func (r *Reconciler) evaluateVersionRollGate(ctx context.Context, cr *v1alpha1.Controller, currentImage, targetImage string) (bool, string, string) {
-	profile, kind := r.resolveProfileForCr(cr)
+	profile, kind, err := r.resolveProfileForCr(ctx, cr)
+	if err != nil {
+		return false, "", "version roll held: " + err.Error()
+	}
 	res := EvaluateCoreCompat(cr.Spec.Version, profile, kind, ProfilePluginSetReady(profile), pluginlock.Baseline(), pluginlock.SupportedFloor())
 	r.setVersionUpgradeBlocked(cr, res)
 	if res.Verdict == CompatOK {

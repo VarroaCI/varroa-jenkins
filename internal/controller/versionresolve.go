@@ -32,16 +32,24 @@ func lineKey(v string) string {
 	return ""
 }
 
+// unpinnedVersion reports whether a controller version names no Jenkins
+// version. Such a controller runs the embedded baseline, whatever the
+// profiles say.
+func unpinnedVersion(version string) bool {
+	v := strings.TrimSpace(version)
+	return v == "" || v == "lts"
+}
+
 // ResolveProfile picks the best-matching JenkinsVersionProfile for a given
 // controller version, following the exact → line → baseline ladder.
 // Exact always wins over line. Empty / "lts" returns (nil, MatchBaseline).
 // When multiple profiles match the same key, the one with the alphabetically
 // smallest name is returned (deterministic tiebreak).
 func ResolveProfile(version string, profiles []*v1alpha1.JenkinsVersionProfile) (*v1alpha1.JenkinsVersionProfile, MatchKind) {
-	v := strings.TrimSpace(version)
-	if v == "" || v == "lts" {
+	if unpinnedVersion(version) {
 		return nil, MatchBaseline
 	}
+	v := strings.TrimSpace(version)
 
 	// Pass 1: exact match.
 	var exactCandidates []*v1alpha1.JenkinsVersionProfile

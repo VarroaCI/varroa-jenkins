@@ -351,7 +351,7 @@ func TestArtifactStorageFragment_STSShape(t *testing.T) {
 	pinnedProfile(client, cr)
 	seedClientCRDs(client)
 
-	fragment, cond, err := rec.artifactStorageFragment(context.Background(), cr)
+	fragment, cond, err := rec.artifactStorageFragment(context.Background(), cr, coreSetOf(t, rec, cr))
 	if err != nil || fragment == "" {
 		t.Fatalf("fragment=%q err=%v, want a fragment", fragment, err)
 	}
@@ -365,7 +365,7 @@ func TestArtifactStorageFragment_STSShape(t *testing.T) {
 		t.Errorf("disableSessionToken = %v, want false", got)
 	}
 
-	merged, _, err := rec.applyArtifactStorage(context.Background(), cr, "jenkins:\n  systemMessage: hi\n")
+	merged, _, err := rec.applyArtifactStorage(context.Background(), cr, coreSetOf(t, rec, cr), "jenkins:\n  systemMessage: hi\n")
 	if err != nil {
 		t.Fatalf("applyArtifactStorage: %v", err)
 	}
@@ -377,7 +377,7 @@ func TestArtifactStorageFragment_STSShape(t *testing.T) {
 func TestArtifactStorageFragment_STSLocalOnlyCases(t *testing.T) {
 	t.Run("non-cell", func(t *testing.T) {
 		rec, _, _, _ := stsTestReconciler(t)
-		fragment, cond, _ := rec.artifactStorageFragment(context.Background(), testController("ci", "ns", v1alpha1.ControllerPhaseProvisioning))
+		fragment, cond, _ := rec.artifactStorageFragment(context.Background(), testController("ci", "ns", v1alpha1.ControllerPhaseProvisioning), nil)
 		if fragment != "" || cond.Reason != "LocalOnly" || cond.Message != "the operator issues STS artifact credentials to cells only" {
 			t.Errorf("fragment=%q cond=%+v", fragment, cond)
 		}
@@ -387,7 +387,7 @@ func TestArtifactStorageFragment_STSLocalOnlyCases(t *testing.T) {
 		client.getSecretErrs = map[string]error{
 			"varroa-artifact-issuer": apierrors.NewNotFound(schema.GroupResource{Resource: "secrets"}, "varroa-artifact-issuer"),
 		}
-		fragment, cond, err := rec.artifactStorageFragment(context.Background(), artifactCellController("cell-big-0", "big"))
+		fragment, cond, err := rec.artifactStorageFragment(context.Background(), artifactCellController("cell-big-0", "big"), nil)
 		if err != nil || fragment != "" || cond.Reason != "LocalOnly" || cond.Message != `artifact issuer secret "varroa-artifact-issuer" not found` {
 			t.Errorf("fragment=%q cond=%+v err=%v", fragment, cond, err)
 		}
@@ -395,7 +395,7 @@ func TestArtifactStorageFragment_STSLocalOnlyCases(t *testing.T) {
 	t.Run("issuer read fault", func(t *testing.T) {
 		rec, client, _, _ := stsTestReconciler(t)
 		client.getSecretErrs = map[string]error{"varroa-artifact-issuer": errors.New("etcd unavailable")}
-		_, cond, err := rec.artifactStorageFragment(context.Background(), artifactCellController("cell-big-0", "big"))
+		_, cond, err := rec.artifactStorageFragment(context.Background(), artifactCellController("cell-big-0", "big"), nil)
 		if !errors.Is(err, errArtifactSecretRead) || cond.Reason != "LocalOnly" {
 			t.Errorf("cond=%+v err=%v, want a wrapped read fault", cond, err)
 		}
@@ -420,7 +420,7 @@ func TestRenewArtifactCredential_FailureKeepsCopyAndReportsIssueFailed(t *testin
 	if got := string(client.createdSecrets["cell-big-0-artifacts"][artifactCredentialsKey]); got != first {
 		t.Error("a failed renewal must keep the current copy")
 	}
-	fragment, cond, _ := rec.artifactStorageFragment(context.Background(), cr)
+	fragment, cond, _ := rec.artifactStorageFragment(context.Background(), cr, coreSetOf(t, rec, cr))
 	if fragment == "" {
 		t.Error("a failed renewal must keep the fragment, so Jenkins keeps its artifact manager")
 	}
@@ -436,7 +436,7 @@ func TestRenewArtifactCredential_FailureKeepsCopyAndReportsIssueFailed(t *testin
 	if len(issuer.requests) != 2 {
 		t.Fatalf("issue calls = %d, want 2: a retry inside the interval must not call STS", len(issuer.requests))
 	}
-	if _, cond, _ = rec.artifactStorageFragment(context.Background(), cr); cond.Reason != ReasonArtifactIssueFailed {
+	if _, cond, _ = rec.artifactStorageFragment(context.Background(), cr, coreSetOf(t, rec, cr)); cond.Reason != ReasonArtifactIssueFailed {
 		t.Errorf("condition inside the retry interval = %+v, want IssueFailed", cond)
 	}
 
@@ -445,7 +445,7 @@ func TestRenewArtifactCredential_FailureKeepsCopyAndReportsIssueFailed(t *testin
 	if got := string(client.createdSecrets["cell-big-0-artifacts"][artifactCredentialsKey]); got == first {
 		t.Error("a successful renewal must rewrite the copy")
 	}
-	if _, cond, _ = rec.artifactStorageFragment(context.Background(), cr); cond.Reason != "External" {
+	if _, cond, _ = rec.artifactStorageFragment(context.Background(), cr, coreSetOf(t, rec, cr)); cond.Reason != "External" {
 		t.Errorf("condition after recovery = %+v, want External", cond)
 	}
 }
