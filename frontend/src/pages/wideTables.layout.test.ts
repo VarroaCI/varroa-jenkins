@@ -55,6 +55,19 @@ describe("wide table layout", () => {
     expect(ruleBody(read("ComposedBundleDetail.module.css"), ".itemMeta")).toMatch(/overflow-wrap:\s*anywhere/);
   });
 
+  it("the sync message of a catalog source wraps below the cells of its row", () => {
+    const body = ruleBody(read("CatalogSources.module.css"), ".syncMessage");
+    expect(body).toMatch(/grid-column:\s*1 \/ -1/);
+    expect(body).toMatch(/overflow-wrap:\s*anywhere/);
+  });
+
+  it("the actions of a catalog source take their own line in a narrow table", () => {
+    const css = read("CatalogSources.module.css");
+    expect(ruleBody(css, ".table")).toMatch(/container-type:\s*inline-size/);
+    const narrow = css.slice(css.indexOf("@container (max-width: 479.98px)"));
+    expect(ruleBody(narrow, ".actions")).toMatch(/grid-column:\s*1 \/ -1/);
+  });
+
   it("catalog card footer wraps", () => {
     expect(ruleBody(read("CatalogBrowser.module.css"), ".cardFooter")).toMatch(/flex-wrap:\s*wrap/);
   });

@@ -31,6 +31,7 @@
 /* Table */
 
 .table {
+  container-type: inline-size;
   width: 100%;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -119,6 +120,37 @@
 .phasePending {
   background: var(--warn-soft);
   color: var(--warn-text);
+}
+
+/* The message of the last sync takes the full width below the cells of its row. */
+
+.syncMessage {
+  grid-column: 1 / -1;
+  min-width: 0;
+  margin-top: 8px;
+  font-size: 12.5px;
+  color: var(--text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.syncMessageError {
+  color: var(--bad-text);
+}
+
+.syncMessageWarning {
+  color: var(--warn-text);
+}
+
+/* A narrow table has no room for the actions beside the cells. The table clips
+   what does not fit, so the actions take their own line. */
+@container (max-width: 479.98px) {
+  .actions {
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    margin-top: 8px;
+  }
 }
 
 /* Dialog */

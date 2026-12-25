@@ -201,6 +201,48 @@ describe("CatalogSources", () => {
     });
   });
 
+  describe("Sync message", () => {
+    function renderSource(status: Record<string, unknown>) {
+      mockUseCatalogSources.mockReturnValue({
+        data: { items: [sourceFixture("my-catalog", { status })] },
+        isLoading: false,
+        error: null,
+      });
+      renderPage();
+      return screen.getByText("my-catalog").closest("div") as HTMLElement;
+    }
+
+    it("a source in Error shows the cause in its row", () => {
+      const message = 'parse catalog index: item "theme": unknown type "jcacs"';
+      const row = renderSource({ phase: "Error", message });
+      expect(within(row).getByText("Error")).toBeInTheDocument();
+      expect(within(row).getByText(message)).toBeInTheDocument();
+    });
+
+    it("a Ready source shows the warnings of the last sync", () => {
+      const message = "item a is owned by another source; skipped; item b is owned by another source; skipped";
+      const row = renderSource({ phase: "Ready", message });
+      expect(within(row).getByText(`Warning: ${message}`)).toBeInTheDocument();
+    });
+
+    it("a source in Syncing shows the message of the last sync", () => {
+      const row = renderSource({ phase: "Syncing", message: "git fetch failed" });
+      expect(within(row).getByText("Last sync: git fetch failed")).toBeInTheDocument();
+    });
+
+    it("a source with no message shows no sync message", () => {
+      const row = renderSource({ phase: "Ready", message: "" });
+      expect(within(row).queryByText(/Warning:|Last sync:/)).not.toBeInTheDocument();
+    });
+
+    it("shows markup in the message as text", () => {
+      const message = "item <b>x</b> is not valid";
+      const row = renderSource({ phase: "Error", message });
+      expect(within(row).getByText(message)).toBeInTheDocument();
+      expect(row.querySelector("b")).toBeNull();
+    });
+  });
+
   describe("Create dialog", () => {
     it("opens the create dialog when clicking 'New Source'", async () => {
       const user = userEvent.setup();
