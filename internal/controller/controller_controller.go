@@ -2383,6 +2383,7 @@ func (r *Reconciler) ApproveRestart(ctx context.Context, cluster, namespace, nam
 	if sendErr != nil {
 		return fmt.Errorf("send desired state: %w", sendErr)
 	}
+	r.updatePushedSeed(ctx, cr, pol.Mode, desired)
 
 	if action == "restart" {
 		if err := r.restartPod(ctx, cr, v1alpha1.ReasonRestartApproved,
@@ -3595,8 +3596,8 @@ func (r *Reconciler) handleProvisioning(ctx context.Context, cr *v1alpha1.Contro
 	// Create plugins ConfigMap
 	pluginsCMName := pre + "-plugins"
 	var pluginsTxt string
-	// Read existing ConfigMap for diff computation.
-	oldCMData, _ := r.client.GetConfigMap(ctx, pluginsCMName, cr.Namespace)
+	// Read the existing ConfigMap for the diff and for a held plugin roll.
+	oldCMData, oldCMErr := r.client.GetConfigMap(ctx, pluginsCMName, cr.Namespace)
 	oldLines := strings.Split(oldCMData["plugins.txt"], "\n")
 	if len(oldLines) == 1 && oldLines[0] == "" {
 		oldLines = nil
@@ -3715,10 +3716,87 @@ func (r *Reconciler) handleProvisioning(ctx context.Context, cr *v1alpha1.Contro
 
 	lines := managedPluginLines(cr, resolved, coreSet)
 	pluginsTxt = strings.Join(lines, "\n")
+
+	// plugins-init and casc-seed read the two ConfigMaps at each pod start,
+	// so a held change must stay out of them until its approval.
+	pol := r.effectivePolicy(cr)
+	source, err := r.podStartSourceFor(ctx, cr, pol.Mode)
+	if err != nil {
+		if errors.Is(err, errProfileRead) {
+			return r.blockOnProfileRead(ctx, cr, err)
+		}
+		r.markReconcileBlocked(ctx, cr, v1alpha1.ReasonReconcileBlockedStatefulSetCreateFailed, err.Error())
+		return fmt.Errorf("select the content of the pod start: %w", err)
+	}
+
+	// Compute gated plugins-checksum (design §3); the decision logic is
+	// table-tested in desiredstate_test.go.
+	desiredChecksum := sha256Hex([]byte(pluginsTxt))
+	// An empty checksum means no StatefulSet and passes the gate, so a failed
+	// read must not count as one: it rolls a plugin set that nobody approved.
+	appliedChecksum, err := r.client.GetStatefulSetPluginsChecksum(ctx, pre, cr.Namespace)
+	if err != nil {
+		err = fmt.Errorf("read applied plugins checksum: %w", err)
+		r.markReconcileBlocked(ctx, cr, v1alpha1.ReasonReconcileBlockedStatefulSetCreateFailed, err.Error())
+		return fmt.Errorf("create statefulset: %w", err)
+	}
+	pluginRoll := func(pass bool) pluginRollDecision {
+		return computePluginRollGate(desiredChecksum, appliedChecksum,
+			cr.Status.ApprovedPluginRollChecksum, pol.Mode, pass)
+	}
+	roll := pluginRoll(cr.Annotations[annotationForceReprovision] != "" || source == podStartPresent)
+	podPluginsTxt := pluginsTxt
+	if roll.RaisePending && source == podStartApproved {
+		if oldCMErr != nil && !apierrors.IsNotFound(oldCMErr) {
+			r.markReconcileBlocked(ctx, cr, v1alpha1.ReasonReconcileBlockedPluginsConfigMapFailed, oldCMErr.Error())
+			return fmt.Errorf("read plugins configmap: %w", oldCMErr)
+		}
+		switch old := oldCMData["plugins.txt"]; old {
+		case "", pluginsTxt:
+			// No other list exists, so the pod gets the present list and
+			// the checksum must say so. An earlier pass that wrote the
+			// list and then failed also ends here.
+			if old == "" {
+				r.Logger.Error("no approved plugin list exists; the pod starts with the present list",
+					"controller", cr.Namespace+"/"+cr.Name, "configMap", pluginsCMName)
+			}
+			roll = pluginRoll(true)
+		default:
+			podPluginsTxt = old
+		}
+	}
+	// In manual mode, the existing seed holds the content that was approved
+	// last. A document that the live reload refused also keeps its existing
+	// seed value, so this pod does not boot on a configuration that Jenkins
+	// refused. An image change that fails puts both ConfigMaps back. Each of
+	// these needs the existing content, so a failed read stops the pass before
+	// the first write.
+	refusal := cr.Status.CascRefusal
+	keepSeed := source == podStartApproved && pol.Mode == v1alpha1.ReconciliationModeManual &&
+		cr.Status.LastDesiredPushAt != nil
+	putBack := source == podStartPresent && cr.Status.FirstConnectedAt != nil
+	if putBack && oldCMErr != nil && !apierrors.IsNotFound(oldCMErr) {
+		r.markReconcileBlocked(ctx, cr, v1alpha1.ReasonReconcileBlockedPluginsConfigMapFailed, oldCMErr.Error())
+		return fmt.Errorf("read plugins configmap: %w", oldCMErr)
+	}
+	cascCMName := cascConfigMapName(pre)
+	oldSeed, seedErr := r.client.GetConfigMap(ctx, cascCMName, cr.Namespace)
+	if (refusal != nil || keepSeed || putBack) && seedErr != nil && !apierrors.IsNotFound(seedErr) {
+		r.markReconcileBlocked(ctx, cr, v1alpha1.ReasonReconcileBlockedCascConfigMapFailed, seedErr.Error())
+		return fmt.Errorf("read casc configmap: %w", seedErr)
+	}
+	stsWritten := false
+	if putBack {
+		defer func() {
+			if !stsWritten {
+				r.restorePodStart(ctx, cr, pol.Mode, oldCMData, oldSeed)
+			}
+		}()
+	}
 	{
 		_, span := tracer.Start(ctx, "provision.createConfigMap")
 		pluginsData := map[string]string{
-			"plugins.txt": pluginsTxt,
+			"plugins.txt": podPluginsTxt,
 		}
 		err := r.client.CreateOrUpdateConfigMap(ctx, pluginsCMName, cr.Namespace, pluginsData)
 		span.End()
@@ -3770,7 +3848,6 @@ log.info('Varroa init: realm and RBAC are managed declaratively by JCasC')
 	}
 
 	// Create per-controller CASC ConfigMap (next-boot seed).
-	cascCMName := cascConfigMapName(pre)
 	seedRBAC := ""
 	rbacYAML, humanAdmin, rbacErr := r.rbacGenerator.GenerateWithAdminCheck(cr)
 	if rbacErr != nil {
@@ -3781,17 +3858,28 @@ log.info('Varroa init: realm and RBAC are managed declaratively by JCasC')
 		seedRBAC = rbacYAML
 	}
 	cascData := cascSeedData(resolved, seedRBAC)
-	// A document that the live reload refused keeps its existing seed value,
-	// so this pod does not boot on a configuration that Jenkins refused.
-	if refusal := cr.Status.CascRefusal; refusal != nil {
-		existing, err := r.client.GetConfigMap(ctx, cascCMName, cr.Namespace)
-		if err != nil && !apierrors.IsNotFound(err) {
-			r.markReconcileBlocked(ctx, cr, v1alpha1.ReasonReconcileBlockedCascConfigMapFailed, err.Error())
-			return fmt.Errorf("read casc configmap: %w", err)
+	var kept map[string]string // the approved seed, nil when the start does not keep it
+	if refusal != nil || keepSeed {
+		existing := oldSeed
+		if keepSeed {
+			kept, _ = cascSeedPromoted(oldSeed, r.miteTransport.Snapshot(cr.Namespace, cr.Name))
+			existing = kept
+			if _, ok := kept[cascSeedConfigKey]; !ok {
+				r.Logger.Error("no approved configuration exists; the pod starts with the present one",
+					"controller", cr.Namespace+"/"+cr.Name, "configMap", cascCMName)
+			}
+			cascData = cascSeedApproved(cascData, existing)
 		}
 		cascData = cascSeedWithoutRefused(cascData, existing, refusal)
 	}
+	// The pod template describes what Jenkins reads, so its hash leaves the
+	// pushed documents out.
 	cascHash := cascContentHash(cascData)
+	for _, key := range cascPushedDocs {
+		if doc, ok := kept[key]; ok {
+			cascData[key] = doc
+		}
+	}
 	{
 		_, span := tracer.Start(ctx, "provision.createConfigMap")
 		err := r.client.CreateOrUpdateConfigMap(ctx, cascCMName, cr.Namespace, cascData)
@@ -3812,22 +3900,6 @@ log.info('Varroa init: realm and RBAC are managed declaratively by JCasC')
 		return fmt.Errorf("create statefulset: %w", err)
 	}
 
-	pol := r.effectivePolicy(cr)
-
-	// Compute gated plugins-checksum (design §3); the decision logic is
-	// table-tested in desiredstate_test.go.
-	desiredChecksum := sha256Hex([]byte(pluginsTxt))
-	// An empty checksum means no StatefulSet and passes the gate, so a failed
-	// read must not count as one: it rolls a plugin set that nobody approved.
-	appliedChecksum, err := r.client.GetStatefulSetPluginsChecksum(ctx, pre, cr.Namespace)
-	if err != nil {
-		err = fmt.Errorf("read applied plugins checksum: %w", err)
-		r.markReconcileBlocked(ctx, cr, v1alpha1.ReasonReconcileBlockedStatefulSetCreateFailed, err.Error())
-		return fmt.Errorf("create statefulset: %w", err)
-	}
-	roll := computePluginRollGate(desiredChecksum, appliedChecksum,
-		cr.Status.ApprovedPluginRollChecksum, pol.Mode,
-		cr.Annotations[annotationForceReprovision] != "")
 	if roll.ClearApproved {
 		cr.Status.ApprovedPluginRollChecksum = ""
 	}
@@ -3980,6 +4052,7 @@ log.info('Varroa init: realm and RBAC are managed declaratively by JCasC')
 			r.markReconcileBlocked(ctx, cr, v1alpha1.ReasonReconcileBlockedStatefulSetCreateFailed, err.Error())
 			return fmt.Errorf("create statefulset: %w", err)
 		}
+		stsWritten = true
 		clearPodChangePending(cr)
 	}
 
@@ -4564,6 +4637,13 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 					Reason: v1alpha1.ReasonPluginsInstalled,
 				})
 				cr.Status.PendingPluginRoll = nil // drop any stale pending roll
+				if c := findCondition(cr.Status.Conditions, v1alpha1.ConditionPluginRollPending); c != nil && c.Status == metav1.ConditionTrue {
+					cr.Status.Conditions = setCondition(cr.Status.Conditions, v1alpha1.ControllerCondition{
+						Type:   v1alpha1.ConditionPluginRollPending,
+						Status: metav1.ConditionFalse,
+						Reason: v1alpha1.ReasonPluginsInstalled,
+					})
+				}
 
 			case automatic || approved:
 				// A roll is warranted — hand off to handleProvisioning via a phase
@@ -4656,6 +4736,9 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 	// before the push. This runs before the convergence short-circuit, so a
 	// verdict that arrives inside the drift window still moves the seed.
 	r.advanceCascSeed(ctx, cr, resolvedBundle, desired, seedResult, logger)
+	// The bundle can change again before the verdict of a push, and that
+	// verdict then answers an earlier desired state.
+	r.updatePushedSeed(ctx, cr, r.effectivePolicy(cr).Mode, nil)
 
 	// Set FirstConnectedAt on first handshake.
 	now := metav1Now()
@@ -4975,6 +5058,7 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 		recordCellDrainingTenants(&cr.Status, isCellController(cr), drainingTenants)
 		cr.Status.LastDesiredPushAt = &now
 		r.markRehydrationSent(cr, rehydrationPlan, desired, now.Time)
+		r.updatePushedSeed(ctx, cr, policy.Mode, desired)
 		if reconnected {
 			r.miteTokenMu.Lock()
 			r.lastMiteEpoch[key] = connEpoch
@@ -7440,9 +7524,10 @@ func failedSections(ar *v1alpha1.ApplyResult) []string {
 }
 
 // changeHoldsSleep reports whether a change keeps an idle controller awake.
-// A wake provisions the pod from the resolved bundle and the full plugin
-// set, so a sleep with a held change applies that change without its
-// approval or its rollout gate. A push in flight applies before the sleep.
+// A wake keeps a change that waits for an approval out of the pod, but it
+// applies a change that a rollout pause or a wave holds. An approval of a
+// pending restart also needs an awake controller. A push in flight applies
+// before the sleep.
 // pluginsInstalled is false for a pending plugin roll and for a plugin set
 // that this pass could not compare.
 func changeHoldsSleep(status *v1alpha1.ControllerStatus, mode v1alpha1.ReconciliationMode, contentHash string, pluginsInstalled bool) bool {

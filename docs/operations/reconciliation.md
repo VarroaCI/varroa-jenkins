@@ -32,3 +32,26 @@ varroactl reconcile controller <namespace>/<name>
 ```
 
 Approval applies the pending action when safety checks permit. A running build, rollout wave, or maintenance window can delay it. A busy reconcile can fail an approval after 20 seconds; retry it. An approval refuses content that changed after detection and names the new sections; review them and approve again. If you take a change back before approval, the next check clears the pending change. In `manual` mode, a failed apply also becomes a pending change. An approval sends the same content again. A client that omits `expectedContentHash` approves the current pending change. Then check the status, activity feed, and [Troubleshooting](troubleshooting.md).
+
+## Pod starts while a change waits
+
+A pod start does not approve a change. This is true for a wake, a start, and a pod roll for another cause, such as new resources. Jenkins starts with the content that you approved last:
+
+- In `manual` mode, the JCasC, the RBAC, the items, and the plugins stay as approved.
+- In `idle` mode, only a plugin roll needs an approval, so only the plugins stay as approved.
+
+After the start, the controller shows the same waiting change. A right that a waiting RBAC change removes stays in force until you approve the change.
+
+After the start, webhooks and runs that Varroa sends do not start a build while a JCasC, RBAC, or items change waits. Approve the change or take it back.
+
+These starts use the current JCasC, RBAC, and plugins without an approval:
+
+- **Another Jenkins image.** The approved plugins and configuration are not tested on the new image. This is also true for an upgrade of an awake controller.
+- **The first start.** No approved content exists yet.
+- **A missing ConfigMap.** Varroa keeps the approved content in the ConfigMaps of the controller whose names end in `-casc` and `-plugins`. If one of them does not exist, the start uses the current content for it, and the operator logs an error.
+- **A reprovision request on a sleeping or stopped controller.** The next start applies the current content. Use it when the approved content does not start.
+- **A cell.** A cell keeps no items on its disk.
+
+The items are not part of these starts. In `manual` mode, a waiting change stays pending until you approve it.
+
+The plugins and the JCasC have separate approvals. When you approve only the plugin roll, Jenkins starts with the new plugins and the approved JCasC. If a plugin that you remove still has approved JCasC, approve the JCasC change first.

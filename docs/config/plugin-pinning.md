@@ -63,9 +63,16 @@ entries.
 ## Apply a plugin roll
 
 Adds, removals, and version changes require a controller roll. Automatic mode
-rolls during reconciliation. Manual mode records `status.pendingPluginRoll`
-until an authorized user applies action `plugin-roll` through the controller
-apply endpoint or dashboard.
+rolls during reconciliation. Manual and idle mode record
+`status.pendingPluginRoll` until an authorized user approves the roll:
+
+```bash
+varroactl approve controller <namespace>/<name> --action plugin-roll
+```
+
+A wake or a pod roll for another cause keeps the installed plugins until then.
+See [Pod starts while a change waits](../operations/reconciliation.md#pod-starts-while-a-change-waits)
+for the exceptions.
 
 Check the pending change before approval:
 

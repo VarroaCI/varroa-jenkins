@@ -185,6 +185,12 @@ type testClient struct {
 	stsComputedImages map[string]string
 	stsLiveImages     map[string]string
 	stsImagesErr      error
+	// stsFromSpec makes the reads of the StatefulSet answer from the last
+	// spec that CreateStatefulSet received: the plugins checksum, the
+	// images, and the container specs. createStsErr is the answer of
+	// CreateStatefulSet, and stsChecksumErr of the checksum read.
+	stsFromSpec                  bool
+	createStsErr, stsChecksumErr error
 	// stsContainerEnv (keyed by container name) and stsContainerEnvErr back
 	// GetStatefulSetContainerEnv. An absent container key answers found=false.
 	stsContainerEnv    map[string]map[string]string
@@ -503,6 +509,9 @@ func (t *testClient) CreateOrUpdateContentReadGrant(_ context.Context, g Content
 // checks the StatefulSet resourceVersion. Like ScaleStatefulSetToZero, it takes
 // no mutex: a mutex held across afterCreateFence would deadlock.
 func (t *testClient) CreateStatefulSet(ctx context.Context, spec StatefulSetSpec, fence func(context.Context) error) error {
+	if t.createStsErr != nil {
+		return t.createStsErr
+	}
 	t.statefulSets = append(t.statefulSets, spec.Name)
 	t.stsSpecs = append(t.stsSpecs, spec)
 	if t.stsReplicas == nil {
@@ -927,7 +936,22 @@ func (t *testClient) ListIngressHosts(_ context.Context) (map[string][]string, e
 	return nil, nil
 }
 func (t *testClient) GetStatefulSetPluginsChecksum(_ context.Context, _, _ string) (string, error) {
+	if t.stsChecksumErr != nil {
+		return "", t.stsChecksumErr
+	}
+	if live := t.liveSpec(); live != nil {
+		return live.PluginsChecksum, nil
+	}
 	return "", nil
+}
+
+// liveSpec answers the last StatefulSet spec that was written when
+// stsFromSpec is set, and nil otherwise.
+func (t *testClient) liveSpec() *StatefulSetSpec {
+	if !t.stsFromSpec || len(t.stsSpecs) == 0 {
+		return nil
+	}
+	return &t.stsSpecs[len(t.stsSpecs)-1]
 }
 func (t *testClient) GetStatefulSetRollout(_ context.Context, name, _ string) (StatefulSetRollout, error) {
 	if t.statefulSetRolloutErr != nil {
@@ -940,6 +964,10 @@ func (t *testClient) GetStatefulSetRollout(_ context.Context, name, _ string) (S
 	return rollout, nil
 }
 func (t *testClient) GetStatefulSetImages(_ context.Context, _, _ string) (map[string]string, map[string]string, error) {
+	if live := t.liveSpec(); live != nil && t.stsImagesErr == nil {
+		images := map[string]string{"jenkins": live.JenkinsImage, "mite": live.MiteImage}
+		return images, images, nil
+	}
 	return t.stsComputedImages, t.stsLiveImages, t.stsImagesErr
 }
 func (t *testClient) GetStatefulSetContainerEnv(_ context.Context, _, _, container string) (map[string]string, bool, error) {
@@ -964,6 +992,9 @@ func (t *testClient) GetStatefulSetContainerSpecs(_ context.Context, _, _ string
 	}
 	if t.stsMiteErr != nil {
 		return "", "", nil, nil, "", nil, false, t.stsMiteErr
+	}
+	if live := t.liveSpec(); live != nil {
+		return live.MiteImage, live.MiteImage, live.MiteResources, live.Resources, live.MiteImagePullPolicy, live.ResourcesSource, true, nil
 	}
 	return t.stsComputedImages["mite"], t.stsLiveImages["mite"], t.stsMiteResources, t.stsJenkinsResources, t.stsMitePullPolicy, t.stsResourcesSource, t.stsMiteFound, nil
 }
@@ -6723,8 +6754,8 @@ func TestVersionRollTwoPhaseConvergence(t *testing.T) {
 			t.Errorf("VersionRollPending = %+v, want VersionRollStarted", vc)
 		}
 		if pic := findCondition(cr.Status.Conditions, v1alpha1.ConditionPluginInstallRequired); pic != nil && pic.Status == metav1.ConditionTrue {
-			// The plugin approval gate is enforced by the provisioning phase, not
-			// bypassed by the version roll; evaluation is deferred, not performed.
+			// The provisioning phase decides the plugin set of a version roll.
+			// The evaluation is deferred here, not performed.
 			t.Logf("PluginInstallRequired present (from prior state) = %+v", pic)
 		}
 	})

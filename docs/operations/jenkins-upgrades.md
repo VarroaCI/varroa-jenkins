@@ -55,7 +55,7 @@ or via the `promote_version_candidate` MCP tool. Both list and inspect candidate
 
 `upgradePolicy` only ever holds a controller that's already running; new or re-provisioning controllers always deploy the currently promoted revision regardless of the dial. It also only holds profile-driven advances: a controller with an explicit `resourceOverlay` image override, or one blocked by the core-compatibility gate, is unaffected.
 
-A controller with a held upgrade does not hibernate automatically, because a wake installs the promoted version. It stays awake until you release the upgrade. On-demand hibernation still works, and the wake then installs the upgrade.
+A controller with a held upgrade does not hibernate automatically, because a wake installs the promoted version. It stays awake until you release the upgrade. On-demand hibernation still works, and the wake then installs the upgrade. A pod that starts with another Jenkins image also takes a [waiting configuration or plugin change](reconciliation.md#pod-starts-while-a-change-waits).
 
 `manual` is a hold, not a release mechanism: nothing on the dial itself performs the held rollout for you. Releasing a held controller means flipping the dial back to `auto`, changing the controller's effective image by some other means, or running the `upgrade` brood verb described below. That verb gives per-controller control over exactly this release step without changing anything documented above.
 

@@ -265,6 +265,8 @@ func TestReconcile_InputReadFaultBlocksProvisioning(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: provisioningDefaultsName},
 				Spec:       v1alpha1.ProvisioningDefaultsSpec{RootDomain: "example.test", StorageClass: "fast"},
 			})
+			// The plugin list that the live StatefulSet was built with.
+			client.configMapData[controllerPrefix(cr)+"-plugins"] = map[string]string{"plugins.txt": "applied:1.0"}
 			setFaults := func(defaults, checksum int) (*readFault, *readFault) {
 				d, c := &readFault{n: defaults}, &readFault{n: checksum}
 				rec.store = objectReadFault{client.store, d, "provisioningdefaults"}
