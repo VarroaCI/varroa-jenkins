@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+
+	"github.com/varroaci/varroa-jenkins/internal/secretredact"
 )
 
 // OCIAuth holds OCI registry credentials for bundle materialization.
@@ -12,6 +14,15 @@ type OCIAuth struct {
 	Username string
 	Password string
 	Registry string
+}
+
+// RedactError returns err with no value of the credential in its text. A
+// registry can repeat the user name in its answer. a can be nil.
+func (a *OCIAuth) RedactError(err error) error {
+	if a == nil {
+		return err
+	}
+	return secretredact.ValuesError(err, a.Username, a.Password)
 }
 
 // dockerConfigJSON is the standard Docker config.json shape.

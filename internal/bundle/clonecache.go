@@ -424,7 +424,7 @@ func fetchBareRef(ctx context.Context, bare, repoURL, sha, revision string, auth
 			if ctx.Err() != nil {
 				return fmt.Errorf("git fetch %s: %w", redactURL(repoURL), ctx.Err())
 			}
-			return fmt.Errorf("git fetch %s: %s", redactURL(repoURL), stderr.String())
+			return fmt.Errorf("git fetch %s: %s", redactURL(repoURL), redactGitOutput(stderr.String(), repoURL, auth))
 		}
 	} else {
 		ref := revision
@@ -438,7 +438,7 @@ func fetchBareRef(ctx context.Context, bare, repoURL, sha, revision string, auth
 			if ctx.Err() != nil {
 				return fmt.Errorf("git fetch %s %s: %w", redactURL(repoURL), ref, ctx.Err())
 			}
-			return fmt.Errorf("git fetch %s %s: %s", redactURL(repoURL), ref, stderr.String())
+			return fmt.Errorf("git fetch %s %s: %s", redactURL(repoURL), ref, redactGitOutput(stderr.String(), repoURL, auth))
 		}
 	}
 	return nil

@@ -114,6 +114,24 @@ type CatalogReconciler struct {
 	// webhookSecrets is the Secret client of the catalog webhook. Nil leaves
 	// every webhook alone.
 	webhookSecrets CatalogWebhookSecrets
+
+	// composeWaits holds the wait of each bundle whose last compose hit a
+	// fault, by "namespace/name". A restart loses it, which costs one early
+	// compose. Only the leader-elected catalog ticker touches it,
+	// single-threaded.
+	composeWaits map[string]composeWait
+}
+
+// maxComposeWait is the most passes that a bundle waits between two composes
+// after faults. It is about 4 minutes at the 15-second ticker.
+const maxComposeWait = 15
+
+// composeWait spaces the composes of one bundle after faults, because each one
+// can pull every layer again.
+type composeWait struct {
+	change string // the change that the failed compose tried to apply
+	skip   int    // passes left to skip
+	next   int    // passes to skip after one more fault
 }
 
 // httpDoer is the narrow HTTP seam the update-center arm needs.
@@ -137,6 +155,7 @@ func NewCatalogReconciler(client ResourceClient, store crdstore.Backend, cloner 
 		operatorNamespace: operatorNamespace,
 		ucBaseURL:         strings.TrimRight(ucBaseURL, "/"),
 		ucHTTP:            ucHTTP,
+		composeWaits:      make(map[string]composeWait),
 	}
 }
 
@@ -433,6 +452,7 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 
 	previousPhase := cb.Status.Phase
 	previousContentRef := cb.Status.ContentRef
+	waitKey := cb.Namespace + "/" + cb.Name
 
 	// Build inputSummary from spec.inputs for status projection.
 	var inputSummary []v1alpha1.InputSummaryEntry
@@ -487,6 +507,8 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 	// composition pass. Skip compose entirely if all inputs are unchanged
 	// and content exists.
 	driftDetected := false
+	// inputUnread is true when one drift check gave no answer in this pass.
+	inputUnread := false
 	resolvedAuth := make(map[int]*bundle.GitAuth)
 	resolvedOCIAuth := make(map[int]*bundle.OCIAuth)
 	for i, input := range cb.Spec.Inputs {
@@ -528,6 +550,7 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 				// and OCI branches below: record nothing this pass.
 				logger.Warn("itemRef read failed; leaving the recorded revision alone",
 					"input", i, "item", ref.Name, "error", err)
+				inputUnread = true
 				continue
 			}
 			prevHash := observedRevisions[inputKey]
@@ -559,39 +582,31 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 			var auth *bundle.GitAuth
 			if gs.SecretRef != "" {
 				secData, err := r.client.GetSecret(ctx, gs.SecretRef, cb.Namespace)
+				if err != nil && !apierrors.IsNotFound(err) {
+					r.keepAfterFault(ctx, cb, fmt.Sprintf("git input[%d]: read secret %s: %v", i, gs.SecretRef, err), inputSummary)
+					return
+				}
 				if err != nil {
-					status := r.buildStatus(cb, v1alpha1.ComposedBundleInvalid, 0, "", "",
-						observedRevisions,
-						[]string{fmt.Sprintf("git input[%d]: read secret %s: %v", i, gs.SecretRef, err)},
-						nil, inputSummary)
-					r.applyStatusAndGrant(ctx, cb, status)
+					r.reportCredentialError(ctx, cb, observedRevisions, inputSummary, fmt.Sprintf("git input[%d]: read secret %s: %v", i, gs.SecretRef, err))
 					return
 				}
 				auth, err = bundle.GitAuthFromSecret(secData, "")
 				if err != nil {
-					status := r.buildStatus(cb, v1alpha1.ComposedBundleInvalid, 0, "", "",
-						observedRevisions,
-						[]string{fmt.Sprintf("git input[%d]: bad secret %s: %v", i, gs.SecretRef, err)},
-						nil, inputSummary)
-					r.applyStatusAndGrant(ctx, cb, status)
+					r.reportCredentialError(ctx, cb, observedRevisions, inputSummary, fmt.Sprintf("git input[%d]: bad secret %s: %v", i, gs.SecretRef, err))
 					return
 				}
 				resolvedAuth[i] = auth
 
 				// Enforce host-scoped credential use for basic-auth git secrets.
-				// An annotations read failure must fail closed (treat as
-				// unannotated) for basic-auth, never skip the check.
+				// A failed annotations read must fail closed for basic-auth:
+				// the pass ends, and git never gets the credential.
 				ann, aErr := r.client.GetSecretAnnotations(ctx, gs.SecretRef, cb.Namespace)
-				if aErr != nil {
-					r.logger.Warn("failed to read git auth secret annotations; treating as unannotated",
-						"secret", gs.SecretRef, "error", aErr)
+				if aErr != nil && !apierrors.IsNotFound(aErr) && auth.Mechanism() == "basic" {
+					r.keepAfterFault(ctx, cb, fmt.Sprintf("git input[%d]: read the allowed hosts of secret %s: %v", i, gs.SecretRef, aErr), inputSummary)
+					return
 				}
 				if hErr := bundle.CheckGitSecretHost(auth, ann, gs.RepoURL); hErr != nil {
-					status := r.buildStatus(cb, v1alpha1.ComposedBundleInvalid, 0, "", "",
-						observedRevisions,
-						[]string{fmt.Sprintf("git input[%d]: %v", i, hErr)},
-						nil, inputSummary)
-					r.applyStatusAndGrant(ctx, cb, status)
+					r.reportCredentialError(ctx, cb, observedRevisions, inputSummary, fmt.Sprintf("git input[%d]: %v", i, hErr))
 					return
 				}
 			}
@@ -599,7 +614,8 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 			// Check remote SHA for drift detection.
 			sha, err := r.cloner.RemoteSHA(fetchCtx, gs.RepoURL, gs.Revision, auth)
 			if err != nil {
-				logger.Warn("git ls-remote failed", "input", i, "repo", gs.RepoURL, "error", err)
+				logger.Warn("git ls-remote failed", "input", i, "error", err)
+				inputUnread = true
 				continue
 			}
 			prevSHA := observedRevisions[inputKey]
@@ -620,21 +636,17 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 			var auth *bundle.OCIAuth
 			if ocs.SecretRef != "" {
 				secData, err := r.client.GetSecret(ctx, ocs.SecretRef, cb.Namespace)
+				if err != nil && !apierrors.IsNotFound(err) {
+					r.keepAfterFault(ctx, cb, fmt.Sprintf("OCI input[%d]: read secret %s: %v", i, ocs.SecretRef, err), inputSummary)
+					return
+				}
 				if err != nil {
-					status := r.buildStatus(cb, v1alpha1.ComposedBundleInvalid, 0, "", "",
-						observedRevisions,
-						[]string{fmt.Sprintf("OCI input[%d]: read secret %s: %v", i, ocs.SecretRef, err)},
-						nil, inputSummary)
-					r.applyStatusAndGrant(ctx, cb, status)
+					r.reportCredentialError(ctx, cb, observedRevisions, inputSummary, fmt.Sprintf("OCI input[%d]: read secret %s: %v", i, ocs.SecretRef, err))
 					return
 				}
 				auth, err = bundle.OCIAuthFromSecret(secData)
 				if err != nil {
-					status := r.buildStatus(cb, v1alpha1.ComposedBundleInvalid, 0, "", "",
-						observedRevisions,
-						[]string{fmt.Sprintf("OCI input[%d]: bad secret %s: %v", i, ocs.SecretRef, err)},
-						nil, inputSummary)
-					r.applyStatusAndGrant(ctx, cb, status)
+					r.reportCredentialError(ctx, cb, observedRevisions, inputSummary, fmt.Sprintf("OCI input[%d]: bad secret %s: %v", i, ocs.SecretRef, err))
 					return
 				}
 				resolvedOCIAuth[i] = auth
@@ -647,11 +659,7 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 				var err error
 				configPath, err = bundle.WriteDockerConfigJSON(auth)
 				if err != nil {
-					status := r.buildStatus(cb, v1alpha1.ComposedBundleInvalid, 0, "", "",
-						observedRevisions,
-						[]string{fmt.Sprintf("OCI input[%d]: prepare auth: %v", i, err)},
-						nil, inputSummary)
-					r.applyStatusAndGrant(ctx, cb, status)
+					r.reportCredentialError(ctx, cb, observedRevisions, inputSummary, fmt.Sprintf("OCI input[%d]: prepare auth: %v", i, err))
 					return
 				}
 				configDir = filepath.Dir(configPath)
@@ -664,13 +672,15 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 			})
 			if err != nil {
 				logger.Warn("OCI registry store failed", "input", i, "ref", ocs.Ref, "error", err)
+				inputUnread = true
 				continue
 			}
 
 			// Resolve CURRENT manifest digest for drift detection.
 			desc, err := store.Resolve(fetchCtx, ocs.Ref)
 			if err != nil {
-				logger.Warn("OCI resolve failed", "input", i, "ref", ocs.Ref, "error", err)
+				logger.Warn("OCI resolve failed", "input", i, "ref", ocs.Ref, "error", auth.RedactError(err))
+				inputUnread = true
 				continue
 			}
 			digest := desc.Digest
@@ -688,8 +698,12 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 	// If no drift, content ConfigMap exists, and we're not overdue for a
 	// full sync, skip the expensive compose+write cycle. The ls-remote loop
 	// above always runs, so drift is detected on every reconcile regardless.
+	// Every credential passed its check above, so a credential error in the
+	// status is repaired. The repair of a Secret changes no recorded revision.
 	generationChanged := cb.Generation != cb.Status.ObservedGeneration
+	credentialRepaired := hasEntry(cb.Status.Errors, credentialErrorPrefix)
 	if !generationChanged &&
+		!credentialRepaired &&
 		!r.isComposedBundleSyncDue(cb) &&
 		!driftDetected &&
 		previousContentRef != "" &&
@@ -709,8 +723,14 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 			// compose ran to rebuild them. The grant entry is the exception:
 			// it is derived from this tick's write, so the old one is stripped
 			// first. Carrying it would grow the list on every failed tick.
+			// The entry of a failed pass goes when each input has its recorded
+			// revision again: the stored content is then the present version.
 			grantErr := r.reconcileContentReadGrant(ctx, cb, previousContentRef)
-			carried := withoutContentGrantWarning(cb.Status.Warnings)
+			carried := withoutEntry(cb.Status.Warnings, contentGrantWarningPrefix)
+			if !inputUnread {
+				carried = withoutEntry(carried, passFaultWarningPrefix)
+				delete(r.composeWaits, waitKey)
+			}
 			stale := len(carried) != len(cb.Status.Warnings)
 			// A write is needed only to add a new warning, or to clear one the
 			// last tick left behind. A healthy steady state writes nothing.
@@ -738,6 +758,24 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 		}
 	}
 
+	// The first pass after a fault composes at once. Each further fault of the
+	// same change doubles the wait. A new change ends it.
+	change := fmt.Sprint(cb.UID, cb.Generation, observedRevisions)
+	wait := r.composeWaits[waitKey]
+	if wait.change != change {
+		wait = composeWait{change: change}
+	}
+	if wait.skip > 0 {
+		wait.skip--
+		r.composeWaits[waitKey] = wait
+		return
+	}
+	delete(r.composeWaits, waitKey)
+	composeFault := func(fault string) {
+		r.composeWaits[waitKey] = composeWait{change: change, skip: wait.next, next: min(2*wait.next+1, maxComposeWait)}
+		r.keepAfterFault(ctx, cb, fault, inputSummary)
+	}
+
 	// Run the composition pipeline with pre-resolved git auth.
 	composer := bundle.NewComposer(storeItemLookup{r.store}, r.resolver, r.workDir, r.operatorNamespace)
 	result, err := composer.Compose(fetchCtx, cb.Namespace, &cb.Spec, resolvedAuth, resolvedOCIAuth)
@@ -747,6 +785,11 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 			[]string{fmt.Sprintf("compose error: %v", err)}, nil, inputSummary)
 		// Last-good retention: keep previous content on re-materialization failure.
 		r.applyStatusAndGrant(ctx, cb, status)
+		return
+	}
+
+	if len(result.Faults) > 0 {
+		composeFault(strings.Join(result.Faults, "; "))
 		return
 	}
 
@@ -801,9 +844,8 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 			contentData[bundle.ResolvedHashConfigMapKey] = result.ResolvedHash
 
 			if err := r.client.CreateOrUpdateConfigMap(ctx, contentName, cb.Namespace, contentData, composedBundleOwnerRef(cb)); err != nil {
-				logger.Warn("failed to write content configmap", "error", err)
-				allErrors = append(allErrors, fmt.Sprintf("write content: %v", err))
-				phase = v1alpha1.ComposedBundleInvalid
+				composeFault(fmt.Sprintf("write content: %v", err))
+				return
 			}
 		}
 	}
@@ -900,6 +942,43 @@ func (r *CatalogReconciler) buildStatus(cb *v1alpha1.ComposedBundle, phase v1alp
 	}
 }
 
+// passFaultWarningPrefix marks the status warning of a pass that a fault
+// stopped.
+const passFaultWarningPrefix = "compose pass failed, a later pass tries again: "
+
+// keepAfterFault ends a pass that a failed read or write stopped. The fault is
+// no verdict on the bundle, so the status keeps its phase, its content, its
+// errors, and what the last complete pass observed. The change that started
+// this pass thus stays open for a later one. A warning names the fault.
+//
+// A bundle with no content has nothing to keep. It reports the fault as Invalid.
+func (r *CatalogReconciler) keepAfterFault(ctx context.Context, cb *v1alpha1.ComposedBundle, fault string, inputSummary []v1alpha1.InputSummaryEntry) {
+	r.logger.Warn("compose pass failed; a later pass tries again", "name", cb.Name, "namespace", cb.Namespace, "error", fault)
+	prev := cb.Status
+	if prev.ContentRef == "" {
+		r.applyStatusAndGrant(ctx, cb, r.buildStatus(cb, v1alpha1.ComposedBundleInvalid, len(cb.Spec.Inputs), "", "",
+			prev.ObservedRevisions, []string{fault}, nil, inputSummary))
+		return
+	}
+	warnings := append(withoutEntry(prev.Warnings, passFaultWarningPrefix), passFaultWarningPrefix+fault)
+	status := r.buildStatus(cb, prev.Phase, prev.ItemCount, "", prev.ContentRef,
+		prev.ObservedRevisions, prev.Errors, warnings, prev.InputSummary)
+	status.ObservedGeneration = prev.ObservedGeneration
+	r.applyStatusAndGrant(ctx, cb, status)
+}
+
+// credentialErrorPrefix marks the status error of an input whose Secret is
+// absent, malformed, or not allowed for the host.
+const credentialErrorPrefix = "input credential: "
+
+// reportCredentialError ends a pass on a wrong credential. Each pass checks the
+// credentials before it compares revisions, so the marked error stays until
+// the check passes, and the compose then runs.
+func (r *CatalogReconciler) reportCredentialError(ctx context.Context, cb *v1alpha1.ComposedBundle, observedRevisions map[string]string, inputSummary []v1alpha1.InputSummaryEntry, msg string) {
+	r.applyStatusAndGrant(ctx, cb, r.buildStatus(cb, v1alpha1.ComposedBundleInvalid, 0, "", "",
+		observedRevisions, []string{credentialErrorPrefix + msg}, nil, inputSummary))
+}
+
 // missingBFFServiceAccountOnce keeps the unset-variable warning to one line per
 // process. An install with many bundles would otherwise repeat it on every
 // tick and hide real errors.
@@ -913,21 +992,25 @@ func contentGrantWarning(err error) string {
 	return contentGrantWarningPrefix + err.Error()
 }
 
-// withoutContentGrantWarning drops every grant warning from warnings.
+// withoutEntry drops every entry that starts with prefix.
 //
-// The grant warning is derived from the current write, never accumulated. A
+// A marked warning is derived from the current pass, never accumulated. A
 // caller that carries the previous warnings forward must strip the old entry
-// first, or a persistent denial grows the list on every tick. Stripping it also
-// clears the warning by itself once the write succeeds again.
-func withoutContentGrantWarning(warnings []string) []string {
+// first, or a persistent fault grows the list on every tick. Stripping it also
+// clears the warning by itself once the fault is gone.
+func withoutEntry(entries []string, prefix string) []string {
 	var out []string
-	for _, w := range warnings {
-		if strings.HasPrefix(w, contentGrantWarningPrefix) {
-			continue
+	for _, e := range entries {
+		if !strings.HasPrefix(e, prefix) {
+			out = append(out, e)
 		}
-		out = append(out, w)
 	}
 	return out
+}
+
+// hasEntry reports whether an entry starts with prefix.
+func hasEntry(entries []string, prefix string) bool {
+	return len(withoutEntry(entries, prefix)) != len(entries)
 }
 
 // contentReadGrantName returns the name shared by the Role and the RoleBinding
@@ -975,7 +1058,7 @@ func (r *CatalogReconciler) applyStatusAndGrant(ctx context.Context, cb *v1alpha
 	}
 	// Strip first, so the entry below is the only grant warning this status
 	// carries even if a caller passed the previous warnings forward.
-	status.Warnings = withoutContentGrantWarning(status.Warnings)
+	status.Warnings = withoutEntry(status.Warnings, contentGrantWarningPrefix)
 	if err := r.reconcileContentReadGrant(ctx, cb, effective); err != nil {
 		r.logger.Warn("failed to write content read grant", "name", cb.Name, "namespace", cb.Namespace, "error", err)
 		status.Warnings = append(status.Warnings, contentGrantWarning(err))

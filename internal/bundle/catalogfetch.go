@@ -71,7 +71,8 @@ func FetchCatalog(ctx context.Context, f CatalogFetch, dir string) (string, erro
 		if err != nil {
 			return "", fmt.Errorf("create registry store for %q: %w", f.OCIRef, err)
 		}
-		return FetchCatalogLayer(ctx, store, f.OCIRef, dir)
+		rev, err := FetchCatalogLayer(ctx, store, f.OCIRef, dir)
+		return rev, f.OCIAuth.RedactError(err)
 	default:
 		return "", fmt.Errorf("must set either repoURL or ociRef")
 	}

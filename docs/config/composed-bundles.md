@@ -116,6 +116,18 @@ kubectl annotate composedbundle platform-baseline -n tenants-platform \
 Remove the annotation to resume. See [rollout waves](../operations/rollout-waves.md)
 for staged application.
 
+### Failed passes
+
+The operator checks each bundle every 15 seconds. A pass can fail to read an input or to store the
+content. The bundle then keeps its phase and its last good content, and the next pass tries again. If the
+failure stays, the operator waits longer between two tries, up to about 4 minutes. A new version of the
+bundle or of an input ends the wait. A `warnings` entry that starts with `compose pass failed` names the
+cause. It goes away after a good pass.
+A bundle that has no content yet shows `Invalid` instead.
+
+`Invalid` means that the bundle itself needs a change. An `errors` entry that starts with
+`input credential` names a Secret. Repair the Secret, and the next pass composes the bundle.
+
 ### Content size limit
 
 The operator stores merged bundle content only when it is 900 KiB or less. That is 921,600 bytes. The desired state reaches Jenkins in one NATS message of at most 1 MiB. A larger bundle cannot reach the controller. Such a bundle moves to `Invalid`. Its `errors` entry starts with `content too large`. It names the total size, the limit, and the largest key. The last valid content stays active. `contentRef` keeps pointing at that content. Reduce the bundle, or move its controllers to a separate bundle.

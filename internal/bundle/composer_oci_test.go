@@ -124,7 +124,7 @@ func TestComposer_OCISource_MissingAuth(t *testing.T) {
 
 // TestComposer_OCISource_WithResolverAndAuth verifies that with a real resolver
 // and auth, the OCI source path flows through without hard error. The actual
-// OCI pull will fail (no registry), but it should error softly into result.Errors.
+// OCI pull will fail (no registry), but it is a fault in the result.
 func TestComposer_OCISource_WithResolverAndAuth(t *testing.T) {
 	r := NewResolver(noop.NewMeterProvider(), t.TempDir())
 	c := NewComposer(&fakeItemLookup{}, r, t.TempDir(), "")
@@ -141,7 +141,7 @@ func TestComposer_OCISource_WithResolverAndAuth(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Compose must not hard-fail on OCI pull error: %v", err)
 	}
-	if len(result.Errors) == 0 {
-		t.Error("expected a soft error for OCI pull to nonexistent registry, got none")
+	if len(result.Faults) != 1 || len(result.Errors) != 0 {
+		t.Errorf("faults = %q, errors = %q, want one fault for the unreachable registry", result.Faults, result.Errors)
 	}
 }

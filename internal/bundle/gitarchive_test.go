@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -122,8 +123,13 @@ func TestExtractTar_RejectsUnsafeEntries(t *testing.T) {
 			target := filepath.Join(parent, "target")
 			must(t, os.MkdirAll(target, 0o755))
 
-			if err := extractTar(buildTar(t, tc.entries...), target); err == nil {
+			err := extractTar(buildTar(t, tc.entries...), target)
+			if err == nil {
 				t.Fatal("extractTar succeeded, want error")
+			}
+			// A git tree holds each name once, so a duplicate has no verdict.
+			if tc.name != "duplicate file" && errors.Is(inputFault(err), errInputFault) {
+				t.Errorf("wrong content is a fault: %v", err)
 			}
 
 			// The only entry in the parent must be the target itself.
