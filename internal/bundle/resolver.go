@@ -537,17 +537,10 @@ func (r *Resolver) Resolve(repoURL, path, revision, controllerName, controllerNa
 }
 
 // ResolveVars substitutes ${var} placeholders in content using the given
-// variables map. Returns the resolved string.
+// variables map. It makes the one pass of VarsReplacer, so equal inputs always
+// give an equal result.
 func ResolveVars(content string, vars Variables) string {
-	if content == "" {
-		return ""
-	}
-	result := content
-	for k, v := range vars {
-		placeholder := fmt.Sprintf("${%s}", k)
-		result = strings.ReplaceAll(result, placeholder, v)
-	}
-	return result
+	return VarsReplacer(vars).Replace(content)
 }
 
 // InjectedVariableNames are every ${var} name the control plane can auto-inject

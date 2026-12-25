@@ -145,3 +145,69 @@ func TestMaterializeDir_VariablesFile(t *testing.T) {
 		})
 	}
 }
+
+// TestCheckVariables_ValueThatNamesAVariable pins which values with a
+// "${...}" text the compose refuses, and that the error names both variables.
+func TestCheckVariables_ValueThatNamesAVariable(t *testing.T) {
+	for name, tt := range map[string]struct {
+		vars Variables
+		want []string
+	}{
+		"another variable":    {Variables{"a": "sec-${b}-ret", "b": "x"}, []string{`variable "a": the value names the variable "b"; a value cannot name a variable`}},
+		"two variables":       {Variables{"a": "${c}${b}", "b": "x", "c": "y"}, []string{`"a": the value names the variable "b"`, `"a": the value names the variable "c"`}},
+		"itself":              {Variables{"a": "${a}"}, []string{`"a": the value names the variable "a"`}},
+		"a cycle":             {Variables{"a": "${b}", "b": "${a}"}, []string{`"a": the value names the variable "b"`, `"b": the value names the variable "a"`}},
+		"injected variable":   {Variables{"a": "https://${varroa_controller_name}.example.com"}, []string{`"a": the value names the variable "varroa_controller_name"`}},
+		"in a secret source":  {Variables{"a": "${readFile:/run/${b}}", "b": "x"}, []string{`"a": the value names the variable "b"`}},
+		"escaped and plain":   {Variables{"a": "^${b} ${b}", "b": "x"}, []string{`"a": the value names the variable "b"`}},
+		"name with a colon":   {Variables{"a": "${b:sec}", "b:sec": "x"}, []string{"a variable name of the bundle or of a catalog item has a colon or a line break"}},
+		"escaped":             {Variables{"a": "^${b}", "b": "x"}, nil},
+		"secret source":       {Variables{"a": "${readFile:/run/secrets/key}", "readFile": "x"}, nil},
+		"name of no variable": {Variables{"a": "${SECRET_NAME}", "b": "x"}, nil},
+		"no closing brace":    {Variables{"a": "${b", "b": "x"}, nil},
+		"dollar and name":     {Variables{"a": "$b {b}", "b": "x"}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := CheckVariables(tt.vars)
+			if len(got) != len(tt.want) {
+				t.Fatalf("errors = %q, want %q", got, tt.want)
+			}
+			for i, want := range tt.want {
+				if !strings.Contains(got[i], want) || strings.Contains(got[i], "sec-") {
+					t.Errorf("error = %q, want %q and no text of the value", got[i], want)
+				}
+			}
+		})
+	}
+}
+
+// TestResolveVars_SameResultOnEachResolve pins that the order of the map never
+// changes the result, and that both resolvers give the same result.
+func TestResolveVars_SameResultOnEachResolve(t *testing.T) {
+	for name, tt := range map[string]struct {
+		content string
+		vars    Variables
+		want    string
+	}{
+		"plain":              {"${a} ${b} ${a}", Variables{"a": "1", "b": "2"}, "1 2 1"},
+		"nested value":       {"x: ${a} ${b}", Variables{"a": "${b}", "b": "x"}, "x: ${b} x"},
+		"chain":              {"${a}", Variables{"a": "${b}", "b": "${c}", "c": "x"}, "${b}"},
+		"cycle":              {"${a} ${b}", Variables{"a": "${b}", "b": "${a}"}, "${b} ${a}"},
+		"escaped value":      {"${a}", Variables{"a": "^${b}", "b": "x"}, "^${b}"},
+		"name made of parts": {"${a}{b}", Variables{"a": "$", "b": "x"}, "${b}"},
+		"name in a name":     {"${x${b}}", Variables{"b": "1", "x1": "y"}, "${x1}"},
+		"no content":         {"", Variables{"a": "1"}, ""},
+		"no variables":       {"${a}", nil, "${a}"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for i := range 300 {
+				if got := ResolveVars(tt.content, maps.Clone(tt.vars)); got != tt.want {
+					t.Fatalf("resolve %d = %q, want %q", i, got, tt.want)
+				}
+			}
+			if got := VarsReplacer(tt.vars).Replace(tt.content); got != tt.want {
+				t.Errorf("VarsReplacer = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

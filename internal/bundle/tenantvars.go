@@ -16,12 +16,28 @@ import (
 // YAML document that takes the value.
 const lineBreaks = "\n\r\u0085\u2028\u2029"
 
-// CheckVariables returns one error for each variable that FormatVariables
-// cannot hold: ParseVariables would lose text or change another variable. An
-// error never quotes a value, which can be a secret by mistake. A name with a
-// colon or a line break can hold a part of a value, so no error quotes it.
+// CheckVariables returns one error for each fault of a variable. The first
+// kind is a variable that FormatVariables cannot hold: ParseVariables would
+// lose text or change another variable. The second kind is a value that names a
+// variable of the bundle or of InjectedVariableNames. VarsReplacer makes one
+// pass, so such a value never resolves. The escaped form ^${name} is literal
+// text for Jenkins, and it is no fault.
+//
+// An error never quotes a value, which can be a secret by mistake. A name with
+// a colon or a line break can hold a part of a value, so no error quotes it.
 // The space at the start and the end of a value is not content.
 func CheckVariables(vars Variables) []string {
+	known := make(map[string]bool, len(vars)+len(InjectedVariableNames))
+	for _, name := range InjectedVariableNames {
+		known[name] = true
+	}
+	for name := range vars {
+		if !strings.ContainsAny(name, ":"+lineBreaks) {
+			known[name] = true
+		}
+	}
+	knownNames := slices.Sorted(maps.Keys(known))
+
 	var errs []string
 	for _, name := range slices.Sorted(maps.Keys(vars)) {
 		if strings.ContainsAny(name, ":"+lineBreaks) {
@@ -33,6 +49,15 @@ func CheckVariables(vars Variables) []string {
 		}
 		if strings.ContainsAny(strings.TrimSpace(vars[name]), lineBreaks) {
 			errs = append(errs, fmt.Sprintf("variable %q: the value has a line break; a variable value is one line", name))
+		}
+		value := strings.ReplaceAll(vars[name], "^${", " ")
+		if !strings.Contains(value, "${") {
+			continue
+		}
+		for _, other := range knownNames {
+			if strings.Contains(value, "${"+other+"}") {
+				errs = append(errs, fmt.Sprintf("variable %q: the value names the variable %q; a value cannot name a variable", name, other))
+			}
 		}
 	}
 	return errs
@@ -92,10 +117,9 @@ func ParseVariables(varYAML string) Variables {
 
 // VarsReplacer builds one replacer that swaps each "${name}" of vars
 // for its value. A strings.Replacer makes one pass and never scans a
-// replacement again. ResolveVars loops over a map, so a value that
-// names another variable would resolve on some ticks and not on others,
-// and the lift would then flip between keeping and skipping the template.
-// With one pass, such a value always keeps its "${" and is always skipped.
+// replacement again, so the order of the map never changes the result. A
+// value that names another variable always keeps its "${". CheckVariables
+// refuses such a value at the compose.
 func VarsReplacer(vars Variables) *strings.Replacer {
 	names := make([]string, 0, len(vars))
 	for name := range vars {
