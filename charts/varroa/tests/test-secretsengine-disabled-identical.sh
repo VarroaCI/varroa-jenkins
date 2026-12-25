@@ -18,7 +18,7 @@ COMMON="--set auth.oidc.clientSecret=test --set auth.dashboardUrl=https://varroa
 WIDE="$COMMON --set recordStore.enabled=true --set assistant.enabled=true --set agentRunner.enabled=true
   --set networkPolicy.enabled=true --set networkPolicy.clientMetadataEgress.cidrs={0.0.0.0/0}"
 SET="--set secretsEngine.name=second --set secretsEngine.audience=builds
-  --set secretsEngine.identity.issuer=https://varroa.example.test/x
+  --set secretsEngine.identity.issuer=https://varroa.example.test/x/api/v1/identity
   --set secretsEngine.openbao.address=https://engine.example.test:8200 --set secretsEngine.openbao.caBundle=pem
   --set secretsEngine.openbao.namespace=ci --set secretsEngine.openbao.authMount=jwt-ci
   --set secretsEngine.openbao.kvMounts[0].path=kv --set secretsEngine.openbao.kvMounts[0].version=2
@@ -63,11 +63,11 @@ echo "=== Renders with the secrets engine off ==="
 
 # A text of this list must be in the render with the feature on, so a renamed text
 # fails the test.
-for text in secretsengine VARROA_SECRETS_ENGINE; do
+for text in secretsengine VARROA_SECRETS_ENGINE VARROA_IDENTITY_ISSUER; do
   rc=0; grep -qi -- "$text" <<< "$ON" || rc=1
   check "$text is in the render with the feature on" "$rc"
 done
-for text in secretsengine VARROA_SECRETS_ENGINE varroa.ledger.identity varroa-identity-keys secrets-engine; do
+for text in secretsengine VARROA_SECRETS_ENGINE VARROA_IDENTITY_ISSUER varroa.ledger.identity varroa-identity-keys secrets-engine; do
   rc=0; grep -qi -- "$text" <<< "$DEFAULT" && rc=1 || true
   check "$text is not in the default render" "$rc"
   rc=0; grep -qi -- "$text" <<< "$OFF_SET" && rc=1 || true

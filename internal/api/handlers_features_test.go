@@ -9,23 +9,25 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 )
 
-// TestFeatures checks the answer in both states of the feature signal, for a
+// TestFeatures checks the answer in both states of each feature signal, for a
 // caller that holds no grant, and the refusal of a caller with no session.
 func TestFeatures(t *testing.T) {
 	cases := []struct {
 		name       string
-		on         bool
+		tasks      bool
+		engine     bool
 		claims     *auth.Claims
 		wantStatus int
 		wantBody   string
 	}{
-		{"feature off", false, &auth.Claims{Subject: "alice"}, http.StatusOK, `{"agentTasks":false}`},
-		{"feature on", true, &auth.Claims{Subject: "alice"}, http.StatusOK, `{"agentTasks":true}`},
-		{"anonymous caller", true, nil, http.StatusUnauthorized, ""},
+		{"features off", false, false, &auth.Claims{Subject: "alice"}, http.StatusOK, `{"agentTasks":false,"secretsEngine":false}`},
+		{"only agent tasks", true, false, &auth.Claims{Subject: "alice"}, http.StatusOK, `{"agentTasks":true,"secretsEngine":false}`},
+		{"only the secrets engine", false, true, &auth.Claims{Subject: "alice"}, http.StatusOK, `{"agentTasks":false,"secretsEngine":true}`},
+		{"anonymous caller", true, true, nil, http.StatusUnauthorized, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			h := NewRouter(&Dependencies{AgentTasks: c.on, Authorizer: NewAuthorizer(testResolver(nil, nil), false)})
+			h := NewRouter(&Dependencies{AgentTasks: c.tasks, SecretsEngine: c.engine, Authorizer: NewAuthorizer(testResolver(nil, nil), false)})
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/features", nil)
 			if c.claims != nil {
 				req = req.WithContext(contextWithClaims(req.Context(), c.claims))

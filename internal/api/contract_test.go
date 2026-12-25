@@ -132,6 +132,8 @@ var routeManifest = []route{
 	{Method: "GET", Path: "/api/v1/search"},
 	{Method: "GET", Path: "/api/v1/me/permissions"},
 	{Method: "GET", Path: "/api/v1/features"},
+	{Method: "GET", Path: "/api/v1/identity/.well-known/openid-configuration"},
+	{Method: "GET", Path: "/api/v1/identity/jwks.json"},
 	// Users sub-routes (dispatch-based)
 	{Method: "PUT", Path: "/api/v1/users/{name}"},
 	{Method: "DELETE", Path: "/api/v1/users/{name}"},
@@ -612,6 +614,7 @@ func newContractServer(t *testing.T) (*httptest.Server, *openapi3.T) {
 	// Create a controller-runtime client for CRD operations (used by preview).
 	crClient := fake.NewClientBuilder().WithScheme(scheme.Scheme).Build()
 
+	identityEngine, _ := publishedEngine(t, "https://varroa.example.test/api/v1/identity")
 	deps := &Dependencies{
 		Client:            client,
 		Store:             storeFromFake(client),
@@ -624,6 +627,8 @@ func newContractServer(t *testing.T) (*httptest.Server, *openapi3.T) {
 		Brood:             newFakeBrood(client),
 		BroodOps:          &stubBroodOps{},
 		AgentTasks:        true,
+		SecretsEngine:     true,
+		SecretsEngines:    func() []*v1alpha1.SecretsEngine { return []*v1alpha1.SecretsEngine{identityEngine} },
 		BroodSchedules:    &stubBroodSchedules{listResp: []bus.BroodScheduleResponse{{Namespace: "test-ns", Name: "test-sched"}}},
 		ConfigBrood:       &stubConfigBrood{client: client},
 		IdentityConfig: IdentityConfig{

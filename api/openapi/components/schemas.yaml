@@ -9824,9 +9824,59 @@ AssistantProviderStatus:
       description: True when the key Secret holds the key of the provider.
 Features:
   type: object
-  required: [agentTasks]
+  required: [agentTasks, secretsEngine]
   description: One boolean for each opt-in feature.
   properties:
     agentTasks:
       type: boolean
       description: True when agent tasks are on (agentTasks.enabled of the chart).
+    secretsEngine:
+      type: boolean
+      description: True when the secrets engine is on (secretsEngine.enabled of the chart).
+IdentityDiscovery:
+  type: object
+  required: [issuer, jwks_uri, response_types_supported, subject_types_supported, id_token_signing_alg_values_supported]
+  description: The OpenID configuration of the issuer of the identities.
+  properties:
+    issuer:
+      type: string
+      description: The iss claim of each identity (secretsEngine.identity.issuer of the chart).
+    jwks_uri:
+      type: string
+      description: The address of the public keys.
+    response_types_supported:
+      type: array
+      items:
+        type: string
+    subject_types_supported:
+      type: array
+      items:
+        type: string
+    id_token_signing_alg_values_supported:
+      type: array
+      items:
+        type: string
+IdentityKeySet:
+  type: object
+  required: [keys]
+  description: The public keys of the identities as a JSON Web Key Set.
+  properties:
+    keys:
+      type: array
+      items:
+        type: object
+        required: [use, kty, kid, alg, n, e]
+        properties:
+          use:
+            type: string
+          kty:
+            type: string
+          kid:
+            type: string
+            description: The SHA-256 thumbprint of the public key (RFC 7638).
+          alg:
+            type: string
+          n:
+            type: string
+          e:
+            type: string

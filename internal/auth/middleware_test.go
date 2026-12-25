@@ -4,10 +4,18 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/getkin/kin-openapi/openapi3"
+
+	"github.com/varroaci/varroa-jenkins/api/openapi"
 )
 
 type mockProvider struct {
@@ -370,5 +378,87 @@ func TestAuthMiddleware_BrowserLoginHeadWithoutTokenIs401(t *testing.T) {
 	}
 	if called {
 		t.Error("HEAD /api/v1/login reached the handler without a token")
+	}
+}
+
+// TestIdentityPathsNeedNoSignIn proves that the exemption of the identity
+// documents opens exactly two paths, and only for GET. It also lists each public
+// operation of the contract, so a new public path fails the test.
+func TestIdentityPathsNeedNoSignIn(t *testing.T) {
+	mw := AuthMiddlewareWith(MiddlewareConfig{Provider: &mockProvider{}, KeyVerifier: &mockKeyVerifier{}, OAuthEnabled: true},
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) }), slog.New(slog.DiscardHandler))
+	public := func(method, path string) bool {
+		rec := httptest.NewRecorder()
+		mw.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
+		return rec.Code == http.StatusTeapot
+	}
+
+	identityPaths := []string{"/api/v1/identity/.well-known/openid-configuration", "/api/v1/identity/jwks.json"}
+	if got := slices.Sorted(maps.Keys(identityKeyPaths)); !slices.Equal(got, identityPaths) {
+		t.Errorf("the exemption names %q, want %q", got, identityPaths)
+	}
+	for _, path := range identityPaths {
+		for _, target := range []string{path, path + "?a=b", path + "?a=%2F", "http://varroa.example.test" + path} {
+			if !public(http.MethodGet, target) {
+				t.Errorf("GET %s needs a sign-in", target)
+			}
+		}
+		for _, method := range []string{http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions} {
+			if public(method, path) {
+				t.Errorf("%s %s needs no sign-in", method, path)
+			}
+		}
+	}
+	for _, path := range []string{
+		"/api/v1/identity", "/api/v1/identity/", "/api/v1/identity/.well-known/", "/api/v1/identity/.well-known/jwks.json",
+		"/api/v1/identity/.well-known/openid-configuration/", "/api/v1/identity/jwks.json/", "/api/v1/identity/jwks.json/x",
+		"/api/v1/identity/x/../jwks.json", "/api/v1/identity/JWKS.json", "/api/v1/identity//jwks.json", "/api/v1/identity/x",
+		"/api/v1/identity-settings", "/api/v1/x/identity/jwks.json",
+		// Each path decodes to a public path, but the router reads it as sent.
+		"/api/v1/identity%2Fjwks.json", "/api/v1/identity%2fjwks.json", "/api%2Fv1/identity/jwks.json",
+		"/api/v1/identity/jwks%2Ejson", "/api/v1/identity/jwks%2ejson", "/api/v1/identity/%6Awks.json",
+		"/api/v1/identity%2F.well-known/openid-configuration", "/api/v1/identity/.well-known%2Fopenid-configuration",
+		"/api/v1/identity/%2Ewell-known/openid-configuration", "/api/v1/identity/%2ewell-known/openid-configuration",
+		"/api/v1/identity%2Fjwks.json?a=b", "/api/v1/identity/./jwks.json",
+		"http://varroa.example.test/api/v1/identity%2Fjwks.json",
+	} {
+		if public(http.MethodGet, path) {
+			t.Errorf("GET %s needs no sign-in", path)
+		}
+	}
+
+	doc, err := (&openapi3.Loader{IsExternalRefsAllowed: false}).LoadFromData(openapi.SpecJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	parameter := regexp.MustCompile(`\{[^}]*\}`)
+	for path, item := range doc.Paths.Map() {
+		for method := range item.Operations() {
+			if strings.HasPrefix(path, "/api/") && public(method, parameter.ReplaceAllString(path, "x")) {
+				got = append(got, method+" "+path)
+			}
+		}
+	}
+	slices.Sort(got)
+	want := []string{
+		"GET /api/v1/auth-config",
+		"GET /api/v1/auth/login",
+		"GET /api/v1/callback",
+		"GET /api/v1/docs",
+		"GET /api/v1/docs/{asset}",
+		"GET /api/v1/identity/.well-known/openid-configuration",
+		"GET /api/v1/identity/jwks.json",
+		"GET /api/v1/login",
+		"GET /api/v1/oauth/authorize",
+		"GET /api/v1/oauth/authorize/{callback}",
+		"GET /api/v1/openapi.json",
+		"POST /api/v1/login",
+		"POST /api/v1/oauth/register",
+		"POST /api/v1/oauth/revoke",
+		"POST /api/v1/oauth/token",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("public operations\n%q\nwant\n%q", got, want)
 	}
 }

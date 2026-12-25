@@ -464,6 +464,14 @@ SecretsEngine object holds each setting.
 {{- end -}}
 
 {{/*
+Issuer of the identities. Only the core cluster has one, because only the core
+signs. The guard fails a core render with no issuer and no dashboard URL.
+*/}}
+{{- define "varroa.secretsEngine.issuer" -}}
+{{- .Values.secretsEngine.identity.issuer | default (printf "%s/api/v1/identity" (trimSuffix "/" (.Values.auth.dashboardUrl | default ""))) -}}
+{{- end -}}
+
+{{/*
 Environment of the agent task rules. The BFF, the agent runner, and the
 operator apply one rule set, so each gets the same values. A Helm integer can
 be a float, so the limit goes through int64.

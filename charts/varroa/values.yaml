@@ -1329,7 +1329,7 @@ secretsEngine:
   audience: varroa
   identity:
     # -- The iss claim of each identity. Empty gives <auth.dashboardUrl>/api/v1/identity.
-    # A hive member needs no issuer.
+    # Another value must end with /api/v1/identity. A hive member needs no issuer.
     issuer: ""
   openbao:
     # -- URL of the OpenBao or HashiCorp Vault server. Use https. A Service of the

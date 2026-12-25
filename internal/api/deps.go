@@ -166,6 +166,14 @@ type Dependencies struct {
 	// VARROA_AGENT_TASKS. Each route of the feature registers only when it is
 	// true. GET /features answers it in both states.
 	AgentTasks bool
+	// SecretsEngine is the feature signal of the secrets engine, from
+	// VARROA_SECRETS_ENGINE. Each route of the feature registers only when it
+	// is true. GET /features answers it in both states.
+	SecretsEngine bool
+	// SecretsEngines returns the cached SecretsEngine objects. The two identity
+	// routes need no session, so they never call the API server. Nil, or a cache
+	// with no object, gives 503 on both.
+	SecretsEngines func() []*v1alpha1.SecretsEngine
 	// AgentTaskSource is the cached view of the AgentTask and Tenant objects.
 	// A route of the feature answers 503 when it is nil or has not synced.
 	AgentTaskSource AgentTaskSource

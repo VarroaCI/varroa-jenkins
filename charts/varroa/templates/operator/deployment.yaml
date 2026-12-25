@@ -87,6 +87,11 @@ spec:
               value: {{ .Values.recordStore.enabled | ternary "1" "0" | quote }}
 {{- if .Values.secretsEngine.enabled }}
             {{- include "varroa.secretsEngine.env" . | nindent 12 }}
+{{- if not (include "varroa.isHive" .) }}
+            # The operator makes the identity keys only with this variable.
+            - name: VARROA_IDENTITY_ISSUER
+              value: {{ include "varroa.secretsEngine.issuer" . | quote }}
+{{- end }}
 {{- end }}
 {{- if .Values.agentTasks.enabled }}
             {{- include "varroa.agentTasks.env" . | nindent 12 }}

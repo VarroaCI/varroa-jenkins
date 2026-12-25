@@ -3,6 +3,8 @@ package api
 import (
 	"net/http"
 	"strings"
+
+	"github.com/varroaci/varroa-jenkins/internal/secrets/identity"
 )
 
 // NewRouter returns an http.Handler that routes /api/v1/... requests.
@@ -182,6 +184,11 @@ func NewRouter(deps *Dependencies) http.Handler {
 		mux.HandleFunc("PUT /task-runs/{run}/usage", srv.handleTaskUsage)
 		mux.HandleFunc("PUT /task-runs/{run}/bundle", srv.handleTaskBundle)
 		mux.HandleFunc("POST /task-runs/{run}/exit", srv.handleTaskExit)
+	}
+	if deps.SecretsEngine {
+		// The issuer of the identities. An engine reads both with no sign-in.
+		mux.HandleFunc("GET "+identityKeysPath+identity.DiscoveryPath, srv.handleIdentityDiscovery)
+		mux.HandleFunc("GET "+identityKeysPath+identity.JWKSPath, srv.handleIdentityJWKS)
 	}
 	// Runs: detail, log stream, artifacts, tests, changes, downstream, script, restart,
 	// cancel, rerun, replay, and the two input routes.

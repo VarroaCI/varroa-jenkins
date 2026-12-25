@@ -32,6 +32,8 @@ func init() {
 		contractCase{Name: "changeMyPassword-501", Method: "PUT", Path: "/api/v1/me/password", Claims: adminClaims, Body: map[string]string{"oldPassword": "x", "newPassword": "short"}, WantStatus: http.StatusNotImplemented},
 		contractCase{Name: "getMyPermissions", Method: "GET", Path: "/api/v1/me/permissions", Claims: adminClaims, WantStatus: http.StatusOK},
 		contractCase{Name: "getFeatures", Method: "GET", Path: "/api/v1/features", Claims: operatorClaims, WantStatus: http.StatusOK},
+		contractCase{Name: "getIdentityDiscovery", Method: "GET", Path: "/api/v1/identity/.well-known/openid-configuration", WantStatus: http.StatusOK},
+		contractCase{Name: "getIdentityJWKS", Method: "GET", Path: "/api/v1/identity/jwks.json", WantStatus: http.StatusOK},
 		contractCase{Name: "getFeatures-401", Method: "GET", Path: "/api/v1/features", WantStatus: http.StatusUnauthorized},
 	)
 

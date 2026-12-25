@@ -2025,8 +2025,13 @@ components:
         agentTasks:
           description: True when agent tasks are on (agentTasks.enabled of the chart).
           type: boolean
+        secretsEngine:
+          description: True when the secrets engine is on (secretsEngine.enabled of
+            the chart).
+          type: boolean
       required:
       - agentTasks
+      - secretsEngine
       type: object
     FleetRunGroup:
       additionalProperties: false
@@ -8473,6 +8478,66 @@ components:
           description: Minutes of inactivity before the controller hibernates. Minimum
             5. Default 60.
           type: integer
+      type: object
+    components_schemas_IdentityDiscovery:
+      description: The OpenID configuration of the issuer of the identities.
+      properties:
+        id_token_signing_alg_values_supported:
+          items:
+            type: string
+          type: array
+        issuer:
+          description: The iss claim of each identity (secretsEngine.identity.issuer
+            of the chart).
+          type: string
+        jwks_uri:
+          description: The address of the public keys.
+          type: string
+        response_types_supported:
+          items:
+            type: string
+          type: array
+        subject_types_supported:
+          items:
+            type: string
+          type: array
+      required:
+      - issuer
+      - jwks_uri
+      - response_types_supported
+      - subject_types_supported
+      - id_token_signing_alg_values_supported
+      type: object
+    components_schemas_IdentityKeySet:
+      description: The public keys of the identities as a JSON Web Key Set.
+      properties:
+        keys:
+          items:
+            properties:
+              alg:
+                type: string
+              e:
+                type: string
+              kid:
+                description: The SHA-256 thumbprint of the public key (RFC 7638).
+                type: string
+              kty:
+                type: string
+              "n":
+                type: string
+              use:
+                type: string
+            required:
+            - use
+            - kty
+            - kid
+            - alg
+            - "n"
+            - e
+            type: object
+          type: array
+      required:
+      - keys
       type: object
     components_schemas_IngressSpec:
       additionalProperties: false
@@ -15877,6 +15942,48 @@ paths:
       summary: Returns identity/OIDC configuration (admin only).
       tags:
       - identity
+  /api/v1/identity/.well-known/openid-configuration:
+    get:
+      description: |
+        A secrets engine reads this document from the issuer address. It names the issuer and the address of the public keys. It is not the issuer of a sign-in. The route needs no credential. It answers 503 while the operator has published no key or no issuer, and 404 when the feature is off.
+      operationId: getIdentityDiscovery
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/components_schemas_IdentityDiscovery'
+          description: The OpenID configuration. A client can keep it for 300 seconds.
+        "404":
+          $ref: '#/components/responses/NotFound'
+        "503":
+          $ref: '#/components/responses/components_responses_ServiceUnavailable'
+      security: []
+      summary: Returns the OpenID configuration of the identity issuer.
+      tags:
+      - secretsengine
+    x-varroa-feature: secretsEngine
+  /api/v1/identity/jwks.json:
+    get:
+      description: |
+        The set holds the current key, the next key, and, after a rotation, the previous key. The route needs no credential. It answers 503 while the operator has published no key, and 404 when the feature is off.
+      operationId: getIdentityJWKS
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/components_schemas_IdentityKeySet'
+          description: The JSON Web Key Set. A client can keep it for 300 seconds.
+        "404":
+          $ref: '#/components/responses/NotFound'
+        "503":
+          $ref: '#/components/responses/components_responses_ServiceUnavailable'
+      security: []
+      summary: Returns the public keys of the identities.
+      tags:
+      - secretsengine
+    x-varroa-feature: secretsEngine
   /api/v1/locks:
     get:
       description: |
@@ -20529,6 +20636,9 @@ tags:
   name: AgentTasks
 - description: Identity settings and built-in roles (admin).
   name: identity
+- description: The public keys of the identities that Varroa shows to a secrets engine.
+    They answer 404 while the feature is off.
+  name: secretsengine
 - description: Full controller lifecycle management.
   name: controllers
 - description: Cluster membership and health.

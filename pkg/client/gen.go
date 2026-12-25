@@ -4854,6 +4854,9 @@ type Error struct {
 type Features struct {
 	// AgentTasks True when agent tasks are on (agentTasks.enabled of the chart).
 	AgentTasks bool `json:"agentTasks"`
+
+	// SecretsEngine True when the secrets engine is on (secretsEngine.enabled of the chart).
+	SecretsEngine bool `json:"secretsEngine"`
 }
 
 // FleetRunGroup The finished runs of one job in the window, except the held run.
@@ -8404,6 +8407,33 @@ type ComponentsSchemasHibernationSpec struct {
 
 	// GracePeriodMinutes Minutes of inactivity before the controller hibernates. Minimum 5. Default 60.
 	GracePeriodMinutes *int `json:"gracePeriodMinutes,omitempty"`
+}
+
+// ComponentsSchemasIdentityDiscovery The OpenID configuration of the issuer of the identities.
+type ComponentsSchemasIdentityDiscovery struct {
+	IdTokenSigningAlgValuesSupported []string `json:"id_token_signing_alg_values_supported"`
+
+	// Issuer The iss claim of each identity (secretsEngine.identity.issuer of the chart).
+	Issuer string `json:"issuer"`
+
+	// JwksUri The address of the public keys.
+	JwksUri                string   `json:"jwks_uri"`
+	ResponseTypesSupported []string `json:"response_types_supported"`
+	SubjectTypesSupported  []string `json:"subject_types_supported"`
+}
+
+// ComponentsSchemasIdentityKeySet The public keys of the identities as a JSON Web Key Set.
+type ComponentsSchemasIdentityKeySet struct {
+	Keys []struct {
+		Alg string `json:"alg"`
+		E   string `json:"e"`
+
+		// Kid The SHA-256 thumbprint of the public key (RFC 7638).
+		Kid string `json:"kid"`
+		Kty string `json:"kty"`
+		N   string `json:"n"`
+		Use string `json:"use"`
+	} `json:"keys"`
 }
 
 // ComponentsSchemasIngressSpec Ingress configuration (transcribed from v1alpha1.IngressSpec).
@@ -12688,6 +12718,20 @@ type ClientInterface interface {
 	// Corresponds with GET /api/v1/identity-settings (the `GetIdentitySettings` operationId).
 	GetIdentitySettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetIdentityDiscovery Returns the OpenID configuration of the identity issuer.
+	//
+	// A secrets engine reads this document from the issuer address. It names the issuer and the address of the public keys. It is not the issuer of a sign-in. The route needs no credential. It answers 503 while the operator has published no key or no issuer, and 404 when the feature is off.
+	//
+	// Corresponds with GET /api/v1/identity/.well-known/openid-configuration (the `GetIdentityDiscovery` operationId).
+	GetIdentityDiscovery(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetIdentityJWKS Returns the public keys of the identities.
+	//
+	// The set holds the current key, the next key, and, after a rotation, the previous key. The route needs no credential. It answers 503 while the operator has published no key, and 404 when the feature is off.
+	//
+	// Corresponds with GET /api/v1/identity/jwks.json (the `GetIdentityJWKS` operationId).
+	GetIdentityJWKS(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListAllFleetLocks Lists every fleet lock of every cluster, across every tenant. Requires the fleetlocks:read verb on a cluster-wide binding.
 	//
 	// Reads every cluster in one list, ordered by name, then waitingSince, then runId. A holder and its waiters can run on different clusters. Each row carries its own cluster, tenant, and jobPath. A row carries runLink only when the caller's own grant can read that row's own run. A waiting row reports its own waitingSince. A held or a releasing row reports its own acquiredAt. It carries no queue position and no derived holder.
@@ -16474,6 +16518,40 @@ func (c *Client) UpdateGroup(ctx context.Context, name Name, body UpdateGroupJSO
 // Corresponds with GET /api/v1/identity-settings (the `GetIdentitySettings` operationId).
 func (c *Client) GetIdentitySettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetIdentitySettingsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetIdentityDiscovery Returns the OpenID configuration of the identity issuer.
+//
+// A secrets engine reads this document from the issuer address. It names the issuer and the address of the public keys. It is not the issuer of a sign-in. The route needs no credential. It answers 503 while the operator has published no key or no issuer, and 404 when the feature is off.
+//
+// Corresponds with GET /api/v1/identity/.well-known/openid-configuration (the `GetIdentityDiscovery` operationId).
+func (c *Client) GetIdentityDiscovery(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetIdentityDiscoveryRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetIdentityJWKS Returns the public keys of the identities.
+//
+// The set holds the current key, the next key, and, after a rotation, the previous key. The route needs no credential. It answers 503 while the operator has published no key, and 404 when the feature is off.
+//
+// Corresponds with GET /api/v1/identity/jwks.json (the `GetIdentityJWKS` operationId).
+func (c *Client) GetIdentityJWKS(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetIdentityJWKSRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -25250,6 +25328,60 @@ func NewGetIdentitySettingsRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewGetIdentityDiscoveryRequest constructs an http.Request for the GetIdentityDiscovery method
+func NewGetIdentityDiscoveryRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/v1/identity/.well-known/openid-configuration"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetIdentityJWKSRequest constructs an http.Request for the GetIdentityJWKS method
+func NewGetIdentityJWKSRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/v1/identity/jwks.json"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewListAllFleetLocksRequest constructs an http.Request for the ListAllFleetLocks method
 func NewListAllFleetLocksRequest(server string) (*http.Request, error) {
 	var err error
@@ -31985,6 +32117,24 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /api/v1/identity-settings (the `GetIdentitySettings` operationId).
 	GetIdentitySettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetIdentitySettingsResponse, error)
+
+	// GetIdentityDiscoveryWithResponse Returns the OpenID configuration of the identity issuer.
+	//
+	// A secrets engine reads this document from the issuer address. It names the issuer and the address of the public keys. It is not the issuer of a sign-in. The route needs no credential. It answers 503 while the operator has published no key or no issuer, and 404 when the feature is off.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /api/v1/identity/.well-known/openid-configuration (the `GetIdentityDiscovery` operationId).
+	GetIdentityDiscoveryWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetIdentityDiscoveryResponse, error)
+
+	// GetIdentityJWKSWithResponse Returns the public keys of the identities.
+	//
+	// The set holds the current key, the next key, and, after a rotation, the previous key. The route needs no credential. It answers 503 while the operator has published no key, and 404 when the feature is off.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /api/v1/identity/jwks.json (the `GetIdentityJWKS` operationId).
+	GetIdentityJWKSWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetIdentityJWKSResponse, error)
 
 	// ListAllFleetLocksWithResponse Lists every fleet lock of every cluster, across every tenant. Requires the fleetlocks:read verb on a cluster-wide binding.
 	//
@@ -41425,6 +41575,116 @@ func (r GetIdentitySettingsResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetIdentitySettingsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetIdentityDiscoveryResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ComponentsSchemasIdentityDiscovery
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ComponentsResponsesServiceUnavailable
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetIdentityDiscoveryResponse) GetJSON200() *ComponentsSchemasIdentityDiscovery {
+	return r.JSON200
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetIdentityDiscoveryResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetIdentityDiscoveryResponse) GetJSON503() *ComponentsResponsesServiceUnavailable {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r GetIdentityDiscoveryResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetIdentityDiscoveryResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetIdentityDiscoveryResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetIdentityDiscoveryResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetIdentityJWKSResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ComponentsSchemasIdentityKeySet
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ComponentsResponsesServiceUnavailable
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetIdentityJWKSResponse) GetJSON200() *ComponentsSchemasIdentityKeySet {
+	return r.JSON200
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetIdentityJWKSResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetIdentityJWKSResponse) GetJSON503() *ComponentsResponsesServiceUnavailable {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r GetIdentityJWKSResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetIdentityJWKSResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetIdentityJWKSResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetIdentityJWKSResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -52317,6 +52577,36 @@ func (c *ClientWithResponses) GetIdentitySettingsWithResponse(ctx context.Contex
 	return ParseGetIdentitySettingsResponse(rsp)
 }
 
+// GetIdentityDiscoveryWithResponse Returns the OpenID configuration of the identity issuer.
+//
+// A secrets engine reads this document from the issuer address. It names the issuer and the address of the public keys. It is not the issuer of a sign-in. The route needs no credential. It answers 503 while the operator has published no key or no issuer, and 404 when the feature is off.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /api/v1/identity/.well-known/openid-configuration (the `GetIdentityDiscovery` operationId).
+func (c *ClientWithResponses) GetIdentityDiscoveryWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetIdentityDiscoveryResponse, error) {
+	rsp, err := c.GetIdentityDiscovery(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetIdentityDiscoveryResponse(rsp)
+}
+
+// GetIdentityJWKSWithResponse Returns the public keys of the identities.
+//
+// The set holds the current key, the next key, and, after a rotation, the previous key. The route needs no credential. It answers 503 while the operator has published no key, and 404 when the feature is off.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /api/v1/identity/jwks.json (the `GetIdentityJWKS` operationId).
+func (c *ClientWithResponses) GetIdentityJWKSWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetIdentityJWKSResponse, error) {
+	rsp, err := c.GetIdentityJWKS(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetIdentityJWKSResponse(rsp)
+}
+
 // ListAllFleetLocksWithResponse Lists every fleet lock of every cluster, across every tenant. Requires the fleetlocks:read verb on a cluster-wide binding.
 //
 // Reads every cluster in one list, ordered by name, then waitingSince, then runId. A holder and its waiters can run on different clusters. Each row carries its own cluster, tenant, and jobPath. A row carries runLink only when the caller's own grant can read that row's own run. A waiting row reports its own waitingSince. A held or a releasing row reports its own acquiredAt. It carries no queue position and no derived holder.
@@ -60972,6 +61262,86 @@ func ParseGetIdentitySettingsResponse(rsp *http.Response) (*GetIdentitySettingsR
 			return nil, err
 		}
 		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetIdentityDiscoveryResponse parses an HTTP response from a GetIdentityDiscoveryWithResponse call
+func ParseGetIdentityDiscoveryResponse(rsp *http.Response) (*GetIdentityDiscoveryResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetIdentityDiscoveryResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ComponentsSchemasIdentityDiscovery
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetIdentityJWKSResponse parses an HTTP response from a GetIdentityJWKSWithResponse call
+func ParseGetIdentityJWKSResponse(rsp *http.Response) (*GetIdentityJWKSResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetIdentityJWKSResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ComponentsSchemasIdentityKeySet
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 

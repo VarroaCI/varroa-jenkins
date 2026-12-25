@@ -41,6 +41,12 @@ rules:
     resources: ["agenttasks"]
     verbs: ["get", "list", "watch"]
 {{- end }}
+{{- if .Values.secretsEngine.enabled }}
+  # The two identity routes answer from the status of the SecretsEngine object.
+  - apiGroups: ["varroa.dev"]
+    resources: ["secretsengines"]
+    verbs: ["get", "list", "watch"]
+{{- end }}
   # BFF serves the runner CRUD surface and keeps the door's token index from a
   # Runner watch.
   - apiGroups: ["varroa.dev"]

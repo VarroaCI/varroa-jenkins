@@ -1,0 +1,48 @@
+# identity: the issuer of the identities that Varroa shows to a secrets engine.
+
+/api/v1/identity/.well-known/openid-configuration:
+  x-varroa-feature: secretsEngine
+  get:
+    operationId: getIdentityDiscovery
+    tags: [secretsengine]
+    summary: Returns the OpenID configuration of the identity issuer.
+    description: >
+      A secrets engine reads this document from the issuer address. It names the
+      issuer and the address of the public keys. It is not the issuer of a
+      sign-in. The route needs no credential. It answers 503 while the operator
+      has published no key or no issuer, and 404 when the feature is off.
+    security: []
+    responses:
+      "200":
+        description: The OpenID configuration. A client can keep it for 300 seconds.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/IdentityDiscovery'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'
+
+/api/v1/identity/jwks.json:
+  x-varroa-feature: secretsEngine
+  get:
+    operationId: getIdentityJWKS
+    tags: [secretsengine]
+    summary: Returns the public keys of the identities.
+    description: >
+      The set holds the current key, the next key, and, after a rotation, the
+      previous key. The route needs no credential. It answers 503 while the
+      operator has published no key, and 404 when the feature is off.
+    security: []
+    responses:
+      "200":
+        description: The JSON Web Key Set. A client can keep it for 300 seconds.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/IdentityKeySet'
+      "404":
+        $ref: '../components/responses.yaml#/NotFound'
+      "503":
+        $ref: '../components/responses.yaml#/ServiceUnavailable'

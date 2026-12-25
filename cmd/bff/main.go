@@ -734,6 +734,10 @@ func main() {
 		ConfigBrood:       configBrood,
 		RunnerTokenIndex:  runnerTokenIndex,
 		AgentTasks:        agentTasksOn,
+		SecretsEngine:     os.Getenv("VARROA_SECRETS_ENGINE") == "1",
+	}
+	if apiDeps.SecretsEngine {
+		apiDeps.SecretsEngines = watchSecretsEngines(ctx, dynamicClient)
 	}
 	// Fleet plugin inventory reader: the classified accessor T2.1 publishes
 	// through the transport. Always wired when the transport exists.

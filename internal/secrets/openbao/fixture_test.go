@@ -3,14 +3,7 @@ package openbao
 import (
 	"bytes"
 	"context"
-	"crypto"
-	"crypto/rand"
-	"crypto/rsa"
-	"crypto/sha256"
-	"crypto/x509"
-	"encoding/base64"
 	"encoding/json"
-	"encoding/pem"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,7 +12,6 @@ import (
 	"time"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
-	"github.com/varroaci/varroa-jenkins/internal/secrets"
 	"github.com/varroaci/varroa-jenkins/internal/secrets/secretstest"
 )
 
@@ -29,20 +21,13 @@ type engineAdmin struct {
 	address string
 	root    string
 	unlock  string
-	keys    map[secretstest.KeyName]*rsa.PrivateKey
+	keys    *secretstest.Keys
 }
 
 // newEngineAdmin sets up an engine that nobody initialized before.
 func newEngineAdmin(t *testing.T, address string) *engineAdmin {
 	t.Helper()
-	a := &engineAdmin{address: address, keys: map[secretstest.KeyName]*rsa.PrivateKey{}}
-	for _, name := range []secretstest.KeyName{secretstest.KeyCurrent, secretstest.KeyNext, secretstest.KeyUnknown} {
-		key, err := rsa.GenerateKey(rand.Reader, 2048)
-		if err != nil {
-			t.Fatal(err)
-		}
-		a.keys[name] = key
-	}
+	a := &engineAdmin{address: address, keys: secretstest.NewKeys(t)}
 	a.waitFor(t, "the first answer", func(status int) bool { return status == http.StatusNotImplemented })
 	var made struct {
 		Keys []string `json:"keys_base64"`
@@ -55,7 +40,7 @@ func newEngineAdmin(t *testing.T, address string) *engineAdmin {
 	a.do(t, http.MethodPost, "sys/auth/jwt", map[string]any{"type": "jwt"}, nil)
 	a.do(t, http.MethodPost, "auth/jwt/config", map[string]any{
 		"bound_issuer":           secretstest.Issuer,
-		"jwt_validation_pubkeys": []string{a.publicKey(t, secretstest.KeyCurrent), a.publicKey(t, secretstest.KeyNext)},
+		"jwt_validation_pubkeys": a.keys.Trusted(),
 	}, nil)
 	a.do(t, http.MethodPost, "sys/mounts/"+secretstest.MountV1, map[string]any{"type": "kv", "options": map[string]any{"version": "1"}}, nil)
 	a.do(t, http.MethodPost, "sys/mounts/"+secretstest.MountV2, map[string]any{"type": "kv", "options": map[string]any{"version": "2"}}, nil)
@@ -88,7 +73,7 @@ func (a *engineAdmin) fixture(t *testing.T) secretstest.Fixture {
 		Unlock: func(t *testing.T) {
 			a.unseal(t)
 		},
-		Sign: a.sign,
+		Sign: a.keys.Sign,
 		Has:  func(c secretstest.Capability) bool { return c == secretstest.CapabilityKVVersions },
 	}
 }
@@ -165,34 +150,4 @@ func (a *engineAdmin) do(t *testing.T, method, path string, body, into any) {
 			t.Fatal(err)
 		}
 	}
-}
-
-func (a *engineAdmin) publicKey(t *testing.T, name secretstest.KeyName) string {
-	t.Helper()
-	der, err := x509.MarshalPKIXPublicKey(&a.keys[name].PublicKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
-}
-
-func (a *engineAdmin) sign(t *testing.T, name secretstest.KeyName, claims map[string]any) secrets.Token {
-	t.Helper()
-	return secretstest.NewToken(signRS256(t, a.keys[name], claims), claims)
-}
-
-func signRS256(t *testing.T, key *rsa.PrivateKey, claims map[string]any) string {
-	t.Helper()
-	body, err := json.Marshal(claims)
-	if err != nil {
-		t.Fatal(err)
-	}
-	enc := base64.RawURLEncoding
-	text := enc.EncodeToString([]byte(`{"alg":"RS256","typ":"JWT"}`)) + "." + enc.EncodeToString(body)
-	sum := sha256.Sum256([]byte(text))
-	sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, sum[:])
-	if err != nil {
-		t.Fatal(err)
-	}
-	return text + "." + enc.EncodeToString(sig)
 }
