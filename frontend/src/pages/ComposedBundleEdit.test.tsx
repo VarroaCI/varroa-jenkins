@@ -284,7 +284,7 @@ describe("ComposedBundleEdit", () => {
   });
 
   describe("Git input passthrough", () => {
-    it("passes gitSources through editTarget and does not seed them into composer", async () => {
+    it("does not seed a Git input into the composer", async () => {
       const bundleWithGit = bundleFixture({
         spec: {
           displayName: "Git Bundle",

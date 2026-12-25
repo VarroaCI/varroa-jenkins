@@ -179,7 +179,6 @@ describe("CatalogBrowser", () => {
           metadata: { name: "my-bundle", namespace: "default" },
           spec: { inputs: [] },
         },
-        gitInputs: [],
       };
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       renderWithProviders(<CatalogBrowser editTarget={editTarget as any} />);
@@ -208,7 +207,6 @@ describe("CatalogBrowser", () => {
           metadata: { name: "my-bundle", namespace: "default" },
           spec: { inputs: [] },
         },
-        gitInputs: [],
       };
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       renderWithProviders(<CatalogBrowser editTarget={editTarget as any} />);
