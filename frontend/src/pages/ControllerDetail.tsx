@@ -47,6 +47,7 @@ import { PROBE_DEFAULTS } from "../types";
 import ConflictDialog from "../components/ConflictDialog";
 import SpecEditorCard from "../components/specform/SpecEditorCard";
 import { CellTab } from "./CellTab";
+import { PluginRollBanner } from "./PluginRollBanner";
 import { TargetApprovalsCard } from "../components/assistant/TargetApprovalsCard";
 import { useAssistantContextHint } from "../components/assistant/AssistantProvider";
 import { useAuth } from "../context/AuthContext";
@@ -461,6 +462,7 @@ export default function ControllerDetail() {
       <ReconcileBlockedBanner reconcileBlocked={ctrl.reconcileBlocked} />
       <AttentionBanner attention={ctrl.attention} />
       <PluginConflictBanner pluginConflict={ctrl.pluginConflict} />
+      <PluginRollBanner ctrl={ctrl} />
       {ctrl.pendingRestart && (
         <PendingRestartBanner
           pendingRestart={ctrl.pendingRestart}

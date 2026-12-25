@@ -222,6 +222,7 @@ html[data-theme="dark"] .note { color: var(--honey); }
   font-size: 12px;
   color: var(--text-2);
   margin-top: 4px;
+  overflow-wrap: anywhere;
 }
 .pendingActions {
   display: flex;

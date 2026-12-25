@@ -64,7 +64,11 @@ entries.
 
 Adds, removals, and version changes require a controller roll. Automatic mode
 rolls during reconciliation. Manual and idle mode record
-`status.pendingPluginRoll` until an authorized user approves the roll:
+`status.pendingPluginRoll` until an authorized user approves the roll.
+
+The controller page shows a banner with the changed plugins and the cause of
+the wait. When an approval starts the roll, select **Approve plugin roll** and
+confirm. You can also use the command line:
 
 ```bash
 varroactl approve controller <namespace>/<name> --action plugin-roll

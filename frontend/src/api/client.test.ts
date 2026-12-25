@@ -25,6 +25,7 @@ import {
   deleteController,
   updateController,
   approveRestart,
+  approvePluginRoll,
   reprovisionController,
   restartController,
   setPowerState,
@@ -274,6 +275,15 @@ describe("Controller API", () => {
     expect(url).toBe("/clusters/core/controllers/team-a/ctrl-1/approve");
     expect(opts.method).toBe("POST");
     expect(JSON.parse(opts.body)).toEqual({ action: "restart" });
+  });
+
+  it("approvePluginRoll POSTs the plugin-roll approval", async () => {
+    mockBffFetch.mockResolvedValue({});
+    await approvePluginRoll("core", "ns-a", "ctrl-1");
+    const [url, opts] = mockBffFetch.mock.calls[0];
+    expect(url).toBe("/clusters/core/controllers/ns-a/ctrl-1/approve");
+    expect(opts.method).toBe("POST");
+    expect(JSON.parse(opts.body)).toEqual({ action: "plugin-roll" });
   });
 
   it("reprovisionController POSTs /reprovision", async () => {
