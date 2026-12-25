@@ -13,7 +13,7 @@ updateCenter:
       size: 10Gi
 ```
 
-`local` uses a PVC. `oci` stores content in an OCI registry and requires `storage.oci.ref`; configure `storage.oci.existingSecret` for private registry access. Local storage runs a single writer. Uploads also require a single writer.
+`local` uses a PVC. `oci` stores content in an OCI registry and requires `storage.oci.ref`; configure `storage.oci.existingSecret` for private registry access. With `oci`, each plugin read needs temporary disk space in the update center pod for one copy of the plugin file. A read of the plugin's dependency list needs two copies when the pack has no list. Local storage runs a single writer. Uploads also require a single writer.
 
 ## Populate plugins
 
@@ -91,6 +91,10 @@ The service also serves `plugin-versions.json`. It lists every stored version of
 A plugin whose manifest cannot be read is left out of the metadata document. The service logs a warning. The plugin stays downloadable at its explicit version. The operator reports these plugins in `status.unknownDependencies`. See [Check readiness](#check-readiness). A slow blob store can delay a manifest read. The inventory waits at most 15 seconds for these reads, reports a plugin whose read is not complete as unknown, and lists it on the next pass.
 
 A derived catalog item is invalid while its closure holds a plugin version whose dependency list is unknown. Its `status.message` and its `ClosureComplete` condition name each unread version. A `ComposedBundle` that selects the item fails to compose and keeps its last good content. Store the plugin again from a pack that carries the `dev.varroa.plugin.dependencies` annotation. The item becomes valid on the next catalog sync. A manifest read that runs past the 15-second wait also makes the item invalid for that pass. The catalog browser disables **+ Add to bundle** for an invalid item and shows the item's `status.message` as the hint.
+
+## Repair a damaged plugin file
+
+This applies to local storage. The update center checks each stored plugin against its digest. If a file is damaged, the download answers `500` and the log shows `digest mismatch` with the digest. An upload, an import, or pull-through does not replace a file that exists. Delete `/var/lib/varroa-updatecenter/blobs/sha256/<hex>` in the update center pod, where `<hex>` is the digest that the log wants. Then export a new plugin pack that holds the plugin, and import it. An import of the same pack again does not restore the file.
 
 ## Check readiness
 

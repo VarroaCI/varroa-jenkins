@@ -27,8 +27,12 @@ type Manifest struct {
 type BlobStore interface {
 	Push(ctx context.Context, ref string, manifest Manifest) error
 	PushBlob(ctx context.Context, mediaType string, content io.Reader) (digest string, size int64, err error)
+	// Pull returns a manifest only when its bytes have the digest that ref
+	// resolves to.
 	Pull(ctx context.Context, ref string) (Manifest, error)
 	Resolve(ctx context.Context, ref string) (Descriptor, error)
+	// FetchBlob returns a blob only when all its bytes have the digest. The
+	// caller closes the reader, which can hold a temporary file.
 	FetchBlob(ctx context.Context, digest string) (io.ReadCloser, error)
 	// ListManifests answers every manifest in reference-name order. A reader
 	// that lets the first pack win depends on that order.

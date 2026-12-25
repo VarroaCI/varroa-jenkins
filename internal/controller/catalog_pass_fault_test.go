@@ -105,6 +105,20 @@ func newGitBundle(t *testing.T, secret string) (p *passBundle, bare string) {
 	return p, bare
 }
 
+// failGitFetch takes the tree object of main away, so the remote names the commit
+// and cannot send it. The returned function puts the object back.
+func failGitFetch(t *testing.T, bare string) (repair func()) {
+	t.Helper()
+	out, err := exec.Command("git", "-C", bare, "rev-parse", "main^{tree}").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha := strings.TrimSpace(string(out))
+	tree := filepath.Join(bare, "objects", sha[:2], sha[2:])
+	renameFile(t, tree, tree+".away")
+	return func() { renameFile(t, tree+".away", tree) }
+}
+
 func (p *passBundle) setItem(version string) {
 	item := jcascItem("jcasc-1", "jenkins:\n  systemMessage: \""+version+"\"\n")
 	item.Status.ContentHash = "item-" + version
@@ -191,17 +205,8 @@ func TestReconcileComposedBundle_FailedPassIsTriedAgain(t *testing.T) {
 		},
 		"git fetch": func(t *testing.T) (*passBundle, func(), func()) {
 			p, bare := newGitBundle(t, "")
-			var tree string
-			return p, func() {
-				// With no tree object, the remote names the commit and cannot send it.
-				out, err := exec.Command("git", "-C", bare, "rev-parse", "main^{tree}").Output()
-				if err != nil {
-					t.Fatal(err)
-				}
-				sha := strings.TrimSpace(string(out))
-				tree = filepath.Join(bare, "objects", sha[:2], sha[2:])
-				renameFile(t, tree, tree+".away")
-			}, func() { renameFile(t, tree+".away", tree) }
+			var repair func()
+			return p, func() { repair = failGitFetch(t, bare) }, func() { repair() }
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -229,6 +234,43 @@ func TestReconcileComposedBundle_FailedPassIsTriedAgain(t *testing.T) {
 			p.checkSteady(st)
 		})
 	}
+}
+
+// TestReconcileComposedBundle_MergeErrorAfterFaultIsNoVerdict pins that a merge
+// error over incomplete inputs does not make the bundle Invalid. Only the git
+// input makes "jenkins" a map, which the pod template needs.
+func TestReconcileComposedBundle_MergeErrorAfterFaultIsNoVerdict(t *testing.T) {
+	p, bare := newGitBundle(t, "")
+	p.tc.seedItem(jcascItem("base", "jenkins: none\n"))
+	pod := jcascItem("pod", "- name: maven\n")
+	pod.Spec.Type = v1alpha1.CatalogItemPodTemplate
+	p.tc.seedItem(pod)
+	cb := p.get()
+	cb.Generation = 2
+	cb.Spec.JcascMergeStrategy = "override"
+	cb.Spec.Inputs = []v1alpha1.ComposedInput{
+		{ItemRef: &v1alpha1.ComposedItemRef{Name: "base"}},
+		{ItemRef: &v1alpha1.ComposedItemRef{Name: "pod"}},
+		cb.Spec.Inputs[0],
+	}
+	crdstore.MustSeed(p.tc.store, cb)
+	before := p.pass()
+	p.checkVersion(before, "v1")
+
+	p.setV2()
+	repair := failGitFetch(t, bare)
+	st := p.pass()
+	p.checkVersion(st, "v1")
+	if len(st.Warnings) != 1 || !strings.HasPrefix(st.Warnings[0], passFaultWarningPrefix) || strings.Contains(st.Warnings[0], "compose error") {
+		t.Errorf("warnings = %q, want the fault alone", st.Warnings)
+	}
+	if st.ObservedRevisions["2"] != before.ObservedRevisions["2"] {
+		t.Errorf("revisions = %v, want %v", st.ObservedRevisions, before.ObservedRevisions)
+	}
+	repair()
+	st = p.pass()
+	p.checkVersion(st, "v2")
+	p.checkSteady(st)
 }
 
 // TestReconcileComposedBundle_LastingFaultSpacesTheComposes pins the wait

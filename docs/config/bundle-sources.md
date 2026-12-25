@@ -96,6 +96,8 @@ spec:
 must contain exactly one registry entry; a secret with more than one `auths`
 entry is rejected.
 
+`ref` takes a tag or a digest, such as `ghcr.io/varroaci/casc-bundles@sha256:<digest>`. A digest always gives the same content. The operator compares each manifest and each layer with its digest. On a mismatch, it uses none of the received content. A later pass tries again.
+
 `path` selects one bundle in a hand-built artifact whose root holds more than one bundle.
 
 ## Export a Git bundle to OCI
@@ -147,4 +149,5 @@ Size it for repository count and checkout size.
 | Authentication failure | Secret keys, namespace, and allowed host |
 | Git change is absent | `revision` and `status.observedRevisions` |
 | OCI change is absent | Tag or digest and `status.observedRevisions` |
+| `digest mismatch` | The registry, or a proxy in front of it, sends wrong content |
 | `context deadline exceeded` | Remote reachability; previews stop at 55 s, syncs at 2 min |

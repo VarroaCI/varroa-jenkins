@@ -779,17 +779,17 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 	// Run the composition pipeline with pre-resolved git auth.
 	composer := bundle.NewComposer(storeItemLookup{r.store}, r.resolver, r.workDir, r.operatorNamespace)
 	result, err := composer.Compose(fetchCtx, cb.Namespace, &cb.Spec, resolvedAuth, resolvedOCIAuth)
+	// A merge error over incomplete inputs is not a verdict, so the faults come first.
+	if result != nil && len(result.Faults) > 0 {
+		composeFault(strings.Join(result.Faults, "; "))
+		return
+	}
 	if err != nil {
 		status := r.buildStatus(cb, v1alpha1.ComposedBundleInvalid, len(cb.Spec.Inputs), "",
 			previousContentRef, observedRevisions,
 			[]string{fmt.Sprintf("compose error: %v", err)}, nil, inputSummary)
 		// Last-good retention: keep previous content on re-materialization failure.
 		r.applyStatusAndGrant(ctx, cb, status)
-		return
-	}
-
-	if len(result.Faults) > 0 {
-		composeFault(strings.Join(result.Faults, "; "))
 		return
 	}
 
