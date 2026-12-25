@@ -24,6 +24,8 @@ spec:
 
 The grace period defaults to 60 minutes and cannot be below 5. Automatic hibernation needs a connected controller with no build, queue, or recent activity. On-demand hibernation can interrupt a build. Hibernate and wake fail while the controller is stopped.
 
+Automatic hibernation works in each [reconciliation mode](reconciliation.md). In `manual` mode, the controller stays awake while a change waits for your approval. In `idle` mode, a pending plugin roll does the same. In each mode, it stays awake while a rollout holds a change, while a change has no apply result, or while a [Jenkins upgrade](jenkins-upgrades.md#controlling-the-rollout-upgradepolicy) is held. A failed read of the installed version or plugins can also keep it awake. A wake starts Jenkins with the current version, bundle, and plugins. A change that you make during the sleep therefore applies at the wake without an approval, also in `manual` mode.
+
 Use Varroa's queue URL for supported SCM webhooks. Direct requests to sleeping Jenkins can be lost. A hibernated controller cannot run timer-triggered jobs.
 
 A pipeline request that starts new work wakes the hibernated controller or cell that holds the job. These requests are a run, a re-run, a replay, a restart from a stage, a branch scan, and a GitHub re-run event. A delivery to the [tenant webhook door](webhooks.md) wakes the hibernated cell of its tenant. A cell never hibernates on its own, but you can hibernate it on demand. The run record appears after the controller starts and answers the trigger. A cancel and an input answer wake nothing. A stopped controller does not wake. Varroa keeps the command of such a run for 24 hours. After that time, the run does not start.
