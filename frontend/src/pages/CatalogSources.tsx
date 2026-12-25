@@ -11,7 +11,7 @@ import ClusterSelector from "../components/ClusterSelector";
 import NoAccessibleClusters from "../components/NoAccessibleClusters";
 import { useConfigurationCluster } from "../hooks/useConfigurationCluster";
 import { UPDATE_CENTER_SOURCE } from "../lib/compat";
-import type { CatalogSource, CatalogSourceSpec, CatalogSyncPhase } from "../types";
+import type { CatalogSource, CatalogSourceSpec, CatalogSourceStatus, CatalogSyncPhase } from "../types";
 import type { Permissions } from "../types/auth";
 import styles from "./CatalogSources.module.css";
 import { deleteRefusalText, isMissingOnDelete } from "../lib/deleteRefusal";
@@ -116,6 +116,19 @@ function PhaseBadge({ phase }: { phase?: CatalogSyncPhase }) {
     .filter(Boolean)
     .join(" ");
   return <span className={cls}>{phase}</span>;
+}
+
+// The operator holds the cause of an error and the warnings of a sync in one
+// field, and it keeps the text of the last sync while the next sync runs.
+function SyncMessage({ status }: { status?: CatalogSourceStatus }) {
+  if (!status?.message) return null;
+  if (status.phase === "Error") {
+    return <div className={`${styles.syncMessage} ${styles.syncMessageError}`}>{status.message}</div>;
+  }
+  if (status.phase === "Ready") {
+    return <div className={`${styles.syncMessage} ${styles.syncMessageWarning}`}>Warning: {status.message}</div>;
+  }
+  return <div className={styles.syncMessage}>Last sync: {status.message}</div>;
 }
 
 function SourceForm({
@@ -450,6 +463,7 @@ export default function CatalogSources() {
                   </Button>
                 )}
               </div>
+              <SyncMessage status={source.status} />
             </div>
             );
           })}
