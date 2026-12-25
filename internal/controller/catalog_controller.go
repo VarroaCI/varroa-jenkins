@@ -297,7 +297,8 @@ func (r *CatalogReconciler) Reconcile(ctx context.Context, src *v1alpha1.Catalog
 		return
 	}
 
-	// Parse the catalog index.
+	// Parse the catalog index and read the file of each entry. An error returns
+	// before the first write, so each item keeps the content of the last sync.
 	index, err := bundle.ParseCatalogIndex(targetDir)
 	if err != nil {
 		r.setError(ctx, src, fmt.Sprintf("parse catalog index: %v", err))
@@ -307,31 +308,18 @@ func (r *CatalogReconciler) Reconcile(ctx context.Context, src *v1alpha1.Catalog
 	// Create or update CatalogItem CRDs for each index entry.
 	desired := make(map[string]bool)
 	var warnings []string
-	for _, entry := range index.Items {
-		fullPath, err := bundle.ResolveContainedPath(targetDir, entry.Path)
-		if err != nil {
-			r.logger.Warn("skipping catalog entry with unsafe path",
-				"source", src.Name, "path", entry.Path, "error", err)
-			continue
-		}
-		content, err := os.ReadFile(fullPath)
-		if err != nil {
-			r.logger.Warn("skipping unreadable catalog entry",
-				"source", src.Name, "path", entry.Path, "error", err)
-			continue
-		}
-		contentStr := string(content)
-		hash := sha256Hex([]byte(contentStr))
-		valid, msg := bundle.ValidateCatalogItem(entry.Type, content, entry.Variables, entry.Version)
+	for i := range index.Items {
+		entry := &index.Items[i]
+		valid, msg := entry.Validate()
 
 		status := v1alpha1.CatalogItemStatus{
-			ContentHash:      hash,
+			ContentHash:      entry.ContentHash,
 			ObservedRevision: rev,
 			Valid:            valid,
 			Message:          msg,
 		}
 		if valid {
-			status.Content = contentStr
+			status.Content = string(entry.Content)
 		}
 
 		item := &v1alpha1.CatalogItem{

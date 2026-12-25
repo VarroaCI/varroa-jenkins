@@ -1044,22 +1044,21 @@ func TestReconcileCatalogSource_SymlinkItemPathRejected(t *testing.T) {
 	gitCmd(t, fixture, "clone", bare, work)
 	gitCmd(t, work, "checkout", "-b", "main")
 
-	// Create a real file outside the catalog directory so the symlink has
-	// something to point at that the controller shouldn't read.
-	secretDir := t.TempDir()
-	secretFile := filepath.Join(secretDir, "token")
-	if err := os.WriteFile(secretFile, []byte("sensitive-sa-token"), 0o644); err != nil {
-		t.Fatal(err)
+	// The link stays in the repository and leaves the catalog, which is the
+	// directory of spec.path. The checkout refuses a link that leaves the
+	// repository.
+	for _, dir := range []string{"private", "catalog"} {
+		if err := os.Mkdir(filepath.Join(work, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
-
-	// Create a symlink inside work that points outside (relative).
-	linkPath := filepath.Join(work, "link")
-	if err := os.Symlink(secretDir, linkPath); err != nil {
+	writeFile(t, filepath.Join(work, "private", "token"), "sensitive-sa-token")
+	if err := os.Symlink("../private", filepath.Join(work, "catalog", "link")); err != nil {
 		t.Fatal(err)
 	}
 
 	// Create catalog.yaml referencing the symlink.
-	writeFile(t, filepath.Join(work, "catalog.yaml"), `apiVersion: "1"
+	writeFile(t, filepath.Join(work, "catalog", "catalog.yaml"), `apiVersion: "1"
 name: test-catalog
 items:
   - type: jcasc
@@ -1078,18 +1077,19 @@ items:
 		Spec: v1alpha1.CatalogSourceSpec{
 			RepoURL:  repoURL,
 			Revision: "main",
-			Path:     ".",
+			Path:     "catalog",
 		},
 	}
 
 	rec := newComposedBundleReconciler(tc, t)
 	rec.Reconcile(context.Background(), src)
 
-	// The item with a symlink path should be skipped (warning logged, no item created).
-	for _, item := range tc.storedItems(t) {
-		if strings.Contains(item.Status.Content, "sensitive") {
-			t.Errorf("item %s has sensitive content: %q", item.Name, item.Status.Content)
-		}
+	if want := `item "bad": path "link/token" escapes the base directory`; src.Status.Phase != v1alpha1.CatalogSyncError ||
+		!strings.Contains(src.Status.Message, want) {
+		t.Errorf("source = %s: %q, want Error with %q", src.Status.Phase, src.Status.Message, want)
+	}
+	if items := tc.storedItems(t); len(items) != 0 {
+		t.Errorf("items = %v, want none", items)
 	}
 }
 
