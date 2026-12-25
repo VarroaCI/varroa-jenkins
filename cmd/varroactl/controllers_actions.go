@@ -585,19 +585,9 @@ func runPreflight(cmd *cobra.Command, args []string) error {
 	}
 	cluster := resolveCluster(cFlag, rc.defaultCluster)
 
-	var data []byte
-	if fileFlag == "-" {
-		data, err = io.ReadAll(os.Stdin)
-	} else {
-		data, err = os.ReadFile(fileFlag)
-	}
+	cr, err := readControllerFile(fileFlag)
 	if err != nil {
 		return err
-	}
-
-	var cr map[string]interface{}
-	if err := yaml.Unmarshal(data, &cr); err != nil {
-		return fmt.Errorf("failed to parse YAML: %w", err)
 	}
 	jsonBody, err := json.Marshal(cr)
 	if err != nil {
@@ -666,19 +656,9 @@ func runRender(cmd *cobra.Command, args []string) error {
 	}
 	cluster := resolveCluster(cFlag, rc.defaultCluster)
 
-	var data []byte
-	if fileFlag == "-" {
-		data, err = io.ReadAll(os.Stdin)
-	} else {
-		data, err = os.ReadFile(fileFlag)
-	}
+	cr, err := readControllerFile(fileFlag)
 	if err != nil {
 		return err
-	}
-
-	var cr map[string]interface{}
-	if err := yaml.Unmarshal(data, &cr); err != nil {
-		return fmt.Errorf("failed to parse YAML: %w", err)
 	}
 	jsonBody, err := json.Marshal(cr)
 	if err != nil {

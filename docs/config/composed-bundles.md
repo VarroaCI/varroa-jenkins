@@ -63,6 +63,8 @@ The new controller wizard composes a bundle when you select **Compose new**. Its
 
 The wizard saves the bundle as `<controller>-bundle` in the namespace of the controller. The annotation `varroa.dev/inline-bundle-controller-uid` on a bundle names the controller that Varroa made it for. The delete of a controller removes its bundle only when the bundle has the annotation of this controller and no other controller or Tenant uses it. An edit of the bundle does not change this rule.
 
+**Download YAML** on the last step gives a file with the same bundle and a controller that refers to it. Apply the file with `kubectl apply -f`. `varroactl create controller` refuses this file, because it reads one controller. A bundle that you apply from this file has no annotation, so it stays when you delete the controller.
+
 A bundle without this annotation stays. A bundle also stays when you delete a controller that you created as stopped and never started, or when you delete a controller in the first seconds after the create. To keep a bundle of the wizard, remove the annotation. To delete a bundle that stays, run `kubectl delete composedbundle <name> -n <namespace>`.
 
 ## Supply variables

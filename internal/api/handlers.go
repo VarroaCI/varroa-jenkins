@@ -3004,17 +3004,33 @@ type createControllerRequest struct {
 	Bundle *v1alpha1.ComposedBundleSpec `json:"bundle,omitempty"`
 }
 
+// decodeControllerRequest reads the body of a create, a preflight, or a render.
+// It answers 400 and returns false for a body of another kind. Such a body can
+// decode as a Controller with an empty spec, which then runs the starter
+// bundle. The kind is optional.
+func (s *Server) decodeControllerRequest(w http.ResponseWriter, r *http.Request) (*createControllerRequest, bool) {
+	var req createControllerRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		s.writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+		return nil, false
+	}
+	if req.Kind != "" && req.Kind != "Controller" {
+		s.writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("the body must be a Controller, not a %s", req.Kind))
+		return nil, false
+	}
+	if req.Name == "" {
+		s.writeJSONError(w, http.StatusBadRequest, "metadata.name is required")
+		return nil, false
+	}
+	return &req, true
+}
+
 // handlePreflightController handles POST /controllers/{ns}/preflight.
 func (s *Server) handlePreflightController(w http.ResponseWriter, r *http.Request, cluster, namespace string) {
 	ctx := r.Context()
 
-	var req createControllerRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		s.writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
-		return
-	}
-	if req.Name == "" {
-		s.writeJSONError(w, http.StatusBadRequest, "metadata.name is required")
+	req, ok := s.decodeControllerRequest(w, r)
+	if !ok {
 		return
 	}
 
@@ -3064,13 +3080,8 @@ func (s *Server) handlePreflightController(w http.ResponseWriter, r *http.Reques
 func (s *Server) handleRenderController(w http.ResponseWriter, r *http.Request, cluster, namespace string) {
 	ctx := r.Context()
 
-	var req createControllerRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		s.writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
-		return
-	}
-	if req.Name == "" {
-		s.writeJSONError(w, http.StatusBadRequest, "metadata.name is required")
+	req, ok := s.decodeControllerRequest(w, r)
+	if !ok {
 		return
 	}
 
@@ -3125,30 +3136,36 @@ func (s *Server) handleRenderController(w http.ResponseWriter, r *http.Request, 
 		}
 	}
 
-	// Marshal the controller to YAML.
-	crBytes, err := yaml.Marshal(req.Controller)
-	if err != nil {
-		s.writeJSONError(w, http.StatusInternalServerError, "failed to marshal controller")
-		return
+	// The file holds only what the create writes: the type, the name, the
+	// namespace, the labels, the annotations, and the spec.
+	cr := v1alpha1.Controller{
+		TypeMeta: metav1.TypeMeta{APIVersion: "varroa.dev/v1alpha1", Kind: "Controller"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        req.Name,
+			Namespace:   namespace,
+			Labels:      req.Labels,
+			Annotations: req.Annotations,
+		},
+		Spec: req.Spec,
 	}
 
-	out := string(crBytes)
-
-	// If inline bundle present, marshal it too.
+	// The bundle comes first, because kubectl applies the objects in the order
+	// of the file, and a Controller whose bundle is absent goes to Failed.
+	var out string
 	if req.Bundle != nil {
-		cb := v1alpha1.ComposedBundle{
-			ObjectMeta: metav1.ObjectMeta{Name: req.Name + "-bundle", Namespace: namespace},
-			Spec:       *req.Bundle,
-		}
-		cb.APIVersion = "varroa.dev/v1alpha1"
-		cb.Kind = "ComposedBundle"
-		cbBytes, err := yaml.Marshal(cb)
+		cbBytes, err := yaml.Marshal(controller.AttachInlineBundle(&cr, *req.Bundle))
 		if err != nil {
 			s.writeJSONError(w, http.StatusInternalServerError, "failed to marshal bundle")
 			return
 		}
-		out += "\n---\n" + string(cbBytes)
+		out = string(cbBytes) + "---\n"
 	}
+	crBytes, err := yaml.Marshal(cr)
+	if err != nil {
+		s.writeJSONError(w, http.StatusInternalServerError, "failed to marshal controller")
+		return
+	}
+	out += string(crBytes)
 
 	w.Header().Set("Content-Type", "application/yaml")
 	w.Write([]byte(out))
@@ -3157,16 +3174,11 @@ func (s *Server) handleRenderController(w http.ResponseWriter, r *http.Request, 
 func (s *Server) handleCreateController(w http.ResponseWriter, r *http.Request, cluster, namespace string) {
 	ctx := r.Context()
 
-	var req createControllerRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		s.writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+	req, ok := s.decodeControllerRequest(w, r)
+	if !ok {
 		return
 	}
 	cr := &req.Controller
-	if cr.Name == "" {
-		s.writeJSONError(w, http.StatusBadRequest, "metadata.name is required")
-		return
-	}
 
 	// Validate ingress rules — path mode only when creating on local cluster.
 	if serr := s.controllerSvc().ValidateIngress(cr.Spec.IngressSpec, true, cluster, cr.Name, v1alpha1.IsHeadless(cr)); serr != nil {

@@ -14,7 +14,6 @@ import (
 	jsonpatch "github.com/evanphx/json-patch/v5"
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/util/retry"
@@ -328,11 +327,11 @@ func (c *CommandCRUD) HandleCreate(data []byte) []byte {
 		if existing, err := crdstore.Get[v1alpha1.Controller](context.Background(), c.Store, cr.Name, req.Namespace); err == nil {
 			// Shallow copy is safe: only the ComposedBundleRef pointer is
 			// reassigned on the copy, never mutated through.
-			want := cr.Spec
+			want := cr
 			if bundle != nil {
-				want.ComposedBundleRef = &v1alpha1.ComposedBundleRef{Name: inlineBundleName(cr.Name)}
+				AttachInlineBundle(&want, *bundle)
 			}
-			if reflect.DeepEqual(existing.Spec, want) && c.inlineBundleMatches(bundle, cr.Name, req.Namespace) {
+			if reflect.DeepEqual(existing.Spec, want.Spec) && c.inlineBundleMatches(bundle, cr.Name, req.Namespace) {
 				out := existing.DeepCopy()
 				stripManagedFields(out)
 				raw, merr := json.Marshal(out)
@@ -398,8 +397,9 @@ func (c *CommandCRUD) HandleCreate(data []byte) []byte {
 	var madeBundle *v1alpha1.ComposedBundle
 
 	// Inline bundle: create the ComposedBundle first.
-	if req.Bundle != nil {
-		bundleName := inlineBundleName(cr.Name)
+	if bundle != nil {
+		cb := AttachInlineBundle(&cr, *bundle)
+		bundleName := cb.Name
 		existing, err := crdstore.Get[v1alpha1.ComposedBundle](context.Background(), c.Store, bundleName, req.Namespace)
 		if err == nil {
 			// Equal spec: reuse the existing bundle. This invocation did not
@@ -411,12 +411,6 @@ func (c *CommandCRUD) HandleCreate(data []byte) []byte {
 				})
 			}
 		} else if k8serrors.IsNotFound(err) {
-			cb := &v1alpha1.ComposedBundle{
-				ObjectMeta: metav1.ObjectMeta{Name: bundleName, Namespace: req.Namespace},
-				Spec:       *bundle,
-			}
-			cb.APIVersion = "varroa.dev/v1alpha1"
-			cb.Kind = "ComposedBundle"
 			if err := crdstore.Create[v1alpha1.ComposedBundle](context.Background(), c.Store, cb); err != nil {
 				if k8serrors.IsAlreadyExists(err) {
 					return c.crudReply(bus.ControllersCreateResponse{
@@ -432,7 +426,6 @@ func (c *CommandCRUD) HandleCreate(data []byte) []byte {
 			c.Logger.Error("get inline bundle failed", "bundle", bundleName, "error", err)
 			return c.crudReply(bus.ControllersCreateResponse{Error: "failed to check existing bundle", Code: bus.CodeInternal})
 		}
-		cr.Spec.ComposedBundleRef = &v1alpha1.ComposedBundleRef{Name: bundleName}
 	}
 
 	// Create the Controller and claim its spec as the user-facing field
