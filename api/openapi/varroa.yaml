@@ -276,6 +276,11 @@ components:
           type: string
         result:
           type: string
+        secretName:
+          description: The id or the reference of a secret of the secrets engine,
+            and never its value. Only a secret.read or a secret.refused event carries
+            it.
+          type: string
         severity:
           enum:
           - info

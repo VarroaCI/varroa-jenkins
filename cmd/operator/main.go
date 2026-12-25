@@ -857,7 +857,7 @@ func main() {
 	}
 	engineKeys, identityIssuer := identityKeys(clientsetClient.Clientset(), operatorNamespace)
 	if err := mgr.Add(secretsEngineRunnable(envBool("VARROA_SECRETS_ENGINE", false), clientsetClient, clientsetClient,
-		engineKeys, identityIssuer, operatorNamespace, envBool("VARROA_NETWORKPOLICY_ENABLED", false), logger)); err != nil {
+		engineKeys, coreIdentity(busConn, cluster), identityIssuer, operatorNamespace, envBool("VARROA_NETWORKPOLICY_ENABLED", false), logger)); err != nil {
 		logger.Error("failed to add secrets engine runnable", "error", err)
 		os.Exit(1)
 	}

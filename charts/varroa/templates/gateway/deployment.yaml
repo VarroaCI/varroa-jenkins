@@ -70,6 +70,9 @@ spec:
               value: {{ include "varroa.jetStreamReplicas" $ | quote }}
             - name: VARROA_GATEWAY_ENDPOINT
               value: {{ printf "%s.%s.svc.cluster.local:%d" (include "varroa.fullname" (dict "Release" .Release "name" "varroa-gateway")) .Release.Namespace (int .Values.gateway.service.grpcPort) | quote }}
+{{- if .Values.secretsEngine.enabled }}
+            {{- include "varroa.secretsEngine.env" . | nindent 12 }}
+{{- end }}
             - name: VARROA_TELEMETRY_DISABLED
               value: {{ .Values.telemetry.disabled | quote }}
             - name: OTEL_EXPORTER_OTLP_ENDPOINT

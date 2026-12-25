@@ -1,6 +1,10 @@
 package secrets
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/varroaci/varroa-jenkins/internal/secrets/identity"
+)
 
 // Reason says why a read failed, in neutral words.
 type Reason string
@@ -9,8 +13,8 @@ type Reason string
 const (
 	ReasonEngineLocked        Reason = "EngineLocked"
 	ReasonEngineUnreachable   Reason = "EngineUnreachable"
-	ReasonIdentityUnavailable Reason = "IdentityUnavailable"
-	ReasonIdentityRefused     Reason = "IdentityRefused"
+	ReasonIdentityUnavailable Reason = identity.ReasonUnavailable
+	ReasonIdentityRefused     Reason = identity.ReasonRefused
 	ReasonLoginRefused        Reason = "LoginRefused"
 	ReasonReadRefused         Reason = "ReadRefused"
 	ReasonNotFound            Reason = "NotFound"
@@ -128,7 +132,7 @@ func ReasonOf(err error) (reason Reason, ok bool) {
 
 // ErrNoAnswer marks a connection that failed before any answer. Only such a
 // request is safe to repeat.
-var ErrNoAnswer = errors.New("no answer")
+var ErrNoAnswer = identity.ErrNoAnswer
 
 // CheckError is a health check that failed.
 type CheckError struct {

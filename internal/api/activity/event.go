@@ -44,6 +44,10 @@ type Event struct {
 	// an OAuth access token. An event of another credential carries neither.
 	ClientID   string `json:"clientId,omitempty"`
 	ClientName string `json:"clientName,omitempty"`
+	// SecretName names a secret of the secrets engine: the id that a pipeline
+	// uses, or its reference. It never holds a value. Only an event of the type
+	// SecretReadType or SecretRefusedType carries it.
+	SecretName string `json:"secretName,omitempty"`
 }
 
 // PipelinesTenant returns v when v names a pipelines tenant, and "" for
@@ -96,6 +100,7 @@ func (e *Event) replaceNUL() {
 		&e.Type, &e.Source, &e.Actor, &e.Controller, &e.Namespace, &e.Cluster,
 		&e.Message, &e.Phase, &e.Reason, &e.Severity, &e.ItemPath, &e.Result,
 		&e.URL, &e.Instance, &e.Tenant, &e.ClientID, &e.ClientName,
+		&e.SecretName,
 	} {
 		*field = strings.ReplaceAll(*field, "\x00", "\uFFFD")
 	}
@@ -112,6 +117,14 @@ const LocalSignInType = "auth.local.login"
 func IsRoutineSignIn(e Event) bool {
 	return e.Type == LocalSignInType && e.Severity != "warning" && e.Severity != "error"
 }
+
+// The types of a read of the secrets engine and of its refusal. A producer sets
+// the severity warning for a refusal, because Normalize finds no severity word in
+// the type.
+const (
+	SecretReadType    = "secret.read"
+	SecretRefusedType = "secret.refused"
+)
 
 // Build event types. Each one repeats a run row, so a run feed leaves it out.
 // The Jenkins plugin writes BuildStartedType and BuildCompletedType. The

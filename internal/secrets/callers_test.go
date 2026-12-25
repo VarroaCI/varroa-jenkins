@@ -19,6 +19,10 @@ var revealCallers = []string{
 	// The token of the engine goes only to the engine, in a header.
 	"internal/secrets/openbao/openbao.go Read Reveal",
 	"internal/secrets/openbao/openbao.go Close Reveal",
+	// The token goes into the reply of one bus request, and nowhere else.
+	"internal/secrets/identity/relay.go EncodeReply Raw",
+	// The test for a reply with no token.
+	"internal/secrets/identity/relay.go Token Raw",
 	// The engine in memory is for tests.
 	"internal/secrets/secretstest/conformance.go sign Raw",
 	"internal/secrets/secretstest/conformance.go wantValue Reveal",

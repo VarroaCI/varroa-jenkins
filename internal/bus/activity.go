@@ -25,5 +25,6 @@ type ActivityPayload struct {
 	BuildNumber int64  `json:"buildNumber,omitempty"`
 	Result      string `json:"result,omitempty"`
 	URL         string `json:"url,omitempty"`
+	SecretName  string `json:"secretName,omitempty"` // name of a secret, never a value
 	Timestamp   string `json:"timestamp,omitempty"`
 }

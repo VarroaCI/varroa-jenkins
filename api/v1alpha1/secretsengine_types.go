@@ -29,6 +29,7 @@ const (
 	SecretsEngineReasonKeysPublished    = "KeysPublished"
 	SecretsEngineReasonKeySecretInvalid = "KeySecretInvalid"
 	SecretsEngineReasonIssuerInvalid    = "IssuerInvalid"
+	SecretsEngineReasonCoreUnavailable  = "CoreUnavailable"
 )
 
 // AnnotationRotateIdentityKey asks for one rotation of the identity key. Each

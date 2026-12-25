@@ -924,3 +924,54 @@ func TestCanManageCatalogSourcesInNamespace(t *testing.T) {
 		}
 	}
 }
+
+// TestSecretEventScope asserts who reads the events of the secrets engine. An
+// event with a tenant follows the item path. A refusal of a model key names no
+// tenant and no controller, so only a reader of the global feed gets it.
+func TestSecretEventScope(t *testing.T) {
+	user := func(name string) []v1alpha1.SubjectRef { return []v1alpha1.SubjectRef{{Kind: "User", Name: name}} }
+	a := NewAuthorizer(testResolver([]*v1alpha1.VarroaRole{
+		{ObjectMeta: metav1.ObjectMeta{Name: "pl"}, Spec: v1alpha1.VarroaRoleSpec{
+			APIRules: []v1alpha1.APIRule{{Resources: []string{"pipelines"}, Verbs: []string{"read"}}},
+		}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "viewer"}, Spec: v1alpha1.VarroaRoleSpec{
+			APIRules: []v1alpha1.APIRule{{Resources: []string{"controllers"}, Verbs: []string{"read"}}},
+		}},
+	}, []*v1alpha1.VarroaRoleBinding{
+		{ObjectMeta: metav1.ObjectMeta{Name: "one-job"}, Spec: v1alpha1.VarroaRoleBindingSpec{
+			Subjects: user("one-job"), RoleRef: "pl",
+			Scope: &v1alpha1.VarroaRoleBindingScope{Tenants: []v1alpha1.TenantScope{{Name: "payments", Jobs: []string{"app", "app/**"}}}},
+		}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "global"}, Spec: v1alpha1.VarroaRoleBindingSpec{Subjects: user("global"), RoleRef: "viewer"}},
+	}), false)
+
+	event := func(kind, tenant, itemPath, controller string) activity.Event {
+		e := activity.Event{
+			Timestamp: time.Unix(1893456000, 0), Type: kind, Severity: "warning", Tenant: tenant, ItemPath: itemPath,
+			Controller: controller, Cluster: "core", SecretName: "registry",
+		}
+		if controller != "" {
+			e.Namespace = "cells"
+		}
+		return e
+	}
+	for _, kind := range []string{activity.SecretReadType, activity.SecretRefusedType} {
+		for _, tc := range []struct {
+			name           string
+			event          activity.Event
+			oneJob, global bool
+		}{
+			{"the own job", event(kind, "payments", "payments/app/main", "cell-a"), true, true},
+			{"another job", event(kind, "payments", "payments/other/main", "cell-a"), false, true},
+			{"another tenant", event(kind, "billing", "billing/app/main", "cell-a"), false, true},
+			{"no tenant and no controller", event(kind, "", "", ""), false, true},
+		} {
+			if got := a.CanReadActivityEvent(&auth.Claims{Subject: "one-job"}, tc.event, "core"); got != tc.oneJob {
+				t.Errorf("%s of %s: the reader of one job reads it: %v, want %v", kind, tc.name, got, tc.oneJob)
+			}
+			if got := a.CanReadActivityEvent(&auth.Claims{Subject: "global"}, tc.event, "core"); got != tc.global {
+				t.Errorf("%s of %s: the global reader reads it: %v, want %v", kind, tc.name, got, tc.global)
+			}
+		}
+	}
+}

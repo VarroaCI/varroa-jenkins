@@ -16,6 +16,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 	"github.com/varroaci/varroa-jenkins/internal/secrets"
+	"github.com/varroaci/varroa-jenkins/internal/secrets/identity"
 	"github.com/varroaci/varroa-jenkins/internal/secrets/providers"
 )
 
@@ -294,4 +295,64 @@ func TestEngineFeatureOff(t *testing.T) {
 	if f.engine.checks != checks || f.network.writes != 0 {
 		t.Error("the operator calls the engine or writes a Secret with the feature off")
 	}
+}
+
+// coreAnswer is the answer of the core cluster in a test of a member.
+type coreAnswer struct {
+	reply identity.Reply
+	err   error
+}
+
+func (c *coreAnswer) PublicKeys(context.Context) (identity.Reply, error) { return c.reply, c.err }
+
+func newMemberFixture(t *testing.T, core *coreAnswer) *keyFixture {
+	t.Helper()
+	f := newKeyFixture(t)
+	f.Keys, f.Issuer, f.Core = nil, "", core
+	return f
+}
+
+func TestMemberWithNoCore(t *testing.T) {
+	core := &coreAnswer{err: identity.ErrUnavailable}
+	f := newMemberFixture(t, core)
+	obj := f.tick(t)
+	wantIdentityReady(t, obj, metav1.ConditionFalse, v1alpha1.SecretsEngineReasonCoreUnavailable, "secretsEngine.enabled")
+	wantReady(t, obj, metav1.ConditionTrue, v1alpha1.SecretsEngineReasonReachable, "")
+
+	// The keys of an earlier answer stay.
+	core.reply = identity.Reply{Issuer: testIdentityIssuer, Audience: "varroa", Keys: []identity.PublicKey{{KID: "k1", State: "current", PEM: "pem"}}}
+	core.err = nil
+	f.tick(t)
+	core.reply, core.err = identity.Reply{}, identity.ErrUnavailable
+	obj = f.tick(t)
+	wantIdentityReady(t, obj, metav1.ConditionFalse, v1alpha1.SecretsEngineReasonCoreUnavailable, "")
+	if got := kids(t, obj); len(got) != 1 || got[0] != "k1" || obj.Status.Identity.Issuer != testIdentityIssuer {
+		t.Errorf("identity %+v, want the last answer of the core", obj.Status.Identity)
+	}
+	if n := len(f.client.Actions()); n != 0 {
+		t.Errorf("%d calls for the key Secret on a member", n)
+	}
+}
+
+func TestMemberShowsCoreKeys(t *testing.T) {
+	since := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+	core := &coreAnswer{reply: identity.Reply{Issuer: testIdentityIssuer, Audience: "varroa", Keys: []identity.PublicKey{
+		{KID: "k1", State: "current", PEM: "pem-1", Since: since}, {KID: "k2", State: "next", PEM: "pem-2", Since: since},
+	}}}
+	f := newMemberFixture(t, core)
+	obj := f.tick(t)
+	wantIdentityReady(t, obj, metav1.ConditionTrue, v1alpha1.SecretsEngineReasonKeysPublished, "core cluster")
+	if got := kids(t, obj); len(got) != 2 || got[0] != "k1" || got[1] != "k2" {
+		t.Errorf("keys %v, want the keys of the core", got)
+	}
+	if id := obj.Status.Identity; id.Issuer != testIdentityIssuer || id.Keys[0].PublicKeyPEM != "pem-1" || !id.Keys[0].Since.Time.Equal(since) {
+		t.Errorf("identity %+v", id)
+	}
+	if c := meta.FindStatusCondition(obj.Status.Conditions, v1alpha1.SecretsEngineCondIdentityReady); strings.Contains(c.Message, "Warning") {
+		t.Errorf("a warning for the same audience: %q", c.Message)
+	}
+
+	core.reply.Audience = "builds"
+	wantIdentityReady(t, f.tick(t), metav1.ConditionTrue, v1alpha1.SecretsEngineReasonKeysPublished,
+		`Warning: the audience of this object is "varroa", but the core cluster signs for "builds"`)
 }

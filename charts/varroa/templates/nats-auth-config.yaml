@@ -86,6 +86,11 @@ stringData:
               // ask for a tenant's build records to seed a cell.
               "varroa.recordstore.tenant.sync"
 {{- end }}
+{{- if .Values.secretsEngine.enabled }}
+              // Secrets engine: ask the recorder for the identity of a forge
+              // verb or an agent task, and for the public keys.
+              "varroa.ledger.identity.*.operator"
+{{- end }}
             ]
             subscribe: [
               "mite.*.*.*.in"
@@ -170,6 +175,11 @@ stringData:
               // artifact/lock request to the recorder for the grant
               // decision and the routed reply.
               "varroa.ledger.crosstenant"
+{{- end }}
+{{- if .Values.secretsEngine.enabled }}
+              // Secrets engine: ask the recorder for the identity of a cell
+              // read.
+              "varroa.ledger.identity.*.cell"
 {{- end }}
             ]
             subscribe: [
@@ -331,6 +341,11 @@ stringData:
               "$JS.API.CONSUMER.DELETE.KV_varroa_oauth_pending_clients.>"
               "$JS.FC.KV_varroa_oauth_pending_clients.>"
 {{- end }}
+{{- if .Values.secretsEngine.enabled }}
+              // Secrets engine: ask the recorder for the identity of a model
+              // key read.
+              "varroa.ledger.identity.*.assistant"
+{{- end }}
             ]
             subscribe: [
               "activity.>"
@@ -412,6 +427,11 @@ stringData:
               // The replies to the token requests of the operator.
               "_INBOX_operator.>"
 {{- end }}
+{{- if .Values.secretsEngine.enabled }}
+              // Secrets engine: ask the recorder for the identity of a model
+              // key read.
+              "varroa.ledger.identity.*.assistant"
+{{- end }}
             ]
             subscribe: [
               // The kill switch, and the replies to the runner's requests.
@@ -445,6 +465,10 @@ stringData:
               // The fleet lock release reply: the BFF owns the request
               // inbox.
               "_INBOX_bff.>"
+{{- if .Values.secretsEngine.enabled }}
+              // The identity reply: the agent runner owns the request inbox.
+              "_INBOX_agentrunner.>"
+{{- end }}
               // Live run notifications: tell the BFF that a run changed,
               // so a reader refetches the record without a reload.
               "runs.>"
@@ -497,6 +521,13 @@ stringData:
 {{- if .Values.agentRunner.enabled }}
               // Tenant agent: queue a signed webhook delivery for a session.
               "varroa.recordstore.webhook.enqueue"
+{{- end }}
+{{- if .Values.secretsEngine.enabled }}
+              // Secrets engine: sign the identity of a read. A reply holds a
+              // token, so no stream may capture these subjects.
+              "varroa.ledger.identity.*.cell"
+              "varroa.ledger.identity.*.operator"
+              "varroa.ledger.identity.*.assistant"
 {{- end }}
               "_INBOX_recorder.>"
             ]

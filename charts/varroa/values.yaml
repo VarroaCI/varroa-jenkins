@@ -1327,6 +1327,10 @@ secretsEngine:
   name: main
   # -- The aud claim of each identity that Varroa shows to the engine.
   audience: varroa
+  # -- CPU request of the recorder, which signs each identity. It replaces the
+  # default request of recorder.resources (100m). Another own request stays. An
+  # empty value changes nothing.
+  recorderCpuRequest: 250m
   identity:
     # -- The iss claim of each identity. Empty gives <auth.dashboardUrl>/api/v1/identity.
     # Another value must end with /api/v1/identity. A hive member needs no issuer.

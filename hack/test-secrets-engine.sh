@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Runs the conformance suite of the secrets provider against real engines.
+# Runs the conformance suite of the secrets provider, and the rules of the docs
+# page with signed identities, against real engines.
 #
 # The script starts each engine in a container with its storage in memory. The
 # test makes the unlock key, the root token, the signing keys, and the secrets,
 # so the script needs no credential. It removes each container at its exit.
 #
 # Usage:
-#   hack/test-secrets-engine.sh              Runs the suite against each engine.
+#   hack/test-secrets-engine.sh              Runs both tests against each engine.
 #   hack/test-secrets-engine.sh --self-test  Proves that a run with no engine fails.
 #   hack/test-secrets-engine.sh --image NAME Prints the pinned image of one engine.
 #
@@ -58,10 +59,20 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# start runs one engine and prints nothing. It adds name=address to $list.
+# port_opens waits at most 10 seconds for a listener on the address $1.
+port_opens() {
+  for _ in $(seq 1 100); do
+    if (exec 3<>"/dev/tcp/${1%:*}/${1##*:}") 2>/dev/null; then return; fi
+    sleep 0.1
+  done
+  return 1
+}
+
+# start runs one engine for one test and prints nothing. It adds name=address to
+# $list. A test sets up its engine itself, so two tests cannot share one.
 list=""
 start() {
-  local name="$1" image="$2" container="$prefix-$1" address attempt
+  local name="$1" image="$2" container address attempt
   for attempt in 1 2 3; do
     if docker image inspect "$image" >/dev/null 2>&1 || docker pull --quiet "$image" >/dev/null; then break; fi
     if [ "$attempt" -eq 3 ]; then
@@ -70,12 +81,20 @@ start() {
     fi
     sleep 5
   done
-  started+=("$container")
-  # Each product reads its own variable and ignores the other one.
-  docker run --detach --name "$container" --publish 127.0.0.1::8200 \
-    --env SKIP_SETCAP=1 --env "BAO_LOCAL_CONFIG=$config" --env "VAULT_LOCAL_CONFIG=$config" \
-    "$image" server >/dev/null
-  address="$(docker port "$container" 8200/tcp | head -n 1)"
+  # Docker Desktop sometimes opens no listener for the port of a container that
+  # runs. Only a new container then helps.
+  for attempt in 1 2 3; do
+    container="$prefix-$name-$3-$attempt"
+    started+=("$container")
+    # Each product reads its own variable and ignores the other one.
+    docker run --detach --name "$container" --publish 127.0.0.1::8200 \
+      --env SKIP_SETCAP=1 --env "BAO_LOCAL_CONFIG=$config" --env "VAULT_LOCAL_CONFIG=$config" \
+      "$image" server >/dev/null
+    address="$(docker port "$container" 8200/tcp | head -n 1)"
+    if port_opens "$address"; then break; fi
+    echo "Docker opens no port for $container (attempt $attempt of 3)." >&2
+    if [ "$attempt" -eq 3 ]; then return 1; fi
+  done
   list="${list:+$list,}$name=http://$address"
 }
 
@@ -101,6 +120,30 @@ run_suite() {
   done
 }
 
+# run_rules runs the examples of the docs page against the engines of $1, and
+# fails when they did not run.
+run_rules() {
+  local engines_env="$1" log="$work/rules.log" name
+  shift
+  VARROA_TEST_ENGINES="$engines_env" go test -race -count=1 -v -run '^TestIdentityRules$' \
+    ./internal/recordstore/ 2>&1 | tee "$log"
+  for name in "$@"; do
+    if ! grep -Eq -- "--- PASS: TestIdentityRules/$name/a_build_of_main " "$log"; then
+      echo "The rules of the docs page did not run against the engine $name." >&2
+      return 1
+    fi
+  done
+}
+
+# start_all starts one new engine of each product for the test $1.
+start_all() {
+  local e
+  list=""
+  # Only the self-test sets VARROA_ENGINES_NONE.
+  if [ -n "${VARROA_ENGINES_NONE:-}" ]; then return; fi
+  for e in "${engines[@]}"; do start "${e%% *}" "${e#* }" "$1"; done
+}
+
 names=()
 for e in "${engines[@]}"; do names+=("${e%% *}"); done
 
@@ -108,20 +151,28 @@ case "${1:-}" in
   --self-test)
     [ "$#" -eq 1 ] || usage
     # A condition turns off "set -e" in the function, so a new shell runs it.
-    if VARROA_ENGINES_NONE=1 bash "$root/hack/test-secrets-engine.sh"; then
-      echo "self-test: a run with no engine passed" >&2
-      exit 1
-    fi
+    for part in suite rules; do
+      if VARROA_ENGINES_NONE=1 VARROA_ENGINES_PART="$part" bash "$root/hack/test-secrets-engine.sh"; then
+        echo "self-test: the $part passed with no engine" >&2
+        exit 1
+      fi
+    done
     echo "self-test: a run with no engine fails, as it must"
     ;;
   "")
     [ "$#" -eq 0 ] || usage
-    # Only the self-test sets VARROA_ENGINES_NONE.
-    if [ -z "${VARROA_ENGINES_NONE:-}" ]; then
-      for e in "${engines[@]}"; do start "${e%% *}" "${e#* }"; done
-    fi
-    run_suite "$list" "${names[@]}"
-    echo "test-secrets-engine: each case ran against ${names[*]}"
+    # Only the self-test sets VARROA_ENGINES_PART.
+    case "${VARROA_ENGINES_PART:-both}" in
+      both | suite)
+        start_all suite
+        run_suite "$list" "${names[@]}"
+        ;;&
+      both | rules)
+        start_all rules
+        run_rules "$list" "${names[@]}"
+        ;;
+    esac
+    echo "test-secrets-engine: each case and each rule ran against ${names[*]}"
     ;;
   --image)
     # hack/secrets-engine-live.sh reads its image here, so there is one pin.

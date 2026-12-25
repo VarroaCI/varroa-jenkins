@@ -371,6 +371,19 @@ row_chart() {
   fi
 }
 
+row_recorder() {
+  k get deployments,statefulsets --namespace="$release" -o json | jq -r --arg s "$key_secret" '.items[] |
+    select([.spec.template.spec.volumes[]?.secret.secretName] | index($s)) |
+    "\(.kind) \(.metadata.name) mounts the Secret \($s)"'
+}
+
+# The Secret also holds password hashes, so the row prints a count only.
+row_nats_grants() {
+  k get secrets --namespace="$release" --field-selector=metadata.name=varroa-nats-auth-config -o json | jq -r '
+    [.items[].data["auth.conf"] | @base64d | scan("varroa\\.ledger\\.identity")] | length |
+    select(. > 0) | "the NATS users have \(.) identity grants"'
+}
+
 row_network_policy() {
   k get networkpolicies --namespace="$release" -o json | jq -r '.items[] |
     select(.metadata.name == "varroa-secrets-engine-egress") | "NetworkPolicy \(.metadata.name) exists"'
@@ -399,7 +412,7 @@ leftovers() {
 cmd_proof() {
   [ "$#" -eq 0 ] || usage
   local row out failed=0
-  for row in row_chart row_network_policy row_operator leftovers; do
+  for row in row_chart row_recorder row_nats_grants row_network_policy row_operator leftovers; do
     out="$("$row")"
     if [ -n "$out" ]; then
       failed=1

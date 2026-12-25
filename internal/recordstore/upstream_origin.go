@@ -67,9 +67,9 @@ func storeUpstreamAddress(ctx context.Context, db DBTX, intentKey, namespace, ce
 
 // upstreamOriginMatches reports whether the recorder wrote an origin row
 // for intentKey that names the child run of cluster, tenant, and jobPath.
-func upstreamOriginMatches(ctx context.Context, tx pgx.Tx, intentKey, cluster, tenant, jobPath string) (bool, error) {
+func upstreamOriginMatches(ctx context.Context, db livenessQuerier, intentKey, cluster, tenant, jobPath string) (bool, error) {
 	var one int
-	err := tx.QueryRow(ctx, `
+	err := db.QueryRow(ctx, `
 		SELECT 1 FROM varroa.upstream_origins
 		WHERE intent_key = $1 AND cluster = $2 AND tenant = $3 AND job_path = $4
 	`, intentKey, cluster, tenant, jobPath).Scan(&one)

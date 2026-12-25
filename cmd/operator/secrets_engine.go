@@ -9,8 +9,10 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 
+	"github.com/varroaci/varroa-jenkins/internal/bus"
 	"github.com/varroaci/varroa-jenkins/internal/controller"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
+	"github.com/varroaci/varroa-jenkins/internal/secrets/identity"
 	"github.com/varroaci/varroa-jenkins/internal/secrets/providers"
 )
 
@@ -31,12 +33,17 @@ func identityKeys(client kubernetes.Interface, namespace string) (*controller.Id
 	return &controller.IdentityKeyReconciler{Client: client, Namespace: namespace, Now: time.Now}, issuer
 }
 
+// coreIdentity asks the recorder of the core cluster for the public keys.
+func coreIdentity(conn *bus.Conn, cluster string) controller.CoreIdentity {
+	return identity.Relay{Conn: conn, Cluster: cluster, Kind: bus.IdentityKindOperator}
+}
+
 // secretsEngineRunnable returns the runnable of the secrets engine for the
 // leader. With the feature on, it checks the engine each 30 seconds. With the
 // feature off, it only removes the network policy that an earlier install made.
 // The Secret of the identity keys stays, so the trust of the engine stays too.
-// keys is nil on a member cluster.
-func secretsEngineRunnable(enabled bool, store crdstore.Backend, network controller.EngineNetworkStore, keys *controller.IdentityKeyReconciler, issuer, namespace string, policyEnabled bool, logger *slog.Logger) manager.Runnable {
+// keys is nil on a member cluster, which asks core for the public keys.
+func secretsEngineRunnable(enabled bool, store crdstore.Backend, network controller.EngineNetworkStore, keys *controller.IdentityKeyReconciler, core controller.CoreIdentity, issuer, namespace string, policyEnabled bool, logger *slog.Logger) manager.Runnable {
 	if !enabled {
 		return &onceRunnable{
 			name:  "secrets-engine-off",
@@ -58,6 +65,9 @@ func secretsEngineRunnable(enabled bool, store crdstore.Backend, network control
 		Issuer:        issuer,
 		Now:           time.Now,
 		Logger:        logger.With("component", "secrets_engine"),
+	}
+	if keys == nil {
+		reconciler.Core = core
 	}
 	return &tickerRunnable{
 		name:      "secrets-engine",

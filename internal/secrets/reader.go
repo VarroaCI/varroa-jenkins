@@ -6,6 +6,8 @@ import (
 	"maps"
 	"slices"
 	"time"
+
+	"github.com/varroaci/varroa-jenkins/internal/secrets/identity"
 )
 
 // retryDelay is the wait before the one repeat of a failed connection.
@@ -119,7 +121,11 @@ func (r *reader) plan(refs []Ref) (Provider, []*target, error) {
 func (r *reader) token(ctx context.Context, by Subject, engine string) (Token, error) {
 	ctx, cancel := context.WithTimeout(ctx, r.limits.Identity)
 	defer cancel()
-	return retryOnce(ctx, func() (Token, error) { return r.tokens.Token(ctx, by, engine) })
+	token, err := retryOnce(ctx, func() (Token, error) { return r.tokens.Token(ctx, by, engine) })
+	if errors.Is(err, identity.ErrRefused) {
+		return Token{}, NewError(ReasonIdentityRefused)
+	}
+	return token, err
 }
 
 func (r *reader) readTargets(ctx context.Context, provider Provider, token Token, targets []*target) (map[targetKey]Secret, error) {

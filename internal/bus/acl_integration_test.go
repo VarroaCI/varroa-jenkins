@@ -155,6 +155,8 @@ func startACLTestServer(t *testing.T) *server.Server {
 						"mite.*.*.*.content",
 						// token request to the agent runner (with agentTasks.enabled)
 						"agenttasks.token",
+						// identity request to the recorder (with secretsEngine.enabled)
+						"varroa.ledger.identity.*.operator",
 						// KV_mite_snapshots JS API
 						"$JS.API.STREAM.*.KV_mite_snapshots",
 						"$JS.API.STREAM.MSG.*.KV_mite_snapshots",
@@ -196,6 +198,8 @@ func startACLTestServer(t *testing.T) *server.Server {
 						"events.brood.*",
 						"_INBOX_operator.>",
 						"_INBOX_bff.>",
+						// identity request to the recorder (with secretsEngine.enabled)
+						"varroa.ledger.identity.*.cell",
 						// varroa stream JS API
 						"$JS.API.STREAM.*.varroa",
 						"$JS.API.CONSUMER.CREATE.varroa.>",
@@ -265,6 +269,8 @@ func startACLTestServer(t *testing.T) *server.Server {
 						"varroa.recordstore.notes.post",
 						"varroa.recordstore.runs.dismiss",
 						"varroa.recordstore.notes.dismiss",
+						// identity request to the recorder (with secretsEngine.enabled)
+						"varroa.ledger.identity.*.assistant",
 					},
 					[]string{
 						"events.brood.>",
@@ -287,6 +293,9 @@ func startACLTestServer(t *testing.T) *server.Server {
 						"_INBOX_gateway.>",
 						// The fleet lock release reply to the BFF's inbox.
 						"_INBOX_bff.>",
+						// identity replies (with secretsEngine.enabled)
+						"_INBOX_operator.>",
+						"_INBOX_agentrunner.>",
 						"$JS.API.STREAM.CREATE.varroa_builds",
 						"$JS.API.STREAM.UPDATE.varroa_builds",
 						"$JS.API.STREAM.INFO.varroa_builds",
@@ -302,6 +311,10 @@ func startACLTestServer(t *testing.T) *server.Server {
 						"varroa.recordstore.notes.post",
 						"varroa.recordstore.runs.dismiss",
 						"varroa.recordstore.notes.dismiss",
+						// identity requests (with secretsEngine.enabled)
+						"varroa.ledger.identity.*.cell",
+						"varroa.ledger.identity.*.operator",
+						"varroa.ledger.identity.*.assistant",
 						"_INBOX_recorder.>",
 					},
 				),

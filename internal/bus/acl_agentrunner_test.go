@@ -11,9 +11,10 @@ import (
 )
 
 // startAgentRunnerACLServer starts an embedded nats-server with the agentrunner
-// and gateway grants that the chart renders with agentTasks.enabled, the agent
-// task grants of the bff and the operator, and an admin user that creates the activity stream. The
-// grants match charts/varroa/templates/nats-auth-config.yaml.
+// and gateway grants that the chart renders with agentTasks.enabled and
+// secretsEngine.enabled, the agent task grants of the bff and the operator, the
+// assistant identity grants of the recorder, and an admin user that creates the
+// activity stream. The grants match charts/varroa/templates/nats-auth-config.yaml.
 func startAgentRunnerACLServer(t *testing.T) *server.Server {
 	t.Helper()
 	perms := func(pub, sub []string) *server.Permissions {
@@ -67,6 +68,7 @@ func startAgentRunnerACLServer(t *testing.T) *server.Server {
 						"$JS.API.CONSUMER.MSG.NEXT.varroa_agent_tasks.>",
 						"$JS.ACK.varroa_agent_tasks.>",
 						"_INBOX_operator.>",
+						"varroa.ledger.identity.*.assistant",
 					},
 					[]string{"varroa.assistant.control", "_INBOX_agentrunner.>", "agenttasks.token"},
 				),
@@ -77,6 +79,14 @@ func startAgentRunnerACLServer(t *testing.T) *server.Server {
 				Permissions: perms(
 					[]string{"$JS.API.INFO", "_INBOX_agentrunner.>", "agenttasks.token"},
 					[]string{"operator.>", "_INBOX_operator.>"},
+				),
+			},
+			{
+				Username: "recorder",
+				Password: "rec_pass",
+				Permissions: perms(
+					[]string{"$JS.API.INFO", "_INBOX_agentrunner.>"},
+					[]string{"varroa.ledger.identity.*.assistant"},
 				),
 			},
 			{
