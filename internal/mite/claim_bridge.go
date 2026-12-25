@@ -55,6 +55,7 @@ type ledgerClaimRequest struct {
 	RequestedAt            time.Time `json:"requested_at"`
 	NumberConflict         int64     `json:"number_conflict,omitempty"`
 	StartMark              bool      `json:"start_mark,omitempty"`
+	ScriptReplaced         bool      `json:"script_replaced,omitempty"`
 }
 
 // ledgerClaimResponse is the reply body of a varroa.ledger.claim call.
@@ -256,6 +257,7 @@ func (h *BusHandler) handleClaimRequest(name, ns string, req *mitev1.ClaimReques
 		RequestedAt:            millisToTime(req.RequestedAtMillis),
 		NumberConflict:         req.NumberConflict,
 		StartMark:              req.StartMark,
+		ScriptReplaced:         req.ScriptReplaced,
 	}
 
 	data, err := json.Marshal(body)

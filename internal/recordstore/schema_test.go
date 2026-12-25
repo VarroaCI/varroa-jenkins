@@ -66,6 +66,7 @@ var expectedColumns = map[string][]columnSpec{
 		{"granted_at", "timestamp with time zone", true},
 		{"start_marked_at", "timestamp with time zone", true},
 		{"incarnation", "text", false},
+		{"script_replaced", "boolean", false},
 	},
 	"runs": {
 		{"run_id", "uuid", false},

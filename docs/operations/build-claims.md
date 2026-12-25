@@ -132,6 +132,26 @@ against a new target commit therefore gets a new key. The build record keeps the
 revision of the run. The completion event sends the same revision. The rule is in
 [Pull-request revision](commit-status.md#pull-request-revision). Two builds of one pull request against different target commits both run. The record store does not mark the newer build as a duplicate. Both builds report one status context. See [Two runs of one commit](commit-status.md#two-runs-of-one-commit).
 
+## The mark of a replaced script
+
+The ledger marks a run that does not read its script from its job definition. The column is
+`script_replaced` of `varroa.run_intents`.
+
+| Start | Mark |
+|---|---|
+| a replay, also with an unchanged script | yes |
+| a restart from a stage in Varroa | the mark of the source run; yes when the ledger lost the source |
+| a restart from a stage in the Jenkins page | yes |
+| each other start, a retry included | no |
+
+A repeat claim never changes the mark. Another run that takes over the key can only add it.
+Limits:
+
+- A replay or restart in the Jenkins page has no mark before the upgrade or with an earlier plugin.
+  During the upgrade, an earlier recorder replica marks no run.
+- Each Varroa restart from before the upgrade has the mark, and so has a new restart of it. A new
+  build has none.
+
 ## Build numbers in a burst
 
 The plugin applies one grant of a job at a time. The next grant waits until the last grant's run

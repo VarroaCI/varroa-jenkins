@@ -511,3 +511,33 @@ func TestOnClaimRequest_ClaimOmitsStartMark(t *testing.T) {
 		t.Fatal("ledger request start_mark = true for a plain claim")
 	}
 }
+
+// TestClaimCarriesScriptMark proves the bridge copies script_replaced onto
+// the ledger request, and that a claim with no replay sends no such key.
+func TestClaimCarriesScriptMark(t *testing.T) {
+	for _, replaced := range []bool{true, false} {
+		ledger := &fakeLedger{reply: &ledgerClaimResponse{Decision: "granted", RunID: "run-1", BuildNumber: 42}}
+		h := newClaimTestHandler(ledger)
+		sender := &fakeSender{}
+
+		h.OnClaimRequest("ctrl1", "ns1", 1, &mitev1.ClaimRequest{
+			RequestId: "req-replay", IntentKey: "api:k", RunId: "run-1", JobPath: "acme/build",
+			ScriptReplaced: replaced,
+		}, sender.send)
+		waitFor(t, func() bool { return sender.count() == 1 }, time.Second, "no claim response sent")
+
+		if got := ledger.lastRequest().ScriptReplaced; got != replaced {
+			t.Fatalf("ledger request script_replaced = %v, want %v", got, replaced)
+		}
+		body, err := json.Marshal(ledger.lastRequest())
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		if got := strings.Contains(string(body), `"script_replaced":true`); got != replaced {
+			t.Fatalf("claim body %s: carries script_replaced = %v, want %v", body, got, replaced)
+		}
+		if !replaced && strings.Contains(string(body), "script_replaced") {
+			t.Fatalf("claim body %s names script_replaced for a build with no replay", body)
+		}
+	}
+}

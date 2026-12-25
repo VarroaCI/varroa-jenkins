@@ -271,6 +271,7 @@ type ClaimRequest struct {
 	JenkinsNextBuildNumber int64  `json:"jenkins_next_build_number,omitempty"`
 	NumberConflict         int64  `json:"number_conflict,omitempty"`
 	StartMark              bool   `json:"start_mark,omitempty"`
+	ScriptReplaced         bool   `json:"script_replaced,omitempty"`
 }
 
 type ClaimResponse struct {

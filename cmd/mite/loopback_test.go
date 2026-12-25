@@ -1448,6 +1448,37 @@ func TestClaimPassesStartMark(t *testing.T) {
 	}
 }
 
+// TestClaimPassesScriptMark proves the claim route forwards a posted
+// script_replaced unchanged, and leaves it unset when the body names none.
+func TestClaimPassesScriptMark(t *testing.T) {
+	for body, want := range map[string]bool{
+		`{"origin":"CELL_LOCAL","intent_key":"api:k","run_id":"r","job_path":"j","script_replaced":true}`: true,
+		`{"origin":"CELL_LOCAL","intent_key":"api:k","run_id":"r","job_path":"j"}`:                        false,
+	} {
+		agent := mustNewAgent(t, Config{CellInstance: "pod-uid-789"})
+		agent.Logger = slog.Default()
+		agent.loopbackToken = "tok"
+		agent.claimTimeout = 50 * time.Millisecond
+
+		var captured *mitev1.ClaimRequest
+		setTestStream(agent, &concurrentSendStream{sendFn: func(m *mitev1.MiteMessage) error {
+			captured = m.GetClaimRequest()
+			return nil
+		}})
+
+		req := httptest.NewRequest(http.MethodPost, "/v1/claim", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer tok")
+		agent.handleClaim(httptest.NewRecorder(), req)
+
+		if captured == nil {
+			t.Fatal("claim_request was not sent")
+		}
+		if captured.ScriptReplaced != want {
+			t.Errorf("script_replaced = %v for body %s, want %v", captured.ScriptReplaced, body, want)
+		}
+	}
+}
+
 // --- 4.5: processCommands cases + teardown release ---
 
 func TestProcessCommandsResolvesClaimAndReleasesEventAck(t *testing.T) {
