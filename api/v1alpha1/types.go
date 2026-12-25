@@ -1170,6 +1170,9 @@ const (
 	// ReasonReconcileBlockedCellSecretsFailed is set when a pool cell's own
 	// pool Secret is absent, empty, incomplete, or unreadable.
 	ReasonReconcileBlockedCellSecretsFailed = "CellSecretsFailed"
+	// ReasonReconcileBlockedVersionProfileUnreadable is set when a read of the
+	// JenkinsVersionProfiles, or of the plugin set of a ready profile, fails.
+	ReasonReconcileBlockedVersionProfileUnreadable = "VersionProfileUnreadable"
 	// ReasonReconcileBlockedMiteConnectTimeout is set when the mite connection times out.
 	ReasonReconcileBlockedMiteConnectTimeout = "MiteConnectTimeout"
 	// ReasonReconcileBlockedWaveGateCheckFailed is set when the wave-gate check fails.
@@ -1336,9 +1339,9 @@ const (
 	ConditionWaitingForUpdateCenter ControllerConditionType = "WaitingForUpdateCenter"
 	// ConditionReconcileBlocked indicates the reconcile loop is blocked by an
 	// unresolved error (a transient API-server hiccup, a missing resource, etc.).
-	// It is set True with one of 19 sub-reasons by markReconcileBlocked at a
-	// specific blocking call site and cleared to False once a subsequent reconcile
-	// pass succeeds.
+	// It is set True with one of the ReasonReconcileBlocked* sub-reasons by
+	// markReconcileBlocked at a specific blocking call site and cleared to
+	// False once a subsequent reconcile pass succeeds.
 	ConditionReconcileBlocked ControllerConditionType = "ReconcileBlocked"
 	// ConditionPluginInventoryDrift indicates that the controller has unmanaged
 	// plugins installed and the inventory is fresh, complete, and non-degraded.

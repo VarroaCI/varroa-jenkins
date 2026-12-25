@@ -341,7 +341,7 @@ func funcSourceSHA256(t *testing.T, file, fn string) string {
 // computePluginRollGate. If either function's body changes, this test fails
 // and the hash below must be re-derived deliberately, not silently updated.
 func TestEvaluateVersionRollGateAndComputePluginRollGate_Unmodified(t *testing.T) {
-	const wantEvaluateVersionRollGate = "c534af674bb2d911342f6ce3819835ece0467768fd4892f1f67083577ce9dfc2"
+	const wantEvaluateVersionRollGate = "b1da91ff782b29b442b4a4cf3d5483407e5764fb2ccf414c7c3876149ec9a7cb"
 	const wantComputePluginRollGate = "6badd461f1c6e8569eb269562a8b469836c355db85f72f4f863f4c1c2c38410a"
 
 	if got := funcSourceSHA256(t, "corecompat.go", "evaluateVersionRollGate"); got != wantEvaluateVersionRollGate {

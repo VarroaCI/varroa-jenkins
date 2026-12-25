@@ -410,7 +410,7 @@ func TestArtifactStorageFragment_EmitAndSilentCases(t *testing.T) {
 		pinnedProfile(client, cr)
 		seedClientCRDs(client)
 
-		fragment, cond, _ := rec.artifactStorageFragment(context.Background(), cr)
+		fragment, cond, _ := rec.artifactStorageFragment(context.Background(), cr, coreSetOf(t, rec, cr))
 		if fragment == "" {
 			t.Fatal("expected a rendered fragment")
 		}
@@ -425,7 +425,7 @@ func TestArtifactStorageFragment_EmitAndSilentCases(t *testing.T) {
 		seedClientCRDs(client)
 		cr := testController("test", "ns", v1alpha1.ControllerPhaseProvisioning)
 
-		fragment, cond, _ := rec.artifactStorageFragment(context.Background(), cr)
+		fragment, cond, _ := rec.artifactStorageFragment(context.Background(), cr, coreSetOf(t, rec, cr))
 		if fragment != "" {
 			t.Errorf("expected no fragment for postgres blob mode, got %q", fragment)
 		}
@@ -441,7 +441,7 @@ func TestArtifactStorageFragment_EmitAndSilentCases(t *testing.T) {
 		cr := testController("test", "ns", v1alpha1.ControllerPhaseProvisioning)
 		cr.Spec.Version = "2.588"
 
-		fragment, cond, _ := rec.artifactStorageFragment(context.Background(), cr)
+		fragment, cond, _ := rec.artifactStorageFragment(context.Background(), cr, coreSetOf(t, rec, cr))
 		if fragment != "" {
 			t.Errorf("expected no fragment when the plugin isn't pinned, got %q", fragment)
 		}
@@ -460,7 +460,7 @@ func TestArtifactStorageFragment_EmitAndSilentCases(t *testing.T) {
 		unpinnedProfile(client, cr)
 		seedClientCRDs(client)
 
-		fragment, cond, _ := rec.artifactStorageFragment(context.Background(), cr)
+		fragment, cond, _ := rec.artifactStorageFragment(context.Background(), cr, coreSetOf(t, rec, cr))
 		if fragment != "" {
 			t.Errorf("expected no fragment when the resolved profile doesn't pin the plugin, got %q", fragment)
 		}
@@ -474,7 +474,7 @@ func TestArtifactStorageFragment_EmitAndSilentCases(t *testing.T) {
 		seedClientCRDs(client)
 		cr := testController("test", "ns", v1alpha1.ControllerPhaseProvisioning)
 
-		fragment, cond, _ := rec.artifactStorageFragment(context.Background(), cr)
+		fragment, cond, _ := rec.artifactStorageFragment(context.Background(), cr, coreSetOf(t, rec, cr))
 		if fragment != "" {
 			t.Errorf("expected no fragment when the per-cell secret is absent, got %q", fragment)
 		}
@@ -499,7 +499,7 @@ func TestApplyArtifactStorage_MergeOrder(t *testing.T) {
 		seedClientCRDs(client)
 		cr := testController("test", "ns", v1alpha1.ControllerPhaseProvisioning)
 
-		got, cond, err := rec.applyArtifactStorage(context.Background(), cr, base)
+		got, cond, err := rec.applyArtifactStorage(context.Background(), cr, coreSetOf(t, rec, cr), base)
 		if err != nil {
 			t.Fatalf("applyArtifactStorage: %v", err)
 		}
@@ -518,7 +518,7 @@ func TestApplyArtifactStorage_MergeOrder(t *testing.T) {
 		pinnedProfile(client, cr)
 		seedClientCRDs(client)
 
-		got, cond, err := rec.applyArtifactStorage(context.Background(), cr, base)
+		got, cond, err := rec.applyArtifactStorage(context.Background(), cr, coreSetOf(t, rec, cr), base)
 		if err != nil {
 			t.Fatalf("applyArtifactStorage: %v", err)
 		}
@@ -1061,7 +1061,7 @@ func TestArtifactSecretCandidates_Fragment(t *testing.T) {
 		pinnedProfile(client, cr)
 		seedClientCRDs(client)
 
-		fragment, cond, _ := rec.artifactStorageFragment(context.Background(), cr)
+		fragment, cond, _ := rec.artifactStorageFragment(context.Background(), cr, coreSetOf(t, rec, cr))
 		if fragment == "" {
 			t.Fatal("expected a rendered fragment")
 		}
@@ -1082,7 +1082,7 @@ func TestArtifactSecretCandidates_Fragment(t *testing.T) {
 		pinnedProfile(client, cr)
 		seedClientCRDs(client)
 
-		fragment, cond, _ := rec.artifactStorageFragment(context.Background(), cr)
+		fragment, cond, _ := rec.artifactStorageFragment(context.Background(), cr, coreSetOf(t, rec, cr))
 		if fragment == "" {
 			t.Fatal("expected a rendered fragment")
 		}
@@ -1105,7 +1105,7 @@ func TestArtifactSecretCandidates_Fragment(t *testing.T) {
 		pinnedProfile(client, cr)
 		seedClientCRDs(client)
 
-		fragment, cond, _ := rec.artifactStorageFragment(context.Background(), cr)
+		fragment, cond, _ := rec.artifactStorageFragment(context.Background(), cr, coreSetOf(t, rec, cr))
 		if fragment == "" || cond.Reason != "External" {
 			t.Fatalf("expected the pool secret to still resolve, cond=%+v", cond)
 		}
@@ -1116,7 +1116,7 @@ func TestArtifactSecretCandidates_Fragment(t *testing.T) {
 		cr := artifactCellController("cell-big-2", "big")
 		seedClientCRDs(client)
 
-		fragment, cond, _ := rec.artifactStorageFragment(context.Background(), cr)
+		fragment, cond, _ := rec.artifactStorageFragment(context.Background(), cr, coreSetOf(t, rec, cr))
 		if fragment != "" {
 			t.Errorf("expected no fragment, got %q", fragment)
 		}
@@ -1131,7 +1131,7 @@ func TestArtifactSecretCandidates_Fragment(t *testing.T) {
 		cr := artifactCellController("cell-lonely", "")
 		seedClientCRDs(client)
 
-		_, cond, _ := rec.artifactStorageFragment(context.Background(), cr)
+		_, cond, _ := rec.artifactStorageFragment(context.Background(), cr, coreSetOf(t, rec, cr))
 		want := `artifact secret not found: tried "abase-cell-lonely"`
 		if cond.Message != want {
 			t.Errorf("message = %q, want %q", cond.Message, want)
@@ -1143,7 +1143,7 @@ func TestArtifactSecretCandidates_Fragment(t *testing.T) {
 		cr := testController("test", "ns", v1alpha1.ControllerPhaseProvisioning)
 		seedClientCRDs(client)
 
-		_, cond, _ := rec.artifactStorageFragment(context.Background(), cr)
+		_, cond, _ := rec.artifactStorageFragment(context.Background(), cr, coreSetOf(t, rec, cr))
 		want := `artifact secret not found: tried "abase-test"`
 		if cond.Message != want {
 			t.Errorf("message = %q, want %q", cond.Message, want)
@@ -1158,7 +1158,7 @@ func TestArtifactSecretCandidates_Fragment(t *testing.T) {
 		cr := testController("test", "ns", v1alpha1.ControllerPhaseProvisioning)
 		seedClientCRDs(client)
 
-		fragment, cond, _ := rec.artifactStorageFragment(context.Background(), cr)
+		fragment, cond, _ := rec.artifactStorageFragment(context.Background(), cr, coreSetOf(t, rec, cr))
 		if fragment != "" {
 			t.Errorf("expected no fragment from the bare base, got %q", fragment)
 		}
@@ -1183,7 +1183,7 @@ func TestArtifactStorageFragment_ReadFaultStopsBeforePool(t *testing.T) {
 	cr := artifactCellController("cell-big-0", "big")
 	seedClientCRDs(client)
 
-	fragment, cond, err := rec.artifactStorageFragment(context.Background(), cr)
+	fragment, cond, err := rec.artifactStorageFragment(context.Background(), cr, coreSetOf(t, rec, cr))
 	if fragment != "" {
 		t.Errorf("expected no fragment on a read fault, got %q", fragment)
 	}
@@ -1220,7 +1220,7 @@ func TestArtifactStorageFragment_NotFoundFallsThroughToPool(t *testing.T) {
 	pinnedProfile(client, cr)
 	seedClientCRDs(client)
 
-	fragment, cond, _ := rec.artifactStorageFragment(context.Background(), cr)
+	fragment, cond, _ := rec.artifactStorageFragment(context.Background(), cr, coreSetOf(t, rec, cr))
 	if fragment == "" {
 		t.Fatal("expected a rendered fragment: NotFound must fall through to the pool candidate")
 	}
@@ -1327,6 +1327,11 @@ func TestVersionPinsPlugin(t *testing.T) {
 
 	if got := rec.VersionPinsPlugin(context.Background(), "2.588", "artifact-manager-s3"); got {
 		t.Error("expected false: the version 2.588 profile does not pin the plugin")
+	}
+
+	setFaults(t, rec, client, everyCall, 0)
+	if got := rec.VersionPinsPlugin(context.Background(), "2.588", "artifact-manager-s3"); got {
+		t.Error("expected false: a failed profile list proves no pin")
 	}
 }
 

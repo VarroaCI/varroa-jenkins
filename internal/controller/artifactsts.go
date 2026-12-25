@@ -19,6 +19,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/controller/pluginlock"
 	"github.com/varroaci/varroa-jenkins/internal/overlay"
 )
 
@@ -510,7 +511,7 @@ func (r *Reconciler) reconcileArtifactSTSRoll(ctx context.Context, cr *v1alpha1.
 // running Jenkins keeps its artifact manager, but turns the condition to
 // False/IssueFailed. That condition makes CellReady false, which stops new
 // placements and never rolls the pod.
-func (r *Reconciler) artifactSTSFragment(ctx context.Context, cr *v1alpha1.Controller, params blobstoreParams) (string, v1alpha1.ControllerCondition, error) {
+func (r *Reconciler) artifactSTSFragment(ctx context.Context, cr *v1alpha1.Controller, coreSet []pluginlock.PluginEntry, params blobstoreParams) (string, v1alpha1.ControllerCondition, error) {
 	if !v1alpha1.IsCell(cr) {
 		return "", artifactStorageCondition(metav1.ConditionFalse, "LocalOnly",
 			"the operator issues STS artifact credentials to cells only"), nil
@@ -524,7 +525,6 @@ func (r *Reconciler) artifactSTSFragment(ctx context.Context, cr *v1alpha1.Contr
 			fmt.Sprintf("artifact issuer secret %q read failed: %v", r.artifactSTS.IssuerSecret, err))
 		return "", cond, fmt.Errorf("%w: secret %q: %v", errArtifactSecretRead, r.artifactSTS.IssuerSecret, err)
 	}
-	coreSet := r.coreSetForCr(ctx, cr, r.Logger)
 	if !pluginPinned(coreSet, "artifact-manager-s3") {
 		return "", artifactStorageCondition(metav1.ConditionFalse, "PluginMissing",
 			"resolved plugin set does not pin artifact-manager-s3"), nil

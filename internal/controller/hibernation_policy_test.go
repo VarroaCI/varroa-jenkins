@@ -11,7 +11,6 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
@@ -317,7 +316,7 @@ func bakePlugins(t *testing.T, rec *Reconciler, cr *v1alpha1.Controller) {
 	if err != nil {
 		t.Fatalf("resolve the bundle: %v", err)
 	}
-	lines := managedPluginLines(cr, resolved, rec.coreSetForCr(ctx, cr, slog.Default()))
+	lines := managedPluginLines(cr, resolved, coreSetOf(t, rec, cr))
 	if err := rec.client.UpdateConfigMapData(ctx, controllerPrefix(cr)+"-plugins", cr.Namespace,
 		map[string]string{"plugins.txt": strings.Join(lines, "\n")}); err != nil {
 		t.Fatalf("store the plugin set: %v", err)
@@ -409,16 +408,6 @@ func TestReconcile_AutoHibernateEndWriteLands(t *testing.T) {
 	}
 }
 
-// noProfileListStore fails each list of the version profiles.
-type noProfileListStore struct{ crdstore.Backend }
-
-func (s noProfileListStore) ListObjects(ctx context.Context, gvr schema.GroupVersionResource, namespace, selector string) ([]unstructured.Unstructured, error) {
-	if gvr.Resource == "jenkinsversionprofiles" {
-		return nil, errors.New("etcdserver: request timed out")
-	}
-	return s.Backend.ListObjects(ctx, gvr, namespace, selector)
-}
-
 // TestReconcile_HeldJenkinsUpgradeKeepsAnIdleControllerAwake pins that a
 // controller does not go to sleep while the wake would start another Jenkins
 // image than the one of its StatefulSet. The upgrade policy does not depend
@@ -429,7 +418,7 @@ func TestReconcile_HeldJenkinsUpgradeKeepsAnIdleControllerAwake(t *testing.T) {
 	for _, mode := range []v1alpha1.ReconciliationMode{
 		v1alpha1.ReconciliationModeAutomatic, v1alpha1.ReconciliationModeIdle, v1alpha1.ReconciliationModeManual,
 	} {
-		for _, fault := range []string{"no fault", "image read fails", "profile lookup fails"} {
+		for _, fault := range []string{"no fault", "image read fails", "profile lookup of the sleep check fails"} {
 			t.Run(string(mode)+" "+fault, func(t *testing.T) {
 				client := newTestClientWithBundle()
 				client.statusToStore = true
@@ -451,8 +440,10 @@ func TestReconcile_HeldJenkinsUpgradeKeepsAnIdleControllerAwake(t *testing.T) {
 				switch fault {
 				case "image read fails":
 					client.stsImagesErr = errors.New("the server is currently unable to handle the request")
-				case "profile lookup fails":
-					rec.store = noProfileListStore{client.store}
+				case "profile lookup of the sleep check fails":
+					// The version roll reads the profiles three times and the
+					// Connected handler reads them twice before the check.
+					setFaults(t, rec, client, 6, 0)
 				}
 
 				if _, err := rec.Reconcile(context.Background(), mineRequest); err != nil {
