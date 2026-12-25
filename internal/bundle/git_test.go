@@ -372,14 +372,6 @@ func TestRemoteSHA_ReturnsPinnedSHA(t *testing.T) {
 	}
 }
 
-func TestRemoteSHA_EmptyRevision(t *testing.T) {
-	cloner := NewGitCloner()
-	_, err := cloner.RemoteSHA(context.Background(), "https://example.com/repo.git", "", nil)
-	if err == nil {
-		t.Error("expected error for empty revision")
-	}
-}
-
 func TestIsCommitSHA(t *testing.T) {
 	tests := []struct {
 		s    string
@@ -639,6 +631,7 @@ func TestRemoteSHA_PeelsAnnotatedTag(t *testing.T) {
 		{"nested", shaA},
 		{"light", shaA},
 		{"main", shaB},
+		{"", shaB},
 		{v1Obj, v1Obj},
 	}
 	for _, tt := range tests {

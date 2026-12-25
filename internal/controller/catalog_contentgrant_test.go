@@ -14,6 +14,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/bundle"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 )
 
@@ -200,12 +201,18 @@ func TestContentGrantFallsBackToPersistedContentRef(t *testing.T) {
 
 // skipPathItemHash is the content hash the skip-path fixtures pin. The
 // reconciler keys observedRevisions by input index, and it skips the compose
-// cycle only when the recorded revision equals the item's current hash.
+// cycle only when the recorded revisions equal those of the item.
 const skipPathItemHash = "sha256:seeded"
+
+// itemRevisions returns the observedRevisions of a bundle whose only input is
+// item.
+func itemRevisions(item *v1alpha1.CatalogItem) map[string]string {
+	return map[string]string{"0": item.Status.ContentHash, "0" + itemFieldsKeySuffix: bundle.ItemFieldsRevision(item)}
+}
 
 // skippedBundle builds a bundle that takes the recompose skip path: its
 // generation matches observedGeneration, it has a live contentRef, its content
-// ConfigMap exists, and its recorded revision matches the seeded item.
+// ConfigMap exists, and its recorded revisions match the seeded item.
 //
 // The revision key is the input index, not the item name. A mismatched key
 // leaves the recorded value empty, which happens to equal an unset hash and so
@@ -225,7 +232,7 @@ func skippedBundle(tc *catalogTestClient) *v1alpha1.ComposedBundle {
 			Phase:              v1alpha1.ComposedBundleReady,
 			ContentRef:         "cb1-content",
 			ObservedGeneration: 1,
-			ObservedRevisions:  map[string]string{"0": skipPathItemHash},
+			ObservedRevisions:  itemRevisions(item),
 		},
 	}
 }

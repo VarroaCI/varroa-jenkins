@@ -271,11 +271,9 @@ func (c *Composer) Compose(ctx context.Context, ns string, spec *v1alpha1.Compos
 			}
 
 			// Collect item default variables (lowest precedence — only fill unset).
-			for _, v := range item.Spec.Variables {
-				if v.Default != "" {
-					if _, exists := rawVars[v.Name]; !exists {
-						rawVars[v.Name] = v.Default
-					}
+			for name, value := range itemDefaults(item) {
+				if _, exists := rawVars[name]; !exists {
+					rawVars[name] = value
 				}
 			}
 

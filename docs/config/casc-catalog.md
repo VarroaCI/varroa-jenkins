@@ -64,6 +64,9 @@ items:
 Variable types are `string`, `number`, `boolean`, and `credentials`.
 `allowedValues` is valid for string and number variables.
 
+A new `default` or `type` reaches each bundle that uses the item, also when the item file stays the same. The
+bundle composes within 15 seconds after the source sync. A new description or version composes nothing.
+
 ## Publish from Git
 
 ```yaml
@@ -219,7 +222,8 @@ spec:
 
 An unqualified item resolves in the bundle namespace, then the operator
 namespace. Set `itemRef.namespace` for an exact namespace. Pin reviewed content
-with `pinnedContentHash: <status.contentHash>`.
+with `pinnedContentHash: <status.contentHash>`. A pin covers the item file, not the fields in `catalog.yaml`.
+To fix a variable value, set it on the bundle.
 
 The Catalog Items page disables **+ Add to bundle** for an invalid item and shows the item's `status.message` as the hint.
 
