@@ -29,7 +29,7 @@ In `manual` and `idle` mode, the plugin roll of a canary waits for your approval
 
 A controller that waits for an earlier wave, or whose bundle is paused, applies nothing of the new bundle version. It keeps its JCasC, RBAC, items, and plugins. This is also true when the controller wakes, starts, or gets a new pod for another cause. When the wave starts or the pause ends, the whole version applies in the way of the [reconciliation mode](reconciliation.md).
 
-The controller shows one reason: `RolloutBlocked` for a wave or `RolloutPaused` for a pause. If the version also changes a plugin, `PluginInstallRequired` names the plugins. In `manual` and `idle` mode, you can approve the plugin roll before or during the hold. The roll starts after the hold.
+The controller shows one reason: `RolloutBlocked` for a wave or `RolloutPaused` for a pause. If the version also changes a plugin, `PluginInstallRequired` names the plugins. In `manual` and `idle` mode, you can approve the plugin roll before the hold, or during it with `varroactl`. The roll starts after the hold.
 
 A controller that already runs the whole version is not held for that version. If the content applied and only the plugin roll waits, a pause still holds the roll.
 

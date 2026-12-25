@@ -314,6 +314,19 @@ export function approveRestart(
   );
 }
 
+// Approve plugin roll. The operator approves the roll that is pending when it
+// reads the controller, and it refuses with 409 when none is pending.
+export function approvePluginRoll(
+  cluster: string,
+  ns: string,
+  name: string,
+): Promise<{ status: string; action: string }> {
+  return bffFetch<{ status: string; action: string }>(
+    `${ctrlBase(cluster, ns, name)}/approve`,
+    { method: "POST", body: JSON.stringify({ action: "plugin-roll" }) }
+  );
+}
+
 /**
  * pendingChangeChanged answers the sections of the new pending change when
  * an approval failed because the pending change changed, and null for any

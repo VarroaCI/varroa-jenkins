@@ -111,6 +111,14 @@ export interface PendingRestart {
   changes?: string[];
 }
 
+/** A plugin change that waits for an approval. Present only while one is due. */
+export interface PendingPluginRoll {
+  targetChecksum: string;
+  since: string;
+  /** "+id:version" and "-id:version" lines, or one sentence for a cell. */
+  changes?: string[];
+}
+
 export interface PendingDeletion {
   path: string;
   reason: string;

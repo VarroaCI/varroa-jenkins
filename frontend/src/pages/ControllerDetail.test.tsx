@@ -1235,6 +1235,20 @@ describe("ControllerDetail — Permission matrix", () => {
     invalidate.mockRestore();
   });
 
+  it("shows the banner of a held plugin roll above the banner of a held content change", () => {
+    setControllerData({
+      pendingPluginRoll: { targetChecksum: "aaa", since: new Date().toISOString(), changes: ["+git:5.8"] },
+      pendingRestart: { detectedAt: new Date().toISOString(), desiredStateHash: "abc", changes: ["config"] },
+    } as any);
+    renderWithProviders(<ControllerDetail />);
+
+    const roll = screen.getByText("Plugin changes detected");
+    const content = screen.getByText("Configuration changes detected");
+    expect(roll.compareDocumentPosition(content) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Approve plugin roll" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Safe restart/ })).toBeInTheDocument();
+  });
+
   it("offers no reload in the header menu when no change is pending", async () => {
     const user = userEvent.setup();
     setControllerData({});

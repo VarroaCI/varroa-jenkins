@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { bffFetch } from "./useApi";
-import type { PendingRestart, ReconciliationPolicy, ControllerObservability, PendingDeletion, LiveDrift, ReconcileBlocked, RolloutStatus, ApplyResult, PodOverrides, ResourceOverlay, ProbesSpec, ControllerSpec, ControllerAttention } from "../types";
+import type { PendingRestart, PendingPluginRoll, ReconciliationPolicy, ControllerObservability, PendingDeletion, LiveDrift, ReconcileBlocked, RolloutStatus, ApplyResult, PodOverrides, ResourceOverlay, ProbesSpec, ControllerSpec, ControllerAttention } from "../types";
 
 const enc = (s: string) => encodeURIComponent(s);
 
@@ -170,6 +170,7 @@ export interface ControllerDetail {
   rbacHash?: string;
   reconciliationPolicy?: ReconciliationPolicy;
   pendingRestart?: PendingRestart;
+  pendingPluginRoll?: PendingPluginRoll;
   pendingItemDeletions?: PendingDeletion[];
   firstConnectedAt?: string;
   lastReconciledAt?: string;

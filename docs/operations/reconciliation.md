@@ -23,6 +23,8 @@ In `manual` mode, the controller page shows a banner while a change waits for ap
 
 Without a pending change there is nothing to approve, so the page shows neither button. Start a stopped or hibernated controller before you approve its change. **Reconcile** checks the controller at once, in each mode.
 
+A [plugin roll](../config/plugin-pinning.md#apply-a-plugin-roll) that waits has its own banner.
+
 From the command line:
 
 ```bash
@@ -58,4 +60,4 @@ These starts use the current JCasC, RBAC, and plugins without an approval:
 
 The items are not part of these starts. In `manual` mode, a waiting change stays pending until you approve it.
 
-The plugins and the JCasC have separate approvals. When you approve only the plugin roll, Jenkins starts with the new plugins and the approved JCasC. If a plugin that you remove still has approved JCasC, approve the JCasC change first.
+The plugins and the JCasC have separate approvals. When you approve only the plugin roll, Jenkins starts with the new plugins and the approved JCasC. If a plugin that you remove still has approved JCasC, approve the JCasC change first. On a cell, approve the JCasC change first, because the new pod has no tenant jobs while that change waits. If Jenkins refuses the change for a missing plugin, approve the plugin roll next. Then approve the change again if it still waits.
