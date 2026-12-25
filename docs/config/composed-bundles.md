@@ -73,6 +73,10 @@ has a colon or a line break, because such a name can hold a part of a value.
 For a line of a variable file, it gives the line number and no text of the line. Put a text of more than one line,
 such as a certificate, directly in the JCasC or item content.
 
+A value cannot name another variable, itself, or a variable of the table below. With `a: ${b}`, the bundle is
+`Invalid` when it also has the variable `b`. Write the full text in the value, or put both names in the content.
+In JCasC content, Jenkins reads the value `^${b}` as the literal text `${b}`.
+
 Varroa also supplies:
 
 | Variable | Value |
@@ -194,7 +198,7 @@ is still being authored, before it's ever attached to a controller. See
 | Symptom | Check |
 |---|---|
 | Merge conflict | Input order or deliberate `override` strategy |
-| `errors` names a variable | Give the variable a one-line value. See [Supply variables](#supply-variables) |
+| `errors` names a variable | Give the variable a one-line value that names no variable. See [Supply variables](#supply-variables) |
 | Missing item | `status.missingItems` and namespace resolution |
 | Ready bundle is not applied | Variables, rollout pause, waves, and reconciliation mode |
 | Authorization content disappears | Configure [Jenkins RBAC](../security/jenkins-rbac.md) |
