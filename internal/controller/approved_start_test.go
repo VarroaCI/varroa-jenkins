@@ -46,12 +46,19 @@ type podTransport struct {
 	*captureTransport
 	epoch   int64
 	applied *mitev1.DesiredStateCommand
-	sends   int
+	// sends counts the pushes that carry content. held records each
+	// content-held notice.
+	sends int
+	held  []*mitev1.OperatorMessage
 }
 
 func (p *podTransport) ConnEpoch(string, string) (int64, bool) { return p.epoch, true }
 
 func (p *podTransport) Send(ctx context.Context, ns, name string, msg *mitev1.OperatorMessage) error {
+	if msg.GetContentHeld() != nil {
+		p.held = append(p.held, msg)
+		return p.sendErr
+	}
 	p.sends++
 	return p.captureTransport.Send(ctx, ns, name, msg)
 }
@@ -330,6 +337,9 @@ func TestReconcile_ManualPodStartKeepsTheApprovedContent(t *testing.T) {
 			}
 			if s.tr.sends != sends {
 				t.Errorf("sends = %d, want %d: the change has no approval", s.tr.sends, sends)
+			}
+			if name != "reprovision while connected" {
+				s.checkHeldNotices()
 			}
 
 			s.approve("plugin-roll")

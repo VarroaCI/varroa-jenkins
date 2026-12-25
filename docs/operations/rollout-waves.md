@@ -32,6 +32,8 @@ A controller that already runs the content of a version is not held for that ver
 
 A plugin change from another source, such as a version profile, also waits while a version is held.
 
+Webhooks and runs that Varroa sends still start builds on the items that the controller keeps, also after a wake or a new pod. A new pod of a [cell](cells.md) has no tenant jobs until the hold ends.
+
 Some starts still use the new JCasC, RBAC, and plugins. These are a start on another Jenkins image and a new pod of a [cell](cells.md). To apply the version before the hold ends, reprovision the controller. In `manual` mode, a change that waits for your approval still waits. The annotation `varroa.dev/rollout-override: "true"` passes a wave but not a pause.
 
 ## Operate a rollout

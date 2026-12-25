@@ -383,6 +383,11 @@ func (m *CommandResult) GetDesiredState() *DesiredStateResult {
 	return nil
 }
 
+// ContentHeld tells a new mite stream that the operator sends no desired
+type ContentHeld struct {
+	DrainTimeoutSec int64 `json:"drain_timeout_sec,omitempty"`
+}
+
 type ContentRequest struct {
 	RequestId string `json:"request_id,omitempty"`
 }
@@ -1044,6 +1049,12 @@ type OperatorMessage_RunStateAck struct {
 
 func (*OperatorMessage_RunStateAck) isOperatorMessage_message() {}
 
+type OperatorMessage_ContentHeld struct {
+	ContentHeld *ContentHeld `json:"content_held,omitempty"`
+}
+
+func (*OperatorMessage_ContentHeld) isOperatorMessage_message() {}
+
 func (m *OperatorMessage) MarshalJSON() ([]byte, error) {
 	type alias struct {
 		DesiredState        *DesiredStateCommand `json:"desired_state,omitempty"`
@@ -1057,6 +1068,7 @@ func (m *OperatorMessage) MarshalJSON() ([]byte, error) {
 		EventAck            *EventAck            `json:"event_ack,omitempty"`
 		RunStateResponse    *RunStateResponse    `json:"run_state_response,omitempty"`
 		RunStateAck         *RunStateAck         `json:"run_state_ack,omitempty"`
+		ContentHeld         *ContentHeld         `json:"content_held,omitempty"`
 	}
 	var a alias
 	switch v := m.Message.(type) {
@@ -1082,6 +1094,8 @@ func (m *OperatorMessage) MarshalJSON() ([]byte, error) {
 		a.RunStateResponse = v.RunStateResponse
 	case *OperatorMessage_RunStateAck:
 		a.RunStateAck = v.RunStateAck
+	case *OperatorMessage_ContentHeld:
+		a.ContentHeld = v.ContentHeld
 	}
 	return json.Marshal(a)
 }
@@ -1099,6 +1113,7 @@ func (m *OperatorMessage) UnmarshalJSON(data []byte) error {
 		EventAck            *EventAck            `json:"event_ack,omitempty"`
 		RunStateResponse    *RunStateResponse    `json:"run_state_response,omitempty"`
 		RunStateAck         *RunStateAck         `json:"run_state_ack,omitempty"`
+		ContentHeld         *ContentHeld         `json:"content_held,omitempty"`
 	}
 	if err := json.Unmarshal(data, &a); err != nil {
 		return err
@@ -1126,6 +1141,8 @@ func (m *OperatorMessage) UnmarshalJSON(data []byte) error {
 		m.Message = &OperatorMessage_RunStateResponse{RunStateResponse: a.RunStateResponse}
 	case a.RunStateAck != nil:
 		m.Message = &OperatorMessage_RunStateAck{RunStateAck: a.RunStateAck}
+	case a.ContentHeld != nil:
+		m.Message = &OperatorMessage_ContentHeld{ContentHeld: a.ContentHeld}
 	}
 	return nil
 }
@@ -1203,6 +1220,13 @@ func (m *OperatorMessage) GetRunStateResponse() *RunStateResponse {
 func (m *OperatorMessage) GetRunStateAck() *RunStateAck {
 	if x, ok := m.Message.(*OperatorMessage_RunStateAck); ok {
 		return x.RunStateAck
+	}
+	return nil
+}
+
+func (m *OperatorMessage) GetContentHeld() *ContentHeld {
+	if x, ok := m.Message.(*OperatorMessage_ContentHeld); ok {
+		return x.ContentHeld
 	}
 	return nil
 }
