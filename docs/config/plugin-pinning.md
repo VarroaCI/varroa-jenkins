@@ -12,7 +12,7 @@ Varroa combines the selected Jenkins core lock with one non-core plugin source.
 
 The controller list replaces the bundle list. It does not merge with it. Core
 pins always win. A conflicting non-core pin sets `PluginConflict=True` and
-blocks provisioning. On a cell, a pin on a plugin that the cell never installs (`job-dsl`) is not compared and sets neither condition.
+blocks provisioning. A controller that a rollout pause or a wave holds still starts, with its installed plugins. On a cell, a pin on a plugin that the cell never installs (`job-dsl`) is not compared and sets neither condition.
 
 ## Preflight bundle pins before they block anything
 
@@ -72,7 +72,8 @@ varroactl approve controller <namespace>/<name> --action plugin-roll
 
 A wake or a pod roll for another cause keeps the installed plugins until then.
 See [Pod starts while a change waits](../operations/reconciliation.md#pod-starts-while-a-change-waits)
-for the exceptions.
+for the exceptions. A rollout pause or an earlier
+[wave](../operations/rollout-waves.md#what-a-held-controller-keeps) holds a roll in each mode.
 
 Check the pending change before approval:
 
@@ -93,5 +94,5 @@ gets a conflict and changes nothing.
 | Bundle plugin is missing | Controller entries replacing the bundle list |
 | `PluginConflict=True` | Pin conflicts with the core lock |
 | `PluginPinConflict=True` | Bundle pin vs. resolved plugin set; advisory, provisioning proceeds |
-| Roll is pending | Reconciliation mode and approval |
+| Roll is pending | Reconciliation mode, approval, rollout pause, and waves |
 | Prerequisite failure | Dependency closure and Jenkins core |

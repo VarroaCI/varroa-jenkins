@@ -1016,6 +1016,12 @@ const (
 	ReasonWaveCleared = "WaveCleared"
 	// ReasonRolloutPaused is set when the ComposedBundle-level rollout pause holds a controller.
 	ReasonRolloutPaused = "RolloutPaused"
+	// ReasonPluginRollHeld is set on PluginRollPending when a rollout pause or
+	// an earlier wave holds the plugin change, so no approval can roll it.
+	ReasonPluginRollHeld = "RolloutHeld"
+	// ReasonReprovisionRequested is set on Provisioning when an explicit
+	// reprovision of a Connected controller caused the provisioning pass.
+	ReasonReprovisionRequested = "ReprovisionRequested"
 
 	// ReasonPluginRollPending is set when the managed plugin set changed in manual/idle mode.
 	ReasonPluginRollPending = "PluginRollPending"

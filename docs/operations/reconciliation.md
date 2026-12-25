@@ -40,9 +40,11 @@ A pod start does not approve a change. This is true for a wake, a start, and a p
 - In `manual` mode, the JCasC, the RBAC, the items, and the plugins stay as approved.
 - In `idle` mode, only a plugin roll needs an approval, so only the plugins stay as approved.
 
+A rollout pause and an earlier [wave](rollout-waves.md#what-a-held-controller-keeps) hold a pod start in each mode. The JCasC, the RBAC, the items, and the plugins then stay as they were.
+
 After the start, the controller shows the same waiting change. A right that a waiting RBAC change removes stays in force until you approve the change.
 
-After the start, webhooks and runs that Varroa sends do not start a build while a JCasC, RBAC, or items change waits. Approve the change or take it back.
+After the start, webhooks and runs that Varroa sends do not start a build while a JCasC, RBAC, or items change waits. Approve the change or take it back. For a rollout hold, end the hold.
 
 These starts use the current JCasC, RBAC, and plugins without an approval:
 

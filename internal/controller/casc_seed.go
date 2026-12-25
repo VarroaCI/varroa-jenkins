@@ -21,7 +21,7 @@ const (
 	cascSeedRBACKey   = "rbac.yaml"
 )
 
-// The documents of the last push in manual mode, until the mite reports that
+// The documents of the last push, until the mite reports that
 // Jenkins accepted them. casc-seed copies these keys too. JCasC reads only
 // files with a YAML extension, so the names must have none.
 const (
@@ -120,13 +120,13 @@ func cascSeedWithoutRefused(current, existing map[string]string, refusal *v1alph
 type podStartSource int
 
 const (
-	// podStartGated: the approved-content rule does not apply. The mode is
-	// automatic, the controller is a cell, or the pass carries a
-	// reprovision request. The plugin gate decides the checksum alone, and
-	// both ConfigMaps take the present content.
+	// podStartGated: the kept-content rule does not apply. The mode is
+	// automatic with no rollout hold, the controller is a cell, or the pass
+	// carries a reprovision request. The plugin gate decides the checksum
+	// alone, and both ConfigMaps take the present content.
 	podStartGated podStartSource = iota
-	// podStartApproved: a change that waits for an approval stays out of
-	// the pod.
+	// podStartApproved: a change that waits for an approval, a rollout
+	// pause, or an earlier wave stays out of the pod.
 	podStartApproved
 	// podStartPresent: the pass changes the Jenkins image, creates the
 	// StatefulSet, or serves a controller that never connected, so the pod
@@ -134,13 +134,14 @@ const (
 	podStartPresent
 )
 
-// podStartSourceFor selects the content of a pod start. A cell keeps no
+// podStartSourceFor selects the content of a pod start. held is true while a
+// rollout pause or an earlier wave holds the bundle version. A cell keeps no
 // items on disk, so approved content alone cannot start it. A plugin set and
 // a configuration of one Jenkins image are not tested on another one. The
 // image stamp on the StatefulSet decides, so a pass that repeats after the
 // StatefulSet write keeps the content that the first pass wrote.
-func (r *Reconciler) podStartSourceFor(ctx context.Context, cr *v1alpha1.Controller, mode v1alpha1.ReconciliationMode) (podStartSource, error) {
-	if mode == v1alpha1.ReconciliationModeAutomatic || isCellController(cr) ||
+func (r *Reconciler) podStartSourceFor(ctx context.Context, cr *v1alpha1.Controller, mode v1alpha1.ReconciliationMode, held bool) (podStartSource, error) {
+	if (mode == v1alpha1.ReconciliationModeAutomatic && !held) || isCellController(cr) ||
 		cr.Annotations[annotationForceReprovision] != "" {
 		return podStartGated, nil
 	}
@@ -207,12 +208,12 @@ func cascSeedPromoted(existing map[string]string, snapshot *mitev1.StateSnapshot
 // seed ConfigMap. A non-nil pushed is a push that was just delivered, and its
 // documents replace the earlier pushed ones. A document whose digest the
 // snapshot already holds is not stored: another Jenkins image can have accepted
-// it, so the digest proves nothing about this push. Only a start in manual mode
-// keeps the seed, so other modes store nothing. A cell stores nothing either,
-// because its command carries credential values. A fault is not fatal: the
-// seed keeps its content.
-func (r *Reconciler) updatePushedSeed(ctx context.Context, cr *v1alpha1.Controller, mode v1alpha1.ReconciliationMode, pushed *mitev1.DesiredStateCommand) {
-	if mode != v1alpha1.ReconciliationModeManual || isCellController(cr) {
+// it, so the digest proves nothing about this push. The push is stored in each
+// mode, because a rollout hold that begins before the verdict keeps the seed of
+// each mode. A cell stores nothing, because its command carries credential
+// values. A fault is not fatal: the seed keeps its content.
+func (r *Reconciler) updatePushedSeed(ctx context.Context, cr *v1alpha1.Controller, pushed *mitev1.DesiredStateCommand) {
+	if isCellController(cr) {
 		return
 	}
 	logger := r.Logger.With("controller", cr.Namespace+"/"+cr.Name)
@@ -251,13 +252,13 @@ func (r *Reconciler) updatePushedSeed(ctx context.Context, cr *v1alpha1.Controll
 // it changed the StatefulSet. The old pod can restart, and the image change
 // can be taken back. The image stamp decides, because a failed write can still
 // reach the StatefulSet. A nil map stands for a ConfigMap that did not exist.
-func (r *Reconciler) restorePodStart(ctx context.Context, cr *v1alpha1.Controller, mode v1alpha1.ReconciliationMode, plugins, seed map[string]string) {
+func (r *Reconciler) restorePodStart(ctx context.Context, cr *v1alpha1.Controller, mode v1alpha1.ReconciliationMode, held bool, plugins, seed map[string]string) {
 	if ctx.Err() != nil {
 		return // another replica can own the controller now
 	}
 	const failed = "the approved content was not put back after a failed image change"
 	logger := r.Logger.With("controller", cr.Namespace+"/"+cr.Name)
-	source, err := r.podStartSourceFor(ctx, cr, mode)
+	source, err := r.podStartSourceFor(ctx, cr, mode, held)
 	if err != nil {
 		logger.Error(failed, "error", err)
 		return

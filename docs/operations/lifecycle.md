@@ -26,7 +26,7 @@ The grace period defaults to 60 minutes and cannot be below 5. Automatic hiberna
 
 Automatic hibernation works in each [reconciliation mode](reconciliation.md). In `manual` mode, the controller stays awake while a change waits for your approval. In `idle` mode, a pending plugin roll does the same. In each mode, it stays awake while a rollout holds a change, while a change has no apply result, or while a [Jenkins upgrade](jenkins-upgrades.md#controlling-the-rollout-upgradepolicy) is held. A failed read of the installed version or plugins can also keep it awake.
 
-A wake or a start keeps a change that waits for your approval. Jenkins starts with the content that you approved last, and the change still waits. This is also true when a webhook or a build trigger wakes the controller. See [Pod starts while a change waits](reconciliation.md#pod-starts-while-a-change-waits) for the exceptions. A change that does not need an approval in your mode applies at the wake.
+A wake or a start keeps a change that waits for your approval. Jenkins starts with the content that you approved last, and the change still waits. This is also true when a webhook or a build trigger wakes the controller. See [Pod starts while a change waits](reconciliation.md#pod-starts-while-a-change-waits) for the exceptions. A wake or a start also keeps a change that a rollout pause or an earlier wave holds. Another change that needs no approval in your mode applies at the wake.
 
 Use Varroa's queue URL for supported SCM webhooks. Direct requests to sleeping Jenkins can be lost. A hibernated controller cannot run timer-triggered jobs.
 

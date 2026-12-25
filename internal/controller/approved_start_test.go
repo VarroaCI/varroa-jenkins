@@ -781,7 +781,7 @@ func TestUpdatePushedSeed_StoresNothingForACell(t *testing.T) {
 	cr := s.get()
 	cr.Spec.Cell = &v1alpha1.CellSpec{Enabled: true}
 	before := maps.Clone(s.seed())
-	s.rec.updatePushedSeed(context.Background(), cr, v1alpha1.ReconciliationModeManual,
+	s.rec.updatePushedSeed(context.Background(), cr,
 		&mitev1.DesiredStateCommand{JcascYaml: "password: secret"})
 	if !maps.Equal(before, s.seed()) {
 		t.Fatalf("seed = %v, want no change", s.seed())
