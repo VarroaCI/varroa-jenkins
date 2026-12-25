@@ -37,6 +37,13 @@ jcascMergeStrategy: errorOnConflict
 | `plugins`, `items`, `rbac`, `variables` | Optional file lists |
 | `jcascMergeStrategy` | `errorOnConflict` (default) or `override`. `errorOnConflict` rejects a key that two `jcasc` files set to different values. |
 
+A `variables` file has one `name: value` line for each variable. Varroa takes the text after the first
+colon as it is, with its quotes. A YAML block (`|` or `>`), a list, or a value on more than one line makes
+the bundle `Invalid`. `errors` names the file and the line number.
+Start each variable at the same indentation. Varroa refuses a deeper line after a value.
+When the text after the colon is empty or starts with `#`, Varroa accepts a deeper line below it. A YAML block is
+not supported. With only `#` lines or nothing below it, the marker `|` or `>` is the value.
+
 Item removal does not come from `bundle.yaml`. See [Control removal](items.md#control-removal).
 Varroa ignores any top-level `bundle.yaml` key that it does not declare, such as `itemRemoveStrategy` or `rbacRemoveStrategy`.
 
