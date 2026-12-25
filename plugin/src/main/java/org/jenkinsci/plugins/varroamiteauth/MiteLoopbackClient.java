@@ -311,9 +311,12 @@ public class MiteLoopbackClient {
      * target tenant, and it refuses a cross-tenant call that carries one.
      * A cross-tenant caller therefore sends an empty value, and the
      * responder derives the key itself.
+     *
+     * <p>{@code params} holds text only. The gateway decodes a JSON number
+     * as a float, and the operator leaves out a value that is not text.
      */
     public Response crossTenantBuild(String callerJobPath, String callerRunId, int seq,
-            String targetTenant, String jobPath, Map<String, Object> params, String intentKey) {
+            String targetTenant, String jobPath, Map<String, String> params, String intentKey) {
         JSONObject body = new JSONObject();
         body.put("kind", "build");
         body.put("caller_job_path", callerJobPath);

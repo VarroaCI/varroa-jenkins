@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -175,6 +176,70 @@ func TestHandleLedgerAction_RetryRun(t *testing.T) {
 	}
 	if tb.Parameters["BRANCH"] != "main" {
 		t.Fatalf("expected parameters decoded, got %+v", tb.Parameters)
+	}
+}
+
+// TestHandleLedgerAction_KeepsTheTextParameters asserts a value that is not
+// text costs a build no other parameter. Each kind that starts a build logs
+// the run and the name of the parameter, and never its value.
+func TestHandleLedgerAction_KeepsTheTextParameters(t *testing.T) {
+	for _, kind := range []string{recordstore.LedgerActionRetryRun, recordstore.LedgerActionTriggerRun} {
+		t.Run(kind, func(t *testing.T) {
+			rec := &fakeLedgerActionRunner{}
+			var logs bytes.Buffer
+			data, err := json.Marshal(recordstore.LedgerAction{
+				Kind: kind, Cluster: "core", Namespace: "cells-ns", Controller: "cell-a",
+				RunID: "run-4", JobPath: "beta/deploy",
+				Parameters: json.RawMessage(`{"version":"1.4.0","config":"{\"a\": 1}","empty":"",` +
+					`"flag":true,"count":1e400,"none":null,"list":["hidden-1"],"secret":{"plainText":"hidden-2"}}`),
+			})
+			if err != nil {
+				t.Fatalf("marshal the action: %v", err)
+			}
+			handleLedgerAction(context.Background(), slog.New(slog.NewTextHandler(&logs, nil)), noopLedgerActionMetrics(t),
+				"varroa.ledger.actions.core", "core", rec, nil, data)
+
+			if len(rec.sent) != 1 || rec.sent[0].TriggerBuild == nil {
+				t.Fatalf("commands = %+v, want one TRIGGER_BUILD", rec.sent)
+			}
+			want := map[string]string{"version": "1.4.0", "config": `{"a": 1}`, "empty": ""}
+			if got := rec.sent[0].TriggerBuild.Parameters; !reflect.DeepEqual(got, want) {
+				t.Fatalf("parameters = %v, want %v", got, want)
+			}
+			for _, name := range []string{"flag", "count", "none", "list", "secret"} {
+				if !strings.Contains(logs.String(), "run_id=run-4 parameter="+name+"\n") {
+					t.Errorf("no log line names the run and the parameter %s:\n%s", name, logs.String())
+				}
+			}
+			for _, value := range []string{"hidden", "1e400"} {
+				if strings.Contains(logs.String(), value) {
+					t.Errorf("the log holds the value %q:\n%s", value, logs.String())
+				}
+			}
+		})
+	}
+}
+
+// TestHandleLedgerAction_ParametersThatAreNoObject asserts a parameter field
+// that is not an object starts the build with no parameters and logs the run.
+func TestHandleLedgerAction_ParametersThatAreNoObject(t *testing.T) {
+	rec := &fakeLedgerActionRunner{}
+	var logs bytes.Buffer
+	data, err := json.Marshal(recordstore.LedgerAction{
+		Kind: recordstore.LedgerActionTriggerRun, Cluster: "core", Namespace: "cells-ns", Controller: "cell-a",
+		RunID: "run-5", JobPath: "beta/deploy", Parameters: json.RawMessage(`["hidden"]`),
+	})
+	if err != nil {
+		t.Fatalf("marshal the action: %v", err)
+	}
+	handleLedgerAction(context.Background(), slog.New(slog.NewTextHandler(&logs, nil)), noopLedgerActionMetrics(t),
+		"varroa.ledger.actions.core", "core", rec, nil, data)
+
+	if len(rec.sent) != 1 || len(rec.sent[0].TriggerBuild.Parameters) != 0 {
+		t.Fatalf("commands = %+v, want one TRIGGER_BUILD with no parameters", rec.sent)
+	}
+	if !strings.Contains(logs.String(), "run_id=run-5") || strings.Contains(logs.String(), "hidden") {
+		t.Fatalf("the log must name the run and never the value:\n%s", logs.String())
 	}
 }
 

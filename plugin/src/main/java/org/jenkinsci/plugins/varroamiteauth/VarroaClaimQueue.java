@@ -619,10 +619,10 @@ public class VarroaClaimQueue {
      * The item's parameters, name to value. A forwarded build must keep
      * them, because the home schedules the job from this list alone.
      */
-    private static Map<String, Object> parametersOf(Queue.Item item) {
+    private static Map<String, String> parametersOf(Queue.Item item) {
         Map<String, String> values = new LinkedHashMap<>();
         IntentKey.collectParameters(item, values, new HashSet<>());
-        return new LinkedHashMap<>(values);
+        return values;
     }
 
     /** The job's home slot as a log value, or {@code none} with no cached opinion. */

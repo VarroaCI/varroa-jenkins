@@ -6,7 +6,10 @@ import static org.junit.Assert.assertTrue;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
+import hudson.model.ParametersDefinitionProperty;
+import hudson.model.PasswordParameterDefinition;
 import hudson.model.Result;
+import hudson.util.Secret;
 
 import java.io.OutputStream;
 import java.lang.reflect.Field;
@@ -15,13 +18,17 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Level;
+
+import net.sf.json.JSONObject;
 
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
 import org.jenkinsci.plugins.workflow.cps.CpsStepContext;
@@ -273,6 +280,44 @@ public class VarroaBuildStepTest {
 
         WorkflowRun run = scheduleAndWait("node { varroa.build(tenant: 'beta', job: 'deploy') }", Result.FAILURE);
         j.assertLogContains("varroaBuild: CROSS_TENANT: Tenant beta exports no job matching deploy.", run);
+    }
+
+    // ---- the parameters travel as text ----
+
+    @Test
+    public void eachParameterTravelsAsText() throws Exception {
+        installClient();
+        List<String> bodies = serveBuildReplies("{\"run_id\":\"\",\"state\":\"pending\"}");
+
+        scheduleAndWait("varroa.build(tenant: 'beta', job: 'deploy', wait: false, params: [version: '1.4.0', "
+                + "flag: true, count: 9007199254740993, release: 1.10, label: \"v-${1 + 1}\", empty: '', "
+                + "config: '{\"a\": [1, 2]}'])", Result.SUCCESS);
+        JSONObject sent = JSONObject.fromObject(bodies.get(0)).getJSONObject("params");
+        assertEquals(Map.of("version", "1.4.0", "flag", "true", "count", "9007199254740993", "release", "1.10",
+                "label", "v-2", "empty", "", "config", "{\"a\": [1, 2]}"), new HashMap<>(sent));
+    }
+
+    @Test
+    public void aParameterWithNoTextFormFailsTheStep() throws Exception {
+        installClient();
+        List<String> bodies = serveBuildReplies("{\"run_id\":\"\",\"state\":\"pending\"}");
+        Map<String, String> refusals = Map.of(
+                "env.NOT_SET", "null",
+                "['a', 'b']", "of the type ArrayList",
+                "[k: 'v']", "of the type LinkedHashMap",
+                "params.TOKEN", "of the type Secret");
+        for (Map.Entry<String, String> refusal : refusals.entrySet()) {
+            WorkflowJob p = j.jenkins.createProject(WorkflowJob.class, "p-" + System.nanoTime());
+            p.addProperty(new ParametersDefinitionProperty(
+                    new PasswordParameterDefinition("TOKEN", Secret.fromString("hidden-value"), "")));
+            p.setDefinition(new CpsFlowDefinition("varroa.build(tenant: 'beta', job: 'deploy', "
+                    + "params: [version: '1.4.0', target: " + refusal.getKey() + "])", true));
+            WorkflowRun run = j.assertBuildStatus(Result.FAILURE, p.scheduleBuild2(0));
+            j.assertLogContains("varroaBuild: the parameter target is " + refusal.getValue()
+                    + "; a parameter takes text, a boolean, or a number", run);
+            j.assertLogNotContains("hidden-value", run);
+        }
+        assertTrue("a refused parameter sends no build call", bodies.isEmpty());
     }
 
     // ---- a retryable veto on the build call: no build exists, so the step sends the call again ----

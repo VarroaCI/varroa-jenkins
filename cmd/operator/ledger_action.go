@@ -84,17 +84,31 @@ func ledgerActionBuildNumber(bn *int64) int64 {
 	return *bn
 }
 
-// ledgerActionParameters decodes a retry_run or trigger_run action's
-// Parameters into the map TriggerBuildPayload carries. An empty or
-// unparsable value answers nil, matching an ordinary triggered run with
-// no parameters.
-func ledgerActionParameters(raw json.RawMessage) map[string]string {
+// ledgerActionParameters reads the parameters of a retry_run or trigger_run
+// action, a JSON object of name to text. A value that is not text is left
+// out with one Warn line, so it never costs the build its other parameters.
+// The gateway decodes a number as a float, so its digits can differ from the
+// caller's, and the operator therefore makes no text from one. A log line
+// names the run and the parameter, never the value: it can be a secret.
+func ledgerActionParameters(logger *slog.Logger, runID string, raw json.RawMessage) map[string]string {
 	if len(raw) == 0 {
 		return nil
 	}
-	var params map[string]string
-	if err := json.Unmarshal(raw, &params); err != nil {
+	var values map[string]json.RawMessage
+	if json.Unmarshal(raw, &values) != nil {
+		logger.Warn("ledger action parameters are not an object, the build takes its defaults", "run_id", runID)
 		return nil
+	}
+	params := make(map[string]string, len(values))
+	for name, value := range values {
+		// A JSON null decodes with no error and leaves text nil.
+		var text *string
+		if json.Unmarshal(value, &text) != nil || text == nil {
+			logger.Warn("ledger action parameter is not text, the build takes its default",
+				"run_id", runID, "parameter", name)
+			continue
+		}
+		params[name] = *text
 	}
 	return params
 }
@@ -329,7 +343,7 @@ func handleLedgerAction(ctx context.Context, logger *slog.Logger, metrics *ledge
 				RunId:      action.RunID,
 				IntentKey:  action.IntentKey,
 				JobPath:    action.JobPath,
-				Parameters: ledgerActionParameters(action.Parameters),
+				Parameters: ledgerActionParameters(logger, action.RunID, action.Parameters),
 				Actor:      action.Actor,
 			},
 		}
@@ -351,7 +365,7 @@ func handleLedgerAction(ctx context.Context, logger *slog.Logger, metrics *ledge
 				RunId:      action.RunID,
 				IntentKey:  action.IntentKey,
 				JobPath:    action.JobPath,
-				Parameters: ledgerActionParameters(action.Parameters),
+				Parameters: ledgerActionParameters(logger, action.RunID, action.Parameters),
 				Actor:      action.Actor,
 			},
 		}
