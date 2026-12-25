@@ -27,8 +27,8 @@ const (
 
 var pathParameter = regexp.MustCompile(`\{[^}]*\}`)
 
-// featureOffProblems compares the contract with a router that has the agent tasks
-// feature off and with one that has it on. It returns one line for each
+// featureOffProblems compares the contract with a router that has each opt-in
+// feature off and with one that has each on. It returns one line for each
 // operation of a marked path that the first router knows or that the second one
 // does not know, and for each path that only the second one knows and that has
 // no mark. It also returns the number of the marked operations.
@@ -52,7 +52,7 @@ func featureOffProblems(doc *openapi3.T, off, on http.Handler) (problems []strin
 	}
 	for path, item := range doc.Paths.Map() {
 		offProbe, onProbe := call(off, probeMethod, path), call(on, probeMethod, path)
-		if item.Extensions["x-varroa-feature"] != "agentTasks" {
+		if item.Extensions["x-varroa-feature"] == nil {
 			if unknown(offProbe) && !unknown(onProbe) {
 				problems = append(problems, path+": the route needs the feature, and the contract path has no x-varroa-feature mark")
 			}
@@ -76,11 +76,12 @@ func featureOffProblems(doc *openapi3.T, off, on http.Handler) (problems []strin
 	return problems, marked
 }
 
-// TestAgentTaskRoutesAbsentWithFeatureOff walks the contract, so a path that a
+// TestAgentTaskRoutesAbsentWithFeatureOff proves the routes of each opt-in
+// feature. It walks the contract, so a path that a
 // later change adds is in the proof.
 func TestAgentTaskRoutesAbsentWithFeatureOff(t *testing.T) {
 	router := func(on bool) http.Handler {
-		return NewRouter(&Dependencies{AgentTasks: on, Authorizer: adminTestAuthorizer(), Logger: slog.New(slog.DiscardHandler)})
+		return NewRouter(&Dependencies{AgentTasks: on, SecretsEngine: on, Authorizer: adminTestAuthorizer(), Logger: slog.New(slog.DiscardHandler)})
 	}
 	off, on := router(false), router(true)
 	load := func() *openapi3.T {

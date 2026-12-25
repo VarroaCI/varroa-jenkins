@@ -2,7 +2,7 @@
 
 Varroa can connect to a secrets engine: [OpenBao](https://openbao.org) or HashiCorp Vault. The engine keeps the secrets of the builds, and Varroa stores no value.
 
-In this version, the operator checks the engine and shows its state. No part of Varroa reads a secret from the engine yet, and no part logs in to it. Builds continue to use Kubernetes Secrets.
+In this version, the operator checks the engine, and Varroa publishes the [public keys](#trust-in-the-engine) of its identities. No process signs an identity yet, so no part of Varroa logs in to the engine or reads a secret from it. Builds continue to use Kubernetes Secrets.
 
 ## Turn the feature on
 
@@ -70,6 +70,55 @@ The operator cannot always read the Service, for example with `managedNamespaces
 
 A Service with no pod selector or with the type `ExternalName` gives no rule. The message of `Ready` names the cause.
 
+## Trust in the engine
+
+Varroa will show a signed identity to the engine for each read. The engine accepts it when it trusts the issuer and the public keys of Varroa. You can prepare this trust now.
+
+The issuer is `<auth.dashboardUrl>/api/v1/identity`. It is not the issuer of a sign-in or of an MCP client. To change it, set `secretsEngine.identity.issuer` to an absolute URL with no query, no fragment, and no `/` at its end. The path of this URL must end with `/api/v1/identity`, because the BFF serves the keys only there.
+
+The operator of the core cluster makes two keys in the Secret `varroa-identity-keys`: `current` and `next`. The object shows the issuer and the public keys:
+
+```bash
+kubectl get secretsengine main -o jsonpath='{.status.identity}'
+```
+
+Give the keys to the engine in one of two ways.
+
+**The engine reaches the dashboard.** Set only the issuer. The engine then finds the keys itself, also after a rotation:
+
+```bash
+bao auth enable jwt
+bao write auth/jwt/config \
+  oidc_discovery_url=https://varroa.example.org/api/v1/identity \
+  bound_issuer=https://varroa.example.org/api/v1/identity
+```
+
+The two addresses below the issuer, `/.well-known/openid-configuration` and `/jwks.json`, need no sign-in. A client can keep an answer for 300 seconds.
+
+**The engine does not reach the dashboard.** Set the public keys as static keys:
+
+```bash
+kubectl get secretsengine main -o json |
+  jq '{bound_issuer: .status.identity.issuer, jwt_validation_pubkeys: [.status.identity.keys[].publicKeyPEM]}' |
+  bao write auth/jwt/config -
+```
+
+## Rotate the keys
+
+Varroa starts no rotation itself.
+
+1. With static keys, run the static keys command again. The engine must hold the present `next` key before you continue.
+2. Give the annotation a new value:
+
+   ```bash
+   kubectl annotate secretsengine main --overwrite varroa.dev/rotate-identity-key="$(date +%s)"
+   ```
+
+3. Wait 30 seconds, and read the status. `next` is now `current`, `current` is `previous`, and `next` is a new key.
+4. With static keys, run the static keys command again. Without this step, the engine refuses each identity after the following rotation.
+
+Each new value starts one rotation. A value in the ten minutes after a rotation waits until this time ends.
+
 ## State
 
 ```bash
@@ -98,6 +147,19 @@ Read the message with this command:
 kubectl get secretsengine main -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}'
 ```
 
+The condition `IdentityReady` shows the state of the keys. A member cluster has no such condition.
+
+| Reason | Meaning | Action |
+|---|---|---|
+| `KeysPublished` | The status holds the issuer and the public keys. | None. |
+| `KeySecretInvalid` | A file of the Secret `varroa-identity-keys` is not usable. Varroa does not replace it. | Restore the Secret. |
+| `IssuerInvalid` | The issuer is not usable. | Correct the value that the message names. |
+
 ## Turn the feature off
 
 Set `secretsEngine.enabled` to `false`. Helm removes the object, and the operator removes its network policy at the next start. Varroa changes nothing in the engine.
+
+The Secret `varroa-identity-keys` stays, so the trust still works when you turn the feature on again. To end the feature:
+
+1. Remove the JWT auth method in the engine, because the engine still trusts these keys.
+2. Delete the Secret `varroa-identity-keys`.

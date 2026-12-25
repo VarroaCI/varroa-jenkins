@@ -73,6 +73,8 @@ tags:
     description: The agent tasks of a pipelines tenant and their runs.
   - name: identity
     description: Identity settings and built-in roles (admin).
+  - name: secretsengine
+    description: The public keys of the identities that Varroa shows to a secrets engine. They answer 404 while the feature is off.
   - name: controllers
     description: Full controller lifecycle management.
   - name: clusters
@@ -168,6 +170,10 @@ paths:
     $ref: './paths/auth.yaml#/~1api~1v1~1me~1permissions'
   /api/v1/features:
     $ref: './paths/features.yaml#/~1api~1v1~1features'
+  /api/v1/identity/.well-known/openid-configuration:
+    $ref: './paths/identity.yaml#/~1api~1v1~1identity~1.well-known~1openid-configuration'
+  /api/v1/identity/jwks.json:
+    $ref: './paths/identity.yaml#/~1api~1v1~1identity~1jwks.json'
   /api/v1/oauth/authorize:
     $ref: './paths/oauth.yaml#/~1api~1v1~1oauth~1authorize'
   /api/v1/oauth/authorize/{callback}:

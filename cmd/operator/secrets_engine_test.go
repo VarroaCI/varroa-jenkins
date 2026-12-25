@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
@@ -43,7 +46,7 @@ func TestSecretsEngineRunnableOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.FailAlways("list", gvr, errors.New("the feature is off"))
-	r, ok := secretsEngineRunnable(false, store, network, "varroa-system", true, slog.New(slog.DiscardHandler)).(*onceRunnable)
+	r, ok := secretsEngineRunnable(false, store, network, nil, "", "varroa-system", true, slog.New(slog.DiscardHandler)).(*onceRunnable)
 	if !ok {
 		t.Fatal("the feature is off, and the runnable is not a onceRunnable")
 	}
@@ -60,7 +63,7 @@ func TestSecretsEngineRunnableOff(t *testing.T) {
 }
 
 func TestSecretsEngineRunnableOn(t *testing.T) {
-	r, ok := secretsEngineRunnable(true, crdstore.NewFake(), &policyDeletes{deletes: 1}, "varroa-system", true, slog.New(slog.DiscardHandler)).(*tickerRunnable)
+	r, ok := secretsEngineRunnable(true, crdstore.NewFake(), &policyDeletes{deletes: 1}, nil, "", "varroa-system", true, slog.New(slog.DiscardHandler)).(*tickerRunnable)
 	if !ok {
 		t.Fatal("the feature is on, and the runnable is not a tickerRunnable")
 	}
@@ -68,4 +71,43 @@ func TestSecretsEngineRunnableOn(t *testing.T) {
 		t.Errorf("runnable %+v, want the leader, 30 seconds, and a first tick at once", r)
 	}
 	r.tick(t.Context())
+}
+
+// TestFeatureOffMakesNoKey starts the runnable of the core operator in both
+// states of the feature.
+func TestFeatureOffMakesNoKey(t *testing.T) {
+	t.Setenv(identityIssuerEnv, "https://varroa.example.test/api/v1/identity")
+	client := fake.NewSimpleClientset()
+	keys, issuer := identityKeys(client, "varroa-system")
+	if keys == nil || issuer == "" {
+		t.Fatal("the core operator has no key reconciler")
+	}
+	store := crdstore.NewFake()
+	crdstore.MustSeed(store, &v1alpha1.SecretsEngine{ObjectMeta: metav1.ObjectMeta{Name: "main", UID: "uid-1"}})
+	logger := slog.New(slog.DiscardHandler)
+	off := secretsEngineRunnable(false, store, &policyDeletes{deletes: 1}, keys, issuer, "varroa-system", false, logger)
+	if err := off.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(client.Actions()); n != 0 {
+		t.Errorf("%d calls for the key Secret with the feature off", n)
+	}
+	on, ok := secretsEngineRunnable(true, store, &policyDeletes{deletes: 1}, keys, issuer, "varroa-system", false, logger).(*tickerRunnable)
+	if !ok {
+		t.Fatal("the feature is on, and the runnable is not a tickerRunnable")
+	}
+	on.tick(t.Context())
+	if _, err := client.CoreV1().Secrets("varroa-system").Get(t.Context(), "varroa-identity-keys", metav1.GetOptions{}); err != nil {
+		t.Errorf("no key Secret with the feature on: %v", err)
+	}
+}
+
+func TestMemberHasNoKeyReconciler(t *testing.T) {
+	t.Setenv(identityIssuerEnv, "x")
+	if err := os.Unsetenv(identityIssuerEnv); err != nil {
+		t.Fatal(err)
+	}
+	if keys, issuer := identityKeys(fake.NewSimpleClientset(), "varroa-system"); keys != nil || issuer != "" {
+		t.Error("an operator with no issuer makes keys")
+	}
 }

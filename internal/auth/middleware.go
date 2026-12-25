@@ -61,6 +61,16 @@ func AuthMiddleware(p Provider, kv APIKeyVerifier, tv *TicketVerifier, sv Schedu
 	return AuthMiddlewareWith(MiddlewareConfig{Provider: p, KeyVerifier: kv, TicketVerifier: tv, ScheduleVerifier: sv, TenantAgentVerifier: av}, next, logger)
 }
 
+// identityKeyPaths holds the two documents that a secrets engine reads with no
+// credential: the issuer and the public keys. The match is exact, so no other
+// path below /api/v1/identity/ is public. It uses the escaped path, which the
+// router matches too: a decoded %2F would name another route there. With the
+// feature off, the BFF has no such route, and both answer 404.
+var identityKeyPaths = map[string]bool{
+	"/api/v1/identity/.well-known/openid-configuration": true,
+	"/api/v1/identity/jwks.json":                        true,
+}
+
 const mcpPath = "/api/v1/mcp"
 
 // oauthPrefix holds the OAuth routes of the MCP endpoint.
@@ -271,6 +281,11 @@ func AuthMiddlewareWith(cfg MiddlewareConfig, next http.Handler, logger *slog.Lo
 		// fall through to the normal 401.
 		if r.Method == http.MethodGet && (r.URL.Path == "/api/v1/openapi.json" ||
 			r.URL.Path == "/api/v1/docs" || strings.HasPrefix(r.URL.Path, "/api/v1/docs/")) {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		if r.Method == http.MethodGet && identityKeyPaths[r.URL.EscapedPath()] {
 			next.ServeHTTP(w, r)
 			return
 		}

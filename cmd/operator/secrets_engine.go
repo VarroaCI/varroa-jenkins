@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"log/slog"
+	"os"
 	"time"
 
+	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 
 	"github.com/varroaci/varroa-jenkins/internal/controller"
@@ -15,10 +17,26 @@ import (
 // engineInterval is the time between two checks of the secrets engine.
 const engineInterval = 30 * time.Second
 
+// identityIssuerEnv holds the issuer of the identities. The chart sets it only on
+// the core cluster, so a process with no such variable makes no key.
+const identityIssuerEnv = "VARROA_IDENTITY_ISSUER"
+
+// identityKeys returns the reconciler of the identity keys and the issuer. The
+// reconciler is nil on a member cluster.
+func identityKeys(client kubernetes.Interface, namespace string) (*controller.IdentityKeyReconciler, string) {
+	issuer, core := os.LookupEnv(identityIssuerEnv)
+	if !core {
+		return nil, ""
+	}
+	return &controller.IdentityKeyReconciler{Client: client, Namespace: namespace, Now: time.Now}, issuer
+}
+
 // secretsEngineRunnable returns the runnable of the secrets engine for the
 // leader. With the feature on, it checks the engine each 30 seconds. With the
 // feature off, it only removes the network policy that an earlier install made.
-func secretsEngineRunnable(enabled bool, store crdstore.Backend, network controller.EngineNetworkStore, namespace string, policyEnabled bool, logger *slog.Logger) manager.Runnable {
+// The Secret of the identity keys stays, so the trust of the engine stays too.
+// keys is nil on a member cluster.
+func secretsEngineRunnable(enabled bool, store crdstore.Backend, network controller.EngineNetworkStore, keys *controller.IdentityKeyReconciler, issuer, namespace string, policyEnabled bool, logger *slog.Logger) manager.Runnable {
 	if !enabled {
 		return &onceRunnable{
 			name:  "secrets-engine-off",
@@ -36,6 +54,8 @@ func secretsEngineRunnable(enabled bool, store crdstore.Backend, network control
 		Egress:        controller.NewEngineEgress(network, time.Now),
 		Namespace:     namespace,
 		PolicyEnabled: policyEnabled,
+		Keys:          keys,
+		Issuer:        issuer,
 		Now:           time.Now,
 		Logger:        logger.With("component", "secrets_engine"),
 	}

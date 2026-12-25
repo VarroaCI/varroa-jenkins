@@ -24,6 +24,13 @@ const (
 	SecretsEngineReasonSpecInvalid       = "SpecInvalid"
 )
 
+// Reasons of the IdentityReady condition of SecretsEngine.
+const (
+	SecretsEngineReasonKeysPublished    = "KeysPublished"
+	SecretsEngineReasonKeySecretInvalid = "KeySecretInvalid"
+	SecretsEngineReasonIssuerInvalid    = "IssuerInvalid"
+)
+
 // AnnotationRotateIdentityKey asks for one rotation of the identity key. Each
 // new value starts one rotation.
 const AnnotationRotateIdentityKey = "varroa.dev/rotate-identity-key"

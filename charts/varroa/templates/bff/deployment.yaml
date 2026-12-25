@@ -187,6 +187,9 @@ spec:
             - name: VARROA_AGENT_TASKS_BUNDLES_MAX_BYTES
               value: {{ .Values.agentTasks.bundles.maxBytes | int64 | quote }}
 {{- end }}
+{{- if .Values.secretsEngine.enabled }}
+            {{- include "varroa.secretsEngine.env" . | nindent 12 }}
+{{- end }}
 {{- if .Values.recordStore.enabled }}
             - name: VARROA_ACTIVITY_ACK
               value: "1"

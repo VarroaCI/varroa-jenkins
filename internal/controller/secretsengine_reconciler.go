@@ -1,14 +1,17 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
 	networkingv1 "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -17,6 +20,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 	"github.com/varroaci/varroa-jenkins/internal/secrets"
+	"github.com/varroaci/varroa-jenkins/internal/secrets/identity"
 )
 
 // engineEgressPolicyName is the policy that opens the path from the operator to
@@ -24,7 +28,8 @@ import (
 const engineEgressPolicyName = "varroa-secrets-engine-egress"
 
 // EngineReconciler checks the secrets engine and writes the Ready condition of
-// each SecretsEngine object. It also applies the egress policy of the operator
+// each SecretsEngine object. On the core cluster, it also keeps the identity keys
+// and publishes their public part. It applies the egress policy of the operator
 // pod. It runs on the leader, and one Tick runs at a time. A check sends no
 // identity and reads no secret.
 type EngineReconciler struct {
@@ -36,8 +41,12 @@ type EngineReconciler struct {
 	Namespace string
 	// PolicyEnabled mirrors VARROA_NETWORKPOLICY_ENABLED.
 	PolicyEnabled bool
-	Now           func() time.Time
-	Logger        *slog.Logger
+	// Keys keeps the identity keys. Nil on a member cluster, which makes no key.
+	Keys *IdentityKeyReconciler
+	// Issuer is the iss claim of each identity.
+	Issuer string
+	Now    func() time.Time
+	Logger *slog.Logger
 
 	// opened keeps one provider for each object until its spec changes.
 	opened map[types.UID]openedEngine
@@ -64,6 +73,8 @@ func (r *EngineReconciler) Tick(ctx context.Context) error {
 				v1alpha1.SecretsEngineReasonNotChecked, "The operator has not checked the engine.", nil))
 		}
 	}
+	// The keys do not need the engine, so a slow check does not delay them.
+	errs = append(errs, r.publishIdentity(ctx, engines))
 	// The policy comes before the checks, because a check needs its rule.
 	problems, err := r.applyPolicy(ctx, engines)
 	errs = append(errs, err)
@@ -212,6 +223,88 @@ func (r *EngineReconciler) writeReady(ctx context.Context, obj *v1alpha1.Secrets
 		}
 		return true, nil
 	})
+	return ignoreNotFound(err)
+}
+
+// publishIdentity keeps the identity keys, and writes the issuer, the public keys,
+// and the IdentityReady condition to each object.
+func (r *EngineReconciler) publishIdentity(ctx context.Context, engines []*v1alpha1.SecretsEngine) error {
+	if r.Keys == nil || len(engines) == 0 {
+		return nil
+	}
+	ready := metav1.Condition{
+		Type: v1alpha1.SecretsEngineCondIdentityReady, Status: metav1.ConditionTrue,
+		Reason: v1alpha1.SecretsEngineReasonKeysPublished, Message: "The status holds the issuer and the public keys.",
+	}
+	issuer := r.Issuer
+	if err := identity.ValidateIssuer(issuer); err != nil {
+		issuer = ""
+		ready.Status, ready.Reason = metav1.ConditionFalse, v1alpha1.SecretsEngineReasonIssuerInvalid
+		ready.Message = "The value secretsEngine.identity.issuer is not usable: " + err.Error() + "."
+	}
+	public, err := r.Keys.Ensure(ctx, rotationRequest(engines))
+	var file *identity.FileError
+	switch {
+	case errors.As(err, &file):
+		ready.Status, ready.Reason = metav1.ConditionFalse, v1alpha1.SecretsEngineReasonKeySecretInvalid
+		ready.Message = "The Secret " + identityKeySecretName + " is not usable: " + file.Error() + "."
+	case err != nil:
+		// A failed call says nothing about the keys, so the status stays.
+		return fmt.Errorf("identity keys: %w", err)
+	}
+	keys := make([]v1alpha1.IdentityKey, 0, len(public))
+	for _, k := range public {
+		since := metav1.NewTime(k.Since)
+		keys = append(keys, v1alpha1.IdentityKey{KID: k.KID, State: k.State, PublicKeyPEM: k.PEM, Since: &since})
+	}
+	var errs []error
+	for _, obj := range engines {
+		errs = append(errs, r.writeIdentity(ctx, obj, issuer, keys, ready))
+	}
+	return errors.Join(errs...)
+}
+
+// rotationRequest returns the rotation annotation of the oldest object. All
+// objects share one key set, so the values of two objects must not take turns.
+func rotationRequest(engines []*v1alpha1.SecretsEngine) string {
+	oldest := slices.MinFunc(engines, func(a, b *v1alpha1.SecretsEngine) int {
+		return cmp.Or(a.CreationTimestamp.Compare(b.CreationTimestamp.Time), strings.Compare(a.Name, b.Name))
+	})
+	return oldest.Annotations[v1alpha1.AnnotationRotateIdentityKey]
+}
+
+// writeIdentity writes the identity block and the IdentityReady condition when
+// one of them changes. With no usable key, the published keys stay, because the
+// signer continues with its last good key.
+func (r *EngineReconciler) writeIdentity(ctx context.Context, obj *v1alpha1.SecretsEngine, issuer string, keys []v1alpha1.IdentityKey, ready metav1.Condition) error {
+	ready.ObservedGeneration = obj.Generation
+	ready.LastTransitionTime = metav1.NewTime(r.Now())
+	mutate := func(live *v1alpha1.SecretsEngine) (bool, error) {
+		if live.UID != obj.UID {
+			return false, nil
+		}
+		want := &v1alpha1.SecretsEngineIdentity{Issuer: issuer, Keys: keys}
+		if len(keys) == 0 && live.Status.Identity != nil {
+			want.Keys = live.Status.Identity.Keys
+		}
+		changed := meta.SetStatusCondition(&live.Status.Conditions, ready)
+		if !equality.Semantic.DeepEqual(live.Status.Identity, want) {
+			live.Status.Identity, changed = want, true
+		}
+		return changed, nil
+	}
+	// The copy of this pass answers most passes with no read and no write.
+	if changed, _ := mutate(obj.DeepCopy()); !changed {
+		return nil
+	}
+	changed, err := crdstore.MutateStatus(ctx, r.Store, obj.Name, "", mutate)
+	if changed && r.Logger != nil {
+		kid := ""
+		if len(keys) > 0 {
+			kid = keys[0].KID
+		}
+		r.Logger.Info("identity keys", "name", obj.Name, "identityReady", string(ready.Status), "reason", ready.Reason, "current", kid)
+	}
 	return ignoreNotFound(err)
 }
 
