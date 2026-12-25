@@ -108,6 +108,8 @@ An empty `coreNatsEgress` `ports` list takes the port of each `bus.url` entry. A
 
 The assistant's model-provider egress is not a chart value. The operator renders it from the `cidrs` of each provider in the `AssistantConfig` object. See [assistant](../agents/assistant.md#egress).
 
+The egress to the secrets engine is not a `networkPolicy` value. The operator renders it from `secretsEngine.openbao.address` and `secretsEngine.egress.cidrs`. See [secrets engine](../operations/secrets-engine.md#network-policy).
+
 The defaults of `apiServerEgress`, `gitEgress`, `dexConnectorEgress`, and `pullThroughEgress` allow every address on 443. Pin each one to the addresses that it reaches.
 
 - `apiServerEgress`: pin each endpoint IP as a `/32` on port 6443. Get the IPs with `kubectl get endpointslice -n default -l kubernetes.io/service-name=kubernetes`. Calico matches the endpoint address, not the ClusterIP.

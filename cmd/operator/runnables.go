@@ -84,3 +84,29 @@ func (t *tickerRunnable) Start(ctx context.Context) error {
 		}
 	}
 }
+
+// onceRunnable runs one function to its first success on the elected leader, and
+// then ends. A failure starts a new try after retry.
+type onceRunnable struct {
+	name   string
+	retry  time.Duration
+	run    func(ctx context.Context) error
+	logger *slog.Logger
+}
+
+func (o *onceRunnable) NeedLeaderElection() bool { return true }
+
+func (o *onceRunnable) Start(ctx context.Context) error {
+	for ctx.Err() == nil {
+		err := o.run(ctx)
+		if err == nil {
+			return nil
+		}
+		o.logger.Warn("runnable failed, it runs again", "runnable", o.name, "after", o.retry, "error", err)
+		select {
+		case <-ctx.Done():
+		case <-time.After(o.retry):
+		}
+	}
+	return nil
+}

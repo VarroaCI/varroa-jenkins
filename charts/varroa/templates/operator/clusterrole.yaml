@@ -123,6 +123,15 @@ rules:
     resources: ["assistantconfigs/status"]
     verbs: ["get", "update", "patch"]
 {{- end }}
+{{- if .Values.secretsEngine.enabled }}
+  # The operator checks the secrets engine and writes the Ready condition.
+  - apiGroups: ["varroa.dev"]
+    resources: ["secretsengines"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["varroa.dev"]
+    resources: ["secretsengines/status"]
+    verbs: ["update", "patch"]
+{{- end }}
   - apiGroups: ["varroa.dev"]
     resources: ["runners"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]

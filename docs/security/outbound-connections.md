@@ -24,6 +24,7 @@ A build check fails when a source adds a host that this page does not list.
 | Repository of an AgentTask (spec.workspace.repository) | Fetch the base commit and push the branch of an agent task with git, and open the draft pull request. | HTTPS 443 | AgentTask spec.workspace.repository with spec.outputs.pullRequest, and a tenant credential's varroa.dev/allowed-hosts | Yes. Leave spec.outputs.pullRequest unset on every AgentTask, or keep agentTasks.enabled at false. |
 | Repository of a CatalogSource (spec.repoURL) | Read the Tenant agent instructions file, and any repository that a session names with read_repo_file. | HTTPS 443 | CatalogSource spec.repoURL and the repo argument of read_repo_file | Yes. Leave TenantAgent spec.instructions unset and keep agentRunner.enabled false. |
 | Agent Substrate API and identity service | Start, read, and stop the sandboxes of agent tasks. Both Services run in the cluster. | gRPC with TLS 443 and HTTPS 443 | agentTasks.enabled and agentTasks.substrate.namespace | Yes. Agent tasks are off by default. Keep agentTasks.enabled false. |
+| Secrets engine (OpenBao or HashiCorp Vault) | Check each 30 seconds that the engine answers and is unlocked. The check sends no identity. | HTTPS 443, or the port in the address | secretsEngine.openbao.address | Yes. Keep secretsEngine.enabled false. The default is false. |
 
 ## Gateway
 
@@ -40,6 +41,7 @@ A build check fails when a source adds a host that this page does not list.
 | Client ID Metadata Document URLs (any public HTTPS host) | Fetch the metadata document of an MCP OAuth client whose client ID is an https URL. | HTTPS 443 | auth.mcp.oauth.clientMetadataDocuments.enabled, allowedHosts, and deniedCidrs | Yes. Set auth.mcp.oauth.clientMetadataDocuments.enabled to false. |
 | api.anthropic.com | Send assistant requests to the Anthropic Messages API when a provider of kind anthropic leaves baseURL empty. | HTTPS 443 | AssistantConfig spec.providers[].baseURL (the adapter default when it is empty) | Yes. Keep assistant.enabled false. |
 | Configured assistant provider base URLs | Send assistant requests to the configured model provider. | HTTPS 443, or the port in the base URL | AssistantConfig spec.providers[].baseURL | Yes. Keep assistant.enabled false. |
+| Secrets engine (OpenBao or HashiCorp Vault) | Read the declared provider keys of the assistant. This version makes no such call yet. | HTTPS 443, or the port in the address | secretsEngine.openbao.address | Yes. Keep secretsEngine.enabled false. The default is false. |
 
 ## Update center
 
@@ -64,12 +66,14 @@ A build check fails when a source adds a host that this page does not list.
 | --- | --- | --- | --- | --- |
 | Configured assistant provider base URLs | Send Tenant agent session requests to the configured model provider. | HTTPS 443 | AssistantConfig spec.providers[].baseURL | Yes. Keep agentRunner.enabled false. |
 | api.anthropic.com | Send Tenant agent session requests to the Anthropic Messages API when a provider of kind anthropic leaves baseURL empty. | HTTPS 443 | AssistantConfig spec.providers[].baseURL (the adapter default when it is empty) | Yes. Keep agentRunner.enabled false. |
+| Secrets engine (OpenBao or HashiCorp Vault) | Read the declared keys of the model providers. This version makes no such call yet. | HTTPS 443, or the port in the address | secretsEngine.openbao.address | Yes. Keep secretsEngine.enabled false. The default is false. |
 
 ## Mite
 
 | Destination | Purpose | Protocol | Control | Can a deny-all cluster disable it? |
 | --- | --- | --- | --- | --- |
 | Gateway service inside the cluster | Send heartbeats and receive commands over gRPC with mTLS. | gRPC 9090, mTLS | Chart service name | Not applicable. The service runs inside the cluster. |
+| Secrets engine (OpenBao or HashiCorp Vault) | Read the declared secrets of a build. This version makes no such call yet. | HTTPS 443, or the port in the address | secretsEngine.openbao.address | Yes. Keep secretsEngine.enabled false. The default is false. |
 
 ## Jenkins controller
 

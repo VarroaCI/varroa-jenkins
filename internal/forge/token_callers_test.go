@@ -15,10 +15,15 @@ import (
 
 // TestRevealCallers pins the files that may read a raw token value. A use is a
 // call or a method value. ReadOnlyToken of forgeops returns the raw value, so
-// its users are pinned too.
+// its users are pinned too. The scan goes by name, so the list also holds the
+// files that call Reveal of secrets.Value. TestRevealCallers of the package
+// secrets pins those callers by function.
 func TestRevealCallers(t *testing.T) {
 	want := map[string][]string{
-		"Reveal":        {"internal/controller/forgeops/bundle.go", "internal/controller/forgeops/readonly.go", "internal/forge/http.go"},
+		"Reveal": {
+			"internal/controller/forgeops/bundle.go", "internal/controller/forgeops/readonly.go", "internal/forge/http.go",
+			"internal/secrets/openbao/openbao.go", "internal/secrets/secretstest/conformance.go",
+		},
 		"ReadOnlyToken": {"internal/controller/agenttasks/tokenendpoint/handler.go"},
 	}
 	got := map[string][]string{}

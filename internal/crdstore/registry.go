@@ -51,6 +51,7 @@ var registry = map[reflect.Type]kindInfo{
 	reflect.TypeOf(v1alpha1.ProfileCandidate{}):      {profileCandidateGVR, "ProfileCandidate", false, true},
 	reflect.TypeOf(v1alpha1.CellPool{}):              {cellPoolGVR, "CellPool", false, true},
 	reflect.TypeOf(v1alpha1.AssistantConfig{}):       {assistantConfigGVR, "AssistantConfig", false, true},
+	reflect.TypeOf(v1alpha1.SecretsEngine{}):         {secretsEngineGVR, "SecretsEngine", false, true},
 }
 
 // clearStatusFields lists, per resource, the status keys a merge patch must
@@ -266,6 +267,7 @@ var (
 	profileCandidateGVR      = gvr("profilecandidates")
 	cellPoolGVR              = gvr("cellpools")
 	assistantConfigGVR       = gvr("assistantconfigs")
+	secretsEngineGVR         = gvr("secretsengines")
 )
 
 func gvr(resource string) schema.GroupVersionResource {

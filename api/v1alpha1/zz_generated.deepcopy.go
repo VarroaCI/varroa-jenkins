@@ -4944,3 +4944,133 @@ func (in *AgentTaskBoundTenant) DeepCopy() *AgentTaskBoundTenant {
 	in.DeepCopyInto(out)
 	return out
 }
+
+// DeepCopyInto copies the receiver into out. in must be non-nil.
+func (in *SecretsEngine) DeepCopyInto(out *SecretsEngine) {
+	*out = *in
+	out.TypeMeta = in.TypeMeta
+	in.ObjectMeta.DeepCopyInto(&out.ObjectMeta)
+	in.Spec.DeepCopyInto(&out.Spec)
+	in.Status.DeepCopyInto(&out.Status)
+}
+
+// DeepCopy creates a new SecretsEngine, copied from the receiver.
+func (in *SecretsEngine) DeepCopy() *SecretsEngine {
+	if in == nil {
+		return nil
+	}
+	out := new(SecretsEngine)
+	in.DeepCopyInto(out)
+	return out
+}
+
+// DeepCopyObject implements runtime.Object.
+func (in *SecretsEngine) DeepCopyObject() runtime.Object {
+	if c := in.DeepCopy(); c != nil {
+		return c
+	}
+	return nil
+}
+
+// DeepCopyInto copies the receiver into out. in must be non-nil.
+func (in *SecretsEngineList) DeepCopyInto(out *SecretsEngineList) {
+	*out = *in
+	out.TypeMeta = in.TypeMeta
+	in.ListMeta.DeepCopyInto(&out.ListMeta)
+	if in.Items != nil {
+		in, out := &in.Items, &out.Items
+		*out = make([]SecretsEngine, len(*in))
+		for i := range *in {
+			(*in)[i].DeepCopyInto(&(*out)[i])
+		}
+	}
+}
+
+// DeepCopy creates a new SecretsEngineList, copied from the receiver.
+func (in *SecretsEngineList) DeepCopy() *SecretsEngineList {
+	if in == nil {
+		return nil
+	}
+	out := new(SecretsEngineList)
+	in.DeepCopyInto(out)
+	return out
+}
+
+// DeepCopyObject implements runtime.Object.
+func (in *SecretsEngineList) DeepCopyObject() runtime.Object {
+	if c := in.DeepCopy(); c != nil {
+		return c
+	}
+	return nil
+}
+
+// DeepCopyInto copies the receiver into out. in must be non-nil.
+func (in *SecretsEngineSpec) DeepCopyInto(out *SecretsEngineSpec) {
+	*out = *in
+	if in.Egress.CIDRs != nil {
+		out.Egress.CIDRs = append([]string(nil), in.Egress.CIDRs...)
+	}
+	if in.OpenBao != nil {
+		out.OpenBao = in.OpenBao.DeepCopy()
+	}
+}
+
+// DeepCopy creates a new SecretsEngineSpec, copied from the receiver.
+func (in *SecretsEngineSpec) DeepCopy() *SecretsEngineSpec {
+	if in == nil {
+		return nil
+	}
+	out := new(SecretsEngineSpec)
+	in.DeepCopyInto(out)
+	return out
+}
+
+// DeepCopy creates a new OpenBaoSpec, copied from the receiver.
+func (in *OpenBaoSpec) DeepCopy() *OpenBaoSpec {
+	if in == nil {
+		return nil
+	}
+	out := new(OpenBaoSpec)
+	*out = *in
+	if in.KVMounts != nil {
+		out.KVMounts = append([]KVMount(nil), in.KVMounts...)
+	}
+	return out
+}
+
+// DeepCopyInto copies the receiver into out. in must be non-nil.
+func (in *SecretsEngineStatus) DeepCopyInto(out *SecretsEngineStatus) {
+	*out = *in
+	if in.Identity != nil {
+		out.Identity = in.Identity.DeepCopy()
+	}
+	if in.LastCheckTime != nil {
+		out.LastCheckTime = in.LastCheckTime.DeepCopy()
+	}
+	if in.Conditions != nil {
+		in, out := &in.Conditions, &out.Conditions
+		*out = make([]metav1.Condition, len(*in))
+		for i := range *in {
+			(*in)[i].DeepCopyInto(&(*out)[i])
+		}
+	}
+}
+
+// DeepCopy creates a new SecretsEngineIdentity, copied from the receiver.
+func (in *SecretsEngineIdentity) DeepCopy() *SecretsEngineIdentity {
+	if in == nil {
+		return nil
+	}
+	out := new(SecretsEngineIdentity)
+	*out = *in
+	if in.Keys != nil {
+		out.Keys = make([]IdentityKey, len(in.Keys))
+		for i, k := range in.Keys {
+			out.Keys[i] = k
+			if k.Since != nil {
+				out.Keys[i].Since = k.Since.DeepCopy()
+			}
+		}
+	}
+	return out
+}
