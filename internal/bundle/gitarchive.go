@@ -136,10 +136,10 @@ func extractTar(r io.Reader, targetDir string) error {
 
 		name := filepath.FromSlash(strings.TrimSuffix(hdr.Name, "/"))
 		if err := validateRelPath(name); err != nil {
-			return fmt.Errorf("tar entry %q: %w", hdr.Name, err)
+			return wrongInputError{fmt.Errorf("tar entry %q: %w", hdr.Name, err)}
 		}
 		if ancestorIsSymlink(name, symlinks) {
-			return fmt.Errorf("tar entry %q is below a symlink", hdr.Name)
+			return wrongInputError{fmt.Errorf("tar entry %q is below a symlink", hdr.Name)}
 		}
 
 		switch hdr.Typeflag {
@@ -153,7 +153,7 @@ func extractTar(r io.Reader, targetDir string) error {
 			}
 		case tar.TypeSymlink:
 			if !symlinkStaysInside(name, hdr.Linkname) {
-				return fmt.Errorf("tar entry %q: symlink target %q leaves the bundle directory", hdr.Name, hdr.Linkname)
+				return wrongInputError{fmt.Errorf("tar entry %q: symlink target %q leaves the bundle directory", hdr.Name, hdr.Linkname)}
 			}
 			if err := mkdirParent(root, name); err != nil {
 				return fmt.Errorf("mkdir parent of %q: %w", hdr.Name, err)
@@ -163,7 +163,7 @@ func extractTar(r io.Reader, targetDir string) error {
 			}
 			symlinks[name] = true
 		default:
-			return fmt.Errorf("unsupported tar entry %q type %q", hdr.Name, hdr.Typeflag)
+			return wrongInputError{fmt.Errorf("unsupported tar entry %q type %q", hdr.Name, hdr.Typeflag)}
 		}
 	}
 
@@ -179,7 +179,7 @@ func extractTar(r io.Reader, targetDir string) error {
 		case errors.Is(err, syscall.ELOOP):
 			// A cycle stays inside the root. git checkout writes it too.
 		default:
-			return fmt.Errorf("symlink %q resolves outside the bundle directory: %w", name, err)
+			return wrongInputError{fmt.Errorf("symlink %q resolves outside the bundle directory: %w", name, err)}
 		}
 	}
 	return nil

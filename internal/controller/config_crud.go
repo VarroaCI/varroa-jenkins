@@ -1292,6 +1292,9 @@ func (c *ConfigCRUD) composeBundle(data []byte) []byte {
 	if err != nil {
 		// Compose errors are data, not transport errors.
 		allErrors := append(gitAuthErrors, ociAuthErrors...)
+		if composed != nil {
+			allErrors = append(allErrors, composed.Faults...)
+		}
 		preview := &bus.BundleComposePreview{
 			Errors: append(allErrors, fmt.Sprintf("compose error: %s", err.Error())),
 		}
@@ -1375,9 +1378,8 @@ func (c *ConfigCRUD) composeBundle(data []byte) []byte {
 		errors = append(errors, msg)
 	}
 
-	if composed.Errors != nil {
-		errors = append(errors, composed.Errors...)
-	}
+	errors = append(errors, composed.Errors...)
+	errors = append(errors, composed.Faults...)
 
 	preview.Errors = errors
 

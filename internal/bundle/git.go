@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"os"
 	"strings"
+
+	"github.com/varroaci/varroa-jenkins/internal/secretredact"
 )
 
 // AllowedHostsAnnotation is the annotation key on a Secret that restricts
@@ -193,7 +195,7 @@ func NewGitCloner() *GitCloner {
 func validateRepoURL(repoURL string, allowLocal bool) error {
 	u := strings.TrimSpace(repoURL)
 	if u == "" {
-		return fmt.Errorf("repoURL is empty")
+		return wrongInputError{fmt.Errorf("repoURL is empty")}
 	}
 	// 1. Scheme form: "<scheme>://...". Parse the scheme FIRST so an IPv6 literal
 	//    like https://[::1]/repo (which contains "::") is judged by its scheme, not
@@ -207,19 +209,19 @@ func validateRepoURL(repoURL string, allowLocal bool) error {
 		case "https", "ssh":
 			return nil
 		default:
-			return fmt.Errorf("repoURL %q uses a disallowed scheme (allowed: https, ssh)", redactURL(u))
+			return wrongInputError{fmt.Errorf("repoURL %q uses a disallowed scheme (allowed: https, ssh)", redactURL(u))}
 		}
 	}
 	// 2. No "://": reject any git transport-helper syntax "<transport>::<address>"
 	//    (ext::, fd::, and the generic form). This is the RCE vector.
 	if strings.Contains(u, "::") {
-		return fmt.Errorf("repoURL %q uses a git transport helper (\"::\"), which is not allowed", redactURL(u))
+		return wrongInputError{fmt.Errorf("repoURL %q uses a git transport helper (\"::\"), which is not allowed", redactURL(u))}
 	}
 	// 3. scp-like shorthand [user@]host:path — a ':' whose left side has no '/'.
 	if i := strings.Index(u, ":"); i > 0 && !strings.Contains(u[:i], "/") {
 		return nil
 	}
-	return fmt.Errorf("repoURL %q has no recognized transport (expected https://, ssh://, or scp-like git@host:path)", redactURL(u))
+	return wrongInputError{fmt.Errorf("repoURL %q has no recognized transport (expected https://, ssh://, or scp-like git@host:path)", redactURL(u))}
 }
 
 // Clone fetches the commit at revision into a temporary bare repository and
@@ -352,24 +354,43 @@ func GitAuthFromSecret(data map[string][]byte, secretType string) (*GitAuth, err
 	}
 }
 
-// redactURL strips user info from a URL for safe logging.
-// It handles https://user:pass@host/path but leaves SCP-style URLs
-// (git@github.com:org/repo) unchanged since git@ is a username, not a secret.
-func redactURL(rawURL string) string {
-	if idx := strings.Index(rawURL, "@"); idx >= 0 {
-		protoEnd := strings.Index(rawURL, "://")
-		if protoEnd >= 0 && protoEnd < idx {
-			// URL-style: redact user:password portion.
-			return rawURL[:protoEnd+3] + "***" + rawURL[idx:]
-		}
-		// SCP-style (git@host:path): check if there's a colon after @ with no ://
-		// before it. This is a benign git username, not a secret.
-		if !strings.Contains(rawURL[:idx], "://") {
-			return rawURL // SCP-style, don't redact
-		}
-		return "***" + rawURL[idx:]
+// redactURL strips the user info and the query of a repository URL.
+func redactURL(rawURL string) string { return secretredact.URL(rawURL) }
+
+// redactGitOutput strips the user info and the query of each URL in the output
+// of git, and each value of the credential. It replaces repoURL first, because a
+// raw space in repoURL hides its end.
+func redactGitOutput(out, repoURL string, auth *GitAuth) string {
+	values := repoUserInfo(repoURL)
+	if auth != nil {
+		values = append(values, auth.Username, auth.Password)
 	}
-	return rawURL
+	out = strings.ReplaceAll(out, repoURL, redactURL(repoURL))
+	return secretredact.URLs(secretredact.Values(out, values...))
+}
+
+// repoUserInfo returns the user name and the password in repoURL, as written
+// and decoded.
+func repoUserInfo(repoURL string) []string {
+	_, rest, ok := strings.Cut(repoURL, "://")
+	if !ok {
+		rest = repoURL
+	}
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		rest = rest[:end]
+	}
+	at := strings.LastIndex(rest, "@")
+	if at < 0 {
+		return nil
+	}
+	user, password, _ := strings.Cut(rest[:at], ":")
+	values := []string{user, password}
+	for _, value := range []string{user, password} {
+		if decoded, err := url.PathUnescape(value); err == nil {
+			values = append(values, decoded)
+		}
+	}
+	return values
 }
 
 // RemoteSHA returns the commit SHA for a remote branch or tag with git
@@ -409,11 +430,11 @@ func (g *GitCloner) RemoteSHA(ctx context.Context, repoURL, revision string, aut
 		if ctx.Err() != nil {
 			return "", fmt.Errorf("git ls-remote %s %s: %w", redactURL(repoURL), revision, ctx.Err())
 		}
-		return "", fmt.Errorf("git ls-remote %s %s: %s", redactURL(repoURL), revision, stderr.String())
+		return "", fmt.Errorf("git ls-remote %s %s: %s", redactURL(repoURL), revision, redactGitOutput(stderr.String(), repoURL, auth))
 	}
 	sha, ok := lsRemoteSHA(stdout.String())
 	if !ok {
-		return "", fmt.Errorf("git ls-remote: no output for %s %s", redactURL(repoURL), revision)
+		return "", wrongInputError{fmt.Errorf("git ls-remote: no output for %s %s", redactURL(repoURL), revision)}
 	}
 	return sha, nil
 }

@@ -1227,7 +1227,7 @@ func TestComposer_RejectsInvalidItemRefAsInput(t *testing.T) {
 }
 
 // A git input whose remote never answers ends at the compose deadline. The
-// compose then reports a compose error for the input as data.
+// compose then reports a fault for the input as data.
 func TestCompose_GitInputStopsAtDeadline(t *testing.T) {
 	remote := newSilentRemote(t)
 	c := NewComposer(&fakeItemLookup{}, NewResolver(noop.NewMeterProvider(), t.TempDir()), t.TempDir(), "")
@@ -1248,10 +1248,10 @@ func TestCompose_GitInputStopsAtDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Compose returned a hard error, want the failure as data: %v", err)
 	}
-	if len(result.Errors) != 1 ||
-		!strings.Contains(result.Errors[0], "git input[0]") ||
-		!strings.Contains(result.Errors[0], context.DeadlineExceeded.Error()) {
-		t.Errorf("result.Errors = %q, want one git input[0] deadline error", result.Errors)
+	if len(result.Errors) != 0 || len(result.Faults) != 1 ||
+		!strings.Contains(result.Faults[0], "git input[0]") ||
+		!strings.Contains(result.Faults[0], context.DeadlineExceeded.Error()) {
+		t.Errorf("errors = %q, faults = %q, want one git input[0] deadline fault", result.Errors, result.Faults)
 	}
 	remote.assertPeerClosed(t)
 }

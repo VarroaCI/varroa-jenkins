@@ -4,18 +4,22 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/bundle/pipelinetemplate"
+	"github.com/varroaci/varroa-jenkins/internal/secretredact"
 )
 
-// ItemLookup fetches CatalogItem CRDs for the composer.
+// ItemLookup fetches CatalogItem CRDs for the composer. An absent item is a nil
+// item or a Kubernetes NotFound error. Each other error is a failed read.
 type ItemLookup interface {
 	GetCatalogItemCRD(ctx context.Context, name, namespace string) (*v1alpha1.CatalogItem, error)
 }
@@ -56,6 +60,21 @@ type ComposeResult struct {
 	Warnings []string
 	// Errors holds validation errors discovered during composition.
 	Errors []string
+	// Faults lists the inputs that this pass could not read. A later pass can
+	// read them, so a fault is no verdict on the bundle. Each entry can hold
+	// the text of a Kubernetes, git, or registry error, and no credential.
+	Faults []string
+}
+
+// addInputError records why an input gave no content, as a fault or as an
+// error.
+func (r *ComposeResult) addInputError(err error) {
+	text := secretredact.URLs(err.Error())
+	if errors.Is(err, errInputFault) {
+		r.Faults = append(r.Faults, text)
+		return
+	}
+	r.Errors = append(r.Errors, text)
 }
 
 // Compose composes a ComposedBundleSpec into a MaterializedBundle.
@@ -70,6 +89,10 @@ type ComposeResult struct {
 // resolvedOCIAuth may be nil. When set, it provides pre-resolved OCIAuth for
 // OCI inputs (keyed by input index). The caller is responsible for reading
 // Secrets and converting them to OCIAuth.
+//
+// An input that this pass cannot read goes into Faults, never into Missing or
+// Errors. The result then lacks that input, so a caller must not store it.
+// A merge error comes with a result too, which only names the Faults.
 func (c *Composer) Compose(ctx context.Context, ns string, spec *v1alpha1.ComposedBundleSpec, resolvedAuth map[int]*GitAuth, resolvedOCIAuth map[int]*OCIAuth) (*ComposeResult, error) {
 	result := &ComposeResult{}
 
@@ -133,19 +156,33 @@ func (c *Composer) Compose(ctx context.Context, ns string, spec *v1alpha1.Compos
 			if ref.Namespace != "" {
 				// Explicit namespace: exact lookup only, no fallback (rows 1-2).
 				// NEVER emits a shadowing warning — naming a namespace IS the explicit choice.
-				item, err = c.lookup.GetCatalogItemCRD(ctx, ref.Name, ref.Namespace)
-				if err != nil || item == nil {
+				item, err = c.lookupItem(ctx, ref.Name, ref.Namespace)
+				if err != nil {
+					result.Faults = append(result.Faults, err.Error())
+					continue
+				}
+				if item == nil {
 					result.Missing = append(result.Missing, ref.Namespace+"/"+ref.Name)
 					continue
 				}
 			} else {
 				// Unset: E's S1 chain, unchanged (rows 3-6).
-				item, err = c.lookup.GetCatalogItemCRD(ctx, ref.Name, ns)
-				localHit := err == nil && item != nil // capture BEFORE the fallback attempt
-				if !localHit && c.operatorNamespace != "" && c.operatorNamespace != ns {
-					item, err = c.lookup.GetCatalogItemCRD(ctx, ref.Name, c.operatorNamespace)
+				// Only an absent local item falls back: a failed local read must
+				// not put the operator-namespace item in its place.
+				item, err = c.lookupItem(ctx, ref.Name, ns)
+				if err != nil {
+					result.Faults = append(result.Faults, err.Error())
+					continue
 				}
-				if err != nil || item == nil {
+				localHit := item != nil // capture BEFORE the fallback attempt
+				if !localHit && c.operatorNamespace != "" && c.operatorNamespace != ns {
+					item, err = c.lookupItem(ctx, ref.Name, c.operatorNamespace)
+					if err != nil {
+						result.Faults = append(result.Faults, err.Error())
+						continue
+					}
+				}
+				if item == nil {
 					result.Missing = append(result.Missing, ref.Name)
 					continue
 				}
@@ -266,17 +303,20 @@ func (c *Composer) Compose(ctx context.Context, ns string, spec *v1alpha1.Compos
 			// /tmp it can be absent after an operator restart, which would
 			// otherwise hard-fail every git-input compose.
 			if err := os.MkdirAll(c.workDir, 0o755); err != nil {
-				return nil, fmt.Errorf("input[%d]: ensure compose work dir: %w", i, err)
+				result.Faults = append(result.Faults, fmt.Sprintf("input[%d]: ensure compose work dir: %v", i, err))
+				continue
 			}
 			cloneDir, err := os.MkdirTemp(c.workDir, "composed-input-*")
 			if err != nil {
-				return nil, fmt.Errorf("input[%d]: create temp clone dir: %w", i, err)
+				result.Faults = append(result.Faults, fmt.Sprintf("input[%d]: create temp clone dir: %v", i, err))
+				continue
 			}
 			defer func() { _ = os.RemoveAll(cloneDir) }() // clean up after materialization
 
 			mat, err := c.resolver.Materialize(ctx, gs.RepoURL, gs.Path, gs.Revision, cloneDir, auth)
 			if err != nil {
-				result.Errors = append(result.Errors, fmt.Sprintf("git input[%d] (%s): %v", i, gs.RepoURL, err))
+				err = fmt.Errorf("git input[%d] (%s): %w", i, redactURL(gs.RepoURL), err)
+				result.addInputError(err)
 				continue
 			}
 
@@ -289,7 +329,7 @@ func (c *Composer) Compose(ctx context.Context, ns string, spec *v1alpha1.Compos
 			}
 			if mat.ItemsYAML != "" {
 				groups["item"] = append(groups["item"], mat.ItemsYAML)
-				itemSources = append(itemSources, fmt.Sprintf("git input[%d] (%s)", i, gs.RepoURL))
+				itemSources = append(itemSources, fmt.Sprintf("git input[%d] (%s)", i, redactURL(gs.RepoURL)))
 			}
 			if mat.RbacYAML != "" {
 				groups["rbac"] = append(groups["rbac"], mat.RbacYAML)
@@ -317,17 +357,20 @@ func (c *Composer) Compose(ctx context.Context, ns string, spec *v1alpha1.Compos
 
 			// Ensure the work dir exists before MkdirTemp.
 			if err := os.MkdirAll(c.workDir, 0o755); err != nil {
-				return nil, fmt.Errorf("input[%d]: ensure compose work dir: %w", i, err)
+				result.Faults = append(result.Faults, fmt.Sprintf("input[%d]: ensure compose work dir: %v", i, err))
+				continue
 			}
 			cloneDir, err := os.MkdirTemp(c.workDir, "composed-oci-input-*")
 			if err != nil {
-				return nil, fmt.Errorf("input[%d]: create temp OCI clone dir: %w", i, err)
+				result.Faults = append(result.Faults, fmt.Sprintf("input[%d]: create temp OCI clone dir: %v", i, err))
+				continue
 			}
 			defer func() { _ = os.RemoveAll(cloneDir) }()
 
 			mat, err := c.resolver.MaterializeOCI(ctx, ocs.Ref, ocs.Path, cloneDir, auth)
 			if err != nil {
-				result.Errors = append(result.Errors, fmt.Sprintf("OCI input[%d] (%s): %v", i, ocs.Ref, err))
+				err = fmt.Errorf("OCI input[%d] (%s): %w", i, ocs.Ref, err)
+				result.addInputError(err)
 				continue
 			}
 
@@ -371,12 +414,12 @@ func (c *Composer) Compose(ctx context.Context, ns string, spec *v1alpha1.Compos
 	if len(groups["jcasc"]) > 0 || len(groups["podtemplate"]) > 0 {
 		merged, err := inlineMergeJcasc(groups["jcasc"], strategy)
 		if err != nil {
-			return nil, fmt.Errorf("merge jcasc: %w", err)
+			return result, fmt.Errorf("merge jcasc: %w", err)
 		}
 		if len(groups["podtemplate"]) > 0 {
 			merged, err = injectPodTemplatesIntoJCasC(merged, groups["podtemplate"])
 			if err != nil {
-				return nil, fmt.Errorf("inject pod templates: %w", err)
+				return result, fmt.Errorf("inject pod templates: %w", err)
 			}
 		}
 		jenkinsYAML = merged
@@ -387,7 +430,7 @@ func (c *Composer) Compose(ctx context.Context, ns string, spec *v1alpha1.Compos
 
 	itemsYAML, droppedItemKeys, err := composeItems(groups["item"], itemSources)
 	if err != nil {
-		return nil, fmt.Errorf("compose items: %w", err)
+		return result, fmt.Errorf("compose items: %w", err)
 	}
 	for _, d := range droppedItemKeys {
 		result.Warnings = append(result.Warnings, fmt.Sprintf(
@@ -395,11 +438,11 @@ func (c *Composer) Compose(ctx context.Context, ns string, spec *v1alpha1.Compos
 	}
 	rbacYAML, err := composeRbac(groups["rbac"])
 	if err != nil {
-		return nil, fmt.Errorf("compose rbac: %w", err)
+		return result, fmt.Errorf("compose rbac: %w", err)
 	}
 	pipelineTemplatesYAML, err := composePipelineTemplates(pipelineTemplates)
 	if err != nil {
-		return nil, fmt.Errorf("compose pipeline templates: %w", err)
+		return result, fmt.Errorf("compose pipeline templates: %w", err)
 	}
 
 	// An items-declared definition.varroaTemplate is fully visible at
@@ -442,6 +485,19 @@ func (c *Composer) Compose(ctx context.Context, ns string, spec *v1alpha1.Compos
 	result.BundleYAML = strings.Join(bundleParts, "\n---\n")
 
 	return result, nil
+}
+
+// lookupItem returns the named item, or nil when it does not exist. An error
+// is a failed read.
+func (c *Composer) lookupItem(ctx context.Context, name, namespace string) (*v1alpha1.CatalogItem, error) {
+	item, err := c.lookup.GetCatalogItemCRD(ctx, name, namespace)
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read itemRef %q in namespace %s: %w", name, namespace, err)
+	}
+	return item, nil
 }
 
 // inlineMergeJcasc merges multiple JCasC YAML strings using mergeMaps.

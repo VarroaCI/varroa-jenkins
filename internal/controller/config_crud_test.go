@@ -1186,6 +1186,51 @@ func TestHandleBundlesPreviewInvalidJSON(t *testing.T) {
 	}
 }
 
+// TestHandleBundlesPreview_NamesAnUnreadInput pins that a preview lists an
+// input that the compose could not read, and does not call it absent.
+func TestHandleBundlesPreview_NamesAnUnreadInput(t *testing.T) {
+	fc := newFakeClient()
+	store := crdstore.NewFake()
+	gvr, err := crdstore.GVRFor[v1alpha1.CatalogItem]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.FailAlways("get", gvr, errors.New("etcdserver: request timed out"))
+	cr, _ := newTestConfigCRUD(fc, "", bundle.NewComposer(storeItemLookup{store}, nil, t.TempDir(), ""))
+	spec := v1alpha1.ComposedBundleSpec{Inputs: []v1alpha1.ComposedInput{{ItemRef: &v1alpha1.ComposedItemRef{Name: "theme"}}}}
+	var resp bus.BundleComposeResponse
+	jsonUnmarshal(t, cr.HandleBundlesPreview(jsonMarshal(t, bus.BundleComposeRequest{Namespace: "ns", Spec: jsonMarshal(t, spec)})), &resp)
+	if resp.Preview == nil || len(resp.Preview.Missing) != 0 || len(resp.Preview.Errors) != 1 ||
+		!strings.Contains(resp.Preview.Errors[0], "request timed out") {
+		t.Errorf("preview = %+v, want one error for the failed read", resp.Preview)
+	}
+}
+
+// TestHandleBundlesPreview_MergeErrorNamesAnUnreadInput pins that a merge
+// conflict does not hide an input that the compose could not read.
+func TestHandleBundlesPreview_MergeErrorNamesAnUnreadInput(t *testing.T) {
+	store := crdstore.NewFake()
+	gvr, err := crdstore.GVRFor[v1alpha1.CatalogItem]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := jcascItem("a", "jenkins:\n  systemMessage: a\n"), jcascItem("b", "jenkins:\n  systemMessage: b\n")
+	crdstore.MustSeed(store, a)
+	crdstore.MustSeed(store, b)
+	store.FailNext("get", gvr, errors.New("etcdserver: request timed out"))
+	cr, _ := newTestConfigCRUD(newFakeClient(), "", bundle.NewComposer(storeItemLookup{store}, nil, t.TempDir(), ""))
+	var spec v1alpha1.ComposedBundleSpec
+	for _, name := range []string{"unread", "a", "b"} {
+		spec.Inputs = append(spec.Inputs, v1alpha1.ComposedInput{ItemRef: &v1alpha1.ComposedItemRef{Name: name}})
+	}
+	var resp bus.BundleComposeResponse
+	jsonUnmarshal(t, cr.HandleBundlesPreview(jsonMarshal(t, bus.BundleComposeRequest{Namespace: "ns", Spec: jsonMarshal(t, spec)})), &resp)
+	if resp.Preview == nil || len(resp.Preview.Errors) != 2 || !strings.Contains(resp.Preview.Errors[0], "request timed out") ||
+		!strings.Contains(resp.Preview.Errors[1], "merge jcasc") {
+		t.Errorf("preview = %+v, want the unread input and the conflict", resp.Preview)
+	}
+}
+
 func TestHandleBundlesPreview_OCIAuthError(t *testing.T) {
 	fc := newFakeClient()
 	// Create a minimal composer (with no resolver — OCI source will find it missing).

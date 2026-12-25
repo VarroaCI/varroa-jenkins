@@ -226,7 +226,8 @@ func (r *Resolver) SetOIDCConfig(issuer, clientID, clientSecret string) {
 // content, and loads variables — but does NOT inject varroa_* variables or
 // resolve ${var} placeholders. The returned MaterializedBundle retains
 // unresolved ${var} references so it can be reused across controllers.
-// auth may be nil for public repositories.
+// auth may be nil for public repositories. An error that carries errInputFault
+// comes from the fetch, not from the content.
 func (r *Resolver) Materialize(ctx context.Context, repoURL, path, revision string, cloneDir string, auth *GitAuth) (*MaterializedBundle, error) {
 	if repoURL == "" {
 		return nil, fmt.Errorf("repoURL is required")
@@ -236,19 +237,19 @@ func (r *Resolver) Materialize(ctx context.Context, repoURL, path, revision stri
 	}
 
 	if r.Logger != nil {
-		r.Logger.Debug("materializing bundle", "ref", repoURL, "path", path, "revision", revision)
+		r.Logger.Debug("materializing bundle", "ref", redactURL(repoURL), "path", path, "revision", revision)
 	}
 
 	// Clean any previous clone before creating the directory.
 	if err := os.RemoveAll(cloneDir); err != nil {
-		return nil, fmt.Errorf("clean clone dir: %w", err)
+		return nil, inputFault(fmt.Errorf("clean clone dir: %w", err))
 	}
 	if err := os.MkdirAll(cloneDir, 0755); err != nil {
-		return nil, fmt.Errorf("create clone dir: %w", err)
+		return nil, inputFault(fmt.Errorf("create clone dir: %w", err))
 	}
 
 	if r.Logger != nil {
-		r.Logger.Info("cloning repo", "url", repoURL)
+		r.Logger.Info("cloning repo", "url", redactURL(repoURL))
 	}
 	var sha string
 	if err := func() error {
@@ -276,9 +277,9 @@ func (r *Resolver) Materialize(ctx context.Context, repoURL, path, revision stri
 		return err
 	}(); err != nil {
 		if r.Logger != nil {
-			r.Logger.Error("clone failed", "error", err, "url", repoURL)
+			r.Logger.Error("clone failed", "error", err, "url", redactURL(repoURL))
 		}
-		return nil, fmt.Errorf("clone bundle repo: %w", err)
+		return nil, inputFault(fmt.Errorf("clone bundle repo: %w", err))
 	}
 
 	bundleDir, err := ResolveContainedPath(cloneDir, path)
@@ -362,7 +363,7 @@ func (r *Resolver) materializeDir(bundleDir string) (*MaterializedBundle, error)
 
 // MaterializeOCI pulls an OCI artifact bundle, extracts its bundle layer into
 // cloneDir, then materializes the result identically to Materialize. auth may
-// be nil for public artifacts.
+// be nil for public artifacts. It marks a failed fetch as Materialize does.
 func (r *Resolver) MaterializeOCI(ctx context.Context, ref, path, cloneDir string, auth *OCIAuth) (*MaterializedBundle, error) {
 	if ref == "" {
 		return nil, fmt.Errorf("OCI ref is required")
@@ -380,10 +381,10 @@ func (r *Resolver) MaterializeOCI(ctx context.Context, ref, path, cloneDir strin
 
 	// Clean any previous content before creating the directory.
 	if err := os.RemoveAll(cloneDir); err != nil {
-		return nil, fmt.Errorf("clean clone dir: %w", err)
+		return nil, inputFault(fmt.Errorf("clean clone dir: %w", err))
 	}
 	if err := os.MkdirAll(cloneDir, 0755); err != nil {
-		return nil, fmt.Errorf("create clone dir: %w", err)
+		return nil, inputFault(fmt.Errorf("create clone dir: %w", err))
 	}
 
 	// Build a temp docker config.json for auth (if any).
@@ -415,7 +416,7 @@ func (r *Resolver) MaterializeOCI(ctx context.Context, ref, path, cloneDir strin
 	// Pull the manifest.
 	manifest, err := store.Pull(ctx, ref)
 	if err != nil {
-		return nil, fmt.Errorf("pull OCI artifact %q: %w", ref, err)
+		return nil, inputFault(fmt.Errorf("pull OCI artifact %q: %w", ref, auth.RedactError(err)))
 	}
 
 	if len(manifest.Layers) == 0 {
@@ -426,13 +427,13 @@ func (r *Resolver) MaterializeOCI(ctx context.Context, ref, path, cloneDir strin
 	layer := manifest.Layers[0]
 	rc, err := store.FetchBlob(ctx, layer.Digest)
 	if err != nil {
-		return nil, fmt.Errorf("fetch bundle layer %q: %w", layer.Digest, err)
+		return nil, inputFault(fmt.Errorf("fetch bundle layer %q: %w", layer.Digest, auth.RedactError(err)))
 	}
 	defer func() { _ = rc.Close() }()
 
 	// Untar + gunzip the bundle layer into cloneDir.
-	if err := untarGzip(rc, cloneDir); err != nil {
-		return nil, fmt.Errorf("extract bundle layer: %w", err)
+	if err := extractLayer(rc, cloneDir); err != nil {
+		return nil, err
 	}
 
 	bundleDir, err := ResolveContainedPath(cloneDir, path)

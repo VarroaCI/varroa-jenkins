@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	godigest "github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -17,7 +19,14 @@ import (
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
 	"oras.land/oras-go/v2/registry/remote/credentials"
+
+	"github.com/varroaci/varroa-jenkins/internal/secretredact"
 )
+
+// ErrInvalidArtifact marks an artifact that is wrong in itself: a manifest that
+// does not decode, or a digest that does not parse. The same artifact gives the
+// same error again.
+var ErrInvalidArtifact = errors.New("invalid artifact")
 
 // RegistryOptions configures the RegistryStore.
 type RegistryOptions struct {
@@ -30,7 +39,9 @@ type RegistryOptions struct {
 	Insecure bool
 }
 
-// RegistryStore implements BlobStore backed by a remote OCI registry.
+// RegistryStore implements BlobStore backed by a remote OCI registry. A
+// registry can redirect a read to a signed URL, so the text of each returned
+// error goes through secretredact.URLError.
 type RegistryStore struct {
 	repo   *remote.Repository
 	refStr string
@@ -123,7 +134,7 @@ func (r *RegistryStore) Push(ctx context.Context, ref string, manifest Manifest)
 		return fmt.Errorf("marshal manifest: %w", err)
 	}
 	desc := content.NewDescriptorFromBytes(ocispec.MediaTypeImageManifest, manifestBytes)
-	return r.repo.PushReference(ctx, desc, bytes.NewReader(manifestBytes), ref)
+	return secretredact.URLError(r.repo.PushReference(ctx, desc, bytes.NewReader(manifestBytes), ref))
 }
 
 // PushBlob pushes a blob and returns its digest and size.
@@ -134,25 +145,30 @@ func (r *RegistryStore) PushBlob(ctx context.Context, mediaType string, contentR
 	}
 	desc := content.NewDescriptorFromBytes(mediaType, data)
 	if err := r.repo.Push(ctx, desc, bytes.NewReader(data)); err != nil {
-		return "", 0, err
+		return "", 0, secretredact.URLError(err)
 	}
 	return desc.Digest.String(), desc.Size, nil
 }
 
 // Pull retrieves a manifest by reference.
 func (r *RegistryStore) Pull(ctx context.Context, ref string) (Manifest, error) {
-	_, rc, err := r.repo.FetchReference(ctx, ref)
+	desc, rc, err := r.repo.FetchReference(ctx, ref)
 	if err != nil {
-		return Manifest{}, fmt.Errorf("fetch reference %q: %w", ref, err)
+		return Manifest{}, fmt.Errorf("fetch reference %q: %w", ref, secretredact.URLError(err))
 	}
 	defer func() { _ = rc.Close() }()
 	ociManifestBytes, err := io.ReadAll(rc)
 	if err != nil {
-		return Manifest{}, fmt.Errorf("read manifest %q: %w", ref, err)
+		return Manifest{}, fmt.Errorf("read manifest %q: %w", ref, secretredact.URLError(err))
 	}
 	var ociManifest ocispec.Manifest
 	if err := json.Unmarshal(ociManifestBytes, &ociManifest); err != nil {
-		return Manifest{}, fmt.Errorf("unmarshal manifest %q: %w", ref, err)
+		err = fmt.Errorf("unmarshal manifest %q: %w", ref, err)
+		// A web page of a proxy also does not decode, and it is no artifact.
+		if strings.HasSuffix(desc.MediaType, "json") && desc.Digest == godigest.FromBytes(ociManifestBytes) {
+			err = fmt.Errorf("%w: %w", ErrInvalidArtifact, err)
+		}
+		return Manifest{}, err
 	}
 	return fromOCIManifest(ociManifest), nil
 }
@@ -161,7 +177,7 @@ func (r *RegistryStore) Pull(ctx context.Context, ref string) (Manifest, error) 
 func (r *RegistryStore) Resolve(ctx context.Context, ref string) (Descriptor, error) {
 	desc, err := r.repo.Resolve(ctx, ref)
 	if err != nil {
-		return Descriptor{}, fmt.Errorf("resolve %q: %w", ref, err)
+		return Descriptor{}, fmt.Errorf("resolve %q: %w", ref, secretredact.URLError(err))
 	}
 	return descriptorFromOCI(desc), nil
 }
@@ -170,11 +186,11 @@ func (r *RegistryStore) Resolve(ctx context.Context, ref string) (Descriptor, er
 func (r *RegistryStore) FetchBlob(ctx context.Context, digest string) (io.ReadCloser, error) {
 	d, err := godigest.Parse(digest)
 	if err != nil {
-		return nil, fmt.Errorf("parse digest %q: %w", digest, err)
+		return nil, fmt.Errorf("%w: parse digest %q: %w", ErrInvalidArtifact, digest, err)
 	}
 	_, rc, err := r.repo.Blobs().FetchReference(ctx, d.String())
 	if err != nil {
-		return nil, fmt.Errorf("fetch blob %q: %w", digest, err)
+		return nil, fmt.Errorf("fetch blob %q: %w", digest, secretredact.URLError(err))
 	}
 	return rc, nil
 }
@@ -196,7 +212,7 @@ func (r *RegistryStore) ListManifests(ctx context.Context) ([]Descriptor, error)
 		}
 		return nil
 	}); err != nil {
-		return nil, fmt.Errorf("list tags: %w", err)
+		return nil, fmt.Errorf("list tags: %w", secretredact.URLError(err))
 	}
 	// A registry lists tags sorted inside one page, but a page boundary or
 	// another implementation can change the order. The sort gives every

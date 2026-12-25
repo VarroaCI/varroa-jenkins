@@ -5,6 +5,8 @@ import (
 	"fmt"
 
 	"oras.land/oras-go/v2"
+
+	"github.com/varroaci/varroa-jenkins/internal/secretredact"
 )
 
 // hasTarget is implemented by LayoutStore and RegistryStore to expose the
@@ -27,7 +29,7 @@ func Copy(ctx context.Context, src BlobStore, srcRef string, dst BlobStore, dstR
 
 	_, err := oras.Copy(ctx, srcTarget.target(), srcRef, dstTarget.target(), dstRef, oras.DefaultCopyOptions)
 	if err != nil {
-		return fmt.Errorf("oras copy from %q to %q: %w", srcRef, dstRef, err)
+		return fmt.Errorf("oras copy from %q to %q: %w", srcRef, dstRef, secretredact.URLError(err))
 	}
 	return nil
 }
