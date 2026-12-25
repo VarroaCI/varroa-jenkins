@@ -732,3 +732,67 @@ func TestBusReadModel_InfoReadError(t *testing.T) {
 		t.Fatalf("Info after close = ok %v err %v, want false and an error", ok, err)
 	}
 }
+
+// offerResult runs one OfferSecretsState and waits for its result.
+func offerResult(t *testing.T, tr *BusTransport, name string, state *mitev1.SecretsState) error {
+	t.Helper()
+	result := make(chan error, 1)
+	tr.OfferSecretsState("ns", name, state, func(err error) { result <- err })
+	select {
+	case err := <-result:
+		return err
+	case <-time.After(15 * time.Second):
+		t.Fatal("OfferSecretsState gave no result")
+		return nil
+	}
+}
+
+// TestBusTransport_OfferSecretsState proves the confirmed delivery, the missing
+// gateway, and the order: a desired state that follows the command arrives
+// after it.
+func TestBusTransport_OfferSecretsState(t *testing.T) {
+	s := startNATS(t)
+	tr := newBusTransport(t, s)
+	got := fakeGatewayDesired(t, s, "ns", "c1")
+	state := &mitev1.SecretsState{Revision: "r1", EngineName: "main", EngineJson: "{}"}
+
+	confirmed := make(chan error, 1)
+	tr.OfferSecretsState("ns", "c1", state, func(err error) { confirmed <- err })
+	if err := tr.Send(context.Background(), "ns", "c1", &mitev1.OperatorMessage{
+		Message: &mitev1.OperatorMessage_DesiredState{DesiredState: &mitev1.DesiredStateCommand{DesiredStateHash: "h"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var first, second mitev1.OperatorMessage
+	if err := json.Unmarshal(<-got, &first); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(<-got, &second); err != nil {
+		t.Fatal(err)
+	}
+	if st := first.GetSecretsState(); st == nil || st.Revision != "r1" || second.GetDesiredState() == nil {
+		t.Fatalf("the gateway got %T and then %T", first.Message, second.Message)
+	}
+	select {
+	case err := <-confirmed:
+		if err != nil {
+			t.Fatalf("the confirmed command gave %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("no confirm")
+	}
+	if err := offerResult(t, tr, "nobody", state); !errors.Is(err, ErrMiteUnreachable) {
+		t.Fatalf("no gateway: err = %v, want ErrMiteUnreachable", err)
+	}
+}
+
+// TestBusTransport_OfferSecretsStateTooLarge proves that the caller knows a
+// command above the NATS limit when the call returns.
+func TestBusTransport_OfferSecretsStateTooLarge(t *testing.T) {
+	tr := newBusTransport(t, startNATS(t))
+	var got error
+	tr.OfferSecretsState("ns", "c1", &mitev1.SecretsState{EngineJson: strings.Repeat("x", 1100*1024)}, func(err error) { got = err })
+	if !errors.Is(got, nats.ErrMaxPayload) || !strings.Contains(got.Error(), "above the NATS max payload") {
+		t.Fatalf("err = %v, want nats.ErrMaxPayload with the size", got)
+	}
+}

@@ -1,13 +1,9 @@
 package identity
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"time"
-
-	"github.com/varroaci/varroa-jenkins/internal/bus"
 )
 
 // RequestTimeout is the longest wait for one answer. The recorder drops a
@@ -85,72 +81,4 @@ func DecodeReply(data []byte) (Reply, error) {
 		w.Reply.Token = NewToken(w.Token, time.Unix(w.ExpiresAt, 0))
 	}
 	return w.Reply, nil
-}
-
-// Relay asks the recorder for the identities of one process.
-type Relay struct {
-	// Conn has the inbox prefix of its user. The recorder answers no other inbox.
-	Conn *bus.Conn
-	// Cluster is the cluster of this process.
-	Cluster string
-	// Kind is the kind of the subject that this process can publish on.
-	Kind string
-	// Timeout is the wait for one answer. Zero is RequestTimeout.
-	Timeout time.Duration
-}
-
-// Token returns a signed identity of by. The fleet has one audience, so the name
-// of the engine changes nothing. It is there for the interface of the reader.
-func (r Relay) Token(ctx context.Context, by Subject, _ string) (Token, error) {
-	reply, err := r.ask(ctx, Request{Subject: by})
-	if err != nil {
-		return Token{}, err
-	}
-	if reply.Token.Raw() == "" {
-		return Token{}, ErrUnavailable
-	}
-	return reply.Token, nil
-}
-
-// PublicKeys returns the issuer, the audience, and the public keys of the core
-// cluster. Only the kind operator gets an answer.
-func (r Relay) PublicKeys(ctx context.Context) (Reply, error) {
-	reply, err := r.ask(ctx, Request{PublicKeys: true})
-	if err != nil {
-		return Reply{}, err
-	}
-	if reply.Issuer == "" || len(reply.Keys) == 0 {
-		return Reply{}, ErrUnavailable
-	}
-	return reply, nil
-}
-
-func (r Relay) ask(ctx context.Context, req Request) (Reply, error) {
-	data, err := json.Marshal(req)
-	if err != nil {
-		return Reply{}, fmt.Errorf("encode the identity request: %w", err)
-	}
-	timeout := r.Timeout
-	if timeout <= 0 {
-		timeout = RequestTimeout
-	}
-	msg, err := r.Conn.RequestWithContext(ctx, bus.LedgerIdentitySubject(r.Cluster, r.Kind), data, timeout)
-	switch {
-	case bus.IsNoResponder(err):
-		return Reply{}, fmt.Errorf("%w: %w", ErrUnavailable, ErrNoAnswer)
-	case err != nil:
-		return Reply{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
-	}
-	reply, err := DecodeReply(msg.Data)
-	if err != nil {
-		return Reply{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
-	}
-	switch reply.Reason {
-	case "":
-		return reply, nil
-	case ReasonRefused:
-		return Reply{}, ErrRefused
-	default:
-		return Reply{}, ErrUnavailable
-	}
 }

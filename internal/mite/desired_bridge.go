@@ -29,7 +29,7 @@ type desiredInbox interface {
 }
 
 // desiredRequest is one request from the operator on the desired-state
-// subject: a desired-state command or a token grant.
+// subject. directMessageKind names the messages that it can carry.
 type desiredRequest struct {
 	Data []byte
 	// Confirm answers the operator. Call it only after the command reached
@@ -93,7 +93,8 @@ func (i natsDesiredInbox) Unsubscribe() error {
 // directMessageKind names the operator messages that the desired-state
 // subject carries. The first two carry credentials, so neither may ride a
 // stream. A content-held notice is about the present connection alone, so a
-// stored copy would be wrong on a later one. Any other message returns "": an
+// stored copy would be wrong on a later one. A secrets state holds no value, and
+// the operator sends it again on each new connection. Any other message returns "": an
 // imperative on this path would skip the in-flight limit and the result
 // bookkeeping of the imperative pump.
 func directMessageKind(op *mitev1.OperatorMessage) string {
@@ -104,6 +105,8 @@ func directMessageKind(op *mitev1.OperatorMessage) string {
 		return "token-grant"
 	case op.GetContentHeld() != nil:
 		return "content-held"
+	case op.GetSecretsState() != nil:
+		return "secrets-state"
 	default:
 		return ""
 	}

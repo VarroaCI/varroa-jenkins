@@ -1,0 +1,26 @@
+# The job of the Tenant secrets-check. hack/secrets-engine-live.sh search looks for
+# the name of the job as its control text, so the script and this file hold the same
+# name. The build writes the text to its log and its archive, and then waits, so a
+# check has a live run.
+items:
+  - kind: pipeline
+    name: varroa-live-control
+    parameters:
+      - string:
+          name: WAIT_SECONDS
+          defaultValue: "600"
+    definition:
+      script: |
+        pipeline {
+          agent { label 'secrets-check-default' }
+          stages {
+            stage('control') {
+              steps {
+                echo 'varroa-live-control'
+                writeFile file: 'control.txt', text: 'varroa-live-control'
+                archiveArtifacts artifacts: 'control.txt'
+                sleep time: params.WAIT_SECONDS.toInteger(), unit: 'SECONDS'
+              }
+            }
+          }
+        }

@@ -6,9 +6,12 @@ import (
 	"flag"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -1065,4 +1068,87 @@ func TestReconcileCellNetworkPolicy_PoolReadErrorWritesNothing(t *testing.T) {
 	if len(client.createdCellNetworkPolicies) != 0 {
 		t.Fatalf("createdCellNetworkPolicies = %+v, want none", client.createdCellNetworkPolicies)
 	}
+}
+
+// TestCellPolicyWithEngine renders the policy of a cell with the secrets engine
+// on. The rules come from the SecretsEngine object of this cluster. A policy
+// stays as it is while the Service of the engine cannot be read.
+func TestCellPolicyWithEngine(t *testing.T) {
+	policyRules := func(client *testClient) []networkingv1.NetworkPolicyEgressRule {
+		t.Helper()
+		if len(client.createdCellNetworkPolicies) == 0 {
+			t.Fatal("no policy")
+		}
+		last := client.createdCellNetworkPolicies[len(client.createdCellNetworkPolicies)-1]
+		last.EngineRules = slices.Clone(last.EngineRules)
+		with := buildCellNetworkPolicy(last).Spec.Egress
+		engine := len(last.EngineRules)
+		last.EngineRules = nil
+		without := buildCellNetworkPolicy(last).Spec.Egress
+		if len(with) != len(without)+engine {
+			t.Fatalf("%d rules with the engine and %d without it", len(with), len(without))
+		}
+		return with[len(without)-len(last.ExtraEgress) : len(with)-len(last.ExtraEgress)]
+	}
+	setup := func(network EngineNetworkStore, spec v1alpha1.SecretsEngineSpec) (*testClient, *Reconciler, *v1alpha1.Controller) {
+		client := newTestClientWithBundle()
+		rec := newTestReconcilerWithTokenSigner(client)
+		rec.miteTransport = &captureTransport{}
+		rec.cellsConfig = CellsConfig{NetworkPolicyEnabled: true, CellIsolation: CellIsolation{Enabled: true}}
+		crdstore.MustSeed(client.store, &v1alpha1.SecretsEngine{ObjectMeta: metav1.ObjectMeta{Name: "main"}, Spec: spec})
+		if network != nil {
+			rec.SetSecretsState(&SecretsStateSender{Store: client.store, Transport: &offerTransport{}, Now: time.Now, Logger: testLogger()},
+				NewEngineEgress(network, time.Now))
+		}
+		cr := testController("test", "ns1", v1alpha1.ControllerPhaseConnected)
+		cr.Spec.Cell = &v1alpha1.CellSpec{Enabled: true}
+		return client, rec, cr
+	}
+
+	t.Run("the pods of the Service", func(t *testing.T) {
+		client, rec, cr := setup(networkWith(engineServiceObject(nil)), engineSpec(testEngineAddress))
+		// The bundle cannot be read, so the pass ends at that gate.
+		client.composedBundles = nil
+		_ = rec.reconcileController(t.Context(), cr)
+		rules := policyRules(client)
+		if len(rules) != 1 || rules[0].To[0].PodSelector.MatchLabels["app"] != "engine" || rules[0].Ports[0].Port.IntValue() != 8200 {
+			t.Fatalf("engine rules %+v, want the pods of the engine on port 8200", rules)
+		}
+	})
+	t.Run("the address of a member cluster", func(t *testing.T) {
+		client, rec, cr := setup(networkWith(), engineSpec("https://engine.member-b.example.test:8443", "192.0.2.0/24"))
+		if err := rec.reconcileCellNetworkPolicy(t.Context(), cr, mustRunnerContribution(t, rec, cr)); err != nil {
+			t.Fatal(err)
+		}
+		rules := policyRules(client)
+		if len(rules) != 1 || rules[0].To[0].IPBlock.CIDR != "192.0.2.0/24" || rules[0].Ports[0].Port.IntValue() != 8443 {
+			t.Fatalf("engine rules %+v, want the address range of this cluster", rules)
+		}
+	})
+	t.Run("a Service that cannot be read", func(t *testing.T) {
+		client, rec, cr := setup(networkWith(), engineSpec(testEngineAddress))
+		rec.engineEgress = NewEngineEgress(unreadableServices{}, time.Now)
+		if err := rec.reconcileCellNetworkPolicy(t.Context(), cr, mustRunnerContribution(t, rec, cr)); err != nil {
+			t.Fatal(err)
+		}
+		if len(client.createdCellNetworkPolicies) != 0 || len(client.deletedCellNetworkPolicies) != 0 {
+			t.Fatalf("created %+v, deleted %v, want the policy as it is", client.createdCellNetworkPolicies, client.deletedCellNetworkPolicies)
+		}
+	})
+	t.Run("the engine off", func(t *testing.T) {
+		client, rec, cr := setup(nil, engineSpec(testEngineAddress))
+		if err := rec.reconcileCellNetworkPolicy(t.Context(), cr, mustRunnerContribution(t, rec, cr)); err != nil {
+			t.Fatal(err)
+		}
+		if rules := policyRules(client); len(rules) != 0 {
+			t.Fatalf("engine rules %+v with the feature off", rules)
+		}
+	})
+}
+
+// unreadableServices is an API server that does not answer.
+type unreadableServices struct{ EngineNetworkStore }
+
+func (unreadableServices) ReadService(context.Context, string, string) (*corev1.Service, error) {
+	return nil, errors.New("the API server is away")
 }

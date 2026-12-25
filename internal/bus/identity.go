@@ -1,6 +1,7 @@
 package bus
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"sync"
@@ -119,7 +120,28 @@ func (c *Conn) serveSubjectRequests(subject, queue string, slots *requestSlots, 
 	if err != nil {
 		return nil, err
 	}
+	// Drain reads the field after the return of this function, so no other
+	// goroutine reads it now.
+	r.waitIdle = slots.wait
 	return &Responder{r}, nil
+}
+
+// slotPoll is the time between two looks at the calls in flight during a drain.
+const slotPoll = 5 * time.Millisecond
+
+// wait returns after the last call. The caller makes sure that no new call
+// starts.
+func (s *requestSlots) wait(ctx context.Context) error {
+	poll := time.NewTicker(slotPoll)
+	defer poll.Stop()
+	for len(s.known) > 0 {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-poll.C:
+		}
+	}
+	return nil
 }
 
 // requestSlots bounds the calls in flight and the calls that wait. Each

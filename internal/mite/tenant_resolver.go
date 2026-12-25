@@ -99,25 +99,40 @@ func (r *crdCellTenantResolver) ResolveJobTenant(cluster, ns, cell, jobPath stri
 	if !isCell {
 		return ns + "/" + cell, 0
 	}
+	tenant, generation, _ := r.hostedTenant(cluster, ns, cell, jobPath)
+	return tenant, generation
+}
 
-	tenant := firstPathSegment(jobPath)
+// readCellTenant implements cellTenantReader.
+func (r *crdCellTenantResolver) readCellTenant(cluster, ns, cell, itemPath string) (tenant string, known bool) {
+	isCell, resolved := r.isCell(ns, cell)
+	if !resolved || !isCell {
+		return "", resolved
+	}
+	tenant, _, known = r.hostedTenant(cluster, ns, cell, itemPath)
+	return tenant, known
+}
+
+// hostedTenant returns the tenant of jobPath when it holds a member on the cell.
+// known is false when the Tenant could not be read.
+func (r *crdCellTenantResolver) hostedTenant(cluster, ns, cell, jobPath string) (tenant string, generation int64, known bool) {
+	tenant = firstPathSegment(jobPath)
 	if tenant == "" {
-		return "", 0
+		return "", 0, true
 	}
 
 	placement, resolved := r.tenantPlacement(tenant)
-	if !resolved || !placement.placed {
-		return "", 0
+	if !resolved {
+		return "", 0, false
 	}
-	if !placement.holdsCell(ns, cell) {
-		// The tenant holds no member on this cell. This cell must not
-		// answer for a tenant it does not host.
-		return "", 0
+	// A cell must not answer for a tenant that holds no member on it.
+	if !placement.placed || !placement.holdsCell(ns, cell) {
+		return "", 0, true
 	}
 	if placement.cluster != "" && placement.cluster != cluster {
-		return "", 0
+		return "", 0, true
 	}
-	return tenant, placement.generation
+	return tenant, placement.generation, true
 }
 
 // firstPathSegment returns the first "/"-delimited segment of jobPath,
@@ -227,4 +242,7 @@ func memberCellSet(members []v1alpha1.TenantMemberStatus) map[string]bool {
 	return out
 }
 
-var _ CellTenantResolver = (*crdCellTenantResolver)(nil)
+var (
+	_ CellTenantResolver = (*crdCellTenantResolver)(nil)
+	_ cellTenantReader   = (*crdCellTenantResolver)(nil)
+)

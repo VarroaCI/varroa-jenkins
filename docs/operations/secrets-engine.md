@@ -2,7 +2,7 @@
 
 Varroa can connect to a secrets engine: [OpenBao](https://openbao.org) or HashiCorp Vault. The engine keeps the secrets of the builds, and Varroa stores no value.
 
-In this version, the operator checks the engine, and Varroa publishes the [public keys](#trust-in-the-engine) of its identities. The recorder can sign an [identity](#rules-of-the-engine), but no part of Varroa logs in to the engine or reads a secret from it yet. Builds continue to use Kubernetes Secrets.
+In this version, the operator checks the engine, and Varroa publishes the [public keys](#trust-in-the-engine) of its identities. The recorder signs an [identity](#rules-of-the-engine), and the [mite of a cell](#reads-of-a-cell) can read a secret with it. No pipeline step uses this path yet. Builds continue to use Kubernetes Secrets.
 
 ## Turn the feature on
 
@@ -52,6 +52,8 @@ helm upgrade varroa oci://ghcr.io/varroaci/charts/varroa -n varroa-system \
 
 A `caBundle` replaces the system roots. There is no setting that skips the check of the certificate.
 
+Put certificates only into `caBundle`. With a private key or another block in it, `Ready` is `False` with the reason `SpecInvalid`, and no cell gets the settings. Then remove the block and make a new key, because the object held the old one. A cut block, or a comment that holds the text `-----BEGIN`, gives the same reason: remove it.
+
 ## Mounts
 
 List each key-value mount with its path and its version, `1` or `2`. Varroa refuses each path outside the list. When two mounts match a path, the longest one wins.
@@ -60,7 +62,7 @@ An empty list refuses each path. The check of the engine does not need a mount, 
 
 ## Network policy
 
-With `networkPolicy.enabled`, the operator maintains the policy `varroa-secrets-engine-egress`. It opens the path from the operator pod to the engine.
+With `networkPolicy.enabled`, the operator maintains the policy `varroa-secrets-engine-egress`. It opens the path from the operator pod to the engine. The operator also adds the same rules to the policy of each cell. It writes no cell policy until it can read the Service of the engine one time.
 
 | Address | Rule |
 |---|---|
@@ -184,6 +186,49 @@ EOF
 - A run keeps the cluster of its start. When its tenant moves to another cluster, the recorder refuses that run.
 - The gateways of all clusters use one NATS user. A person who takes over the gateway of one cluster can ask for the identity of a run of each cluster. Add a member cluster only when you trust it as much as the core.
 
+## Reads of a cell
+
+Only a cell reads from the engine. Its mite does each read:
+
+1. It asks the gateway for an identity. The gateway takes the tenant from the placement of the cell and sends the request to the recorder.
+2. The recorder checks the request against the build records and signs the identity.
+3. The mite logs in to the engine with the identity, reads each path one time, and revokes the login.
+
+The mite keeps the identity, the login, and the values in memory only. It stores no value for the next read.
+
+The operator sends the settings of the engine to each cell. New settings arrive also when the cell holds a change in manual mode or in an idle wait. The message holds no value and no token.
+
+| Limit | Value |
+|---|---|
+| Reads of one cell at the same time | 16 |
+| Reads of one tenant on a cell at the same time | 8 |
+| Reads of builds that resume, in one cell and for one tenant | 4 and 2 |
+| Paths and fields in one read | 32 and 256 |
+| Size of one field and of all fields in one read | 64 KiB and 256 KiB |
+| Longest wait for a free place | 3 seconds |
+| Longest wait for an identity | 4 seconds |
+| Longest time of the calls to the engine | 8 seconds |
+
+A read of 32 paths reaches the limit of 8 seconds at a round trip of about 80 ms, because each call to the engine opens its own connection. A field that a read names two times counts two times.
+
+With 16 reads of 1 MiB at the same time, the mite uses at most about 111 MiB, which is 17 MiB below the memory limit of its container.
+
+A read gives all its values, or no value and one reason. The first reasons to know:
+
+| Reason | Meaning | Action |
+|---|---|---|
+| `IdentityUnavailable` | No recorder answered, no place was free, or the mite has no settings yet. | Try again. Then check the recorder. |
+| `IdentityRefused` | The build records do not agree with the request. | Check that the run is on this cell and still runs. |
+| `LoginRefused` | The engine refused the identity. | Check the trust and the claims of the role. |
+| `ReadRefused` | The policy does not allow the path. | Correct the policy. |
+| `EngineUnreachable` | The engine did not answer in time. | Check the engine and the network rules. |
+| `EngineLocked` | The engine is sealed. | Unseal the engine. |
+| `InvalidReference` | The path is not in `kvMounts`, the settings are not usable, the read has too many paths or fields, or the cluster has no `SecretsEngine` object. | Correct the path or the settings. |
+
+A restart of one recorder replica fails no read: the replica finishes its requests before it stops, and the gateway repeats a request that no replica received.
+
+The counter `varroa.gateway.identity.requests` of the gateway has the label `result`: `signed`, `refused`, `unavailable`, or `full`.
+
 ## CPU of the recorder
 
 `secretsEngine.recorderCpuRequest` replaces the default request of `100m` in `recorder.resources`. Another request stays.
@@ -249,6 +294,8 @@ The condition `IdentityReady` shows the state of the keys. A member cluster show
 ## Turn the feature off
 
 Set `secretsEngine.enabled` to `false`. Helm removes the object, and the operator removes its network policy at the next start. Varroa changes nothing in the engine.
+
+A cell learns that the feature is off from its next desired state. A cell in manual mode keeps the last settings until you approve a change or its pod restarts. The recorder signs no identity in this time, so each read fails.
 
 The Secret `varroa-identity-keys` stays, so the trust still works when you turn the feature on again. To end the feature:
 

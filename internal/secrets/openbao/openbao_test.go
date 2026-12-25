@@ -3,6 +3,7 @@ package openbao
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -519,6 +520,39 @@ func TestUnusableAddress(t *testing.T) {
 	for _, address := range []string{"https://[2001:db8::1]:8200", "http://openbao.vault.svc.cluster.local:8200/", "https://192.0.2.4"} {
 		if _, err := New(stubSpec(address)); err != nil {
 			t.Errorf("%s: %v", address, err)
+		}
+	}
+}
+
+// TestCertificatesOnly puts a block with a private key into the bundle, and a block
+// that is cut. New refuses both, and the error holds no byte of the block.
+func TestCertificatesOnly(t *testing.T) {
+	server := httptest.NewTLSServer(http.NotFoundHandler())
+	defer server.Close()
+	good := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}))
+	const hidden = "hidden-bytes-of-a-key-7c1e"
+	key := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte(hidden)}))
+	got, err := Certificates("# a comment " + hidden + "\n" + good)
+	if err != nil || got != good {
+		t.Errorf("a comment stays, or the certificate changes: %v", err)
+	}
+	for name, tc := range map[string]struct{ bundle, cause string }{
+		"a key after the certificate":  {good + key, "PEM block PRIVATE KEY"},
+		"a key before the certificate": {key + good, "PEM block PRIVATE KEY"},
+		"a type with other text":       {good + strings.ReplaceAll(key, "PRIVATE KEY", hidden), "of an unknown type"},
+		"a key that is cut":            {good + key[:len(key)-8], "not complete"},
+		"no certificate":               {"-", "no PEM certificate"},
+		"bytes that are none":          {strings.ReplaceAll(key, "PRIVATE KEY", "CERTIFICATE"), "no PEM certificate"},
+	} {
+		spec := stubSpec("https://bao.example.org")
+		spec.CABundle = tc.bundle
+		_, err := New(spec)
+		if err == nil || !strings.Contains(err.Error(), "caBundle") || !strings.Contains(err.Error(), tc.cause) {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if strings.Contains(err.Error(), hidden) || strings.Contains(err.Error(), base64.StdEncoding.EncodeToString([]byte(hidden))) {
+			t.Errorf("%s: the error holds a part of the block", name)
 		}
 	}
 }

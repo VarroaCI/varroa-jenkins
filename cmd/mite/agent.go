@@ -40,6 +40,7 @@ import (
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/status"
 
+	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/ca"
 	"github.com/varroaci/varroa-jenkins/internal/hibernation"
 	"github.com/varroaci/varroa-jenkins/internal/jenkins"
@@ -47,6 +48,8 @@ import (
 	mitev1 "github.com/varroaci/varroa-jenkins/internal/mite/proto/mitev1"
 	"github.com/varroaci/varroa-jenkins/internal/plugininv"
 	"github.com/varroaci/varroa-jenkins/internal/secretredact"
+	"github.com/varroaci/varroa-jenkins/internal/secrets"
+	"github.com/varroaci/varroa-jenkins/internal/secrets/providers"
 	"github.com/varroaci/varroa-jenkins/internal/telemetry"
 	"github.com/varroaci/varroa-jenkins/internal/triggerwait"
 )
@@ -381,6 +384,22 @@ type Agent struct {
 	// in tests. Zero means the wait derives from claimTimeout.
 	runStateAckWaitOverride time.Duration
 
+	// secrets holds what the operator said about the secrets engine, and
+	// openEngine makes the provider of its settings. A test replaces openEngine.
+	secrets    secretsHolder
+	openEngine func(v1alpha1.SecretsEngineSpec) (secrets.Provider, error)
+	// readSlots divides the reads of the engine between the tenants.
+	readSlots *readSlots
+	slotNote  slotNote
+	// slotWait and loopbackWrite are miteSlotWait and loopbackWriteTimeout,
+	// overridable in tests.
+	slotWait      time.Duration
+	loopbackWrite time.Duration
+	// identitySeq numbers the identity requests, and identityWaiters gives each
+	// reply of the stream to its request.
+	identitySeq     atomic.Uint64
+	identityWaiters *identityWaiterMap
+
 	// localJenkinsURL replaces localJenkinsURLDefault in tests. A test sets
 	// the URL of its own stub server, which listens on a free port.
 	localJenkinsURL string
@@ -456,6 +475,11 @@ func NewAgent(mp metric.MeterProvider, cfg Config) (*Agent, error) {
 		runStateAcks:           newRunStateAckStore(),
 		runStateWaiters:        newRunStateWaiterMap(),
 		runStateAckWaiters:     newRunStateAckWaiterMap(),
+		openEngine:             providers.Open,
+		slotWait:               miteSlotWait,
+		loopbackWrite:          loopbackWriteTimeout,
+		readSlots:              newReadSlots(miteReadSlots, miteTenantReadSlots, miteResumeSlots, miteTenantResumeSlots),
+		identityWaiters:        newIdentityWaiterMap(),
 	}, nil
 }
 
@@ -1509,6 +1533,8 @@ func (a *Agent) processCommands(ctx context.Context) {
 	defer a.crossTenantWaiters.releaseAll()
 	// A run-state post waiting for its ack answers ack-timeout at once.
 	defer a.runStateAckWaiters.releaseAll()
+	// A read of the secrets engine asks again on the next stream.
+	defer a.identityWaiters.releaseAll()
 
 	// The receive goroutines use the session captured here. They never
 	// read a.sess, which the run loop clears when this function returns.
@@ -1556,6 +1582,9 @@ func (a *Agent) processCommands(ctx context.Context) {
 					attribute.String("command_id", m.DesiredState.CommandId),
 				),
 			)
+			// Read here, because a desired state can wait in the mailbox for the
+			// end of a build.
+			a.noteDesiredSecretsEngine(m.DesiredState.SecretsEngine)
 			w := commandWork{desiredStateCmd: m.DesiredState, ctx: cmdCtx, span: span, mailbox: mb}
 			mb.putDesired(w) // never ends session; coalescing is the back-pressure
 
@@ -1597,6 +1626,10 @@ func (a *Agent) processCommands(ctx context.Context) {
 				a.jenkinsTokenMu.Unlock()
 				a.wakeTokenWaiters()
 			}
+		case *mitev1.OperatorMessage_SecretsState:
+			a.storeSecretsState(m.SecretsState)
+		case *mitev1.OperatorMessage_IdentityReply:
+			a.identityWaiters.resolve(m.IdentityReply)
 		case *mitev1.OperatorMessage_ClaimResponse:
 			a.claimWaiters.resolve(m.ClaimResponse)
 		case *mitev1.OperatorMessage_CrossTenantResponse:

@@ -271,12 +271,13 @@ func (s *Server) CommandStream(stream mitev1.Mite_CommandStreamServer) error {
 			rec.RecordCellInstance(controllerName, namespace, cellInstance)
 		}
 	}
-	// A build event, a run-state chunk, a command result, and a claim take
-	// this stream's own instance, never the map entry above. Another pod of
+	// A build event, a run-state chunk, a command result, a claim, and an
+	// identity request take this stream's own instance, never the map entry above. Another pod of
 	// the same controller can overwrite that entry while this stream is
 	// still the current one.
 	streamEvents, _ := handler.(streamBuildEventHandler)
 	streamInstance, _ := handler.(streamInstanceHandler)
+	streamIdentity, _ := handler.(streamIdentityHandler)
 
 	// Every send of this stream, the read loop's own acks included, goes
 	// through one writer goroutine and has a bound (streamSender).
@@ -466,6 +467,15 @@ func (s *Server) CommandStream(stream mitev1.Mite_CommandStreamServer) error {
 				handler.OnCrossTenantRequest(controllerName, namespace, connToken, ctr, send)
 			}
 
+		case *mitev1.MiteMessage_IdentityRequest:
+			if ir := m.IdentityRequest; ir != nil {
+				if streamIdentity != nil {
+					streamIdentity.OnStreamIdentityRequest(controllerName, namespace, cellInstance, connToken, ir, send)
+				} else {
+					handler.OnIdentityRequest(controllerName, namespace, connToken, ir, send)
+				}
+			}
+
 		case *mitev1.MiteMessage_RunStateChunk:
 			if rsc := m.RunStateChunk; rsc != nil {
 				if streamInstance != nil {
@@ -574,6 +584,8 @@ func miteMessageKind(msg *mitev1.MiteMessage) string {
 		return "run_state_chunk"
 	case *mitev1.MiteMessage_RunStateRequest:
 		return "run_state_request"
+	case *mitev1.MiteMessage_IdentityRequest:
+		return "identity_request"
 	case nil:
 		return "empty"
 	default:

@@ -20,9 +20,14 @@ var revealCallers = []string{
 	"internal/secrets/openbao/openbao.go Read Reveal",
 	"internal/secrets/openbao/openbao.go Close Reveal",
 	// The token goes into the reply of one bus request, and nowhere else.
-	"internal/secrets/identity/relay.go EncodeReply Raw",
+	"internal/secrets/identity/reply.go EncodeReply Raw",
 	// The test for a reply with no token.
-	"internal/secrets/identity/relay.go Token Raw",
+	"internal/secrets/identityrelay/relay.go Token Raw",
+	// The token goes into one stream message to the mite that asked for it.
+	"internal/mite/identity_bridge.go replyIdentity Raw",
+	// The value goes into the answer of the loopback route, for the plugin that
+	// asked for it.
+	"cmd/mite/secrets.go readSecrets Reveal",
 	// The engine in memory is for tests.
 	"internal/secrets/secretstest/conformance.go sign Raw",
 	"internal/secrets/secretstest/conformance.go wantValue Reveal",

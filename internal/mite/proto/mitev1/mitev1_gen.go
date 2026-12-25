@@ -434,6 +434,7 @@ type DesiredStateCommand struct {
 	TenantHomes                []*TenantHomes     `json:"tenant_homes,omitempty"`
 	Cell                       bool               `json:"cell,omitempty"`
 	RehydrationGoneFolders     []string           `json:"rehydration_gone_folders,omitempty"`
+	SecretsEngine              bool               `json:"secrets_engine,omitempty"`
 }
 
 type DesiredStateResult struct {
@@ -476,6 +477,29 @@ type Hello struct {
 	ControllerName string `json:"controller_name"`
 	Namespace      string `json:"namespace"`
 	Version        string `json:"version"`
+}
+
+// IdentityReply answers one IdentityRequest. It holds a token or a reason.
+type IdentityReply struct {
+	RequestId     *uint64 `json:"request_id,omitempty"`
+	Token         string  `json:"token,omitempty"`
+	ExpiresAtUnix int64   `json:"expires_at_unix,omitempty"`
+	Reason        string  `json:"reason,omitempty"`
+}
+
+// IdentityRequest asks for the identity of one read of the secrets engine.
+type IdentityRequest struct {
+	RequestId  *uint64 `json:"request_id,omitempty"`
+	Purpose    string  `json:"purpose,omitempty"`
+	Engine     string  `json:"engine,omitempty"`
+	ItemPath   string  `json:"item_path,omitempty"`
+	RunId      string  `json:"run_id,omitempty"`
+	Job        string  `json:"job,omitempty"`
+	RefType    string  `json:"ref_type,omitempty"`
+	Ref        string  `json:"ref,omitempty"`
+	Fork       string  `json:"fork,omitempty"`
+	Repository string  `json:"repository,omitempty"`
+	Script     string  `json:"script,omitempty"`
 }
 
 type IdleGauges struct {
@@ -717,6 +741,12 @@ type MiteMessage_RunStateRequest struct {
 
 func (*MiteMessage_RunStateRequest) isMiteMessage_message() {}
 
+type MiteMessage_IdentityRequest struct {
+	IdentityRequest *IdentityRequest `json:"identity_request,omitempty"`
+}
+
+func (*MiteMessage_IdentityRequest) isMiteMessage_message() {}
+
 func (m *MiteMessage) MarshalJSON() ([]byte, error) {
 	type alias struct {
 		Hello               *Hello                `json:"hello,omitempty"`
@@ -735,6 +765,7 @@ func (m *MiteMessage) MarshalJSON() ([]byte, error) {
 		CrossTenantRequest  *CrossTenantRequest   `json:"cross_tenant_request,omitempty"`
 		RunStateChunk       *RunStateChunk        `json:"run_state_chunk,omitempty"`
 		RunStateRequest     *RunStateRequest      `json:"run_state_request,omitempty"`
+		IdentityRequest     *IdentityRequest      `json:"identity_request,omitempty"`
 	}
 	var a alias
 	switch v := m.Message.(type) {
@@ -770,6 +801,8 @@ func (m *MiteMessage) MarshalJSON() ([]byte, error) {
 		a.RunStateChunk = v.RunStateChunk
 	case *MiteMessage_RunStateRequest:
 		a.RunStateRequest = v.RunStateRequest
+	case *MiteMessage_IdentityRequest:
+		a.IdentityRequest = v.IdentityRequest
 	}
 	return json.Marshal(a)
 }
@@ -792,6 +825,7 @@ func (m *MiteMessage) UnmarshalJSON(data []byte) error {
 		CrossTenantRequest  *CrossTenantRequest   `json:"cross_tenant_request,omitempty"`
 		RunStateChunk       *RunStateChunk        `json:"run_state_chunk,omitempty"`
 		RunStateRequest     *RunStateRequest      `json:"run_state_request,omitempty"`
+		IdentityRequest     *IdentityRequest      `json:"identity_request,omitempty"`
 	}
 	if err := json.Unmarshal(data, &a); err != nil {
 		return err
@@ -829,6 +863,8 @@ func (m *MiteMessage) UnmarshalJSON(data []byte) error {
 		m.Message = &MiteMessage_RunStateChunk{RunStateChunk: a.RunStateChunk}
 	case a.RunStateRequest != nil:
 		m.Message = &MiteMessage_RunStateRequest{RunStateRequest: a.RunStateRequest}
+	case a.IdentityRequest != nil:
+		m.Message = &MiteMessage_IdentityRequest{IdentityRequest: a.IdentityRequest}
 	}
 	return nil
 }
@@ -945,6 +981,13 @@ func (m *MiteMessage) GetRunStateRequest() *RunStateRequest {
 	return nil
 }
 
+func (m *MiteMessage) GetIdentityRequest() *IdentityRequest {
+	if x, ok := m.Message.(*MiteMessage_IdentityRequest); ok {
+		return x.IdentityRequest
+	}
+	return nil
+}
+
 type ObservabilityBuild struct {
 	JobName         string `json:"job_name"`
 	BuildNumber     int    `json:"build_number"`
@@ -1049,6 +1092,18 @@ type OperatorMessage_RunStateAck struct {
 
 func (*OperatorMessage_RunStateAck) isOperatorMessage_message() {}
 
+type OperatorMessage_IdentityReply struct {
+	IdentityReply *IdentityReply `json:"identity_reply,omitempty"`
+}
+
+func (*OperatorMessage_IdentityReply) isOperatorMessage_message() {}
+
+type OperatorMessage_SecretsState struct {
+	SecretsState *SecretsState `json:"secrets_state,omitempty"`
+}
+
+func (*OperatorMessage_SecretsState) isOperatorMessage_message() {}
+
 type OperatorMessage_ContentHeld struct {
 	ContentHeld *ContentHeld `json:"content_held,omitempty"`
 }
@@ -1068,6 +1123,8 @@ func (m *OperatorMessage) MarshalJSON() ([]byte, error) {
 		EventAck            *EventAck            `json:"event_ack,omitempty"`
 		RunStateResponse    *RunStateResponse    `json:"run_state_response,omitempty"`
 		RunStateAck         *RunStateAck         `json:"run_state_ack,omitempty"`
+		IdentityReply       *IdentityReply       `json:"identity_reply,omitempty"`
+		SecretsState        *SecretsState        `json:"secrets_state,omitempty"`
 		ContentHeld         *ContentHeld         `json:"content_held,omitempty"`
 	}
 	var a alias
@@ -1094,6 +1151,10 @@ func (m *OperatorMessage) MarshalJSON() ([]byte, error) {
 		a.RunStateResponse = v.RunStateResponse
 	case *OperatorMessage_RunStateAck:
 		a.RunStateAck = v.RunStateAck
+	case *OperatorMessage_IdentityReply:
+		a.IdentityReply = v.IdentityReply
+	case *OperatorMessage_SecretsState:
+		a.SecretsState = v.SecretsState
 	case *OperatorMessage_ContentHeld:
 		a.ContentHeld = v.ContentHeld
 	}
@@ -1113,6 +1174,8 @@ func (m *OperatorMessage) UnmarshalJSON(data []byte) error {
 		EventAck            *EventAck            `json:"event_ack,omitempty"`
 		RunStateResponse    *RunStateResponse    `json:"run_state_response,omitempty"`
 		RunStateAck         *RunStateAck         `json:"run_state_ack,omitempty"`
+		IdentityReply       *IdentityReply       `json:"identity_reply,omitempty"`
+		SecretsState        *SecretsState        `json:"secrets_state,omitempty"`
 		ContentHeld         *ContentHeld         `json:"content_held,omitempty"`
 	}
 	if err := json.Unmarshal(data, &a); err != nil {
@@ -1141,6 +1204,10 @@ func (m *OperatorMessage) UnmarshalJSON(data []byte) error {
 		m.Message = &OperatorMessage_RunStateResponse{RunStateResponse: a.RunStateResponse}
 	case a.RunStateAck != nil:
 		m.Message = &OperatorMessage_RunStateAck{RunStateAck: a.RunStateAck}
+	case a.IdentityReply != nil:
+		m.Message = &OperatorMessage_IdentityReply{IdentityReply: a.IdentityReply}
+	case a.SecretsState != nil:
+		m.Message = &OperatorMessage_SecretsState{SecretsState: a.SecretsState}
 	case a.ContentHeld != nil:
 		m.Message = &OperatorMessage_ContentHeld{ContentHeld: a.ContentHeld}
 	}
@@ -1220,6 +1287,20 @@ func (m *OperatorMessage) GetRunStateResponse() *RunStateResponse {
 func (m *OperatorMessage) GetRunStateAck() *RunStateAck {
 	if x, ok := m.Message.(*OperatorMessage_RunStateAck); ok {
 		return x.RunStateAck
+	}
+	return nil
+}
+
+func (m *OperatorMessage) GetIdentityReply() *IdentityReply {
+	if x, ok := m.Message.(*OperatorMessage_IdentityReply); ok {
+		return x.IdentityReply
+	}
+	return nil
+}
+
+func (m *OperatorMessage) GetSecretsState() *SecretsState {
+	if x, ok := m.Message.(*OperatorMessage_SecretsState); ok {
+		return x.SecretsState
 	}
 	return nil
 }
@@ -1435,6 +1516,14 @@ type ScanMultibranchPayload struct {
 	ActingUser *ActingUser `json:"acting_user,omitempty"`
 }
 
+// SecretsState gives a cell its secrets engine and the declarations of its
+type SecretsState struct {
+	Revision   string           `json:"revision,omitempty"`
+	EngineName string           `json:"engine_name,omitempty"`
+	EngineJson string           `json:"engine_json,omitempty"`
+	Tenants    []*TenantSecrets `json:"tenants,omitempty"`
+}
+
 type StateSnapshot struct {
 	ActualStateHash   string               `json:"actual_state_hash,omitempty"`
 	ConfigHash        string               `json:"config_hash,omitempty"`
@@ -1475,6 +1564,12 @@ type TenantHomes struct {
 	Slot     int            `json:"slot,omitempty"`
 	Role     string         `json:"role,omitempty"`
 	JobHomes map[string]int `json:"job_homes,omitempty"`
+}
+
+// TenantSecrets holds the declarations of one tenant of the cell.
+type TenantSecrets struct {
+	Tenant          string `json:"tenant,omitempty"`
+	CredentialsJson string `json:"credentials_json,omitempty"`
 }
 
 type TokenGrant struct {

@@ -1,6 +1,7 @@
 package bus
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"testing"
@@ -234,5 +235,99 @@ func TestServeRequests_ReturnsBeforeConfirm(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed >= n*subscribeConfirmWait/2 {
 		t.Fatalf("%d ServeRequests calls took %s; the confirm must not block the call", n, elapsed)
+	}
+}
+
+// TestResponderConfirmed proves that Confirmed follows the server: false while
+// the subscription is denied, true after the server accepts it, false again
+// after a reload that denies it, and false after the end.
+func TestResponderConfirmed(t *testing.T) {
+	d := startResponderServer(t, responderTestSubject)
+	r, err := d.restricted().serveRequests(responderTestSubject, "recorder", echoHandler, responderTestBackoff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := d.client()
+	if answered(client) || r.Confirmed() {
+		t.Fatal("a denied subscription is confirmed")
+	}
+	d.setDeny()
+	bustest.Eventually(t, "an accepted subscription is not confirmed", r.Confirmed)
+	d.setDeny(responderTestSubject)
+	bustest.Eventually(t, "a denied subscription stays confirmed", func() bool { return !r.Confirmed() })
+	d.setDeny()
+	bustest.Eventually(t, "a new subscription is not confirmed", r.Confirmed)
+	if err := r.Unsubscribe(); err != nil || r.Confirmed() {
+		t.Fatalf("after the end: err = %v, confirmed = %v", err, r.Confirmed())
+	}
+}
+
+// TestResponderDrain stops a responder that has five requests, of which two run.
+// Each one gets its answer, and a new request finds no responder.
+func TestResponderDrain(t *testing.T) {
+	const subject = "varroa.ledger.identity.core.cell"
+	d := startResponderServer(t)
+	client := connectAgentACL(t, d.URL(), bustest.ClientUser, bustest.ClientPassword, "_INBOX_gateway")
+	slots := newRequestSlots(2)
+	release := make(chan struct{})
+	r, err := d.restricted().serveSubjectRequests(subject, "recorder", slots, func(string, []byte, time.Time) []byte {
+		<-release
+		return []byte("ok")
+	}, responderTestBackoff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	results := make(chan error, 5)
+	for range cap(results) {
+		go func() {
+			_, err := client.Request(subject, nil, identityWait)
+			results <- err
+		}()
+	}
+	bustest.Eventually(t, "the requests do not arrive", func() bool { return len(slots.known) == cap(results) })
+	drained := make(chan error, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), identityWait)
+	defer cancel()
+	go func() { drained <- r.Drain(ctx) }()
+	bustest.Eventually(t, "a draining responder takes new requests", func() bool {
+		_, err := client.Request(subject, nil, 50*time.Millisecond)
+		return errors.Is(err, nats.ErrNoResponders)
+	})
+	if len(drained) != 0 {
+		t.Fatal("Drain returned before the answers")
+	}
+	close(release)
+	if err := <-drained; err != nil {
+		t.Fatalf("Drain: %v", err)
+	}
+	for range cap(results) {
+		if err := <-results; err != nil {
+			t.Errorf("a request of the drain: %v", err)
+		}
+	}
+}
+
+// TestResponderDrainEnds proves that Drain returns at the end of its context
+// while a call still runs.
+func TestResponderDrainEnds(t *testing.T) {
+	const subject = "varroa.ledger.identity.core.cell"
+	d := startResponderServer(t)
+	client := connectAgentACL(t, d.URL(), bustest.ClientUser, bustest.ClientPassword, "_INBOX_gateway")
+	release, running := make(chan struct{}), make(chan struct{}, 1)
+	defer close(release)
+	r, err := d.restricted().ServeSubjectRequests(subject, "recorder", 1, func(string, []byte, time.Time) []byte {
+		running <- struct{}{}
+		<-release
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _, _ = client.Request(subject, nil, identityWait) }()
+	<-running
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := r.Drain(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Drain = %v, want the end of the context", err)
 	}
 }

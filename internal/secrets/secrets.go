@@ -14,6 +14,12 @@ import (
 const (
 	// MaxReadPaths is the number of different paths in one read.
 	MaxReadPaths = 32
+	// MaxReadFields is the number of fields that one read names. A field that a
+	// read names two times counts two times, here and in MaxAnswerBytes.
+	MaxReadFields = 256
+	// MaxReadNames is the size of the paths and the field names in the answer of
+	// one read. The answer names the path again for each field.
+	MaxReadNames = 64 << 10
 	// MaxEngineBody is the size of one answer of the engine.
 	MaxEngineBody = 1 << 20
 	// MaxFieldBytes is the size of one field.

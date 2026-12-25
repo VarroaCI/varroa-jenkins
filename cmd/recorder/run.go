@@ -98,16 +98,20 @@ func wireActivityPublisher(ingester *recordstore.Ingester, backstop *recordstore
 	backstop.ActivityPublisher = p
 }
 
-// identityWorkers returns the workers of the identity signer, and none when cfg is
-// nil. With no key, the responders answer IdentityUnavailable until the key files
-// arrive.
-func identityWorkers(cfg *IdentityConfig, pool *pgxpool.Pool, busConn *bus.Conn, meter metric.Meter, logger *slog.Logger) ([]namedWorker, error) {
+// identityDrainTimeout bounds the end of the identity responders. The gateway
+// waits for an answer for at most 3.5 seconds, so a request never needs more.
+const identityDrainTimeout = 5 * time.Second
+
+// identityWorkers returns the workers of the identity signer, and the check of
+// their subscriptions for /readyz. Both are nil when cfg is nil. With no key, the
+// responders answer IdentityUnavailable until the key files arrive.
+func identityWorkers(cfg *IdentityConfig, pool *pgxpool.Pool, busConn *bus.Conn, meter metric.Meter, logger *slog.Logger) ([]namedWorker, func() bool, error) {
 	if cfg == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	metrics, err := recordstore.NewIdentityMetrics(meter)
 	if err != nil {
-		return nil, fmt.Errorf("register identity metrics: %w", err)
+		return nil, nil, fmt.Errorf("register identity metrics: %w", err)
 	}
 	keys, err := identity.LoadKeySet(cfg.KeysDir)
 	if err != nil {
@@ -117,20 +121,37 @@ func identityWorkers(cfg *IdentityConfig, pool *pgxpool.Pool, busConn *bus.Conn,
 		Facts: recordstore.NewIdentityFactReader(pool), Keys: keys, Issuer: cfg.Issuer, Audience: cfg.Audience,
 		Metrics: metrics, Logger: logger.With("component", "identity"),
 	}
+	responders, ready := identityResponderWorker(busConn, signer)
 	return []namedWorker{
 		{"identity keys", func(ctx context.Context) error { //nolint:unparam // matches runWorkers' func(context.Context) error shape; Run logs its own failures
 			keys.Run(ctx, signer.Logger)
 			return nil
 		}},
-		{"identity responders", func(ctx context.Context) error {
-			subs, err := recordstore.RegisterIdentityResponders(busConn, signer)
-			if err != nil {
-				return err
-			}
-			<-ctx.Done()
-			return subs.Unsubscribe()
-		}},
-	}, nil
+		responders,
+	}, ready, nil
+}
+
+// identityResponderWorker answers the identity requests until its context ends.
+// It then answers the requests that it already has. run waits for each worker
+// before it closes the bus connection and the pool, so the answers leave. ready
+// reports whether the server accepted each subscription.
+func identityResponderWorker(busConn *bus.Conn, signer *recordstore.IdentitySigner) (worker namedWorker, ready func() bool) {
+	var subs atomic.Pointer[recordstore.IdentityResponders]
+	worker = namedWorker{"identity responders", func(ctx context.Context) error {
+		s, err := recordstore.RegisterIdentityResponders(busConn, signer)
+		if err != nil {
+			return err
+		}
+		subs.Store(s)
+		<-ctx.Done()
+		drainCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), identityDrainTimeout)
+		defer cancel()
+		return s.Drain(drainCtx)
+	}}
+	return worker, func() bool {
+		s := subs.Load()
+		return s != nil && s.Ready()
+	}
 }
 
 // run wires the recorder's dependencies in the order design D6 states:
@@ -412,7 +433,7 @@ func run(ctx context.Context, cfg Config) error {
 		return webhookDispatcher.Run(ctx)
 	}
 
-	identityFns, err := identityWorkers(cfg.Identity, pool, busConn, mp.Meter("varroa-recorder"), logger)
+	identityFns, identityReady, err := identityWorkers(cfg.Identity, pool, busConn, mp.Meter("varroa-recorder"), logger)
 	if err != nil {
 		return err
 	}
@@ -439,7 +460,7 @@ func run(ctx context.Context, cfg Config) error {
 		)...)
 	}()
 
-	mux := newMux(&migrated, sqlDB, busConn.Connected)
+	mux := newMux(&migrated, sqlDB, busConn.Connected, identityReady)
 	httpServer := &http.Server{Addr: cfg.Listen, Handler: mux}
 	serverErr := make(chan error, 1)
 	go func() {
@@ -542,10 +563,11 @@ func awaitShutdown(ctx context.Context, serverErr, workerDone <-chan error) (wor
 
 // newMux wires the recorder's one HTTP mux: /healthz always answers 200
 // with a bus field; /readyz answers 200 only when migrations finished,
-// Postgres answered, and the bus is connected; /metrics sits behind the
-// metrics-token middleware. sqlDB may be nil, which readyz treats as
-// not ready.
-func newMux(migrated *atomic.Bool, sqlDB *sql.DB, busConnected func() bool) *http.ServeMux {
+// Postgres answered, the bus is connected, and identityReady answers true;
+// /metrics sits behind the metrics-token middleware. sqlDB may be nil, which
+// readyz treats as not ready. A nil identityReady is the secrets engine that
+// is off, and readyz then skips this check.
+func newMux(migrated *atomic.Bool, sqlDB *sql.DB, busConnected, identityReady func() bool) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.Handle("/healthz", telemetry.HealthzHandlerWithBus(busConnected))
 	mux.HandleFunc("/readyz", func(w http.ResponseWriter, r *http.Request) {
@@ -563,6 +585,10 @@ func newMux(migrated *atomic.Bool, sqlDB *sql.DB, busConnected func() bool) *htt
 		}
 		if !busConnected() {
 			http.Error(w, "bus unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if identityReady != nil && !identityReady() {
+			http.Error(w, "identity subscriptions not accepted", http.StatusServiceUnavailable)
 			return
 		}
 		w.WriteHeader(http.StatusOK)

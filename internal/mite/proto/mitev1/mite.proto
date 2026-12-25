@@ -238,6 +238,10 @@ message DesiredStateCommand {
   // confirmed gone. It stays out of the composite desired-state hash. The
   // operator sets it only with the rehydration bundle.
   repeated string rehydration_gone_folders = 20;
+  // secrets_engine is true for a cell while the secrets engine is on. An
+  // absent field means "off". It stays out of the composite desired-state
+  // hash. SecretsState carries the engine itself.
+  bool secrets_engine = 21;
 }
 
 // TenantHomes names one hosted tenant's slot on this cell and that
@@ -853,6 +857,49 @@ message CrossTenantResponse {
   string payload_json = 3;
 }
 
+// IdentityRequest asks for the identity of one read of the secrets engine.
+// It carries no cluster, cell, instance, or tenant: the gateway sets them.
+message IdentityRequest {
+  uint64 request_id = 1;
+  string purpose = 2;
+  string engine = 3;
+  string item_path = 4;
+  string run_id = 5;
+  string job = 6;
+  string ref_type = 7;
+  string ref = 8;
+  string fork = 9;
+  string repository = 10;
+  string script = 11;
+}
+
+// IdentityReply answers one IdentityRequest. It holds a token or a reason.
+// The token is a credential: no log, stream, or bucket may hold this message.
+message IdentityReply {
+  uint64 request_id = 1;
+  string token = 2;
+  int64 expires_at_unix = 3;
+  string reason = 4;
+}
+
+// SecretsState gives a cell its secrets engine and the declarations of its
+// tenants. The message must never carry a secret value or an identity.
+message SecretsState {
+  // revision is the hash of the other fields.
+  string revision = 1;
+  // engine_name is empty when the cluster has no SecretsEngine object.
+  string engine_name = 2;
+  // engine_json is the spec of the SecretsEngine object.
+  string engine_json = 3;
+  repeated TenantSecrets tenants = 4;
+}
+
+// TenantSecrets holds the declarations of one tenant of the cell.
+message TenantSecrets {
+  string tenant = 1;
+  string credentials_json = 2;
+}
+
 message RunStateChunk {
   // @required
   string run_id = 1;
@@ -970,6 +1017,7 @@ message MiteMessage {
     CrossTenantRequest cross_tenant_request = 30;
     RunStateChunk run_state_chunk = 31;
     RunStateRequest run_state_request = 32;
+    IdentityRequest identity_request = 33;
   }
 }
 
@@ -986,6 +1034,8 @@ message OperatorMessage {
     EventAck            event_ack       = 18;
     RunStateResponse    run_state_response = 19;
     RunStateAck         run_state_ack   = 20;
+    IdentityReply       identity_reply  = 21;
+    SecretsState        secrets_state   = 22;
     ContentHeld         content_held    = 23;
   }
 }

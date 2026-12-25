@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Makes, uses, and removes the throwaway engine of a live check.
+# Makes, uses, and removes the throwaway engine and the throwaway cell of a live check.
 #
 # The engine is one pod in the namespace secrets-check. Its storage is in memory,
 # and its unlock key and root token stay in a memory volume of the pod. The script
@@ -12,8 +12,13 @@
 #   put <path> <field>                       Stores one value from stdin. The secret then has only this field.
 #   role <name> <claim>=<value>... -- <path>...
 #                                            Lets the identities with these claims read these paths.
+#   cell                                     Makes a pool with one cell, and a Tenant with one job.
+#   hold | release                           Holds one change of the cell in manual mode, or lets it through.
 #   lock | unlock                            Seals or unseals the engine.
 #   audit                                    Prints the time, operation, path, and result of each request.
+#   search <place>...                        Looks for the value on stdin, and for each identity. The places are
+#                                            mite, jenkins, store, blobs, bus, objects, and logs.
+#   header <key id>                          Prints the first part of each identity of one key. Needs no cluster.
 #   down                                     Removes each object of the list. Turn the feature off first.
 #   proof                                    Fails when an object of a check or a part of the feature remains.
 #
@@ -22,6 +27,16 @@
 #   VARROA_LIVE_RELEASE   Namespace of the Varroa release. Default: varroa-system.
 #   VARROA_LIVE_LIST      File with one line for each object of this run: the kind, the
 #                         namespace, the name, and the UID. It holds no value and no token.
+#   VARROA_LIVE_PROFILE   JenkinsVersionProfile of the cell. Required for cell.
+#   VARROA_LIVE_JOBS      One input of a ComposedBundle, as JSON, that gives the content of
+#                         hack/live-jobs. Default: that directory in the public repository.
+#   VARROA_LIVE_BLOB_URL  URL of the bucket, when this machine needs another one than the
+#                         recorder.
+if [[ $- == *x* ]]; then
+  # A trace prints each value that a variable gets.
+  { set +x; } 2>/dev/null
+  echo "secrets-engine-live: the trace of the shell is off, because it prints secrets" >&2
+fi
 set -euo pipefail
 # A failed read in a command substitution must end the script.
 shopt -s inherit_errexit
@@ -29,6 +44,11 @@ shopt -s inherit_errexit
 ns=secrets-check
 pod=bao
 address="http://bao.$ns.svc:8200"
+agents=secrets-check-agents
+pool=secrets-check
+tenant=secrets-check
+# The job of hack/live-jobs. Its name is also the control text of a search.
+control=varroa-live-control
 label_key=varroa.dev/live-check
 label_value=secrets-engine
 key_secret=varroa-identity-keys
@@ -66,13 +86,18 @@ remove_line() {
   if [ -n "$rest" ]; then printf '%s\n' "$rest" >"$list"; else : >"$list"; fi
 }
 
+# listed_uid <kind> <namespace or -> <name> prints the UID that the list has.
+listed_uid() {
+  if [ -e "$list" ]; then awk -v k="$1" -v s="$2" -v n="$3" '$1 == k && $2 == s && $3 == n {print $4}' "$list"; fi
+}
+
 # create makes one object of the manifest on stdin and adds its line. The call
 # fails when the object exists, so the list never holds an object of another person.
 create() {
   local made
   made="$(k create -f - -o json)"
   # shellcheck disable=SC2046
-  add_line $(jq -r '[.kind, .metadata.namespace // "-", .metadata.name, .metadata.uid] | join(" ")' <<<"$made")
+  add_line $(jq -r '[.kind + (.apiVersion | split("/") | if length > 1 then "." + .[0] else "" end), .metadata.namespace // "-", .metadata.name, .metadata.uid] | join(" ")' <<<"$made")
 }
 
 # scope prints the namespace argument of kubectl for a line.
@@ -281,6 +306,354 @@ cmd_role() {
   say "the role $name reads $# path(s)"
 }
 
+# --- the cell -----------------------------------------------------------------
+
+# wait_for <seconds> <text> <command>... waits until the command prints nothing. A
+# caller tests its result, which turns off "set -e", so a failed read ends the script
+# here: it must never count as an empty answer.
+wait_for() {
+  local end=$((SECONDS + $1)) text="$2" left
+  shift 2
+  while true; do
+    left="$("$@")" || die "$text: the cluster does not answer"
+    [ -n "$left" ] || return 0
+    if [ "$SECONDS" -ge "$end" ]; then
+      say "$text: $left"
+      return 1
+    fi
+    sleep 5
+  done
+}
+
+# pool_is_own tells whether the pool is an object of this run. A pool that is
+# already gone is one too, while its line is in the list.
+pool_is_own() {
+  local listed live
+  listed="$(listed_uid CellPool.varroa.dev - "$pool")"
+  [ -n "$listed" ] || return 1
+  live="$(uid_of cellpools.varroa.dev - "$pool")" || die "the cluster does not answer"
+  [ -z "$live" ] || [ "$live" = "$listed" ]
+}
+
+# pool_cells prints a JSON list of the cells with the label of the pool.
+pool_cells() {
+  k get controllers.varroa.dev --namespace="$release" -l "varroa.dev/cell-pool=$pool" -o json | jq -c '.items'
+}
+
+# own_cell prints the name of the one cell of this run.
+own_cell() {
+  local names
+  pool_is_own || die "the CellPool $pool is not an object of this run"
+  names="$(pool_cells | jq -r '.[].metadata.name')"
+  if [ -z "$names" ] || [ "$(wc -l <<<"$names")" -ne 1 ]; then die "the CellPool $pool does not have one cell"; fi
+  echo "$names"
+}
+
+# own_pod prints the name of the pod of that cell. The operator adds the start of the
+# UID to the name of the Controller (controllerPrefix in internal/controller).
+own_pod() {
+  local cell
+  cell="$(own_cell)"
+  k get controllers.varroa.dev "$cell" --namespace="$release" -o json | jq -r '.metadata |
+    (if .name | test("^[a-z]") then .name else "c-" + .name end) as $name | .uid[0:8] as $uid |
+    "\($name[0:(237 - ($uid | length))])-\($uid)-0"'
+}
+
+# cell_not_ready prints what the check still waits for.
+cell_not_ready() {
+  local placed
+  placed="$(k get tenants.varroa.dev "$tenant" -o json |
+    jq -r '[.status.conditions[]? | select(.type == "Placed")][0] | if .status == "True" then "" else "the Tenant is not placed (\(.reason // "no reason"))" end')" || return 1
+  if [ -n "$placed" ]; then
+    echo "$placed"
+    return
+  fi
+  pool_cells | jq -r --arg t "$tenant" 'if any(.[]; .status.phase == "Connected" and (.status.cell.appliedTenants // [] | index($t)))
+    then "" else "no cell has the job of the Tenant" end'
+}
+
+cmd_cell() {
+  [ "$#" -eq 0 ] || usage
+  if list_is_empty; then die "the list is empty. Run up first."; fi
+  [ -n "${VARROA_LIVE_PROFILE:-}" ] || die "set VARROA_LIVE_PROFILE to the JenkinsVersionProfile of the cell"
+  check_name "$VARROA_LIVE_PROFILE"
+  local jobs='{"gitSource":{"repoURL":"https://github.com/VarroaCI/varroa-jenkins.git","path":"hack/live-jobs","revision":"main"}}'
+  jobs="$(jq -ce 'objects' <<<"${VARROA_LIVE_JOBS:-$jobs}")" || die "VARROA_LIVE_JOBS is not a JSON object"
+  create <<YAML
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: $agents
+  labels: {$label_key: $label_value}
+YAML
+  create <<YAML
+apiVersion: varroa.dev/v1alpha1
+kind: CellPool
+metadata:
+  name: $pool
+  labels: {$label_key: $label_value}
+spec:
+  profileRef: $VARROA_LIVE_PROFILE
+  warm: 1
+  maxCells: 1
+  maxTenantsPerCell: 1
+YAML
+  create <<YAML
+apiVersion: varroa.dev/v1alpha1
+kind: ComposedBundle
+metadata:
+  name: secrets-check
+  namespace: $agents
+  labels: {$label_key: $label_value}
+spec:
+  inputs: [$jobs]
+YAML
+  create <<YAML
+apiVersion: varroa.dev/v1alpha1
+kind: Tenant
+metadata:
+  name: $tenant
+  labels: {$label_key: $label_value}
+spec:
+  displayName: Live check of the secrets engine
+  namespaces: [$agents]
+  pipelines:
+    profile: $VARROA_LIVE_PROFILE
+    cellPool: $pool
+    agentNamespace: $agents
+    members: 1
+    standby: 0
+    composedBundleRef: {name: secrets-check, namespace: $agents}
+YAML
+  wait_for 1200 "the cell is not ready" cell_not_ready || die "look at the Tenant and the cell. down removes them."
+  say "the cell $release/$(own_cell) has the Tenant $tenant with the job of hack/live-jobs"
+}
+
+# not_held and not_released print the state of the cell that the check waits for.
+not_held() {
+  k get controllers.varroa.dev "$1" --namespace="$release" -o json |
+    jq -r 'if .status.pendingRestart then "" else "no change waits" end'
+}
+not_released() {
+  k get controllers.varroa.dev "$1" --namespace="$release" -o json | jq -r '.status |
+    if .pendingRestart then "the change still waits"
+    elif .lastApplyResult.succeeded == true and .lastApplyResult.hash == .desiredStateHash then ""
+    else "the cell did not apply the change" end'
+}
+
+cmd_hold() {
+  [ "$#" -eq 0 ] || usage
+  local cell live policy
+  cell="$(own_cell)"
+  [ ! -s "$list.hold" ] || die "a change is already on hold. Run release first."
+  live="$(k get controllers.varroa.dev "$cell" --namespace="$release" -o json)"
+  policy="$(jq -c '.spec.reconciliationPolicy // null' <<<"$live")"
+  jq -n --argjson p "$policy" --arg u "$(jq -r .metadata.uid <<<"$live")" '{uid: $u, policy: $p}' >"$list.hold"
+  k patch controllers.varroa.dev "$cell" --namespace="$release" --type=merge \
+    -p '{"spec":{"reconciliationPolicy":{"mode":"manual"}}}' >&2
+  # The pool is an object of this run, and its signatures are in the content of the cell.
+  k patch cellpools.varroa.dev "$pool" --type=merge \
+    -p '{"spec":{"approvedSignatures":["staticMethod java.lang.Math abs int"]}}' >&2
+  wait_for 300 "the cell holds no change" not_held "$cell" || die "run release, and then hold again"
+  say "the cell $release/$cell is in manual mode, and one change waits"
+}
+
+cmd_release() {
+  [ "$#" -eq 0 ] || usage
+  local cell patch
+  cell="$(own_cell)"
+  [ -s "$list.hold" ] || die "no change is on hold"
+  [ "$(uid_of controllers.varroa.dev "$release" "$cell")" = "$(jq -r .uid "$list.hold")" ] ||
+    die "the cell of hold is gone. Remove the file $list.hold."
+  # The earlier mode lets the change through, because the cell of a pool is not manual.
+  patch="$(jq -c 'if .policy then [{op: "add", path: "/spec/reconciliationPolicy", value: .policy}]
+    else [{op: "remove", path: "/spec/reconciliationPolicy"}] end' "$list.hold")"
+  k patch controllers.varroa.dev "$cell" --namespace="$release" --type=json -p "$patch" >&2
+  rm -f "$list.hold"
+  wait_for 600 "the change is not on the cell" not_released "$cell" || die "look at the cell $release/$cell"
+  say "the cell $release/$cell has the change and its earlier mode"
+}
+
+# --- the search ---------------------------------------------------------------
+
+# header prints the encoded header that starts each identity of one key.
+cmd_header() {
+  [ "$#" -eq 1 ] || usage
+  [[ "$1" =~ ^[A-Za-z0-9_-]+$ ]] || die "the key id is not valid"
+  printf '{"alg":"RS256","kid":"%s","typ":"JWT"}' "$1" | base64 | tr -d '\n=' | tr '+/' '-_'
+  echo
+}
+
+# scan <format> <name>... reads the data on stdin. The texts go through a pipe, so
+# no process has one of them as an argument.
+scan() { "$work/livesearch" -needles <(printf '%s\0' "${needles[@]}") "$@"; }
+
+# Each search_ function reads one place and prints the lines of livesearch. A read
+# that fails ends the search with an error.
+
+search_mite() {
+  k exec --namespace="$release" "$(own_pod)" -c mite -- tar -C /var/run/varroa -chf - . | scan tar mite
+}
+
+search_jenkins() {
+  # tar ends with 1 when a file changes during the read.
+  k exec --namespace="$release" "$(own_pod)" -c jenkins -- \
+    sh -c 'tar -C /var/jenkins_home -cf - . 2>/dev/null || [ $? -eq 1 ]' | scan tar jenkins
+}
+
+search_store() {
+  local primary
+  primary="$(k get pods --namespace="$release" -l cnpg.io/cluster=varroa-recordstore,cnpg.io/instanceRole=primary -o name)"
+  [ -n "$primary" ] || die "store: the release has no database pod, and the search reads no other database"
+  k exec --namespace="$release" "$primary" -c postgres -- pg_dump --data-only varroa | scan raw store
+}
+
+search_blobs() {
+  local recorder url secret since
+  recorder="$(k get deployments --namespace="$release" -l app.kubernetes.io/component=varroa-recorder -o json | jq -c '.items[0].spec.template.spec.containers[0].env // []')"
+  url="${VARROA_LIVE_BLOB_URL:-$(jq -r '.[] | select(.name == "VARROA_BLOBSTORE_URL") | .value // ""' <<<"$recorder")}"
+  case "$url" in
+    "") die "blobs: the recorder names no bucket" ;;
+    pgblob:*) die "blobs: the blobs are in the record store. Search the place store." ;;
+  esac
+  since="$(k get namespace "$ns" -o 'jsonpath={.metadata.creationTimestamp}')"
+  secret="$(jq -r '.[] | select(.name == "AWS_ACCESS_KEY_ID") | .valueFrom.secretKeyRef.name // ""' <<<"$recorder")"
+  (
+    if [ -n "$secret" ]; then
+      # A pipe and no here-string: bash can write a here-string to a file.
+      secret="$(k get secret "$secret" --namespace="$release" -o json)"
+      AWS_ACCESS_KEY_ID="$(jq -r '.data["access-key-id"] // "" | @base64d' < <(printf %s "$secret"))"
+      AWS_SECRET_ACCESS_KEY="$(jq -r '.data["secret-access-key"] // "" | @base64d' < <(printf %s "$secret"))"
+      AWS_SESSION_TOKEN="$(jq -r '.data["session-token"] // "" | @base64d' < <(printf %s "$secret"))"
+      export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+    fi
+    export LIVESEARCH_BLOB_URL="$url"
+    scan blobs "$since" </dev/null
+  )
+}
+
+search_bus() {
+  local pods name try dirs=() key
+  pods="$(k get pods --namespace="$release" -l app.kubernetes.io/name=nats,app.kubernetes.io/component=nats -o json | jq -r '.items[].metadata.name')"
+  [ -n "$pods" ] || die "bus: the release has no NATS pod"
+  # The copy on this machine keeps the encryption of the store.
+  for name in $pods; do
+    mkdir "$work/$name"
+    # A file can end early in a copy of a live store, so the copy has three attempts.
+    # shellcheck disable=SC2016
+    for try in 1 2 3 failed; do
+      [ "$try" != failed ] || die "bus: the store of $name does not copy"
+      if k exec --namespace="$release" "$name" -c nats -- sh -c 'tar -C /data -cf - "jetstream/\$G"' |
+        tar -C "$work/$name" --no-same-permissions -xf -; then break; fi
+    done
+    dirs+=("$work/$name")
+  done
+  key="$(k get secret varroa-nats-js-key --namespace="$release" -o json | jq -r '.data.key | @base64d')"
+  [ -n "$key" ] || die "bus: the Secret varroa-nats-js-key holds no key"
+  needles+=("js-key=$key")
+  scan bus "${dirs[@]}" </dev/null
+}
+
+search_objects() {
+  local kinds own kind space
+  kinds="$(k api-resources --namespaced --verbs=list -o name)" || die "objects: the cluster does not list its kinds"
+  own="$(k api-resources --namespaced=false --api-group=varroa.dev --verbs=list -o name)"
+  for kind in $kinds; do
+    # The numbers of the metrics API hold no text.
+    [[ "$kind" != *.metrics.k8s.io ]] || continue
+    # The namespace of the engine holds the values, so it is not a place.
+    for space in "$release" "$agents"; do
+      k get "$kind" --namespace="$space" -o json | scan json objects
+    done
+  done
+  for kind in $own; do
+    k get "$kind" -o json | scan json objects
+  done
+}
+
+search_logs() {
+  local space rows name container restarts
+  for space in "$release" "$agents"; do
+    rows="$(k get pods --namespace="$space" -o json | jq -r '.items[] | .metadata.name as $p |
+      (.status.initContainerStatuses // []) + (.status.containerStatuses // []) | .[] |
+      select(.state.waiting | not) | "\($p) \(.name) \(.restartCount)"')"
+    while read -r name container restarts; do
+      [ -n "$name" ] || continue
+      k logs --namespace="$space" "$name" -c "$container" --tail=-1 </dev/null | scan raw "logs/$name/$container"
+      if [ "$restarts" -gt 0 ]; then
+        # The log of the container before the restart can be gone.
+        { k logs --namespace="$space" "$name" -c "$container" --previous --tail=-1 </dev/null 2>/dev/null || true; } |
+          scan raw "logs/$name/$container/before"
+      fi
+    done <<<"$rows"
+  done
+}
+
+# make_work makes the directory of the search. It holds the program and the copies of
+# the bus, and no other user can read it. Each end of the script removes it, also an
+# error, a hangup, an interrupt, and a stop. Bash runs a trap after the present
+# command ends. Only SIGKILL leaves the directory.
+make_work() {
+  work=""
+  trap 'rm -rf "$work"' EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  umask 077
+  work="$(mktemp -d)"
+}
+
+cmd_search() {
+  [ "$#" -ge 1 ] || usage
+  local place value kid kids out hits parts failed=0
+  for place in "$@"; do
+    case "$place" in
+      mite | jenkins | store | blobs | bus | objects | logs) ;;
+      *) die "there is no place $place" ;;
+    esac
+  done
+  command -v go >/dev/null || die "go is not on PATH"
+  own_cell >/dev/null
+  [ ! -t 0 ] || die "search reads the value from stdin"
+  value="$(cat)"
+  [ "${#value}" -ge 12 ] || die "the value on stdin has less than 12 characters"
+  needles=("value=$value" "control=$control")
+  kids="$(engine_objects | jq -r '.[].status.identity.keys[]?.kid')"
+  [ -n "$kids" ] || die "status.identity holds no key, so the search cannot find an identity"
+  for kid in $kids; do needles+=("identity=$(cmd_header "$kid")"); done
+
+  make_work
+  (cd "$root" && go build -o "$work/livesearch" ./hack/livesearch)
+  for place in "$@"; do
+    # A shell of its own keeps "set -e" for the steps of the place.
+    set +e
+    out="$(set -e; "search_$place")"
+    parts=$?
+    set -e
+    if [ "$parts" -ne 0 ]; then
+      failed=1
+      echo "FAIL $place: the read did not end"
+      continue
+    fi
+    hits="$(grep -E '^hit (value|identity) ' <<<"$out" | sort -u || true)"
+    parts="$(awk '$1 == "done" {n += $2} END {print n + 0}' <<<"$out")"
+    if [ -n "$hits" ]; then
+      failed=1
+      echo "FAIL $place"
+      printf '%s\n' "$hits" | sed 's/^hit /    /'
+    elif [ "$parts" -eq 0 ]; then
+      failed=1
+      echo "FAIL $place: there was nothing to read"
+    elif [[ "$place" != mite && "$place" != logs ]] && ! grep -q '^hit control ' <<<"$out"; then
+      failed=1
+      echo "FAIL $place: the search does not find its control text. Run the job of hack/live-jobs first."
+    else
+      echo "ok   $place: read $parts part(s)"
+    fi
+  done
+  [ "$failed" -eq 0 ] || die "the search failed"
+}
+
 cmd_lock() {
   [ "$#" -eq 0 ] || usage
   in_pod "set -e; $login bao operator seal >/dev/null" </dev/null
@@ -335,8 +708,56 @@ delete_key_secret() {
   esac
 }
 
+# busy_cells prints the cells of the pool that name a tenant or can still run its build.
+busy_cells() {
+  pool_cells | jq -r '[.[] | select((.status.cell.tenants // []) + (.status.cell.appliedTenants // []) +
+    (.status.pendingItemDeletions // []) | length > 0) | .metadata.name] | join(" ")' || return 1
+  k get pods --namespace="$agents" -l jenkins=slave -o json | jq -r '.items[] | "agent pod \(.metadata.name)"'
+}
+
+cell_names() { pool_cells | jq -r '[.[].metadata.name] | join(" ")'; }
+
+# delete_cells removes the Tenant, the pool, and the cells of the pool. The operator
+# deletes a cell with its pool only when the cell has no tenant, so the Tenant goes
+# first. The line of the pool stays until the cells are gone: without it, a second
+# down would not know that the cells are from this run.
+delete_cells() {
+  local uid live names name
+  uid="$(listed_uid Tenant.varroa.dev - "$tenant")"
+  if [ -n "$uid" ]; then
+    delete_line "Tenant.varroa.dev - $tenant $uid" || return 1
+  fi
+  wait_for 1200 "a cell is not free" busy_cells || return 1
+  pool_is_own || { foreign_pool; return 1; }
+  live="$(uid_of cellpools.varroa.dev - "$pool")" || return 1
+  if [ -n "$live" ]; then
+    k delete cellpools.varroa.dev "$pool" --wait=true --timeout=600s >&2 || say "the CellPool $pool still waits for its cells"
+  fi
+  names="$(cell_names)" || return 1
+  if [ -n "$names" ]; then
+    say "these cells remain, and down deletes them: $names"
+    pool_is_own || { foreign_pool; return 1; }
+    for name in $names; do
+      k delete controllers.varroa.dev "$name" --namespace="$release" --wait=true --timeout=600s >&2 || return 1
+    done
+  fi
+  k wait --for=delete "cellpools.varroa.dev/$pool" --timeout=300s >&2 || return 1
+  uid="$(listed_uid CellPool.varroa.dev - "$pool")"
+  remove_line "CellPool.varroa.dev - $pool $uid"
+  rm -f "$list.hold"
+}
+
+foreign_pool() { say "the CellPool $pool is not an object of this run. It stays, and its cells stay."; }
+
 cmd_down() {
   [ "$#" -eq 0 ] || usage
+  local foreign=0 live=""
+  if has_kind cellpools.varroa.dev; then live="$(uid_of cellpools.varroa.dev - "$pool")"; fi
+  if [ -n "$live" ] && ! pool_is_own; then
+    foreign_pool
+    foreign=1
+  fi
+  if list_is_empty && [ "$foreign" -eq 1 ]; then die "the list is empty, and the pool $pool is from another person"; fi
   if list_is_empty; then
     say "the list is empty, so there is nothing to remove"
     return
@@ -346,6 +767,9 @@ cmd_down() {
     engines="$(engine_objects | jq -r '.[].metadata.name')"
     [ -z "$engines" ] || die "the SecretsEngine object $engines still uses this engine. Turn the feature off first."
   fi
+  if [ "$foreign" -eq 0 ] && [ -n "$(listed_uid CellPool.varroa.dev - "$pool")" ]; then
+    delete_cells || die "the cells of the CellPool $pool are not gone. Run down again."
+  fi
   mapfile -t lines <"$list"
   # The last object goes first. stdin stays free for the answer of a person.
   for ((i = ${#lines[@]} - 1; i >= 0; i--)); do
@@ -354,6 +778,7 @@ cmd_down() {
     delete_line "$line" || failed=1
   done
   [ "$failed" -eq 0 ] || die "a line stays in $list. Run down again."
+  [ "$foreign" -eq 0 ] || die "each object of this run is gone, but the pool $pool is from another person"
   say "each object of this run is gone"
 }
 
@@ -435,9 +860,10 @@ cmd_proof() {
 
 command="${1:-}"
 case "$command" in
-  up | trust | put | role | lock | unlock | audit | down | proof) ;;
+  up | trust | put | role | cell | hold | release | search | header | lock | unlock | audit | down | proof) ;;
   *) usage ;;
 esac
 shift
-check_context
+# header needs no cluster.
+[ "$command" = header ] || check_context
 "cmd_$command" "$@"

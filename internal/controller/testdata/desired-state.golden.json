@@ -1,0 +1,1 @@
+{"command_id":"1","jcasc_yaml":"jenkins:\n    nodes: []\n    projectNamingStrategy:\n        roleBased:\n            forceExistingJobs: false\n    systemMessage: golden\n","desired_state_hash":"378fff3390f661194dc5909e0251717aa3929e5e11d8661c983736e7b79c857d","reload":true,"items_yaml":"items: []\n","cell":true}

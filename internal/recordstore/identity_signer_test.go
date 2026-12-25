@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -321,5 +322,26 @@ func TestSignerWithNoKey(t *testing.T) {
 	}
 	if facts.count() != 0 {
 		t.Error("the signer reads the ledger with no key")
+	}
+}
+
+// TestLiveHeaderEqualsIdentity compares the text that the live check looks for with
+// the first part of a real identity. With a wrong text, the search of the live check
+// finds nothing, and the check passes.
+func TestLiveHeaderEqualsIdentity(t *testing.T) {
+	t.Parallel()
+	var log bytes.Buffer
+	s := testSigner(t, &countedFacts{}, &log)
+	reply := askSigner(t, s, bus.IdentityKindOperator, identity.Request{Subject: identity.Subject{Purpose: identity.PurposeForge, Tenant: testTenant}})
+	want, _, ok := strings.Cut(reply.Token.Raw(), ".")
+	if !ok {
+		t.Fatal("the reply holds no signed token")
+	}
+	out, err := exec.Command("bash", "../../hack/secrets-engine-live.sh", "header", s.Keys.PublicKeys()[0].KID).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(out)); got != want {
+		t.Errorf("header prints %s, want %s", got, want)
 	}
 }

@@ -25,6 +25,24 @@ func Open(spec v1alpha1.SecretsEngineSpec) (secrets.Provider, error) {
 	}
 }
 
+// ForCell returns the spec that may leave the operator. Its CA bundle holds
+// certificates only. The error is the one of Open: settings that no connection can
+// use do not leave the operator.
+func ForCell(spec v1alpha1.SecretsEngineSpec) (v1alpha1.SecretsEngineSpec, error) {
+	if _, err := Open(spec); err != nil {
+		return v1alpha1.SecretsEngineSpec{}, err
+	}
+	out := *spec.DeepCopy()
+	if out.OpenBao.CABundle != "" {
+		certificates, err := openbao.Certificates(out.OpenBao.CABundle)
+		if err != nil {
+			return v1alpha1.SecretsEngineSpec{}, err
+		}
+		out.OpenBao.CABundle = certificates
+	}
+	return out, nil
+}
+
 // Address returns the URL of the engine, or "" with no provider block.
 func Address(spec v1alpha1.SecretsEngineSpec) string {
 	if spec.OpenBao != nil {

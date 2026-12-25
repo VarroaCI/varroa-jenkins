@@ -107,6 +107,7 @@ func TestNewGatewayMetricsCreatesEveryInstrumentOnTheGatewayMeter(t *testing.T) 
 
 	ctx := context.Background()
 	m.claimsRejected.Add(ctx, 1)
+	m.identityRequests.Add(ctx, 1)
 	m.logChunksRejected.Add(ctx, 1)
 	m.logChunksBusy.Add(ctx, 1)
 	m.logAppendRetries.Add(ctx, 1)
@@ -133,6 +134,7 @@ func TestNewGatewayMetricsCreatesEveryInstrumentOnTheGatewayMeter(t *testing.T) 
 		"varroa.gateway.build_events.dropped",
 		"varroa.gateway.claims.rejected",
 		"varroa.gateway.command_refused",
+		"varroa.gateway.identity.requests",
 		"varroa.gateway.log.append.retries",
 		"varroa.gateway.log.chunk.busy",
 		"varroa.gateway.log.chunk.rejected",

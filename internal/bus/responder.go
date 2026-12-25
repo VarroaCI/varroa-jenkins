@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -33,6 +34,17 @@ type resubscriber struct {
 	stop     chan struct{}
 	done     chan struct{}
 	stopOnce sync.Once
+
+	// confirmed is true while the server holds the subscription, as far as
+	// this process knows.
+	confirmed atomic.Bool
+	// drainCtx bounds the end of a Drain. Drain sets it before it closes stop,
+	// and the run goroutine reads it only after that. Nil drops the
+	// subscription at once. drainErr belongs to the run goroutine until done
+	// closes. waitIdle waits for the handler calls outside the NATS callback.
+	drainCtx context.Context
+	drainErr error
+	waitIdle func(context.Context) error
 
 	// sub, denied, and release belong to the run goroutine after the
 	// constructor returns. The resubscriber holds exactly one watcher at
@@ -97,11 +109,45 @@ func (r *resubscriber) drop() {
 	r.sub, r.denied, r.release = nil, nil, nil
 }
 
+// finish ends the subscription after stop closes.
+func (r *resubscriber) finish() {
+	r.confirmed.Store(false)
+	if r.drainCtx != nil {
+		r.drainErr = r.drain(r.drainCtx)
+	}
+	r.drop()
+}
+
+// drain takes no new message and waits until each message that this process has
+// is handled, and its answer is on the connection.
+func (r *resubscriber) drain(ctx context.Context) error {
+	// A denied Responder has no subscription, but its calls can still run.
+	if r.sub != nil {
+		closed := make(chan struct{})
+		// NATS calls the handler after the last callback of the subscription.
+		r.sub.natsSub.SetClosedHandler(func(string) { close(closed) })
+		if err := r.sub.natsSub.Drain(); err != nil {
+			return err
+		}
+		select {
+		case <-closed:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if r.waitIdle != nil {
+		if err := r.waitIdle(ctx); err != nil {
+			return err
+		}
+	}
+	return r.conn.nc.FlushWithContext(ctx)
+}
+
 // run confirms the attempt it holds, watches it for a later denial, and
 // subscribes again after each denial until stop closes.
 func (r *resubscriber) run() {
 	defer close(r.done)
-	defer r.drop()
+	defer r.finish()
 	delay := r.backoff
 	wasDenied := false
 	for {
@@ -114,10 +160,12 @@ func (r *resubscriber) run() {
 			}
 			wasDenied = false
 			delay = r.backoff
+			r.confirmed.Store(true)
 			select {
 			case <-r.stop:
 				return
 			case <-r.denied:
+				r.confirmed.Store(false)
 				r.logDenied(false, ErrSubscribeDenied)
 				wasDenied = true
 			}
@@ -177,6 +225,24 @@ func (r *resubscriber) Unsubscribe() error {
 // time the server denies it.
 type Responder struct {
 	*resubscriber
+}
+
+// Confirmed reports whether the server accepted the present subscription. It is
+// false after a denial, until a new subscription is accepted.
+func (r *Responder) Confirmed() bool { return r.confirmed.Load() }
+
+// Drain ends the Responder and loses no request. It takes no new request,
+// waits until each request that this process has got its answer, and then
+// returns. ctx must have a deadline. At the end of ctx, Drain drops the requests
+// that remain and returns the error of ctx. A Responder of
+// ServeRequestsConcurrently does not wait for the calls in flight.
+func (r *Responder) Drain(ctx context.Context) error {
+	r.stopOnce.Do(func() {
+		r.drainCtx = ctx
+		close(r.stop)
+	})
+	<-r.done
+	return r.drainErr
 }
 
 // ServeRequests subscribes handler to subject with request-reply semantics,

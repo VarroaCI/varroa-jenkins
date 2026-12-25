@@ -14,6 +14,7 @@ import (
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/controller/runners"
+	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 )
 
 // defaultCellGatewayGRPCPort is the gateway's built-in gRPC listen port,
@@ -69,6 +70,9 @@ type CellPolicySpec struct {
 	// LibraryPeers is one resolved address per pool library remote,
 	// rendered as a separate rule set from RunnerPeers.
 	LibraryPeers []runners.RunnerEgressPeer
+	// EngineRules are the rules to the secrets engine. Empty with the engine
+	// off.
+	EngineRules []networkingv1.NetworkPolicyEgressRule
 	// ExtraIngress and ExtraEgress render verbatim after the fixed rules,
 	// mirroring chart value networkPolicy.cellIsolation.extraIngress and
 	// networkPolicy.cellIsolation.extraEgress. The operator never writes a
@@ -169,6 +173,7 @@ func buildCellNetworkPolicy(spec CellPolicySpec) *networkingv1.NetworkPolicy {
 	}
 	egress = append(egress, addressEgressRules(spec.RunnerPeers)...)
 	egress = append(egress, addressEgressRules(spec.LibraryPeers)...)
+	egress = append(egress, spec.EngineRules...)
 	egress = append(egress, spec.ExtraEgress...)
 
 	return &networkingv1.NetworkPolicy{
@@ -391,6 +396,15 @@ func (r *Reconciler) reconcileCellNetworkPolicy(ctx context.Context, cr *v1alpha
 	if err != nil {
 		return err
 	}
+	engineRules, known, err := r.cellEngineRules(ctx)
+	if err != nil {
+		return err
+	}
+	if !known {
+		// A policy with no engine rule stops each read of the cell, so the
+		// present policy stays.
+		return nil
+	}
 	spec := CellPolicySpec{
 		ControllerName:          controllerPrefix(cr),
 		Namespace:               cr.Namespace,
@@ -402,8 +416,30 @@ func (r *Reconciler) reconcileCellNetworkPolicy(ctx context.Context, cr *v1alpha
 		TelemetryEgress:         r.cellsConfig.TelemetryEgress,
 		RunnerPeers:             contrib.EgressPeers,
 		LibraryPeers:            poolLibraryEgressPeers(ctx, libs),
+		EngineRules:             engineRules,
 		ExtraIngress:            r.cellsConfig.CellIsolation.ExtraIngress,
 		ExtraEgress:             r.cellsConfig.CellIsolation.ExtraEgress,
 	}
 	return r.client.CreateCellNetworkPolicy(ctx, spec)
+}
+
+// cellEngineRules answers the rules from a cell to the secrets engine, and none
+// with the feature off. known is false when this replica cannot read the Service
+// of the engine and has no earlier answer.
+func (r *Reconciler) cellEngineRules(ctx context.Context) (rules []networkingv1.NetworkPolicyEgressRule, known bool, err error) {
+	if r.engineEgress == nil {
+		return nil, true, nil
+	}
+	engines, err := crdstore.List[v1alpha1.SecretsEngine](ctx, r.store, "", "")
+	if err != nil {
+		return nil, false, fmt.Errorf("list the secrets engine: %w", err)
+	}
+	// A mite holds one engine, the one of SecretsState.
+	engine := v1alpha1.OldestSecretsEngine(engines)
+	if engine == nil {
+		return nil, true, nil
+	}
+	// The Ready condition of the object reports the problem of a rule.
+	rules, _, known = r.engineEgress.Rules(ctx, engine.Spec)
+	return rules, known, nil
 }

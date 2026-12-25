@@ -48,7 +48,7 @@ func TestSecretsEngineRunnableOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.FailAlways("list", gvr, errors.New("the feature is off"))
-	r, ok := secretsEngineRunnable(false, store, network, nil, nil, "", "varroa-system", true, slog.New(slog.DiscardHandler)).(*onceRunnable)
+	r, ok := secretsEngineRunnable(false, store, network, nil, nil, nil, "", "varroa-system", true, slog.New(slog.DiscardHandler)).(*onceRunnable)
 	if !ok {
 		t.Fatal("the feature is off, and the runnable is not a onceRunnable")
 	}
@@ -64,8 +64,16 @@ func TestSecretsEngineRunnableOff(t *testing.T) {
 	}
 }
 
+// TestSecretsEngineCellsOff passes no reconciler: with the feature off, a use of
+// it is a panic.
+func TestSecretsEngineCellsOff(t *testing.T) {
+	if egress := secretsEngineCells(false, nil, nil, nil, nil, slog.New(slog.DiscardHandler)); egress != nil {
+		t.Error("the cells have engine rules with the feature off")
+	}
+}
+
 func TestSecretsEngineRunnableOn(t *testing.T) {
-	r, ok := secretsEngineRunnable(true, crdstore.NewFake(), &policyDeletes{deletes: 1}, nil, nil, "", "varroa-system", true, slog.New(slog.DiscardHandler)).(*tickerRunnable)
+	r, ok := secretsEngineRunnable(true, crdstore.NewFake(), &policyDeletes{deletes: 1}, nil, nil, nil, "", "varroa-system", true, slog.New(slog.DiscardHandler)).(*tickerRunnable)
 	if !ok {
 		t.Fatal("the feature is on, and the runnable is not a tickerRunnable")
 	}
@@ -96,7 +104,7 @@ func TestOnlyMemberAsksCore(t *testing.T) {
 		want int
 	}{{"member", nil, true, 1}, {"core", keys, true, 0}, {"member with the feature off", nil, false, 0}} {
 		core := &askedCore{}
-		r := secretsEngineRunnable(tc.on, store, &policyDeletes{deletes: 1}, tc.keys, core, "", "varroa-system", false, slog.New(slog.DiscardHandler))
+		r := secretsEngineRunnable(tc.on, store, &policyDeletes{deletes: 1}, nil, tc.keys, core, "", "varroa-system", false, slog.New(slog.DiscardHandler))
 		if ticker, ok := r.(*tickerRunnable); ok {
 			ticker.tick(t.Context())
 		} else if err := r.Start(t.Context()); err != nil {
@@ -120,14 +128,14 @@ func TestFeatureOffMakesNoKey(t *testing.T) {
 	store := crdstore.NewFake()
 	crdstore.MustSeed(store, &v1alpha1.SecretsEngine{ObjectMeta: metav1.ObjectMeta{Name: "main", UID: "uid-1"}})
 	logger := slog.New(slog.DiscardHandler)
-	off := secretsEngineRunnable(false, store, &policyDeletes{deletes: 1}, keys, nil, issuer, "varroa-system", false, logger)
+	off := secretsEngineRunnable(false, store, &policyDeletes{deletes: 1}, nil, keys, nil, issuer, "varroa-system", false, logger)
 	if err := off.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(client.Actions()); n != 0 {
 		t.Errorf("%d calls for the key Secret with the feature off", n)
 	}
-	on, ok := secretsEngineRunnable(true, store, &policyDeletes{deletes: 1}, keys, nil, issuer, "varroa-system", false, logger).(*tickerRunnable)
+	on, ok := secretsEngineRunnable(true, store, &policyDeletes{deletes: 1}, nil, keys, nil, issuer, "varroa-system", false, logger).(*tickerRunnable)
 	if !ok {
 		t.Fatal("the feature is on, and the runnable is not a tickerRunnable")
 	}

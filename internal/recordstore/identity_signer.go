@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -181,6 +183,24 @@ func RegisterIdentityResponders(conn *bus.Conn, signer *IdentitySigner) (*Identi
 		}
 	}
 	return out, nil
+}
+
+// Ready reports whether the server accepted the three subscriptions.
+func (r *IdentityResponders) Ready() bool {
+	return !slices.ContainsFunc(r.responders, func(one *bus.Responder) bool { return !one.Confirmed() })
+}
+
+// Drain takes no new request, and returns after each request that this replica
+// has got its answer. ctx must have a deadline, and its end drops the requests
+// that remain.
+func (r *IdentityResponders) Drain(ctx context.Context) error {
+	errs := make([]error, len(r.responders))
+	var wg sync.WaitGroup
+	for i, one := range r.responders {
+		wg.Go(func() { errs[i] = one.Drain(ctx) })
+	}
+	wg.Wait()
+	return errors.Join(errs...)
 }
 
 // Unsubscribe ends the three subscriptions.

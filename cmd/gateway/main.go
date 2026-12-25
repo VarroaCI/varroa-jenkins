@@ -182,6 +182,7 @@ func main() {
 		os.Exit(1)
 	}
 	defer handler.Close()
+	handler.SetIdentityRelay(os.Getenv("VARROA_SECRETS_ENGINE") == "1")
 
 	srv := mitesrv.NewServer(certAuth, tokenSigner, handler, extraSANs...)
 	srv.ServerEndpoint = endpoint

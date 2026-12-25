@@ -1,11 +1,9 @@
 package api
 
 import (
-	"cmp"
 	"errors"
 	"net/http"
 	"slices"
-	"strings"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/secrets/identity"
@@ -64,10 +62,8 @@ func (s *Server) engineIdentity() *v1alpha1.SecretsEngineIdentity {
 	engines := slices.DeleteFunc(slices.Clone(s.deps.SecretsEngines()), func(e *v1alpha1.SecretsEngine) bool {
 		return e.Status.Identity == nil || len(e.Status.Identity.Keys) == 0
 	})
-	if len(engines) == 0 {
-		return nil
+	if engine := v1alpha1.OldestSecretsEngine(engines); engine != nil {
+		return engine.Status.Identity
 	}
-	return slices.MinFunc(engines, func(a, b *v1alpha1.SecretsEngine) int {
-		return cmp.Or(a.CreationTimestamp.Compare(b.CreationTimestamp.Time), strings.Compare(a.Name, b.Name))
-	}).Status.Identity
+	return nil
 }

@@ -30,7 +30,7 @@ import (
 // answers 200.
 func TestNewMuxReadyzFailsBeforeMigrationsFinish(t *testing.T) {
 	var migrated atomic.Bool // zero value is false
-	mux := newMux(&migrated, nil, func() bool { return true })
+	mux := newMux(&migrated, nil, func() bool { return true }, nil)
 
 	readyRec := httptest.NewRecorder()
 	mux.ServeHTTP(readyRec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
@@ -50,7 +50,7 @@ func TestNewMuxReadyzFailsBeforeMigrationsFinish(t *testing.T) {
 func TestNewMuxReadyzFailsOnDisconnectedBus(t *testing.T) {
 	var migrated atomic.Bool
 	migrated.Store(true)
-	mux := newMux(&migrated, nil, func() bool { return false })
+	mux := newMux(&migrated, nil, func() bool { return false }, nil)
 
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
@@ -249,9 +249,10 @@ func TestWireActivityPublisherWiresIngestAndBackstop(t *testing.T) {
 }
 
 // startIdentityWorkers starts the identity workers of a recorder on a server that
-// denies the subjects of deny, and returns the server and one connection of a
-// requester for each kind. The test fails when a worker stops before the end of the test.
-func startIdentityWorkers(t *testing.T, cfg *IdentityConfig, deny ...string) (*bustest.DenyServer, map[string]*bus.Conn, int) {
+// denies the subjects of deny, and returns the server, one connection of a
+// requester for each kind, and the check for /readyz. The test fails when a
+// worker stops before the end of the test.
+func startIdentityWorkers(t *testing.T, cfg *IdentityConfig, deny ...string) (*bustest.DenyServer, map[string]*bus.Conn, func() bool) {
 	t.Helper()
 	srv := bustest.StartDenyServer(t, deny...)
 	connect := func(user, pass, inbox string) *bus.Conn {
@@ -262,7 +263,7 @@ func startIdentityWorkers(t *testing.T, cfg *IdentityConfig, deny ...string) (*b
 		t.Cleanup(conn.Close)
 		return conn
 	}
-	workers, err := identityWorkers(cfg, nil, connect(bustest.RestrictedUser, bustest.RestrictedPassword, "_INBOX_recorder"),
+	workers, ready, err := identityWorkers(cfg, nil, connect(bustest.RestrictedUser, bustest.RestrictedPassword, "_INBOX_recorder"),
 		noop.NewMeterProvider().Meter("test"), slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
@@ -287,7 +288,10 @@ func startIdentityWorkers(t *testing.T, cfg *IdentityConfig, deny ...string) (*b
 	} {
 		clients[kind] = connect(bustest.ClientUser, bustest.ClientPassword, inbox)
 	}
-	return srv, clients, len(workers)
+	if (cfg == nil) != (len(workers) == 0) {
+		t.Errorf("%d identity workers with the settings %v", len(workers), cfg)
+	}
+	return srv, clients, ready
 }
 
 // askIdentity sends one request for the public keys.
@@ -316,9 +320,13 @@ func TestRecorderFeatureOff(t *testing.T) {
 			t.Fatalf("the signal %q: %+v, %v, want the feature off", signal, cfg, err)
 		}
 	}
-	_, client, workers := startIdentityWorkers(t, nil)
-	if workers != 0 {
-		t.Errorf("%d identity workers with the feature off", workers)
+	// A nil check leaves /readyz as it is without the feature.
+	_, client, ready := startIdentityWorkers(t, nil)
+	if ready != nil {
+		t.Error("/readyz has an identity check with the feature off")
+	}
+	if code := readyzCode(t, ready); code != http.StatusOK {
+		t.Errorf("/readyz = %d with the feature off", code)
 	}
 	for _, kind := range identityKinds {
 		if _, err := askIdentity(client, kind); !bus.IsNoResponder(err) {
@@ -386,7 +394,7 @@ func TestIdentityWorkersLogNoKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	var log bytes.Buffer
-	if _, err := identityWorkers(&IdentityConfig{KeysDir: dir}, nil, nil, noop.NewMeterProvider().Meter("test"), slog.New(slog.NewTextHandler(&log, nil))); err != nil {
+	if _, _, err := identityWorkers(&IdentityConfig{KeysDir: dir}, nil, nil, noop.NewMeterProvider().Meter("test"), slog.New(slog.NewTextHandler(&log, nil))); err != nil {
 		t.Fatal(err)
 	}
 	if log.Len() == 0 || strings.Contains(log.String(), text) {
