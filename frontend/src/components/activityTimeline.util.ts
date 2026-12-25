@@ -392,6 +392,7 @@ export const ACTIVITY_TYPE_MAP: Record<string, { icon: string; style: string }> 
   "pluginRoll.approved": { icon: "⇪", style: "softWarn" },
   // ── Cells and tenants ────────────────────────────────────────────────────
   "cell.rolled": { icon: "⟳", style: "softWarn" },
+  "cell.held_content_applied": { icon: "⚠", style: "softWarn" },
   "tenant.placed": { icon: "⌂", style: "softOk" },
   "tenant.moved": { icon: "⇄", style: "softInfo" },
   "tenant.purge_failed": { icon: "✘", style: "softBad" },

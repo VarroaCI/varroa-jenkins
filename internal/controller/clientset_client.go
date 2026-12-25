@@ -3859,15 +3859,17 @@ func controllerStatusPatch(status *v1alpha1.ControllerStatus) map[string]interfa
 			"unreadySince":    status.Cell.UnreadySince,
 			"rolledAt":        status.Cell.RolledAt,
 			"tenantWarnings":  status.Cell.TenantWarnings,
-			// instance, previousInstance, previousInstanceLastSeen, and
-			// rehydration are the controller reconciler's own half of
-			// status.cell too (design D13, task 6.0/6.1): the running
-			// pod's UID, the replaced pod's UID and last-seen heartbeat,
+			// instance, pushedInstance, previousInstance,
+			// previousInstanceLastSeen, and rehydration are the
+			// controller reconciler's own half of status.cell too: the
+			// running pod's UID, the UID of the pod that got its first
+			// desired state, the replaced pod's UID and last-seen heartbeat,
 			// and the per-tenant rehydration entries. Written
 			// unconditionally, like the fields above, so a cleared value
 			// (no pod, an emptied entry list) actually clears instead of
 			// being retained by the merge patch.
 			"instance":                 status.Cell.Instance,
+			"pushedInstance":           status.Cell.PushedInstance,
 			"previousInstance":         status.Cell.PreviousInstance,
 			"previousInstanceLastSeen": status.Cell.PreviousInstanceLastSeen,
 			"rehydration":              status.Cell.Rehydration,

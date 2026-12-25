@@ -4226,6 +4226,14 @@ spec:
                       PreviousInstance was the running pod.
                     format: date-time
                     type: string
+                  pushedInstance:
+                    description: |-
+                      PushedInstance is the pod uid that got the first desired state of its
+                      pod. While it differs from Instance, the next push goes to a new pod and
+                      waits for no approval and no rollout. The controller reconciler replaces
+                      it after that push and never clears it. For a cell that got a push and
+                      has no value here, the reconciler records the pod that the status names.
+                    type: string
                   rehydration:
                     description: |-
                       Rehydration holds one build-record rehydration entry per tenant on

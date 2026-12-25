@@ -41,7 +41,8 @@ function waitText(roll: PluginRollState, waitingOn: string[]): string {
 }
 
 // orderText names the approval to give first when a configuration change waits
-// too. Each approval applies its own change only.
+// too. Each approval applies its own change only, except on a cell: a plugin
+// roll starts a new cell pod, which gets the whole present content.
 function orderText(ctrl: ControllerDetail, roll: PluginRollState): string {
   if (ctrl.kind === "cell") {
     const last = ctrl.lastApplyResult;
@@ -49,7 +50,7 @@ function orderText(ctrl: ControllerDetail, roll: PluginRollState): string {
     if (refused) {
       return "Jenkins refused the configuration change. If a plugin is missing, approve the plugin roll next.";
     }
-    return "Approve the configuration change first, because a new pod of a cell has no tenant jobs while it waits. If Jenkins refuses it for a missing plugin, approve the plugin roll next.";
+    return "Approve the plugin roll to apply both changes. It starts a new pod of the cell, and that pod gets the configuration change with no other approval.";
   }
   if (removesPlugin(roll.changes)) {
     return "The roll removes a plugin. If the configuration change removes the settings of that plugin, approve that change first.";
