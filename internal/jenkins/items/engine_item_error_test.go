@@ -21,11 +21,16 @@ type fakeItemsJenkins struct {
 	mu sync.Mutex
 	// existing holds the item paths that answer a config read with 200.
 	existing map[string]bool
-	// refuse holds "create <path>" or "update <path>" keys that answer 500.
+	// refuse holds "check <path>", "create <path>", or "update <path>" keys
+	// that answer 500.
 	refuse map[string]bool
 	// checkStatus, when non-zero, answers every config read with that status.
 	checkStatus int
-	calls       []string
+	// onUpdate, when set, runs at each config write.
+	onUpdate func()
+	// onCreate, when set, runs at each create.
+	onCreate func()
+	calls    []string
 }
 
 func (f *fakeItemsJenkins) record(call string) {
@@ -61,6 +66,9 @@ func (f *fakeItemsJenkins) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(r.URL.Path, "/createItem"):
 		name := r.URL.Query().Get("name")
 		f.record("create " + name)
+		if f.onCreate != nil {
+			f.onCreate()
+		}
 		if f.refuse["create "+name] {
 			w.WriteHeader(http.StatusInternalServerError)
 			_, _ = w.Write([]byte("<html><head><title>Jenkins</title></head><body>Logging ID=abcdef12-3456</body></html>"))
@@ -72,6 +80,10 @@ func (f *fakeItemsJenkins) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(f.checkStatus)
 			return
 		}
+		if f.refuse["check "+itemPathFromURL(r.URL.Path)] {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		if f.existing[itemPathFromURL(r.URL.Path)] {
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte("<project/>"))
@@ -81,6 +93,9 @@ func (f *fakeItemsJenkins) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasSuffix(r.URL.Path, "/config.xml") && r.Method == http.MethodPost:
 		name := itemPathFromURL(r.URL.Path)
 		f.record("update " + name)
+		if f.onUpdate != nil {
+			f.onUpdate()
+		}
 		if f.refuse["update "+name] {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
@@ -288,7 +303,10 @@ func TestApplyContinuesPastRefusedItem(t *testing.T) {
 	}
 }
 
-func TestApplyKeepsPreviousHashOfRefusedItem(t *testing.T) {
+// TestApplyKeepsRefusedItemInTheManagedCache refuses an update. The path stays
+// in the cache, so the item is not deleted. The hash goes, because Jenkins can
+// save a config and still answer an error.
+func TestApplyKeepsRefusedItemInTheManagedCache(t *testing.T) {
 	f := &fakeItemsJenkins{
 		existing: map[string]bool{"a": true, "gone": true},
 		refuse:   map[string]bool{"update a": true},
@@ -317,8 +335,42 @@ items:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(saved), `"a":"oldhash"`) {
-		t.Fatalf("managed cache = %s, want a to keep oldhash so the next apply retries it", saved)
+	if string(saved) != `{"a":""}` {
+		t.Fatalf("managed cache = %s, want a with no hash so the next apply writes it", saved)
+	}
+}
+
+// TestApplyWritesAnItemAgainAfterAnAbortedWalk aborts a walk after its first
+// write. The next walk of the earlier manifest must write that item again.
+func TestApplyWritesAnItemAgainAfterAnAbortedWalk(t *testing.T) {
+	const earlier = "items:\n  - kind: folder\n    name: a\n    displayName: one\n"
+	f := &fakeItemsJenkins{existing: map[string]bool{"a": true}}
+	engine, mf := newFakeItemsEngine(t, f, "")
+	if _, err := engine.Apply(context.Background(), earlier); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	f.onUpdate = cancel
+	later := strings.Replace(earlier, "one", "two", 1) + "  - kind: folder\n    name: b\n"
+	if _, err := engine.Apply(ctx, later); err == nil {
+		t.Fatal("Apply error = nil, want an aborted walk")
+	}
+	saved, err := os.ReadFile(mf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(saved) != `{"a":""}` {
+		t.Fatalf("managed cache after the abort = %s, want a with no hash", saved)
+	}
+
+	f.onUpdate = nil
+	res, err := engine.Apply(context.Background(), earlier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Written != 1 || res.Skipped != 0 {
+		t.Fatalf("Written = %d, Skipped = %d, want a written again", res.Written, res.Skipped)
 	}
 }
 
@@ -649,4 +701,53 @@ items:
 			t.Fatal("control: apply did not delete a managed item that is undeclared")
 		}
 	})
+}
+
+// TestPutBackRemovesAnItemThatAnAbortedWalkCreated creates extra, aborts, and
+// applies the earlier manifest. The sync strategy must then remove extra.
+func TestPutBackRemovesAnItemThatAnAbortedWalkCreated(t *testing.T) {
+	const earlier = "removeStrategy:\n  items: sync\nitems:\n  - kind: folder\n    name: app\n"
+	const later = earlier + "  - kind: folder\n    name: extra\n  - kind: folder\n    name: last\n"
+	cases := []struct {
+		name string
+		// prepare makes the walk of later abort after the create of extra.
+		prepare func(f *fakeItemsJenkins, cancel func())
+	}{
+		{"a later check fails", func(f *fakeItemsJenkins, _ func()) { f.refuse = map[string]bool{"check last": true} }},
+		{"the deadline ends the create", func(f *fakeItemsJenkins, cancel func()) { f.onCreate = cancel }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeItemsJenkins{existing: map[string]bool{"app": true}}
+			engine, mf := newFakeItemsEngine(t, f, "")
+			if _, err := engine.Apply(context.Background(), earlier); err != nil {
+				t.Fatal(err)
+			}
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			tc.prepare(f, cancel)
+			if _, err := engine.Apply(ctx, later); err == nil {
+				t.Fatal("Apply error = nil, want an aborted walk")
+			}
+			if !f.has("create extra") || f.has("create last") {
+				t.Fatalf("the walk must abort after the create of extra; calls = %v", f.calls)
+			}
+			saved, err := os.ReadFile(mf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(saved), `"extra":""`) {
+				t.Fatalf("managed cache after the abort = %s, want extra with no hash", saved)
+			}
+
+			f.onCreate = nil
+			if _, err := engine.Apply(context.Background(), earlier); err != nil {
+				t.Fatal(err)
+			}
+			if !f.has("delete extra") || f.has("delete app") {
+				t.Fatalf("want extra removed and app kept; calls = %v", f.calls)
+			}
+		})
+	}
 }

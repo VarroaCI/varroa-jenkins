@@ -140,11 +140,11 @@ func (e *ItemError) Unwrap() error { return e.Err }
 // declared. Declared items are NEVER delete-recreated.
 //
 // A refused item (generate, create, or update) does not stop the walk. It is
-// recorded in res.Failed, and it keeps its previous managed hash, so the remove
+// recorded in res.Failed, and it stays in the cache, so the remove
 // step does not delete a live item. The descendants of a refused generate or
-// create are skipped and keep their previous hash too, because the parent
+// create are skipped and stay in the cache too, because the parent
 // refusal covers them. A failed check of existence and a cancelled context abort the walk with
-// an error, and nothing is saved.
+// an error. An aborted walk saves only the items that it created.
 func (e *Engine) applyIncremental(ctx context.Context, manifest *Manifest, strategy string) (*ApplyResult, error) {
 	res := &ApplyResult{}
 	prev, loadErr := e.loadManaged()
@@ -154,11 +154,29 @@ func (e *Engine) applyIncremental(ctx context.Context, manifest *Manifest, strat
 	}
 	next := make(map[string]string)
 	flattened := manifest.Flatten()
-	var failedCreates []string
+	if loadErr == nil {
+		if err := e.dropChangedHashes(flattened, prev); err != nil {
+			return nil, err
+		}
+	}
+	var failedCreates, created []string
+	// abort ends the walk. It records each created item with no hash, so the
+	// next walk writes the item or removes it. An unknown cache is not saved.
+	abort := func(err error) (*ApplyResult, error) {
+		if loadErr != nil || len(created) == 0 {
+			return nil, err
+		}
+		for _, path := range created {
+			if _, ok := prev[path]; !ok {
+				prev[path] = ""
+			}
+		}
+		return nil, errors.Join(err, e.saveManaged(prev))
+	}
 
 	for _, ip := range flattened {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return abort(err)
 		}
 		if underFailedCreate(ip.Path, failedCreates) {
 			keepPrevious(next, prev, ip.Path)
@@ -176,7 +194,7 @@ func (e *Engine) applyIncremental(ctx context.Context, manifest *Manifest, strat
 
 		_, exists, err := e.client.GetItemConfig(ctx, ip.Path)
 		if err != nil {
-			return nil, &ItemError{Op: ItemOpCheck, Path: ip.Path, Err: err}
+			return abort(&ItemError{Op: ItemOpCheck, Path: ip.Path, Err: err})
 		}
 
 		if exists && prev[ip.Path] == h {
@@ -190,11 +208,17 @@ func (e *Engine) applyIncremental(ctx context.Context, manifest *Manifest, strat
 			res.Written++
 		} else {
 			if err := e.client.CreateItem(ctx, ip.Path, ip.Item.JenkinsClass(), configXML); err != nil {
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					// Jenkins can complete a create whose answer is lost.
+					created = append(created, ip.Path)
+					return abort(ctxErr)
+				}
 				res.Failed = append(res.Failed, &ItemError{Op: ItemOpCreate, Path: ip.Path, Err: err})
 				failedCreates = append(failedCreates, ip.Path)
 				keepPrevious(next, prev, ip.Path)
 				continue
 			}
+			created = append(created, ip.Path)
 			res.Written++
 		}
 		next[ip.Path] = h
@@ -220,13 +244,38 @@ func (e *Engine) applyIncremental(ctx context.Context, manifest *Manifest, strat
 
 		if strategy != string(RemoveNone) {
 			if err := e.removeUndeclared(ctx, next, prev, res); err != nil {
-				return nil, fmt.Errorf("remove undeclared: %w", err)
+				return abort(fmt.Errorf("remove undeclared: %w", err))
 			}
 		}
 
 		res.CacheError = e.saveManaged(next)
 	}
 	return res, nil
+}
+
+// dropChangedHashes empties the hash of each managed item that the walk will
+// write, in managed and on disk, before the first write. An aborted walk or a
+// crash then leaves no hash that Jenkins does not hold, so the next walk writes
+// the item again. The path stays, because the remove step reads it. An empty
+// hash equals no config.
+func (e *Engine) dropChangedHashes(items []ItemPath, managed map[string]string) error {
+	changed := false
+	for _, ip := range items {
+		old, ok := managed[ip.Path]
+		if !ok || old == "" {
+			continue
+		}
+		configXML, err := GenerateConfigXML(ip.Item)
+		if err != nil || hashConfig(configXML) == old {
+			continue // the walk reports the generate error
+		}
+		managed[ip.Path] = ""
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	return e.saveManaged(managed)
 }
 
 // underFailedCreate reports whether path is a refused create or lies below one.
