@@ -257,7 +257,7 @@ func (c *CloneCache) Checkout(ctx context.Context, repoURL, revision, targetDir 
 	}
 
 	// Step 2: resolve the desired SHA.
-	sha, err = c.cloner.resolveRevision(ctx, repoURL, revision, auth)
+	ref, sha, err := c.cloner.resolveRevision(ctx, repoURL, revision, auth)
 	if err != nil {
 		return "", false, err
 	}
@@ -298,7 +298,7 @@ func (c *CloneCache) Checkout(ctx context.Context, repoURL, revision, targetDir 
 		if c.fetchHook != nil {
 			c.fetchHook()
 		}
-		sha, err = fetchCommit(ctx, bare, repoURL, sha, revision, auth, c.allowLocalTransport)
+		sha, err = fetchCommit(ctx, bare, repoURL, sha, ref, auth, c.allowLocalTransport)
 		if err != nil {
 			return "", false, err
 		}
@@ -372,21 +372,26 @@ func peelCommit(ctx context.Context, bare, sha string) (string, bool) {
 	return strings.TrimSpace(string(out)), true
 }
 
-// fetchCommit fetches the commit for revision into the bare repository and
-// returns the commit SHA to archive. A tag object SHA is peeled to its commit.
+// storedRef returns the ref of the bare repository that holds a fetched remote
+// ref. The name is a hash, because git refuses a ref below the name of another
+// ref, and a deleted remote branch keeps its ref in the bare repository.
+func storedRef(ref string) string {
+	sum := sha256.Sum256([]byte(ref))
+	return "refs/varroa/remote/" + hex.EncodeToString(sum[:])
+}
+
+// fetchCommit fetches ref into the bare repository and returns the commit SHA to
+// archive. ref and sha come from resolveRevision, so ref is a full ref name or a
+// pinned commit SHA. A tag object SHA is peeled to its commit.
 // A branch or tag can move between the ls-remote and the fetch, so the SHA is
 // re-read from the fetched ref when the first SHA is missing.
-func fetchCommit(ctx context.Context, bare, repoURL, sha, revision string, auth *GitAuth, allowLocal bool) (string, error) {
-	if err := fetchBareRef(ctx, bare, repoURL, sha, revision, auth, allowLocal); err != nil {
+func fetchCommit(ctx context.Context, bare, repoURL, sha, ref string, auth *GitAuth, allowLocal bool) (string, error) {
+	if err := fetchBareRef(ctx, bare, repoURL, ref, auth, allowLocal); err != nil {
 		return "", err
 	}
 	peeled, ok := peelCommit(ctx, bare, sha)
-	if !ok && !IsCommitSHA(revision) {
-		ref := revision
-		if ref == "" {
-			ref = "HEAD"
-		}
-		out, err := gitCommand(ctx, "-C", bare, "rev-parse", "refs/varroa/"+ref).Output()
+	if !ok && !IsCommitSHA(ref) {
+		out, err := gitCommand(ctx, "-C", bare, "rev-parse", storedRef(ref)).Output()
 		if err == nil {
 			sha = strings.TrimSpace(string(out))
 			peeled, ok = peelCommit(ctx, bare, sha)
@@ -403,9 +408,10 @@ func fetchCommit(ctx context.Context, bare, repoURL, sha, revision string, auth 
 
 // fetchBareRef performs a shallow fetch into the bare repository. The URL is
 // passed as argv, never configured as a remote. The fetch stops when ctx is
-// done. A pinned SHA is fetched into refs/varroa/pinned/<sha>; a ref is
-// fetched into refs/varroa/<ref>.
-func fetchBareRef(ctx context.Context, bare, repoURL, sha, revision string, auth *GitAuth, allowLocal bool) error {
+// done. ref is a full ref name, because a short name can select another ref here
+// than in resolveRevision. A pinned SHA is fetched into
+// refs/varroa/pinned/<sha>, and a ref into storedRef.
+func fetchBareRef(ctx context.Context, bare, repoURL, ref string, auth *GitAuth, allowLocal bool) error {
 	gitEnv, cleanup, err := remoteGitEnv(auth, allowLocal)
 	if err != nil {
 		return err
@@ -414,10 +420,10 @@ func fetchBareRef(ctx context.Context, bare, repoURL, sha, revision string, auth
 
 	var stderr bytes.Buffer
 
-	if IsCommitSHA(revision) {
+	if IsCommitSHA(ref) {
 		// Pinned SHA: fetch into a ref so it's reachable for clone.
-		ref := "refs/varroa/pinned/" + sha
-		cmd := gitCommand(ctx, "-C", bare, "fetch", "--depth=1", "--no-tags", repoURL, "+"+sha+":"+ref)
+		pinned := "refs/varroa/pinned/" + ref
+		cmd := gitCommand(ctx, "-C", bare, "fetch", "--depth=1", "--no-tags", repoURL, "+"+ref+":"+pinned)
 		cmd.Env = gitEnv
 		cmd.Stderr = &stderr
 		if err := cmd.Run(); err != nil {
@@ -427,11 +433,7 @@ func fetchBareRef(ctx context.Context, bare, repoURL, sha, revision string, auth
 			return fmt.Errorf("git fetch %s: %s", redactURL(repoURL), redactGitOutput(stderr.String(), repoURL, auth))
 		}
 	} else {
-		ref := revision
-		if ref == "" {
-			ref = "HEAD"
-		}
-		cmd := gitCommand(ctx, "-C", bare, "fetch", "--depth=1", "--no-tags", repoURL, "+"+ref+":refs/varroa/"+ref)
+		cmd := gitCommand(ctx, "-C", bare, "fetch", "--depth=1", "--no-tags", repoURL, "+"+ref+":"+storedRef(ref))
 		cmd.Env = gitEnv
 		cmd.Stderr = &stderr
 		if err := cmd.Run(); err != nil {

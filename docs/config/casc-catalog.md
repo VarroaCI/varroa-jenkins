@@ -82,7 +82,7 @@ spec:
   syncIntervalSeconds: 300
 ```
 
-`status.observedRevision` holds the commit SHA. An annotated tag resolves to its commit.
+`status.observedRevision` holds the commit SHA. An annotated tag resolves to its commit. A short name in `revision` selects a branch before a tag, as for a [bundle source](bundle-sources.md#reference-git).
 
 A change to `spec` starts a sync at the next controller tick. The sync does not wait for `syncIntervalSeconds`.
 
