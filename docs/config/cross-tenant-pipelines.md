@@ -35,6 +35,10 @@ def run = varroa.build(
 echo "Started ${run.tenant}/${run.job}, result: ${run.result}"
 ```
 
+`params` takes text, booleans, and numbers. The step sends each value as text, and the target job
+reads it with its own parameter definition. Any other value, such as `null`, a list, a map, or a
+password parameter, fails the step before a build starts. The message names the parameter.
+
 `wait` defaults to `true`. A waiting call fails when no target run appears within 24 hours, and
 logs a warning at 10 minutes. A queued or running target run has no bound. Wrap the call in the
 core `timeout` step for a shorter bound:

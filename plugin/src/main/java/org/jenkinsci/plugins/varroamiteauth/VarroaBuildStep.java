@@ -7,6 +7,7 @@ import hudson.model.Job;
 import hudson.model.Run;
 import hudson.model.TaskListener;
 
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -64,7 +65,8 @@ public class VarroaBuildStep extends Step {
 
     @DataBoundSetter
     public void setParams(Map<String, Object> params) {
-        this.params = params != null ? Map.copyOf(params) : Map.of();
+        // A null value stays in the map, so start() can name its parameter.
+        this.params = params != null ? Collections.unmodifiableMap(new LinkedHashMap<>(params)) : Map.of();
     }
 
     public boolean isWait() {
@@ -86,8 +88,30 @@ public class VarroaBuildStep extends Step {
     }
 
     @Override
-    public StepExecution start(StepContext context) {
-        return new Execution(this, context);
+    public StepExecution start(StepContext context) throws AbortException {
+        return new Execution(this, textParams(params), context);
+    }
+
+    /**
+     * Answers each parameter as the text that travels to the target job,
+     * which reads it with its own parameter definition. The operator accepts
+     * text only, and the gateway decodes a JSON number as a float. A value
+     * with no plain text form fails the step before it calls the recorder.
+     * The message names the parameter and the type, never the value.
+     */
+    private static Map<String, String> textParams(Map<?, ?> params) throws AbortException {
+        Map<String, String> text = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> param : params.entrySet()) {
+            Object value = param.getValue();
+            if (!(value instanceof CharSequence || value instanceof Character
+                    || value instanceof Boolean || value instanceof Number)) {
+                throw new AbortException("varroaBuild: the parameter " + param.getKey() + " is "
+                        + (value == null ? "null" : "of the type " + value.getClass().getSimpleName())
+                        + "; a parameter takes text, a boolean, or a number");
+            }
+            text.put(String.valueOf(param.getKey()), value.toString());
+        }
+        return text;
     }
 
     @Extension
@@ -123,7 +147,7 @@ public class VarroaBuildStep extends Step {
 
         private final String tenantArg;
         private final String jobPath;
-        private final Map<String, Object> params;
+        private final Map<String, String> params;
         private final boolean wait;
         private final boolean propagate;
 
@@ -148,11 +172,11 @@ public class VarroaBuildStep extends Step {
 
         private transient Random random;
 
-        Execution(VarroaBuildStep step, StepContext context) {
+        Execution(VarroaBuildStep step, Map<String, String> params, StepContext context) {
             super(context);
             this.tenantArg = step.getTenant();
             this.jobPath = step.getJob();
-            this.params = step.getParams();
+            this.params = params;
             this.wait = step.isWait();
             this.propagate = step.isPropagate();
         }
