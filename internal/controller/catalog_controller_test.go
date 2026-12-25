@@ -342,6 +342,52 @@ func TestReconcileComposedBundle_OversizeKeepsLastGoodContentRef(t *testing.T) {
 	}
 }
 
+// TestReconcileComposedBundle_HashKeyDoesNotCountAgainstTheLimit pins that
+// content of exactly the limit is stored with its hash, and that one more
+// byte is refused.
+func TestReconcileComposedBundle_HashKeyDoesNotCountAgainstTheLimit(t *testing.T) {
+	compose := func(length int) (*v1alpha1.ComposedBundleStatus, map[string]string) {
+		t.Helper()
+		tc := newCatalogTestClient()
+		tc.seedItem(jcascItem("big", "jenkins:\n  systemMessage: \""+strings.Repeat("x", length)+"\"\n"))
+		newComposedBundleReconciler(tc, t).ReconcileComposedBundle(context.Background(), &v1alpha1.ComposedBundle{
+			ObjectMeta: metav1.ObjectMeta{Name: "cb-big", Namespace: "ns"},
+			Spec: v1alpha1.ComposedBundleSpec{
+				Inputs: []v1alpha1.ComposedInput{{ItemRef: &v1alpha1.ComposedItemRef{Name: "big"}}},
+			},
+		})
+		if tc.lastStatus() == nil {
+			t.Fatal("no status patched")
+		}
+		return tc.lastStatus(), tc.configMapData["cb-big-content"]
+	}
+	userBytes := func(data map[string]string) int {
+		total, _, _ := composedContentSize(data)
+		return total - len(data[bundle.ResolvedHashConfigMapKey])
+	}
+
+	// The composer adds bytes around the message, so a small bundle gives
+	// the message length that reaches the limit.
+	const small = 100
+	_, data := compose(small)
+	atLimit := small + maxComposedContentBytes - userBytes(data)
+
+	st, data := compose(atLimit)
+	if st.Phase != v1alpha1.ComposedBundleReady {
+		t.Fatalf("phase = %s, errors = %v, want Ready at the limit", st.Phase, st.Errors)
+	}
+	if got := userBytes(data); got != maxComposedContentBytes {
+		t.Errorf("content = %d bytes, want %d", got, maxComposedContentBytes)
+	}
+	if got := data[bundle.ResolvedHashConfigMapKey]; got == "" || got != st.ResolvedHash {
+		t.Errorf("content hash = %q, want the status hash %q", got, st.ResolvedHash)
+	}
+
+	if st, data := compose(atLimit + 1); st.Phase != v1alpha1.ComposedBundleInvalid || data != nil {
+		t.Errorf("phase = %s one byte above the limit, stored = %v, want Invalid and no write", st.Phase, data != nil)
+	}
+}
+
 func TestComposedContentSize(t *testing.T) {
 	tests := []struct {
 		name    string
