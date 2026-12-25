@@ -100,6 +100,9 @@ Use `--context`, `--server`, `--namespace`, or `--cluster` for one command witho
 varroactl get controllers -n tenant-a
 varroactl describe controller tenant-a/controller-a
 
+# Show each change that waits for an approval, in the column APPROVALS.
+varroactl get controllers -o wide
+
 # Apply a controller definition and observe it.
 varroactl create controller -f controller.yaml
 varroactl watch -n tenant-a

@@ -18,7 +18,7 @@ var UnattendedEligible = []string{"run_pipeline", "restart_run", "scan_multibran
 // approval, whatever the output of the call.
 var NeverUnattended = []string{
 	"replay_run", "proceed_run_input", "abort_run_input", "release_fleet_lock",
-	"restart_controller", "hibernate_controller", "wake_controller", "reconcile_controller",
+	"restart_controller", "approve_plugin_roll", "hibernate_controller", "wake_controller", "reconcile_controller",
 	"open_pull_request",
 }
 

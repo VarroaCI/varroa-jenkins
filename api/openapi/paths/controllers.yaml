@@ -445,7 +445,7 @@
                 description: The action to approve.
               expectedContentHash:
                 type: string
-                description: The contentHash of the pending change that the caller reviewed. When present, the approval refuses unless the pending change has this hash. A caller that omits it approves the pending change that exists at that moment. Only the reload, restart, approve, and force actions check it; force-restart and plugin-roll ignore it.
+                description: The contentHash of the pending change that the caller reviewed. When present, the approval refuses unless the pending change has this hash. A caller that omits it approves the pending change that exists at that moment. For plugin-roll, send the targetChecksum of the pending plugin roll. The force-restart action ignores it.
             additionalProperties: false
     responses:
       "202":

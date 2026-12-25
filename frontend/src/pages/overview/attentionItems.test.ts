@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import {
   ATTENTION_ROWS,
+  approvalsDetail,
+  approvalsTitle,
   attentionBreakdown,
   attentionCount,
   attentionItems,
@@ -9,6 +11,7 @@ import {
   failingTitle,
   inputDetail,
   inputTitle,
+  type AttentionItem,
   type AttentionSources,
 } from "./attentionItems";
 import { clusterEntry, failingJob, NOW, waitingInput } from "../../test/overviewFactories";
@@ -42,17 +45,39 @@ describe("controllerDetail", () => {
 });
 
 describe("attentionItems", () => {
-  it("orders inputs, failing jobs, clusters, controllers, and the update center", () => {
+  it("orders inputs, controller approvals, failing jobs, clusters, controllers, and the update center", () => {
     const items = attentionItems(
       sources({
         waitingInputs: [waitingInput()],
         failingJobs: [failingJob()],
         clusters: [clusterEntry({ name: "member-b", healthy: false })],
-        controllers: [createControllerListItem({ name: "c1", attention: { kind: "failed" } })],
+        controllers: [
+          createControllerListItem({ name: "c1", attention: { kind: "failed" } }),
+          createControllerListItem({ name: "c2", pendingApprovals: ["plugins"] }),
+        ],
         updateCenterUnservable: 3,
       }),
     );
-    expect(items.map((i) => i.kind)).toEqual(["input", "failing", "cluster", "controller", "updateCenter"]);
+    expect(items.map((i) => i.kind)).toEqual(["input", "approvals", "failing", "cluster", "controller", "updateCenter"]);
+  });
+
+  it("combines the controllers that wait for an approval in one row that counts each change", () => {
+    const items = attentionItems(
+      sources({
+        controllers: [
+          createControllerListItem({ name: "a", pendingApprovals: ["configuration", "plugins"] }),
+          createControllerListItem({ name: "b", pendingApprovals: ["plugins"] }),
+          createControllerListItem({ name: "none" }),
+        ],
+      }),
+    );
+    expect(items).toHaveLength(1);
+    expect(attentionBreakdown(items)).toBe("controller approvals");
+    const { controllers } = items[0] as Extract<AttentionItem, { kind: "approvals" }>;
+    expect(approvalsTitle(controllers)).toBe("2 controllers wait for an approval");
+    expect(approvalsDetail(controllers)).toBe("1 configuration change · 2 plugin rolls");
+    expect(approvalsTitle(controllers.slice(1))).toBe("1 controller waits for an approval");
+    expect(approvalsDetail(controllers.slice(1))).toBe("1 plugin roll");
   });
 
   it("orders inputs oldest run first and failing jobs newest failure first", () => {

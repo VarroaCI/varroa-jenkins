@@ -23,8 +23,9 @@ type ReconcilerAPI interface {
 	// ApproveRestart applies a pending configuration change. action must be
 	// "reload" (JCasC reload) or "restart" (a push and a pod delete). A
 	// non-empty expectedContentHash is the content hash of the pending change
-	// that the caller reviewed. A refusal for changed content is a
-	// *PendingRestartChangedError.
+	// that the caller reviewed, and for "plugin-roll" the target checksum of
+	// the roll. A refusal for changed content is a
+	// *PendingRestartChangedError, and for a changed roll ErrPluginRollChanged.
 	ApproveRestart(ctx context.Context, cluster, namespace, name, action, expectedContentHash string) error
 
 	// ApproveDeletion authorizes deleting a previously-deferred item, issuing a

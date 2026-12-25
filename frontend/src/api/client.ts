@@ -314,16 +314,18 @@ export function approveRestart(
   );
 }
 
-// Approve plugin roll. The operator approves the roll that is pending when it
-// reads the controller, and it refuses with 409 when none is pending.
+// Approve plugin roll. expectedContentHash is the targetChecksum of the roll
+// that the user reviewed. The operator refuses with 409 when another roll or no
+// roll is pending.
 export function approvePluginRoll(
   cluster: string,
   ns: string,
   name: string,
+  expectedContentHash?: string,
 ): Promise<{ status: string; action: string }> {
   return bffFetch<{ status: string; action: string }>(
     `${ctrlBase(cluster, ns, name)}/approve`,
-    { method: "POST", body: JSON.stringify({ action: "plugin-roll" }) }
+    { method: "POST", body: JSON.stringify({ action: "plugin-roll", expectedContentHash }) }
   );
 }
 

@@ -372,6 +372,13 @@
   border-radius: 9px;
 }
 
+/* The approval mark sits below the phase. */
+.phaseCell {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
 /* Values wrap inside their track now that tracks no longer grow to fit. */
 .ctrlRow > span { min-width: 0; overflow-wrap: break-word; }
 

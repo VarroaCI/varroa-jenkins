@@ -7,14 +7,15 @@ import { useToast } from "../components/Toast";
 import { useAuth } from "../context/AuthContext";
 import type { ControllerDetail } from "../hooks/useControllers";
 import { canDoInNamespace } from "../hooks/usePermissions";
-import { pluginRollState, removesPlugin, type PluginRollState } from "../lib/pluginRoll";
+import { removesPlugin } from "../lib/pluginRoll";
 import { refusalText } from "../lib/preflightRefusal";
+import type { PluginRoll } from "../types";
 import styles from "./ControllerDetail.module.css";
 
 // A longer list folds, so a version profile change does not fill the page.
 const MAX_INLINE_CHANGES = 8;
 
-function waitText(roll: PluginRollState, waitingOn: string[]): string {
+function waitText(roll: PluginRoll, waitingOn: string[]): string {
   const approval = roll.needsApproval ? " Then it needs an approval." : "";
   switch (roll.wait) {
     case "approval":
@@ -31,6 +32,8 @@ function waitText(roll: PluginRollState, waitingOn: string[]): string {
       return `The roll waits until the rollout gates can be read.${approval}`;
     case "bundle":
       return `The roll waits until the bundle resolves. The Diagnostics tab names the cause.${approval}`;
+    case "updateCenter":
+      return `The roll waits until the update center serves the plugins.${approval}`;
     case "blocked":
       return `The roll waits until the reconcile block ends.${approval}`;
     case "connect":
@@ -43,7 +46,7 @@ function waitText(roll: PluginRollState, waitingOn: string[]): string {
 // orderText names the approval to give first when a configuration change waits
 // too. Each approval applies its own change only, except on a cell: a plugin
 // roll starts a new cell pod, which gets the whole present content.
-function orderText(ctrl: ControllerDetail, roll: PluginRollState): string {
+function orderText(ctrl: ControllerDetail, roll: PluginRoll): string {
   if (ctrl.kind === "cell") {
     const last = ctrl.lastApplyResult;
     const refused = last?.hash === ctrl.pendingRestart?.desiredStateHash && last?.sections?.some((s) => s.name === "config" && !s.ok);
@@ -52,14 +55,14 @@ function orderText(ctrl: ControllerDetail, roll: PluginRollState): string {
     }
     return "Approve the plugin roll to apply both changes. It starts a new pod of the cell, and that pod gets the configuration change with no other approval.";
   }
-  if (removesPlugin(roll.changes)) {
+  if (removesPlugin(roll.changes ?? [])) {
     return "The roll removes a plugin. If the configuration change removes the settings of that plugin, approve that change first.";
   }
   return "Approve the plugin roll first. The configuration change can need the new plugins.";
 }
 
-function Changes({ roll }: { roll: PluginRollState }) {
-  const { changes } = roll;
+function Changes({ roll }: { roll: PluginRoll }) {
+  const changes = roll.changes ?? [];
   const since = roll.since ? `Detected ${new Date(roll.since).toLocaleString()} · ` : "";
   if (changes.length <= MAX_INLINE_CHANGES) {
     return (
@@ -82,12 +85,12 @@ function Changes({ roll }: { roll: PluginRollState }) {
  * The key drops an open confirm step when the pending roll changes.
  */
 export function PluginRollBanner({ ctrl }: { ctrl: ControllerDetail }) {
-  const roll = pluginRollState(ctrl, isAsleep(ctrl));
+  const roll = ctrl.pluginRoll;
   if (!roll) return null;
   return <Banner key={ctrl.pendingPluginRoll?.targetChecksum ?? ""} ctrl={ctrl} roll={roll} />;
 }
 
-function Banner({ ctrl, roll }: { ctrl: ControllerDetail; roll: PluginRollState }) {
+function Banner({ ctrl, roll }: { ctrl: ControllerDetail; roll: PluginRoll }) {
   const { cluster, namespace, name } = ctrl;
   const { toast } = useToast();
   const { permissions } = useAuth();
@@ -98,7 +101,7 @@ function Banner({ ctrl, roll }: { ctrl: ControllerDetail; roll: PluginRollState 
   const handleApprove = async () => {
     setApproving(true);
     try {
-      await approvePluginRoll(cluster, namespace, name);
+      await approvePluginRoll(cluster, namespace, name, ctrl.pendingPluginRoll?.targetChecksum);
       toast("Plugin roll approved");
     } catch (e) {
       toast(`Plugin roll approval failed: ${refusalText(e)}`);
@@ -123,7 +126,7 @@ function Banner({ ctrl, roll }: { ctrl: ControllerDetail; roll: PluginRollState 
         </div>
         <Changes roll={roll} />
         <div className={styles.pendingMeta}>{waitText(roll, ctrl.rollout?.waitingOn ?? [])}</div>
-        {canApprove && !asleep && ctrl.pendingRestart && (
+        {canApprove && !asleep && ctrl.pendingRestart?.wait === "approval" && (
           <div className={styles.pendingMeta}>{orderText(ctrl, roll)}</div>
         )}
         {canApprove && asleep && (

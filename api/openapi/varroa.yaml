@@ -1603,6 +1603,8 @@ components:
           $ref: '#/components/schemas/components_schemas_PluginConflict'
         pluginInventory:
           $ref: '#/components/schemas/PluginInventorySummary'
+        pluginRoll:
+          $ref: '#/components/schemas/PluginRoll'
         podOverrides:
           type: object
         powerState:
@@ -1848,6 +1850,18 @@ components:
           type: string
         namespace:
           type: string
+        pendingApprovals:
+          description: 'The changes of the controller that wait for an approval: a
+            configuration change or a plugin roll. A change is in the list only when
+            an approval acts on it now. A rollout pause holds a plugin roll, but not
+            an approved configuration change. Absent when the list is empty, for example
+            while the controller is stopped or hibernated.'
+          items:
+            enum:
+            - configuration
+            - plugins
+            type: string
+          type: array
         phase:
           type: string
         rolloutWave:
@@ -3049,7 +3063,26 @@ components:
           type: string
         detectedAt:
           type: string
+        wait:
+          description: What the change waits for. An approval acts only on `approval`.
+            The other values name a stopped or hibernated controller, a controller
+            that is not in the phase `Connected`, a bundle that does not resolve,
+            and a controller that is deleted.
+          enum:
+          - approval
+          - start
+          - connect
+          - bundle
+          - deletion
+          type: string
+          x-enum-varnames:
+          - PendingRestartWaitApproval
+          - PendingRestartWaitStart
+          - PendingRestartWaitConnect
+          - PendingRestartWaitBundle
+          - PendingRestartWaitDeletion
       required:
+      - wait
       - detectedAt
       - desiredStateHash
       type: object
@@ -3723,6 +3756,45 @@ components:
       - total
       - driftTruncated
       - pendingCollect
+      type: object
+    PluginRoll:
+      additionalProperties: false
+      description: The state of a plugin roll that waits or runs. Absent when no roll
+        is due.
+      properties:
+        changes:
+          description: The changed plugin lines. Absent when only the change of the
+            list is known.
+          items:
+            type: string
+          type: array
+        needsApproval:
+          description: Whether the roll needs an approval, also while something else
+            holds it.
+          type: boolean
+        since:
+          format: date-time
+          type: string
+        wait:
+          description: What the roll waits for. An approval ends only the wait `approval`.
+            `none` is a roll that starts or runs. `gate` is a failed read of the rollout
+            gates.
+          enum:
+          - approval
+          - pause
+          - wave
+          - gate
+          - version
+          - conflict
+          - bundle
+          - updateCenter
+          - blocked
+          - connect
+          - none
+          type: string
+      required:
+      - wait
+      - needsApproval
       type: object
     Preferences:
       additionalProperties: false
@@ -14304,9 +14376,8 @@ paths:
                   description: The contentHash of the pending change that the caller
                     reviewed. When present, the approval refuses unless the pending
                     change has this hash. A caller that omits it approves the pending
-                    change that exists at that moment. Only the reload, restart, approve,
-                    and force actions check it; force-restart and plugin-roll ignore
-                    it.
+                    change that exists at that moment. For plugin-roll, send the targetChecksum
+                    of the pending plugin roll. The force-restart action ignores it.
                   type: string
               required:
               - action

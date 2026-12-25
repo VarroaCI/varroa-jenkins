@@ -56,10 +56,12 @@ func (r *recordingBrood) Update(_ context.Context, _ string, ns, name string, pa
 func (r *recordingBrood) Delete(_ context.Context, _, _, _ string) error { return nil }
 
 // Get answers a controller with no pending restart, so restart_controller
-// takes its pod delete path in tests.
+// takes its pod delete path in tests. The pending plugin roll lets
+// approve_plugin_roll send its approval.
 func (r *recordingBrood) Get(_ context.Context, _, ns, name string) (*v1alpha1.Controller, error) {
 	cr := &v1alpha1.Controller{}
 	cr.Namespace, cr.Name = ns, name
+	cr.Status.PendingPluginRoll = &v1alpha1.PendingPluginRoll{TargetChecksum: "c1"}
 	return cr, nil
 }
 

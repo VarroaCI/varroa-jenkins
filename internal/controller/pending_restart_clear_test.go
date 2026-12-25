@@ -227,3 +227,31 @@ func TestApproveRestart_ClearsAPendingRestartOfAChangeTakenBack(t *testing.T) {
 		})
 	}
 }
+
+// TestApproveRestart_ActsDuringARolloutPause pins that a rollout pause does not
+// hold an approved configuration change. The API marks the change as one that
+// waits for an approval during a pause.
+func TestApproveRestart_ActsDuringARolloutPause(t *testing.T) {
+	m := newManualChange(t, "mine")
+	m.answerDelivered(true)
+	m.tick()
+	m.raiseChange()
+	m.cr.Status.AppliedBundleHash = "hash-old"
+	m.client.composedBundles["gate-bundle"].Annotations = map[string]string{rolloutPausedAnno: "true"}
+	seedClientCRDs(m.client)
+	m.tick()
+	if m.cr.Status.Rollout == nil || !m.cr.Status.Rollout.Paused || m.cr.Status.PendingRestart == nil {
+		t.Fatalf("rollout = %+v, pending = %+v, want a paused rollout and the pending change", m.cr.Status.Rollout, m.cr.Status.PendingRestart)
+	}
+	sends := m.tr.sends
+	m.approve()
+	if m.tr.sends != sends+1 || m.cr.Status.PendingRestart != nil {
+		t.Fatalf("sends = %d, pending = %+v, want one push and no pending change", m.tr.sends-sends, m.cr.Status.PendingRestart)
+	}
+	m.tick()
+	m.answerDelivered(true)
+	m.tick()
+	if m.tr.sends != sends+1 || m.cr.Status.PendingRestart != nil {
+		t.Fatalf("after the apply result: sends = %d, pending = %+v, want no second approval", m.tr.sends-sends, m.cr.Status.PendingRestart)
+	}
+}

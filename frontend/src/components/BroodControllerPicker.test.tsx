@@ -580,6 +580,55 @@ describe("BroodControllerPicker", () => {
     });
   });
 
+  describe("Approval mark and filter", () => {
+    const rows = [
+      ctrlFixture("waits", { pendingApprovals: ["configuration", "plugins"] }),
+      ctrlFixture("idle"),
+    ];
+    const chip = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name} \\d`) });
+    const names = () => screen.getAllByRole("button", { name: /^Controller / }).map((r) => r.getAttribute("aria-label"));
+    let search = "";
+    function Search() {
+      search = useLocation().search;
+      return null;
+    }
+    const show = (route: string, compact = false) => {
+      mockUseControllers.mockReturnValue({ data: rows, isLoading: false, error: null });
+      renderWithProviders(
+        <><BroodControllerPicker selected={[]} onSelectionChange={vi.fn()} compact={compact} /><Search /></>,
+        { route },
+      );
+    };
+
+    it("marks the row and names each change in the Phase cell", () => {
+      show("/controllers");
+      const mark = screen.getByText("Approval needed: configuration, plugins");
+      expect(mark.closest("[data-label]")).toHaveAttribute("data-label", "Phase");
+      expect(names()).toHaveLength(2);
+      expect(chip("Approval needed")).toHaveTextContent("Approval needed 1");
+    });
+
+    it("reads the filter from the URL, and another chip removes it and keeps the other parameters", async () => {
+      show("/controllers?cluster=core&approval=needed");
+      expect(names()).toEqual(["Controller waits (default/core)"]);
+      await userEvent.click(chip("Running"));
+      expect(names()).toHaveLength(2);
+      expect(search).toBe("?cluster=core");
+      await userEvent.click(chip("Approval needed"));
+      expect(names()).toHaveLength(1);
+      expect(search).toBe("?cluster=core&approval=needed");
+    });
+
+    it("compact mode keeps the filter local", async () => {
+      show("/operations?approval=needed", true);
+      expect(names()).toHaveLength(2);
+      await userEvent.click(chip("Approval needed"));
+      expect(names()).toHaveLength(1);
+      await userEvent.click(chip("All"));
+      expect(search).toBe("?approval=needed");
+    });
+  });
+
   describe("Keyboard accessibility (#309 review)", () => {
     it("activates a row via Enter like a click", async () => {
       const user = userEvent.setup();

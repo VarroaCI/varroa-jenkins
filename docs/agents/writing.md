@@ -62,6 +62,23 @@ Read the controller with `get_controller` first, and say which change applies.
 The operator refuses the approval when the pending change differs from the
 change that the tool read. Read the controller again before you call again.
 
+## Approve a plugin roll
+
+`list_controllers` names each change that waits for an approval in
+`pendingApprovals`: `configuration`, `plugins`, or both. A change is in the list
+only when an approval acts on it now. A rollout pause holds a plugin roll, but
+not an approved configuration change.
+
+`approve_plugin_roll` approves the plugin roll in `status.pendingPluginRoll`, as
+the **Approve plugin roll** action does. It needs `controllers:approve-restart`.
+Read the controller with `get_controller` first, and say which plugins change.
+Then pass the `targetChecksum` of that roll. The operator refuses the approval
+when another roll is pending.
+
+The approval restarts the pod. On a cell, the new pod also gets a waiting configuration change without an approval. When a rollout pause or a fault also holds the
+roll, the approval stays, and the roll starts later. The result names that hold. To approve a configuration
+change, use `restart_controller`.
+
 ## Manage field ownership
 
 Controller spec writes use Kubernetes server-side apply with field manager

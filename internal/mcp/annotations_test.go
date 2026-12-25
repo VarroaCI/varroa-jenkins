@@ -31,6 +31,7 @@ var expectedToolKinds = map[string]toolKind{
 	"delete_controller":    kindDelete,
 	"reconcile_controller": kindAction,
 	"restart_controller":   kindAction,
+	"approve_plugin_roll":  kindAction,
 	"hibernate_controller": kindAction,
 	"wake_controller":      kindAction,
 

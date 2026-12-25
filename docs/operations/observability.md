@@ -83,7 +83,7 @@ The controller **Diagnostics** tab and `varroactl logs <namespace>/<name> --foll
 
 ## Read the Overview
 
-The **Needs attention** panel lists the items that need a person, in this order: runs that wait for approval, failing jobs, clusters that stopped reporting, controllers that need a look, and the update center. The panel shows eight rows. **Show all** lists the rest. The panel is hidden when no item needs attention.
+The **Needs attention** panel lists the items that need a person. Runs that wait for approval come first, then controllers that wait for an approval, and then failing jobs. Clusters that stopped reporting, controllers that need a look, and the update center follow. One row counts the controllers that wait for an approval, and **Open** shows them on the Controllers page. The panel shows eight rows. **Show all** lists the rest. The panel is hidden when no item needs attention.
 
 A person who can write a job can dismiss its failed run. The job then leaves the panel for every reader until a newer run of the job fails. The routes are `POST` and `DELETE /api/v1/runs/{run}/dismiss`, and the MCP tools are `dismiss_run_failure` and `restore_run_failure`. The failed count of the attention strip leaves out a dismissed run. The totals and the hourly bars keep it.
 

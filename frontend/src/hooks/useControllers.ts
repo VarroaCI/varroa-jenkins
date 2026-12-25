@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { bffFetch } from "./useApi";
-import type { PendingRestart, PendingPluginRoll, ReconciliationPolicy, ControllerObservability, PendingDeletion, LiveDrift, ReconcileBlocked, RolloutStatus, ApplyResult, PodOverrides, ResourceOverlay, ProbesSpec, ControllerSpec, ControllerAttention } from "../types";
+import type { PendingApproval, PendingRestart, PendingPluginRoll, PluginRoll, ReconciliationPolicy, ControllerObservability, PendingDeletion, LiveDrift, ReconcileBlocked, RolloutStatus, ApplyResult, PodOverrides, ResourceOverlay, ProbesSpec, ControllerSpec, ControllerAttention } from "../types";
 
 const enc = (s: string) => encodeURIComponent(s);
 
@@ -31,6 +31,8 @@ export interface ControllerListItem {
   appliedBundleHash?: string;
   rolloutWave?: number;
   attention?: ControllerAttention;
+  /** The changes that wait for an approval. Absent when none waits, and for a sleeping controller. */
+  pendingApprovals?: PendingApproval[];
   /** Last mite heartbeat, RFC3339 UTC. Absent when no mite has ever reported. */
   lastSeen?: string;
   /** Mirrors v1alpha1.IsCell. Always present. */
@@ -171,6 +173,8 @@ export interface ControllerDetail {
   reconciliationPolicy?: ReconciliationPolicy;
   pendingRestart?: PendingRestart;
   pendingPluginRoll?: PendingPluginRoll;
+  /** The plugin roll that waits or runs. Absent when no roll is due. */
+  pluginRoll?: PluginRoll;
   pendingItemDeletions?: PendingDeletion[];
   firstConnectedAt?: string;
   lastReconciledAt?: string;

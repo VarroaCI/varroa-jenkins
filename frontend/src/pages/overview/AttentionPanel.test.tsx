@@ -86,6 +86,14 @@ describe("AttentionPanel", () => {
     expect(screen.getByText("1 approval · 1 failing job")).toBeInTheDocument();
   });
 
+  it("links the controllers that wait for an approval to the filtered table", async () => {
+    mockUseControllers.mockReturnValue(controllersReturn([createControllerListItem({ pendingApprovals: ["configuration"] })]));
+    renderPanel();
+    expect(await screen.findByText("1 controller waits for an approval")).toBeInTheDocument();
+    expect(screen.getByText("1 configuration change")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open" })).toHaveAttribute("href", "/controllers?approval=needed");
+  });
+
   it("Proceed posts the first input with no parameters", async () => {
     setOverview(overview({ waitingInputs: [waitingInput()] }));
     renderPanel();

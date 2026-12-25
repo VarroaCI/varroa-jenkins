@@ -118,7 +118,7 @@ func TestToolsListReturnsAllTools(t *testing.T) {
 	expected := []string{
 		"list_controllers", "get_controller", "create_controller",
 		"update_controller", "delete_controller",
-		"reconcile_controller", "restart_controller", "get_controller_logs",
+		"reconcile_controller", "restart_controller", "approve_plugin_roll", "get_controller_logs",
 		"list_varroa_roles", "get_varroa_role", "create_varroa_role",
 		"update_varroa_role", "delete_varroa_role",
 		"list_varroa_role_bindings", "create_varroa_role_binding",

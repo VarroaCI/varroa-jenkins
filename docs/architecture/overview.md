@@ -119,6 +119,8 @@ A phase says where the controller is in its lifecycle. It does not say whether t
 
 `status.lastReconciledAt` advances on every reconcile pass that completes without error, in every phase. Read the attention signal first, not this timestamp. Most wedged controllers still reconcile cleanly and so keep a fresh stamp: a Boot failed, Plugin roll failed, or Apply failed controller records the problem in its status and the pass still succeeds. The stamp goes stale only for a Blocked controller, whose pass ends in an error, and during a `Failed` phase dwell. Use `lastReconciledAt` for one distinction: a stale value with no attention signal means the operator is not reconciling this controller at all, rather than reconciling it and being blocked.
 
+A change that waits for an approval is not a fault, so it has a separate mark. See [Approve or investigate a change](../operations/reconciliation.md#approve-or-investigate-a-change).
+
 A lost mite stream keeps the pod and the phase `Running`. The operator rolls the pod only when the gateway CA or endpoint changed. A cell also rolls after its unready grace period.
 
 Reloadable configuration can apply without replacing the pod. Changes to plugins, images, or other restart-class settings can return the controller to `Provisioning` while Varroa rolls it.

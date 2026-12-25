@@ -690,6 +690,8 @@ components:
       $ref: './components/schemas.yaml#/PendingPluginRoll'
     PendingRestart:
       $ref: './components/schemas.yaml#/PendingRestart'
+    PluginRoll:
+      $ref: './components/schemas.yaml#/PluginRoll'
     Preferences:
       $ref: './components/schemas.yaml#/Preferences'
     PreviewRequest:

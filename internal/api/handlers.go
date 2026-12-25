@@ -322,6 +322,9 @@ type controllerResponse struct {
 	// carried on the summary so fleet views flag a wedged controller without
 	// fetching every detail. Nil when nothing needs attention.
 	Attention *AttentionJSON `json:"attention,omitempty"`
+	// PendingApprovals names each change that waits for an approval. It is no
+	// fault, so Attention never carries it.
+	PendingApprovals []string `json:"pendingApprovals,omitempty"`
 	// LastSeen is the mite's last heartbeat, RFC3339 UTC. Empty means no mite
 	// has ever reported: the dashboard reads staleness off the listing, so
 	// omitting it here renders every row as never seen.
@@ -472,8 +475,10 @@ type controllerDetailResponse struct {
 	ReconciliationPolicy *ReconciliationPolicyJSON `json:"reconciliationPolicy,omitempty"`
 	PendingRestart       *PendingRestartJSON       `json:"pendingRestart,omitempty"`
 	// Plugin-roll field.
-	PendingPluginRoll    *PendingPluginRollJSON `json:"pendingPluginRoll,omitempty"`
-	PendingItemDeletions []PendingDeletionJSON  `json:"pendingItemDeletions,omitempty"`
+	PendingPluginRoll *PendingPluginRollJSON `json:"pendingPluginRoll,omitempty"`
+	// PluginRoll is the state of a plugin roll that waits or runs.
+	PluginRoll           *PluginRollJSON       `json:"pluginRoll,omitempty"`
+	PendingItemDeletions []PendingDeletionJSON `json:"pendingItemDeletions,omitempty"`
 	// Conditions carries every status condition, so the detail view can list
 	// the problem conditions and the full set.
 	Conditions       []ControllerConditionJSON `json:"conditions,omitempty"`
@@ -864,6 +869,9 @@ type ReconciliationPolicyJSON struct {
 
 // PendingRestartJSON is the JSON shape for a pending restart.
 type PendingRestartJSON struct {
+	// Wait names what the change waits for. An approval acts only on
+	// ConfigurationWaitApproval.
+	Wait             string   `json:"wait"`
 	DetectedAt       string   `json:"detectedAt"`
 	DesiredStateHash string   `json:"desiredStateHash"`
 	ContentHash      string   `json:"contentHash,omitempty"`
@@ -1060,6 +1068,7 @@ func (s *Server) handleControllersFiltered(w http.ResponseWriter, r *http.Reques
 			RoutingMode:       cr.Spec.IngressSpec.RoutingMode(),
 			AppliedBundleHash: cr.Status.AppliedBundleHash,
 			Attention:         buildAttentionJSON(cr),
+			PendingApprovals:  PendingApprovals(cr),
 		}
 		s.fillCellSummary(cr, cluster, &crResp, caps)
 		if cr.Spec.ReconciliationPolicy != nil {
@@ -1156,6 +1165,7 @@ func (s *Server) handleControllerDetail(w http.ResponseWriter, r *http.Request, 
 	// Pending restart from status.
 	if cr.Status.PendingRestart != nil {
 		resp.PendingRestart = &PendingRestartJSON{
+			Wait:             ConfigurationWait(cr),
 			DetectedAt:       cr.Status.PendingRestart.DetectedAt.Format(time.RFC3339),
 			DesiredStateHash: cr.Status.PendingRestart.DesiredStateHash,
 			ContentHash:      cr.Status.PendingRestart.ContentHash,
