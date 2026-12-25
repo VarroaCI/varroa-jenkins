@@ -79,7 +79,7 @@ func TestAttachCellRehydration_AppliedTenantSendsNoBundle(t *testing.T) {
 	}
 
 	desired := &mitev1.DesiredStateCommand{CommandId: "cmd-1"}
-	plan := rec.attachCellRehydration(context.Background(), cr, desired, false, time.Now())
+	plan := rec.attachCellRehydration(context.Background(), cr, mustPlacedTenants(t, rec, cr), desired, false, time.Now())
 
 	if plan != nil {
 		t.Fatalf("expected no send plan, got %+v", plan)
@@ -110,7 +110,7 @@ func TestAttachCellRehydration_PendingTenantSendsBundle(t *testing.T) {
 	cr.Status.Cell = &v1alpha1.CellStatus{Tenants: []string{"team-a"}, Instance: "uid-1"}
 
 	desired := &mitev1.DesiredStateCommand{CommandId: "cmd-1"}
-	plan := rec.attachCellRehydration(context.Background(), cr, desired, false, time.Now())
+	plan := rec.attachCellRehydration(context.Background(), cr, mustPlacedTenants(t, rec, cr), desired, false, time.Now())
 
 	if plan == nil || plan.Held {
 		t.Fatalf("expected a send plan for a new bundle, got %+v", plan)
@@ -153,7 +153,7 @@ func TestAttachCellRehydration_EmptySelectionAppliedAtOnce(t *testing.T) {
 	cr.Status.Cell = &v1alpha1.CellStatus{Tenants: []string{"team-a"}, Instance: "uid-1"}
 
 	desired := &mitev1.DesiredStateCommand{CommandId: "cmd-1"}
-	plan := rec.attachCellRehydration(context.Background(), cr, desired, false, time.Now())
+	plan := rec.attachCellRehydration(context.Background(), cr, mustPlacedTenants(t, rec, cr), desired, false, time.Now())
 
 	if plan != nil {
 		t.Fatalf("expected the empty-selection tenant to count as applied, got plan %+v", plan)
@@ -218,7 +218,7 @@ func TestAttachCellRehydration_NumberOnlyProgressesAcrossThreeTicks(t *testing.T
 
 	for tick := 1; tick <= 3; tick++ {
 		desired := &mitev1.DesiredStateCommand{CommandId: fmt.Sprintf("cmd-%d", tick)}
-		plan := rec.attachCellRehydration(context.Background(), cr, desired, false, now)
+		plan := rec.attachCellRehydration(context.Background(), cr, mustPlacedTenants(t, rec, cr), desired, false, now)
 		if plan == nil {
 			t.Fatalf("tick %d: expected a send plan", tick)
 		}
@@ -250,7 +250,7 @@ func TestAttachCellRehydration_NumberOnlyProgressesAcrossThreeTicks(t *testing.T
 	// A fourth tick sees the fully-seeded entry and sends no further
 	// bundle: the tenant now counts as applied.
 	desired4 := &mitev1.DesiredStateCommand{CommandId: "cmd-4"}
-	if plan4 := rec.attachCellRehydration(context.Background(), cr, desired4, false, now); plan4 != nil {
+	if plan4 := rec.attachCellRehydration(context.Background(), cr, mustPlacedTenants(t, rec, cr), desired4, false, now); plan4 != nil {
 		t.Fatal("tick 4: expected the tenant to finally count as applied")
 	}
 	if desired4.Rehydration != nil {
@@ -290,7 +290,7 @@ func TestAttachCellRehydration_FailedSeedStaysUnseeded(t *testing.T) {
 
 	now := time.Now()
 	desired := &mitev1.DesiredStateCommand{CommandId: "cmd-1"}
-	plan := rec.attachCellRehydration(context.Background(), cr, desired, false, now)
+	plan := rec.attachCellRehydration(context.Background(), cr, mustPlacedTenants(t, rec, cr), desired, false, now)
 	if plan == nil {
 		t.Fatal("expected a send plan: one job rendered")
 	}
@@ -320,7 +320,7 @@ func TestAttachCellRehydration_FailedSeedStaysUnseeded(t *testing.T) {
 	// Tick 2: the render still fails, so the tenant stays pending and
 	// the failed job is retried, not dropped.
 	desired2 := &mitev1.DesiredStateCommand{CommandId: "cmd-2"}
-	if plan2 := rec.attachCellRehydration(context.Background(), cr, desired2, false, now); plan2 == nil {
+	if plan2 := rec.attachCellRehydration(context.Background(), cr, mustPlacedTenants(t, rec, cr), desired2, false, now); plan2 == nil {
 		t.Fatal("tick 2: expected the tenant still pending")
 	}
 	if len(cr.Status.Cell.Rehydration) != 1 || cr.Status.Cell.Rehydration[0].UnseededJobs != 1 {
@@ -390,7 +390,7 @@ func TestAttachCellRehydration_NumberOnlyBlockNotCommittedUntilConfirmed(t *test
 	var lastPlan *rehydrationSendPlan
 	send := func(cmdID string) (*mitev1.DesiredStateCommand, v1alpha1.CellRehydrationEntry) {
 		desired := &mitev1.DesiredStateCommand{CommandId: cmdID}
-		lastPlan = rec.attachCellRehydration(context.Background(), cr, desired, false, now)
+		lastPlan = rec.attachCellRehydration(context.Background(), cr, mustPlacedTenants(t, rec, cr), desired, false, now)
 		if lastPlan == nil {
 			t.Fatalf("%s: expected a send plan", cmdID)
 		}
@@ -459,7 +459,7 @@ func TestAttachCellRehydration_NumberOnlyBlockNotCommittedUntilConfirmed(t *test
 	for ; tick <= jobCount+5; tick++ {
 		cmdID := fmt.Sprintf("cmd-%d", tick)
 		desired := &mitev1.DesiredStateCommand{CommandId: cmdID}
-		plan := rec.attachCellRehydration(context.Background(), cr, desired, false, now)
+		plan := rec.attachCellRehydration(context.Background(), cr, mustPlacedTenants(t, rec, cr), desired, false, now)
 		if plan == nil {
 			// No further bundle: the tenant is fully seeded.
 			break

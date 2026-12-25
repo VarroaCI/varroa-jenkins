@@ -149,6 +149,7 @@ type rehydrationTenantState struct {
 
 // attachCellRehydration builds and attaches this cell's rehydration
 // bundle onto desired (design D3/D4/D13, tasks 5.7/5.8/6.0a/6.1/6.3/6.4).
+// tenants is the list that the items of desired were built from.
 // It mutates cr.Status.Cell.Rehydration in place; the caller's own
 // end-of-tick status patch persists it, matching every other status
 // field the controller reconciler writes on cr directly.
@@ -166,12 +167,11 @@ type rehydrationTenantState struct {
 //
 // The pre-send entries carry no command ID. The caller stamps it with
 // markRehydrationSent after a delivered push.
-func (r *Reconciler) attachCellRehydration(ctx context.Context, cr *v1alpha1.Controller, desired *mitev1.DesiredStateCommand, hasArtifactManagerS3 bool, now time.Time) *rehydrationSendPlan {
+func (r *Reconciler) attachCellRehydration(ctx context.Context, cr *v1alpha1.Controller, tenants []*v1alpha1.Tenant, desired *mitev1.DesiredStateCommand, hasArtifactManagerS3 bool, now time.Time) *rehydrationSendPlan {
 	if !isCellController(cr) {
 		return nil
 	}
 	cellKey := cr.Namespace + "/" + cr.Name
-	tenants := r.listPlacedTenants(ctx, cr)
 	if len(tenants) == 0 {
 		r.dropRehydrationInFlight(cellKey)
 		r.dropRepoScans(cellKey)

@@ -278,7 +278,11 @@ func (r *Reconciler) applyCellContent(ctx context.Context, cr *v1alpha1.Controll
 		templateBase = ""
 	}
 
-	tenants := r.listPlacedTenants(ctx, cr)
+	tenants, err := r.listPlacedTenants(ctx, cr)
+	if err != nil {
+		return err
+	}
+	mat.CellTenants = tenants
 	state, err := r.assembleCellContent(ctx, cr, tenants, coreSet, templateBase)
 	if err != nil {
 		return err

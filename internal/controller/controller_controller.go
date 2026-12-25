@@ -2458,7 +2458,7 @@ func (r *Reconciler) assembleApproveState(ctx context.Context, cr *v1alpha1.Cont
 	// The mite replaces its tenant set from every cell push, so a push
 	// without tenant_homes holds back every tenant's triggers. The entries
 	// are also inside the full hash.
-	r.attachTenantHomes(ctx, cr, r.listPlacedTenants(ctx, cr), desired)
+	r.attachTenantHomes(ctx, cr, resolvedBundle.CellTenants, desired)
 	return desired, resolvedBundle.CellDrainingTenants, nil
 }
 
@@ -4793,8 +4793,12 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 	// The draining tenants of this desired state. They are recorded only
 	// when the push below delivers, together with its hash.
 	var drainingTenants []string
+	// The homes and the rehydration use the tenants that the items were built
+	// from, so one push never names two tenant sets.
+	var cellTenants []*v1alpha1.Tenant
 	if resolvedBundle != nil {
 		drainingTenants = resolvedBundle.CellDrainingTenants
+		cellTenants = resolvedBundle.CellTenants
 	}
 
 	// Build desired state from the contrib the caller already read this
@@ -4809,7 +4813,7 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 		// tenant_homes is inside the composite hash, so it is stamped
 		// before the hash is computed. A home change therefore pushes a
 		// new desired state.
-		r.attachTenantHomes(ctx, cr, r.listPlacedTenants(ctx, cr), d)
+		r.attachTenantHomes(ctx, cr, cellTenants, d)
 		h := computeDesiredStateHash(d)
 		d.DesiredStateHash = h
 		span.SetAttributes(attribute.String("hash", h))
@@ -4879,7 +4883,7 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 	if reconnected {
 		r.dropRehydrationInFlight(key)
 	}
-	rehydrationPlan := r.attachCellRehydration(ctx, cr, desired, pluginPinned(coreSet, "artifact-manager-s3"), now.Time)
+	rehydrationPlan := r.attachCellRehydration(ctx, cr, cellTenants, desired, pluginPinned(coreSet, "artifact-manager-s3"), now.Time)
 
 	// A reconnected mite gets the state it already had again, past the
 	// pause, manual-mode, and wave gates. Those gates hold back a new
@@ -5235,14 +5239,15 @@ func (r *Reconciler) checkPluginRollFailed(ctx context.Context, cr *v1alpha1.Con
 		resolved, _, _, _, resolveErr = r.resolveBundleForController(ctx, cr)
 		if resolveErr != nil {
 			// Only the read of the artifact Secret, of the version profile,
-			// or of the provisioning defaults failed, or the bundle is
+			// of the provisioning defaults, or of a Tenant failed, or the bundle is
 			// between the two writes of a version. A verdict computed
 			// without the bundle's own plugin pins would be wrong, so the
 			// check gives no verdict and waits for the next tick instead of
 			// clearing or flagging PluginRollFailed on an incomplete plugin
 			// set.
 			if errors.Is(resolveErr, errArtifactSecretRead) || errors.Is(resolveErr, errProfileRead) ||
-				errors.Is(resolveErr, errDefaultsRead) || errors.Is(resolveErr, errBundleVersionSplit) {
+				errors.Is(resolveErr, errDefaultsRead) || errors.Is(resolveErr, errTenantRead) ||
+				errors.Is(resolveErr, errBundleVersionSplit) {
 				return
 			}
 			resolved = nil
