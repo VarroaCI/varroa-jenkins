@@ -11,6 +11,7 @@ import { Button } from "../components/Button";
 import { Tabs, tabPanelProps } from "../components/Tabs";
 import { PreflightCheckList } from "../components/PreflightCheckList";
 import { refusalText } from "../lib/preflightRefusal";
+import { mergeBundleInputs, preservedInputs } from "../lib/bundleInputs";
 import { useRefusalChecks } from "../hooks/useRefusalChecks";
 import type { ComposedBundlePreview } from "../types";
 import type { EditTarget } from "./ComposedBundleEdit";
@@ -205,9 +206,7 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
       const spec = composer.toSpec(displayName.trim());
       spec.description = description.trim() || undefined;
       spec.jcascMergeStrategy = mergeStrategy;
-      if (editTarget.gitInputs.length > 0) {
-        spec.inputs = [...(spec.inputs ?? []), ...editTarget.gitInputs.map((g) => ({ gitSource: g }))];
-      }
+      spec.inputs = mergeBundleInputs(editTarget.baseBundle.spec.inputs, composer.items);
       await updateComposedBundle(cluster, editTarget.namespace, editTarget.name, {
         ...editTarget.baseBundle,
         spec,
@@ -266,9 +265,7 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
       const spec = composer.toSpec(displayName.trim());
       spec.description = description.trim() || undefined;
       spec.jcascMergeStrategy = mergeStrategy;
-      if (editTarget.gitInputs.length > 0) {
-        spec.inputs = [...(spec.inputs ?? []), ...editTarget.gitInputs.map((g) => ({ gitSource: g }))];
-      }
+      spec.inputs = mergeBundleInputs(editTarget.baseBundle.spec.inputs, composer.items);
       await createComposedBundle(cluster, editTarget.namespace, {
         apiVersion: "varroa.dev/v1alpha1",
         kind: "ComposedBundle",
@@ -307,7 +304,13 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
   }
 
   function handleClear() {
-    composer.clear();
+    if (editTarget) {
+      // The tray does not show the variables of the bundle, so Clear keeps them.
+      // No base version: the next visit loads the bundle again.
+      composer.load([], editTarget.baseBundle.spec.variables ?? {}, undefined, composer.cluster);
+    } else {
+      composer.clear();
+    }
     setPreview(null);
     setDisplayName(editTarget ? editTarget.baseBundle.spec.displayName || editTarget.name : "");
     setDescription(editTarget?.baseBundle.spec.description ?? "");
@@ -336,7 +339,7 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
 
   if (!open) return null;
 
-  const saveDisabled = saving || (composer.items.length === 0 && (editTarget?.gitInputs.length ?? 0) === 0);
+  const saveDisabled = saving || (composer.items.length === 0 && preservedInputs(editTarget?.baseBundle.spec.inputs).length === 0);
 
   return (
     <div className={styles.overlay} onClick={onClose}>

@@ -507,12 +507,20 @@ describe("ComposerTray", () => {
           jcascMergeStrategy: "override",
         },
       },
-      gitInputs: [],
     };
 
     const editTargetWithGit = {
       ...editTarget,
-      gitInputs: [{ repoURL: "https://github.com/example/repo.git", path: "jenkins.yaml", revision: "abc" }],
+      baseBundle: {
+        ...editTarget.baseBundle,
+        spec: {
+          ...editTarget.baseBundle.spec,
+          inputs: [
+            { itemRef: { name: "original-item" } },
+            { gitSource: { repoURL: "https://github.com/example/repo.git", path: "jenkins.yaml", revision: "abc" } },
+          ],
+        },
+      },
     };
 
     beforeEach(() => {
@@ -563,14 +571,14 @@ describe("ComposerTray", () => {
       });
     });
 
-    it("disables save when composer has no items and no gitInputs", () => {
+    it("disables save when composer has no items and no preserved input", () => {
       mockComposer.items = [];
       renderWithProviders(<ComposerTray open={true} onClose={onClose} editTarget={editTarget} />);
 
       expect(screen.getByText("Save changes")).toBeDisabled();
     });
 
-    it("enables save when composer has no items but gitInputs remain", () => {
+    it("enables save when composer has no items but a Git input remains", () => {
       mockComposer.items = [];
       renderWithProviders(<ComposerTray open={true} onClose={onClose} editTarget={editTargetWithGit} />);
 
@@ -672,7 +680,7 @@ describe("ComposerTray", () => {
         expect(postedBody!.spec!.inputs).toEqual([{ itemRef: { name: "item-from-composer" } }]);
       });
 
-      it("appends git inputs to a save-as spec", async () => {
+      it("keeps the Git input in a save-as spec", async () => {
         const user = userEvent.setup();
         let postedBody: { spec?: { inputs?: unknown[] } } | null = null;
         server.use(

@@ -5,7 +5,7 @@ import { usePermissions, canDoAnywhere } from "../hooks/usePermissions";
 import { clusterQuery } from "../routing";
 import { ComposerProvider, useComposer, hasDraft, draftBaseVersion } from "../context/ComposerContext";
 import CatalogBrowser from "./CatalogBrowser";
-import type { ComposedBundle, GitBundleSource } from "../types";
+import type { ComposedBundle } from "../types";
 import styles from "./ComposedBundleEdit.module.css";
 import NoAccessibleClusters from "../components/NoAccessibleClusters";
 import { useConfigurationCluster } from "../hooks/useConfigurationCluster";
@@ -14,7 +14,6 @@ export interface EditTarget {
   namespace: string;
   name: string;
   baseBundle: ComposedBundle;
-  gitInputs: GitBundleSource[];
 }
 
 /** localStorage key for an in-progress edit of a specific bundle. Cluster- and
@@ -104,8 +103,7 @@ function ComposedBundleEditInner({
   // Build editTarget (memoized on bundle identity)
   const editTarget = useMemo<EditTarget | null>(() => {
     if (!bundle) return null;
-    const gitInputs = (bundle.spec.inputs ?? []).flatMap((i) => (i.gitSource ? [i.gitSource] : []));
-    return { namespace, name, baseBundle: bundle, gitInputs };
+    return { namespace, name, baseBundle: bundle };
   }, [bundle, namespace, name]);
 
   // Permission gate (placed after all hooks to keep hook order stable). Wait for

@@ -925,9 +925,17 @@ export interface GitBundleSource {
   secretRef?: string;
 }
 
+export interface OCIBundleSource {
+  ref: string;
+  secretRef?: string;
+  path?: string;
+}
+
+/** Holds exactly one of the three fields. */
 export interface ComposedInput {
   itemRef?: ComposedItemRef;
   gitSource?: GitBundleSource;
+  ociSource?: OCIBundleSource;
 }
 
 export interface ComposedBundleSpec {
