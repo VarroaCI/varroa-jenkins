@@ -99,6 +99,14 @@ connections:
     control: agentTasks.enabled and agentTasks.substrate.namespace
     disable: "Yes. Agent tasks are off by default. Keep agentTasks.enabled false."
 
+  - component: operator
+    destination: Secrets engine (OpenBao or HashiCorp Vault)
+    hosts: []
+    purpose: Check each 30 seconds that the engine answers and is unlocked. The check sends no identity.
+    protocol: "HTTPS 443, or the port in the address"
+    control: secretsEngine.openbao.address
+    disable: "Yes. Keep secretsEngine.enabled false. The default is false."
+
   # Gateway
 
   - component: gateway
@@ -150,6 +158,14 @@ connections:
     protocol: "HTTPS 443, or the port in the base URL"
     control: AssistantConfig spec.providers[].baseURL
     disable: "Yes. Keep assistant.enabled false."
+
+  - component: bff
+    destination: Secrets engine (OpenBao or HashiCorp Vault)
+    hosts: []
+    purpose: Read the declared provider keys of the assistant. This version makes no such call yet.
+    protocol: "HTTPS 443, or the port in the address"
+    control: secretsEngine.openbao.address
+    disable: "Yes. Keep secretsEngine.enabled false. The default is false."
 
   # Update center
 
@@ -229,6 +245,14 @@ connections:
     control: "AssistantConfig spec.providers[].baseURL (the adapter default when it is empty)"
     disable: "Yes. Keep agentRunner.enabled false."
 
+  - component: agentrunner
+    destination: Secrets engine (OpenBao or HashiCorp Vault)
+    hosts: []
+    purpose: Read the declared keys of the model providers. This version makes no such call yet.
+    protocol: "HTTPS 443, or the port in the address"
+    control: secretsEngine.openbao.address
+    disable: "Yes. Keep secretsEngine.enabled false. The default is false."
+
   # Mite
 
   - component: mite
@@ -238,6 +262,14 @@ connections:
     protocol: gRPC 9090, mTLS
     control: Chart service name
     disable: "Not applicable. The service runs inside the cluster."
+
+  - component: mite
+    destination: Secrets engine (OpenBao or HashiCorp Vault)
+    hosts: []
+    purpose: Read the declared secrets of a build. This version makes no such call yet.
+    protocol: "HTTPS 443, or the port in the address"
+    control: secretsEngine.openbao.address
+    disable: "Yes. Keep secretsEngine.enabled false. The default is false."
 
   # Jenkins controller
 

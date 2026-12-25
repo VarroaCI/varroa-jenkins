@@ -22,6 +22,7 @@ const (
 	TenantKind                = "Tenant"
 	CellPoolKind              = "CellPool"
 	AssistantConfigKind       = "AssistantConfig"
+	SecretsEngineKind         = "SecretsEngine"
 )
 
 // GroupVersionKind instances for each CRD kind.
@@ -44,4 +45,5 @@ var (
 	TenantGVK                = schema.GroupVersionKind{Group: GroupName, Version: "v1alpha1", Kind: TenantKind}
 	CellPoolGVK              = schema.GroupVersionKind{Group: GroupName, Version: "v1alpha1", Kind: CellPoolKind}
 	AssistantConfigGVK       = schema.GroupVersionKind{Group: GroupName, Version: "v1alpha1", Kind: AssistantConfigKind}
+	SecretsEngineGVK         = schema.GroupVersionKind{Group: GroupName, Version: "v1alpha1", Kind: SecretsEngineKind}
 )

@@ -40,25 +40,35 @@ type assistantServiceEgress struct {
 // <service>.<namespace>.svc or <service>.<namespace>.svc.cluster.local. A
 // shorter host can be a public name, so it is never read as a Service.
 func assistantServiceRef(p v1alpha1.AssistantProvider) (namespace, name string, port int32, ok bool) {
-	u, err := url.Parse(p.BaseURL)
-	if err != nil {
+	namespace, name, ok = serviceOfURL(p.BaseURL)
+	if !ok {
 		return "", "", 0, false
+	}
+	// Port of the provider overrides the CIDR rule only. The client always
+	// dials the port of the base URL.
+	p.Port = 0
+	return namespace, name, p.EffectivePort(), true
+}
+
+// serviceOfURL answers the Service that the host of a URL names, with the rule
+// of assistantServiceRef.
+func serviceOfURL(rawURL string) (namespace, name string, ok bool) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return "", "", false
 	}
 	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 	host = strings.TrimSuffix(host, ".cluster.local")
 	labels := strings.Split(host, ".")
 	if len(labels) != 3 || labels[2] != "svc" {
-		return "", "", 0, false
+		return "", "", false
 	}
 	for _, l := range labels[:2] {
 		if len(validation.IsDNS1123Label(l)) > 0 {
-			return "", "", 0, false
+			return "", "", false
 		}
 	}
-	// Port of the provider overrides the CIDR rule only. The client always
-	// dials the port of the base URL.
-	p.Port = 0
-	return labels[1], labels[0], p.EffectivePort(), true
+	return labels[1], labels[0], true
 }
 
 // assistantServiceRule renders the rule to the pods behind a Service. A network
@@ -108,6 +118,29 @@ func assistantServiceRule(svc *corev1.Service, port int32) assistantServiceEgres
 	}}
 }
 
+// serviceReader reads one Service. An absent Service is a NotFound error.
+type serviceReader interface {
+	ReadService(ctx context.Context, name, namespace string) (*corev1.Service, error)
+}
+
+// readServiceEgress reads a Service and answers its rule. A Service that is
+// absent, or that the operator may not read, is a problem. Any other read error
+// is an error, because a short API fault says nothing about the Service. The
+// rules of the assistant and of the secrets engine both come from here.
+func readServiceEgress(ctx context.Context, r serviceReader, namespace, name string, port int32) (assistantServiceEgress, error) {
+	svc, err := r.ReadService(ctx, name, namespace)
+	switch {
+	case err == nil:
+		return assistantServiceRule(svc, port), nil
+	case apierrors.IsNotFound(err):
+		return assistantServiceEgress{problem: fmt.Sprintf("Service %s/%s does not exist", namespace, name)}, nil
+	case apierrors.IsForbidden(err):
+		return assistantServiceEgress{problem: fmt.Sprintf("the operator may not read Service %s/%s", namespace, name)}, nil
+	default:
+		return assistantServiceEgress{}, err
+	}
+}
+
 // serviceEgress reads the Service of each provider whose base URL names one.
 // The result is keyed by provider name. A Service that is absent, or that the
 // operator may not read, is a problem of that provider alone. Any other read
@@ -119,17 +152,11 @@ func (r *AssistantReconciler) serviceEgress(ctx context.Context, providers []v1a
 		if !ok {
 			continue
 		}
-		svc, err := r.Secrets.ReadService(ctx, name, namespace)
-		switch {
-		case err == nil:
-			out[p.Name] = assistantServiceRule(svc, port)
-		case apierrors.IsNotFound(err):
-			out[p.Name] = assistantServiceEgress{problem: fmt.Sprintf("Service %s/%s does not exist", namespace, name)}
-		case apierrors.IsForbidden(err):
-			out[p.Name] = assistantServiceEgress{problem: fmt.Sprintf("the operator may not read Service %s/%s", namespace, name)}
-		default:
+		egress, err := readServiceEgress(ctx, r.Secrets, namespace, name, port)
+		if err != nil {
 			return nil, fmt.Errorf("read Service %s/%s of provider %s: %w", namespace, name, p.Name, err)
 		}
+		out[p.Name] = egress
 	}
 	return out, nil
 }

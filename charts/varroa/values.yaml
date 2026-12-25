@@ -1316,6 +1316,41 @@ recorder:
 assistant:
   # -- Enable the assistant runtime in the BFF.
   enabled: false
+# -- Secrets engine. Off by default. The chart renders the SecretsEngine object
+# from these values. The operator then checks the engine and writes the condition
+# Ready. No part of Varroa reads a secret from the engine yet. Needs
+# recordStore.enabled. Set the same values on each hive member.
+secretsEngine:
+  # -- Render the SecretsEngine object, and check the engine.
+  enabled: false
+  # -- Name of the SecretsEngine object.
+  name: main
+  # -- The aud claim of each identity that Varroa shows to the engine.
+  audience: varroa
+  identity:
+    # -- The iss claim of each identity. Empty gives <auth.dashboardUrl>/api/v1/identity.
+    # A hive member needs no issuer.
+    issuer: ""
+  openbao:
+    # -- URL of the OpenBao or HashiCorp Vault server. Use https. A Service of the
+    # cluster can use http, for example http://openbao.vault.svc:8200. Required.
+    address: ""
+    # -- PEM certificates that sign the certificate of the engine. Empty trusts the
+    # system roots of the image.
+    caBundle: ""
+    # -- Namespace of the engine that holds the mounts. Empty is the root namespace.
+    namespace: ""
+    # -- Path of the JWT auth method.
+    authMount: jwt
+    # -- Key-value mounts that Varroa can read, each with path and version (1 or 2).
+    # An empty list refuses each path.
+    kvMounts: []
+  egress:
+    # -- Address ranges for the network rules, on the port of the address. An address
+    # <service>.<namespace>.svc needs none, because the operator allows its pods. An
+    # operator with managedNamespaces often cannot read that Service: set the
+    # addresses of its pods here.
+    cidrs: []
 # -- Tenant agent runner: the varroa-agent Deployment that runs sessions for
 # Tenant agent objects. Needs assistant, recordStore, and bff enabled. Core
 # install only; a hive member renders nothing.

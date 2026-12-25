@@ -455,6 +455,15 @@ value, so the dashboard and the route are always on together.
 {{- end -}}
 
 {{/*
+Environment of the secrets engine. It holds only the signal of the feature. The
+SecretsEngine object holds each setting.
+*/}}
+{{- define "varroa.secretsEngine.env" -}}
+- name: VARROA_SECRETS_ENGINE
+  value: "1"
+{{- end -}}
+
+{{/*
 Environment of the agent task rules. The BFF, the agent runner, and the
 operator apply one rule set, so each gets the same values. A Helm integer can
 be a float, so the limit goes through int64.

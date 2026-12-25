@@ -855,6 +855,11 @@ func main() {
 			os.Exit(1)
 		}
 	}
+	if err := mgr.Add(secretsEngineRunnable(envBool("VARROA_SECRETS_ENGINE", false), clientsetClient, clientsetClient,
+		operatorNamespace, envBool("VARROA_NETWORKPOLICY_ENABLED", false), logger)); err != nil {
+		logger.Error("failed to add secrets engine runnable", "error", err)
+		os.Exit(1)
+	}
 	forgeAnswerer := forgeops.New(clientsetClient, clientsetClient, forge.NewHTTPClient(), logger.With("component", "forgeops"))
 	forgeAnswerer.AgentTasks = *agentTasks
 	if *agentTasks {

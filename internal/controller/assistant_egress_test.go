@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -8,8 +9,10 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	sigsyaml "sigs.k8s.io/yaml"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 )
 
 func TestBuildAssistantEgressPolicyOneRulePerProvider(t *testing.T) {
@@ -246,5 +249,52 @@ func TestBuildAssistantEgressPolicyRefusesPortOutOfRange(t *testing.T) {
 		if !strings.Contains(m, "port out of range") {
 			t.Fatalf("missing entry %q lacks the cause", m)
 		}
+	}
+}
+
+const assistantEgressGoldenPath = "testdata/assistant-egress.golden.yaml"
+
+// TestAssistantPolicyGolden holds the bytes of the policy for a provider with a
+// range, a provider with a Service, and a provider with both. Run with -update
+// to write the file again after a deliberate change.
+func TestAssistantPolicyGolden(t *testing.T) {
+	outside := keyProvider("outside")
+	outside.CIDRs = []string{"198.51.100.7/32", "192.0.2.0/24"}
+	inside := keyProvider("inside")
+	inside.BaseURL = "http://model.inference.svc.cluster.local:80/v1"
+	inside.CIDRs = nil
+	both := keyProvider("both")
+	both.BaseURL = "http://model.inference.svc/v1"
+	both.CIDRs = []string{"203.0.113.0/24"}
+	both.Port = 8443
+
+	store := crdstore.NewFake()
+	assistantObject(t, store, outside, inside, both)
+	secrets := newFakeAssistantSecrets()
+	secrets.services = map[string]*corev1.Service{"inference/model": {
+		ObjectMeta: metav1.ObjectMeta{Name: "model", Namespace: "inference"},
+		Spec: corev1.ServiceSpec{
+			Selector: map[string]string{"app": "model"},
+			Ports:    []corev1.ServicePort{{Port: 80, TargetPort: intstr.FromInt32(11434)}},
+		},
+	}}
+	if err := reconcilerFor(store, secrets, true).Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := sigsyaml.Marshal(secrets.policies[egressPolicyKey()])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *updateCellNetworkPolicyGolden {
+		if err := os.WriteFile(assistantEgressGoldenPath, got, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(assistantEgressGoldenPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(want) {
+		t.Errorf("the policy changed:\n%s\nwant:\n%s", got, want)
 	}
 }

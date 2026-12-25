@@ -103,6 +103,7 @@ Commands use `kubectl` and `helm`. Replace values in `<angle-brackets>` before r
 - [Tenant shared libraries](operations/tenant-libraries.md)
 - [Pool shared libraries](operations/cell-libraries.md)
 - [Script approvals](operations/script-approvals.md)
+- [Secrets engine](operations/secrets-engine.md)
 - [Agent Services](operations/agents.md)
 - [External runners](operations/runners.md)
 - [Brood operations](operations/brood-operations.md)

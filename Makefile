@@ -1,4 +1,4 @@
-.PHONY: lint test build build-cli docker-build clean frontend-install frontend-dev frontend-build frontend-docker-build frontend-test generate-crds check-crds check-generated-test check-plugin-advisories-test check-comments check-outbound check-terminology check-varroactl-platforms check-image-binaries outbound-doc export-gate chart-test generate-proto check-proto generate-client check-client challenge-bundle challenge-bundle-check publish-challenge-bundle localdev localdev-down localdev-images localdev-controller ci-tools install-kubeconform
+.PHONY: lint test build build-cli docker-build clean frontend-install frontend-dev frontend-build frontend-docker-build frontend-test generate-crds check-crds check-generated-test check-plugin-advisories-test check-comments check-outbound check-provider-names check-terminology check-varroactl-platforms check-image-binaries outbound-doc export-gate chart-test test-secrets-engine generate-proto check-proto generate-client check-client challenge-bundle challenge-bundle-check publish-challenge-bundle localdev localdev-down localdev-images localdev-controller ci-tools install-kubeconform
 
 GIT_SHA=$(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 GIT_BRANCH=$(shell git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
@@ -83,6 +83,11 @@ check-comments:
 check-outbound:
 	go run ./hack/checkoutbound .
 
+# Fails when a Go, Java, TypeScript, or chart source names a product of a secrets
+# engine outside the paths of internal/secrets/names_test.go.
+check-provider-names:
+	go test -count=1 -run '^TestProviderNames$$' ./internal/secrets/
+
 # Fails on a tracked text hit of the old product word outside the allowlist.
 check-terminology:
 	hack/check-terminology.sh
@@ -137,6 +142,10 @@ chart-test:
 		exit 1; \
 	fi; \
 	echo "chart-test: all tests passed"
+
+# Runs the conformance suite of the secrets provider against real engines. Needs Docker.
+test-secrets-engine:
+	hack/test-secrets-engine.sh
 
 generate-proto:
 	go generate ./internal/mite/proto/mitev1/
