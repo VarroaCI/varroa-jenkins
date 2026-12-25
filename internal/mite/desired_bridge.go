@@ -91,15 +91,19 @@ func (i natsDesiredInbox) Unsubscribe() error {
 }
 
 // directMessageKind names the operator messages that the desired-state
-// subject carries. Both carry credentials, so neither may ride a stream. Any
-// other message returns "": an imperative on this path would skip the
-// in-flight limit and the result bookkeeping of the imperative pump.
+// subject carries. The first two carry credentials, so neither may ride a
+// stream. A content-held notice is about the present connection alone, so a
+// stored copy would be wrong on a later one. Any other message returns "": an
+// imperative on this path would skip the in-flight limit and the result
+// bookkeeping of the imperative pump.
 func directMessageKind(op *mitev1.OperatorMessage) string {
 	switch {
 	case op.GetDesiredState() != nil:
 		return "desired-state"
 	case op.GetTokenGrant() != nil:
 		return "token-grant"
+	case op.GetContentHeld() != nil:
+		return "content-held"
 	default:
 		return ""
 	}
@@ -123,8 +127,8 @@ func (h *BusHandler) subscribeDesired(ns, name string) desiredInbox {
 
 // serveDesiredState forwards each request for the mite on the desired-state
 // subject to the gRPC stream and answers the operator after each successful
-// send. Each request carries a desired-state command or a token grant. inbox is
-// the subscription OnConnect opened, or nil when that attempt failed. The
+// send. directMessageKind names the messages that a request can carry. inbox
+// is the subscription OnConnect opened, or nil when that attempt failed. The
 // subscription is rebuilt for as long as the mite stays connected: a lost
 // subscription otherwise starves the mite of every desired-state push.
 func (h *BusHandler) serveDesiredState(ctx context.Context, ns, name string, send Sender, inbox desiredInbox) {

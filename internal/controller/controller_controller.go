@@ -4587,6 +4587,9 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 		clearBundleFailed(cr)
 		cr.Status.Conditions = setCondition(cr.Status.Conditions, artifactCond)
 		logger.Warn("artifact secret read failed in connected phase; keeping last-good desired state", "error", bundleErr)
+		if _, isNew := r.newMiteStream(cr); isNew {
+			r.sendContentHeld(ctx, cr, r.effectivePolicy(cr), logger)
+		}
 		return nil //nolint:nilerr // non-fatal in Connected phase
 	}
 	if bundleErr != nil {
@@ -4603,6 +4606,9 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 		// Non-fatal in Connected: surface the error on status but don't
 		// crash the reconcile loop. The controller keeps serving last-good.
 		logger.Warn("bundle resolution failed in connected phase", "error", bundleErr)
+		if _, isNew := r.newMiteStream(cr); isNew {
+			r.sendContentHeld(ctx, cr, r.effectivePolicy(cr), logger)
+		}
 		return nil //nolint:nilerr // non-fatal in Connected phase
 	}
 
@@ -4805,17 +4811,10 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 	// is re-minted for the new process. The epoch is recorded only after
 	// a delivered push: NATS keeps no copy of the command, so every tick
 	// that delivers nothing must force the push again.
-	reconnected := false
-	var connEpoch int64
-	if epoch, ok := r.miteTransport.ConnEpoch(cr.Namespace, cr.Name); ok {
-		// miteTokenMu also guards lastMiteEpoch, because reconciles of
-		// different controllers run at once.
+	connEpoch, reconnected := r.newMiteStream(cr)
+	if reconnected {
 		r.miteTokenMu.Lock()
-		if epoch != r.lastMiteEpoch[key] {
-			connEpoch = epoch
-			delete(r.miteTokens, key)
-			reconnected = true
-		}
+		delete(r.miteTokens, key)
 		r.miteTokenMu.Unlock()
 	}
 	forcePush := reconnected
@@ -4925,6 +4924,9 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 	// one answer covers the plugins and the push. They run before the
 	// manual-mode check, because a pause applies in each mode.
 	if holdsPush && !redeliver {
+		if reconnected {
+			r.sendContentHeld(ctx, cr, policy, logger)
+		}
 		if hold.err != nil {
 			r.markReconcileBlocked(ctx, cr, v1alpha1.ReasonReconcileBlockedWaveGateCheckFailed, hold.err.Error())
 			return hold.err
@@ -4967,6 +4969,9 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 				raisePendingRestart(&cr.Status, now, desiredHash, contentHash,
 					computeChangedSections(snapshot, desired))
 				logger.Info("manual mode, config drift detected, pending approval")
+				if reconnected {
+					r.sendContentHeld(ctx, cr, policy, logger)
+				}
 				return nil
 			}
 		}
@@ -5030,6 +5035,48 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 	}
 
 	return nil
+}
+
+// newMiteStream reports whether the present stream of the mite got no desired
+// state yet, and the epoch of that stream. Each stream is new again after a
+// restart of the operator, because lastMiteEpoch is in memory only.
+func (r *Reconciler) newMiteStream(cr *v1alpha1.Controller) (epoch int64, isNew bool) {
+	epoch, ok := r.miteTransport.ConnEpoch(cr.Namespace, cr.Name)
+	if !ok {
+		return 0, false
+	}
+	// miteTokenMu also guards lastMiteEpoch, because reconciles of different
+	// controllers run at once.
+	r.miteTokenMu.Lock()
+	defer r.miteTokenMu.Unlock()
+	return epoch, epoch != r.lastMiteEpoch[cr.Namespace+"/"+cr.Name]
+}
+
+// sendContentHeld tells a new mite stream that no desired state follows for
+// now, so the mite starts builds on the items that its Jenkins home holds. A
+// gate can hold a change, or the operator cannot read the content. Each
+// Connected return without a push to a new stream must call it.
+//
+// A cell gets no notice, because its home is temporary and holds no items
+// after a pod replace. A controller with no delivered state has no earlier
+// content.
+//
+// The caller records no delivered epoch, so each tick sends the notice again
+// until a full push goes out. A lost notice thus needs no state, and a change
+// that is taken back still gets its redelivery.
+func (r *Reconciler) sendContentHeld(ctx context.Context, cr *v1alpha1.Controller,
+	policy v1alpha1.ReconciliationPolicy, logger *slog.Logger) {
+	if isCellController(cr) || cr.Status.LastDesiredPushAt == nil {
+		return
+	}
+	err := r.miteTransport.Send(ctx, cr.Namespace, cr.Name, &mitev1.OperatorMessage{
+		Message: &mitev1.OperatorMessage_ContentHeld{
+			ContentHeld: &mitev1.ContentHeld{DrainTimeoutSec: int64(policy.DrainTimeoutSeconds)},
+		},
+	})
+	if err != nil {
+		logger.Info("content-held notice not delivered; the next tick sends it again", "error", err)
+	}
 }
 
 // hibernateWhenIdle parks an idle controller whose hibernation is on. held

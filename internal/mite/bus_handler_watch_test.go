@@ -799,6 +799,30 @@ func TestServeDesiredStateForwardsTokenGrant(t *testing.T) {
 	}
 }
 
+// TestDirectMessageKind pins the messages that may travel on the desired-state
+// subject. The gateway drops any other message.
+func TestDirectMessageKind(t *testing.T) {
+	for want, op := range map[string]*mitev1.OperatorMessage{
+		"desired-state": {Message: &mitev1.OperatorMessage_DesiredState{DesiredState: &mitev1.DesiredStateCommand{}}},
+		"token-grant":   {Message: &mitev1.OperatorMessage_TokenGrant{TokenGrant: &mitev1.TokenGrant{}}},
+		"content-held":  {Message: &mitev1.OperatorMessage_ContentHeld{ContentHeld: &mitev1.ContentHeld{}}},
+		"":              {Message: &mitev1.OperatorMessage_Imperative{Imperative: &mitev1.ImperativeCommand{}}},
+	} {
+		// The gateway reads the message from its JSON form.
+		data, err := json.Marshal(op)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got mitev1.OperatorMessage
+		if err := json.Unmarshal(data, &got); err != nil {
+			t.Fatal(err)
+		}
+		if kind := directMessageKind(&got); kind != want {
+			t.Errorf("kind of %s = %q, want %q", data, kind, want)
+		}
+	}
+}
+
 // TestServeDesiredStateDropsOtherMessages proves that an imperative on the
 // desired-state subject is dropped without a send or an answer. The request
 // after it is still forwarded and confirmed.

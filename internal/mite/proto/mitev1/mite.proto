@@ -986,7 +986,18 @@ message OperatorMessage {
     EventAck            event_ack       = 18;
     RunStateResponse    run_state_response = 19;
     RunStateAck         run_state_ack   = 20;
+    ContentHeld         content_held    = 23;
   }
+}
+
+// ContentHeld tells a new mite stream that the operator sends no desired
+// state for now. An approval or a rollout holds a content change, or the
+// operator cannot read the content. The content of the Jenkins home stays in
+// force. The mite applies nothing and answers no result. The
+// message must never carry content, a hash, or a credential.
+message ContentHeld {
+  // drain_timeout_sec has the meaning of the field in DesiredStateCommand.
+  int64 drain_timeout_sec = 1;
 }
 
 enum CommandType {

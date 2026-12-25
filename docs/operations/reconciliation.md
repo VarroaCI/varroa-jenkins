@@ -44,7 +44,9 @@ A rollout pause and an earlier [wave](rollout-waves.md#what-a-held-controller-ke
 
 After the start, the controller shows the same waiting change. A right that a waiting RBAC change removes stays in force until you approve the change.
 
-After the start, webhooks and runs that Varroa sends do not start a build while a JCasC, RBAC, or items change waits. Approve the change or take it back. For a rollout hold, end the hold.
+Webhooks and runs that Varroa sends start their builds on the content that Jenkins keeps. A webhook or a run for a job that only the waiting change adds fails, as it does on a running controller.
+
+A new pod of a connected controller also builds on that content while its bundle does not resolve. The condition `BundleFailed` names the cause. A sleeping or stopped controller does not start until its bundle resolves.
 
 These starts use the current JCasC, RBAC, and plugins without an approval:
 
@@ -52,7 +54,7 @@ These starts use the current JCasC, RBAC, and plugins without an approval:
 - **The first start.** No approved content exists yet.
 - **A missing ConfigMap.** Varroa keeps the approved content in the ConfigMaps of the controller whose names end in `-casc` and `-plugins`. If one of them does not exist, the start uses the current content for it, and the operator logs an error.
 - **A reprovision request on a sleeping or stopped controller.** The next start applies the current content. Use it when the approved content does not start.
-- **A cell.** A cell keeps no items on its disk.
+- **A cell.** A cell keeps no items on its disk. While a change waits in `manual` mode, or while a rollout holds a change, a new cell pod has no tenant jobs. Approve the change or end the hold to restore them. A bundle that does not resolve has the same effect.
 
 The items are not part of these starts. In `manual` mode, a waiting change stays pending until you approve it.
 

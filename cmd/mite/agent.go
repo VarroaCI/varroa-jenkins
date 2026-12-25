@@ -1561,11 +1561,7 @@ func (a *Agent) processCommands(ctx context.Context) {
 
 			// Cache the drain timeout for the termination drain.
 			// Newest-wins: a newer desired command always wins.
-			if m.DesiredState.DrainTimeoutSec > 0 {
-				a.deferMu.Lock()
-				a.appliedDrainTimeoutSec = m.DesiredState.DrainTimeoutSec
-				a.deferMu.Unlock()
-			}
+			a.cacheDrainTimeout(m.DesiredState.DrainTimeoutSec)
 			// Cache fingerprint interval + latest desired-state hash.
 			a.deferMu.Lock()
 			a.liveFingerprintIntervalSec = m.DesiredState.LiveFingerprintIntervalSec
@@ -1585,6 +1581,8 @@ func (a *Agent) processCommands(ctx context.Context) {
 				a.Logger.Debug("imperative command already queued or running, dropping the redelivery",
 					"command_id", m.Imperative.CommandId)
 			}
+		case *mitev1.OperatorMessage_ContentHeld:
+			a.handleContentHeld(ctx, m.ContentHeld)
 		case *mitev1.OperatorMessage_TokenGrant:
 			grant := m.TokenGrant
 			if grant != nil && grant.MiteJenkinsToken != "" {
@@ -2589,6 +2587,68 @@ func parameterDefinitionsOf(definitions []*mitev1.BuildInputParameter) []jenkins
 		out = append(out, jenkins.ParameterDefinition{Name: d.Name, Type: d.Type, Choices: d.Choices})
 	}
 	return out
+}
+
+// cacheDrainTimeout caches the drain timeout that the termination drain uses.
+// A value of zero changes nothing.
+func (a *Agent) cacheDrainTimeout(sec int64) {
+	if sec <= 0 {
+		return
+	}
+	a.deferMu.Lock()
+	a.appliedDrainTimeoutSec = sec
+	a.deferMu.Unlock()
+}
+
+// handleContentHeld runs a content-held notice. The operator holds a content
+// change back or cannot read the content, so no desired state follows. The items of an earlier apply are
+// in the Jenkins home and stay in force, so the notice opens the items gate. A
+// home with no record of an items apply, such as a new volume, keeps the gate
+// closed: a generic webhook on a Jenkins with no job answers 404, and the
+// operator drops that delivery for good.
+//
+// The notice carries no Jenkins token, and a push replay with no token gets a
+// final 401. So the gate opens only after the mite holds a token. The operator
+// repeats the notice, so a grant that does not arrive needs no retry here.
+//
+// The receive loop calls it, and that loop also delivers the token grant, so
+// the wait for the grant must not run in it. The notice applies nothing and
+// never enters the desired-state slot, so it cannot replace a push.
+func (a *Agent) handleContentHeld(ctx context.Context, held *mitev1.ContentHeld) {
+	a.cacheDrainTimeout(held.DrainTimeoutSec)
+	if a.itemsApplied() {
+		return
+	}
+	if !a.homeHoldsAppliedItems() {
+		a.Logger.Warn("the operator sends no content for now, and the Jenkins home has no record of applied items; triggers wait")
+		return
+	}
+	open := func() {
+		a.Logger.Info("the operator sends no content for now; builds start on the items in the Jenkins home")
+		a.markItemsApplied()
+	}
+	if a.currentJenkinsToken() != "" {
+		open()
+		return
+	}
+	go func() {
+		a.requestTokenRefresh(ctx)
+		if a.currentJenkinsToken() != "" {
+			open()
+		}
+	}()
+}
+
+// homeHoldsAppliedItems reports whether an items apply completed in this
+// Jenkins home. The convergence marker proves a full apply. The managed-items
+// cache proves an items walk that Jenkins refused in part, which writes no
+// marker.
+func (a *Agent) homeHoldsAppliedItems() bool {
+	if a.hasLastAppliedHash() {
+		return true
+	}
+	_, err := os.Stat(a.managedItemsPath())
+	return err == nil
 }
 
 // handleDesiredState applies a desired-state command: JCasC configuration,
