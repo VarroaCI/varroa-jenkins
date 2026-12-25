@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -103,6 +104,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	identityCfg, err := identityConfigFromEnv()
+	if err != nil {
+		logger.Error("secrets engine", "error", err)
+		os.Exit(1)
+	}
+
 	cfg := Config{
 		Listen:                 *listen,
 		RecordStoreDSN:         dsn,
@@ -122,6 +129,7 @@ func main() {
 		SweepMaxPending:        sweepMaxPendingFromEnv(),
 		ConfirmedGoneGrace:     confirmedGoneGraceFromEnv(),
 		DashboardURL:           dashboardURLFromEnv(),
+		Identity:               identityCfg,
 		Logger:                 logger,
 	}
 	if cfg.BusPassFile == "" {
@@ -142,6 +150,25 @@ func main() {
 // webhook payload uses to link a run. An empty value omits that link.
 func dashboardURLFromEnv() string {
 	return os.Getenv("VARROA_DASHBOARD_URL")
+}
+
+// identityConfigFromEnv reads the settings of the identity signer. It answers nil
+// while the secrets engine is off. The key files can be absent, because the
+// operator makes them after the first start, but the other settings come from the
+// chart.
+func identityConfigFromEnv() (*IdentityConfig, error) {
+	if os.Getenv("VARROA_SECRETS_ENGINE") != "1" {
+		return nil, nil
+	}
+	cfg := &IdentityConfig{
+		KeysDir:  os.Getenv("VARROA_IDENTITY_KEYS_DIR"),
+		Issuer:   os.Getenv("VARROA_IDENTITY_ISSUER"),
+		Audience: os.Getenv("VARROA_IDENTITY_AUDIENCE"),
+	}
+	if cfg.KeysDir == "" || cfg.Issuer == "" || cfg.Audience == "" {
+		return nil, errors.New("VARROA_IDENTITY_KEYS_DIR, VARROA_IDENTITY_ISSUER, and VARROA_IDENTITY_AUDIENCE are required")
+	}
+	return cfg, nil
 }
 
 // restartSourceRetentionFromEnv parses VARROA_RETENTION_RESTART_SOURCE, whose

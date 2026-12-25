@@ -39,25 +39,25 @@ const Life = 300 * time.Second
 // that the read does not have. The type stays comparable: a cache uses the
 // whole value as its key.
 type Subject struct {
-	Purpose Purpose
-	Tenant  string
+	Purpose Purpose `json:"purpose,omitempty"`
+	Tenant  string  `json:"tenant,omitempty"`
 	// ItemPath is the full name of the Jenkins item, as Jenkins encodes it.
-	ItemPath string
+	ItemPath string `json:"itemPath,omitempty"`
 	// Job is the job path below the tenant folder, with no branch item.
-	Job string
+	Job string `json:"job,omitempty"`
 	// RefType is branch, tag, or change_request.
-	RefType string
-	Ref     string
+	RefType string `json:"refType,omitempty"`
+	Ref     string `json:"ref,omitempty"`
 	// Fork is "true", "false", or empty. An engine compares claims as text.
-	Fork       string
-	Repository string
+	Fork       string `json:"fork,omitempty"`
+	Repository string `json:"repository,omitempty"`
 	// Script is repository, job, or replaced.
-	Script string
-	RunID  string
+	Script string `json:"script,omitempty"`
+	RunID  string `json:"runId,omitempty"`
 	// Task is the name of the AgentTask.
-	Task string
+	Task string `json:"task,omitempty"`
 	// ModelProvider is the name of the model provider.
-	ModelProvider string
+	ModelProvider string `json:"modelProvider,omitempty"`
 }
 
 // redacted is the only printed form of a Token.

@@ -652,6 +652,65 @@ else
   check "with auth.mcp.oauth.enabled=false no identity holds an OAuth grant" 0
 fi
 
+# 22. The identity subjects: the reply is a token that an engine trusts. Each
+# identity publishes only its own kind, only the recorder subscribes, and the
+# grants of internal/bus/identity_test.go hold the same subjects.
+IDENTITY_RENDER=$(helm template "$ROOT" --set auth.oidc.clientSecret=test --set auth.dashboardUrl=https://varroa.test \
+  --set recordStore.enabled=true --set agentRunner.enabled=true --set assistant.enabled=true --set secretsEngine.enabled=true \
+  --set secretsEngine.openbao.address=http://engine.secrets.svc:8200 -s templates/nats-auth-config.yaml 2>/dev/null) || {
+  echo "FAIL: helm template with secretsEngine failed"
+  exit 1
+}
+# identity_grants prints user, direction, and subject of each identity grant.
+identity_grants() {
+  awk '/user: "/ { split($0, q, "\""); user = q[2] }
+    /publish:/ { way = "publish" } /subscribe:/ { way = "subscribe" }
+    match($0, /varroa\.ledger\.identity[^"]*/) { print user, way, substr($0, RSTART, RLENGTH) }' <<<"$1" | sort
+}
+IDENTITY_WANT=$(sort <<'WANT'
+agentrunner publish varroa.ledger.identity.*.assistant
+bff publish varroa.ledger.identity.*.assistant
+gateway publish varroa.ledger.identity.*.cell
+operator publish varroa.ledger.identity.*.operator
+recorder subscribe varroa.ledger.identity.*.assistant
+recorder subscribe varroa.ledger.identity.*.cell
+recorder subscribe varroa.ledger.identity.*.operator
+WANT
+)
+if diff <(identity_grants "$IDENTITY_RENDER") <(printf '%s\n' "$IDENTITY_WANT"); then
+  check "each identity publishes its own identity subject, and only the recorder subscribes" 0
+else
+  check "each identity publishes its own identity subject, and only the recorder subscribes" 1
+fi
+# A broad grant would also permit an identity subject.
+if grep -qE '"(>|varroa\.>|varroa\.ledger\.>|varroa\.\*[^"]*)"' <<<"$IDENTITY_RENDER"; then
+  check "no broad grant covers the identity subjects" 1
+else
+  check "no broad grant covers the identity subjects" 0
+fi
+# The recorder answers a kind only in these inboxes. The list is also the table of
+# internal/bus/identity.go, so a new requester needs a line there.
+if diff <(identity_grants "$IDENTITY_RENDER" | awk '$2 == "publish" { n = split($3, s, "."); print s[n], "_INBOX_" $1 ".>" }' | LC_ALL=C sort) \
+  "$ROOT/../../internal/bus/testdata/identity-inboxes.txt"; then
+  check "the inboxes of the requesters equal internal/bus/testdata/identity-inboxes.txt" 0
+else
+  check "the inboxes of the requesters equal internal/bus/testdata/identity-inboxes.txt" 1
+fi
+# The recorder answers each requester in its own inbox.
+identity_recorder=$(awk 'index($0, "user: \"recorder\""){capture=1} capture{print} capture && $0 == "        }"{exit}' <<<"$IDENTITY_RENDER")
+for u in operator gateway bff agentrunner; do
+  if grep -qF "\"_INBOX_$u.>\"" <<<"$identity_recorder"; then
+    check "the recorder can answer the $u" 0
+  else
+    check "the recorder can answer the $u" 1
+  fi
+done
+if grep -q 'varroa\.ledger\.identity' <<<"$RENDER$AGENTRUNNER_RENDER"; then
+  check "with the secrets engine off no identity holds an identity subject" 1
+else
+  check "with the secrets engine off no identity holds an identity subject" 0
+fi
+
 echo ""
 if [[ "$failures" -eq 0 ]]; then
   echo "=== ALL ASSERTIONS PASSED ==="

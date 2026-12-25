@@ -9,12 +9,17 @@ import (
 )
 
 // streamSubjectFilters lists the subject filter of every JetStream stream that
-// the bus creates. Keep it in step with the Subjects fields of jetstream.go.
+// the bus creates, and of each key-value bucket and object store. Keep it in
+// step with the Subjects fields of jetstream.go and with the agent task stream.
 var streamSubjectFilters = []string{
 	"mite.*.*.*.out",
 	BuildsWildcard,
 	ActivityWildcard,
 	WebhookWildcard,
+	"agenttasks.start.>",
+	"agenttasks.conflict.>",
+	"$KV.>",
+	"$O.>",
 }
 
 // natsSubjectMatches reports whether a NATS subject matches a filter. A "*"
@@ -38,8 +43,8 @@ func natsSubjectMatches(filter, subject string) bool {
 
 // TestNoStreamCapturesCredentialSubjects pins that no JetStream stream holds a
 // credential or log subject. The key subject, the desired-state subject, the
-// controller log subject, and the controller preview subject are core NATS
-// requests that carry sensitive data.
+// controller log subject, the controller preview subject, and the identity
+// subjects are core NATS requests that carry sensitive data.
 func TestNoStreamCapturesCredentialSubjects(t *testing.T) {
 	credential := map[string]string{
 		"assistant key set":   OperatorAssistantKeysSubject("core", "set"),
@@ -50,6 +55,9 @@ func TestNoStreamCapturesCredentialSubjects(t *testing.T) {
 		"catalog webhook":     OperatorCatalogSubject("core", "sourcewebhook"),
 		"controller log":      OperatorControllersSubject("core", "logs"),
 		"controller preview":  OperatorControllersSubject("core", "preview"),
+		"cell identity":       LedgerIdentitySubject("core", IdentityKindCell),
+		"operator identity":   LedgerIdentitySubject("member-b", IdentityKindOperator),
+		"assistant identity":  LedgerIdentitySubject("core", IdentityKindAssistant),
 	}
 	for name, subject := range credential {
 		for _, filter := range streamSubjectFilters {

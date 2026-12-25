@@ -3543,6 +3543,11 @@ ActivityEvent:
         The name of the OAuth client of an MCP call through an OAuth access
         token. The activity timeline shows the actor as "<actor> via
         <clientName>".
+    secretName:
+      type: string
+      description: >-
+        The id or the reference of a secret of the secrets engine, and never
+        its value. Only a secret.read or a secret.refused event carries it.
   additionalProperties: false
 
 # --- 3.5 Streams schemas ---

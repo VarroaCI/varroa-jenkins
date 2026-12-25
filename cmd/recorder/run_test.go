@@ -1,18 +1,28 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel/metric/noop"
+
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
+	"github.com/varroaci/varroa-jenkins/internal/bus"
+	"github.com/varroaci/varroa-jenkins/internal/bus/bustest"
 	"github.com/varroaci/varroa-jenkins/internal/recordstore"
+	"github.com/varroaci/varroa-jenkins/internal/secrets/identity"
 )
 
 // TestNewMuxReadyzFailsBeforeMigrationsFinish asserts /readyz answers
@@ -235,5 +245,151 @@ func TestWireActivityPublisherWiresIngestAndBackstop(t *testing.T) {
 	}
 	if cfg.ActivityPublisher != pub {
 		t.Fatal("the backstop config did not receive the activity publisher")
+	}
+}
+
+// startIdentityWorkers starts the identity workers of a recorder on a server that
+// denies the subjects of deny, and returns the server and one connection of a
+// requester for each kind. The test fails when a worker stops before the end of the test.
+func startIdentityWorkers(t *testing.T, cfg *IdentityConfig, deny ...string) (*bustest.DenyServer, map[string]*bus.Conn, int) {
+	t.Helper()
+	srv := bustest.StartDenyServer(t, deny...)
+	connect := func(user, pass, inbox string) *bus.Conn {
+		conn, err := bus.Connect(srv.URL(), bus.Config{Username: user, Password: pass, InboxPrefix: inbox})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(conn.Close)
+		return conn
+	}
+	workers, err := identityWorkers(cfg, nil, connect(bustest.RestrictedUser, bustest.RestrictedPassword, "_INBOX_recorder"),
+		noop.NewMeterProvider().Meter("test"), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- runWorkers(ctx, workers...) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("a worker stopped early: %v", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("the workers do not stop")
+		}
+	})
+	clients := map[string]*bus.Conn{}
+	for kind, inbox := range map[string]string{
+		bus.IdentityKindCell: "_INBOX_gateway", bus.IdentityKindOperator: "_INBOX_operator", bus.IdentityKindAssistant: "_INBOX_bff",
+	} {
+		clients[kind] = connect(bustest.ClientUser, bustest.ClientPassword, inbox)
+	}
+	return srv, clients, len(workers)
+}
+
+// askIdentity sends one request for the public keys.
+func askIdentity(clients map[string]*bus.Conn, kind string) (identity.Reply, error) {
+	data, err := json.Marshal(identity.Request{PublicKeys: true})
+	if err != nil {
+		return identity.Reply{}, err
+	}
+	msg, err := clients[kind].Request(bus.LedgerIdentitySubject("core", kind), data, time.Second)
+	if err != nil {
+		return identity.Reply{}, err
+	}
+	return identity.DecodeReply(msg.Data)
+}
+
+var identityKinds = []string{bus.IdentityKindCell, bus.IdentityKindOperator, bus.IdentityKindAssistant}
+
+func TestRecorderFeatureOff(t *testing.T) {
+	t.Setenv("VARROA_IDENTITY_KEYS_DIR", t.TempDir())
+	t.Setenv("VARROA_IDENTITY_ISSUER", "https://varroa.example.test/api/v1/identity")
+	t.Setenv("VARROA_IDENTITY_AUDIENCE", "varroa")
+	for _, signal := range []string{"", "0", "true"} {
+		t.Setenv("VARROA_SECRETS_ENGINE", signal)
+		cfg, err := identityConfigFromEnv()
+		if cfg != nil || err != nil {
+			t.Fatalf("the signal %q: %+v, %v, want the feature off", signal, cfg, err)
+		}
+	}
+	_, client, workers := startIdentityWorkers(t, nil)
+	if workers != 0 {
+		t.Errorf("%d identity workers with the feature off", workers)
+	}
+	for _, kind := range identityKinds {
+		if _, err := askIdentity(client, kind); !bus.IsNoResponder(err) {
+			t.Errorf("%s: %v, want no subscription", kind, err)
+		}
+	}
+
+	t.Setenv("VARROA_SECRETS_ENGINE", "1")
+	if cfg, err := identityConfigFromEnv(); err != nil || cfg == nil || cfg.Audience != "varroa" {
+		t.Errorf("the feature on: %+v, %v", cfg, err)
+	}
+	t.Setenv("VARROA_IDENTITY_ISSUER", "")
+	if _, err := identityConfigFromEnv(); err == nil {
+		t.Error("the feature on with no issuer is no error")
+	}
+}
+
+func TestRecorderStartsWithNoKeys(t *testing.T) {
+	cfg := &IdentityConfig{KeysDir: t.TempDir() + "/absent", Issuer: "https://varroa.example.test/api/v1/identity", Audience: "varroa"}
+	_, client, _ := startIdentityWorkers(t, cfg)
+	bustest.Eventually(t, "the recorder does not answer", func() bool {
+		reply, err := askIdentity(client, bus.IdentityKindOperator)
+		return err == nil && reply.Reason == identity.ReasonUnavailable
+	})
+}
+
+func TestIdentitySubscriptionAfterDeny(t *testing.T) {
+	deny := make([]string, 0, len(identityKinds))
+	for _, kind := range identityKinds {
+		deny = append(deny, bus.LedgerIdentitySubject("*", kind))
+	}
+	cfg := &IdentityConfig{KeysDir: t.TempDir(), Issuer: "https://varroa.example.test/api/v1/identity", Audience: "varroa"}
+	srv, client, _ := startIdentityWorkers(t, cfg, deny...)
+	for _, kind := range identityKinds {
+		if _, err := askIdentity(client, kind); err == nil {
+			t.Errorf("%s: a denied responder answers", kind)
+		}
+	}
+	srv.SetDeny()
+	for _, kind := range identityKinds {
+		bustest.Eventually(t, kind+" gets no subscription after the grant", func() bool {
+			_, err := askIdentity(client, kind)
+			return err == nil
+		})
+	}
+	// A later reload that removes the grant is not an end either.
+	srv.SetDeny(deny...)
+	bustest.Eventually(t, "the grant is still there", func() bool {
+		_, err := askIdentity(client, bus.IdentityKindCell)
+		return err != nil
+	})
+	srv.SetDeny()
+	bustest.Eventually(t, "no new subscription after the second reload", func() bool {
+		_, err := askIdentity(client, bus.IdentityKindCell)
+		return err == nil
+	})
+}
+
+// TestIdentityWorkersLogNoKey pins that the log of the start holds no byte of a
+// key file that is not usable.
+func TestIdentityWorkersLogNoKey(t *testing.T) {
+	const text = "not-a-key-3f9a"
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, identity.FileCurrent), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	if _, err := identityWorkers(&IdentityConfig{KeysDir: dir}, nil, nil, noop.NewMeterProvider().Meter("test"), slog.New(slog.NewTextHandler(&log, nil))); err != nil {
+		t.Fatal(err)
+	}
+	if log.Len() == 0 || strings.Contains(log.String(), text) {
+		t.Errorf("the log is empty or holds the file: %s", log.String())
 	}
 }

@@ -9,15 +9,18 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" database/sql driver
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/metric"
 
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/bus"
 	"github.com/varroaci/varroa-jenkins/internal/pgdial"
 	"github.com/varroaci/varroa-jenkins/internal/recordstore"
 	"github.com/varroaci/varroa-jenkins/internal/recordstore/blob"
+	"github.com/varroaci/varroa-jenkins/internal/secrets/identity"
 	"github.com/varroaci/varroa-jenkins/internal/telemetry"
 )
 
@@ -55,7 +58,18 @@ type Config struct {
 	// DashboardURL is VARROA_DASHBOARD_URL, the base URL a completion
 	// webhook payload uses to link a run. An empty value omits the link.
 	DashboardURL string
-	Logger       *slog.Logger
+	// Identity holds the settings of the identity signer. Nil is a recorder with
+	// the secrets engine off: it has no identity subscription.
+	Identity *IdentityConfig
+	Logger   *slog.Logger
+}
+
+// IdentityConfig holds the settings of the identity signer.
+type IdentityConfig struct {
+	// KeysDir is the directory of the mounted key Secret. It can be empty.
+	KeysDir  string
+	Issuer   string
+	Audience string
 }
 
 // confirmedGoneGrace resolves the grace once for every seam that reads
@@ -82,6 +96,41 @@ func wireGrantHold(ledger *recordstore.Ledger, busConn *bus.Conn, cfg Config) {
 func wireActivityPublisher(ingester *recordstore.Ingester, backstop *recordstore.BackstopConfig, p *activity.Publisher) {
 	ingester.SetActivityPublisher(p)
 	backstop.ActivityPublisher = p
+}
+
+// identityWorkers returns the workers of the identity signer, and none when cfg is
+// nil. With no key, the responders answer IdentityUnavailable until the key files
+// arrive.
+func identityWorkers(cfg *IdentityConfig, pool *pgxpool.Pool, busConn *bus.Conn, meter metric.Meter, logger *slog.Logger) ([]namedWorker, error) {
+	if cfg == nil {
+		return nil, nil
+	}
+	metrics, err := recordstore.NewIdentityMetrics(meter)
+	if err != nil {
+		return nil, fmt.Errorf("register identity metrics: %w", err)
+	}
+	keys, err := identity.LoadKeySet(cfg.KeysDir)
+	if err != nil {
+		logger.Warn("no identity key yet, the recorder signs nothing until the key files arrive", "error", err)
+	}
+	signer := &recordstore.IdentitySigner{
+		Facts: recordstore.NewIdentityFactReader(pool), Keys: keys, Issuer: cfg.Issuer, Audience: cfg.Audience,
+		Metrics: metrics, Logger: logger.With("component", "identity"),
+	}
+	return []namedWorker{
+		{"identity keys", func(ctx context.Context) error { //nolint:unparam // matches runWorkers' func(context.Context) error shape; Run logs its own failures
+			keys.Run(ctx, signer.Logger)
+			return nil
+		}},
+		{"identity responders", func(ctx context.Context) error {
+			subs, err := recordstore.RegisterIdentityResponders(busConn, signer)
+			if err != nil {
+				return err
+			}
+			<-ctx.Done()
+			return subs.Unsubscribe()
+		}},
+	}, nil
 }
 
 // run wires the recorder's dependencies in the order design D6 states:
@@ -363,9 +412,14 @@ func run(ctx context.Context, cfg Config) error {
 		return webhookDispatcher.Run(ctx)
 	}
 
+	identityFns, err := identityWorkers(cfg.Identity, pool, busConn, mp.Meter("varroa-recorder"), logger)
+	if err != nil {
+		return err
+	}
+
 	workerDone := make(chan error, 1)
 	go func() {
-		workerDone <- runWorkers(goroutineCtx,
+		workerDone <- runWorkers(goroutineCtx, append(identityFns,
 			namedWorker{"ingest", ingestFn},
 			namedWorker{"claim responder", responderFn},
 			namedWorker{"owner responder", ownerResponderFn},
@@ -382,7 +436,7 @@ func run(ctx context.Context, cfg Config) error {
 			namedWorker{"run notifier", runNotifierFn},
 			namedWorker{"backstop scheduler", backstopFn},
 			namedWorker{"webhook dispatcher", webhookFn},
-		)
+		)...)
 	}()
 
 	mux := newMux(&migrated, sqlDB, busConn.Connected)
@@ -437,7 +491,8 @@ type namedWorker struct {
 // workers is open-ended; run passes ingest, the claim responder, the
 // owner responder, the tenant purge responder, the tenant sync
 // responder, maintenance, the activity ingest consumer, the run
-// notifier, and the backstop scheduler.
+// notifier, the backstop scheduler, and the two workers of the identity
+// signer when the secrets engine is on.
 func runWorkers(ctx context.Context, workers ...namedWorker) error {
 	workerCtx, stopWorkers := context.WithCancel(ctx)
 	defer stopWorkers()

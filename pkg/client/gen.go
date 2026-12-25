@@ -3886,15 +3886,18 @@ type ActivityEvent struct {
 	Controller *string `json:"controller,omitempty"`
 
 	// Instance The metadata.uid of the pod that the event is about. The operator sets it on a cell.rolled or pod.replaced event: the pod that it deleted.
-	Instance  *string               `json:"instance,omitempty"`
-	ItemPath  *string               `json:"itemPath,omitempty"`
-	Message   string                `json:"message"`
-	Namespace *string               `json:"namespace,omitempty"`
-	Phase     *string               `json:"phase,omitempty"`
-	Reason    *string               `json:"reason,omitempty"`
-	Result    *string               `json:"result,omitempty"`
-	Severity  ActivityEventSeverity `json:"severity"`
-	Source    ActivityEventSource   `json:"source"`
+	Instance  *string `json:"instance,omitempty"`
+	ItemPath  *string `json:"itemPath,omitempty"`
+	Message   string  `json:"message"`
+	Namespace *string `json:"namespace,omitempty"`
+	Phase     *string `json:"phase,omitempty"`
+	Reason    *string `json:"reason,omitempty"`
+	Result    *string `json:"result,omitempty"`
+
+	// SecretName The id or the reference of a secret of the secrets engine, and never its value. Only a secret.read or a secret.refused event carries it.
+	SecretName *string               `json:"secretName,omitempty"`
+	Severity   ActivityEventSeverity `json:"severity"`
+	Source     ActivityEventSource   `json:"source"`
 
 	// Tenant The pipelines tenant that the event is about. Only an event that holds data of one tenant and of its cell carries it, and its itemPath is a path in the tenant folder. A caller who may read that path in the tenant reads the event, also without a controller grant.
 	Tenant    *string   `json:"tenant,omitempty"`

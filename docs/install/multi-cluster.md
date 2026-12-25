@@ -93,6 +93,12 @@ With `cnpg.instances: 1`, the address changes only when the pod moves to another
 With more instances, a failover moves the primary to another node. A NodePort DSN must then list every node that can host an instance.
 libpq accepts a comma-separated host list with `target_session_attrs=read-write`. Add each node address to `networkPolicy.recordStorePostgresEgress.cidrs` on the member.
 
+### Secrets engine
+
+For the [secrets engine](../operations/secrets-engine.md), turn the feature on in the core first. Then set the same `secretsEngine` values on the member. The member needs no `secretsEngine.identity.issuer`.
+
+Only the core holds private keys. The `SecretsEngine` object of the member shows the public keys. Its condition `IdentityReady` has the reason `CoreUnavailable` when the core gives none, and a warning when `secretsEngine.audience` differs from the core.
+
 ### Pipelines tenant on a member
 
 1. Enable the record store on the member as shown above, and confirm the gateway logs `gateway log writer enabled`.

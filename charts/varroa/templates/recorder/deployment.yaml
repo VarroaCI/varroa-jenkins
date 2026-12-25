@@ -95,6 +95,15 @@ spec:
               value: {{ .Values.recordStore.cellLoss.confirmedGoneGrace | quote }}
             - name: VARROA_DASHBOARD_URL
               value: {{ .Values.auth.dashboardUrl | default "" | quote }}
+{{- if .Values.secretsEngine.enabled }}
+            {{- include "varroa.secretsEngine.env" . | nindent 12 }}
+            - name: VARROA_IDENTITY_KEYS_DIR
+              value: /etc/varroa/identity-keys
+            - name: VARROA_IDENTITY_ISSUER
+              value: {{ include "varroa.secretsEngine.issuer" . | quote }}
+            - name: VARROA_IDENTITY_AUDIENCE
+              value: {{ .Values.secretsEngine.audience | quote }}
+{{- end }}
             - name: VARROA_TELEMETRY_DISABLED
               value: {{ .Values.telemetry.disabled | quote }}
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
@@ -123,10 +132,23 @@ spec:
               readOnly: true
             - name: tmp
               mountPath: /tmp
+            {{- if .Values.secretsEngine.enabled }}
+            - name: identity-keys
+              mountPath: /etc/varroa/identity-keys
+              readOnly: true
+            {{- end }}
             {{- with .Values.recorder.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-          {{- with .Values.recorder.resources }}
+          {{- $resources := .Values.recorder.resources }}
+          {{- /* 100m is the default of recorder.resources in values.yaml. An own request of the install stays. */}}
+          {{- if and .Values.secretsEngine.enabled .Values.secretsEngine.recorderCpuRequest }}
+          {{- $request := (($resources).requests).cpu | toString }}
+          {{- if has $request (list "" "<nil>" "100m") }}
+          {{- $resources = mergeOverwrite (deepCopy ($resources | default dict)) (dict "requests" (dict "cpu" .Values.secretsEngine.recorderCpuRequest)) }}
+          {{- end }}
+          {{- end }}
+          {{- with $resources }}
           resources: {{- toYaml . | nindent 12 }}
           {{- end }}
           startupProbe:
@@ -153,6 +175,13 @@ spec:
             secretName: varroa-nats-creds
         - name: tmp
           emptyDir: {}
+        {{- if .Values.secretsEngine.enabled }}
+        # The operator makes this Secret after the first start of the recorder.
+        - name: identity-keys
+          secret:
+            secretName: varroa-identity-keys
+            optional: true
+        {{- end }}
         {{- with .Values.recorder.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

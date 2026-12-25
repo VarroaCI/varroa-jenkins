@@ -14,7 +14,9 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/controller"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
+	"github.com/varroaci/varroa-jenkins/internal/secrets/identity"
 )
 
 // policyDeletes counts the calls of the network client. The first delete fails.
@@ -46,7 +48,7 @@ func TestSecretsEngineRunnableOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.FailAlways("list", gvr, errors.New("the feature is off"))
-	r, ok := secretsEngineRunnable(false, store, network, nil, "", "varroa-system", true, slog.New(slog.DiscardHandler)).(*onceRunnable)
+	r, ok := secretsEngineRunnable(false, store, network, nil, nil, "", "varroa-system", true, slog.New(slog.DiscardHandler)).(*onceRunnable)
 	if !ok {
 		t.Fatal("the feature is off, and the runnable is not a onceRunnable")
 	}
@@ -63,7 +65,7 @@ func TestSecretsEngineRunnableOff(t *testing.T) {
 }
 
 func TestSecretsEngineRunnableOn(t *testing.T) {
-	r, ok := secretsEngineRunnable(true, crdstore.NewFake(), &policyDeletes{deletes: 1}, nil, "", "varroa-system", true, slog.New(slog.DiscardHandler)).(*tickerRunnable)
+	r, ok := secretsEngineRunnable(true, crdstore.NewFake(), &policyDeletes{deletes: 1}, nil, nil, "", "varroa-system", true, slog.New(slog.DiscardHandler)).(*tickerRunnable)
 	if !ok {
 		t.Fatal("the feature is on, and the runnable is not a tickerRunnable")
 	}
@@ -71,6 +73,39 @@ func TestSecretsEngineRunnableOn(t *testing.T) {
 		t.Errorf("runnable %+v, want the leader, 30 seconds, and a first tick at once", r)
 	}
 	r.tick(t.Context())
+}
+
+// askedCore counts the questions to the core cluster.
+type askedCore struct{ asked int }
+
+func (c *askedCore) PublicKeys(context.Context) (identity.Reply, error) {
+	c.asked++
+	return identity.Reply{}, identity.ErrUnavailable
+}
+
+// TestOnlyMemberAsksCore pins that the core operator uses its own keys, and that
+// a member with the feature off asks nothing.
+func TestOnlyMemberAsksCore(t *testing.T) {
+	store := crdstore.NewFake()
+	crdstore.MustSeed(store, &v1alpha1.SecretsEngine{ObjectMeta: metav1.ObjectMeta{Name: "main", UID: "uid-1"}})
+	keys := &controller.IdentityKeyReconciler{Client: fake.NewSimpleClientset(), Namespace: "varroa-system", Now: time.Now}
+	for _, tc := range []struct {
+		name string
+		keys *controller.IdentityKeyReconciler
+		on   bool
+		want int
+	}{{"member", nil, true, 1}, {"core", keys, true, 0}, {"member with the feature off", nil, false, 0}} {
+		core := &askedCore{}
+		r := secretsEngineRunnable(tc.on, store, &policyDeletes{deletes: 1}, tc.keys, core, "", "varroa-system", false, slog.New(slog.DiscardHandler))
+		if ticker, ok := r.(*tickerRunnable); ok {
+			ticker.tick(t.Context())
+		} else if err := r.Start(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if core.asked != tc.want {
+			t.Errorf("the %s asks the core %d times, want %d", tc.name, core.asked, tc.want)
+		}
+	}
 }
 
 // TestFeatureOffMakesNoKey starts the runnable of the core operator in both
@@ -85,14 +120,14 @@ func TestFeatureOffMakesNoKey(t *testing.T) {
 	store := crdstore.NewFake()
 	crdstore.MustSeed(store, &v1alpha1.SecretsEngine{ObjectMeta: metav1.ObjectMeta{Name: "main", UID: "uid-1"}})
 	logger := slog.New(slog.DiscardHandler)
-	off := secretsEngineRunnable(false, store, &policyDeletes{deletes: 1}, keys, issuer, "varroa-system", false, logger)
+	off := secretsEngineRunnable(false, store, &policyDeletes{deletes: 1}, keys, nil, issuer, "varroa-system", false, logger)
 	if err := off.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(client.Actions()); n != 0 {
 		t.Errorf("%d calls for the key Secret with the feature off", n)
 	}
-	on, ok := secretsEngineRunnable(true, store, &policyDeletes{deletes: 1}, keys, issuer, "varroa-system", false, logger).(*tickerRunnable)
+	on, ok := secretsEngineRunnable(true, store, &policyDeletes{deletes: 1}, keys, nil, issuer, "varroa-system", false, logger).(*tickerRunnable)
 	if !ok {
 		t.Fatal("the feature is on, and the runnable is not a tickerRunnable")
 	}

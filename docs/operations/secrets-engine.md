@@ -2,7 +2,7 @@
 
 Varroa can connect to a secrets engine: [OpenBao](https://openbao.org) or HashiCorp Vault. The engine keeps the secrets of the builds, and Varroa stores no value.
 
-In this version, the operator checks the engine, and Varroa publishes the [public keys](#trust-in-the-engine) of its identities. No process signs an identity yet, so no part of Varroa logs in to the engine or reads a secret from it. Builds continue to use Kubernetes Secrets.
+In this version, the operator checks the engine, and Varroa publishes the [public keys](#trust-in-the-engine) of its identities. The recorder can sign an [identity](#rules-of-the-engine), but no part of Varroa logs in to the engine or reads a secret from it yet. Builds continue to use Kubernetes Secrets.
 
 ## Turn the feature on
 
@@ -25,7 +25,8 @@ The chart renders one cluster-scoped `SecretsEngine` object from these values. O
 | Value | Default | Purpose |
 |---|---|---|
 | `secretsEngine.name` | `main` | Name of the object. |
-| `secretsEngine.audience` | `varroa` | The `aud` claim of the identities that Varroa will show to the engine. |
+| `secretsEngine.audience` | `varroa` | The `aud` claim of each identity. Use one value in all clusters. |
+| `secretsEngine.recorderCpuRequest` | `250m` | [CPU request](#cpu-of-the-recorder) of the recorder. |
 | `secretsEngine.identity.issuer` | `<auth.dashboardUrl>/api/v1/identity` | The `iss` claim of the identities. Required when `auth.dashboardUrl` is empty. A member cluster needs none. |
 | `secretsEngine.openbao.address` | None | URL of the engine. Required. |
 | `secretsEngine.openbao.caBundle` | System roots | PEM certificates that sign the certificate of the engine. |
@@ -72,7 +73,7 @@ A Service with no pod selector or with the type `ExternalName` gives no rule. Th
 
 ## Trust in the engine
 
-Varroa will show a signed identity to the engine for each read. The engine accepts it when it trusts the issuer and the public keys of Varroa. You can prepare this trust now.
+The engine accepts an identity when it trusts the issuer and the public keys of Varroa.
 
 The issuer is `<auth.dashboardUrl>/api/v1/identity`. It is not the issuer of a sign-in or of an MCP client. To change it, set `secretsEngine.identity.issuer` to an absolute URL with no query, no fragment, and no `/` at its end. The path of this URL must end with `/api/v1/identity`, because the BFF serves the keys only there.
 
@@ -102,6 +103,95 @@ kubectl get secretsengine main -o json |
   jq '{bound_issuer: .status.identity.issuer, jwt_validation_pubkeys: [.status.identity.keys[].publicKeyPEM]}' |
   bao write auth/jwt/config -
 ```
+
+## Rules of the engine
+
+A role of the engine accepts an identity when each of its `bound_claims` matches. The recorder checks the claims against the build records.
+
+| Claim | Value |
+|---|---|
+| `purpose` | `build`: a run. `replay`: a run with a replaced script. `job`, `project`: a lookup with no known run. `forge`, `agent_task`, `assistant`: parts of Varroa. |
+| `cluster`, `tenant`, `job` | The cluster, the pipelines tenant, and the path of the job in it, with no branch. |
+| `ref_type`, `ref` | `branch`, `tag`, or `change_request`, and its name. |
+| `replayed_ref` | The ref of a replay, which has no `ref`. |
+| `fork` | `"true"` or `"false"`, as text. |
+| `repository` | Its URL. |
+| `script` | `repository`, `job` for an inline script or a template, or `replaced`. |
+| `run_id`, `upstream_tenant` | The run, and the tenant that started it. `~unknown` means that no record shows the tenant. |
+| `task`, `model_provider` | The agent task, or the provider of the assistant. |
+
+A claim with no value is absent. **Put `purpose` in each rule.** A rule with no `purpose` can also accept a replay.
+
+This example gives the secrets of the job `app` to its branch `main`, and to no fork. In the policy, a mount of version 2 needs `data` after its name:
+
+```bash
+bao policy write acme-app-main - <<'EOF'
+path "kv/data/acme/app/*" { capabilities = ["read"] }
+EOF
+```
+
+The role:
+
+```bash
+bao write auth/jwt/role/acme-app-main - <<'EOF'
+{
+  "role_type": "jwt",
+  "user_claim": "sub",
+  "bound_audiences": ["varroa"],
+  "bound_claims": {
+    "purpose": "build",
+    "cluster": "core",
+    "tenant": "acme",
+    "job": "app",
+    "ref_type": "branch",
+    "ref": "main",
+    "fork": "false"
+  },
+  "token_policies": ["acme-app-main"],
+  "token_ttl": "60s"
+}
+EOF
+```
+
+Keep `token_ttl` at 60 seconds. An identity ends after five minutes. Keep the clocks of the recorder and the engine within 30 seconds of each other.
+
+A replay with an edited script, and a restart from a stage of such a run, both sign as `replay`. They get no secret, unless a rule allows replays. This role allows them:
+
+```bash
+bao write auth/jwt/role/acme-app-replay - <<'EOF'
+{
+  "role_type": "jwt",
+  "user_claim": "sub",
+  "bound_audiences": ["varroa"],
+  "bound_claims": {
+    "purpose": "replay",
+    "cluster": "core",
+    "tenant": "acme",
+    "job": "app",
+    "replayed_ref": "main",
+    "fork": "false"
+  },
+  "token_policies": ["acme-app-main"],
+  "token_ttl": "60s"
+}
+EOF
+```
+
+### Limits of an identity
+
+- A replay or a restart in the Jenkins page that an earlier version of Varroa handled can sign as `build`.
+- A person who takes over a cell can claim each job, branch, and fork of the tenants on that cell.
+- A run keeps the cluster of its start. When its tenant moves to another cluster, the recorder refuses that run.
+- The gateways of all clusters use one NATS user. A person who takes over the gateway of one cluster can ask for the identity of a run of each cluster. Add a member cluster only when you trust it as much as the core.
+
+## CPU of the recorder
+
+`secretsEngine.recorderCpuRequest` replaces the default request of `100m` in `recorder.resources`. Another request stays.
+
+| Cells for each recorder replica, in all clusters | Request |
+|---|---|
+| At most 50 | `250m` |
+| More | `1`, or more replicas |
 
 ## Rotate the keys
 
@@ -147,13 +237,14 @@ Read the message with this command:
 kubectl get secretsengine main -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}'
 ```
 
-The condition `IdentityReady` shows the state of the keys. A member cluster has no such condition.
+The condition `IdentityReady` shows the state of the keys. A member cluster shows the keys of the core cluster.
 
 | Reason | Meaning | Action |
 |---|---|---|
 | `KeysPublished` | The status holds the issuer and the public keys. | None. |
 | `KeySecretInvalid` | A file of the Secret `varroa-identity-keys` is not usable. Varroa does not replace it. | Restore the Secret. |
 | `IssuerInvalid` | The issuer is not usable. | Correct the value that the message names. |
+| `CoreUnavailable` | A member gets no keys from the core cluster. | Turn the feature on in the core cluster, and check its recorder. |
 
 ## Turn the feature off
 

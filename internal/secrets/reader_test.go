@@ -258,6 +258,19 @@ func TestSilentEngineEndsInTime(t *testing.T) {
 	})
 }
 
+func TestRefusedIdentityHasItsReason(t *testing.T) {
+	requests := 0
+	r := NewReader(map[string]Provider{"main": &fakeProvider{}}, tokenFunc(func(context.Context) (Token, error) {
+		requests++
+		return Token{}, identity.ErrRefused
+	}))
+	_, err := r.Read(t.Context(), subject("payments"), []Ref{testRef("r", "a", "f")})
+	wantReason(t, err, ReasonIdentityRefused)
+	if requests != 1 {
+		t.Errorf("%d requests, want 1", requests)
+	}
+}
+
 func TestOneRetryOfAFailedConnection(t *testing.T) {
 	failed := fmt.Errorf("%w (%w)", NewError(ReasonEngineUnreachable), ErrNoAnswer)
 	synctest.Test(t, func(t *testing.T) {

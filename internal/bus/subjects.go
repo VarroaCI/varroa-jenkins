@@ -15,6 +15,7 @@
 // Ledger cross-tenant subject: varroa.ledger.crosstenant (core NATS, request-reply)
 // Ledger action subjects:     varroa.ledger.actions.<cluster> (core NATS, at-most-once)
 // Ledger move subjects:       varroa.ledger.moves.<cluster> (core NATS, at-most-once)
+// Ledger identity subjects:   varroa.ledger.identity.<cluster>.{cell,operator,assistant} (core NATS, request-reply)
 // Build subjects:             builds.<cluster>.<ns>.<cell> (JetStream)
 // Run subjects:                runs.<cluster>.<tenant> (core NATS, at-most-once)
 // Log subjects:                logs.<cluster>.<ns>.<cell>.<runid> (core NATS, gateway to BFF SSE)

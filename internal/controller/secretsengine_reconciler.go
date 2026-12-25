@@ -27,9 +27,16 @@ import (
 // the secrets engine.
 const engineEgressPolicyName = "varroa-secrets-engine-egress"
 
+// CoreIdentity asks the recorder of the core cluster for the issuer, the
+// audience, and the public keys. identity.Relay is the only one outside the tests.
+type CoreIdentity interface {
+	PublicKeys(ctx context.Context) (identity.Reply, error)
+}
+
 // EngineReconciler checks the secrets engine and writes the Ready condition of
 // each SecretsEngine object. On the core cluster, it also keeps the identity keys
-// and publishes their public part. It applies the egress policy of the operator
+// and publishes their public part. On a member, it publishes the public part that
+// the core cluster gives. It applies the egress policy of the operator
 // pod. It runs on the leader, and one Tick runs at a time. A check sends no
 // identity and reads no secret.
 type EngineReconciler struct {
@@ -43,6 +50,8 @@ type EngineReconciler struct {
 	PolicyEnabled bool
 	// Keys keeps the identity keys. Nil on a member cluster, which makes no key.
 	Keys *IdentityKeyReconciler
+	// Core gives a member cluster the public keys. Nil on the core cluster.
+	Core CoreIdentity
 	// Issuer is the iss claim of each identity.
 	Issuer string
 	Now    func() time.Time
@@ -229,8 +238,13 @@ func (r *EngineReconciler) writeReady(ctx context.Context, obj *v1alpha1.Secrets
 // publishIdentity keeps the identity keys, and writes the issuer, the public keys,
 // and the IdentityReady condition to each object.
 func (r *EngineReconciler) publishIdentity(ctx context.Context, engines []*v1alpha1.SecretsEngine) error {
-	if r.Keys == nil || len(engines) == 0 {
+	switch {
+	case len(engines) == 0:
 		return nil
+	case r.Keys == nil && r.Core == nil:
+		return nil
+	case r.Keys == nil:
+		return r.publishCore(ctx, engines)
 	}
 	ready := metav1.Condition{
 		Type: v1alpha1.SecretsEngineCondIdentityReady, Status: metav1.ConditionTrue,
@@ -259,6 +273,41 @@ func (r *EngineReconciler) publishIdentity(ctx context.Context, engines []*v1alp
 	}
 	var errs []error
 	for _, obj := range engines {
+		errs = append(errs, r.writeIdentity(ctx, obj, issuer, keys, ready))
+	}
+	return errors.Join(errs...)
+}
+
+// publishCore writes the issuer and the public keys of the core cluster to each
+// object of a member. With no answer, the last keys stay in the status. An object
+// with another audience gets a warning, because the core signs for its own.
+func (r *EngineReconciler) publishCore(ctx context.Context, engines []*v1alpha1.SecretsEngine) error {
+	reply, err := r.Core.PublicKeys(ctx)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	keys := make([]v1alpha1.IdentityKey, 0, len(reply.Keys))
+	for _, k := range reply.Keys {
+		since := metav1.NewTime(k.Since)
+		keys = append(keys, v1alpha1.IdentityKey{KID: k.KID, State: k.State, PublicKeyPEM: k.PEM, Since: &since})
+	}
+	var errs []error
+	for _, obj := range engines {
+		ready := metav1.Condition{
+			Type: v1alpha1.SecretsEngineCondIdentityReady, Status: metav1.ConditionTrue,
+			Reason: v1alpha1.SecretsEngineReasonKeysPublished, Message: "The status holds the issuer and the public keys of the core cluster.",
+		}
+		issuer := reply.Issuer
+		switch {
+		case err != nil:
+			ready.Status, ready.Reason = metav1.ConditionFalse, v1alpha1.SecretsEngineReasonCoreUnavailable
+			ready.Message = "The core cluster gives no identity key. Make sure that secretsEngine.enabled is true on the core cluster, and that its recorder runs."
+			if obj.Status.Identity != nil {
+				issuer = obj.Status.Identity.Issuer
+			}
+		case obj.Spec.Audience != reply.Audience:
+			ready.Message += fmt.Sprintf(" Warning: the audience of this object is %q, but the core cluster signs for %q.", obj.Spec.Audience, reply.Audience)
+		}
 		errs = append(errs, r.writeIdentity(ctx, obj, issuer, keys, ready))
 	}
 	return errors.Join(errs...)

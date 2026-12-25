@@ -1,6 +1,7 @@
 package activity
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -51,5 +52,25 @@ func TestNormalizeKeepsTextWithoutNUL(t *testing.T) {
 
 	if e != want {
 		t.Fatalf("Normalize changed an event without NUL:\n got %+v\nwant %+v", e, want)
+	}
+}
+
+// TestSecretEventForm asserts the wire form of the two secret events, and that
+// an event of another type has no new field.
+func TestSecretEventForm(t *testing.T) {
+	refused := Event{Type: SecretRefusedType, Severity: "warning", SecretName: "registry"}
+	refused.Normalize()
+	if refused.Severity != "warning" {
+		t.Errorf("severity %q, want the one of the producer", refused.Severity)
+	}
+	out, err := json.Marshal(refused)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), `"type":"secret.refused"`) || !strings.Contains(string(out), `"secretName":"registry"`) {
+		t.Errorf("event %s", out)
+	}
+	if out, err = json.Marshal(Event{Type: BuildFailedType}); err != nil || strings.Contains(string(out), "secret") {
+		t.Errorf("event %s, %v, want no field of a secret", out, err)
 	}
 }
