@@ -1,6 +1,7 @@
 package bundle
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,6 +20,16 @@ func validateRelPath(rel string) error {
 	return nil
 }
 
+// pathCause returns the cause of err with no file name. The file name holds the
+// work directory of the operator, which must not reach a status message.
+func pathCause(err error) error {
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		return pathErr.Err
+	}
+	return err
+}
+
 // ResolveContainedPath validates rel (via validateRelPath), joins it onto
 // root, resolves symlinks in the result, and verifies the resolved path
 // still falls under root's own resolved location. root is resolved too
@@ -32,11 +43,11 @@ func ResolveContainedPath(root, rel string) (string, error) {
 	}
 	resolved, err := filepath.EvalSymlinks(filepath.Join(root, rel))
 	if err != nil {
-		return "", fmt.Errorf("resolve path %q: %w", rel, err)
+		return "", fmt.Errorf("path %q: %w", rel, pathCause(err))
 	}
 	realRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return "", fmt.Errorf("resolve base directory: %w", err)
+		return "", fmt.Errorf("resolve base directory: %w", pathCause(err))
 	}
 	if resolved != realRoot && !strings.HasPrefix(resolved, realRoot+string(os.PathSeparator)) {
 		return "", fmt.Errorf("path %q escapes the base directory (symlink)", rel)

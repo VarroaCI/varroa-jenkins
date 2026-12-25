@@ -72,11 +72,20 @@ bundle composes within 15 seconds after the source sync. A new description or ve
 
 ### Errors in a catalog
 
-- **An entry with an unknown `type` or a `path` outside the catalog stops the sync of the whole source.** The source shows `Error`,
-  and `status.message` names the entry. Each item keeps the content of the last good sync.
+- **An entry with an unknown `type`, or with a file that Varroa cannot read, stops the sync of the whole source.** The
+  source shows `Error`, and `status.message` names the entry. Each item keeps the content of the last good sync.
+  Varroa cannot read a file that is absent, is a directory, or is outside the catalog, also through a symbolic link.
 - **A file that breaks a rule of its type makes only that item invalid.** The `status.message` of the item names the
-  rule. The other items sync, and the source stays `Ready`.
-- **An entry whose file Varroa cannot read gives no item.** The file is absent, is a directory, or leaves the catalog through a symbolic link. Varroa also deletes the item of an earlier sync. The source stays `Ready`, and only the operator log names the path.
+  rule. The other items sync, and the source stays `Ready`. A file of more than 1.5 MiB breaks a rule of each type.
+
+These layouts also set the source to `Error`:
+
+- A type directory is a link to a directory outside `spec.path` that holds YAML files.
+- A type directory or `catalog.yaml` is a link with no target or a link to itself.
+- A `*.yaml` file in a type directory is a link to a directory, or a link with no target.
+- The `catalog.yaml` file is larger than 1.5 MiB, or the files that Varroa holds have more than 64 MiB in total. Varroa holds each file of at most 1.5 MiB, and it counts a file one time.
+
+One link with no target is not found. When a plain file replaces a directory in the target path of a linked type directory, Varroa reads that type directory as absent and deletes its items.
 
 ## Publish from Git
 

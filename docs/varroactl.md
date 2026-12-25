@@ -253,7 +253,7 @@ through GitOps. See [Cells and pipelines tenants](operations/cells.md).
 
 ## Export a catalog
 
-`export catalog` copies a CatalogSource to a destination. It reads the source from git or OCI. It accepts a directory-convention catalog or a catalog with `catalog.yaml`.
+`export catalog` copies a CatalogSource to a destination. It reads the source from git or OCI. It accepts a directory-convention catalog or a catalog with `catalog.yaml`. An [error in the index](config/casc-catalog.md#errors-in-a-catalog) stops the export. The export leaves out symbolic links. Thus an entry of `catalog.yaml` that names a link is an error. In a catalog with no `catalog.yaml`, a linked file is left out with no error.
 
 ```bash
 varroactl export catalog --namespace varroa-system --name platform-catalog \
