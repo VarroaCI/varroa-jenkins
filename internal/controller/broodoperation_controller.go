@@ -14,7 +14,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"gopkg.in/yaml.v3"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -1048,21 +1047,27 @@ func (r *BroodOperationReconciler) dispatchUpgrade(ctx context.Context, op *v1al
 	if pinProfile != nil {
 		profileName = pinProfile.Name
 	}
+	var pins upgradePins
 	if gated, ok := upgradeGatePassed(ctx); ok {
 		if gated.version != pinVersion || gated.profile != profileName {
 			r.failUpgradeTarget(op, t, "target profile changed after its servability check; rerun the operation")
 			return nil
 		}
-	} else if pinProfile != nil {
-		if verdict, message := r.upgradeProfileServable(ctx, pinProfile); verdict == metav1.ConditionFalse {
-			r.failUpgradeTarget(op, t, "target profile not servable: "+message)
-			return nil
+		pins = gated.pins
+	} else {
+		if pinProfile != nil {
+			if verdict, message := r.upgradeProfileServable(ctx, pinProfile); verdict == metav1.ConditionFalse {
+				r.failUpgradeTarget(op, t, "target profile not servable: "+message)
+				return nil
+			}
+		}
+		if pins, err = r.readUpgradePins(ctx, cr, pinVersion, pinProfile); err != nil {
+			return fmt.Errorf("read plugin pins: %w", err)
 		}
 	}
 
-	pluginSet := r.upgradePluginSet(ctx, pinVersion, pinProfile)
-	if pluginsYAML, ok := r.upgradeTargetPluginsYAML(ctx, cr); ok {
-		report, checkErr := bundle.CheckPluginPins(pluginsYAML, cellInstalledSet(cr, pluginSet))
+	if pins.pluginsYAML != "" {
+		report, checkErr := bundle.CheckPluginPins(pins.pluginsYAML, cellInstalledSet(cr, pins.set))
 		if checkErr == nil && len(report.Conflicts) > 0 {
 			message := pluginPinConflictMessage(report)
 			r.failUpgradeTarget(op, t, message)
@@ -1145,10 +1150,13 @@ func (r *BroodOperationReconciler) upgradeAppliedImage(ctx context.Context, cr *
 	return applied, true
 }
 
-// gatedPin is the version and profile name the servability gate decided for.
+// gatedPin is the version and profile name the servability gate decided for,
+// with the pin-check inputs that the gate read. A target that is already
+// Dispatched has no retry, so the gate reads them while the target is Pending.
 type gatedPin struct {
 	version string
 	profile string
+	pins    upgradePins
 }
 
 // upgradeGateKey marks a context whose upgrade target passed the servability gate.
@@ -1165,11 +1173,11 @@ func upgradeGatePassed(ctx context.Context) (gatedPin, bool) {
 	return pin, ok
 }
 
-// upgradeGate reads the servability verdict of the target's pinned profile. It is
-// the single verdict read on the upgrade dispatch path, and it runs before the
-// target is marked Dispatched. A missing controller passes the gate, because
-// dispatchUpgrade cannot release it. Any other read failure is Unknown, so the
-// target waits for a later tick.
+// upgradeGate reads the servability verdict of the target's pinned profile and
+// the inputs of the plugin-pin check. It is the single verdict read on the
+// upgrade dispatch path, and it runs before the target is marked Dispatched. A
+// missing controller passes the gate, because dispatchUpgrade cannot release
+// it. Any other read failure is Unknown, so the target waits for a later tick.
 func (r *BroodOperationReconciler) upgradeGate(ctx context.Context, op *v1alpha1.BroodOperation, t *v1alpha1.BroodTargetStatus) (metav1.ConditionStatus, string, gatedPin) {
 	cr, err := crdstore.Get[v1alpha1.Controller](ctx, r.store, t.Name, t.Namespace)
 	if err != nil {
@@ -1188,12 +1196,19 @@ func (r *BroodOperationReconciler) upgradeGate(ctx context.Context, op *v1alpha1
 	}
 	pin := gatedPin{version: pinVersion}
 	pinProfile, _ := ResolveProfile(pinVersion, profiles)
-	if pinProfile == nil {
-		return metav1.ConditionTrue, "", pin
+	if pinProfile != nil {
+		pin.profile = pinProfile.Name
+		if verdict, message := r.upgradeProfileServable(ctx, pinProfile); verdict != metav1.ConditionTrue {
+			return verdict, message, pin
+		}
 	}
-	pin.profile = pinProfile.Name
-	verdict, message := r.upgradeProfileServable(ctx, pinProfile)
-	return verdict, message, pin
+	pin.pins, err = r.readUpgradePins(ctx, cr, pinVersion, pinProfile)
+	if err != nil {
+		r.Logger.Error("upgrade target held: plugin pins unreadable",
+			"operation", op.Name, "namespace", op.Namespace, "target", t.Namespace+"/"+t.Name, "error", err)
+		return metav1.ConditionUnknown, fmt.Sprintf("plugin pins read failed: %v", err), pin
+	}
+	return metav1.ConditionTrue, "", pin
 }
 
 // upgradeProfileServable returns the profile's servability verdict from its open
@@ -1240,47 +1255,50 @@ func (r *BroodOperationReconciler) upgradeProfileServable(ctx context.Context, p
 	return metav1.ConditionTrue, ""
 }
 
-// upgradePluginSet resolves the plugin core set pinned to version, preferring
-// profile's materialized ContentRef and falling back to the embedded baseline
-// lock, the same ladder resolveCoreSet uses for the single-controller path.
-func (r *BroodOperationReconciler) upgradePluginSet(ctx context.Context, version string, profile *v1alpha1.JenkinsVersionProfile) []pluginlock.PluginEntry {
-	if profile != nil && profileIsPluginSetReady(profile) && profile.Status.ContentRef != "" {
-		cmData, err := r.resourceClient.GetConfigMap(ctx, profile.Status.ContentRef, r.operatorNamespace)
-		if err == nil {
-			if pluginsYAML, ok := cmData["plugins.yaml"]; ok && pluginsYAML != "" {
-				var lockSet struct {
-					Plugins []pluginlock.PluginEntry `yaml:"plugins"`
-				}
-				if unmarshalErr := yaml.Unmarshal([]byte(pluginsYAML), &lockSet); unmarshalErr == nil && len(lockSet.Plugins) > 0 {
-					return lockSet.Plugins
-				}
-			}
-		}
-	}
-	coreSet, _ := pluginlock.Resolve(version)
-	return coreSet
+// upgradePins holds the inputs of the plugin-pin check of one upgrade target.
+type upgradePins struct {
+	// set is the plugin set of the target version.
+	set []pluginlock.PluginEntry
+	// pluginsYAML is the unresolved plugins.yaml of the target's bundle, or
+	// empty when the bundle pins nothing.
+	pluginsYAML string
 }
 
-// upgradeTargetPluginsYAML reads cr's own effective ComposedBundle's
-// unresolved plugins.yaml, mirroring ProfileCandidateReconciler.rawPluginsYAML.
-func (r *BroodOperationReconciler) upgradeTargetPluginsYAML(ctx context.Context, cr *v1alpha1.Controller) (string, bool) {
+// readUpgradePins reads the inputs of the plugin-pin check. A failed read is
+// an error, because a check against the embedded baseline can fail the target
+// for a conflict that does not exist, and a check with no pins misses one.
+func (r *BroodOperationReconciler) readUpgradePins(ctx context.Context, cr *v1alpha1.Controller, version string, profile *v1alpha1.JenkinsVersionProfile) (upgradePins, error) {
+	set, err := coreSetForProfile(ctx, r.resourceClient, r.operatorNamespace, version, profile, r.Logger)
+	if err != nil {
+		return upgradePins{}, err
+	}
+	pluginsYAML, err := r.upgradeTargetPluginsYAML(ctx, cr)
+	if err != nil {
+		return upgradePins{}, err
+	}
+	return upgradePins{set: set, pluginsYAML: pluginsYAML}, nil
+}
+
+// upgradeTargetPluginsYAML reads the unresolved plugins.yaml of cr's own
+// effective ComposedBundle. An absent bundle, an absent content ConfigMap, and
+// an empty document answer the empty string. Each other read error is an error.
+func (r *BroodOperationReconciler) upgradeTargetPluginsYAML(ctx context.Context, cr *v1alpha1.Controller) (string, error) {
 	name, namespace := v1alpha1.EffectiveBundleRef(cr, r.operatorNamespace)
 	if name == "" {
-		return "", false
+		return "", nil
 	}
-	cb, err := crdstore.Get[v1alpha1.ComposedBundle](ctx, r.store, name, namespace)
-	if err != nil || cb.Status.ContentRef == "" {
-		return "", false
+	cb, err := orAbsent(crdstore.Get[v1alpha1.ComposedBundle](ctx, r.store, name, namespace))
+	if err != nil {
+		return "", fmt.Errorf("read composed bundle %s/%s: %w", namespace, name, err)
+	}
+	if cb == nil || cb.Status.ContentRef == "" {
+		return "", nil
 	}
 	data, err := r.resourceClient.GetConfigMap(ctx, cb.Status.ContentRef, cb.Namespace)
-	if err != nil {
-		return "", false
+	if err != nil && !apierrors.IsNotFound(err) {
+		return "", fmt.Errorf("read content of composed bundle %s/%s: %w", namespace, name, err)
 	}
-	raw, ok := data["plugins.yaml"]
-	if !ok || raw == "" {
-		return "", false
-	}
-	return raw, true
+	return data["plugins.yaml"], nil
 }
 
 // emitPluginPinConflict publishes pluginPinConflict.detected for a brood

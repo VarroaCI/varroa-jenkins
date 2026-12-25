@@ -109,7 +109,9 @@ spec:
 `channel` is `lts` or `weekly`. `eol` is optional. Use actual plugin versions
 resolved against the effective core version.
 
-`PluginSetReady=True` means the materialized set is available.
+`PluginSetReady=True` means the materialized set is available. A ready
+profile keeps its set when an API error stops the read of the source ConfigMap.
+The operator then tries again.
 `status.contentRef` names the operator-owned copy. `LockJcascMismatch` warns
 that a JCasC-required plugin is missing from the lock but does not block the
 profile.

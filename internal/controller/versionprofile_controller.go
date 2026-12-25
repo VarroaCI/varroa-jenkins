@@ -59,12 +59,13 @@ func (r *JenkinsVersionProfileReconciler) Reconcile(ctx context.Context, req rec
 	}
 
 	// --- Plugin set materialization ---
+	var heldErr error
 	if profile.Spec.PluginSetRef == nil {
 		// Metadata/JCasC-only profile: no materialization needed.
 		// Do NOT set PluginSetReady=True, leave contentRef empty.
 		logger.Debug("no pluginSetRef, metadata/JCasC-only profile")
 	} else {
-		r.materializePluginSet(ctx, profile, status, logger)
+		heldErr = r.materializePluginSet(ctx, profile, status, logger)
 	}
 
 	// --- Lock↔JCasC warning condition (non-blocking) ---
@@ -87,17 +88,39 @@ func (r *JenkinsVersionProfileReconciler) Reconcile(ctx context.Context, req rec
 		return reconcile.Result{}, err
 	}
 
-	return reconcile.Result{}, nil
+	return reconcile.Result{}, heldErr
+}
+
+// holdPluginSet handles a failed API request for the plugin set of profile.
+// A failed request does not mean that the set is gone. A profile with a ready
+// set keeps its status, because a profile that is not ready moves each of its
+// controllers to the embedded baseline. The error tells the caller that the
+// ready set can be older than spec.pluginSetRef. A profile with no ready set
+// has nothing to keep, so holdPluginSet returns nil.
+func holdPluginSet(profile *v1alpha1.JenkinsVersionProfile, logger *slog.Logger, err error) error {
+	if !profileIsPluginSetReady(profile) || profile.Status.ContentRef == "" {
+		return nil
+	}
+	logger.Error("plugin set request failed; the profile keeps its ready plugin set",
+		"contentRef", profile.Status.ContentRef, "error", err)
+	return fmt.Errorf("refresh plugin set of profile %s: %w", profile.Name, err)
 }
 
 // materializePluginSet reads the source ConfigMap, parses it, and writes an
 // owner-referenced copy. On failure it sets PluginSetReady=False and does NOT
-// wipe an existing contentRef.
-func (r *JenkinsVersionProfileReconciler) materializePluginSet(ctx context.Context, profile *v1alpha1.JenkinsVersionProfile, status *v1alpha1.JenkinsVersionProfileStatus, logger *slog.Logger) {
+// wipe an existing contentRef. A failed API request on a ready profile changes
+// no status and returns the error (holdPluginSet). A source ConfigMap that does
+// not exist is not a failed request.
+func (r *JenkinsVersionProfileReconciler) materializePluginSet(ctx context.Context, profile *v1alpha1.JenkinsVersionProfile, status *v1alpha1.JenkinsVersionProfileStatus, logger *slog.Logger) error {
 	ref := profile.Spec.PluginSetRef
 
 	cmData, err := r.client.GetConfigMap(ctx, ref.Name, r.operatorNamespace)
 	if err != nil {
+		if !apierrors.IsNotFound(err) {
+			if held := holdPluginSet(profile, logger, err); held != nil {
+				return held
+			}
+		}
 		logger.Warn("failed to get source ConfigMap for plugin set", "configMap", ref.Name, "namespace", r.operatorNamespace, "error", err)
 		r.setCondition(status, v1alpha1.JenkinsVersionProfileCondition{
 			Type:               "PluginSetReady",
@@ -107,7 +130,7 @@ func (r *JenkinsVersionProfileReconciler) materializePluginSet(ctx context.Conte
 			Message:            fmt.Sprintf("source ConfigMap %s/%s: %v", r.operatorNamespace, ref.Name, err),
 		})
 		// Do NOT wipe an existing contentRef.
-		return
+		return nil
 	}
 
 	pluginsYAML, ok := cmData["plugins.yaml"]
@@ -120,7 +143,7 @@ func (r *JenkinsVersionProfileReconciler) materializePluginSet(ctx context.Conte
 			Reason:             "SourceUnavailable",
 			Message:            fmt.Sprintf("source ConfigMap %s/%s has no plugins.yaml key", r.operatorNamespace, ref.Name),
 		})
-		return
+		return nil
 	}
 
 	// Parse the lock set (same shape as pluginlock.lockSet).
@@ -137,7 +160,7 @@ func (r *JenkinsVersionProfileReconciler) materializePluginSet(ctx context.Conte
 			Reason:             "SourceUnavailable",
 			Message:            fmt.Sprintf("parse plugins.yaml: %v", err),
 		})
-		return
+		return nil
 	}
 
 	// Canonicalize the lock set back to YAML for the owned ConfigMap.
@@ -151,7 +174,7 @@ func (r *JenkinsVersionProfileReconciler) materializePluginSet(ctx context.Conte
 			Reason:             "SourceUnavailable",
 			Message:            fmt.Sprintf("marshal lock set: %v", err),
 		})
-		return
+		return nil
 	}
 
 	// Distinct from the Helm-owned source ConfigMap (profile.Spec.PluginSetRef,
@@ -162,6 +185,9 @@ func (r *JenkinsVersionProfileReconciler) materializePluginSet(ctx context.Conte
 	if err := r.client.CreateOrUpdateConfigMapWithOwner(ctx, contentName, r.operatorNamespace, map[string]string{
 		"plugins.yaml": string(canonical),
 	}, owner); err != nil {
+		if held := holdPluginSet(profile, logger, err); held != nil {
+			return held
+		}
 		logger.Warn("failed to write owned ConfigMap", "configMap", contentName, "error", err)
 		r.setCondition(status, v1alpha1.JenkinsVersionProfileCondition{
 			Type:               "PluginSetReady",
@@ -170,7 +196,7 @@ func (r *JenkinsVersionProfileReconciler) materializePluginSet(ctx context.Conte
 			Reason:             "SourceUnavailable",
 			Message:            fmt.Sprintf("write ConfigMap %s: %v", contentName, err),
 		})
-		return
+		return nil
 	}
 
 	status.ContentRef = contentName
@@ -182,6 +208,7 @@ func (r *JenkinsVersionProfileReconciler) materializePluginSet(ctx context.Conte
 		Reason:             "Materialized",
 		Message:            fmt.Sprintf("plugin set materialized into %s (%d plugins)", contentName, len(lockSet.Plugins)),
 	})
+	return nil
 }
 
 // checkRequiredPlugins checks if all required plugins from JCasC are present
@@ -203,6 +230,11 @@ func (r *JenkinsVersionProfileReconciler) checkRequiredPlugins(profile *v1alpha1
 		// source ConfigMap and parse to get artifactIds. Otherwise, warn on all.
 		if profile.Spec.PluginSetRef != nil {
 			cmData, err := r.client.GetConfigMap(context.Background(), profile.Spec.PluginSetRef.Name, r.operatorNamespace)
+			if err != nil && !apierrors.IsNotFound(err) {
+				// A failed read proves no missing plugin, so the condition stays.
+				logger.Error("required plugins check skipped: source ConfigMap read failed", "error", err)
+				return
+			}
 			if err == nil {
 				if pluginsYAML, ok := cmData["plugins.yaml"]; ok && pluginsYAML != "" {
 					var lockSet struct {

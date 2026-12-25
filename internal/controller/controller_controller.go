@@ -624,7 +624,10 @@ func (r *Reconciler) resolveBundleForController(ctx context.Context, cr *v1alpha
 		host = cr.Spec.IngressSpec.Host
 	}
 	if host == "" {
-		defaults, _ := crdstore.Get[v1alpha1.ProvisioningDefaults](ctx, r.store, provisioningDefaultsName, "")
+		defaults, err := r.readProvisioningDefaults(ctx)
+		if err != nil {
+			return nil, "", bundleIdentity{}, v1alpha1.ControllerCondition{}, err
+		}
 		if defaults != nil && defaults.Spec.RootDomain != "" {
 			isSubdomain := cr.Spec.IngressSpec == nil || cr.Spec.IngressSpec.RoutingMode() == v1alpha1.RoutingModeSubdomain
 			if isSubdomain {
@@ -1626,6 +1629,21 @@ func ResolveOperatorNamespace(logger *slog.Logger) string {
 // a caller stops its decision for this tick and keeps the present state.
 var errProfileRead = errors.New("version profile read failed")
 
+// errDefaultsRead marks a failed read of the ProvisioningDefaults. It does not
+// mean that no defaults exist.
+var errDefaultsRead = errors.New("provisioning defaults read failed")
+
+// readProvisioningDefaults reads the ProvisioningDefaults singleton now. It
+// returns nil when the object does not exist. Each other error wraps
+// errDefaultsRead, and the caller stops its decision for this tick.
+func (r *Reconciler) readProvisioningDefaults(ctx context.Context) (*v1alpha1.ProvisioningDefaults, error) {
+	defaults, err := orAbsent(crdstore.Get[v1alpha1.ProvisioningDefaults](ctx, r.store, provisioningDefaultsName, ""))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errDefaultsRead, err)
+	}
+	return defaults, nil
+}
+
 // resolveProfileForCr lists JenkinsVersionProfile CRDs and resolves the
 // profile matching the controller's spec.version using the Resolution ladder.
 // Each call is a request to the API server. A failed one wraps errProfileRead.
@@ -1882,17 +1900,24 @@ func mergeClassPodDefaults(class *v1alpha1.ControllerClass, po *v1alpha1.PodOver
 }
 
 // resolveCoreSet returns the resolved plugin set for the controller's version.
+// See coreSetForProfile.
+func (r *Reconciler) resolveCoreSet(ctx context.Context, cr *v1alpha1.Controller, profile *v1alpha1.JenkinsVersionProfile, logger *slog.Logger) ([]pluginlock.PluginEntry, error) {
+	return coreSetForProfile(ctx, r.client, r.getOperatorNamespace(), cr.Spec.Version, profile, logger)
+}
+
+// coreSetForProfile returns the plugin set of version. The controller path and
+// the fleet upgrade share it, so both compare pins with the same set.
 // When a profile is matched and PluginSetReady, it reads the materialized
 // ConfigMap. No profile, a profile that is not ready, and an empty set fall
 // back to the embedded baseline. A failed read of the ConfigMap wraps
 // errProfileRead. An absent ConfigMap is a failed read too, because the
 // profile controller writes it again on its next tick.
-func (r *Reconciler) resolveCoreSet(ctx context.Context, cr *v1alpha1.Controller, profile *v1alpha1.JenkinsVersionProfile, logger *slog.Logger) ([]pluginlock.PluginEntry, error) {
+func coreSetForProfile(ctx context.Context, client ResourceClient, operatorNamespace, version string, profile *v1alpha1.JenkinsVersionProfile, logger *slog.Logger) ([]pluginlock.PluginEntry, error) {
 	if profile != nil && profileIsPluginSetReady(profile) && profile.Status.ContentRef != "" {
 		var lockSet struct {
 			Plugins []pluginlock.PluginEntry `yaml:"plugins"`
 		}
-		cmData, err := r.client.GetConfigMap(ctx, profile.Status.ContentRef, r.getOperatorNamespace())
+		cmData, err := client.GetConfigMap(ctx, profile.Status.ContentRef, operatorNamespace)
 		if err == nil {
 			err = yaml.Unmarshal([]byte(cmData["plugins.yaml"]), &lockSet)
 		}
@@ -1907,7 +1932,7 @@ func (r *Reconciler) resolveCoreSet(ctx context.Context, cr *v1alpha1.Controller
 				"profile", profile.Name, "contentRef", profile.Status.ContentRef)
 		}
 	}
-	coreSet, _ := pluginlock.Resolve(cr.Spec.Version)
+	coreSet, _ := pluginlock.Resolve(version)
 	return coreSet, nil
 }
 
@@ -3779,9 +3804,12 @@ log.info('Varroa init: realm and RBAC are managed declaratively by JCasC')
 
 	// Create StatefulSet. Read cluster-wide defaults once — the desired-state
 	// builder and the update-center gate below both consume them.
-	var defaults *v1alpha1.ProvisioningDefaults
-	if d, err := crdstore.Get[v1alpha1.ProvisioningDefaults](ctx, r.store, provisioningDefaultsName, ""); err == nil && d != nil {
-		defaults = d
+	// A StatefulSet without their values gets another storage class, which no
+	// later write corrects, so a failed read stops the pass.
+	defaults, err := r.readProvisioningDefaults(ctx)
+	if err != nil {
+		r.markReconcileBlocked(ctx, cr, v1alpha1.ReasonReconcileBlockedStatefulSetCreateFailed, err.Error())
+		return fmt.Errorf("create statefulset: %w", err)
 	}
 
 	pol := r.effectivePolicy(cr)
@@ -3789,7 +3817,14 @@ log.info('Varroa init: realm and RBAC are managed declaratively by JCasC')
 	// Compute gated plugins-checksum (design §3); the decision logic is
 	// table-tested in desiredstate_test.go.
 	desiredChecksum := sha256Hex([]byte(pluginsTxt))
-	appliedChecksum, _ := r.client.GetStatefulSetPluginsChecksum(ctx, pre, cr.Namespace)
+	// An empty checksum means no StatefulSet and passes the gate, so a failed
+	// read must not count as one: it rolls a plugin set that nobody approved.
+	appliedChecksum, err := r.client.GetStatefulSetPluginsChecksum(ctx, pre, cr.Namespace)
+	if err != nil {
+		err = fmt.Errorf("read applied plugins checksum: %w", err)
+		r.markReconcileBlocked(ctx, cr, v1alpha1.ReasonReconcileBlockedStatefulSetCreateFailed, err.Error())
+		return fmt.Errorf("create statefulset: %w", err)
+	}
 	roll := computePluginRollGate(desiredChecksum, appliedChecksum,
 		cr.Status.ApprovedPluginRollChecksum, pol.Mode,
 		cr.Annotations[annotationForceReprovision] != "")
@@ -5052,12 +5087,14 @@ func (r *Reconciler) checkPluginRollFailed(ctx context.Context, cr *v1alpha1.Con
 		var resolveErr error
 		resolved, _, _, _, resolveErr = r.resolveBundleForController(ctx, cr)
 		if resolveErr != nil {
-			// Only the read of the artifact Secret or of the version
-			// profile failed. A verdict computed without the bundle's own
-			// plugin pins would be wrong, so the check gives no verdict and
-			// waits for the next tick instead of clearing or flagging
-			// PluginRollFailed on an incomplete plugin set.
-			if errors.Is(resolveErr, errArtifactSecretRead) || errors.Is(resolveErr, errProfileRead) {
+			// Only the read of the artifact Secret, of the version profile,
+			// or of the provisioning defaults failed. A verdict computed
+			// without the bundle's own plugin pins would be wrong, so the
+			// check gives no verdict and waits for the next tick instead of
+			// clearing or flagging PluginRollFailed on an incomplete plugin
+			// set.
+			if errors.Is(resolveErr, errArtifactSecretRead) || errors.Is(resolveErr, errProfileRead) ||
+				errors.Is(resolveErr, errDefaultsRead) {
 				return
 			}
 			resolved = nil
@@ -5478,8 +5515,13 @@ func (r *Reconciler) handleRunning(ctx context.Context, cr *v1alpha1.Controller)
 	// The verdict applies the image-pull and plugin-download credits of the pod read above.
 	// The guard reads ProvisioningDefaults on each tick, so a changed budget applies at once.
 	if started := cr.Status.ProvisioningStartedAt; started != nil && !streamLostSince(cr, started.Time) {
-		limits := r.currentProvisioningLimits(ctx)
-		if time.Since(started.Time) > limits.Base {
+		limits, limitsErr := r.currentProvisioningLimits(ctx)
+		if limitsErr != nil {
+			// The default budget can be shorter than the configured one, so a
+			// failed read skips the verdict for this tick.
+			r.Logger.Error("skip mite connect timeout: provisioning defaults read failed",
+				"controller", cr.Namespace+"/"+cr.Name, "error", limitsErr)
+		} else if time.Since(started.Time) > limits.Base {
 			// A failed read skips the verdict for this tick, so no credit is lost.
 			if podErr != nil && r.Logger != nil {
 				r.Logger.Warn("skip mite connect timeout: pod read failed",
