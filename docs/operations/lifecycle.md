@@ -93,4 +93,4 @@ varroactl describe controller <namespace>/<name>
 varroactl activity --controller <name> --follow
 ```
 
-Deletion removes operator-owned workload resources. An externally supplied TLS Secret is kept. Storage follows the StorageClass reclaim policy, so back up required Jenkins data first. If progress stops, use [Troubleshooting](troubleshooting.md).
+Deletion removes operator-owned workload resources. An externally supplied TLS Secret is kept. A `ComposedBundle` is deleted only when it has the mark of this controller and no other user. A bundle with no mark stays. See [Compose a bundle in the wizard](../config/composed-bundles.md#compose-a-bundle-in-the-wizard). Storage follows the StorageClass reclaim policy, so back up required Jenkins data first. If progress stops, use [Troubleshooting](troubleshooting.md).

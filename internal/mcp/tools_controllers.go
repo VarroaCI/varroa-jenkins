@@ -293,7 +293,10 @@ func registerControllerTools(mcpServer *server.MCPServer, deps *api.Dependencies
 	})
 
 	deleteC := mcp.NewTool("delete_controller",
-		mcp.WithDescription("Delete a Jenkins controller and all its resources"),
+		mcp.WithDescription("Delete a Jenkins controller and the resources that the operator made for it. "+
+			"Its ComposedBundle is deleted only when the bundle has the mark of this controller "+
+			"(annotation varroa.dev/inline-bundle-controller-uid) and no other controller or tenant uses it. "+
+			"A bundle with no mark stays."),
 		mcp.WithString("namespace", mcp.Required(), mcp.Description("Controller namespace")),
 		mcp.WithString("name", mcp.Required(), mcp.Description("Controller name")),
 		mcp.WithString("cluster", mcp.Description("Cluster (default: local cluster)")),
