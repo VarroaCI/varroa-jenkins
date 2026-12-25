@@ -24,7 +24,9 @@ spec:
 
 The grace period defaults to 60 minutes and cannot be below 5. Automatic hibernation needs a connected controller with no build, queue, or recent activity. On-demand hibernation can interrupt a build. Hibernate and wake fail while the controller is stopped.
 
-Automatic hibernation works in each [reconciliation mode](reconciliation.md). In `manual` mode, the controller stays awake while a change waits for your approval. In `idle` mode, a pending plugin roll does the same. In each mode, it stays awake while a rollout holds a change, while a change has no apply result, or while a [Jenkins upgrade](jenkins-upgrades.md#controlling-the-rollout-upgradepolicy) is held. A failed read of the installed version or plugins can also keep it awake. A wake starts Jenkins with the current version, bundle, and plugins. A change that you make during the sleep therefore applies at the wake without an approval, also in `manual` mode.
+Automatic hibernation works in each [reconciliation mode](reconciliation.md). In `manual` mode, the controller stays awake while a change waits for your approval. In `idle` mode, a pending plugin roll does the same. In each mode, it stays awake while a rollout holds a change, while a change has no apply result, or while a [Jenkins upgrade](jenkins-upgrades.md#controlling-the-rollout-upgradepolicy) is held. A failed read of the installed version or plugins can also keep it awake.
+
+A wake or a start keeps a change that waits for your approval. Jenkins starts with the content that you approved last, and the change still waits. This is also true when a webhook or a build trigger wakes the controller. See [Pod starts while a change waits](reconciliation.md#pod-starts-while-a-change-waits) for the exceptions. A change that does not need an approval in your mode applies at the wake.
 
 Use Varroa's queue URL for supported SCM webhooks. Direct requests to sleeping Jenkins can be lost. A hibernated controller cannot run timer-triggered jobs.
 
@@ -52,7 +54,7 @@ varroactl reprovision controller <namespace>/<name>
 |---|---|
 | Restart | Recreate the Jenkins pod from the current StatefulSet. A [waiting pod change](../config/pod-customization.md#apply-a-change-to-a-connected-controller) keeps waiting. |
 | Reconcile | Check desired state now. |
-| Reprovision | Write the operator-managed resources again from the spec. Jenkins restarts when its pod changes. |
+| Reprovision | Write the operator-managed resources again from the spec. Jenkins restarts when its pod changes. On a connected controller, a change that waits for approval keeps waiting. |
 
 Reconcile and reprovision answer `202` when the operator of the cluster records the request. The work continues after the answer. The API answers `404` when the controller does not exist. It answers `500` with the error text when the operator cannot record the request. A refused request publishes no activity event. When no operator receives the request, the API answers `503` with the code `operator_unavailable`, and nothing changes. See [API reference](../api-reference.md#requests-that-an-operator-serves).
 

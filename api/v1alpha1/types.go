@@ -1161,7 +1161,8 @@ const (
 	// ReasonReconcileBlockedCascConfigMapFailed is set when the CASC ConfigMap write fails,
 	// or when the read of the existing seed fails with an error other than NotFound.
 	ReasonReconcileBlockedCascConfigMapFailed = "CascConfigMapFailed"
-	// ReasonReconcileBlockedStatefulSetCreateFailed is set when the StatefulSet create/update fails.
+	// ReasonReconcileBlockedStatefulSetCreateFailed is set when the StatefulSet create/update fails,
+	// or when the read of the live StatefulSet before it fails.
 	ReasonReconcileBlockedStatefulSetCreateFailed = "StatefulSetCreateFailed"
 	// ReasonReconcileBlockedIngressCreateFailed is set when the Ingress reconcile fails.
 	ReasonReconcileBlockedIngressCreateFailed = "IngressCreateFailed"
