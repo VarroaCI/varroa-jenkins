@@ -61,6 +61,7 @@ func buildFleetRunRow(run recordstore.Run, railName string, canWrite bool) Fleet
 		Cluster:        run.Cluster,
 		Tenant:         railName,
 		Trigger:        fleetTrigger(run, sum),
+		RerunRefusal:   recordstore.RerunRefusal(run.Params),
 		CanWrite:       canWrite,
 		CreatedAt:      run.CreatedAt,
 	}

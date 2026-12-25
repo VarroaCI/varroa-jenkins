@@ -526,6 +526,12 @@ func (s *Server) handleRerunRun(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusAccepted, runActionResponse{RunID: intent.RunID, IntentKey: intentKey, State: "requested"})
 		return
 	}
+	// The command carries the stored parameters, so a masked value would
+	// become the real value of the new build.
+	if reason := recordstore.RerunRefusal(sourceRun.Params); reason != "" {
+		s.writeJSONError(w, http.StatusConflict, "run does not rerun: "+reason)
+		return
+	}
 
 	id, mintErr := uuid.NewV7()
 	if mintErr != nil {

@@ -686,6 +686,41 @@ func TestHandleRerunRun_ExistingIntentIsReusedAndNothingIsPublished(t *testing.T
 	}
 }
 
+// TestHandleRerunRun_MaskedParameterIsRefused asserts that a run with a
+// password parameter answers 409 with the reason and publishes nothing, and
+// that an existing retry of the same run still answers its identifier.
+func TestHandleRerunRun_MaskedParameterIsRefused(t *testing.T) {
+	mt := &fakeTriggerTransport{}
+	reader := newFakeRecordReader()
+	reader.runs["r1"] = recordstore.Run{
+		RunID: "r1", Cluster: "core", Tenant: "test-ns/ci", JobPath: "svc/main", Status: "COMPLETED",
+		Params: json.RawMessage(`{"BRANCH":"main","TOKEN":"<masked>"}`),
+	}
+	srv := writeTestServer(reader, mt)
+
+	rec := httptest.NewRecorder()
+	srv.handleRerunRun(rec, doWriteRequest("/runs/r1/rerun", map[string]string{"run": "r1"}, testClaims(), nil))
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status = %d, body = %s, want 409", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"run does not rerun: masked-parameter"`) {
+		t.Fatalf("body = %s, want the masked-parameter reason", rec.Body.String())
+	}
+	if len(mt.calls()) != 0 {
+		t.Fatalf("published %d commands, want 0", len(mt.calls()))
+	}
+
+	reader.intents["core/test-ns/ci/retry:r1"] = recordstore.Intent{IntentKey: "retry:r1", RunID: "r2", State: "granted"}
+	rec = httptest.NewRecorder()
+	srv.handleRerunRun(rec, doWriteRequest("/runs/r1/rerun", map[string]string{"run": "r1"}, testClaims(), nil))
+	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"r2"`) {
+		t.Fatalf("with a retry: %d %s, want 202 and r2", rec.Code, rec.Body.String())
+	}
+	if len(mt.calls()) != 0 {
+		t.Fatalf("published %d commands, want 0", len(mt.calls()))
+	}
+}
+
 func TestHandleRerunRun_LookupWritesNoIntent(t *testing.T) {
 	mt := &fakeTriggerTransport{}
 	reader := newFakeRecordReader()

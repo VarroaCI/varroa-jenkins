@@ -95,7 +95,7 @@ func TestBuildWebhookPayloadOmitsEmptyFields(t *testing.T) {
 		t.Fatalf("decode payload: %v", err)
 	}
 	for _, key := range []string{"number", "started_at", "scm_revision", "url", "synthetic",
-		"interrupted_reason", "supersedes"} {
+		"interrupted_reason", "rerun_refusal", "supersedes"} {
 		if _, ok := fields[key]; ok {
 			t.Fatalf("payload carries %q with no value: %s", key, raw)
 		}

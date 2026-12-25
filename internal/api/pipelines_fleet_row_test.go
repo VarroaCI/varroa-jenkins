@@ -146,6 +146,41 @@ func TestBuildFleetRunRowDerivedFields(t *testing.T) {
 	}
 }
 
+// TestRerunRefusalOnTheRowAndTheDetail asserts that the fleet row and the
+// run detail name the reason of a masked parameter, and that both leave the
+// field out for a run with plain values.
+func TestRerunRefusalOnTheRowAndTheDetail(t *testing.T) {
+	for _, tc := range []struct {
+		name, params, want string
+	}{
+		{"masked", `{"BRANCH":"main","TOKEN":"<masked>"}`, "masked-parameter"},
+		{"plain", `{"BRANCH":"main"}`, ""},
+		{"none", ``, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := recordstore.Run{RunID: "r1", Cluster: "core", Tenant: "pay", JobPath: "pay/api", Status: "COMPLETED",
+				Params: json.RawMessage(tc.params)}
+			for surface, body := range map[string]any{
+				"row":    buildFleetRunRow(run, "pay", true),
+				"detail": buildRunDetail(run, nil, "", "pay"),
+			} {
+				raw, err := json.Marshal(body)
+				if err != nil {
+					t.Fatalf("encode the %s: %v", surface, err)
+				}
+				var fields map[string]any
+				if err := json.Unmarshal(raw, &fields); err != nil {
+					t.Fatalf("decode the %s: %v", surface, err)
+				}
+				got, present := fields["rerunRefusal"].(string)
+				if got != tc.want || present != (tc.want != "") {
+					t.Errorf("%s rerunRefusal = %q (present %v), want %q", surface, got, present, tc.want)
+				}
+			}
+		})
+	}
+}
+
 func TestBuildFleetRunRowTenantFolder(t *testing.T) {
 	cases := []struct {
 		name   string

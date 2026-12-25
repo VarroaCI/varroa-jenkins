@@ -146,6 +146,12 @@
   outline: none;
 }
 
+.menuItem:disabled {
+  opacity: 0.5;
+  background: none;
+  cursor: default;
+}
+
 /* A run that a fold row holds is indented under the fold. */
 .nested .runCell {
   padding-left: 32px;

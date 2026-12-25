@@ -268,7 +268,9 @@
     description: >
       Reads the ledger by the retry intent key first: when a retry
       already exists, its run id is returned and no command is
-      published.
+      published. The new build takes the stored parameters of the
+      source run. The store holds no real value of a password
+      parameter, so a run with one is refused.
     parameters:
       - $ref: '../components/parameters.yaml#/run'
     responses:
@@ -284,6 +286,14 @@
         $ref: '../components/responses.yaml#/Forbidden'
       "404":
         description: The run does not exist, or the caller may not read it.
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Error'
+      "409":
+        description: >
+          The run does not rerun. The message names the reason, the
+          rerunRefusal value of the run detail.
         content:
           application/json:
             schema:

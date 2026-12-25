@@ -6488,6 +6488,15 @@ RunDetail:
     retryRunId:
       type: string
       description: An existing retry's run id, when one already exists.
+    rerunRefusal:
+      type: string
+      enum: [masked-parameter]
+      description: >
+        Why the rerun route refuses the run. masked-parameter names a run
+        with a password parameter, whose value the store does not hold. An
+        automatic retry skips the same run. When a retry of the run already
+        exists, the rerun route answers 202 with that retry's run id, even
+        when this field is set.
     source:
       type: object
       description: >
@@ -9370,6 +9379,10 @@ FleetRunRow:
     interruptedReason:
       type: string
       description: The reason of an INTERRUPTED run, such as cell-lost.
+    rerunRefusal:
+      type: string
+      enum: [masked-parameter]
+      description: Why the rerun route refuses the run, as in RunDetail. Absent when the route accepts the run.
     upstream:
       $ref: '#/FleetRunUpstream'
     canWrite:

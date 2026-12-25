@@ -123,6 +123,15 @@ describe("AttentionPanel", () => {
     await waitFor(() => expect(mocks.rerunRun).toHaveBeenCalledWith("run-212"));
   });
 
+  it("disables Re-run with the reason for a run with a password parameter", async () => {
+    setOverview(overview({ failingJobs: [failingJob({}, { rerunRefusal: "masked-parameter" })] }));
+    renderPanel();
+    const button = await screen.findByRole("button", { name: "Re-run" });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("title", expect.stringContaining("password parameter"));
+    expect(screen.getByRole("button", { name: "Dismiss" })).toBeEnabled();
+  });
+
   it("hides Re-run without write", async () => {
     setOverview(overview({ failingJobs: [failingJob({}, { canWrite: false })] }));
     renderPanel();

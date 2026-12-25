@@ -118,6 +118,7 @@ type runDetailJSON struct {
 	TriggerError      string             `json:"triggerError,omitempty"`
 	TriggerReasonCode string             `json:"triggerReasonCode,omitempty"`
 	RetryRunID        string             `json:"retryRunId,omitempty"`
+	RerunRefusal      string             `json:"rerunRefusal,omitempty"`
 	Stages            []runStageJSON     `json:"stages,omitempty"`
 	Source            *runSourceJSON     `json:"source,omitempty"`
 	Summary           string             `json:"summary,omitempty"`
@@ -534,6 +535,7 @@ func buildRunDetail(run recordstore.Run, stages []recordstore.Stage, retryRunID,
 	if run.CancelledBy != nil {
 		d.CancelledBy = *run.CancelledBy
 	}
+	d.RerunRefusal = recordstore.RerunRefusal(run.Params)
 	if len(run.Params) > 0 {
 		var params map[string]string
 		if json.Unmarshal(run.Params, &params) == nil {

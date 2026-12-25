@@ -284,6 +284,7 @@ late-starting build still resolves.
 
 To start a new run of a build you are viewing, use **Re-run**. It is disabled once a retry of
 that build exists, because Varroa allows one retry per build.
+[Password parameters](run-operations.md#re-run-a-build-with-a-password-parameter) also disable it.
 
 ## Concurrent runs of the same job
 

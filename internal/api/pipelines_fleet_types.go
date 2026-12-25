@@ -21,6 +21,7 @@ type FleetRunUpstream struct {
 // FleetRunRow is one row of the fleet run feed. It extends the run summary
 // with the cluster, the rail name, and the trigger. CanWrite is
 // true when the caller passes the tenant write check for the run's job.
+// RerunRefusal is the reason that the rerun route refuses the run.
 type FleetRunRow struct {
 	runSummaryJSON
 	Cluster           string            `json:"cluster"`
@@ -30,6 +31,7 @@ type FleetRunRow struct {
 	PendingInput      bool              `json:"pendingInput"`
 	QueueWaitMs       *int64            `json:"queueWaitMs,omitempty"`
 	InterruptedReason string            `json:"interruptedReason,omitempty"`
+	RerunRefusal      string            `json:"rerunRefusal,omitempty"`
 	Upstream          *FleetRunUpstream `json:"upstream,omitempty"`
 	CanWrite          bool              `json:"canWrite"`
 	CreatedAt         time.Time         `json:"createdAt"`

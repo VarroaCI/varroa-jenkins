@@ -1,0 +1,15 @@
+const RERUN_REFUSAL_SENTENCES: Record<string, string> = {
+  "masked-parameter":
+    "Varroa does not store the value of a password parameter, so it cannot repeat this build. " +
+    "Start the job with varroactl run and the --param flag.",
+};
+
+/**
+ * rerunRefusalText is the sentence of a run's rerunRefusal reason. It returns
+ * undefined for a run that Varroa can repeat. The fallback covers a reason
+ * that a newer BFF adds.
+ */
+export function rerunRefusalText(reason?: string): string | undefined {
+  if (!reason) return undefined;
+  return RERUN_REFUSAL_SENTENCES[reason] ?? `Varroa cannot repeat this build: ${reason}.`;
+}

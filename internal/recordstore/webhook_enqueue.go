@@ -54,6 +54,9 @@ type WebhookPayload struct {
 	Synthetic bool `json:"synthetic,omitempty"`
 	// InterruptedReason names the mark of a synthetic delivery.
 	InterruptedReason string `json:"interrupted_reason,omitempty"`
+	// RerunRefusal is the reason that no re-run and no automatic retry can
+	// repeat the run. It is set only on a synthetic delivery.
+	RerunRefusal string `json:"rerun_refusal,omitempty"`
 	// Supersedes names the delivery_id of the synthetic delivery that a
 	// real completion replaces. It is empty when no synthetic delivery
 	// preceded the completion.
@@ -281,6 +284,7 @@ func enqueueInterruptedWebhookDelivery(ctx context.Context, tx pgx.Tx, run runIn
 		CompletedAt:       now.UTC(),
 		Synthetic:         true,
 		InterruptedReason: reason,
+		RerunRefusal:      RerunRefusal(run.params),
 	}
 	if endedAt != nil {
 		body.CompletedAt = endedAt.UTC()
