@@ -333,6 +333,23 @@ public class VarroaRunRecorderTest {
         assertTrue(completed.getDurationMillis() >= 0);
     }
 
+    @Test
+    public void onlyTheStartedEventCarriesALongParameterValueWhole() throws Exception {
+        FreeStyleProject project = j.createFreeStyleProject();
+        project.addProperty(new ParametersDefinitionProperty(new StringParameterDefinition("CONFIG", "")));
+        String config = "{\"key\": \"" + "x".repeat(2000) + "\"}";
+
+        j.assertBuildStatusSuccess(project.scheduleBuild2(0, grantedAction(""),
+                new ParametersAction(new StringParameterValue("CONFIG", config))));
+
+        BuildEventSink.DrainResult result = BuildEventSink.get().drain(100);
+        BuildEvent started = byPhase(result.events, BuildEvent.PHASE_STARTED).get(0);
+        BuildEvent completed = byPhase(result.events, BuildEvent.PHASE_COMPLETED).get(0);
+
+        assertEquals(config, started.toJson().getJSONObject("parameters").getString("CONFIG"));
+        assertEquals(config.substring(0, VarroaRunRecorder.CUT_PARAM_LENGTH), completed.getParameters().get("CONFIG"));
+    }
+
     // --- The replay source on STARTED ---
 
     @Test

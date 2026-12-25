@@ -11,6 +11,10 @@ describe("rerunRefusalText", () => {
     expect(rerunRefusalText("masked-parameter")).toMatch(/varroactl run and the --param flag/);
   });
 
+  it("asks for the full value of a cut parameter", () => {
+    expect(rerunRefusalText("cut-parameter")).toMatch(/only the start of a long parameter value.*give the full value/);
+  });
+
   it("names a reason that it does not know", () => {
     expect(rerunRefusalText("new-reason")).toBe("Varroa cannot repeat this build: new-reason.");
   });

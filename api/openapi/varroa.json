@@ -2905,7 +2905,8 @@
           "rerunRefusal": {
             "description": "Why the rerun route refuses the run, as in RunDetail. Absent when the route accepts the run.",
             "enum": [
-              "masked-parameter"
+              "masked-parameter",
+              "cut-parameter"
             ],
             "type": "string"
           },
@@ -5607,6 +5608,7 @@
             "additionalProperties": {
               "type": "string"
             },
+            "description": "The parameter values of the run, for display. A value of 512 characters or more reads as its first 512 characters and an ellipsis. A rerun starts from the value in the record, not from this text.\n",
             "type": "object"
           },
           "quality": {
@@ -5625,9 +5627,10 @@
             "type": "string"
           },
           "rerunRefusal": {
-            "description": "Why the rerun route refuses the run. masked-parameter names a run with a password parameter, whose value the store does not hold. An automatic retry skips the same run. When a retry of the run already exists, the rerun route answers 202 with that retry's run id, even when this field is set.\n",
+            "description": "Why the rerun route refuses the run. masked-parameter names a run with a password parameter, whose value the store does not hold. cut-parameter names a run with a long parameter value, of which the store holds only the first 512 characters. An automatic retry skips the same run. When a retry of the run already exists, the rerun route answers 202 with that retry's run id, even when this field is set.\n",
             "enum": [
-              "masked-parameter"
+              "masked-parameter",
+              "cut-parameter"
             ],
             "type": "string"
           },
@@ -6050,7 +6053,7 @@
             "type": "object"
           },
           "reason": {
-            "description": "The name of the first eligibility rule the run fails. The rules run in this order: not-terminal, template-defined, masked-parameter, no-replica, unreadable, not-sandbox, and script-too-large. A replayable run answers the empty string.\n",
+            "description": "The name of the first eligibility rule the run fails. The rules run in this order: not-terminal, template-defined, masked-parameter, cut-parameter, no-replica, unreadable, not-sandbox, and script-too-large. A replayable run answers the empty string.\n",
             "type": "string"
           },
           "replayable": {
@@ -27120,7 +27123,7 @@
     },
     "/api/v1/runs/{run}/rerun": {
       "post": {
-        "description": "Reads the ledger by the retry intent key first: when a retry already exists, its run id is returned and no command is published. The new build takes the stored parameters of the source run. The store holds no real value of a password parameter, so a run with one is refused.\n",
+        "description": "Reads the ledger by the retry intent key first: when a retry already exists, its run id is returned and no command is published. The new build takes the stored parameters of the source run. The store holds no real value of a password parameter, and only the start of a parameter value above its size bound. A run with either one is refused.\n",
         "operationId": "rerunRun",
         "parameters": [
           {

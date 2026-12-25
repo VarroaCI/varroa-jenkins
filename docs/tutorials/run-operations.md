@@ -219,6 +219,19 @@ varroactl run <tenant>/<job> --param <NAME>="$VALUE"
 
 The value stays out of the shell history. Other users of this computer can still see it in the process list while the command runs.
 
+## Re-run a build with a long parameter value
+
+Varroa stores each parameter value of 512 characters or fewer whole. It stores a longer value whole
+while the UTF-8 bytes of all parameter values fit in 32 KiB. When they do not fit, it stores only the
+first 512 characters of that longer value. **Re-run**, **Replay**, and the automatic retry then
+refuse the build, because the new build would get a cut value. Start the job again and give the full
+value.
+
+A text value of exactly 512 characters has the same effect. The record cannot show that such a value
+is whole.
+
+The build page shows at most the first 512 characters of a value, and an ellipsis for the rest.
+
 ## Replay a build with an edited script
 
 The **Replay** control on the build page starts a new build of the job with a script you edit. The
@@ -228,7 +241,7 @@ Select **Replay**. The editor opens with the build's own script. Edit the script
 The editor also shows the library scripts that the build loaded. These scripts are read only. The
 new build loads them again from their library, so a library change reaches the replay.
 
-A build shows the control only when it meets all five conditions:
+A build shows the control only when it meets all six conditions:
 
 | Condition | Meaning |
 |---|---|
@@ -237,6 +250,7 @@ A build shows the control only when it meets all five conditions:
 | It used the Groovy sandbox | The build ran its script in the sandbox |
 | It declared no template | No pipeline template or marker file defined the job |
 | It used no masked parameter | The build took no password or other masked parameter value |
+| Its record holds each parameter value | Varroa cut no [long parameter value](#re-run-a-build-with-a-long-parameter-value) |
 
 The new build takes its own build number from the ledger. The run record names the source run in
 `replayOf`. A refused replay shows **Build not started** on the new build's page.

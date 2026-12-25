@@ -6443,6 +6443,11 @@ RunDetail:
       $ref: '#/ChangeRequest'
     params:
       type: object
+      description: >
+        The parameter values of the run, for display. A value of 512
+        characters or more reads as its first 512 characters and an
+        ellipsis. A rerun starts from the value in the record, not from
+        this text.
       additionalProperties:
         type: string
     testsTotal:
@@ -6490,13 +6495,15 @@ RunDetail:
       description: An existing retry's run id, when one already exists.
     rerunRefusal:
       type: string
-      enum: [masked-parameter]
+      enum: [masked-parameter, cut-parameter]
       description: >
         Why the rerun route refuses the run. masked-parameter names a run
-        with a password parameter, whose value the store does not hold. An
-        automatic retry skips the same run. When a retry of the run already
-        exists, the rerun route answers 202 with that retry's run id, even
-        when this field is set.
+        with a password parameter, whose value the store does not hold.
+        cut-parameter names a run with a long parameter value, of which the
+        store holds only the first 512 characters. An automatic retry skips
+        the same run. When a retry of the run already exists, the rerun
+        route answers 202 with that retry's run id, even when this field is
+        set.
     source:
       type: object
       description: >
@@ -7090,8 +7097,9 @@ RunScript:
       description: >
         The name of the first eligibility rule the run fails. The rules
         run in this order: not-terminal, template-defined,
-        masked-parameter, no-replica, unreadable, not-sandbox, and
-        script-too-large. A replayable run answers the empty string.
+        masked-parameter, cut-parameter, no-replica, unreadable,
+        not-sandbox, and script-too-large. A replayable run answers the
+        empty string.
   additionalProperties: false
 
 TestCaseOutcome:
@@ -9381,7 +9389,7 @@ FleetRunRow:
       description: The reason of an INTERRUPTED run, such as cell-lost.
     rerunRefusal:
       type: string
-      enum: [masked-parameter]
+      enum: [masked-parameter, cut-parameter]
       description: Why the rerun route refuses the run, as in RunDetail. Absent when the route accepts the run.
     upstream:
       $ref: '#/FleetRunUpstream'

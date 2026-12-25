@@ -270,7 +270,8 @@
       already exists, its run id is returned and no command is
       published. The new build takes the stored parameters of the
       source run. The store holds no real value of a password
-      parameter, so a run with one is refused.
+      parameter, and only the start of a parameter value above its size
+      bound. A run with either one is refused.
     parameters:
       - $ref: '../components/parameters.yaml#/run'
     responses:

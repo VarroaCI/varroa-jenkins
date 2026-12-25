@@ -465,6 +465,18 @@ func buildRunInputs(stored []recordstore.StoredRunInput) []runInputJSON {
 	return out
 }
 
+// shortRunParams cuts each long parameter value for a reader, and ends it
+// with an ellipsis. The record keeps a longer value for the next build alone.
+// A value can hold private data, so no read answers the longer text.
+func shortRunParams(params map[string]string) map[string]string {
+	for name, v := range params {
+		if short, cut := recordstore.ShortParamValue(v); cut {
+			params[name] = short + "…"
+		}
+	}
+	return params
+}
+
 func buildRunDetail(run recordstore.Run, stages []recordstore.Stage, retryRunID, tenantFolder string) runDetailJSON {
 	d := runDetailJSON{RunID: run.RunID, JobPath: run.JobPath, TenantFolder: tenantFolder, Tenant: run.Tenant, Status: run.Status, RetryRunID: retryRunID}
 	if run.BuildNumber != nil {
@@ -539,7 +551,7 @@ func buildRunDetail(run recordstore.Run, stages []recordstore.Stage, retryRunID,
 	if len(run.Params) > 0 {
 		var params map[string]string
 		if json.Unmarshal(run.Params, &params) == nil {
-			d.Params = params
+			d.Params = shortRunParams(params)
 		}
 	}
 	if run.TestsTotal != nil {

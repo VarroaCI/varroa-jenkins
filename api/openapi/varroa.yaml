@@ -2158,6 +2158,7 @@ components:
             when the route accepts the run.
           enum:
           - masked-parameter
+          - cut-parameter
           type: string
         result:
           type: string
@@ -4211,6 +4212,8 @@ components:
         params:
           additionalProperties:
             type: string
+          description: |
+            The parameter values of the run, for display. A value of 512 characters or more reads as its first 512 characters and an ellipsis. A rerun starts from the value in the record, not from this text.
           type: object
         quality:
           $ref: '#/components/schemas/components_schemas_RunQuality'
@@ -4227,9 +4230,10 @@ components:
           type: string
         rerunRefusal:
           description: |
-            Why the rerun route refuses the run. masked-parameter names a run with a password parameter, whose value the store does not hold. An automatic retry skips the same run. When a retry of the run already exists, the rerun route answers 202 with that retry's run id, even when this field is set.
+            Why the rerun route refuses the run. masked-parameter names a run with a password parameter, whose value the store does not hold. cut-parameter names a run with a long parameter value, of which the store holds only the first 512 characters. An automatic retry skips the same run. When a retry of the run already exists, the rerun route answers 202 with that retry's run id, even when this field is set.
           enum:
           - masked-parameter
+          - cut-parameter
           type: string
         restart:
           $ref: '#/components/schemas/components_schemas_RunRestart'
@@ -4584,7 +4588,7 @@ components:
           type: object
         reason:
           description: |
-            The name of the first eligibility rule the run fails. The rules run in this order: not-terminal, template-defined, masked-parameter, no-replica, unreadable, not-sandbox, and script-too-large. A replayable run answers the empty string.
+            The name of the first eligibility rule the run fails. The rules run in this order: not-terminal, template-defined, masked-parameter, cut-parameter, no-replica, unreadable, not-sandbox, and script-too-large. A replayable run answers the empty string.
           type: string
         replayable:
           description: True only when the run passes every eligibility rule.
@@ -19288,7 +19292,7 @@ paths:
   /api/v1/runs/{run}/rerun:
     post:
       description: |
-        Reads the ledger by the retry intent key first: when a retry already exists, its run id is returned and no command is published. The new build takes the stored parameters of the source run. The store holds no real value of a password parameter, so a run with one is refused.
+        Reads the ledger by the retry intent key first: when a retry already exists, its run id is returned and no command is published. The new build takes the stored parameters of the source run. The store holds no real value of a password parameter, and only the start of a parameter value above its size bound. A run with either one is refused.
       operationId: rerunRun
       parameters:
       - $ref: '#/components/parameters/components_parameters_run'

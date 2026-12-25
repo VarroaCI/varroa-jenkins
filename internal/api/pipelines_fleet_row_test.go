@@ -2,6 +2,8 @@ package api
 
 import (
 	"encoding/json"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -147,13 +149,15 @@ func TestBuildFleetRunRowDerivedFields(t *testing.T) {
 }
 
 // TestRerunRefusalOnTheRowAndTheDetail asserts that the fleet row and the
-// run detail name the reason of a masked parameter, and that both leave the
-// field out for a run with plain values.
+// run detail name the reason of a masked parameter and of a cut one, and that
+// both leave the field out for a run whose values are whole.
 func TestRerunRefusalOnTheRowAndTheDetail(t *testing.T) {
 	for _, tc := range []struct {
 		name, params, want string
 	}{
 		{"masked", `{"BRANCH":"main","TOKEN":"<masked>"}`, "masked-parameter"},
+		{"cut", `{"CONFIG":"` + strings.Repeat("x", 512) + `"}`, "cut-parameter"},
+		{"long and whole", `{"CONFIG":"` + strings.Repeat("x", 513) + `"}`, ""},
 		{"plain", `{"BRANCH":"main"}`, ""},
 		{"none", ``, ""},
 	} {
@@ -178,6 +182,22 @@ func TestRerunRefusalOnTheRowAndTheDetail(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestRunDetailAnswersShortParams asserts that the run detail answers at most
+// 512 characters of a long parameter value, so a whole value in the record
+// shows no reader more text.
+func TestRunDetailAnswersShortParams(t *testing.T) {
+	long := strings.Repeat("x", 600) + "private"
+	raw, err := json.Marshal(map[string]string{"BRANCH": "main", "CONFIG": long, "TOKEN": "<masked>"})
+	if err != nil {
+		t.Fatalf("encode params: %v", err)
+	}
+	detail := buildRunDetail(recordstore.Run{RunID: "r1", Status: "COMPLETED", Params: raw}, nil, "", "pay")
+	want := map[string]string{"BRANCH": "main", "CONFIG": strings.Repeat("x", 512) + "…", "TOKEN": "<masked>"}
+	if !reflect.DeepEqual(detail.Params, want) {
+		t.Errorf("params = %v, want %v", detail.Params, want)
 	}
 }
 

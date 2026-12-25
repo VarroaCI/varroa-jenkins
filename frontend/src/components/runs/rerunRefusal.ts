@@ -2,6 +2,9 @@ const RERUN_REFUSAL_SENTENCES: Record<string, string> = {
   "masked-parameter":
     "Varroa does not store the value of a password parameter, so it cannot repeat this build. " +
     "Start the job with varroactl run and the --param flag.",
+  "cut-parameter":
+    "Varroa stored only the start of a long parameter value, so it cannot repeat this build. " +
+    "Start the job again and give the full value.",
 };
 
 /**
