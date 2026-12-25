@@ -2316,6 +2316,7 @@ func (r *Reconciler) ApproveRestart(ctx context.Context, cluster, namespace, nam
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("controller %s moved to another operator replica; retry the approve: %w", key, err)
 	}
+	pushedAt := metav1Now()
 	sendErr := r.miteTransport.Send(ctx, namespace, name, &mitev1.OperatorMessage{
 		Message: &mitev1.OperatorMessage_DesiredState{
 			DesiredState: desired,
@@ -2359,6 +2360,9 @@ func (r *Reconciler) ApproveRestart(ctx context.Context, cluster, namespace, nam
 		}
 		fresh.Status.DesiredStateHash = desiredHash
 		fresh.Status.DesiredContentHash = computeDesiredContentHash(desired)
+		// The push is in flight until a later apply result, so the tick
+		// does not raise the failure that this approval answers again.
+		fresh.Status.LastDesiredPushAt = &pushedAt
 		recordCellDrainingTenants(&fresh.Status, isCellController(cr), draining)
 		if action == "restart" {
 			setRestartDrain(&fresh.Status, restartCmdID, restartAt, drainSec)
@@ -4528,6 +4532,8 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 	// early-return case.
 	coreSet := r.coreSetForCr(ctx, cr, logger)
 	desiredLines := managedPluginLines(cr, resolvedBundle, coreSet)
+	// An unusable baseline proves no match, so it leaves this false.
+	pluginsInstalled := false
 	{
 		// Detection-only plugin lock conflict check (C4): surface the condition,
 		// metric, and edge event but do NOT disrupt a running Connected controller.
@@ -4567,6 +4573,7 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 			switch {
 			case desiredChecksum == bakedChecksum:
 				// Converged — the only true "installed" state.
+				pluginsInstalled = true
 				cr.Status.Conditions = setCondition(cr.Status.Conditions, v1alpha1.ControllerCondition{
 					Type:   v1alpha1.ConditionPluginInstallRequired,
 					Status: metav1.ConditionFalse,
@@ -4721,22 +4728,44 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 	rbacH := sha256Hex([]byte(desired.RbacYaml))
 	itemsH := sha256Hex([]byte(desired.ItemsYaml))
 
-	// End a pending restart that asks for nothing. This runs before every
-	// gate below, because each of them can return. A mode other than
-	// manual pushes without approval. In manual mode, a change that was
-	// taken back leaves the delivered content as the desired content. An
-	// approval for that content is due only when its push failed.
+	// Decide the pending restart of the delivered content. This runs
+	// before every gate below, because each of them can return. A mode
+	// other than manual pushes without approval. In manual mode, a change
+	// that was taken back leaves the delivered content as the desired
+	// content. An approval for that content is due only when its push
+	// failed. The decision reads the stored apply result, because a tick
+	// drains each command result only once.
 	policy := r.effectivePolicy(cr)
 	contentHash := computeDesiredContentHash(desired)
 	switch {
-	case cr.Status.PendingRestart == nil:
 	case policy.Mode != v1alpha1.ReconciliationModeManual,
 		manualOperatorOwnedChange(&cr.Status, contentHash) != placementApproval:
-		cr.Status.PendingRestart = nil
-		logger.Info("cleared a pending restart that needs no approval")
-	case cr.Status.DesiredContentHash == contentHash:
+		if cr.Status.PendingRestart != nil {
+			cr.Status.PendingRestart = nil
+			logger.Info("cleared a pending restart that needs no approval")
+		}
+	case cr.Status.DesiredContentHash == contentHash &&
+		(cr.Status.PendingRestart != nil || !deliveredPushInFlight(&cr.Status)):
 		raisePendingRestart(&cr.Status, now, desiredHash, contentHash,
-			computeChangedSections(snapshot, desired))
+			failedSections(cr.Status.LastApplyResult))
+	}
+
+	// Every Connected pass owes the next two steps, so they run before
+	// every gate below. A recorded plugin roll failure costs one pod read
+	// for each pass until the pod is ready. A pass with no recorded failure
+	// reads no pod, because a connected mite proves a complete plugins-init.
+	if c := findCondition(cr.Status.Conditions, v1alpha1.ConditionPluginRollFailed); c != nil && c.Status == metav1.ConditionTrue {
+		r.checkPluginRollFailed(ctx, cr, resolvedBundle, logger)
+	}
+	// Reconcile removed the reprovision request before this pass, so a sleep
+	// on this pass loses the request.
+	held := cr.Annotations[annotationForceReprovision] != "" ||
+		changeHoldsSleep(&cr.Status, policy.Mode, contentHash, pluginsInstalled)
+	if err := r.hibernateWhenIdle(ctx, cr, held, now.Time); err != nil {
+		return err
+	}
+	if cr.Status.Hibernated {
+		return nil
 	}
 
 	// Convergence short-circuit: skip the push if the desired state is
@@ -4818,18 +4847,9 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 
 	// Check reconciliation mode.
 	if policy.Mode == v1alpha1.ReconciliationModeManual && !redeliver {
-		// If the desired state hash hasn't changed since the last push
-		// (ApproveRestart sets DesiredStateHash), the mite is still applying
-		// the new configuration. Don't re-set PendingRestart yet — wait for
-		// the snapshot to catch up. Only re-flag if the mite reported a
-		// failure for this hash.
+		// An unchanged hash means that the mite holds this desired state.
+		// The pending restart of a failed apply is decided above.
 		if cr.Status.DesiredStateHash == desiredHash {
-			if hasResultFailureForHash(results, desired, desiredHash) {
-				raisePendingRestart(&cr.Status, now, desiredHash, contentHash,
-					computeChangedSections(snapshot, desired))
-				logger.Info("manual mode, mite reported failure for pending hash, re-flagging")
-				return nil
-			}
 			// The rehydration bundle stays outside the full hash, so a
 			// pending bundle arrives with an unchanged hash. It is
 			// operator-owned build-record data and needs no approval. It
@@ -4978,30 +4998,47 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 		}
 	}
 
-	r.checkPluginRollFailed(ctx, cr, resolvedBundle, logger)
-
-	// --- Hibernation policy (4.3) ---
-	if cr.Spec.Hibernation != nil && cr.Spec.Hibernation.Enabled && cr.Status.Phase == v1alpha1.ControllerPhaseConnected {
-		switch {
-		case isCellController(cr):
-			// A cell accepts spec.hibernation.enabled and ignores it
-			// (design D16, gate 6 of shouldHibernate). Record the warning
-			// for every placed tenant instead of evaluating the gates.
-			r.recordCellHibernationIgnored(cr)
-		default:
-			if err := r.evaluateHibernationPolicy(ctx, cr, now.Time); err != nil {
-				return err
-			}
-		}
-	}
-
 	return nil
 }
 
+// hibernateWhenIdle parks an idle controller whose hibernation is on. held
+// keeps the controller awake and still records its last activity. A cell
+// keeps nothing on disk, so it never parks: it accepts
+// spec.hibernation.enabled and records a warning for every placed tenant.
+func (r *Reconciler) hibernateWhenIdle(ctx context.Context, cr *v1alpha1.Controller, held bool, now time.Time) error {
+	if cr.Spec.Hibernation == nil || !cr.Spec.Hibernation.Enabled {
+		return nil
+	}
+	if isCellController(cr) {
+		r.recordCellHibernationIgnored(cr)
+		return nil
+	}
+	return r.evaluateHibernationPolicy(ctx, cr, held, now)
+}
+
+// wakeKeepsJenkinsImage reports whether a wake starts the Jenkins image that
+// the StatefulSet of cr was built with. Provisioning does not ask
+// versionRollGate, so a wake installs an upgrade that the gate holds back. A
+// failed read proves nothing and answers false. resolveProfileForCr hides a
+// failed list, so this check lists the profiles itself.
+func (r *Reconciler) wakeKeepsJenkinsImage(ctx context.Context, cr *v1alpha1.Controller) bool {
+	computed, live, err := r.client.GetStatefulSetImages(ctx, controllerPrefix(cr), cr.Namespace)
+	var profiles []*v1alpha1.JenkinsVersionProfile
+	if err == nil {
+		profiles, err = crdstore.List[v1alpha1.JenkinsVersionProfile](ctx, r.store, "", "")
+	}
+	if err != nil {
+		r.Logger.Warn("automatic hibernation held: jenkins image not comparable",
+			"controller", cr.Namespace+"/"+cr.Name, "error", err)
+		return false
+	}
+	profile, _ := ResolveProfile(cr.Spec.Version, profiles)
+	return live == nil || appliedJenkinsImage(computed, live) == r.desiredJenkinsImage(cr, profile)
+}
+
 // evaluateHibernationPolicy runs the ordinary (non-cell) auto-hibernate
-// gates and, when they pass, parks the controller. Split out of
-// handleConnected so the cell branch above never reaches this path.
-func (r *Reconciler) evaluateHibernationPolicy(ctx context.Context, cr *v1alpha1.Controller, now time.Time) error {
+// gates and, when they pass and no change is held, parks the controller.
+func (r *Reconciler) evaluateHibernationPolicy(ctx context.Context, cr *v1alpha1.Controller, held bool, now time.Time) error {
 	{
 		gauges, receivedAt, ok := r.miteTransport.IdleGauges(cr.Namespace, cr.Name)
 		if ok {
@@ -5016,7 +5053,7 @@ func (r *Reconciler) evaluateHibernationPolicy(ctx context.Context, cr *v1alpha1
 				cr.Status.LastActivityAt = &metav1.Time{Time: lastActivity}
 			}
 
-			if shouldHib {
+			if shouldHib && !held && r.wakeKeepsJenkinsImage(ctx, cr) {
 				// Persist status.hibernated conditionally on the tick's read,
 				// then wake the follow-up reconcile so it observes the flag
 				// and scales the StatefulSet down. Persist FIRST:
@@ -6235,6 +6272,15 @@ func deriveIngressInputs(cr *v1alpha1.Controller, class *v1alpha1.ControllerClas
 	return in
 }
 
+// appliedJenkinsImage returns the Jenkins image that the operator last wrote
+// to a StatefulSet. A StatefulSet with no stamp answers its live image.
+func appliedJenkinsImage(computed, live map[string]string) string {
+	if image, ok := computed["jenkins"]; ok {
+		return image
+	}
+	return live["jenkins"]
+}
+
 // reconcileVersionRoll compares the effective desired jenkins image against
 // the applied (stamped) image and, on a gate-allowed delta, transitions a
 // Running/Connected controller to Provisioning so the existing provisioning
@@ -6254,10 +6300,7 @@ func (r *Reconciler) reconcileVersionRoll(ctx context.Context, cr *v1alpha1.Cont
 	if live == nil {
 		return false // no StatefulSet yet: nothing to roll
 	}
-	applied, ok := computed["jenkins"]
-	if !ok {
-		applied = live["jenkins"] // pre-stamp fallback
-	}
+	applied := appliedJenkinsImage(computed, live)
 	if applied == "" {
 		return false // defensive: unrecognizable StatefulSet
 	}
@@ -7259,6 +7302,11 @@ func (r *Reconciler) reconcileContainerSpecRoll(ctx context.Context, cr *v1alpha
 // (design section 1).
 func (r *Reconciler) effectiveDesiredJenkinsImage(cr *v1alpha1.Controller) string {
 	profile, _ := r.resolveProfileForCr(cr)
+	return r.desiredJenkinsImage(cr, profile)
+}
+
+// desiredJenkinsImage is effectiveDesiredJenkinsImage for a resolved profile.
+func (r *Reconciler) desiredJenkinsImage(cr *v1alpha1.Controller, profile *v1alpha1.JenkinsVersionProfile) string {
 	desired := jenkinsImageForVersion(cr.Spec.Version, profile)
 	if cr.Spec.ResourceOverlay != nil && cr.Spec.ResourceOverlay.StatefulSet != "" {
 		if img, ok, err := overlay.ImageOverride([]byte(cr.Spec.ResourceOverlay.StatefulSet), "jenkins"); err != nil {
@@ -7376,6 +7424,41 @@ func manualOperatorOwnedChange(status *v1alpha1.ControllerStatus, contentHash st
 	return placementApproval
 }
 
+// deliveredPushInFlight reports whether the mite has no apply result yet for
+// the newest push of the delivered state. A push that repeats a failed state
+// keeps its hash, so the times decide for it.
+func deliveredPushInFlight(status *v1alpha1.ControllerStatus) bool {
+	applied := status.LastApplyResult
+	return applied == nil || applied.Hash != status.DesiredStateHash ||
+		applied.Timestamp.Before(status.LastDesiredPushAt)
+}
+
+// failedSections names the sections of ar that did not apply.
+func failedSections(ar *v1alpha1.ApplyResult) []string {
+	var failed []string
+	if ar != nil {
+		for _, s := range ar.Sections {
+			if !s.OK {
+				failed = append(failed, s.Name)
+			}
+		}
+	}
+	return failed
+}
+
+// changeHoldsSleep reports whether a change keeps an idle controller awake.
+// A wake provisions the pod from the resolved bundle and the full plugin
+// set, so a sleep with a held change applies that change without its
+// approval or its rollout gate. A push in flight applies before the sleep.
+// pluginsInstalled is false for a pending plugin roll and for a plugin set
+// that this pass could not compare.
+func changeHoldsSleep(status *v1alpha1.ControllerStatus, mode v1alpha1.ReconciliationMode, contentHash string, pluginsInstalled bool) bool {
+	if status.PendingRestart != nil || (mode != v1alpha1.ReconciliationModeAutomatic && !pluginsInstalled) {
+		return true
+	}
+	return status.DesiredContentHash != contentHash || deliveredPushInFlight(status)
+}
+
 // tenantHomesHash answers a stable hash of a desired state's tenant home
 // entries. The entries are sorted by tenant, then slot, then role.
 // encoding/json sorts each JobHomes map and quotes every string, so a
@@ -7400,31 +7483,6 @@ func tenantHomesHash(homes []*mitev1.TenantHomes) string {
 		return ""
 	}
 	return sha256Hex(b)
-}
-
-// hasResultFailureForHash checks drained CommandResults for any failure
-// with a matching AppliedHash. Only checks sections that were actually
-// present in the desired command — skipped (empty) sections have their
-// *Success fields left as false by the mite but are not failures.
-func hasResultFailureForHash(results []*mitev1.CommandResult, desired *mitev1.DesiredStateCommand, hash string) bool {
-	for _, res := range results {
-		switch r := res.Result.(type) {
-		case *mitev1.CommandResult_DesiredState:
-			if r.DesiredState != nil && r.DesiredState.AppliedHash == hash {
-				ds := r.DesiredState
-				if desired.JcascYaml != "" && !ds.ConfigSuccess {
-					return true
-				}
-				if desired.RbacYaml != "" && !ds.RbacSuccess {
-					return true
-				}
-				if desired.ItemsYaml != "" && !ds.ItemsSuccess {
-					return true
-				}
-			}
-		}
-	}
-	return false
 }
 
 func sha256Hex(data []byte) string {

@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
@@ -293,6 +295,35 @@ func (t *idleTransport) IdleGauges(_, _ string) (*mitev1.IdleGauges, time.Time, 
 	return g, time.Now(), true
 }
 
+// markDelivered records the present desired state of cr as delivered and
+// applied, and its plugin set as installed, so no change holds the
+// controller awake.
+func markDelivered(t *testing.T, rec *Reconciler, cr *v1alpha1.Controller) {
+	t.Helper()
+	delivered := pendingRestartFor(t, rec, cr)
+	cr.Status.DesiredStateHash = delivered.DesiredStateHash
+	cr.Status.DesiredContentHash = delivered.ContentHash
+	cr.Status.LastApplyResult = &v1alpha1.ApplyResult{
+		Hash: delivered.DesiredStateHash, Succeeded: true, Timestamp: metav1.Now(),
+	}
+	bakePlugins(t, rec, cr)
+}
+
+// bakePlugins stores the desired plugin set of cr as the set of its pod.
+func bakePlugins(t *testing.T, rec *Reconciler, cr *v1alpha1.Controller) {
+	t.Helper()
+	ctx := context.Background()
+	resolved, _, _, _, err := rec.resolveBundleForController(ctx, cr)
+	if err != nil {
+		t.Fatalf("resolve the bundle: %v", err)
+	}
+	lines := managedPluginLines(cr, resolved, rec.coreSetForCr(ctx, cr, slog.Default()))
+	if err := rec.client.UpdateConfigMapData(ctx, controllerPrefix(cr)+"-plugins", cr.Namespace,
+		map[string]string{"plugins.txt": strings.Join(lines, "\n")}); err != nil {
+		t.Fatalf("store the plugin set: %v", err)
+	}
+}
+
 func TestAutoHibernateWritesStatusNotSpec(t *testing.T) {
 	client := newTestClient()
 	rec := newTestReconciler(client)
@@ -316,6 +347,7 @@ func TestAutoHibernateWritesStatusNotSpec(t *testing.T) {
 			}},
 		},
 	}
+	markDelivered(t, rec, cr)
 
 	if err := rec.reconcileController(context.Background(), cr); err != nil {
 		t.Fatalf("reconcile: %v", err)
@@ -343,36 +375,142 @@ func TestAutoHibernateWritesStatusNotSpec(t *testing.T) {
 // TestReconcile_AutoHibernateEndWriteLands pins that the tick's own
 // hibernation write moves its resourceVersion chain forward. The end status
 // write of the same tick then lands, so the HibernationCronTriggersSkipped
-// condition that the tick sets is saved.
+// condition that the tick sets is saved. The mode is not a gate.
 func TestReconcile_AutoHibernateEndWriteLands(t *testing.T) {
-	client := newTestClientWithBundle()
-	client.statusToStore = true
-	rec := newTestReconciler(client)
-	rec.miteTransport = &idleTransport{captureTransport: &captureTransport{}, timerTriggerJobs: 2}
-	crdstore.MustSeed(client.store, idleConnectedController())
+	for _, mode := range []v1alpha1.ReconciliationMode{
+		v1alpha1.ReconciliationModeAutomatic, v1alpha1.ReconciliationModeManual,
+	} {
+		t.Run(string(mode), func(t *testing.T) {
+			client := newTestClientWithBundle()
+			client.statusToStore = true
+			rec := newTestReconciler(client)
+			rec.miteTransport = &idleTransport{captureTransport: &captureTransport{}, timerTriggerJobs: 2}
+			cr := idleConnectedController()
+			cr.Spec.ReconciliationPolicy = &v1alpha1.ReconciliationPolicy{Mode: mode}
+			markDelivered(t, rec, cr)
+			crdstore.MustSeed(client.store, cr)
 
-	res, err := rec.Reconcile(context.Background(), mineRequest)
-	if err != nil {
-		t.Fatalf("reconcile: %v", err)
+			res, err := rec.Reconcile(context.Background(), mineRequest)
+			if err != nil {
+				t.Fatalf("reconcile: %v", err)
+			}
+			if res.RequeueAfter == tickConflictRequeue {
+				t.Fatal("the tick conflicted on its own hibernation write")
+			}
+			got := storedController(t, client)
+			if !got.Status.Hibernated || got.Status.HibernatedAt == nil {
+				t.Fatalf("hibernated = %v, hibernatedAt = %v; want true and set", got.Status.Hibernated, got.Status.HibernatedAt)
+			}
+			skipped := findCondition(got.Status.Conditions, v1alpha1.ConditionHibernationCronTriggersSkipped)
+			if skipped == nil || skipped.Status != metav1.ConditionTrue {
+				t.Fatalf("conditions = %+v, want HibernationCronTriggersSkipped True from the end write", got.Status.Conditions)
+			}
+		})
 	}
-	if res.RequeueAfter == tickConflictRequeue {
-		t.Fatal("the tick conflicted on its own hibernation write")
+}
+
+// noProfileListStore fails each list of the version profiles.
+type noProfileListStore struct{ crdstore.Backend }
+
+func (s noProfileListStore) ListObjects(ctx context.Context, gvr schema.GroupVersionResource, namespace, selector string) ([]unstructured.Unstructured, error) {
+	if gvr.Resource == "jenkinsversionprofiles" {
+		return nil, errors.New("etcdserver: request timed out")
 	}
-	got, err := crdstore.Get[v1alpha1.Controller](context.Background(), client.store, "mine", "ns")
-	if err != nil {
-		t.Fatalf("read: %v", err)
-	}
-	if !got.Status.Hibernated || got.Status.HibernatedAt == nil {
-		t.Fatalf("hibernated = %v, hibernatedAt = %v; want true and set", got.Status.Hibernated, got.Status.HibernatedAt)
-	}
-	skipped := false
-	for _, c := range got.Status.Conditions {
-		if c.Type == v1alpha1.ConditionHibernationCronTriggersSkipped && c.Status == metav1.ConditionTrue {
-			skipped = true
+	return s.Backend.ListObjects(ctx, gvr, namespace, selector)
+}
+
+// TestReconcile_HeldJenkinsUpgradeKeepsAnIdleControllerAwake pins that a
+// controller does not go to sleep while the wake would start another Jenkins
+// image than the one of its StatefulSet. The upgrade policy does not depend
+// on the reconciliation mode. A failed read of the image or of the version
+// profiles proves nothing, so it also keeps the controller awake.
+func TestReconcile_HeldJenkinsUpgradeKeepsAnIdleControllerAwake(t *testing.T) {
+	image := func(tag string) map[string]string { return map[string]string{"jenkins": "jenkins/jenkins:" + tag} }
+	for _, mode := range []v1alpha1.ReconciliationMode{
+		v1alpha1.ReconciliationModeAutomatic, v1alpha1.ReconciliationModeIdle, v1alpha1.ReconciliationModeManual,
+	} {
+		for _, fault := range []string{"no fault", "image read fails", "profile lookup fails"} {
+			t.Run(string(mode)+" "+fault, func(t *testing.T) {
+				client := newTestClientWithBundle()
+				client.statusToStore = true
+				client.stsComputedImages, client.stsLiveImages = image("2.588.1"), image("2.588.1")
+				client.profiles = map[string]*v1alpha1.JenkinsVersionProfile{"p1": {
+					ObjectMeta: metav1.ObjectMeta{Name: "p1"},
+					Spec:       v1alpha1.JenkinsVersionProfileSpec{Version: "2.588", ResolveVersion: "2.588.2"},
+				}}
+				client.provisioningDefaults = &v1alpha1.ProvisioningDefaults{
+					Spec: v1alpha1.ProvisioningDefaultsSpec{UpgradePolicy: "manual"},
+				}
+				rec := newTestReconciler(client)
+				rec.miteTransport = &idleTransport{captureTransport: &captureTransport{}}
+				cr := idleConnectedController()
+				cr.Spec.Version = "2.588.1"
+				cr.Spec.ReconciliationPolicy = &v1alpha1.ReconciliationPolicy{Mode: mode}
+				markDelivered(t, rec, cr)
+				crdstore.MustSeed(client.store, cr)
+				switch fault {
+				case "image read fails":
+					client.stsImagesErr = errors.New("the server is currently unable to handle the request")
+				case "profile lookup fails":
+					rec.store = noProfileListStore{client.store}
+				}
+
+				if _, err := rec.Reconcile(context.Background(), mineRequest); err != nil {
+					t.Fatalf("reconcile: %v", err)
+				}
+				got := storedController(t, client)
+				if got.Status.Hibernated || got.Status.Phase != v1alpha1.ControllerPhaseConnected {
+					t.Fatalf("hibernated = %v in phase %s, want an awake Connected controller", got.Status.Hibernated, got.Status.Phase)
+				}
+				if got.Status.LastActivityAt == nil {
+					t.Fatal("lastActivityAt is not set")
+				}
+
+				client.stsImagesErr = nil
+				rec.store = client.store
+				client.stsComputedImages, client.stsLiveImages = image("2.588.2"), image("2.588.2")
+				markDelivered(t, rec, got)
+				crdstore.MustSeed(client.store, got)
+				if _, err := rec.Reconcile(context.Background(), mineRequest); err != nil {
+					t.Fatalf("reconcile after the upgrade: %v", err)
+				}
+				if !storedController(t, client).Status.Hibernated {
+					t.Fatal("the idle controller stayed awake after the upgrade")
+				}
+			})
 		}
 	}
-	if !skipped {
-		t.Fatalf("conditions = %+v, want HibernationCronTriggersSkipped True from the end write", got.Status.Conditions)
+}
+
+// TestReconcile_ReprovisionRequestIsNotLostToTheSleep pins that a tick that
+// consumes a reprovision request does not hibernate the controller. The next
+// tick would scale the StatefulSet to 0, and the request would be gone.
+func TestReconcile_ReprovisionRequestIsNotLostToTheSleep(t *testing.T) {
+	for _, mode := range []v1alpha1.ReconciliationMode{
+		v1alpha1.ReconciliationModeAutomatic, v1alpha1.ReconciliationModeManual,
+	} {
+		t.Run(string(mode), func(t *testing.T) {
+			client := newTestClientWithBundle()
+			client.statusToStore = true
+			rec := newTestReconciler(client)
+			rec.miteTransport = &idleTransport{captureTransport: &captureTransport{}}
+			cr := idleConnectedController()
+			cr.Spec.ReconciliationPolicy = &v1alpha1.ReconciliationPolicy{Mode: mode}
+			cr.Annotations = map[string]string{annotationForceReprovision: "now"}
+			markDelivered(t, rec, cr)
+			crdstore.MustSeed(client.store, cr)
+
+			if _, err := rec.Reconcile(context.Background(), mineRequest); err != nil {
+				t.Fatalf("reconcile: %v", err)
+			}
+			got := storedController(t, client)
+			if _, armed := got.Annotations[annotationForceReprovision]; armed {
+				t.Fatal("the tick did not consume the request")
+			}
+			if got.Status.Hibernated || got.Status.Phase != v1alpha1.ControllerPhaseProvisioning {
+				t.Fatalf("hibernated = %v in phase %s, want an awake Provisioning controller", got.Status.Hibernated, got.Status.Phase)
+			}
+		})
 	}
 }
 

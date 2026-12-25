@@ -374,7 +374,9 @@ func TestReconcile_StalledReplicaDoesNotHibernateAfterNewOwnerWakes(t *testing.T
 	stalled := shardedReplica(client, ring, setA)
 	stalled.miteTransport = &idleTransport{captureTransport: &captureTransport{}}
 	newOwner := shardedReplica(client, ring, setB)
-	crdstore.MustSeed(client.store, idleConnectedController())
+	cr := idleConnectedController()
+	markDelivered(t, stalled, cr)
+	crdstore.MustSeed(client.store, cr)
 
 	var ownerRV string
 	stallAfterFirstRead(t, client, func() {
