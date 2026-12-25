@@ -8,13 +8,14 @@ spec:
     rolloutWave: 1
 ```
 
-Each controller waits until earlier-wave controllers using the same bundle have applied the target successfully. Only Connected earlier-wave controllers gate later waves; a controller in any other phase is skipped and does not block them.
+Each controller waits until earlier-wave controllers using the same bundle run the whole target version, its plugins included. A Connected earlier-wave controller gates later waves. So does one whose plugin roll runs or failed. Any other controller is skipped, for example a stopped or hibernated one.
 
-A Connected earlier-wave controller clears the gate only when all three conditions hold.
+An earlier-wave controller clears the gate only when all four conditions hold.
 
 | Condition | Cleared when |
 |---|---|
 | Bundle hash | Applied hash matches the target. |
+| Plugins | The ready pod runs the plugins of the target, and no pin conflicts. |
 | Apply result | Last apply succeeded, or only its `rbac` section failed. |
 | Mite heartbeat | Mite connected, heartbeat newer than the stale threshold. |
 
@@ -22,13 +23,15 @@ Jenkins RBAC comes from `JenkinsRole` and `JenkinsRoleBinding` objects, not from
 
 A controller whose apply succeeded but whose mite has gone quiet still blocks the wave, so check heartbeat freshness before assuming a stalled rollout is an apply failure.
 
+In `manual` and `idle` mode, the plugin roll of a canary waits for your approval, and the later waves wait too. `RolloutBlocked` on a later controller names the canary. On the canary, `PluginInstallRequired`, `PluginRollFailed`, or `PluginConflict` gives the reason. To release the later waves without a broken canary, stop it.
+
 ## What a held controller keeps
 
 A controller that waits for an earlier wave, or whose bundle is paused, applies nothing of the new bundle version. It keeps its JCasC, RBAC, items, and plugins. This is also true when the controller wakes, starts, or gets a new pod for another cause. When the wave starts or the pause ends, the whole version applies in the way of the [reconciliation mode](reconciliation.md).
 
 The controller shows one reason: `RolloutBlocked` for a wave or `RolloutPaused` for a pause. If the version also changes a plugin, `PluginInstallRequired` names the plugins. In `manual` and `idle` mode, you can approve the plugin roll before or during the hold. The roll starts after the hold.
 
-A controller that already runs the content of a version is not held for that version. If only its plugin roll waits, your approval rolls the pod during a pause too.
+A controller that already runs the whole version is not held for that version. If the content applied and only the plugin roll waits, a pause still holds the roll.
 
 A plugin change from another source, such as a version profile, also waits while a version is held.
 

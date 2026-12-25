@@ -282,7 +282,7 @@ func (p *overlayPreview) stsInputs(cr *v1alpha1.Controller, live *unstructured.U
 		return in
 	}
 	anns, _, _ := unstructured.NestedStringMap(live.Object, "spec", "template", "metadata", "annotations")
-	in.PluginsChecksum = anns["varroa.dev/plugins-checksum"]
+	in.PluginsChecksum = anns[annotationPluginsChecksum]
 	in.CascContentHash = anns[cascContentHashAnnotation]
 	in.ArtifactSecretHash = anns[artifactSecretHashAnnotation]
 	in.ArtifactSecretName = stsVolumeSecretName(live, artifactSecretVolumeName)

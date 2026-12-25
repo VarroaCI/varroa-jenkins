@@ -564,7 +564,8 @@ type ControllerStatus struct {
 
 	// AppliedBundleHash is the ComposedBundle.status.ResolvedHash of the last apply whose bundle
 	// sections (config, plugins, items) succeeded. A refused rbac section does not hold it back,
-	// because RBAC does not come from the bundle.
+	// because RBAC does not come from the bundle. It moves only when a ready pod with the plugins of
+	// the version applied it, so a waiting plugin roll keeps the previous value.
 	// It is the cross-sibling-comparable gate key (DesiredStateHash is per-controller and is NOT comparable).
 	// +optional
 	AppliedBundleHash string `json:"appliedBundleHash,omitempty"`
@@ -918,6 +919,9 @@ type ApplyResult struct {
 	Hash string `json:"hash,omitempty"`
 	// Timestamp is when the operator recorded this result (operator clock at drain).
 	Timestamp metav1.Time `json:"timestamp"`
+	// Instance is the UID of the pod whose mite sent this result.
+	// +optional
+	Instance string `json:"instance,omitempty"`
 	// Succeeded is the logical AND of all four section OK values.
 	Succeeded bool `json:"succeeded"`
 	// Sections is the per-section breakdown, always four entries in the
