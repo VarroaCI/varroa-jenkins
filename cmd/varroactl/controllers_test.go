@@ -13,6 +13,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/pkg/client"
 )
 
 // ---------------------------------------------------------------------------
@@ -1013,5 +1014,14 @@ func TestController_Edit_400WithChecksPrintsTable(t *testing.T) {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr lacks %q: %q", want, stderr)
 		}
+	}
+}
+
+func TestControllerListTable_WideNamesPendingApprovals(t *testing.T) {
+	kinds := []client.ControllerSummaryPendingApprovals{"configuration", "plugins"}
+	headers, rows := controllerListTable([]client.ControllerSummary{{PendingApprovals: &kinds}, {}}, true)
+	last := len(headers) - 1
+	if headers[last] != "APPROVALS" || rows[0][last] != "configuration,plugins" || rows[1][last] != "-" {
+		t.Errorf("last column = %q, %q, %q", headers[last], rows[0][last], rows[1][last])
 	}
 }

@@ -737,6 +737,24 @@ func (e ControllerSummaryKind) Valid() bool {
 	}
 }
 
+// Defines values for ControllerSummaryPendingApprovals.
+const (
+	Configuration ControllerSummaryPendingApprovals = "configuration"
+	Plugins       ControllerSummaryPendingApprovals = "plugins"
+)
+
+// Valid indicates whether the value is a known member of the ControllerSummaryPendingApprovals enum.
+func (e ControllerSummaryPendingApprovals) Valid() bool {
+	switch e {
+	case Configuration:
+		return true
+	case Plugins:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreateUserRequestPurpose.
 const (
 	CreateUserRequestPurposeBreakGlass CreateUserRequestPurpose = "break-glass"
@@ -1250,6 +1268,33 @@ func (e OAuthRequestClientKind) Valid() bool {
 	}
 }
 
+// Defines values for PendingRestartWait.
+const (
+	PendingRestartWaitApproval PendingRestartWait = "approval"
+	PendingRestartWaitBundle   PendingRestartWait = "bundle"
+	PendingRestartWaitConnect  PendingRestartWait = "connect"
+	PendingRestartWaitDeletion PendingRestartWait = "deletion"
+	PendingRestartWaitStart    PendingRestartWait = "start"
+)
+
+// Valid indicates whether the value is a known member of the PendingRestartWait enum.
+func (e PendingRestartWait) Valid() bool {
+	switch e {
+	case PendingRestartWaitApproval:
+		return true
+	case PendingRestartWaitBundle:
+		return true
+	case PendingRestartWaitConnect:
+		return true
+	case PendingRestartWaitDeletion:
+		return true
+	case PendingRestartWaitStart:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PipelineDefinitionJenkinsfileForge.
 const (
 	PipelineDefinitionJenkinsfileForgeGitea  PipelineDefinitionJenkinsfileForge = "gitea"
@@ -1409,6 +1454,51 @@ func (e PipelinesOverviewTenantPlacement) Valid() bool {
 	case PipelinesOverviewTenantPlacementControllers:
 		return true
 	case PipelinesOverviewTenantPlacementPlaced:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PluginRollWait.
+const (
+	PluginRollWaitApproval     PluginRollWait = "approval"
+	PluginRollWaitBlocked      PluginRollWait = "blocked"
+	PluginRollWaitBundle       PluginRollWait = "bundle"
+	PluginRollWaitConflict     PluginRollWait = "conflict"
+	PluginRollWaitConnect      PluginRollWait = "connect"
+	PluginRollWaitGate         PluginRollWait = "gate"
+	PluginRollWaitNone         PluginRollWait = "none"
+	PluginRollWaitPause        PluginRollWait = "pause"
+	PluginRollWaitUpdateCenter PluginRollWait = "updateCenter"
+	PluginRollWaitVersion      PluginRollWait = "version"
+	PluginRollWaitWave         PluginRollWait = "wave"
+)
+
+// Valid indicates whether the value is a known member of the PluginRollWait enum.
+func (e PluginRollWait) Valid() bool {
+	switch e {
+	case PluginRollWaitApproval:
+		return true
+	case PluginRollWaitBlocked:
+		return true
+	case PluginRollWaitBundle:
+		return true
+	case PluginRollWaitConflict:
+		return true
+	case PluginRollWaitConnect:
+		return true
+	case PluginRollWaitGate:
+		return true
+	case PluginRollWaitNone:
+		return true
+	case PluginRollWaitPause:
+		return true
+	case PluginRollWaitUpdateCenter:
+		return true
+	case PluginRollWaitVersion:
+		return true
+	case PluginRollWaitWave:
 		return true
 	default:
 		return false
@@ -4562,7 +4652,10 @@ type ControllerDetail struct {
 
 	// PluginInventory Bounded plugin inventory summary from Controller.status.pluginInventory.
 	PluginInventory *PluginInventorySummary `json:"pluginInventory,omitempty"`
-	PodOverrides    *map[string]any         `json:"podOverrides,omitempty"`
+
+	// PluginRoll The state of a plugin roll that waits or runs. Absent when no roll is due.
+	PluginRoll   *PluginRoll     `json:"pluginRoll,omitempty"`
+	PodOverrides *map[string]any `json:"podOverrides,omitempty"`
 
 	// PowerState The controller's spec.powerState intent (Running or Stopped).
 	PowerState *string `json:"powerState,omitempty"`
@@ -4741,7 +4834,10 @@ type ControllerSummary struct {
 	MiteVersion   *string `json:"miteVersion,omitempty"`
 	Name          string  `json:"name"`
 	Namespace     string  `json:"namespace"`
-	Phase         string  `json:"phase"`
+
+	// PendingApprovals The changes of the controller that wait for an approval: a configuration change or a plugin roll. A change is in the list only when an approval acts on it now. A rollout pause holds a plugin roll, but not an approved configuration change. Absent when the list is empty, for example while the controller is stopped or hibernated.
+	PendingApprovals *[]ControllerSummaryPendingApprovals `json:"pendingApprovals,omitempty"`
+	Phase            string                               `json:"phase"`
 
 	// RolloutWave RolloutWave from the reconciliation policy.
 	RolloutWave *int `json:"rolloutWave,omitempty"`
@@ -4764,6 +4860,9 @@ type ControllerSummary struct {
 
 // ControllerSummaryKind Mirrors v1alpha1.IsCell. Always present, so a client never reads the kind from an absent field.
 type ControllerSummaryKind string
+
+// ControllerSummaryPendingApprovals defines model for ControllerSummary.PendingApprovals.
+type ControllerSummaryPendingApprovals string
 
 // CreateBroodRequest Request body to create or preview a brood operation.
 type CreateBroodRequest struct {
@@ -5373,7 +5472,13 @@ type PendingRestart struct {
 	ContentHash      *string `json:"contentHash,omitempty"`
 	DesiredStateHash string  `json:"desiredStateHash"`
 	DetectedAt       string  `json:"detectedAt"`
+
+	// Wait What the change waits for. An approval acts only on `approval`. The other values name a stopped or hibernated controller, a controller that is not in the phase `Connected`, a bundle that does not resolve, and a controller that is deleted.
+	Wait PendingRestartWait `json:"wait"`
 }
+
+// PendingRestartWait What the change waits for. An approval acts only on `approval`. The other values name a stopped or hibernated controller, a controller that is not in the phase `Connected`, a bundle that does not resolve, and a controller that is deleted.
+type PendingRestartWait string
 
 // PipelineDefinition Where a job's pipeline script comes from. The catalog template, when one exists, is reported separately on PipelineJobDetail.template — see PipelineTemplateInfo.
 type PipelineDefinition struct {
@@ -5728,6 +5833,22 @@ type PluginInventorySummary struct {
 	Truncated      bool                          `json:"truncated"`
 	VersionDrift   *[]PluginInventoryDriftEntry  `json:"versionDrift,omitempty"`
 }
+
+// PluginRoll The state of a plugin roll that waits or runs. Absent when no roll is due.
+type PluginRoll struct {
+	// Changes The changed plugin lines. Absent when only the change of the list is known.
+	Changes *[]string `json:"changes,omitempty"`
+
+	// NeedsApproval Whether the roll needs an approval, also while something else holds it.
+	NeedsApproval bool       `json:"needsApproval"`
+	Since         *time.Time `json:"since,omitempty"`
+
+	// Wait What the roll waits for. An approval ends only the wait `approval`. `none` is a roll that starts or runs. `gate` is a failed read of the rollout gates.
+	Wait PluginRollWait `json:"wait"`
+}
+
+// PluginRollWait What the roll waits for. An approval ends only the wait `approval`. `none` is a roll that starts or runs. `gate` is a failed read of the rollout gates.
+type PluginRollWait string
 
 // Preferences User UI preferences.
 type Preferences struct {
@@ -10488,7 +10609,7 @@ type ApproveControllerJSONBody struct {
 	// Action The action to approve.
 	Action ApproveControllerJSONBodyAction `json:"action"`
 
-	// ExpectedContentHash The contentHash of the pending change that the caller reviewed. When present, the approval refuses unless the pending change has this hash. A caller that omits it approves the pending change that exists at that moment. Only the reload, restart, approve, and force actions check it; force-restart and plugin-roll ignore it.
+	// ExpectedContentHash The contentHash of the pending change that the caller reviewed. When present, the approval refuses unless the pending change has this hash. A caller that omits it approves the pending change that exists at that moment. For plugin-roll, send the targetChecksum of the pending plugin roll. The force-restart action ignores it.
 	ExpectedContentHash *string `json:"expectedContentHash,omitempty"`
 }
 

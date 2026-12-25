@@ -123,6 +123,7 @@ func controllerToolCalls() map[string]map[string]any {
 		"delete_controller":    {"namespace": "ns", "name": "hibernated"},
 		"reconcile_controller": {"namespace": "ns", "name": "hibernated"},
 		"restart_controller":   {"namespace": "ns", "name": "hibernated"},
+		"approve_plugin_roll":  {"namespace": "ns", "name": "hibernated", "targetChecksum": "c1"},
 		"hibernate_controller": {"namespace": "ns", "name": "hibernated"},
 		"wake_controller":      {"namespace": "ns", "name": "hibernated"},
 	}

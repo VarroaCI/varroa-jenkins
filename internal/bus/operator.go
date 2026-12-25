@@ -149,7 +149,8 @@ type ApproveRestartRequest struct {
 	Namespace string `json:"namespace"`
 	Action    string `json:"action"` // "reload" or "restart"
 	// ExpectedContentHash is the content hash of the pending change that
-	// the caller reviewed. It is empty when the caller did not review one.
+	// the caller reviewed. For "plugin-roll" it is the target checksum of the
+	// roll. It is empty when the caller did not review one.
 	ExpectedContentHash string `json:"expectedContentHash,omitempty"`
 }
 

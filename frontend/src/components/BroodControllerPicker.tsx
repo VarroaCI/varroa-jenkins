@@ -6,6 +6,7 @@ import { useControllers } from "../hooks/useControllers";
 import { useClusters, coreOf } from "../hooks/useClusters";
 import { getProvisioningConfig } from "../api/client";
 import { upgradeInfo, versionsDiffer } from "../lib/versionCatalog";
+import { ApprovalPill } from "./ApprovalPill";
 import { StatusPill } from "./StatusPill";
 import { Pulse } from "./Pulse";
 import { Card } from "./Card";
@@ -17,7 +18,8 @@ import type { VersionCatalogEntry } from "../types";
 import styles from "./BroodControllerPicker.module.css";
 
 const ATTENTION_CHIP = "Needs attention";
-const PHASES = ["All", ATTENTION_CHIP, "Connected", "Running", "Provisioning", "Hibernated", "Failed"] as const;
+const APPROVAL_CHIP = "Approval needed";
+const PHASES = ["All", ATTENTION_CHIP, APPROVAL_CHIP, "Connected", "Running", "Provisioning", "Hibernated", "Failed"] as const;
 
 // The kind filter carries no All chip: a chip toggles off, and both chips
 // off means every kind.
@@ -175,7 +177,7 @@ export function BroodControllerPicker({ selected, onSelectionChange, compact = f
   const versions = cfg?.versions ?? [];
   const { permissions } = useAuth();
   const canManage = canDoAnywhere(permissions, "controllers", "manage");
-  const [phaseFilter, setPhaseFilter] = useState<string>("All");
+  const [localPhaseFilter, setLocalPhaseFilter] = useState<string>("All");
   const [kindFilter, setKindFilter] = useState<string[]>([]);
   const [nameFilter, setNameFilter] = useState("");
   const [nsFilter, setNsFilter] = useState<string>("");
@@ -216,6 +218,26 @@ export function BroodControllerPicker({ selected, onSelectionChange, compact = f
     });
   };
 
+  // The Overview links to the approvals, so that one chip lives in the URL. The
+  // other chips stay local state.
+  const phaseFilter = !compact && searchParams.get("approval") === "needed" ? APPROVAL_CHIP : localPhaseFilter;
+  const setPhaseFilter = (val: string) => {
+    if (compact) {
+      setLocalPhaseFilter(val);
+      return;
+    }
+    setLocalPhaseFilter(val === APPROVAL_CHIP ? "All" : val);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (val === APPROVAL_CHIP) {
+        next.set("approval", "needed");
+      } else {
+        next.delete("approval");
+      }
+      return next;
+    });
+  };
+
   const selectedSet = new Set(selected);
 
   const toggleSelected = (key: string) => {
@@ -228,6 +250,8 @@ export function BroodControllerPicker({ selected, onSelectionChange, compact = f
   const filtered = useMemo(() => allControllers.filter((c) => {
     if (phaseFilter === ATTENTION_CHIP) {
       if (!c.attention) return false;
+    } else if (phaseFilter === APPROVAL_CHIP) {
+      if (!c.pendingApprovals?.length) return false;
     } else if (phaseFilter !== "All" && c.phase !== phaseFilter) return false;
     if (nameFilter && !c.name.toLowerCase().includes(nameFilter.toLowerCase())) return false;
     if (nsFilter && c.namespace !== nsFilter) return false;
@@ -265,6 +289,7 @@ export function BroodControllerPicker({ selected, onSelectionChange, compact = f
     }
     m["All"] = allControllers.length;
     m[ATTENTION_CHIP] = allControllers.filter((c) => c.attention).length;
+    m[APPROVAL_CHIP] = allControllers.filter((c) => c.pendingApprovals?.length).length;
     return m;
   }, [allControllers]);
 
@@ -407,8 +432,9 @@ export function BroodControllerPicker({ selected, onSelectionChange, compact = f
           </div>
         </div>
         <span className={styles.mono} data-label="Cluster">{c.cluster}</span>
-        <span data-label="Phase">
+        <span className={styles.phaseCell} data-label="Phase">
           <StatusPill phase={c.phase} attention={c.attention} />
+          <ApprovalPill approvals={c.pendingApprovals} />
         </span>
         <KindCell c={c} />
         <VersionCell c={c} versions={versions} />

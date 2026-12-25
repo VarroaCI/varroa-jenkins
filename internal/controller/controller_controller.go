@@ -2288,7 +2288,8 @@ func pendingChanges(p *v1alpha1.PendingRestart) []string {
 // delete: no later pass repeats it, and the mite drains the builds when the
 // pod terminates. A non-empty
 // expectedContentHash is the content hash of the pending change that the
-// caller reviewed; the approval refuses when the pending change differs.
+// caller reviewed; the approval refuses when the pending change differs. For
+// "plugin-roll" it is the target checksum of the reviewed roll.
 func (r *Reconciler) ApproveRestart(ctx context.Context, cluster, namespace, name, action, expectedContentHash string) error {
 	_ = cluster // operator always acts on its own cluster
 	// A send from a replica that does not own the controller subscribes to
@@ -2337,6 +2338,9 @@ func (r *Reconciler) ApproveRestart(ctx context.Context, cluster, namespace, nam
 			return fmt.Errorf("%w for %s", ErrNoPendingPluginRoll, key)
 		}
 		target := cr.Status.PendingPluginRoll.TargetChecksum
+		if expectedContentHash != "" && expectedContentHash != target {
+			return fmt.Errorf("%w (%s)", ErrPluginRollChanged, key)
+		}
 		if _, err := crdstore.MutateStatus(ctx, r.store, name, namespace, func(fresh *v1alpha1.Controller) (bool, error) {
 			return approvePluginRoll(&fresh.Status, target)
 		}); err != nil {
@@ -4766,18 +4770,18 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 			case hold.active():
 				// The new pod would start with the JCasC and the RBAC of the
 				// held bundle version too, so the roll waits for the gates.
-				message := strings.Join(diff, ", ") + " — " + hold.reason()
+				cause := hold.reason()
 				if automatic || approved {
 					endPendingPluginRoll(&cr.Status)
 				} else {
 					raisePendingPluginRoll(&cr.Status, desiredChecksum, diff)
-					message += "; the plugin roll also waits for an approval (the `plugin-roll` action)"
+					cause += "; the plugin roll also waits for an approval (the `plugin-roll` action)"
 				}
 				cr.Status.Conditions = setCondition(cr.Status.Conditions, v1alpha1.ControllerCondition{
 					Type:    v1alpha1.ConditionPluginInstallRequired,
 					Status:  metav1.ConditionTrue,
 					Reason:  v1alpha1.ReasonPluginInstallRequired,
-					Message: message,
+					Message: pluginInstallMessage(diff, cause),
 				})
 				markRolloutHold(&cr.Status, hold)
 
@@ -4788,7 +4792,7 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 					Type:    v1alpha1.ConditionPluginInstallRequired,
 					Status:  metav1.ConditionTrue,
 					Reason:  v1alpha1.ReasonPluginInstallRequired,
-					Message: strings.Join(pluginChangeDiff(desiredLines, bakedLines), ", ") + " — held while the Jenkins version is refused",
+					Message: pluginInstallMessage(pluginChangeDiff(desiredLines, bakedLines), "held while the Jenkins version is refused"),
 				})
 
 			case automatic || approved:
@@ -4799,7 +4803,7 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 					Type:    v1alpha1.ConditionPluginInstallRequired,
 					Status:  metav1.ConditionTrue,
 					Reason:  v1alpha1.ReasonPluginInstallRequired,
-					Message: strings.Join(diff, ", "),
+					Message: pluginInstallMessage(diff, ""),
 				})
 				now := metav1Now()
 				cr.Status.Phase = v1alpha1.ControllerPhaseProvisioning
@@ -4809,7 +4813,7 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 					Status:             metav1.ConditionTrue,
 					LastTransitionTime: now,
 					Reason:             "ProvisioningStarted",
-					Message:            "re-provisioning to install plugin-set change",
+					Message:            PluginRollStartedMessage,
 				})
 				// No gate holds this roll, and this return skips the clear below.
 				clearRolloutHold(&cr.Status, hold)
@@ -4817,7 +4821,7 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 
 			default:
 				// Manual, unapproved — stay Connected, surface an approvable pending roll.
-				message := strings.Join(diff, ", ") + " — approve the pending plugin roll (the `plugin-roll` action) or set reconciliationPolicy.mode: automatic"
+				message := pluginInstallMessage(diff, "approve the pending plugin roll (the `plugin-roll` action) or set reconciliationPolicy.mode: automatic")
 				cr.Status.Conditions = setCondition(cr.Status.Conditions, v1alpha1.ControllerCondition{
 					Type:    v1alpha1.ConditionPluginInstallRequired,
 					Status:  metav1.ConditionTrue,

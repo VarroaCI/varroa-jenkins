@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -21,15 +22,15 @@ import (
 )
 
 // =============================================================================
-// Controller tools (8)
+// Controller tools
 // =============================================================================
 
 func registerControllerTools(mcpServer *server.MCPServer, deps *api.Dependencies) {
 	listC := mcp.NewTool("list_controllers",
 		mcp.WithDescription("List Jenkins controllers managed by Varroa. Returns a compact "+
 			"summary per controller (name, namespace, cluster, phase, version, "+
-			"powerState, createdAt, lastReconcileError) — enough to survey a fleet and spot "+
-			"what is broken. Use get_controller for the full resource."+
+			"powerState, createdAt, lastReconcileError, pendingApprovals) — enough to survey a fleet "+
+			"and spot what is broken or waits for an approval. Use get_controller for the full resource."+
 			" The result also carries clusters, one read status for each cluster the list read. "+
 			"A cluster with ok false did not answer, and its controllers are absent."),
 		mcp.WithString("namespace", mcp.Description("Optional namespace to filter by")),
@@ -374,7 +375,8 @@ func registerControllerTools(mcpServer *server.MCPServer, deps *api.Dependencies
 			"controller has no pod, so the restart changes nothing. The restart needs "+
 			"controllers:manage. When status.pendingRestart is set, the tool approves that pending "+
 			"change with a restart instead, as the Safe restart action does. The approval applies "+
-			"the held configuration and needs controllers:approve-restart. Use reconcile_controller "+
+			"the held configuration and needs controllers:approve-restart. It approves no plugin roll: "+
+			"use approve_plugin_roll for status.pendingPluginRoll. Use reconcile_controller "+
 			"to re-apply configuration without a restart."),
 		mcp.WithString("namespace", mcp.Required(), mcp.Description("Controller namespace")),
 		mcp.WithString("name", mcp.Required(), mcp.Description("Controller name")),
@@ -424,6 +426,66 @@ func registerControllerTools(mcpServer *server.MCPServer, deps *api.Dependencies
 			Controller: name,
 		})
 		return mcp.NewToolResultText("restart triggered for " + ns + "/" + name), nil
+	})
+
+	approveRollC := mcp.NewTool("approve_plugin_roll",
+		mcp.WithDescription("Approve the plugin roll that status.pendingPluginRoll of a controller "+
+			"names, as the Approve plugin roll action of the controller page does. The pod restarts "+
+			"and installs the changed plugins. On a cell, the new pod also gets a waiting configuration "+
+			"change without an approval. A rollout pause, an earlier wave, or a fault can still "+
+			"hold the roll; the approval then stays and the roll starts later. Read the controller "+
+			"with get_controller first, and pass the targetChecksum of the roll that you reviewed. "+
+			"The tool refuses a roll that changed since then. Use restart_controller to approve a "+
+			"pending configuration change. It needs controllers:approve-restart."),
+		mcp.WithString("namespace", mcp.Required(), mcp.Description("Controller namespace")),
+		mcp.WithString("name", mcp.Required(), mcp.Description("Controller name")),
+		mcp.WithString("targetChecksum", mcp.Required(), mcp.Description("The status.pendingPluginRoll.targetChecksum of the reviewed roll")),
+		mcp.WithString("cluster", mcp.Description("Cluster (default: local cluster)")),
+	)
+	addTool(mcpServer, kindAction, approveRollC, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		if deps.Authorizer == nil {
+			return mcp.NewToolResultError("authorizer not configured"), nil
+		}
+		claims, err := requireClaims(ctx)
+		if err != nil {
+			return mcp.NewToolResultError("authentication required"), nil
+		}
+		args := getArgs(req)
+		ns, name := strArg(args, "namespace"), strArg(args, "name")
+		cluster, refusal := resolveControllerCluster(ctx, deps, args)
+		if refusal != nil {
+			return refusal, nil
+		}
+		if !deps.Authorizer.CanApproveRestart(claims, deps.ControllerTarget(ctx, cluster, ns, name)) {
+			return mcp.NewToolResultError("access denied: missing controllers:approve-restart permission"), nil
+		}
+		if deps.Reconciler == nil {
+			return mcp.NewToolResultError("reconciler not available"), nil
+		}
+		cr, err := deps.Brood.Get(ctx, cluster, ns, name)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("failed to approve the plugin roll: %v", err)), nil
+		}
+		// The operator compares the checksum again under its lock. It accepts
+		// an empty checksum, so this compare is also the check for one.
+		pending := cr.Status.PendingPluginRoll
+		if pending == nil {
+			return mcp.NewToolResultError(fmt.Sprintf("failed to approve the plugin roll: %v", controller.ErrNoPendingPluginRoll)), nil
+		}
+		if pending.TargetChecksum != strArg(args, "targetChecksum") {
+			return mcp.NewToolResultError(fmt.Sprintf("failed to approve the plugin roll: %v", controller.ErrPluginRollChanged)), nil
+		}
+		if err := deps.Reconciler.ApproveRestart(ctx, cluster, ns, name, "plugin-roll", pending.TargetChecksum); err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("failed to approve the plugin roll: %v", api.ActionRequestError(cluster, err))), nil
+		}
+		emitActivityForCluster(ctx, deps, claims, cluster, activity.Event{
+			Type:       "restart.approved",
+			Message:    "Controller " + name + " plugin roll approved in " + ns,
+			Namespace:  ns,
+			Controller: name,
+		})
+		text := "plugin roll approved for " + ns + "/" + name + " (" + strings.Join(pending.Changes, ", ") + "): " + pluginRollOutcome(cr)
+		return mcp.NewToolResultText(text), nil
 	})
 
 	hibernateC := mcp.NewTool("hibernate_controller",
@@ -704,4 +766,35 @@ func mergeControllerSpec(cr *v1alpha1.Controller, spec map[string]interface{}) (
 		return nil, err
 	}
 	return &out, nil
+}
+
+// pluginRollHolds names the hold of each plugin roll state that an approval
+// does not end.
+var pluginRollHolds = map[string]string{
+	api.PluginRollWaitPause:        "the rollout pause",
+	api.PluginRollWaitWave:         "the wait for the earlier rollout waves",
+	api.PluginRollWaitGate:         "the failed read of the rollout gates",
+	api.PluginRollWaitVersion:      "the refusal of the Jenkins version",
+	api.PluginRollWaitConflict:     "the plugin lock conflict",
+	api.PluginRollWaitBundle:       "the bundle failure",
+	api.PluginRollWaitUpdateCenter: "the wait for the update center",
+	api.PluginRollWaitBlocked:      "the reconcile block",
+	api.PluginRollWaitConnect:      "the wait for the mite",
+}
+
+// pluginRollOutcome says what an accepted approval of the pending plugin roll
+// of cr does. cr is the controller before the approval.
+func pluginRollOutcome(cr *v1alpha1.Controller) string {
+	if slices.Contains(api.PendingApprovals(cr), api.ApprovalPlugins) {
+		return "the pod restarts"
+	}
+	roll := api.PluginRoll(cr)
+	switch {
+	case roll == nil || roll.Wait == api.PluginRollWaitNone:
+		return "no hold is left, and the roll starts or runs already"
+	case roll.Wait == api.PluginRollWaitApproval:
+		return "the controller is stopped or hibernated, and the roll waits for its start"
+	default:
+		return "the approval stays, and the roll starts after " + pluginRollHolds[roll.Wait] + " ends"
+	}
 }

@@ -141,6 +141,7 @@ func TestListControllers_OutputMatchesDeclaredSchema(t *testing.T) {
 	}{
 		{"summary", controllerBroodDeps(), map[string]interface{}{"namespace": "ns"}},
 		{"verbose", controllerBroodDeps(), map[string]interface{}{"namespace": "ns", "verbose": true}},
+		{"approvals", func() *api.Dependencies { d, _, _, _ := rollDeps(t); return d }(), map[string]interface{}{"cluster": "member-b", "namespace": "ns"}},
 		{"fanout-summary", fanoutDeps(&fanoutBrood{
 			rows: []api.ClusterController{fanoutCoreRow()},
 			statuses: []api.ClusterFanoutStatus{

@@ -66,13 +66,16 @@ Adds, removals, and version changes require a controller roll. Automatic mode
 rolls during reconciliation. Manual and idle mode record
 `status.pendingPluginRoll` until an authorized user approves the roll.
 
-The controller page shows a banner with the changed plugins and the cause of
-the wait. When an approval starts the roll, select **Approve plugin roll** and
+The Controllers page marks a controller whose roll waits for an approval. The
+controller page shows a banner with the changed plugins and the cause of the
+wait. When an approval starts the roll, select **Approve plugin roll** and
 confirm. You can also use the command line:
 
 ```bash
 varroactl approve controller <namespace>/<name> --action plugin-roll
 ```
+
+An agent can use the [`approve_plugin_roll`](../agents/writing.md#approve-a-plugin-roll) tool.
 
 A wake or a pod roll for another cause keeps the installed plugins until then.
 See [Pod starts while a change waits](../operations/reconciliation.md#pod-starts-while-a-change-waits)
@@ -86,9 +89,11 @@ kubectl get controller demo -n tenants-platform \
   -o jsonpath='{.status.pendingPluginRoll}{"\n"}'
 ```
 
-The approval applies to the target that is pending when the operator reads
-it. If that target changes before the write, the operator refuses the
-approval. Check again and approve again. An approval with no pending roll
+The dashboard and the agent tool approve only the roll that you reviewed. The
+operator refuses the approval when another roll is pending. Check again and
+approve again. `varroactl` approves the roll that is pending at that time. To
+approve one roll only through the API, send its `targetChecksum` as
+`expectedContentHash`. An approval with no pending roll
 gets a conflict and changes nothing.
 
 ## Troubleshoot

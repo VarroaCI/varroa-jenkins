@@ -42,6 +42,7 @@ import type {
   HibernationSpec,
   ControllerAttention,
   ControllerAttentionKind,
+  ConfigurationWait,
 } from "../types";
 import { PROBE_DEFAULTS } from "../types";
 import ConflictDialog from "../components/ConflictDialog";
@@ -470,7 +471,6 @@ export default function ControllerDetail() {
           namespace={namespace}
           name={name}
           kind="drift"
-          asleep={isAsleep(ctrl)}
         />
       )}
       {ctrl.pendingItemDeletions && ctrl.pendingItemDeletions.length > 0 && (
@@ -2491,20 +2491,27 @@ function pendingChangedCopy(changes: string[]): string {
   return `The pending change changed (${sections}). Review it and approve again.`;
 }
 
+// What must happen before an approval of a configuration change acts.
+const CONFIGURATION_WAIT_TEXT: Record<ConfigurationWait, string> = {
+  approval: "",
+  start: "No approval acts until the controller starts.",
+  connect: "No approval acts until the controller is Connected.",
+  bundle: "No approval acts until the bundle resolves.",
+  deletion: "The controller is being deleted, so the change does not apply.",
+};
+
 function PendingRestartBanner({
   pendingRestart,
   cluster,
   namespace,
   name,
   kind,
-  asleep,
 }: {
   pendingRestart: NonNullable<ReturnType<typeof useController>["data"]>["pendingRestart"];
   cluster: string;
   namespace: string;
   name: string;
   kind: "drift" | "plugin";
-  asleep: boolean;
 }) {
   const { toast } = useToast();
   const [approving, setApproving] = useState<"reload" | "restart" | null>(null);
@@ -2548,7 +2555,6 @@ function PendingRestartBanner({
           : "Config drift detected"
       }`
     : `Detected ${new Date(pendingRestart.detectedAt).toLocaleString()}`;
-  // An approval goes to the mite, and a controller that is asleep has none.
   const canApprove = canDoInNamespace(permissions, namespace, "controllers", "approve-restart");
 
   return (
@@ -2557,11 +2563,11 @@ function PendingRestartBanner({
       <div className={styles.pendingBody}>
         <div className={styles.pendingTitle}>{title}</div>
         <div className={styles.pendingMeta}>{meta}</div>
-        {canApprove && asleep && (
-          <div className={styles.pendingMeta}>Start the controller before you approve the change.</div>
+        {canApprove && pendingRestart.wait !== "approval" && (
+          <div className={styles.pendingMeta}>{CONFIGURATION_WAIT_TEXT[pendingRestart.wait]}</div>
         )}
       </div>
-      {canApprove && !asleep && (
+      {canApprove && pendingRestart.wait === "approval" && (
         <div className={styles.pendingActions}>
         {isDrift && (
           <Button

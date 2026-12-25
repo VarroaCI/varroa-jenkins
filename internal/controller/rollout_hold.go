@@ -45,7 +45,7 @@ func (h rolloutHold) reason() string {
 	case len(h.waitingOn) > 0:
 		return "held until the earlier rollout waves are healthy"
 	default:
-		return "held because the rollout gates cannot be read"
+		return RolloutGatesUnreadCause
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/api"
 )
 
 // controllerSummary is what list_controllers returns by default.
@@ -27,6 +28,8 @@ type controllerSummary struct {
 	PowerState         string `json:"powerState,omitempty"`
 	CreatedAt          string `json:"createdAt,omitempty"`
 	LastReconcileError string `json:"lastReconcileError,omitempty"`
+	// PendingApprovals names each change that waits for an approval.
+	PendingApprovals []string `json:"pendingApprovals,omitempty"`
 }
 
 // summarizeController projects a Controller CR down to its summary.
@@ -51,11 +54,12 @@ func summarizeController(cluster string, cr *v1alpha1.Controller) controllerSumm
 		PowerState:         cr.Spec.PowerState,
 		CreatedAt:          created,
 		LastReconcileError: cr.Status.LastReconcileError,
+		PendingApprovals:   api.PendingApprovals(cr),
 	}
 }
 
 // schemaField describes one property of a summary projection. Type is a JSON
-// Schema primitive: "string", "integer", or "boolean".
+// Schema type: "string", "integer", "boolean", or "array".
 type schemaField struct {
 	Name string
 	Type string
@@ -141,6 +145,7 @@ var controllerListOutputSchema = withClustersProperty(listOutputSchema("Default 
 	{Name: "powerState", Type: "string", Desc: "Running or hibernated."},
 	{Name: "createdAt", Type: "string", Desc: "Creation timestamp, RFC3339 UTC."},
 	{Name: "lastReconcileError", Type: "string", Desc: "Most recent reconcile error, if any."},
+	{Name: "pendingApprovals", Type: "array", Desc: "Changes that wait for an approval: configuration (restart_controller), plugins (approve_plugin_roll)."},
 }))
 
 // withClustersProperty adds the clusters property to a list output schema.

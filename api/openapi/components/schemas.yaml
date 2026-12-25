@@ -1819,6 +1819,16 @@ ControllerSummary:
       description: RolloutWave from the reconciliation policy.
     attention:
       $ref: '#/ControllerAttention'
+    pendingApprovals:
+      type: array
+      description: >-
+        The changes of the controller that wait for an approval: a configuration change or a
+        plugin roll. A change is in the list only when an approval acts on it now. A rollout
+        pause holds a plugin roll, but not an approved configuration change. Absent when the list
+        is empty, for example while the controller is stopped or hibernated.
+      items:
+        type: string
+        enum: [configuration, plugins]
     lastSeen:
       type: string
       description: Last mite heartbeat, RFC3339 UTC. Absent when no mite has reported.
@@ -1861,8 +1871,16 @@ ReconciliationPolicy:
 PendingRestart:
   type: object
   description: Pending restart information.
-  required: [detectedAt, desiredStateHash]
+  required: [wait, detectedAt, desiredStateHash]
   properties:
+    wait:
+      type: string
+      enum: [approval, start, connect, bundle, deletion]
+      x-enum-varnames: [PendingRestartWaitApproval, PendingRestartWaitStart, PendingRestartWaitConnect, PendingRestartWaitBundle, PendingRestartWaitDeletion]
+      description: >-
+        What the change waits for. An approval acts only on `approval`. The other values name a
+        stopped or hibernated controller, a controller that is not in the phase `Connected`, a bundle
+        that does not resolve, and a controller that is deleted.
     detectedAt:
       type: string
     desiredStateHash:
@@ -1889,6 +1907,30 @@ PendingPluginRoll:
       type: array
       items:
         type: string
+  additionalProperties: false
+
+PluginRoll:
+  type: object
+  description: The state of a plugin roll that waits or runs. Absent when no roll is due.
+  required: [wait, needsApproval]
+  properties:
+    wait:
+      type: string
+      enum: [approval, pause, wave, gate, version, conflict, bundle, updateCenter, blocked, connect, none]
+      description: >-
+        What the roll waits for. An approval ends only the wait `approval`. `none` is a roll
+        that starts or runs. `gate` is a failed read of the rollout gates.
+    needsApproval:
+      type: boolean
+      description: Whether the roll needs an approval, also while something else holds it.
+    changes:
+      type: array
+      description: The changed plugin lines. Absent when only the change of the list is known.
+      items:
+        type: string
+    since:
+      type: string
+      format: date-time
   additionalProperties: false
 
 PendingDeletion:
@@ -2227,6 +2269,8 @@ ControllerDetail:
       $ref: '#/PendingRestart'
     pendingPluginRoll:
       $ref: '#/PendingPluginRoll'
+    pluginRoll:
+      $ref: '#/PluginRoll'
     pendingItemDeletions:
       type: array
       items:

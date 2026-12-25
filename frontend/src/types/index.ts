@@ -103,7 +103,12 @@ export interface ReconciliationPolicy {
   rolloutWave?: number;
 }
 
+/** What a configuration change waits for. An approval acts only on "approval". */
+export type ConfigurationWait = "approval" | "start" | "connect" | "bundle" | "deletion";
+
 export interface PendingRestart {
+  /** The BFF decides it, with the rule of `pendingApprovals`. */
+  wait: ConfigurationWait;
   detectedAt: string;
   desiredStateHash: string;
   /** Hash of the reviewed content; the approve call sends it as expectedContentHash. */
@@ -117,6 +122,26 @@ export interface PendingPluginRoll {
   since: string;
   /** "+id:version" and "-id:version" lines, or one sentence for a cell. */
   changes?: string[];
+}
+
+/** A change of a controller that an approval applies now. */
+export type PendingApproval = "configuration" | "plugins";
+
+/**
+ * What a plugin roll waits for. "approval" is the only wait that an approval
+ * ends. "none" is a roll that nothing holds: it starts or runs.
+ */
+export type PluginRollWait =
+  | "approval" | "pause" | "wave" | "gate" | "version" | "conflict" | "bundle" | "updateCenter" | "blocked" | "connect" | "none";
+
+/** The state of a plugin roll that waits or runs. The BFF decides it. */
+export interface PluginRoll {
+  wait: PluginRollWait;
+  /** True while the roll needs an approval, also when something else holds it. */
+  needsApproval: boolean;
+  /** The changed plugin lines. Absent when the operator names no line. */
+  changes?: string[];
+  since?: string;
 }
 
 export interface PendingDeletion {

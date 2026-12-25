@@ -551,7 +551,7 @@ describe("ControllerDetail — Gate preservation (8.2)", () => {
 
   it("approve-restart only: sees reload/restart approval but no Reprovision or header menu", async () => {
     mockCanDo.mockImplementation((_p?: any, _ns?: string, r?: string, v?: string) => r !== "controllers" || v === "approve-restart");
-    setCtrl({ pendingRestart: { detectedAt: new Date().toISOString(), desiredStateHash: "abc", changes: ["jcasc"] } });
+    setCtrl({ pendingRestart: { wait: "approval", detectedAt: new Date().toISOString(), desiredStateHash: "abc", changes: ["jcasc"] } });
     renderWithProviders(<ControllerDetail />);
     // No header menu (needs manage)
     expect(screen.queryByRole("button", { name: /more actions/i })).not.toBeInTheDocument();

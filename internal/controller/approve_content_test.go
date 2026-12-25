@@ -294,6 +294,33 @@ func TestApproveRestart_PluginRollWithNoPendingRollSendsNothing(t *testing.T) {
 	}
 }
 
+// TestApproveRestart_PluginRollRefusesAnotherRollThanTheReviewedOne pins that
+// the approval compares the checksum of the caller with the roll that it reads
+// under the lock. A reconcile can replace the roll while the approval waits.
+func TestApproveRestart_PluginRollRefusesAnotherRollThanTheReviewedOne(t *testing.T) {
+	for expected, refused := range map[string]bool{"c1": true, "c2": false, "": false} {
+		t.Run("expected "+expected, func(t *testing.T) {
+			client := newTestClientWithBundle()
+			rec := newTestReconciler(client)
+			cr := testController("mine", "ns", v1alpha1.ControllerPhaseConnected)
+			cr.Status.PendingPluginRoll = &v1alpha1.PendingPluginRoll{TargetChecksum: "c2"}
+			crdstore.MustSeed(client.store, cr)
+
+			err := rec.ApproveRestart(context.Background(), "", "ns", "mine", "plugin-roll", expected)
+			got := getController(t, client, "mine").Status
+			if refused {
+				if !errors.Is(err, ErrPluginRollChanged) || got.ApprovedPluginRollChecksum != "" || got.PendingPluginRoll == nil {
+					t.Fatalf("err = %v, approved = %q, pending = %v; want a refusal", err, got.ApprovedPluginRollChecksum, got.PendingPluginRoll)
+				}
+				return
+			}
+			if err != nil || got.ApprovedPluginRollChecksum != "c2" {
+				t.Fatalf("err = %v, approved = %q, want c2", err, got.ApprovedPluginRollChecksum)
+			}
+		})
+	}
+}
+
 // TestRaisePendingRestart_KeepsTheRecordForTheSameContent pins that a raise
 // for the same content keeps DetectedAt and Changes and updates the full
 // hash, and that a raise for new content replaces the record.

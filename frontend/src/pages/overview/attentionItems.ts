@@ -1,4 +1,4 @@
-import type { ClusterEntry, ControllerAttentionKind, PipelinesOverviewFailingJob, PipelinesOverviewWaitingInput } from "../../types";
+import type { ClusterEntry, ControllerAttentionKind, PendingApproval, PipelinesOverviewFailingJob, PipelinesOverviewWaitingInput } from "../../types";
 import type { ControllerListItem } from "../../hooks/useControllers";
 import { age } from "../../components/activityTimeline.util";
 import { runActorText } from "../../components/runs/runRowText";
@@ -23,6 +23,7 @@ export const CONTROLLER_ATTENTION_ORDER: ControllerAttentionKind[] = [
 /** AttentionItem is one row of the attention panel. Each kind carries the data its row needs. */
 export type AttentionItem =
   | { kind: "input"; key: string; waiting: PipelinesOverviewWaitingInput }
+  | { kind: "approvals"; key: string; controllers: ControllerListItem[] }
   | { kind: "failing"; key: string; job: PipelinesOverviewFailingJob }
   | { kind: "cluster"; key: string; cluster: ClusterEntry }
   | { kind: "controller"; key: string; controller: ControllerListItem }
@@ -44,7 +45,8 @@ function byTime(a: string, b: string): number {
 
 /**
  * attentionItems orders the items that need a person. Inputs come first, oldest
- * run first. Failing jobs follow, newest failure first. Stopped clusters come by
+ * run first. One row for the controllers that wait for an approval follows, and
+ * then the failing jobs, newest failure first. Stopped clusters come by
  * name, then controllers by attention precedence, then the update center.
  * A healthy, draining, or core cluster is left out.
  */
@@ -55,6 +57,9 @@ export function attentionItems(s: AttentionSources): AttentionItem[] {
     (a, b) => byTime(a.run.createdAt, b.run.createdAt) || a.run.runId.localeCompare(b.run.runId),
   );
   for (const waiting of inputs) out.push({ kind: "input", key: `input:${waiting.run.runId}`, waiting });
+
+  const approvals = s.controllers.filter((c) => c.pendingApprovals?.length);
+  if (approvals.length > 0) out.push({ kind: "approvals", key: "approvals", controllers: approvals });
 
   const failing = [...s.failingJobs].sort(
     (a, b) => byTime(b.run.createdAt, a.run.createdAt) || b.run.runId.localeCompare(a.run.runId),
@@ -96,6 +101,7 @@ export function attentionBreakdown(items: AttentionItem[]): string {
   const clusters = count("cluster");
   const controllers = count("controller");
   if (inputs > 0) parts.push(plural(inputs, "approval", "approvals"));
+  if (count("approvals") > 0) parts.push("controller approvals");
   if (failing > 0) parts.push(plural(failing, "failing job", "failing jobs"));
   if (clusters > 0) parts.push(plural(clusters, "cluster", "clusters"));
   if (controllers > 0) parts.push(plural(controllers, "controller", "controllers"));
@@ -141,6 +147,20 @@ export function inputDetail(w: PipelinesOverviewWaitingInput, now: number): stri
   if (w.input.parameterCount > 0) text += ` · needs ${plural(w.input.parameterCount, "value", "values")}`;
   else if (w.inputCount > 1) text += ` · ${w.inputCount} inputs wait`;
   return text;
+}
+
+/** approvalsTitle counts the controllers with a change that waits for an approval. */
+export function approvalsTitle(controllers: ControllerListItem[]): string {
+  return `${plural(controllers.length, "controller waits", "controllers wait")} for an approval`;
+}
+
+/** approvalsDetail counts the changes that wait, for example "1 configuration change · 2 plugin rolls". */
+export function approvalsDetail(controllers: ControllerListItem[]): string {
+  const count = (k: PendingApproval) => controllers.filter((c) => c.pendingApprovals?.includes(k)).length;
+  const parts: string[] = [];
+  if (count("configuration") > 0) parts.push(plural(count("configuration"), "configuration change", "configuration changes"));
+  if (count("plugins") > 0) parts.push(plural(count("plugins"), "plugin roll", "plugin rolls"));
+  return parts.join(" · ");
 }
 
 export function failingTitle(job: PipelinesOverviewFailingJob): string {

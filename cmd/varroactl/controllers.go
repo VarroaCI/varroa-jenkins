@@ -182,7 +182,7 @@ func listControllers(cmd *cobra.Command, c *client.ClientWithResponses, format s
 func controllerListTable(items []client.ControllerSummary, wide bool) ([]string, [][]string) {
 	headers := []string{"CLUSTER", "NAMESPACE", "NAME", "PHASE", "VERSION", "MITE", "HEALTH"}
 	if wide {
-		headers = append(headers, "ENDPOINT", "BUNDLE", "ROUTING", "JENKINS-VERSION")
+		headers = append(headers, "ENDPOINT", "BUNDLE", "ROUTING", "JENKINS-VERSION", "APPROVALS")
 	}
 	rows := make([][]string, len(items))
 	for i, item := range items {
@@ -201,11 +201,23 @@ func controllerListTable(items []client.ControllerSummary, wide bool) ([]string,
 		row := []string{item.Cluster, item.Namespace, item.Name, item.Phase, ver, mite, health}
 		if wide {
 			bundle := effectiveBundleLabel(item.EffectiveBundle, item.ComposedBundleRef)
-			row = append(row, item.Endpoint, bundle, item.RoutingMode, strOrEmpty(item.JenkinsVersion))
+			row = append(row, item.Endpoint, bundle, item.RoutingMode, strOrEmpty(item.JenkinsVersion), pendingApprovalsLabel(item.PendingApprovals))
 		}
 		rows[i] = row
 	}
 	return headers, rows
+}
+
+// pendingApprovalsLabel names the changes that wait for an approval.
+func pendingApprovalsLabel(kinds *[]client.ControllerSummaryPendingApprovals) string {
+	if kinds == nil || len(*kinds) == 0 {
+		return "-"
+	}
+	out := make([]string, len(*kinds))
+	for i, k := range *kinds {
+		out[i] = string(k)
+	}
+	return strings.Join(out, ",")
 }
 
 // effectiveBundleLabel renders which bundle a controller is using. A nil

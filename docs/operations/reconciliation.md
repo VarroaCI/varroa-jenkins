@@ -21,9 +21,18 @@ In `manual` mode, the controller page shows a banner while a change waits for ap
 - **Reload configuration** applies the change at once, without a restart.
 - **Safe restart** applies the change and restarts the pod.
 
-Without a pending change there is nothing to approve, so the page shows neither button. Start a stopped or hibernated controller before you approve its change. **Reconcile** checks the controller at once, in each mode.
+Without a pending change there is nothing to approve, so the page shows neither button. No approval acts on a stopped or hibernated controller. Start it first. A [new pod of a cell](#a-new-pod-of-a-cell) gets the change without an approval. **Reconcile** checks the controller at once, in each mode.
 
 A [plugin roll](../config/plugin-pinning.md#apply-a-plugin-roll) that waits has its own banner.
+
+The Controllers page marks each controller that waits for an approval. The mark names the change: `configuration`, `plugins`, or both. Select **Approval needed** to show only these controllers. The **Overview** page counts them. A change has a mark only when an approval acts on it now. A rollout pause or an earlier wave holds a plugin roll, so the roll has no mark until the hold ends. Neither one holds a configuration change that you approve.
+
+A configuration change has no mark in these states, and the page shows the cause instead of the buttons:
+
+- The controller is stopped or hibernated.
+- The controller is not in the phase `Connected`, for example during a plugin roll.
+- The bundle does not resolve.
+- The controller is being deleted.
 
 From the command line:
 
@@ -33,7 +42,7 @@ varroactl approve controller <namespace>/<name>
 varroactl reconcile controller <namespace>/<name>
 ```
 
-Approval applies the pending action when safety checks permit. A running build, rollout wave, or maintenance window can delay it. A busy reconcile can fail an approval after 20 seconds; retry it. An approval refuses content that changed after detection and names the new sections; review them and approve again. If you take a change back before approval, the next check clears the pending change. In `manual` mode, a failed apply also becomes a pending change. An approval sends the same content again. A client that omits `expectedContentHash` approves the current pending change. Then check the status, activity feed, and [Troubleshooting](troubleshooting.md).
+Approval applies the pending action when safety checks permit. A running build or a maintenance window can delay it. A rollout wave can delay a plugin roll. A busy reconcile can fail an approval after 20 seconds; retry it. An approval refuses content that changed after detection and names the new sections; review them and approve again. If you take a change back before approval, the next check clears the pending change. In `manual` mode, a failed apply also becomes a pending change. An approval sends the same content again. A client that omits `expectedContentHash` approves the current pending change. Then check the status, activity feed, and [Troubleshooting](troubleshooting.md).
 
 ## Pod starts while a change waits
 

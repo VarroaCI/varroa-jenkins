@@ -513,6 +513,7 @@ func guardArgsFor(name string) map[string]interface{} {
 		"delete_controller":    {"namespace": ns, "name": obj},
 		"reconcile_controller": {"namespace": ns, "name": obj},
 		"restart_controller":   {"namespace": ns, "name": obj},
+		"approve_plugin_roll":  {"namespace": ns, "name": obj, "targetChecksum": "c1"},
 		"hibernate_controller": {"namespace": ns, "name": obj},
 		"wake_controller":      {"namespace": ns, "name": obj},
 		// VarroaRoles (cluster-scoped)

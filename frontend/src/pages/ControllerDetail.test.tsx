@@ -1202,7 +1202,7 @@ describe("ControllerDetail — Permission matrix", () => {
   });
 
   it("shows Reload Configuration button when pendingRestart exists (approve-restart)", () => {
-    setControllerData({ pendingRestart: { detectedAt: new Date().toISOString(), desiredStateHash: "abc", changes: ["jcasc"] } } as any);
+    setControllerData({ pendingRestart: { wait: "approval", detectedAt: new Date().toISOString(), desiredStateHash: "abc", changes: ["jcasc"] } } as any);
     renderWithProviders(<ControllerDetail />);
 
     expect(screen.getByText(/Reload configuration/)).toBeInTheDocument();
@@ -1211,7 +1211,7 @@ describe("ControllerDetail — Permission matrix", () => {
   it("sends the reviewed content hash with the approval", async () => {
     const user = userEvent.setup();
     vi.mocked(approveRestart).mockResolvedValueOnce({ status: "approved", action: "reload" });
-    setControllerData({ pendingRestart: { detectedAt: new Date().toISOString(), desiredStateHash: "abc", contentHash: "seen", changes: ["config"] } } as any);
+    setControllerData({ pendingRestart: { wait: "approval", detectedAt: new Date().toISOString(), desiredStateHash: "abc", contentHash: "seen", changes: ["config"] } } as any);
     renderWithProviders(<ControllerDetail />);
 
     await user.click(screen.getByText(/Reload configuration/));
@@ -1224,7 +1224,7 @@ describe("ControllerDetail — Permission matrix", () => {
     vi.mocked(approveRestart).mockRejectedValueOnce(
       new ApiError(409, "conflict", { error: "the pending change changed (rbac, items); review it and approve again", changes: ["rbac", "items"] }),
     );
-    setControllerData({ pendingRestart: { detectedAt: new Date().toISOString(), desiredStateHash: "abc", contentHash: "seen", changes: ["config"] } } as any);
+    setControllerData({ pendingRestart: { wait: "approval", detectedAt: new Date().toISOString(), desiredStateHash: "abc", contentHash: "seen", changes: ["config"] } } as any);
     renderWithProviders(<ControllerDetail />);
 
     await user.click(screen.getByText(/Reload configuration/));
@@ -1237,8 +1237,8 @@ describe("ControllerDetail — Permission matrix", () => {
 
   it("shows the banner of a held plugin roll above the banner of a held content change", () => {
     setControllerData({
-      pendingPluginRoll: { targetChecksum: "aaa", since: new Date().toISOString(), changes: ["+git:5.8"] },
-      pendingRestart: { detectedAt: new Date().toISOString(), desiredStateHash: "abc", changes: ["config"] },
+      pluginRoll: { wait: "approval", needsApproval: true, changes: ["+git:5.8"] },
+      pendingRestart: { wait: "approval", detectedAt: new Date().toISOString(), desiredStateHash: "abc", changes: ["config"] },
     } as any);
     renderWithProviders(<ControllerDetail />);
 
@@ -1266,7 +1266,7 @@ describe("ControllerDetail — Permission matrix", () => {
 
   it("offers the reload of a pending change on the banner alone", async () => {
     const user = userEvent.setup();
-    setControllerData({ pendingRestart: { detectedAt: new Date().toISOString(), desiredStateHash: "abc", contentHash: "seen", changes: ["config"] } } as any);
+    setControllerData({ pendingRestart: { wait: "approval", detectedAt: new Date().toISOString(), desiredStateHash: "abc", contentHash: "seen", changes: ["config"] } } as any);
     renderWithProviders(<ControllerDetail />);
 
     await user.click(screen.getByRole("button", { name: /more actions/i }));
@@ -1279,10 +1279,10 @@ describe("ControllerDetail — Permission matrix", () => {
     ["hibernated", { hibernated: true, phase: "Hibernated" }],
   ])("shows no empty Lifecycle group and no approval for a %s controller", async (_state, asleep) => {
     const user = userEvent.setup();
-    setControllerData({ ...asleep, pendingRestart: { detectedAt: new Date().toISOString(), desiredStateHash: "abc", changes: ["config"] } } as any);
+    setControllerData({ ...asleep, pendingRestart: { wait: "start", detectedAt: new Date().toISOString(), desiredStateHash: "abc", changes: ["config"] } } as any);
     renderWithProviders(<ControllerDetail />);
 
-    expect(screen.getByText("Start the controller before you approve the change.")).toBeInTheDocument();
+    expect(screen.getByText("No approval acts until the controller starts.")).toBeInTheDocument();
     expect(screen.queryByText(/Reload configuration/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Safe restart/)).not.toBeInTheDocument();
 
@@ -1291,12 +1291,25 @@ describe("ControllerDetail — Permission matrix", () => {
     expect(screen.getByText("Disruptive")).toBeInTheDocument();
   });
 
+  it.each([
+    ["connect", "No approval acts until the controller is Connected."],
+    ["bundle", "No approval acts until the bundle resolves."],
+    ["deletion", "The controller is being deleted, so the change does not apply."],
+  ])("shows the wait %s of a configuration change and no approval", (wait, text) => {
+    setControllerData({ pendingRestart: { wait, detectedAt: new Date().toISOString(), desiredStateHash: "abc", changes: ["config"] } } as any);
+    renderWithProviders(<ControllerDetail />);
+
+    expect(screen.getByText("Configuration changes detected")).toBeInTheDocument();
+    expect(screen.getByText(text)).toBeInTheDocument();
+    expect(screen.queryByText(/Reload configuration|Safe restart/)).not.toBeInTheDocument();
+  });
+
   it("hides Reload Configuration when approve-restart is denied", () => {
     mockCanDo.mockImplementation(
       (_perms?: unknown, _ns?: string, resource?: string, verb?: string) =>
         !(resource === "controllers" && verb === "approve-restart")
     );
-    setControllerData({ pendingRestart: { detectedAt: new Date().toISOString(), desiredStateHash: "abc", changes: ["jcasc"] } } as any);
+    setControllerData({ pendingRestart: { wait: "approval", detectedAt: new Date().toISOString(), desiredStateHash: "abc", changes: ["jcasc"] } } as any);
     renderWithProviders(<ControllerDetail />);
 
     expect(screen.queryByText(/Reload configuration/)).not.toBeInTheDocument();

@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CircleAlert, CircleHelp, CircleX, PackageX, Unplug } from "lucide-react";
+import { CircleAlert, CircleHelp, CircleX, PackageX, ShieldCheck, Unplug } from "lucide-react";
 import { abortRunInput, dismissRunFailure, getUpdateCenterStatus, proceedRunInput, rerunRun } from "../../api/client";
 import { useToast } from "../../components/Toast";
 import { StatusPill } from "../../components/StatusPill";
@@ -13,6 +13,8 @@ import { controllerRoute } from "../../routing";
 import { usePipelinesOverview } from "../pipelines/usePipelinesOverview";
 import {
   ATTENTION_ROWS,
+  approvalsDetail,
+  approvalsTitle,
   attentionBreakdown,
   attentionCount,
   attentionItems,
@@ -40,8 +42,8 @@ export interface AttentionPanelProps {
 
 /**
  * AttentionPanel lists the items that need a person: runs that wait for input,
- * failing jobs, clusters that stopped reporting, controllers that need a look,
- * and the update center for an administrator. Each part reads on its own, so a
+ * controllers that wait for an approval, failing jobs, clusters that stopped
+ * reporting, controllers that need a look, and the update center for an administrator. Each part reads on its own, so a
  * failed read keeps the rows of the other parts. It renders nothing when no
  * item needs attention.
  */
@@ -197,6 +199,14 @@ function AttentionRow({ item, now, busy, onProceed, onAbort, onRerun, onDismiss 
         </Row>
       );
     }
+    case "approvals":
+      return (
+        <Row tone="warn" icon={<ShieldCheck size={16} />} title={approvalsTitle(item.controllers)} detail={approvalsDetail(item.controllers)}>
+          <Link className={styles.btnGhost} to="/controllers?approval=needed">
+            Open
+          </Link>
+        </Row>
+      );
     case "failing": {
       const { run } = item.job;
       const inFlight = busy.has(run.runId);
