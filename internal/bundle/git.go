@@ -228,15 +228,14 @@ func validateRepoURL(repoURL string, allowLocal bool) error {
 // writes its tree to targetDir with git archive, so .gitattributes export
 // rules apply. The target receives the files of the tree and no .git
 // directory. It returns the resolved commit SHA, peeled for an annotated tag.
-// targetDir must be a missing
-// path or an empty directory. revision may be empty (HEAD), a branch or tag, or a
-// full commit SHA. auth may be nil for public repositories. Every git
-// process stops when ctx is done, and the returned error then wraps ctx.Err().
+// targetDir must be a missing path or an empty directory. revision takes the
+// forms of RemoteSHA. auth may be nil for public repositories. Every git process
+// stops when ctx is done, and the returned error then wraps ctx.Err().
 func (g *GitCloner) Clone(ctx context.Context, repoURL, revision, targetDir string, auth *GitAuth) (string, error) {
 	if err := validateRepoURL(repoURL, g.allowLocalTransport); err != nil {
 		return "", err
 	}
-	sha, err := g.resolveRevision(ctx, repoURL, revision, auth)
+	ref, sha, err := g.resolveRevision(ctx, repoURL, revision, auth)
 	if err != nil {
 		return "", err
 	}
@@ -250,7 +249,7 @@ func (g *GitCloner) Clone(ctx context.Context, repoURL, revision, targetDir stri
 	if err := initBareRepo(ctx, bare); err != nil {
 		return "", err
 	}
-	sha, err = fetchCommit(ctx, bare, repoURL, sha, revision, auth, g.allowLocalTransport)
+	sha, err = fetchCommit(ctx, bare, repoURL, sha, ref, auth, g.allowLocalTransport)
 	if err != nil {
 		return "", err
 	}
@@ -260,24 +259,21 @@ func (g *GitCloner) Clone(ctx context.Context, repoURL, revision, targetDir stri
 	return sha, nil
 }
 
-// resolveRevision returns the commit SHA for revision. A full commit SHA is
-// returned as it is, so no remote call runs. An empty revision resolves HEAD.
-func (g *GitCloner) resolveRevision(ctx context.Context, repoURL, revision string, auth *GitAuth) (string, error) {
-	if IsCommitSHA(revision) {
-		return revision, nil
-	}
+// resolveRevision returns the full name and the commit SHA of the remote ref
+// that revision names. A full commit SHA is returned as both, so no remote call
+// runs. An empty revision names HEAD.
+func (g *GitCloner) resolveRevision(ctx context.Context, repoURL, revision string, auth *GitAuth) (ref, sha string, err error) {
 	if revision == "" {
-		sha, err := g.RemoteSHA(ctx, repoURL, "HEAD", auth)
-		if err != nil {
-			return "", fmt.Errorf("resolve HEAD: %w", err)
-		}
-		return sha, nil
+		revision = "HEAD"
 	}
-	sha, err := g.RemoteSHA(ctx, repoURL, revision, auth)
+	if IsCommitSHA(revision) {
+		return revision, revision, nil
+	}
+	ref, sha, err = g.lsRemote(ctx, repoURL, revision, auth)
 	if err != nil {
-		return "", fmt.Errorf("resolve revision %s: %w", revision, err)
+		return "", "", fmt.Errorf("resolve revision %s: %w", revision, err)
 	}
-	return sha, nil
+	return ref, sha, nil
 }
 
 // remoteGitEnv returns the environment for a git process that talks to a
@@ -394,25 +390,27 @@ func repoUserInfo(repoURL string) []string {
 }
 
 // RemoteSHA returns the commit SHA for a remote branch or tag with git
-// ls-remote. An empty revision names HEAD.
+// ls-remote. An empty revision names HEAD, and matchRemoteRef gives the ref that
+// a short name selects.
 //
-// For an annotated tag it returns the commit that the tag points to. A 40-hex revision is returned as it is, without a remote call, and it
-// can be a tag object SHA. auth may be nil for public repositories. The git
-// process stops when ctx is done, and the returned error then wraps ctx.Err().
+// For an annotated tag it returns the commit that the tag points to. A 40-hex
+// revision is returned as it is, without a remote call, and it can be a tag
+// object SHA. auth may be nil for public repositories. The git process stops
+// when ctx is done, and the returned error then wraps ctx.Err().
 func (g *GitCloner) RemoteSHA(ctx context.Context, repoURL, revision string, auth *GitAuth) (string, error) {
 	if err := validateRepoURL(repoURL, g.allowLocalTransport); err != nil {
 		return "", err
 	}
-	if revision == "" {
-		revision = "HEAD"
-	}
-	if IsCommitSHA(revision) {
-		return revision, nil
-	}
+	_, sha, err := g.resolveRevision(ctx, repoURL, revision, auth)
+	return sha, err
+}
 
+// lsRemote asks the remote for the ref that revision names, and returns its full
+// name and its commit SHA. The caller validates repoURL.
+func (g *GitCloner) lsRemote(ctx context.Context, repoURL, revision string, auth *GitAuth) (ref, sha string, err error) {
 	gitEnv, cleanup, err := remoteGitEnv(auth, g.allowLocalTransport)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer cleanup()
 
@@ -429,43 +427,47 @@ func (g *GitCloner) RemoteSHA(ctx context.Context, repoURL, revision string, aut
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
-			return "", fmt.Errorf("git ls-remote %s %s: %w", redactURL(repoURL), revision, ctx.Err())
+			return "", "", fmt.Errorf("git ls-remote %s %s: %w", redactURL(repoURL), revision, ctx.Err())
 		}
-		return "", fmt.Errorf("git ls-remote %s %s: %s", redactURL(repoURL), revision, redactGitOutput(stderr.String(), repoURL, auth))
+		return "", "", fmt.Errorf("git ls-remote %s %s: %s", redactURL(repoURL), revision, redactGitOutput(stderr.String(), repoURL, auth))
 	}
-	sha, ok := lsRemoteSHA(stdout.String())
+	ref, sha, ok := matchRemoteRef(stdout.String(), revision)
 	if !ok {
-		return "", wrongInputError{fmt.Errorf("git ls-remote: no output for %s %s", redactURL(repoURL), revision)}
+		return "", "", wrongInputError{fmt.Errorf("git ls-remote: no branch or tag %s in %s", revision, redactURL(repoURL))}
 	}
-	return sha, nil
+	return ref, sha, nil
 }
 
-// lsRemoteSHA returns the SHA of the first ref in ls-remote output. When the
-// output also holds the peeled line "<ref>^{}" for that ref, it returns the
-// peeled SHA, which is the commit that an annotated tag points to.
-func lsRemoteSHA(out string) (string, bool) {
-	var firstSHA, firstRef string
-	peeled := map[string]string{}
+// matchRemoteRef returns the full name and the commit SHA of the ref that
+// revision names in ls-remote output. ls-remote lists each ref that ends with
+// "/<revision>", so the output can hold other refs. A revision that starts with
+// "refs/" is a full name and names only that ref. For another revision, the
+// exact name (HEAD) wins, then a branch, then a tag, as in git clone --branch,
+// and then the other places where git looks. For an annotated tag the SHA is
+// that of the line "<ref>^{}", which is the commit that the tag points to.
+func matchRemoteRef(out, revision string) (ref, sha string, ok bool) {
+	shas := map[string]string{}
 	for _, line := range strings.Split(out, "\n") {
-		f := strings.Fields(line)
-		if len(f) < 2 {
+		if f := strings.Fields(line); len(f) == 2 {
+			shas[f[1]] = f[0]
+		}
+	}
+	prefixes := []string{"", "refs/heads/", "refs/tags/", "refs/", "refs/remotes/"}
+	if strings.HasPrefix(revision, "refs/") {
+		prefixes = prefixes[:1]
+	}
+	for _, prefix := range prefixes {
+		ref = prefix + revision
+		sha, ok = shas[ref]
+		if !ok {
 			continue
 		}
-		if ref, ok := strings.CutSuffix(f[1], "^{}"); ok {
-			peeled[ref] = f[0]
-			continue
+		if peeled, annotated := shas[ref+"^{}"]; annotated {
+			sha = peeled
 		}
-		if firstRef == "" {
-			firstSHA, firstRef = f[0], f[1]
-		}
+		return ref, sha, true
 	}
-	if firstRef == "" {
-		return "", false
-	}
-	if p, ok := peeled[firstRef]; ok {
-		return p, true
-	}
-	return firstSHA, true
+	return "", "", false
 }
 
 // IsCommitSHA returns true if s is a 40-character hex string (a pinned commit SHA).

@@ -559,54 +559,32 @@ func TestCheckGitSecretHost(t *testing.T) {
 
 // Helpers
 
-func TestLsRemoteSHA(t *testing.T) {
+func TestMatchRemoteRef(t *testing.T) {
 	const tagObj = "1111111111111111111111111111111111111111"
 	const commitSHA = "2222222222222222222222222222222222222222"
 	const other = "3333333333333333333333333333333333333333"
 	tests := []struct {
-		name   string
-		out    string
-		want   string
-		wantOK bool
+		name     string
+		out      string
+		revision string
+		wantRef  string
+		wantSHA  string
 	}{
-		{
-			name:   "no output",
-			out:    "",
-			wantOK: false,
-		},
-		{
-			name:   "branch without peel line",
-			out:    other + "\trefs/heads/main\n",
-			want:   other,
-			wantOK: true,
-		},
-		{
-			name:   "peel line after the ref",
-			out:    tagObj + "\trefs/tags/v1\n" + commitSHA + "\trefs/tags/v1^{}\n",
-			want:   commitSHA,
-			wantOK: true,
-		},
-		{
-			name:   "peel line before the ref",
-			out:    commitSHA + "\trefs/tags/v1^{}\n" + tagObj + "\trefs/tags/v1\n",
-			want:   commitSHA,
-			wantOK: true,
-		},
-		{
-			name:   "peel only for the second matching ref",
-			out:    other + "\trefs/heads/v1\n" + tagObj + "\trefs/tags/v1\n" + commitSHA + "\trefs/tags/v1^{}\n",
-			want:   other,
-			wantOK: true,
-		},
+		{"no output", "", "main", "", ""},
+		{"branch without peel line", other + "\trefs/heads/main\n", "main", "refs/heads/main", other},
+		{"peel line after the ref", tagObj + "\trefs/tags/v1\n" + commitSHA + "\trefs/tags/v1^{}\n", "v1", "refs/tags/v1", commitSHA},
+		{"peel line before the ref", commitSHA + "\trefs/tags/v1^{}\n" + tagObj + "\trefs/tags/v1\n", "v1", "refs/tags/v1", commitSHA},
+		{"branch before a tag", tagObj + "\trefs/tags/v1\n" + commitSHA + "\trefs/tags/v1^{}\n" + other + "\trefs/heads/v1\n", "v1", "refs/heads/v1", other},
+		{"branch that ends with the name", tagObj + "\trefs/heads/feature/main\n" + other + "\trefs/heads/main\n", "main", "refs/heads/main", other},
+		{"only a branch that ends with the name", other + "\trefs/heads/feature/main\n", "main", "", ""},
+		{"remote HEAD before a remote-tracking HEAD", tagObj + "\trefs/remotes/origin/HEAD\n" + other + "\tHEAD\n", "HEAD", "HEAD", other},
+		{"remote-tracking branch", other + "\trefs/remotes/origin/main\n", "origin/main", "refs/remotes/origin/main", other},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, ok := lsRemoteSHA(tt.out)
-			if ok != tt.wantOK {
-				t.Fatalf("lsRemoteSHA ok = %v, want %v", ok, tt.wantOK)
-			}
-			if got != tt.want {
-				t.Errorf("lsRemoteSHA = %q, want %q", got, tt.want)
+			ref, sha, ok := matchRemoteRef(tt.out, tt.revision)
+			if ref != tt.wantRef || sha != tt.wantSHA || ok != (tt.wantRef != "") {
+				t.Errorf("matchRemoteRef = %q, %q, %v, want %q, %q", ref, sha, ok, tt.wantRef, tt.wantSHA)
 			}
 		})
 	}
