@@ -57,6 +57,12 @@ run = run.refresh()
 echo "Platform release state: ${run.state}"
 ```
 
+A build cannot start while the slot of the target job has no cell. It also cannot start for about
+30 seconds after the caller's own tenant moves or changes its size. The step then writes `did not
+start yet` and the reason to the build log, and it tries again. It fails after 24 hours. With
+`wait: false`, the step returns only after Varroa accepts the build. Each call starts at most one
+build.
+
 ### Read the last successful run
 
 ```groovy

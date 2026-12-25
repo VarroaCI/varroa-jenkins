@@ -27,14 +27,20 @@ var crossTenantBuildSeqPattern = regexp.MustCompile(`^s[1-9][0-9]*$`)
 // an upstream_origins row for a verified caller run, and publishes a
 // trigger_run action.
 //
+// While the home slot of the job holds no cell, a build whose key has no
+// run answers NOT_READY. It publishes nothing and writes nothing. The
+// caller then repeats the same request, and the repeat carries the
+// parameters again. A PENDING answer always means that the recorder
+// published an action.
+//
 // The kind also serves an intra-tenant forward, whose caller tenant
 // equals its target tenant. Such a request carries its own intent key,
 // and the responder then derives none. A forward also keeps the caller's
 // run identifier: the API answered that identifier to its caller, and
 // the intent key names it. A new identifier leaves the answered run
-// QUEUED until the claim expiry. A forward answers NOT_READY, and publishes
-// nothing, while the home slot holds no cell or while the home is the
-// calling cell. The claimer then retries, and never drops the build.
+// QUEUED until the claim expiry. A forward also answers NOT_READY, and
+// publishes nothing, while the home is the calling cell. The claimer then
+// retries, and never drops the build.
 //
 // A cell names both the caller run and the key of each claim, so a key
 // alone proves no target. A caller run of another tenant answers
@@ -157,9 +163,10 @@ func handleCrossTenantBuild(ctx context.Context, deps CrossTenantDeps, req Cross
 		}
 	}
 
-	if forward && target.cell == "" {
-		// A forward's caller cancels its own queue item on any answer
-		// with no reason code, so a PENDING answer would drop the build.
+	if target.cell == "" {
+		// A PENDING answer would lose the build. A waiting step then only
+		// reads the status, and the caller of a forward cancels its own
+		// queue item on any answer with no reason code.
 		return CrossTenantResponse{ReasonCode: ReasonNotReady,
 			Message: fmt.Sprintf("the home slot of job %s holds no cell", qualifiedJobPath)}, nil
 	}
@@ -174,18 +181,12 @@ func handleCrossTenantBuild(ctx context.Context, deps CrossTenantDeps, req Cross
 		// to the caller's own tenant and job. An unproven caller run still
 		// publishes the build. Its child run gets no upstream link, and the
 		// status read by intent key has no origin row to test the run with.
-		// The write precedes each pending answer, because the caller then
-		// polls by intent key.
+		// The write precedes the action, because the caller polls by intent
+		// key after the pending answer.
 		if err := recordUpstreamOrigin(ctx, deps.Pool, intentKey, target.cluster, req.TargetTenant, qualifiedJobPath); err != nil {
 			return CrossTenantResponse{}, err
 		}
 	}
-	if target.cell == "" {
-		// The target job's home slot holds no cell yet. The caller
-		// retries and the recorder drops nothing.
-		return CrossTenantResponse{State: CrossTenantStatePending}, nil
-	}
-
 	action := LedgerAction{
 		Kind:       LedgerActionTriggerRun,
 		Cluster:    target.cluster,

@@ -2,6 +2,7 @@ package org.jenkinsci.plugins.varroamiteauth;
 
 import hudson.AbortException;
 import hudson.Extension;
+import hudson.model.Computer;
 import hudson.model.Job;
 import hudson.model.Run;
 import hudson.model.TaskListener;
@@ -108,10 +109,13 @@ public class VarroaBuildStep extends Step {
     }
 
     /**
-     * Asynchronous execution (D8): posts the trigger once in {@link #start()},
-     * then polls {@code /v1/cross-tenant/status} on {@link VarroaPollPolicy}'s
-     * cadence until the target reaches a terminal state, warning at 10
-     * minutes and failing at 24 hours while the state stays {@code pending}.
+     * Asynchronous execution (D8): posts the build call in {@link #start()}.
+     * A retryable veto means that the recorder started nothing, so the step
+     * posts the same call again on {@link VarroaPollPolicy}'s cadence, for at
+     * most 24 hours. After an accepted call it polls
+     * {@code /v1/cross-tenant/status} on the same cadence until the target
+     * reaches a terminal state, warning at 10 minutes and failing at 24 hours
+     * while the state stays {@code pending}.
      */
     static final class Execution extends StepExecution {
 
@@ -124,11 +128,23 @@ public class VarroaBuildStep extends Step {
         private final boolean propagate;
 
         private String callerJobPath = "";
+        private String callerRunId = "";
+        private int seq;
         private String targetTenant = "";
         private String intentKey = "";
         private String runId = "";
         private long startedAtMillis;
         private boolean warned;
+
+        // True while the recorder has refused every build call with a
+        // retryable veto, so no build exists to poll. The saved program holds
+        // it, and a resumed step then sends the call again.
+        private boolean untriggered;
+        private String lastRefusal = "";
+
+        // True after the first outcome. stop() and a poll run on different
+        // threads, so finish() alone writes it.
+        private transient boolean finished;
 
         private transient Random random;
 
@@ -146,26 +162,40 @@ public class VarroaBuildStep extends Step {
             Run<?, ?> run = getContext().get(Run.class);
             startedAtMillis = System.currentTimeMillis();
             callerJobPath = run.getParent().getFullName();
-            String callerRunId = callerRunId(run);
-            int seq = VarroaCallSeqAction.nextSeq(run);
+            callerRunId = callerRunId(run);
+            seq = VarroaCallSeqAction.nextSeq(run);
             intentKey = "upstream:" + callerRunId + ":s" + seq;
             targetTenant = tenantArg.isEmpty() ? ownTenant(run) : tenantArg;
+            return trigger();
+        }
 
+        /**
+         * Posts the build call and returns {@code true} when the step
+         * finished. A repeated call sends the same sequence, so the recorder
+         * derives the same intent key, and the claim gate starts at most one
+         * build for that key.
+         */
+        private boolean trigger() throws Exception {
             VarroaCrossTenantReply reply = VarroaCrossTenantReply.parse(
                     VarroaCrossTenantOps.client().crossTenantBuild(
                             callerJobPath, callerRunId, seq, targetTenant, jobPath, params, ""));
             if (reply.isFailure()) {
-                getContext().onFailure(new AbortException("varroaBuild: " + reply.describe()));
-                return true;
+                // The first call fails the step. A step that already waits
+                // tries again: the recorder may be restarting.
+                return untriggered ? retryTrigger(reply.describe()) : fail(reply.describe());
+            }
+            if (reply.isPermanentVeto()) {
+                return fail(reply.describeVeto());
             }
             if (!reply.reasonCode().isEmpty()) {
-                getContext().onFailure(new AbortException("varroaBuild: " + reply.describeVeto()));
-                return true;
+                return retryTrigger(reply.describeVeto());
             }
+            // A save between these lines must not hold an accepted call with no run id.
             runId = reply.getString("run_id", "");
+            untriggered = false;
 
             if (!wait) {
-                getContext().onSuccess(pendingHandleMap());
+                succeed(pendingHandleMap());
                 return true;
             }
 
@@ -173,16 +203,85 @@ public class VarroaBuildStep extends Step {
             return handlePolledState(state, reply);
         }
 
+        /** Schedules the next build call. The build log names each new refusal. */
+        private boolean retryTrigger(String refusal) throws Exception {
+            untriggered = true;
+            TaskListener listener = getContext().get(TaskListener.class);
+            if (!refusal.equals(lastRefusal) && listener != null) {
+                lastRefusal = refusal;
+                listener.getLogger().println("varroaBuild: " + jobPath + " did not start yet (" + refusal
+                        + "); the step tries again");
+            }
+            scheduleNext(elapsedMillis());
+            return false;
+        }
+
+        /** Fails the step and returns {@code true}, the finished answer of {@link #start()}. */
+        private boolean fail(String text) {
+            failWith(new AbortException("varroaBuild: " + text));
+            return true;
+        }
+
         @Override
         public void onResume() {
-            if (!wait) {
+            if (!wait && !untriggered) {
+                // The recorder accepted the build call, and Jenkins stopped
+                // before the program took the handle. An accepted first call
+                // never suspends the step, so no other state gets here.
+                succeed(pendingHandleMap());
                 return;
             }
             scheduleNext(0);
         }
 
+        @Override
+        public void stop(Throwable cause) throws Exception {
+            if (finish()) {
+                super.stop(cause);
+            }
+        }
+
+        /** Claims the one outcome of the step. A reply that arrives after {@link #stop} gets {@code false}. */
+        private synchronized boolean finish() {
+            boolean first = !finished;
+            finished = true;
+            return first;
+        }
+
+        private synchronized boolean isFinished() {
+            return finished;
+        }
+
+        private void succeed(Map<String, Object> handle) {
+            if (finish()) {
+                getContext().onSuccess(handle);
+            }
+        }
+
+        private void failWith(Throwable cause) {
+            if (finish()) {
+                getContext().onFailure(cause);
+            }
+        }
+
         private void poll() {
+            if (isFinished()) {
+                return;
+            }
             try {
+                if (untriggered) {
+                    if (elapsedMillis() >= VarroaPollPolicy.PENDING_CEILING_MILLIS) {
+                        fail("no build of " + jobPath + " started within 24 hours: " + lastRefusal);
+                        return;
+                    }
+                    // A killed build calls no stop(). The read of its run
+                    // then throws, so the step sends no build call.
+                    Run<?, ?> run = getContext().get(Run.class);
+                    if (run != null && run.isBuilding()) {
+                        trigger();
+                    }
+                    return;
+                }
                 VarroaCrossTenantReply reply = runId.isEmpty()
                         ? VarroaCrossTenantReply.parse(VarroaCrossTenantOps.client()
                                 .crossTenantStatusByIntentKey(callerJobPath, intentKey))
@@ -193,7 +292,7 @@ public class VarroaBuildStep extends Step {
                 // TRIGGER_FAILED row exists. A later NOT_FOUND means the row is
                 // gone, and no poll brings it back.
                 if (reply.isFailure() && VarroaCrossTenantReply.CODE_NOT_FOUND.equals(reply.code)) {
-                    getContext().onFailure(new AbortException("varroaBuild: " + reply.describe()));
+                    failWith(new AbortException("varroaBuild: " + reply.describe()));
                     return;
                 }
                 if (reply.isFailure()) {
@@ -205,7 +304,7 @@ public class VarroaBuildStep extends Step {
                 // A revoked grant or a fenced caller never clears by waiting, so
                 // a permanent veto fails the step. A retryable veto polls again.
                 if (reply.isPermanentVeto()) {
-                    getContext().onFailure(new AbortException("varroaBuild: " + reply.describeVeto()));
+                    failWith(new AbortException("varroaBuild: " + reply.describeVeto()));
                     return;
                 }
                 if (!reply.reasonCode().isEmpty()) {
@@ -220,7 +319,7 @@ public class VarroaBuildStep extends Step {
                 handlePolledState(state, reply);
             } catch (Exception e) {
                 try {
-                    getContext().onFailure(e);
+                    failWith(e);
                 } catch (Exception ignored) {
                     // The context is already closed.
                 }
@@ -233,7 +332,7 @@ public class VarroaBuildStep extends Step {
             if (VarroaCrossTenantOps.STATE_PENDING.equals(state)) {
                 TaskListener listener = getContext().get(TaskListener.class);
                 if (elapsed >= VarroaPollPolicy.PENDING_CEILING_MILLIS) {
-                    getContext().onFailure(new AbortException("varroaBuild: no run appeared for " + jobPath
+                    failWith(new AbortException("varroaBuild: no run appeared for " + jobPath
                             + " within 24 hours; a lost trigger, or a target cell still waking, are the two causes"));
                     return true;
                 }
@@ -247,7 +346,7 @@ public class VarroaBuildStep extends Step {
                 return false;
             }
             if ("interrupted".equals(state)) {
-                getContext().onFailure(new AbortException(
+                failWith(new AbortException(
                         "varroaBuild: " + jobPath + " (run " + runId + ") was interrupted"));
                 return true;
             }
@@ -256,7 +355,7 @@ public class VarroaBuildStep extends Step {
             // has no outcome of its own. The step therefore fails whatever
             // propagate says, as it does for an interrupted run.
             if (VarroaCrossTenantOps.STATE_DUPLICATE.equals(state)) {
-                getContext().onFailure(new AbortException(
+                failWith(new AbortException(
                         "varroaBuild: " + jobPath + " (run " + runId + ") is a duplicate: "
                                 + "another run of the same job gives the outcome"));
                 return true;
@@ -266,12 +365,12 @@ public class VarroaBuildStep extends Step {
                         callerJobPath, intentKey);
                 String result = reply.getString("result", "");
                 if (propagate && !"SUCCESS".equals(result)) {
-                    getContext().onFailure(new AbortException(
+                    failWith(new AbortException(
                             "varroaBuild: " + jobPath + " (run " + runId + ") finished " + result
                                     + reply.describeTriggerFailure()));
                     return true;
                 }
-                getContext().onSuccess(handle);
+                succeed(handle);
                 return true;
             }
             // queued or running: keep polling, on the same cadence, no ceiling.
@@ -279,9 +378,20 @@ public class VarroaBuildStep extends Step {
             return false;
         }
 
-        private void scheduleNext(long elapsedMillis) {
-            long delay = VarroaPollPolicy.nextDelayMillis(elapsedMillis, random());
-            Timer.get().schedule(this::poll, delay, TimeUnit.MILLISECONDS);
+        /**
+         * Schedules the next poll. The Timer pool holds 10 threads for all of
+         * Jenkins, so it only starts the poll. The HTTP call runs on
+         * {@link Computer#threadPoolForRemoting}, which has no thread limit. A
+         * waiting step holds at most one thread of it.
+         */
+        private void scheduleNext(long cadenceMillis) {
+            long delay = VarroaPollPolicy.nextDelayMillis(cadenceMillis, random());
+            if (untriggered) {
+                long left = VarroaPollPolicy.PENDING_CEILING_MILLIS - elapsedMillis();
+                delay = Math.min(delay, Math.max(0L, left));
+            }
+            Timer.get().schedule(() -> Computer.threadPoolForRemoting.execute(this::poll), delay,
+                    TimeUnit.MILLISECONDS);
         }
 
         private long elapsedMillis() {
