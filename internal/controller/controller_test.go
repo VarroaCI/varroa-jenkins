@@ -127,7 +127,11 @@ type testClient struct {
 	// the precondition check. It may call into the test client. The client
 	// holds no lock.
 	afterCreateFence func()
-	composedBundles  map[string]*v1alpha1.ComposedBundle
+	// startCalls counts the scale-ups of StartStatefulSet. afterStartFence runs
+	// after its fence, before the precondition check.
+	startCalls      int
+	afterStartFence func()
+	composedBundles map[string]*v1alpha1.ComposedBundle
 
 	// profiles stores JenkinsVersionProfiles by name.
 	profiles map[string]*v1alpha1.JenkinsVersionProfile
@@ -916,6 +920,29 @@ func (t *testClient) ScaleStatefulSetToZero(ctx context.Context, name, _ string,
 	t.stsRV[name]++
 	t.scaleCalls[name] = 0
 	return nil
+}
+
+// StartStatefulSet models the ClientsetClient contract on the test
+// StatefulSets. It keeps the last spec, because it writes no pod template.
+func (t *testClient) StartStatefulSet(ctx context.Context, name, _ string, fence func(context.Context) error) (bool, error) {
+	replicas, found := t.stsReplicas[name]
+	if !found || replicas > 0 {
+		return found, nil
+	}
+	rv := t.stsRV[name]
+	t.startCalls++
+	if err := fence(ctx); err != nil {
+		return true, err
+	}
+	if t.afterStartFence != nil {
+		t.afterStartFence()
+	}
+	if t.stsRV[name] != rv {
+		return true, apierrors.NewConflict(schema.GroupResource{Group: "apps", Resource: "statefulsets"}, name, fmt.Errorf("resourceVersion changed"))
+	}
+	t.stsReplicas[name] = 1
+	t.stsRV[name]++
+	return true, nil
 }
 func (t *testClient) StreamPodLogs(_ context.Context, _, _ string, opts corev1.PodLogOptions) (io.ReadCloser, error) {
 	t.podLogCalls++

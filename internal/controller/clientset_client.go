@@ -463,18 +463,51 @@ func (c *ClientsetClient) ScaleStatefulSetToZero(ctx context.Context, name, name
 	if err := fence(ctx); err != nil {
 		return err
 	}
-	patch, err := json.Marshal(map[string]any{
-		"metadata": map[string]any{"resourceVersion": sts.ResourceVersion},
-		"spec":     map[string]any{"replicas": 0},
-	})
-	if err != nil {
-		return err
-	}
-	_, err = c.clientset.AppsV1().StatefulSets(namespace).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
+	err = c.patchStatefulSetReplicas(ctx, sts, 0)
 	if apierrors.IsNotFound(err) {
 		return nil
 	}
 	return err
+}
+
+// patchStatefulSetReplicas sends the replica count under the resourceVersion of sts.
+func (c *ClientsetClient) patchStatefulSetReplicas(ctx context.Context, sts *appsv1.StatefulSet, replicas int32) error {
+	patch, err := json.Marshal(map[string]any{
+		"metadata": map[string]any{"resourceVersion": sts.ResourceVersion},
+		"spec":     map[string]any{"replicas": replicas},
+	})
+	if err != nil {
+		return err
+	}
+	_, err = c.clientset.AppsV1().StatefulSets(sts.Namespace).Patch(ctx, sts.Name, types.MergePatchType, patch, metav1.PatchOptions{})
+	return err
+}
+
+// StartStatefulSet scales a StatefulSet that is at 0 to 1 with its present pod
+// template. It reads the StatefulSet, calls fence, and then sends the same
+// conditional patch as ScaleStatefulSetToZero. A StatefulSet that is not at 0
+// gets no fence call and no patch. exists is false when the StatefulSet is
+// missing, also when it goes before the patch lands.
+func (c *ClientsetClient) StartStatefulSet(ctx context.Context, name, namespace string, fence func(context.Context) error) (exists bool, err error) {
+	sts, err := c.clientset.AppsV1().StatefulSets(namespace).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	// A nil Replicas means 1 (the API default).
+	if sts.Spec.Replicas == nil || *sts.Spec.Replicas > 0 {
+		return true, nil
+	}
+	if err := fence(ctx); err != nil {
+		return true, err
+	}
+	err = c.patchStatefulSetReplicas(ctx, sts, 1)
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	return true, err
 }
 
 // GetStatefulSetPluginsChecksum reads the plugins-checksum annotation from the

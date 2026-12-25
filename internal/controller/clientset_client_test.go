@@ -2661,6 +2661,41 @@ func TestScaleStatefulSetToZero_FenceErrorSendsNoPatch(t *testing.T) {
 	}
 }
 
+// TestStartStatefulSet pins that the start sends the replica count alone, under
+// the resourceVersion that it read, and only for a StatefulSet at 0.
+func TestStartStatefulSet(t *testing.T) {
+	zero, one := int32(0), int32(1)
+	fenceErr := errors.New("fence refused")
+	for name, tc := range map[string]struct {
+		sts        *appsv1.StatefulSet
+		fenceErr   error
+		wantExists bool
+		wantFence  int
+		wantPatch  string
+	}{
+		"at 0":         {scaleTestStatefulSet(&zero), nil, true, 1, `{"metadata":{"resourceVersion":"7"},"spec":{"replicas":1}}`},
+		"at 1":         {scaleTestStatefulSet(&one), nil, true, 0, ""},
+		"nil replicas": {scaleTestStatefulSet(nil), nil, true, 0, ""},
+		"missing":      {nil, nil, false, 0, ""},
+		"fence error":  {scaleTestStatefulSet(&zero), fenceErr, true, 1, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, patches := scaleTestClient(tc.sts)
+			fences := 0
+			exists, err := c.StartStatefulSet(context.Background(), "web", "ns", func(context.Context) error {
+				fences++
+				return tc.fenceErr
+			})
+			if !errors.Is(err, tc.fenceErr) || exists != tc.wantExists || fences != tc.wantFence {
+				t.Fatalf("exists = %v, err = %v, fence calls = %d; want %v, %v, %d", exists, err, fences, tc.wantExists, tc.fenceErr, tc.wantFence)
+			}
+			if got := strings.Join(*patches, "\n"); got != tc.wantPatch {
+				t.Fatalf("patches = %s, want %s", got, tc.wantPatch)
+			}
+		})
+	}
+}
+
 // noStatefulSetFence is a fence that always passes.
 func noStatefulSetFence(context.Context) error { return nil }
 

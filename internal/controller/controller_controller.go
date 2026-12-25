@@ -1118,6 +1118,11 @@ type ResourceClient interface {
 	// resourceVersion it read, so a scale-up that lands after the read
 	// conflicts. A fence error or a conflict is returned unchanged.
 	ScaleStatefulSetToZero(ctx context.Context, name, namespace string, fence func(context.Context) error) error
+	// StartStatefulSet scales a StatefulSet that is at 0 to 1 and changes
+	// nothing else of it. exists is false when the StatefulSet is missing. It
+	// calls fence and carries the resourceVersion as ScaleStatefulSetToZero
+	// does, and it sends no write when the StatefulSet is not at 0.
+	StartStatefulSet(ctx context.Context, name, namespace string, fence func(context.Context) error) (exists bool, err error)
 	CreateSecret(ctx context.Context, name, namespace string, labels map[string]string, data map[string][]byte) error
 	CreateSecretExclusive(ctx context.Context, name, namespace string, labels map[string]string, data map[string][]byte) error
 	CreateOrUpdateSecret(ctx context.Context, name, namespace string, data map[string][]byte) error
@@ -3070,25 +3075,7 @@ func (r *Reconciler) reconcileController(ctx context.Context, cr *v1alpha1.Contr
 		} else if err := r.reconcileCellNetworkPolicy(ctx, cr, contrib); err != nil {
 			r.Logger.Warn("reconcile cell network policy", "controller", cr.Namespace+"/"+cr.Name, "error", err)
 		}
-		rolled = r.reconcileVersionRoll(ctx, cr)
-		if !rolled {
-			rolled = r.reconcileContainerSpecRoll(ctx, cr)
-		}
-		if !rolled {
-			rolled = r.reconcileMiteTransportEnvRoll(ctx, cr)
-		}
-		if !rolled && oldPhase == v1alpha1.ControllerPhaseConnected {
-			rolled = r.reconcileHeadlessRoll(ctx, cr)
-		}
-		if !rolled && oldPhase == v1alpha1.ControllerPhaseConnected {
-			rolled = r.reconcileArtifactSecretRoll(ctx, cr)
-		}
-		if !rolled && oldPhase == v1alpha1.ControllerPhaseConnected {
-			rolled = r.reconcileJenkinsUpstreamRoll(ctx, cr)
-		}
-		if !rolled && oldPhase == v1alpha1.ControllerPhaseConnected {
-			rolled = r.reconcilePodSettings(ctx, cr)
-		}
+		rolled = r.reconcilePodRolls(ctx, cr)
 		r.deleteWakeSlice(ctx, cr, logger)
 	}
 
@@ -3698,8 +3685,26 @@ func (r *Reconciler) handleProvisioning(ctx context.Context, cr *v1alpha1.Contro
 	compat := EvaluateCoreCompat(cr.Spec.Version, profile, matchKind, ProfilePluginSetReady(profile), pluginlock.Baseline(), pluginlock.SupportedFloor())
 	r.setVersionUpgradeBlocked(cr, compat)
 	if compat.Verdict != CompatOK {
-		r.persistStatusDiagnostics(ctx, cr)
-		return fmt.Errorf("version upgrade blocked: %s", compat.Message)
+		// The pod that ran before still starts, from the StatefulSet and the
+		// ConfigMaps as they are. Only a new pod template is refused.
+		exists, err := r.startUnchangedPod(ctx, cr)
+		if err != nil {
+			if ctx.Err() != nil {
+				return context.Cause(ctx)
+			}
+			r.markReconcileBlocked(ctx, cr, v1alpha1.ReasonReconcileBlockedStatefulSetCreateFailed, err.Error())
+			return fmt.Errorf("start statefulset: %w", err)
+		}
+		if !exists {
+			r.persistStatusDiagnostics(ctx, cr)
+			return fmt.Errorf("version upgrade blocked: %s", compat.Message)
+		}
+		defaults, err := r.readProvisioningDefaults(ctx)
+		if err != nil {
+			r.persistStatusDiagnostics(ctx, cr)
+			return fmt.Errorf("read provisioning defaults: %w", err)
+		}
+		return r.awaitPodStart(ctx, cr, defaults)
 	}
 	coreSet, err := r.resolveCoreSet(ctx, cr, profile, r.Logger)
 	if err != nil {
@@ -4115,6 +4120,13 @@ log.info('Varroa init: realm and RBAC are managed declaratively by JCasC')
 		}
 	}
 
+	return r.awaitPodStart(ctx, cr, defaults)
+}
+
+// awaitPodStart ends a provisioning pass whose StatefulSet is scaled up. It
+// moves cr to Running when the pod is ready, and to Failed when the
+// provisioning budget is spent.
+func (r *Reconciler) awaitPodStart(ctx context.Context, cr *v1alpha1.Controller, defaults *v1alpha1.ProvisioningDefaults) error {
 	// Enforce provisioning timeout against ProvisioningStartedAt, not
 	// CreationTimestamp. CreationTimestamp is the age of the CR object and
 	// would immediately fail any controller that re-enters this phase after
@@ -4160,7 +4172,7 @@ log.info('Varroa init: realm and RBAC are managed declaratively by JCasC')
 	}
 
 	// Only transition to Running when the StatefulSet is actually ready.
-	ready, err := r.client.IsStatefulSetReady(ctx, pre, cr.Namespace)
+	ready, err := r.client.IsStatefulSetReady(ctx, controllerPrefix(cr), cr.Namespace)
 	if err != nil {
 		// applyProvisioningPluginInitFailure may have just recorded a
 		// PluginRollFailed diagnostic; don't let this error return drop it.
@@ -4702,6 +4714,16 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 					Message: message,
 				})
 				markRolloutHold(&cr.Status, hold)
+
+			case versionRefused(cr) && (automatic || approved):
+				// Provisioning installs nothing for a refused version, so
+				// the roll waits until the version is accepted.
+				cr.Status.Conditions = setCondition(cr.Status.Conditions, v1alpha1.ControllerCondition{
+					Type:    v1alpha1.ConditionPluginInstallRequired,
+					Status:  metav1.ConditionTrue,
+					Reason:  v1alpha1.ReasonPluginInstallRequired,
+					Message: strings.Join(pluginChangeDiff(desiredLines, bakedLines), ", ") + " — held while the Jenkins version is refused",
+				})
 
 			case automatic || approved:
 				// A roll is warranted — hand off to handleProvisioning via a phase
@@ -5544,7 +5566,8 @@ func (r *Reconciler) connectsInSamePass(cr *v1alpha1.Controller, contribErr erro
 // this writes the status first. Otherwise the Connected phase is lost and
 // the Running timeout guard can fail a connected controller.
 func (r *Reconciler) runConnectedAfterRunning(ctx context.Context, cr *v1alpha1.Controller, contrib runners.RunnerContribution) error {
-	if r.reconcileHeadlessRoll(ctx, cr) || r.reconcileArtifactSecretRoll(ctx, cr) || r.reconcileJenkinsUpstreamRoll(ctx, cr) {
+	if !versionRefused(cr) &&
+		(r.reconcileHeadlessRoll(ctx, cr) || r.reconcileArtifactSecretRoll(ctx, cr) || r.reconcileJenkinsUpstreamRoll(ctx, cr)) {
 		return nil
 	}
 	err := r.handleConnected(ctx, cr, contrib)

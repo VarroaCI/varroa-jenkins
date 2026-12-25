@@ -505,6 +505,9 @@ func (f *fakeResourceClient) ListOperatorPodIPs(_ context.Context, _ string) ([]
 func (f *fakeResourceClient) ScaleStatefulSetToZero(_ context.Context, _, _ string, _ func(context.Context) error) error {
 	return nil
 }
+func (f *fakeResourceClient) StartStatefulSet(_ context.Context, _, _ string, _ func(context.Context) error) (bool, error) {
+	return false, nil
+}
 func (f *fakeResourceClient) StreamPodLogs(_ context.Context, _, _ string, _ corev1.PodLogOptions) (io.ReadCloser, error) {
 	return nil, nil
 }
