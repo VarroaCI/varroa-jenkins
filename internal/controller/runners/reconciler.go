@@ -139,8 +139,14 @@ func (r *Reconciler) Tick(ctx context.Context) TickResult {
 
 	for _, runner := range runnerList {
 		tenant := tenantsByName[runner.Spec.Tenant]
-		eval := r.evaluateWithCredential(ctx, runner, tenant)
-		r.applyTick(ctx, runner, eval, now, log)
+		eval, err := r.evaluateWithCredential(ctx, runner, tenant)
+		if err != nil {
+			// The read gives no verdict, so the runner keeps its status
+			// until the next tick.
+			log.Warn("runner tick: status kept", "error", err)
+		} else {
+			r.applyTick(ctx, runner, eval, now, log)
+		}
 
 		if eval.Cell != "" && eval.CellNamespace != "" {
 			key := CellKey{Cluster: eval.Cluster, Namespace: eval.CellNamespace, Name: eval.Cell}
@@ -180,24 +186,29 @@ func (r *Reconciler) Tick(ctx context.Context) TickResult {
 // evaluateWithCredential applies tick step 7 on top of evaluateRunner's
 // steps 3 to 6: for an ssh runner steps 3 to 6 left delivered, it reads the
 // credential Secret and turns Delivered false with reason
-// CredentialMissing or CredentialMalformed on a fault. BuildContribution
+// CredentialMissing or CredentialMalformed on a fault. An error is a failed
+// read, and the evaluation then holds only steps 3 to 6. BuildContribution
 // applies the same read for the same runner on its own separate call, so
 // the reported status and the rendered node set can never disagree.
-func (r *Reconciler) evaluateWithCredential(ctx context.Context, runner *v1alpha1.Runner, tenant *v1alpha1.Tenant) evaluation {
+func (r *Reconciler) evaluateWithCredential(ctx context.Context, runner *v1alpha1.Runner, tenant *v1alpha1.Tenant) (evaluation, error) {
 	eval := evaluateRunner(runner, tenant)
 	if !eval.Delivered || runner.Spec.Launcher != launcherSSH {
-		return eval
+		return eval, nil
 	}
 	agentNamespace := ""
 	if tenant != nil && tenant.Spec.Pipelines != nil {
 		agentNamespace = tenant.Spec.Pipelines.AgentNamespace
 	}
-	if _, fault := readCredential(ctx, r.Secrets, runner, agentNamespace); fault != nil {
+	_, fault, err := readCredential(ctx, r.Secrets, runner, agentNamespace)
+	if err != nil {
+		return eval, err
+	}
+	if fault != nil {
 		eval.Delivered = false
 		eval.Reason = fault.Reason
 		eval.Message = fault.Message
 	}
-	return eval
+	return eval, nil
 }
 
 // applyTick computes runner's new status from eval, mints a door token when

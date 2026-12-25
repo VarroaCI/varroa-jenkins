@@ -14,6 +14,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/bundle"
 	"github.com/varroaci/varroa-jenkins/internal/controller/cells"
 	"github.com/varroaci/varroa-jenkins/internal/controller/pluginlock"
+	"github.com/varroaci/varroa-jenkins/internal/controller/secretread"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 )
 
@@ -71,7 +72,7 @@ func renderPoolMail(m *v1alpha1.CellPoolMail, secrets []map[string][]byte, listE
 	var username, password string
 	if m.CredentialRef != "" {
 		if listErr != nil {
-			out.fail(ReasonPoolMailCredentialMissing, fmt.Sprintf("list pool mail credential secrets: %v", listErr))
+			out.fail(ReasonPoolMailCredentialMissing, "list pool mail credential secrets: "+secretread.Cause(listErr))
 			return out
 		}
 		data := findPoolLibrarySecret(secrets, m.CredentialRef)
@@ -226,6 +227,10 @@ func (r *Reconciler) applyPoolMail(ctx context.Context, cr *v1alpha1.Controller,
 	var listErr error
 	if mail != nil && mail.CredentialRef != "" {
 		secrets, listErr = r.client.ListSecrets(ctx, r.getOperatorNamespace(), poolMailCredentialLabelSelector)
+	}
+
+	if err := credentialReadError(listErr); err != nil {
+		return err
 	}
 
 	set := renderPoolMail(mail, secrets, listErr, coreSet)

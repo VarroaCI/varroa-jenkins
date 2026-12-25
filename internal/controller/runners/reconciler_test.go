@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 	"time"
 
@@ -580,6 +581,46 @@ func TestTick_CredentialFault_SkipsProbe(t *testing.T) {
 	ready := findReady(got.Status.Conditions)
 	if ready == nil || ready.Status != metav1.ConditionFalse || ready.Reason != ReasonCredentialMissing {
 		t.Fatalf("Ready condition = %+v, want False/%s", ready, ReasonCredentialMissing)
+	}
+}
+
+// TestTick_CredentialReadFailure_KeepsTheStatus pins that a failed list of the
+// Secrets changes no status of an ssh runner, does not stop another runner, and
+// still names the cell. BuildContribution gives an error for the same failure.
+func TestTick_CredentialReadFailure_KeepsTheStatus(t *testing.T) {
+	f := crdstore.NewFake()
+	crdstore.MustSeed(f, placedTenant("payments", "cell-a", "varroa-system"))
+	crdstore.MustSeed(f, sshRunner("win-1", "payments"))
+	seedCell(t, f, "cell-a", "varroa-system")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]bool{"offline": false})
+	}))
+	t.Cleanup(srv.Close)
+	rec := newTestReconciler(f)
+	rec.ServiceURL = func(*v1alpha1.Controller) string { return srv.URL }
+	rec.Tick(context.Background())
+	before := getRunner(t, f, "win-1").Status
+	if !before.Connected {
+		t.Fatalf("setup: status = %+v, want a connected runner", before)
+	}
+
+	secrets := sshSecrets()
+	secrets.err = errors.New("etcdserver: request timed out")
+	rec.Secrets = secrets
+	crdstore.MustSeed(f, inboundRunner())
+	result := rec.Tick(context.Background())
+
+	if after := getRunner(t, f, "win-1").Status; !reflect.DeepEqual(before, after) {
+		t.Errorf("status = %+v, want it kept as %+v", after, before)
+	}
+	if !getRunner(t, f, "agent-1").Status.Connected {
+		t.Error("the inbound runner got no status, want its probe")
+	}
+	if len(result.TouchedCells) != 1 || result.TouchedCells[0].Name != "cell-a" {
+		t.Errorf("TouchedCells = %+v, want cell-a", result.TouchedCells)
+	}
+	if contrib, err := BuildContribution(context.Background(), f, secrets, cellFor("cell-a")); !errors.Is(err, errCredentialRead) || contrib.Nodes != nil {
+		t.Errorf("BuildContribution = %+v, %v, want only the read failure", contrib, err)
 	}
 }
 

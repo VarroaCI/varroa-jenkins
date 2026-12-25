@@ -2,10 +2,12 @@ package runners
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/controller/secretread"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 )
 
@@ -44,7 +46,12 @@ type Credential struct {
 	HasPassphrase bool
 }
 
-// CredentialFault is a step-7 read fault: one of the two Ready=False
+// errCredentialRead marks a failed read of the labelled Secrets. It says
+// nothing about the Secret of a runner: a caller stops its decision and keeps
+// the present state of the runner.
+var errCredentialRead = errors.New("credential Secret read failed")
+
+// CredentialFault is a step-7 verdict on the Secret: one of the two Ready=False
 // reasons above, plus the message a Runner's status would carry.
 type CredentialFault struct {
 	Reason  string
@@ -68,15 +75,23 @@ func BuildCredentials(ctx context.Context, backend crdstore.Backend, secrets Sec
 // readCredential resolves runner's spec.credentialRef against the Secrets
 // labelled varroa.dev/runner-credential: "true" in agentNamespace (design
 // D5). A fault return means the runner is not deliverable for its ssh
-// launcher; the caller renders no credential for it.
-func readCredential(ctx context.Context, secrets SecretReader, runner *v1alpha1.Runner, agentNamespace string) (*Credential, *CredentialFault) {
+// launcher; the caller renders no credential for it. A namespace that the
+// operator may not read is such a fault. An error return wraps
+// errCredentialRead and gives no verdict.
+func readCredential(ctx context.Context, secrets SecretReader, runner *v1alpha1.Runner, agentNamespace string) (*Credential, *CredentialFault, error) {
 	if runner.Spec.CredentialRef == "" {
-		return nil, &CredentialFault{Reason: ReasonCredentialMissing, Message: "spec.credentialRef is empty"}
+		return nil, &CredentialFault{Reason: ReasonCredentialMissing, Message: "spec.credentialRef is empty"}, nil
 	}
 
 	records, err := secrets.ListSecrets(ctx, agentNamespace, runnerCredentialLabelSelector)
+	if err != nil && !secretread.IsAnswer(err) {
+		return nil, nil, fmt.Errorf("runner %q: %w: %s", runner.Name, errCredentialRead, secretread.Cause(err))
+	}
 	if err != nil {
-		return nil, &CredentialFault{Reason: ReasonCredentialMissing, Message: fmt.Sprintf("list runner-credential secrets: %v", err)}
+		return nil, &CredentialFault{
+			Reason:  ReasonCredentialMissing,
+			Message: fmt.Sprintf("the operator cannot list the credential Secrets of namespace %q: %s", agentNamespace, secretread.Cause(err)),
+		}, nil
 	}
 
 	var data map[string][]byte
@@ -90,7 +105,7 @@ func readCredential(ctx context.Context, secrets SecretReader, runner *v1alpha1.
 		return nil, &CredentialFault{
 			Reason:  ReasonCredentialMissing,
 			Message: fmt.Sprintf("no secret %q labelled %s in namespace %q", runner.Spec.CredentialRef, runnerCredentialLabelSelector, agentNamespace),
-		}
+		}, nil
 	}
 
 	username := string(data["username"])
@@ -99,7 +114,7 @@ func readCredential(ctx context.Context, secrets SecretReader, runner *v1alpha1.
 		return nil, &CredentialFault{
 			Reason:  ReasonCredentialMalformed,
 			Message: fmt.Sprintf("secret %q is missing the username or privateKey data key", runner.Spec.CredentialRef),
-		}
+		}, nil
 	}
 
 	passphraseBytes, hasPassphrase := data["passphrase"]
@@ -110,7 +125,7 @@ func readCredential(ctx context.Context, secrets SecretReader, runner *v1alpha1.
 			return nil, &CredentialFault{
 				Reason:  ReasonCredentialMalformed,
 				Message: fmt.Sprintf("secret %q carries an unresolved %s substitution token", runner.Spec.CredentialRef, unresolvedVarToken),
-			}
+			}, nil
 		}
 	}
 
@@ -119,7 +134,7 @@ func readCredential(ctx context.Context, secrets SecretReader, runner *v1alpha1.
 		PrivateKey:    privateKey,
 		Passphrase:    passphrase,
 		HasPassphrase: hasPassphrase,
-	}, nil
+	}, nil, nil
 }
 
 // renderCredential builds one SYSTEM-scope global credentials.system.

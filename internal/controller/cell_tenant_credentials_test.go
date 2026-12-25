@@ -45,6 +45,17 @@ func seedTenantCredentialSecretIn(t *testing.T, client *testClient, namespace, n
 	client.existingSecrets[name] = data
 }
 
+// mustProjectCredentials projects the credentials of payments, whose Secrets
+// the operator can read.
+func mustProjectCredentials(t *testing.T, rec *Reconciler, folder *items.Item) []v1alpha1.TenantWarning {
+	t.Helper()
+	warnings, err := rec.projectTenantCredentials(context.Background(), "payments", tenantCredentialTestNamespace, folder)
+	if err != nil {
+		t.Fatalf("projectTenantCredentials: %v", err)
+	}
+	return warnings
+}
+
 func newFolderItem(t *testing.T) *items.Item {
 	t.Helper()
 	return &items.Item{Kind: "folder", Name: "payments"}
@@ -73,7 +84,7 @@ func TestProjectTenantCredentials_HappyPath(t *testing.T) {
 	rec := newTestReconciler(client)
 	folder := newFolderItem(t)
 
-	warnings := rec.projectTenantCredentials(context.Background(), "payments", "payments-ns", folder)
+	warnings := mustProjectCredentials(t, rec, folder)
 	if len(warnings) != 0 {
 		t.Fatalf("expected no warnings, got %+v", warnings)
 	}
@@ -123,7 +134,7 @@ func TestProjectTenantCredentials_MalformedSecretSkipped(t *testing.T) {
 	rec := newTestReconciler(client)
 	folder := newFolderItem(t)
 
-	warnings := rec.projectTenantCredentials(context.Background(), "payments", "payments-ns", folder)
+	warnings := mustProjectCredentials(t, rec, folder)
 	if len(warnings) != 1 || warnings[0].Reason != v1alpha1.TenantReasonCredentialSkipped || warnings[0].Tenant != "payments" {
 		t.Fatalf("expected one CredentialSkipped warning, got %+v", warnings)
 	}
@@ -148,7 +159,7 @@ func TestProjectTenantCredentials_UnknownKindSkipped(t *testing.T) {
 	rec := newTestReconciler(client)
 	folder := newFolderItem(t)
 
-	warnings := rec.projectTenantCredentials(context.Background(), "payments", "payments-ns", folder)
+	warnings := mustProjectCredentials(t, rec, folder)
 	if len(warnings) != 1 || warnings[0].Reason != v1alpha1.TenantReasonCredentialSkipped {
 		t.Fatalf("expected one CredentialSkipped warning, got %+v", warnings)
 	}
@@ -170,7 +181,7 @@ func TestProjectTenantCredentials_DuplicateIDSkipped(t *testing.T) {
 	rec := newTestReconciler(client)
 	folder := newFolderItem(t)
 
-	warnings := rec.projectTenantCredentials(context.Background(), "payments", "payments-ns", folder)
+	warnings := mustProjectCredentials(t, rec, folder)
 	if len(warnings) != 1 || warnings[0].Reason != v1alpha1.TenantReasonCredentialSkipped {
 		t.Fatalf("expected one CredentialSkipped warning, got %+v", warnings)
 	}
@@ -226,7 +237,7 @@ func TestProjectTenantCredentials_SSHPrivateKey(t *testing.T) {
 	rec := newTestReconciler(client)
 	folder := newFolderItem(t)
 
-	warnings := rec.projectTenantCredentials(context.Background(), "payments", tenantCredentialTestNamespace, folder)
+	warnings := mustProjectCredentials(t, rec, folder)
 	if len(warnings) != 0 {
 		t.Fatalf("expected no warnings, got %+v", warnings)
 	}
@@ -263,7 +274,7 @@ func TestProjectTenantCredentials_SSHPrivateKeyNoPassphrase(t *testing.T) {
 			rec := newTestReconciler(client)
 			folder := newFolderItem(t)
 
-			warnings := rec.projectTenantCredentials(context.Background(), "payments", tenantCredentialTestNamespace, folder)
+			warnings := mustProjectCredentials(t, rec, folder)
 			if len(warnings) != 0 {
 				t.Fatalf("expected no warnings, got %+v", warnings)
 			}
@@ -291,7 +302,7 @@ func TestProjectTenantCredentials_SSHPrivateKeyMissingPrivateKey(t *testing.T) {
 			rec := newTestReconciler(client)
 			folder := newFolderItem(t)
 
-			warnings := rec.projectTenantCredentials(context.Background(), "payments", tenantCredentialTestNamespace, folder)
+			warnings := mustProjectCredentials(t, rec, folder)
 			want := `secret "deploy-key": sshPrivateKey secret missing the privateKey data key`
 			if len(warnings) != 1 || warnings[0].Reason != v1alpha1.TenantReasonCredentialSkipped || warnings[0].Message != want {
 				t.Fatalf("expected one CredentialSkipped warning %q, got %+v", want, warnings)
@@ -315,7 +326,7 @@ func TestProjectTenantCredentials_SSHPrivateKeyMissingUsername(t *testing.T) {
 			rec := newTestReconciler(client)
 			folder := newFolderItem(t)
 
-			warnings := rec.projectTenantCredentials(context.Background(), "payments", tenantCredentialTestNamespace, folder)
+			warnings := mustProjectCredentials(t, rec, folder)
 			want := `secret "deploy-key": sshPrivateKey secret missing the username data key`
 			if len(warnings) != 1 || warnings[0].Reason != v1alpha1.TenantReasonCredentialSkipped || warnings[0].Message != want {
 				t.Fatalf("expected one CredentialSkipped warning %q, got %+v", want, warnings)
@@ -339,7 +350,7 @@ func TestProjectTenantCredentials_SSHPrivateKeyDuplicateID(t *testing.T) {
 	rec := newTestReconciler(client)
 	folder := newFolderItem(t)
 
-	warnings := rec.projectTenantCredentials(context.Background(), "payments", tenantCredentialTestNamespace, folder)
+	warnings := mustProjectCredentials(t, rec, folder)
 	want := `secret "cred-b": duplicate credential id "dup"`
 	if len(warnings) != 1 || warnings[0].Reason != v1alpha1.TenantReasonCredentialSkipped || warnings[0].Message != want {
 		t.Fatalf("expected one CredentialSkipped warning %q, got %+v", want, warnings)
@@ -588,7 +599,7 @@ func TestProjectTenantCredentials_SecretFile(t *testing.T) {
 	rec := newTestReconciler(client)
 	folder := newFolderItem(t)
 
-	warnings := rec.projectTenantCredentials(context.Background(), "payments", tenantCredentialTestNamespace, folder)
+	warnings := mustProjectCredentials(t, rec, folder)
 	if len(warnings) != 0 {
 		t.Fatalf("expected no warnings, got %+v", warnings)
 	}
@@ -615,7 +626,7 @@ func TestProjectTenantCredentials_SecretFileDefaultFilename(t *testing.T) {
 	rec := newTestReconciler(client)
 	folder := newFolderItem(t)
 
-	warnings := rec.projectTenantCredentials(context.Background(), "payments", tenantCredentialTestNamespace, folder)
+	warnings := mustProjectCredentials(t, rec, folder)
 	if len(warnings) != 0 {
 		t.Fatalf("expected no warnings, got %+v", warnings)
 	}
@@ -670,7 +681,7 @@ func TestProjectTenantCredentials_SecretFileSkipped(t *testing.T) {
 			rec := newTestReconciler(client)
 			folder := newFolderItem(t)
 
-			warnings := rec.projectTenantCredentials(context.Background(), "payments", tenantCredentialTestNamespace, folder)
+			warnings := mustProjectCredentials(t, rec, folder)
 			want := `secret "kube-secret": ` + tc.reason
 			if len(warnings) != 1 || warnings[0].Reason != v1alpha1.TenantReasonCredentialSkipped || warnings[0].Message != want {
 				t.Fatalf("expected one CredentialSkipped warning %q, got %+v", want, warnings)
@@ -694,7 +705,7 @@ func TestProjectTenantCredentials_SecretFileDuplicateID(t *testing.T) {
 	rec := newTestReconciler(client)
 	folder := newFolderItem(t)
 
-	warnings := rec.projectTenantCredentials(context.Background(), "payments", tenantCredentialTestNamespace, folder)
+	warnings := mustProjectCredentials(t, rec, folder)
 	want := `secret "cred-b": duplicate credential id "dup"`
 	if len(warnings) != 1 || warnings[0].Message != want {
 		t.Fatalf("expected one CredentialSkipped warning %q, got %+v", want, warnings)
@@ -722,7 +733,7 @@ func TestProjectTenantCredentials_Certificate(t *testing.T) {
 	rec := newTestReconciler(client)
 	folder := newFolderItem(t)
 
-	warnings := rec.projectTenantCredentials(context.Background(), "payments", tenantCredentialTestNamespace, folder)
+	warnings := mustProjectCredentials(t, rec, folder)
 	if len(warnings) != 0 {
 		t.Fatalf("expected no warnings, got %+v", warnings)
 	}
@@ -751,7 +762,7 @@ func TestProjectTenantCredentials_CertificateNoPassword(t *testing.T) {
 			rec := newTestReconciler(client)
 			folder := newFolderItem(t)
 
-			warnings := rec.projectTenantCredentials(context.Background(), "payments", tenantCredentialTestNamespace, folder)
+			warnings := mustProjectCredentials(t, rec, folder)
 			if len(warnings) != 0 {
 				t.Fatalf("expected no warnings, got %+v", warnings)
 			}
@@ -792,7 +803,7 @@ func TestProjectTenantCredentials_CertificateSkipped(t *testing.T) {
 			rec := newTestReconciler(client)
 			folder := newFolderItem(t)
 
-			warnings := rec.projectTenantCredentials(context.Background(), "payments", tenantCredentialTestNamespace, folder)
+			warnings := mustProjectCredentials(t, rec, folder)
 			want := `secret "signing": ` + tc.reason
 			if len(warnings) != 1 || warnings[0].Reason != v1alpha1.TenantReasonCredentialSkipped || warnings[0].Message != want {
 				t.Fatalf("expected one CredentialSkipped warning %q, got %+v", want, warnings)
@@ -829,7 +840,7 @@ func TestProjectTenantCredentials_GitHubApp(t *testing.T) {
 	rec := newTestReconciler(client)
 	folder := newFolderItem(t)
 
-	warnings := rec.projectTenantCredentials(context.Background(), "payments", tenantCredentialTestNamespace, folder)
+	warnings := mustProjectCredentials(t, rec, folder)
 	if len(warnings) != 0 {
 		t.Fatalf("expected no warnings, got %+v", warnings)
 	}
@@ -860,7 +871,7 @@ func TestProjectTenantCredentials_GitHubAppMinimal(t *testing.T) {
 	rec := newTestReconciler(client)
 	folder := newFolderItem(t)
 
-	warnings := rec.projectTenantCredentials(context.Background(), "payments", tenantCredentialTestNamespace, folder)
+	warnings := mustProjectCredentials(t, rec, folder)
 	if len(warnings) != 0 {
 		t.Fatalf("expected no warnings, got %+v", warnings)
 	}
@@ -912,7 +923,7 @@ func TestProjectTenantCredentials_GitHubAppSkipped(t *testing.T) {
 			rec := newTestReconciler(client)
 			folder := newFolderItem(t)
 
-			warnings := rec.projectTenantCredentials(context.Background(), "payments", tenantCredentialTestNamespace, folder)
+			warnings := mustProjectCredentials(t, rec, folder)
 			want := `secret "gh-app": ` + tc.reason
 			if len(warnings) != 1 || warnings[0].Reason != v1alpha1.TenantReasonCredentialSkipped || warnings[0].Message != want {
 				t.Fatalf("expected one CredentialSkipped warning %q, got %+v", want, warnings)

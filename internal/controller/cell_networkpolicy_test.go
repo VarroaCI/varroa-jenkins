@@ -827,8 +827,8 @@ func (b *failingRunnerListBackend) ListObjects(ctx context.Context, gvr schema.G
 
 // TestReconcileController_RunnerContributionErrorWritesNothing proves a
 // failed contribution read never stands in for an empty runner set: the
-// tick writes no cell NetworkPolicy and returns the error before any
-// desired-state publish (design D2).
+// tick writes no cell NetworkPolicy, publishes no desired state, and reports
+// the failed read.
 func TestReconcileController_RunnerContributionErrorWritesNothing(t *testing.T) {
 	client := newTestClientWithGateBundle()
 	rec := newTestReconciler(client)
@@ -846,9 +846,17 @@ func TestReconcileController_RunnerContributionErrorWritesNothing(t *testing.T) 
 	}
 	rec.store = &failingRunnerListBackend{Backend: client.store, runnerGVR: runnerGVR}
 
-	err = rec.reconcileController(context.Background(), cr)
-	if err == nil || !strings.Contains(err.Error(), "build runner contribution") {
-		t.Fatalf("reconcile error = %v, want the contribution read failure", err)
+	tr := &captureTransport{}
+	rec.miteTransport = tr
+	if err := rec.reconcileController(context.Background(), cr); err != nil {
+		t.Fatalf("reconcileController: %v", err)
+	}
+	cond := findCondition(cr.Status.Conditions, v1alpha1.ConditionBundleFailed)
+	if cond == nil || cond.Status != metav1.ConditionTrue || !strings.Contains(cond.Message, "build runner contribution") {
+		t.Fatalf("BundleFailed = %+v, want the contribution read failure", cond)
+	}
+	if tr.lastDesired != nil {
+		t.Fatal("a desired state was sent after a failed read")
 	}
 	if len(client.createdCellNetworkPolicies) != 0 {
 		t.Fatalf("createdCellNetworkPolicies = %+v, want none after a failed read", client.createdCellNetworkPolicies)

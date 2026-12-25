@@ -5,6 +5,9 @@ import (
 	"errors"
 	"testing"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 )
@@ -57,7 +60,10 @@ func TestReadCredential_HappyPath(t *testing.T) {
 	}
 	runner := credentialRunner("win-1-key")
 
-	cred, fault := readCredential(context.Background(), secrets, runner, "agents")
+	cred, fault, err := readCredential(context.Background(), secrets, runner, "agents")
+	if err != nil {
+		t.Fatalf("readCredential: %v", err)
+	}
 	if fault != nil {
 		t.Fatalf("fault = %+v, want none", fault)
 	}
@@ -82,7 +88,10 @@ func TestReadCredential_HappyPathWithPassphrase(t *testing.T) {
 	}
 	runner := credentialRunner("win-1-key")
 
-	cred, fault := readCredential(context.Background(), secrets, runner, "agents")
+	cred, fault, err := readCredential(context.Background(), secrets, runner, "agents")
+	if err != nil {
+		t.Fatalf("readCredential: %v", err)
+	}
 	if fault != nil {
 		t.Fatalf("fault = %+v, want none", fault)
 	}
@@ -97,7 +106,10 @@ func TestReadCredential_AbsentSecret(t *testing.T) {
 	secrets := &fakeSecretReader{namespace: "agents"}
 	runner := credentialRunner("win-1-key")
 
-	_, fault := readCredential(context.Background(), secrets, runner, "agents")
+	_, fault, err := readCredential(context.Background(), secrets, runner, "agents")
+	if err != nil {
+		t.Fatalf("readCredential: %v", err)
+	}
 	if fault == nil || fault.Reason != ReasonCredentialMissing {
 		t.Fatalf("fault = %+v, want CredentialMissing", fault)
 	}
@@ -119,7 +131,10 @@ func TestReadCredential_UnlabelledSecret(t *testing.T) {
 	}
 	runner := credentialRunner("win-1-key")
 
-	_, fault := readCredential(context.Background(), secrets, runner, "agents")
+	_, fault, err := readCredential(context.Background(), secrets, runner, "agents")
+	if err != nil {
+		t.Fatalf("readCredential: %v", err)
+	}
 	if fault == nil || fault.Reason != ReasonCredentialMissing {
 		t.Fatalf("fault = %+v, want CredentialMissing", fault)
 	}
@@ -130,17 +145,31 @@ func TestReadCredential_EmptyCredentialRef(t *testing.T) {
 	runner := sshRunner("win-1", "payments")
 	runner.Spec.CredentialRef = ""
 
-	_, fault := readCredential(context.Background(), secrets, runner, "agents")
+	_, fault, err := readCredential(context.Background(), secrets, runner, "agents")
+	if err != nil {
+		t.Fatalf("readCredential: %v", err)
+	}
 	if fault == nil || fault.Reason != ReasonCredentialMissing {
 		t.Fatalf("fault = %+v, want CredentialMissing", fault)
 	}
 }
 
+// TestReadCredential_ListError pins that a failed list gives no verdict, and
+// that a refused list is a verdict.
 func TestReadCredential_ListError(t *testing.T) {
 	secrets := &fakeSecretReader{namespace: "agents", err: errors.New("boom")}
 	runner := credentialRunner("win-1-key")
 
-	_, fault := readCredential(context.Background(), secrets, runner, "agents")
+	_, fault, err := readCredential(context.Background(), secrets, runner, "agents")
+	if fault != nil || !errors.Is(err, errCredentialRead) {
+		t.Fatalf("fault = %+v, error = %v, want only errCredentialRead", fault, err)
+	}
+
+	secrets.err = apierrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, "", nil)
+	_, fault, err = readCredential(context.Background(), secrets, runner, "agents")
+	if err != nil {
+		t.Fatalf("readCredential: %v", err)
+	}
 	if fault == nil || fault.Reason != ReasonCredentialMissing {
 		t.Fatalf("fault = %+v, want CredentialMissing", fault)
 	}
@@ -164,7 +193,10 @@ func TestReadCredential_MissingRequiredKey(t *testing.T) {
 			}
 			runner := credentialRunner("win-1-key")
 
-			_, fault := readCredential(context.Background(), secrets, runner, "agents")
+			_, fault, err := readCredential(context.Background(), secrets, runner, "agents")
+			if err != nil {
+				t.Fatalf("readCredential: %v", err)
+			}
 			if fault == nil || fault.Reason != ReasonCredentialMalformed {
 				t.Fatalf("missing %s: fault = %+v, want CredentialMalformed", tc.name, fault)
 			}
@@ -193,7 +225,10 @@ func TestReadCredential_UnresolvedTokenInEachValue(t *testing.T) {
 			}
 			runner := credentialRunner("win-1-key")
 
-			_, fault := readCredential(context.Background(), secrets, runner, "agents")
+			_, fault, err := readCredential(context.Background(), secrets, runner, "agents")
+			if err != nil {
+				t.Fatalf("readCredential: %v", err)
+			}
 			if fault == nil || fault.Reason != ReasonCredentialMalformed {
 				t.Fatalf("${ in %s: fault = %+v, want CredentialMalformed", tc.name, fault)
 			}

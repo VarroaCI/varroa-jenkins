@@ -56,7 +56,9 @@ type assembleCellState struct {
 //
 // A read error for a non-draining tenant's bundle fails the assembly. It
 // is a fault of the API read, not of the tenant content, and a hold would
-// push the tenant's cloud with no pod template and drop its templates.
+// push the tenant's cloud with no pod template and drop its templates. A
+// failed read of a credential Secret fails the assembly too: the items name
+// the credential, and a push without it breaks each build that needs it.
 func (r *Reconciler) assembleCellContent(ctx context.Context, cr *v1alpha1.Controller, tenants []*v1alpha1.Tenant, coreSet []pluginlock.PluginEntry, templateBase string) (assembleCellState, error) {
 	var (
 		manifests     []*items.Manifest
@@ -151,7 +153,11 @@ func (r *Reconciler) assembleCellContent(ctx context.Context, cr *v1alpha1.Contr
 				// from a tenant Secret must not reach ResolveVars or the
 				// unresolved-variable check, which run on ItemsYAML after this.
 				projected := &items.Item{Kind: folder.Kind, Name: folder.Name}
-				warnings = append(warnings, r.projectTenantCredentials(ctx, tenant.Name, agentNamespace, projected)...)
+				credWarnings, err := r.projectTenantCredentials(ctx, tenant.Name, agentNamespace, projected)
+				if err != nil {
+					return assembleCellState{}, err
+				}
+				warnings = append(warnings, credWarnings...)
 				prop := folderCredentialsPropertyOf(projected)
 				charged, budgetWarnings := budget.trim(tenant.Name, prop)
 				// A library names a credential that its folder cannot see.

@@ -82,12 +82,13 @@ A cell reaches the library repository from its own JVM. The operator adds one eg
 
 ## Condition
 
-A cell reports the `PoolLibraries` condition on its `Controller`.
+A cell reports the `PoolLibraries` condition on its `Controller`. When the API server fails during the
+read of the Secrets, the cell keeps its last libraries and shows `BundleFailed`.
 
 | Reason | Status | Holds when | Action |
 |---|---|---|---|
 | `Rendered` | `True` | Every library rendered. | None. |
-| `CredentialMissing` | `False` | The named Secret is missing, or the list read failed. | Create the labelled Secret. |
+| `CredentialMissing` | `False` | The named Secret is missing, or the operator may not list the Secrets. | Create the labelled Secret, or repair the permission. |
 | `CredentialMalformed` | `False` | The Secret has no username, has both or neither of `password` and `privateKey`, or has a `${` value. | Fix the Secret keys. |
 | `LibraryInvalid` | `False` | The `remote` or `defaultVersion` holds `${`. | Fix the library entry. |
 | `PluginMissing` | `False` | The pinned plugin set lacks `pipeline-groovy-lib` or `git`. No library renders. | Use a version profile that pins both plugins. |

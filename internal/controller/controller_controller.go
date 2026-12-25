@@ -2870,8 +2870,9 @@ func (r *Reconciler) reconcileController(ctx context.Context, cr *v1alpha1.Contr
 	// the cell NetworkPolicy and the pushed desired state never describe a
 	// different runner set. It stays the zero value for every other phase.
 	var contrib runners.RunnerContribution
-	// contribErr is that read's failure; a Connected tick returns it
-	// before any publish, so a failed read never stands in for an empty set.
+	// contribErr is that read's failure. handleConnected finds it in
+	// contrib.ReadErr and pushes nothing, so a failed read never stands in for
+	// an empty set.
 	var contribErr error
 	// Powered-off: scale the StatefulSet to 0 and report Stopped. This must
 	// actually scale the workload down (the replica count is otherwise only
@@ -3104,13 +3105,13 @@ func (r *Reconciler) reconcileController(ctx context.Context, cr *v1alpha1.Contr
 				err = r.runConnectedAfterRunning(ctx, cr, contrib)
 			}
 		case v1alpha1.ControllerPhaseConnected:
-			if contribErr != nil {
-				return fmt.Errorf("build runner contribution: %w", contribErr)
-			}
 			err = r.handleConnected(ctx, cr, contrib)
 			// An explicit reprovision writes the StatefulSet again after the
 			// forced push. A pass that already left Connected keeps its phase.
-			if err == nil && cr.Annotations[annotationForceReprovision] != "" &&
+			// A failed runner read keeps it too: provisioning needs no runner,
+			// so it would replace the pod while no push can fill the new one.
+			// Provisioning repeats each other read of the push and waits there.
+			if err == nil && contribErr == nil && cr.Annotations[annotationForceReprovision] != "" &&
 				cr.Status.Phase == v1alpha1.ControllerPhaseConnected {
 				r.enterProvisioning(ctx, cr, "re-provisioning on request")
 			}
@@ -4591,6 +4592,9 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 	func() {
 		_, span := tracer.Start(ctx, "bundle.resolve")
 		defer span.End()
+		if bundleErr = contrib.ReadErr; bundleErr != nil {
+			return
+		}
 		resolvedBundle, targetBundleHash, bundleIdent, artifactCond, bundleErr = r.resolveBundleForController(ctx, cr)
 		if bundleErr == nil && resolvedBundle != nil {
 			span.SetAttributes(
@@ -5239,7 +5243,8 @@ func (r *Reconciler) checkPluginRollFailed(ctx context.Context, cr *v1alpha1.Con
 		resolved, _, _, _, resolveErr = r.resolveBundleForController(ctx, cr)
 		if resolveErr != nil {
 			// Only the read of the artifact Secret, of the version profile,
-			// of the provisioning defaults, or of a Tenant failed, or the bundle is
+			// of the provisioning defaults, of a Tenant, or of a
+			// credential Secret of the cell failed, or the bundle is
 			// between the two writes of a version. A verdict computed
 			// without the bundle's own plugin pins would be wrong, so the
 			// check gives no verdict and waits for the next tick instead of
@@ -5247,7 +5252,7 @@ func (r *Reconciler) checkPluginRollFailed(ctx context.Context, cr *v1alpha1.Con
 			// set.
 			if errors.Is(resolveErr, errArtifactSecretRead) || errors.Is(resolveErr, errProfileRead) ||
 				errors.Is(resolveErr, errDefaultsRead) || errors.Is(resolveErr, errTenantRead) ||
-				errors.Is(resolveErr, errBundleVersionSplit) {
+				errors.Is(resolveErr, errCredentialRead) || errors.Is(resolveErr, errBundleVersionSplit) {
 				return
 			}
 			resolved = nil
@@ -5578,9 +5583,9 @@ func isPodReady(pod *corev1.Pod) bool {
 
 // connectsInSamePass reports whether a pass that moved the phase from
 // Running to Connected runs the Connected handler too. A failed runner
-// contribution read waits for the next pass, which returns that error
-// before any publish. An armed force-reprovision annotation also waits,
-// because only a pass that starts in Connected consumes it.
+// contribution read waits for the next pass. An armed force-reprovision
+// annotation also waits, because only a pass that starts in Connected consumes
+// it.
 func (r *Reconciler) connectsInSamePass(cr *v1alpha1.Controller, contribErr error) bool {
 	return cr.Status.Phase == v1alpha1.ControllerPhaseConnected &&
 		contribErr == nil &&
@@ -6608,9 +6613,8 @@ func parsePluginEntries(yamlContent string) ([]v1alpha1.PluginEntry, error) {
 // same runner set.
 //
 // internal/controller/runners.BuildContribution fills Nodes and
-// EgressPeers; this method fills Credentials from its own Secret read,
-// because BuildContribution stays leader/non-leader agnostic with no
-// Kubernetes Secret access of its own.
+// EgressPeers, and Credentials from the labelled Secrets that r.client lists.
+// A failed read is an error, also in ReadErr, and never a smaller runner set.
 func (r *Reconciler) runnerContribution(ctx context.Context, cr *v1alpha1.Controller) (runners.RunnerContribution, error) {
 	if !isCellController(cr) {
 		return runners.RunnerContribution{}, nil
@@ -6618,7 +6622,8 @@ func (r *Reconciler) runnerContribution(ctx context.Context, cr *v1alpha1.Contro
 
 	contrib, err := runners.BuildContribution(ctx, r.store, r.client, cr)
 	if err != nil {
-		return runners.RunnerContribution{}, fmt.Errorf("build runner contribution: %w", err)
+		err = fmt.Errorf("build runner contribution: %w", err)
+		return runners.RunnerContribution{ReadErr: err}, err
 	}
 	return contrib, nil
 }
