@@ -572,6 +572,32 @@ public class VarroaBuildStepTest {
     }
 
     @Test
+    public void aRetryableVetoOnAPollWithNoRunSendsTheSameCallAgain() throws Exception {
+        installClient();
+        List<String> bodies = serveBuildReplies("{\"run_id\":\"\",\"state\":\"pending\"}");
+        AtomicInteger statusCalls = new AtomicInteger();
+        server.createContext("/v1/cross-tenant/status", ex -> {
+            int n = statusCalls.incrementAndGet();
+            if (n == 1) {
+                respond(ex, "{\"run_id\":\"\",\"state\":\"pending\"}");
+            } else if (bodies.size() < 2) {
+                respond(ex, "{\"reason_code\":\"NOT_READY\",\"message\":\"the target job left the cell\"}");
+            } else {
+                respond(ex, "{\"run_id\":\"run-1\",\"state\":\"completed\",\"result\":\"SUCCESS\",\"build_number\":3}");
+            }
+        });
+        server.createContext("/v1/cross-tenant/artifact", ex -> respond(ex, "{\"artifacts\":[]}"));
+
+        WorkflowRun run = scheduleAndWait("node { varroa.build(tenant: 'beta', job: 'deploy', "
+                + "params: [version: '1.4.0']) }", Result.SUCCESS);
+        j.assertLogContains("varroaBuild: deploy did not start yet "
+                + "(NOT_READY: the target job left the cell); the step tries again", run);
+        assertEquals("the veto causes one more build call", 2, bodies.size());
+        assertEquals("each call carries the same sequence and parameters", 1, Set.copyOf(bodies).size());
+        assertEquals("the step polls again only after the repeated call", 3, statusCalls.get());
+    }
+
+    @Test
     public void aNotFoundPollForAKnownRunFailsTheStep() throws Exception {
         installClient();
         AtomicInteger statusCalls = new AtomicInteger();

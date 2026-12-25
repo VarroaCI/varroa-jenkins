@@ -271,11 +271,11 @@ func TestRunUpstreamFanout_RedeliveryDerivesStableKeys(t *testing.T) {
 	if err := RunUpstreamFanout(context.Background(), deps, fx.producer, time.Now(), nil); err != nil {
 		t.Fatalf("first RunUpstreamFanout: %v", err)
 	}
-	firstKeys := map[string]string{}
+	firstKeys, firstRuns := map[string]string{}, map[string]string{}
 	for i := 0; i < 3; i++ {
 		select {
 		case action := <-received:
-			firstKeys[action.JobPath] = action.IntentKey
+			firstKeys[action.JobPath], firstRuns[action.JobPath] = action.IntentKey, action.RunID
 		case <-time.After(3 * time.Second):
 			t.Fatalf("timed out waiting for first delivery's action %d", i)
 		}
@@ -297,6 +297,9 @@ func TestRunUpstreamFanout_RedeliveryDerivesStableKeys(t *testing.T) {
 		select {
 		case action := <-received:
 			secondKeys[action.JobPath] = action.IntentKey
+			if action.RunID != firstRuns[action.JobPath] {
+				t.Fatalf("redelivered run id of %s = %q, want %q", action.JobPath, action.RunID, firstRuns[action.JobPath])
+			}
 		case <-time.After(3 * time.Second):
 			t.Fatalf("timed out waiting for second delivery's action %d", i)
 		}

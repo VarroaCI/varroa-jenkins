@@ -18,9 +18,21 @@ import (
 // publishes the key.
 func seedUpstreamOriginFor(t *testing.T, pool *pgxpool.Pool, intentKey, tenant, jobPath string) {
 	t.Helper()
-	if err := recordUpstreamOrigin(context.Background(), pool, intentKey, testCluster, tenant, jobPath); err != nil {
+	recordTestOrigin(t, pool, intentKey, testCluster, tenant, jobPath)
+}
+
+// recordTestOrigin records an origin row with a new run identifier, and
+// answers the identifier that the row holds.
+func recordTestOrigin(t *testing.T, pool *pgxpool.Pool, intentKey, cluster, tenant, jobPath string) uuid.UUID {
+	t.Helper()
+	runID, err := recordUpstreamOrigin(context.Background(), pool, upstreamTrigger{
+		intentKey: intentKey, cluster: cluster, tenant: tenant, jobPath: jobPath,
+		runID: uuid.Must(uuid.NewV7()), actor: "svc-" + testTenant,
+	})
+	if err != nil {
 		t.Fatalf("record upstream origin: %v", err)
 	}
+	return runID
 }
 
 // seedUpstreamOrigin stores the origin row for intentKey that names the
@@ -364,9 +376,7 @@ func TestApplyRunStartedOriginInOtherClusterStampsNoLink(t *testing.T) {
 	mustApply(t, g, newTestEnvelope(t, upstreamID, "manual:other-cluster-producer", KindRunStarted, RunStartedPayload{BuildNumber: &upNumber}))
 
 	key := "upstream:" + upstreamID.String() + ":s1"
-	if err := recordUpstreamOrigin(context.Background(), pool, key, "edge", testTenant, testJobPath); err != nil {
-		t.Fatalf("record upstream origin: %v", err)
-	}
+	recordTestOrigin(t, pool, key, "edge", testTenant, testJobPath)
 
 	childID := seedGrantedIntent(t, pool, key)
 	childNumber := int64(1)

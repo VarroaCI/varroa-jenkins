@@ -43,6 +43,8 @@ type BackstopConfig struct {
 	ActionMetrics *ActionMetrics
 	// ClaimExpiryMetrics counts the runs the claim-expiry sweep marks.
 	ClaimExpiryMetrics *ClaimExpiryMetrics
+	// FanoutMetrics counts the fan-out triggers this round publishes again.
+	FanoutMetrics *UpstreamFanoutMetrics
 	// RunNotifier publishes the live notification of each run that the
 	// end of marked lost runs, the interrupted sweep, or the claim-expiry
 	// sweep marks. It also publishes the notification of each fleet lock
@@ -97,7 +99,8 @@ func (cfg BackstopConfig) grace() time.Duration {
 // lost runs, D9's interrupted sweep, the gone-instance agent release, the
 // claim-expiry sweep, the
 // unstarted-intent re-fire, the fleet lock holder move, the fleet lock
-// release check, and D11's backstop cron round, in that order, before
+// release check, the job home recompute, the upstream fan-out re-fire, and
+// D11's backstop cron round, in that order, before
 // releasing it. It reports whether this call took the lock; a replica
 // that does not returns false, nil.
 func RunBackstopRound(ctx context.Context, pool *pgxpool.Pool, conn *bus.Conn, cfg BackstopConfig) (bool, error) {
@@ -179,6 +182,12 @@ func RunBackstopRound(ctx context.Context, pool *pgxpool.Pool, conn *bus.Conn, c
 	// announce resync window is ten minutes.
 	if _, err := RefreshJobHomes(ctx, pool, cfg.ActionMetrics, logger); err != nil {
 		logger.Warn("job home recompute round failed", "error", err)
+	}
+
+	// The fan-out re-fire runs after the home recompute, so it addresses
+	// the newest home of each job.
+	if _, err := refireFanoutTriggers(ctx, pool, conn, cfg.FanoutMetrics, cfg.ActionMetrics, now, logger); err != nil {
+		logger.Warn("upstream fan-out re-fire round failed", "error", err)
 	}
 
 	if err := runBackstopSchedule(ctx, pool, conn, cfg, now); err != nil {

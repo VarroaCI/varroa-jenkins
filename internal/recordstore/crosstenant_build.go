@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"regexp"
 
 	"github.com/google/uuid"
@@ -32,6 +33,11 @@ var crossTenantBuildSeqPattern = regexp.MustCompile(`^s[1-9][0-9]*$`)
 // caller then repeats the same request, and the repeat carries the
 // parameters again. A PENDING answer always means that the recorder
 // published an action.
+//
+// A repeat with no run publishes a second action only after the home of the
+// job moved away from the controller of the first one. The first command
+// waits for its controller, also while that controller sleeps. Both actions
+// carry one run identifier, so the target runs one build.
 //
 // The kind also serves an intra-tenant forward, whose caller tenant
 // equals its target tenant. Such a request carries its own intent key,
@@ -118,8 +124,10 @@ func handleCrossTenantBuild(ctx context.Context, deps CrossTenantDeps, req Cross
 	// The run of an earlier call stays on the cluster of that call's action,
 	// also after the target tenant moves to another cluster.
 	intentCluster := target.cluster
+	var origin upstreamOrigin
+	originFound := false
 	if !forward {
-		origin, originFound, err := readUpstreamOrigin(ctx, deps.Pool, intentKey)
+		origin, originFound, err = readUpstreamOrigin(ctx, deps.Pool, intentKey)
 		if err != nil {
 			return CrossTenantResponse{}, err
 		}
@@ -154,9 +162,23 @@ func handleCrossTenantBuild(ctx context.Context, deps CrossTenantDeps, req Cross
 		}
 		return resp, nil
 	}
+	if originFound {
+		// A refused trigger and a cancelled queued run hold no intent. Such a
+		// run is the answer of this call, so the call starts no other run.
+		endedRunID, rec, ended, err := readCrossTenantRunOfKey(ctx, deps.Pool, origin.intentKeyOwner, intentKey)
+		if err != nil {
+			return CrossTenantResponse{}, err
+		}
+		if ended {
+			return crossTenantRunAnswer(endedRunID, rec), nil
+		}
+	}
 
 	runID := forwardRunID
-	if !forward {
+	switch {
+	case originFound && origin.runID != nil:
+		runID = *origin.runID
+	case !forward:
 		runID, err = uuid.NewV7()
 		if err != nil {
 			return CrossTenantResponse{}, fmt.Errorf("mint reserved run id: %w", err)
@@ -176,6 +198,11 @@ func handleCrossTenantBuild(ctx context.Context, deps CrossTenantDeps, req Cross
 		return CrossTenantResponse{ReasonCode: ReasonNotReady,
 			Message: fmt.Sprintf("the home of job %s is the calling cell %s", qualifiedJobPath, req.Cell)}, nil
 	}
+	if originFound && origin.sentTo(target.cluster, target.namespace, target.cell) {
+		// The first command still waits for this controller.
+		return CrossTenantResponse{State: CrossTenantStatePending}, nil
+	}
+	actor := crossTenantActorPrefix + req.CallerTenant
 	if callerProven {
 		// The origin row names only a producer run that the ledger granted
 		// to the caller's own tenant and job. An unproven caller run still
@@ -183,7 +210,11 @@ func handleCrossTenantBuild(ctx context.Context, deps CrossTenantDeps, req Cross
 		// status read by intent key has no origin row to test the run with.
 		// The write precedes the action, because the caller polls by intent
 		// key after the pending answer.
-		if err := recordUpstreamOrigin(ctx, deps.Pool, intentKey, target.cluster, req.TargetTenant, qualifiedJobPath); err != nil {
+		runID, err = recordUpstreamOrigin(ctx, deps.Pool, upstreamTrigger{
+			intentKey: intentKey, cluster: target.cluster, tenant: req.TargetTenant, jobPath: qualifiedJobPath,
+			runID: runID, actor: actor,
+		})
+		if err != nil {
 			return CrossTenantResponse{}, err
 		}
 	}
@@ -192,7 +223,7 @@ func handleCrossTenantBuild(ctx context.Context, deps CrossTenantDeps, req Cross
 		Cluster:    target.cluster,
 		Namespace:  target.namespace,
 		Controller: target.cell,
-		Actor:      crossTenantActorPrefix + req.CallerTenant,
+		Actor:      actor,
 		RunID:      runID.String(),
 		IntentKey:  intentKey,
 		JobPath:    qualifiedJobPath,
@@ -201,9 +232,13 @@ func handleCrossTenantBuild(ctx context.Context, deps CrossTenantDeps, req Cross
 	if err := PublishLedgerAction(deps.Conn, action); err != nil {
 		return CrossTenantResponse{}, err
 	}
-
 	if forward {
 		return CrossTenantResponse{RunID: runID.String(), State: CrossTenantStatePending}, nil
+	}
+	if err := storeUpstreamAddress(ctx, deps.Pool, intentKey, target.namespace, target.cell); err != nil {
+		// The build is on its way. The next status poll reads no address and
+		// makes the step repeat the call under the same run.
+		slog.Warn("store build trigger address failed", "intent_key", intentKey, "error", err)
 	}
 	return CrossTenantResponse{State: CrossTenantStatePending}, nil
 }

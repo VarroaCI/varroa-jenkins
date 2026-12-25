@@ -5,34 +5,62 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// originExecDB runs one write. The record store passes its pool or a
-// transaction.
-type originExecDB interface {
-	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+// upstreamTrigger is the trigger of one upstream intent key. Each trigger_run
+// action under the key names the same child run and carries the same actor.
+type upstreamTrigger struct {
+	intentKey string
+	cluster   string
+	tenant    string
+	// jobPath is the tenant-qualified job path that the claim stores in
+	// run_intents.job_path.
+	jobPath string
+	runID   uuid.UUID
+	actor   string
 }
 
-// recordUpstreamOrigin stores that the recorder published an upstream
-// intent key for the child run of tenant and jobPath. The row lets the
-// run.started ingest stamp an upstream link from that key. A row that
-// already exists keeps its tenant and its job. It takes the cluster of a
-// later action for the same job, because a target tenant can move to another
-// cluster before its cell claims the key.
+// recordUpstreamOrigin stores that the recorder publishes the trigger t. The
+// caller writes the row before the action, so a trigger that no action
+// carries yet is durable too. The row lets the run.started ingest stamp an
+// upstream link from the key. A row that already exists keeps its tenant and
+// its job. It takes the cluster of a later action for the same job, because a
+// target tenant can move to another cluster before its cell claims the key.
+// It loses its address until that action is published, because one cell name
+// can exist on two clusters.
 //
-// jobPath is the tenant-qualified job path that the claim stores in
-// run_intents.job_path.
-func recordUpstreamOrigin(ctx context.Context, db originExecDB, intentKey, cluster, tenant, jobPath string) error {
-	if _, err := db.Exec(ctx, `
-		INSERT INTO varroa.upstream_origins (intent_key, cluster, tenant, job_path)
-		VALUES ($1, $2, $3, $4)
-		ON CONFLICT (intent_key) DO UPDATE SET cluster = EXCLUDED.cluster
+// It answers the run identifier that the action must carry. A row that
+// already exists keeps its identifier, so a repeated action never names a
+// second run. Jenkins folds a repeat of a queued run, and the ledger answers
+// duplicate for a run that started. A failed write answers t's identifier.
+func recordUpstreamOrigin(ctx context.Context, db DBTX, t upstreamTrigger) (uuid.UUID, error) {
+	runID := t.runID
+	err := db.QueryRow(ctx, `
+		INSERT INTO varroa.upstream_origins (intent_key, cluster, tenant, job_path, run_id, actor)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (intent_key) DO UPDATE
+		SET cluster = EXCLUDED.cluster, actor = EXCLUDED.actor, namespace = '', cell = '',
+		    run_id = COALESCE(upstream_origins.run_id, EXCLUDED.run_id)
 		WHERE upstream_origins.tenant = EXCLUDED.tenant AND upstream_origins.job_path = EXCLUDED.job_path
-	`, intentKey, cluster, tenant, jobPath); err != nil {
-		return fmt.Errorf("record upstream origin: %w", err)
+		RETURNING run_id
+	`, t.intentKey, t.cluster, t.tenant, t.jobPath, t.runID, t.actor).Scan(&runID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return t.runID, fmt.Errorf("record upstream origin: %w", err)
+	}
+	return runID, nil
+}
+
+// storeUpstreamAddress stores the controller of the action that the recorder
+// published under intentKey. The caller writes it after the publish. A lost
+// write then only repeats the action.
+func storeUpstreamAddress(ctx context.Context, db DBTX, intentKey, namespace, cell string) error {
+	if _, err := db.Exec(ctx, `
+		UPDATE varroa.upstream_origins SET namespace = $2, cell = $3 WHERE intent_key = $1
+	`, intentKey, namespace, cell); err != nil {
+		return fmt.Errorf("store upstream address: %w", err)
 	}
 	return nil
 }
@@ -60,14 +88,27 @@ func upstreamOriginMatches(ctx context.Context, tx pgx.Tx, intentKey, cluster, t
 type upstreamOrigin struct {
 	intentKeyOwner
 	jobPath string
+	// runID is nil on a row that names no controller, because an earlier
+	// version wrote it.
+	runID *uuid.UUID
+	// namespace and cell name the controller of that action. Both are empty
+	// before the first publish.
+	namespace, cell string
+}
+
+// sentTo reports whether the last action of the key went to the named
+// controller of cluster.
+func (o upstreamOrigin) sentTo(cluster, namespace, cell string) bool {
+	return o.runID != nil && o.cluster == cluster && o.namespace == namespace && o.cell == cell
 }
 
 // readUpstreamOrigin answers the origin row of intentKey. It answers
 // found=false, with no error, for a key with no origin row.
 func readUpstreamOrigin(ctx context.Context, db *pgxpool.Pool, intentKey string) (origin upstreamOrigin, found bool, err error) {
 	err = db.QueryRow(ctx, `
-		SELECT cluster, tenant, job_path FROM varroa.upstream_origins WHERE intent_key = $1
-	`, intentKey).Scan(&origin.cluster, &origin.tenant, &origin.jobPath)
+		SELECT cluster, tenant, job_path, run_id, namespace, cell
+		FROM varroa.upstream_origins WHERE intent_key = $1
+	`, intentKey).Scan(&origin.cluster, &origin.tenant, &origin.jobPath, &origin.runID, &origin.namespace, &origin.cell)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return upstreamOrigin{}, false, nil
@@ -76,6 +117,35 @@ func readUpstreamOrigin(ctx context.Context, db *pgxpool.Pool, intentKey string)
 	default:
 		return origin, true, nil
 	}
+}
+
+// upstreamTriggerLost reports whether no build can start from the last action
+// of intentKey. The action went to a controller that no longer holds the home
+// slot of the job, and no runs row records it. The caller has read no run
+// under the key.
+//
+// A command waits for its controller while that controller sleeps or rolls,
+// so an unchanged home answers false. A tenant with no placement row answers
+// false too: no home proves the loss.
+func upstreamTriggerLost(ctx context.Context, db *pgxpool.Pool, intentKey string) (bool, error) {
+	origin, found, err := readUpstreamOrigin(ctx, db, intentKey)
+	if err != nil || !found || origin.runID == nil {
+		return false, err
+	}
+	var recorded bool
+	if err := db.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM varroa.runs WHERE run_id = $1)
+	`, *origin.runID).Scan(&recorded); err != nil {
+		return false, fmt.Errorf("read the run of an upstream trigger: %w", err)
+	}
+	if recorded {
+		return false, nil
+	}
+	home, err := resolveJobHome(ctx, db, origin.cluster, origin.tenant, origin.jobPath)
+	if err != nil {
+		return false, err
+	}
+	return home.Placed && !origin.sentTo(origin.cluster, home.Namespace, home.Cell), nil
 }
 
 // callerRunMatches compares the run that a caller names with the run's own

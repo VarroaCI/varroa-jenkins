@@ -54,6 +54,11 @@ onto the new slot. A new job takes its slot at once.
 A change to `members` binds or releases cells, then the recorder recomputes the map. A job whose
 home changed takes its history and its trigger rows to the new holder, and its build number rises.
 A scale moves no running build. A scale-down releases the highest indexes.
+
+A scale-down by two or more slots can delay jobs. A slot counts until its member leaves its cell. When a
+lower slot leaves first, its jobs start no build until each higher slot also leaves. Remove one slot at a
+time to limit the delay to the builds of that slot.
+
 A released slot's agent pods go as [Agent pod lifetime](tenant-pod-templates.md#agent-pod-lifetime) states.
 
 ## Jobs that trigger each other

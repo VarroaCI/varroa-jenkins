@@ -373,8 +373,11 @@ func matchNativeUpstreamList(spec, tenant, producerJob string) (matched, foreign
 // For a placed tenant, the action names the member that holds the
 // subscriber job's home slot. The claim fence reads the same member, so a
 // trigger sent to another cell is refused. A tenant with no placement row
-// keeps the schedule row's own namespace and cell. The round cannot retry a skip, because the producer's
-// run already carries its fan-out marker.
+// keeps the schedule row's own namespace and cell.
+//
+// The origin row precedes the home read. The producer's run already carries
+// its fan-out marker, so no second round of that run comes. The row is what
+// lets refireFanoutTriggers publish a trigger that found no cell.
 func fanOutOne(ctx context.Context, deps FanoutDeps, producer FanoutProducer, c upstreamFanoutCandidate,
 	homes *jobHomeCache, logger *slog.Logger) {
 	result, err := deps.Evaluator.Check(ctx, GrantInput{
@@ -403,6 +406,28 @@ func fanOutOne(ctx context.Context, deps FanoutDeps, producer FanoutProducer, c 
 		return
 	}
 
+	runID, err := uuid.NewV7()
+	if err != nil {
+		logger.Warn("mint fan-out run id failed", "subscriber_tenant", c.tenant, "subscriber_job", c.jobPath, "error", err)
+		deps.Metrics.addSkipped(ctx, FanoutSkipPublishFailed)
+		return
+	}
+	trigger := upstreamTrigger{
+		intentKey: fmt.Sprintf("%s:%s:%s", IntentSchemeUpstream, producer.RunID,
+			upstreamFanoutSeq(c.cluster, c.tenant, c.jobPath)),
+		cluster: c.cluster,
+		tenant:  c.tenant,
+		jobPath: c.jobPath,
+		runID:   runID,
+		actor:   upstreamFanoutActorPrefix + producer.Tenant,
+	}
+	trigger.runID, err = recordUpstreamOrigin(ctx, deps.Pool, trigger)
+	if err != nil {
+		// The trigger still publishes. Its run then starts without an
+		// upstream link, and no later round publishes it again.
+		logger.Warn("record fan-out upstream origin failed", "subscriber_tenant", c.tenant, "subscriber_job", c.jobPath, "error", err)
+	}
+
 	namespace, cell := c.namespace, c.cell
 	home, err := homes.resolve(ctx, deps.Pool, c.cluster, c.tenant, c.jobPath)
 	if err != nil {
@@ -412,7 +437,7 @@ func fanOutOne(ctx context.Context, deps FanoutDeps, producer FanoutProducer, c 
 	}
 	if home.Placed {
 		if home.Cell == "" {
-			logger.Warn("upstream fan-out skipped: the job's home slot holds no cell",
+			logger.Warn("upstream fan-out waits: the job's home slot holds no cell",
 				"subscriber_tenant", c.tenant, "subscriber_job", c.jobPath)
 			deps.Metrics.addSkipped(ctx, FanoutSkipUnplaced)
 			return
@@ -420,38 +445,38 @@ func fanOutOne(ctx context.Context, deps FanoutDeps, producer FanoutProducer, c 
 		namespace, cell = home.Namespace, home.Cell
 	}
 
-	runID, err := uuid.NewV7()
-	if err != nil {
-		logger.Warn("mint fan-out run id failed", "subscriber_tenant", c.tenant, "subscriber_job", c.jobPath, "error", err)
-		deps.Metrics.addSkipped(ctx, FanoutSkipPublishFailed)
-		return
-	}
-
-	seq := upstreamFanoutSeq(c.cluster, c.tenant, c.jobPath)
-	key := fmt.Sprintf("%s:%s:%s", IntentSchemeUpstream, producer.RunID, seq)
-	if err := recordUpstreamOrigin(ctx, deps.Pool, key, c.cluster, c.tenant, c.jobPath); err != nil {
-		// The trigger still publishes. Its run then starts without an
-		// upstream link, which only loses the Triggered by link.
-		logger.Warn("record fan-out upstream origin failed", "subscriber_tenant", c.tenant, "subscriber_job", c.jobPath, "error", err)
-	}
-	action := LedgerAction{
-		Kind:       LedgerActionTriggerRun,
-		Cluster:    c.cluster,
-		Namespace:  namespace,
-		Controller: cell,
-		Actor:      upstreamFanoutActorPrefix + producer.Tenant,
-		RunID:      runID.String(),
-		IntentKey:  key,
-		JobPath:    c.jobPath,
-	}
-	if err := PublishLedgerAction(deps.Conn, action); err != nil {
+	if err := publishFanoutTrigger(ctx, deps.Pool, deps.Conn, trigger, namespace, cell, logger); err != nil {
 		logger.Warn("publish fan-out trigger_run action failed", "subscriber_tenant", c.tenant, "subscriber_job", c.jobPath, "error", err)
 		deps.Metrics.addSkipped(ctx, FanoutSkipPublishFailed)
 		return
 	}
 	deps.Metrics.addPublished(ctx)
-	logger.Info("upstream fan-out published", "subscriber_tenant", c.tenant, "subscriber_job", c.jobPath,
-		"controller", namespace+"/"+cell, "run_id", action.RunID, "intent_key", action.IntentKey)
+}
+
+// publishFanoutTrigger publishes the trigger_run action of one fan-out
+// trigger to namespace/cell. It then stores that address on the origin row,
+// so a later round publishes the trigger again only after the job's home
+// moves away. A failed address write only repeats the action.
+func publishFanoutTrigger(ctx context.Context, pool *pgxpool.Pool, conn *bus.Conn, t upstreamTrigger,
+	namespace, cell string, logger *slog.Logger) error {
+	if err := PublishLedgerAction(conn, LedgerAction{
+		Kind:       LedgerActionTriggerRun,
+		Cluster:    t.cluster,
+		Namespace:  namespace,
+		Controller: cell,
+		Actor:      t.actor,
+		RunID:      t.runID.String(),
+		IntentKey:  t.intentKey,
+		JobPath:    t.jobPath,
+	}); err != nil {
+		return err
+	}
+	if err := storeUpstreamAddress(ctx, pool, t.intentKey, namespace, cell); err != nil {
+		logger.Warn("store fan-out address failed", "subscriber_tenant", t.tenant, "subscriber_job", t.jobPath, "error", err)
+	}
+	logger.Info("upstream fan-out published", "subscriber_tenant", t.tenant, "subscriber_job", t.jobPath,
+		"controller", namespace+"/"+cell, "run_id", t.runID.String(), "intent_key", t.intentKey)
+	return nil
 }
 
 // scanUpstreamFanoutCandidates reads upstreamFanoutCandidatesQuery's rows.

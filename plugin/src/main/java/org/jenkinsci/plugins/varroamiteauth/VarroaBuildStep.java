@@ -139,7 +139,9 @@ public class VarroaBuildStep extends Step {
      * most 24 hours. After an accepted call it polls
      * {@code /v1/cross-tenant/status} on the same cadence until the target
      * reaches a terminal state, warning at 10 minutes and failing at 24 hours
-     * while the state stays {@code pending}.
+     * while the state stays {@code pending}. A retryable veto on a poll with
+     * no run identifier makes the step post the build call again, because the
+     * target job can have left the cell that got the trigger.
      */
     static final class Execution extends StepExecution {
 
@@ -160,9 +162,10 @@ public class VarroaBuildStep extends Step {
         private long startedAtMillis;
         private boolean warned;
 
-        // True while the recorder has refused every build call with a
-        // retryable veto, so no build exists to poll. The saved program holds
-        // it, and a resumed step then sends the call again.
+        // True while the next call is the build call and not a status poll:
+        // the recorder refused the last build call with a retryable veto, or
+        // a poll found no build that can start. The saved program holds it,
+        // and a resumed step then sends the call again.
         private boolean untriggered;
         private String lastRefusal = "";
 
@@ -332,7 +335,14 @@ public class VarroaBuildStep extends Step {
                     return;
                 }
                 if (!reply.reasonCode().isEmpty()) {
-                    scheduleNext(elapsedMillis());
+                    if (runId.isEmpty()) {
+                        // Only the step holds the parameters. The recorder
+                        // sends no second trigger while the first one can
+                        // still start the build.
+                        retryTrigger(reply.describeVeto());
+                    } else {
+                        scheduleNext(elapsedMillis());
+                    }
                     return;
                 }
                 String replyRunId = reply.getString("run_id", "");
