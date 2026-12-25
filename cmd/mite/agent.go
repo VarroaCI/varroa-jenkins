@@ -16,7 +16,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -2506,9 +2508,10 @@ func (a *Agent) itemsApplied() bool {
 }
 
 // openItemsGateFromMarker opens the items gate when the convergence
-// marker's session equals the live Jenkins boot session. The marker is
-// written only after every requested section succeeded, so such a
-// marker proves the items were applied in this boot. Such a marker also
+// marker's session equals the live Jenkins boot session. Only an apply in
+// which every requested section succeeded sets the session, and a later
+// partial apply keeps it. So such a marker proves that items were applied in
+// this boot. Such a marker also
 // restores the tenant gate from its cell and tenants lines.
 func (a *Agent) openItemsGateFromMarker(ctx context.Context) {
 	marker := a.readMarker()
@@ -2673,7 +2676,7 @@ func (a *Agent) handleContentHeld(ctx context.Context, held *mitev1.ContentHeld)
 }
 
 // homeHoldsAppliedItems reports whether an items apply completed in this
-// Jenkins home. The convergence marker proves a full apply. The managed-items
+// Jenkins home. The convergence marker proves an earlier full apply. The managed-items
 // cache proves an items walk that Jenkins refused in part, which writes no
 // marker.
 func (a *Agent) homeHoldsAppliedItems() bool {
@@ -2765,7 +2768,7 @@ func (a *Agent) handleDesiredState(ctx context.Context, cmd *mitev1.DesiredState
 	// Per-section convergence: skip sections whose hash hasn't changed within
 	// the same boot session. A session change or legacy marker (sections==nil)
 	// means nothing is converged — everything re-applies.
-	marker := a.readMarker()
+	marker, markerErr := a.loadMarker()
 	desired := a.desiredSectionHashes(cmd)
 	converged := func(name string) bool {
 		return appliedSession != "" && marker.session == appliedSession && marker.sections != nil && marker.sections[name] == desired[name]
@@ -2781,6 +2784,33 @@ func (a *Agent) handleDesiredState(ctx context.Context, cmd *mitev1.DesiredState
 	//    config.yaml.
 	configChanged := cmd.JcascYaml != "" && !converged("config")
 	rbacChanged := cmd.RbacYaml != "" && !converged("rbac")
+	rehydrationChanged := cmd.Rehydration != nil && !converged("rehydration")
+	itemsChanged := cmd.ItemsYaml != "" && !converged("items")
+
+	// The marker must not claim a section that this apply can change in part.
+	// So the claim goes before the first write, and a crash or a failure leaves
+	// a marker that makes the next push write the section again.
+	var written []string
+	if configChanged || rbacChanged {
+		// One reload loads both documents, and a failed rollback can lose both.
+		written = append(written, "config", "rbac")
+	}
+	if rehydrationChanged {
+		written = append(written, "rehydration")
+	}
+	if itemsChanged {
+		written = append(written, "items")
+	}
+	if markerErr == nil {
+		marker, markerErr = a.dropMarkerClaims(marker, written)
+	}
+	if markerErr != nil {
+		// Only the items section carries the text. The operator reads an error
+		// text of the config or rbac section as a refusal of that document.
+		a.Logger.Error("desired state not applied: the convergence marker is not readable or not writable", "error", markerErr)
+		result.ItemsError = fmt.Sprintf("nothing was applied: %v", markerErr)
+		return result
+	}
 
 	if configChanged || rbacChanged {
 		out := a.applyConfigViaReload(ctx, jenkinsClient, cmd)
@@ -2822,7 +2852,7 @@ func (a *Agent) handleDesiredState(ctx context.Context, cmd *mitev1.DesiredState
 	// the items section is about to touch is already seeded. See D5.
 	rehydrationApplied := false
 	if cmd.Rehydration != nil {
-		if converged("rehydration") {
+		if !rehydrationChanged {
 			result.RehydrationSuccess = true
 		} else {
 			applyResult, err := applyRehydrationBundle(a.jenkinsHomeDir, cmd.Rehydration)
@@ -2847,7 +2877,7 @@ func (a *Agent) handleDesiredState(ctx context.Context, cmd *mitev1.DesiredState
 	// apply secures the realm from t=0, so a transient early-boot auth failure
 	// here simply retries on the next push (RBAC is never torn down on restart).
 	if cmd.ItemsYaml != "" {
-		if converged("items") {
+		if !itemsChanged {
 			result.ItemsSuccess = true
 		} else {
 			a.Logger.Debug("applying items", "len", len(cmd.ItemsYaml))
@@ -3022,10 +3052,14 @@ func (a *Agent) handleDesiredState(ctx context.Context, cmd *mitev1.DesiredState
 	// Record convergence: persist the per-section marker only when all
 	// requested components succeeded. Carry forward unchanged section hashes.
 	if a.allComponentsSucceeded(result, cmd) {
+		// A section that this command does not carry keeps its hash. A hash of
+		// an earlier boot is not carried, because the marker gets a new session.
 		newSections := make(map[string]string)
-		for _, name := range markerSectionNames {
-			if h, ok := marker.sections[name]; ok {
-				newSections[name] = h
+		if marker.session == appliedSession {
+			for _, name := range markerSectionNames {
+				if h, ok := marker.sections[name]; ok {
+					newSections[name] = h
+				}
 			}
 		}
 		for _, name := range markerSectionNames {
@@ -3745,19 +3779,59 @@ type appliedMarker struct {
 
 var markerSectionNames = []string{"config", "plugins", "rbac", "items", "rehydration"}
 
-// readMarker reads the convergence marker file. Backward-compatible: legacy
-// single-line "hash [session]" form parses with sections == nil.
-func (a *Agent) readMarker() appliedMarker {
-	data, err := os.ReadFile(a.lastAppliedHashPath())
-	if err != nil {
-		return appliedMarker{}
+// incompleteComposite is the composite of a marker during an apply and after
+// a partial apply. It equals no desired-state hash.
+const incompleteComposite = "incomplete"
+
+// dropMarkerClaims removes the hashes of the named sections and the composite
+// hash from the marker on disk. The file, its session, and its tenants stay,
+// because they prove the items of an earlier apply. A home with no marker
+// claims nothing, so it gets no file. It returns the marker that disk holds.
+func (a *Agent) dropMarkerClaims(m appliedMarker, names []string) (appliedMarker, error) {
+	if len(names) == 0 || m.composite == "" {
+		return m, nil
 	}
-	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	kept := maps.Clone(m.sections)
+	for _, name := range names {
+		delete(kept, name)
+	}
+	if m.composite == incompleteComposite && len(kept) == len(m.sections) {
+		return m, nil
+	}
+	m.composite, m.sections = incompleteComposite, kept
+	return m, a.saveMarker(m)
+}
+
+// readMarker answers the convergence marker, or an empty marker when the file
+// is absent or not readable.
+func (a *Agent) readMarker() appliedMarker {
+	m, _ := a.loadMarker()
+	return m
+}
+
+// loadMarker reads the convergence marker file. An absent file is an empty
+// marker. Any other read failure is an error, because the file can still hold
+// claims. Backward-compatible: legacy single-line "hash [session]" form parses
+// with sections == nil.
+func (a *Agent) loadMarker() (appliedMarker, error) {
+	data, err := os.ReadFile(a.lastAppliedHashPath())
+	if errors.Is(err, fs.ErrNotExist) {
+		return appliedMarker{}, nil
+	}
+	if err != nil {
+		return appliedMarker{}, fmt.Errorf("read the convergence marker: %w", err)
+	}
+	return parseMarker(string(data)), nil
+}
+
+func parseMarker(data string) appliedMarker {
+	lines := strings.Split(strings.TrimSpace(data), "\n")
 	if len(lines) == 1 && !strings.Contains(lines[0], " ") {
 		// Legacy single-hash, no session.
 		return appliedMarker{composite: lines[0]}
 	}
-	if len(lines) == 1 {
+	// A marker with no session and no section also has one line.
+	if len(lines) == 1 && !strings.HasPrefix(lines[0], "composite ") {
 		fields := strings.Fields(lines[0])
 		if len(fields) == 1 {
 			return appliedMarker{composite: fields[0]}
@@ -3841,14 +3915,21 @@ func (a *Agent) captureLiveFingerprintBaseline(ctx context.Context, appliedJCasC
 	}
 }
 
-// writeMarker atomically persists the convergence marker.
+// writeMarker records a full apply. A failure is not fatal: the marker on disk
+// then claims less than Jenkins holds, and the next push applies again.
 func (a *Agent) writeMarker(m appliedMarker) {
 	if m.composite == "" {
 		return
 	}
+	if err := a.saveMarker(m); err != nil {
+		a.Logger.Error("write convergence marker failed", "error", err)
+	}
+}
+
+// saveMarker atomically persists the convergence marker.
+func (a *Agent) saveMarker(m appliedMarker) error {
 	if err := os.MkdirAll(a.miteDir, 0755); err != nil {
-		a.Logger.Error("mkdir for last-applied-hash failed", "error", err)
-		return
+		return fmt.Errorf("make the directory of the convergence marker: %w", err)
 	}
 	var buf strings.Builder
 	buf.WriteString("composite " + m.composite + "\n")
@@ -3868,12 +3949,12 @@ func (a *Agent) writeMarker(m appliedMarker) {
 	}
 	tmpFile := a.lastAppliedHashPath() + ".tmp"
 	if err := os.WriteFile(tmpFile, []byte(buf.String()), 0600); err != nil {
-		a.Logger.Error("write last-applied-hash tmp failed", "error", err)
-		return
+		return fmt.Errorf("write the convergence marker: %w", err)
 	}
 	if err := os.Rename(tmpFile, a.lastAppliedHashPath()); err != nil {
-		a.Logger.Error("rename last-applied-hash failed", "error", err)
+		return fmt.Errorf("replace the convergence marker: %w", err)
 	}
+	return nil
 }
 
 // hasLastAppliedHash returns true if the convergence marker exists.
