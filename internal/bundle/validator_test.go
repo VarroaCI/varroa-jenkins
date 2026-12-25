@@ -597,3 +597,23 @@ func TestValidateContent_BlankVersionIsError(t *testing.T) {
 		t.Errorf("expected a version-required error, got %v", result.Errors)
 	}
 }
+
+func TestValidateCatalogItem_Groovy(t *testing.T) {
+	largest := strings.Repeat("/", MaxGroovyItemBytes)
+	for _, tt := range []struct {
+		name, content string
+		vars          []CatalogVarDecl
+		want          string
+	}{
+		{"a script with a placeholder", "def a = 1\nprintln \"${a}\"\n", nil, ""},
+		{"the largest script", largest, nil, ""},
+		{"a larger script", largest + "/", nil, "the script has 49150 bytes; the limit is 49149"},
+		{"a blank script", " \n", nil, "the script is empty"},
+		{"not UTF-8", "println '\xff'", nil, "the script is not UTF-8 text"},
+		{"a variable", "println 1", []CatalogVarDecl{{Name: "a"}}, "a groovy item cannot declare variables"},
+	} {
+		if valid, msg := ValidateCatalogItem("groovy", []byte(tt.content), tt.vars, "1"); valid != (tt.want == "") || msg != tt.want {
+			t.Errorf("%s: valid = %v, message = %q, want %q", tt.name, valid, msg, tt.want)
+		}
+	}
+}

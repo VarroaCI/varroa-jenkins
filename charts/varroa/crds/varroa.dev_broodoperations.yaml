@@ -70,7 +70,8 @@ spec:
                         description: |-
                           ItemRef resolves a CatalogItem of type groovy, using the same
                           local-first/operator-namespace-fallback resolution mechanics as
-                          ComposedBundle itemRef inputs.
+                          ComposedBundle itemRef inputs. The script runs as it is in the item, so
+                          itemRef.variables must be absent.
                         properties:
                           name:
                             type: string
@@ -98,6 +99,9 @@ spec:
                     - message: exactly one of script or itemRef must be set
                       rule: '(has(self.script) ? 1 : 0) + (has(self.itemRef) ? 1 :
                         0) == 1'
+                    - message: 'itemRef.variables is not supported: a groovy item
+                        takes no variables'
+                      rule: '!has(self.itemRef) || !has(self.itemRef.variables)'
                   upgrade:
                     description: |-
                       Upgrade carries the target version for verb=upgrade. Required iff Verb ==

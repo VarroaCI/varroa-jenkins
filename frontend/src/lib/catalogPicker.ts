@@ -41,6 +41,13 @@ export function catalogItemLabel(item: CatalogItemSummary): string {
   return item.displayName || item.name;
 }
 
+/** bundleRefusal says why a bundle cannot use the item. It is undefined for an item that a bundle can use. */
+export function bundleRefusal(item: CatalogItemSummary): string | undefined {
+  if (!item.valid) return item.message || "This item is invalid.";
+  if (item.type === "groovy") return "Only executeGroovy runs a Groovy script. A bundle cannot use it.";
+  return undefined;
+}
+
 export function catalogVersionLabel(item: CatalogItemSummary): string {
   return item.version || "—";
 }

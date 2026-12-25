@@ -672,6 +672,22 @@ describe("ControllerWizard", () => {
     expect(screen.getByPlaceholderText("Search name or source")).toBeInTheDocument();
   });
 
+  it("does not offer a groovy item in the picker", async () => {
+    mockListCatalogItems.mockResolvedValue({
+      items: [
+        mkItem("theme", "varroa-system", "Theme"),
+        { ...mkItem("greet", "varroa-system", "Greet"), type: "groovy" },
+      ],
+      operatorNamespace: "varroa-system",
+    });
+    const user = userEvent.setup();
+    await openComposePicker(user);
+
+    expect(await screen.findByText("Theme")).toBeInTheDocument();
+    expect(screen.queryByText("Greet")).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "All types (1)" })).toBeInTheDocument();
+  });
+
   it("adds an item with its namespace and shows it as a badge on the staged row", async () => {
     mockListCatalogItems.mockResolvedValue({
       items: [mkItem("platform-theme", "varroa-system", "Platform Theme")],

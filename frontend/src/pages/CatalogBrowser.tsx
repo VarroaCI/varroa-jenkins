@@ -17,6 +17,7 @@ import {
   isWarningVerdict,
   worstVerdict,
 } from "../lib/compat";
+import { bundleRefusal } from "../lib/catalogPicker";
 import styles from "./CatalogBrowser.module.css";
 
 const TYPE_FILTERS = [
@@ -27,6 +28,7 @@ const TYPE_FILTERS = [
   { value: "jcasc", label: "JCasC" },
   { value: "rbac", label: "RBAC" },
   { value: "pipeline-template", label: "Pipeline templates" },
+  { value: "groovy", label: "Groovy scripts" },
 ] as const;
 
 const TYPE_ICONS: Record<string, string> = {
@@ -36,11 +38,8 @@ const TYPE_ICONS: Record<string, string> = {
   jcasc: "⚙",
   rbac: "⚇",
   "pipeline-template": "▶",
+  groovy: "λ",
 };
-
-function invalidHint(item: CatalogItemSummary): string {
-  return item.message || "This item is invalid.";
-}
 
 interface CatalogBrowserProps {
   editTarget?: EditTarget | null;
@@ -111,8 +110,8 @@ export default function CatalogBrowser({ editTarget }: CatalogBrowserProps) {
     // to the standalone item-detail page (which lives outside this editor's
     // composer session and would discard in-progress edits).
     if (editTarget) {
-      // An invalid item fails composition, so a card click must not add it.
-      if (!item.valid) return;
+      // A bundle refuses some items, so a card click must not add them.
+      if (bundleRefusal(item)) return;
       if (!composer.hasItem({ name: item.name, namespace: item.namespace })) {
         composer.addItem({ name: item.name, namespace: item.namespace, variables: {} });
       }
@@ -126,7 +125,7 @@ export default function CatalogBrowser({ editTarget }: CatalogBrowserProps) {
 
   function handleAddItem(e: React.MouseEvent, item: CatalogItemSummary) {
     e.stopPropagation();
-    if (!item.valid) return;
+    if (bundleRefusal(item)) return;
     composer.addItem({ name: item.name, namespace: item.namespace, variables: {} });
   }
 
@@ -231,7 +230,7 @@ export default function CatalogBrowser({ editTarget }: CatalogBrowserProps) {
                   <div className={styles.cardTop}>
                     <span className={styles.typeIcon}>{TYPE_ICONS[item.type] || "○"}</span>
                     <div className={styles.displayName}>{item.displayName || group.pluginName}</div>
-                    {!item.valid && <span className={styles.invalidBadge} title={invalidHint(item)}>&#x26A0; Invalid</span>}
+                    {!item.valid && <span className={styles.invalidBadge} title={bundleRefusal(item)}>&#x26A0; Invalid</span>}
                     {verdict && isWarningVerdict(verdict) && (
                       <span
                         className={styles.compatBadge}
@@ -285,7 +284,7 @@ export default function CatalogBrowser({ editTarget }: CatalogBrowserProps) {
                     )}
                     <span
                       onClick={(e) => e.stopPropagation()}
-                      title={item.valid ? undefined : invalidHint(item)}
+                      title={bundleRefusal(item)}
                     >
                       {composer.hasItem({ name: item.name, namespace: item.namespace }) ? (
                         <span className={styles.addedBadge}>&#x2713; Added</span>
@@ -296,8 +295,8 @@ export default function CatalogBrowser({ editTarget }: CatalogBrowserProps) {
                         <Button
                           size="sm"
                           variant="ghost"
-                          disabled={!item.valid}
-                          title={item.valid ? undefined : invalidHint(item)}
+                          disabled={bundleRefusal(item) !== undefined}
+                          title={bundleRefusal(item)}
                           onClick={(e) => handleAddItem(e, item)}
                         >
                           + Add to bundle
@@ -328,7 +327,7 @@ export default function CatalogBrowser({ editTarget }: CatalogBrowserProps) {
                   {item.displayName || item.name}
                 </div>
                 {!item.valid && (
-                  <span className={styles.invalidBadge} title={invalidHint(item)}>
+                  <span className={styles.invalidBadge} title={bundleRefusal(item)}>
                     &#x26A0; Invalid
                   </span>
                 )}
@@ -353,7 +352,7 @@ export default function CatalogBrowser({ editTarget }: CatalogBrowserProps) {
                 )}
                 <span
                   onClick={(e) => e.stopPropagation()}
-                  title={item.valid ? undefined : invalidHint(item)}
+                  title={bundleRefusal(item)}
                 >
                   {composer.hasItem({ name: item.name, namespace: item.namespace }) ? (
                     <span className={styles.addedBadge}>&#x2713; Added</span>
@@ -361,8 +360,8 @@ export default function CatalogBrowser({ editTarget }: CatalogBrowserProps) {
                     <Button
                       size="sm"
                       variant="ghost"
-                      disabled={!item.valid}
-                      title={item.valid ? undefined : invalidHint(item)}
+                      disabled={bundleRefusal(item) !== undefined}
+                      title={bundleRefusal(item)}
                       onClick={(e) => handleAddItem(e, item)}
                     >
                       + Add to bundle

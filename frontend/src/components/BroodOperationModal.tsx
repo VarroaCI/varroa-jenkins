@@ -34,7 +34,6 @@ export function BroodOperationModal({ targets, onClose, onSubmitted, embedded = 
   const [groovyMode, setGroovyMode] = useState<"script" | "itemRef">("script");
   const [script, setScript] = useState("");
   const [selectedItemKey, setSelectedItemKey] = useState(""); // "namespace/name"
-  const [groovyVars, setGroovyVars] = useState<Record<string, string>>({}); // itemRef variable overrides
 
   // ---- Upgrade state ----
   const [upgradeMode, setUpgradeMode] = useState<"release" | "setVersion">("release");
@@ -61,12 +60,6 @@ export function BroodOperationModal({ targets, onClose, onSubmitted, embedded = 
     () => groovyItems.find(i => `${i.namespace}/${i.name}` === selectedItemKey),
     [groovyItems, selectedItemKey],
   );
-
-  // Declared variables, DEDUPED by name (first-wins)
-  const declaredVars = useMemo(() => {
-    const seen = new Set<string>();
-    return (selectedItem?.variables ?? []).filter(v => (seen.has(v.name) ? false : (seen.add(v.name), true)));
-  }, [selectedItem]);
 
   // Version catalog for the upgrade verb's "Move to version" picker — sourced from
   // targetClusters[0] (a representative cluster; see the multi-cluster note rendered below).
@@ -95,7 +88,6 @@ export function BroodOperationModal({ targets, onClose, onSubmitted, embedded = 
   // Reset itemRef selection when the cluster changes
   useEffect(() => {
     setSelectedItemKey("");
-    setGroovyVars({});
     invalidatePreview();
   }, [singleCluster, invalidatePreview]);
 
@@ -103,7 +95,6 @@ export function BroodOperationModal({ targets, onClose, onSubmitted, embedded = 
   useEffect(() => {
     if (selectedItemKey && !itemsLoading && !selectedItem) {
       setSelectedItemKey("");
-      setGroovyVars({});
       invalidatePreview();
     }
   }, [selectedItemKey, selectedItem, itemsLoading, invalidatePreview]);
@@ -139,20 +130,12 @@ export function BroodOperationModal({ targets, onClose, onSubmitted, embedded = 
     // so this should not be reachable empty; guard defensively rather than assert, so a
     // stale/cleared selection surfaces as a user-facing error (callers catch and setError).
     if (!selectedItem) throw new Error("Select a catalog item.");
-    // Materialize declared defaults client-side (backend ResolveVars does NOT)
-    const vars: Record<string, string> = {};
-    for (const dv of declaredVars) {
-      const raw = groovyVars[dv.name];
-      const val = raw !== undefined && raw.trim() !== "" ? raw : (dv.default ?? "");
-      if (val !== "") vars[dv.name] = val;
-    }
     return {
       verb,
       groovy: {
         itemRef: {
           name: selectedItem.name,
           namespace: selectedItem.namespace,
-          ...(Object.keys(vars).length ? { variables: vars } : {}),
         },
       },
     };
@@ -213,10 +196,8 @@ export function BroodOperationModal({ targets, onClose, onSubmitted, embedded = 
   };
 
   // ---- Derived disabled states ----
-  const requiredVarMissing = groovyMode === "itemRef" && !!selectedItem &&
-    declaredVars.some(v => v.required && !(groovyVars[v.name]?.trim()) && !v.default);
   const groovyIncomplete = verb === "executeGroovy" &&
-    (groovyMode === "script" ? script.trim() === "" : (!selectedItem || requiredVarMissing));
+    (groovyMode === "script" ? script.trim() === "" : !selectedItem);
 
   // Build disable-reason hints
   let disableHint = "";
@@ -225,11 +206,6 @@ export function BroodOperationModal({ targets, onClose, onSubmitted, embedded = 
       disableHint = "Enter a script";
     } else if (!selectedItem) {
       disableHint = "Select a catalog item";
-    } else if (requiredVarMissing) {
-      const missing = declaredVars
-        .filter(v => v.required && !(groovyVars[v.name]?.trim()) && !v.default)
-        .map(v => v.name);
-      disableHint = `Fill required variables: ${missing.join(", ")}`;
     }
   }
 
@@ -239,7 +215,6 @@ export function BroodOperationModal({ targets, onClose, onSubmitted, embedded = 
     setGroovyMode("script");
     setScript("");
     setSelectedItemKey("");
-    setGroovyVars({});
     setUpgradeMode("release");
     setUpgradeLts(false);
     setUpgradePicked("");
@@ -305,7 +280,6 @@ export function BroodOperationModal({ targets, onClose, onSubmitted, embedded = 
                 if (groovyMode !== "script") {
                   setGroovyMode("script");
                   setSelectedItemKey("");
-                  setGroovyVars({});
                   invalidatePreview();
                 }
               }}
@@ -319,7 +293,6 @@ export function BroodOperationModal({ targets, onClose, onSubmitted, embedded = 
                 if (groovyMode !== "itemRef") {
                   setGroovyMode("itemRef");
                   setSelectedItemKey("");
-                  setGroovyVars({});
                   invalidatePreview();
                 }
               }}
@@ -352,100 +325,23 @@ export function BroodOperationModal({ targets, onClose, onSubmitted, embedded = 
               ) : groovyItems.length === 0 ? (
                 <span className={styles.groovyMuted}>No Groovy catalog items on {singleCluster}.</span>
               ) : (
-                <>
-                  <label>
-                    Catalog item
-                    <select
-                      value={selectedItemKey}
-                      onChange={(e) => {
-                        setSelectedItemKey(e.target.value);
-                        setGroovyVars({});
-                        invalidatePreview();
-                      }}
-                    >
-                      <option value="">— select —</option>
-                      {groovyItems.map(i => (
-                        <option key={`${i.namespace}/${i.name}`} value={`${i.namespace}/${i.name}`}>
-                          {i.displayName ?? i.name} ({i.namespace})
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  {/* Variables form */}
-                  {declaredVars.length > 0 && selectedItemKey && (
-                    <div className={styles.groovyVars}>
-                      <span className={styles.groovyVarsHeading}>Variables</span>
-                      {declaredVars.map((v, idx) => {
-                        const t = v.type || "string";
-                        const set = (name: string, val: string) => {
-                          setGroovyVars(p => ({ ...p, [name]: val }));
-                          invalidatePreview();
-                        };
-                        const currentVal = groovyVars[v.name];
-
-                        let control: React.ReactNode;
-                        if (t === "boolean") {
-                          control = (
-                            <input
-                              type="checkbox"
-                              id={`groovy-var-${v.name}`}
-                              checked={(currentVal ?? v.default ?? "false") === "true"}
-                              onChange={(e) => set(v.name, e.target.checked ? "true" : "false")}
-                            />
-                          );
-                        } else if (v.allowedValues?.length && (t === "string" || t === "number")) {
-                          control = (
-                            <select
-                              id={`groovy-var-${v.name}`}
-                              value={currentVal ?? ""}
-                              onChange={(e) => set(v.name, e.target.value)}
-                            >
-                              <option value="">Default ({v.default ?? "—"})</option>
-                              {v.allowedValues.map(av => (
-                                <option key={av} value={av}>{av}</option>
-                              ))}
-                            </select>
-                          );
-                        } else if (t === "number") {
-                          control = (
-                            <input
-                              type="number"
-                              id={`groovy-var-${v.name}`}
-                              value={currentVal ?? ""}
-                              placeholder={v.default ?? ""}
-                              onChange={(e) => set(v.name, e.target.value)}
-                            />
-                          );
-                        } else {
-                          control = (
-                            <input
-                              type="text"
-                              id={`groovy-var-${v.name}`}
-                              value={currentVal ?? ""}
-                              placeholder={v.default ?? ""}
-                              onChange={(e) => set(v.name, e.target.value)}
-                            />
-                          );
-                        }
-
-                        return (
-                          <div key={`${v.name}-${idx}`} className={t === "boolean" ? styles.groovyVarRowInline : styles.groovyVarRow}>
-                            <label htmlFor={`groovy-var-${v.name}`} className={styles.groovyVarLabel}>
-                              {v.name}
-                              {v.required && <span className={styles.groovyReq}>*</span>}
-                            </label>
-                            {control}
-                            {v.description && <span className={styles.groovyMuted}>{v.description}</span>}
-                            {v.default !== undefined && v.default !== "" && (
-                              <span className={styles.groovyMuted}>Default: {v.default}</span>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </>
+                <label>
+                  Catalog item
+                  <select
+                    value={selectedItemKey}
+                    onChange={(e) => {
+                      setSelectedItemKey(e.target.value);
+                      invalidatePreview();
+                    }}
+                  >
+                    <option value="">— select —</option>
+                    {groovyItems.map(i => (
+                      <option key={`${i.namespace}/${i.name}`} value={`${i.namespace}/${i.name}`}>
+                        {i.displayName ?? i.name} ({i.namespace})
+                      </option>
+                    ))}
+                  </select>
+                </label>
               )}
             </div>
           )}

@@ -189,7 +189,7 @@ spec:
                     type:
                       description: |-
                         Type is the referenced CatalogItem's spec.type verbatim
-                        ("jcasc"|"plugin"|"podtemplate"|"rbac"|"item"|"pipeline-template") for itemRef, or
+                        ("jcasc"|"plugin"|"podtemplate"|"rbac"|"item"|"pipeline-template"|"groovy") for itemRef, or
                         "git" for gitSource.
                       type: string
                   required:

@@ -122,6 +122,19 @@ cases:
     new: {spec: {action: {verb: executeGroovy, groovy: {script: "println 'x'"}}}}
     want: accept
 
+  - name: groovy item with variables refused
+    rule: |-
+      !has(self.itemRef) || !has(self.itemRef.variables)
+    field: spec.action.groovy
+    new: {spec: {action: {verb: executeGroovy, groovy: {itemRef: {name: greet, variables: {a: b}}}}}}
+    want: reject
+  - name: groovy item without variables accepted
+    rule: |-
+      !has(self.itemRef) || !has(self.itemRef.variables)
+    field: spec.action.groovy
+    new: {spec: {action: {verb: executeGroovy, groovy: {itemRef: {name: greet}}}}}
+    want: accept
+
   # Targets: names or selector, exactly one; namespaces need a selector.
   - name: targets with neither names nor selector refused
     rule: |-

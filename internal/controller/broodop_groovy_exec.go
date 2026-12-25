@@ -16,6 +16,10 @@ const (
 	groovyFailedSentinel = "__VARROA_GROOVY_FAILED__"
 )
 
+// groovyScriptFailed starts each error of a script that did not compile or that
+// threw. The text after it comes from Jenkins and can quote the script.
+const groovyScriptFailed = "groovy script failed"
+
 // groovyHarness mirrors the script console's execution environment: the same
 // binding (so `out`/println behave identically), the plugin uberClassLoader,
 // and RemotingDiagnostics' default star-imports. It reprints "Result: <value>"
@@ -64,7 +68,7 @@ func classifyGroovyOutput(raw string) (string, error) {
 		if reason == "" {
 			reason = "script threw"
 		}
-		return rest, fmt.Errorf("groovy script failed: %s", reason)
+		return rest, fmt.Errorf(groovyScriptFailed+": %s", reason)
 	}
 	return raw, fmt.Errorf("groovy execution produced no completion marker")
 }

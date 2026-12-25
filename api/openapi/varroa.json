@@ -1106,12 +1106,6 @@
                           },
                           "pinnedContentHash": {
                             "type": "string"
-                          },
-                          "variables": {
-                            "additionalProperties": {
-                              "type": "string"
-                            },
-                            "type": "object"
                           }
                         },
                         "type": "object"

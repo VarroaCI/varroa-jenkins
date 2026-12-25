@@ -10,6 +10,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/bundle"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 )
 
@@ -169,7 +170,7 @@ func TestGroovyProvenanceNeverCarriesTheScript(t *testing.T) {
 			},
 		},
 	}
-	got := groovyProvenance(op)
+	got := groovyProvenance(op, nil)
 	if strings.Contains(got, "hunter2") {
 		t.Fatalf("provenance leaked the script body: %s", got)
 	}
@@ -194,7 +195,7 @@ func TestGroovyProvenanceForCatalogScript(t *testing.T) {
 		},
 		Status: v1alpha1.BroodOperationStatus{ScriptSnapshotRef: "run-1-groovy-script"},
 	}
-	got := groovyProvenance(op)
+	got := groovyProvenance(op, nil)
 	for _, want := range []string{
 		"scriptSource=catalog",
 		"scriptItemRef=team-a/cleanup",                 // namespace defaulted to the op's
@@ -213,7 +214,7 @@ func TestGroovyProvenanceEmptyForOtherVerbs(t *testing.T) {
 			Action: v1alpha1.BroodAction{Verb: v1alpha1.BroodVerbRestart},
 		},
 	}
-	if got := groovyProvenance(op); got != "" {
+	if got := groovyProvenance(op, nil); got != "" {
 		t.Errorf("non-groovy verb should carry no script provenance, got %q", got)
 	}
 }
@@ -240,6 +241,45 @@ func TestTargetFinishedEventCarriesVerbActorAndProvenance(t *testing.T) {
 	}
 	if strings.Contains(e.Message, "println") {
 		t.Errorf("message leaked the script body: %q", e.Message)
+	}
+}
+
+// A catalog script is identified by the item that the operator read and by the
+// digest of its text. The item can be the one of the operator namespace.
+func TestTargetFinishedEventNamesTheCatalogScript(t *testing.T) {
+	const script = "println 'hunter2-token'"
+	op := groovyOp("ns1")
+	op.UID = "op-uid"
+	op.Spec.Action.Groovy = &v1alpha1.BroodGroovyAction{ItemRef: &v1alpha1.ComposedItemRef{Name: "cleanup"}}
+	rec, fc, _ := newBORec(t, op)
+	crdstore.MustSeed(fc.store, &v1alpha1.CatalogItem{
+		ObjectMeta: metav1.ObjectMeta{Name: "cleanup", Namespace: "operator-ns"},
+		Spec:       v1alpha1.CatalogItemSpec{Type: v1alpha1.CatalogItemGroovy},
+		Status:     v1alpha1.CatalogItemStatus{Valid: true, Content: script},
+	})
+	now := metav1.Now()
+	target := &v1alpha1.BroodTargetStatus{Namespace: "ns1", Name: "ctl-1", State: v1alpha1.BroodTargetStateSucceeded, DispatchedAt: &now}
+	if _, err := rec.resolveGroovyScript(context.Background(), op, target); err != nil {
+		t.Fatal(err)
+	}
+	msg := rec.buildTargetFinishedEvent(op, target).Message
+	want := "scriptItemRef=operator-ns/cleanup scriptSnapshotRef=ns1/run-1-groovy-script scriptSha256=" + sha256Hex([]byte(script)) + " scriptBytes=23"
+	if !strings.Contains(msg, want) || strings.Contains(msg, "hunter2") {
+		t.Errorf("message = %q, want %q and no script text", msg, want)
+	}
+}
+
+// The largest catalog script must fit in one string constant of the harness.
+func TestGroovyHarnessHoldsTheLargestItem(t *testing.T) {
+	encoded := func(n int) int {
+		line, _, _ := strings.Cut(wrapGroovyForClassification(strings.Repeat("/", n)), "\n")
+		return len(strings.Split(line, `"`)[1])
+	}
+	if got := encoded(bundle.MaxGroovyItemBytes); got > 65535 {
+		t.Errorf("the constant has %d characters, the Groovy limit is 65535", got)
+	}
+	if got := encoded(bundle.MaxGroovyItemBytes + 1); got <= 65535 {
+		t.Errorf("a script above the limit gives %d characters, so the limit is too low", got)
 	}
 }
 
@@ -301,6 +341,12 @@ func TestEventReasonStripsJenkinsResponseBody(t *testing.T) {
 		t.Errorf("the HTTP status is the actionable part and should survive, got %q", got)
 	}
 
+	// A failed script answers HTTP 200, and its message can quote the script.
+	_, failed := classifyGroovyOutput(groovyFailedSentinel + " Assertion failed: assert key == 'hunter2Token'")
+	if got := eventReason(op, failed.Error()); got != "groovy script failed" {
+		t.Errorf("activity reason of a failed script = %q", got)
+	}
+
 	// Non-groovy verbs are unaffected — their reasons are Varroa's own text.
 	restart := &v1alpha1.BroodOperation{
 		ObjectMeta: metav1.ObjectMeta{Name: "r", Namespace: "team-a"},
@@ -335,7 +381,7 @@ func TestGroovyProvenanceFallsBackToDeterministicSnapshotName(t *testing.T) {
 		},
 		// ScriptSnapshotRef deliberately unset.
 	}
-	got := groovyProvenance(op)
+	got := groovyProvenance(op, nil)
 	if !strings.Contains(got, "scriptSnapshotRef=team-a/run-7-groovy-script") {
 		t.Errorf("provenance should fall back to the deterministic snapshot name, got %q", got)
 	}

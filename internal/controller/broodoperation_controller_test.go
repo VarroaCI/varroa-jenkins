@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/scheme"
@@ -1489,7 +1491,7 @@ func TestResolveGroovyScript_PinnedHashDrift_Rejected(t *testing.T) {
 	crdstore.MustSeed(fc.store, &v1alpha1.CatalogItem{
 		ObjectMeta: metav1.ObjectMeta{Name: "my-item", Namespace: "ns1"},
 		Spec:       v1alpha1.CatalogItemSpec{Type: v1alpha1.CatalogItemGroovy},
-		Status:     v1alpha1.CatalogItemStatus{ContentHash: "def456"},
+		Status:     v1alpha1.CatalogItemStatus{Valid: true, ContentHash: "def456"},
 	})
 
 	_, err := rec.resolveGroovyScript(context.Background(), op, target)
@@ -1525,7 +1527,7 @@ func TestResolveGroovyScript_CatalogItemRef_SnapshotOnce(t *testing.T) {
 	item := &v1alpha1.CatalogItem{
 		ObjectMeta: metav1.ObjectMeta{Name: "my-item", Namespace: "ns1"},
 		Spec:       v1alpha1.CatalogItemSpec{Type: v1alpha1.CatalogItemGroovy},
-		Status:     v1alpha1.CatalogItemStatus{Content: "original content", ContentHash: "hash1"},
+		Status:     v1alpha1.CatalogItemStatus{Valid: true, Content: "println \"original ${content}\"", ContentHash: "hash1"},
 	}
 	crdstore.MustSeed(fc.store, item)
 
@@ -1533,7 +1535,7 @@ func TestResolveGroovyScript_CatalogItemRef_SnapshotOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first call: %v", err)
 	}
-	if first != "original content" {
+	if first != "println \"original ${content}\"" {
 		t.Errorf("expected original content, got %q", first)
 	}
 
@@ -1546,57 +1548,71 @@ func TestResolveGroovyScript_CatalogItemRef_SnapshotOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second call: %v", err)
 	}
-	if second != "original content" {
+	if second != "println \"original ${content}\"" {
 		t.Errorf("expected original content from snapshot (not mutated), got %q", second)
 	}
 }
 
-func TestResolveGroovyScript_VariablesResolvedOnce(t *testing.T) {
-	op := &v1alpha1.BroodOperation{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-op", Namespace: "ns1", UID: types.UID("op-uid")},
-		Spec: v1alpha1.BroodOperationSpec{
-			Action: v1alpha1.BroodAction{
-				Verb: v1alpha1.BroodVerbExecuteGroovy,
-				Groovy: &v1alpha1.BroodGroovyAction{
-					ItemRef: &v1alpha1.ComposedItemRef{
-						Name:      "my-item",
-						Variables: map[string]string{"name": "world"},
-					},
-				},
-			},
-		},
-	}
-	targetA := &v1alpha1.BroodTargetStatus{Namespace: "ns1", Name: "ctrl-a"}
-	targetB := &v1alpha1.BroodTargetStatus{Namespace: "ns1", Name: "ctrl-b"}
-	rec, fc, _ := newBORec(t, op)
-	item := &v1alpha1.CatalogItem{
-		ObjectMeta: metav1.ObjectMeta{Name: "my-item", Namespace: "ns1"},
-		Spec:       v1alpha1.CatalogItemSpec{Type: v1alpha1.CatalogItemGroovy},
-		Status:     v1alpha1.CatalogItemStatus{Content: "println 'hello ${name}'", ContentHash: "hash1"},
-	}
-	crdstore.MustSeed(fc.store, item)
+// TestResolveGroovyScript_ItemRefusals pins each refusal that must run nothing:
+// an invalid item, variables, and a failed read of the local item.
+func TestResolveGroovyScript_ItemRefusals(t *testing.T) {
+	itemGVR := gvrOf[v1alpha1.CatalogItem](t)
+	for _, tt := range []struct {
+		name   string
+		ref    v1alpha1.ComposedItemRef
+		status v1alpha1.CatalogItemStatus
+		read   error
+		want   string
+	}{
+		{"invalid item", v1alpha1.ComposedItemRef{Name: "my-item"},
+			v1alpha1.CatalogItemStatus{Message: "the script is empty"}, nil, `"my-item" is invalid: the script is empty`},
+		{"variables", v1alpha1.ComposedItemRef{Name: "my-item", Variables: map[string]string{"a": "b"}},
+			v1alpha1.CatalogItemStatus{Valid: true, Content: "println 1"}, nil, "takes no variables"},
+		{"failed local read", v1alpha1.ComposedItemRef{Name: "my-item"},
+			v1alpha1.CatalogItemStatus{Valid: true, Content: "println 1"}, errors.New("etcd is slow"), "etcd is slow"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			op := &v1alpha1.BroodOperation{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-op", Namespace: "ns1", UID: types.UID("op-uid")},
+				Spec: v1alpha1.BroodOperationSpec{Action: v1alpha1.BroodAction{
+					Verb: v1alpha1.BroodVerbExecuteGroovy, Groovy: &v1alpha1.BroodGroovyAction{ItemRef: &tt.ref},
+				}},
+			}
+			rec, fc, cl := newBORec(t, op)
+			for _, ns := range []string{"ns1", "operator-ns"} {
+				crdstore.MustSeed(fc.store, &v1alpha1.CatalogItem{
+					ObjectMeta: metav1.ObjectMeta{Name: "my-item", Namespace: ns},
+					Spec:       v1alpha1.CatalogItemSpec{Type: v1alpha1.CatalogItemGroovy},
+					Status:     tt.status,
+				})
+			}
+			rec.store = failedItemRead{Backend: rec.store, gvr: itemGVR, namespace: "ns1", err: tt.read}
 
-	first, err := rec.resolveGroovyScript(context.Background(), op, targetA)
-	if err != nil {
-		t.Fatalf("first call: %v", err)
+			_, err := rec.resolveGroovyScript(context.Background(), op, &v1alpha1.BroodTargetStatus{Namespace: "ns1", Name: "ctrl-a"})
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("error = %v, want %q", err, tt.want)
+			}
+			key := client.ObjectKey{Namespace: "ns1", Name: "test-op-groovy-script"}
+			if err := cl.Get(context.Background(), key, &corev1.ConfigMap{}); !apierrors.IsNotFound(err) {
+				t.Errorf("snapshot read = %v, want NotFound", err)
+			}
+		})
 	}
-	if first != "println 'hello world'" {
-		t.Errorf("expected resolved variables, got %q", first)
-	}
+}
 
-	// Mutate the catalog item to a different template — second call must return
-	// the already-substituted first result, not re-resolve.
-	item.Status.Content = "println 'bye ${name}'"
-	item.Status.ContentHash = "hash2"
-	crdstore.MustSeed(fc.store, item)
+// failedItemRead fails each read of one kind in one namespace when err is set.
+type failedItemRead struct {
+	crdstore.Backend
+	gvr       schema.GroupVersionResource
+	namespace string
+	err       error
+}
 
-	second, err := rec.resolveGroovyScript(context.Background(), op, targetB)
-	if err != nil {
-		t.Fatalf("second call: %v", err)
+func (b failedItemRead) GetObject(ctx context.Context, gvr schema.GroupVersionResource, namespace, name string) (*unstructured.Unstructured, error) {
+	if b.err != nil && gvr == b.gvr && namespace == b.namespace {
+		return nil, b.err
 	}
-	if second != "println 'hello world'" {
-		t.Errorf("expected original resolved content from snapshot, got %q", second)
-	}
+	return b.Backend.GetObject(ctx, gvr, namespace, name)
 }
 
 func TestResolveGroovyScript_IdempotentAcrossSimulatedCrash(t *testing.T) {
@@ -1616,7 +1632,7 @@ func TestResolveGroovyScript_IdempotentAcrossSimulatedCrash(t *testing.T) {
 	item := &v1alpha1.CatalogItem{
 		ObjectMeta: metav1.ObjectMeta{Name: "my-item", Namespace: "ns1"},
 		Spec:       v1alpha1.CatalogItemSpec{Type: v1alpha1.CatalogItemGroovy},
-		Status:     v1alpha1.CatalogItemStatus{Content: "crash survivor", ContentHash: "hash1"},
+		Status:     v1alpha1.CatalogItemStatus{Valid: true, Content: "crash survivor", ContentHash: "hash1"},
 	}
 	crdstore.MustSeed(fc.store, item)
 
@@ -1656,7 +1672,7 @@ func TestWriteScriptConfigMap_LosesCreateRace_ReturnsWinnerContent(t *testing.T)
 	rec, _, cl := newBORec(t, op)
 
 	// First call wins.
-	winner, err := rec.writeScriptConfigMap(context.Background(), op, "test-op-groovy-script", "winner content")
+	winner, err := rec.writeScriptConfigMap(context.Background(), op, "test-op-groovy-script", "ns1/my-item", "winner content")
 	if err != nil {
 		t.Fatalf("first writeScriptConfigMap: %v", err)
 	}
@@ -1665,7 +1681,7 @@ func TestWriteScriptConfigMap_LosesCreateRace_ReturnsWinnerContent(t *testing.T)
 	}
 
 	// Second call should lose the create race and return the winner's content.
-	second, err := rec.writeScriptConfigMap(context.Background(), op, "test-op-groovy-script", "loser content")
+	second, err := rec.writeScriptConfigMap(context.Background(), op, "test-op-groovy-script", "ns1/my-item", "loser content")
 	if err != nil {
 		t.Fatalf("second writeScriptConfigMap: %v", err)
 	}
@@ -1766,7 +1782,7 @@ func TestResolveGroovyScript_ItemRefNamespace_LocalFirstThenOperatorFallback(t *
 		item := &v1alpha1.CatalogItem{
 			ObjectMeta: metav1.ObjectMeta{Name: "my-item", Namespace: "operator-ns"},
 			Spec:       v1alpha1.CatalogItemSpec{Type: v1alpha1.CatalogItemGroovy},
-			Status:     v1alpha1.CatalogItemStatus{Content: "fallback content", ContentHash: "hash1"},
+			Status:     v1alpha1.CatalogItemStatus{Valid: true, Content: "fallback content", ContentHash: "hash1"},
 		}
 		crdstore.MustSeed(fc.store, item)
 
@@ -1806,11 +1822,11 @@ func TestResolveGroovyScript_ItemRefNamespace_LocalFirstThenOperatorFallback(t *
 		crdstore.MustSeed(fc.store, &v1alpha1.CatalogItem{
 			ObjectMeta: metav1.ObjectMeta{Name: "my-item", Namespace: "team-ns"},
 			Spec:       v1alpha1.CatalogItemSpec{Type: v1alpha1.CatalogItemGroovy},
-			Status:     v1alpha1.CatalogItemStatus{Content: "local content", ContentHash: "hash1"},
+			Status:     v1alpha1.CatalogItemStatus{Valid: true, Content: "local content", ContentHash: "hash1"},
 		}, &v1alpha1.CatalogItem{
 			ObjectMeta: metav1.ObjectMeta{Name: "my-item", Namespace: "operator-ns"},
 			Spec:       v1alpha1.CatalogItemSpec{Type: v1alpha1.CatalogItemGroovy},
-			Status:     v1alpha1.CatalogItemStatus{Content: "operator content", ContentHash: "hash2"},
+			Status:     v1alpha1.CatalogItemStatus{Valid: true, Content: "operator content", ContentHash: "hash2"},
 		})
 
 		script, err := rec.resolveGroovyScript(context.Background(), op, target)

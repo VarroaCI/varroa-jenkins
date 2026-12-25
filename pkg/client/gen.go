@@ -4253,10 +4253,9 @@ type BroodOperationDetail struct {
 			// Groovy Script selection for verb=executeGroovy. Exactly one of script or itemRef.
 			Groovy *struct {
 				ItemRef *struct {
-					Name              *string            `json:"name,omitempty"`
-					Namespace         *string            `json:"namespace,omitempty"`
-					PinnedContentHash *string            `json:"pinnedContentHash,omitempty"`
-					Variables         *map[string]string `json:"variables,omitempty"`
+					Name              *string `json:"name,omitempty"`
+					Namespace         *string `json:"namespace,omitempty"`
+					PinnedContentHash *string `json:"pinnedContentHash,omitempty"`
 				} `json:"itemRef,omitempty"`
 				Script *string `json:"script,omitempty"`
 			} `json:"groovy,omitempty"`

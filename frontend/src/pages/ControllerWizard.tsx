@@ -652,7 +652,8 @@ export default function ControllerWizard() {
     listCatalogItems(cluster, {})
       .then((data) => {
         if (cancelled) return;
-        setCatalogItems(data.items ?? []);
+        // A bundle refuses a groovy item, so the picker does not offer it.
+        setCatalogItems((data.items ?? []).filter((i) => i.type !== "groovy"));
         setCatalogOperatorNs(data.operatorNamespace ?? "");
       })
       .catch(() => {});

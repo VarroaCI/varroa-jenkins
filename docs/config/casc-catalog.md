@@ -15,8 +15,8 @@ A `CatalogSource` turns reusable Git or OCI content into read-only
 | `pipeline-template` | A `PipelineTemplate` document: a parameterized pipeline body, its schema, and its version |
 | `groovy` | Script for `executeGroovy` only |
 
-`groovy` items cannot enter a `ComposedBundle`. Their controls are documented
-in [executeGroovy security](../security/execute-groovy.md).
+A `groovy` item is one UTF-8 script file of at most 49149 bytes. It declares no `variables`, and `${name}` in it is
+Groovy text. A bundle that names it reports an error. [executeGroovy security](../security/execute-groovy.md) shows how to run it.
 
 An `item` item can hold an empty list, `items: []`. It adds no job.
 
@@ -38,6 +38,9 @@ names:
 | `rbac/` | `rbac` |
 | `pod-templates/` | `podtemplate` |
 | `pipeline-templates/` | `pipeline-template` |
+
+No directory holds `groovy` items: declare each one in `catalog.yaml`. Use a lowercase file name, such as
+`scripts/clean-queue.groovy`.
 
 A `pipeline-templates/` file is a `PipelineTemplate` document, not items YAML. See
 [Pipeline templates](pipeline-templates.md) for the document's fields, its parameter schema, and
@@ -66,6 +69,14 @@ Variable types are `string`, `number`, `boolean`, and `credentials`.
 
 A new `default` or `type` reaches each bundle that uses the item, also when the item file stays the same. The
 bundle composes within 15 seconds after the source sync. A new description or version composes nothing.
+
+### Errors in a catalog
+
+- **An entry with an unknown `type` or a `path` outside the catalog stops the sync of the whole source.** The source shows `Error`,
+  and `status.message` names the entry. Each item keeps the content of the last good sync.
+- **A file that breaks a rule of its type makes only that item invalid.** The `status.message` of the item names the
+  rule. The other items sync, and the source stays `Ready`.
+- **An entry whose file Varroa cannot read gives no item.** The file is absent, is a directory, or leaves the catalog through a symbolic link. Varroa also deletes the item of an earlier sync. The source stays `Ready`, and only the operator log names the path.
 
 ## Publish from Git
 
@@ -225,7 +236,7 @@ namespace. Set `itemRef.namespace` for an exact namespace. Pin reviewed content
 with `pinnedContentHash: <status.contentHash>`. A pin covers the item file, not the fields in `catalog.yaml`.
 To fix a variable value, set it on the bundle.
 
-The Catalog Items page disables **+ Add to bundle** for an invalid item and shows the item's `status.message` as the hint.
+The Catalog Items page disables **+ Add to bundle** for an invalid item and shows the item's `status.message` as the hint. It also disables the button for a `groovy` item.
 
 ## Verify synchronization
 

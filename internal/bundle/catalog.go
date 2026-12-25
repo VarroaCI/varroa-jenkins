@@ -20,7 +20,7 @@ type CatalogIndex struct {
 
 // CatalogIndexItem describes a single item in a template catalog.
 type CatalogIndexItem struct {
-	Type        string           `yaml:"type"` // podtemplate, plugin, item, jcasc, rbac, pipeline-template
+	Type        string           `yaml:"type"` // podtemplate, plugin, item, jcasc, rbac, pipeline-template, groovy
 	Name        string           `yaml:"name"`
 	DisplayName string           `yaml:"displayName,omitempty"`
 	Description string           `yaml:"description,omitempty"`
@@ -92,6 +92,7 @@ func ParseCatalogIndex(root string) (*CatalogIndex, error) {
 //	rbac/                -> rbac
 //	pipeline-templates/  -> pipeline-template
 //
+// A groovy item has no directory: only catalog.yaml declares it.
 // Directories that do not exist are silently skipped. Unknown type directories
 // cause an error. If no items are found, an empty index is returned.
 func scanDirectoryConvention(root string) (*CatalogIndex, error) {
@@ -154,7 +155,7 @@ func scanDirectoryConvention(root string) (*CatalogIndex, error) {
 // validCatalogItemType returns true if t is a recognised catalog item type.
 func validCatalogItemType(t string) bool {
 	switch t {
-	case "podtemplate", "plugin", "item", "jcasc", "rbac", "pipeline-template":
+	case "podtemplate", "plugin", "item", "jcasc", "rbac", "pipeline-template", "groovy":
 		return true
 	default:
 		return false

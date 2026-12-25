@@ -43,6 +43,10 @@ const (
 	broodPoll      = 5 * time.Second
 )
 
+// scriptItemAnnotation is the annotation of a script snapshot ConfigMap that
+// names the source catalog item as <namespace>/<name>.
+const scriptItemAnnotation = "varroa.dev/script-item"
+
 // provisioningDefaultsName is the cluster-scoped ProvisioningDefaults singleton.
 // The object is optional: every reader must treat absence and read failure as
 // "no defaults" rather than as an error.
@@ -83,6 +87,7 @@ const (
 	groovyTokenTTL    = 2 * time.Minute  // operator JWT TTL: > call deadline, << 5m verb timeout
 	groovyOutputCap   = 4096             // BroodTargetStatus.Output byte cap (UTF-8-safe)
 	groovyReasonCap   = 256              // BroodTargetStatus.Reason byte cap on failure (UTF-8-safe)
+	groovyAuditRead   = 5 * time.Second  // bound of the script snapshot read for an activity event
 )
 
 // ResolvedTarget is the result of target resolution, used internally and
@@ -1628,34 +1633,41 @@ func (r *BroodOperationReconciler) resolveGroovyScript(ctx context.Context, op *
 	}
 
 	// Local-first, operator-namespace-fallback lookup, with a correction to use crdstore, not r.client.
+	// Only an absent local item falls back: a failed local read must not run the
+	// operator-namespace script in its place.
 	var item *v1alpha1.CatalogItem
 	var err error
 	if ref.Namespace != "" {
 		item, err = crdstore.Get[v1alpha1.CatalogItem](ctx, r.store, ref.Name, ref.Namespace)
 	} else {
 		item, err = crdstore.Get[v1alpha1.CatalogItem](ctx, r.store, ref.Name, op.Namespace)
-		if (err != nil || item == nil) && r.operatorNamespace != "" && r.operatorNamespace != op.Namespace {
+		if apierrors.IsNotFound(err) && r.operatorNamespace != "" && r.operatorNamespace != op.Namespace {
 			item, err = crdstore.Get[v1alpha1.CatalogItem](ctx, r.store, ref.Name, r.operatorNamespace)
 		}
 	}
 	if err != nil {
 		return "", fmt.Errorf("resolve groovy catalog item %s: %w", ref.Name, err)
 	}
-	if item == nil {
-		return "", fmt.Errorf("resolve groovy catalog item %s: not found", ref.Name)
-	}
 
 	if item.Spec.Type != v1alpha1.CatalogItemGroovy {
 		return "", fmt.Errorf("catalog item %q has type %q, not groovy", ref.Name, item.Spec.Type)
+	}
+
+	// An invalid item stores no content. Without this check, the empty script
+	// would run and the target would report success.
+	if !item.Status.Valid {
+		return "", fmt.Errorf("catalog item %q is invalid: %s", ref.Name, item.Status.Message)
+	}
+
+	if len(ref.Variables) > 0 {
+		return "", fmt.Errorf("catalog item %q: a groovy item takes no variables", ref.Name)
 	}
 
 	if ref.PinnedContentHash != "" && item.Status.ContentHash != ref.PinnedContentHash {
 		return "", fmt.Errorf("catalog item %q content hash drift: pinned %s, current %s", ref.Name, ref.PinnedContentHash, item.Status.ContentHash)
 	}
 
-	resolved := bundle.ResolveVars(item.Status.Content, bundle.Variables(ref.Variables))
-
-	winner, err := r.writeScriptConfigMap(ctx, op, cmName, resolved)
+	winner, err := r.writeScriptConfigMap(ctx, op, cmName, item.Namespace+"/"+item.Name, item.Status.Content)
 	if err != nil {
 		return "", err
 	}
@@ -1675,12 +1687,13 @@ func groovyScriptConfigMapName(op *v1alpha1.BroodOperation) string {
 // catalog-sourced executeGroovy script. On a losing create race (another caller won),
 // it re-reads and returns the winner's persisted content rather than erroring — the
 // snapshot must be byte-identical for every target regardless of which caller's Create
-// actually landed.
-func (r *BroodOperationReconciler) writeScriptConfigMap(ctx context.Context, op *v1alpha1.BroodOperation, cmName, content string) (string, error) {
+// actually landed. source is the <namespace>/<name> of the catalog item.
+func (r *BroodOperationReconciler) writeScriptConfigMap(ctx context.Context, op *v1alpha1.BroodOperation, cmName, source, content string) (string, error) {
 	cm := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:            cmName,
 			Namespace:       op.Namespace,
+			Annotations:     map[string]string{scriptItemAnnotation: source},
 			OwnerReferences: []metav1.OwnerReference{broodOperationOwnerRef(op)},
 		},
 		Data: map[string]string{"script": content},
@@ -1701,17 +1714,26 @@ func (r *BroodOperationReconciler) writeScriptConfigMap(ctx context.Context, op 
 	return winner, nil
 }
 
-// readScriptConfigMap reads a previously-written script snapshot ConfigMap, verifying it
+// readScriptConfigMap returns the script of the snapshot that getScriptConfigMap reads.
+func (r *BroodOperationReconciler) readScriptConfigMap(ctx context.Context, op *v1alpha1.BroodOperation, name string) (string, error) {
+	cm, err := r.getScriptConfigMap(ctx, op, name)
+	if err != nil {
+		return "", err
+	}
+	return cm.Data["script"], nil
+}
+
+// getScriptConfigMap reads a previously-written script snapshot ConfigMap, verifying it
 // is owned by this exact BroodOperation (by UID) and carries the expected data key.
 // Returns a NotFound-wrapped error (checkable with apierrors.IsNotFound) when the
 // ConfigMap doesn't exist yet — the caller treats that as "no snapshot yet", not failure.
 // Any other read error propagates directly. An owner-UID mismatch or a missing "script"
 // data key is treated as resolution failure, not silently overwritten or an empty script.
-func (r *BroodOperationReconciler) readScriptConfigMap(ctx context.Context, op *v1alpha1.BroodOperation, name string) (string, error) {
+func (r *BroodOperationReconciler) getScriptConfigMap(ctx context.Context, op *v1alpha1.BroodOperation, name string) (*corev1.ConfigMap, error) {
 	cm := &corev1.ConfigMap{}
 	err := r.client.Get(ctx, client.ObjectKey{Namespace: op.Namespace, Name: name}, cm)
 	if err != nil {
-		return "", err // includes NotFound, propagated as-is for apierrors.IsNotFound checks upstream
+		return nil, err // includes NotFound, propagated as-is for apierrors.IsNotFound checks upstream
 	}
 
 	owned := false
@@ -1722,15 +1744,14 @@ func (r *BroodOperationReconciler) readScriptConfigMap(ctx context.Context, op *
 		}
 	}
 	if !owned {
-		return "", fmt.Errorf("groovy script snapshot %s/%s not owned by %s", op.Namespace, name, op.Name)
+		return nil, fmt.Errorf("groovy script snapshot %s/%s not owned by %s", op.Namespace, name, op.Name)
 	}
 
-	script, ok := cm.Data["script"]
-	if !ok {
-		return "", fmt.Errorf("groovy script snapshot %s/%s missing script key", op.Namespace, name)
+	if _, ok := cm.Data["script"]; !ok {
+		return nil, fmt.Errorf("groovy script snapshot %s/%s missing script key", op.Namespace, name)
 	}
 
-	return script, nil
+	return cm, nil
 }
 
 // runGroovyOnTarget mints a short-lived operator JWT and runs the script directly
@@ -1826,7 +1847,7 @@ func (r *BroodOperationReconciler) emitTargetFinished(op *v1alpha1.BroodOperatio
 func (r *BroodOperationReconciler) buildTargetFinishedEvent(op *v1alpha1.BroodOperation, t *v1alpha1.BroodTargetStatus) activity.Event {
 	msg := fmt.Sprintf("brood operation %s/%s: verb=%s target %s/%s %s",
 		op.Namespace, op.Name, op.Spec.Action.Verb, t.Namespace, t.Name, string(t.State))
-	if prov := groovyProvenance(op); prov != "" {
+	if prov := groovyProvenance(op, r.scriptSnapshot(op, t)); prov != "" {
 		msg += " " + prov
 	}
 	return activity.Event{
@@ -1853,12 +1874,16 @@ func (r *BroodOperationReconciler) buildTargetFinishedEvent(op *v1alpha1.BroodOp
 // the BroodOperation object and is gated by that object's RBAC.
 //
 // Only the HTTP status is kept: it is the part an operator acts on, and it
-// cannot contain script text. Errors with no HTTP status came from our own
-// client (transport, timeout) and carry a URL rather than a body, so they pass
-// through capped.
+// cannot contain script text. A script that did not compile or that threw has
+// no HTTP status, and its message can quote a line of the script, so only the
+// fact is kept. Each other error came from our own client (transport, timeout)
+// and carries a URL rather than a body, so it passes through capped.
 func eventReason(op *v1alpha1.BroodOperation, reason string) string {
 	if reason == "" || op.Spec.Action.Verb != v1alpha1.BroodVerbExecuteGroovy {
 		return reason
+	}
+	if strings.HasPrefix(reason, groovyScriptFailed) {
+		return groovyScriptFailed
 	}
 	if m := httpStatusInError.FindStringSubmatch(reason); m != nil {
 		return "script console returned HTTP " + m[1]
@@ -1889,18 +1914,21 @@ var httpStatusInError = regexp.MustCompile(`HTTP (\d{3})`)
 // This is emitted on target.finished rather than run.started deliberately:
 // buildRunStartedEvent fires before resolveGroovyScript has run, so the
 // provenance would be empty there.
-func groovyProvenance(op *v1alpha1.BroodOperation) string {
+//
+// snapshot is the script snapshot of a catalog script, or nil. With it, the
+// result names the item that the operator read and the digest of the script.
+func groovyProvenance(op *v1alpha1.BroodOperation, snapshot *corev1.ConfigMap) string {
 	if op.Spec.Action.Verb != v1alpha1.BroodVerbExecuteGroovy || op.Spec.Action.Groovy == nil {
 		return ""
 	}
 	g := op.Spec.Action.Groovy
 	if g.Script != "" {
-		sum := sha256.Sum256([]byte(g.Script))
-		return fmt.Sprintf("scriptSource=inline scriptSha256=%s scriptBytes=%d",
-			hex.EncodeToString(sum[:]), len(g.Script))
+		return "scriptSource=inline " + scriptDigest(g.Script)
 	}
 	parts := "scriptSource=catalog"
-	if g.ItemRef != nil {
+	if snapshot != nil && snapshot.Annotations[scriptItemAnnotation] != "" {
+		parts += " scriptItemRef=" + snapshot.Annotations[scriptItemAnnotation]
+	} else if g.ItemRef != nil {
 		ns := g.ItemRef.Namespace
 		if ns == "" {
 			ns = op.Namespace
@@ -1913,12 +1941,39 @@ func groovyProvenance(op *v1alpha1.BroodOperation) string {
 	// reconcile rebuilds this event from persisted status with the field empty,
 	// and an audit record that silently drops its pointer is worse than one
 	// naming a ConfigMap the reader can check for.
-	snapshot := op.Status.ScriptSnapshotRef
-	if snapshot == "" {
-		snapshot = groovyScriptConfigMapName(op)
+	name := op.Status.ScriptSnapshotRef
+	if name == "" {
+		name = groovyScriptConfigMapName(op)
 	}
-	parts += fmt.Sprintf(" scriptSnapshotRef=%s/%s", op.Namespace, snapshot)
+	parts += fmt.Sprintf(" scriptSnapshotRef=%s/%s", op.Namespace, name)
+	if snapshot != nil {
+		parts += " " + scriptDigest(snapshot.Data["script"])
+	}
 	return parts
+}
+
+// scriptDigest identifies a script by digest and length. For a catalog script,
+// the digest is the status.contentHash of the item at the time of the read.
+func scriptDigest(script string) string {
+	sum := sha256.Sum256([]byte(script))
+	return fmt.Sprintf("scriptSha256=%s scriptBytes=%d", hex.EncodeToString(sum[:]), len(script))
+}
+
+// scriptSnapshot returns the script snapshot of a dispatched executeGroovy
+// target that names a catalog item. It returns nil for each other target, and
+// when no snapshot can be read: the event must go out in each case.
+func (r *BroodOperationReconciler) scriptSnapshot(op *v1alpha1.BroodOperation, t *v1alpha1.BroodTargetStatus) *corev1.ConfigMap {
+	g := op.Spec.Action.Groovy
+	if op.Spec.Action.Verb != v1alpha1.BroodVerbExecuteGroovy || g == nil || g.Script != "" || t.DispatchedAt == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), groovyAuditRead)
+	defer cancel()
+	cm, err := r.getScriptConfigMap(ctx, op, groovyScriptConfigMapName(op))
+	if err != nil {
+		return nil
+	}
+	return cm
 }
 
 func (r *BroodOperationReconciler) emitRunFinished(op *v1alpha1.BroodOperation) {
