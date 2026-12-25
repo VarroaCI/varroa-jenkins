@@ -581,7 +581,8 @@
                 type: object
                 description: >
                   Input parameter values, as a map of name to string
-                  value. A name the step does not declare is dropped.
+                  value. A name the step does not declare, or a value the
+                  step cannot take, refuses the answer.
                 additionalProperties:
                   type: string
     responses:

@@ -51,9 +51,11 @@ timeout(time: 15, unit: 'MINUTES') {
 
 `propagate` defaults to `true` and fails the caller's build when the target run does not
 succeed. A run the record store refuses ends `TRIGGER_FAILED`, and the failure names the
-refusal code, such as `(FENCED: <text>)`. Set `wait: false` to fire and move on: the handle
-starts in state `pending`. `handle.refresh()` reads the current state into a new handle and
-does not change the old one. Assign the result to read it:
+refusal code, such as `(FENCED: <text>)`. The target job also refuses
+[a wrong parameter](../tutorials/run-operations.md#start-a-build-with-a-wrong-parameter).
+Set `wait: false` to fire and move on: the handle starts in state `pending`. `handle.refresh()`
+reads the current state into a new handle and does not change the old one. Assign the result to
+read it:
 
 ```groovy
 def run = varroa.build(tenant: 'platform', job: 'release', wait: false)

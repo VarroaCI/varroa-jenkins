@@ -108,6 +108,13 @@ type fakeRecordReader struct {
 	// jobHomeErr makes every JobHome call fail, for the read-error case.
 	jobHomeErr error
 
+	// parameterDefinitions is keyed by "<cluster>/<tenant>/<jobPath>", for
+	// JobParameterDefinitions. parameterFences records the notBefore bound
+	// of each call.
+	parameterDefinitions map[string][]recordstore.StoredRunInputParameter
+	parameterErr         error
+	parameterFences      []time.Time
+
 	// locksByTenant is keyed by "<cluster>/<tenant>", for
 	// ListFleetLocks. It is seeded whole, so a test decides exactly
 	// which rows one tenant's read answers.
@@ -276,6 +283,14 @@ func (f *fakeRecordReader) GetJobSummary(_ context.Context, cluster, tenant, job
 		}
 	}
 	return recordstore.JobSummary{JobPath: jobPath}, nil
+}
+
+func (f *fakeRecordReader) JobParameterDefinitions(_ context.Context, cluster, tenant, jobPath string, notBefore time.Time) ([]recordstore.StoredRunInputParameter, error) {
+	f.parameterFences = append(f.parameterFences, notBefore)
+	if f.parameterErr != nil {
+		return nil, f.parameterErr
+	}
+	return f.parameterDefinitions[f.tenantKey(cluster, tenant)+"/"+jobPath], nil
 }
 
 // fakeCursorDecode/fakeCursorEncode use the exact format

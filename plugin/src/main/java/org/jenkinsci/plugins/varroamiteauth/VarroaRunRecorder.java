@@ -860,6 +860,9 @@ public final class VarroaRunRecorder {
                 b.logSummary(endedByRestart ? restartLogSummary() : logSummary);
                 applyTemplateFields(b, run);
                 applyRestartFields(b, run);
+                // The Jenkinsfile declared its parameters during the run, so
+                // the job holds the present definitions here.
+                b.parameterDefinitions(VarroaJobParameters.definitionsOf(run.getParent()));
                 // The completion reads the run's own action and never the
                 // cached value, so a run that lost its heartbeat still
                 // reports its summary.
@@ -995,6 +998,7 @@ public final class VarroaRunRecorder {
             b.cancelledBy(VarroaUserInterruption.cancellerOf(run));
             b.stages(rebuildStages(run));
             applyTemplateFields(b, run);
+            b.parameterDefinitions(VarroaJobParameters.definitionsOf(run.getParent()));
             VarroaSummaryAction summaryAction = run.getAction(VarroaSummaryAction.class);
             if (summaryAction != null && !summaryAction.getSummary().isEmpty()) {
                 b.summary(summaryAction.getSummary());
@@ -2895,7 +2899,9 @@ public final class VarroaRunRecorder {
      * <p>The test case rung and the test suite rung drop the last entry, and every other rung
      * drops the oldest. The case list holds the failed cases first, so the
      * last entry is the case with the lowest priority (D3). No rung drops
-     * {@code test_report}.
+     * {@code test_report}. No rung drops {@code parameter_definitions},
+     * because {@link VarroaJobParameters#MAX_TOTAL_BYTES} bounds the list far
+     * below the event limit.
      */
     private static BuildEvent applyOversizeLadder(BuildEvent event) {
         if (serializedSize(event) <= MAX_EVENT_BYTES) {

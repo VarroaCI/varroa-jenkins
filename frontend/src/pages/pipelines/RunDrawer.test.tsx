@@ -67,6 +67,89 @@ describe("RunDrawer", () => {
     expect(field.type).toBe("text");
   });
 
+  it("shows each default value and sends no unchanged one", async () => {
+    renderDrawer([
+      { name: "Branch", kind: "string", schema: { type: "string" }, defaultValue: "main" },
+      { name: "Notes", kind: "text", schema: { type: "string" }, uiWidget: "textarea", defaultValue: "first\nsecond" },
+      { ...booleanParam, defaultValue: "true", description: "Changes nothing." },
+      { ...choiceParam, defaultValue: "staging" },
+    ]);
+    expect(screen.getByLabelText("Branch")).toHaveValue("main");
+    expect(screen.getByLabelText("Notes").tagName).toBe("TEXTAREA");
+    expect(screen.getByLabelText("Notes")).toHaveValue("first\nsecond");
+    expect(screen.getByLabelText("DryRun")).toBeChecked();
+    expect(screen.getByText("Changes nothing.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Target")).toHaveValue("staging");
+
+    fireEvent.click(screen.getByRole("button", { name: "Run" }));
+    await waitFor(() => expect(mockCreateRun).toHaveBeenCalledTimes(1));
+    expect(mockCreateRun.mock.calls[0][2].parameters).toEqual({});
+  });
+
+  it("sends the changed values alone, and an emptied field as an empty value", async () => {
+    renderDrawer([
+      { name: "Branch", kind: "string", schema: { type: "string" }, defaultValue: "main" },
+      { name: "Region", kind: "string", schema: { type: "string" }, defaultValue: "north" },
+      { ...booleanParam, defaultValue: "true" },
+      choiceParam,
+      { name: "Untouched", kind: "string", schema: { type: "string" }, defaultValue: "same" },
+    ]);
+    fireEvent.change(screen.getByLabelText("Branch"), { target: { value: "" } });
+    expect(screen.getByLabelText("Branch")).toHaveValue("");
+    fireEvent.change(screen.getByLabelText("Region"), { target: { value: "south" } });
+    fireEvent.click(screen.getByLabelText("DryRun"));
+    fireEvent.change(screen.getByLabelText("Target"), { target: { value: "prod" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Run" }));
+    await waitFor(() => expect(mockCreateRun).toHaveBeenCalledTimes(1));
+    expect(mockCreateRun.mock.calls[0][2].parameters).toEqual({
+      Branch: "",
+      Region: "south",
+      DryRun: "false",
+      Target: "prod",
+    });
+  });
+
+  it("selects the first value of a choice with no default and offers no empty one", () => {
+    renderDrawer([choiceParam]);
+    const select = screen.getByLabelText("Target");
+    expect(select).toHaveValue("dev");
+    expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(["dev", "staging", "prod"]);
+  });
+
+  it("masks a password, keeps it out of the storage, and sends it once it is typed", async () => {
+    const { unmount } = renderDrawer([{ name: "Token", kind: "password", schema: { type: "string" }, uiWidget: "password" }]);
+    const field = screen.getByLabelText("Token") as HTMLInputElement;
+    expect(field.type).toBe("password");
+    expect(field.autocomplete).toBe("new-password");
+    expect(field).toHaveValue("");
+    expect(screen.getByText(/The run record does not keep this value/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Run" }));
+    await waitFor(() => expect(mockCreateRun).toHaveBeenCalledTimes(1));
+    expect(mockCreateRun.mock.calls[0][2].parameters).toEqual({});
+
+    fireEvent.change(field, { target: { value: "hunter2" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Run" }));
+    await waitFor(() => expect(mockCreateRun).toHaveBeenCalledTimes(2));
+    expect(mockCreateRun.mock.calls[1][2].parameters).toEqual({ Token: "hunter2" });
+    const stored = JSON.stringify([{ ...localStorage }, { ...sessionStorage }, window.location.href, window.history.state]);
+    expect(stored).not.toContain("hunter2");
+
+    unmount();
+    renderDrawer([{ name: "Token", kind: "password", schema: { type: "string" } }]);
+    expect(screen.getByLabelText("Token")).toHaveValue("");
+  });
+
+  it("shows a file parameter as a field that takes no value", async () => {
+    renderDrawer([{ name: "Upload", kind: "file", schema: { type: "string" } }]);
+    expect(screen.getByLabelText("Upload")).toHaveAttribute("readonly");
+    expect(screen.getByText(/A file parameter cannot be set from this page/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Run" }));
+    await waitFor(() => expect(mockCreateRun).toHaveBeenCalledTimes(1));
+    expect(mockCreateRun.mock.calls[0][2].parameters).toEqual({});
+  });
+
   it("carries the same client token across two submits", async () => {
     renderDrawer([]);
     const runButton = screen.getByRole("button", { name: "Run" });

@@ -423,6 +423,35 @@ public class VarroaRunRecorderTest {
     }
 
     @Test
+    public void aDeclarativeRunListsItsParameterDefinitionsOnCompleted() throws Exception {
+        WorkflowJob job = j.jenkins.createProject(WorkflowJob.class, "declared-parameters");
+        job.setDefinition(new CpsFlowDefinition("pipeline {\n  agent any\n  parameters {\n"
+                + "    choice(name: 'ENV', choices: ['dev', 'prod'], description: 'The environment.')\n"
+                + "    password(name: 'TOKEN', defaultValue: 'hunter2-default', description: '')\n  }\n"
+                + "  stages { stage('one') { steps { echo 'one' } } }\n}\n", true));
+
+        j.assertBuildStatusSuccess(job.scheduleBuild2(0, grantedAction("")));
+
+        BuildEventSink.DrainResult result = BuildEventSink.get().drain(100);
+        BuildEvent completed = byPhase(result.events, BuildEvent.PHASE_COMPLETED).get(0);
+        List<BuildInputParameter> definitions = completed.getParameterDefinitions();
+        assertEquals("the first build declares the parameters, and its own event carries them",
+                2, definitions.size());
+        assertEquals("ENV", definitions.get(0).getName());
+        assertEquals(List.of("dev", "prod"), definitions.get(0).getChoices());
+        assertEquals("PasswordParameterDefinition", definitions.get(1).getType());
+        assertEquals(2, completed.toJson().getJSONArray("parameter_definitions").size());
+        for (BuildEvent e : result.events) {
+            assertFalse("phase " + e.getPhase() + " must not carry the default of a password",
+                    e.toJson().toString().contains("hunter2-default"));
+            if (!BuildEvent.PHASE_COMPLETED.equals(e.getPhase())) {
+                assertFalse("phase " + e.getPhase() + " must write no parameter_definitions key",
+                        e.toJson().containsKey("parameter_definitions"));
+            }
+        }
+    }
+
+    @Test
     public void aDeclarativeRunListsItsRestartableStagesOnCompleted() throws Exception {
         WorkflowJob job = j.jenkins.createProject(WorkflowJob.class, "declared-restart");
         job.setDefinition(new CpsFlowDefinition("pipeline {\n  agent any\n  stages {\n"

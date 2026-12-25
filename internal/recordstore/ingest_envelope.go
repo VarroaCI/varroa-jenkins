@@ -452,7 +452,7 @@ type StoredRunInput struct {
 }
 
 // StoredRunInputParameter is one parameter definition of a stored pending
-// input.
+// input, or of the parameter_definitions key of a stored run.completed event.
 type StoredRunInputParameter struct {
 	Name         string   `json:"name"`
 	Type         string   `json:"type,omitempty"`

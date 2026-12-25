@@ -10,8 +10,8 @@ interface PendingInputCardProps {
   /** The input a write request is in flight for. That entry's controls are
    * disabled. */
   busyInputId?: string | null;
-  onProceed: (inputId: string, parameters: Record<string, string>) => void;
-  onAbort: (inputId: string) => void;
+  onProceed: (inputId: string, parameters: Record<string, string>) => Promise<unknown> | void;
+  onAbort: (inputId: string) => Promise<unknown> | void;
 }
 
 /** The declared value of every parameter of one input, keyed by name. */
@@ -21,6 +21,17 @@ function seed(parameters: RunInputParameter[]): Record<string, string> {
     values[parameter.name] = parameter.defaultValue ?? "";
   }
   return values;
+}
+
+/** The edits that name a declared parameter of the input. Two input steps of
+ * one run can share an id, and the plugin refuses a name that the step does
+ * not declare, so an edit of an earlier step must not reach a later one. */
+function declaredEdits(
+  parameters: RunInputParameter[],
+  edits: Record<string, string> = {},
+): Record<string, string> {
+  const names = new Set(parameters.map((parameter) => parameter.name));
+  return Object.fromEntries(Object.entries(edits).filter(([name]) => names.has(name)));
 }
 
 interface ParameterControlProps {
@@ -107,6 +118,24 @@ export function PendingInputCard({
     }));
   };
 
+  // An answer ends the edits of its step once the request succeeds. A
+  // refused request keeps them, so the next answer sends the same values.
+  // A later step with the same id must not inherit them after a success.
+  // The BFF answers 202 before Jenkins takes the answer. When Jenkins then
+  // refuses the answer, the step stays pending and shows its default values.
+  // The person types the values again.
+  const clearEdits = (inputId: string) => {
+    setEdits((current) => {
+      const { [inputId]: _answered, ...rest } = current;
+      return rest;
+    });
+  };
+  const settle = (inputId: string, request: Promise<unknown> | void) =>
+    Promise.resolve(request).then(
+      () => clearEdits(inputId),
+      () => undefined, // the page reports a refused request
+    );
+
   return (
     <Card title="Pending input">
       {inputs.map((input) => {
@@ -153,11 +182,20 @@ export function PendingInputCard({
                     type="button"
                     variant="primary"
                     disabled={busy}
-                    onClick={() => onProceed(input.id, edits[input.id] ?? {})}
+                    onClick={() =>
+                      void settle(
+                        input.id,
+                        onProceed(input.id, declaredEdits(parameters, edits[input.id])),
+                      )
+                    }
                   >
                     {input.ok || "Proceed"}
                   </Button>
-                  <Button type="button" disabled={busy} onClick={() => onAbort(input.id)}>
+                  <Button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void settle(input.id, onAbort(input.id))}
+                  >
                     Abort
                   </Button>
                 </>

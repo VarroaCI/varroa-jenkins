@@ -202,6 +202,10 @@ func handleCrossTenantBuild(ctx context.Context, deps CrossTenantDeps, req Cross
 		// The first command still waits for this controller.
 		return CrossTenantResponse{State: CrossTenantStatePending}, nil
 	}
+	definitions, err := readActionParameterDefinitions(ctx, deps.Pool, target.cluster, req.TargetTenant, qualifiedJobPath, req.Params)
+	if err != nil {
+		return CrossTenantResponse{}, err
+	}
 	actor := crossTenantActorPrefix + req.CallerTenant
 	if callerProven {
 		// The origin row names only a producer run that the ledger granted
@@ -219,15 +223,16 @@ func handleCrossTenantBuild(ctx context.Context, deps CrossTenantDeps, req Cross
 		}
 	}
 	action := LedgerAction{
-		Kind:       LedgerActionTriggerRun,
-		Cluster:    target.cluster,
-		Namespace:  target.namespace,
-		Controller: target.cell,
-		Actor:      actor,
-		RunID:      runID.String(),
-		IntentKey:  intentKey,
-		JobPath:    qualifiedJobPath,
-		Parameters: req.Params,
+		Kind:                 LedgerActionTriggerRun,
+		Cluster:              target.cluster,
+		Namespace:            target.namespace,
+		Controller:           target.cell,
+		Actor:                actor,
+		ParameterDefinitions: definitions,
+		RunID:                runID.String(),
+		IntentKey:            intentKey,
+		JobPath:              qualifiedJobPath,
+		Parameters:           req.Params,
 	}
 	if err := PublishLedgerAction(deps.Conn, action); err != nil {
 		return CrossTenantResponse{}, err

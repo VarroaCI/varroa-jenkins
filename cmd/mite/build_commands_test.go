@@ -142,6 +142,65 @@ func TestTriggerAndCancelBuildCommands(t *testing.T) {
 	}
 }
 
+// TestStartCommandsCarryTheParameterDefinitions verifies the mite sends the
+// recorded parameter definitions of a trigger and of a replay to the plugin,
+// with the keys that the plugin reads.
+func TestStartCommandsCarryTheParameterDefinitions(t *testing.T) {
+	definitions := []*mitev1.BuildInputParameter{
+		{Name: "ENV", Type: "ChoiceParameterDefinition", Choices: []string{"dev", "prod"}},
+	}
+	params := map[string]string{"ENV": "prod"}
+	cases := map[string]*mitev1.ImperativeCommand{
+		"/varroa-run/trigger": {
+			CommandId: "trigger-definitions", Type: mitev1.CommandTypeTriggerBuild,
+			TriggerBuild: &mitev1.TriggerBuildPayload{RunId: "run-1", JobPath: "team-a/job-1", Parameters: params, ParameterDefinitions: definitions},
+		},
+		"/varroa-run/replay": {
+			CommandId: "replay-definitions", Type: mitev1.CommandTypeReplayBuild,
+			ReplayBuild: &mitev1.ReplayBuildPayload{RunId: "run-1", JobPath: "team-a/job-1", Parameters: params, ParameterDefinitions: definitions},
+		},
+	}
+	for route, cmd := range cases {
+		t.Run(route, func(t *testing.T) {
+			var body atomic.Value
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/login":
+					w.WriteHeader(http.StatusOK)
+				case route:
+					var got struct {
+						ParameterDefinitions json.RawMessage `json:"parameterDefinitions"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+						t.Errorf("decode the request body: %v", err)
+					}
+					body.Store(string(got.ParameterDefinitions))
+					w.WriteHeader(http.StatusAccepted)
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			t.Cleanup(srv.Close)
+
+			stream, _ := testReplayStream(t)
+			agent := mustNewAgent(t, Config{ControllerName: "test", Namespace: "ns", JenkinsURL: srv.URL})
+			agent.Logger = slog.Default()
+			setTestStream(agent, stream)
+			agent.jenkinsTokenMu.Lock()
+			agent.jenkinsToken = "test-token"
+			agent.jenkinsTokenMu.Unlock()
+			agent.markItemsApplied()
+
+			agent.runCommand(context.Background(), commandWork{imperativeCmd: cmd, ctx: context.Background()})
+
+			want := `[{"name":"ENV","type":"ChoiceParameterDefinition","choices":["dev","prod"]}]`
+			if got := body.Load(); got != want {
+				t.Fatalf("parameterDefinitions = %v, want %s", got, want)
+			}
+		})
+	}
+}
+
 // TestImperativeCommandActor verifies the mite copies the sender of each
 // run command onto its result, and leaves every other command empty.
 func TestImperativeCommandActor(t *testing.T) {

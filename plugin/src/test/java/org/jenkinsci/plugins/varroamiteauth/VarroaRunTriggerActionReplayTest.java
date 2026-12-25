@@ -13,6 +13,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import hudson.model.ChoiceParameterDefinition;
 import hudson.model.FreeStyleProject;
 import hudson.model.Item;
 import hudson.model.ParametersDefinitionProperty;
@@ -85,6 +86,28 @@ public class VarroaRunTriggerActionReplayTest {
     // ---- The permitted replay ----
 
     @Test
+    public void aRecordedDefinitionBindsAValueTheJobDoesNotDeclare() throws Exception {
+        WorkflowJob job = pipeline("echo 'FROM-JOB'\n");
+        useSecurity(job);
+        String request = body("run-replay-rec", job.getFullName(), "src-run-1",
+                "echo \"FROM-REPLAY ENV=${params.ENV}\"\n", actingUser("ada", "varroa-payments"),
+                "{\"ENV\":\"prod\",\"EXTRA\":\"x\"}");
+        request = request.substring(0, request.length() - 1)
+                + ",\"parameterDefinitions\":[{\"name\":\"ENV\",\"type\":\"ChoiceParameterDefinition\""
+                + ",\"choices\":[\"dev\",\"prod\"]}]}";
+
+        StringWriter out = new StringWriter();
+        StaplerResponse2 rsp = replay(request, out);
+
+        verify(rsp).setStatus(202);
+        assertEquals(List.of("EXTRA"), new ArrayList<Object>(
+                JSONObject.fromObject(out.toString()).getJSONArray("droppedParameters")));
+        WorkflowRun run = awaitBuild(job, 1);
+        j.assertBuildStatusSuccess(j.waitForCompletion(run));
+        j.assertLogContains("FROM-REPLAY ENV=prod", run);
+    }
+
+    @Test
     public void aPermittedActingUserReplaysTheEditedScript() throws Exception {
         WorkflowJob job = pipeline("echo 'FROM-JOB'\n");
         job.addProperty(new ParametersDefinitionProperty(new StringParameterDefinition("ENV", "dev")));
@@ -116,12 +139,30 @@ public class VarroaRunTriggerActionReplayTest {
         assertEquals("src-run-1", replayCause.getSourceRunId());
         assertTrue("the log must name the source run, got: " + log,
                 log.contains("Replayed from run src-run-1 through Varroa"));
+        assertTrue("the log must name the dropped parameter, got: " + log,
+                log.contains("Varroa started this build without the parameter EXTRA,"));
 
         VarroaIntentAction intent = run.getAction(VarroaIntentAction.class);
         assertNotNull("the build must carry the stamped intent action", intent);
         assertEquals("run-replay-1", intent.getRunId());
         assertEquals("replay:src-run-1:1", intent.getIntentKey());
         assertEquals("ada", intent.getActor());
+    }
+
+    @Test
+    public void aReplayWithAnIllegalChoiceIsRefusedWithoutTheValue() throws Exception {
+        WorkflowJob job = pipeline("echo 'FROM-JOB'\n");
+        job.addProperty(new ParametersDefinitionProperty(
+                new ChoiceParameterDefinition("ENV", new String[] {"dev", "prod"}, "")));
+        useSecurity(job);
+
+        StaplerResponse2 rsp = replay(body("run-replay-choice", job.getFullName(), "src-run-1", "echo 'x'\n",
+                actingUser("ada", "varroa-payments"), "{\"ENV\":\"s3cret\"}"), new StringWriter());
+
+        RefusalAssert.assertRefused(rsp, 400,
+                "Bad Request: the value of the parameter ENV is not one of its choices");
+        assertEquals(0, Queue.getInstance().getItems().length);
+        assertNull(job.getLastBuild());
     }
 
     @Test

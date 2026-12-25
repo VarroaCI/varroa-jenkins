@@ -73,6 +73,12 @@ func (f *fakePipelineReader) GetJobSummary(_ context.Context, _, _, jobPath stri
 	return recordstore.JobSummary{JobPath: jobPath}, nil
 }
 
+// JobParameterDefinitions answers no recorded definition, so a start command
+// of these tests carries its parameters alone.
+func (f *fakePipelineReader) JobParameterDefinitions(_ context.Context, _, _, _ string, _ time.Time) ([]recordstore.StoredRunInputParameter, error) {
+	return nil, nil
+}
+
 // ListTestCases answers the seeded case rows of one run.
 func (f *fakePipelineReader) ListTestCases(_ context.Context, runID string) ([]recordstore.TestCase, error) {
 	return f.testCases[runID], nil

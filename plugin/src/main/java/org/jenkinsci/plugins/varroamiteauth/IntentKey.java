@@ -49,6 +49,8 @@ public final class IntentKey {
     private static final String SCHEME_SCM = "scm:";
     private static final String SCHEME_CRON = "cron:";
     private static final String SCHEME_API = "api:";
+    private static final String SCHEME_MANUAL = "manual:";
+    private static final String SCHEME_UPSTREAM = "upstream:";
 
     private static final int MAX_REVISION_LENGTH = 128;
     private static final int MAX_CAUSE_LENGTH = 512;
@@ -60,6 +62,17 @@ public final class IntentKey {
     static final long WAIT_DEADLINE_MILLIS = 30_000L;
 
     private IntentKey() {
+    }
+
+    /**
+     * Answers true for a key whose caller wrote each parameter name of the
+     * start: a start by a person or an API client ({@code manual:}), and a
+     * call of another pipeline ({@code upstream:}). Every other key repeats
+     * the parameters of an earlier run or of a queue item on another cell,
+     * so its caller chose no name.
+     */
+    static boolean namesItsParameters(String intentKey) {
+        return intentKey.startsWith(SCHEME_MANUAL) || intentKey.startsWith(SCHEME_UPSTREAM);
     }
 
     /**

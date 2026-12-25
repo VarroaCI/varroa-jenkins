@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/bus"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 	mitev1 "github.com/varroaci/varroa-jenkins/internal/mite/proto/mitev1"
+	"github.com/varroaci/varroa-jenkins/internal/recordstore"
 )
 
 // fakePubAck is a nats.PubAckFuture a test can resolve either way.
@@ -476,6 +478,33 @@ func TestCompletedPayload_RestartKeys(t *testing.T) {
 	}
 	if _, ok := plain["restart_refusal"]; ok {
 		t.Fatalf("run.completed payload carries restart_refusal for an empty value: %+v", plain)
+	}
+}
+
+// TestCompletedPayload_ParameterDefinitions proves run.completed writes the
+// definitions with the keys the record store reads, and writes no key for an
+// empty list.
+func TestCompletedPayload_ParameterDefinitions(t *testing.T) {
+	listed := completedPayload(&mitev1.BuildEvent{Phase: phaseCompleted, RunId: "run-1", ParameterDefinitions: []*mitev1.BuildInputParameter{
+		{Name: "ENV", Type: "ChoiceParameterDefinition", Description: "The target.", DefaultValue: "dev", Choices: []string{"dev", "prod"}},
+	}})
+	raw, err := json.Marshal(listed["parameter_definitions"])
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var stored []recordstore.StoredRunInputParameter
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		t.Fatalf("decode %s: %v", raw, err)
+	}
+	want := []recordstore.StoredRunInputParameter{
+		{Name: "ENV", Type: "ChoiceParameterDefinition", Description: "The target.", DefaultValue: "dev", Choices: []string{"dev", "prod"}},
+	}
+	if !reflect.DeepEqual(stored, want) {
+		t.Fatalf("stored definitions = %+v, want %+v", stored, want)
+	}
+	plain := completedPayload(&mitev1.BuildEvent{Phase: phaseCompleted, RunId: "run-1"})
+	if _, ok := plain["parameter_definitions"]; ok {
+		t.Fatalf("run.completed payload carries parameter_definitions for an empty list: %+v", plain)
 	}
 }
 

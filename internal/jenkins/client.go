@@ -1130,9 +1130,21 @@ type TriggerBuildRequest struct {
 	IntentKey  string            `json:"intentKey"`
 	JobPath    string            `json:"jobPath"`
 	Parameters map[string]string `json:"parameters,omitempty"`
-	Actor      string            `json:"actor,omitempty"`
-	Cause      string            `json:"cause,omitempty"`
-	Revision   string            `json:"revision,omitempty"`
+	// ParameterDefinitions holds the recorded definitions of the supplied
+	// parameters. The plugin reads one only for a name that the job does not
+	// declare.
+	ParameterDefinitions []ParameterDefinition `json:"parameterDefinitions,omitempty"`
+	Actor                string                `json:"actor,omitempty"`
+	Cause                string                `json:"cause,omitempty"`
+	Revision             string                `json:"revision,omitempty"`
+}
+
+// ParameterDefinition is one recorded parameter definition of a start
+// request. Type is the simple class name of the Jenkins definition.
+type ParameterDefinition struct {
+	Name    string   `json:"name"`
+	Type    string   `json:"type,omitempty"`
+	Choices []string `json:"choices,omitempty"`
 }
 
 // TriggerBuild schedules a build on the local Jenkins through the Varroa
@@ -1282,7 +1294,9 @@ type ReplayBuildRequest struct {
 	SourceRunID string            `json:"sourceRunId"`
 	Script      string            `json:"script"`
 	Parameters  map[string]string `json:"parameters,omitempty"`
-	ActingUser  *ActingUser       `json:"actingUser,omitempty"`
+	// ParameterDefinitions has the meaning it has in TriggerBuildRequest.
+	ParameterDefinitions []ParameterDefinition `json:"parameterDefinitions,omitempty"`
+	ActingUser           *ActingUser           `json:"actingUser,omitempty"`
 }
 
 // ReplayBuild schedules a build of the job that runs the given Groovy

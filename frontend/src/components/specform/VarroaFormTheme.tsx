@@ -2,8 +2,10 @@ import { withTheme } from "@rjsf/core";
 import type { ThemeProps } from "@rjsf/core";
 import TextField from "../form/TextField";
 import NumberField from "../form/NumberField";
+import PasswordField from "../form/PasswordField";
 import CheckboxField from "../form/CheckboxField";
 import SelectField from "../form/SelectField";
+import TextareaField from "../form/TextareaField";
 import ObjectGroup from "../form/ObjectGroup";
 import ArrayGroup from "../form/ArrayGroup";
 import MapEntry from "../form/MapEntry";
@@ -25,6 +27,8 @@ const theme: ThemeProps = {
     NumberWidget: NumberField,
     CheckboxWidget: CheckboxField,
     SelectWidget: SelectField,
+    PasswordWidget: PasswordField,
+    TextareaWidget: TextareaField,
   },
   templates: {
     ErrorListTemplate: NoErrorList,

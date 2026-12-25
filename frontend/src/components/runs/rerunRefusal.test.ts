@@ -8,7 +8,7 @@ describe("rerunRefusalText", () => {
   });
 
   it("names the route that takes the value", () => {
-    expect(rerunRefusalText("masked-parameter")).toMatch(/varroactl run and the --param flag/);
+    expect(rerunRefusalText("masked-parameter")).toMatch(/use the Run button of the job, or varroactl run with the --param flag/);
   });
 
   it("asks for the full value of a cut parameter", () => {

@@ -20,7 +20,7 @@ import (
 // deleted Tenant can come back as a new object of that name for other people.
 // The fence keeps a pipeline of the new object from the runs of the object
 // before it. The BFF run fence uses the same instant.
-func crossTenantRunFence(ctx context.Context, pool *pgxpool.Pool, tenant string) (time.Time, error) {
+func crossTenantRunFence(ctx context.Context, pool livenessQuerier, tenant string) (time.Time, error) {
 	var created *time.Time
 	if err := pool.QueryRow(ctx, `
 		SELECT max(tenant_created_at)

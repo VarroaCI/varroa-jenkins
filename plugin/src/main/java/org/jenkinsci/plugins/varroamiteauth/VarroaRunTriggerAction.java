@@ -4,6 +4,7 @@ import hudson.Extension;
 import hudson.model.Action;
 import hudson.model.Cause;
 import hudson.model.CauseAction;
+import hudson.model.ChoiceParameterDefinition;
 import hudson.model.Executor;
 import hudson.model.Failure;
 import hudson.model.FileParameterDefinition;
@@ -18,6 +19,7 @@ import hudson.model.Queue;
 import hudson.model.Result;
 import hudson.model.RootAction;
 import hudson.model.Run;
+import hudson.model.RunParameterDefinition;
 import hudson.security.ACL;
 import hudson.security.ACLContext;
 
@@ -28,10 +30,12 @@ import java.io.InputStream;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.stream.Collectors;
@@ -144,7 +148,8 @@ public class VarroaRunTriggerAction implements RootAction {
 
     /**
      * Handles {@code POST /varroa-run/trigger}. Reads {@code runId}, {@code
-     * intentKey}, {@code jobPath}, {@code parameters}, {@code actor}, {@code
+     * intentKey}, {@code jobPath}, {@code parameters}, {@code
+     * parameterDefinitions}, {@code actor}, {@code
      * cause}, and {@code revision}, normalizes the actor through {@link VarroaUserCause#normalizeActor},
      * narrows the named item to a parameterized job, builds a {@link
      * ParametersAction} from its declared definitions, stamps a {@link
@@ -152,6 +157,13 @@ public class VarroaRunTriggerAction implements RootAction {
      * VarroaUserCause} for a non-empty actor, and schedules through {@link
      * ParameterizedJobMixIn}. A non-empty {@code revision} pins the build of
      * a branch job to that commit through {@link VarroaPinnedRevisionAction}.
+     *
+     * <p>A value the job cannot take refuses the start. A name that
+     * neither the job nor a recorded definition declares refuses the start
+     * when the caller wrote the names itself
+     * ({@link IntentKey#namesItsParameters}). For every other key the route
+     * drops the name, and {@link VarroaDroppedParametersAction} names it in
+     * the build log.
      */
     public void doTrigger(StaplerRequest2 req, StaplerResponse2 rsp) {
         try {
@@ -188,6 +200,8 @@ public class VarroaRunTriggerAction implements RootAction {
                 return;
             }
             JSONObject parameters = body.optJSONObject("parameters");
+            Map<String, ParameterDefinition> recordedDefinitions =
+                    VarroaJobParameters.rebuild(body.optJSONArray("parameterDefinitions"));
 
             // Look the item up untyped first: Jenkins.getItemByFullName(path, Job.class)
             // answers null both for a missing item and for one that exists but is not
@@ -204,9 +218,33 @@ public class VarroaRunTriggerAction implements RootAction {
             }
             Job<?, ?> job = (Job<?, ?>) rawItem;
 
-            List<String> droppedParameters = new ArrayList<>();
+            // A redelivered command can carry the run id of a build that
+            // already left the queue. The queue fold cannot see that build,
+            // so the route schedules nothing and answers as it did the first
+            // time. The check runs before each parameter refusal, because the
+            // job can change its parameters after the first delivery.
+            List<String> droppedParameters = undeclaredParameters(job, parameters, recordedDefinitions);
+            Run<?, ?> existing = findBuildForRunId(job, runId);
+            if (existing != null) {
+                logRepeat("trigger", runId, existing);
+                writeAccepted(rsp, runId, droppedParameters);
+                return;
+            }
+
+            if (!droppedParameters.isEmpty() && IntentKey.namesItsParameters(intentKey)) {
+                PlainTextRefusal.refuse(rsp, 400, undeclaredRefusal(job, droppedParameters));
+                return;
+            }
             List<Action> actions = new ArrayList<>();
-            actions.add(buildParametersAction(job, req, parameters, droppedParameters));
+            try {
+                actions.add(buildParametersAction(job, req, parameters, recordedDefinitions));
+            } catch (ParameterRefusedException e) {
+                PlainTextRefusal.refuse(rsp, 400, e.getMessage());
+                return;
+            }
+            if (!droppedParameters.isEmpty()) {
+                actions.add(new VarroaDroppedParametersAction(droppedParameters));
+            }
             VarroaIntentAction intent = stampedIntentAction(runId, intentKey, actor);
             actions.add(intent);
             if (!actor.isEmpty()) {
@@ -214,16 +252,6 @@ public class VarroaRunTriggerAction implements RootAction {
                 // answers "anonymous" on a headless cell, which holds no
                 // Jenkins User record for the actor.
                 actions.add(new CauseAction(new VarroaUserCause(actor, cause)));
-            }
-
-            // A redelivered command can carry the run id of a build that
-            // already left the queue. The queue fold cannot see that build,
-            // so the route schedules nothing and answers as it did the first time.
-            Run<?, ?> existing = findBuildForRunId(job, runId);
-            if (existing != null) {
-                logRepeat("trigger", runId, existing);
-                writeAccepted(rsp, runId, droppedParameters);
-                return;
             }
 
             // A job outside a multibranch project has no branch source that
@@ -259,7 +287,8 @@ public class VarroaRunTriggerAction implements RootAction {
     /**
      * Handles {@code POST /varroa-run/replay} (D8). Reads {@code runId},
      * {@code intentKey}, {@code jobPath}, {@code sourceRunId}, {@code script},
-     * {@code parameters}, and {@code actingUser}, narrows the named item to a
+     * {@code parameters}, {@code parameterDefinitions}, and {@code
+     * actingUser}, narrows the named item to a
      * parameterized Pipeline job that no Varroa template defines, and then,
      * inside the acting user's own authentication, checks {@link
      * ReplayAction#REPLAY} on the job and schedules one build.
@@ -270,6 +299,11 @@ public class VarroaRunTriggerAction implements RootAction {
      * VarroaReplayFlowFactoryAction} over the supplied script. The route
      * trusts no sandbox flag from the body: the execution is always
      * sandboxed.
+     *
+     * <p>The parameters are those of the source run, so the route drops a
+     * name the job no longer declares, and {@link
+     * VarroaDroppedParametersAction} names it in the build log. A value the
+     * job cannot take refuses the replay.
      *
      * <p>The route name holds one word, so Stapler derives it from the method
      * name and the method carries no {@link WebMethod}.
@@ -299,6 +333,8 @@ public class VarroaRunTriggerAction implements RootAction {
             String sourceRunId = body.optString("sourceRunId", "");
             String script = body.optString("script", "");
             JSONObject parameters = body.optJSONObject("parameters");
+            Map<String, ParameterDefinition> recordedDefinitions =
+                    VarroaJobParameters.rebuild(body.optJSONArray("parameterDefinitions"));
             // The request authenticates the mite, so the acting user comes
             // from the body alone.
             VarroaActingUser actingUser = VarroaActingUser.fromJson(body);
@@ -339,16 +375,13 @@ public class VarroaRunTriggerAction implements RootAction {
             }
 
             String actor = VarroaUserCause.normalizeActor(actingUser.getName());
-            List<String> droppedParameters = new ArrayList<>();
+            List<String> droppedParameters = undeclaredParameters(job, parameters, recordedDefinitions);
 
             // A redelivered replay can name a build that already left the
             // queue. The check runs before the permission check, because a
             // repeat schedules nothing.
             Run<?, ?> existing = findBuildForRunId(job, runId);
             if (existing != null) {
-                try (ACLContext ignored = ACL.as2(actingUser.authentication())) {
-                    buildParametersAction(job, req, parameters, droppedParameters);
-                }
                 logRepeat("replay", runId, existing);
                 writeAccepted(rsp, runId, droppedParameters);
                 return;
@@ -363,7 +396,15 @@ public class VarroaRunTriggerAction implements RootAction {
                 }
 
                 List<Action> actions = new ArrayList<>();
-                actions.add(buildParametersAction(job, req, parameters, droppedParameters));
+                try {
+                    actions.add(buildParametersAction(job, req, parameters, recordedDefinitions));
+                } catch (ParameterRefusedException e) {
+                    PlainTextRefusal.refuse(rsp, 400, e.getMessage());
+                    return;
+                }
+                if (!droppedParameters.isEmpty()) {
+                    actions.add(new VarroaDroppedParametersAction(droppedParameters));
+                }
                 actions.add(stampedIntentAction(runId, intentKey, actor));
                 List<Cause> causes = new ArrayList<>();
                 if (!actor.isEmpty()) {
@@ -857,51 +898,134 @@ public class VarroaRunTriggerAction implements RootAction {
     }
 
     /**
+     * Answers each supplied name that neither {@code job} nor {@code recorded}
+     * declares, in the order of the request. Jenkins learns the parameters of
+     * a Jenkinsfile in the first build of the job on this controller. Until
+     * then the job declares no parameter, and only a recorded definition keeps
+     * a supplied name out of the answer.
+     */
+    private static List<String> undeclaredParameters(Job<?, ?> job, JSONObject supplied,
+            Map<String, ParameterDefinition> recorded) {
+        List<String> undeclared = new ArrayList<>();
+        if (supplied == null) {
+            return undeclared;
+        }
+        ParametersDefinitionProperty pp = job.getProperty(ParametersDefinitionProperty.class);
+        for (Object key : supplied.keySet()) {
+            String name = String.valueOf(key);
+            if ((pp == null || pp.getParameterDefinition(name) == null) && !recorded.containsKey(name)) {
+                undeclared.add(name);
+            }
+        }
+        return undeclared;
+    }
+
+    /** Answers the refusal text for the {@code undeclared} names of one start. */
+    private static String undeclaredRefusal(Job<?, ?> job, List<String> undeclared) {
+        String names = String.join(", ", undeclared);
+        if (job.getProperty(ParametersDefinitionProperty.class) == null) {
+            return "Bad Request: Jenkins knows no parameters of the job " + job.getFullName()
+                    + ", so it cannot take " + names + ". Jenkins reads the parameters of a Jenkinsfile in the"
+                    + " first build of the job on a controller. Start the job once without parameters, then"
+                    + " start it again with them.";
+        }
+        return "Bad Request: the job " + job.getFullName() + " declares no parameter named " + names;
+    }
+
+    /**
      * Builds a {@link ParametersAction} from the job's declared parameter
-     * definitions: a supplied value it declares is bound through the
-     * definition, an omitted one takes the declared default, and a supplied
-     * name it does not declare is dropped and recorded in {@code dropped}.
+     * definitions: a supplied value is bound through its definition, and an
+     * omitted one takes the declared default.
+     *
+     * <p>A supplied name the job does not declare binds through its {@code
+     * recorded} definition. A new cell pod does not hold the parameters of a
+     * Jenkinsfile before the first build, so the record of the last runs names
+     * them. Jenkins hides a parameter that the job does not declare, so the
+     * action lists such a name as safe. A supplied name with no definition at
+     * all never enters the action.
      */
     private static ParametersAction buildParametersAction(Job<?, ?> job, StaplerRequest2 req,
-            JSONObject suppliedParameters, List<String> dropped) {
+            JSONObject suppliedParameters, Map<String, ParameterDefinition> recorded)
+            throws ParameterRefusedException {
         List<ParameterValue> values = new ArrayList<>();
+        Set<String> declared = new HashSet<>();
         ParametersDefinitionProperty pp = job.getProperty(ParametersDefinitionProperty.class);
-        if (pp == null) {
-            if (suppliedParameters != null) {
-                for (Object key : suppliedParameters.keySet()) {
-                    dropped.add(String.valueOf(key));
-                }
-            }
-            return new ParametersAction(values);
-        }
-
-        for (ParameterDefinition definition : pp.getParameterDefinitions()) {
-            String name = definition.getName();
-            if (suppliedParameters != null && suppliedParameters.has(name)) {
-                JSONObject jo = new JSONObject();
-                jo.put("name", name);
-                jo.put("value", suppliedParameters.getString(name));
-                ParameterValue value = definition.createValue(req, jo);
-                if (value != null) {
-                    values.add(value);
-                }
-            } else {
-                ParameterValue defaultValue = definition.getDefaultParameterValue();
-                if (defaultValue != null) {
-                    values.add(defaultValue);
+        if (pp != null) {
+            for (ParameterDefinition definition : pp.getParameterDefinitions()) {
+                String name = definition.getName();
+                declared.add(name);
+                if (suppliedParameters != null && suppliedParameters.has(name)) {
+                    values.add(bindParameter(definition, req, suppliedParameters.getString(name)));
+                } else {
+                    ParameterValue defaultValue = definition.getDefaultParameterValue();
+                    if (defaultValue != null) {
+                        values.add(defaultValue);
+                    }
                 }
             }
         }
-
+        List<String> safe = new ArrayList<>();
         if (suppliedParameters != null) {
-            for (Object key : suppliedParameters.keySet()) {
-                String name = String.valueOf(key);
-                if (pp.getParameterDefinition(name) == null) {
-                    dropped.add(name);
+            for (ParameterDefinition definition : recorded.values()) {
+                String name = definition.getName();
+                if (!declared.contains(name) && suppliedParameters.has(name)) {
+                    values.add(bindParameter(definition, req, suppliedParameters.getString(name)));
+                    safe.add(name);
                 }
             }
         }
-        return new ParametersAction(values);
+        return new ParametersAction(values, safe);
+    }
+
+    /**
+     * Binds one supplied text through its {@code definition}. The message of
+     * an exception from the definition can hold the value, and the value can
+     * be a secret. The method therefore keeps the class of that exception
+     * alone, and never its message.
+     */
+    private static ParameterValue bindParameter(ParameterDefinition definition, StaplerRequest2 req, String text)
+            throws ParameterRefusedException {
+        String name = definition.getName();
+        JSONObject jo = new JSONObject();
+        jo.put("name", name);
+        jo.put("value", text);
+        String fault;
+        try {
+            ParameterValue value = definition.createValue(req, jo);
+            if (value != null) {
+                return value;
+            }
+            fault = "no value";
+        } catch (RuntimeException e) {
+            fault = e.getClass().getName();
+        }
+        LOGGER.log(Level.INFO, "VarroaRunTriggerAction: {0} takes no supplied value for the parameter {1}: {2}",
+                new Object[] {definition.getClass().getName(), name, fault});
+        throw new ParameterRefusedException("Bad Request: " + valueRefusal(definition));
+    }
+
+    /** Answers why {@code definition} took no supplied value. The text names no value. */
+    private static String valueRefusal(ParameterDefinition definition) {
+        String name = definition.getName();
+        if (definition instanceof ChoiceParameterDefinition) {
+            return "the value of the parameter " + name + " is not one of its choices";
+        }
+        if (definition instanceof FileParameterDefinition) {
+            return "the parameter " + name + " takes a file, and Varroa sends text only";
+        }
+        if (definition instanceof RunParameterDefinition) {
+            return "the parameter " + name + " takes a Jenkins build, and Varroa sends text only";
+        }
+        return "the job cannot take the value of the parameter " + name;
+    }
+
+    /** A supplied value the job cannot take. The message names the parameter and never the value. */
+    private static final class ParameterRefusedException extends Exception {
+        private static final long serialVersionUID = 1L;
+
+        ParameterRefusedException(String message) {
+            super(message);
+        }
     }
 
     // ---- Cancel helpers ----
@@ -996,12 +1120,12 @@ public class VarroaRunTriggerAction implements RootAction {
      *
      * <p>Answers {@code 405} for a method other than {@code POST},
      * {@code 403} without the mite authority and for an input the acting user
-     * may not answer, {@code 400} for a body that does not decode and for a
-     * body that names no run, no input, or no acting user, {@code 404} for no
-     * build that carries the run identifier and for an input identifier the
-     * run does not hold, {@code 409} for a settled input, and {@code 202} on
-     * success. The {@code 202} body names every supplied parameter the route
-     * dropped.
+     * may not answer, {@code 400} for a body that does not decode, for a
+     * body that names no run, no input, or no acting user, and for a supplied
+     * parameter the step cannot take, {@code 404} for no build that carries
+     * the run identifier and for an input identifier the run does not hold,
+     * {@code 409} for a settled input, and {@code 202} on success, with no
+     * response body. A refused parameter leaves the input pending.
      */
     @WebMethod(name = "proceed-input")
     public void doProceedInput(StaplerRequest2 req, StaplerResponse2 rsp) {
@@ -1045,7 +1169,6 @@ public class VarroaRunTriggerAction implements RootAction {
             }
 
             JSONObject supplied = body.optJSONObject("parameters");
-            List<String> dropped = new ArrayList<>();
             try (ACLContext ignored = ACL.as2(actingUser.authentication())) {
                 // The explicit settled read separates a 409 from the 403 the
                 // submission check answers for the same input, so it runs first.
@@ -1059,20 +1182,18 @@ public class VarroaRunTriggerAction implements RootAction {
                     PlainTextRefusal.refuse(rsp, 403, "Forbidden: the acting user may not answer the input");
                     return;
                 }
-                VarroaRunInputs.proceed(execution, inputParameterValues(req, execution, supplied, dropped));
+                Map<String, Object> values;
+                try {
+                    values = inputParameterValues(req, execution, supplied);
+                } catch (ParameterRefusedException e) {
+                    PlainTextRefusal.refuse(rsp, 400, e.getMessage());
+                    return;
+                }
+                VarroaRunInputs.proceed(execution, values);
             }
 
             VarroaRunRecorder.recheckInputs(run);
-
-            JSONObject out = new JSONObject();
-            out.put("runId", runId);
-            JSONArray droppedParameters = new JSONArray();
-            droppedParameters.addAll(dropped);
-            out.put("droppedParameters", droppedParameters);
-
-            rsp.setContentType("application/json");
             rsp.setStatus(202);
-            rsp.getWriter().write(out.toString());
         } catch (Exception e) {
             LOGGER.log(Level.WARNING, "VarroaRunTriggerAction.doProceedInput caught exception", e);
             try {
@@ -1199,49 +1320,36 @@ public class VarroaRunTriggerAction implements RootAction {
      * {@link ParameterValue} wrapper, because that is what the step's proceed
      * path expects.
      *
-     * <p>A supplied name the step does not declare is dropped and named in
-     * {@code dropped}. A supplied value whose definition takes a file is
-     * dropped and named too, because a file value cannot ride a map of strings.
+     * <p>A supplied name the step does not declare refuses the answer: the
+     * running step holds its own definitions, so the caller wrote a wrong
+     * name. A supplied value the definition cannot take refuses it too.
      *
      * <p>The step's submitter parameter is added last, valued with the current
      * authentication's name. That read runs inside the acting scope, so it
      * answers the acting user's own name.
      */
     private static Map<String, Object> inputParameterValues(StaplerRequest2 req, Object execution,
-            JSONObject supplied, List<String> dropped) {
+            JSONObject supplied) throws ParameterRefusedException {
         Map<String, Object> values = new LinkedHashMap<>();
-        List<String> declared = new ArrayList<>();
+        List<String> undeclared = new ArrayList<>();
+        if (supplied != null) {
+            for (Object key : supplied.keySet()) {
+                undeclared.add(String.valueOf(key));
+            }
+        }
         for (ParameterDefinition definition : VarroaRunInputs.parameterDefinitions(execution)) {
             String name = definition.getName();
-            declared.add(name);
-            if (definition instanceof FileParameterDefinition) {
-                // A file parameter carries a binary value the step copies from
-                // its own upload. A supplied value for such a name is dropped.
-                if (supplied != null && supplied.has(name)) {
-                    dropped.add(name);
-                }
-                continue;
-            }
-            ParameterValue value;
-            if (supplied != null && supplied.has(name)) {
-                JSONObject jo = new JSONObject();
-                jo.put("name", name);
-                jo.put("value", supplied.getString(name));
-                value = definition.createValue(req, jo);
-            } else {
-                value = definition.getDefaultParameterValue();
-            }
+            undeclared.remove(name);
+            ParameterValue value = supplied != null && supplied.has(name)
+                    ? bindParameter(definition, req, supplied.getString(name))
+                    : definition.getDefaultParameterValue();
             if (value != null) {
                 values.put(name, value.getValue());
             }
         }
-        if (supplied != null) {
-            for (Object key : supplied.keySet()) {
-                String name = String.valueOf(key);
-                if (!declared.contains(name)) {
-                    dropped.add(name);
-                }
-            }
+        if (!undeclared.isEmpty()) {
+            throw new ParameterRefusedException("Bad Request: the input step declares no parameter named "
+                    + String.join(", ", undeclared));
         }
         String submitterParameter = VarroaRunInputs.submitterParameter(execution);
         if (!submitterParameter.isEmpty()) {

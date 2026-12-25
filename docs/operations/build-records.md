@@ -133,7 +133,7 @@ Jenkins or the recorder can refuse a trigger. The store then holds one `TRIGGER_
 |---|---|
 | `JOB_NOT_FOUND` | The job is still missing 90 seconds after the trigger reached the controller. |
 | `JOB_NOT_BUILDABLE` | The job exists, but it cannot start a build. |
-| `TRIGGER_REJECTED` | The controller refused the trigger for another reason. |
+| `TRIGGER_REJECTED` | Another refusal, such as for [a wrong parameter](../tutorials/run-operations.md#start-a-build-with-a-wrong-parameter). |
 | `TRIGGER_UNREACHABLE` | After five minutes, the trigger found no ready Jenkins with its tenant's items. |
 | `CLAIM_EXPIRED`, `CLAIM_ABANDONED` | No claim, or no build after a granted claim, in 75 minutes. See [Build claims](build-claims.md). |
 | `FENCED`, `CROSS_TENANT`, `INVALID_KEY`, `THROTTLED` | The recorder refused the build claim. |

@@ -943,6 +943,9 @@ func completedPayload(evt *mitev1.BuildEvent) map[string]interface{} {
 	if evt.CancelledBy != "" {
 		p["cancelled_by"] = evt.CancelledBy
 	}
+	if len(evt.ParameterDefinitions) > 0 {
+		p["parameter_definitions"] = evt.ParameterDefinitions
+	}
 	return p
 }
 

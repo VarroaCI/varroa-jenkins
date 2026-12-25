@@ -23,7 +23,8 @@ export default function SelectField(props: WidgetProps) {
       disabled={readonly}
       required={required}
     >
-      {!required && <option value="">-</option>}
+      {/* A field with ui:options.allowEmpty false always holds one of its options. */}
+      {!required && options.allowEmpty !== false && <option value="">-</option>}
       {(enumOptions ?? []).map((opt) => (
         <option key={opt.value} value={opt.value}>
           {opt.label}

@@ -319,6 +319,14 @@ func (t *timeoutReader) LatestRunsForJobs(ctx context.Context, cluster, tenant s
 	return v0, t.classify(ctx, err)
 }
 
+// JobParameterDefinitions bounds the inner call with the per-read deadline.
+func (t *timeoutReader) JobParameterDefinitions(ctx context.Context, cluster, tenant, jobPath string, notBefore time.Time) ([]StoredRunInputParameter, error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errReadDeadline)
+	defer cancel()
+	v0, err := t.r.JobParameterDefinitions(ctx, cluster, tenant, jobPath, notBefore)
+	return v0, t.classify(ctx, err)
+}
+
 // SearchRecords bounds the inner call with the per-read deadline.
 func (t *timeoutReader) SearchRecords(ctx context.Context, q SearchQuery) (SearchResults, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errReadDeadline)

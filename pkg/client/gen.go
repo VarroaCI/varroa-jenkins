@@ -1323,6 +1323,7 @@ func (e PipelineJobDetailKind) Valid() bool {
 const (
 	PipelineParameterKindBoolean  PipelineParameterKind = "boolean"
 	PipelineParameterKindChoice   PipelineParameterKind = "choice"
+	PipelineParameterKindFile     PipelineParameterKind = "file"
 	PipelineParameterKindPassword PipelineParameterKind = "password"
 	PipelineParameterKindString   PipelineParameterKind = "string"
 	PipelineParameterKindText     PipelineParameterKind = "text"
@@ -1334,6 +1335,8 @@ func (e PipelineParameterKind) Valid() bool {
 	case PipelineParameterKindBoolean:
 		return true
 	case PipelineParameterKindChoice:
+		return true
+	case PipelineParameterKindFile:
 		return true
 	case PipelineParameterKindPassword:
 		return true
@@ -5462,19 +5465,22 @@ type PipelineListResponse struct {
 	Truncated bool `json:"truncated"`
 }
 
-// PipelineParameter One declared build parameter, converted from the items engine's parameter kind into a JSON Schema fragment the frontend's form renders directly.
+// PipelineParameter One build parameter of a job, converted into a JSON Schema fragment that the form renders. The item declares it, or the last completed runs recorded it. A parameter that only the record holds is present for a caller who may start the job.
 type PipelineParameter struct {
-	DefaultValue *string               `json:"defaultValue,omitempty"`
-	Description  *string               `json:"description,omitempty"`
-	Kind         PipelineParameterKind `json:"kind"`
-	Name         string                `json:"name"`
+	// DefaultValue The default value of the parameter. Absent for a password and for a file.
+	DefaultValue *string `json:"defaultValue,omitempty"`
+	Description  *string `json:"description,omitempty"`
+
+	// Kind A type that Varroa does not know is a string. A file has no value in a start request.
+	Kind PipelineParameterKind `json:"kind"`
+	Name string                `json:"name"`
 
 	// Schema A JSON Schema fragment for this one field.
 	Schema   map[string]any             `json:"schema"`
 	UiWidget *PipelineParameterUiWidget `json:"uiWidget,omitempty"`
 }
 
-// PipelineParameterKind defines model for PipelineParameter.Kind.
+// PipelineParameterKind A type that Varroa does not know is a string. A file has no value in a start request.
 type PipelineParameterKind string
 
 // PipelineParameterUiWidget defines model for PipelineParameter.UiWidget.
@@ -10688,7 +10694,7 @@ type ListRunDownstreamParams struct {
 
 // ProceedRunInputJSONBody defines body for ProceedRunInput for application/json ContentType.
 type ProceedRunInputJSONBody struct {
-	// Parameters Input parameter values, as a map of name to string value. A name the step does not declare is dropped.
+	// Parameters Input parameter values, as a map of name to string value. A name the step does not declare, or a value the step cannot take, refuses the answer.
 	Parameters *map[string]string `json:"parameters,omitempty"`
 }
 
