@@ -30,6 +30,10 @@ type ClaimRequest struct {
 	// now start the build. The request names a granted intent and asks
 	// for no grant. Ledger.MarkStart states the answers.
 	StartMark bool `json:"start_mark,omitempty"`
+	// ScriptReplaced says that a person replayed the run in the Jenkins
+	// page, or restarted it there from a stage. The ledger finds a replay or a restart that Varroa starts by its
+	// intent key.
+	ScriptReplaced bool `json:"script_replaced,omitempty"`
 }
 
 // ClaimResponse is the reply body of a varroa.ledger.claim call. Error and

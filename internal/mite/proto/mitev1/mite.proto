@@ -755,6 +755,10 @@ message ClaimRequest {
   // True marks the start of a granted build. The ledger stores the mark,
   // and the plugin keeps the queue item queued until the mark answers.
   bool start_mark = 16;
+  // True when a person replayed the build in the Jenkins page, or restarted
+  // it there from a stage. The ledger then marks the run as a run with a
+  // replaced script.
+  bool script_replaced = 17;
 }
 
 message ClaimResponse {

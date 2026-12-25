@@ -6,6 +6,7 @@ import hudson.model.Job;
 import hudson.model.Queue;
 import hudson.model.Run;
 import net.sf.json.JSONObject;
+import org.jenkinsci.plugins.workflow.cps.replay.ReplayCause;
 
 import java.io.IOException;
 import java.util.HashSet;
@@ -851,7 +852,34 @@ public class VarroaClaimQueue {
         if (action.getNumberConflict() > 0) {
             body.put("number_conflict", action.getNumberConflict());
         }
+        if (scriptReplacedInJenkinsPage(item)) {
+            body.put("script_replaced", true);
+        }
         return body;
+    }
+
+    /**
+     * True when a person replayed the build in the Jenkins page, or restarted
+     * it there from a stage. The intent key of such an item names no source
+     * run, so the claim carries the fact. The plugin does not read the script
+     * of the source, so each such restart counts.
+     *
+     * <p>A replay or a restart that Varroa starts has a {@code replay:} or a
+     * {@code restart:} key, and the ledger reads the key. Such a restart also
+     * carries the Jenkins restart cause, so a {@link VarroaRestartCause}
+     * excludes it here.
+     */
+    private static boolean scriptReplacedInJenkinsPage(Queue.Item item) {
+        boolean restarted = false;
+        boolean byVarroa = false;
+        for (Cause cause : item.getCauses()) {
+            if (cause instanceof ReplayCause) {
+                return true;
+            }
+            restarted |= VarroaDeclarativeRestart.isRestartCause(cause);
+            byVarroa |= cause instanceof VarroaRestartCause;
+        }
+        return restarted && !byVarroa;
     }
 
     // --- Decision parsing ---

@@ -337,26 +337,32 @@ func (l *Ledger) checkFence(ctx context.Context, tx pgx.Tx, req ClaimRequest) (F
 // claimTx runs the fast-path insert, then falls back to the existing-key
 // decision table when the key already exists. The insert names no conflict
 // target: the key and the run identifier are both unique, and the row of the
-// request's own run can hold the key under another cluster. A nil hold holds no repeat
-// claim. reading is the hold's consumer reading, or nil when Claim has not
-// read it yet. The second answer holds what the caller publishes after
-// the commit: the run notification of a runs row that the claim marked
-// DUPLICATE, and the run whose stored owner the claim moved.
+// request's own run can hold the key under another cluster. The insert
+// writes the script mark of the run. A nil hold holds no repeat claim. reading
+// is the hold's consumer reading, or nil when Claim has not read it yet. The
+// second answer holds what the caller publishes after the commit: the run
+// notification of a runs row that the claim marked DUPLICATE, and the run whose
+// stored owner the claim moved.
 func claimTx(ctx context.Context, tx pgx.Tx, hold *grantHold, reading *consumerReading, req ClaimRequest,
 	runID uuid.UUID, createdAt time.Time, incarnation string) (ClaimResponse, claimEffects, error) {
+	replaced, err := scriptReplaced(ctx, tx, req)
+	if err != nil {
+		return ClaimResponse{}, claimEffects{}, err
+	}
 	var insertedRunID uuid.UUID
-	err := tx.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		INSERT INTO varroa.run_intents
 			(intent_key, run_id, created_at, cluster, namespace, tenant, job_path,
 			 cell, cell_instance, placement_generation, state, actor, cause, params_digest, granted_at,
-			 incarnation)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'GRANTED', $11, $12, $13, now(), $14)
+			 incarnation, script_replaced)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'GRANTED', $11, $12, $13, now(), $14, $15)
 		ON CONFLICT DO NOTHING
 		RETURNING run_id
 	`,
 		req.IntentKey, runID, createdAt, req.Cluster, req.Namespace, req.Tenant, req.JobPath,
 		nullableString(req.Cell), nullableString(req.CellInstance), req.PlacementGeneration,
 		nullableString(req.Actor), nullableString(req.Cause), nullableString(req.ParamsDigest), incarnation,
+		replaced,
 	).Scan(&insertedRunID)
 
 	switch {
@@ -634,9 +640,15 @@ func namedOrNullRefresh(ctx context.Context, tx pgx.Tx, req ClaimRequest, row st
 
 // transferIntent moves the intent of oldRunID to a new run_id, reserving a
 // new build number for it. It also answers the cluster that the intent row
-// names, which the caller signals the old run's move on.
+// names, which the caller signals the old run's move on. The row then
+// describes another run, so the script mark of the new claim applies. The mark
+// only rises, because an earlier plugin reports no replay of the Jenkins page.
 func transferIntent(ctx context.Context, tx pgx.Tx, req ClaimRequest, oldRunID, newRunID uuid.UUID, newCreatedAt time.Time, incarnation string) (ClaimResponse, string, error) {
 	buildNumber, err := reserveBuildNumber(ctx, tx, req.Cluster, req.Tenant, req.JobPath, req.JenkinsNextBuildNumber)
+	if err != nil {
+		return ClaimResponse{}, "", err
+	}
+	replaced, err := scriptReplaced(ctx, tx, req)
 	if err != nil {
 		return ClaimResponse{}, "", err
 	}
@@ -647,11 +659,11 @@ func transferIntent(ctx context.Context, tx pgx.Tx, req ClaimRequest, oldRunID, 
 		UPDATE varroa.run_intents
 		SET run_id = $1, created_at = $2, namespace = $9, cell = $3, cell_instance = $4,
 		    placement_generation = $5, build_number = $6, granted_at = now(), start_marked_at = NULL,
-		    incarnation = $8
+		    incarnation = $8, script_replaced = script_replaced OR $10
 		WHERE run_id = $7
 		RETURNING cluster
 	`, newRunID, newCreatedAt, nullableString(req.Cell), nullableString(req.CellInstance),
-		req.PlacementGeneration, buildNumber, oldRunID, incarnation, req.Namespace).Scan(&cluster); err != nil {
+		req.PlacementGeneration, buildNumber, oldRunID, incarnation, req.Namespace, replaced).Scan(&cluster); err != nil {
 		return ClaimResponse{}, "", fmt.Errorf("transfer intent: %w", err)
 	}
 	return ClaimResponse{Decision: DecisionGranted, RunID: newRunID.String(), BuildNumber: buildNumber}, cluster, nil

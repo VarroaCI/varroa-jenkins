@@ -29,6 +29,11 @@ import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 import java.util.logging.SimpleFormatter;
 
+import org.jenkinsci.plugins.pipeline.modeldefinition.actions.RestartDeclarativePipelineAction;
+import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
+import org.jenkinsci.plugins.workflow.cps.replay.ReplayAction;
+import org.jenkinsci.plugins.workflow.job.WorkflowJob;
+import org.jenkinsci.plugins.workflow.job.WorkflowRun;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
@@ -186,6 +191,73 @@ public class VarroaClaimQueueTest {
         }
         assertFalse("request_id must stay unset by the plugin", body.contains("request_id"));
         assertFalse("cell_instance must stay unset by the plugin", body.contains("cell_instance"));
+    }
+
+    /** Claims {@code item} with a granting stub, and answers the body of its one claim. */
+    private String claimBodyOf(Queue.Item item, hudson.model.Job<?, ?> job) throws Exception {
+        requestBodies.clear();
+        responder = n -> new Reply(200, "{\"decision\":\"granted\",\"run_id\":\"run-1\",\"build_number\":100}");
+        VarroaClaimQueue queue = new VarroaClaimQueue(newClient(), System::currentTimeMillis, (task, d) -> task.run());
+        assertTrue(queue.offer(item, job));
+        awaitTrue(() -> !requestBodies.isEmpty(), "a claim request");
+        return requestBodies.get(0);
+    }
+
+    @Test
+    public void replayCauseSetsTheMark() throws Exception {
+        WorkflowJob job = j.createProject(WorkflowJob.class, "page-replay-job");
+        job.setDefinition(new CpsFlowDefinition("echo 'original'", true));
+        WorkflowRun source = j.buildAndAssertSuccess(job);
+
+        // A quiet Jenkins starts no build, so the replay stays in the queue.
+        j.jenkins.doQuietDown();
+        Queue.Item item = (Queue.Item) source.getAction(ReplayAction.class).run2("echo 'edited'", java.util.Map.of());
+        assertNotNull("the replay is in the queue", item);
+        item.addAction(new VarroaIntentAction("run-1", "", null, 1_000_000L));
+
+        String body = claimBodyOf(item, job);
+        assertTrue("a replay in the Jenkins page carries the mark: " + body, body.contains("\"script_replaced\":true"));
+    }
+
+    @Test
+    public void jenkinsPageRestartSetsTheMark() throws Exception {
+        WorkflowJob job = j.createProject(WorkflowJob.class, "page-restart-job");
+        job.setDefinition(new CpsFlowDefinition(
+                "pipeline {\n  agent any\n  stages {\n    stage('one') { steps { echo 'ONE' } }\n  }\n}\n", true));
+        WorkflowRun source = j.buildAndAssertSuccess(job);
+
+        j.jenkins.doQuietDown();
+        Queue.Item item = source.getAction(RestartDeclarativePipelineAction.class).run("one");
+        assertNotNull("the restart is in the queue", item);
+        item.addAction(new VarroaIntentAction("run-1", "", null, 1_000_000L));
+
+        String body = claimBodyOf(item, job);
+        assertTrue("a restart in the Jenkins page carries the mark: " + body,
+                body.contains("\"script_replaced\":true"));
+    }
+
+    @Test
+    public void aVarroaRestartCarriesNoMark() throws Exception {
+        FreeStyleProject project = j.createFreeStyleProject("varroa-restart-job");
+        hudson.model.Run<?, ?> source = j.buildAndAssertSuccess(project);
+        VarroaIntentAction action = new VarroaIntentAction("run-1", "", null, 1_000_000L);
+        // The restart route of Varroa adds both causes.
+        Queue.Item item = Queue.getInstance().schedule2(project, QUIET_PERIOD, action, new hudson.model.CauseAction(
+                VarroaDeclarativeRestart.newRestartCause(source, "one"), new VarroaRestartCause("src", "one"))).getItem();
+
+        String body = claimBodyOf(item, project);
+        assertFalse("the key of a Varroa restart names its source: " + body, body.contains("script_replaced"));
+    }
+
+    @Test
+    public void aBuildWithNoJenkinsReplayCarriesNoMark() throws Exception {
+        FreeStyleProject plain = j.createFreeStyleProject("plain-job");
+        String body = claimBodyOf(scheduleItem(plain), plain);
+        assertFalse("a normal build names no mark: " + body, body.contains("script_replaced"));
+
+        FreeStyleProject replayed = j.createFreeStyleProject("varroa-replay-job");
+        body = claimBodyOf(scheduleItemWithCause(replayed, new VarroaReplayCause("src")), replayed);
+        assertFalse("the key of a Varroa replay carries the fact: " + body, body.contains("script_replaced"));
     }
 
     // ---- Decision table ----

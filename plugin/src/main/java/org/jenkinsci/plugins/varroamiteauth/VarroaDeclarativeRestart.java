@@ -132,6 +132,16 @@ final class VarroaDeclarativeRestart {
         }
     }
 
+    /**
+     * True when {@code cause} is the restart cause of the declarative plugin.
+     * The test compares the class name, so it needs no loaded class. A restart
+     * that Varroa starts carries this cause too, beside a {@link
+     * VarroaRestartCause}.
+     */
+    static boolean isRestartCause(Cause cause) {
+        return CAUSE.equals(cause.getClass().getName());
+    }
+
     private static Outcome refused(String reason) {
         return new Outcome(Collections.emptyList(), reason);
     }
