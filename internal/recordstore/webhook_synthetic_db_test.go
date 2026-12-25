@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -82,16 +83,18 @@ func TestMarkInterrupted_EnqueuesSyntheticDelivery(t *testing.T) {
 }
 
 // TestMarkInterrupted_DeliveryNamesTheRerunRefusal asserts the synthetic
-// delivery of a run with a masked parameter names the refusal, and that the
-// delivery of a run with plain values names none.
+// delivery of a run with a masked or a cut parameter names the refusal, and
+// that the delivery of a run with whole values names none.
 func TestMarkInterrupted_DeliveryNamesTheRerunRefusal(t *testing.T) {
 	t.Parallel()
 
 	pool, db := setupLedgerPool(t)
 	seedSyntheticWebhookPlacement(t, db, "https://hooks.example.test/r", "uid-a")
 	for params, want := range map[string]string{
-		`{"BRANCH":"main","TOKEN":"<masked>"}`: RerunRefusalMaskedParameter,
-		`{"BRANCH":"main"}`:                    "",
+		`{"BRANCH":"main","TOKEN":"<masked>"}`:                       RerunRefusalMaskedParameter,
+		`{"CONFIG":"` + strings.Repeat("x", CutParamLength) + `"}`:   RerunRefusalCutParameter,
+		`{"CONFIG":"` + strings.Repeat("x", CutParamLength+1) + `"}`: "",
+		`{"BRANCH":"main"}`: "",
 	} {
 		runID := startRunForFinalize(t, pool, "manual:"+newTestUUIDv7String())
 		if _, err := db.Exec(`UPDATE varroa.runs SET params = $2::jsonb WHERE run_id = $1`, runID, params); err != nil {

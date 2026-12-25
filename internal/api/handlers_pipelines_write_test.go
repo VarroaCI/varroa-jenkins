@@ -721,6 +721,47 @@ func TestHandleRerunRun_MaskedParameterIsRefused(t *testing.T) {
 	}
 }
 
+// TestHandleRerunRun_LongParameter asserts that a rerun sends a long stored
+// value whole, and that a cut value answers 409 with the reason and publishes
+// nothing.
+func TestHandleRerunRun_LongParameter(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		length int
+		code   int
+	}{
+		{"whole value", 5000, http.StatusAccepted},
+		{"cut value", recordstore.CutParamLength, http.StatusConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mt := &fakeTriggerTransport{}
+			reader := newFakeRecordReader()
+			config := strings.Repeat("x", tc.length)
+			reader.runs["r1"] = recordstore.Run{
+				RunID: "r1", Cluster: "core", Tenant: "test-ns/ci", JobPath: "svc/main", Status: "COMPLETED",
+				Params: json.RawMessage(`{"CONFIG":"` + config + `"}`),
+			}
+			srv := writeTestServer(reader, mt)
+
+			rec := httptest.NewRecorder()
+			srv.handleRerunRun(rec, doWriteRequest("/runs/r1/rerun", map[string]string{"run": "r1"}, testClaims(), nil))
+			if rec.Code != tc.code {
+				t.Fatalf("status = %d, body = %s, want %d", rec.Code, rec.Body.String(), tc.code)
+			}
+			if tc.code == http.StatusConflict {
+				if !strings.Contains(rec.Body.String(), `"run does not rerun: cut-parameter"`) || len(mt.calls()) != 0 {
+					t.Fatalf("body = %s, %d commands; want the cut-parameter reason and no command", rec.Body.String(), len(mt.calls()))
+				}
+				return
+			}
+			calls := mt.calls()
+			if len(calls) != 1 || calls[0].cmd.TriggerBuild.Parameters["CONFIG"] != config {
+				t.Fatalf("published %d commands, want one with the whole value", len(calls))
+			}
+		})
+	}
+}
+
 func TestHandleRerunRun_LookupWritesNoIntent(t *testing.T) {
 	mt := &fakeTriggerTransport{}
 	reader := newFakeRecordReader()

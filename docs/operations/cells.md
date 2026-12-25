@@ -373,6 +373,8 @@ Set `interruptedRetry: automatic` to retry an interrupted run once on the job's 
 default, `manual`, leaves the retry to a user. A run with a password parameter gets no automatic
 retry, because Varroa does not store the value. See
 [Re-run a build with a password parameter](../tutorials/run-operations.md#re-run-a-build-with-a-password-parameter).
+A run with a [very long parameter value](../tutorials/run-operations.md#re-run-a-build-with-a-long-parameter-value)
+gets none too.
 
 ## Backstop scheduler
 

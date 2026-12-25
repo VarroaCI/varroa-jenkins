@@ -104,6 +104,46 @@ public class EventCapsTest {
         assertTrue(capped.getParameters().containsKey("p204"));
     }
 
+    // --- Parameter values: whole inside the bound, cut above it ---
+
+    @Test
+    public void aLongParameterValueStaysWholeInsideTheBound() {
+        Map<String, String> values = new LinkedHashMap<>();
+        values.put("BRANCH", "main");
+        values.put("CONFIG", big(5000));
+
+        Map<String, String> recorded = VarroaRunRecorder.recordedValues(values, VarroaRunRecorder.MAX_PARAM_VALUE_BYTES);
+
+        assertEquals(values, recorded);
+    }
+
+    @Test
+    public void aParameterValueAboveTheBoundIsCutToTheCutLength() {
+        Map<String, String> values = new LinkedHashMap<>();
+        values.put("FIRST", big(VarroaRunRecorder.MAX_PARAM_VALUE_BYTES - 1000));
+        values.put("SECOND", big(5000));
+        values.put("SHORT", big(VarroaRunRecorder.CUT_PARAM_LENGTH));
+
+        // FIRST fits beside the short forms of the two others. SECOND does not.
+        Map<String, String> recorded = VarroaRunRecorder.recordedValues(values, VarroaRunRecorder.MAX_PARAM_VALUE_BYTES + 100);
+
+        assertEquals(List.of("FIRST", "SECOND", "SHORT"), new ArrayList<>(recorded.keySet()));
+        assertEquals(values.get("FIRST"), recorded.get("FIRST"));
+        assertEquals(VarroaRunRecorder.CUT_PARAM_LENGTH, recorded.get("SECOND").length());
+        assertEquals(values.get("SHORT"), recorded.get("SHORT"));
+    }
+
+    @Test
+    public void theBoundCountsUtf8Bytes() {
+        // Each character takes three bytes, so the value is above the bound
+        // while its length is below it.
+        String value = "\u20ac".repeat(VarroaRunRecorder.MAX_PARAM_VALUE_BYTES / 2);
+
+        Map<String, String> recorded = VarroaRunRecorder.recordedValues(Map.of("NOTE", value), VarroaRunRecorder.MAX_PARAM_VALUE_BYTES);
+
+        assertEquals(VarroaRunRecorder.CUT_PARAM_LENGTH, recorded.get("NOTE").length());
+    }
+
     // --- Oversize ladder (5.11a) ---
 
     @Test

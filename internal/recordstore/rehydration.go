@@ -203,7 +203,7 @@ func rehydrationRecordsForPaths(ctx context.Context, pool *pgxpool.Pool, cluster
 			StartedAt:            startedAt,
 			EndedAt:              endedAt,
 			DurationMs:           durationMs,
-			Params:               params,
+			Params:               shortRehydrationParams(params),
 			Changes:              truncateRehydrationChanges(changes),
 			CauseDescription:     decodeCauseDescription(cause),
 			MaskedParameterNames: decodeMaskedParameterNames(payload),

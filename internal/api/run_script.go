@@ -31,6 +31,7 @@ const (
 	replayReasonNotTerminal     = "not-terminal"
 	replayReasonTemplateDefined = "template-defined"
 	replayReasonMaskedParameter = recordstore.RerunRefusalMaskedParameter
+	replayReasonCutParameter    = recordstore.RerunRefusalCutParameter
 	replayReasonNoReplica       = "no-replica"
 	replayReasonUnreadable      = "unreadable"
 	replayReasonNotSandbox      = "not-sandbox"

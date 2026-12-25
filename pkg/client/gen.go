@@ -757,12 +757,15 @@ func (e CreateUserRequestPurpose) Valid() bool {
 
 // Defines values for FleetRunRowRerunRefusal.
 const (
+	FleetRunRowRerunRefusalCutParameter    FleetRunRowRerunRefusal = "cut-parameter"
 	FleetRunRowRerunRefusalMaskedParameter FleetRunRowRerunRefusal = "masked-parameter"
 )
 
 // Valid indicates whether the value is a known member of the FleetRunRowRerunRefusal enum.
 func (e FleetRunRowRerunRefusal) Valid() bool {
 	switch e {
+	case FleetRunRowRerunRefusalCutParameter:
+		return true
 	case FleetRunRowRerunRefusalMaskedParameter:
 		return true
 	default:
@@ -1507,12 +1510,15 @@ func (e RunCommandRefusalCommand) Valid() bool {
 
 // Defines values for RunDetailRerunRefusal.
 const (
+	RunDetailRerunRefusalCutParameter    RunDetailRerunRefusal = "cut-parameter"
 	RunDetailRerunRefusalMaskedParameter RunDetailRerunRefusal = "masked-parameter"
 )
 
 // Valid indicates whether the value is a known member of the RunDetailRerunRefusal enum.
 func (e RunDetailRerunRefusal) Valid() bool {
 	switch e {
+	case RunDetailRerunRefusalCutParameter:
+		return true
 	case RunDetailRerunRefusalMaskedParameter:
 		return true
 	default:
@@ -5983,8 +5989,10 @@ type RunDetail struct {
 	LogComplete *bool `json:"logComplete,omitempty"`
 
 	// LogFinalized LogSummary.finalized, read from the run's payload column.
-	LogFinalized *bool              `json:"logFinalized,omitempty"`
-	Params       *map[string]string `json:"params,omitempty"`
+	LogFinalized *bool `json:"logFinalized,omitempty"`
+
+	// Params The parameter values of the run, for display. A value of 512 characters or more reads as its first 512 characters and an ellipsis. A rerun starts from the value in the record, not from this text.
+	Params *map[string]string `json:"params,omitempty"`
 
 	// Quality A run's quality summaries. Each list is ordered by report id. A report carries a delta against the newest earlier run of the same job with the same report id.
 	Quality  *ComponentsSchemasRunQuality `json:"quality,omitempty"`
@@ -5996,7 +6004,7 @@ type RunDetail struct {
 	// ReplayOf The identifier of the run whose script this build replayed. The field is absent for a build that is not a replay.
 	ReplayOf *string `json:"replayOf,omitempty"`
 
-	// RerunRefusal Why the rerun route refuses the run. masked-parameter names a run with a password parameter, whose value the store does not hold. An automatic retry skips the same run. When a retry of the run already exists, the rerun route answers 202 with that retry's run id, even when this field is set.
+	// RerunRefusal Why the rerun route refuses the run. masked-parameter names a run with a password parameter, whose value the store does not hold. cut-parameter names a run with a long parameter value, of which the store holds only the first 512 characters. An automatic retry skips the same run. When a retry of the run already exists, the rerun route answers 202 with that retry's run id, even when this field is set.
 	RerunRefusal *RunDetailRerunRefusal `json:"rerunRefusal,omitempty"`
 
 	// Restart GET /runs/{run}/restart. Whether a completed declarative run restarts from a stage. The stages list is always present, and it is empty when the run does not restart.
@@ -6080,7 +6088,7 @@ type RunDetail struct {
 	Waiting *ComponentsSchemasRunWait `json:"waiting,omitempty"`
 }
 
-// RunDetailRerunRefusal Why the rerun route refuses the run. masked-parameter names a run with a password parameter, whose value the store does not hold. An automatic retry skips the same run. When a retry of the run already exists, the rerun route answers 202 with that retry's run id, even when this field is set.
+// RunDetailRerunRefusal Why the rerun route refuses the run. masked-parameter names a run with a password parameter, whose value the store does not hold. cut-parameter names a run with a long parameter value, of which the store holds only the first 512 characters. An automatic retry skips the same run. When a retry of the run already exists, the rerun route answers 202 with that retry's run id, even when this field is set.
 type RunDetailRerunRefusal string
 
 // RunDetailScmForge The forge that hosts scmUrl. A Forgejo host reads gitea. The field is absent when the forge is unknown.
@@ -6192,7 +6200,7 @@ type RunScript struct {
 	// LoadedScripts The library scripts the run loaded, as a map of name to script text. A caller cannot edit them, and a replay loads them again from their library. The object is empty when the run loaded no script or when replayable is false.
 	LoadedScripts map[string]string `json:"loadedScripts"`
 
-	// Reason The name of the first eligibility rule the run fails. The rules run in this order: not-terminal, template-defined, masked-parameter, no-replica, unreadable, not-sandbox, and script-too-large. A replayable run answers the empty string.
+	// Reason The name of the first eligibility rule the run fails. The rules run in this order: not-terminal, template-defined, masked-parameter, cut-parameter, no-replica, unreadable, not-sandbox, and script-too-large. A replayable run answers the empty string.
 	Reason string `json:"reason"`
 
 	// Replayable True only when the run passes every eligibility rule.
@@ -13548,7 +13556,7 @@ type ClientInterface interface {
 
 	// RerunRun Requests a retry of a finished run. One retry per source run, fleet-wide.
 	//
-	// Reads the ledger by the retry intent key first: when a retry already exists, its run id is returned and no command is published. The new build takes the stored parameters of the source run. The store holds no real value of a password parameter, so a run with one is refused.
+	// Reads the ledger by the retry intent key first: when a retry already exists, its run id is returned and no command is published. The new build takes the stored parameters of the source run. The store holds no real value of a password parameter, and only the start of a parameter value above its size bound. A run with either one is refused.
 	//
 	// Corresponds with POST /api/v1/runs/{run}/rerun (the `RerunRun` operationId).
 	RerunRun(ctx context.Context, run ComponentsParametersRun, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -18506,7 +18514,7 @@ func (c *Client) ReplayRun(ctx context.Context, run ComponentsParametersRun, bod
 
 // RerunRun Requests a retry of a finished run. One retry per source run, fleet-wide.
 //
-// Reads the ledger by the retry intent key first: when a retry already exists, its run id is returned and no command is published. The new build takes the stored parameters of the source run. The store holds no real value of a password parameter, so a run with one is refused.
+// Reads the ledger by the retry intent key first: when a retry already exists, its run id is returned and no command is published. The new build takes the stored parameters of the source run. The store holds no real value of a password parameter, and only the start of a parameter value above its size bound. A run with either one is refused.
 //
 // Corresponds with POST /api/v1/runs/{run}/rerun (the `RerunRun` operationId).
 func (c *Client) RerunRun(ctx context.Context, run ComponentsParametersRun, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -32966,7 +32974,7 @@ type ClientWithResponsesInterface interface {
 
 	// RerunRunWithResponse Requests a retry of a finished run. One retry per source run, fleet-wide.
 	//
-	// Reads the ledger by the retry intent key first: when a retry already exists, its run id is returned and no command is published. The new build takes the stored parameters of the source run. The store holds no real value of a password parameter, so a run with one is refused.
+	// Reads the ledger by the retry intent key first: when a retry already exists, its run id is returned and no command is published. The new build takes the stored parameters of the source run. The store holds no real value of a password parameter, and only the start of a parameter value above its size bound. A run with either one is refused.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -53995,7 +54003,7 @@ func (c *ClientWithResponses) ReplayRunWithResponse(ctx context.Context, run Com
 
 // RerunRunWithResponse Requests a retry of a finished run. One retry per source run, fleet-wide.
 //
-// Reads the ledger by the retry intent key first: when a retry already exists, its run id is returned and no command is published. The new build takes the stored parameters of the source run. The store holds no real value of a password parameter, so a run with one is refused.
+// Reads the ledger by the retry intent key first: when a retry already exists, its run id is returned and no command is published. The new build takes the stored parameters of the source run. The store holds no real value of a password parameter, and only the start of a parameter value above its size bound. A run with either one is refused.
 //
 // Returns a wrapper object for the known response body format(s).
 //

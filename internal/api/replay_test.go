@@ -158,6 +158,7 @@ func TestHandleReplayRun_RefusedRunIsAConflict(t *testing.T) {
 			r.Payload = mergePayload(t, r.Payload, startedEnvelope(map[string]any{"template_name": "go-service"}))
 		}, replayReasonTemplateDefined},
 		{"masked parameter", func(r *recordstore.Run) { r.Params = json.RawMessage(`{"TOKEN":"<masked>"}`) }, replayReasonMaskedParameter},
+		{"cut parameter", func(r *recordstore.Run) { r.Params = json.RawMessage(`{"CONFIG":"` + strings.Repeat("x", 512) + `"}`) }, replayReasonCutParameter},
 		{"no replica", func(r *recordstore.Run) { r.Payload = nil }, replayReasonNoReplica},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

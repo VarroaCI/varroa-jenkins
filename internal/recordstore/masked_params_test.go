@@ -3,6 +3,7 @@ package recordstore
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
@@ -20,6 +21,9 @@ func TestRerunRefusal(t *testing.T) {
 		{"masked value", `{"BRANCH":"main","TOKEN":"<masked>"}`, RerunRefusalMaskedParameter},
 		{"masked text inside a value", `{"NOTE":"the value is <masked> here"}`, ""},
 		{"masked name", `{"<masked>":"main"}`, ""},
+		{"cut value", `{"BRANCH":"main","CONFIG":"` + strings.Repeat("x", CutParamLength) + `"}`, RerunRefusalCutParameter},
+		{"long whole value", `{"CONFIG":"` + strings.Repeat("x", CutParamLength+1) + `"}`, ""},
+		{"masked value beside a cut one", `{"CONFIG":"` + strings.Repeat("x", CutParamLength) + `","TOKEN":"<masked>"}`, RerunRefusalMaskedParameter},
 		{"unreadable column", `{"TOKEN":`, ""},
 	} {
 		if got := RerunRefusal(json.RawMessage(tc.params)); got != tc.want {

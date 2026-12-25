@@ -2325,6 +2325,7 @@ export interface RunDetail {
   scmForge?: "github" | "gitlab" | "gitea";
   triggerSource?: TriggerSource;
   changeRequest?: ChangeRequest;
+  /** The parameter values, for display. A value of 512 characters or more reads as its first 512 characters and an ellipsis. */
   params?: Record<string, string>;
   testsTotal?: number;
   testsFailed?: number;
@@ -2343,7 +2344,7 @@ export interface RunDetail {
   triggerReasonCode?: string;
   /** An existing retry's run id, when one already exists. */
   retryRunId?: string;
-  /** Why the rerun route refuses the run, such as masked-parameter. Absent when it accepts the run. */
+  /** Why the rerun route refuses the run, such as masked-parameter or cut-parameter. Absent when it accepts the run. */
   rerunRefusal?: string;
   stages?: RunStage[];
   /** How the run was defined, from the record's source column. Absent until
@@ -2937,7 +2938,7 @@ export interface FleetRunRow extends RunSummary {
   pendingInput: boolean;
   queueWaitMs?: number;
   interruptedReason?: string;
-  /** Why the rerun route refuses the run, such as masked-parameter. Absent when it accepts the run. */
+  /** Why the rerun route refuses the run, such as masked-parameter or cut-parameter. Absent when it accepts the run. */
   rerunRefusal?: string;
   upstream?: { tenant: string; job: string; buildNumber?: number; runId?: string };
   canWrite: boolean;

@@ -258,8 +258,8 @@ func TestListRehydrationRecordsOversizedRequestIsRefused(t *testing.T) {
 }
 
 // TestListRehydrationRecordsCarriesParamsMaskedNamesAndChanges asserts a
-// record carries its parameters, its masked parameter names, and its
-// changes.
+// record carries its parameters with a long value cut, its masked parameter
+// names, and its changes.
 func TestListRehydrationRecordsCarriesParamsMaskedNamesAndChanges(t *testing.T) {
 	t.Parallel()
 
@@ -267,6 +267,9 @@ func TestListRehydrationRecordsCarriesParamsMaskedNamesAndChanges(t *testing.T) 
 	ctx := context.Background()
 
 	seedRehydrationRunFull(t, db, "acme/full", 1, time.Now().UTC().Add(-time.Hour))
+	if _, err := db.Exec(`UPDATE varroa.runs SET params = params || jsonb_build_object('CONFIG', repeat('x', 5000)) WHERE job_path = 'acme/full'`); err != nil {
+		t.Fatalf("seed a long parameter: %v", err)
+	}
 
 	got, err := ListRehydrationRecords(ctx, pool, testCluster, testTenant, []string{"acme/full"}, 10)
 	if err != nil {
@@ -283,6 +286,9 @@ func TestListRehydrationRecordsCarriesParamsMaskedNamesAndChanges(t *testing.T) 
 	}
 	if params["BRANCH"] != "main" {
 		t.Fatalf("want BRANCH=main, got %+v", params)
+	}
+	if len(params["CONFIG"]) != CutParamLength {
+		t.Fatalf("want CONFIG cut to %d characters, got %d", CutParamLength, len(params["CONFIG"]))
 	}
 	if len(rec.MaskedParameterNames) != 1 || rec.MaskedParameterNames[0] != "TOKEN" {
 		t.Fatalf("want masked parameter names [TOKEN], got %v", rec.MaskedParameterNames)

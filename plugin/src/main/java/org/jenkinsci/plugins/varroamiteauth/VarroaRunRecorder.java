@@ -125,7 +125,20 @@ public final class VarroaRunRecorder {
     private static final int MAX_CHANGES = 200;
     private static final int MAX_PARAMETERS = 200;
     private static final int MAX_PARAM_NAME = 256;
-    private static final int MAX_PARAM_VALUE = 512;
+    /**
+     * The length of a cut parameter value, in UTF-16 code units. The record
+     * store reads a stored value of exactly this length as a cut one
+     * ({@code CutParamLength} in {@code internal/recordstore}), and refuses
+     * to start a build from it. The two constants must stay equal.
+     */
+    static final int CUT_PARAM_LENGTH = 512;
+    /**
+     * The UTF-8 bytes that the parameter values of one {@code STARTED} event
+     * can take before a value above {@link #CUT_PARAM_LENGTH} is cut. The
+     * record store keeps the values twice in one run row, and one list read
+     * loads up to 200 rows, so the bound stays small.
+     */
+    static final int MAX_PARAM_VALUE_BYTES = 32 * 1024;
     private static final int MAX_FIELD_512 = 512;
     private static final int MAX_LIBRARIES = 50;
     private static final int MAX_POD_TEMPLATES = 50;
@@ -1153,6 +1166,10 @@ public final class VarroaRunRecorder {
                 .restartStage(restartStageOf(run))
                 .grantedBuildNumber(action.getGrantedNumber());
         applyCommonMetadata(b, run, false);
+        // A new build can start from the recorded values, so this event
+        // carries a long value whole. The gateway reads the parameters of no
+        // other event, and those events keep the short values.
+        applyParameters(b, run, MAX_PARAM_VALUE_BYTES);
         b.changeRequest(resolveChangeRequest(run));
         return b;
     }
@@ -1338,6 +1355,15 @@ public final class VarroaRunRecorder {
         b.scmUrl(source.scmUrl);
         b.scmForge(source.scmForge);
 
+        applyParameters(b, run, 0);
+    }
+
+    /**
+     * Writes the run's parameters and the names of its sensitive ones. A
+     * sensitive value never leaves the plugin. {@code maxBytes} bounds the
+     * long values, see {@link #recordedValues}.
+     */
+    private static void applyParameters(BuildEvent.Builder b, Run<?, ?> run, int maxBytes) {
         ParametersAction params = run.getAction(ParametersAction.class);
         Map<String, String> values = new LinkedHashMap<>();
         List<String> masked = new ArrayList<>();
@@ -1348,12 +1374,45 @@ public final class VarroaRunRecorder {
                     masked.add(pv.getName());
                     values.put(name, "");
                 } else {
-                    values.put(name, truncate(stringValue(pv), MAX_PARAM_VALUE));
+                    values.put(name, stringValue(pv));
                 }
             }
         }
-        b.parameters(values);
+        b.parameters(recordedValues(values, maxBytes));
         b.maskedParameterNames(masked);
+    }
+
+    /**
+     * Answers the values one event carries, in the order of {@code values}.
+     * A value up to {@link #CUT_PARAM_LENGTH} always stays whole. A longer
+     * value stays whole while the UTF-8 bytes of all values fit in {@code
+     * maxBytes}, and is cut to that length when they do not. The earlier
+     * parameter wins.
+     */
+    static Map<String, String> recordedValues(Map<String, String> values, int maxBytes) {
+        Map<String, String> recorded = new LinkedHashMap<>();
+        int used = 0;
+        for (Map.Entry<String, String> e : values.entrySet()) {
+            String cut = truncate(e.getValue(), CUT_PARAM_LENGTH);
+            recorded.put(e.getKey(), cut);
+            used += utf8Length(cut);
+        }
+        for (Map.Entry<String, String> e : values.entrySet()) {
+            String cut = recorded.get(e.getKey());
+            if (e.getValue().length() == cut.length()) {
+                continue;
+            }
+            int extra = utf8Length(e.getValue()) - utf8Length(cut);
+            if (used + extra <= maxBytes) {
+                recorded.put(e.getKey(), e.getValue());
+                used += extra;
+            }
+        }
+        return recorded;
+    }
+
+    private static int utf8Length(String s) {
+        return s.getBytes(StandardCharsets.UTF_8).length;
     }
 
     private static String stringValue(ParameterValue pv) {

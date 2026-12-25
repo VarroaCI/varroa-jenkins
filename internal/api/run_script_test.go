@@ -261,6 +261,13 @@ func TestGetRunScript_EachRefusalNamesItsReason(t *testing.T) {
 			doc:    sandboxed, want: replayReasonMaskedParameter, wantKind: definitionKindScript,
 		},
 		{
+			name: "cut parameter",
+			mutate: func(r *recordstore.Run) {
+				r.Params = json.RawMessage(`{"CONFIG":"` + strings.Repeat("x", recordstore.CutParamLength) + `"}`)
+			},
+			doc: sandboxed, want: replayReasonCutParameter, wantKind: definitionKindScript,
+		},
+		{
 			name:   "no file list",
 			mutate: func(r *recordstore.Run) { r.Payload = json.RawMessage(`{"accepted_at":"2026-01-01T00:00:00Z"}`) },
 			doc:    sandboxed, want: replayReasonNoReplica, wantKind: definitionKindScript,
