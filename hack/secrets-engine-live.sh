@@ -3,7 +3,8 @@
 #
 # The engine is one pod in the namespace secrets-check. Its storage is in memory,
 # and its unlock key and root token stay in a memory volume of the pod. The script
-# never uses another engine, and it removes only the objects that it made.
+# never uses another engine, and it removes only the objects that it made. The forge of
+# the check is one more pod of this kind.
 #
 # Usage: VARROA_LIVE_CONTEXT=<context> hack/secrets-engine-live.sh <command>
 #
@@ -11,8 +12,12 @@
 #   trust                                    Gives the public keys of Varroa to the engine.
 #   put <path> <field>                       Stores one value from stdin. The secret then has only this field.
 #   role <name> <claim>=<value>... -- <path>...
-#                                            Lets the identities with these claims read these paths.
+#                                            Lets the identities with these claims read these paths. A claim
+#                                            with several values is there one time for each.
 #   cell                                     Makes a pool with one cell, and a Tenant with two jobs.
+#   forge [--secret]                         Makes a forge in one pod with one account and one repository, and
+#                                            the job that scans it. --secret also makes the Git Secret of the
+#                                            Tenant. A second forge --secret makes only that Secret again.
 #   hold | release                           Holds one change of the cell in manual mode, or lets it through.
 #   lock | unlock                            Seals or unseals the engine.
 #   audit                                    Prints the time, operation, path, and result of each request.
@@ -26,7 +31,7 @@
 #   VARROA_LIVE_CONTEXT   The only kubectl context that the script accepts. Required.
 #   VARROA_LIVE_RELEASE   Namespace of the Varroa release. Default: varroa-system.
 #   VARROA_LIVE_LIST      File with one line for each object of this run: the kind, the
-#                         namespace, the name, and the UID. It holds no value and no token.
+#                         namespace, the name, and the UID. The file holds no value and no token.
 #   VARROA_LIVE_PROFILE   JenkinsVersionProfile of the cell. Required for cell.
 #   VARROA_LIVE_JOBS      One input of a ComposedBundle, as JSON, that gives the content of
 #                         hack/live-jobs. Default: that directory in the public repository.
@@ -49,6 +54,17 @@ pool=secrets-check
 tenant=secrets-check
 # The first job of hack/live-jobs. Its name is also the control text of a search.
 control=varroa-live-control
+# The forge of this check is also a pod in the namespace of the engine. The script never
+# uses another forge. The names on it, and the id and the path of its token, follow.
+forge_pod=forge
+forge_url="http://$forge_pod.$ns.svc:3000"
+forge_image=code.forgejo.org/forgejo/forgejo:15.0.9-rootless
+forge_policy_name=secrets-check-forge
+forge_account=varroa-secrets-check
+forge_repo=pipeline
+forge_token="live-check"
+forge_id="live-forge"
+forge_path=kv/live/forge
 label_key=varroa.dev/live-check
 label_value=secrets-engine
 key_secret=varroa-identity-keys
@@ -97,7 +113,7 @@ create() {
   local made
   made="$(k create -f - -o json)"
   # shellcheck disable=SC2046
-  add_line $(jq -r '[.kind + (.apiVersion | split("/") | if length > 1 then "." + .[0] else "" end), .metadata.namespace // "-", .metadata.name, .metadata.uid] | join(" ")' <<<"$made")
+  add_line $(jq -r '[.kind + (.apiVersion | split("/") | if length > 1 then "." + .[0] else "" end), .metadata.namespace // "-", .metadata.name, .metadata.uid] | join(" ")' < <(printf %s "$made"))
 }
 
 # scope prints the namespace argument of kubectl for a line.
@@ -284,7 +300,7 @@ cmd_role() {
   shift
   while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
     [[ "$1" == ?*=?* ]] || die "\"$1\" is not <claim>=<value>"
-    claims="$(jq -c --arg c "${1%%=*}" --arg v "${1#*=}" '. + {($c): $v}' <<<"$claims")"
+    claims="$(jq -c --arg c "${1%%=*}" --arg v "${1#*=}" '.[$c] = (if has($c) then [.[$c]] + [$v] | flatten else $v end)' <<<"$claims")"
     shift
   done
   if [ "$#" -lt 2 ] || [ "$claims" = '{}' ]; then usage; fi
@@ -417,6 +433,8 @@ metadata:
 spec:
   displayName: Live check of the secrets engine
   namespaces: [$agents]
+  # The API refuses each write of a Tenant with no member and no subject. No person is in this group.
+  subjects: [{kind: Group, name: secrets-check-none}]
   pipelines:
     profile: $VARROA_LIVE_PROFILE
     cellPool: $pool
@@ -427,6 +445,197 @@ spec:
 YAML
   wait_for 1200 "the cell is not ready" cell_not_ready || die "look at the Tenant and the cell. down removes them."
   say "the cell $release/$(own_cell) has the Tenant $tenant with the jobs of hack/live-jobs"
+}
+
+# --- the forge ----------------------------------------------------------------
+
+# in_forge runs a shell script in the pod of the forge, as in_pod does for the engine.
+in_forge() { k exec -i --namespace="$ns" "$forge_pod" -- sh -c "$1"; }
+
+# forge_call <path> sends the JSON on stdin with POST. The credential is a file in the
+# memory volume of the pod, so no process has it as an argument.
+forge_call() {
+  in_forge "curl -q -sS --fail --max-time 60 -K /run/check/curl -H 'Content-Type: application/json' \
+    --data-binary @- -o /dev/null 'http://127.0.0.1:3000/api/v1$1'" || die "the forge refuses POST $1"
+}
+
+# forge_file <path> adds the file on stdin to the repository.
+forge_file() {
+  jq -Rs --arg p "$1" '{branch: "main", message: ("Add " + $p), content: @base64}' |
+    forge_call "/repos/$forge_account/$forge_repo/contents/$1"
+}
+
+# forge_policy lets the pod of the cell reach the forge. The rules of the cell name no
+# port of a forge in the cluster. Kubernetes adds the rules of all policies of a pod. A
+# pod with no policy for its egress reaches the forge already, and this policy would
+# then close each other way, so the function makes none.
+forge_policy() {
+  local app policies
+  app="$(k get pod "$(own_pod)" --namespace="$release" -o json | jq -er .metadata.labels.app)"
+  policies="$(k get networkpolicies --namespace="$release" -o json)"
+  if ! jq -e --arg a "$app" 'any(.items[].spec; (.policyTypes // [] | index("Egress")) and
+      (.podSelector == {} or .podSelector == {matchLabels: {app: $a}}))' <<<"$policies" >/dev/null; then
+    say "no policy limits the egress of the cell"
+    return
+  fi
+  create <<YAML
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: $forge_policy_name
+  namespace: $release
+  labels: {$label_key: $label_value}
+spec:
+  podSelector: {matchLabels: {app: $app}}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: $ns}}
+          podSelector: {matchLabels: {app: $forge_pod}}
+      ports: [{protocol: TCP, port: 3000}]
+YAML
+}
+
+# forge_secret makes the Git Secret of the Tenant with the token on stdin.
+forge_secret() {
+  local token
+  token="$(cat)"
+  [ -n "$token" ] || die "the engine has no token at $forge_path. Run down first."
+  printf %s "$token" | jq -Rs --arg n "$forge_id" --arg s "$agents" --arg u "$forge_account" --arg k "$label_key" --arg v "$label_value" '{
+    apiVersion: "v1", kind: "Secret", metadata: {name: $n, namespace: $s,
+      labels: {"varroa.dev/tenant-credential": "true", ($k): $v},
+      annotations: {"varroa.dev/credential-id": $n, "varroa.dev/credential-kind": "usernamePassword"}},
+    stringData: {username: $u, password: .}}' | create
+  say "the Secret $agents/$forge_id has the token"
+}
+
+cmd_forge() {
+  local secret="" clone patch
+  if [ "${1:-}" = --secret ]; then secret=1; shift; fi
+  [ "$#" -eq 0 ] || usage
+  [ -n "$(listed_uid ComposedBundle.varroa.dev "$agents" secrets-check)" ] || die "the list has no cell. Run cell first."
+  if [ -n "$(listed_uid Pod "$ns" "$forge_pod")" ]; then
+    [ -n "$secret" ] || die "the list already has a forge. Run down first."
+    in_pod "set -e; $login bao kv get -field=password '$forge_path'" </dev/null | forge_secret
+    return
+  fi
+
+  create <<YAML
+apiVersion: v1
+kind: Service
+metadata:
+  name: $forge_pod
+  namespace: $ns
+  labels: {$label_key: $label_value}
+spec:
+  selector: {app: $forge_pod}
+  ports: [{name: http, port: 3000, targetPort: 3000}]
+YAML
+  create <<YAML
+apiVersion: v1
+kind: Pod
+metadata:
+  name: $forge_pod
+  namespace: $ns
+  labels: {app: $forge_pod, $label_key: $label_value}
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: forge
+      image: $forge_image
+      env:
+        - {name: ROOT_URL, value: "$forge_url/"}
+        - {name: INSTALL_LOCK, value: "true"}
+        - {name: DISABLE_REGISTRATION, value: "true"}
+        - {name: REQUIRE_SIGNIN_VIEW, value: "true"}
+        - {name: DISABLE_SSH, value: "true"}
+      ports: [{containerPort: 3000}]
+      readinessProbe:
+        httpGet: {path: /api/healthz, port: 3000}
+        periodSeconds: 2
+      resources:
+        requests: {cpu: 50m, memory: 256Mi}
+        limits: {memory: 768Mi}
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: [ALL]}
+      volumeMounts:
+        - {name: state, mountPath: /var/lib/gitea}
+        - {name: temp, mountPath: /tmp}
+        - {name: check, mountPath: /run/check}
+  volumes:
+    - name: state
+      emptyDir: {medium: Memory, sizeLimit: 256Mi}
+    - name: temp
+      emptyDir: {medium: Memory, sizeLimit: 64Mi}
+    - name: check
+      emptyDir: {medium: Memory, sizeLimit: 1Mi}
+YAML
+  k wait --namespace="$ns" --for=condition=Ready --timeout=300s "pod/$forge_pod" >&2
+  forge_policy
+
+  # The forge has no administrator. The token live-setup makes the repository, and it
+  # never leaves the memory volume of the pod. The command line of the forge refuses an
+  # account that exists.
+  in_forge "set -e; umask 077
+    new_token() { forgejo admin user generate-access-token --username '$forge_account' --token-name \"\$1\" --scopes \"\$2\" --raw; }
+    forgejo admin user create --username '$forge_account' --email '$forge_account@example.invalid' \
+      --random-password --must-change-password=false >/dev/null
+    setup=\$(new_token live-setup write:user,write:repository)
+    printf 'header = \"Authorization: token %s\"\n' \"\$setup\" >/run/check/curl
+    new_token '$forge_token' write:repository >/run/check/token" </dev/null
+  jq -n --arg n "$forge_repo" '{name: $n, private: true, auto_init: true, default_branch: "main"}' | forge_call /user/repos
+
+  clone="$forge_url/$forge_account/$forge_repo.git"
+  forge_file vars/liveLibrary.groovy <<'GROOVY'
+def call() {
+  echo 'the library of the live check'
+}
+GROOVY
+  # The Jenkinsfile names the credential in the four ways of a present pipeline.
+  forge_file Jenkinsfile <<GROOVY
+library identifier: 'live@main', retriever: modernSCM(
+  [\$class: 'GitSCMSource', remote: '$clone', credentialsId: '$forge_id'])
+
+pipeline {
+  agent { label 'secrets-check-default' }
+  options { skipDefaultCheckout() }
+  parameters { booleanParam(name: 'WAIT', defaultValue: false) }
+  stages {
+    stage('read') {
+      steps {
+        liveLibrary()
+        checkout scm
+        withCredentials([usernamePassword(credentialsId: '$forge_id', usernameVariable: 'LIVE_USER', passwordVariable: 'LIVE_TOKEN')]) {
+          sh 'test -n "\$LIVE_TOKEN"'
+          script {
+            if (params.WAIT) { input 'Continue the live check' }
+          }
+          echo "the value is \${env.LIVE_TOKEN}"
+        }
+      }
+    }
+  }
+}
+GROOVY
+  in_forge 'cat /run/check/token' </dev/null | cmd_put "$forge_path" password
+  if [ -n "$secret" ]; then in_forge 'cat /run/check/token' </dev/null | forge_secret; fi
+
+  # The bundle is an object of this run. Its second input has the job that scans the repository.
+  patch="$(k get composedbundles.varroa.dev secrets-check --namespace="$agents" -o json | jq -ce --arg r "$clone" '.spec.inputs[0] as $jobs |
+    select($jobs | [paths] | index([["gitSource", "path"]]) or index([["ociSource", "path"]])) |
+    {spec: {inputs: [$jobs, ($jobs | (.gitSource, .ociSource | select(.).path) |= sub("live-jobs$"; "live-forge"))],
+      variables: {live_forge_remote: $r}}}')" || die "the bundle secrets-check has no input with a path"
+  k patch composedbundles.varroa.dev secrets-check --namespace="$agents" --type=merge -p "$patch" >&2
+  say "the forge $forge_url has the private repository $forge_account/$forge_repo, and $forge_path has its token"
 }
 
 # not_held and not_released print the state of the cell that the check waits for.
@@ -823,7 +1032,7 @@ row_operator() {
 # leftovers prints each object of a check that remains.
 leftovers() {
   local kind
-  k get namespaces,pods,services --all-namespaces -l "$label_key=$label_value" -o json |
+  k get namespaces,pods,services,networkpolicies --all-namespaces -l "$label_key=$label_value" -o json |
     jq -r '.items[] | "\(.kind) \(.metadata.namespace // "-")/\(.metadata.name) remains"'
   for kind in cellpools.varroa.dev tenants.varroa.dev controllers.varroa.dev; do
     if has_kind "$kind"; then
@@ -860,7 +1069,7 @@ cmd_proof() {
 
 command="${1:-}"
 case "$command" in
-  up | trust | put | role | cell | hold | release | search | header | lock | unlock | audit | down | proof) ;;
+  up | trust | put | role | cell | forge | hold | release | search | header | lock | unlock | audit | down | proof) ;;
   *) usage ;;
 esac
 shift

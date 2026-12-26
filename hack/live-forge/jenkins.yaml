@@ -1,0 +1,3 @@
+# A bundle needs one file of this kind. A tenant uses only its items.
+jenkins:
+  systemMessage: Live check of the secrets engine

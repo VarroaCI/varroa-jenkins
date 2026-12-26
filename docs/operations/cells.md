@@ -217,6 +217,8 @@ Expect `"status":"True","reason":"TenantPlaced"`.
   pod has no `known_hosts` file. To pin host keys, set
   `security.gitHostKeyVerificationConfiguration.sshHostKeyVerificationStrategy` in the cell's own
   bundle.
+- **Declared credentials.** A tenant can [declare an id](../config/pipeline-secrets.md#declare-a-credential)
+  that Jenkins reads from the secrets engine. Varroa then skips the `Secret` with the same id.
 - **Folder libraries.** A tenant folder can load shared libraries. See [Tenant shared libraries](tenant-libraries.md).
 
 ## Isolation controls

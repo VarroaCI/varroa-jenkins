@@ -47,6 +47,7 @@ import jenkins.model.Jenkins;
 import jenkins.model.ParameterizedJobMixIn;
 import jenkins.model.lazy.LazyBuildMixIn;
 
+import org.jenkinsci.plugins.varroamiteauth.secrets.SecretsDeclarations;
 import org.jenkinsci.plugins.workflow.cps.replay.ReplayAction;
 import org.jenkinsci.plugins.workflow.flow.FlowExecution;
 import org.jenkinsci.plugins.workflow.flow.FlowExecutionList;
@@ -65,9 +66,9 @@ import org.springframework.security.core.GrantedAuthority;
 
 /**
  * Protected {@link RootAction} at {@code /varroa-run}. It serves the mite's local calls
- * on ten routes: {@code trigger}, {@code cancel}, {@code adopt-node}, {@code load-build},
+ * on eleven routes: {@code trigger}, {@code cancel}, {@code adopt-node}, {@code load-build},
  * {@code proceed-input}, {@code abort-input}, {@code replay}, {@code scan}, {@code restart},
- * and {@code reload-item}. The run-trigger-endpoint specification lists the same routes.
+ * {@code reload-item}, and {@code refresh-secrets}. The run-trigger-endpoint specification lists the same routes.
  *
  * <p>Requires the authority {@code ROLE:varroa:system-mite}, the same check {@link
  * ActivityEndpoint} performs. Only the mite calls these routes, over the Jenkins
@@ -116,6 +117,9 @@ import org.springframework.security.core.GrantedAuthority;
  *
  * <p>{@code POST /varroa-run/reload-item} reloads one job from its configuration file on
  * disk, so Jenkins adopts the state the mite wrote there.
+ *
+ * <p>{@code POST /varroa-run/refresh-secrets} gets the list of the declared credentials from
+ * the mite again.
  */
 @Extension
 public class VarroaRunTriggerAction implements RootAction {
@@ -1583,6 +1587,45 @@ public class VarroaRunTriggerAction implements RootAction {
             rsp.getWriter().write(answer.toString());
         } catch (IOException | RuntimeException e) {
             LOGGER.log(Level.WARNING, "VarroaRunTriggerAction.doReloadItem caught exception", e);
+            try {
+                PlainTextRefusal.refuse(rsp, 500, "Internal server error");
+            } catch (IOException ignored) {
+                // Best-effort error response.
+            }
+        }
+    }
+
+    /**
+     * Gets the list of the declared credentials from the mite again. The mite
+     * calls this route when the declarations change, and before it applies
+     * items.
+     *
+     * <p>Answers {@code 405} for a method other than {@code POST}, {@code 403}
+     * without the mite authority, {@code 503} when the mite gives no list, and
+     * {@code 200} with {@code {"refreshed": true}} when the list is in use.
+     */
+    @WebMethod(name = "refresh-secrets")
+    public void doRefreshSecrets(StaplerRequest2 req, StaplerResponse2 rsp) {
+        try {
+            if (!"POST".equalsIgnoreCase(req.getMethod())) {
+                PlainTextRefusal.refuse(rsp, 405, "Method Not Allowed: only POST is served");
+                return;
+            }
+            if (!isMitePrincipal()) {
+                PlainTextRefusal.refuse(rsp, 403, "Forbidden: requires ROLE:varroa:system-mite authority");
+                return;
+            }
+            if (!SecretsDeclarations.get().refresh()) {
+                PlainTextRefusal.refuse(rsp, 503, "Service Unavailable: the mite gives no list of the declarations");
+                return;
+            }
+            JSONObject answer = new JSONObject();
+            answer.put("refreshed", true);
+            rsp.setStatus(200);
+            rsp.setContentType("application/json");
+            rsp.getWriter().write(answer.toString());
+        } catch (IOException | RuntimeException e) {
+            LOGGER.log(Level.WARNING, "VarroaRunTriggerAction.doRefreshSecrets caught exception", e);
             try {
                 PlainTextRefusal.refuse(rsp, 500, "Internal server error");
             } catch (IOException ignored) {

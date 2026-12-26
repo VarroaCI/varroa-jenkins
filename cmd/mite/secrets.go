@@ -396,6 +396,7 @@ func (a *Agent) handleSecretsDeclarations(w http.ResponseWriter, r *http.Request
 	if !a.startSecretsRoute(w, r, http.MethodGet) {
 		return
 	}
+	a.noteDeclarationsAsk()
 	state := a.currentSecrets()
 	switch state.mode {
 	case secretsOff:

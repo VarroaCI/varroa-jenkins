@@ -45,7 +45,7 @@ func secretTextEntries(id string) []items.FolderCredentialEntry {
 
 func TestCheckFolderLibraryCredentials_ProjectedIDPasses(t *testing.T) {
 	m := libraryFolderManifest(nil, gitLibraryFor("gitlab-lib"))
-	if err := checkFolderLibraryCredentials(m, userPassEntries("gitlab-lib")); err != nil {
+	if err := checkFolderLibraryCredentials(m, userPassEntries("gitlab-lib"), nil); err != nil {
 		t.Fatalf("expected a projected credential to pass, got %v", err)
 	}
 }
@@ -55,7 +55,7 @@ func TestCheckFolderLibraryCredentials_AncestorFolderCredentialPasses(t *testing
 		FolderCredentials: userPassEntries("gitlab-lib"),
 	}}}
 	m := libraryFolderManifest(tenantProps, gitLibraryFor("gitlab-lib"))
-	if err := checkFolderLibraryCredentials(m, nil); err != nil {
+	if err := checkFolderLibraryCredentials(m, nil, nil); err != nil {
 		t.Fatalf("expected an ancestor folder credential to pass, got %v", err)
 	}
 }
@@ -74,7 +74,7 @@ func TestCheckFolderLibraryCredentials_SiblingFolderCredentialFails(t *testing.T
 			}}},
 		},
 	}}}
-	err := checkFolderLibraryCredentials(sibling, nil)
+	err := checkFolderLibraryCredentials(sibling, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "gitlab-lib") {
 		t.Fatalf("expected a refusal naming the credential, got %v", err)
 	}
@@ -82,7 +82,7 @@ func TestCheckFolderLibraryCredentials_SiblingFolderCredentialFails(t *testing.T
 
 func TestCheckFolderLibraryCredentials_UnknownIDFails(t *testing.T) {
 	m := libraryFolderManifest(nil, gitLibraryFor("missing-cred"))
-	err := checkFolderLibraryCredentials(m, nil)
+	err := checkFolderLibraryCredentials(m, nil, nil)
 	if err == nil {
 		t.Fatal("expected a refusal for an unknown credential")
 	}
@@ -95,7 +95,7 @@ func TestCheckFolderLibraryCredentials_UnknownIDFails(t *testing.T) {
 
 func TestCheckFolderLibraryCredentials_SecretTextKindFails(t *testing.T) {
 	m := libraryFolderManifest(nil, gitLibraryFor("gitlab-lib"))
-	err := checkFolderLibraryCredentials(m, secretTextEntries("gitlab-lib"))
+	err := checkFolderLibraryCredentials(m, secretTextEntries("gitlab-lib"), nil)
 	if err == nil || !strings.Contains(err.Error(), "is kind secretText") {
 		t.Fatalf("expected a kind refusal, got %v", err)
 	}
@@ -112,7 +112,7 @@ func TestCheckFolderLibraryCredentials_GitHubRejectsSSHKey(t *testing.T) {
 		}},
 	}
 	m := libraryFolderManifest(nil, lib)
-	err := checkFolderLibraryCredentials(m, sshEntries)
+	err := checkFolderLibraryCredentials(m, sshEntries, nil)
 	if err == nil || !strings.Contains(err.Error(), "this source needs usernamePassword") {
 		t.Fatalf("expected a GitHub kind refusal, got %v", err)
 	}
@@ -128,11 +128,11 @@ func TestCheckFolderLibraryCredentials_LegacyUserRemoteConfigChecked(t *testing.
 		}}}},
 	}
 	m := libraryFolderManifest(nil, lib)
-	err := checkFolderLibraryCredentials(m, nil)
+	err := checkFolderLibraryCredentials(m, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "legacy-cred") {
 		t.Fatalf("expected the legacy remote credential to be checked, got %v", err)
 	}
-	if err := checkFolderLibraryCredentials(m, userPassEntries("legacy-cred")); err != nil {
+	if err := checkFolderLibraryCredentials(m, userPassEntries("legacy-cred"), nil); err != nil {
 		t.Fatalf("expected a usernamePassword legacy credential to pass, got %v", err)
 	}
 }
@@ -155,14 +155,14 @@ func TestCheckFolderLibraryCredentials_GitHubAppTenantCredentialPasses(t *testin
 		}},
 	}
 	m := libraryFolderManifest(nil, lib)
-	if err := checkFolderLibraryCredentials(m, projected); err != nil {
+	if err := checkFolderLibraryCredentials(m, projected, nil); err != nil {
 		t.Fatalf("githubApp tenant credential on a github source: %v", err)
 	}
 }
 
 func TestCheckFolderLibraryCredentials_MessageUnchanged(t *testing.T) {
 	m := libraryFolderManifest(nil, gitLibraryFor("missing-cred"))
-	err := checkFolderLibraryCredentials(m, nil)
+	err := checkFolderLibraryCredentials(m, nil, nil)
 	want := `folder library "platform-lib" at "payments/apps" names credential "missing-cred", which no tenant credential Secret or folder credential provides`
 	if err == nil || err.Error() != want {
 		t.Fatalf("error = %v, want %q", err, want)

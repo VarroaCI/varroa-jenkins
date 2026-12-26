@@ -266,7 +266,7 @@ connections:
   - component: mite
     destination: Secrets engine (OpenBao or HashiCorp Vault)
     hosts: []
-    purpose: Read the declared secrets of a build. This version makes no such call yet.
+    purpose: Read the declared secrets of a build.
     protocol: "HTTPS 443, or the port in the address"
     control: secretsEngine.openbao.address
     disable: "Yes. Keep secretsEngine.enabled false. The default is false."

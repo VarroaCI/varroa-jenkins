@@ -1106,6 +1106,20 @@ func (c *Client) ReloadItem(ctx context.Context, itemPath string) error {
 	return nil
 }
 
+// RefreshSecrets makes the plugin read the list of the declared credentials from
+// the mite again. The route answers when the list is in use.
+func (c *Client) RefreshSecrets(ctx context.Context) error {
+	resp, err := c.do(ctx, http.MethodPost, "/varroa-run/refresh-secrets", nil, "")
+	if err != nil {
+		return fmt.Errorf("refresh the declared credentials: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("refresh the declared credentials: HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
 // DeleteItem deletes a Jenkins item at the given path.
 func (c *Client) DeleteItem(ctx context.Context, itemPath string) error {
 	resp, err := c.do(ctx, http.MethodPost, "/"+jobPath(itemPath)+"/doDelete", nil, "")

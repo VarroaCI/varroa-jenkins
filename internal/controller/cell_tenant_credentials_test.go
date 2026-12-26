@@ -49,7 +49,7 @@ func seedTenantCredentialSecretIn(t *testing.T, client *testClient, namespace, n
 // the operator can read.
 func mustProjectCredentials(t *testing.T, rec *Reconciler, folder *items.Item) []v1alpha1.TenantWarning {
 	t.Helper()
-	warnings, err := rec.projectTenantCredentials(context.Background(), "payments", tenantCredentialTestNamespace, folder)
+	warnings, _, err := rec.projectTenantCredentials(context.Background(), "payments", tenantCredentialTestNamespace, folder, nil, declarationReader{})
 	if err != nil {
 		t.Fatalf("projectTenantCredentials: %v", err)
 	}

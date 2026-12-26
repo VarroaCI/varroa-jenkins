@@ -31,16 +31,19 @@ public final class BuildFacts {
     final String fork;
     final String repository;
     final String script;
+    /** The run ended before the read. Such a read is a read of its job. */
+    final boolean finished;
     /** False for a run whose source at its start is not known. Such a run gets no secret. */
     final boolean sourceKnown;
 
     private BuildFacts(Item item, BuildSource source, String lookup, String runId, long buildNumber,
-            boolean resumed) {
+            boolean resumed, boolean finished) {
         this.itemPath = item.getFullName();
         this.lookup = lookup;
         this.runId = runId;
         this.buildNumber = buildNumber;
         this.resumed = resumed;
+        this.finished = finished;
         // A branch item is not a part of the job name: the ref names the branch.
         boolean branch = item.getParent() instanceof MultiBranchProject;
         String jobPath = branch ? ((MultiBranchProject<?, ?>) item.getParent()).getFullName() : itemPath;
@@ -63,12 +66,18 @@ public final class BuildFacts {
      */
     public static BuildFacts of(Run<?, ?> run, boolean resumed) {
         return new BuildFacts(run.getParent(), BuildSource.ofStart(run), LOOKUP_RUN,
-                VarroaRunRecorder.runIdOf(run), run.getNumber(), resumed);
+                VarroaRunRecorder.runIdOf(run), run.getNumber(), resumed, false);
     }
 
     /** The facts of a job, or of a project that holds jobs, when no run is known. */
     public static BuildFacts of(Item item) {
         return new BuildFacts(item, BuildSource.present(item),
-                item instanceof Job ? LOOKUP_ITEM : LOOKUP_PROJECT, "", 0, false);
+                item instanceof Job ? LOOKUP_ITEM : LOOKUP_PROJECT, "", 0, false, false);
+    }
+
+    /** The facts of the job of a run that ended, for example of the last run that a poll names. */
+    static BuildFacts ofFinished(Run<?, ?> run) {
+        return new BuildFacts(run.getParent(), BuildSource.present(run.getParent()), LOOKUP_ITEM,
+                VarroaRunRecorder.runIdOf(run), run.getNumber(), false, !VarroaRunRecorder.runIdOf(run).isEmpty());
     }
 }

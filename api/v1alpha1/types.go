@@ -1214,6 +1214,10 @@ const (
 	// ReasonReconcileBlockedPluginConflict is set when a plugin lock version conflict
 	// is detected against the resolved profile core set during provisioning.
 	ReasonReconcileBlockedPluginConflict = "PluginConflict"
+	// ReasonReconcileBlockedCellPluginUnknown is set when a cell has a tenant
+	// credential Secret with the id of a declaration, and its plugin did not ask the
+	// mite for two minutes. It belongs to no error, and the pass goes on.
+	ReasonReconcileBlockedCellPluginUnknown = "CellPluginUnknown"
 	// ReasonItemsRefused is set on BundleResolved (Provisioning) and BundleFailed
 	// (Connected) when the operator refuses the resolved bundle's items content.
 	ReasonItemsRefused = "ItemsRefused"

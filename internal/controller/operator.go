@@ -374,6 +374,9 @@ func (r *Reconciler) nextRequeueDuration(cr *v1alpha1.Controller) time.Duration 
 	case v1alpha1.ControllerPhaseConnected:
 		if cr.Status.FirstConnectedAt != nil {
 			base = r.effectiveInterval(cr)
+			if r.pluginWaits(cr, r.pluginNow()) {
+				base = min(base, pluginWaitInterval)
+			}
 		} else {
 			base = minBackoff
 		}

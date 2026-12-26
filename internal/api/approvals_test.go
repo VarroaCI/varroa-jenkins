@@ -108,6 +108,7 @@ func TestPluginRollWait(t *testing.T) {
 
 		{"block before the roll", []crOption{phase(provisioning), pendingRoll, blocked("CellSecretsFailed")}, PluginRollWaitBlocked},
 		{"block after the roll check", []crOption{pendingRoll, blocked(v1alpha1.ReasonReconcileBlockedDesiredStatePushFailed)}, PluginRollWaitApproval},
+		{"unknown plugin of a cell", []crOption{pendingRoll, blocked(v1alpha1.ReasonReconcileBlockedCellPluginUnknown)}, PluginRollWaitApproval},
 		{"lost mite", []crOption{phase(running), pendingRoll}, PluginRollWaitConnect},
 
 		{"runs with its pending roll", []crOption{phase(provisioning), pendingRoll, required(""), rolling}, PluginRollWaitNone},

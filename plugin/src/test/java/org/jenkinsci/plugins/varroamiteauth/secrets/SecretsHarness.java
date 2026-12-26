@@ -10,6 +10,8 @@ import java.util.List;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
+import net.sf.json.JSONObject;
+
 import org.jenkinsci.plugins.varroamiteauth.StubLoopback;
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
@@ -18,6 +20,7 @@ import org.jenkinsci.plugins.workflow.support.steps.input.InputAction;
 import org.junit.rules.ExternalResource;
 import org.jvnet.hudson.test.JenkinsRule;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 /** A stub mite with a secrets engine, and the build that the tests of this package run. */
@@ -54,7 +57,26 @@ final class SecretsHarness extends ExternalResource {
         stub.release();
         stub.stop();
         SecretsReader.setClientForTesting(null);
-        EngineValues.resetForTesting();
+        EngineKinds.setActiveForTesting(null);
+        newProcess();
+    }
+
+    /** Gives the plugin the present declarations of the stub. */
+    void refresh() {
+        assertTrue(SecretsDeclarations.get().refresh());
+    }
+
+    /** Each read of a declared id, oldest first. */
+    List<JSONObject> declaredReads() {
+        return stub.bodiesFor(StubLoopback.SECRETS_READ_PATH).stream().map(JSONObject::fromObject)
+                .filter(body -> body.has("credential")).toList();
+    }
+
+    /** Checks who asked in the newest read. */
+    void assertLastRead(String lookup, String runId, String host, boolean namesRun) {
+        JSONObject read = declaredReads().get(declaredReads().size() - 1);
+        assertEquals(read.toString(), lookup + "|" + runId + "|" + host + "|" + namesRun, read.getString("lookup") + "|"
+                + read.getString("run_id") + "|" + read.getString("host") + "|" + read.getBoolean("names_run"));
     }
 
     Path tokenFile() {
@@ -64,12 +86,15 @@ final class SecretsHarness extends ExternalResource {
     /** Ends what this process holds, because both sessions of a restart test run in one process. */
     static void newProcess() {
         EngineValues.resetForTesting();
+        SecretsDeclarations.get().resetForTesting();
         StubLoopback.forgetProcess();
     }
 
     /** Makes a job of a hosted tenant. Its builds run as the service identity of the tenant, as on a cell. */
     static WorkflowJob job(JenkinsRule j, String script) throws Exception {
         StubLoopback.hostTenants(j, "alpha");
+        // The guard of the cell lets a build of a tenant use only a node with its label.
+        j.jenkins.setLabelString("varroa-tenant-alpha");
         Folder tenant = j.jenkins.createProject(Folder.class, "alpha");
         WorkflowJob job = tenant.createProject(WorkflowJob.class, "deploy");
         job.setDefinition(new CpsFlowDefinition(script, true));
@@ -92,7 +117,7 @@ final class SecretsHarness extends ExternalResource {
     }
 
     static void awaitInput(WorkflowRun run) throws Exception {
-        await("the build waits at input", () -> {
+        BooleanSupplier waits = () -> {
             assertTrue("the build ended: " + logOf(run), run.isBuilding());
             InputAction action = run.getAction(InputAction.class);
             try {
@@ -100,7 +125,12 @@ final class SecretsHarness extends ExternalResource {
             } catch (Exception e) {
                 return false;
             }
-        });
+        };
+        try {
+            await("the build waits at input", waits);
+        } catch (AssertionError e) {
+            throw new AssertionError(e.getMessage() + ": " + logOf(run), e);
+        }
     }
 
     private static String logOf(WorkflowRun run) {

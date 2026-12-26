@@ -111,7 +111,7 @@ Stop when one step explains the symptom. Do not guess past the evidence.
 | Run shows `Not started` | `get_run`, `list_activity` | A `TRIGGER_FAILED` run names `triggerError`. If not, a restart lost the trigger. |
 | Job page shows no definition | `get_composed_bundle` | The BFF cannot read the bundle content. Ask the person to check the content read grant. |
 | Tenant agent pod logs `Failed to connect` | `get_tenant_cell`, `get_cell_usage` | The cell instance is gone. The operator deletes stale pods. |
-| `varroaArtifact: NOT_FOUND` | `get_run` | The path was not recorded. Compare it with the recorded paths. |
+| A credential "got no secret" | `list_activity` | Read `secret.refused` and its reason. Name the claim. |
 
 ## Writes
 

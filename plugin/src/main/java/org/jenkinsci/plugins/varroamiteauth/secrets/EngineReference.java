@@ -18,20 +18,47 @@ public final class EngineReference implements Serializable {
 
     private static final long serialVersionUID = 1L;
 
-    /** One read of one block. Two blocks with equal references have two reads. */
+    /** The plugin does not know the path of a declaration. */
+    static final String NO_PATH = "";
+
+    /** One read of one block, or of one declared credential. Two blocks with equal references have two reads. */
     static final class Read implements Serializable {
 
         private static final long serialVersionUID = 1L;
 
         final String id;
+        /** Null for the read of a declaration. */
         final String engine;
         final String role;
+        /** The id of a declaration, or null for a read that names a role. */
+        final String credential;
+        /** The literal user name of the declaration, or empty. */
+        final String username;
+        final String host;
+        final boolean namesRun;
         private final LinkedHashMap<String, ArrayList<String>> fieldsByPath;
 
         Read(String engine, String role, Map<String, List<String>> fieldsByPath) {
+            this(engine, role, null, "", "", false, fieldsByPath);
+        }
+
+        /**
+         * The read of a declaration, for the host of its lookup. {@code namesRun} is the mark of the
+         * first read, so a read after a restart gets the same host rule.
+         */
+        Read(String credential, String username, String host, boolean namesRun, List<String> fields) {
+            this(null, null, credential, username, host, namesRun, Map.of(NO_PATH, fields));
+        }
+
+        private Read(String engine, String role, String credential, String username, String host,
+                boolean namesRun, Map<String, List<String>> fieldsByPath) {
             this.id = UUID.randomUUID().toString();
             this.engine = engine;
             this.role = role;
+            this.credential = credential;
+            this.username = username;
+            this.host = host;
+            this.namesRun = namesRun;
             this.fieldsByPath = new LinkedHashMap<>();
             fieldsByPath.forEach((path, fields) -> this.fieldsByPath.put(path, new ArrayList<>(fields)));
         }
@@ -42,6 +69,16 @@ public final class EngineReference implements Serializable {
 
         EngineReference reference(String path, String field) {
             return new EngineReference(this, path, field);
+        }
+
+        /** The reference of a field of a declaration. */
+        EngineReference reference(String field) {
+            return reference(NO_PATH, field);
+        }
+
+        /** Who asks, for the text of a refusal and of a wait. */
+        String reader() {
+            return credential == null ? SecretsReader.role(role) : SecretsReader.credential(credential);
         }
     }
 
@@ -58,6 +95,6 @@ public final class EngineReference implements Serializable {
     /** Names the read without its path, so a log line shows no path of the engine. */
     @Override
     public String toString() {
-        return "EngineReference[" + read.engine + "," + read.role + "]";
+        return "EngineReference[" + (read.credential == null ? read.engine + "," + read.role : read.credential) + "]";
     }
 }

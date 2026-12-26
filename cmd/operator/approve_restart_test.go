@@ -87,6 +87,20 @@ func TestHandleApproveRestart_NoPendingRestartRepliesConflict(t *testing.T) {
 	}
 }
 
+// TestHandleApproveRestart_UnknownPluginRepliesConflict pins the text for an
+// approval while the plugin of a cell is not known.
+func TestHandleApproveRestart_UnknownPluginRepliesConflict(t *testing.T) {
+	rec := &fakeApproveRestarter{err: controller.ErrCellPluginUnknown}
+	var resp bus.ApproveRestartResponse
+	req := mustJSON(t, bus.ApproveRestartRequest{Namespace: "payments", Name: "ctrl", Action: "approve"})
+	if err := json.Unmarshal(handleApproveRestart(context.Background(), slog.Default(), rec, "core", req), &resp); err != nil {
+		t.Fatalf("decode reply: %v", err)
+	}
+	if resp.Code != bus.CodeConflict || resp.Error != "The plugin of this cell is not known yet. Approve again in one minute." {
+		t.Fatalf("reply = %+v, want a conflict with the text", resp)
+	}
+}
+
 // TestHandleApproveRestart_PluginRollRefusalsReplyConflict pins that the two
 // plugin-roll refusals are conflicts that keep their message.
 func TestHandleApproveRestart_PluginRollRefusalsReplyConflict(t *testing.T) {

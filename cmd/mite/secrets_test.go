@@ -38,6 +38,8 @@ type falseGateway struct {
 
 	mu    sync.Mutex
 	asked []*mitev1.IdentityRequest
+	// sent holds each message of the mite.
+	sent []*mitev1.MiteMessage
 }
 
 func (g *falseGateway) requests() []*mitev1.IdentityRequest {
@@ -108,6 +110,9 @@ func newSecretsMite(t *testing.T, change func(*Agent)) *secretsMite {
 	g.answer = func(req *mitev1.IdentityRequest) *mitev1.IdentityReply { return signFor(m.engine, req) }
 	g.concurrentSendStream = &concurrentSendStream{
 		sendFn: func(msg *mitev1.MiteMessage) error {
+			g.mu.Lock()
+			g.sent = append(g.sent, msg)
+			g.mu.Unlock()
 			req := msg.GetIdentityRequest()
 			if req == nil {
 				return nil

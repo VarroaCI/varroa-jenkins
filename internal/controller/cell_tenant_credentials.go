@@ -157,17 +157,22 @@ func (b *cellCredentialBudget) refund(n int) {
 // a deterministic order. A namespace that the operator may not read gives one
 // such warning. A failed read wraps errCredentialRead, because a build cannot
 // find a credential that the desired state leaves out.
-func (r *Reconciler) projectTenantCredentials(ctx context.Context, tenant, agentNamespace string, folder *items.Item) ([]v1alpha1.TenantWarning, error) {
+//
+// declared holds the ids of the declarations of the tenant. A Secret with such an
+// id is skipped with a warning when the plugin reads declarations. It stays when
+// the plugin is older or not known. undecided is true for the second case.
+func (r *Reconciler) projectTenantCredentials(ctx context.Context, tenant, agentNamespace string, folder *items.Item,
+	declared map[string]string, plugin declarationReader) (_ []v1alpha1.TenantWarning, undecided bool, _ error) {
 	records, err := r.client.ListSecrets(ctx, agentNamespace, tenantCredentialLabelSelector)
 	if fault := credentialReadError(err); fault != nil {
-		return nil, fmt.Errorf("tenant %q: %w", tenant, fault)
+		return nil, false, fmt.Errorf("tenant %q: %w", tenant, fault)
 	}
 	if err != nil {
 		return []v1alpha1.TenantWarning{{
 			Tenant:  tenant,
 			Reason:  v1alpha1.TenantReasonCredentialSkipped,
 			Message: fmt.Sprintf("the operator cannot list the credential Secrets of namespace %q: %s", agentNamespace, secretread.Cause(err)),
-		}}, nil
+		}}, false, nil
 	}
 	names := make([]string, 0, len(records))
 	byName := make(map[string]map[string][]byte, len(records))
@@ -187,23 +192,43 @@ func (r *Reconciler) projectTenantCredentials(ctx context.Context, tenant, agent
 	for _, name := range names {
 		cred, warning, err := r.buildTenantCredential(ctx, tenant, agentNamespace, name, byName[name], seenIDs)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if warning != nil {
 			warnings = append(warnings, *warning)
 			continue
 		}
 		if cred != nil {
+			id, _ := folderCredentialIDKind(*cred)
+			if _, same := declared[id]; same {
+				if plugin.reads {
+					warnings = append(warnings, v1alpha1.TenantWarning{
+						Tenant:  tenant,
+						Reason:  v1alpha1.TenantReasonCredentialSkipped,
+						Message: fmt.Sprintf("secret %q: the declaration %q of the secrets engine has the same id, and the cell reads the declaration", name, id),
+					})
+					continue
+				}
+				undecided = undecided || !plugin.known
+			}
 			creds = append(creds, *cred)
 		}
 	}
 	if len(creds) == 0 {
-		return warnings, nil
+		return warnings, undecided, nil
 	}
 
 	prop := folderCredentialsPropertyOf(folder)
 	prop.FolderCredentials = append(prop.FolderCredentials, items.FolderCredentialEntry{Credentials: creds})
-	return warnings, nil
+	return warnings, undecided, nil
+}
+
+// declarationReader says what the operator knows about the plugin of a cell. The
+// zero value is a plugin that made no request yet.
+type declarationReader struct {
+	reads, known bool
+	// over says that the cell waited for the plugin to the limit.
+	over bool
 }
 
 // buildTenantCredential validates one labelled Secret and returns either the

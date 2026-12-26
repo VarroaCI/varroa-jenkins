@@ -102,6 +102,11 @@ type MaterializedBundle struct {
 	// ConfigMap write path does not read it.
 	CellDrainingTenants []string
 
+	// CellSameIDUndecided is true when a tenant Secret has the id of a declared
+	// credential and the plugin of the cell is not known yet. The content then
+	// holds the Secret, and only a sender of a desired state reads this field.
+	CellSameIDUndecided bool
+
 	// CellPoolLibraryCredentials holds the SYSTEM-scope git credentials of a
 	// cell's pool libraries, in the shape the Jenkins credentials domain
 	// expects. A value comes from a pool Secret. The caller that builds the

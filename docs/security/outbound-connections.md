@@ -73,7 +73,7 @@ A build check fails when a source adds a host that this page does not list.
 | Destination | Purpose | Protocol | Control | Can a deny-all cluster disable it? |
 | --- | --- | --- | --- | --- |
 | Gateway service inside the cluster | Send heartbeats and receive commands over gRPC with mTLS. | gRPC 9090, mTLS | Chart service name | Not applicable. The service runs inside the cluster. |
-| Secrets engine (OpenBao or HashiCorp Vault) | Read the declared secrets of a build. This version makes no such call yet. | HTTPS 443, or the port in the address | secretsEngine.openbao.address | Yes. Keep secretsEngine.enabled false. The default is false. |
+| Secrets engine (OpenBao or HashiCorp Vault) | Read the declared secrets of a build. | HTTPS 443, or the port in the address | secretsEngine.openbao.address | Yes. Keep secretsEngine.enabled false. The default is false. |
 
 ## Jenkins controller
 

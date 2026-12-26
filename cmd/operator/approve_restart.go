@@ -67,6 +67,8 @@ func approveRestartRefusal(err error) bus.ApproveRestartResponse {
 	switch {
 	case errors.As(err, &changed):
 		return bus.ApproveRestartResponse{Error: err.Error(), Code: bus.CodeConflict, Changes: changed.Changes}
+	case errors.Is(err, controller.ErrCellPluginUnknown):
+		return bus.ApproveRestartResponse{Error: controller.ErrCellPluginUnknown.Error(), Code: bus.CodeConflict}
 	case errors.Is(err, controller.ErrNoPendingRestart),
 		errors.Is(err, controller.ErrNoPendingPluginRoll),
 		errors.Is(err, controller.ErrPluginRollChanged):

@@ -41,6 +41,9 @@ public class MiteLoopbackClientTest {
 
     private HttpServer server;
     private final List<String> receivedBodies = new ArrayList<>();
+    /** The headers of the routes whose name says who asks: the path, the token, and the provider header. */
+    private final List<String> asks = java.util.Collections.synchronizedList(new ArrayList<>());
+    private volatile int status = 200;
 
     @Before
     public void startServer() throws Exception {
@@ -51,9 +54,10 @@ public class MiteLoopbackClientTest {
             synchronized (receivedBodies) {
                 receivedBodies.add(buf.toString(StandardCharsets.UTF_8));
             }
+            asks.add(exchange.getRequestURI() + " " + exchange.getRequestHeaders().getFirst("X-Varroa-Reads-Engine"));
             byte[] resp = "{\"ok\":true}".getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
-            exchange.sendResponseHeaders(200, resp.length);
+            exchange.sendResponseHeaders(status, resp.length);
             try (OutputStream os = exchange.getResponseBody()) {
                 os.write(resp);
             }
@@ -92,6 +96,18 @@ public class MiteLoopbackClientTest {
         } finally {
             Thread.interrupted();
         }
+    }
+
+    /** The mite learns from this header that the plugin reads declared credentials. */
+    @Test
+    public void homesNamesTheProvider() throws Exception {
+        MiteLoopbackClient c = client();
+        c.homes();
+        c.secretsDeclarations();
+        status = 401;
+        c.homes();
+        assertEquals("a second try after 401 has the header too", List.of("/v1/homes 1", "/v1/secrets/declarations null",
+                "/v1/homes 1", "/v1/homes 1"), asks);
     }
 
     // ---- 9.11: every one of the eight kinds carries caller_job_path ----

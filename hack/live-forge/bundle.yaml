@@ -1,0 +1,7 @@
+id: secrets-engine-live-forge
+version: "1"
+apiVersion: "2"
+jcasc:
+  - jenkins.yaml
+items:
+  - items.yaml

@@ -392,6 +392,10 @@ type Agent struct {
 	openEngine func(v1alpha1.SecretsEngineSpec) (secrets.Provider, error)
 	// secretsNow is the clock of the kept values. A test replaces it.
 	secretsNow func() time.Time
+	// plugin holds what the plugin of the pod told this process, and
+	// pluginWait is pluginRefreshWait. A test replaces the second.
+	plugin     pluginNote
+	pluginWait time.Duration
 	// readSlots divides the reads of the engine between the tenants.
 	readSlots *readSlots
 	slotNote  slotNote
@@ -484,6 +488,7 @@ func NewAgent(mp metric.MeterProvider, cfg Config) (*Agent, error) {
 		openEngine:             providers.Open,
 		secretsNow:             time.Now,
 		slotWait:               miteSlotWait,
+		pluginWait:             pluginRefreshWait,
 		loopbackWrite:          loopbackWriteTimeout,
 		readSlots:              newReadSlots(miteReadSlots, miteTenantReadSlots, miteResumeSlots, miteTenantResumeSlots),
 		identityWaiters:        newIdentityWaiterMap(),
@@ -1144,7 +1149,7 @@ func (a *Agent) sendLocked(msg *mitev1.MiteMessage) error {
 // to the Varroa server.
 func (a *Agent) sendStateSnapshot(ctx context.Context) {
 	jenkinsClient := a.getJenkinsClient()
-	snap := &mitev1.StateSnapshot{Status: "unknown"}
+	snap := &mitev1.StateSnapshot{Status: "unknown", EngineCredentials: a.engineCredentials()}
 
 	// Probe Jenkins health and version.
 	a.probeJenkinsHealth(ctx, jenkinsClient, snap)
@@ -1287,6 +1292,8 @@ func (a *Agent) currentSnapshot() *mitev1.StateSnapshot {
 		RbacHash:        rbacHash,
 		ItemsHash:       itemsHash,
 		ActualStateHash: computeStateHash(configHash, pluginsHash, rbacHash, itemsHash),
+
+		EngineCredentials: a.engineCredentials(),
 	}
 }
 
@@ -2909,6 +2916,8 @@ func (a *Agent) handleDesiredState(ctx context.Context, cmd *mitev1.DesiredState
 		if !itemsChanged {
 			result.ItemsSuccess = true
 		} else {
+			// A new job scans at once, so the plugin needs its declarations first.
+			a.refreshPluginSecrets(ctx, a.pluginWait)
 			a.Logger.Debug("applying items", "len", len(cmd.ItemsYaml))
 			itemsEngine := items.NewEngine(jenkinsClient, a.managedItemsPath())
 			a.managedItemsMu.Lock()

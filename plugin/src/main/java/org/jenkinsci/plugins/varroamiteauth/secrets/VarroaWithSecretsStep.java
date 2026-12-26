@@ -217,8 +217,7 @@ public class VarroaWithSecretsStep extends Step {
             note(run, byReference);
             byEnv.forEach((env, value) -> {
                 if (value.getPlainText().strip().length() < RunStateSearch.MIN_LENGTH && EngineValues.warnOnce(run, env)) {
-                    listener.getLogger().println(
-                            "The value of `" + env + "` is short. Varroa cannot protect it well.");
+                    listener.getLogger().println(shortValue(env));
                 }
             });
 
@@ -230,6 +229,11 @@ public class VarroaWithSecretsStep extends Step {
                     .withCallback(new End())
                     .start();
         }
+    }
+
+    /** The line of the build log for a value that is too short for the search. It never has the value. */
+    static String shortValue(String name) {
+        return "The value of `" + name + "` is short. Varroa cannot protect it well.";
     }
 
     /** Notes each value for the search and for the saved program, before anything uses it. */
