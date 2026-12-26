@@ -373,6 +373,31 @@ type ClassListState =
   | { cluster: string; status: "ready"; items: ControllerClass[] }
   | { cluster: string; status: "failed" };
 
+// One listed bundle variable. The list can hold a repeated key or no key while
+// a person edits, so the rows become an object only for a request.
+// The id is the React key, so a removal does not move the focus to another row.
+interface VariableRow {
+  id: number;
+  key: string;
+  value: string;
+}
+
+let lastVariableRowId = 0;
+const newVariableRow = (key: string, value: string): VariableRow => ({ id: ++lastVariableRowId, key, value });
+
+const repeatedKeyMessage = (key: string) => `"${key}" is already set. Give each variable its own key.`;
+
+// The server trims a variable name, so two keys that differ only in outer
+// spaces are one variable.
+const variablesOf = (rows: VariableRow[]): Record<string, string> =>
+  Object.fromEntries(rows.map((r) => [r.key.trim(), r.value]));
+
+const setVariable = (rows: VariableRow[], key: string, value: string): VariableRow[] => {
+  const idx = rows.findIndex((r) => r.key.trim() === key);
+  if (idx < 0) return [...rows, newVariableRow(key, value)];
+  return rows.map((r, i) => (i === idx ? { ...r, value } : r));
+};
+
 export interface WizardDraft {
   cluster: string;
   name: string;
@@ -383,7 +408,7 @@ export interface WizardDraft {
   existingBundleName: string | null;
   existingBundleNamespace: string;
   composeSpec: ComposedBundleSpec | null;
-  composeVariables: Record<string, string>;
+  composeVariables: VariableRow[];
   cpu: string;
   memory: string;
   storage: string;
@@ -423,7 +448,7 @@ const EMPTY_DRAFT: WizardDraft = {
   existingBundleName: null,
   existingBundleNamespace: "",
   composeSpec: null,
-  composeVariables: {},
+  composeVariables: [],
   cpu: "",
   memory: "",
   storage: "",
@@ -552,13 +577,29 @@ export default function ControllerWizard() {
   // A chosen class that the loaded list does not hold blocks Continue.
   const classMissing = classItems !== null && draft.className !== "" && !chosenClass;
 
+  // A request holds one value for each key. A repeated key or an empty key
+  // blocks the preview and each later step, so no value is lost without notice.
+  // The typed key of the blank row counts, because these actions add it.
+  const typedVariableKey = variableKeyDraft.trim();
+  const variableKeys = draft.composeVariables.map((r) => r.key.trim());
+  if (typedVariableKey) variableKeys.push(typedVariableKey);
+  const repeatedVariableKey = variableKeys.find((k, i) => k !== "" && variableKeys.indexOf(k) !== i);
+  let variableKeyError = "";
+  if (repeatedVariableKey !== undefined) {
+    variableKeyError = repeatedKeyMessage(repeatedVariableKey);
+  } else if (variableKeys.includes("")) {
+    variableKeyError = "A variable has no key. Enter a key or remove the variable.";
+  }
+  const variableKeyInvalid = (key: string) =>
+    repeatedVariableKey !== undefined ? key.trim() === repeatedVariableKey : key.trim() === "";
+
   const canProceed = useCallback((): boolean => {
     switch (step) {
       case 1:
         return DNS1123_RE.test(draft.name) && draft.namespace.trim().length > 0 && draft.cluster.trim().length > 0;
       case 2:
         if (draft.bundleMode === "existing") return draft.existingBundleName !== null;
-        if (draft.bundleMode === "compose") return (draft.composeSpec?.inputs?.length ?? 0) > 0;
+        if (draft.bundleMode === "compose") return (draft.composeSpec?.inputs?.length ?? 0) > 0 && !variableKeyError;
         return true;
       case 3:
         return (
@@ -580,7 +621,7 @@ export default function ControllerWizard() {
       default:
         return false;
     }
-  }, [step, draft, preflightChecks, classMissing]);
+  }, [step, draft, preflightChecks, classMissing, variableKeyError]);
 
   const canProceedForStep = useCallback(
     (s: number): boolean => {
@@ -589,7 +630,7 @@ export default function ControllerWizard() {
           return DNS1123_RE.test(draft.name) && draft.namespace.trim().length > 0 && draft.cluster.trim().length > 0;
         case 2:
           if (draft.bundleMode === "existing") return draft.existingBundleName !== null;
-          if (draft.bundleMode === "compose") return (draft.composeSpec?.inputs?.length ?? 0) > 0;
+          if (draft.bundleMode === "compose") return (draft.composeSpec?.inputs?.length ?? 0) > 0 && !variableKeyError;
           return true;
         case 3:
           return draft.cpu.trim().length > 0 && draft.memory.trim().length > 0 && draft.storage.trim().length > 0;
@@ -599,19 +640,28 @@ export default function ControllerWizard() {
           return true;
       }
     },
-    [draft, classMissing]
+    [draft, classMissing, variableKeyError]
   );
 
   // Moves the pair of the blank variable row into the draft. Returns the
   // variables with that pair, because the draft of this render does not hold it.
-  const commitTypedVariable = (): Record<string, string> => {
-    const key = variableKeyDraft.trim();
-    if (!key) return draft.composeVariables;
-    const composeVariables = { ...draft.composeVariables, [key]: variableValueDraft };
+  // A repeated key gets its own row, so the listed value stays.
+  const commitTypedVariable = (): VariableRow[] => {
+    if (!typedVariableKey) return draft.composeVariables;
+    const composeVariables = [...draft.composeVariables, newVariableRow(typedVariableKey, variableValueDraft)];
     updateDraft({ composeVariables });
     setVariableKeyDraft("");
     setVariableValueDraft("");
     return composeVariables;
+  };
+
+  const updateVariableRow = (idx: number, patch: Partial<VariableRow>) =>
+    updateDraft({ composeVariables: draft.composeVariables.map((r, i) => (i === idx ? { ...r, ...patch } : r)) });
+
+  // The focus goes to the blank key field. A repeated Enter then removes no other row.
+  const removeVariableRow = (idx: number) => {
+    updateDraft({ composeVariables: draft.composeVariables.filter((_, i) => i !== idx) });
+    variableKeyRef.current?.focus();
   };
 
   const addTypedVariable = () => {
@@ -803,7 +853,7 @@ export default function ControllerWizard() {
     try {
       // The compose counts a variable with an empty value as set. Leave it out,
       // so the preview still reports it. The create sends it.
-      const variables = Object.fromEntries(Object.entries(allVariables).filter(([, v]) => v !== ""));
+      const variables = Object.fromEntries(Object.entries(variablesOf(allVariables)).filter(([, v]) => v !== ""));
       const result = await previewComposedBundle(cluster || "core", namespace || "default", { ...composeSpec, variables });
       const combined = [
         result.jenkinsYaml && `# --- jenkins.yaml ---\n${result.jenkinsYaml}`,
@@ -1079,7 +1129,7 @@ export default function ControllerWizard() {
     if (draft.bundleMode === "compose" && draft.composeSpec) {
       body["bundle"] = {
         ...draft.composeSpec,
-        variables: draft.composeVariables,
+        variables: variablesOf(draft.composeVariables),
       };
     }
     return body;
@@ -1628,35 +1678,24 @@ export default function ControllerWizard() {
                       </span>
                     </label>
                     <div className={styles.vars}>
-                      {Object.entries(draft.composeVariables).map(([k, v], idx) => (
-                        <div key={idx} className={styles.varRow}>
+                      {draft.composeVariables.map((row, idx) => (
+                        <div key={row.id} className={styles.varRow}>
                           <input
-                            value={k}
-                            onChange={(e) => {
-                              const entries = Object.entries(draft.composeVariables);
-                              entries[idx] = [e.target.value, v];
-                              updateDraft({ composeVariables: Object.fromEntries(entries) });
-                            }}
+                            value={row.key}
+                            onChange={(e) => updateVariableRow(idx, { key: e.target.value })}
+                            aria-invalid={variableKeyInvalid(row.key) || undefined}
                             placeholder="key"
                             spellCheck={false}
                           />
                           <input
-                            value={v}
-                            onChange={(e) => {
-                              const entries = Object.entries(draft.composeVariables);
-                              entries[idx] = [k, e.target.value];
-                              updateDraft({ composeVariables: Object.fromEntries(entries) });
-                            }}
+                            value={row.value}
+                            onChange={(e) => updateVariableRow(idx, { value: e.target.value })}
                             placeholder="value"
                             spellCheck={false}
                           />
                           <button
                             className={styles.rm}
-                            onClick={() => {
-                              const entries = Object.entries(draft.composeVariables);
-                              entries.splice(idx, 1);
-                              updateDraft({ composeVariables: Object.fromEntries(entries) });
-                            }}
+                            onClick={() => removeVariableRow(idx)}
                           >
                             &#10005;
                           </button>
@@ -1667,6 +1706,7 @@ export default function ControllerWizard() {
                           ref={variableKeyRef}
                           value={variableKeyDraft}
                           onChange={(e) => setVariableKeyDraft(e.target.value)}
+                          aria-invalid={(typedVariableKey !== "" && variableKeyInvalid(typedVariableKey)) || undefined}
                           placeholder="key"
                           spellCheck={false}
                           onKeyDown={addOnEnter}
@@ -1689,10 +1729,17 @@ export default function ControllerWizard() {
                         </button>
                       </div>
                     </div>
+                    {variableKeyError && (
+                      <div className={styles.inlineError} role="alert">{variableKeyError}</div>
+                    )}
                   </div>
 
                   <div className={styles.previewAction}>
-                    <button className={`${styles.btn} ${styles.btnSm}`} onClick={handlePreviewBundle}>
+                    <button
+                      className={`${styles.btn} ${styles.btnSm}`}
+                      disabled={variableKeyError !== ""}
+                      onClick={handlePreviewBundle}
+                    >
                       Preview merged JCasC
                     </button>
                   </div>
@@ -1736,9 +1783,12 @@ export default function ControllerWizard() {
                         {unresolvedVars.map((v) => {
                           const decl = declaredVar(v);
                           const effectiveType = decl?.type || "string";
-                          const value = draft.composeVariables[v] ?? "";
+                          const rows = draft.composeVariables.filter((r) => r.key.trim() === v);
+                          const value = rows[0]?.value ?? "";
+                          // With two rows of this key, the field cannot know which row it edits.
+                          const lock = rows.length > 1 ? { disabled: true, title: repeatedKeyMessage(v) } : {};
                           const setValue = (val: string) =>
-                            updateDraft({ composeVariables: { ...draft.composeVariables, [v]: val } });
+                            updateDraft({ composeVariables: setVariable(draft.composeVariables, v, val) });
 
                           if (decl && effectiveType === "boolean") {
                             return (
@@ -1748,6 +1798,7 @@ export default function ControllerWizard() {
                               >
                                 <input
                                   type="checkbox"
+                                  {...lock}
                                   checked={value === "true"}
                                   onChange={(e) => setValue(e.target.checked ? "true" : "false")}
                                 />
@@ -1765,6 +1816,7 @@ export default function ControllerWizard() {
                                 {v}
                                 <input
                                   className={`${styles.input} ${styles.varInput160}`}
+                                  {...lock}
                                   value={value}
                                   onChange={(e) => setValue(e.target.value)}
                                   placeholder="Jenkins credentials ID"
@@ -1787,6 +1839,7 @@ export default function ControllerWizard() {
                                 {v}
                                 <select
                                   className={`${styles.input} ${styles.varInput140}`}
+                                  {...lock}
                                   value={value}
                                   onChange={(e) => setValue(e.target.value)}
                                 >
@@ -1812,6 +1865,7 @@ export default function ControllerWizard() {
                                 {v}
                                 <input
                                   type="number"
+                                  {...lock}
                                   className={`${styles.input} ${styles.varInput100}`}
                                   value={value}
                                   onChange={(e) => setValue(e.target.value)}
@@ -1827,9 +1881,7 @@ export default function ControllerWizard() {
                               key={v}
                               className={`${styles.unresolvedPill} ${styles.varPill} ${styles.varPillClickable}`}
                               onClick={() => {
-                                if (!draft.composeVariables[v]) {
-                                  updateDraft({ composeVariables: { ...draft.composeVariables, [v]: "" } });
-                                }
+                                if (!value) setValue("");
                               }}
                             >
                               {v} &#x2795;
