@@ -112,6 +112,11 @@ Varroa also supplies:
 Unresolved required variables prevent a controller from applying the new
 content. The last valid configuration remains active.
 
+The validate and preview responses list in `unresolvedVariables` each name that stays after Varroa puts the values of steps 1 to 4 in the content.
+The list leaves out the variables that Varroa supplies, also when a controller has no value for one, such as `varroa_oidc_issuer`. It does not
+cover the JCasC content of a version profile. An empty list therefore does not show that each controller can apply the bundle.
+A Jenkins secret-source reference, such as `${readFile:/run/secrets/key}`, is in the list only when plugin or item content holds it.
+
 A `pipeline-template` input composes into its own content key,
 `pipeline-templates.yaml`, never into `jenkins.yaml`. Catalog variables never reach a template
 body: a template takes its input from its own parameter schema and a marker's `values`, not from
