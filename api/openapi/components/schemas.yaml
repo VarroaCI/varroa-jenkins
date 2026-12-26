@@ -2985,6 +2985,11 @@ ComposedBundlePreview:
       type: array
       items:
         type: string
+    errors:
+      type: array
+      description: The causes that stop the composition or make it incomplete. Absent when there is none.
+      items:
+        type: string
     pinPreflight:
       $ref: '#/PinPreflightReport'
     pipelineTemplates:

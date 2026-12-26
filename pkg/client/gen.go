@@ -4495,11 +4495,14 @@ type ClusterInfoState string
 
 // ComposedBundlePreview Response from a composed bundle preview.
 type ComposedBundlePreview struct {
-	BundleYaml  string   `json:"bundleYaml"`
-	Drifted     []string `json:"drifted"`
-	ItemsYaml   string   `json:"itemsYaml"`
-	JenkinsYaml string   `json:"jenkinsYaml"`
-	Missing     []string `json:"missing"`
+	BundleYaml string   `json:"bundleYaml"`
+	Drifted    []string `json:"drifted"`
+
+	// Errors The causes that stop the composition or make it incomplete. Absent when there is none.
+	Errors      *[]string `json:"errors,omitempty"`
+	ItemsYaml   string    `json:"itemsYaml"`
+	JenkinsYaml string    `json:"jenkinsYaml"`
+	Missing     []string  `json:"missing"`
 
 	// PinPreflight Plugin-pin preflight result comparing a composed bundle's pins against the resolved plugin set.
 	PinPreflight ComponentsSchemasPinPreflightReport `json:"pinPreflight"`

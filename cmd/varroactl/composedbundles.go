@@ -9,6 +9,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"sigs.k8s.io/yaml"
+
+	"github.com/varroaci/varroa-jenkins/pkg/client"
 )
 
 func init() {
@@ -241,12 +243,6 @@ func runPreviewBundle(cmd *cobra.Command, args []string) error {
 
 	body, _ := io.ReadAll(httpResp.Body)
 
-	if o == "json" {
-		_, _ = os.Stdout.Write(body)
-		_, _ = fmt.Fprintln(os.Stdout)
-		return nil
-	}
-
 	var preview struct {
 		BundleYAML          string   `json:"bundleYaml,omitempty"`
 		JenkinsYAML         string   `json:"jenkinsYaml,omitempty"`
@@ -255,11 +251,34 @@ func runPreviewBundle(cmd *cobra.Command, args []string) error {
 		RBACYAML            string   `json:"rbacYaml,omitempty"`
 		Missing             []string `json:"missing,omitempty"`
 		Drifted             []string `json:"drifted,omitempty"`
+		Errors              []string `json:"errors,omitempty"`
 		Warnings            []string `json:"warnings,omitempty"`
 		UnresolvedVariables []string `json:"unresolvedVariables,omitempty"`
+
+		PinPreflight client.ComponentsSchemasPinPreflightReport `json:"pinPreflight"`
 	}
 	if err := json.Unmarshal(body, &preview); err != nil {
 		return fmt.Errorf("failed to decode preview: %w", err)
+	}
+
+	// The exit code is the same in each output format.
+	var previewErr error
+	if len(preview.Errors) > 0 {
+		previewErr = fmt.Errorf("preview failed")
+	}
+
+	switch o {
+	case "json":
+		_, _ = os.Stdout.Write(body)
+		_, _ = fmt.Fprintln(os.Stdout)
+		return previewErr
+	case "yaml":
+		out, err := yaml.JSONToYAML(body)
+		if err != nil {
+			return fmt.Errorf("failed to render preview: %w", err)
+		}
+		_, _ = os.Stdout.Write(out)
+		return previewErr
 	}
 
 	// Per-file sections (skip empty/whitespace-only)
@@ -283,22 +302,10 @@ func runPreviewBundle(cmd *cobra.Command, args []string) error {
 	// Lists (omit when empty)
 	printListSection("Missing:", preview.Missing)
 	printListSection("Drifted:", preview.Drifted)
-	printSections(preview.Warnings, preview.UnresolvedVariables, nil)
-	// Use printSectionsInline for warnings/unresolved
-	if len(preview.Warnings) > 0 {
-		_, _ = fmt.Fprintln(os.Stdout, "Warnings:")
-		for _, w := range preview.Warnings {
-			_, _ = fmt.Fprintf(os.Stdout, "  - %s\n", w)
-		}
-	}
-	if len(preview.UnresolvedVariables) > 0 {
-		_, _ = fmt.Fprintln(os.Stdout, "Unresolved Variables:")
-		for _, u := range preview.UnresolvedVariables {
-			_, _ = fmt.Fprintf(os.Stdout, "  - %s\n", u)
-		}
-	}
+	printPinPreflight(preview.PinPreflight)
+	printSections(preview.Errors, preview.Warnings, preview.UnresolvedVariables)
 
-	return nil
+	return previewErr
 }
 
 // ---------------------------------------------------------------------------
@@ -392,6 +399,22 @@ func printSections(errors, warnings, unresolved []string) {
 			_, _ = fmt.Fprintf(os.Stdout, "  - %s\n", u)
 		}
 	}
+}
+
+// printPinPreflight prints the advisory plugin-pin lists. A pin without a
+// version prints the plugin name alone.
+func printPinPreflight(report client.ComponentsSchemasPinPreflightReport) {
+	conflicts := make([]string, 0, len(report.Conflicts))
+	missing := make([]string, 0, len(report.Missing))
+	for _, c := range report.Conflicts {
+		pin := strings.TrimSpace(c.ArtifactId + " " + c.BundleVersion)
+		conflicts = append(conflicts, fmt.Sprintf("%s (plugin set: %s)", pin, c.SetVersion))
+	}
+	for _, m := range report.Missing {
+		missing = append(missing, strings.TrimSpace(m.ArtifactId+" "+m.BundleVersion))
+	}
+	printListSection("Plugin Pin Conflicts:", conflicts)
+	printListSection("Plugins Not in the Plugin Set:", missing)
 }
 
 func printListSection(header string, items []string) {
