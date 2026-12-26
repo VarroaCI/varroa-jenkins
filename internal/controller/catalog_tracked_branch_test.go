@@ -67,6 +67,7 @@ func TestReconcileCatalogSource_FollowsTheTrackedBranch(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "src", Namespace: "ns"},
 		Spec:       v1alpha1.CatalogSourceSpec{RepoURL: "file://" + bare, Revision: "main"},
 	}
+	crdstore.MustSeed(tc.store, src)
 	sync := func(version string) {
 		t.Helper()
 		writeFile(t, filepath.Join(work, "theme.yaml"), "jenkins:\n  systemMessage: \""+version+"\"\n")

@@ -1182,6 +1182,7 @@ items:
 			Path:     ".",
 		},
 	}
+	crdstore.MustSeed(tc.store, src)
 
 	rec := newComposedBundleReconciler(tc, t)
 	rec.Reconcile(context.Background(), src)
@@ -1295,6 +1296,7 @@ items:
 			Path:     ".",
 		},
 	}
+	crdstore.MustSeed(tc.store, src)
 
 	rec := newComposedBundleReconciler(tc, t)
 	rec.Reconcile(context.Background(), src)

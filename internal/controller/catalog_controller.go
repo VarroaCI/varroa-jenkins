@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -74,6 +75,14 @@ const (
 
 	// catalogTypeLabel is the label key set on CatalogItems for their type.
 	catalogTypeLabel = "varroa.dev/catalog-type"
+
+	// indexFileCondition is the CatalogSource condition that tells whether the
+	// last sync attempt that read the tree found catalog.yaml. A source gets it
+	// before the first item write from the file and keeps it, so its presence
+	// records that the source uses an index file. Never remove it from a source.
+	indexFileCondition     = "IndexFile"
+	indexFileReasonFound   = "IndexFileFound"
+	indexFileReasonMissing = "IndexFileMissing"
 )
 
 // CatalogReconciler synchronizes CatalogSource CRDs from git repositories
@@ -300,12 +309,35 @@ func (r *CatalogReconciler) Reconcile(ctx context.Context, src *v1alpha1.Catalog
 		return
 	}
 
+	// The parse of a tree with no index file scans the directory convention. A
+	// fault of that scan must not hide the absent file, so the check comes first.
+	hasIndex := bundle.HasIndexFile(targetDir)
+	recorded := findTemplateCatalogCondition(src.Status.Conditions, indexFileCondition) != nil
+	if !hasIndex {
+		if err := r.checkMissingIndexFile(ctx, src); err != nil {
+			r.setError(ctx, src, fmt.Sprintf("parse catalog index: %v", err))
+			return
+		}
+	} else if recorded {
+		// The file is back, also when the parse below refuses it.
+		setIndexFileFound(src)
+	}
+
 	// Parse the catalog index and read the file of each entry. An error returns
 	// before the first write, so each item keeps the content of the last sync.
 	index, err := bundle.ParseCatalogIndex(targetDir)
 	if err != nil {
 		r.setError(ctx, src, fmt.Sprintf("parse catalog index: %v", err))
 		return
+	}
+	if hasIndex && !recorded {
+		// The first record is stored before the first item write: an item with
+		// no record can look like one of the directory convention.
+		setIndexFileFound(src)
+		if err := r.patchSourceStatus(ctx, src); err != nil {
+			r.setError(ctx, src, fmt.Sprintf("record the index file: %v", err))
+			return
+		}
 	}
 
 	// Create or update CatalogItem CRDs for each index entry.
@@ -362,10 +394,69 @@ func (r *CatalogReconciler) Reconcile(ctx context.Context, src *v1alpha1.Catalog
 	r.setReady(ctx, src, rev, len(desired), warnings)
 }
 
+// checkMissingIndexFile returns an error when src synced with an index file
+// before. The caller found none in the tree, so the prune would delete the items
+// of that file, and the tree does not tell a mistake from a wanted change.
+func (r *CatalogReconciler) checkMissingIndexFile(ctx context.Context, src *v1alpha1.CatalogSource) error {
+	used, err := r.usedIndexFile(ctx, src)
+	if err != nil || !used {
+		return err
+	}
+	missing := fmt.Errorf("the file %q is absent, and an earlier sync used an index file. No item changed. "+
+		"Put the file back or correct the source location. "+
+		"To use the directory convention, delete this source and make it again",
+		path.Join(src.Spec.Path, "catalog.yaml"))
+	src.Status.Conditions = setTemplateCatalogCondition(src.Status.Conditions, v1alpha1.TemplateCatalogCondition{
+		Type: indexFileCondition, Status: metav1.ConditionFalse, Reason: indexFileReasonMissing, Message: missing.Error(),
+	})
+	return missing
+}
+
+// setIndexFileFound sets the condition IndexFile of src to found. The caller
+// stores it.
+func setIndexFileFound(src *v1alpha1.CatalogSource) {
+	src.Status.Conditions = setTemplateCatalogCondition(src.Status.Conditions, v1alpha1.TemplateCatalogCondition{
+		Type: indexFileCondition, Status: metav1.ConditionTrue, Reason: indexFileReasonFound,
+		Message: "catalog.yaml declares the items of this source",
+	})
+}
+
+// usedIndexFile reports whether an earlier sync of src used an index file. A
+// source with no condition IndexFile can have items of an operator that did not
+// write it. Then one item that the directory convention cannot give is the proof.
+func (r *CatalogReconciler) usedIndexFile(ctx context.Context, src *v1alpha1.CatalogSource) (bool, error) {
+	if findTemplateCatalogCondition(src.Status.Conditions, indexFileCondition) != nil {
+		return true, nil
+	}
+	items, err := crdstore.List[v1alpha1.CatalogItem](ctx, r.store, src.Namespace, fmt.Sprintf("%s=%s", catalogSourceLabel, src.Name))
+	if err != nil {
+		return false, fmt.Errorf("list the items of the source: %w", err)
+	}
+	return slices.ContainsFunc(items, func(item *v1alpha1.CatalogItem) bool {
+		return itemOwnedBy(item.Labels, item.OwnerReferences, src) && !bundle.IsConventionItem(&item.Spec)
+	}), nil
+}
+
+// patchSourceStatus writes the status of src. It writes nothing when the source
+// is absent or when another source has the name now: a person can delete the
+// source and make it again during a sync, and the new source must not get the
+// history of the old one. The apiserver ignores metadata.uid in a status patch,
+// so the UID comes from a read.
+func (r *CatalogReconciler) patchSourceStatus(ctx context.Context, src *v1alpha1.CatalogSource) error {
+	live, err := crdstore.Get[v1alpha1.CatalogSource](ctx, r.store, src.Name, src.Namespace)
+	if err != nil {
+		return fmt.Errorf("read the source before the status write: %w", err)
+	}
+	if live.UID != src.UID {
+		return errors.New("another source has this name now")
+	}
+	return crdstore.PatchStatus[v1alpha1.CatalogSource](ctx, r.store, src.Name, src.Namespace, &src.Status)
+}
+
 // markSyncing patches the source to the Syncing phase.
 func (r *CatalogReconciler) markSyncing(ctx context.Context, src *v1alpha1.CatalogSource) {
 	src.Status.Phase = v1alpha1.CatalogSyncSyncing
-	if err := crdstore.PatchStatus[v1alpha1.CatalogSource](ctx, r.store, src.Name, src.Namespace, &src.Status); err != nil {
+	if err := r.patchSourceStatus(ctx, src); err != nil {
 		r.logger.Error("failed to patch catalog source status to syncing",
 			"source", src.Name, "namespace", src.Namespace, "error", err)
 	}
@@ -1167,7 +1258,7 @@ func (r *CatalogReconciler) setError(ctx context.Context, src *v1alpha1.CatalogS
 	r.logger.Error("catalog sync error", "source", src.Name, "namespace", src.Namespace, "error", msg)
 	src.Status.Phase = v1alpha1.CatalogSyncError
 	src.Status.Message = msg
-	if err := crdstore.PatchStatus[v1alpha1.CatalogSource](ctx, r.store, src.Name, src.Namespace, &src.Status); err != nil {
+	if err := r.patchSourceStatus(ctx, src); err != nil {
 		r.logger.Error("failed to patch catalog source status to error",
 			"source", src.Name, "namespace", src.Namespace, "error", err)
 	}

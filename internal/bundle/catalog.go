@@ -13,6 +13,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/secretredact"
 )
 
@@ -88,7 +89,8 @@ type CatalogVarDecl struct {
 // ParseCatalogIndex reads the catalog index from root. It first attempts to
 // parse <root>/catalog.yaml. If that file does not exist, it falls back to
 // scanning the directory convention. If the directory convention finds nothing,
-// an empty index is returned with no error.
+// an empty index is returned with no error. This function cannot know that an
+// earlier tree had the file, so a caller that prunes must ask HasIndexFile first.
 //
 // It also reads the file of each entry. One entry with an unknown type, or with
 // a file that it cannot read, fails the whole index, and the error names the
@@ -173,49 +175,87 @@ func catalogItemError(item *CatalogIndexItem, err error) error {
 	return errors.New(secretredact.URLs(fmt.Sprintf("item %q: %v", item.Name, err)))
 }
 
+// HasIndexFile reports whether root has an entry catalog.yaml of any kind. False
+// means that ParseCatalogIndex uses the directory convention. It reads no
+// directory of the convention, so a fault there cannot hide an absent file.
+func HasIndexFile(root string) bool {
+	_, err := os.Lstat(filepath.Join(root, "catalog.yaml"))
+	return !errors.Is(err, os.ErrNotExist)
+}
+
 // parseCatalogEntries returns the entries of the index with no content.
 func parseCatalogEntries(root string) (*CatalogIndex, error) {
-	catalogPath := filepath.Join(root, "catalog.yaml")
+	if !HasIndexFile(root) {
+		return scanDirectoryConvention(root)
+	}
 	// catalog.yaml itself must stay inside root: a committed symlink at this
 	// fixed name would otherwise let the repo point the read anywhere on the
-	// operator's filesystem. A missing file falls through to the directory
-	// convention below. A broken link does not, because the convention would
-	// give other items and the sync would delete those of the index.
-	if isBrokenLink(catalogPath) {
+	// operator's filesystem. A broken link is a fault and not an absent file,
+	// because the convention would give other items and the sync would delete
+	// those of the index.
+	if isBrokenLink(filepath.Join(root, "catalog.yaml")) {
 		return nil, errors.New("catalog.yaml is a link with no target")
 	}
-	if resolved, rErr := ResolveContainedPath(root, "catalog.yaml"); rErr == nil {
-		catalogPath = resolved
-	} else if !errors.Is(rErr, os.ErrNotExist) {
-		return nil, fmt.Errorf("catalog.yaml: %w", rErr)
+	catalogPath, err := ResolveContainedPath(root, "catalog.yaml")
+	if err != nil {
+		return nil, fmt.Errorf("catalog.yaml: %w", err)
 	}
 	index, err := readCatalogFile(catalogPath)
-	if err == nil {
-		if index.size > maxCatalogFileBytes {
-			return nil, fmt.Errorf("catalog.yaml has %d bytes; the limit is %d", index.size, maxCatalogFileBytes)
-		}
-		var idx CatalogIndex
-		if err := yaml.Unmarshal(index.content, &idx); err != nil {
-			return nil, fmt.Errorf("parse catalog.yaml: %w", err)
-		}
-		// Reject unknown item types and non-local paths in explicit catalog.yaml.
-		for i := range idx.Items {
-			item := &idx.Items[i]
-			if !validCatalogItemType(item.Type) {
-				return nil, fmt.Errorf("item %q: unknown type %q", item.Name, item.Type)
-			}
-			if err := validateRelPath(item.Path); err != nil {
-				return nil, catalogItemError(item, err)
-			}
-		}
-		return &idx, nil
-	}
-	if !os.IsNotExist(err) {
+	if err != nil {
 		return nil, fmt.Errorf("read catalog.yaml: %w", pathCause(err))
 	}
+	if index.size > maxCatalogFileBytes {
+		return nil, fmt.Errorf("catalog.yaml has %d bytes; the limit is %d", index.size, maxCatalogFileBytes)
+	}
+	var idx CatalogIndex
+	if err := yaml.Unmarshal(index.content, &idx); err != nil {
+		return nil, fmt.Errorf("parse catalog.yaml: %w", err)
+	}
+	// Reject unknown item types and non-local paths in explicit catalog.yaml.
+	for i := range idx.Items {
+		item := &idx.Items[i]
+		if !validCatalogItemType(item.Type) {
+			return nil, fmt.Errorf("item %q: unknown type %q", item.Name, item.Type)
+		}
+		if err := validateRelPath(item.Path); err != nil {
+			return nil, catalogItemError(item, err)
+		}
+	}
+	return &idx, nil
+}
 
-	// Fall back to directory convention
-	return scanDirectoryConvention(root)
+// conventionDirs maps each directory of the directory convention to the type of
+// its files, in the order of the scan.
+var conventionDirs = []struct{ dirName, itemType string }{
+	{"pod-templates", "podtemplate"},
+	{"plugins", "plugin"},
+	{"items", "item"},
+	{"jcasc", "jcasc"},
+	{"rbac", "rbac"},
+	{"pipeline-templates", "pipeline-template"},
+}
+
+// IsConventionItem reports whether the directory convention can give an item
+// with this spec. Such an item has a YAML file directly in the directory of its
+// type, and no other field. False proves that an index file declared the item.
+// True proves nothing, because an index file can declare such an item too.
+func IsConventionItem(spec *v1alpha1.CatalogItemSpec) bool {
+	if spec.DisplayName != "" || spec.Description != "" || spec.Version != "" ||
+		len(spec.Tags) > 0 || len(spec.Variables) > 0 || len(spec.Requires) > 0 {
+		return false
+	}
+	dir, name, _ := strings.Cut(spec.Path, "/")
+	for _, m := range conventionDirs {
+		if m.dirName == dir {
+			return m.itemType == string(spec.Type) && !strings.Contains(name, "/") && isYAMLFile(name)
+		}
+	}
+	return false
+}
+
+func isYAMLFile(name string) bool {
+	ext := filepath.Ext(name)
+	return ext == ".yaml" || ext == ".yml"
 }
 
 // scanDirectoryConvention scans well-known subdirectories under root and builds
@@ -233,23 +273,9 @@ func parseCatalogEntries(root string) (*CatalogIndex, error) {
 // Directories that do not exist are silently skipped. A directory that cannot be
 // read, or that is a link with no target, causes an error. If no items are found, an empty index is returned.
 func scanDirectoryConvention(root string) (*CatalogIndex, error) {
-	type dirMapping struct {
-		dirName  string
-		itemType string
-	}
-
-	mappings := []dirMapping{
-		{"pod-templates", "podtemplate"},
-		{"plugins", "plugin"},
-		{"items", "item"},
-		{"jcasc", "jcasc"},
-		{"rbac", "rbac"},
-		{"pipeline-templates", "pipeline-template"},
-	}
-
 	var items []CatalogIndexItem
 
-	for _, m := range mappings {
+	for _, m := range conventionDirs {
 		dirPath := filepath.Join(root, m.dirName)
 
 		if isBrokenLink(dirPath) {
@@ -269,12 +295,11 @@ func scanDirectoryConvention(root string) (*CatalogIndex, error) {
 				continue
 			}
 			name := entry.Name()
-			ext := filepath.Ext(name)
-			if ext != ".yaml" && ext != ".yml" {
+			if !isYAMLFile(name) {
 				continue
 			}
 
-			basename := strings.TrimSuffix(name, ext)
+			basename := strings.TrimSuffix(name, filepath.Ext(name))
 			relPath := filepath.Join(m.dirName, name)
 
 			items = append(items, CatalogIndexItem{

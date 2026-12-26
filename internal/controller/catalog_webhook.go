@@ -9,7 +9,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
-	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 )
 
 // CatalogWebhookSecrets is the Secret access of the catalog webhook.
@@ -63,7 +62,7 @@ func (r *CatalogReconciler) reconcileWebhook(ctx context.Context, src *v1alpha1.
 		return
 	}
 	src.Status.Conditions = setTemplateCatalogCondition(src.Status.Conditions, next)
-	if err := crdstore.PatchStatus[v1alpha1.CatalogSource](ctx, r.store, src.Name, src.Namespace, &src.Status); err != nil {
+	if err := r.patchSourceStatus(ctx, src); err != nil {
 		r.logger.Warn("failed to patch the webhook condition", "source", src.Name, "namespace", src.Namespace, "error", err)
 	}
 }

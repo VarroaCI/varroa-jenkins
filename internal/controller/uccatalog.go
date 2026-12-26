@@ -598,7 +598,7 @@ func (r *CatalogReconciler) markUCUnchanged(ctx context.Context, src *v1alpha1.C
 	src.Status.ObservedRevision = digest
 	src.Status.LastSyncTime = &now
 	recordHandled(src)
-	if err := crdstore.PatchStatus[v1alpha1.CatalogSource](ctx, r.store, src.Name, src.Namespace, &src.Status); err != nil {
+	if err := r.patchSourceStatus(ctx, src); err != nil {
 		r.logger.Error("failed to patch catalog source status for an unchanged update-center sync",
 			"source", src.Name, "namespace", src.Namespace, "error", err)
 	}
@@ -713,7 +713,7 @@ func (r *CatalogReconciler) setReady(ctx context.Context, src *v1alpha1.CatalogS
 	src.Status.Message = joinWarnings(warnings)
 	recordHandled(src)
 
-	if err := crdstore.PatchStatus[v1alpha1.CatalogSource](ctx, r.store, src.Name, src.Namespace, &src.Status); err != nil {
+	if err := r.patchSourceStatus(ctx, src); err != nil {
 		r.logger.Error("failed to patch catalog source status to ready",
 			"source", src.Name, "namespace", src.Namespace, "error", err)
 	}

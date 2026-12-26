@@ -77,6 +77,10 @@ bundle composes within 15 seconds after the source sync. A new description or ve
   Varroa cannot read a file that is absent, is a directory, or is outside the catalog, also through a symbolic link.
 - **A file that breaks a rule of its type makes only that item invalid.** The `status.message` of the item names the
   rule. The other items sync, and the source stays `Ready`. A file of more than 1.5 MiB breaks a rule of each type.
+- **A `catalog.yaml` that is gone stops the sync of a source that used one.** The source shows `Error`, and each item
+  stays. A new `spec.path` with no `catalog.yaml` has the same result.
+  Put the file back, or correct `spec.path`. To use the directory names instead, delete the source and make it again with the same name.
+  The delete removes its items. A bundle becomes `Invalid` when one of its item references no longer resolves.
 
 These layouts also set the source to `Error`:
 
