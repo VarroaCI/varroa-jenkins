@@ -28,6 +28,9 @@ var revealCallers = []string{
 	// The value goes into the answer of the loopback route, for the plugin that
 	// asked for it.
 	"cmd/mite/secrets.go readSecrets Reveal",
+	// The value goes into a forge.Token, which prints [redacted], or it is the
+	// user name or the App ID of the credential.
+	"internal/controller/forgeops/engine.go credentialOf Reveal",
 	// The engine in memory is for tests.
 	"internal/secrets/secretstest/conformance.go sign Raw",
 	"internal/secrets/secretstest/conformance.go wantValue Reveal",
@@ -40,6 +43,8 @@ var revealCallers = []string{
 var otherReveals = []string{
 	"internal/controller/forgeops/bundle.go gitAuth Reveal",
 	"internal/controller/forgeops/readonly.go ReadOnlyToken Reveal",
+	// The key signs the App token, and the parser error stays inside.
+	"internal/forge/githubapp.go appToken Reveal",
 	"internal/forge/http.go do Reveal",
 }
 

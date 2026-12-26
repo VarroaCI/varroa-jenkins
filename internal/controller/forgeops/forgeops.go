@@ -1,7 +1,7 @@
 // Package forgeops answers the operator forge verbs: check, read, issue,
 // pullrequest, permission, pullinfo, review, and bundlecheck. A request names a Tenant and a repository. The operator on the Tenant's shard
-// owner reads the Tenant's tenant credentials, picks one that may push, and
-// calls the forge. The package never imports internal/controller.
+// owner reads the Tenant's tenant credentials, from Secrets and from the secrets
+// engine, picks one that may push, and calls the forge. The package never imports internal/controller.
 package forgeops
 
 import (
@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 	"github.com/varroaci/varroa-jenkins/internal/forge"
 	"github.com/varroaci/varroa-jenkins/internal/forge/forgeapi"
@@ -38,6 +39,13 @@ type Credential struct {
 	// secretText credential.
 	User  string
 	Token forge.Token
+	// Declaration is the declaration of a credential in the secrets engine, or nil
+	// for a Secret. User and Token are then empty until ready reads them.
+	Declaration *v1alpha1.EngineCredential
+
+	tenant  string
+	opened  bool
+	openErr error
 }
 
 // Ops answers the forge verbs for one operator.
@@ -52,13 +60,18 @@ type Ops struct {
 	PullRequestOpened func(req forgeapi.PullRequestRequest, reply forgeapi.PullRequestReply)
 	// PullRequestUpdated gets each push to the branch of an open pull request.
 	PullRequestUpdated func(PullRequestUpdate)
+	// Engine adds the declarations of a tenant to its credentials. It is nil with
+	// the secrets engine off. Set it before the first request.
+	Engine *EngineCredentials
 
 	store     crdstore.Backend
 	secrets   SecretReader
 	http      *http.Client
 	detect    func(ctx context.Context, h *http.Client, host string) (forge.Kind, error)
 	newClient func(kind forge.Kind, host string, tok forge.Token, h *http.Client) forge.Client
-	logger    *slog.Logger
+	// installationToken gets the token of a GitHub App for one repository.
+	installationToken func(ctx context.Context, h *http.Client, host string, key forge.AppKey, r forge.Repo, now time.Time) (forge.Token, error)
+	logger            *slog.Logger
 }
 
 // New returns the forge answerer. h must be the client from forge.NewHTTPClient.
@@ -73,6 +86,8 @@ func New(store crdstore.Backend, secrets SecretReader, h *http.Client, logger *s
 		detect:    forge.Detect,
 		newClient: forge.New,
 		logger:    logger,
+
+		installationToken: forge.InstallationToken,
 	}
 }
 
@@ -108,9 +123,13 @@ func asStatus(err error) forgeapi.Status {
 // the credential and the HTTP status, never the response body. The forbidden
 // message carries a fixed hint about the token scope and access.
 func forgeFailure(err error, credID string) error {
+	var re *replyError
 	var se *forge.StatusError
 	var rl *forge.RateLimitError
 	switch {
+	case errors.As(err, &re):
+		// The read of a declaration already has its reply.
+		return re
 	case errors.Is(err, forge.ErrNotFound):
 		return replyErr(forgeapi.CodeNotFound, "repository not found")
 	case errors.Is(err, forge.ErrAuth):
@@ -365,8 +384,8 @@ func (m credentialMode) accepts(ctx context.Context, cl forge.Client, repo forge
 // pickCredential returns the first credential that answers the repository read
 // and that the mode accepts. A probe error skips its credential, as in
 // candidates. So a credential whose right is not known serves no push and no
-// workspace. With modeReadOnly, a refusal that no retry can change is
-// ErrNoReadOnlyCredential.
+// workspace. With modeReadOnly, the error is ErrNoReadOnlyCredential when no
+// retry can change the result of a probe. A refused declaration is such a result.
 func (o *Ops) pickCredential(ctx context.Context, host string, repo forge.Repo, creds []Credential, mode credentialMode) (writer, error) {
 	kind, err := o.detect(ctx, o.http, host)
 	if errors.Is(err, forge.ErrUnsupported) {
@@ -377,12 +396,19 @@ func (o *Ops) pickCredential(ctx context.Context, host string, repo forge.Repo, 
 		return writer{}, replyErr(forgeapi.CodeForgeUnreachable, "forge %q is unreachable", host)
 	}
 	var probe probeResult
-	for _, c := range creds {
+	for i := range creds {
+		c := &creds[i]
+		if err := o.ready(ctx, kind, host, repo, c); err != nil {
+			probe.note(o.logger, host, c.ID, err)
+			continue
+		}
 		cl := o.newClient(kind, host, c.Token, o.http)
 		if cl == nil {
 			return writer{}, replyErr(forgeapi.CodeForgeUnsupported, "host %q is not a supported forge", host)
 		}
 		info, err := cl.Repository(ctx, repo)
+		// GitHub reports no push right for an App. The write decides.
+		info.Push = info.Push || c.isApp()
 		accepted := false
 		if err == nil {
 			accepted, err = mode.accepts(ctx, cl, repo, info)
@@ -391,12 +417,12 @@ func (o *Ops) pickCredential(ctx context.Context, host string, repo forge.Repo, 
 		case err != nil:
 			probe.note(o.logger, host, c.ID, err)
 		case accepted:
-			return writer{Kind: kind, Client: cl, CredentialID: c.ID, Info: info, credential: c}, nil
+			return writer{Kind: kind, Client: cl, CredentialID: c.ID, Info: info, credential: *c}, nil
 		default:
 			probe.authed = true
 		}
 	}
-	if mode == modeReadOnly && probe.firstErr == nil {
+	if mode == modeReadOnly && !probe.retry {
 		return writer{}, ErrNoReadOnlyCredential
 	}
 	return writer{}, probe.refusal(mode == modePush)
@@ -429,12 +455,19 @@ func (o *Ops) probeCandidates(ctx context.Context, host string, repo forge.Repo,
 		return nil, probe, replyErr(forgeapi.CodeForgeUnreachable, "forge %q is unreachable", host)
 	}
 	var pushers, readers []writer
-	for _, c := range creds {
+	for i := range creds {
+		c := &creds[i]
+		if err := o.ready(ctx, kind, host, repo, c); err != nil {
+			probe.note(o.logger, host, c.ID, err)
+			continue
+		}
 		cl := o.newClient(kind, host, c.Token, o.http)
 		if cl == nil {
 			return nil, probe, replyErr(forgeapi.CodeForgeUnsupported, "host %q is not a supported forge", host)
 		}
 		info, err := cl.Repository(ctx, repo)
+		// GitHub reports no push right for an App. The write decides.
+		info.Push = info.Push || c.isApp()
 		w := writer{Kind: kind, Client: cl, CredentialID: c.ID, Info: info}
 		switch {
 		case err == nil && info.Push:
@@ -471,28 +504,41 @@ func forbiddenRefusal(ids []string) error {
 // serve no verb. Every probe uses it, so every verb has one skip rule.
 type probeResult struct {
 	authed   bool // a credential authenticated: a 403, a 404, or a read without push
+	retry    bool // firstErr can be absent in a later call
 	firstErr error
 	firstID  string
+}
+
+// keep stores the first probe error. An error that a retry can change replaces one
+// that no retry can change.
+func (p *probeResult) keep(credID string, err error, retry bool) {
+	if p.firstErr == nil || (retry && !p.retry) {
+		p.firstErr, p.firstID, p.retry = err, credID, retry
+	}
 }
 
 // note records a failed probe. A failed probe always skips its credential.
 // A rate limit is a probe error, not a refusal.
 func (p *probeResult) note(logger *slog.Logger, host, credID string, err error) {
+	var re *replyError
 	switch {
+	case errors.As(err, &re):
+		// openDeclaration wrote the warning. It gives forge_unreachable only for a
+		// reason that a retry can change.
+		p.keep(credID, err, re.Code == forgeapi.CodeForgeUnreachable)
 	case errors.Is(err, forge.ErrAuth):
 		logger.Warn("forge credential refused", "credential", credID, "host", host)
 	case errors.Is(err, forge.ErrForbidden), errors.Is(err, forge.ErrNotFound):
 		p.authed = true
 	default:
 		logger.Warn("forge credential probe failed", "credential", credID, "host", host, "error", err)
-		if p.firstErr == nil {
-			p.firstErr, p.firstID = err, credID
-		}
+		p.keep(credID, err, true)
 	}
 }
 
 // refusal is the reply when no credential serves the verb. A probe error wins
-// over a scope refusal, because that credential can serve after a retry.
+// over a scope refusal, because that credential can serve after a retry, or the
+// error names what the tenant must correct.
 func (p *probeResult) refusal(needPush bool) error {
 	if p.firstErr != nil {
 		return forgeFailure(p.firstErr, p.firstID)

@@ -54,18 +54,18 @@ connections:
   - component: operator
     destination: api.github.com
     hosts: [api.github.com]
-    purpose: Read a proposed repository and open a pull request on GitHub.
+    purpose: Read a proposed repository, open a pull request, write a commit status, and get the installation token of a declared GitHub App.
     protocol: HTTPS 443
-    control: the repo field of POST /pipelines/{tenant}/propose and of the open_pull_request tool, and a tenant credential's varroa.dev/allowed-hosts
-    disable: "Yes. Create no tenant credential that lists github.com."
+    control: the repo field of POST /pipelines/{tenant}/propose and of the open_pull_request tool, and the allowed hosts of a tenant credential or declaration
+    disable: "Yes. Create no tenant credential or declaration that lists github.com."
 
   - component: operator
     destination: Forge API of a proposed repository
     hosts: []
-    purpose: Read a proposed repository and open a pull request on a Gitea-API forge.
+    purpose: Read a proposed repository, open a pull request, and write a commit status on a Gitea-API forge.
     protocol: HTTPS 443
-    control: the repo field of POST /pipelines/{tenant}/propose and of the open_pull_request tool, and a tenant credential's varroa.dev/allowed-hosts
-    disable: "Yes. Create no tenant credential whose varroa.dev/allowed-hosts lists a non-GitHub forge host."
+    control: the repo field of POST /pipelines/{tenant}/propose and of the open_pull_request tool, and the allowed hosts of a tenant credential or declaration
+    disable: "Yes. Create no tenant credential or declaration that lists a non-GitHub forge host."
 
   - component: operator
     destination: Issue repository named by a TenantAgent (spec.outputs.issues.repo)
@@ -102,7 +102,7 @@ connections:
   - component: operator
     destination: Secrets engine (OpenBao or HashiCorp Vault)
     hosts: []
-    purpose: Check each 30 seconds that the engine answers and is unlocked. The check sends no identity.
+    purpose: Check each 30 seconds that the engine answers and is unlocked, with no identity. Read the declared credential of a forge call.
     protocol: "HTTPS 443, or the port in the address"
     control: secretsEngine.openbao.address
     disable: "Yes. Keep secretsEngine.enabled false. The default is false."

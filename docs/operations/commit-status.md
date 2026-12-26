@@ -161,6 +161,8 @@ the forge host, for example `github.com`. Without this annotation, Jenkins can u
 but the operator cannot. In that case, the operator logs `end_commit_status failed` at `Warn`, and
 the status stays `pending`. See [Projected credentials](cells.md#what-composes-a-tenant).
 
+With the [secrets engine](secrets-engine.md), a [declaration](../config/pipeline-secrets.md#forge-calls-of-varroa) for the forge host works too, also one of the kind `githubApp`.
+
 The operator tries each pushing credential in turn. A forge 403 moves to the next credential. A forge rate limit stops the attempt. The operator logs it, and the status stays pending. The new status keeps the context and the link of the old status. Its description reads
 `Varroa ended the build: <reason>`.
 
@@ -188,9 +190,9 @@ These builds keep their `pending` status:
   deleted cell has none. The operator logs the build at `Warn`.
 - A build that a resume moved to another cell, without a dashboard URL.
 - A build that started before a change of the dashboard URL.
-- A tenant whose only credential is a `githubApp` credential. The operator does not end a status
-  with a GitHub App credential.
-- A tenant with no credential whose `varroa.dev/allowed-hosts` annotation lists the forge host.
+- A tenant whose only credential is a `githubApp` Secret. The operator uses a GitHub App only from
+  a declaration.
+- A tenant with no Secret and no declaration that lists the forge host.
 
 The forge reports the status on the pull-request revision of the run. See
 [Pull-request revision](#pull-request-revision). The start event carries that revision too, so a build
@@ -297,7 +299,7 @@ that run writes its own status last.
 Until the operator writes, the context shows the older result. The credential, rate-limit, and
 four-write rules of [Interrupted builds](#interrupted-builds) apply. A failed or dropped write
 leaves the older result. An operator restart during the 30-second wait loses the write. A tenant
-whose only credential is a `githubApp` credential keeps the older result.
+whose only credential is a `githubApp` Secret keeps the older result.
 
 To stop the older build of a pull request, set `Tenant.spec.pipelines.concurrency` to
 `cancelInProgress`. The newer build then cancels the older build when it claims its build number.

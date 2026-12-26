@@ -2,7 +2,7 @@
 
 Varroa can connect to a secrets engine: [OpenBao](https://openbao.org) or HashiCorp Vault. The engine keeps the secrets of the builds, and Varroa stores no value.
 
-In this version, the operator checks the engine, and Varroa publishes the [public keys](#trust-in-the-engine) of its identities. The recorder signs an [identity](#rules-of-the-engine), and the [mite of a cell](#reads-of-a-cell) reads a secret with it. A pipeline reads through the step [`varroa.withSecrets`](../config/pipeline-secrets.md). A [declared `credentialsId`](../config/pipeline-secrets.md#declare-a-credential) reads the engine too.
+In this version, the operator checks the engine, and Varroa publishes the [public keys](#trust-in-the-engine) of its identities. The recorder signs an [identity](#rules-of-the-engine), and the [mite of a cell](#reads-of-a-cell) reads a secret with it. A pipeline reads through the step [`varroa.withSecrets`](../config/pipeline-secrets.md). A [declared `credentialsId`](../config/pipeline-secrets.md#declare-a-credential) reads the engine too, and so do the [forge calls](#reads-of-the-operator) of the operator.
 
 ## Turn the feature on
 
@@ -112,7 +112,7 @@ A role of the engine accepts an identity when each of its `bound_claims` matches
 
 | Claim | Value |
 |---|---|
-| `purpose` | `build`: a run. `replay`: a run with a replaced script. `job`, `project`: a lookup with no known run. `forge`, `agent_task`, `assistant`: parts of Varroa. |
+| `purpose` | `build`: a run. `replay`: a run with a replaced script. `job`, `project`: a lookup with no known run. `forge`: a forge call of the operator. `agent_task`, `assistant`: later parts of Varroa. |
 | `cluster`, `tenant`, `job` | The cluster, the pipelines tenant, and the path of the job in it, with no branch. |
 | `ref_type`, `ref` | `branch`, `tag`, or `change_request`, and its name. |
 | `replayed_ref` | The ref of a replay, which has no `ref`. |
@@ -188,7 +188,7 @@ EOF
 
 ## Reads of a cell
 
-Only a cell reads from the engine, for `varroa.withSecrets` and for a declared `credentialsId`. Its mite does each read:
+A cell reads from the engine for `varroa.withSecrets` and for a declared `credentialsId`. Its mite does each read:
 
 1. It asks the gateway for an identity. The gateway takes the tenant from the placement of the cell and sends the request to the recorder.
 2. The recorder checks the request against the build records and signs the identity.
@@ -229,9 +229,13 @@ A restart of one recorder replica fails no read: the replica finishes its reques
 
 The counter `varroa.gateway.identity.requests` of the gateway has the label `result`: `signed`, `refused`, `unavailable`, or `full`.
 
+### Reads of the operator
+
+The operator of the cluster that holds the tenant reads the declared credential of a [forge call](../config/pipeline-secrets.md#forge-calls-of-varroa), with the engine settings of that cluster. It signs in with the purpose `forge` and the claims `cluster` and `tenant`. The value stays in memory for one call.
+
 ### Events and the audit log
 
-The [activity feed](observability.md#use-activity-history) gets `secret.read` and `secret.refused` events with the role, the job, and the build. It holds one event for each role and result of a run, and it can lose an event when the bus is down. **The audit log of the engine is the complete record.**
+The [activity feed](observability.md#use-activity-history) gets `secret.read` and `secret.refused` events with the role, the job, and the build. It holds one event for each role and result of a run. A read of the operator names the credential, one time in an hour for each result. The feed can lose an event when the bus is down. **The audit log of the engine is the complete record.**
 
 ### The state of a build
 

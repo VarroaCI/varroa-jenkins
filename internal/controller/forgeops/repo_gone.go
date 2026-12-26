@@ -37,7 +37,11 @@ func (o *Ops) RepositoryGone(ctx context.Context, tenant, repoURL string) bool {
 		return false
 	}
 	fr := forge.Repo{Owner: repo.Owner, Name: repo.Name}
-	for _, c := range creds {
+	for i := range creds {
+		c := &creds[i]
+		if o.ready(ctx, kind, repo.Host, fr, c) != nil {
+			continue
+		}
 		cl := o.newClient(kind, repo.Host, c.Token, o.http)
 		if cl == nil {
 			continue

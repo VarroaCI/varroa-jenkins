@@ -42,6 +42,5 @@ func (Token) MarshalJSON() ([]byte, error) { return []byte(`"[redacted]"`), nil 
 // MarshalText renders the token as [redacted].
 func (Token) MarshalText() ([]byte, error) { return []byte("[redacted]"), nil }
 
-// Reveal returns the raw value. Only the request header code of this package and
-// forgeops.ReadOnlyToken may call it. TestRevealCallers pins the callers.
+// Reveal returns the raw value. TestRevealCallers pins the callers.
 func (t Token) Reveal() string { return t.v }

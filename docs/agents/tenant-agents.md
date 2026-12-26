@@ -109,8 +109,9 @@ when it has all of these:
   list of host names, for example `git.example.org`. The list must include the
   host of the repository.
 
-A Secret without the `allowed-hosts` annotation never matches. When no
-credential matches, the condition `InstructionsResolved` reports `FetchFailed`.
+A Secret without the `allowed-hosts` annotation never matches. With the secrets
+engine, a [declaration](../config/pipeline-secrets.md#forge-calls-of-varroa) is a
+candidate too. When no credential matches, the condition `InstructionsResolved` reports `FetchFailed`.
 
 The token needs these permissions on Gitea or Forgejo:
 
