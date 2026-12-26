@@ -5,10 +5,23 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
+
+	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 )
+
+// managerScheme returns the scheme of the manager. It must hold each kind that
+// a controller watches.
+func managerScheme() *runtime.Scheme {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+	return scheme
+}
 
 // managerReadTimeout bounds one read of the manager client. The first cached
 // read of a kind starts an informer and waits for its sync. Without a bound, a

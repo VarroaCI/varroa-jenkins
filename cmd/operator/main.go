@@ -32,7 +32,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
-	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/cache"
 	crcache "sigs.k8s.io/controller-runtime/pkg/cache"
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
@@ -671,9 +670,7 @@ func main() {
 	profileCandidateReconciler.SetUpstreamTiers(upstreamTiers)
 
 	// --- Controller-runtime manager ---
-	scheme := runtime.NewScheme()
-	_ = clientgoscheme.AddToScheme(scheme)
-	_ = v1alpha1.AddToScheme(scheme)
+	scheme := managerScheme()
 
 	// Route controller-runtime's internal logging (reconciler errors,
 	// reflector failures) through our slog logger — without this every
