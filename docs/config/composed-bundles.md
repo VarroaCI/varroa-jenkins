@@ -57,6 +57,8 @@ replaces that bundle.
 
 **Edit in composer** on the bundle page changes the catalog items. The editor does not show Git inputs, OCI inputs, or variables, and a save keeps them. A save without an item change keeps the input order. If a bundle names one item more than once, a save keeps only the first entry. A new item goes after the other items, but before the Git and OCI inputs at the end of the list. Any other Git or OCI input keeps its position by the number of items before it. A change of the item order can therefore move an item past such an input. To set an exact order, edit `spec.inputs`.
 
+**Validate** and **View bundle.yaml** compose the bundle that a save writes, in the namespace of the bundle, and save nothing. They include the Git inputs, the OCI inputs, and the variables. Each action shows the errors of the bundle. An error does not stop a save. A result shows only while the editor would send the same request again. A space at the end of a text does not change the request. If you undo a change, the earlier result shows again.
+
 ## Compose a bundle in the wizard
 
 The new controller wizard composes a bundle when you select **Compose new**. Its catalog picker groups items by namespace, with the platform namespace first. Each row shows the item type, name, namespace, catalog source, and version. Update-center plugin versions sit behind one row at the end of the platform group. A search or a type filter opens that row.
