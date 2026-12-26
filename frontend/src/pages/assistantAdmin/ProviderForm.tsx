@@ -3,6 +3,7 @@
 // whole object through commit.
 import { useState } from "react";
 import { Button } from "../../components/Button";
+import { useFeatures } from "../../context/FeaturesContext";
 import type { AssistantConfigProvider, AssistantConfigSpec } from "../../types/assistant";
 import {
   EMPTY_DRAFT,
@@ -30,6 +31,8 @@ interface ProviderFormProps {
 
 export function ProviderForm({ spec, initial, busy, commit, onDone, onCancel }: ProviderFormProps) {
   const previousName = initial?.name;
+  const engineOn = useFeatures().secretsEngine === true;
+  const engineKey = initial?.engineRef !== undefined;
   const [draft, setDraft] = useState<ProviderDraft>(() => (initial ? draftOf(initial) : EMPTY_DRAFT));
   const [attempted, setAttempted] = useState(false);
   const [confirm, setConfirm] = useState<string[]>([]);
@@ -48,7 +51,7 @@ export function ProviderForm({ spec, initial, busy, commit, onDone, onCancel }: 
     setAttempted(true);
     setError("");
     if (Object.keys(errors).length > 0) return;
-    const outcome = upsertProvider(spec, providerOf(draft), previousName);
+    const outcome = upsertProvider(spec, providerOf(draft, initial), previousName);
     if (!outcome.ok) {
       setError(outcome.message);
       return;
@@ -112,10 +115,11 @@ export function ProviderForm({ spec, initial, busy, commit, onDone, onCancel }: 
         </div>
         <div className={styles.group}>
           <label htmlFor="assistant-provider-auth" className={styles.label}>Auth</label>
-          <select id="assistant-provider-auth" className={styles.select} value={draft.auth} onChange={(e) => edit("auth")(e.target.value)}>
+          <select id="assistant-provider-auth" className={styles.select} value={draft.auth} disabled={engineKey} onChange={(e) => edit("auth")(e.target.value)}>
             <option value="apiKey">apiKey</option>
             <option value="none">none</option>
           </select>
+          {engineKey && engineOn && <p className={styles.hint}>The key comes from the secrets engine, so the auth stays apiKey.</p>}
         </div>
         <div className={styles.group}>
           <label htmlFor="assistant-provider-cidrs" className={styles.label}>CIDRs</label>

@@ -203,7 +203,17 @@ func (r *run) loop(ctx context.Context) error {
 		maxTokens := budget.MaxTokens(usage, r.cfg.SessionBudget)
 
 		turn := cur.Steps + 1
-		ch, err := r.cfg.Provider.Stream(ctx, r.cfg.Key, provider.Request{
+		key := r.cfg.Key
+		if r.cfg.KeyFor != nil {
+			if key, err = r.cfg.KeyFor(ctx); err != nil {
+				if ctx.Err() != nil {
+					return errStop
+				}
+				r.log.Info("assistant provider key not available", "error", err.Error())
+				return r.end(ctx, agent.StateFailed, agent.CodeSessionKeyMissing, keyMessage(err), "error", false)
+			}
+		}
+		ch, err := r.cfg.Provider.Stream(ctx, key, provider.Request{
 			Model: r.cfg.Model, System: system, Messages: msgs, Tools: visible, MaxTokens: maxTokens,
 		})
 		if err != nil {
@@ -244,6 +254,16 @@ func (r *run) loop(ctx context.Context) error {
 		msgs = append(msgs, assistant)
 		msgs = append(msgs, results...)
 	}
+}
+
+// keyMessage returns the text of a missing key for the session. Only a KeyRefusal has
+// a text for a person.
+func keyMessage(err error) string {
+	var refused *provider.KeyRefusal
+	if errors.As(err, &refused) {
+		return refused.Error()
+	}
+	return "the provider key is not available"
 }
 
 // preflight checks the kill switch and the budgets before a provider call.

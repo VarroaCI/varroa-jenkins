@@ -39,13 +39,14 @@ func FromSpec(s v1alpha1.AssistantConfigSpec) (provider.Config, error) {
 	}
 	for _, p := range s.Providers {
 		c.Providers = append(c.Providers, provider.Endpoint{
-			Name:        p.Name,
-			Kind:        agent.ProviderKind(p.Kind),
-			BaseURL:     p.BaseURL,
-			Models:      append([]string(nil), p.Models...),
-			Trust:       agent.ProviderTrust(p.Trust),
-			Default:     p.Name == s.DefaultProvider,
-			KeyRequired: p.Auth != v1alpha1.AssistantAuthNone,
+			Name:          p.Name,
+			Kind:          agent.ProviderKind(p.Kind),
+			BaseURL:       p.BaseURL,
+			Models:        append([]string(nil), p.Models...),
+			Trust:         agent.ProviderTrust(p.Trust),
+			Default:       p.Name == s.DefaultProvider,
+			KeyRequired:   p.Auth != v1alpha1.AssistantAuthNone,
+			KeyFromSource: p.EngineRef != nil,
 		})
 	}
 	c.ExternalDataSharing = agent.DataSharing(s.ExternalDataSharing)
@@ -83,8 +84,14 @@ func valueOr(v, def int64) int64 {
 // Build returns the snapshot of one object version. A nil object means the
 // object does not exist: the snapshot holds no providers and the default
 // limits. An object that does not pass validation gives the same empty
-// providers and sets Err.
+// providers and sets Err. A provider with an engine reference gets no key, because
+// this function has no EngineSource.
 func Build(obj *v1alpha1.AssistantConfig, factories map[agent.ProviderKind]provider.Factory, keyDir string) *Snapshot {
+	var off *EngineSource
+	return off.Build(obj, factories, keyDir)
+}
+
+func build(obj *v1alpha1.AssistantConfig, factories map[agent.ProviderKind]provider.Factory, keyDir string) *Snapshot {
 	spec := v1alpha1.DefaultAssistantConfigSpec()
 	snap := &Snapshot{}
 	if obj != nil {

@@ -16,6 +16,7 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 	"github.com/varroaci/varroa-jenkins/internal/secrets/providers"
 )
 
@@ -54,6 +55,26 @@ type engineServiceAnswer struct {
 // NewEngineEgress returns an EngineEgress with no answer yet.
 func NewEngineEgress(store EngineNetworkStore, now func() time.Time) *EngineEgress {
 	return &EngineEgress{store: store, now: now, services: map[engineService]engineServiceAnswer{}}
+}
+
+// storedRules answers the rules to the stored engine, and none with no engine or on
+// a nil EngineEgress, which is the feature off. known is the known of Rules.
+func (e *EngineEgress) storedRules(ctx context.Context, store crdstore.Backend) (rules []networkingv1.NetworkPolicyEgressRule, known bool, err error) {
+	if e == nil {
+		return nil, true, nil
+	}
+	engines, err := crdstore.List[v1alpha1.SecretsEngine](ctx, store, "", "")
+	if err != nil {
+		return nil, false, fmt.Errorf("list the secrets engine: %w", err)
+	}
+	// Each reader holds one engine, the oldest one.
+	engine := v1alpha1.OldestSecretsEngine(engines)
+	if engine == nil {
+		return nil, true, nil
+	}
+	// The Ready condition of the object reports the problem of a rule.
+	rules, _, known = e.Rules(ctx, engine.Spec)
+	return rules, known, nil
 }
 
 // Rules answers the rules from a pod to the engine of spec: one for its address

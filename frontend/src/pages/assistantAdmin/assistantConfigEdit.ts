@@ -70,8 +70,17 @@ export function draftOf(p: AssistantConfigProvider): ProviderDraft {
   };
 }
 
-/** providerOf turns a valid draft into the stored shape. Empty optional fields are left out. */
-export function providerOf(d: ProviderDraft): AssistantConfigProvider {
+/** hasStoredKey reports whether Varroa stores the key of a provider. A provider with an engineRef reads it from the secrets engine. */
+export function hasStoredKey(p: AssistantConfigProvider): boolean {
+  return (p.auth ?? "apiKey") !== "none" && p.engineRef === undefined;
+}
+
+/**
+ * providerOf turns a valid draft into the stored shape. Empty optional fields
+ * are left out. The form does not edit an engineRef, so the one of the stored
+ * provider goes back unchanged.
+ */
+export function providerOf(d: ProviderDraft, stored?: AssistantConfigProvider): AssistantConfigProvider {
   const p: AssistantConfigProvider = {
     name: d.name.trim(),
     kind: d.kind as AssistantConfigProvider["kind"],
@@ -85,6 +94,7 @@ export function providerOf(d: ProviderDraft): AssistantConfigProvider {
   if (cidrs.length > 0) p.cidrs = cidrs;
   const port = d.port.trim();
   if (port !== "") p.port = Number(port);
+  if (stored?.engineRef) p.engineRef = stored.engineRef;
   return p;
 }
 
@@ -290,9 +300,7 @@ export function confirmationFor(before: AssistantConfigSpec, after: AssistantCon
   // rename therefore removes the key too.
   for (const old of before.providers) {
     const next = after.providers.find((p) => p.name === old.name);
-    const wasKeyed = (old.auth ?? "apiKey") !== "none";
-    const remainsKeyed = next !== undefined && (next.auth ?? "apiKey") !== "none";
-    if (wasKeyed && !remainsKeyed) {
+    if (hasStoredKey(old) && !(next && hasStoredKey(next))) {
       const reason = next ? "no longer takes a key" : "is gone from this save";
       out.push(`Provider ${old.name} ${reason}, so its saved key is removed.`);
     }

@@ -837,6 +837,7 @@ func main() {
 			Secrets:              clientsetClient,
 			Namespace:            operatorNamespace,
 			NetworkPolicyEnabled: envBool("VARROA_NETWORKPOLICY_ENABLED", false),
+			EngineEgress:         engineEgress,
 			Logger:               logger.With("component", "assistant_reconciler"),
 		}
 		if err := mgr.Add(&tickerRunnable{

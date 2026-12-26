@@ -31,10 +31,15 @@ var revealCallers = []string{
 	// The value goes into a forge.Token, which prints [redacted], or it is the
 	// user name or the App ID of the credential.
 	"internal/controller/forgeops/engine.go credentialOf Reveal",
+	// The value goes into a provider.Key, which prints [redacted] and gives its bytes
+	// only to the header of a model call.
+	"internal/assistantconfig/enginekeys.go read Reveal",
 	// The engine in memory is for tests.
 	"internal/secrets/secretstest/conformance.go sign Raw",
 	"internal/secrets/secretstest/conformance.go wantValue Reveal",
 	"internal/secrets/secretstest/memory.go refusedClaim Raw",
+	// The test looks for this token in the logs, the events, and the rows.
+	"internal/assistantconfig/enginekeytest/enginekeytest.go startBus Raw",
 }
 
 // otherReveals lists the calls of the method Reveal of forge.Token, which is

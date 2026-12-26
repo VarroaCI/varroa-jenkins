@@ -216,6 +216,21 @@ func TestKeySetRefusesKeylessProvider(t *testing.T) {
 	}
 }
 
+func TestStoredKeyRefusedWithReference(t *testing.T) {
+	store := crdstore.NewFake()
+	assistantObject(t, store, engineProvider("lab"))
+	secrets := newFakeAssistantSecrets()
+	a := newTestKeys(store, secrets)
+	for name, raw := range map[string][]byte{"set": a.HandleSet(keyRequest(t, "lab", "sk-probe-ref")), "clear": a.HandleClear(keyRequest(t, "lab", ""))} {
+		if resp := decodeKeyReply(t, raw); resp.Code != bus.CodeInvalid || !strings.Contains(resp.Error, "secrets engine") {
+			t.Errorf("%s: %+v, want a refusal that names the secrets engine", name, resp)
+		}
+	}
+	if secrets.writes != 0 {
+		t.Error("a refused request wrote the Secret")
+	}
+}
+
 func TestKeySetRefusesInvalidKey(t *testing.T) {
 	store := crdstore.NewFake()
 	assistantObject(t, store, keyProvider("smoke"))

@@ -69,7 +69,7 @@ type AssistantKeys struct {
 }
 
 // HandleSet handles operator.<cluster>.assistantkeys.set. The provider must be
-// listed with auth apiKey.
+// listed with auth apiKey and no engine reference.
 func (a *AssistantKeys) HandleSet(data []byte) []byte {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -124,8 +124,8 @@ func (a *AssistantKeys) HandleClear(data []byte) []byte {
 }
 
 // checkListedKeyProvider answers a refusal code when the provider is not listed
-// in the AssistantConfig or does not take a key. An empty code means the
-// provider takes a key.
+// in the AssistantConfig, does not take a key, or reads its key from the secrets
+// engine. An empty code means the provider takes a stored key.
 func (a *AssistantKeys) checkListedKeyProvider(ctx context.Context, name string) (string, string) {
 	if name == "" {
 		return bus.CodeInvalid, "a provider name is required"
@@ -144,6 +144,9 @@ func (a *AssistantKeys) checkListedKeyProvider(ctx context.Context, name string)
 		}
 		if p.Auth == v1alpha1.AssistantAuthNone {
 			return bus.CodeInvalid, "the provider takes no key"
+		}
+		if p.EngineRef != nil {
+			return bus.CodeInvalid, "the provider reads its key from the secrets engine"
 		}
 		return "", ""
 	}

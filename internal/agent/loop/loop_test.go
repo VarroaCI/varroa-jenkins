@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -515,6 +517,66 @@ type keepProvider struct {
 func (p *keepProvider) Stream(ctx context.Context, k provider.Key, req provider.Request) (<-chan provider.Delta, error) {
 	p.last = req
 	return p.scriptProvider.Stream(ctx, k, req)
+}
+
+// keyProvider keeps the key of each call as the bytes of a header.
+type keyProvider struct {
+	scriptProvider
+	keys []string
+}
+
+func (p *keyProvider) Stream(ctx context.Context, k provider.Key, req provider.Request) (<-chan provider.Delta, error) {
+	h := http.Header{}
+	k.SetHeader(h, "X", "")
+	p.keys = append(p.keys, h.Get("X"))
+	return p.scriptProvider.Stream(ctx, k, req)
+}
+
+// TestRun_KeyForEachCall proves that each provider call asks for its key, and that a
+// refusal ends the session with the text of the refusal alone.
+func TestRun_KeyForEachCall(t *testing.T) {
+	for name, tt := range map[string]struct {
+		err  error
+		want string
+	}{
+		"a refusal":     {&provider.KeyRefusal{Provider: "p", Text: "The cause."}, "Varroa cannot read the key of the provider p. The cause."},
+		"another error": {io.ErrUnexpectedEOF, "the provider key is not available"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			kp := &keyProvider{scriptProvider: scriptProvider{turns: [][]provider.Delta{toolTurn("c1", "get_run", `{"run":"r1"}`), textTurn("done")}}}
+			f.cfg.Provider, f.cfg.Key = kp, provider.NewKey([]byte("unused"))
+			calls := 0
+			f.cfg.KeyFor = func(context.Context) (provider.Key, error) {
+				calls++
+				if calls == 2 {
+					return provider.Key{}, tt.err
+				}
+				return provider.NewKey([]byte("stub-one")), nil
+			}
+			if err := Run(t.Context(), f.cfg, TriggerStart); err != nil {
+				t.Fatal(err)
+			}
+			if s := f.session(t); s.State != agent.StateFailed || calls != 2 || !slices.Equal(kp.keys, []string{"stub-one"}) {
+				t.Fatalf("state %s after %d reads and %d provider calls", s.State, calls, len(kp.keys))
+			}
+			evs, err := f.st.Events(t.Context(), f.id, 0, 1000)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got agent.ErrorPayload
+			for _, e := range evs {
+				if e.Type == agent.EventError {
+					if err := json.Unmarshal(e.Payload, &got); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if got.Code != agent.CodeSessionKeyMissing || got.Message != tt.want {
+				t.Errorf("error event %+v, want %q", got, tt.want)
+			}
+		})
+	}
 }
 
 func TestRun_SystemBaseReachesProvider(t *testing.T) {

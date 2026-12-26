@@ -19,6 +19,10 @@
 #                                            the job that scans it. --secret also makes the Git Secret of the
 #                                            Tenant. A second forge --secret makes only that Secret again.
 #                                            Prints the chart values, as JSON, that let the operator trust the forge.
+#   model [--remove]                         Makes a model server, which prints the SHA-256 of each key that it
+#                                            gets, and adds one provider for it to the AssistantConfig.
+#                                            --remove takes only this provider out again, and fails when the
+#                                            spec then differs from the one before. down does the same.
 #   hold | release                           Holds one change of the cell in manual mode, or lets it through.
 #   lock | unlock                            Seals or unseals the engine.
 #   audit                                    Prints the time, operation, path, and result of each request.
@@ -69,6 +73,11 @@ forge_repo=pipeline
 forge_token="live-check"
 forge_id="live-forge"
 forge_path=kv/live/forge
+# The model server of this check, and its provider in the AssistantConfig of the cluster.
+model_pod=model
+model_image=docker.io/library/python:3.13-alpine
+model_provider=lc-model
+model_path=kv/live/model
 label_key=varroa.dev/live-check
 label_value=secrets-engine
 key_secret=varroa-identity-keys
@@ -719,6 +728,148 @@ GROOVY
     extraVolumeMounts: [{name: "live-check", mountPath: $d, readOnly: true}]}}'
 }
 
+# --- the model ----------------------------------------------------------------
+
+assistant_config() { k get assistantconfigs.varroa.dev varroa-assistant -o json; }
+
+# model_not_ready prints what the operator still has to do for the provider. The
+# message of the condition names each provider with no egress rule.
+model_not_ready() {
+  assistant_config | jq -r --arg p "$model_provider" '
+    ([.status.conditions[]? | select(.type == "EgressReady")][0].message // "") as $egress |
+    if .status.observedGeneration != .metadata.generation then "the operator did not read the object"
+    elif any(.status.providers[]?; .name == $p) | not then "the status does not name the provider"
+    elif $egress | contains($p) then $egress
+    else "" end'
+}
+
+# model_patch_failed ends the script after a failed patch. The server can apply a patch
+# whose answer is lost, so only the object tells whether the provider is there. The saved
+# copy goes only when the object proves that the provider is absent.
+model_patch_failed() {
+  local live there
+  if live="$(assistant_config)" &&
+    there="$(jq --arg p "$model_provider" 'any(.spec.providers[]; .name == $p)' <<<"$live")"; then
+    if [ "$there" = false ]; then
+      rm -f "$list.model"
+      die "the patch failed, and the AssistantConfig does not have the provider $model_provider"
+    fi
+    die "the patch failed, but the AssistantConfig has the provider $model_provider. Run model --remove."
+  fi
+  die "the patch failed, and the AssistantConfig does not answer. The provider $model_provider can be there. Run model --remove."
+}
+
+cmd_model() {
+  if [ "${1:-}" = --remove ]; then
+    [ "$#" -eq 1 ] || usage
+    [ -s "$list.model" ] || die "no provider of this check is in the AssistantConfig"
+    remove_model_provider || die "the AssistantConfig still needs a look"
+    return
+  fi
+  [ "$#" -eq 0 ] || usage
+  if list_is_empty; then die "the list is empty. Run up first."; fi
+  [ ! -e "$list.model" ] || die "the provider is already there. Run model --remove first."
+  local engine live patch
+  engine="$(engine_objects | jq -r '.[0].metadata.name // ""')"
+  [ -n "$engine" ] || die "no SecretsEngine object has the address $address"
+  live="$(assistant_config)"
+  jq -e --arg p "$model_provider" '(.spec.providers | length > 0) and all(.spec.providers[]; .name != $p)' <<<"$live" >/dev/null ||
+    die "the AssistantConfig has no provider, or it already has $model_provider"
+
+  if [ -z "$(listed_uid Pod "$ns" "$model_pod")" ]; then
+    jq -Rs --arg n "$model_pod" --arg s "$ns" --arg k "$label_key" --arg v "$label_value" '
+      {apiVersion: "v1", kind: "ConfigMap", metadata: {name: $n, namespace: $s, labels: {($k): $v}}, data: {"server.py": .}}' \
+      "$root/hack/live-model/server.py" | create
+    create <<YAML
+apiVersion: v1
+kind: Service
+metadata:
+  name: $model_pod
+  namespace: $ns
+  labels: {$label_key: $label_value}
+spec:
+  selector: {app: $model_pod}
+  ports: [{name: http, port: 80, targetPort: 8080}]
+YAML
+    create <<YAML
+apiVersion: v1
+kind: Pod
+metadata:
+  name: $model_pod
+  namespace: $ns
+  labels: {app: $model_pod, $label_key: $label_value}
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: model
+      image: $model_image
+      command: [python3, /run/program/server.py]
+      ports: [{containerPort: 8080}]
+      readinessProbe:
+        httpGet: {path: /, port: 8080}
+        periodSeconds: 2
+      resources:
+        requests: {cpu: 10m, memory: 32Mi}
+        limits: {memory: 128Mi}
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: [ALL]}
+      volumeMounts: [{name: program, mountPath: /run/program}]
+  volumes:
+    - name: program
+      configMap: {name: $model_pod}
+YAML
+  fi
+  k wait --namespace="$ns" --for=condition=Ready --timeout=300s "pod/$model_pod" >&2
+
+  # The object is not an object of this run, so the script saves its spec, which holds
+  # no key. The version in the patch refuses a change between the read and the write.
+  (umask 077; jq '{uid: .metadata.uid, spec: .spec}' <<<"$live" >"$list.model")
+  patch="$(jq -c --arg p "$model_provider" --arg u "http://$model_pod.$ns.svc/v1" --arg e "$engine" --arg path "$model_path" '[
+    {op: "test", path: "/metadata/resourceVersion", value: .metadata.resourceVersion},
+    {op: "add", path: "/spec/providers/-", value: {name: $p, kind: "openai-compatible", baseURL: $u,
+      models: ["live-check"], trust: "internal", auth: "apiKey",
+      engineRef: {engine: $e, role: "live-model", path: $path, field: "key"}}}]' <<<"$live")"
+  k patch assistantconfigs.varroa.dev varroa-assistant --type=json -p "$patch" >&2 || model_patch_failed
+  wait_for 120 "the provider is not ready" model_not_ready || die "look at the status of the AssistantConfig. Then run model --remove."
+  say "the AssistantConfig has the provider $model_provider, which reads the field key at $model_path with the role live-model"
+}
+
+# remove_model_provider takes the provider of this check out of the AssistantConfig, and
+# compares the spec with the saved one. It changes nothing else, also on a difference.
+# The caller tests its result, which turns off "set -e", so each step names its failure.
+remove_model_provider() {
+  local live patch
+  live="$(assistant_config)" || return 1
+  if [ "$(jq -r .metadata.uid <<<"$live")" != "$(jq -r .uid "$list.model")" ]; then
+    say "the AssistantConfig is another object now. Look at it, and remove the file $list.model."
+    return 1
+  fi
+  patch="$(jq -c --arg p "$model_provider" '[.spec.providers[].name] | index($p) // empty' <<<"$live")" || return 1
+  if [ -n "$patch" ]; then
+    patch="$(jq -c --arg i "$patch" --arg p "$model_provider" '[
+      {op: "test", path: "/metadata/resourceVersion", value: .metadata.resourceVersion},
+      {op: "test", path: "/spec/providers/\($i)/name", value: $p},
+      {op: "remove", path: "/spec/providers/\($i)"}]' <<<"$live")" || return 1
+    k patch assistantconfigs.varroa.dev varroa-assistant --type=json -p "$patch" >&2 || return 1
+    live="$(assistant_config)" || return 1
+  fi
+  if ! diff <(jq -S .spec "$list.model") <(jq -S .spec <<<"$live") >&2; then
+    say "the spec of the AssistantConfig differs from the saved one. Another person can have changed it."
+    say "Look at the difference, and then remove the file $list.model."
+    return 1
+  fi
+  rm -f "$list.model"
+  say "the provider $model_provider is gone, and the spec equals the saved one"
+}
+
 # not_held and not_released print the state of the cell that the check waits for.
 not_held() {
   k get controllers.varroa.dev "$1" --namespace="$release" -o json |
@@ -1052,10 +1203,18 @@ cmd_down() {
     say "the list is empty, so there is nothing to remove"
     return
   fi
-  local engines line lines=() i failed=0
+  local engines line lines=() i failed=0 left
   if has_kind secretsengines.varroa.dev; then
     engines="$(engine_objects | jq -r '.[].metadata.name')"
     [ -z "$engines" ] || die "the SecretsEngine object $engines still uses this engine. Turn the feature off first."
+  fi
+  # The provider goes before its server. The model server goes with the list.
+  if [ -s "$list.model" ]; then
+    remove_model_provider || die "the provider $model_provider needs a look. Run down again."
+  else
+    left="$(row_assistant)"
+    [[ "$left" != *" of a check"* ]] ||
+      die "the AssistantConfig has a provider of a check, and there is no saved copy. Remove it by hand, and run down again: $left"
   fi
   if [ "$foreign" -eq 0 ] && [ -n "$(listed_uid CellPool.varroa.dev - "$pool")" ]; then
     delete_cells || die "the cells of the CellPool $pool are not gone. Run down again."
@@ -1128,10 +1287,18 @@ leftovers() {
   done
 }
 
+row_assistant() {
+  if has_kind assistantconfigs.varroa.dev; then
+    k get assistantconfigs.varroa.dev -o json | jq -r '.items[] | .metadata.name as $n | .spec.providers[]? |
+      (select(.name | startswith("lc-")) | "AssistantConfig \($n) has the provider \(.name) of a check"),
+      (select(.engineRef) | "the provider \(.name) of the AssistantConfig \($n) has an engineRef")'
+  fi
+}
+
 cmd_proof() {
   [ "$#" -eq 0 ] || usage
   local row out failed=0
-  for row in row_chart row_recorder row_nats_grants row_network_policy row_operator leftovers; do
+  for row in row_chart row_recorder row_nats_grants row_network_policy row_operator row_assistant leftovers; do
     out="$("$row")"
     if [ -n "$out" ]; then
       failed=1
@@ -1154,7 +1321,7 @@ cmd_proof() {
 
 command="${1:-}"
 case "$command" in
-  up | trust | put | role | cell | forge | hold | release | search | header | lock | unlock | audit | down | proof) ;;
+  up | trust | put | role | cell | forge | model | hold | release | search | header | lock | unlock | audit | down | proof) ;;
   *) usage ;;
 esac
 shift

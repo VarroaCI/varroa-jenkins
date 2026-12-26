@@ -211,6 +211,20 @@ describe("TranscriptView of an agent task run", () => {
     expect(screen.getByText(/Varroa received the commits of the run/).textContent).toContain("(2048 bytes)");
   });
 
+  it("shows the cause of a missing key in a conversation, and no message of another code", () => {
+    const message = "Varroa cannot read the key of the provider lab. The secrets engine is locked.";
+    const model: TranscriptModel = {
+      ...emptyModel(),
+      rows: [
+        { kind: "error", seq: 1, code: "session_key_missing", message },
+        { kind: "error", seq: 2, code: "provider_error", message: "hidden cause" },
+      ],
+    };
+    render(<TranscriptView model={model} />);
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(screen.queryByText("hidden cause")).toBeNull();
+  });
+
   it("shows the message of a run for a fork as one status line", () => {
     const model: TranscriptModel = {
       ...emptyModel(),

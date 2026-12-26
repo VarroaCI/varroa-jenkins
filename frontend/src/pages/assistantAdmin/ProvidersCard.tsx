@@ -1,11 +1,13 @@
 // ProvidersCard lists the providers of the AssistantConfig object and holds
 // the add, edit, and remove actions. Each save writes the whole object. The
-// key of each provider with auth apiKey is set in the key list below the table.
+// key of each provider with a stored key is set in the key list below the table.
+// That list names the source of a key that comes from the secrets engine.
 import { useState } from "react";
 import { Card } from "../../components/Card";
 import { Button } from "../../components/Button";
+import { useFeatures } from "../../context/FeaturesContext";
 import type { AssistantConfigProvider, AssistantConfigSpec } from "../../types/assistant";
-import { MAX_PROVIDERS, removeProvider } from "./assistantConfigEdit";
+import { MAX_PROVIDERS, hasStoredKey, removeProvider } from "./assistantConfigEdit";
 import { ProviderForm } from "./ProviderForm";
 import { ProviderKeyForm } from "./ProviderKeyForm";
 import styles from "./ProvidersCard.module.css";
@@ -21,9 +23,12 @@ interface ProvidersCardProps {
   onKeyChanged: () => void;
 }
 
-/** keyLabel words the key state of one provider in the table. */
-export function keyLabel(p: AssistantConfigProvider, keySet: boolean | undefined): string {
+const ENGINE_DOCS = "https://varroa.dev/docs/operations/secrets-engine/";
+
+/** keyLabel words the key state of one provider in the table. engineOn says that the secrets engine is on. */
+export function keyLabel(p: AssistantConfigProvider, keySet: boolean | undefined, engineOn: boolean): string {
   if (p.auth === "none") return "not needed";
+  if (p.engineRef) return engineOn ? "secrets engine" : "not set";
   if (keySet === undefined) return "not reported";
   return keySet ? "set" : "not set";
 }
@@ -37,8 +42,11 @@ export function ProvidersCard({ spec, keySetOf, busy, commit, onKeyChanged }: Pr
   const others = (name: string) => spec.providers.filter((p) => p.name !== name);
   const removingIsDefault = removing !== null && spec.defaultProvider === removing;
   const needsNewDefault = removingIsDefault && others(removing).length > 0;
-  const removingKeyed = removing !== null && (spec.providers.find((p) => p.name === removing)?.auth ?? "apiKey") !== "none";
-  const apiKeyProviders = spec.providers.filter((p) => p.auth !== "none");
+  const engineOn = useFeatures().secretsEngine === true;
+  const removingKeyed = spec.providers.some((p) => p.name === removing && hasStoredKey(p));
+  const storedKeys = spec.providers.some(hasStoredKey);
+  // With the engine off, the list does not name a provider with a reference.
+  const keyProviders = spec.providers.filter((p) => hasStoredKey(p) || (engineOn && p.engineRef));
   const editing = mode?.kind === "edit" ? spec.providers.find((p) => p.name === mode.name) : undefined;
 
   function startRemove(name: string) {
@@ -81,7 +89,7 @@ export function ProvidersCard({ spec, keySetOf, busy, commit, onKeyChanged }: Pr
                 <td>{p.models.join(", ")}</td>
                 <td>{p.trust}</td>
                 <td>{p.auth ?? "apiKey"}</td>
-                <td>{keyLabel(p, keySetOf(p.name))}</td>
+                <td>{keyLabel(p, keySetOf(p.name), engineOn)}</td>
                 <td className={styles.mono}>{p.baseURL ?? ""}</td>
                 <td className={styles.mono}>{(p.cidrs ?? []).join(", ")}</td>
                 <td>{p.port ?? ""}</td>
@@ -150,15 +158,22 @@ export function ProvidersCard({ spec, keySetOf, busy, commit, onKeyChanged }: Pr
         </div>
       )}
 
-      {apiKeyProviders.length > 0 && (
+      {keyProviders.length > 0 && (
         <>
           <h3 className={styles.keysHeading}>Provider keys</h3>
-          <p className={styles.note}>A key is never shown after it is saved. Saving a key replaces the stored key.</p>
+          {storedKeys && <p className={styles.note}>A key is never shown after it is saved. Saving a key replaces the stored key.</p>}
           <ul className={styles.keys}>
-            {apiKeyProviders.map((p) => (
+            {keyProviders.map((p) => (
               <li key={p.name}>
                 <span className={styles.keyName}>{p.name}</span>
-                <ProviderKeyForm name={p.name} keySet={keySetOf(p.name) === true} onChanged={onKeyChanged} />
+                {p.engineRef ? (
+                  <p className={styles.note}>
+                    The key comes from the secrets engine {p.engineRef.engine ?? "main"}, with the role {p.engineRef.role}.{" "}
+                    <a href={ENGINE_DOCS} target="_blank" rel="noreferrer">Secrets engine docs</a>
+                  </p>
+                ) : (
+                  <ProviderKeyForm name={p.name} keySet={keySetOf(p.name) === true} onChanged={onKeyChanged} />
+                )}
               </li>
             ))}
           </ul>

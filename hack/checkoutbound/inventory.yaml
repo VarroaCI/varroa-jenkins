@@ -162,7 +162,7 @@ connections:
   - component: bff
     destination: Secrets engine (OpenBao or HashiCorp Vault)
     hosts: []
-    purpose: Read the declared provider keys of the assistant. This version makes no such call yet.
+    purpose: Read the declared provider keys of the assistant.
     protocol: "HTTPS 443, or the port in the address"
     control: secretsEngine.openbao.address
     disable: "Yes. Keep secretsEngine.enabled false. The default is false."
@@ -248,7 +248,7 @@ connections:
   - component: agentrunner
     destination: Secrets engine (OpenBao or HashiCorp Vault)
     hosts: []
-    purpose: Read the declared keys of the model providers. This version makes no such call yet.
+    purpose: Read the declared keys of the model providers.
     protocol: "HTTPS 443, or the port in the address"
     control: secretsEngine.openbao.address
     disable: "Yes. Keep secretsEngine.enabled false. The default is false."
@@ -504,6 +504,8 @@ identifiers:
     reason: Dashboard link and placeholder text. The user's browser opens it. No component dials it.
   - host: gitlab.com
     reason: Dashboard link. The user's browser opens it. No component dials it.
+  - host: varroa.dev
+    reason: Dashboard link to the docs page of the secrets engine. The user's browser opens it. No component dials it.
   - host: json-schema.org
     reason: JSON Schema dialect identifier in the pipeline template validator.
   - host: www.w3.org

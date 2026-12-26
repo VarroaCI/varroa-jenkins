@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/nats-io/nats.go"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -62,16 +63,54 @@ func (rt *AssistantRuntime) GetConfig(ctx context.Context) (*v1alpha1.AssistantC
 
 // PutConfig sends the object to the operator of this cluster. The operator
 // validates it and applies it with its resourceVersion fence. A reply holds
-// the stored object.
+// the stored object. The answer is 400 for a new or changed engine reference while
+// the secrets engine is off.
 func (rt *AssistantRuntime) PutConfig(ctx context.Context, obj *v1alpha1.AssistantConfig) (*v1alpha1.AssistantConfig, *AssistantConfigError) {
 	if rt.Operator == nil {
 		return nil, &AssistantConfigError{Status: http.StatusServiceUnavailable, Code: assistantCfgErrUnavailable, Message: assistantCfgErrNoOperator}
+	}
+	if serr := rt.engineRefRefusal(ctx, obj.Spec); serr != nil {
+		return nil, serr
 	}
 	out, err := rt.Operator.UpdateAssistantConfig(ctx, rt.Cluster, obj)
 	if err != nil {
 		return nil, assistantConfigFailure(err)
 	}
 	return out, nil
+}
+
+// engineRefRefusal refuses a spec that adds or changes an engine reference while the
+// secrets engine is off. A repeat and a removal of a stored reference pass.
+func (rt *AssistantRuntime) engineRefRefusal(ctx context.Context, next v1alpha1.AssistantConfigSpec) *AssistantConfigError {
+	if rt.SecretsEngine || !slices.ContainsFunc(next.Providers, func(p v1alpha1.AssistantProvider) bool { return p.EngineRef != nil }) {
+		return nil
+	}
+	stored, serr := rt.GetConfig(ctx)
+	if serr != nil {
+		return serr
+	}
+	refs := map[string]v1alpha1.AssistantEngineRef{}
+	for _, p := range stored.Spec.Providers {
+		if p.EngineRef != nil {
+			refs[p.Name] = withDefaultEngine(*p.EngineRef)
+		}
+	}
+	for _, p := range next.Providers {
+		// No valid reference is equal to the empty one of an absent entry.
+		if p.EngineRef != nil && withDefaultEngine(*p.EngineRef) != refs[p.Name] {
+			return &AssistantConfigError{Status: http.StatusBadRequest, Code: assistantCfgErrInvalid,
+				Message: "the engineRef of the provider " + p.Name + " cannot change while the secrets engine is off: secretsEngine.enabled of the chart is false"}
+		}
+	}
+	return nil
+}
+
+// withDefaultEngine sets the engine name that the CRD gives to a reference with none.
+func withDefaultEngine(ref v1alpha1.AssistantEngineRef) v1alpha1.AssistantEngineRef {
+	if ref.Engine == "" {
+		ref.Engine = "main"
+	}
+	return ref
 }
 
 // assistantConfigFailure maps an operator or bus error to a refusal. A reply

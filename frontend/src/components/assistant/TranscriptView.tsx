@@ -30,7 +30,7 @@ export function TranscriptView({
   approvalActions?: (approvalId: string) => ReactNode;
   sessionState?: AssistantSessionState | null;
   pending?: PendingMessage | null;
-  /** taskRun is true for a run of an agent task. Its error rows also show the message, because the message holds the cause. */
+  /** taskRun is true for a run of an agent task. Its error rows also show the message, because the message holds the cause. A row for a missing key does so in each session. */
   taskRun?: boolean;
 }) {
   const reduced = useReducedMotion();
@@ -127,7 +127,7 @@ export function TranscriptView({
           return (
             <p key={`e${row.seq}`} role="alert" className={styles.error} title={`${row.code}: ${row.message}`}>
               {labelFor("streamErrorCodes", row.code)}
-              {taskRun && row.message && <span className={styles.errorDetail}>{row.message}</span>}
+              {(taskRun || row.code === "session_key_missing") && row.message && <span className={styles.errorDetail}>{row.message}</span>}
             </p>
           );
         })}

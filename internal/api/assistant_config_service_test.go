@@ -166,6 +166,52 @@ func TestUpdateAssistantConfigMapsOperatorCodes(t *testing.T) {
 	}
 }
 
+// TestEngineReferenceWithFeatureOff pins that a write cannot add or change a
+// reference while the engine is off, and that each other write passes.
+func TestEngineReferenceWithFeatureOff(t *testing.T) {
+	ref := func(role string) *v1alpha1.AssistantEngineRef {
+		return &v1alpha1.AssistantEngineRef{Engine: "main", Role: role, Path: "secret/models/lab", Field: "key"}
+	}
+	noEngine := ref("models")
+	noEngine.Engine = ""
+	for name, tt := range map[string]struct {
+		on           bool
+		stored, next *v1alpha1.AssistantEngineRef
+		status       int
+	}{
+		"add":                   {next: ref("models"), status: http.StatusBadRequest},
+		"change":                {stored: ref("models"), next: ref("other"), status: http.StatusBadRequest},
+		"repeat":                {stored: ref("models"), next: ref("models"), status: http.StatusOK},
+		"repeat with no engine": {stored: ref("models"), next: noEngine, status: http.StatusOK},
+		"remove":                {stored: ref("models"), status: http.StatusOK},
+		"add with the engine":   {on: true, next: ref("models"), status: http.StatusOK},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, op, _ := assistantConfigFixture(t)
+			f.rt.SecretsEngine = tt.on
+			config := func(ref *v1alpha1.AssistantEngineRef) *v1alpha1.AssistantConfig {
+				return &v1alpha1.AssistantConfig{ObjectMeta: metav1.ObjectMeta{Name: v1alpha1.AssistantConfigName, ResourceVersion: "1"},
+					Spec: v1alpha1.AssistantConfigSpec{Providers: []v1alpha1.AssistantProvider{{Name: "lab", EngineRef: ref}}}}
+			}
+			op.stored, op.rv = config(tt.stored), 1
+			rec := f.do(t, f.admin, http.MethodPut, "/assistant/config", config(tt.next))
+			if rec.Code != tt.status {
+				t.Fatalf("PUT: %d %s, want %d", rec.Code, rec.Body.String(), tt.status)
+			}
+			if (op.lastPut != nil) != (tt.status == http.StatusOK) {
+				t.Error("a refused write reached the operator, or a good one did not")
+			}
+			if tt.status == http.StatusOK {
+				var got v1alpha1.AssistantConfig
+				decodeBody(t, f.do(t, f.admin, http.MethodGet, "/assistant/config", nil), &got)
+				if (got.Spec.Providers[0].EngineRef == nil) != (tt.next == nil) {
+					t.Errorf("the answer has the reference %+v", got.Spec.Providers[0].EngineRef)
+				}
+			}
+		})
+	}
+}
+
 func TestPutAssistantConfigPublishesActivity(t *testing.T) {
 	f, _, sink := assistantConfigFixture(t)
 	rec := f.do(t, f.admin, http.MethodPut, "/assistant/config", v1alpha1.AssistantConfig{})

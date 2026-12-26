@@ -37,6 +37,10 @@ MCP endpoint of the BFF only.
 The runner mints the token with the signing key that the chart mounts. The BFF
 verifies the token with the same key.
 
+A session never holds the key of its model provider. The runner adds the key to
+the model call. A key from the [secrets engine](assistant.md#a-key-from-the-secrets-engine)
+stays in memory for at most 300 seconds.
+
 ## No forge token leaves the operator
 
 The instructions read and the issue creation both run in the operator of the

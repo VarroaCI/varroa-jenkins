@@ -197,6 +197,14 @@ export interface AssistantSettingsUpdate {
   };
 }
 
+/** The place of a provider key in the secrets engine. It holds no value. */
+export interface AssistantEngineRef {
+  engine?: string;
+  role: string;
+  path: string;
+  field: string;
+}
+
 /** One model provider of the AssistantConfig object. */
 export interface AssistantConfigProvider {
   name: string;
@@ -207,6 +215,8 @@ export interface AssistantConfigProvider {
   auth?: "apiKey" | "none";
   cidrs?: string[];
   port?: number;
+  /** With engineRef, the provider has no stored key. */
+  engineRef?: AssistantEngineRef;
 }
 
 /** The spec of the AssistantConfig object varroa-assistant. */

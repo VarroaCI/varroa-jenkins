@@ -191,6 +191,32 @@ func TestReconcileWritesStatusKeySet(t *testing.T) {
 	}
 }
 
+// engineProvider is a listed provider whose key is in the secrets engine.
+func engineProvider(name string) v1alpha1.AssistantProvider {
+	p := keyProvider(name)
+	p.EngineRef = &v1alpha1.AssistantEngineRef{Engine: "main", Role: "models", Path: "secret/models/" + name, Field: "key"}
+	return p
+}
+
+func TestReferenceRemovesStoredKey(t *testing.T) {
+	store := crdstore.NewFake()
+	assistantObject(t, store, engineProvider("smoke"), keyProvider("other"))
+	secrets := newFakeAssistantSecrets()
+	secrets.secrets[testNamespace+"/"+v1alpha1.AssistantKeySecretName] = keySecret(true, map[string]string{"smoke": "sk-drop", "other": "sk-keep"})
+	if err := reconcilerFor(store, secrets, true).Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	data := secrets.secrets[testNamespace+"/"+v1alpha1.AssistantKeySecretName].Data
+	if len(data) != 1 || string(data["other"]) != "sk-keep" {
+		t.Errorf("the Secret has %d keys, want the key of the other provider alone", len(data))
+	}
+	for _, p := range storedStatus(t, store).Providers {
+		if p.KeySet != (p.Name == "other") {
+			t.Errorf("keySet of %s is %v", p.Name, p.KeySet)
+		}
+	}
+}
+
 // TestReconcileConditionNamesProviderWithoutCIDRs pins the EgressReady condition
 // when a listed provider has no CIDRs.
 func TestReconcileConditionNamesProviderWithoutCIDRs(t *testing.T) {

@@ -256,7 +256,7 @@ Read the conditions in the Settings tab or on `/agents`.
 | `InstructionsResolved` | `HostNotAllowed` | Use an `https` repository URL on port 443. |
 | `InstructionsResolved` | `FetchFailed` | If no credential matches, add one that lists the host. See [Forge credential](#forge-credential). Otherwise check the operator logs. The ticker retries after ten minutes. |
 | `ProviderReady` | `UnknownProvider`, `UnknownModel` | Use a provider and model from the chart. |
-| `ProviderReady` | `KeyMissing` | Add the provider key to the chart secret. |
+| `ProviderReady` | `KeyMissing` | [Set the provider key](assistant.md#provider-keys). |
 | `ProviderReady` | `AssistantDisabled` | Turn on the assistant in the chart. |
 | `UnattendedAllowed` | `NotGranted` | Grant the allowlist on `/agents`. |
 | `Paused` | `Disabled` | Set `spec.enabled` to `true`. |

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -161,6 +162,16 @@ func (r *AssistantReconciler) serviceEgress(ctx context.Context, providers []v1a
 	return out, nil
 }
 
+// engineRules answers the rules to the secrets engine while a provider has an
+// engine reference, and none in each other case. known is the known of
+// EngineEgress.Rules.
+func (r *AssistantReconciler) engineRules(ctx context.Context, providers []v1alpha1.AssistantProvider) (rules []networkingv1.NetworkPolicyEgressRule, known bool, err error) {
+	if !slices.ContainsFunc(providers, func(p v1alpha1.AssistantProvider) bool { return p.EngineRef != nil }) {
+		return nil, true, nil
+	}
+	return r.EngineEgress.storedRules(ctx, r.Store)
+}
+
 // assistantPortsInRange reports whether every port that a rule of p uses is a
 // TCP port. The CIDR rule uses the explicit port. The Service rule uses the
 // port written in the base URL. The raw value is read, because EffectivePort
@@ -182,8 +193,9 @@ func assistantPortsInRange(p v1alpha1.AssistantProvider) bool {
 // provider whose base URL names a Service gets the rule in services. The policy
 // selects only the BFF and the agent runner, and it restricts egress only. It
 // returns nil when no rule remains. The second result names each provider that
-// lacks a rule it needs, with the cause.
-func buildAssistantEgressPolicy(namespace string, providers []v1alpha1.AssistantProvider, services map[string]assistantServiceEgress) (*networkingv1.NetworkPolicy, []string) {
+// lacks a rule it needs, with the cause. engine holds the rules to the secrets
+// engine, one time for all providers.
+func buildAssistantEgressPolicy(namespace string, providers []v1alpha1.AssistantProvider, services map[string]assistantServiceEgress, engine ...networkingv1.NetworkPolicyEgressRule) (*networkingv1.NetworkPolicy, []string) {
 	ordered := append([]v1alpha1.AssistantProvider(nil), providers...)
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].Name < ordered[j].Name })
 
@@ -225,6 +237,7 @@ func buildAssistantEgressPolicy(namespace string, providers []v1alpha1.Assistant
 			missing = append(missing, p.Name+" (no CIDRs)")
 		}
 	}
+	rules = append(rules, engine...)
 	if len(rules) == 0 {
 		return nil, missing
 	}

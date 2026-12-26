@@ -2,6 +2,7 @@ package provider
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -25,6 +26,7 @@ type Registry struct {
 	entries []Entry
 	byName  map[string]int
 	keyDir  string
+	source  KeySource
 }
 
 // NewRegistry builds one adapter for each endpoint with the factory of its
@@ -44,6 +46,14 @@ func NewRegistry(c Config, factories map[agent.ProviderKind]Factory, keyDir stri
 		r.entries = append(r.entries, Entry{Endpoint: e, Provider: p})
 	}
 	return r, nil
+}
+
+// WithKeySource returns a copy of the registry that gets the key of each endpoint
+// with KeyFromSource from s.
+func (r *Registry) WithKeySource(s KeySource) *Registry {
+	out := *r
+	out.source = s
+	return &out
 }
 
 // Config returns the decoded configuration the registry was built from.
@@ -90,28 +100,42 @@ func (r *Registry) HasModel(provider, model string) bool {
 }
 
 // Available reports whether the provider exists and can be called. A provider
-// that needs a key needs a non-empty key file.
+// that needs a key needs a non-empty key file. A provider with KeyFromSource is
+// available with no call to the source, which answers at the model call.
 func (r *Registry) Available(name string) bool {
 	e, ok := r.Get(name)
 	if !ok {
 		return false
 	}
-	if !e.Endpoint.KeyRequired {
+	if !e.Endpoint.KeyRequired || e.Endpoint.KeyFromSource {
 		return true
 	}
 	k, err := r.LoadKey(name)
 	return err == nil && !k.Empty()
 }
 
+// KeyFor returns the key of one model call. It asks the key source for a provider
+// with KeyFromSource, and it never reads the key file of such a provider.
+func (r *Registry) KeyFor(ctx context.Context, name string) (Key, error) {
+	e, ok := r.Get(name)
+	if !ok || !e.Endpoint.KeyFromSource {
+		return r.LoadKey(name)
+	}
+	if r.source == nil {
+		return Key{}, fmt.Errorf("%w: no key source for %s", ErrKeyUnavailable, name)
+	}
+	return r.source.Key(ctx, name)
+}
+
 // LoadKey reads the key file of the provider on every call. The file is named
-// after the provider. A provider that needs no key gives an empty Key and no
-// error.
+// after the provider. A provider that needs no key, or that has KeyFromSource,
+// gives an empty Key and no error.
 func (r *Registry) LoadKey(name string) (Key, error) {
 	e, ok := r.Get(name)
 	if !ok {
 		return Key{}, fmt.Errorf("%w: unknown provider %q", ErrKeyUnavailable, name)
 	}
-	if !e.Endpoint.KeyRequired {
+	if !e.Endpoint.KeyRequired || e.Endpoint.KeyFromSource {
 		return Key{}, nil
 	}
 	raw, err := os.ReadFile(filepath.Join(r.keyDir, name))

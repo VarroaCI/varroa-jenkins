@@ -76,6 +76,7 @@ Each provider has these fields:
 - `models` lists the model ids that a user may choose. It needs at least one.
 - `trust` is `internal` when the endpoint runs inside your network, and `external` otherwise.
 - `auth` is `apiKey` (the default) when the provider needs a key, and `none` when it does not.
+- `engineRef` names the key in the [secrets engine](#a-key-from-the-secrets-engine). It needs `auth: apiKey`.
 - `cidrs` lists the address ranges of a provider outside the cluster. A provider
   that is a Service in the cluster needs none.
 - `port` is the TCP port of the `cidrs` rule. Zero takes the port of `baseURL`.
@@ -103,8 +104,40 @@ agent runner read the mounted file on each call, so a new key takes effect
 within about one minute.
 
 The operator owns the Secret. It removes each key whose provider is not listed,
-or whose provider has `auth: none`. A Secret that you create by hand is adopted
+has `auth: none`, or has an `engineRef`. A Secret that you create by hand is adopted
 on the next pass. Its keys for listed providers stay.
+
+### A key from the secrets engine
+
+With a [secrets engine](../operations/secrets-engine.md), a provider needs no
+stored key. Give it an `engineRef`:
+
+```yaml
+    - name: primary
+      kind: anthropic
+      models: [model-a]
+      trust: external
+      auth: apiKey
+      engineRef:
+        engine: main
+        role: varroa-models
+        path: kv/varroa/models/primary
+        field: key
+```
+
+`engine` is the name of the `SecretsEngine` object. Its default is `main`. The
+[role of the engine](../operations/secrets-engine.md#keys-of-the-model-providers)
+decides which provider can read the path.
+
+The BFF and the Tenant agent runner read the key at a model call and keep it in
+memory for at most 300 seconds. A new key therefore needs no restart. A refused
+read ends the session. The session then shows "Varroa cannot read the key of the
+provider `<name>`." and the reason. Varroa does not try a stored key or another
+provider. A key that a user stores for the browser session still comes first.
+
+A provider has one source for its key. With an `engineRef`, the operator removes
+the stored key, and the two key routes answer `400`. While the secrets engine is
+off, a write that adds or changes an `engineRef` answers `400`.
 
 ### Administration page
 
@@ -115,6 +148,10 @@ Removing the default provider needs a new default in the same save. A change
 that raises data sharing needs confirmation.
 
 A saved key is not shown again. The assistant reads a new key within a minute.
+
+For a provider with an `engineRef`, the Providers card names the engine and the
+role, and it offers no stored key. Set the `engineRef` in the object. Each save
+of the page keeps it.
 
 ### External Postgres
 
@@ -158,6 +195,9 @@ The Service needs a pod selector. It must not have the type `ExternalName`, beca
 a Service only in a managed namespace or in the release namespace. For any other
 destination in the cluster, add your own NetworkPolicy. A policy in the namespace
 of the provider can still refuse the traffic.
+
+While a provider has an `engineRef`, the policy also allows egress to the secrets
+engine.
 
 The condition `EgressReady` shows whether each provider has its rule. It is
 `False` with the reason `ProviderEgressMissing` when a rule is missing, and the
@@ -292,8 +332,8 @@ into an `HttpOnly` cookie. The cookie is `SameSite=Strict`, is scoped to the
 API path, and has no lifetime. Logout clears it. An API key caller has no
 login session, so it cannot store a key.
 
-A session that uses a chart key reads the key from its Secret. A session that
-uses a user key reads the cookie. If the cookie is missing, the session ends
+A session that uses a chart key reads the key from its Secret or from the secrets
+engine. A session that uses a user key reads the cookie. If the cookie is missing, the session ends
 with `session_key_missing`.
 
 ## Skip reasons and errors
@@ -309,7 +349,7 @@ with `session_key_missing`.
 | `steps` | Error event | The session reached its step limit. |
 | `kill_switch` | Error event | The kill switch stopped the session. |
 | `provider_error` | Error event | The provider call failed. Check the provider and its key. |
-| `session_key_missing` | Error event | The user key cookie is missing. Store the key again. |
+| `session_key_missing` | Error event | The user key cookie is missing, or the secrets engine gives no key. Read the message. |
 | `lease_lost` | Error event | Another replica stopped the run. An approved tool may have run. Send a new message. |
 | `data_level_lowered` | Error event | The data level of the session dropped below its start level. Start a new conversation. |
 | `data_level_unchecked` | Error event | The data level could not be read on resume. No model call ran. Start a new conversation. |

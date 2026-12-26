@@ -98,7 +98,8 @@ func (s *Server) handleDeleteAssistantProviderKey(w http.ResponseWriter, r *http
 
 // assistantKeyProviderOK checks the provider against the snapshot of the
 // AssistantConfig. It writes 400 and answers false when the provider is not
-// listed or takes no key. A refused write never reaches the operator.
+// listed, takes no key, or reads its key from the secrets engine. A refused write
+// never reaches the operator.
 func (s *Server) assistantKeyProviderOK(w http.ResponseWriter, rt *AssistantRuntime, name string) bool {
 	if rt.Operator == nil {
 		writeAssistantConfigError(s, w, &AssistantConfigError{Status: http.StatusServiceUnavailable, Code: assistantCfgErrUnavailable, Message: assistantCfgErrNoOperator})
@@ -110,6 +111,10 @@ func (s *Server) assistantKeyProviderOK(w http.ResponseWriter, rt *AssistantRunt
 		}
 		if !p.KeyRequired {
 			writeAssistantError(s, w, http.StatusBadRequest, "provider_takes_no_key", "the provider takes no key")
+			return false
+		}
+		if p.KeyFromSource {
+			writeAssistantError(s, w, http.StatusBadRequest, "provider_key_in_engine", "the provider reads its key from the secrets engine")
 			return false
 		}
 		return true

@@ -21,6 +21,8 @@ export interface ControllerAttention {
 /** The opt-in features of the install, from GET /features. */
 export interface Features {
   agentTasks: boolean;
+  /** Absent while the features read is pending or failed. */
+  secretsEngine?: boolean;
 }
 
 // ---- K8s-style types (matches CRD structure) ----

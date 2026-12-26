@@ -58,6 +58,9 @@ type AssistantRuntime struct {
 	// Operator reads and writes the AssistantConfig object. Nil turns the
 	// config routes off.
 	Operator AssistantOperator
+	// SecretsEngine says that the secrets engine is on. While it is false, a config
+	// write that adds or changes an engine reference is refused.
+	SecretsEngine bool
 	// Store is the session store. The BFF wraps it with newNotifyingStore.
 	Store store.Store
 	// HostFor returns the tool host that acts as the caller.
@@ -117,6 +120,7 @@ func (rt *AssistantRuntime) RunConfig(snap *assistantconfig.Snapshot, claims *au
 		},
 		Provider:       providerFor(snap, s.Provider),
 		Key:            key,
+		KeyFor:         keyFor(snap, s),
 		Model:          s.Model,
 		Store:          rt.Store,
 		SessionID:      s.ID,
@@ -135,6 +139,16 @@ func (rt *AssistantRuntime) RunConfig(snap *assistantconfig.Snapshot, claims *au
 		Logger: rt.logger(),
 		Now:    rt.now,
 	}
+}
+
+// keyFor returns the key read of each model call for a session whose provider has an
+// engine reference, and nil for each other session. A key of the user wins.
+func keyFor(snap *assistantconfig.Snapshot, s agent.Session) func(context.Context) (provider.Key, error) {
+	e, ok := snap.Registry.Get(s.Provider)
+	if !ok || !e.Endpoint.KeyFromSource || s.KeySource == agent.KeySourceUser {
+		return nil
+	}
+	return func(ctx context.Context) (provider.Key, error) { return snap.Registry.KeyFor(ctx, s.Provider) }
 }
 
 // providerFor returns the adapter of a provider name, or nil. A nil adapter

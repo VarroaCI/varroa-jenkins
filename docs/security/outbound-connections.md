@@ -41,7 +41,7 @@ A build check fails when a source adds a host that this page does not list.
 | Client ID Metadata Document URLs (any public HTTPS host) | Fetch the metadata document of an MCP OAuth client whose client ID is an https URL. | HTTPS 443 | auth.mcp.oauth.clientMetadataDocuments.enabled, allowedHosts, and deniedCidrs | Yes. Set auth.mcp.oauth.clientMetadataDocuments.enabled to false. |
 | api.anthropic.com | Send assistant requests to the Anthropic Messages API when a provider of kind anthropic leaves baseURL empty. | HTTPS 443 | AssistantConfig spec.providers[].baseURL (the adapter default when it is empty) | Yes. Keep assistant.enabled false. |
 | Configured assistant provider base URLs | Send assistant requests to the configured model provider. | HTTPS 443, or the port in the base URL | AssistantConfig spec.providers[].baseURL | Yes. Keep assistant.enabled false. |
-| Secrets engine (OpenBao or HashiCorp Vault) | Read the declared provider keys of the assistant. This version makes no such call yet. | HTTPS 443, or the port in the address | secretsEngine.openbao.address | Yes. Keep secretsEngine.enabled false. The default is false. |
+| Secrets engine (OpenBao or HashiCorp Vault) | Read the declared provider keys of the assistant. | HTTPS 443, or the port in the address | secretsEngine.openbao.address | Yes. Keep secretsEngine.enabled false. The default is false. |
 
 ## Update center
 
@@ -66,7 +66,7 @@ A build check fails when a source adds a host that this page does not list.
 | --- | --- | --- | --- | --- |
 | Configured assistant provider base URLs | Send Tenant agent session requests to the configured model provider. | HTTPS 443 | AssistantConfig spec.providers[].baseURL | Yes. Keep agentRunner.enabled false. |
 | api.anthropic.com | Send Tenant agent session requests to the Anthropic Messages API when a provider of kind anthropic leaves baseURL empty. | HTTPS 443 | AssistantConfig spec.providers[].baseURL (the adapter default when it is empty) | Yes. Keep agentRunner.enabled false. |
-| Secrets engine (OpenBao or HashiCorp Vault) | Read the declared keys of the model providers. This version makes no such call yet. | HTTPS 443, or the port in the address | secretsEngine.openbao.address | Yes. Keep secretsEngine.enabled false. The default is false. |
+| Secrets engine (OpenBao or HashiCorp Vault) | Read the declared keys of the model providers. | HTTPS 443, or the port in the address | secretsEngine.openbao.address | Yes. Keep secretsEngine.enabled false. The default is false. |
 
 ## Mite
 

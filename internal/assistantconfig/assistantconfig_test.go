@@ -180,7 +180,7 @@ func TestWatchFollowsObject(t *testing.T) {
 	defer cancel()
 	live := NewLive()
 	done := make(chan error, 1)
-	go func() { done <- Watch(ctx, dyn, live, factories.DefaultFactories(), t.TempDir(), nil) }()
+	go func() { done <- Watch(ctx, dyn, live, factories.DefaultFactories(), t.TempDir(), nil, nil) }()
 	select {
 	case <-live.Synced():
 	case <-time.After(10 * time.Second):
