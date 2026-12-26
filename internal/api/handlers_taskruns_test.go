@@ -318,7 +318,7 @@ func TestTaskFile(t *testing.T) {
 		Workspace: &v1alpha1.AgentTaskWorkspace{Repository: "https://git.example.com/a/b", Ref: "main"},
 		Outputs:   v1alpha1.AgentTaskOutputs{PullRequest: &v1alpha1.AgentTaskPullRequest{}},
 		Reach: []v1alpha1.AgentTaskReach{
-			{Host: "api.example.com", Env: "API_KEY", Credential: &v1alpha1.AgentTaskReachCredential{SecretRef: secret}},
+			{Host: "api.example.com", Env: "API_KEY", Credential: &v1alpha1.AgentTaskReachCredential{SecretRef: &secret}},
 			{Host: "b.example.com", Env: "API_KEY"}, {Host: "c.example.com"},
 		},
 	}

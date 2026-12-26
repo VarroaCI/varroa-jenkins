@@ -112,7 +112,7 @@ A role of the engine accepts an identity when each of its `bound_claims` matches
 
 | Claim | Value |
 |---|---|
-| `purpose` | `build`: a run. `replay`: a run with a replaced script. `job`, `project`: a lookup with no known run. `forge`: a forge call of the operator. `assistant`: the key of a model provider. `agent_task`: a later part of Varroa. |
+| `purpose` | `build`: a run. `replay`: a run with a replaced script. `job`, `project`: a lookup with no known run. `forge`: a forge call of the operator. `assistant`: the key of a model provider. `agent_task`: a call of an agent task. |
 | `cluster`, `tenant`, `job` | The cluster, the pipelines tenant, and the path of the job in it, with no branch. |
 | `ref_type`, `ref` | `branch`, `tag`, or `change_request`, and its name. |
 | `replayed_ref` | The ref of a replay, which has no `ref`. |

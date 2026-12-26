@@ -38,7 +38,7 @@ Make these decisions in this order. Then call `create_agent_task`.
 2. **Image and command.** The image holds the program. Varroa ships no image and calls no model. Ask the person for the image when you do not know it. The image needs a digest, not a tag. `docker buildx imagetools inspect <image>:<tag>` shows the digest.
 3. **Workspace.** Set it when the program needs a repository. Varroa clones the repository to `/workspace` on a new branch.
 4. **Reach.** List each other host that the program calls, such as a model API or a package registry. The sandbox blocks a host that is not in the list. A host in the internal network needs an administrator.
-5. **Credential.** For a host that needs a key, name a Secret in `credential` of the reach entry. The sandbox never holds the key. See [A key for a host](#a-key-for-a-host).
+5. **Credential.** For a host that needs a key, name a Secret or a declaration in `credential` of the reach entry. The sandbox never holds the key. See [A key for a host](#a-key-for-a-host).
 6. **Outputs.** Turn on only what the task must write. A run cannot write anything else.
 7. **Limits.** Set `timeout`, `cpu`, and `memory` for a program that builds or tests code. The defaults are small.
 8. **Triggers.** A start by hand needs no trigger. Add one for a schedule, a webhook, a forge event, or a failed pipeline run.
@@ -82,6 +82,8 @@ metadata:
 stringData:
   key: <the person fills this in>
 ```
+
+When the tenant uses the secrets engine, set `credential.engineCredential` in place of `secretRef`. Its value is the id of a declaration in `spec.pipelines.secrets` of the Tenant, with `use: agentTask` and the host in `allowedHosts`. An administrator writes it.
 
 The egress gateway replaces the value of the header. It does not add a header, so the program must send one. Most programs send it when their key variable has a value. Name that variable in `env` of the reach entry.
 
@@ -234,7 +236,7 @@ Common causes in the program:
 
 - **It does not know the request.** The command does not read `inputs.prompt` from the task file.
 - **A host does not answer.** The host is not in `reach`, or a redirect goes to a host that is not in the list.
-- **A host answers 401 or 403.** The program sends no credential header, or the annotation of the Secret does not name the host.
+- **A host answers 401 or 403.** The program sends no credential header, or the annotation of the Secret does not name the host. For a declaration, the event `secret.refused` in `list_activity` gives the reason.
 - **The run is complete and there is no pull request.** The program made no commit, or `outputs.pullRequest` is absent.
 
 ## What needs an approval

@@ -156,7 +156,7 @@ func validSpec() *v1alpha1.AgentTaskSpec {
 func TestSpec(t *testing.T) {
 	// The parts keep a token shape out of this file.
 	token := "gh" + "p_" + strings.Repeat("x", 36)
-	secret := &v1alpha1.AgentTaskReachCredential{SecretRef: v1alpha1.AgentTaskSecretRef{Name: "s", Key: "k"}}
+	secret := &v1alpha1.AgentTaskReachCredential{SecretRef: &v1alpha1.AgentTaskSecretRef{Name: "s", Key: "k"}}
 	repo := &v1alpha1.AgentTaskWorkspace{Repository: "https://Git.example.com/acme/app.git"}
 	limits := func(timeout time.Duration, cpu, memory string) *v1alpha1.AgentTaskLimits {
 		return &v1alpha1.AgentTaskLimits{Timeout: &metav1.Duration{Duration: timeout}, CPU: resource.MustParse(cpu), Memory: resource.MustParse(memory)}
@@ -220,6 +220,14 @@ func TestSpec(t *testing.T) {
 		{"passthrough with a credential", func(s *v1alpha1.AgentTaskSpec) {
 			s.Reach = []v1alpha1.AgentTaskReach{{Host: "api.example.com", Passthrough: true, Credential: secret}}
 		}, []string{"reach[0].credential"}},
+		{"a credential with a declaration", func(s *v1alpha1.AgentTaskSpec) {
+			s.Reach = []v1alpha1.AgentTaskReach{{Host: "api.example.com", Credential: &v1alpha1.AgentTaskReachCredential{EngineCredential: "model"}}}
+		}, nil},
+		{"a credential with no source, and one with two", func(s *v1alpha1.AgentTaskSpec) {
+			two := *secret
+			two.EngineCredential = "model"
+			s.Reach = []v1alpha1.AgentTaskReach{{Host: "api.example.com", Credential: &v1alpha1.AgentTaskReachCredential{}}, {Host: "b.example.com", Credential: &two}}
+		}, []string{"reach[0].credential", "reach[1].credential"}},
 		{"reserved reach env", func(s *v1alpha1.AgentTaskSpec) {
 			s.Reach = []v1alpha1.AgentTaskReach{{Host: "api.example.com", Env: "VARROA_KEY"}}
 		}, []string{"reach[0].env"}},
@@ -380,6 +388,48 @@ func TestOptionsFromEnv(t *testing.T) {
 					t.Errorf("error = %v, want one that names %s", err, name)
 				}
 			})
+		}
+	}
+}
+
+// TestValidateDeclarations proves that a task can use only a secretText declaration
+// for tasks, and that no problem names a part of the reference.
+func TestValidateDeclarations(t *testing.T) {
+	declare := func(id, kind, use string) v1alpha1.EngineCredential {
+		return v1alpha1.EngineCredential{ID: id, Kind: kind, Use: use, From: v1alpha1.EngineRef{Role: "the-role", Path: "kv/the-path"}}
+	}
+	tenant := &v1alpha1.Tenant{Spec: v1alpha1.TenantSpec{Pipelines: &v1alpha1.TenantPipelinesSpec{Secrets: &v1alpha1.TenantSecretsSpec{
+		Credentials: []v1alpha1.EngineCredential{
+			declare("model", v1alpha1.EngineCredentialSecretText, v1alpha1.EngineCredentialUseAgentTask),
+			declare("build", v1alpha1.EngineCredentialSecretText, v1alpha1.EngineCredentialUsePipeline),
+			declare("no-use", v1alpha1.EngineCredentialSecretText, ""),
+			declare("login", v1alpha1.EngineCredentialUsernamePassword, v1alpha1.EngineCredentialUseAgentTask),
+		}}}}}
+	spec := &v1alpha1.AgentTaskSpec{Reach: []v1alpha1.AgentTaskReach{
+		{Host: "open.example.com"},
+		{Host: "s.example.com", Credential: &v1alpha1.AgentTaskReachCredential{SecretRef: &v1alpha1.AgentTaskSecretRef{Name: "build", Key: "k"}}},
+	}}
+	for _, id := range []string{"model", "build", "no-use", "login", "absent"} {
+		spec.Reach = append(spec.Reach, v1alpha1.AgentTaskReach{Host: id + ".example.com", Credential: &v1alpha1.AgentTaskReachCredential{EngineCredential: id}})
+	}
+	text := func(problems []Problem) string {
+		var b strings.Builder
+		for _, p := range problems {
+			b.WriteString(p.Field + ": " + p.Message + "\n")
+		}
+		return b.String()
+	}
+	const forPipelines = "the declaration is for pipelines, and a task needs one with use: agentTask\n"
+	want := `reach[3].credential.engineCredential: the reach entry "build.example.com" names "build": ` + forPipelines +
+		`reach[4].credential.engineCredential: the reach entry "no-use.example.com" names "no-use": ` + forPipelines +
+		`reach[5].credential.engineCredential: the reach entry "login.example.com" names "login": a task can use only a declaration of the kind secretText` + "\n" +
+		`reach[6].credential.engineCredential: the reach entry "absent.example.com" names "absent": the Tenant has no declaration with this id` + "\n"
+	if got := text(Declarations(spec, tenant)); got != want {
+		t.Errorf("problems\n%swant\n%s", got, want)
+	}
+	for name, pipelines := range map[string]*v1alpha1.TenantPipelinesSpec{"no pipelines": nil, "no secrets": {}} {
+		if got := Declarations(spec, &v1alpha1.Tenant{Spec: v1alpha1.TenantSpec{Pipelines: pipelines}}); len(got) != 5 {
+			t.Errorf("%s: %d problems, want five", name, len(got))
 		}
 	}
 }

@@ -145,9 +145,10 @@ func testSnapshot() snapshot.Snapshot {
 		Workspace: &v1alpha1.AgentTaskWorkspace{Repository: "https://git.example.com/a/b", Ref: "main"},
 		Reach: []v1alpha1.AgentTaskReach{
 			{Host: "api.example.com", Port: 443, Scheme: "https", AllowForks: true, Env: "API", Credential: &v1alpha1.AgentTaskReachCredential{
-				SecretRef: v1alpha1.AgentTaskSecretRef{Name: "model", Key: "secret-key-name"}, Header: "X-Key", Prefix: &prefix,
+				SecretRef: &v1alpha1.AgentTaskSecretRef{Name: "model", Key: "secret-key-name"}, Header: "X-Key", Prefix: &prefix,
 			}},
 			{Host: "b.example.com", Port: 8443, Scheme: "https", Passthrough: true},
+			{Host: "c.example.com", Port: 443, Scheme: "https", Credential: &v1alpha1.AgentTaskReachCredential{EngineCredential: "declared", Header: "Authorization"}},
 		},
 		Limits:   v1alpha1.AgentTaskLimits{CPU: resource.MustParse("1500m"), Memory: resource.MustParse("1Gi"), Timeout: &metav1.Duration{Duration: 30 * time.Minute}},
 		Deadline: testStart.Add(30 * time.Minute),
@@ -296,6 +297,7 @@ func TestStartBuildsTheRequest(t *testing.T) {
 		Reach: []sandboxapi.Reach{
 			{Host: "api.example.com", Port: 443, Scheme: "https", AllowForks: true, SecretName: "model", Header: "X-Key", Prefix: "Token "},
 			{Host: "b.example.com", Port: 8443, Scheme: "https", Passthrough: true},
+			{Host: "c.example.com", Port: 443, Scheme: "https", Declaration: "declared", Header: "Authorization"},
 		},
 		CPUMillis: 1500, MemoryBytes: 1 << 30, Deadline: testStart.Add(30 * time.Minute),
 	}

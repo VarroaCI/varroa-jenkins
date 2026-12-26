@@ -6,6 +6,9 @@
 # never uses another engine, and it removes only the objects that it made. The forge of
 # the check is one more pod of this kind.
 #
+# Run one command at a time, with one list. After a failed create, task finds its objects
+# by name, so a second run at the same time can put an object of the first in its list.
+#
 # Usage: VARROA_LIVE_CONTEXT=<context> hack/secrets-engine-live.sh <command>
 #
 #   up                                       Makes the engine. Prints the chart values.
@@ -23,6 +26,10 @@
 #                                            gets, and adds one provider for it to the AssistantConfig.
 #                                            --remove takes only this provider out again, and fails when the
 #                                            spec then differs from the one before. down does the same.
+#   task                                     Makes a server that prints the SHA-256 of each key that it gets, and
+#                                            two agent tasks that call it: live-engine with a declaration, and
+#                                            live-secret with a Secret. Prints the chart values, as JSON, that
+#                                            let a sandbox reach the server.
 #   hold | release                           Holds one change of the cell in manual mode, or lets it through.
 #   lock | unlock                            Seals or unseals the engine.
 #   audit                                    Prints the time, operation, path, and result of each request.
@@ -78,6 +85,12 @@ model_pod=model
 model_image=docker.io/library/python:3.13-alpine
 model_provider=lc-model
 model_path=kv/live/model
+# The server of the agent tasks of this check. The image also runs the tasks. A sandbox
+# reaches the Service by its full name.
+task_pod=task-host
+task_host="$task_pod.$ns.svc.cluster.local"
+task_id="live-task"
+task_secret="live-task-key"
 label_key=varroa.dev/live-check
 label_value=secrets-engine
 key_secret=varroa-identity-keys
@@ -776,57 +789,7 @@ cmd_model() {
   jq -e --arg p "$model_provider" '(.spec.providers | length > 0) and all(.spec.providers[]; .name != $p)' <<<"$live" >/dev/null ||
     die "the AssistantConfig has no provider, or it already has $model_provider"
 
-  if [ -z "$(listed_uid Pod "$ns" "$model_pod")" ]; then
-    jq -Rs --arg n "$model_pod" --arg s "$ns" --arg k "$label_key" --arg v "$label_value" '
-      {apiVersion: "v1", kind: "ConfigMap", metadata: {name: $n, namespace: $s, labels: {($k): $v}}, data: {"server.py": .}}' \
-      "$root/hack/live-model/server.py" | create
-    create <<YAML
-apiVersion: v1
-kind: Service
-metadata:
-  name: $model_pod
-  namespace: $ns
-  labels: {$label_key: $label_value}
-spec:
-  selector: {app: $model_pod}
-  ports: [{name: http, port: 80, targetPort: 8080}]
-YAML
-    create <<YAML
-apiVersion: v1
-kind: Pod
-metadata:
-  name: $model_pod
-  namespace: $ns
-  labels: {app: $model_pod, $label_key: $label_value}
-spec:
-  restartPolicy: Never
-  automountServiceAccountToken: false
-  securityContext:
-    runAsNonRoot: true
-    runAsUser: 1000
-    runAsGroup: 1000
-    seccompProfile: {type: RuntimeDefault}
-  containers:
-    - name: model
-      image: $model_image
-      command: [python3, /run/program/server.py]
-      ports: [{containerPort: 8080}]
-      readinessProbe:
-        httpGet: {path: /, port: 8080}
-        periodSeconds: 2
-      resources:
-        requests: {cpu: 10m, memory: 32Mi}
-        limits: {memory: 128Mi}
-      securityContext:
-        allowPrivilegeEscalation: false
-        readOnlyRootFilesystem: true
-        capabilities: {drop: [ALL]}
-      volumeMounts: [{name: program, mountPath: /run/program}]
-  volumes:
-    - name: program
-      configMap: {name: $model_pod}
-YAML
-  fi
+  if [ -z "$(listed_uid Pod "$ns" "$model_pod")" ]; then key_server "$model_pod"; fi
   k wait --namespace="$ns" --for=condition=Ready --timeout=300s "pod/$model_pod" >&2
 
   # The object is not an object of this run, so the script saves its spec, which holds
@@ -869,6 +832,128 @@ remove_model_provider() {
   rm -f "$list.model"
   say "the provider $model_provider is gone, and the spec equals the saved one"
 }
+
+# key_server <name> makes one pod with a Service. It prints the SHA-256 of each key that
+# it gets.
+key_server() {
+  jq -Rs --arg n "$1" --arg s "$ns" --arg k "$label_key" --arg v "$label_value" '
+    {apiVersion: "v1", kind: "ConfigMap", metadata: {name: $n, namespace: $s, labels: {($k): $v}}, data: {"server.py": .}}' \
+    "$root/hack/live-model/server.py" | create
+  create <<YAML
+apiVersion: v1
+kind: Service
+metadata:
+  name: $1
+  namespace: $ns
+  labels: {$label_key: $label_value}
+spec:
+  selector: {app: $1}
+  ports: [{name: http, port: 80, targetPort: 8080}]
+YAML
+  create <<YAML
+apiVersion: v1
+kind: Pod
+metadata:
+  name: $1
+  namespace: $ns
+  labels: {app: $1, $label_key: $label_value}
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: $1
+      image: $model_image
+      command: [python3, /run/program/server.py]
+      ports: [{containerPort: 8080}]
+      readinessProbe:
+        httpGet: {path: /, port: 8080}
+        periodSeconds: 2
+      resources:
+        requests: {cpu: 10m, memory: 32Mi}
+        limits: {memory: 128Mi}
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: [ALL]}
+      volumeMounts: [{name: program, mountPath: /run/program}]
+  volumes:
+    - name: program
+      configMap: {name: $1}
+YAML
+}
+
+# --- the agent tasks ----------------------------------------------------------
+
+# live_task <name> <image> makes one agent task. stdin has the source of its key, as JSON.
+live_task() {
+  jq --arg n "$1" --arg i "$2" --arg s "$agents" --arg t "$tenant" --arg h "$task_host" --arg k "$label_key" --arg v "$label_value" \
+    --rawfile p "$root/hack/live-task/call.py" '{
+      apiVersion: "varroa.dev/v1alpha1", kind: "AgentTask", metadata: {name: $n, namespace: $s, labels: {($k): $v}},
+      spec: {tenantRef: {name: $t}, image: $i, command: ["python3", "-c", $p, "http://\($h)/"], limits: {timeout: "5m"},
+        reach: [{host: $h, port: 80, scheme: "http", env: "LIVE_KEY", credential: .}]}}' | create
+}
+
+# task_objects prints the kind, the namespace, and the name of each object that task makes.
+task_objects() {
+  printf '%s\n' "ConfigMap $ns $task_pod" "Service $ns $task_pod" "Pod $ns $task_pod" "Secret $agents $task_secret" \
+    "AgentTask.varroa.dev $agents live-engine" "AgentTask.varroa.dev $agents live-secret"
+}
+
+# task_failed runs when task ends early. The server can make an object whose answer is
+# lost, so only a new read tells what is there. No object of these names was there before,
+# so each one goes into the list.
+task_failed() {
+  local kind namespace name uid
+  while read -r kind namespace name; do
+    [ -z "$(listed_uid "$kind" "$namespace" "$name")" ] || continue
+    if ! uid="$(uid_of "$kind" "$namespace" "$name" </dev/null)"; then
+      say "the cluster does not answer, so $kind $namespace/$name can be there. down and proof look for its label."
+    elif [ -n "$uid" ]; then
+      add_line "$kind" "$namespace" "$name" "$uid"
+      say "$kind $namespace/$name is there, although its create failed"
+    fi
+  done < <(task_objects)
+  say "task did not end. Run down."
+}
+
+cmd_task() {
+  [ "$#" -eq 0 ] || usage
+  [ -n "$(listed_uid Tenant.varroa.dev - "$tenant")" ] || die "the list has no cell. Run cell first."
+  [ -z "$(listed_uid Pod "$ns" "$task_pod")" ] || die "the list already has the agent tasks. Run down first."
+  has_kind agenttasks.varroa.dev || die "the cluster does not serve the kind AgentTask"
+  local image key kind namespace name uid
+  while read -r kind namespace name; do
+    uid="$(uid_of "$kind" "$namespace" "$name" </dev/null)"
+    [ -z "$uid" ] || die "$kind $namespace/$name is already there"
+  done < <(task_objects)
+  trap task_failed EXIT
+  key_server "$task_pod"
+  k wait --namespace="$ns" --for=condition=Ready --timeout=300s "pod/$task_pod" >&2
+  # A task needs a digest. The node gives the one of the image that it pulled.
+  image="$(k get pod "$task_pod" --namespace="$ns" -o json | jq -r '.status.containerStatuses[0].imageID | sub("^[a-z-]+://"; "")')"
+  [[ "$image" =~ ^[^@\ ]+@sha256:[a-f0-9]{64}$ ]] || die "the node gives no digest of the image $model_image"
+
+  key="$(head -c 24 /dev/urandom | base64)"
+  printf %s "$key" | jq -Rs --arg n "$task_secret" --arg s "$agents" --arg h "$task_host" --arg k "$label_key" --arg v "$label_value" '{
+    apiVersion: "v1", kind: "Secret", metadata: {name: $n, namespace: $s, labels: {($k): $v},
+      annotations: {"varroa.dev/allowed-hosts": $h}}, stringData: {key: .}}' | create
+  say "the SHA-256 of the key in the Secret $agents/$task_secret is $(printf %s "$key" | sha256sum | cut -d' ' -f1)"
+  jq -n --arg i "$task_id" '{engineCredential: $i}' | live_task live-engine "$image"
+  jq -n --arg n "$task_secret" '{secretRef: {name: $n, key: "key"}}' | live_task live-secret "$image"
+  say "the tasks run the image $image. The Tenant $tenant must declare $task_id."
+  say "a sandbox reaches $task_host with the chart values on stdout. Helm replaces a list, so put the"
+  say "present items of the release into each list. Before down, set the two lists back."
+  jq -n --arg h "$task_host" --arg s "$ns" --arg p "$task_pod" '{agentTasks: {reach: {allowedInternalHosts: [$h]},
+    substrate: {gatewayEgressPolicy: {allow: [{namespace: $s, podSelector: {app: $p}, ports: [8080]}]}}}}'
+  trap - EXIT
+}
+
+# --- the held change ----------------------------------------------------------
 
 # not_held and not_released print the state of the cell that the check waits for.
 not_held() {
@@ -1199,11 +1284,14 @@ cmd_down() {
     foreign=1
   fi
   if list_is_empty && [ "$foreign" -eq 1 ]; then die "the list is empty, and the pool $pool is from another person"; fi
+  local left
   if list_is_empty; then
+    left="$(leftovers)"
+    [ -z "$left" ] || die "the list is empty, but an object of a check is there. Remove it by hand: $left"
     say "the list is empty, so there is nothing to remove"
     return
   fi
-  local engines line lines=() i failed=0 left
+  local engines line lines=() i failed=0
   if has_kind secretsengines.varroa.dev; then
     engines="$(engine_objects | jq -r '.[].metadata.name')"
     [ -z "$engines" ] || die "the SecretsEngine object $engines still uses this engine. Turn the feature off first."
@@ -1216,6 +1304,10 @@ cmd_down() {
     [[ "$left" != *" of a check"* ]] ||
       die "the AssistantConfig has a provider of a check, and there is no saved copy. Remove it by hand, and run down again: $left"
   fi
+  # An agent task goes before its Tenant.
+  while read -r line; do
+    [ -z "$line" ] || delete_line "$line" || die "an agent task is not gone. Run down again."
+  done < <(grep '^AgentTask[.]' "$list" || true)
   if [ "$foreign" -eq 0 ] && [ -n "$(listed_uid CellPool.varroa.dev - "$pool")" ]; then
     delete_cells || die "the cells of the CellPool $pool are not gone. Run down again."
   fi
@@ -1228,6 +1320,9 @@ cmd_down() {
   done
   [ "$failed" -eq 0 ] || die "a line stays in $list. Run down again."
   [ "$foreign" -eq 0 ] || die "each object of this run is gone, but the pool $pool is from another person"
+  # An object whose create gave no answer has no line. Its label shows it.
+  left="$(leftovers)"
+  [ -z "$left" ] || die "an object of a check is there, and the list has no line for it. Remove it by hand: $left"
   say "each object of this run is gone"
 }
 
@@ -1244,6 +1339,9 @@ row_chart() {
     select(any(.spec.template.spec.volumes[]?; .configMap.name == $c) or
       any(.spec.template.spec.containers[].env[]?; .name == "SSL_CERT_DIR" and .value == $d)) |
     "Deployment \(.metadata.name) has the chart values of the forge"'
+  k get deployments --namespace="$release" -o json | jq -r --arg h "$task_host" '.items[] |
+    select(any(.spec.template.spec.containers[].env[]?; .name == "VARROA_AGENT_TASKS_ALLOWED_INTERNAL_HOSTS" and (.value // "" | split(",") | index($h)))) |
+    "Deployment \(.metadata.name) has the chart values of the agent tasks"'
   if has_kind secretsengines.varroa.dev; then
     k get secretsengines -o json | jq -r '.items[] | "SecretsEngine \(.metadata.name) exists"'
   fi
@@ -1278,7 +1376,10 @@ leftovers() {
   local kind
   k get namespaces,pods,services,configmaps,networkpolicies --all-namespaces -l "$label_key=$label_value" -o json |
     jq -r '.items[] | "\(.kind) \(.metadata.namespace // "-")/\(.metadata.name) remains"'
-  for kind in cellpools.varroa.dev tenants.varroa.dev controllers.varroa.dev; do
+  # The output has the names of the Secrets only.
+  k get secrets --all-namespaces -l "$label_key=$label_value" \
+    -o 'jsonpath={range .items[*]}Secret {.metadata.namespace}/{.metadata.name} remains{"\n"}{end}'
+  for kind in cellpools.varroa.dev tenants.varroa.dev controllers.varroa.dev agenttasks.varroa.dev; do
     if has_kind "$kind"; then
       k get "$kind" --all-namespaces -o json | jq -r --arg k "$label_key" --arg v "$label_value" --arg p "$ns" '.items[] |
         select(.metadata.labels[$k]? == $v or .metadata.labels["varroa.dev/cell-pool"]? == $p) |
@@ -1321,7 +1422,7 @@ cmd_proof() {
 
 command="${1:-}"
 case "$command" in
-  up | trust | put | role | cell | forge | model | hold | release | search | header | lock | unlock | audit | down | proof) ;;
+  up | trust | put | role | cell | forge | model | task | hold | release | search | header | lock | unlock | audit | down | proof) ;;
   *) usage ;;
 esac
 shift

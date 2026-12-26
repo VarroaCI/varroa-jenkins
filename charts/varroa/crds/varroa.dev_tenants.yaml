@@ -376,7 +376,8 @@ spec:
                             allowedHosts:
                               description: |-
                                 AllowedHosts lists the hosts that can get the credential. A library, a scan,
-                                a Jenkinsfile, a commit status, and a poll need a host of the list.
+                                a Jenkinsfile, a commit status, a poll, and an agent task need a host of the
+                                list.
                               items:
                                 maxLength: 253
                                 pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$

@@ -125,6 +125,9 @@ func checkReach(add func(field, format string, args ...any), reach []v1alpha1.Ag
 		if r.Passthrough && r.Credential != nil {
 			add(field+".credential", "the passthrough reach entry %q must not hold a credential", r.Host)
 		}
+		if c := r.Credential; c != nil && (c.SecretRef != nil) == (c.EngineCredential != "") {
+			add(field+".credential", "the credential of the reach entry %q needs exactly one of secretRef and engineCredential", r.Host)
+		}
 		host, err := ReachHost(r.Host, o)
 		if err != nil {
 			add(field+".host", "the reach entry %q: %v", r.Host, err)

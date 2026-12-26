@@ -71,7 +71,7 @@ func TestReaderFollowsTheEngine(t *testing.T) {
 	opened := 0
 	store := crdstore.NewFake()
 	var log bytes.Buffer
-	r := newEngineReader(store, signedBy(engines["one"]), slog.New(slog.NewTextHandler(&log, nil)))
+	r := newEngineReader(store, signedBy(engines["one"]), secrets.DefaultLimits, slog.New(slog.NewTextHandler(&log, nil)))
 	r.open = func(spec v1alpha1.SecretsEngineSpec) (secrets.Provider, error) {
 		opened++
 		if m := engines[spec.OpenBao.Address]; m != nil {

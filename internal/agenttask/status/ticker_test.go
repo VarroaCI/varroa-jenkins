@@ -430,3 +430,33 @@ func TestRun(t *testing.T) {
 		<-done
 	})
 }
+
+// TestStatusNamesMissingDeclaration proves that a task that names no declaration of
+// its Tenant shows it, that the spec stays valid, and that a change of the Tenant
+// clears the condition.
+func TestStatusNamesMissingDeclaration(t *testing.T) {
+	task := baseTask("review")
+	task.Spec.Reach = []v1alpha1.AgentTaskReach{{Host: "api.example.com", Credential: &v1alpha1.AgentTaskReachCredential{EngineCredential: "model"}}}
+	f := newFakeCache(t, task)
+	tk := baseTicker(f, memory())
+	tick(t, tk)
+	got := f.get(t, "review")
+	if msg := wantCond(t, got, "ReachResolved", metav1.ConditionFalse, "InvalidEntry"); !strings.Contains(msg, `"model"`) || !strings.Contains(msg, "no declaration") {
+		t.Errorf("message = %q", msg)
+	}
+	wantCond(t, got, "SpecValid", metav1.ConditionTrue, "Valid")
+	wantCond(t, got, "Accepted", metav1.ConditionTrue, "Accepted")
+
+	if f.tenants[0].Spec.Pipelines == nil {
+		f.tenants[0].Spec.Pipelines = &v1alpha1.TenantPipelinesSpec{}
+	}
+	f.tenants[0].Spec.Pipelines.Secrets = &v1alpha1.TenantSecretsSpec{Credentials: []v1alpha1.EngineCredential{
+		{ID: "model", Kind: v1alpha1.EngineCredentialSecretText, Use: v1alpha1.EngineCredentialUseAgentTask},
+	}}
+	tick(t, tk)
+	wantCond(t, f.get(t, "review"), "ReachResolved", metav1.ConditionTrue, "Resolved")
+
+	f.tenants = nil
+	tick(t, tk)
+	wantCond(t, f.get(t, "review"), "Accepted", metav1.ConditionFalse, "TenantDeleted")
+}

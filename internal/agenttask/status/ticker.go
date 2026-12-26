@@ -197,6 +197,10 @@ func (p *pass) statusOf(ctx context.Context, t *v1alpha1.AgentTask) (v1alpha1.Ag
 	}
 	sb := p.sandboxOf(ctx, t.Spec.TenantRef.Name)
 	add(v1alpha1.AgentTaskCondSandboxReady, sb.ready, sb.reason, sb.message)
+	if tenant != nil {
+		// The Tenant can change after the task, so this is no fault of the spec.
+		problems = append(problems, validate.Declarations(&t.Spec, tenant)...)
+	}
 	if problem, bad := reachProblem(problems); bad {
 		add(v1alpha1.AgentTaskCondReachResolved, false, reasonInvalidEntry, problem.Field+": "+problem.Message)
 	} else {

@@ -56,6 +56,11 @@ type fixture struct {
 	annotations map[string]string
 	data        map[string][]byte
 
+	// The test replaces these parts of the handler.
+	engine *Engine
+	forge  Forge
+	runs   Runs
+
 	asked       tokenapi.Request
 	secretReads []string
 	log         bytes.Buffer
@@ -136,7 +141,14 @@ func (f *fixture) post(t *testing.T, values url.Values) *httptest.ResponseRecord
 	t.Helper()
 	h := &Handler{
 		Cluster: "core", Actors: f, Runs: f, Tenants: f.tenants, Forge: f, Secrets: f,
+		Engine: f.engine,
 		Logger: slog.New(slog.NewTextHandler(&f.log, &slog.HandlerOptions{Level: slog.LevelDebug})),
+	}
+	if f.forge != nil {
+		h.Forge = f.forge
+	}
+	if f.runs != nil {
+		h.Runs = f.runs
 	}
 	req := httptest.NewRequest(http.MethodPost, Path, strings.NewReader(values.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")

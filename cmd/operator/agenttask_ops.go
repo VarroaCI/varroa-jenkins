@@ -15,6 +15,7 @@ import (
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/taskapi"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/validate"
 	"github.com/varroaci/varroa-jenkins/internal/bus"
 	"github.com/varroaci/varroa-jenkins/internal/controller/forgeops"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
@@ -67,7 +68,7 @@ func (o agentTaskOps) apply(ctx context.Context, req taskapi.ApplyRequest) error
 	if err != nil {
 		return fmt.Errorf("read namespace: %w", err)
 	}
-	if err := o.checkCredentials(ctx, tenant, req.Spec.Reach); err != nil {
+	if err := o.checkCredentials(ctx, tenant, &req.Spec); err != nil {
 		return err
 	}
 	req.Spec.TenantRef = v1alpha1.AgentTaskTenantRef{Name: req.Tenant}
@@ -137,11 +138,16 @@ func (o agentTaskOps) checkTarget(ctx context.Context, tenant, namespace string)
 	return t, nil
 }
 
-// checkCredentials refuses a reach entry that names a forge credential of the
-// Tenant. Only the operator uses those Secrets. A reach Secret is in the agent
-// namespace of the Tenant, whatever the namespace of the task is.
-func (o agentTaskOps) checkCredentials(ctx context.Context, tenant *v1alpha1.Tenant, reach []v1alpha1.AgentTaskReach) error {
-	if !slices.ContainsFunc(reach, func(r v1alpha1.AgentTaskReach) bool { return r.Credential != nil }) {
+// checkCredentials refuses a reach entry with a declaration that the Tenant does
+// not have for its tasks, and one that names a forge credential of the Tenant.
+// Only the operator uses those Secrets. A reach Secret is in the agent namespace of
+// the Tenant, whatever the namespace of the task is.
+func (o agentTaskOps) checkCredentials(ctx context.Context, tenant *v1alpha1.Tenant, spec *v1alpha1.AgentTaskSpec) error {
+	if problems := validate.Declarations(spec, tenant); len(problems) > 0 {
+		return refuseAgentTask(taskapi.CodeInvalid, "%s: %s", problems[0].Field, problems[0].Message)
+	}
+	namesSecret := func(r v1alpha1.AgentTaskReach) bool { return r.Credential != nil && r.Credential.SecretRef != nil }
+	if !slices.ContainsFunc(spec.Reach, namesSecret) {
 		return nil
 	}
 	namespace := tenant.Spec.Pipelines.AgentNamespace
@@ -152,8 +158,8 @@ func (o agentTaskOps) checkCredentials(ctx context.Context, tenant *v1alpha1.Ten
 	if err != nil {
 		return fmt.Errorf("list tenant credentials: %w", err)
 	}
-	for i, r := range reach {
-		if r.Credential == nil {
+	for i, r := range spec.Reach {
+		if !namesSecret(r) {
 			continue
 		}
 		name := r.Credential.SecretRef.Name

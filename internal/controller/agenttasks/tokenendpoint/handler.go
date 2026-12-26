@@ -1,8 +1,8 @@
 // Package tokenendpoint answers the token exchange of the egress gateway of
 // Agent Substrate. The gateway sends the token of one actor and one audience.
 // The answer is the credential that the gateway adds to a request of the
-// sandbox. This package is the only place where a Secret value leaves the
-// operator, and only in the HTTP answer.
+// sandbox. This package is the only place where a Secret value or a value of the
+// secrets engine leaves the operator, and only in the HTTP answer.
 package tokenendpoint
 
 import (
@@ -26,6 +26,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/controller/agenttasks"
 	"github.com/varroaci/varroa-jenkins/internal/controller/forgeops"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
+	"github.com/varroaci/varroa-jenkins/internal/secrets"
 )
 
 // Path is the path of the endpoint.
@@ -40,7 +41,8 @@ const (
 	maxBodyBytes   = 64 << 10
 
 	// secretExpiresIn is the time in seconds that the gateway keeps a value
-	// from a Secret. It bounds the use of a value that an administrator replaced.
+	// from a Secret or from the secrets engine. It bounds the use of a value that
+	// an administrator replaced.
 	secretExpiresIn = 300
 )
 
@@ -87,7 +89,9 @@ type Handler struct {
 	Tenants crdstore.Backend
 	Forge   Forge
 	Secrets Secrets
-	Logger  *slog.Logger
+	// Engine reads the declarations. It is nil with the secrets engine off.
+	Engine *Engine
+	Logger *slog.Logger
 }
 
 // answer is the body of a token answer. It holds a credential: never log it.
@@ -176,6 +180,8 @@ func (h *Handler) credential(ctx context.Context, runID, audience string) (value
 	switch {
 	case audience == tokenapi.AudienceWorkspace && reply.Repository != "":
 		value, err = h.workspace(ctx, reply.Tenant, reply.Repository)
+	case audience != tokenapi.AudienceWorkspace && reply.Reach != nil && reply.Reach.Declaration != "":
+		value, err = h.Engine.Reach(ctx, reply)
 	case audience != tokenapi.AudienceWorkspace && reply.Reach != nil:
 		value, err = h.reach(ctx, reply.AgentNamespace, *reply.Reach)
 	default:
@@ -229,13 +235,20 @@ func (h *Handler) reach(ctx context.Context, namespace string, ref tokenapi.Reac
 }
 
 func refuse(w http.ResponseWriter, log *slog.Logger, err error) {
-	if errors.Is(err, errDenied) {
-		log.Warn("agent task token refused", "error", err)
-		writeError(w, http.StatusForbidden, codeAccessDenied)
-		return
+	status, code := http.StatusServiceUnavailable, codeUnavailable
+	var refused *secrets.Error
+	switch {
+	case errors.Is(err, errDenied):
+		status, code = http.StatusForbidden, codeAccessDenied
+	case errors.As(err, &refused):
+		status, code = codeOf(refused)
 	}
-	log.Warn("agent task token not available", "error", err)
-	writeError(w, http.StatusServiceUnavailable, codeUnavailable)
+	text := "agent task token not available"
+	if status == http.StatusForbidden {
+		text = "agent task token refused"
+	}
+	log.Warn(text, "error", err)
+	writeError(w, status, code)
 }
 
 func writeError(w http.ResponseWriter, status int, code string) {

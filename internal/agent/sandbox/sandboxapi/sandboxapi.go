@@ -77,8 +77,8 @@ type Workspace struct {
 	Ref        string `json:"ref,omitempty"`
 }
 
-// Reach is one destination of a run. An entry with a credential names its
-// Secret.
+// Reach is one destination of a run. An entry with a credential names its Secret
+// or its declaration.
 type Reach struct {
 	Host string `json:"host"`
 	// Port 0 means 443.
@@ -88,8 +88,10 @@ type Reach struct {
 	// AllowForks keeps the credential in a fork run.
 	AllowForks bool   `json:"allowForks,omitempty"`
 	SecretName string `json:"secretName,omitempty"`
-	Header     string `json:"header,omitempty"`
-	Prefix     string `json:"prefix,omitempty"`
+	// Declaration is the id of a declaration of the Tenant.
+	Declaration string `json:"declaration,omitempty"`
+	Header      string `json:"header,omitempty"`
+	Prefix      string `json:"prefix,omitempty"`
 }
 
 // StartReply answers a start. BaseCommit is empty for a run with no workspace.

@@ -258,17 +258,26 @@ type AgentTaskReach struct {
 	// AllowForks keeps the credential in a run of a fork pull request.
 	// +optional
 	AllowForks bool `json:"allowForks,omitempty"`
-	// Credential names the Secret value that the egress gateway puts in a
-	// request header. The sandbox never holds the value.
+	// Credential names the value that the egress gateway puts in a request
+	// header. The sandbox never holds the value.
 	// +optional
 	Credential *AgentTaskReachCredential `json:"credential,omitempty"`
 }
 
 // AgentTaskReachCredential names a credential and the header that carries it.
+// +kubebuilder:validation:XValidation:rule="has(self.secretRef) != has(self.engineCredential)",message="a reach credential needs exactly one of secretRef and engineCredential"
 type AgentTaskReachCredential struct {
 	// SecretRef names a Secret key in the agent namespace of the Tenant. The
 	// annotation varroa.dev/allowed-hosts of the Secret must name the host.
-	SecretRef AgentTaskSecretRef `json:"secretRef"`
+	// +optional
+	SecretRef *AgentTaskSecretRef `json:"secretRef,omitempty"`
+	// EngineCredential is the id of a declaration in spec.pipelines.secrets of the
+	// Tenant. The declaration needs the use agentTask, the kind secretText, and the
+	// host in its allowedHosts.
+	// +kubebuilder:validation:MaxLength=128
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9._-]{1,128}$`
+	// +optional
+	EngineCredential string `json:"engineCredential,omitempty"`
 	// Header is the request header that carries the value.
 	// +kubebuilder:validation:MaxLength=128
 	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_-]+$`

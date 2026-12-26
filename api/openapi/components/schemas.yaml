@@ -8774,8 +8774,9 @@ AgentTaskSpecInput:
           allowForks: {type: boolean}
           credential:
             type: object
-            description: The Secret key and the header that carries it. It never holds the value.
-            required: [secretRef]
+            description: >-
+              The source of the value and the header that carries it. It needs exactly one of
+              secretRef and engineCredential, and it never holds the value.
             properties:
               secretRef:
                 type: object
@@ -8783,6 +8784,13 @@ AgentTaskSpecInput:
                 properties:
                   name: {type: string}
                   key: {type: string}
+              engineCredential:
+                type: string
+                maxLength: 128
+                pattern: '^[A-Za-z0-9._-]{1,128}$'
+                description: >-
+                  The id of a declaration in spec.pipelines.secrets of the Tenant, with the use
+                  agentTask and the kind secretText.
               header: {type: string}
               prefix: {type: string}
     outputs:

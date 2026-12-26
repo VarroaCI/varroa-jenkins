@@ -137,7 +137,7 @@ func TestAgentTaskUpdateReplacesTheSpec(t *testing.T) {
 func TestAgentTaskApplyRefusals(t *testing.T) {
 	forge := []v1alpha1.AgentTaskReach{
 		{Host: "one.example.com"},
-		{Host: "two.example.com", Credential: &v1alpha1.AgentTaskReachCredential{SecretRef: v1alpha1.AgentTaskSecretRef{Name: "forge-push", Key: "password"}}},
+		{Host: "two.example.com", Credential: &v1alpha1.AgentTaskReachCredential{SecretRef: &v1alpha1.AgentTaskSecretRef{Name: "forge-push", Key: "password"}}},
 	}
 	for _, tc := range []struct {
 		name string
@@ -182,7 +182,7 @@ func TestAgentTaskApplyRefusals(t *testing.T) {
 func TestAgentTaskReachSecretIsInTheAgentNamespace(t *testing.T) {
 	ops, store := newAgentTaskOps(t)
 	reach := []v1alpha1.AgentTaskReach{{
-		Host: "one.example.com", Credential: &v1alpha1.AgentTaskReachCredential{SecretRef: v1alpha1.AgentTaskSecretRef{Name: "forge-push", Key: "password"}},
+		Host: "one.example.com", Credential: &v1alpha1.AgentTaskReachCredential{SecretRef: &v1alpha1.AgentTaskSecretRef{Name: "forge-push", Key: "password"}},
 	}}
 	for _, req := range []taskapi.ApplyRequest{
 		{Tenant: "agent-b", Namespace: "ns-a", Name: "x", Create: true, Spec: v1alpha1.AgentTaskSpec{Reach: reach}},
@@ -193,6 +193,44 @@ func TestAgentTaskReachSecretIsInTheAgentNamespace(t *testing.T) {
 			t.Errorf("%s = %+v, want a write", req.Tenant, r)
 		}
 	}
+}
+
+// TestApplyRefusesBuildCredential proves that a write names only a declaration for
+// tasks, and that such a write needs no Secret and no agent namespace.
+func TestApplyRefusesBuildCredential(t *testing.T) {
+	ops, store := newAgentTaskOps(t)
+	ops.cluster = noSecretList{ops.cluster}
+	tenant, err := crdstore.Get[v1alpha1.Tenant](t.Context(), store, "no-agent", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tenant.Spec.Pipelines.Secrets = &v1alpha1.TenantSecretsSpec{Credentials: []v1alpha1.EngineCredential{
+		{ID: "model", Kind: v1alpha1.EngineCredentialSecretText, Use: v1alpha1.EngineCredentialUseAgentTask},
+		{ID: "build", Kind: v1alpha1.EngineCredentialSecretText, Use: v1alpha1.EngineCredentialUsePipeline},
+	}}
+	if err := crdstore.Update(t.Context(), store, tenant); err != nil {
+		t.Fatal(err)
+	}
+	apply := func(id string) taskapi.Reply {
+		return applyTask(t, ops, taskapi.ApplyRequest{Tenant: "no-agent", Namespace: "ns-a", Name: id, Create: true, Spec: v1alpha1.AgentTaskSpec{
+			Reach: []v1alpha1.AgentTaskReach{{Host: "one.example.com", Credential: &v1alpha1.AgentTaskReachCredential{EngineCredential: id}}}}})
+	}
+	for id, text := range map[string]string{"build": "the declaration is for pipelines", "absent": "no declaration with this id"} {
+		if r := apply(id); r.OK || r.Code != taskapi.CodeInvalid || !strings.Contains(r.Error, "reach[0].credential.engineCredential: ") ||
+			!strings.Contains(r.Error, text) || getTask(t, store, "ns-a", id) != nil {
+			t.Errorf("%s = %+v, want a refusal with %q", id, r, text)
+		}
+	}
+	if r := apply("model"); !r.OK || getTask(t, store, "ns-a", "model").Spec.Reach[0].Credential.EngineCredential != "model" {
+		t.Errorf("reply = %+v, want a write", r)
+	}
+}
+
+// noSecretList is a cluster with no list of Secrets.
+type noSecretList struct{ agentTaskCluster }
+
+func (noSecretList) ListSecrets(context.Context, string, string) ([]map[string][]byte, error) {
+	return nil, errors.New("not expected")
 }
 
 // TestAgentTaskConcurrentDelete proves that a delete succeeds when another

@@ -205,8 +205,14 @@
           },
           "credential": {
             "additionalProperties": false,
-            "description": "Credential names the Secret value that the egress gateway puts in a request header. The sandbox never holds the value.",
+            "description": "Credential names the value that the egress gateway puts in a request header. The sandbox never holds the value. Rule: a reach credential needs exactly one of secretRef and engineCredential.",
             "properties": {
+              "engineCredential": {
+                "description": "EngineCredential is the id of a declaration in spec.pipelines.secrets of the Tenant. The declaration needs the use agentTask, the kind secretText, and the host in its allowedHosts.",
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9._-]{1,128}$",
+                "type": "string"
+              },
               "header": {
                 "default": "Authorization",
                 "description": "Header is the request header that carries the value.",
@@ -244,9 +250,6 @@
                 "type": "object"
               }
             },
-            "required": [
-              "secretRef"
-            ],
             "type": "object"
           },
           "env": {

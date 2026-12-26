@@ -4828,7 +4828,7 @@ func (in *AgentTaskReach) DeepCopy() *AgentTaskReach {
 // DeepCopyInto copies the receiver into out. in must be non-nil.
 func (in *AgentTaskReachCredential) DeepCopyInto(out *AgentTaskReachCredential) {
 	*out = *in
-	out.SecretRef = in.SecretRef
+	out.SecretRef = in.SecretRef.DeepCopy()
 	if in.Prefix != nil {
 		out.Prefix = new(string)
 		*out.Prefix = *in.Prefix

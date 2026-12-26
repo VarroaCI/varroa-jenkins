@@ -30,6 +30,14 @@ type EngineCredentials struct {
 	Events func(tenant, credential string, err error)
 }
 
+// WithEngine returns a copy of o that reads the declarations with e. The copy shares
+// each other part, so call it after o has all its settings.
+func (o *Ops) WithEngine(e *EngineCredentials) *Ops {
+	out := *o
+	out.Engine = e
+	return &out
+}
+
 // errNotBase64 is an InvalidReference with its own text. The error of the decoder
 // holds a part of the value.
 type errNotBase64 struct{ field string }

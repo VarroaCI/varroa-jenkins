@@ -1,6 +1,6 @@
 // Package tokenreply answers the token requests of the operator. It decides
 // from the session row and its snapshot what one audience of a run may get. A
-// reply names a Secret and never holds its value.
+// reply names a Secret or a declaration, and never holds its value.
 package tokenreply
 
 import (
@@ -149,11 +149,16 @@ func (r *Responder) answer(ctx context.Context, req tokenapi.Request) tokenapi.R
 		if entry.Credential == nil || entry.Passthrough || (snap.Fork && !entry.AllowForks) {
 			break
 		}
-		if tenant.Spec.Pipelines != nil {
-			reply.AgentNamespace = tenant.Spec.Pipelines.AgentNamespace
-		}
-		reply.Reach = &tokenapi.ReachRef{
-			SecretName: entry.Credential.SecretRef.Name, Key: entry.Credential.SecretRef.Key, Host: entry.Host,
+		switch c := entry.Credential; {
+		case c.EngineCredential != "":
+			reply.Reach = &tokenapi.ReachRef{Host: entry.Host, Declaration: c.EngineCredential, Task: snap.Task.Name, Fork: snap.Fork}
+		case c.SecretRef != nil:
+			if tenant.Spec.Pipelines != nil {
+				reply.AgentNamespace = tenant.Spec.Pipelines.AgentNamespace
+			}
+			reply.Reach = &tokenapi.ReachRef{SecretName: c.SecretRef.Name, Key: c.SecretRef.Key, Host: entry.Host}
+		default:
+			return refuse(tokenapi.CodeUnknownAudience)
 		}
 		return reply
 	}
