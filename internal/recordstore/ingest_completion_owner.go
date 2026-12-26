@@ -22,7 +22,7 @@ func completionFactKind(kind string) bool {
 }
 
 // completionOwnerChecked reports whether the recorder tests the sender of
-// a completion fact of the run. It does so only for a cell run, which a
+// a completion fact, or of a stored run-state file, of the run. It does so only for a cell run, which a
 // claim grants under placement generation 1 or higher.
 //
 // A takeover or a resume moves only a cell run, so only a cell run can
@@ -37,7 +37,7 @@ func completionOwnerChecked(intent *intentRow) bool {
 }
 
 // senderOwnsCompletion reports whether env's sender may write a
-// completion fact onto the run that intent names. On a cell run it
+// completion fact, or a run-state file, onto the run that intent names. On a cell run it
 // applies senderOwnsRun, the owner test of a running-build fact, in the
 // caller's transaction. Every other run admits every sender.
 func senderOwnsCompletion(ctx context.Context, tx pgx.Tx, intent *intentRow, env IngestEnvelope) (bool, error) {

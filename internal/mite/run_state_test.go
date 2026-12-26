@@ -649,11 +649,12 @@ func TestStoreRunStateObject_ARetiredWriteIsDropped(t *testing.T) {
 	runID := newTestRunID()
 	const relpath = "jobs/team/jobs/pipeline/builds/1/build.xml"
 
-	e := h.getOrCreateStateEntry(runID, "ns1", "cell1", "team/pipeline")
-	e.newestEpoch = 200
-
 	chunk := oneChunk(runID, relpath, 1, []byte("stale"))
 	chunk.PusherEpoch = 100
+	h.stateMu.Lock()
+	e, _ := h.stateEntryForChunkLocked("ns1", "cell1", chunk)
+	e.newestEpoch = 200
+	h.stateMu.Unlock()
 	out := h.storeRunStateObject(context.Background(), "ns1", "cell1", e, chunk, []byte("stale"),
 		runStateOutcome{stored: true, relpath: relpath, bytes: 5, stateGen: 1})
 

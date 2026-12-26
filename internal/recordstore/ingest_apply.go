@@ -569,7 +569,7 @@ type dispatchResult struct {
 
 	// stateKeyCleanup names one exact run-state object key Apply deletes
 	// after the transaction commits. A run-state upsert that supersedes
-	// another epoch's object sets it, so the stored bytes of a run stay
+	// another push sets it, and so does a refused push of an earlier owner, so the stored bytes of a run stay
 	// equal to the bytes its record counts.
 	stateKeyCleanup string
 
@@ -602,8 +602,8 @@ type dispatchResult struct {
 	refusedInput bool
 
 	// foreignSender is true when senderOwnsRun refused a running-build
-	// fact, or senderOwnsCompletion refused a completion fact, so dispatch
-	// wrote nothing.
+	// fact, or senderOwnsCompletion refused a completion fact or a stored
+	// run-state file, so dispatch wrote no fact of the sender.
 	foreignSender bool
 
 	// adoptedOwner is true when adoptReplacementPod moved the run to the
