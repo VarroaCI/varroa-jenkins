@@ -727,6 +727,124 @@ describe("ControllerWizard", () => {
     expect(await screen.findByText(/is shadowed/)).toBeInTheDocument();
   });
 
+  it("shows each preview error as an alert, and does not block the next step", async () => {
+    mockListCatalogItems.mockResolvedValue({
+      items: [mkItem("platform-theme", "varroa-system", "Platform Theme")],
+      operatorNamespace: "varroa-system",
+    });
+    const missing = 'itemRef "ghost": catalog item not found in namespace "varroa"';
+    const unread = "git input[1] (https://git.example.com/none.git): repository <none> not found";
+    mockPreviewComposedBundle.mockResolvedValueOnce({
+      jenkinsYaml: "jenkins: {}",
+      pluginsYaml: "",
+      itemsYaml: "",
+      rbacYaml: "",
+      missing: ["ghost"],
+      drifted: [],
+      warnings: [],
+      errors: [missing, unread],
+      unresolvedVariables: [],
+    });
+    const user = userEvent.setup();
+    await openComposePicker(user);
+    await user.click(await screen.findByText("Platform Theme"));
+    await user.click(screen.getByRole("button", { name: /Preview merged JCasC/ }));
+
+    const alert = await screen.findByRole("alert");
+    expect(Array.from(alert.children, (c) => c.textContent)).toEqual([missing, unread]);
+    expect(screen.getByText(/jenkins: \{\}/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /continue.*resources/i })).toBeEnabled();
+
+    // The next preview has no error, so the alert goes away.
+    await user.click(screen.getByRole("button", { name: /Preview merged JCasC/ }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+  });
+
+  // Adds one Git input that the preview cannot read, and previews the bundle.
+  async function previewUnreadGitInput(user: ReturnType<typeof userEvent.setup>, answer?: Promise<unknown>) {
+    const result = {
+      jenkinsYaml: "jenkins: {}",
+      pluginsYaml: "",
+      itemsYaml: "",
+      rbacYaml: "",
+      missing: [],
+      drifted: ["old-item"],
+      warnings: ["a warning"],
+      errors: ["git input[0]: repository not found"],
+      unresolvedVariables: ["region"],
+    };
+    mockPreviewComposedBundle.mockReturnValueOnce(answer ? answer.then(() => result) : Promise.resolve(result));
+    await openComposePicker(user);
+    await user.click(screen.getByRole("button", { name: /Add git source/i }));
+    await user.type(screen.getByPlaceholderText("git@github.com:acme/tenant-jenkins"), "https://git.example.com/none.git");
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("button", { name: /Preview merged JCasC/ }));
+  }
+
+  function expectNoPreviewResult() {
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText(/jenkins: \{\}/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/old-item/)).not.toBeInTheDocument();
+    expect(screen.queryByText("a warning")).not.toBeInTheDocument();
+  }
+
+  it("hides the preview result after a change of the inputs, not of the variables", async () => {
+    const user = userEvent.setup();
+    await previewUnreadGitInput(user);
+    expect(await screen.findByRole("alert")).toHaveTextContent("repository not found");
+
+    await user.click(screen.getByText(/region/));
+    expect(await screen.findByDisplayValue("region")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(screen.getByText("a warning")).toBeInTheDocument();
+
+    await user.click(screen.getAllByTitle("Remove")[0]);
+    expectNoPreviewResult();
+    // The fields of the variables stay, because a person can be filling them.
+    expect(screen.getByText("Unresolved variables (required)")).toBeInTheDocument();
+  });
+
+  it("hides the preview result after a change to None and back", async () => {
+    const user = userEvent.setup();
+    await previewUnreadGitInput(user);
+    await screen.findByRole("alert");
+
+    await user.click(screen.getByText("None"));
+    await user.click(screen.getByText("Compose new"));
+    expectNoPreviewResult();
+  });
+
+  it("hides the preview result after a change of the namespace", async () => {
+    const user = userEvent.setup();
+    await previewUnreadGitInput(user);
+    await screen.findByRole("alert");
+
+    await user.click(screen.getByRole("button", { name: /back$/i }));
+    await user.selectOptions(screen.getByDisplayValue("varroa"), "varroa-tenants");
+    await user.click(screen.getByRole("button", { name: /continue.*bundle/i }));
+    expectNoPreviewResult();
+  });
+
+  it("does not show a preview answer for inputs that changed during the request", async () => {
+    let release = () => {};
+    const user = userEvent.setup();
+    await previewUnreadGitInput(user, new Promise<void>((resolve) => { release = resolve; }));
+    await user.click(screen.getAllByTitle("Remove")[0]);
+    release();
+
+    expect(await screen.findByText("Unresolved variables (required)")).toBeInTheDocument();
+    expectNoPreviewResult();
+  });
+
+  it("shows a failed preview request as an alert", async () => {
+    mockPreviewComposedBundle.mockRejectedValueOnce(new Error("The request timed out."));
+    const user = userEvent.setup();
+    await openComposePicker(user);
+    await user.click(screen.getByRole("button", { name: /Preview merged JCasC/ }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The request timed out.");
+  });
+
   it("renders no preview warnings banner when the response has none", async () => {
     mockListCatalogItems.mockResolvedValue({
       items: [mkItem("platform-theme", "varroa-system", "Platform Theme")],
@@ -1261,6 +1379,52 @@ describe("ControllerWizard", () => {
     await user.selectOptions(select, "prod");
 
     expect(select.value).toBe("prod");
+  });
+
+  it("sends the bundle variables with the preview", async () => {
+    const user = userEvent.setup();
+    const item = mkItemWithVars("pt-1", "varroa-system", "My Template", [
+      { name: "environment", type: "string", allowedValues: ["dev", "prod"] },
+    ]);
+    await stageItemAndPreviewUnresolved(user, item, ["environment"]);
+    await user.selectOptions(screen.getByDisplayValue("select…"), "prod");
+    await user.click(screen.getByRole("button", { name: /preview merged jcasc/i }));
+
+    await waitFor(() => expect(mockPreviewComposedBundle).toHaveBeenCalledTimes(2));
+    expect(mockPreviewComposedBundle.mock.calls[1][2]).toEqual({
+      inputs: [{ itemRef: { name: "pt-1", namespace: "varroa-system" } }],
+      variables: { environment: "prod" },
+    });
+  });
+
+  it("leaves an empty variable out of the preview, and keeps it in the create", async () => {
+    const user = userEvent.setup();
+    const item = mkItemWithVars("pt-1", "varroa-system", "My Template", [
+      { name: "plainVar", type: "string" },
+      { name: "replicas", type: "number" },
+      { name: "region", type: "string" },
+    ]);
+    await stageItemAndPreviewUnresolved(user, item, ["plainVar", "replicas", "region"]);
+    await user.click(screen.getByText(/plainVar/));
+    const number = document.querySelector('input[type="number"]') as HTMLInputElement;
+    await user.type(number, "3");
+    await user.clear(number);
+    await user.click(screen.getByRole("button", { name: /preview merged jcasc/i }));
+
+    await waitFor(() => expect(mockPreviewComposedBundle).toHaveBeenCalledTimes(2));
+    expect(mockPreviewComposedBundle.mock.calls[1][2].variables).toEqual({});
+
+    await user.click(screen.getByRole("button", { name: /continue.*resources/i }));
+    await user.type(screen.getByPlaceholderText("2"), "2");
+    await user.type(screen.getByPlaceholderText("4Gi"), "4Gi");
+    await user.type(screen.getByPlaceholderText("20Gi"), "20Gi");
+    await user.click(screen.getByRole("button", { name: /continue.*advanced options/i }));
+    await user.click(await screen.findByRole("button", { name: /continue.*review/i }));
+    const deploy = await screen.findByRole("button", { name: /deploy controller/i });
+    await waitFor(() => expect(deploy).toBeEnabled());
+    await user.click(deploy);
+    await waitFor(() => expect(mockCreateController).toHaveBeenCalled());
+    expect(mockCreateController.mock.calls[0][2].bundle.variables).toEqual({ plainVar: "", replicas: "" });
   });
 
   it("number variable renders a number input and writes the typed value", async () => {
