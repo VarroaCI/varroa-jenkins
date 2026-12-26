@@ -43,6 +43,8 @@ the bundle `Invalid`. `errors` names the file and the line number.
 Start each variable at the same indentation. Varroa refuses a deeper line after a value.
 When the text after the colon is empty or starts with `#`, Varroa accepts a deeper line below it. A YAML block is
 not supported. With only `#` lines or nothing below it, the marker `|` or `>` is the value.
+When two `variables` files of one bundle set one name, the later file wins. A value on the `ComposedBundle` wins over a file.
+See [Supply variables](composed-bundles.md#supply-variables).
 
 Item removal does not come from `bundle.yaml`. See [Control removal](items.md#control-removal).
 Varroa ignores any top-level `bundle.yaml` key that it does not declare, such as `itemRemoveStrategy` or `rbacRemoveStrategy`.

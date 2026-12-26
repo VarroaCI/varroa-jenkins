@@ -562,6 +562,15 @@ const DroppedItemKeysConfigMapKey = "dropped-item-keys.yaml"
 // are two writes.
 const ResolvedHashConfigMapKey = "resolved-hash"
 
+// ComposerRevisionConfigMapKey is the content ConfigMap key that holds the
+// ComposerRevision of the compose that wrote the content.
+const ComposerRevisionConfigMapKey = "composer-revision"
+
+// ComposerRevision names the rules of Compose. Raise it with each change that
+// gives another result for the same inputs, a new refusal included. Stored
+// content of another revision then composes one time.
+const ComposerRevision = "1"
+
 // DroppedItemKey names one top-level key of an item manifest that the
 // composer drops, and the source that declared it.
 type DroppedItemKey struct {

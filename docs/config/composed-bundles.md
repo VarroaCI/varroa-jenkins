@@ -71,8 +71,15 @@ A bundle without this annotation stays. A bundle also stays when you delete a co
 
 ## Supply variables
 
-`spec.variables` applies across the composition. Variables on an `itemRef`
-take precedence.
+Each variable applies to the whole bundle, but a `pipeline-template` input adds no variable. When two sources set one name, the later source in this list wins:
+
+1. The default of a catalog item. The first input with a default for the name wins.
+2. The variable file of a Git or OCI input. The last such input wins.
+3. `spec.variables`.
+4. The `variables` of an `itemRef`. The last such input wins.
+5. The variables that Varroa supplies, in the table below.
+
+The position of an input matters only within one step. An empty value in step 2, 3, or 4 also wins.
 
 A value is one line. Varroa accepts and removes a line break at its end, and the space at its start and end. A name has no colon, no line break,
 no space at its start or end, and no `#` at its start. A bundle with another name or value is `Invalid`
@@ -148,6 +155,10 @@ for staged application.
 A bundle composes again when its spec or an input changes. A Git input with no `revision` tracks the
 default branch. An operator that finds no recorded revision for an input composes the bundle one time, for
 example after an upgrade. Equal content keeps `resolvedHash`, and no controller gets a change.
+
+After an upgrade that changes the merge rules, each `Ready` or `Drifted` bundle also composes until one compose succeeds.
+An `Invalid` bundle that keeps its last content does not compose for this reason.
+Other bundle changes and catalog syncs can wait until all these composes end, with at most two minutes of remote fetches for each bundle.
 
 ### Failed passes
 

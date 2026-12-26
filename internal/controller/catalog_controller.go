@@ -703,7 +703,9 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 		// the content of a usable bundle must match the status.
 		usable := cb.Status.Phase == v1alpha1.ComposedBundleReady || cb.Status.Phase == v1alpha1.ComposedBundleDrifted
 		split := err == nil && usable && !contentMatchesStatus(cb, data)
-		if err == nil && !split {
+		// An unread input can fail the compose, so the new rules wait for it.
+		oldRules := err == nil && usable && !inputUnread && data[bundle.ComposerRevisionConfigMapKey] != bundle.ComposerRevision
+		if err == nil && !split && !oldRules {
 			// This tick patches no status, so the grant is reconciled here. A
 			// steady bundle takes this path on almost every tick, and a grant
 			// removed by hand must still converge.
@@ -737,12 +739,15 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 			r.patchStatus(ctx, cb, status)
 			return
 		}
-		if split {
+		switch {
+		case split:
 			// A status write failed after its content write, and the inputs
 			// then went back to the version of the status. No drift shows
 			// this, and each controller of the bundle holds until the repair.
 			logger.Warn("content ConfigMap holds another version than the status, re-materializing", "contentRef", previousContentRef)
-		} else {
+		case oldRules:
+			logger.Info("content ConfigMap holds the result of another composer revision, composing again", "contentRef", previousContentRef)
+		default:
 			logger.Info("content ConfigMap missing, re-materializing", "contentRef", previousContentRef)
 		}
 	}
@@ -831,8 +836,9 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 				return
 			}
 			// The limit bounds the content of the user. The desired state does
-			// not carry this key, so the key does not count.
+			// not carry these keys, so they do not count.
 			contentData[bundle.ResolvedHashConfigMapKey] = result.ResolvedHash
+			contentData[bundle.ComposerRevisionConfigMapKey] = bundle.ComposerRevision
 
 			if err := r.client.CreateOrUpdateConfigMap(ctx, contentName, cb.Namespace, contentData, composedBundleOwnerRef(cb)); err != nil {
 				composeFault(fmt.Sprintf("write content: %v", err))
