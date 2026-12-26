@@ -6,12 +6,15 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/auth"
 	"github.com/varroaci/varroa-jenkins/internal/bus"
 	"github.com/varroaci/varroa-jenkins/internal/rbac"
 )
@@ -232,6 +235,18 @@ func scopedBundleListNamespaces(t *testing.T, body []byte) []string {
 	return out
 }
 
+// requireEmptyItems fails unless items is present and is an empty array.
+func requireEmptyItems(t *testing.T, body []byte) {
+	t.Helper()
+	var resp map[string]json.RawMessage
+	if err := json.Unmarshal(body, &resp); err != nil {
+		t.Fatalf("decode list %s: %v", body, err)
+	}
+	if got := string(resp["items"]); got != "[]" {
+		t.Errorf("items = %q, want an empty array", got)
+	}
+}
+
 func scopeTestBundleRaw(ns, name string) json.RawMessage {
 	b, _ := json.Marshal(map[string]any{"metadata": map[string]string{"namespace": ns, "name": name}})
 	return b
@@ -304,6 +319,148 @@ func TestDispatchComposedBundles_Admin_ListSeesAll(t *testing.T) {
 	}
 	if got := scopedBundleListNamespaces(t, w.Body.Bytes()); len(got) != 2 {
 		t.Errorf("admin list namespaces = %v, want both namespaces", got)
+	}
+}
+
+// The list route passes the namespace query to the brood. A namespace that the
+// caller cannot read answers an empty array.
+func TestDispatchComposedBundles_ListNamespaceQuery(t *testing.T) {
+	client := newBundleTestClient()
+	for _, ns := range []string{"tenant-a", "tenant-b", "varroa-system"} {
+		client.addBundle(&v1alpha1.ComposedBundle{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "shared"}})
+	}
+	scoped := NewAuthorizer(rbac.NewTestResolverWithRoles(
+		[]*v1alpha1.VarroaRole{{
+			ObjectMeta: metav1.ObjectMeta{Name: "reader"},
+			Spec: v1alpha1.VarroaRoleSpec{APIRules: []v1alpha1.APIRule{
+				{Resources: []string{"composedbundles"}, Verbs: []string{"read"}},
+			}},
+		}},
+		[]*v1alpha1.VarroaRoleBinding{{
+			ObjectMeta: metav1.ObjectMeta{Name: "reader-tenant-a"},
+			Spec: v1alpha1.VarroaRoleBindingSpec{
+				Subjects: []v1alpha1.SubjectRef{{Kind: "User", Name: "dev-user"}},
+				RoleRef:  "reader",
+				Scope:    &v1alpha1.VarroaRoleBindingScope{Namespaces: []string{"tenant-a"}},
+			},
+		}},
+	), false)
+
+	for _, tc := range []struct {
+		name       string
+		authorizer *Authorizer
+		claims     *auth.Claims
+		query      string
+		want       []string
+	}{
+		{"admin, no namespace", adminTestAuthorizer(), adminClaims, "", []string{"tenant-a", "tenant-b", "varroa-system"}},
+		{"admin, one namespace", adminTestAuthorizer(), adminClaims, "?namespace=tenant-b", []string{"tenant-b"}},
+		{"scoped, no namespace", scoped, scopedDevClaims, "", []string{"tenant-a", "varroa-system"}},
+		{"scoped, own namespace", scoped, scopedDevClaims, "?namespace=tenant-a", []string{"tenant-a"}},
+		{"scoped, operator namespace", scoped, scopedDevClaims, "?namespace=varroa-system", []string{"varroa-system"}},
+		{"scoped, unreadable namespace", scoped, scopedDevClaims, "?namespace=tenant-b", []string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := NewServer(&Dependencies{
+				Authorizer:        tc.authorizer,
+				ConfigBrood:       &fakeConfigBroodForTest{client: client, operatorNamespace: "varroa-system"},
+				Brood:             newStoreBrood(nil),
+				OperatorNamespace: "varroa-system",
+				Logger:            slog.Default(),
+			})
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/clusters/core/composedbundles"+tc.query, nil)
+			srv.dispatchComposedBundles(w, req.WithContext(contextWithClaims(req.Context(), tc.claims)), "core", nil)
+			if w.Code != http.StatusOK {
+				t.Fatalf("list: expected 200, got %d: %s", w.Code, w.Body.String())
+			}
+			got := scopedBundleListNamespaces(t, w.Body.Bytes())
+			slices.Sort(got)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("list namespaces = %v, want %v", got, tc.want)
+			}
+			if len(tc.want) == 0 {
+				requireEmptyItems(t, w.Body.Bytes())
+			}
+		})
+	}
+}
+
+// The route makes no list call for a namespace that the caller cannot read, so
+// an error of that list never reaches the caller.
+func TestDispatchComposedBundles_UnreadableNamespaceMakesNoListCall(t *testing.T) {
+	calls := 0
+	brood := pagedBrood(func(string, []byte, time.Duration) ([]byte, error) {
+		calls++
+		return json.Marshal(bus.ConfigListResponse{Code: bus.CodeInternal, Error: "row team-b/secret-name is too large"})
+	})
+	srv := NewServer(&Dependencies{
+		Authorizer:        scopedBundleReaderAuthorizer(),
+		ConfigBrood:       brood,
+		Brood:             newStoreBrood(nil, "member-b"),
+		OperatorNamespace: "varroa-system",
+		Logger:            slog.Default(),
+	})
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/clusters/member-b/composedbundles?namespace=team-b", nil)
+	srv.dispatchComposedBundles(w, req.WithContext(contextWithClaims(req.Context(), scopedDevClaims)), "member-b", nil)
+	if w.Code != http.StatusOK {
+		t.Errorf("list: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	requireEmptyItems(t, w.Body.Bytes())
+	if calls != 0 {
+		t.Errorf("list calls = %d, want 0", calls)
+	}
+}
+
+// The request to a member operator names the namespace on every page.
+func TestDispatchComposedBundles_ListNamespaceQueryReachesMember(t *testing.T) {
+	var got []bus.ConfigListRequest
+	brood := pagedBrood(func(subject string, data []byte, _ time.Duration) ([]byte, error) {
+		if want := bus.OperatorBundlesSubject("member-b", "list"); subject != want {
+			t.Errorf("subject = %q, want %q", subject, want)
+		}
+		var req bus.ConfigListRequest
+		if err := json.Unmarshal(data, &req); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		got = append(got, req)
+		if req.After == "" {
+			return json.Marshal(bus.ConfigListResponse{
+				Items: []json.RawMessage{scopeTestBundleRaw("tenant-b", "one")},
+				Next:  "tenant-b/one",
+			})
+		}
+		return json.Marshal(bus.ConfigListResponse{Items: []json.RawMessage{scopeTestBundleRaw("tenant-b", "two")}})
+	})
+	srv := NewServer(&Dependencies{
+		Authorizer:  adminTestAuthorizer(),
+		ConfigBrood: brood,
+		Brood:       newStoreBrood(nil),
+		Logger:      slog.Default(),
+	})
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/clusters/member-b/composedbundles?namespace=tenant-b", nil)
+	srv.dispatchComposedBundles(w, req.WithContext(contextWithClaims(req.Context(), adminClaims)), "member-b", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("list: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Items []metav1.PartialObjectMetadata `json:"items"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode list: %v", err)
+	}
+	items := make([]string, 0, len(resp.Items))
+	for _, it := range resp.Items {
+		items = append(items, it.Namespace+"/"+it.Name)
+	}
+	if want := []string{"tenant-b/one", "tenant-b/two"}; !slices.Equal(items, want) {
+		t.Errorf("items = %v, want %v", items, want)
+	}
+	want := []bus.ConfigListRequest{{Namespace: "tenant-b"}, {Namespace: "tenant-b", After: "tenant-b/one"}}
+	if !slices.Equal(got, want) {
+		t.Errorf("requests = %+v, want %+v", got, want)
 	}
 }
 
