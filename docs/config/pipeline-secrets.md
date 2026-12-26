@@ -42,7 +42,7 @@ A Varroa administrator or a pipelines administrator of the tenant writes the dec
 - A declaration takes effect in seconds, with no restart, also when the cell holds other changes.
 - It wins over a Kubernetes Secret with the same id. A refused read never uses the Secret, so declare only an id that the engine can already serve.
 - Only items in the folder of the tenant find it. Jenkins shows it on the credentials page of the folder, with no value.
-- The forge calls of Varroa, such as a pull request, and `use: agentTask` do not read declarations yet.
+- The [forge calls of Varroa](#forge-calls-of-varroa) read it too. `use: agentTask` has no effect yet.
 
 A branch scan keeps a value for at most 60 seconds, so a changed value in the engine reaches it after this time.
 
@@ -50,7 +50,7 @@ While the engine is off, a write that changes the declarations gets `400`. The p
 
 ### Move a credential to the engine
 
-1. Store the value in the engine, and write a role with a [rule](../operations/secrets-engine.md#rules-of-the-engine) for the builds that need it. A scan and a commit status sign with the purpose `project`, and a poll with `job`. A library signs with `build`, or with `job` when Varroa cannot find its build. The role of a Git credential thus needs `"purpose": ["build", "job", "project"]`.
+1. Store the value in the engine, and write a role with a [rule](../operations/secrets-engine.md#rules-of-the-engine) for the builds that need it. A scan and a commit status sign with the purpose `project`, and a poll with `job`. A library signs with `build`, or with `job` when Varroa cannot find its build. The role of a Git credential thus needs `"purpose": ["build", "job", "project"]`. When Varroa uses the credential for its own [forge calls](#forge-calls-of-varroa), the engine must permit the purpose `forge` too.
 2. For a library or a scan, change a remote `git@host:path` to `ssh://git@host/path`. Write the host into [`allowedHosts`](#allowed-hosts).
 3. Declare the credential with the id of the Kubernetes Secret.
 4. Run a scan and a build. The [activity feed](../operations/observability.md#use-activity-history) shows `secret.read` with the id.
@@ -58,7 +58,19 @@ While the engine is off, a write that changes the declarations gets `400`. The p
 
 To go back before step 5, delete the declaration.
 
-Keep the Kubernetes Secret of a tenant that uses the forge calls of Varroa, such as a pull request or the status of an interrupted build.
+### Forge calls of Varroa
+
+Varroa itself calls the forge, for example to open a pull request or to end the status of an interrupted build. These calls read a declaration when it has all of these:
+
+- The kind `usernamePassword`, `secretText`, or `githubApp`.
+- The `use` `pipeline`.
+- The host of the repository in [`allowedHosts`](#allowed-hosts). For GitHub, this is `github.com`.
+
+The role needs the purpose `forge`. Such a read has the claims `cluster` and `tenant`, and no `job` or `ref`, so a rule on one of them refuses it. To keep the forge token away from builds, use another id with a role of its own.
+
+Varroa tries the declarations and the Secrets of the tenant in the order of their ids. After a refused read, it tries the next id, and never the Secret with the same id. This is also true when the feature is on and the cluster has no `SecretsEngine` object. When no credential remains, the answer gives the reason.
+
+For a `githubApp`, Varroa gets an installation token for the one repository. The App needs write access to contents, pull requests, and commit statuses. An `apiUri` other than `https://api.github.com` is refused.
 
 ### A cell with an older image
 
@@ -248,4 +260,4 @@ Varroa stores what a script gives it. Do not put a value into one of these place
 
 ## Who read a secret
 
-The activity feed shows `secret.read` and `secret.refused` with the name of the role or the id of the credential, the job, and the build. One build gives one event for each role and result, also in a loop, and at most 128 events while the mite holds its count. A restart of the mite, or thousands of events of other builds, can remove the count. The build can then give 128 more events. The feed holds no path and no value. The audit log of the engine is the complete record.
+The activity feed shows `secret.read` and `secret.refused` with the name of the role or the id of the credential, the job, and the build. One build gives one event for each role and result, also in a loop, and at most 128 events while the mite holds its count. A restart of the mite, or thousands of events of other builds, can remove the count. The build can then give 128 more events. A read for a forge call names no job and no build. The feed holds no path and no value. The audit log of the engine is the complete record.

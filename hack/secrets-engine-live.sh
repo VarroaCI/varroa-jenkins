@@ -18,6 +18,7 @@
 #   forge [--secret]                         Makes a forge in one pod with one account and one repository, and
 #                                            the job that scans it. --secret also makes the Git Secret of the
 #                                            Tenant. A second forge --secret makes only that Secret again.
+#                                            Prints the chart values, as JSON, that let the operator trust the forge.
 #   hold | release                           Holds one change of the cell in manual mode, or lets it through.
 #   lock | unlock                            Seals or unseals the engine.
 #   audit                                    Prints the time, operation, path, and result of each request.
@@ -59,6 +60,9 @@ control=varroa-live-control
 forge_pod=forge
 forge_url="http://$forge_pod.$ns.svc:3000"
 forge_image=code.forgejo.org/forgejo/forgejo:15.0.9-rootless
+# The operator calls a forge only with TLS on port 443, so a proxy in the pod adds it.
+forge_tls_image=docker.io/nginxinc/nginx-unprivileged:1.27.5-alpine
+forge_trust=/etc/varroa/live-check
 forge_policy_name=secrets-check-forge
 forge_account=varroa-secrets-check
 forge_repo=pipeline
@@ -450,7 +454,7 @@ YAML
 # --- the forge ----------------------------------------------------------------
 
 # in_forge runs a shell script in the pod of the forge, as in_pod does for the engine.
-in_forge() { k exec -i --namespace="$ns" "$forge_pod" -- sh -c "$1"; }
+in_forge() { k exec -i --namespace="$ns" "$forge_pod" -c forge -- sh -c "$1"; }
 
 # forge_call <path> sends the JSON on stdin with POST. The credential is a file in the
 # memory volume of the pod, so no process has it as an argument.
@@ -465,35 +469,45 @@ forge_file() {
     forge_call "/repos/$forge_account/$forge_repo/contents/$1"
 }
 
-# forge_policy lets the pod of the cell reach the forge. The rules of the cell name no
-# port of a forge in the cluster. Kubernetes adds the rules of all policies of a pod. A
-# pod with no policy for its egress reaches the forge already, and this policy would
-# then close each other way, so the function makes none.
+# forge_policy <name> <label> <value> <port> lets the pods with one label reach the forge.
+# The rules of the cell and of the operator name no port of a forge in the cluster.
+# Kubernetes adds the rules of all policies of a pod. A pod with no policy for its egress
+# reaches the forge already, and this policy would then close each other way, so the
+# function makes none.
 forge_policy() {
-  local app policies
-  app="$(k get pod "$(own_pod)" --namespace="$release" -o json | jq -er .metadata.labels.app)"
+  local policies
   policies="$(k get networkpolicies --namespace="$release" -o json)"
-  if ! jq -e --arg a "$app" 'any(.items[].spec; (.policyTypes // [] | index("Egress")) and
-      (.podSelector == {} or .podSelector == {matchLabels: {app: $a}}))' <<<"$policies" >/dev/null; then
-    say "no policy limits the egress of the cell"
+  if ! jq -e --arg l "$2" --arg v "$3" 'any(.items[].spec; (.policyTypes // [] | index("Egress")) and
+      (.podSelector == {} or .podSelector == {matchLabels: {($l): $v}}))' <<<"$policies" >/dev/null; then
+    say "no policy limits the egress of the pods with $2=$3"
     return
   fi
   create <<YAML
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: $forge_policy_name
+  name: $1
   namespace: $release
   labels: {$label_key: $label_value}
 spec:
-  podSelector: {matchLabels: {app: $app}}
+  podSelector: {matchLabels: {$2: $3}}
   policyTypes: [Egress]
   egress:
     - to:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: $ns}}
           podSelector: {matchLabels: {app: $forge_pod}}
-      ports: [{protocol: TCP, port: 3000}]
+      ports: [{protocol: TCP, port: $4}]
 YAML
+}
+
+# forge_ca makes the ConfigMap with the certificate of the forge. Its key stays in the
+# memory volume of the pod.
+forge_ca() {
+  in_forge 'cat /run/tls/cert.pem' </dev/null |
+    jq -Rs --arg n "$forge_policy_name" --arg s "$release" --arg k "$label_key" --arg v "$label_value" '
+      select(startswith("-----BEGIN CERTIFICATE-----")) |
+      {apiVersion: "v1", kind: "ConfigMap", metadata: {name: $n, namespace: $s, labels: {($k): $v}}, data: {"forge.pem": .}}' |
+    create
 }
 
 # forge_secret makes the Git Secret of the Tenant with the token on stdin.
@@ -510,7 +524,7 @@ forge_secret() {
 }
 
 cmd_forge() {
-  local secret="" clone patch
+  local secret="" clone patch app
   if [ "${1:-}" = --secret ]; then secret=1; shift; fi
   [ "$#" -eq 0 ] || usage
   [ -n "$(listed_uid ComposedBundle.varroa.dev "$agents" secrets-check)" ] || die "the list has no cell. Run cell first."
@@ -529,7 +543,9 @@ metadata:
   labels: {$label_key: $label_value}
 spec:
   selector: {app: $forge_pod}
-  ports: [{name: http, port: 3000, targetPort: 3000}]
+  ports:
+    - {name: http, port: 3000, targetPort: 3000}
+    - {name: https, port: 443, targetPort: 8443}
 YAML
   create <<YAML
 apiVersion: v1
@@ -547,14 +563,64 @@ spec:
     runAsGroup: 1000
     fsGroup: 1000
     seccompProfile: {type: RuntimeDefault}
+  initContainers:
+    - name: cert
+      image: $forge_image
+      command: ["sh", "-c", 'umask 077; cd /run/tls && forgejo cert --host "$forge_pod.$ns.svc" --ca --duration 48h --ecdsa-curve P256']
+      resources:
+        requests: {cpu: 50m, memory: 64Mi}
+        limits: {memory: 256Mi}
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: [ALL]}
+      volumeMounts:
+        - {name: tls, mountPath: /run/tls}
+        - {name: temp, mountPath: /tmp}
   containers:
+    - name: tls
+      image: $forge_tls_image
+      command: ["sh", "-c", 'printf %s "\$PROXY_CONFIG" >/tmp/proxy.conf; exec nginx -c /tmp/proxy.conf']
+      env:
+        - name: PROXY_CONFIG
+          value: |
+            daemon off;
+            pid /tmp/nginx.pid;
+            error_log stderr;
+            events {}
+            http {
+              access_log off;
+              client_body_temp_path /tmp/body;
+              proxy_temp_path /tmp/proxy;
+              fastcgi_temp_path /tmp/fastcgi;
+              uwsgi_temp_path /tmp/uwsgi;
+              scgi_temp_path /tmp/scgi;
+              server {
+                listen 8443 ssl;
+                ssl_certificate /run/tls/cert.pem;
+                ssl_certificate_key /run/tls/key.pem;
+                location / { proxy_pass http://127.0.0.1:3000; }
+              }
+            }
+      ports: [{containerPort: 8443}]
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {memory: 64Mi}
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: [ALL]}
+      volumeMounts:
+        - {name: tls, mountPath: /run/tls, readOnly: true}
+        - {name: proxy, mountPath: /tmp}
     - name: forge
       image: $forge_image
       env:
         - {name: ROOT_URL, value: "$forge_url/"}
         - {name: INSTALL_LOCK, value: "true"}
         - {name: DISABLE_REGISTRATION, value: "true"}
-        - {name: REQUIRE_SIGNIN_VIEW, value: "true"}
+        # The operator finds the kind of a forge with no credential. The repository is private.
+        - {name: REQUIRE_SIGNIN_VIEW, value: "false"}
         - {name: DISABLE_SSH, value: "true"}
       ports: [{containerPort: 3000}]
       readinessProbe:
@@ -571,7 +637,12 @@ spec:
         - {name: state, mountPath: /var/lib/gitea}
         - {name: temp, mountPath: /tmp}
         - {name: check, mountPath: /run/check}
+        - {name: tls, mountPath: /run/tls, readOnly: true}
   volumes:
+    - name: tls
+      emptyDir: {medium: Memory, sizeLimit: 1Mi}
+    - name: proxy
+      emptyDir: {medium: Memory, sizeLimit: 32Mi}
     - name: state
       emptyDir: {medium: Memory, sizeLimit: 256Mi}
     - name: temp
@@ -580,7 +651,10 @@ spec:
       emptyDir: {medium: Memory, sizeLimit: 1Mi}
 YAML
   k wait --namespace="$ns" --for=condition=Ready --timeout=300s "pod/$forge_pod" >&2
-  forge_policy
+  app="$(k get pod "$(own_pod)" --namespace="$release" -o json | jq -er .metadata.labels.app)"
+  forge_policy "$forge_policy_name" app "$app" 3000
+  forge_policy "$forge_policy_name-operator" app.kubernetes.io/component varroa-operator 8443
+  forge_ca
 
   # The forge has no administrator. The token live-setup makes the repository, and it
   # never leaves the memory volume of the pod. The command line of the forge refuses an
@@ -636,6 +710,13 @@ GROOVY
       variables: {live_forge_remote: $r}}}')" || die "the bundle secrets-check has no input with a path"
   k patch composedbundles.varroa.dev secrets-check --namespace="$agents" --type=merge -p "$patch" >&2
   say "the forge $forge_url has the private repository $forge_account/$forge_repo, and $forge_path has its token"
+  say "the forge calls of the operator need the chart values on stdout. Helm replaces a list, so put the"
+  say "present items of the release into each list. Before down, set the three lists back: with --reuse-values,"
+  say "an upgrade without these values keeps them."
+  # SSL_CERT_DIR replaces only the directory of the certificates. The file of the image stays in use.
+  jq -n --arg d "$forge_trust" --arg c "$forge_policy_name" '{operator: {env: [{name: "SSL_CERT_DIR", value: $d}],
+    extraVolumes: [{name: "live-check", configMap: {name: $c, optional: true}}],
+    extraVolumeMounts: [{name: "live-check", mountPath: $d, readOnly: true}]}}'
 }
 
 # not_held and not_released print the state of the cell that the check waits for.
@@ -1000,6 +1081,10 @@ row_chart() {
   k get deployments,statefulsets --namespace="$release" -o json | jq -r '.items[] |
     select([.spec.template.spec.containers[].env[]? | .name] | index("VARROA_SECRETS_ENGINE")) |
     "\(.kind) \(.metadata.name) has the signal VARROA_SECRETS_ENGINE"'
+  k get deployments --namespace="$release" -o json | jq -r --arg c "$forge_policy_name" --arg d "$forge_trust" '.items[] |
+    select(any(.spec.template.spec.volumes[]?; .configMap.name == $c) or
+      any(.spec.template.spec.containers[].env[]?; .name == "SSL_CERT_DIR" and .value == $d)) |
+    "Deployment \(.metadata.name) has the chart values of the forge"'
   if has_kind secretsengines.varroa.dev; then
     k get secretsengines -o json | jq -r '.items[] | "SecretsEngine \(.metadata.name) exists"'
   fi
@@ -1032,7 +1117,7 @@ row_operator() {
 # leftovers prints each object of a check that remains.
 leftovers() {
   local kind
-  k get namespaces,pods,services,networkpolicies --all-namespaces -l "$label_key=$label_value" -o json |
+  k get namespaces,pods,services,configmaps,networkpolicies --all-namespaces -l "$label_key=$label_value" -o json |
     jq -r '.items[] | "\(.kind) \(.metadata.namespace // "-")/\(.metadata.name) remains"'
   for kind in cellpools.varroa.dev tenants.varroa.dev controllers.varroa.dev; do
     if has_kind "$kind"; then

@@ -163,7 +163,8 @@ Expect `"status":"True","reason":"TenantPlaced"`.
 
   Jenkins does not read `varroa.dev/allowed-hosts`. The operator uses a `usernamePassword` or
   `secretText` credential for its own forge calls only when this annotation lists the forge host.
-  The end of a [commit status](commit-status.md#interrupted-builds) is such a call.
+  The end of a [commit status](commit-status.md#interrupted-builds) is such a call. A
+  [declaration](../config/pipeline-secrets.md#forge-calls-of-varroa) serves these calls too.
 
   `varroa.dev/credential-kind` selects one of these kinds:
 

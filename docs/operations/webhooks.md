@@ -330,7 +330,7 @@ or a secret-text credential. Its `varroa.dev/allowed-hosts` annotation must name
 
 | Forge | The credential needs |
 |---|---|
-| GitHub | Read access to the repository. A tenant that holds only a `githubApp` credential refuses every comment. |
+| GitHub | Read access to the repository. A tenant that holds only a `githubApp` Secret refuses every comment. |
 | Gitea or Forgejo | A token with the `read:repository` scope. Its account is an administrator of the repository, an owner of the organization, or a site administrator. |
 
 Varroa tries each credential of the tenant that can read the repository. Each pipeline of the tenant
@@ -360,7 +360,7 @@ minutes for each cause. The log of the BFF holds each refusal, with the text `te
 |---|---|
 | `the commenter's permission is read`, or `none` | Give the person write access to the repository. |
 | `permission_unreadable` | No credential of the tenant may read the permission. Add one with the rights above. |
-| `no_matching_credential` | No credential of the tenant names the forge host in `varroa.dev/allowed-hosts`. |
+| `no_matching_credential` | No credential of the tenant names the forge host in `varroa.dev/allowed-hosts`, and no declaration names it in `allowedHosts`. |
 | `no job of the tenant builds the pull request` | The [branch inventory](build-records.md#multibranch-inventory) holds no such pull request. A new pull request is there within two minutes after its first build starts, or after ten minutes. |
 | `repo_url_invalid` | The forge must serve its repositories at `https://<host>/<owner>/<repository>`, on port 443. |
 | Another code, or `the permission read failed` | The forge or the operator did not answer. Comment again. |

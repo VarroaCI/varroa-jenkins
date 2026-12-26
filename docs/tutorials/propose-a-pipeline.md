@@ -17,6 +17,8 @@ Create a Secret in the tenant's agent namespace, `spec.pipelines.agentNamespace`
 `varroa.dev/allowed-hosts`, for example `git.example.org`. The token needs write access to contents and pull requests.
 If the cell has a `gitEgress` policy, list the forge address there.
 
+With the secrets engine, you can [declare the credential](../config/pipeline-secrets.md#forge-calls-of-varroa) in place of the Secret.
+
 ## Propose and review
 
 1. On the tenant home, select **Propose a pipeline from a repo**.
@@ -45,7 +47,7 @@ The proposal route answers these codes.
 | `data_sharing_too_low` | 409 | Raise the data level. |
 | `no_matching_credential` | 422 | Add a credential for the host. |
 | `forge_unsupported` | 422 | Use a supported forge. |
-| `forge_auth_failed` | 422 | Replace the token. |
+| `forge_auth_failed` | 422 | Replace the token. For a declared credential, the message gives the reason of the engine. |
 | `forge_write_denied` | 422 | Give one token write access to contents and pull requests. |
 | `forge_unreachable` | 502 | Add the forge to `gitEgress`. The operator skips a rate-limited token when another pushing token covers the host. When every token is rate-limited, retry after the time in the message, or later when the message gives none. |
 | `jenkinsfile_exists` | 409 | Add the repository as a job. |

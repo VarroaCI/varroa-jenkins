@@ -452,15 +452,20 @@ func Detect(ctx context.Context, h *http.Client, host string) (Kind, error) {
 func New(kind Kind, host string, token Token, h *http.Client) Client {
 	switch kind {
 	case KindGitHub:
-		if host == "" || strings.EqualFold(host, "github.com") {
-			return newClient(KindGitHub, "https://api.github.com", token, h)
-		}
-		// GitHub Enterprise Server serves its REST API under /api/v3.
-		return newClient(KindGitHub, "https://"+hostURL(host)+"/api/v3", token, h)
+		return newClient(KindGitHub, githubAPIBase(host), token, h)
 	case KindGitea:
 		return newClient(KindGitea, "https://"+hostURL(host)+"/api/v1", token, h)
 	}
 	return nil
+}
+
+// githubAPIBase returns the API address of a GitHub host. GitHub Enterprise Server
+// serves its REST API under /api/v3.
+func githubAPIBase(host string) string {
+	if host == "" || strings.EqualFold(host, "github.com") {
+		return "https://api.github.com"
+	}
+	return "https://" + hostURL(host) + "/api/v3"
 }
 
 // hostURL returns host in the form a URL takes. An IPv6 literal needs brackets,
@@ -475,18 +480,19 @@ func hostURL(host string) string {
 // newClient builds the client for kind over apiBase. Tests use it to point a
 // client at an httptest server.
 func newClient(kind Kind, apiBase string, token Token, h *http.Client) Client {
-	base := &httpClient{base: apiBase, token: token, h: h}
 	switch kind {
 	case KindGitHub:
-		base.auth = "Bearer "
-		base.hdr = http.Header{
-			"Accept":               []string{"application/vnd.github+json"},
-			"X-Github-Api-Version": []string{"2022-11-28"},
-		}
-		return &githubClient{httpClient: base}
+		return &githubClient{httpClient: githubHTTP(apiBase, token, h)}
 	case KindGitea:
-		base.auth = "token "
-		return &giteaClient{httpClient: base}
+		return &giteaClient{httpClient: &httpClient{base: apiBase, auth: "token ", token: token, h: h}}
 	}
 	return nil
+}
+
+// githubHTTP returns the request code with the headers of the GitHub API.
+func githubHTTP(apiBase string, token Token, h *http.Client) *httpClient {
+	return &httpClient{base: apiBase, auth: "Bearer ", token: token, h: h, hdr: http.Header{
+		"Accept":               []string{"application/vnd.github+json"},
+		"X-Github-Api-Version": []string{"2022-11-28"},
+	}}
 }

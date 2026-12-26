@@ -863,6 +863,7 @@ func main() {
 	}
 	forgeAnswerer := forgeops.New(clientsetClient, clientsetClient, forge.NewHTTPClient(), logger.With("component", "forgeops"))
 	forgeAnswerer.AgentTasks = *agentTasks
+	forgeAnswerer.Engine = forgeEngine(secretsEngineOn, clientsetClient, busConn, cluster, actPub.Publish, logger.With("component", "secrets_engine"))
 	if *agentTasks {
 		maxBundle, err := taskbundle.MaxBytesFromEnv()
 		if err != nil {

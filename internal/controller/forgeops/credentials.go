@@ -15,7 +15,8 @@ import (
 
 // chooseCredential returns the Tenant's tenant credentials that may reach host,
 // sorted by id. A credential qualifies when it has a known kind, a token value,
-// and a varroa.dev/allowed-hosts annotation that lists host.
+// and a varroa.dev/allowed-hosts annotation that lists host. With the secrets
+// engine on, each declaration for host takes its place by id, with no value yet.
 func (o *Ops) chooseCredential(ctx context.Context, tenant, host string) ([]Credential, error) {
 	t, err := crdstore.Get[v1alpha1.Tenant](ctx, o.store, tenant, "")
 	if apierrors.IsNotFound(err) {
@@ -48,10 +49,15 @@ func (o *Ops) chooseCredential(ctx context.Context, tenant, host string) ([]Cred
 			out = append(out, c)
 		}
 	}
+	hint := ""
+	if o.Engine != nil {
+		out = withDeclared(out, o.Engine.declared(t, host))
+		hint = ", and no declaration in spec.pipelines.secrets lists the host"
+	}
 	if len(out) == 0 {
 		return nil, replyErr(forgeapi.CodeNoMatchingCredential,
-			"no usernamePassword or secretText tenant credential of tenant %q has a %s annotation that lists host %q",
-			tenant, bundle.AllowedHostsAnnotation, host)
+			"no usernamePassword or secretText tenant credential of tenant %q has a %s annotation that lists host %q%s",
+			tenant, bundle.AllowedHostsAnnotation, host, hint)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].ID != out[j].ID {
