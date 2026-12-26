@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
+
+	"sigs.k8s.io/yaml"
 )
 
 // ---------------------------------------------------------------------------
@@ -89,6 +92,120 @@ func TestBundle_PreviewRequiresN(t *testing.T) {
 	err := root.Execute()
 	if err == nil {
 		t.Fatal("expected usage error for missing -n")
+	}
+}
+
+// previewBundleBody is a preview answer that fills each list once. A value
+// under the wrong heading, or printed two times, changes the output. The text
+// form does not decode pipelineTemplates, so a structured output that prints
+// the decoded struct loses that field.
+const previewBundleBody = `{"jenkinsYaml":"jenkins: {}","missing":["gone"],"drifted":["moved"],` +
+	`"warnings":["warn-1"],"unresolvedVariables":["VAR_1"],"errors":["err-1"],` +
+	`"pinPreflight":{"conflicts":[{"artifactId":"git","bundleVersion":"5.0.0","setVersion":"5.7.0"}],` +
+	`"missing":[{"artifactId":"extra","bundleVersion":"1.2"}]},` +
+	`"pipelineTemplates":[{"name":"build","version":"1.0.0"}]}`
+
+// runPreviewBundleCLI runs `preview bundle` against a server that answers body.
+// It returns the standard output, the standard error, and the exit code.
+func runPreviewBundleCLI(t *testing.T, body string, extra ...string) (string, string, int) {
+	t.Helper()
+	testSetup(t)
+	srv := testServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, body)
+	})
+	defer srv.Close()
+
+	args := append([]string{"preview", "bundle", "-n", "ns1", "-f", tempFile(t, "spec.yaml", "inputs: []\n")}, extra...)
+	var code int
+	var stdout string
+	stderr := captureStderrOf(t, func() {
+		stdout = captureStdout(t, func() { code = run(args) })
+	})
+	return stdout, stderr, code
+}
+
+func TestBundle_PreviewSections(t *testing.T) {
+	tests := []struct {
+		name     string
+		body     string
+		want     string
+		wantCode int
+	}{
+		{
+			name: "each list has its own heading",
+			body: previewBundleBody,
+			want: "--- jenkins.yaml ---\njenkins: {}\n" +
+				"Missing:\n  - gone\nDrifted:\n  - moved\n" +
+				"Plugin Pin Conflicts:\n  - git 5.0.0 (plugin set: 5.7.0)\n" +
+				"Plugins Not in the Plugin Set:\n  - extra 1.2\n" +
+				"Errors:\n  - err-1\nWarnings:\n  - warn-1\nUnresolved Variables:\n  - VAR_1\n",
+			wantCode: 1,
+		},
+		{
+			name:     "a compose error without content",
+			body:     `{"jenkinsYaml":"","missing":[],"drifted":[],"warnings":[],"unresolvedVariables":[],"errors":["compose error: x"]}`,
+			want:     "Errors:\n  - compose error: x\n",
+			wantCode: 1,
+		},
+		{
+			name: "warnings and unresolved variables are not errors",
+			body: `{"warnings":["warn-1"],"unresolvedVariables":["VAR_1"]}`,
+			want: "Warnings:\n  - warn-1\nUnresolved Variables:\n  - VAR_1\n",
+		},
+		{
+			name: "a pin conflict is not an error",
+			body: `{"errors":[],"pinPreflight":{"conflicts":[{"artifactId":"git","bundleVersion":"","setVersion":"5.7.0"}],"missing":[]}}`,
+			want: "Plugin Pin Conflicts:\n  - git (plugin set: 5.7.0)\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stdout, stderr, code := runPreviewBundleCLI(t, tt.body)
+			if stdout != tt.want {
+				t.Errorf("stdout:\n%s\nwant:\n%s", stdout, tt.want)
+			}
+			if code != tt.wantCode {
+				t.Errorf("exit code = %d, want %d", code, tt.wantCode)
+			}
+			wantStderr := ""
+			if tt.wantCode != 0 {
+				wantStderr = "Error: preview failed\n"
+			}
+			if stderr != wantStderr {
+				t.Errorf("stderr = %q, want %q", stderr, wantStderr)
+			}
+		})
+	}
+}
+
+// TestBundle_PreviewStructuredOutput checks that json and yaml carry the whole
+// answer, and that they give the same exit code as the text form.
+func TestBundle_PreviewStructuredOutput(t *testing.T) {
+	var want map[string]any
+	if err := json.Unmarshal([]byte(previewBundleBody), &want); err != nil {
+		t.Fatal(err)
+	}
+	for _, format := range []string{"json", "yaml"} {
+		t.Run(format, func(t *testing.T) {
+			stdout, _, code := runPreviewBundleCLI(t, previewBundleBody, "-o", format)
+			if isJSON := json.Valid([]byte(stdout)); isJSON != (format == "json") {
+				t.Errorf("stdout is JSON = %t for -o %s:\n%s", isJSON, format, stdout)
+			}
+			var got map[string]any
+			if err := yaml.Unmarshal([]byte(stdout), &got); err != nil {
+				t.Fatalf("parse stdout: %v\n%s", err, stdout)
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("payload = %v, want %v", got, want)
+			}
+			if code != 1 {
+				t.Errorf("exit code = %d, want 1", code)
+			}
+
+			if _, _, code := runPreviewBundleCLI(t, `{"warnings":["warn-1"]}`, "-o", format); code != 0 {
+				t.Errorf("exit code without errors = %d, want 0", code)
+			}
+		})
 	}
 }
 

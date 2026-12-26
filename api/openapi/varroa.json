@@ -1818,6 +1818,13 @@
             },
             "type": "array"
           },
+          "errors": {
+            "description": "The causes that stop the composition or make it incomplete. Absent when there is none.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "itemsYaml": {
             "type": "string"
           },
