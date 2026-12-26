@@ -24,7 +24,6 @@ import org.jenkinsci.plugins.workflow.flow.FlowDefinition;
 import org.jenkinsci.plugins.workflow.flow.FlowExecution;
 import org.jenkinsci.plugins.workflow.flow.FlowExecutionListener;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
-import org.jenkinsci.plugins.workflow.job.WorkflowRun;
 
 /**
  * Where the script of a build comes from. A person can change the job while a build runs, and the
@@ -96,13 +95,17 @@ public final class BuildSource extends InvisibleAction {
         return repository ? SCRIPT_REPOSITORY : SCRIPT_JOB;
     }
 
-    /** Jenkins calls this before it reads the definition of the job, and it saves the build after that. */
+    /**
+     * Jenkins calls this before it reads the definition of the job, and before the checkout of a
+     * freestyle build. It saves the build after that. A freestyle build has no program, so
+     * {@link Programs} never sees it.
+     */
     @Extension
     public static final class Starts extends RunListener<Run<?, ?>> {
         @Override
         public void onStarted(Run<?, ?> run, TaskListener listener) {
             // A build with no run id gets no identity, so it needs no source.
-            if (run instanceof WorkflowRun && !VarroaRunRecorder.runIdOf(run).isEmpty()) {
+            if (!VarroaRunRecorder.runIdOf(run).isEmpty()) {
                 run.addAction(present(run.getParent()));
             }
         }

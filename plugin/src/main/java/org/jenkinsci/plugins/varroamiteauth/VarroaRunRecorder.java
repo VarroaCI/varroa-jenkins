@@ -490,6 +490,11 @@ public final class VarroaRunRecorder {
         return raw != null && !raw.isEmpty() && !"0".equals(raw);
     }
 
+    /** Whether this controller is a member of a cell with a mite that answers the claims. */
+    public static boolean isCellGateEnabled() {
+        return gateEnabled();
+    }
+
     /**
      * Forces the gate value for a test. {@code RunListener}, {@code
      * FlowExecutionListener}, and {@code GraphListener} extension points

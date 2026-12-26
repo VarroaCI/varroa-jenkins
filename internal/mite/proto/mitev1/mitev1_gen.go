@@ -1572,6 +1572,7 @@ type StateSnapshot struct {
 	JobSchedules      *JobScheduleSet      `json:"job_schedules,omitempty"`
 	JobBranches       *JobBranchSet        `json:"job_branches,omitempty"`
 	PendingSignatures *PendingSignatureSet `json:"pending_signatures,omitempty"`
+	EngineCredentials EngineCredentials    `json:"engine_credentials,omitempty"`
 }
 
 type TailAck struct {
@@ -1639,6 +1640,14 @@ const (
 	CommandTypeReplayBuild            CommandType = 10
 	CommandTypeRestartBuild           CommandType = 11
 	CommandTypeScanMultibranch        CommandType = 12
+)
+
+type EngineCredentials int32
+
+const (
+	EngineCredentialsUnspecified EngineCredentials = 0
+	EngineCredentialsPending     EngineCredentials = 1
+	EngineCredentialsRead        EngineCredentials = 2
 )
 
 // MiteServer is the server-side interface for the Mite service.

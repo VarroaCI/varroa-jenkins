@@ -2,7 +2,7 @@
 
 Varroa can connect to a secrets engine: [OpenBao](https://openbao.org) or HashiCorp Vault. The engine keeps the secrets of the builds, and Varroa stores no value.
 
-In this version, the operator checks the engine, and Varroa publishes the [public keys](#trust-in-the-engine) of its identities. The recorder signs an [identity](#rules-of-the-engine), and the [mite of a cell](#reads-of-a-cell) reads a secret with it. A pipeline reads through the step [`varroa.withSecrets`](../config/pipeline-secrets.md). A `credentialsId` does not read the engine yet, so it continues to use Kubernetes Secrets.
+In this version, the operator checks the engine, and Varroa publishes the [public keys](#trust-in-the-engine) of its identities. The recorder signs an [identity](#rules-of-the-engine), and the [mite of a cell](#reads-of-a-cell) reads a secret with it. A pipeline reads through the step [`varroa.withSecrets`](../config/pipeline-secrets.md). A [declared `credentialsId`](../config/pipeline-secrets.md#declare-a-credential) reads the engine too.
 
 ## Turn the feature on
 
@@ -118,7 +118,7 @@ A role of the engine accepts an identity when each of its `bound_claims` matches
 | `replayed_ref` | The ref of a replay, which has no `ref`. |
 | `fork` | `"true"` or `"false"`, as text. |
 | `repository` | Its URL. |
-| `script` | `repository`, `job` for an inline script or a template, or `replaced`. |
+| `script` | `repository`, `job` for an inline script, a template, or a `freeStyle` job, or `replaced`. |
 | `run_id`, `upstream_tenant` | The run, and the tenant that started it. `~unknown` means that no record shows the tenant. |
 | `task`, `model_provider` | The agent task, or the provider of the assistant. |
 
@@ -188,7 +188,7 @@ EOF
 
 ## Reads of a cell
 
-Only a cell reads from the engine. Its mite does each read:
+Only a cell reads from the engine, for `varroa.withSecrets` and for a declared `credentialsId`. Its mite does each read:
 
 1. It asks the gateway for an identity. The gateway takes the tenant from the placement of the cell and sends the request to the recorder.
 2. The recorder checks the request against the build records and signs the identity.
@@ -305,7 +305,7 @@ The condition `IdentityReady` shows the state of the keys. A member cluster show
 
 Set `secretsEngine.enabled` to `false`. Helm removes the object, and the operator removes its network policy at the next start. Varroa changes nothing in the engine.
 
-A cell learns that the feature is off from its next desired state. A cell in manual mode keeps the last settings until you approve a change or its pod restarts. The recorder signs no identity in this time, so each read fails.
+A cell learns that the feature is off from its next desired state. A Kubernetes Secret with the id of a declaration then works again. A cell in manual mode keeps the last settings until you approve a change or its pod restarts. The recorder signs no identity in this time, so each read fails.
 
 The Secret `varroa-identity-keys` stays, so the trust still works when you turn the feature on again. To end the feature:
 

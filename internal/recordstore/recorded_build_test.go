@@ -9,18 +9,24 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
 const (
-	// recordedBuildFile holds the requests that one build of the plugin
-	// tests sent to its mite. The plugin test NoStoredValueTest writes it.
+	// recordedBuildFile holds the requests that two builds of the plugin
+	// tests sent to their mite. The plugin test NoStoredValueTest writes it.
 	recordedBuildFile = "../../plugin/src/test/resources/org/jenkinsci/plugins/varroamiteauth/secrets/recorded-build.jsonl"
 	pluginSources     = "../../plugin/src/main/java/org/jenkinsci/plugins/varroamiteauth"
 
 	recordCommand = "mvn -f plugin/pom.xml -B test -Dtest=NoStoredValueTest -Dvarroa.record=true"
 
 	maxRecordedBytes = 256 * 1024
+
+	// The names of the two builds: one with varroa.withSecrets, and one that
+	// names declared credentials.
+	recordedStepBuild        = "withSecrets"
+	recordedCredentialsBuild = "credentialsId"
 )
 
 // recordedHead is the first line of the file.
@@ -34,6 +40,7 @@ type recordedHead struct {
 
 // recordedRequest is each other line of the file.
 type recordedRequest struct {
+	Build   string            `json:"build"`
 	Route   string            `json:"route"`
 	Headers map[string]string `json:"headers"`
 	Body    []byte            `json:"body"`
@@ -68,6 +75,16 @@ func readRecordedBuild(t *testing.T) (recordedHead, []recordedRequest) {
 		t.Fatalf("read the recorded build: %v", err)
 	}
 	return head, requests
+}
+
+// requestsOf returns the requests of one build.
+func requestsOf(t *testing.T, requests []recordedRequest, build string) []recordedRequest {
+	t.Helper()
+	of := slices.DeleteFunc(slices.Clone(requests), func(r recordedRequest) bool { return r.Build != build })
+	if len(of) == 0 {
+		t.Fatalf("the file has no build %s. Write it from the root of the repository with JDK 21:\n  %s", build, recordCommand)
+	}
+	return of
 }
 
 // TestRecordedBuildIsFresh fails when a class of the plugin changed after

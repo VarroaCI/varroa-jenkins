@@ -36,6 +36,9 @@ type assembleCellState struct {
 	// Draining names the tenants whose folder the items leave out, in name order.
 	Draining []string
 	Warnings []v1alpha1.TenantWarning
+	// SameIDUndecided is true when a Secret has the id of a declaration and the
+	// plugin of the cell is not known. The Secret is then in the credentials.
+	SameIDUndecided bool
 }
 
 // assembleCellContent runs the tenant items pipeline (design D7) plus
@@ -69,6 +72,7 @@ func (r *Reconciler) assembleCellContent(ctx context.Context, cr *v1alpha1.Contr
 		held          []string
 		drainingNames []string
 		warnings      []v1alpha1.TenantWarning
+		undecided     bool
 	)
 
 	hold := func(tenant string, fault error) {
@@ -87,6 +91,11 @@ func (r *Reconciler) assembleCellContent(ctx context.Context, cr *v1alpha1.Contr
 	ordered := slices.Clone(tenants)
 	slices.SortFunc(ordered, func(a, b *v1alpha1.Tenant) int { return strings.Compare(a.Name, b.Name) })
 	budget := newCellCredentialBudget(cellCredentialBudgetBytes)
+	var plugin declarationReader
+	if r.cellHasDeclarations(cr, ordered) {
+		plugin.reads, plugin.known = pluginReadsDeclarations(r.miteTransport.Snapshot(cr.Namespace, cr.Name))
+		plugin.over = r.pluginLimitReached(cr, r.pluginNow())
+	}
 
 	for _, tenant := range ordered {
 		if tenant.Spec.Pipelines == nil {
@@ -130,6 +139,12 @@ func (r *Reconciler) assembleCellContent(ctx context.Context, cr *v1alpha1.Contr
 		// provision an agent. A draining tenant is never held, because a
 		// held folder would never drain.
 		if !draining {
+			declared := r.declaredCredentialKinds(tenant)
+			if len(declared) > 0 && !plugin.reads {
+				if w, ok := unservedWarning(tenant, plugin.known, plugin.over); ok {
+					warnings = append(warnings, w)
+				}
+			}
 			fragment, templateFindings := bundle.LintTenantTemplates(data["pipeline-templates.yaml"])
 			// Two tenant folders never overlap, so two tenant fragments never
 			// conflict: each fragment loads against the cell's own base only.
@@ -153,17 +168,18 @@ func (r *Reconciler) assembleCellContent(ctx context.Context, cr *v1alpha1.Contr
 				// from a tenant Secret must not reach ResolveVars or the
 				// unresolved-variable check, which run on ItemsYAML after this.
 				projected := &items.Item{Kind: folder.Kind, Name: folder.Name}
-				credWarnings, err := r.projectTenantCredentials(ctx, tenant.Name, agentNamespace, projected)
+				credWarnings, sameID, err := r.projectTenantCredentials(ctx, tenant.Name, agentNamespace, projected, declared, plugin)
 				if err != nil {
 					return assembleCellState{}, err
 				}
+				undecided = undecided || sameID
 				warnings = append(warnings, credWarnings...)
 				prop := folderCredentialsPropertyOf(projected)
 				charged, budgetWarnings := budget.trim(tenant.Name, prop)
 				// A library names a credential that its folder cannot see.
 				// That tenant is held, and none of its content is carried,
 				// so its bytes return to the budget and its skips go unreported.
-				if err := checkFolderLibraryCredentials(rerooted, prop.FolderCredentials); err != nil {
+				if err := checkFolderLibraryCredentials(rerooted, prop.FolderCredentials, declared); err != nil {
 					budget.refund(charged)
 					hold(tenant.Name, err)
 				} else {
@@ -235,6 +251,7 @@ func (r *Reconciler) assembleCellContent(ctx context.Context, cr *v1alpha1.Contr
 		FolderCredentials: folderCrd,
 		Draining:          drainingNames,
 		Warnings:          warnings,
+		SameIDUndecided:   undecided,
 	}, nil
 }
 

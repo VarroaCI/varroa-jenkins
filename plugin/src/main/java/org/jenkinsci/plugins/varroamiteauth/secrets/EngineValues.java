@@ -127,7 +127,7 @@ public final class EngineValues {
         Map<String, EngineReference> references = referencesOf(run);
         return text.length() >= RunStateSearch.MIN_LENGTH
                 && references.keySet().stream().anyMatch(value -> value.strip().equals(text))
-                && references.values().stream().noneMatch(reference -> reference.read.role.equals(role));
+                && references.values().stream().noneMatch(reference -> role.equals(reference.read.role));
     }
 
     /** The search table of the values of {@code run}, or null when the run got no value. */

@@ -224,7 +224,8 @@ the grant. See [Cross-tenant pipelines](../config/cross-tenant-pipelines.md) for
 
 A pipelines administrator of the tenant writes `spec.pipelines.secrets`. Each entry connects a
 credential id with a secret of the [secrets engine](secrets-engine.md). It holds no value, and the
-engine decides each read. See [Declare a credential](../config/pipeline-secrets.md#declare-a-credential).
+engine decides each read. No other tenant finds the id, and the rule on `tenant` stops a declaration
+that names a path of another tenant. See [Declare a credential](../config/pipeline-secrets.md#declare-a-credential).
 
 ## Anonymous build badges
 

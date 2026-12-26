@@ -62,6 +62,7 @@ var blocksAfterPluginRoll = []string{
 	v1alpha1.ReasonReconcileBlockedDesiredStatePushFailed,
 	v1alpha1.ReasonReconcileBlockedHibernateTransitionFailed,
 	v1alpha1.ReasonReconcileBlockedIngressCreateFailed,
+	v1alpha1.ReasonReconcileBlockedCellPluginUnknown,
 }
 
 // PendingApprovals names each change of cr that an approval applies now, in a

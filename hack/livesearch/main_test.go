@@ -409,3 +409,37 @@ func TestLiveJobs(t *testing.T) {
 		t.Errorf("%d files of items, want 1", len(manifest.Items))
 	}
 }
+
+// TestLiveForgeJobs checks the bundle that the subcommand forge adds. Its one variable
+// is the one that the script sets.
+func TestLiveForgeJobs(t *testing.T) {
+	if _, err := bundle.ParseManifest("../live-forge"); err != nil {
+		t.Fatal(err)
+	}
+	script, err := os.ReadFile("../secrets-engine-live.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile("../live-forge/items.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const variable = "live_forge_remote"
+	if !strings.Contains(string(script), "variables: {"+variable+": ") || !strings.Contains(string(raw), "credentialsId: live-forge\n") ||
+		!strings.Contains(string(script), "\nforge_id=\"live-forge\"\n") {
+		t.Error("the script and the job do not have the same variable and credential id")
+	}
+	items := strings.ReplaceAll(string(raw), "${"+variable+"}", "http://forge.secrets-check.svc:3000/a/b.git")
+	if strings.Contains(items, "${") {
+		t.Error("the job has a variable that the script does not set")
+	}
+	if ok, message := bundle.ValidateCatalogItem("item", []byte(items), nil, ""); !ok {
+		t.Error(message)
+	}
+	if result := bundle.ValidateContent("", "", items, "", nil); !result.Valid {
+		t.Errorf("the composer refuses it: %v", result.Errors)
+	}
+	if _, err := bundle.TenantItemsManifest("secrets-check", map[string]string{"items.yaml": items}); err != nil {
+		t.Errorf("the cell refuses it: %v", err)
+	}
+}

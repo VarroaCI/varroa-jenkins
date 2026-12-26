@@ -88,6 +88,7 @@ public final class StubLoopback {
     public static final String EVENTS_PATH = "/v1/events";
     public static final String LOG_PATH = "/v1/log";
     public static final String SECRETS_READ_PATH = "/v1/secrets/read";
+    public static final String DECLARATIONS_PATH = "/v1/secrets/declarations";
 
     public final List<Recorded> requests = new CopyOnWriteArrayList<>();
 
@@ -102,6 +103,10 @@ public final class StubLoopback {
 
     /** The values of the engine, by path and field. */
     private final Map<String, Map<String, String>> secrets = new ConcurrentHashMap<>();
+    /** The declarations of the tenants, by {@code tenant/id}. */
+    private final Map<String, Declared> declared = new java.util.concurrent.ConcurrentSkipListMap<>();
+    /** The answer for every list of the declarations in place of the list, or null. */
+    private volatile Reply declarationsReply;
     /** The answer of every read in place of the values, or null. */
     private volatile Reply secretsReply;
 
@@ -118,6 +123,10 @@ public final class StubLoopback {
         server.createContext(LOG_PATH, exchange -> answer(exchange, new Reply(202, "")));
         server.createContext(EVENTS_PATH, this::answerEvents);
         server.createContext(SECRETS_READ_PATH, this::answerSecretsRead);
+        server.createContext(DECLARATIONS_PATH, exchange -> {
+            Reply reply = declarationsReply;
+            answer(exchange, reply != null ? reply : new Reply(200, declarationsList()));
+        });
         // The client opens many connections at the same time.
         pool = Executors.newCachedThreadPool(r -> {
             Thread t = new Thread(r, "stub-loopback");
@@ -211,6 +220,11 @@ public final class StubLoopback {
             send(exchange, reply);
             return;
         }
+        JSONObject body = JSONObject.fromObject(new String(bytes, StandardCharsets.UTF_8));
+        if (body.has("credential")) {
+            send(exchange, new Reply(200, readDeclared(body)));
+            return;
+        }
         StringBuilder values = new StringBuilder();
         for (Object item : JSONObject.fromObject(new String(bytes, StandardCharsets.UTF_8)).getJSONArray("refs")) {
             JSONObject ref = (JSONObject) item;
@@ -230,6 +244,92 @@ public final class StubLoopback {
             }
         }
         send(exchange, new Reply(200, "{\"values\":[" + values + "]}"));
+    }
+
+    // ---- The declarations ----
+
+    /** One declaration, with its values. */
+    public static final class Declared {
+        private final String tenant;
+        private final String id;
+        private final String kind;
+        private final Map<String, String> literals = new TreeMap<>();
+        private final Map<String, byte[]> fields = new TreeMap<>();
+        private Set<String> hosts = Set.of();
+
+        private Declared(String tenant, String id, String kind) {
+            this.tenant = tenant;
+            this.id = id;
+            this.kind = kind;
+        }
+
+        /** A part of the list: {@code username}, {@code filename}, or {@code description}. */
+        public Declared literal(String name, String value) {
+            literals.put(name, value);
+            return this;
+        }
+
+        /** A value of the engine. */
+        public Declared field(String name, String value) {
+            return field(name, value.getBytes(StandardCharsets.UTF_8));
+        }
+
+        public Declared field(String name, byte[] value) {
+            fields.put(name, value);
+            return this;
+        }
+
+        public Declared hosts(String... allowed) {
+            hosts = Set.of(allowed);
+            return this;
+        }
+    }
+
+    /** Declares a credential of {@code tenant}. The next list has it. */
+    public Declared declare(String tenant, String id, String kind) {
+        Declared d = new Declared(tenant, id, kind);
+        declared.put(tenant + "/" + id, d);
+        return d;
+    }
+
+    /** Every next list answers this reply. A null reply answers the declarations again. */
+    public void setDeclarationsReply(Reply reply) {
+        declarationsReply = reply;
+    }
+
+    private String declarationsList() {
+        Map<String, StringBuilder> tenants = new TreeMap<>();
+        for (Declared d : declared.values()) {
+            StringBuilder list = tenants.computeIfAbsent(d.tenant, t -> new StringBuilder());
+            list.append(list.length() == 0 ? "" : ",").append("{\"id\":").append(JSONUtils.quote(d.id))
+                    .append(",\"kind\":").append(JSONUtils.quote(d.kind)).append(",\"use\":\"pipeline\"");
+            d.literals.forEach((name, value) -> list.append(",\"").append(name).append("\":").append(JSONUtils.quote(value)));
+            list.append('}');
+        }
+        StringBuilder out = new StringBuilder();
+        tenants.forEach((tenant, list) -> out.append(out.length() == 0 ? "" : ",").append("{\"tenant\":")
+                .append(JSONUtils.quote(tenant)).append(",\"credentials\":[").append(list).append("]}"));
+        return "{\"revision\":\"stub\",\"tenants\":[" + out + "]}";
+    }
+
+    /** Finds the declaration in the tenant of the item and checks its host, as the mite does. */
+    private String readDeclared(JSONObject body) {
+        String item = body.getString("item_path");
+        String id = body.getString("credential");
+        Declared d = declared.get((item + "/").split("/")[0] + "/" + id);
+        if (d == null || body.has("engine") || body.has("role") || body.has("refs")) {
+            return "{\"reason\":\"InvalidReference\",\"text\":\"The stub has no such declaration.\",\"retry\":false}";
+        }
+        String host = body.getString("host");
+        boolean named = "run".equals(body.getString("lookup")) && body.getBoolean("names_run");
+        if (!d.hosts.contains(host) && !(named && (host.isEmpty() || d.hosts.isEmpty()))) {
+            return "{\"reason\":\"HostRefused\",\"text\":\"The declaration does not allow the host.\",\"retry\":false}";
+        }
+        StringBuilder values = new StringBuilder();
+        d.fields.forEach((field, value) -> values.append(values.length() == 0 ? "" : ",").append("{\"field\":")
+                .append(JSONUtils.quote(field)).append(",\"value\":\"")
+                .append(Base64.getEncoder().encodeToString(value)).append("\"}"));
+        return "{\"values\":[" + values + "]}";
     }
 
     /** Stores every event at once. */
@@ -310,6 +410,10 @@ public final class StubLoopback {
         Role mite = new Role("test-fixture-mite", Pattern.compile(".*"), Set.of(Jenkins.ADMINISTER), "fixture role");
         global.addRole(mite);
         global.assignRole(mite, "ROLE:varroa:system-mite");
+        Role build = new Role("test-fixture-build", Pattern.compile(".*"), Set.of(hudson.model.Computer.BUILD),
+                "fixture role: a build can use the built-in node");
+        global.addRole(build);
+        global.assignRole(build, "authenticated");
         // Only this realm answers the service identity of the tenant.
         j.jenkins.setSecurityRealm(new VarroaSecurityRealm());
         j.jenkins.save();

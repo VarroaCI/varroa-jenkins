@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -118,7 +119,7 @@ func (h *secretsHolder) replace(next secretsState) {
 }
 
 // storeSecretsState stores the engine and the declarations of a SecretsState. The
-// receive loop calls it, so it takes no sendMu and makes no call. A message that it
+// receive loop calls it, so it takes no sendMu and waits for no call. A message that it
 // cannot read changes nothing.
 func (a *Agent) storeSecretsState(m *mitev1.SecretsState) {
 	if m == nil {
@@ -142,6 +143,8 @@ func (a *Agent) storeSecretsState(m *mitev1.SecretsState) {
 		next.reader = secrets.NewReader(engines, streamTokens{a})
 		next.cache = secrets.NewCache(next.reader, secretsCacheLife, a.secretsNow)
 		a.setSecrets(next)
+		// The receive loop does not wait for Jenkins.
+		go a.refreshPluginSecrets(context.Background(), a.pluginWait)
 	}
 	if m.EngineName == "" {
 		// Each read then gives InvalidReference.

@@ -2,6 +2,7 @@ package controller
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -12,13 +13,17 @@ import (
 // libraries name a credential that the library's folder cannot see, or a
 // credential of a kind the library source does not accept. A folder sees
 // the projected tenant credentials and the folder credentials of itself and
-// of every ancestor. A sibling folder's credentials are not visible.
+// of every ancestor. A sibling folder's credentials are not visible. declared
+// holds the kind of each credential that the plugin of the cell reads from the
+// secrets engine. Such an id is visible while the plugin is not known too, so a
+// restart of the mite holds no tenant.
 //
 // Jenkins resolves a library credential by ID from the folder chain only.
 // An unknown ID, or a wrong kind, otherwise fails later on the mite with no
 // hold reason.
-func checkFolderLibraryCredentials(manifest *items.Manifest, projected []items.FolderCredentialEntry) error {
+func checkFolderLibraryCredentials(manifest *items.Manifest, projected []items.FolderCredentialEntry, declared map[string]string) error {
 	visible := make(map[string]string)
+	maps.Copy(visible, declared)
 	addFolderCredentials(visible, projected)
 	return checkLibraryCredentials(manifest, visible, libraryCredentialOrigin{
 		missing: "which no tenant credential Secret or folder credential provides",

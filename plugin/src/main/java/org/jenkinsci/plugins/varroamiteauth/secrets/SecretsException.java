@@ -3,8 +3,8 @@ package org.jenkinsci.plugins.varroamiteauth.secrets;
 import hudson.AbortException;
 
 /**
- * A read of the secrets engine that failed. The message is for the build log. It names the role
- * and the reason, and it holds no value, no path, and no text of the engine.
+ * A read of the secrets engine that failed. The message is for the build log. It names the
+ * role or the credential, and the reason, and it holds no value, no path, and no text of the engine.
  */
 public final class SecretsException extends AbortException {
 
@@ -19,8 +19,9 @@ public final class SecretsException extends AbortException {
     private final String claim;
     private final boolean retry;
 
-    SecretsException(String role, String reason, String claim, String text, boolean retry) {
-        super("The role " + role + " got no secret. " + text + " (" + reason + ")");
+    /** {@code reader} names who asked: {@code The role deploy}, or {@code The credential deploy-key}. */
+    SecretsException(String reader, String reason, String claim, String text, boolean retry) {
+        super(reader + " got no secret. " + text + " (" + reason + ")");
         this.reason = reason;
         this.claim = claim;
         this.retry = retry;

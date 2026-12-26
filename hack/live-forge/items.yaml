@@ -1,0 +1,14 @@
+# The job that scans the repository of hack/secrets-engine-live.sh forge. That command
+# gives the ComposedBundle this directory and the variable live_forge_remote.
+items:
+  - kind: multibranch
+    name: varroa-live-forge
+    sourcesList:
+      - branchSource:
+          source:
+            git:
+              remote: "${live_forge_remote}"
+              credentialsId: live-forge
+    projectFactory:
+      workflowBranchProjectFactory:
+        scriptPath: Jenkinsfile

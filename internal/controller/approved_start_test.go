@@ -24,6 +24,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/controller/cells"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 	mitev1 "github.com/varroaci/varroa-jenkins/internal/mite/proto/mitev1"
+	"github.com/varroaci/varroa-jenkins/internal/transport"
 )
 
 // approvedRBAC is the rbac.yaml of the seed before the change.
@@ -50,9 +51,22 @@ type podTransport struct {
 	// content-held notice.
 	sends int
 	held  []*mitev1.OperatorMessage
+	// engineCredentials is what the mite says about the plugin of the pod.
+	engineCredentials mitev1.EngineCredentials
+	// noSnapshot is a mite whose snapshot did not arrive yet.
+	noSnapshot bool
+	// disconnected is a mite with no stream.
+	disconnected bool
 }
 
 func (p *podTransport) ConnEpoch(string, string) (int64, bool) { return p.epoch, true }
+
+func (p *podTransport) Info(ns, name string) (transport.MiteInfo, bool, error) {
+	info, connected, err := p.captureTransport.Info(ns, name)
+	return info, connected && !p.disconnected, err
+}
+
+func (p *podTransport) Connected(string, string) bool { return !p.disconnected }
 
 func (p *podTransport) Send(ctx context.Context, ns, name string, msg *mitev1.OperatorMessage) error {
 	if msg.GetContentHeld() != nil {
@@ -64,7 +78,10 @@ func (p *podTransport) Send(ctx context.Context, ns, name string, msg *mitev1.Op
 }
 
 func (p *podTransport) Snapshot(string, string) *mitev1.StateSnapshot {
-	snap := &mitev1.StateSnapshot{JenkinsHealth: miteJenkinsHealthy}
+	if p.noSnapshot {
+		return nil
+	}
+	snap := &mitev1.StateSnapshot{JenkinsHealth: miteJenkinsHealthy, EngineCredentials: p.engineCredentials}
 	if p.applied != nil {
 		snap.ConfigHash = sha256Hex([]byte(p.applied.JcascYaml))
 		snap.RbacHash = sha256Hex([]byte(p.applied.RbacYaml))

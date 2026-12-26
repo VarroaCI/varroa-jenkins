@@ -120,15 +120,15 @@ run_suite() {
   done
 }
 
-# run_rules runs the examples of the docs page against the engines of $1, and
-# fails when they did not run.
+# run_rules runs the test $2 with the examples of the docs page against the engines
+# of $1, and fails when its case $3 did not run.
 run_rules() {
-  local engines_env="$1" log="$work/rules.log" name
-  shift
-  VARROA_TEST_ENGINES="$engines_env" go test -race -count=1 -v -run '^TestIdentityRules$' \
+  local engines_env="$1" test="$2" case="$3" log="$work/rules.log" name
+  shift 3
+  VARROA_TEST_ENGINES="$engines_env" go test -race -count=1 -v -run "^$test\$" \
     ./internal/recordstore/ 2>&1 | tee "$log"
   for name in "$@"; do
-    if ! grep -Eq -- "--- PASS: TestIdentityRules/$name/a_build_of_main " "$log"; then
+    if ! grep -Eq -- "--- PASS: $test/$name/$case " "$log"; then
       echo "The rules of the docs page did not run against the engine $name." >&2
       return 1
     fi
@@ -169,7 +169,9 @@ case "${1:-}" in
         ;;&
       both | rules)
         start_all rules
-        run_rules "$list" "${names[@]}"
+        run_rules "$list" TestIdentityRules a_build_of_main "${names[@]}"
+        start_all tenants
+        run_rules "$list" TestDeclarationForAnotherTenant billing "${names[@]}"
         ;;
     esac
     echo "test-secrets-engine: each case and each rule ran against ${names[*]}"

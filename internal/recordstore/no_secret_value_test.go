@@ -32,13 +32,14 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/recordstore/blob"
 )
 
-// The two values of the recorded build. NoStoredValueTest of the plugin
+// The two values of each recorded build. NoStoredValueTest of the plugin
 // has the same two texts. They are generated stubs.
 const (
 	guardToken = "stub-guard-token <&>\"' \u00fc 5f1c0a7e93"
 	guardKey   = "stub guard first line 77d0\nstub guard second line e2b9\n"
 
-	// guardRunID is the run identifier of the recorded build.
+	// guardRunID is the run identifier of the first recorded build. The other
+	// one has the same time.
 	guardRunID = "01990000-0000-7000-8000-00000000000a"
 )
 
@@ -380,7 +381,7 @@ func (s *guardStore) send(t *testing.T, r recordedRequest) {
 			CellInstance: instance, GzipContent: r.Body,
 		})
 		waitFor(t, "ack of a run state chunk", func() bool { return s.answered(isAck) > before })
-	case "/v1/secrets/read":
+	case "/v1/secrets/read", "/v1/secrets/declarations":
 		// The request goes to the mite alone. The plugin test searches it.
 	default:
 		t.Fatalf("the recorded build has the route %s, and this test does not send it", r.Route)
@@ -445,7 +446,7 @@ func (s *guardStore) replay(t *testing.T, requests []recordedRequest) []string {
 	return append(hits, s.hits(t)...)
 }
 
-// TestNoSecretValueInTheStore sends each request of one real build of the
+// TestNoSecretValueInTheStore sends each request of two real builds of the
 // plugin through the gateway, the bus, and the ingest, and searches the
 // store and the bus for the values of the build.
 func TestNoSecretValueInTheStore(t *testing.T) {
@@ -456,8 +457,13 @@ func TestNoSecretValueInTheStore(t *testing.T) {
 	if head.Values != hex.EncodeToString(sum[:]) {
 		t.Fatal("the recorded build used other values than this test")
 	}
-	if hits := newGuardStore(t).replay(t, requests); len(hits) > 0 {
-		t.Fatalf("the store holds a value:\n%s", strings.Join(hits, "\n"))
+	for _, build := range []string{recordedStepBuild, recordedCredentialsBuild} {
+		t.Run(build, func(t *testing.T) {
+			t.Parallel()
+			if hits := newGuardStore(t).replay(t, requestsOf(t, requests, build)); len(hits) > 0 {
+				t.Fatalf("the store holds a value:\n%s", strings.Join(hits, "\n"))
+			}
+		})
 	}
 }
 
@@ -502,6 +508,7 @@ func TestPlantedValueIsFound(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			_, requests := readRecordedBuild(t)
+			requests = requestsOf(t, requests, recordedStepBuild)
 			planted := false
 			for i := range requests {
 				planted = plant(t, &requests[i]) || planted

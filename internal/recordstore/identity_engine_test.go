@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"net/http"
 	"os"
@@ -13,14 +14,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/bus"
+	"github.com/varroaci/varroa-jenkins/internal/secrets"
 	"github.com/varroaci/varroa-jenkins/internal/secrets/identity"
+	"github.com/varroaci/varroa-jenkins/internal/secrets/providers"
 	"github.com/varroaci/varroa-jenkins/internal/secrets/secretstest"
 )
 
 // identityRulesPage holds the policy and the roles that the test gives to the
 // engines, so an example that an engine refuses fails the test.
 const identityRulesPage = "../../docs/operations/secrets-engine.md"
+
+// docsPath is the path of the policy of the page.
+const docsPath = "kv/data/acme/app/registry"
 
 // docsWrite finds each command of the page that writes a text from stdin.
 var docsWrite = regexp.MustCompile(`(?s)bao (policy write|write auth/jwt/role/) ?(\S+) - <<'EOF'\n(.*?)\nEOF\n`)
@@ -73,7 +80,14 @@ func TestDocsRules(t *testing.T) {
 // TestIdentityRules signs with the signer of the recorder and logs in to each new
 // engine of VARROA_TEST_ENGINES. hack/test-secrets-engine.sh fails when it does
 // not run.
-func TestIdentityRules(t *testing.T) {
+func TestIdentityRules(t *testing.T) { eachNewEngine(t, runIdentityRules) }
+
+// TestDeclarationForAnotherTenant declares the role and the path of the docs page
+// for another tenant, and reads with the reader and the provider of a mite.
+func TestDeclarationForAnotherTenant(t *testing.T) { eachNewEngine(t, runDeclarations) }
+
+func eachNewEngine(t *testing.T, run func(t *testing.T, address string)) {
+	t.Helper()
 	list := os.Getenv("VARROA_TEST_ENGINES")
 	if list == "" {
 		t.Skip("VARROA_TEST_ENGINES is empty; run make test-secrets-engine")
@@ -83,13 +97,15 @@ func TestIdentityRules(t *testing.T) {
 		if !ok {
 			t.Fatalf("an entry has no address: %q", entry)
 		}
-		t.Run(name, func(t *testing.T) { runIdentityRules(t, address) })
+		t.Run(name, func(t *testing.T) { run(t, address) })
 	}
 }
 
-func runIdentityRules(t *testing.T, address string) {
-	var log bytes.Buffer
-	signer := testSigner(t, &countedFacts{}, &log)
+// docsEngine sets up a new engine with the policy and the roles of the page, and a
+// signer that it trusts.
+func docsEngine(t *testing.T, address string, log *bytes.Buffer) (*IdentitySigner, *secretstest.EngineAdmin) {
+	t.Helper()
+	signer := testSigner(t, &countedFacts{}, log)
 	signer.Now = time.Now
 	public := signer.Keys.PublicKeys()
 	trusted := make([]string, 0, len(public))
@@ -98,9 +114,8 @@ func runIdentityRules(t *testing.T, address string) {
 	}
 	engine := secretstest.NewEngineAdmin(t, address, trusted)
 
-	const path = "kv/data/acme/app/registry"
 	engine.Do(t, http.MethodPost, "sys/mounts/kv", map[string]any{"type": "kv", "options": map[string]any{"version": "2"}}, nil)
-	for _, p := range []string{path, "kv/data/acme/other/registry"} {
+	for _, p := range []string{docsPath, "kv/data/acme/other/registry"} {
 		engine.Do(t, http.MethodPost, p, map[string]any{"data": map[string]any{"password": "of-the-test"}}, nil)
 	}
 	policies, roles := docsRules(t)
@@ -116,6 +131,69 @@ func runIdentityRules(t *testing.T, address string) {
 	for name, role := range roles {
 		engine.Do(t, http.MethodPost, "auth/jwt/role/"+name, role, nil)
 	}
+	return signer, engine
+}
+
+// signedTokens gives a reader the identity that the recorder signs for a subject.
+type signedTokens struct{ signer *IdentitySigner }
+
+func (s signedTokens) Token(_ context.Context, by secrets.Subject, _ string) (secrets.Token, error) {
+	s.signer.Facts = fixedFacts{identity.Facts{Cluster: "core", Subject: by, UpstreamTenant: by.Tenant}}
+	data, err := json.Marshal(identity.Request{Subject: by})
+	if err != nil {
+		return secrets.Token{}, err
+	}
+	reply, err := identity.DecodeReply(s.signer.Answer(bus.LedgerIdentitySubject("core", bus.IdentityKindCell), data, time.Now()))
+	if err != nil {
+		return secrets.Token{}, err
+	}
+	return reply.Token, nil
+}
+
+func runDeclarations(t *testing.T, address string) {
+	var log bytes.Buffer
+	signer, _ := docsEngine(t, address, &log)
+	provider, err := providers.Open(v1alpha1.SecretsEngineSpec{OpenBao: &v1alpha1.OpenBaoSpec{
+		Address: address, KVMounts: []v1alpha1.KVMount{{Path: "kv", Version: 2}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := secrets.NewReader(map[string]secrets.Provider{"main": provider}, signedTokens{signer})
+	// Both tenants have the same declaration. Only the rule of the engine differs them.
+	declared := v1alpha1.EngineCredential{ID: "registry", Kind: "secretText", From: v1alpha1.EngineRef{
+		Engine: "main", Role: "acme-app-main", Path: "kv/acme/app/registry", Fields: map[string]string{"secret": "password"},
+	}}
+	ref := secrets.Ref{Engine: declared.From.Engine, Role: declared.From.Role, Path: declared.From.Path, Fields: []string{declared.From.Fields["secret"]}}
+	for tenant, reads := range map[string]bool{"acme": true, "billing": false} {
+		t.Run(tenant, func(t *testing.T) {
+			got, err := reader.Read(t.Context(), secrets.Subject{
+				Purpose: identity.PurposeBuild, Tenant: tenant, ItemPath: tenant + "/app/main", Job: "app",
+				RefType: identity.RefBranch, Ref: "main", Fork: "false", Script: identity.ScriptRepository, RunID: "run-1",
+			}, []secrets.Ref{ref})
+			if reads {
+				if err != nil || len(got) != 1 || len(got[0].Fields) != 1 {
+					t.Fatalf("the owner of the path reads %d secrets, %v", len(got), err)
+				}
+				return
+			}
+			var refused *secrets.Error
+			if !errors.As(err, &refused) || refused.Reason != secrets.ReasonLoginRefused || refused.Claim != "tenant" || got != nil {
+				t.Fatalf("a read of another tenant gives %d secrets, %v", len(got), err)
+			}
+			if !strings.Contains(refused.Error(), "tenant") {
+				t.Errorf("the text %q does not name the claim", refused.Error())
+			}
+		})
+	}
+	if log.Len() != 0 {
+		t.Errorf("the signer logs a good request: %s", log.String())
+	}
+}
+
+func runIdentityRules(t *testing.T, address string) {
+	var log bytes.Buffer
+	signer, engine := docsEngine(t, address, &log)
 
 	build := identity.Subject{
 		Purpose: identity.PurposeBuild, Tenant: "acme", ItemPath: "acme/app/main", Job: "app",
@@ -176,7 +254,7 @@ func runIdentityRules(t *testing.T, address string) {
 			if seconds != 60 {
 				t.Errorf("the token of the engine lives %d seconds, want 60", seconds)
 			}
-			if !engine.Reads(t, token, path) || engine.Reads(t, token, "kv/data/acme/other/registry") {
+			if !engine.Reads(t, token, docsPath) || engine.Reads(t, token, "kv/data/acme/other/registry") {
 				t.Error("the token does not read exactly the paths of the policy")
 			}
 		})

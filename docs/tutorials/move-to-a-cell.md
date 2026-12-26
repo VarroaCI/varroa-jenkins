@@ -118,6 +118,8 @@ Set the annotation `varroa.dev/credential-kind` to one of these values:
 | `certificate` | `keystore` (binary PKCS#12), and optional `password` |
 | `githubApp` | `appID`, `privateKey` (PKCS#8 PEM), and optional `owner`, `apiUri` |
 
+With the [secrets engine](../operations/secrets-engine.md) turned on, you can declare the id in place of a Secret. See [Declare a credential](../config/pipeline-secrets.md#declare-a-credential).
+
 Do not put a secret value in a bundle variable or in `items.yaml`. See [Projected credentials](../operations/cells.md#what-composes-a-tenant) for the full rules.
 
 ## 4. Load shared libraries from the folder

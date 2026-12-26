@@ -54,6 +54,7 @@ func (a *Agent) handleHomes(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
+	a.noteHomesAsk(r)
 
 	resp := homesResponse{Entries: homesEntries(a.tenantHomes.Load())}
 	w.Header().Set("Content-Type", "application/json")

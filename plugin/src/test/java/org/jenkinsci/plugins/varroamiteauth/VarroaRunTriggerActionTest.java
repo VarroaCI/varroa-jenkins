@@ -650,7 +650,7 @@ public class VarroaRunTriggerActionTest {
     }
 
     @Test
-    public void theEndpointExposesOnlyItsTenRoutes() {
+    public void theEndpointExposesOnlyItsElevenRoutes() {
         int doMethods = 0;
         for (java.lang.reflect.Method m : VarroaRunTriggerAction.class.getDeclaredMethods()) {
             if (m.getName().startsWith("do") && java.lang.reflect.Modifier.isPublic(m.getModifiers())) {
@@ -660,10 +660,11 @@ public class VarroaRunTriggerActionTest {
                                 || m.getName().equals("doAdoptNode") || m.getName().equals("doLoadBuild")
                                 || m.getName().equals("doProceedInput") || m.getName().equals("doAbortInput")
                                 || m.getName().equals("doReplay") || m.getName().equals("doRestart")
-                                || m.getName().equals("doScan") || m.getName().equals("doReloadItem"));
+                                || m.getName().equals("doScan") || m.getName().equals("doReloadItem")
+                                || m.getName().equals("doRefreshSecrets"));
             }
         }
-        assertEquals(10, doMethods);
+        assertEquals(11, doMethods);
     }
 
     // ---- D13 adopt-node route ----
@@ -720,6 +721,52 @@ public class VarroaRunTriggerActionTest {
             action.doAdoptNode(req, rsp);
 
             RefusalAssert.assertRefusedContaining(rsp, 400, "no usable node");
+        }
+    }
+
+    // ---- The refresh-secrets route ----
+
+    @Rule
+    public org.junit.rules.TemporaryFolder tmp = new org.junit.rules.TemporaryFolder();
+
+    @Test
+    public void onlyTheMiteRefreshes() throws Exception {
+        StubLoopback stub = new StubLoopback();
+        stub.start();
+        try {
+            org.jenkinsci.plugins.varroamiteauth.secrets.SecretsTestHooks.setClient(
+                    stub.client(tmp.getRoot().toPath().resolve("token")));
+            VarroaRunTriggerAction action = new VarroaRunTriggerAction();
+            try (ACLContext ctx = ACL.as2(new UsernamePasswordAuthenticationToken(
+                    "admin", "", List.of(new SimpleGrantedAuthority("ROLE:varroa:admin"))))) {
+                StaplerResponse2 rsp = RefusalAssert.capturing();
+                action.doRefreshSecrets(requestWithBody(""), rsp);
+                RefusalAssert.assertRefused(rsp, 403, "Forbidden: requires ROLE:varroa:system-mite authority");
+            }
+            try (ACLContext ctx = asMite()) {
+                StaplerRequest2 get = mock(StaplerRequest2.class);
+                when(get.getMethod()).thenReturn("GET");
+                StaplerResponse2 rsp = RefusalAssert.capturing();
+                action.doRefreshSecrets(get, rsp);
+                RefusalAssert.assertRefusedContaining(rsp, 405, "only POST");
+                assertTrue("the plugin asks the mite for nothing", stub.requests.isEmpty());
+
+                rsp = mock(StaplerResponse2.class);
+                StringWriter written = new StringWriter();
+                when(rsp.getWriter()).thenReturn(new java.io.PrintWriter(written));
+                action.doRefreshSecrets(requestWithBody(""), rsp);
+                verify(rsp).setStatus(200);
+                assertEquals("{\"refreshed\":true}", written.toString());
+                assertEquals(1, stub.requestsFor(StubLoopback.DECLARATIONS_PATH).size());
+
+                stub.setDeclarationsReply(new StubLoopback.Reply(503, ""));
+                rsp = RefusalAssert.capturing();
+                action.doRefreshSecrets(requestWithBody(""), rsp);
+                RefusalAssert.assertRefusedContaining(rsp, 503, "no list");
+            }
+        } finally {
+            org.jenkinsci.plugins.varroamiteauth.secrets.SecretsTestHooks.setClient(null);
+            stub.stop();
         }
     }
 

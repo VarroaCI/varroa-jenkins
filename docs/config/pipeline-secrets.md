@@ -1,10 +1,11 @@
 # Secrets in a pipeline
 
-`varroa.withSecrets` reads values from the [secrets engine](../operations/secrets-engine.md) for one block of a pipeline. The build signs in to the engine as itself, and the engine decides each read. Varroa stores no value.
+A pipeline reads values from the [secrets engine](../operations/secrets-engine.md) in two ways:
 
-The step works on a cell, with the secrets engine turned on.
+- **`credentialsId`:** [declare the credential](#declare-a-credential) one time. Scans, checkouts, libraries, and `withCredentials` then read the engine, and no Jenkinsfile changes.
+- **`varroa.withSecrets`:** name the paths in the pipeline.
 
-`credentialsId` does not read the engine yet. `withCredentials`, `checkout`, and each other step that takes a `credentialsId` continue to use Kubernetes Secrets. A tenant can already [declare its credentials](#declare-a-credential) for the next part.
+The build signs in to the engine as itself, and the engine decides each read. Varroa stores no value. Both ways work on a cell, with the secrets engine turned on.
 
 ## Use the step
 
@@ -38,13 +39,45 @@ A Varroa administrator or a pipelines administrator of the tenant writes the dec
 
 ### When a declaration takes effect
 
-- **Now:** a declaration has no effect on a build. Varroa checks it and sends it to the cell of the tenant.
-- **From the next part on:** each present declaration takes effect at once. A declaration with the id of a Kubernetes Secret then wins over that Secret. Declare only an id that the engine can already serve.
-- **Later parts:** the forge calls of Varroa, such as a pull request, and `use: agentTask` do not read declarations yet.
+- A declaration takes effect in seconds, with no restart, also when the cell holds other changes.
+- It wins over a Kubernetes Secret with the same id. A refused read never uses the Secret, so declare only an id that the engine can already serve.
+- Only items in the folder of the tenant find it. Jenkins shows it on the credentials page of the folder, with no value.
+- The forge calls of Varroa, such as a pull request, and `use: agentTask` do not read declarations yet.
 
-A changed declaration needs no Jenkins restart, also when the cell holds other changes. A branch scan keeps a value for at most 60 seconds, so a changed value in the engine reaches it after this time.
+A branch scan keeps a value for at most 60 seconds, so a changed value in the engine reaches it after this time.
 
-While the engine is off, a write that changes the declarations gets `400`. The present declarations stay in the `Tenant`, and nothing reads them.
+While the engine is off, a write that changes the declarations gets `400`. The present declarations stay in the `Tenant`, nothing reads them, and a Kubernetes Secret with the same id works again.
+
+### Move a credential to the engine
+
+1. Store the value in the engine, and write a role with a [rule](../operations/secrets-engine.md#rules-of-the-engine) for the builds that need it. A scan and a commit status sign with the purpose `project`, and a poll with `job`. A library signs with `build`, or with `job` when Varroa cannot find its build. The role of a Git credential thus needs `"purpose": ["build", "job", "project"]`.
+2. For a library or a scan, change a remote `git@host:path` to `ssh://git@host/path`. Write the host into [`allowedHosts`](#allowed-hosts).
+3. Declare the credential with the id of the Kubernetes Secret.
+4. Run a scan and a build. The [activity feed](../operations/observability.md#use-activity-history) shows `secret.read` with the id.
+5. Delete the Kubernetes Secret after this event, and not before. A cell with an older image still needs it.
+
+To go back before step 5, delete the declaration.
+
+Keep the Kubernetes Secret of a tenant that uses the forge calls of Varroa, such as a pull request or the status of an interrupted build.
+
+### A cell with an older image
+
+The plugin of the cell reads the declarations. The `Tenant` shows this warning when the plugin is too old:
+
+```text
+The plugin of this cell cannot read the secrets engine. These declarations have no effect here: registry. Use a newer image for the cell.
+```
+
+The cell continues to use the Kubernetes Secret. With an older mite and a new plugin, the warning also shows, but the declarations can take effect. Remove the pin of the image from the class, the controller, or its `resourceOverlay`, and let the cell restart.
+
+After a restart, Varroa waits until the plugin proves its version. A change of the cell can thus wait for about one minute, also after a restart of the mite alone. After two minutes, the cell shows [`CellPluginUnknown`](../operations/troubleshooting.md).
+
+### Details of the kinds
+
+- `sshPrivateKey` needs the Jenkins plugin `ssh-credentials`, and `githubApp` needs `github-branch-source`. Without the plugin, Jenkins does not find the id, and the Jenkins log names the plugin.
+- A `githubApp` reads the key from the engine, and GitHub gives an installation token. The token ends after one hour, so do not hold a block open longer. Its host is the host of the API, `api.github.com`.
+- A build of a `freeStyle` job has no claim `ref`, `ref_type`, `fork`, or `repository`, also with a Git checkout. A role with a rule on one of them refuses it.
+- One lookup reads the engine one time. A build that uses an id in three steps makes three reads.
 
 ### One example for each kind
 
@@ -90,7 +123,7 @@ spec:
             fields: {keystore: p12, password: phrase}
         - id: forge-app
           kind: githubApp
-          allowedHosts: [github.com]
+          allowedHosts: [github.com, api.github.com]
           from:
             role: acme-git
             path: kv/acme/forge-app
@@ -132,6 +165,8 @@ The build log gives one line, for example:
 ```text
 The role acme-app-main got no secret. The engine refuses the role for this build. The rule on ref does not match. (LoginRefused)
 ```
+
+A read through `credentialsId` names the credential in place of the role. A read of a scan gives its line in the scan log.
 
 | Reason | Text | What to do |
 |---|---|---|
@@ -213,4 +248,4 @@ Varroa stores what a script gives it. Do not put a value into one of these place
 
 ## Who read a secret
 
-The activity feed shows `secret.read` and `secret.refused` with the name of the role, the job, and the build. One build gives one event for each role and result, also in a loop, and at most 128 events while the mite holds its count. A restart of the mite, or thousands of events of other builds, can remove the count. The build can then give 128 more events. The feed holds no path and no value. The audit log of the engine is the complete record.
+The activity feed shows `secret.read` and `secret.refused` with the name of the role or the id of the credential, the job, and the build. One build gives one event for each role and result, also in a loop, and at most 128 events while the mite holds its count. A restart of the mite, or thousands of events of other builds, can remove the count. The build can then give 128 more events. The feed holds no path and no value. The audit log of the engine is the complete record.

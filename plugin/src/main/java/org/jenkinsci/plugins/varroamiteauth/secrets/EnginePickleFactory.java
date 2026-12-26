@@ -200,7 +200,7 @@ public final class EnginePickleFactory extends PickleFactory {
             for (ResumedRead read : new LinkedHashSet<>(reads.values())) {
                 String why = read.takeWhy(this);
                 if (why != null) {
-                    listener.getLogger().println("The block of varroa.withSecrets waits, and Varroa tries again. " + why);
+                    listener.getLogger().println(read.waitsText() + " waits, and Varroa tries again. " + why);
                 }
             }
         }
@@ -275,12 +275,40 @@ public final class EnginePickleFactory extends PickleFactory {
             if (run == null) {
                 throw new IOException("the build of the block is not known");
             }
+            if (read.credential != null) {
+                return Map.of(EngineReference.NO_PATH, readDeclarationAgain(run));
+            }
             Map<String, Map<String, Secret>> got =
                     SecretsReader.get().readDirect(BuildFacts.of(run, true), read.engine, read.role, read.fieldsByPath());
             Map<EngineReference, Secret> noted = new LinkedHashMap<>();
             got.forEach((path, fields) -> fields.forEach((field, value) -> noted.put(read.reference(path, field), value)));
             VarroaWithSecretsStep.note(run, noted);
             return got;
+        }
+
+        /** Answers the texts of the read, which can include an installation token that GitHub gives again. */
+        private Map<String, Secret> readDeclarationAgain(Run<?, ?> run) throws Exception {
+            Map<String, Secret> values = SecretsReader.get()
+                    .readDeclared(BuildFacts.of(run, true), read.credential, read.host, read.namesRun);
+            List<String> fields = read.fieldsByPath().get(EngineReference.NO_PATH);
+            Map<String, Secret> texts = fields.contains(EngineCredential.Source.TOKEN)
+                    ? EngineKinds.newInstallationToken(run, read, values)
+                    : EngineCredential.Source.secretTexts(values, read.username);
+            Map<EngineReference, Secret> noted = new LinkedHashMap<>();
+            for (String field : fields) {
+                if (!texts.containsKey(field)) {
+                    throw new SecretsException(read.reader(), SecretsException.INVALID_REFERENCE, "",
+                            "The declaration gives no field " + field + " any more.", false);
+                }
+            }
+            texts.forEach((field, text) -> noted.put(read.reference(field), text));
+            VarroaWithSecretsStep.note(run, noted);
+            return texts;
+        }
+
+        String waitsText() {
+            return read.credential == null ? "The block of varroa.withSecrets"
+                    : "The block with the credential " + read.credential;
         }
 
         synchronized Secret value(EngineReference reference) {

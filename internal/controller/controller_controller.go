@@ -324,6 +324,13 @@ type Reconciler struct {
 	// replayProbeInterval when they are above zero. Only tests set them.
 	replayResultWait time.Duration
 	replayProbeEvery time.Duration
+	// pluginWaitMu guards pluginWaitsByCell.
+	pluginWaitMu sync.Mutex
+	// pluginWaitsByCell holds, per controller key, the clock of a cell whose
+	// plugin is not known.
+	pluginWaitsByCell map[string]*pluginWait
+	// pluginClock replaces time.Now for the plugin waits. Only tests set it.
+	pluginClock func() time.Time
 }
 
 // rehydrationPendingMark is one cell key + tenant's deadline-anchor
@@ -1518,6 +1525,7 @@ func (r *Reconciler) forgetMite(ns, name string) {
 	r.unstoredResultsMu.Lock()
 	delete(r.unstoredResults, ns+"/"+name)
 	r.unstoredResultsMu.Unlock()
+	r.forgetPluginWait(ns + "/" + name)
 }
 
 // forgetIfDeleted forgets the mite of ns/name when the Controller is gone or
@@ -1545,13 +1553,18 @@ func (r *Reconciler) ForgetUnowned() {
 	r.miteTransport.ForgetMatching(func(ns, name string) bool {
 		return !r.ownsController(ns, name)
 	})
-	// A later owner writes newer results, so an old one must not come back.
-	r.unstoredResultsMu.Lock()
-	defer r.unstoredResultsMu.Unlock()
-	maps.DeleteFunc(r.unstoredResults, func(key string, _ []*unstoredResult) bool {
+	unowned := func(key string) bool {
 		ns, name, _ := strings.Cut(key, "/")
 		return !r.ownsController(ns, name)
-	})
+	}
+	// A later owner writes newer results, so an old one must not come back.
+	r.unstoredResultsMu.Lock()
+	maps.DeleteFunc(r.unstoredResults, func(key string, _ []*unstoredResult) bool { return unowned(key) })
+	r.unstoredResultsMu.Unlock()
+	// A clock that stays would be over when the shard returns.
+	r.pluginWaitMu.Lock()
+	maps.DeleteFunc(r.pluginWaitsByCell, func(key string, _ *pluginWait) bool { return unowned(key) })
+	r.pluginWaitMu.Unlock()
 }
 
 // ownsController returns true if this replica owns the controller identified
@@ -1847,6 +1860,13 @@ func capConditionMessage(message string) string {
 // error is unchanged — Reconcile's rate-limited-requeue behavior is
 // unaffected.
 func (r *Reconciler) markReconcileBlocked(ctx context.Context, cr *v1alpha1.Controller, reason, message string) {
+	r.setReconcileBlocked(ctx, cr, reason, message)
+	r.persistStatusDiagnostics(ctx, cr)
+}
+
+// setReconcileBlocked is markReconcileBlocked with no write of the status. A pass
+// that goes on calls it, and the write at the end of the pass stores the condition.
+func (r *Reconciler) setReconcileBlocked(ctx context.Context, cr *v1alpha1.Controller, reason, message string) {
 	message = capConditionMessage(message)
 	now := metav1Now()
 	// LastTransitionTime is deliberately left zero-valued here: setCondition's
@@ -1866,7 +1886,6 @@ func (r *Reconciler) markReconcileBlocked(ctx context.Context, cr *v1alpha1.Cont
 		attribute.String("namespace", cr.Namespace),
 		attribute.String("controller", cr.Name),
 	))
-	r.persistStatusDiagnostics(ctx, cr)
 }
 
 // blockOnProfileRead reports a provisioning pass that a failed read of the
@@ -2487,6 +2506,9 @@ func (r *Reconciler) assembleApproveState(ctx context.Context, cr *v1alpha1.Cont
 	if err != nil {
 		return nil, nil, fmt.Errorf("resolve bundle: %w", err)
 	}
+	if resolvedBundle.CellSameIDUndecided && !r.pluginWaitOver(cr, r.pluginNow()) {
+		return nil, nil, ErrCellPluginUnknown
+	}
 
 	contrib, err := r.runnerContribution(ctx, cr)
 	if err != nil {
@@ -2843,7 +2865,7 @@ func (r *Reconciler) reconcileController(ctx context.Context, cr *v1alpha1.Contr
 			))
 		} else if secretsStateErr != nil {
 			r.markReconcileBlocked(ctx, cr, v1alpha1.ReasonReconcileBlockedDesiredStatePushFailed, secretsStateErr.Error())
-		} else if oldPhase != v1alpha1.ControllerPhaseFailed {
+		} else if oldPhase != v1alpha1.ControllerPhaseFailed && !r.keepsPluginUnknown(cr) {
 			if existing := findCondition(cr.Status.Conditions, v1alpha1.ConditionReconcileBlocked); existing != nil && existing.Status == metav1.ConditionTrue {
 				cr.Status.Conditions = setCondition(cr.Status.Conditions, v1alpha1.ControllerCondition{
 					Type:    v1alpha1.ConditionReconcileBlocked,
@@ -4927,6 +4949,26 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 	}
 	r.reconcileConnectedJenkinsBoot(ctx, cr)
 
+	// A cell whose plugin is not known sends nothing while a Kubernetes Secret has
+	// a declared id, for at most pluginUnknownLimit. The epoch of a new stream stays
+	// unrecorded, so the pass that ends the wait sends the state.
+	pluginLimit := false
+	if r.cellHasDeclarations(cr, cellTenants) {
+		// The assembly read the snapshot at its own time, and its answer decides.
+		undecided := resolvedBundle.CellSameIDUndecided
+		_, known := pluginReadsDeclarations(snapshot)
+		pluginLimit = r.notePluginWait(cr, known && !undecided, undecided, r.pluginNow())
+		if undecided && !pluginLimit {
+			logger.Info("desired state held; the plugin of the cell did not ask its mite yet")
+			return nil
+		}
+		if undecided {
+			r.setReconcileBlocked(ctx, cr, v1alpha1.ReasonReconcileBlockedCellPluginUnknown, pluginUnknownMessage(cr))
+		}
+	} else {
+		r.forgetPluginWait(key)
+	}
+
 	// Detect (re)connection via epoch change and force a push so the
 	// mite always gets a fresh token. Also clear the cached token so it
 	// is re-minted for the new process. The epoch is recorded only after
@@ -4974,6 +5016,9 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 	// failed. The decision reads the stored apply result, because a tick
 	// drains each command result only once.
 	contentHash := computeDesiredContentHash(desired)
+	if pluginLimit {
+		dropStalePendingRestart(&cr.Status, contentHash)
+	}
 	switch {
 	case policy.Mode != v1alpha1.ReconciliationModeManual,
 		manualOperatorOwnedChange(&cr.Status, contentHash) != placementApproval:

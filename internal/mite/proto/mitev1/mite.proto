@@ -80,6 +80,21 @@ message StateSnapshot {
   // pending_signatures carries the script signatures the sandbox refused
   // in this cell. Unset means the plugin was not asked this tick.
   PendingSignatureSet pending_signatures = 14;
+  // engine_credentials says whether the plugin of the pod reads declared
+  // credentials from the secrets engine. The mite sets it in each snapshot.
+  EngineCredentials engine_credentials = 16;
+}
+
+// EngineCredentials follows from the newest request of the plugin since the
+// start of the mite.
+enum EngineCredentials {
+  // The plugin cannot read declarations, or the mite is older than this field,
+  // or the mite has no loopback listener.
+  ENGINE_CREDENTIALS_UNSPECIFIED = 0;
+  // The plugin made no request yet.
+  ENGINE_CREDENTIALS_PENDING = 1;
+  // The plugin reads declarations.
+  ENGINE_CREDENTIALS_READ = 2;
 }
 
 // PendingSignatureRequester names one tenant job that hit a refused script

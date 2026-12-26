@@ -58,6 +58,7 @@ public class MiteLoopbackClient {
     private static final Duration SECRETS_READ_TIMEOUT = Duration.ofSeconds(16);
 
     static final String HOMES_PATH = "/v1/homes";
+    static final String READS_ENGINE_HEADER = "X-Varroa-Reads-Engine";
     static final String SECRETS_READ_PATH = "/v1/secrets/read";
     static final String SECRETS_DECLARATIONS_PATH = "/v1/secrets/declarations";
 
@@ -144,19 +145,25 @@ public class MiteLoopbackClient {
      * token, when the first attempt answers {@code 401}.
      */
     public Response get(String path) {
-        Response first = attemptGet(path, tokenFile.token());
+        return get(path, null, null);
+    }
+
+    private Response get(String path, String header, String value) {
+        Response first = attemptGet(path, tokenFile.token(), header, value);
         if (first.statusCode == 401) {
-            return attemptGet(path, tokenFile.onUnauthorized());
+            return attemptGet(path, tokenFile.onUnauthorized(), header, value);
         }
         return first;
     }
 
     /**
      * Route {@code GET /v1/homes}: the tenant home map of the newest
-     * desired state the mite applied.
+     * desired state the mite applied. The header tells the mite that this
+     * plugin reads declared credentials, so the operator can leave a
+     * Kubernetes Secret with a declared id out. The plugin always sends it.
      */
     public Response homes() {
-        return get(HOMES_PATH);
+        return get(HOMES_PATH, READS_ENGINE_HEADER, "1");
     }
 
     /**
@@ -172,7 +179,7 @@ public class MiteLoopbackClient {
         return get(SECRETS_DECLARATIONS_PATH);
     }
 
-    private Response attemptGet(String path, String token) {
+    private Response attemptGet(String path, String token, String header, String value) {
         try {
             HttpRequest.Builder builder = HttpRequest.newBuilder()
                     .uri(URI.create(baseUrl + path))
@@ -180,6 +187,9 @@ public class MiteLoopbackClient {
                     .GET();
             if (token != null) {
                 builder.header("Authorization", "Bearer " + token);
+            }
+            if (header != null) {
+                builder.header(header, value);
             }
             HttpResponse<String> resp = client().send(builder.build(), HttpResponse.BodyHandlers.ofString());
             return new Response(resp.statusCode(), resp.body(), null);
