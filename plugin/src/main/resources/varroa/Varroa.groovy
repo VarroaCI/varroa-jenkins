@@ -41,6 +41,15 @@ class Varroa implements Serializable {
         return script.varroaLock(args) { body() }
     }
 
+    /**
+     * Reads values of the secrets engine as this build, and runs the body
+     * with each value in its environment variable. The log masks each value.
+     * The method returns nothing, so a script gets no value from it.
+     */
+    def withSecrets(Map args = [:], Closure body) {
+        return script.varroaWithSecrets(args) { body() }
+    }
+
     /** Attaches one summary line to this run, cut at 512 bytes. */
     def summary(String text) {
         script.varroaSummary(text)

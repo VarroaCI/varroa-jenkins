@@ -277,6 +277,10 @@ func (h *BusHandler) OnStreamRunStateChunk(name, ns, cellInstance string, chunk 
 		cellInstance = h.lookupCellInstance(ns, name)
 	}
 	chunk.CellInstance = cellInstance
+	if chunk.Drop {
+		h.onRunStateDrop(name, ns, chunk)
+		return
+	}
 	// A restart copy follows its own path. It is posted after the run
 	// finalizes, so the terminal drop below never applies to it.
 	if chunk.RestartSource {
@@ -339,6 +343,49 @@ func (h *BusHandler) OnStreamRunStateChunk(name, ns, cellInstance string, chunk 
 		_ = h.publishRunStateOutcome(ns, name, chunk, outcome)
 	}
 	h.sendRunStateAck(ns, name, chunk, outcome.status, outcome.reason, outcome.pauseMS)
+}
+
+// onRunStateDrop asks the recorder to delete the stored state of a run. The
+// recorder is the authority: this handler deletes no object, and it holds no mark
+// of the drop. The read loop of the stream finishes the write and the publish of
+// each earlier chunk first. A chunk that arrives after the drop, on this replica or
+// on another one, still writes its object and reports it, and the recorder then
+// deletes that object.
+//
+// The sender takes the owner test of a chunk. A terminal run still publishes,
+// because its build.xml outlives it. A failed publish answers BUSY, so the plugin
+// repeats the drop.
+func (h *BusHandler) onRunStateDrop(name, ns string, chunk *mitev1.RunStateChunk) {
+	ctx := context.Background()
+	if chunk.RunId == "" || chunk.PusherEpoch <= 0 {
+		h.rejectRunState(ctx, ns, name, chunk, stateReasonMalformed)
+		return
+	}
+	decision, _ := h.checkOwner(ctx, h.cluster, ns, name, chunk.CellInstance, chunk.RunId)
+	switch decision {
+	case ownerForeign:
+		h.rejectRunState(ctx, ns, name, chunk, stateReasonForeignRun)
+		return
+	case ownerUnknown, ownerNotReady:
+		h.sendRunStateAck(ns, name, chunk, stateAckStatusBusy, stateReasonBudgetFull, stateBudgetPauseMinMS)
+		return
+	}
+
+	err := h.publishRunStateEnvelope(ns, name, chunk, map[string]interface{}{
+		"drop": true, "pusher_epoch": chunk.PusherEpoch,
+	})
+	switch {
+	case errors.Is(err, errRunStateTenantUnresolved):
+		o := h.unresolvedTenantGrace(tenantGraceKey{runID: chunk.RunId}, "run-state drop", ns, name, chunk)
+		h.sendRunStateAck(ns, name, chunk, o.status, o.reason, o.pauseMS)
+		return
+	case err != nil:
+		h.sendRunStateAck(ns, name, chunk, stateAckStatusBusy, stateReasonBudgetFull, stateBudgetPauseMinMS)
+		return
+	}
+	h.dropStateEntry(chunk.RunId)
+	h.dropRestartEntry(chunk.RunId)
+	h.sendRunStateAck(ns, name, chunk, stateAckStatusStored, "", 0)
 }
 
 // validRunStateRelpath reports whether relpath is usable as a key

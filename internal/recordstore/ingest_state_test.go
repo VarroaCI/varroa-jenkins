@@ -4,11 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/metric/noop"
 
+	"github.com/varroaci/varroa-jenkins/internal/bus"
 	"github.com/varroaci/varroa-jenkins/internal/recordstore/blob"
 )
 
@@ -643,5 +648,247 @@ func TestApplyRunStateCapEndsReplicationOnceTheResumeClears(t *testing.T) {
 	want := blob.RunStatePrefix(runID.String())
 	if len(fake.prefixes) != 1 || fake.prefixes[0] != want {
 		t.Fatalf("deleted prefixes = %v, want [%s]", fake.prefixes, want)
+	}
+}
+
+// --- The drop of the stored state ---
+
+// runStateDrop is the drop report of one Jenkins process.
+func runStateDrop(epoch int64) RunStatePayload {
+	return RunStatePayload{Drop: true, PusherEpoch: epoch}
+}
+
+// readMeshDrop reads the parts of the mesh record that a drop changes.
+func readMeshDrop(t *testing.T, db *sql.DB, runID uuid.UUID) (dropped, hasFiles, hasResume, hasStateAt bool) {
+	t.Helper()
+	if err := db.QueryRow(`
+		SELECT COALESCE(payload->'mesh'->>'dropped_at', '') <> '', payload->'mesh' ? 'files',
+		       payload->'mesh' ? 'resume', COALESCE(payload->'mesh'->>'state_at', '') <> ''
+		  FROM varroa.runs WHERE run_id = $1
+	`, runID).Scan(&dropped, &hasFiles, &hasResume, &hasStateAt); err != nil {
+		t.Fatalf("read the mesh record: %v", err)
+	}
+	return dropped, hasFiles, hasResume, hasStateAt
+}
+
+// TestDropDeletesThePrefix asserts that a drop clears the record, build.xml
+// included, and deletes both prefixes of the run. A file or a restart copy that
+// arrives after the drop records nothing, and its object goes. A repeated drop
+// changes nothing more.
+func TestDropDeletesThePrefix(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+	fake := &prefixRecordingStore{}
+	g := NewIngester(pool, nil, nil)
+	g.SetStateDeleter(fake)
+	runID, intentKey := seedReplicatedRun(t, pool, g, meshBuildRecordPath, meshProgramPath)
+	applyMeshRunState(t, g, runID, intentKey, restartCopyPayload(restartSourceBuildXML, 4, meshPusherEpoch, 1, 4))
+	seedDispatchedResumeKeepingMesh(t, db, runID, meshLiveInstance)
+	fake.keys, fake.prefixes = nil, nil
+
+	assertDropped := func() {
+		t.Helper()
+		dropped, hasFiles, hasResume, hasStateAt := readMeshDrop(t, db, runID)
+		if !dropped || hasFiles || hasResume || hasStateAt {
+			t.Fatalf("dropped=%t files=%t resume=%t state_at=%t, want the drop mark alone", dropped, hasFiles, hasResume, hasStateAt)
+		}
+		if rec := readRestartManifest(t, db, runID); rec != nil {
+			t.Fatalf("restart manifest = %+v, want none", rec)
+		}
+	}
+
+	applyMeshRunState(t, g, runID, intentKey, runStateDrop(meshPusherEpoch))
+	assertDropped()
+	want := []string{blob.RunStatePrefix(runID.String()), blob.RestartSourcePrefix(runID.String())}
+	if !slices.Equal(fake.prefixes, want) || len(fake.keys) != 0 {
+		t.Fatalf("deleted prefixes = %v, keys = %v, want the prefixes %v alone", fake.prefixes, fake.keys, want)
+	}
+
+	// The late objects of the run.
+	fake.prefixes = nil
+	applyMeshRunState(t, g, runID, intentKey, RunStatePayload{
+		RelPath: meshProgramPath, Bytes: 9, StateGen: 2, PusherEpoch: meshPusherEpoch,
+	})
+	applyMeshRunState(t, g, runID, intentKey, restartCopyPayload(restartSourceBuildXML, 4, meshPusherEpoch+1, 1, 4))
+	applyMeshRunState(t, g, runID, intentKey, RunStatePayload{RejectedReason: runStateCapReason})
+	assertDropped()
+	wantKeys := []string{
+		blob.RunStateKey(runID.String(), meshPusherEpoch, 2, meshProgramPath),
+		blob.RestartSourceKey(runID.String(), restartSourceBuildXML),
+	}
+	if !slices.Equal(fake.keys, wantKeys) || len(fake.prefixes) != 0 {
+		t.Fatalf("deleted keys = %v, prefixes = %v, want the keys %v alone", fake.keys, fake.prefixes, wantKeys)
+	}
+
+	fake.keys = nil
+	applyMeshRunState(t, g, runID, intentKey, runStateDrop(meshPusherEpoch))
+	assertDropped()
+
+	// The end of the run deletes the prefix one more time, so an object that the
+	// first delete missed does not stay.
+	fake.prefixes = nil
+	result := "SUCCESS"
+	completed := newTestEnvelope(t, runID, intentKey, KindRunCompleted, RunCompletedPayload{Result: &result, Seq: 1})
+	if _, err := g.Apply(context.Background(), completed); err != nil {
+		t.Fatalf("apply run.completed: %v", err)
+	}
+	if !slices.Equal(fake.prefixes, want[:1]) || len(fake.keys) != 0 {
+		t.Fatalf("deleted prefixes = %v, keys = %v at the end of the run, want %v", fake.prefixes, fake.keys, want[:1])
+	}
+}
+
+// TestDropOfTheLostCellChangesNothing asserts that a drop from a cell that does
+// not own the run changes no record and deletes no object of the present owner.
+// The drop of the present owner then ends the replication.
+func TestDropOfTheLostCellChangesNothing(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+	runID, intentKey := seedMeshCellRun(t, pool)
+	fake := &prefixRecordingStore{}
+	g := NewIngester(pool, nil, nil)
+	g.SetStateDeleter(fake)
+
+	applyMeshPush(t, g, runID, intentKey, meshDeadInstance, meshPush(meshLostEpoch, 40))
+	moveMeshRun(t, pool, db)
+	proveMeshResume(t, db, g, runID, intentKey)
+	applyMeshPush(t, g, runID, intentKey, meshLiveInstance, meshPush(meshTargetEpoch, 1))
+	fake.keys = nil
+
+	if res := applyMeshPush(t, g, runID, intentKey, meshDeadInstance, runStateDrop(meshLostEpoch)); !res.ForeignSender {
+		t.Fatalf("result = %+v, want ForeignSender for the lost cell", res)
+	}
+	wantOneMeshFile(t, db, runID, meshLiveInstance, meshTargetEpoch, 1)
+	if len(fake.keys) != 0 || len(fake.prefixes) != 0 {
+		t.Fatalf("deleted keys = %v, prefixes = %v, want none", fake.keys, fake.prefixes)
+	}
+
+	applyMeshPush(t, g, runID, intentKey, meshLiveInstance, runStateDrop(meshTargetEpoch))
+	if dropped, hasFiles, _, _ := readMeshDrop(t, db, runID); !dropped || hasFiles {
+		t.Fatalf("dropped = %t, files = %t after the drop of the owner, want the drop mark alone", dropped, hasFiles)
+	}
+}
+
+// TestDroppedRunIsNeverArmed asserts that the takeover arms no resume for a run
+// whose state is dropped, and that the run ends as INTERRUPTED when its cell is
+// gone.
+func TestDroppedRunIsNeverArmed(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+	runID, intentKey := seedMeshCellRun(t, pool)
+	g := NewIngester(pool, nil, nil)
+	g.SetStateDeleter(&prefixRecordingStore{})
+	applyMeshPush(t, g, runID, intentKey, meshDeadInstance, meshPush(meshLostEpoch, 40))
+	applyMeshPush(t, g, runID, intentKey, meshDeadInstance, runStateDrop(meshLostEpoch))
+	applyMeshPush(t, g, runID, intentKey, meshDeadInstance, meshPush(meshLostEpoch, 41))
+
+	seedMeshPlacement(t, db, meshLiveInstance, meshLiveInstance)
+	metrics, err := NewInterruptedMetrics(noop.NewMeterProvider())
+	if err != nil {
+		t.Fatalf("new interrupted metrics: %v", err)
+	}
+	if got := runTakeover(t, pool, newTestActionConn(t), metrics, nil); got != 0 {
+		t.Fatalf("published resumes = %d, want 0 for a dropped run", got)
+	}
+	if _, _, hasResume, _ := readMeshDrop(t, db, runID); hasResume {
+		t.Fatal("the takeover armed a dropped run")
+	}
+
+	row, ok, err := readTenantPlacementLivenessRow(context.Background(), pool, testCluster, testTenant)
+	if err != nil || !ok {
+		t.Fatalf("read the placement: ok = %t, error = %v", ok, err)
+	}
+	if _, err := MarkMovedRunsForTenant(context.Background(), pool, nil, nil, nil, nil, nil, nil, nil,
+		testCluster, testTenant, row, time.Now().UTC(), testGrace, "", nil); err != nil {
+		t.Fatalf("mark the runs of the lost cell: %v", err)
+	}
+	var status, result string
+	if err := db.QueryRow(`SELECT status, COALESCE(result, '') FROM varroa.runs WHERE run_id = $1`, runID).
+		Scan(&status, &result); err != nil {
+		t.Fatalf("read the run: %v", err)
+	}
+	if status != StatusCompleted || result != "INTERRUPTED" {
+		t.Fatalf("status = %q, result = %q, want an INTERRUPTED run", status, result)
+	}
+}
+
+// TestStaleCandidateOfADroppedRunIsNotArmed asserts that the arm write refuses a
+// run whose state a drop deleted after the round read its candidate.
+func TestStaleCandidateOfADroppedRunIsNotArmed(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+	runID, intentKey := seedMeshCellRun(t, pool)
+	g := NewIngester(pool, nil, nil)
+	g.SetStateDeleter(&prefixRecordingStore{})
+	applyMeshPush(t, g, runID, intentKey, meshDeadInstance, meshPush(meshLostEpoch, 40))
+	candidates, err := selectMeshCandidates(context.Background(), pool, testCluster, testTenant)
+	if err != nil {
+		t.Fatalf("select the candidates: %v", err)
+	}
+	if len(candidates) != 1 || !candidates[0].mesh.hasState() {
+		t.Fatalf("candidates = %+v, want one with state", candidates)
+	}
+	applyMeshPush(t, g, runID, intentKey, meshDeadInstance, runStateDrop(meshLostEpoch))
+
+	armed, err := armMeshRun(context.Background(), pool, candidates[0], time.Now())
+	if err != nil {
+		t.Fatalf("arm the run: %v", err)
+	}
+	if _, _, hasResume, _ := readMeshDrop(t, db, runID); armed || hasResume {
+		t.Fatalf("armed = %t, resume = %t, want a dropped run with no arm", armed, hasResume)
+	}
+}
+
+// failingPrefixStore fails the first fails prefix deletes.
+type failingPrefixStore struct {
+	prefixRecordingStore
+	fails atomic.Int32
+	done  atomic.Int32
+}
+
+func (s *failingPrefixStore) DeletePrefix(context.Context, string) error {
+	if s.fails.Add(-1) >= 0 {
+		return errors.New("the store does not answer")
+	}
+	s.done.Add(1)
+	return nil
+}
+
+// TestFailedDeleteOfADropIsDeliveredAgain asserts that the consumer repeats a
+// drop until both prefixes are deleted, and then acknowledges it.
+func TestFailedDeleteOfADropIsDeliveredAgain(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+	s := startIngestTestServer(t)
+	conn, err := bus.Connect(s.ClientURL())
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(conn.Close)
+	if err := EnsureBuildsStream(conn, 1); err != nil {
+		t.Fatalf("ensure stream: %v", err)
+	}
+	store := &failingPrefixStore{}
+	// The first delivery deletes one of the two prefixes, and the second one deletes both.
+	store.fails.Store(1)
+	g := NewIngester(pool, nil, nil)
+	g.SetStateDeleter(store)
+	runID, intentKey := seedReplicatedRun(t, pool, g, meshProgramPath)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go func() { _ = RunIngestConsumer(ctx, conn, g, nil, 24*time.Hour, nil) }()
+	publishBuildEvent(t, conn, newTestEnvelope(t, runID, intentKey, KindRunState, runStateDrop(meshPusherEpoch)))
+
+	waitForRow(t, func() bool {
+		info, err := conn.JetStream().ConsumerInfo(bus.BuildsStreamName, RecorderConsumerName)
+		return err == nil && store.done.Load() == 3 && info.NumPending == 0 && info.NumAckPending == 0
+	})
+	if dropped, hasFiles, _, _ := readMeshDrop(t, db, runID); !dropped || hasFiles {
+		t.Fatalf("dropped = %t, files = %t, want the drop mark alone", dropped, hasFiles)
 	}
 }

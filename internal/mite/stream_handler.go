@@ -100,6 +100,11 @@ type StreamHandler interface {
 	// from a background goroutine. connToken is the value OnConnect returned.
 	OnIdentityRequest(name, ns string, connToken int64, req *mitev1.IdentityRequest, send Sender)
 
+	// OnSecretEvent is called when a mite reports a read of the secrets engine
+	// or its refusal. The controller and the namespace come from the mTLS stream
+	// identity, and the handler takes the tenant from the placement.
+	OnSecretEvent(name, ns string, evt *mitev1.SecretEvent)
+
 	// OnRunStateChunk is called for each run-state chunk a mite forwards
 	// from the Jenkins plugin. The handler stores the chunk and answers
 	// through OperatorMessage.run_state_ack.

@@ -3,6 +3,10 @@ package org.jenkinsci.plugins.varroamiteauth;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
+import hudson.model.Action;
+import hudson.model.Job;
+import hudson.model.Queue;
+
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
@@ -10,38 +14,68 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Base64;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntFunction;
+import java.util.regex.Pattern;
+
+import jenkins.model.Jenkins;
+
+import net.sf.json.JSONArray;
+import net.sf.json.JSONObject;
+import net.sf.json.util.JSONUtils;
+
+import com.michelin.cio.hudson.plugins.rolestrategy.Role;
+import com.michelin.cio.hudson.plugins.rolestrategy.RoleBasedAuthorizationStrategy;
+import com.michelin.cio.hudson.plugins.rolestrategy.RoleMap;
+import com.synopsys.arc.jenkins.plugins.rolestrategy.RoleType;
+
+import org.jvnet.hudson.test.JenkinsRule;
 
 /**
- * Stub mite loopback listener for the forwarding tests: it serves
- * {@code GET /v1/homes}, {@code POST /v1/claim}, and
- * {@code POST /v1/cross-tenant/build}, and it records every request.
+ * Stub mite loopback listener: it serves the routes of the mite, and it
+ * records every request with its headers and its bytes.
  *
  * <p>Each route answers from its own settable responder, so one test can
- * drive a claim veto and a forward reply in one run.
+ * drive a claim veto and a forward reply in one run. The secrets routes
+ * answer from the values that a test gives to {@link #putSecret}.
+ *
+ * <p>The class is public, and it holds the package-private test hooks
+ * that the tests of the package {@code secrets} need.
  */
-final class StubLoopback {
+public final class StubLoopback {
 
     /** One recorded request: its path and its body. */
-    static final class Recorded {
-        final String path;
-        final String body;
+    public static final class Recorded {
+        public final String path;
+        public final String body;
+        public final Map<String, String> headers;
+        public final byte[] bytes;
 
-        Recorded(String path, String body) {
-            this.path = path;
-            this.body = body;
+        Recorded(HttpExchange exchange, byte[] bytes) {
+            this.path = exchange.getHttpContext().getPath();
+            this.body = new String(bytes, StandardCharsets.UTF_8);
+            this.bytes = bytes;
+            Map<String, String> all = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+            exchange.getRequestHeaders().forEach((name, values) -> all.put(name, values.get(0)));
+            this.headers = all;
         }
     }
 
     /** One canned reply: a status code and a body. */
-    static final class Reply {
+    public static final class Reply {
         final int status;
         final String body;
 
-        Reply(int status, String body) {
+        public Reply(int status, String body) {
             this.status = status;
             this.body = body;
         }
@@ -50,8 +84,12 @@ final class StubLoopback {
     static final String HOMES_PATH = "/v1/homes";
     static final String CLAIM_PATH = "/v1/claim";
     static final String FORWARD_PATH = "/v1/cross-tenant/build";
+    public static final String RUN_STATE_PATH = "/v1/run-state";
+    public static final String EVENTS_PATH = "/v1/events";
+    public static final String LOG_PATH = "/v1/log";
+    public static final String SECRETS_READ_PATH = "/v1/secrets/read";
 
-    final List<Recorded> requests = new CopyOnWriteArrayList<>();
+    public final List<Recorded> requests = new CopyOnWriteArrayList<>();
 
     private final AtomicInteger claimCalls = new AtomicInteger();
     private final AtomicInteger markCalls = new AtomicInteger();
@@ -62,23 +100,42 @@ final class StubLoopback {
             n -> new Reply(200, "{\"decision\":\"granted\",\"run_id\":\"run-1\",\"build_number\":1}");
     private volatile IntFunction<Reply> forwardResponder = n -> new Reply(200, "{\"state\":\"pending\"}");
 
-    private HttpServer server;
+    /** The values of the engine, by path and field. */
+    private final Map<String, Map<String, String>> secrets = new ConcurrentHashMap<>();
+    /** The answer of every read in place of the values, or null. */
+    private volatile Reply secretsReply;
 
-    void start() throws IOException {
+    private HttpServer server;
+    private ExecutorService pool;
+    private BuildEventDispatcher dispatcher;
+
+    public void start() throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext(HOMES_PATH, exchange -> answer(exchange, new Reply(200, homesBody)));
         server.createContext(CLAIM_PATH, this::answerClaim);
         server.createContext(FORWARD_PATH, exchange -> answer(exchange, forwardResponder.apply(forwardCalls.incrementAndGet())));
+        server.createContext(RUN_STATE_PATH, exchange -> answer(exchange, new Reply(202, "")));
+        server.createContext(LOG_PATH, exchange -> answer(exchange, new Reply(202, "")));
+        server.createContext(EVENTS_PATH, this::answerEvents);
+        server.createContext(SECRETS_READ_PATH, this::answerSecretsRead);
+        // The client opens many connections at the same time.
+        pool = Executors.newCachedThreadPool(r -> {
+            Thread t = new Thread(r, "stub-loopback");
+            t.setDaemon(true);
+            return t;
+        });
+        server.setExecutor(pool);
         server.start();
     }
 
-    void stop() {
+    public void stop() {
         if (server != null) {
             server.stop(0);
+            pool.shutdownNow();
         }
     }
 
-    String baseUrl() {
+    public String baseUrl() {
         return "http://127.0.0.1:" + server.getAddress().getPort();
     }
 
@@ -86,7 +143,7 @@ final class StubLoopback {
         homesBody = body;
     }
 
-    void setClaimResponder(IntFunction<Reply> responder) {
+    public void setClaimResponder(IntFunction<Reply> responder) {
         claimResponder = responder;
     }
 
@@ -109,26 +166,165 @@ final class StubLoopback {
     }
 
     /** Every recorded body for one path, oldest first. */
-    List<String> bodiesFor(String path) {
+    public List<String> bodiesFor(String path) {
         return requests.stream().filter(r -> r.path.equals(path)).map(r -> r.body).toList();
     }
 
     /** A client pointed at this stub, with its bearer token in {@code tokenFile}. */
-    MiteLoopbackClient client(Path tokenFile) throws IOException {
+    public MiteLoopbackClient client(Path tokenFile) throws IOException {
         Files.writeString(tokenFile, "test-token");
         LoopbackTokenFile tf = new LoopbackTokenFile(tokenFile, System::currentTimeMillis);
         return new MiteLoopbackClient(baseUrl(), tf, Duration.ofSeconds(5));
     }
 
+    public List<Recorded> requestsFor(String path) {
+        return requests.stream().filter(r -> r.path.equals(path)).toList();
+    }
+
+    // ---- The secrets engine ----
+
+    /** Gives the engine a value. The next read answers it. */
+    public void putSecret(String path, String field, String value) {
+        secrets.computeIfAbsent(path, p -> new ConcurrentHashMap<>()).put(field, value);
+    }
+
+    /** Every next read answers this refusal, with status 200, as the mite does. */
+    public void refuseSecrets(String reason, String claim, String text, boolean retry) {
+        JSONObject body = new JSONObject();
+        body.put("reason", reason);
+        body.put("claim", claim);
+        body.put("text", text);
+        body.put("retry", retry);
+        secretsReply = new Reply(200, body.toString());
+    }
+
+    /** Every next read answers this reply. A null reply answers the values again. */
+    public void setSecretsReply(Reply reply) {
+        secretsReply = reply;
+    }
+
+    private void answerSecretsRead(HttpExchange exchange) throws IOException {
+        byte[] bytes = exchange.getRequestBody().readAllBytes();
+        requests.add(new Recorded(exchange, bytes));
+        Reply reply = secretsReply;
+        if (reply != null) {
+            send(exchange, reply);
+            return;
+        }
+        StringBuilder values = new StringBuilder();
+        for (Object item : JSONObject.fromObject(new String(bytes, StandardCharsets.UTF_8)).getJSONArray("refs")) {
+            JSONObject ref = (JSONObject) item;
+            String path = ref.getString("path");
+            for (Object field : ref.getJSONArray("fields")) {
+                String value = secrets.getOrDefault(path, Map.of()).get(String.valueOf(field));
+                if (value == null) {
+                    send(exchange, new Reply(200,
+                            "{\"reason\":\"NotFound\",\"text\":\"The stub has no such value.\",\"retry\":false}"));
+                    return;
+                }
+                values.append(values.length() == 0 ? "" : ",").append("{\"path\":").append(JSONUtils.quote(path))
+                        .append(",\"field\":").append(JSONUtils.quote(String.valueOf(field)))
+                        .append(",\"value\":\"")
+                        .append(Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8)))
+                        .append("\"}");
+            }
+        }
+        send(exchange, new Reply(200, "{\"values\":[" + values + "]}"));
+    }
+
+    /** Stores every event at once. */
+    private void answerEvents(HttpExchange exchange) throws IOException {
+        byte[] bytes = exchange.getRequestBody().readAllBytes();
+        requests.add(new Recorded(exchange, bytes));
+        JSONArray acks = new JSONArray();
+        for (Object item : JSONArray.fromObject(new String(bytes, StandardCharsets.UTF_8))) {
+            JSONObject ack = new JSONObject();
+            ack.put("run_id", ((JSONObject) item).getString("run_id"));
+            ack.put("event_seq", ((JSONObject) item).getLong("seq"));
+            ack.put("status", "STORED");
+            acks.add(ack);
+        }
+        send(exchange, new Reply(202, acks.toString()));
+    }
+
+    // ---- The hooks for the tests of the package secrets ----
+
+    /** Points the run-state push and the restart copy at this stub, on a controller that is a cell. */
+    public void takeRunState() {
+        RunStatePusher.setActivationUrlForTesting(baseUrl());
+        RestartSourcePusher.setCellOverrideForTesting(true);
+        VarroaRunRecorder.setGateOverrideForTesting("1");
+    }
+
+    /** Points the build events and the build logs at this stub also. */
+    public void takeEventsAndLogs(Path tokenFile) throws IOException {
+        VarroaLogStorageFactory.setActivationUrlForTesting(baseUrl() + LOG_PATH);
+        dispatcher = new BuildEventDispatcher(BuildEventSink.get(), new RunSpool(), client(tokenFile), millis -> {
+            try {
+                Thread.sleep(Math.min(millis, 50L));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        dispatcher.start();
+    }
+
+    /** Claims {@code item} as the plugin does. The grant names {@code runId}. */
+    public VarroaClaimQueue claim(Queue.Item item, Job<?, ?> job, String runId, Path tokenFile) throws IOException {
+        setClaimResponder(n -> new Reply(200,
+                "{\"decision\":\"granted\",\"run_id\":\"" + runId + "\",\"build_number\":1}"));
+        VarroaClaimQueue queue = new VarroaClaimQueue(client(tokenFile), System::currentTimeMillis, (task, d) -> task.run());
+        queue.offer(item, job);
+        return queue;
+    }
+
+    /** Ends each hook. */
+    public void release() {
+        if (dispatcher != null) {
+            dispatcher.stop();
+            dispatcher = null;
+        }
+        VarroaLogStorageFactory.setActivationUrlForTesting(null);
+        RunStatePusher.setActivationUrlForTesting(null);
+        RestartSourcePusher.resetForTesting();
+        VarroaRunRecorder.setGateOverrideForTesting(null);
+        forgetProcess();
+    }
+
+    /** Removes what the process holds of its runs, because a second session of a test is one process with the first. */
+    public static void forgetProcess() {
+        RunStatePusher.resetForTesting();
+        VarroaRunRecorder.resetStateForTesting();
+        BuildEventSink.get().resetForTesting();
+    }
+
+    /** The action that names the run of a build. */
+    public static Action runId(String runId) {
+        return new VarroaIntentAction(runId, "", null, System.currentTimeMillis());
+    }
+
+    public static void hostTenants(JenkinsRule j, String... tenants) throws Exception {
+        VarroaTenantResolverTest.hostTenants(j, tenants);
+        RoleBasedAuthorizationStrategy roles = (RoleBasedAuthorizationStrategy) j.jenkins.getAuthorizationStrategy();
+        RoleMap global = roles.getRoleMap(RoleType.Global);
+        Role mite = new Role("test-fixture-mite", Pattern.compile(".*"), Set.of(Jenkins.ADMINISTER), "fixture role");
+        global.addRole(mite);
+        global.assignRole(mite, "ROLE:varroa:system-mite");
+        // Only this realm answers the service identity of the tenant.
+        j.jenkins.setSecurityRealm(new VarroaSecurityRealm());
+        j.jenkins.save();
+    }
+
     /** Answers a claim from the claim responder, and grants a start mark. */
     private void answerClaim(HttpExchange exchange) throws IOException {
-        String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+        byte[] bytes = exchange.getRequestBody().readAllBytes();
+        String body = new String(bytes, StandardCharsets.UTF_8);
         Reply reply;
         if (body.contains("\"start_mark\":true")) {
             markCalls.incrementAndGet();
             reply = new Reply(200, "{\"decision\":\"granted\",\"run_id\":\"run-1\"}");
         } else {
-            requests.add(new Recorded(CLAIM_PATH, body));
+            requests.add(new Recorded(exchange, bytes));
             reply = claimResponder.apply(claimCalls.incrementAndGet());
         }
         send(exchange, reply);
@@ -136,8 +332,7 @@ final class StubLoopback {
 
     private void answer(HttpExchange exchange, Reply reply) throws IOException {
         byte[] requestBody = exchange.getRequestBody().readAllBytes();
-        requests.add(new Recorded(exchange.getHttpContext().getPath(),
-                new String(requestBody, StandardCharsets.UTF_8)));
+        requests.add(new Recorded(exchange, requestBody));
         send(exchange, reply);
     }
 

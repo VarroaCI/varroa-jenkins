@@ -207,6 +207,7 @@ type recordingHandler struct {
 	jenkinsActivityName   string
 	jenkinsActivityNS     string
 	jenkinsActivityEvt    *mitev1.JenkinsActivityEvent
+	secretEventCh         chan recordedSecretEvent
 
 	// logChunkCh and tailAckCh carry every OnLogChunk/OnTailAck call, so a
 	// test driving the real gRPC dispatch can wait on them instead of
@@ -280,6 +281,18 @@ func (r *recordingHandler) OnCrossTenantRequest(_, _ string, _ int64, _ *mitev1.
 }
 
 func (r *recordingHandler) OnIdentityRequest(_, _ string, _ int64, _ *mitev1.IdentityRequest, _ Sender) {
+}
+
+func (r *recordingHandler) OnSecretEvent(name, ns string, evt *mitev1.SecretEvent) {
+	if r.secretEventCh != nil {
+		r.secretEventCh <- recordedSecretEvent{name: name, ns: ns, evt: evt}
+	}
+}
+
+// recordedSecretEvent is one OnSecretEvent call.
+type recordedSecretEvent struct {
+	name, ns string
+	evt      *mitev1.SecretEvent
 }
 
 func (r *recordingHandler) OnRunStateChunk(_, _ string, _ *mitev1.RunStateChunk) {}

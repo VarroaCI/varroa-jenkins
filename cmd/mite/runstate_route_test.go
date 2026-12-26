@@ -1,12 +1,14 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -328,5 +330,94 @@ func TestRunStateAckStore_RestartRefusalDoesNotBlockMesh(t *testing.T) {
 	agent.handleRunState(rec, req)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("a restart refusal blocked a mesh chunk: got %d", rec.Code)
+	}
+}
+
+// newRunStateDrop builds a post that asks for a drop.
+func newRunStateDrop(runID, body string) *http.Request {
+	req := httptest.NewRequest(http.MethodPost, "/v1/run-state", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+runStateTestToken)
+	req.Header.Set(hdrStateRunID, runID)
+	req.Header.Set(hdrStateJobPath, url.QueryEscape(runStateTestJobPath))
+	req.Header.Set(hdrStateBuildNumber, "7")
+	req.Header.Set(hdrStatePusherEpoch, strconv.FormatInt(runStateTestEpoch, 10))
+	req.Header.Set(hdrStateDrop, "1")
+	return req
+}
+
+// TestDropPost proves that a post with the drop header and the four run headers
+// sends one drop with nothing else, and answers with the ack of that drop. An
+// earlier refusal of the run does not stop it.
+func TestDropPost(t *testing.T) {
+	agent := newRunStateTestAgent(t)
+	agent.runStateAcks.record(&mitev1.RunStateAck{RunId: "run-1", Status: ackStatusRejected, Reason: stateReasonStateCap})
+	var sent []*mitev1.RunStateChunk
+	answer := ackStatusStored
+	setTestStream(agent, &concurrentSendStream{sendFn: func(m *mitev1.MiteMessage) error {
+		c := m.GetRunStateChunk()
+		sent = append(sent, c)
+		agent.runStateAckWaiters.resolve(&mitev1.RunStateAck{RunId: c.RunId, Relpath: c.Relpath, Seq: c.Seq,
+			Status: answer, Reason: stateReasonBudgetFull, PauseMs: 1500})
+		return nil
+	}})
+
+	rec := httptest.NewRecorder()
+	agent.handleRunState(rec, newRunStateDrop("run-1", ""))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202: %s", rec.Code, rec.Body.String())
+	}
+	want := &mitev1.RunStateChunk{
+		RunId: "run-1", JobPath: runStateTestJobPath, BuildNumber: 7, PusherEpoch: runStateTestEpoch,
+		CellInstance: "pod-uid-7", Drop: true,
+	}
+	if len(sent) != 1 || !reflect.DeepEqual(sent[0], want) {
+		t.Fatalf("sent = %+v, want one drop %+v", sent, want)
+	}
+
+	answer = ackStatusBusy
+	rec = httptest.NewRecorder()
+	agent.handleRunState(rec, newRunStateDrop("run-1", ""))
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get(hdrPauseMs) != "1500" {
+		t.Fatalf("status = %d, pause = %q, want the busy answer of the gateway", rec.Code, rec.Header().Get(hdrPauseMs))
+	}
+}
+
+func TestDropPostOfAWrongFormIs400(t *testing.T) {
+	for name, change := range map[string]func(*http.Request){
+		"another flag":    func(r *http.Request) { r.Header.Set(hdrStateDrop, "yes") },
+		"no job path":     func(r *http.Request) { r.Header.Del(hdrStateJobPath) },
+		"no pusher epoch": func(r *http.Request) { r.Header.Del(hdrStatePusherEpoch) },
+		"a body":          func(r *http.Request) { r.Body = io.NopCloser(strings.NewReader("x")) },
+	} {
+		agent := newRunStateTestAgent(t)
+		setTestStream(agent, &concurrentSendStream{sendFn: func(*mitev1.MiteMessage) error {
+			t.Errorf("%s: the mite sent a message", name)
+			return nil
+		}})
+		req := newRunStateDrop("run-1", "")
+		change(req)
+		rec := httptest.NewRecorder()
+		agent.handleRunState(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status = %d, want 400", name, rec.Code)
+		}
+	}
+}
+
+// TestChunkWithNoDropHasTheEarlierBytes proves that the message of a chunk does not
+// change for a build that asks for no drop.
+func TestChunkWithNoDropHasTheEarlierBytes(t *testing.T) {
+	chunk, ok := parseRunStateHeaders(newRunStateRequest("run-1", "a", 1, 2, 0, 1, 5, 5, "").Header)
+	if !ok {
+		t.Fatal("the headers of a chunk are refused")
+	}
+	got, err := json.Marshal(&mitev1.MiteMessage{Message: &mitev1.MiteMessage_RunStateChunk{RunStateChunk: chunk}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"run_state_chunk":{"run_id":"run-1","job_path":"team/pipeline","build_number":1,"relpath":"a",` +
+		`"state_gen":2,"total":1,"raw_size":5,"object_size":5,"pusher_epoch":1700000000000}}`
+	if string(got) != want {
+		t.Errorf("message = %s, want %s", got, want)
 	}
 }

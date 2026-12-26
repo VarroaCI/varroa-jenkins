@@ -345,6 +345,30 @@ public class RestartSourcePusherTest {
     }
 
     @Test
+    public void aFileWithAValueEndsTheCopy() throws Exception {
+        write("build.xml", "abc");
+        write("workflow-completed/x.xml", "a stub value");
+        AtomicInteger hits = new AtomicInteger();
+        AtomicInteger tests = new AtomicInteger();
+        RestartSourcePusher.copy(root(), JOB, BUILD, "run-1", URL, content -> {
+            tests.incrementAndGet();
+            return new String(content, StandardCharsets.UTF_8).contains("stub");
+        }, hits::incrementAndGet);
+        assertEquals(1, hits.get());
+        assertEquals(2, tests.get());
+        assertEquals("no part of the copy leaves the cell", 0, sender.records.size());
+
+        tests.set(0);
+        RestartSourcePusher.copy(root(), JOB, BUILD, "run-1", URL, content -> {
+            tests.incrementAndGet();
+            return false;
+        }, hits::incrementAndGet);
+        assertEquals("each file has one test before the first post and one at its post", 4, tests.get());
+        assertEquals(1, hits.get());
+        assertEquals(2, sender.records.size());
+    }
+
+    @Test
     public void postRunStateAddsRestartHeaders() throws Exception {
         write("build.xml", "abc");
         write("workflow-completed/x.xml", "de");

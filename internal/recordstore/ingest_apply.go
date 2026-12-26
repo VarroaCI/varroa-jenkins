@@ -13,6 +13,7 @@ import (
 
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/bus"
+	"github.com/varroaci/varroa-jenkins/internal/recordstore/blob"
 )
 
 // ErrUnknownKind means an envelope's kind is outside the kinds
@@ -273,8 +274,8 @@ func (g *Ingester) SetSweepMetrics(metrics *InterruptedMetrics) {
 }
 
 // SetStateDeleter enables the run-state cleanup that follows a run's
-// real terminal write and the recorder's own cap refusal. An Ingester
-// built with no call to this method deletes nothing, which every
+// real terminal write, the recorder's own cap refusal, and a drop. An
+// Ingester built with no call to this method deletes nothing, which every
 // existing caller keeps getting.
 func (g *Ingester) SetStateDeleter(d ObjectDeleter) {
 	g.stateDeleter = d
@@ -325,6 +326,10 @@ func (g *Ingester) notify(env IngestEnvelope, res ApplyResult, err error) {
 			JobPath: env.JobPath, RunID: env.RunID, State: WaitStateCleared})
 	}
 }
+
+// errDropObjectsLeft reports a drop that committed while its objects are still
+// in the store. The consumer delivers the drop again.
+var errDropObjectsLeft = errors.New("the objects of a dropped run are still stored")
 
 // Apply writes env to the record tables. It returns ErrIntentMissing
 // when no run_intents row exists for env.RunID, ErrUnknownKind when
@@ -501,9 +506,22 @@ func (g *Ingester) ApplyDelivery(ctx context.Context, env IngestEnvelope, waitAn
 	// The run-state cleanup runs after the commit, never inside it: a
 	// lost object delete must never roll the record back. The hourly
 	// backstop repairs a recorder that stops between the two.
+	var stateErr error
 	if dispatched.stateCleanup != "" && g.stateDeleter != nil {
-		if delErr := deleteRunStateExceptScript(ctx, g.stateDeleter, dispatched.stateCleanup, dispatched.stateCleanupFiles); delErr != nil {
-			g.logger.Error("delete run state failed", "runID", dispatched.stateCleanup, "error", delErr)
+		stateErr = deleteRunStateExceptScript(ctx, g.stateDeleter, dispatched.stateCleanup, dispatched.stateCleanupFiles)
+		if stateErr != nil {
+			g.logger.Error("delete run state failed", "runID", dispatched.stateCleanup, "error", stateErr)
+		}
+	}
+
+	// A dropped run also loses its restart copy. The hourly backstop does
+	// not read a live run, so a failed delete of a drop is an error of the
+	// delivery. The repeated drop changes no record and deletes again.
+	var dropErr error
+	if dispatched.restartCopyCleanup != "" && g.stateDeleter != nil {
+		copyErr := g.stateDeleter.DeletePrefix(ctx, blob.RestartSourcePrefix(dispatched.restartCopyCleanup))
+		if err := errors.Join(stateErr, copyErr); err != nil {
+			dropErr = fmt.Errorf("%w: %w", errDropObjectsLeft, err)
 		}
 	}
 
@@ -522,7 +540,7 @@ func (g *Ingester) ApplyDelivery(ctx context.Context, env IngestEnvelope, waitAn
 	// record back.
 	g.notify(env, result, nil)
 
-	return result, nil
+	return result, dropErr
 }
 
 // dispatchResult is what dispatch reports for one write, beyond a plain
@@ -555,16 +573,16 @@ type dispatchResult struct {
 
 	// stateCleanup names the run whose run-state objects Apply deletes
 	// after the transaction commits. It is set on a run's real terminal
-	// write, the same owner test the fan-out uses, and on the recorder's
-	// own cap refusal.
+	// write, the same owner test the fan-out uses, on the recorder's own
+	// cap refusal, and on a drop.
 	stateCleanup string
 
 	// stateCleanupFiles is the run's mesh file list, read inside the same
 	// transaction that sets stateCleanup. The cleanup keeps the entry
 	// RunScriptObjectKey selects and deletes every other entry by key. A
 	// terminal write passes a non-nil list, empty for a NULL or
-	// undecodable column. The run-state cap leaves it nil, so the cleanup
-	// deletes the whole prefix.
+	// undecodable column. The run-state cap and a drop leave it nil, so the
+	// cleanup deletes the whole prefix.
 	stateCleanupFiles []runStateFile
 
 	// stateKeyCleanup names one exact run-state object key Apply deletes
@@ -572,6 +590,10 @@ type dispatchResult struct {
 	// another push sets it, and so does a refused push of an earlier owner, so the stored bytes of a run stay
 	// equal to the bytes its record counts.
 	stateKeyCleanup string
+
+	// restartCopyCleanup names the run whose restart copy Apply deletes after
+	// the transaction commits. Only a drop of the run state sets it.
+	restartCopyCleanup string
 
 	supersededStart    bool
 	supersededReported int64

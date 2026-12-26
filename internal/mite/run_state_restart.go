@@ -355,6 +355,16 @@ func (h *BusHandler) dropRestartBuffersLocked(e *restartSourceEntry) {
 	}
 }
 
+// dropRestartEntry removes the restart copy of one run and refunds its buffers.
+func (h *BusHandler) dropRestartEntry(runID string) {
+	h.stateMu.Lock()
+	defer h.stateMu.Unlock()
+	if e, ok := h.restartRuns[runID]; ok {
+		h.dropRestartBuffersLocked(e)
+		delete(h.restartRuns, runID)
+	}
+}
+
 // sweepRestartSourcesLocked drops every copy that has been idle past the
 // TTL and refunds its buffers. Caller must hold h.stateMu.
 func (h *BusHandler) sweepRestartSourcesLocked(now time.Time) {

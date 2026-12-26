@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -1212,5 +1213,141 @@ func TestUnresolvedTenantOutcome_ReasonIsTenantUnresolved(t *testing.T) {
 				t.Fatalf("outcome = %+v, want %+v", got, tc.want)
 			}
 		})
+	}
+}
+
+// dropRequest is the drop of the stored state of one run.
+func dropRequest(runID string) *mitev1.RunStateChunk {
+	return &mitev1.RunStateChunk{
+		RunId: runID, JobPath: "team/pipeline", BuildNumber: 1, PusherEpoch: oneChunkEpoch, Drop: true,
+	}
+}
+
+// publishedRunStates decodes the payload of each run.state envelope of pub.
+func publishedRunStates(t *testing.T, pub *fakePublisher) []map[string]any {
+	t.Helper()
+	pub.mu.Lock()
+	defer pub.mu.Unlock()
+	out := make([]map[string]any, 0, len(pub.published))
+	for _, m := range pub.published {
+		var env struct {
+			Kind         string         `json:"kind"`
+			CellInstance string         `json:"cell_instance"`
+			Payload      map[string]any `json:"payload"`
+		}
+		if err := json.Unmarshal(m.data, &env); err != nil {
+			t.Fatalf("decode an envelope: %v", err)
+		}
+		if env.Kind != kindRunState || env.CellInstance != "inst1" {
+			t.Fatalf("envelope = %+v, want run.state of inst1", env)
+		}
+		out = append(out, env.Payload)
+	}
+	return out
+}
+
+// TestDropIsPublishedAfterEachChunk proves that the gateway reports a drop with no
+// path, after the file that came before it, and that it frees the partial file of
+// the run. A file that comes after the drop is reported after it, and the recorder
+// then deletes that file.
+func TestDropIsPublishedAfterEachChunk(t *testing.T) {
+	sender := &recordingSender{}
+	owner := newFakeOwnerRequester()
+	runID := newTestRunID()
+	owner.setAnswer(runID, ownerLookupResponse{Found: true, Cluster: "core", Namespace: "ns1", Cell: "cell1", Instance: "inst1"})
+	h := newRunStateTestHandler(t, owner, sender)
+	pub := &fakePublisher{}
+	h.publisher = pub
+	const relpath = "jobs/team/builds/1/program.dat"
+
+	h.OnRunStateChunk("cell1", "ns1", oneChunk(runID, relpath, 1, []byte("before")))
+	partial := oneChunk(runID, relpath, 2, []byte("partial"))
+	partial.Total = 2
+	h.OnRunStateChunk("cell1", "ns1", partial)
+	h.stateMu.Lock()
+	pending := h.stateTotalPendingBytes
+	h.stateMu.Unlock()
+	if pending == 0 {
+		t.Fatal("the partial file has no pending bytes, so the test proves nothing")
+	}
+
+	// A failed publish answers BUSY, and the plugin repeats the drop.
+	pub.mu.Lock()
+	pub.syncFailLeft, pub.syncErr = 1, errors.New("nats unavailable")
+	pub.mu.Unlock()
+	h.OnRunStateChunk("cell1", "ns1", dropRequest(runID))
+	if ack := lastRunStateAck(t, sender); ack.Status != stateAckStatusBusy || ack.PauseMs <= 0 {
+		t.Fatalf("ack = %+v, want BUSY for a failed publish", ack)
+	}
+
+	h.OnRunStateChunk("cell1", "ns1", dropRequest(runID))
+	if ack := lastRunStateAck(t, sender); ack.Status != stateAckStatusStored || ack.Relpath != "" {
+		t.Fatalf("ack = %+v, want STORED with no path", ack)
+	}
+	h.stateMu.Lock()
+	pending = h.stateTotalPendingBytes
+	held := h.stateRuns[runID] != nil
+	h.stateMu.Unlock()
+	if pending != 0 || held {
+		t.Fatalf("pending = %d, entry = %t after the drop, want none", pending, held)
+	}
+
+	h.OnRunStateChunk("cell1", "ns1", oneChunk(runID, relpath, 3, []byte("after")))
+	got := publishedRunStates(t, pub)
+	if len(got) != 3 || got[0]["relpath"] != relpath || got[2]["relpath"] != relpath {
+		t.Fatalf("envelopes = %v, want a file, the drop, and a file", got)
+	}
+	if len(got[1]) != 2 || got[1]["drop"] != true || got[1]["pusher_epoch"] != float64(oneChunkEpoch) {
+		t.Fatalf("drop = %v, want only the flag and the pusher epoch", got[1])
+	}
+}
+
+// TestDropOfATerminalRunIsPublished proves that the end of a run does not hide its
+// drop: the recorder keeps the build record of a run that ended.
+func TestDropOfATerminalRunIsPublished(t *testing.T) {
+	sender := &recordingSender{}
+	owner := newFakeOwnerRequester()
+	runID := newTestRunID()
+	owner.setAnswer(runID, ownerLookupResponse{Found: true, Cluster: "core", Namespace: "ns1", Cell: "cell1", Instance: "inst1", Status: "COMPLETED"})
+	h := newRunStateTestHandler(t, owner, sender)
+	pub := &fakePublisher{}
+	h.publisher = pub
+
+	h.OnRunStateChunk("cell1", "ns1", dropRequest(runID))
+	if got := publishedRunStates(t, pub); len(got) != 1 || got[0]["drop"] != true {
+		t.Fatalf("envelopes = %v, want the drop", got)
+	}
+}
+
+// TestDropOfAForeignCellIsRefused proves that a drop takes the owner test of a
+// chunk: a cell that does not own the run publishes nothing, and the entry of the
+// present owner stays. A drop with no run or no epoch is malformed.
+func TestDropOfAForeignCellIsRefused(t *testing.T) {
+	sender := &recordingSender{}
+	owner := newFakeOwnerRequester()
+	runID := newTestRunID()
+	owner.setAnswer(runID, ownerLookupResponse{Found: true, Cluster: "core", Namespace: "ns1", Cell: "other-cell", Instance: "inst-other"})
+	h := newRunStateTestHandler(t, owner, sender)
+	pub := &fakePublisher{}
+	h.publisher = pub
+	present := &runStateEntry{ns: "ns1", name: "other-cell"}
+	h.stateRuns[runID] = present
+
+	h.OnRunStateChunk("cell1", "ns1", dropRequest(runID))
+	if ack := lastRunStateAck(t, sender); ack.Status != stateAckStatusRejected || ack.Reason != stateReasonForeignRun {
+		t.Fatalf("ack = %+v, want REJECTED foreign-run", ack)
+	}
+	if h.stateRuns[runID] != present {
+		t.Fatal("a refused drop removed the entry of the present owner")
+	}
+
+	noEpoch := dropRequest(runID)
+	noEpoch.PusherEpoch = 0
+	h.OnRunStateChunk("cell1", "ns1", noEpoch)
+	if ack := lastRunStateAck(t, sender); ack.Status != stateAckStatusRejected || ack.Reason != stateReasonMalformed {
+		t.Fatalf("ack = %+v, want REJECTED malformed", ack)
+	}
+	if got := pub.publishedCount(); got != 0 {
+		t.Fatalf("published %d envelopes, want none", got)
 	}
 }

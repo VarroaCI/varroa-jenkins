@@ -250,17 +250,16 @@
             <artifactId>cloudbees-folder</artifactId>
         </dependency>
 
-        <!-- The log-storage masking test (D1, task 6.8) proves credentials-binding's
-             own masking runs before a byte reaches the log buffer. -->
+        <!-- varroa.withSecrets masks its values with SecretPatterns of
+             credentials-binding. Jenkins needs both plugins to load this one.
+             Each seeded profile pins both, at the version of the BOM or later. -->
         <dependency>
             <groupId>org.jenkins-ci.plugins</groupId>
             <artifactId>credentials-binding</artifactId>
-            <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>org.jenkins-ci.plugins</groupId>
             <artifactId>plain-credentials</artifactId>
-            <scope>test</scope>
         </dependency>
 
         <!-- JCasC: required at runtime to configure the realm via a bundle;

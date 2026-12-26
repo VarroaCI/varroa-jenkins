@@ -18,12 +18,15 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.stream.Stream;
 
 import net.sf.json.JSONObject;
 
+import org.jenkinsci.plugins.varroamiteauth.secrets.RunStateSearch;
+import org.jenkinsci.plugins.varroamiteauth.secrets.VarroaSecretsMark;
 import org.jenkinsci.plugins.workflow.job.WorkflowRun;
 
 /**
@@ -71,6 +74,8 @@ final class RestartSourcePusher {
     private static final String REASON_MALFORMED = "malformed";
     private static final String REASON_INCOMPLETE = "incomplete";
 
+    private static final String HOLDS_VALUE = "a file of the build holds a value of the secrets engine";
+
     private static volatile Executor executor = newExecutor();
     private static volatile RunStatePusher.RunStateSender sender = new RunStatePusher.HttpRunStateSender();
     private static volatile Boolean cellOverride;
@@ -94,7 +99,9 @@ final class RestartSourcePusher {
      *
      * <p>A run qualifies when the gate names a loopback URL, the controller
      * is a cell, the run is a {@link WorkflowRun} that is not
-     * template-defined, and the run has restartable stages.
+     * template-defined, and the run has restartable stages. A run whose
+     * state Varroa does not store has no copy, and neither has a run with
+     * an engine value in one of the files.
      */
     public static void scheduleFor(Run<?, ?> run, String runId) {
         try {
@@ -103,6 +110,9 @@ final class RestartSourcePusher {
             }
             String url = RunStatePusher.activationUrl();
             if (url == null || !onCell()) {
+                return;
+            }
+            if (VarroaSecretsMark.isStopped(run)) {
                 return;
             }
             if (!(run instanceof WorkflowRun)) {
@@ -117,8 +127,15 @@ final class RestartSourcePusher {
             String jobPath = run.getParent().getFullName();
             long number = run.getNumber();
             Path rootDir = run.getRootDir().toPath();
+            // The values leave the memory with the end of the run, and the
+            // copy runs later, so it takes the search with it.
+            Predicate<byte[]> holdsValue = RunStateSearch.snapshot(run);
+            Runnable onValue = () -> {
+                VarroaSecretsMark.stop(run);
+                RunStatePusher.drop(run, runId);
+            };
             try {
-                executor.execute(() -> copy(rootDir, jobPath, number, runId, url));
+                executor.execute(() -> copy(rootDir, jobPath, number, runId, url, holdsValue, onValue));
             } catch (RejectedExecutionException e) {
                 PluginCounters.increment(PluginCounters.RESTART_SOURCE_DROPPED);
                 if (!loggedQueueFull) {
@@ -181,6 +198,18 @@ final class RestartSourcePusher {
      * gateway answered STORED for every chunk of every file.
      */
     static void copy(Path rootDir, String jobPath, long number, String runId, String url) {
+        copy(rootDir, jobPath, number, runId, url, null, () -> { });
+    }
+
+    /**
+     * The same copy, with the test for an engine value. The test runs over
+     * every file before the first post, so no part of a refused copy leaves
+     * the cell. It runs again on the bytes of each post, because a file can
+     * change between the two. A file with a value ends the copy and runs
+     * {@code onValue}. A null {@code holdsValue} reads no file for the test.
+     */
+    static void copy(Path rootDir, String jobPath, long number, String runId, String url,
+            Predicate<byte[]> holdsValue, Runnable onValue) {
         try {
             long deadline = clock.getAsLong() + COPY_DEADLINE_MILLIS;
             List<String> rels = fileSet(rootDir);
@@ -209,6 +238,15 @@ final class RestartSourcePusher {
                 dropped(runId, "the copy is over the cap: " + rels.size() + " files, " + bytes + " bytes");
                 return;
             }
+            if (holdsValue != null) {
+                for (String rel : rels) {
+                    if (holdsValue.test(Files.readAllBytes(rootDir.resolve(rel)))) {
+                        dropped(runId, HOLDS_VALUE);
+                        onValue.run();
+                        return;
+                    }
+                }
+            }
             String prefix = RunStatePusher.buildRelPathPrefix(jobPath, number);
             // Each post's answer is the gateway's own answer for that chunk,
             // including the last chunk of the last file. An incomplete answer
@@ -220,6 +258,11 @@ final class RestartSourcePusher {
                 again = false;
                 for (String rel : rels) {
                     byte[] content = Files.readAllBytes(rootDir.resolve(rel));
+                    if (holdsValue != null && holdsValue.test(content)) {
+                        dropped(runId, HOLDS_VALUE);
+                        onValue.run();
+                        return;
+                    }
                     Push result = pushFile(url, runId, jobPath, number, prefix + rel, content,
                             rels.size(), bytes, deadline);
                     if (result == Push.STOP) {

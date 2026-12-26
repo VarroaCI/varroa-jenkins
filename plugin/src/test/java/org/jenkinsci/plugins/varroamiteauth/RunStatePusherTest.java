@@ -1085,4 +1085,72 @@ public class RunStatePusherTest {
             return defaultAnswer;
         }
     }
+
+    // ---- The drop of the stored state ----
+
+    @Test
+    public void aDropWaitsForTheWindowAndIsRepeatedUntilItIsStored() throws Exception {
+        Path rootDir = tmp.newFolder("run-drop").toPath();
+        Files.writeString(rootDir.resolve(RunStatePusher.BUILD_XML), "<build/>");
+        CountDownLatch posting = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        List<JSONObject> records = new CopyOnWriteArrayList<>();
+        RunStatePusher.RunStateSender sender = (url, record) -> {
+            records.add(record);
+            if (!record.optBoolean("drop")) {
+                posting.countDown();
+                await(release);
+                return RunStatePusher.RunStateSender.Answer.refused(503, null, 0);
+            }
+            return records.size() < 3 ? RunStatePusher.RunStateSender.Answer.refused(503, "BUSY", 10L)
+                    : RunStatePusher.RunStateSender.Answer.accepted();
+        };
+        RunSpool spool = newSpool("spool-drop");
+        RunStatePusher pusher = newPusher(rootDir, sender, spool);
+        Thread window = new Thread(pusher::runWindow, "window-drop");
+        window.start();
+        assertTrue(posting.await(10, TimeUnit.SECONDS));
+
+        pusher.startDrop();
+        pusher.startDrop();
+        Thread.sleep(3 * RunStatePusher.DROP_WINDOW_WAIT_MILLIS);
+        assertEquals("the drop is the last post of the run", 1, records.size());
+        release.countDown();
+
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+        while (records.size() < 3 && System.nanoTime() - end < 0) {
+            Thread.sleep(20L);
+        }
+        Thread.sleep(3 * RunStatePusher.DROP_WINDOW_WAIT_MILLIS);
+        assertEquals("one refused drop, and one that is stored", 3, records.size());
+        JSONObject drop = records.get(2);
+        assertTrue(drop.getBoolean("drop"));
+        assertEquals(RUN_ID, drop.getString("run_id"));
+        assertEquals(JOB_PATH, drop.getString("job_path"));
+        assertEquals(BUILD_NUMBER, drop.getLong("build_number"));
+        assertFalse("a drop names no file", drop.has("relpath"));
+        assertTrue("no record waits on the cell", spool.readOrdered(RUN_ID).isEmpty());
+        assertTrue(pusher.stoppedForTesting());
+    }
+
+    @Test
+    public void aDropThatAnotherCellOwnsEnds() throws Exception {
+        Path rootDir = tmp.newFolder("run-foreign").toPath();
+        List<JSONObject> records = new CopyOnWriteArrayList<>();
+        RunStatePusher pusher = newPusher(rootDir, (url, record) -> {
+            records.add(record);
+            return RunStatePusher.RunStateSender.Answer.refused(503, RunStatePusher.REASON_FOREIGN_RUN, 0);
+        }, newSpool("spool-foreign"));
+        pusher.startDrop();
+        Thread.sleep(RunStatePusher.WINDOW_MILLIS + 1_000L);
+        assertEquals(1, records.size());
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            latch.await(30, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
 }

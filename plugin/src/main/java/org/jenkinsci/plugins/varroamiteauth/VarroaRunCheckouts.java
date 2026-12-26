@@ -41,8 +41,12 @@ final class VarroaRunCheckouts {
      * the definition declares one. Answers null when neither exists.
      */
     static Object jobScm(Run<?, ?> run) {
+        return jobScm(run.getParent());
+    }
+
+    /** Answers the SCM of a job, by the rules of {@link #jobScm(Run)}. */
+    static Object jobScm(Job<?, ?> parent) {
         try {
-            Job<?, ?> parent = run.getParent();
             BranchJobProperty property = parent.getProperty(BranchJobProperty.class);
             if (property != null) {
                 Branch branch = property.getBranch();

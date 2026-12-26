@@ -748,6 +748,12 @@ type MiteMessage_IdentityRequest struct {
 
 func (*MiteMessage_IdentityRequest) isMiteMessage_message() {}
 
+type MiteMessage_SecretEvent struct {
+	SecretEvent *SecretEvent `json:"secret_event,omitempty"`
+}
+
+func (*MiteMessage_SecretEvent) isMiteMessage_message() {}
+
 func (m *MiteMessage) MarshalJSON() ([]byte, error) {
 	type alias struct {
 		Hello               *Hello                `json:"hello,omitempty"`
@@ -767,6 +773,7 @@ func (m *MiteMessage) MarshalJSON() ([]byte, error) {
 		RunStateChunk       *RunStateChunk        `json:"run_state_chunk,omitempty"`
 		RunStateRequest     *RunStateRequest      `json:"run_state_request,omitempty"`
 		IdentityRequest     *IdentityRequest      `json:"identity_request,omitempty"`
+		SecretEvent         *SecretEvent          `json:"secret_event,omitempty"`
 	}
 	var a alias
 	switch v := m.Message.(type) {
@@ -804,6 +811,8 @@ func (m *MiteMessage) MarshalJSON() ([]byte, error) {
 		a.RunStateRequest = v.RunStateRequest
 	case *MiteMessage_IdentityRequest:
 		a.IdentityRequest = v.IdentityRequest
+	case *MiteMessage_SecretEvent:
+		a.SecretEvent = v.SecretEvent
 	}
 	return json.Marshal(a)
 }
@@ -827,6 +836,7 @@ func (m *MiteMessage) UnmarshalJSON(data []byte) error {
 		RunStateChunk       *RunStateChunk        `json:"run_state_chunk,omitempty"`
 		RunStateRequest     *RunStateRequest      `json:"run_state_request,omitempty"`
 		IdentityRequest     *IdentityRequest      `json:"identity_request,omitempty"`
+		SecretEvent         *SecretEvent          `json:"secret_event,omitempty"`
 	}
 	if err := json.Unmarshal(data, &a); err != nil {
 		return err
@@ -866,6 +876,8 @@ func (m *MiteMessage) UnmarshalJSON(data []byte) error {
 		m.Message = &MiteMessage_RunStateRequest{RunStateRequest: a.RunStateRequest}
 	case a.IdentityRequest != nil:
 		m.Message = &MiteMessage_IdentityRequest{IdentityRequest: a.IdentityRequest}
+	case a.SecretEvent != nil:
+		m.Message = &MiteMessage_SecretEvent{SecretEvent: a.SecretEvent}
 	}
 	return nil
 }
@@ -985,6 +997,13 @@ func (m *MiteMessage) GetRunStateRequest() *RunStateRequest {
 func (m *MiteMessage) GetIdentityRequest() *IdentityRequest {
 	if x, ok := m.Message.(*MiteMessage_IdentityRequest); ok {
 		return x.IdentityRequest
+	}
+	return nil
+}
+
+func (m *MiteMessage) GetSecretEvent() *SecretEvent {
+	if x, ok := m.Message.(*MiteMessage_SecretEvent); ok {
+		return x.SecretEvent
 	}
 	return nil
 }
@@ -1490,6 +1509,7 @@ type RunStateChunk struct {
 	RestartSource bool   `json:"restart_source,omitempty"`
 	CopyFiles     int64  `json:"copy_files,omitempty"`
 	CopyBytes     int64  `json:"copy_bytes,omitempty"`
+	Drop          bool   `json:"drop,omitempty"`
 }
 
 type RunStateRequest struct {
@@ -1515,6 +1535,17 @@ type ScanMultibranchPayload struct {
 	ScanId     string      `json:"scan_id"`
 	JobPath    string      `json:"job_path"`
 	ActingUser *ActingUser `json:"acting_user,omitempty"`
+}
+
+// SecretEvent reports one read of the secrets engine, or its refusal. It must
+type SecretEvent struct {
+	Type        string `json:"type,omitempty"`
+	ItemPath    string `json:"item_path"`
+	RunId       string `json:"run_id,omitempty"`
+	BuildNumber int64  `json:"build_number,omitempty"`
+	SecretName  string `json:"secret_name,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+	Claim       string `json:"claim,omitempty"`
 }
 
 // SecretsState gives a cell its secrets engine and the declarations of its

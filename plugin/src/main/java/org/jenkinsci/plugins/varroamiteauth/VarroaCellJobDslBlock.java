@@ -33,7 +33,7 @@ public class VarroaCellJobDslBlock implements StepListener {
 
     private static final Logger LOGGER = Logger.getLogger(VarroaCellJobDslBlock.class.getName());
 
-    static final String CELL_ENV = "VARROA_CELL";
+    public static final String CELL_ENV = "VARROA_CELL";
     static final String CORE_STEP = "org.jenkinsci.plugins.workflow.steps.CoreStep";
     static final String JOB_DSL_BUILDER = "javaposse.jobdsl.plugin.ExecuteDslScripts";
     static final String MESSAGE = "The jobDsl step is not allowed on a cell. Declare each job in items.yaml.";

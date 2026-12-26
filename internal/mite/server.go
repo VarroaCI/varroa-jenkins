@@ -476,6 +476,11 @@ func (s *Server) CommandStream(stream mitev1.Mite_CommandStreamServer) error {
 				}
 			}
 
+		case *mitev1.MiteMessage_SecretEvent:
+			if se := m.SecretEvent; se != nil {
+				handler.OnSecretEvent(controllerName, namespace, se)
+			}
+
 		case *mitev1.MiteMessage_RunStateChunk:
 			if rsc := m.RunStateChunk; rsc != nil {
 				if streamInstance != nil {
@@ -586,6 +591,8 @@ func miteMessageKind(msg *mitev1.MiteMessage) string {
 		return "run_state_request"
 	case *mitev1.MiteMessage_IdentityRequest:
 		return "identity_request"
+	case *mitev1.MiteMessage_SecretEvent:
+		return "secret_event"
 	case nil:
 		return "empty"
 	default:

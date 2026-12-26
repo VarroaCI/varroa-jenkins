@@ -63,6 +63,10 @@ deadline passes.
 **A run's state is deleted when the run ends.** An hourly round removes the state of any run
 terminal for more than an hour, so a stopped recorder leaves nothing.
 
+## A build that read a secret
+
+Varroa stores no value of the [secrets engine](secrets-engine.md). When a script copies a value into the state of its build, Varroa deletes the stored state and stores nothing more. It does the same when Jenkins loads a running build that read a secret, after a restart or a move. The build continues, and it ends when its cell stops. Thus such a build moves at most one time. See [Secrets in a pipeline](../config/pipeline-secrets.md#a-copy-that-stops-the-stored-state).
+
 ## The stored copy
 
 Varroa stores each state file under its own push: the Jenkins process and its push count. A resume

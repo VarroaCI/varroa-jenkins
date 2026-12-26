@@ -54,7 +54,12 @@ public class MiteLoopbackClient {
      */
     private static final long CROSSTENANT_MITE_HOP_DEFAULT_MILLIS = 9000L;
 
+    /** Read budget of the secrets routes. The mite answers a read in 15 s at most. */
+    private static final Duration SECRETS_READ_TIMEOUT = Duration.ofSeconds(16);
+
     static final String HOMES_PATH = "/v1/homes";
+    static final String SECRETS_READ_PATH = "/v1/secrets/read";
+    static final String SECRETS_DECLARATIONS_PATH = "/v1/secrets/declarations";
 
     private static final String CROSSTENANT_BUILD_PATH = "/v1/cross-tenant/build";
     private static final String CROSSTENANT_STATUS_PATH = "/v1/cross-tenant/status";
@@ -97,6 +102,11 @@ public class MiteLoopbackClient {
                         System.getenv("VARROA_CROSSTENANT_CONNECT_TIMEOUT_MS"))),
                 Duration.ofMillis(crossTenantReadTimeoutMillis(
                         System.getenv("VARROA_CROSSTENANT_READ_TIMEOUT_MS"))));
+    }
+
+    /** Builds a client for the two secrets routes: 1 s to connect, and 16 s for the answer. */
+    public static MiteLoopbackClient forSecrets() {
+        return new MiteLoopbackClient(DEFAULT_BASE_URL, new LoopbackTokenFile(), CONNECT_TIMEOUT, SECRETS_READ_TIMEOUT);
     }
 
     private HttpClient client() {
@@ -147,6 +157,19 @@ public class MiteLoopbackClient {
      */
     public Response homes() {
         return get(HOMES_PATH);
+    }
+
+    /**
+     * Route {@code POST /v1/secrets/read}. The answer can hold secret
+     * values, so no caller logs the body of the request or of the answer.
+     */
+    public Response secretsRead(String jsonBody) {
+        return post(SECRETS_READ_PATH, jsonBody);
+    }
+
+    /** Route {@code GET /v1/secrets/declarations}: the declarations of the cell. */
+    public Response secretsDeclarations() {
+        return get(SECRETS_DECLARATIONS_PATH);
     }
 
     private Response attemptGet(String path, String token) {
@@ -207,6 +230,9 @@ public class MiteLoopbackClient {
      * <p>A {@code 503} the mite raises from a gateway refusal carries
      * {@code X-Varroa-State-Reason}, and a busy answer also carries
      * {@code X-Varroa-Pause-Ms}.
+     *
+     * <p>A record with {@code drop} asks Varroa to delete the stored state
+     * of the run. It carries the four run headers and no body.
      */
     public RunStateAnswer postRunState(String url, JSONObject record, byte[] gzipBody) {
         RunStateAnswer first = attemptRunState(url, record, gzipBody, tokenFile.token());
@@ -226,15 +252,18 @@ public class MiteLoopbackClient {
                     .header("X-Varroa-Job-Path",
                             URLEncoder.encode(record.getString("job_path"), StandardCharsets.UTF_8))
                     .header("X-Varroa-Build-Number", Long.toString(record.getLong("build_number")))
-                    .header("X-Varroa-Relpath",
-                            URLEncoder.encode(record.getString("relpath"), StandardCharsets.UTF_8))
-                    .header("X-Varroa-State-Gen", Long.toString(record.getLong("state_gen")))
-                    .header("X-Varroa-Seq", Long.toString(record.getLong("seq")))
-                    .header("X-Varroa-Total", Long.toString(record.getLong("total")))
-                    .header("X-Varroa-Raw-Size", Long.toString(record.getLong("raw_size")))
-                    .header("X-Varroa-Object-Size", Long.toString(record.getLong("object_size")))
-                    .header("X-Varroa-Pusher-Epoch", Long.toString(record.getLong("pusher_epoch")))
-                    .POST(HttpRequest.BodyPublishers.ofByteArray(gzipBody));
+                    .header("X-Varroa-Pusher-Epoch", Long.toString(record.getLong("pusher_epoch")));
+            if (record.optBoolean("drop", false)) {
+                b.header("X-Varroa-Drop", "1").POST(HttpRequest.BodyPublishers.noBody());
+            } else {
+                b.header("X-Varroa-Relpath", URLEncoder.encode(record.getString("relpath"), StandardCharsets.UTF_8))
+                        .header("X-Varroa-State-Gen", Long.toString(record.getLong("state_gen")))
+                        .header("X-Varroa-Seq", Long.toString(record.getLong("seq")))
+                        .header("X-Varroa-Total", Long.toString(record.getLong("total")))
+                        .header("X-Varroa-Raw-Size", Long.toString(record.getLong("raw_size")))
+                        .header("X-Varroa-Object-Size", Long.toString(record.getLong("object_size")))
+                        .POST(HttpRequest.BodyPublishers.ofByteArray(gzipBody));
+            }
             // A restart copy names itself and its copy counts. A mesh chunk
             // carries none of the three headers.
             if (record.optBoolean("restart_source", false)) {

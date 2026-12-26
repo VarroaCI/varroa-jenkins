@@ -156,6 +156,20 @@ public class VarroaGlobalVariableTest {
         j.assertLogContains("lastSuccessful=null", run);
     }
 
+    /** {@code VarroaWithSecretsStepTest} covers the step itself. */
+    @Test
+    public void globalVariableCallsTheStep() throws Exception {
+        WorkflowJob p = j.jenkins.createProject(WorkflowJob.class, "p-" + System.nanoTime());
+        p.setDefinition(new CpsFlowDefinition(
+                "varroa.withSecrets(role: 'reader', secrets: [[path: 'a', field: 'b', env: 'C-D']]) { echo 'in-body' }", true));
+
+        WorkflowRun run = j.buildAndAssertStatus(Result.FAILURE, p);
+
+        j.assertLogContains("[Pipeline] varroaWithSecrets", run);
+        j.assertLogContains("The env C-D is not a name of an environment variable.", run);
+        j.assertLogNotContains("in-body", run);
+    }
+
     @Test
     public void aSandboxedScriptCannotCallTheBridgeDirectly() throws Exception {
         WorkflowJob p = j.jenkins.createProject(WorkflowJob.class, "p-" + System.nanoTime());
