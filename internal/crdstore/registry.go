@@ -19,9 +19,9 @@ type kindInfo struct {
 	statusSubresource bool
 }
 
-// registry maps Go CRD types to their GVR, kind, and scope. It is the only
-// place a new kind registers. A kind that also needs a deep Kubernetes
-// operation carries a second GVR variable in
+// registry maps Go CRD types to their GVR, kind, and scope. A new kind
+// registers here and in addKnownTypes of api/v1alpha1. A kind that
+// also needs a deep Kubernetes operation carries a second GVR variable in
 // internal/controller/clientset_client.go; a kind this store alone serves
 // does not.
 var registry = map[reflect.Type]kindInfo{

@@ -23,6 +23,9 @@ var (
 	AddToScheme = SchemeBuilder.AddToScheme
 )
 
+// addKnownTypes registers each kind of the group. If a For kind is not here, the
+// operator exits at setup. If a Watches or Owns kind is not here, the operator
+// exits after the cache wait of two minutes, and its pod can read ready before.
 func addKnownTypes(scheme *runtime.Scheme) error {
 	scheme.AddKnownTypes(SchemeGroupVersion,
 		&Controller{}, &ControllerList{},
@@ -38,6 +41,7 @@ func addKnownTypes(scheme *runtime.Scheme) error {
 		&ComposedBundle{}, &ComposedBundleList{},
 		&ProvisioningDefaults{}, &ProvisioningDefaultsList{},
 		&JenkinsVersionProfile{}, &JenkinsVersionProfileList{},
+		&ProfileCandidate{}, &ProfileCandidateList{},
 		&UpdateCenter{}, &UpdateCenterList{},
 		&ControllerClass{}, &ControllerClassList{},
 		&Tenant{}, &TenantList{},
@@ -46,6 +50,7 @@ func addKnownTypes(scheme *runtime.Scheme) error {
 		&AgentTask{}, &AgentTaskList{},
 		&CellPool{}, &CellPoolList{},
 		&AssistantConfig{}, &AssistantConfigList{},
+		&SecretsEngine{}, &SecretsEngineList{},
 		&BroodOperation{}, &BroodOperationList{},
 		&BroodSchedule{}, &BroodScheduleList{},
 	)
