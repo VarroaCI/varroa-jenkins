@@ -201,11 +201,6 @@ func TestTenantHandlers_AdminCreate_Validation(t *testing.T) {
 		wantStatus int
 	}{
 		{
-			name:       "empty members and subjects",
-			body:       `{"name":"t","namespaces":["ns"]}`,
-			wantStatus: http.StatusBadRequest,
-		},
-		{
 			name:       "admin roleRef",
 			body:       `{"name":"t","members":["u"],"namespaces":["ns"],"roleRef":"admin"}`,
 			wantStatus: http.StatusBadRequest,

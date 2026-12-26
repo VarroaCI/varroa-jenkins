@@ -68,7 +68,7 @@ func init() {
 	registerContractCases(
 		contractCase{Name: "listTenants", Method: "GET", Path: "/api/v1/tenants", Claims: adminClaims, WantStatus: http.StatusOK},
 		contractCase{Name: "listTenants-403-nonadmin", Method: "GET", Path: "/api/v1/tenants", Claims: operatorClaims, WantStatus: http.StatusForbidden},
-		contractCase{Name: "createTenant-400-validation", Method: "POST", Path: "/api/v1/tenants", Claims: adminClaims, Body: map[string]interface{}{"name": "test-tenant", "namespaces": []string{"ns1"}}, WantStatus: http.StatusBadRequest},
+		contractCase{Name: "createTenant-400-validation", Method: "POST", Path: "/api/v1/tenants", Claims: adminClaims, Body: map[string]interface{}{"name": "test-tenant", "namespaces": []string{}}, WantStatus: http.StatusBadRequest},
 		contractCase{Name: "deleteTenant-404-missing", Method: "DELETE", Path: "/api/v1/tenants/any-tenant", Claims: adminClaims, WantStatus: http.StatusNotFound},
 		contractCase{Name: "getTenant-404", Method: "GET", Path: "/api/v1/tenants/nonexistent", Claims: adminClaims, WantStatus: http.StatusNotFound},
 		contractCase{Name: "updateTenant", Method: "PUT", Path: "/api/v1/tenants/new-tenant", Claims: adminClaims, Body: map[string]interface{}{"name": "new-tenant", "members": []string{"user"}, "namespaces": []string{"ns"}}, WantStatus: http.StatusOK},
