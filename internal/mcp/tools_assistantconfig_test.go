@@ -163,6 +163,30 @@ func TestUpdateAssistantConfigToolAnswersTheObject(t *testing.T) {
 	}))
 }
 
+// TestAssistantConfigToolsWithEngineReference pins that the tools show and keep a
+// reference, and that the write tool adds none while the secrets engine is off.
+func TestAssistantConfigToolsWithEngineReference(t *testing.T) {
+	const add = `{"spec":{"providers":[{"name":"lab","kind":"anthropic","trust":"external","models":["model-a"],` +
+		`"engineRef":{"role":"models","path":"secret/models/lab","field":"key"}}]}}`
+	op := &fakeMCPAssistantOperator{stored: storedAssistantObject("1"), rv: 1}
+	deps := assistantConfigDeps(op)
+	update := func(patch string) toolResult {
+		t.Helper()
+		return callToolAs(t, deps, mcpAdminClaims, "update_assistant_config", map[string]interface{}{"object": patch})
+	}
+	if tr := update(add); !tr.IsError || !strings.Contains(toolText(tr), "secretsEngine.enabled") || len(op.puts) != 0 {
+		t.Fatalf("a new reference with the engine off: isError=%v text=%q", tr.IsError, toolText(tr))
+	}
+	deps.Assistant.SecretsEngine = true
+	assertObjectText(t, update(add))
+	assertObjectText(t, update(`{"spec":{"approvalExpiry":"12h"}}`))
+	tr := callToolAs(t, deps, mcpAdminClaims, "get_assistant_config", map[string]interface{}{})
+	assertObjectText(t, tr)
+	if !strings.Contains(toolText(tr), "secret/models/lab") {
+		t.Errorf("the answer has no reference: %s", toolText(tr))
+	}
+}
+
 func (*fakeMCPAssistantOperator) SetAssistantKey(context.Context, string, string, []byte) error {
 	return nil
 }

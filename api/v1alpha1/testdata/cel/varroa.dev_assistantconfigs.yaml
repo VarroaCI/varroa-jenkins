@@ -85,3 +85,39 @@ cases:
     field: spec.providers[0]
     new: {spec: {providers: [{name: lab, kind: anthropic, trust: external, models: [model-a]}]}}
     want: accept
+  - name: engine reference with a key provider accepted
+    rule: |-
+      !has(self.engineRef) || !has(self.auth) || self.auth != 'none'
+    field: spec.providers[0]
+    new: {spec: {providers: [{name: lab, kind: anthropic, trust: external, auth: apiKey, engineRef: {role: models, path: kv/models/lab, field: key}, models: [model-a]}]}}
+    want: accept
+  - name: engine reference with no auth value accepted
+    rule: |-
+      !has(self.engineRef) || !has(self.auth) || self.auth != 'none'
+    field: spec.providers[0]
+    new: {spec: {providers: [{name: lab, kind: anthropic, trust: external, engineRef: {role: models, path: kv/models/lab, field: key}, models: [model-a]}]}}
+    want: accept
+  - name: provider with no key and no engine reference accepted
+    rule: |-
+      !has(self.engineRef) || !has(self.auth) || self.auth != 'none'
+    field: spec.providers[0]
+    new: {spec: {providers: [{name: lab, kind: anthropic, trust: external, auth: none, models: [model-a]}]}}
+    want: accept
+  - name: engine reference of a provider with no key refused
+    rule: |-
+      !has(self.engineRef) || !has(self.auth) || self.auth != 'none'
+    field: spec.providers[0]
+    new: {spec: {providers: [{name: lab, kind: anthropic, trust: external, auth: none, engineRef: {role: models, path: kv/models/lab, field: key}, models: [model-a]}]}}
+    want: reject
+  - name: engine reference path accepted
+    rule: |-
+      self.matches(r'^([^/.?#%\p{Cc}]|\.[^/.?#%\p{Cc}]|\.\.[^/?#%\p{Cc}])[^/?#%\p{Cc}]*(/([^/.?#%\p{Cc}]|\.[^/.?#%\p{Cc}]|\.\.[^/?#%\p{Cc}])[^/?#%\p{Cc}]*)*$')
+    field: spec.providers[0].engineRef.path
+    new: {spec: {providers: [{name: lab, kind: anthropic, trust: external, engineRef: {role: models, path: kv/models/lab, field: key}, models: [model-a]}]}}
+    want: accept
+  - name: engine reference path with a parent segment refused
+    rule: |-
+      self.matches(r'^([^/.?#%\p{Cc}]|\.[^/.?#%\p{Cc}]|\.\.[^/?#%\p{Cc}])[^/?#%\p{Cc}]*(/([^/.?#%\p{Cc}]|\.[^/.?#%\p{Cc}]|\.\.[^/?#%\p{Cc}])[^/?#%\p{Cc}]*)*$')
+    field: spec.providers[0].engineRef.path
+    new: {spec: {providers: [{name: lab, kind: anthropic, trust: external, engineRef: {role: models, path: kv/../models, field: key}, models: [model-a]}]}}
+    want: reject

@@ -10,15 +10,17 @@ import (
 )
 
 // Endpoint describes one configured provider. The secret itself is never in
-// the config. KeyRequired says that the provider reads a key file.
+// the config. KeyRequired says that the provider needs a key. KeyFromSource says
+// that a KeySource gives this key in place of the key file.
 type Endpoint struct {
-	Name        string              `json:"name"`
-	Kind        agent.ProviderKind  `json:"kind"`
-	BaseURL     string              `json:"baseURL"`
-	Models      []string            `json:"models"`
-	Trust       agent.ProviderTrust `json:"trust"`
-	Default     bool                `json:"default"`
-	KeyRequired bool                `json:"keyRequired"`
+	Name          string              `json:"name"`
+	Kind          agent.ProviderKind  `json:"kind"`
+	BaseURL       string              `json:"baseURL"`
+	Models        []string            `json:"models"`
+	Trust         agent.ProviderTrust `json:"trust"`
+	Default       bool                `json:"default"`
+	KeyRequired   bool                `json:"keyRequired"`
+	KeyFromSource bool                `json:"keyFromSource"`
 }
 
 // DefaultModel returns the first model of the endpoint.

@@ -113,8 +113,8 @@ spec:
                   properties:
                     auth:
                       default: apiKey
-                      description: Auth is apiKey when the provider needs a key in
-                        the key Secret, and none otherwise.
+                      description: Auth is apiKey when the provider needs a key, and
+                        none otherwise.
                       enum:
                       - apiKey
                       - none
@@ -137,6 +137,45 @@ spec:
                       maxItems: 16
                       type: array
                       x-kubernetes-list-type: set
+                    engineRef:
+                      description: |-
+                        EngineRef names the key of the provider in the secrets engine. It replaces
+                        the key of the key Secret.
+                      properties:
+                        engine:
+                          default: main
+                          description: Engine is the name of the SecretsEngine object.
+                          maxLength: 253
+                          minLength: 1
+                          type: string
+                        field:
+                          description: Field is the field of the secret that holds
+                            the key.
+                          maxLength: 255
+                          minLength: 1
+                          type: string
+                        path:
+                          description: |-
+                            Path is the path of the secret, with its mount. The rule is the syntax of the
+                            provider, which refuses each other path at the read.
+                          maxLength: 512
+                          minLength: 1
+                          type: string
+                          x-kubernetes-validations:
+                          - message: 'a path has no empty segment, no segment . or
+                              .., no control character, and none of ? # %'
+                            rule: self.matches(r'^([^/.?#%\p{Cc}]|\.[^/.?#%\p{Cc}]|\.\.[^/?#%\p{Cc}])[^/?#%\p{Cc}]*(/([^/.?#%\p{Cc}]|\.[^/.?#%\p{Cc}]|\.\.[^/?#%\p{Cc}])[^/?#%\p{Cc}]*)*$')
+                        role:
+                          description: Role is the role of the engine that the read
+                            signs in with.
+                          maxLength: 255
+                          minLength: 1
+                          type: string
+                      required:
+                      - field
+                      - path
+                      - role
+                      type: object
                     kind:
                       description: Kind is the wire protocol of the provider.
                       enum:
@@ -183,6 +222,10 @@ spec:
                   - message: baseURL is required for openai-compatible
                     rule: self.kind != 'openai-compatible' || (has(self.baseURL) &&
                       size(self.baseURL) > 0)
+                  - message: engineRef needs the auth apiKey, because a provider with
+                      the auth none takes no key
+                    rule: '!has(self.engineRef) || !has(self.auth) || self.auth !=
+                      ''none'''
                 maxItems: 16
                 type: array
                 x-kubernetes-list-map-keys:

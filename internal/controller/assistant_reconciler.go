@@ -18,7 +18,7 @@ import (
 // AssistantReconciler makes the key Secret and the egress policy follow the
 // AssistantConfig object. It runs on the leader. Each tick it:
 //   - prunes the key Secret: every key that no listed provider with auth apiKey
-//     owns is removed, and an unlabelled Secret is adopted;
+//     and no engine reference owns is removed, and an unlabelled Secret is adopted;
 //   - reads the Service of each provider whose base URL names one;
 //   - applies the egress policy, or deletes it when no rule remains or when
 //     network policy is off;
@@ -34,7 +34,10 @@ type AssistantReconciler struct {
 	// NetworkPolicyEnabled mirrors VARROA_NETWORKPOLICY_ENABLED. When false the
 	// reconciler never renders the egress policy.
 	NetworkPolicyEnabled bool
-	Logger               *slog.Logger
+	// EngineEgress renders the rules to the secrets engine. Nil means that the
+	// engine is off.
+	EngineEgress *EngineEgress
+	Logger       *slog.Logger
 }
 
 // Tick runs one reconcile pass.
@@ -56,7 +59,7 @@ func (r *AssistantReconciler) Tick(ctx context.Context) error {
 	keyOwners := map[string]bool{}
 	if obj != nil {
 		for _, p := range obj.Spec.Providers {
-			if p.Auth != v1alpha1.AssistantAuthNone {
+			if hasStoredKey(p) {
 				keyOwners[p.Name] = true
 			}
 		}
@@ -80,9 +83,19 @@ func (r *AssistantReconciler) Tick(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		np, miss := buildAssistantEgressPolicy(r.Namespace, obj.Spec.Providers, services)
+		engine, known, err := r.engineRules(ctx, obj.Spec.Providers)
+		if err != nil {
+			return err
+		}
+		np, miss := buildAssistantEgressPolicy(r.Namespace, obj.Spec.Providers, services, engine...)
 		missing = miss
-		if np == nil {
+		if !known {
+			// A policy with no engine rule would stop each read of a key, so the
+			// stored policy stays until the API server answers.
+			if r.Logger != nil {
+				r.Logger.Warn("the assistant egress policy keeps its rules: the Service of the secrets engine is unknown")
+			}
+		} else if np == nil {
 			if err := r.Secrets.DeleteNetworkPolicy(ctx, assistantEgressPolicyName, r.Namespace); err != nil {
 				return err
 			}
@@ -103,7 +116,13 @@ func (r *AssistantReconciler) Tick(ctx context.Context) error {
 	return r.writeStatus(ctx, obj, keys, missing)
 }
 
-// pruneKeys removes each key that no listed apiKey provider owns, and labels
+// hasStoredKey reports whether the key of a provider is in the key Secret. The key
+// of a provider with an engine reference is in the secrets engine.
+func hasStoredKey(p v1alpha1.AssistantProvider) bool {
+	return p.Auth != v1alpha1.AssistantAuthNone && p.EngineRef == nil
+}
+
+// pruneKeys removes each key that no provider with a stored key owns, and labels
 // an unlabelled Secret so the operator owns it from then on.
 func (r *AssistantReconciler) pruneKeys(ctx context.Context, labels map[string]string, data map[string][]byte, owners map[string]bool) error {
 	var remove []string
@@ -132,7 +151,7 @@ func (r *AssistantReconciler) writeStatus(ctx context.Context, obj *v1alpha1.Ass
 	for _, p := range obj.Spec.Providers {
 		status.Providers = append(status.Providers, v1alpha1.AssistantProviderStatus{
 			Name:   p.Name,
-			KeySet: p.Auth != v1alpha1.AssistantAuthNone && keys[p.Name],
+			KeySet: hasStoredKey(p) && keys[p.Name],
 		})
 	}
 	cond := metav1.Condition{

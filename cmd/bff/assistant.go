@@ -30,9 +30,10 @@ var assistantSyncTimeout = 10 * time.Second
 // object for the rest of the process, so a change needs no restart. A store
 // that does not answer at startup does not turn the assistant off. The store
 // connects on its first call, and the calls answer 503 until it answers.
-// Every store call runs under that bound.
+// Every store call runs under that bound. engine reads the provider keys of the
+// secrets engine, and nil means that the engine is off.
 func buildAssistant(ctx context.Context, enabled bool, dsn, cluster, signingPEM string, dyn dynamic.Interface,
-	publish func(string, []byte) error, logger *slog.Logger) (*api.AssistantRuntime, error) {
+	engine *assistantconfig.EngineSource, publish func(string, []byte) error, logger *slog.Logger) (*api.AssistantRuntime, error) {
 	if !enabled {
 		return nil, nil
 	}
@@ -54,7 +55,7 @@ func buildAssistant(ctx context.Context, enabled bool, dsn, cluster, signingPEM 
 	}
 	live := assistantconfig.NewLive()
 	go func() {
-		if err := assistantconfig.Watch(ctx, dyn, live, factories.DefaultFactories(), provider.DefaultKeyDir, logger); err != nil {
+		if err := assistantconfig.Watch(ctx, dyn, live, factories.DefaultFactories(), provider.DefaultKeyDir, engine, logger); err != nil {
 			logger.Error("assistant config watch stopped", "error", err.Error())
 		}
 	}()
@@ -67,7 +68,9 @@ func buildAssistant(ctx context.Context, enabled bool, dsn, cluster, signingPEM 
 		return nil, nil
 	}
 	go logAssistantStoreState(ctx, startupSchemaTimeout, st, logger)
-	return api.NewAssistantRuntime(live, store.WithTimeout(st, assistantStoreCallTimeout), sealer, assistantOwner(), cluster, publish, logger), nil
+	rt := api.NewAssistantRuntime(live, store.WithTimeout(st, assistantStoreCallTimeout), sealer, assistantOwner(), cluster, publish, logger)
+	rt.SecretsEngine = engine != nil
+	return rt, nil
 }
 
 // assistantStoreCallTimeout bounds each assistant store call. A variable so a

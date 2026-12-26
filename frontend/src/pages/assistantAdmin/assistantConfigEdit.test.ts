@@ -198,6 +198,26 @@ describe("confirmationFor", () => {
   });
 });
 
+describe("a provider with an engineRef", () => {
+  const lab: AssistantConfigProvider = { ...backup, name: "lab", engineRef: { engine: "main", role: "models", path: "secret/models/lab", field: "key" } };
+
+  it("keeps engineRef on save", () => {
+    const edited = providerOf({ ...draftOf(lab), models: "model-e" }, lab);
+    expect(edited).toEqual({ ...lab, models: ["model-e"] });
+    const other = upsertProvider(spec({ providers: [smoke, lab] }), { ...smoke, port: 9000 }, "smoke");
+    expect(other.ok && other.spec.providers[1]).toEqual(lab);
+    expect(applyLimits(spec({ providers: [lab] }), limitsDraftOf(spec())).providers).toEqual([lab]);
+    expect(providerOf(draftOf(backup), backup)).not.toHaveProperty("engineRef");
+  });
+
+  it("names a saved key only for a provider that has one", () => {
+    const before = spec({ providers: [smoke, lab, backup] });
+    expect(confirmationFor(before, spec({ providers: [smoke, backup] }))).toEqual([]);
+    const added = spec({ providers: [smoke, lab, { ...backup, engineRef: lab.engineRef }] });
+    expect(confirmationFor(before, added)).toEqual(["Provider backup no longer takes a key, so its saved key is removed."]);
+  });
+});
+
 describe("configBody", () => {
   it("drops managedFields from the metadata of the read", () => {
     const base = {

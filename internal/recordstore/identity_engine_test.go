@@ -29,6 +29,9 @@ const identityRulesPage = "../../docs/operations/secrets-engine.md"
 // docsPath is the path of the policy of the page.
 const docsPath = "kv/data/acme/app/registry"
 
+// docsModelPath is the path of the policy for a model key.
+const docsModelPath = "kv/data/varroa/models/primary"
+
 // docsWrite finds each command of the page that writes a text from stdin.
 var docsWrite = regexp.MustCompile(`(?s)bao (policy write|write auth/jwt/role/) ?(\S+) - <<'EOF'\n(.*?)\nEOF\n`)
 
@@ -66,8 +69,8 @@ func docsRules(t *testing.T) (policies map[string]string, roles map[string]map[s
 func TestDocsRules(t *testing.T) {
 	t.Parallel()
 	policies, roles := docsRules(t)
-	if len(policies) != 1 || len(roles) != 2 {
-		t.Fatalf("the page has %d policies and %d roles, want 1 and 2", len(policies), len(roles))
+	if len(policies) != 2 || len(roles) != 3 {
+		t.Fatalf("the page has %d policies and %d roles, want 2 and 3", len(policies), len(roles))
 	}
 	for name, role := range roles {
 		claims, _ := role["bound_claims"].(map[string]any)
@@ -115,7 +118,7 @@ func docsEngine(t *testing.T, address string, log *bytes.Buffer) (*IdentitySigne
 	engine := secretstest.NewEngineAdmin(t, address, trusted)
 
 	engine.Do(t, http.MethodPost, "sys/mounts/kv", map[string]any{"type": "kv", "options": map[string]any{"version": "2"}}, nil)
-	for _, p := range []string{docsPath, "kv/data/acme/other/registry"} {
+	for _, p := range []string{docsPath, docsModelPath, "kv/data/acme/other/registry"} {
 		engine.Do(t, http.MethodPost, p, map[string]any{"data": map[string]any{"password": "of-the-test"}}, nil)
 	}
 	policies, roles := docsRules(t)
@@ -203,7 +206,8 @@ func runIdentityRules(t *testing.T, address string) {
 	replay := with(func(s *identity.Subject) {
 		s.Purpose, s.Script, s.Ref, s.RefType = identity.PurposeReplay, identity.ScriptReplaced, "", ""
 	})
-	const buildRole, replayRole = "acme-app-main", "acme-app-replay"
+	model := identity.Subject{Purpose: identity.PurposeAssistant, ModelProvider: "primary"}
+	const buildRole, replayRole, modelRole = "acme-app-main", "acme-app-replay", "varroa-models"
 	for _, tc := range []struct {
 		name        string
 		role        string
@@ -226,6 +230,9 @@ func runIdentityRules(t *testing.T, address string) {
 		{name: "a replay of another branch", role: replayRole, refused: []string{"replayed_ref"}, subject: replay, replayedRef: "feature/x"},
 		{name: "a build with the rule for replays", role: replayRole, refused: []string{"purpose", "replayed_ref"}, subject: build},
 		{name: "a replay with a rule with no purpose", role: "no-purpose", subject: replay, replayedRef: "main"},
+		{name: "a model key", role: modelRole, subject: model},
+		{name: "a model key of another provider", role: modelRole, refused: []string{"model_provider"}, subject: identity.Subject{Purpose: identity.PurposeAssistant, ModelProvider: "other"}},
+		{name: "a build with the rule for a model key", role: modelRole, refused: []string{"purpose", "model_provider"}, subject: build},
 	} {
 		t.Run(strings.ReplaceAll(tc.name, " ", "_"), func(t *testing.T) {
 			cluster := tc.cluster
@@ -237,7 +244,11 @@ func runIdentityRules(t *testing.T, address string) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			reply, err := identity.DecodeReply(signer.Answer(bus.LedgerIdentitySubject(cluster, bus.IdentityKindCell), data, time.Now()))
+			kind, path, other := bus.IdentityKindCell, docsPath, docsModelPath
+			if tc.subject.Purpose == identity.PurposeAssistant {
+				kind, path, other = bus.IdentityKindAssistant, docsModelPath, docsPath
+			}
+			reply, err := identity.DecodeReply(signer.Answer(bus.LedgerIdentitySubject(cluster, kind), data, time.Now()))
 			if err != nil || reply.Reason != "" {
 				t.Fatalf("no identity: %q, %v", reply.Reason, err)
 			}
@@ -254,7 +265,7 @@ func runIdentityRules(t *testing.T, address string) {
 			if seconds != 60 {
 				t.Errorf("the token of the engine lives %d seconds, want 60", seconds)
 			}
-			if !engine.Reads(t, token, docsPath) || engine.Reads(t, token, "kv/data/acme/other/registry") {
+			if !engine.Reads(t, token, path) || engine.Reads(t, token, other) || engine.Reads(t, token, "kv/data/acme/other/registry") {
 				t.Error("the token does not read exactly the paths of the policy")
 			}
 		})

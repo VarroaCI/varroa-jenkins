@@ -175,8 +175,9 @@ func run(logger *slog.Logger, busURL, caFile, passFile string, port int) error {
 	}
 	live := assistantconfig.NewLive()
 	live.OnChange(wake)
+	engine := modelKeySource(ctx, os.Getenv("VARROA_SECRETS_ENGINE") == "1", dyn, conn, cfg.Cluster)
 	go func() {
-		if err := assistantconfig.Watch(ctx, dyn, live, factories.DefaultFactories(), provider.DefaultKeyDir, logger); err != nil {
+		if err := assistantconfig.Watch(ctx, dyn, live, factories.DefaultFactories(), provider.DefaultKeyDir, engine, logger); err != nil {
 			logger.Error("assistant config watch stopped", "error", err.Error())
 		}
 	}()
@@ -195,6 +196,7 @@ func run(logger *slog.Logger, busURL, caFile, passFile string, port int) error {
 		tenants: tenantstore.New(pool, nil),
 		relay:   forgerelay.Relay{Conn: conn},
 	}
+	deps.spent = deps.tenants.TenantDaySpend
 	go serveHTTP(ctx, port, pool, conn, objs, &ready, &consumerReady, logger)
 
 	sandboxes := &sandboxrelay.Ready{Relay: &sandboxrelay.Relay{Conn: conn}, Cluster: cfg.Cluster}
@@ -282,8 +284,10 @@ type runnerDeps struct {
 	conn    *bus.Conn
 	logger  *slog.Logger
 	tenants *tenantstore.Store
-	relay   forgerelay.Relay
-	pool    *sessions.Pool
+	// spent reads the token total of a tenant for the day of at.
+	spent func(ctx context.Context, tenant string, at time.Time) (int64, error)
+	relay forgerelay.Relay
+	pool  *sessions.Pool
 }
 
 // startConsumer wires the trigger path and runs it until ctx ends. tasks is nil
@@ -488,7 +492,7 @@ func (d *runnerDeps) runSession(ctx context.Context, writer agentstore.Store, se
 	// A resumed session keeps the level it started with. A level that dropped
 	// since then, or a level that cannot be read, ends the session before any
 	// provider call.
-	if !sessions.GateResumeLevel(ctx, writer, d.st, snap.Config.ExternalDataSharing,
+	if !sessions.GateResumeLevel(ctx, writer, writer, snap.Config.ExternalDataSharing,
 		agent.DataSharing(ta.Spec.DataSharing), entry.Endpoint.Trust, sess) {
 		d.logger.Warn("tenant agent resume refused by the data level", "session", sess.ID.String())
 		return
@@ -496,6 +500,10 @@ func (d *runnerDeps) runSession(ctx context.Context, writer agentstore.Store, se
 	pkey, err := snap.Registry.LoadKey(sess.Provider)
 	if err != nil {
 		d.logger.Warn("provider key", "provider", sess.Provider, "error", err.Error())
+	}
+	var keyFor func(context.Context) (provider.Key, error)
+	if entry.Endpoint.KeyFromSource {
+		keyFor = func(c context.Context) (provider.Key, error) { return snap.Registry.KeyFor(c, sess.Provider) }
 	}
 	if trigger == loop.TriggerStart {
 		if err := sessions.Prepare(ctx, writer, d.relay, d.cfg.Cluster, sess, ta); err != nil {
@@ -516,6 +524,7 @@ func (d *runnerDeps) runSession(ctx context.Context, writer agentstore.Store, se
 		DaySpend:       d.daySpend(sess.Tenant, dayBudget),
 		Provider:       entry.Provider,
 		Key:            pkey,
+		KeyFor:         keyFor,
 		Model:          sess.Model,
 		Store:          writer,
 		SessionID:      sess.ID,
@@ -527,7 +536,7 @@ func (d *runnerDeps) runSession(ctx context.Context, writer agentstore.Store, se
 		Tenants:        tenantLookup{d.tenants},
 		// Read per call, so a tenant restriction applies to the next read.
 		TenantLevels: func(c context.Context) (map[string]agent.DataSharing, error) {
-			st, err := d.st.GetSettings(c, agent.ScopeGlobal)
+			st, err := writer.GetSettings(c, agent.ScopeGlobal)
 			if err != nil {
 				return nil, err
 			}
@@ -600,7 +609,7 @@ func budgetsOf(snap *assistantconfig.Snapshot, ta *v1alpha1.TenantAgent) (int64,
 // daySpend reads the Tenant's day total and returns it with its limit for the loop.
 func (d *runnerDeps) daySpend(tenant string, limit int64) func(ctx context.Context) (int64, int64, error) {
 	return func(ctx context.Context) (int64, int64, error) {
-		total, err := d.tenants.TenantDaySpend(ctx, tenant, time.Now())
+		total, err := d.spent(ctx, tenant, time.Now())
 		return total, limit, err
 	}
 }

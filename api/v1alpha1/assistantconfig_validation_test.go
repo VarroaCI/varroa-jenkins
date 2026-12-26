@@ -60,6 +60,16 @@ func TestValidateAssistantConfig(t *testing.T) {
 		{name: "unknown trust", mutate: func(c *AssistantConfig) { c.Spec.Providers[0].Trust = "dmz" }, wantErr: "trust"},
 		{name: "unknown auth", mutate: func(c *AssistantConfig) { c.Spec.Providers[0].Auth = "token" }, wantErr: "auth"},
 		{name: "none auth accepted", mutate: func(c *AssistantConfig) { c.Spec.Providers[0].Auth = AssistantAuthNone }},
+		{name: "engine reference accepted", mutate: func(c *AssistantConfig) {
+			c.Spec.Providers[0].EngineRef = &AssistantEngineRef{Role: "models", Path: "kv/models/lab", Field: "key"}
+		}},
+		{name: "engine reference with none auth refused", mutate: func(c *AssistantConfig) {
+			c.Spec.Providers[0].Auth = AssistantAuthNone
+			c.Spec.Providers[0].EngineRef = &AssistantEngineRef{Role: "models", Path: "kv/models/lab", Field: "key"}
+		}, wantErr: "engineRef needs the auth apiKey"},
+		{name: "engine reference without a field refused", mutate: func(c *AssistantConfig) {
+			c.Spec.Providers[0].EngineRef = &AssistantEngineRef{Role: "models", Path: "kv/models/lab"}
+		}, wantErr: "engineRef.field must hold 1 to 255"},
 		{name: "invalid CIDR", mutate: func(c *AssistantConfig) { c.Spec.Providers[0].CIDRs = []string{"192.0.2.300/24"} }, wantErr: "is not a CIDR"},
 		{name: "padded CIDR refused", mutate: func(c *AssistantConfig) { c.Spec.Providers[0].CIDRs = []string{" 192.0.2.10/32"} }, wantErr: "is not a CIDR"},
 		{name: "port above range", mutate: func(c *AssistantConfig) { c.Spec.Providers[0].Port = 70000 }, wantErr: "out of range"},

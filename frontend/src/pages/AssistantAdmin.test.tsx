@@ -226,6 +226,48 @@ describe("AssistantAdmin", () => {
     expect(screen.queryByText("sk-refused-456")).toBeNull();
   });
 
+  describe("a provider with an engineRef", () => {
+    const engineRef = { engine: "main", role: "varroa-models", path: "secret/models/smoke", field: "key" };
+    beforeEach(() => {
+      const base = createAssistantConfig();
+      vi.mocked(client.getAssistantConfig).mockResolvedValue(createAssistantConfig({
+        spec: { ...base.spec, providers: [{ ...base.spec.providers[0], auth: "apiKey", engineRef }] },
+        status: { providers: [{ name: "smoke", keySet: false }] },
+      }));
+    });
+
+    it("offers no key for a reference", async () => {
+      mockFeatures.mockReturnValue({ agentTasks: false, secretsEngine: true });
+      renderAdmin();
+      expect(await screen.findByText(/The key comes from the secrets engine main, with the role varroa-models\./)).toBeTruthy();
+      expect(screen.getByRole("cell", { name: "secrets engine" })).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Secrets engine docs" })).toHaveAttribute("href", "https://varroa.dev/docs/operations/secrets-engine/");
+      expect(screen.queryByRole("button", { name: "Set key" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Clear key" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Remove smoke" }));
+      expect(screen.getByRole("alertdialog").textContent).not.toMatch(/saved key/);
+    });
+
+    it("keeps engineRef on save", async () => {
+      mockFeatures.mockReturnValue({ agentTasks: false, secretsEngine: true });
+      renderAdmin();
+      fireEvent.click(await screen.findByRole("button", { name: "Edit smoke" }));
+      expect(screen.getByLabelText("Auth")).toBeDisabled();
+      fireEvent.change(screen.getByLabelText("Models"), { target: { value: "varroa-smoke model-b" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save provider" }));
+      await waitFor(() => expect(client.putAssistantConfig).toHaveBeenCalledWith(expect.objectContaining({
+        spec: expect.objectContaining({ providers: [expect.objectContaining({ models: ["varroa-smoke", "model-b"], engineRef })] }),
+      })));
+    });
+
+    it("shows no text about the engine with the feature off, and no key action", async () => {
+      renderAdmin();
+      fireEvent.click(await screen.findByRole("button", { name: "Edit smoke" }));
+      expect(document.body.textContent).not.toMatch(/secrets engine/i);
+      expect(screen.queryByRole("button", { name: "Set key" })).toBeNull();
+    });
+  });
+
   it("asks for a confirmation when external data sharing rises", async () => {
     vi.mocked(client.getAssistantConfig).mockResolvedValue(createAssistantConfig({
       spec: { ...createAssistantConfig().spec, externalDataSharing: "none" },

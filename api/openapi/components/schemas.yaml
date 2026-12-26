@@ -9908,6 +9908,8 @@ AssistantConfigProvider:
       type: string
       enum: [apiKey, none]
       default: apiKey
+    engineRef:
+      $ref: '#/AssistantEngineRef'
     cidrs:
       type: array
       maxItems: 16
@@ -9920,6 +9922,35 @@ AssistantConfigProvider:
       minimum: 0
       maximum: 65535
       description: The TCP port of the cidrs rule. Zero takes the port of baseURL.
+AssistantEngineRef:
+  type: object
+  description: >-
+    A reference to the key of a provider in the secrets engine. It holds no
+    value. It replaces the stored key, and it needs the auth apiKey.
+  required: [role, path, field]
+  properties:
+    engine:
+      type: string
+      minLength: 1
+      maxLength: 253
+      default: main
+      description: The name of the SecretsEngine object.
+    role:
+      type: string
+      minLength: 1
+      maxLength: 255
+      description: The role of the engine that the read signs in with.
+    path:
+      type: string
+      minLength: 1
+      maxLength: 512
+      description: The path of the secret, with its mount.
+    field:
+      type: string
+      minLength: 1
+      maxLength: 255
+      description: The field of the secret that holds the key.
+  additionalProperties: false
 AssistantConfigBudgets:
   type: object
   description: The spend limits. A zero or absent value takes its default.
@@ -9983,7 +10014,7 @@ AssistantProviderStatus:
       type: string
     keySet:
       type: boolean
-      description: True when the key Secret holds the key of the provider.
+      description: True when the key Secret holds the key of the provider. It is false for a provider with an engineRef.
 Features:
   type: object
   required: [agentTasks, secretsEngine]

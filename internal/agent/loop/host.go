@@ -69,11 +69,15 @@ func (t Trigger) String() string {
 // RunConfig is everything one Run needs. The caller takes the lease before
 // it calls Run, so Run assumes it holds the lease of the session.
 type RunConfig struct {
-	Host          ToolHost
-	DecideWrite   func(agent.ToolDef, json.RawMessage) WriteDecision
-	DaySpend      func(ctx context.Context) (total, limit int64, err error)
-	Provider      provider.Provider
-	Key           provider.Key
+	Host        ToolHost
+	DecideWrite func(agent.ToolDef, json.RawMessage) WriteDecision
+	DaySpend    func(ctx context.Context) (total, limit int64, err error)
+	Provider    provider.Provider
+	Key         provider.Key
+	// KeyFor returns the key of one provider call, in place of Key. The loop calls it
+	// before each call, so a new key needs no new session. An error ends the session.
+	// Nil means Key.
+	KeyFor        func(ctx context.Context) (provider.Key, error)
 	Model         string
 	Store         store.Store
 	SessionID     uuid.UUID

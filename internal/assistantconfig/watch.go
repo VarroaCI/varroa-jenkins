@@ -22,9 +22,10 @@ var gvrAssistantConfig = v1alpha1.SchemeGroupVersion.WithResource("assistantconf
 // Watch follows the AssistantConfig object named v1alpha1.AssistantConfigName
 // and stores a new snapshot in live on each change. It returns when ctx ends.
 // The informer selects the object by name on the server, and the handlers
-// check the name again. Every other object is ignored.
+// check the name again. Every other object is ignored. engine reads the keys of the
+// providers that have a reference, and nil means that the secrets engine is off.
 func Watch(ctx context.Context, dyn dynamic.Interface, live *Live, factories map[agent.ProviderKind]provider.Factory,
-	keyDir string, logger *slog.Logger) error {
+	keyDir string, engine *EngineSource, logger *slog.Logger) error {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -40,13 +41,13 @@ func Watch(ctx context.Context, dyn dynamic.Interface, live *Live, factories map
 		}
 		typed, err := decode(u)
 		if err != nil {
-			snap := Build(nil, factories, keyDir)
+			snap := engine.Build(nil, factories, keyDir)
 			snap.Err = err
 			live.Store(snap)
 			logger.Error("assistant config did not decode; the assistant has no providers", "error", err.Error())
 			return
 		}
-		live.Store(Build(typed, factories, keyDir))
+		live.Store(engine.Build(typed, factories, keyDir))
 	}
 	reg, err := inf.AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc: apply,

@@ -2,7 +2,7 @@
 
 Varroa can connect to a secrets engine: [OpenBao](https://openbao.org) or HashiCorp Vault. The engine keeps the secrets of the builds, and Varroa stores no value.
 
-In this version, the operator checks the engine, and Varroa publishes the [public keys](#trust-in-the-engine) of its identities. The recorder signs an [identity](#rules-of-the-engine), and the [mite of a cell](#reads-of-a-cell) reads a secret with it. A pipeline reads through the step [`varroa.withSecrets`](../config/pipeline-secrets.md). A [declared `credentialsId`](../config/pipeline-secrets.md#declare-a-credential) reads the engine too, and so do the [forge calls](#reads-of-the-operator) of the operator.
+In this version, the operator checks the engine, and Varroa publishes the [public keys](#trust-in-the-engine) of its identities. The recorder signs an [identity](#rules-of-the-engine), and the [mite of a cell](#reads-of-a-cell) reads a secret with it. A pipeline reads through the step [`varroa.withSecrets`](../config/pipeline-secrets.md). A [declared `credentialsId`](../config/pipeline-secrets.md#declare-a-credential) reads the engine too, and so do the [forge calls](#reads-of-the-operator) of the operator. The assistant and the Tenant agents can read the [keys of their model providers](#keys-of-the-model-providers).
 
 ## Turn the feature on
 
@@ -62,7 +62,7 @@ An empty list refuses each path. The check of the engine does not need a mount, 
 
 ## Network policy
 
-With `networkPolicy.enabled`, the operator maintains the policy `varroa-secrets-engine-egress`. It opens the path from the operator pod to the engine. The operator also adds the same rules to the policy of each cell. It writes no cell policy until it can read the Service of the engine one time.
+With `networkPolicy.enabled`, the operator maintains the policy `varroa-secrets-engine-egress`. It opens the path from the operator pod to the engine. The operator also adds the same rules to the policy of each cell. It writes no cell policy until it can read the Service of the engine one time. While a model provider has an `engineRef`, the policy `varroa-assistant-egress` has these rules too.
 
 | Address | Rule |
 |---|---|
@@ -112,7 +112,7 @@ A role of the engine accepts an identity when each of its `bound_claims` matches
 
 | Claim | Value |
 |---|---|
-| `purpose` | `build`: a run. `replay`: a run with a replaced script. `job`, `project`: a lookup with no known run. `forge`: a forge call of the operator. `agent_task`, `assistant`: later parts of Varroa. |
+| `purpose` | `build`: a run. `replay`: a run with a replaced script. `job`, `project`: a lookup with no known run. `forge`: a forge call of the operator. `assistant`: the key of a model provider. `agent_task`: a later part of Varroa. |
 | `cluster`, `tenant`, `job` | The cluster, the pipelines tenant, and the path of the job in it, with no branch. |
 | `ref_type`, `ref` | `branch`, `tag`, or `change_request`, and its name. |
 | `replayed_ref` | The ref of a replay, which has no `ref`. |
@@ -179,6 +179,32 @@ bao write auth/jwt/role/acme-app-replay - <<'EOF'
 EOF
 ```
 
+### Keys of the model providers
+
+The BFF and the Tenant agent runner read the key of each provider with an [`engineRef`](../agents/assistant.md#a-key-from-the-secrets-engine). Their identity has the claims `purpose`, `cluster`, and `model_provider`, and no tenant. This example gives one key to the provider `primary`:
+
+```bash
+bao policy write varroa-models - <<'EOF'
+path "kv/data/varroa/models/primary" { capabilities = ["read"] }
+EOF
+bao write auth/jwt/role/varroa-models - <<'EOF'
+{
+  "role_type": "jwt",
+  "user_claim": "sub",
+  "bound_audiences": ["varroa"],
+  "bound_claims": {
+    "purpose": "assistant",
+    "cluster": "core",
+    "model_provider": "primary"
+  },
+  "token_policies": ["varroa-models"],
+  "token_ttl": "60s"
+}
+EOF
+```
+
+A new name of the provider needs a new value in the rule.
+
 ### Limits of an identity
 
 - A replay or a restart in the Jenkins page that an earlier version of Varroa handled can sign as `build`.
@@ -235,7 +261,7 @@ The operator of the cluster that holds the tenant reads the declared credential 
 
 ### Events and the audit log
 
-The [activity feed](observability.md#use-activity-history) gets `secret.read` and `secret.refused` events with the role, the job, and the build. It holds one event for each role and result of a run. A read of the operator names the credential, one time in an hour for each result. The feed can lose an event when the bus is down. **The audit log of the engine is the complete record.**
+The [activity feed](observability.md#use-activity-history) gets `secret.read` and `secret.refused` events with the role, the job, and the build. It holds one event for each role and result of a run. A read of the operator names the credential, one time in an hour for each result. A refused key of a model provider gives one `secret.refused` event in an hour, only from the BFF. The runner writes a line in its log. The feed can lose an event when the bus is down. **The audit log of the engine is the complete record.**
 
 ### The state of a build
 
@@ -308,6 +334,8 @@ The condition `IdentityReady` shows the state of the keys. A member cluster show
 ## Turn the feature off
 
 Set `secretsEngine.enabled` to `false`. Helm removes the object, and the operator removes its network policy at the next start. Varroa changes nothing in the engine.
+
+A provider with an `engineRef` gets no key while the feature is off, and its sessions fail. Remove the reference, and then set a stored key.
 
 A cell learns that the feature is off from its next desired state. A Kubernetes Secret with the id of a declaration then works again. A cell in manual mode keeps the last settings until you approve a change or its pod restarts. The recorder signs no identity in this time, so each read fails.
 

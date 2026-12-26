@@ -77,7 +77,7 @@ export const STREAM_ERROR_LABELS: Record<StreamErrorCode, string> = {
   steps: "The session reached its step limit.",
   kill_switch: "The assistant is paused.",
   provider_error: "The model provider answered with an error.",
-  session_key_missing: "No provider key is set for this session.",
+  session_key_missing: "The session has no provider key.",
   lease_lost: "The session lost its run. An approved tool may have run.",
   data_level_lowered: "The data level of this session was lowered. Start a new conversation.",
   data_level_unchecked: "The data level of this session could not be checked. No model call ran. Start a new conversation.",

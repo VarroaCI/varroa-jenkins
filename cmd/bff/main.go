@@ -67,6 +67,7 @@ import (
 	rbac "github.com/varroaci/varroa-jenkins/internal/rbac"
 	"github.com/varroaci/varroa-jenkins/internal/recordstore"
 	"github.com/varroaci/varroa-jenkins/internal/recordstore/blob"
+	"github.com/varroaci/varroa-jenkins/internal/secrets/enginewatch"
 	"github.com/varroaci/varroa-jenkins/internal/telemetry"
 	tenantagentcache "github.com/varroaci/varroa-jenkins/internal/tenantagent/cache"
 	"github.com/varroaci/varroa-jenkins/internal/transport"
@@ -278,6 +279,15 @@ func main() {
 	fanout.Logger = logger
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	// Construct the activity Publisher (always present; publishes to bus
+	// regardless of whether the record store is configured).
+	actPub := activity.NewPublisherFromEnv(os.Getenv, cluster, busConn, activity.AckedOptions{
+		Logger: logger, Meter: meterProvider.Meter("varroa-bff"), Component: "bff"})
+	defer actPub.Close(activity.CloseTimeout)
+	var engines *enginewatch.Engines
+	if os.Getenv("VARROA_SECRETS_ENGINE") == "1" {
+		engines = enginewatch.Start(ctx, clientsetClient.DynamicClient())
+	}
 	// The assistant runtime is built before the fanout starts, so the fanout
 	// subscribes to the session notices only when the assistant is on.
 	assistantPEM, err := tokenSigner.Signer().PrivateKeyPEM()
@@ -286,7 +296,8 @@ func main() {
 		os.Exit(1)
 	}
 	assistantRT, err := buildAssistant(ctx, os.Getenv("VARROA_ASSISTANT_ENABLED") == "true", os.Getenv("VARROA_RECORDSTORE_DSN"),
-		cluster, assistantPEM, clientsetClient.DynamicClient(), busConn.Publish, logger)
+		cluster, assistantPEM, clientsetClient.DynamicClient(),
+		modelKeySource(engines, busConn, cluster, actPub.Publish), busConn.Publish, logger)
 	if err != nil {
 		logger.Error("assistant did not start", "error", err)
 		os.Exit(1)
@@ -350,11 +361,6 @@ func main() {
 		}
 	}
 
-	// Construct the activity Publisher (always present; publishes to bus
-	// regardless of whether the record store is configured).
-	actPub := activity.NewPublisherFromEnv(os.Getenv, cluster, busConn, activity.AckedOptions{
-		Logger: logger, Meter: meterProvider.Meter("varroa-bff"), Component: "bff"})
-	defer actPub.Close(activity.CloseTimeout)
 	// Jenkins-source events are published by the gateway to the per-controller
 	// activity.<ns>.<controller> subjects (see internal/mite/bus_handler.go), so
 	// they reach the recorder's activity consumer and BusFanout's live feed
@@ -734,10 +740,10 @@ func main() {
 		ConfigBrood:       configBrood,
 		RunnerTokenIndex:  runnerTokenIndex,
 		AgentTasks:        agentTasksOn,
-		SecretsEngine:     os.Getenv("VARROA_SECRETS_ENGINE") == "1",
+		SecretsEngine:     engines != nil,
 	}
 	if apiDeps.SecretsEngine {
-		apiDeps.SecretsEngines = watchSecretsEngines(ctx, dynamicClient)
+		apiDeps.SecretsEngines = engines.List
 	}
 	// Fleet plugin inventory reader: the classified accessor T2.1 publishes
 	// through the transport. Always wired when the transport exists.

@@ -7412,9 +7412,12 @@ type ComponentsSchemasAssistantConfigProvider struct {
 	BaseURL *string `json:"baseURL,omitempty"`
 
 	// Cidrs The address ranges that the egress policy allows. A baseURL host <service>.<namespace>.svc needs no range.
-	Cidrs  *[]string                                    `json:"cidrs,omitempty"`
-	Kind   ComponentsSchemasAssistantConfigProviderKind `json:"kind"`
-	Models []string                                     `json:"models"`
+	Cidrs *[]string `json:"cidrs,omitempty"`
+
+	// EngineRef A reference to the key of a provider in the secrets engine. It holds no value. It replaces the stored key, and it needs the auth apiKey.
+	EngineRef *ComponentsSchemasAssistantEngineRef         `json:"engineRef,omitempty"`
+	Kind      ComponentsSchemasAssistantConfigProviderKind `json:"kind"`
+	Models    []string                                     `json:"models"`
 
 	// Name The DNS label of the provider. It also names the key in the key Secret.
 	Name string `json:"name"`
@@ -7471,6 +7474,21 @@ type ComponentsSchemasAssistantConfigStatus struct {
 	Providers          *[]ComponentsSchemasAssistantProviderStatus `json:"providers,omitempty"`
 }
 
+// ComponentsSchemasAssistantEngineRef A reference to the key of a provider in the secrets engine. It holds no value. It replaces the stored key, and it needs the auth apiKey.
+type ComponentsSchemasAssistantEngineRef struct {
+	// Engine The name of the SecretsEngine object.
+	Engine *string `json:"engine,omitempty"`
+
+	// Field The field of the secret that holds the key.
+	Field string `json:"field"`
+
+	// Path The path of the secret, with its mount.
+	Path string `json:"path"`
+
+	// Role The role of the engine that the read signs in with.
+	Role string `json:"role"`
+}
+
 // ComponentsSchemasAssistantProviderKeyRequest defines model for components_schemas_AssistantProviderKeyRequest.
 type ComponentsSchemasAssistantProviderKeyRequest struct {
 	// ApiKey The provider key. The server never returns it.
@@ -7479,7 +7497,7 @@ type ComponentsSchemasAssistantProviderKeyRequest struct {
 
 // ComponentsSchemasAssistantProviderStatus defines model for components_schemas_AssistantProviderStatus.
 type ComponentsSchemasAssistantProviderStatus struct {
-	// KeySet True when the key Secret holds the key of the provider.
+	// KeySet True when the key Secret holds the key of the provider. It is false for a provider with an engineRef.
 	KeySet bool   `json:"keySet"`
 	Name   string `json:"name"`
 }

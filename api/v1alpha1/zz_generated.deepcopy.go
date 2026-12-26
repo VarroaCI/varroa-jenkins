@@ -4607,6 +4607,10 @@ func (in *AssistantProvider) DeepCopyInto(out *AssistantProvider) {
 		*out = make([]string, len(*in))
 		copy(*out, *in)
 	}
+	if in.EngineRef != nil {
+		out.EngineRef = new(AssistantEngineRef)
+		*out.EngineRef = *in.EngineRef
+	}
 }
 
 // DeepCopyInto is a hand-written deepcopy for AssistantConfigStatus.

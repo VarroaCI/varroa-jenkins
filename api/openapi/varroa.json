@@ -8353,6 +8353,9 @@
             "maxItems": 16,
             "type": "array"
           },
+          "engineRef": {
+            "$ref": "#/components/schemas/components_schemas_AssistantEngineRef"
+          },
           "kind": {
             "enum": [
               "anthropic",
@@ -8486,6 +8489,43 @@
         },
         "type": "object"
       },
+      "components_schemas_AssistantEngineRef": {
+        "additionalProperties": false,
+        "description": "A reference to the key of a provider in the secrets engine. It holds no value. It replaces the stored key, and it needs the auth apiKey.",
+        "properties": {
+          "engine": {
+            "default": "main",
+            "description": "The name of the SecretsEngine object.",
+            "maxLength": 253,
+            "minLength": 1,
+            "type": "string"
+          },
+          "field": {
+            "description": "The field of the secret that holds the key.",
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          },
+          "path": {
+            "description": "The path of the secret, with its mount.",
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "role": {
+            "description": "The role of the engine that the read signs in with.",
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "path",
+          "field"
+        ],
+        "type": "object"
+      },
       "components_schemas_AssistantProviderKeyRequest": {
         "properties": {
           "apiKey": {
@@ -8504,7 +8544,7 @@
       "components_schemas_AssistantProviderStatus": {
         "properties": {
           "keySet": {
-            "description": "True when the key Secret holds the key of the provider.",
+            "description": "True when the key Secret holds the key of the provider. It is false for a provider with an engineRef.",
             "type": "boolean"
           },
           "name": {
@@ -16492,7 +16532,7 @@
                 }
               }
             },
-            "description": "The provider is not listed or takes no key."
+            "description": "The provider is not listed, takes no key, or reads its key from the secrets engine."
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -16550,7 +16590,7 @@
                 }
               }
             },
-            "description": "The provider is not listed, takes no key, or the key is empty, whitespace, or longer than 4096 bytes."
+            "description": "The provider is not listed, takes no key, reads its key from the secrets engine, or the key is empty, whitespace, or longer than 4096 bytes."
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"

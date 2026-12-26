@@ -14,7 +14,6 @@ import (
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/controller/runners"
-	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 )
 
 // defaultCellGatewayGRPCPort is the gateway's built-in gRPC listen port,
@@ -427,19 +426,5 @@ func (r *Reconciler) reconcileCellNetworkPolicy(ctx context.Context, cr *v1alpha
 // with the feature off. known is false when this replica cannot read the Service
 // of the engine and has no earlier answer.
 func (r *Reconciler) cellEngineRules(ctx context.Context) (rules []networkingv1.NetworkPolicyEgressRule, known bool, err error) {
-	if r.engineEgress == nil {
-		return nil, true, nil
-	}
-	engines, err := crdstore.List[v1alpha1.SecretsEngine](ctx, r.store, "", "")
-	if err != nil {
-		return nil, false, fmt.Errorf("list the secrets engine: %w", err)
-	}
-	// A mite holds one engine, the one of SecretsState.
-	engine := v1alpha1.OldestSecretsEngine(engines)
-	if engine == nil {
-		return nil, true, nil
-	}
-	// The Ready condition of the object reports the problem of a rule.
-	rules, _, known = r.engineEgress.Rules(ctx, engine.Spec)
-	return rules, known, nil
+	return r.engineEgress.storedRules(ctx, r.store)
 }

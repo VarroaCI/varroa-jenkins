@@ -1,9 +1,12 @@
 package controller
 
 import (
+	"context"
 	"os"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -296,5 +299,73 @@ func TestAssistantPolicyGolden(t *testing.T) {
 	}
 	if string(got) != string(want) {
 		t.Errorf("the policy changed:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestAssistantPolicyWithReference(t *testing.T) {
+	now := time.Now()
+	store := crdstore.NewFake()
+	crdstore.MustSeed(store, &v1alpha1.SecretsEngine{ObjectMeta: metav1.ObjectMeta{Name: "main"}, Spec: engineSpec(testEngineAddress)})
+	assistantObject(t, store, keyProvider("a"))
+	network := networkWith(engineServiceObject(nil))
+	r := reconcilerFor(store, network, true)
+	r.EngineEgress = NewEngineEgress(network, func() time.Time { return now })
+	// tick returns the ports of the rules of the policy, and nil with no policy.
+	tick := func(providers ...v1alpha1.AssistantProvider) []int {
+		t.Helper()
+		stored, err := crdstore.Get[v1alpha1.AssistantConfig](t.Context(), store, v1alpha1.AssistantConfigName, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		stored.Spec.Providers = providers
+		if err := crdstore.ApplyAt(t.Context(), store, stored); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Tick(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		np := network.policies[egressPolicyKey()]
+		if np == nil {
+			return nil
+		}
+		var ports []int
+		for _, rule := range np.Spec.Egress {
+			ports = append(ports, rule.Ports[0].Port.IntValue())
+		}
+		return ports
+	}
+	check := func(step string, got []int, want ...int) {
+		t.Helper()
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: the rules have the ports %v, want %v", step, got, want)
+		}
+	}
+	check("no reference", tick(keyProvider("a"), keyProvider("b")), 443, 443)
+	check("two references", tick(engineProvider("a"), engineProvider("b")), 443, 443, 8200)
+	if to := network.policies[egressPolicyKey()].Spec.Egress[2].To; len(to) != 1 || to[0].PodSelector.MatchLabels["app"] != "engine" {
+		t.Errorf("the engine rule has the peers %+v, want the pods of the Service", to)
+	}
+
+	// The engine rule needs no rule of a provider beside it.
+	bare := engineProvider("a")
+	bare.CIDRs = nil
+	check("no address range", tick(bare), 8200)
+	if c := egressCondition(t, store); c.Status != metav1.ConditionFalse || !strings.Contains(c.Message, "a (no CIDRs)") {
+		t.Errorf("condition %+v, want the provider with no rule", c)
+	}
+	check("the last reference went away", tick(keyProvider("a")), 443)
+
+	r.EngineEgress = nil
+	check("the feature off", tick(engineProvider("a")), 443)
+
+	// A replica with no answer for the Service leaves the whole policy as it is, and
+	// it writes the status.
+	r.EngineEgress = NewEngineEgress(network, func() time.Time { return now })
+	check("before the read fault", tick(engineProvider("a")), 443, 8200)
+	r.EngineEgress = NewEngineEgress(network, func() time.Time { return now })
+	network.serviceErr = context.DeadlineExceeded
+	check("a read fault with no answer", tick(engineProvider("a"), engineProvider("b")), 443, 8200)
+	if n := len(storedStatus(t, store).Providers); n != 2 {
+		t.Errorf("the status names %d providers, want 2", n)
 	}
 }

@@ -106,6 +106,7 @@ type AssistantConfigSpec struct {
 
 // AssistantProvider is one model provider of the assistant.
 // +kubebuilder:validation:XValidation:rule="self.kind != 'openai-compatible' || (has(self.baseURL) && size(self.baseURL) > 0)",message="baseURL is required for openai-compatible"
+// +kubebuilder:validation:XValidation:rule="!has(self.engineRef) || !has(self.auth) || self.auth != 'none'",message="engineRef needs the auth apiKey, because a provider with the auth none takes no key"
 type AssistantProvider struct {
 	// Name is the DNS label that identifies the provider. It also names the key in the key Secret.
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`
@@ -129,11 +130,15 @@ type AssistantProvider struct {
 	// Trust is internal for a provider in the cluster network and external for any other.
 	// +kubebuilder:validation:Enum=internal;external
 	Trust string `json:"trust"`
-	// Auth is apiKey when the provider needs a key in the key Secret, and none otherwise.
+	// Auth is apiKey when the provider needs a key, and none otherwise.
 	// +optional
 	// +kubebuilder:default=apiKey
 	// +kubebuilder:validation:Enum=apiKey;none
 	Auth string `json:"auth,omitempty"`
+	// EngineRef names the key of the provider in the secrets engine. It replaces
+	// the key of the key Secret.
+	// +optional
+	EngineRef *AssistantEngineRef `json:"engineRef,omitempty"`
 	// CIDRs lists the address ranges that the egress policy allows for this provider.
 	// A BaseURL host <service>.<namespace>.svc needs no range: the operator allows the pods of that Service.
 	// A range that holds a Service or load balancer address of this cluster may not match.
@@ -147,6 +152,31 @@ type AssistantProvider struct {
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:validation:Maximum=65535
 	Port int32 `json:"port,omitempty"`
+}
+
+// AssistantEngineRef names one field of one secret in the secrets engine. It
+// holds no value.
+type AssistantEngineRef struct {
+	// Engine is the name of the SecretsEngine object.
+	// +optional
+	// +kubebuilder:default=main
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	Engine string `json:"engine,omitempty"`
+	// Role is the role of the engine that the read signs in with.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=255
+	Role string `json:"role"`
+	// Path is the path of the secret, with its mount. The rule is the syntax of the
+	// provider, which refuses each other path at the read.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=512
+	// +kubebuilder:validation:XValidation:rule=`self.matches(r'^([^/.?#%\p{Cc}]|\.[^/.?#%\p{Cc}]|\.\.[^/?#%\p{Cc}])[^/?#%\p{Cc}]*(/([^/.?#%\p{Cc}]|\.[^/.?#%\p{Cc}]|\.\.[^/?#%\p{Cc}])[^/?#%\p{Cc}]*)*$')`,message="a path has no empty segment, no segment . or .., no control character, and none of ? # %"
+	Path string `json:"path"`
+	// Field is the field of the secret that holds the key.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=255
+	Field string `json:"field"`
 }
 
 // AssistantBudgets are the spend limits of the assistant. A zero value means the default.

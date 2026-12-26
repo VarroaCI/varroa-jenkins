@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"time"
+	"unicode/utf8"
 )
 
 // Limits that the schema and the validation share.
@@ -18,6 +19,8 @@ const (
 	assistantMaxCIDRs      = 16
 	assistantMaxBaseURLLen = 2048
 	assistantMaxProviderID = 63
+	assistantMaxEnginePath = 512
+	assistantMaxEngineText = 255
 )
 
 var (
@@ -121,6 +124,9 @@ func validateAssistantProvider(i int, p *AssistantProvider) error {
 	default:
 		return fmt.Errorf("assistantconfig: providers[%d].auth %q is not valid", i, p.Auth)
 	}
+	if err := validateAssistantEngineRef(i, p); err != nil {
+		return err
+	}
 	if n := len(p.Models); n < 1 || n > assistantMaxModels {
 		return fmt.Errorf("assistantconfig: providers[%d].models holds %d entries, the limit is 1 to %d", i, n, assistantMaxModels)
 	}
@@ -139,6 +145,30 @@ func validateAssistantProvider(i int, p *AssistantProvider) error {
 	}
 	if p.Port < 0 || p.Port > 65535 {
 		return fmt.Errorf("assistantconfig: providers[%d].port %d is out of range", i, p.Port)
+	}
+	return nil
+}
+
+// validateAssistantEngineRef checks the reference of a provider. The schema also
+// checks the syntax of the path.
+func validateAssistantEngineRef(i int, p *AssistantProvider) error {
+	if p.EngineRef == nil {
+		return nil
+	}
+	if p.Auth == AssistantAuthNone {
+		return fmt.Errorf("assistantconfig: providers[%d].engineRef needs the auth apiKey, because a provider with the auth none takes no key", i)
+	}
+	for _, f := range []struct {
+		name, value string
+		limit       int
+	}{
+		{"role", p.EngineRef.Role, assistantMaxEngineText},
+		{"path", p.EngineRef.Path, assistantMaxEnginePath},
+		{"field", p.EngineRef.Field, assistantMaxEngineText},
+	} {
+		if f.value == "" || utf8.RuneCountInString(f.value) > f.limit {
+			return fmt.Errorf("assistantconfig: providers[%d].engineRef.%s must hold 1 to %d characters", i, f.name, f.limit)
+		}
 	}
 	return nil
 }

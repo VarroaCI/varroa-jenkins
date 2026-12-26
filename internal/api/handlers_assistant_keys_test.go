@@ -127,3 +127,22 @@ func TestAssistantKeyActivityHoldsNoKey(t *testing.T) {
 		t.Fatalf("an activity event holds the key: %s", raw)
 	}
 }
+
+func TestStoredKeyRefusedWithReference(t *testing.T) {
+	f, op, sink := assistantKeyFixture(t)
+	f.rt.Live.Load().Config.Providers[0].KeyFromSource = true
+	for method, body := range map[string]any{http.MethodPut: map[string]string{"apiKey": "sk-test-key"}, http.MethodDelete: nil} {
+		rec := f.do(t, f.admin, method, keyPath("smoke"), body)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s: %d %s, want 400", method, rec.Code, rec.Body.String())
+		}
+		var got map[string]any
+		decodeBody(t, rec, &got)
+		if got["code"] != "provider_key_in_engine" {
+			t.Errorf("%s: code %v", method, got["code"])
+		}
+	}
+	if len(op.keys)+len(op.cleared)+len(sink.events) != 0 {
+		t.Error("a refused write reached the operator or the activity feed")
+	}
+}

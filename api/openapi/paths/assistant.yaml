@@ -632,7 +632,7 @@
       "204":
         description: The key is stored. The reply has no body.
       "400":
-        description: The provider is not listed, takes no key, or the key is empty, whitespace, or longer than 4096 bytes.
+        description: The provider is not listed, takes no key, reads its key from the secrets engine, or the key is empty, whitespace, or longer than 4096 bytes.
         content:
           application/json:
             schema:
@@ -659,7 +659,7 @@
       "204":
         description: The key is removed. The reply has no body.
       "400":
-        description: The provider is not listed or takes no key.
+        description: The provider is not listed, takes no key, or reads its key from the secrets engine.
         content:
           application/json:
             schema:
