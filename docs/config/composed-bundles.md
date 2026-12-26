@@ -61,6 +61,8 @@ replaces that bundle.
 
 The new controller wizard composes a bundle when you select **Compose new**. Its catalog picker groups items by namespace, with the platform namespace first. Each row shows the item type, name, namespace, catalog source, and version. Update-center plugin versions sit behind one row at the end of the platform group. A search or a type filter opens that row.
 
+**Preview merged JCasC** composes the bundle with your variables and saves nothing. It shows each error of the bundle, such as a Git input that Varroa cannot read. An error does not stop the create. The new bundle then has the same error until you correct the cause. The preview reports a variable with an empty value as unresolved, but the create sends the empty value. A change of the inputs, the cluster, or the namespace hides the result.
+
 The wizard saves the bundle as `<controller>-bundle` in the namespace of the controller. The annotation `varroa.dev/inline-bundle-controller-uid` on a bundle names the controller that Varroa made it for. The delete of a controller removes its bundle only when the bundle has the annotation of this controller and no other controller or Tenant uses it. An edit of the bundle does not change this rule.
 
 **Download YAML** on the last step gives a file with the same bundle and a controller that refers to it. Apply the file with `kubectl apply -f`. `varroactl create controller` refuses this file, because it reads one controller. A bundle that you apply from this file has no annotation, so it stays when you delete the controller.

@@ -269,6 +269,7 @@ describe("ComposerTray", () => {
             missing: ["item-gone"],
             drifted: ["item-drifted"],
             warnings: ["Some plugin version mismatch"],
+            errors: [],
           },
         }),
       );

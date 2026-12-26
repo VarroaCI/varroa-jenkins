@@ -970,6 +970,8 @@ export interface ComposedBundlePreview {
   missing: string[];
   drifted: string[];
   warnings: string[];
+  /** Each cause that makes the bundle invalid or unread. The answer is still 200. */
+  errors: string[];
 }
 
 export interface ComposedBundle {

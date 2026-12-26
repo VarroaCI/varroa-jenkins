@@ -631,6 +631,13 @@ describe("Composed Bundle API", () => {
     expect(opts.method).toBe("POST");
   });
 
+  it("previewComposedBundle keeps the errors, and fills an absent list", async () => {
+    mockBffFetch.mockResolvedValueOnce({ errors: ["input[0]: not read"] });
+    expect((await previewComposedBundle("core", "varroa-system", {})).errors).toEqual(["input[0]: not read"]);
+    mockBffFetch.mockResolvedValueOnce({ missing: null });
+    expect(await previewComposedBundle("core", "varroa-system", {})).toEqual({ missing: [], drifted: [], warnings: [], errors: [] });
+  });
+
   it("createComposedBundle POSTs to namespaced path", async () => {
     await createComposedBundle("core", "my-ns", { apiVersion: "varroa.dev/v1alpha1" as const, kind: "ComposedBundle" as const, metadata: { name: "b" }, spec: {} });
     const [url, opts] = mockBffFetch.mock.calls[0];

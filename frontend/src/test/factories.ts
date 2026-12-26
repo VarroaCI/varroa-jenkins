@@ -207,6 +207,7 @@ export function createComposedBundlePreview(
     missing: [],
     drifted: [],
     warnings: [],
+    errors: [],
     ...overrides,
   };
 }

@@ -577,15 +577,15 @@ export function getComposedBundle(cluster: string, ns: string, name: string): Pr
 }
 
 export async function previewComposedBundle(cluster: string, ns: string, spec: ComposedBundleSpec): Promise<ComposedBundlePreview> {
-  // The Go BFF serializes nil slices as JSON null (missing/drifted/warnings have
-  // no omitempty). Normalize to [] so the declared string[] types hold and
-  // consumers can read .length / .map without crashing on an empty bundle.
+  // The BFF leaves out an empty `errors`, and a list can be null. Normalize each
+  // list to [] so the declared string[] types hold for every consumer.
   const p = await bffFetch<ComposedBundlePreview>(`/clusters/${enc(cluster)}/composedbundles/${encodeURIComponent(ns)}/preview`, { method: "POST", body: JSON.stringify(spec) });
   return {
     ...p,
     missing: p.missing ?? [],
     drifted: p.drifted ?? [],
     warnings: p.warnings ?? [],
+    errors: p.errors ?? [],
   };
 }
 

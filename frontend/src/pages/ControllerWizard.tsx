@@ -471,6 +471,9 @@ export default function ControllerWizard() {
   const [previewMissing, setPreviewMissing] = useState<string[]>([]);
   const [previewDrifted, setPreviewDrifted] = useState<string[]>([]);
   const [previewWarnings, setPreviewWarnings] = useState<string[]>([]);
+  const [previewFaults, setPreviewFaults] = useState<string[]>([]);
+  // The draft fields that the shown preview result belongs to.
+  const [previewedFor, setPreviewedFor] = useState<Pick<WizardDraft, "composeSpec" | "cluster" | "namespace"> | null>(null);
   const [preflightChecks, setPreflightChecks] = useState<PreflightCheck[]>([]);
   const [preflightLoading, setPreflightLoading] = useState(false);
   const [deploying, setDeploying] = useState(false);
@@ -750,16 +753,29 @@ export default function ControllerWizard() {
     return "";
   }, [draft.name, draft.ingressHost, draft.ingressMode, draft.config]);
 
+  // A result for other inputs, another cluster, or another namespace is out of
+  // date, also when its answer arrives after the change.
+  const previewCurrent =
+    previewedFor !== null &&
+    previewedFor.composeSpec === draft.composeSpec &&
+    previewedFor.cluster === draft.cluster &&
+    previewedFor.namespace === draft.namespace;
+
   const handlePreviewBundle = async () => {
     if (!draft.composeSpec) return;
+    const { composeSpec, cluster, namespace } = draft;
     setPreviewError(null);
     setPreviewOutput("");
     setUnresolvedVars([]);
     setPreviewMissing([]);
     setPreviewDrifted([]);
     setPreviewWarnings([]);
+    setPreviewFaults([]);
     try {
-      const result = await previewComposedBundle(draft.cluster || "core", draft.namespace || "default", draft.composeSpec);
+      // The compose counts a variable with an empty value as set. Leave it out,
+      // so the preview still reports it. The create sends it.
+      const variables = Object.fromEntries(Object.entries(draft.composeVariables).filter(([, v]) => v !== ""));
+      const result = await previewComposedBundle(cluster || "core", namespace || "default", { ...composeSpec, variables });
       const combined = [
         result.jenkinsYaml && `# --- jenkins.yaml ---\n${result.jenkinsYaml}`,
         result.pluginsYaml && `# --- plugins.yaml ---\n${result.pluginsYaml}`,
@@ -769,16 +785,18 @@ export default function ControllerWizard() {
         .filter(Boolean)
         .join("\n\n");
       setPreviewOutput(combined || "(empty)");
-      // client.ts already normalizes null → [] for missing/drifted.
+      // client.ts already normalizes an absent list to [].
       setPreviewMissing(result.missing);
       setPreviewDrifted(result.drifted);
       setPreviewWarnings(result.warnings ?? []);
+      setPreviewFaults(result.errors ?? []);
       if ((result as unknown as Record<string, unknown>).unresolvedVariables) {
         setUnresolvedVars((result as unknown as Record<string, unknown>).unresolvedVariables as string[]);
       }
     } catch (e: unknown) {
       setPreviewError(e instanceof Error ? e.message : "Preview failed");
     }
+    setPreviewedFor({ composeSpec, cluster, namespace });
   };
 
   const addComposeInput = (item: CatalogItemSummary) => {
@@ -1642,17 +1660,25 @@ export default function ControllerWizard() {
                     </button>
                   </div>
 
-                  {previewError && <div className={styles.errorBanner}>{previewError}</div>}
+                  {previewCurrent && previewError && <div className={styles.errorBanner} role="alert">{previewError}</div>}
 
-                  {previewMissing.length > 0 && (
+                  {previewCurrent && previewFaults.length > 0 && (
+                    <div className={styles.errorBanner} role="alert">
+                      {previewFaults.map((text, i) => (
+                        <div key={i}>{text}</div>
+                      ))}
+                    </div>
+                  )}
+
+                  {previewCurrent && previewMissing.length > 0 && (
                     <div className={styles.errorBanner}>Missing items: {previewMissing.join(", ")}</div>
                   )}
 
-                  {previewDrifted.length > 0 && (
+                  {previewCurrent && previewDrifted.length > 0 && (
                     <div className={styles.warnBanner}>Drifted items: {previewDrifted.join(", ")}</div>
                   )}
 
-                  {previewWarnings.length > 0 && (
+                  {previewCurrent && previewWarnings.length > 0 && (
                     <div className={styles.warnBanner}>
                       {previewWarnings.map((w, i) => (
                         <div key={i}>{w}</div>
@@ -1660,7 +1686,7 @@ export default function ControllerWizard() {
                     </div>
                   )}
 
-                  {previewOutput && (
+                  {previewCurrent && previewOutput && (
                     <div className={styles.previewOutput}>
                       <div className={styles.yaml}>{previewOutput}</div>
                     </div>
