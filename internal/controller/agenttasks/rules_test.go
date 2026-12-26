@@ -103,3 +103,36 @@ func TestBuildRulesRefuses(t *testing.T) {
 		t.Errorf("a wildcard with no workspace: %v", err)
 	}
 }
+
+// TestRuleForEngineCredential proves that an entry with a declaration gets the rule of
+// an entry with a Secret, also for a fork.
+func TestRuleForEngineCredential(t *testing.T) {
+	t.Parallel()
+
+	entry := sandboxapi.Reach{Host: "api.example.com", Header: "X-Api-Key", Prefix: "Key "}
+	for name, edit := range map[string]func(r *sandboxapi.StartRequest){
+		"run":             func(*sandboxapi.StartRequest) {},
+		"fork":            func(r *sandboxapi.StartRequest) { r.Fork = true },
+		"fork, allowed":   func(r *sandboxapi.StartRequest) { r.Fork, r.Reach[0].AllowForks = true, true },
+		"passthrough set": func(r *sandboxapi.StartRequest) { r.Reach[0].Passthrough = true },
+	} {
+		build := func(source func(r *sandboxapi.Reach)) []v2.Rule {
+			t.Helper()
+			req := sandboxapi.StartRequest{Reach: []sandboxapi.Reach{entry}}
+			source(&req.Reach[0])
+			edit(&req)
+			rules, err := BuildRules(req, ruleOptions)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			return rules
+		}
+		want := build(func(r *sandboxapi.Reach) { r.SecretName = "model" })
+		if got := build(func(r *sandboxapi.Reach) { r.Declaration = "model" }); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: rules = %+v, want %+v", name, got, want)
+		}
+		if injected := want[1].Inject != nil; injected != (name == "run" || name == "fork, allowed") {
+			t.Errorf("%s: injected = %v", name, injected)
+		}
+	}
+}

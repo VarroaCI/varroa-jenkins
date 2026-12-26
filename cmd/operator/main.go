@@ -1391,13 +1391,15 @@ func main() {
 			logger.Error("agent tasks", "error", err)
 			os.Exit(1)
 		}
+		taskSecrets, workspaceSecrets := taskEngine(forgeAnswerer.Engine, clientsetClient, busConn, cluster, actPub.Publish, logger.With("component", "secrets_engine"))
 		tokens, err := newTokenListener(tasksCA, os.Getenv(envTokenService), &tokenendpoint.Handler{
 			Cluster: cluster,
 			Actors:  newActorVerifier(os.Getenv("VARROA_AGENT_TASKS_SUBSTRATE_NAMESPACE"), os.Getenv("VARROA_AGENT_TASKS_SUBSTRATE_ATESPACE")),
 			Runs:    tokenapi.Relay{Conn: busConn},
 			Tenants: clientsetClient,
-			Forge:   forgeAnswerer,
+			Forge:   forgeAnswerer.WithEngine(workspaceSecrets),
 			Secrets: clientsetClient,
+			Engine:  taskSecrets,
 			Logger:  logger.With("component", "agenttask_token"),
 		}, logger)
 		if err != nil {

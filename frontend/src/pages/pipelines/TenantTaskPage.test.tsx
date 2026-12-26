@@ -234,7 +234,7 @@ describe("TenantTaskPage", () => {
           reach: [{
             host: "api.example", port: 8443, env: "API_TOKEN", allowForks: true,
             credential: { secretRef: { name: "api", key: "token" }, header: "Authorization", prefix: "Bearer " },
-          }],
+          }, { host: "models.example", credential: { engineCredential: "model-key", header: "X-Api-Key" } }],
           limits: { timeout: "30m0s", concurrency: 1, concurrencyPolicy: "Skip" },
         },
         status: {
@@ -251,6 +251,7 @@ describe("TenantTaskPage", () => {
     expect(screen.getByText(
       'https://api.example:8443 · credential api/token in Authorization with the prefix "Bearer" · variable API_TOKEN · also for forks',
     )).toBeInTheDocument();
+    expect(screen.getByText("https://models.example · credential model-key of the secrets engine in X-Api-Key")).toBeInTheDocument();
     expect(screen.getByText("Pull request into the default branch")).toBeInTheDocument();
     expect(screen.getByText("Runs at one time: 1 (Skip)")).toBeInTheDocument();
     expect(container.querySelector("img, input, textarea, select")).toBeNull();

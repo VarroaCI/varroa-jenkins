@@ -285,7 +285,8 @@ type EngineCredential struct {
 	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9._-]*[A-Za-z0-9_-][A-Za-z0-9._-]*$`
 	Filename string `json:"filename,omitempty"`
 	// AllowedHosts lists the hosts that can get the credential. A library, a scan,
-	// a Jenkinsfile, a commit status, and a poll need a host of the list.
+	// a Jenkinsfile, a commit status, a poll, and an agent task need a host of the
+	// list.
 	// +optional
 	// +listType=set
 	// +kubebuilder:validation:MaxItems=16

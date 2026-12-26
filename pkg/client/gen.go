@@ -7180,14 +7180,16 @@ type ComponentsSchemasAgentTaskSpec struct {
 	Reach *[]struct {
 		AllowForks *bool `json:"allowForks,omitempty"`
 
-		// Credential The Secret key and the header that carries it. It never holds the value.
+		// Credential The source of the value and the header that carries it. It needs exactly one of secretRef and engineCredential, and it never holds the value.
 		Credential *struct {
-			Header    *string `json:"header,omitempty"`
-			Prefix    *string `json:"prefix,omitempty"`
-			SecretRef struct {
+			// EngineCredential The id of a declaration in spec.pipelines.secrets of the Tenant, with the use agentTask and the kind secretText.
+			EngineCredential *string `json:"engineCredential,omitempty"`
+			Header           *string `json:"header,omitempty"`
+			Prefix           *string `json:"prefix,omitempty"`
+			SecretRef        *struct {
 				Key  string `json:"key"`
 				Name string `json:"name"`
-			} `json:"secretRef"`
+			} `json:"secretRef,omitempty"`
 		} `json:"credential,omitempty"`
 		Env         *string                                    `json:"env,omitempty"`
 		Host        string                                     `json:"host"`
@@ -7279,14 +7281,16 @@ type ComponentsSchemasAgentTaskSpecInput struct {
 	Reach *[]struct {
 		AllowForks *bool `json:"allowForks,omitempty"`
 
-		// Credential The Secret key and the header that carries it. It never holds the value.
+		// Credential The source of the value and the header that carries it. It needs exactly one of secretRef and engineCredential, and it never holds the value.
 		Credential *struct {
-			Header    *string `json:"header,omitempty"`
-			Prefix    *string `json:"prefix,omitempty"`
-			SecretRef struct {
+			// EngineCredential The id of a declaration in spec.pipelines.secrets of the Tenant, with the use agentTask and the kind secretText.
+			EngineCredential *string `json:"engineCredential,omitempty"`
+			Header           *string `json:"header,omitempty"`
+			Prefix           *string `json:"prefix,omitempty"`
+			SecretRef        *struct {
 				Key  string `json:"key"`
 				Name string `json:"name"`
-			} `json:"secretRef"`
+			} `json:"secretRef,omitempty"`
 		} `json:"credential,omitempty"`
 		Env         *string                                         `json:"env,omitempty"`
 		Host        string                                          `json:"host"`

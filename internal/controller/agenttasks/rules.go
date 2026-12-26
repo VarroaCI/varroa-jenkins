@@ -109,7 +109,7 @@ func reachRule(i int, r sandboxapi.Reach, fork bool, o RuleOptions) (v2.Rule, er
 	default:
 		return v2.Rule{}, errors.New("the scheme is not http or https")
 	}
-	if r.SecretName == "" || r.Passthrough || (fork && !r.AllowForks) {
+	if (r.SecretName == "" && r.Declaration == "") || r.Passthrough || (fork && !r.AllowForks) {
 		return rule, nil
 	}
 	if r.Header == "" {

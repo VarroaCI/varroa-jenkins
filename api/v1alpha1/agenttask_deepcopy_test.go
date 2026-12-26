@@ -36,7 +36,8 @@ func fullAgentTask() *AgentTask {
 			Reach: []AgentTaskReach{{
 				Host: "api.example.org", Port: 443, Scheme: "https", Passthrough: true, Env: "API_KEY", AllowForks: true,
 				Credential: &AgentTaskReachCredential{
-					SecretRef: AgentTaskSecretRef{Name: "s", Key: "k"}, Header: "Authorization", Prefix: &prefix,
+					// The CRD refuses the two sources together. The copy test needs both.
+					SecretRef: &AgentTaskSecretRef{Name: "s", Key: "k"}, EngineCredential: "e", Header: "Authorization", Prefix: &prefix,
 				},
 			}},
 			Outputs: AgentTaskOutputs{
@@ -205,7 +206,7 @@ func TestAgentTaskCopyOfEachPart(t *testing.T) {
 		"workspace":  {s.Workspace, s.Workspace.DeepCopy()},
 		"reach":      {&s.Reach[0], s.Reach[0].DeepCopy()},
 		"credential": {s.Reach[0].Credential, s.Reach[0].Credential.DeepCopy()},
-		"secretRef":  {&s.Reach[0].Credential.SecretRef, s.Reach[0].Credential.SecretRef.DeepCopy()},
+		"secretRef":  {s.Reach[0].Credential.SecretRef, s.Reach[0].Credential.SecretRef.DeepCopy()},
 		"outputs":    {&s.Outputs, s.Outputs.DeepCopy()},
 		"issues":     {s.Outputs.Issues, s.Outputs.Issues.DeepCopy()},
 		"pr":         {s.Outputs.PullRequest, s.Outputs.PullRequest.DeepCopy()},

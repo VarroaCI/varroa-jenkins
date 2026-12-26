@@ -48,11 +48,17 @@ type Request struct {
 	Audience string `json:"audience"`
 }
 
-// ReachRef names the Secret key of a reach entry. It never holds the value.
+// ReachRef names the Secret key or the declaration of a reach entry. It never
+// holds the value, and no role or path of the secrets engine.
 type ReachRef struct {
-	SecretName string `json:"secretName"`
-	Key        string `json:"key"`
+	SecretName string `json:"secretName,omitempty"`
+	Key        string `json:"key,omitempty"`
 	Host       string `json:"host"`
+	// Declaration is the id of a declaration of the Tenant. Task and Fork are then
+	// the facts of the run for its identity.
+	Declaration string `json:"declaration,omitempty"`
+	Task        string `json:"task,omitempty"`
+	Fork        bool   `json:"fork,omitempty"`
 }
 
 // Reply answers a Request. SessionToken is a credential, so each print and log

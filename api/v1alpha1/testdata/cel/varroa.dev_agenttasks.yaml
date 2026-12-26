@@ -209,6 +209,30 @@ cases:
     field: spec.reach[0]
     new: {spec: {reach: [{host: api.example.com, credential: {secretRef: {name: s, key: k}, header: x-api-key, prefix: ""}}]}}
     want: accept
+  - name: credential with two sources refused
+    rule: |-
+      has(self.secretRef) != has(self.engineCredential)
+    field: spec.reach[0].credential
+    new: {spec: {reach: [{host: api.example.com, credential: {secretRef: {name: s, key: k}, engineCredential: model}}]}}
+    want: reject
+  - name: credential with no source refused
+    rule: |-
+      has(self.secretRef) != has(self.engineCredential)
+    field: spec.reach[0].credential
+    new: {spec: {reach: [{host: api.example.com, credential: {header: x-api-key}}]}}
+    want: reject
+  - name: credential with a declaration accepted
+    rule: |-
+      has(self.secretRef) != has(self.engineCredential)
+    field: spec.reach[0].credential
+    new: {spec: {reach: [{host: api.example.com, credential: {engineCredential: model}}]}}
+    want: accept
+  - name: credential with a Secret accepted
+    rule: |-
+      has(self.secretRef) != has(self.engineCredential)
+    field: spec.reach[0].credential
+    new: {spec: {reach: [{host: api.example.com, credential: {secretRef: {name: s, key: k}}}]}}
+    want: accept
   - name: timeout of 0s refused
     rule: |-
       !has(self.timeout) || duration(self.timeout) > duration('0s')

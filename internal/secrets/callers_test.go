@@ -34,6 +34,9 @@ var revealCallers = []string{
 	// The value goes into a provider.Key, which prints [redacted] and gives its bytes
 	// only to the header of a model call.
 	"internal/assistantconfig/enginekeys.go read Reveal",
+	// The value goes into the answer of the token endpoint, for the egress gateway
+	// that asked for it.
+	"internal/controller/agenttasks/tokenendpoint/engine.go headerValue Reveal",
 	// The engine in memory is for tests.
 	"internal/secrets/secretstest/conformance.go sign Raw",
 	"internal/secrets/secretstest/conformance.go wantValue Reveal",

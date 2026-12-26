@@ -13,6 +13,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 	"github.com/varroaci/varroa-jenkins/internal/bus"
+	"github.com/varroaci/varroa-jenkins/internal/controller/agenttasks/tokenendpoint"
 	"github.com/varroaci/varroa-jenkins/internal/controller/forgeops"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 	"github.com/varroaci/varroa-jenkins/internal/secrets"
@@ -30,9 +31,23 @@ func forgeEngine(enabled bool, store crdstore.Backend, conn *bus.Conn, cluster s
 	if !enabled {
 		return nil
 	}
-	reader := newEngineReader(store, identityrelay.Relay{Conn: conn, Cluster: cluster, Kind: bus.IdentityKindOperator}, logger)
+	reader := newEngineReader(store, identityrelay.Relay{Conn: conn, Cluster: cluster, Kind: bus.IdentityKindOperator}, secrets.DefaultLimits, logger)
 	events := &secretEvents{cluster: cluster, publish: publish, now: time.Now}
 	return &forgeops.EngineCredentials{Reader: reader, Events: events.note}
+}
+
+// taskEngine returns the two readers of the token endpoint: the declarations of the
+// reach entries, and those of the forge for the workspace. Both have the short limits
+// of the endpoint. The events of the forge stay in the list of forge. It answers nil
+// with the feature off, when forge is nil.
+func taskEngine(forge *forgeops.EngineCredentials, store crdstore.Backend, conn *bus.Conn, cluster string, publish func(activity.Event), logger *slog.Logger) (*tokenendpoint.Engine, *forgeops.EngineCredentials) {
+	if forge == nil {
+		return nil, nil
+	}
+	reader := newEngineReader(store, identityrelay.Relay{Conn: conn, Cluster: cluster, Kind: bus.IdentityKindOperator}, tokenendpoint.EngineLimits, logger)
+	events := &secretEvents{cluster: cluster, publish: publish, now: time.Now}
+	return &tokenendpoint.Engine{Tenants: store, Reader: reader, Events: events.noteTask},
+		&forgeops.EngineCredentials{Reader: reader, Events: forge.Events}
 }
 
 // engineReader is the secrets.Reader of the operator. It reads the SecretsEngine
@@ -40,6 +55,7 @@ func forgeEngine(enabled bool, store crdstore.Backend, conn *bus.Conn, cluster s
 type engineReader struct {
 	store  crdstore.Backend
 	tokens secrets.TokenSource
+	limits secrets.Limits
 	open   func(v1alpha1.SecretsEngineSpec) (secrets.Provider, error)
 	logger *slog.Logger
 
@@ -50,8 +66,8 @@ type engineReader struct {
 	reader     secrets.Reader
 }
 
-func newEngineReader(store crdstore.Backend, tokens secrets.TokenSource, logger *slog.Logger) *engineReader {
-	return &engineReader{store: store, tokens: tokens, open: providers.Open, logger: logger}
+func newEngineReader(store crdstore.Backend, tokens secrets.TokenSource, limits secrets.Limits, logger *slog.Logger) *engineReader {
+	return &engineReader{store: store, tokens: tokens, limits: limits, open: providers.Open, logger: logger}
 }
 
 // Read implements secrets.Reader.
@@ -66,7 +82,7 @@ func (r *engineReader) Read(ctx context.Context, by secrets.Subject, refs []secr
 // current returns the reader of the object that counts now. An object that this
 // process cannot read is a refusal that a later read can pass.
 func (r *engineReader) current(ctx context.Context) (secrets.Reader, error) {
-	ctx, cancel := context.WithTimeout(ctx, secrets.DefaultLimits.Identity)
+	ctx, cancel := context.WithTimeout(ctx, r.limits.Identity)
 	defer cancel()
 	engines, err := crdstore.List[v1alpha1.SecretsEngine](ctx, r.store, "", "")
 	if err != nil {
@@ -88,7 +104,7 @@ func (r *engineReader) current(ctx context.Context) (secrets.Reader, error) {
 		return nil, secrets.NewError(secrets.ReasonInvalidReference)
 	}
 	r.uid, r.generation = engine.UID, engine.Generation
-	r.reader = secrets.NewReader(map[string]secrets.Provider{engine.Name: provider}, r.tokens)
+	r.reader = secrets.NewReaderWithLimits(map[string]secrets.Provider{engine.Name: provider}, r.tokens, r.limits)
 	return r.reader, nil
 }
 
@@ -103,31 +119,41 @@ type secretEvents struct {
 	sent map[string]time.Time
 }
 
-// note publishes the event of one read of the credential name. An equal event goes
-// out one time in an hour. The event holds no value, no role, and no path.
-func (s *secretEvents) note(tenant, name string, err error) {
+// note publishes the event of one read of the credential name for a forge call.
+func (s *secretEvents) note(tenant, name string, err error) { s.noteTask(tenant, "", name, err) }
+
+// noteTask publishes the event of one read of the credential name. task is empty for
+// a read of no agent task. An equal event goes out one time in an hour. The event
+// holds no value, no role, and no path.
+func (s *secretEvents) noteTask(tenant, task, name string, err error) {
+	gave, read := "The secrets engine gave "+name, "The read of "+name
+	if task != "" {
+		gave, read = gave+" to the task "+task, read+" for the task "+task
+	}
 	e := activity.Event{
 		Timestamp: s.now().UTC(), Type: activity.SecretReadType, Source: "operator", Actor: "operator",
 		Cluster: s.cluster, Severity: "info", ItemPath: tenant, Tenant: activity.PipelinesTenant(tenant), SecretName: name,
-		Message: "The secrets engine gave " + name + ".",
+		Message: gave + ".",
 	}
+	claim := ""
 	if err != nil {
 		refused := secrets.NewError(secrets.ReasonEngineUnreachable)
 		_ = errors.As(err, &refused)
 		e.Type, e.Severity, e.Reason = activity.SecretRefusedType, "warning", string(refused.Reason)
-		e.Message = "The read of " + name + " failed: " + e.Reason
-		if claim := secrets.KnownClaim(refused.Claim); claim != "" {
+		e.Message = read + " failed: " + e.Reason
+		if claim = secrets.KnownClaim(refused.Claim); claim != "" {
 			e.Message += " (" + claim + ")"
 		}
 		e.Message += "."
 	}
-	if s.take(strings.Join([]string{tenant, e.Type, name, e.Reason}, "\x00"), e.Timestamp) {
+	if s.take(strings.Join([]string{tenant, task, e.Type, name, e.Reason, claim}, "\x00"), e.Timestamp) {
 		s.publish(e)
 	}
 }
 
-// take reports whether the event of key goes out now, and notes it. The keys come
-// from the declarations of the tenants. A key that is too old leaves the list.
+// take reports whether the event of key goes out now, and notes it. A key that is too
+// old leaves the list. The list needs no cap: its names come from the declarations and
+// the tasks, which have a limit for each tenant, and its results from closed lists.
 func (s *secretEvents) take(key string, now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

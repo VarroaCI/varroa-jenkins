@@ -84,6 +84,7 @@ A cron schedule with no fire time in the next five years, such as 30 February, i
 | `passthrough` | Default `false`. With `true`, the gateway does not open the TLS connection, and the entry has no `credential`. |
 | `env` | A variable that gets the text `placeholder`. |
 | `credential` | `secretRef.name` and `secretRef.key`, `header` (default `Authorization`), and `prefix` (default `Bearer` and one space). |
+| `credential.engineCredential` | In place of `secretRef`: a [declaration for tasks](../config/pipeline-secrets.md#a-declaration-for-an-agent-task). |
 | `allowForks` | Default `false`. `true` keeps the credential in a run of a fork. |
 
 - An IP address, a bare `*`, and a name with one label are refused.
@@ -131,8 +132,8 @@ metadata:
     varroa.dev/allowed-hosts: api.example.com
 ```
 
-Without the annotation, a request to the host fails. A tenant credential cannot
-be a `reach` credential. Create a separate Secret for it.
+Without the annotation, a request to the host fails. A tenant credential needs a
+separate Secret.
 
 A new value of the Secret has effect in at most five minutes. A deleted Secret
 stops new requests in the same time.
@@ -437,8 +438,7 @@ A read can show the change some seconds after the write.
 | 503 | No operator received the request. Nothing changed. |
 | 504 | The operator did not answer in time. Read the task before you try again. |
 
-A reach entry cannot use a forge credential of the Tenant. The create and the
-update answer 422 for one.
+Both writes answer 422 for a reach entry with a forge credential of the Tenant.
 
 Each write adds one `agent_task.run_requested` event to the activity feed.
 

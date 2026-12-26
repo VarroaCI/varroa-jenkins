@@ -42,7 +42,7 @@ A Varroa administrator or a pipelines administrator of the tenant writes the dec
 - A declaration takes effect in seconds, with no restart, also when the cell holds other changes.
 - It wins over a Kubernetes Secret with the same id. A refused read never uses the Secret, so declare only an id that the engine can already serve.
 - Only items in the folder of the tenant find it. Jenkins shows it on the credentials page of the folder, with no value.
-- The [forge calls of Varroa](#forge-calls-of-varroa) read it too. `use: agentTask` has no effect yet.
+- The [forge calls of Varroa](#forge-calls-of-varroa) read it too. An [agent task](#a-declaration-for-an-agent-task) reads only a declaration with `use: agentTask`.
 
 A branch scan keeps a value for at most 60 seconds, so a changed value in the engine reaches it after this time.
 
@@ -71,6 +71,31 @@ The role needs the purpose `forge`. Such a read has the claims `cluster` and `te
 Varroa tries the declarations and the Secrets of the tenant in the order of their ids. After a refused read, it tries the next id, and never the Secret with the same id. This is also true when the feature is on and the cluster has no `SecretsEngine` object. When no credential remains, the answer gives the reason.
 
 For a `githubApp`, Varroa gets an installation token for the one repository. The App needs write access to contents, pull requests, and commit statuses. An `apiUri` other than `https://api.github.com` is refused.
+
+### A declaration for an agent task
+
+An [agent task](../agents/agent-tasks.md#reach) can send a value of the engine to a host. The egress gateway adds it to the request, and the sandbox never holds it. In the `Tenant`, declare a `secretText` with `use: agentTask` and the host:
+
+```yaml
+- id: model-key
+  kind: secretText
+  use: agentTask
+  allowedHosts: [api.example.com]
+  from: {role: acme-tasks, path: kv/acme/tasks/model, fields: {secret: key}}
+```
+
+In the `AgentTask`, name the id:
+
+```yaml
+reach:
+  - host: api.example.com
+    env: MODEL_KEY
+    credential: {engineCredential: model-key}
+```
+
+The role needs a rule on the purpose `agent_task` and on `tenant`. The claim `task` is the name of the task, and `fork` is `"true"` for a run of a fork. Such a read has no `job` and no `ref`.
+
+A wildcard host cannot use a declaration. A new value has effect in at most five minutes. The task sees only that its call failed. The activity feed gives the reason, and `ReachResolved` shows a missing declaration. `InvalidReference` also means that a header cannot hold the value: select a field with one line of text.
 
 ### A cell with an older image
 
@@ -166,7 +191,7 @@ spec:
 |---|---|
 | `withCredentials` | No check, because it names no host. |
 | `checkout` in a running build | With a list, the host must be in it. |
-| A library, a branch scan, a Jenkinsfile, a commit status, or a poll | The list is necessary, and the host must be in it. |
+| A library, a branch scan, a Jenkinsfile, a commit status, a poll, or an agent task | The list is necessary, and the host must be in it. |
 
 A remote such as `git@git.example.org:acme/lib.git` names no host for this check. Write `ssh://git@git.example.org/acme/lib.git`.
 
@@ -260,4 +285,4 @@ Varroa stores what a script gives it. Do not put a value into one of these place
 
 ## Who read a secret
 
-The activity feed shows `secret.read` and `secret.refused` with the name of the role or the id of the credential, the job, and the build. One build gives one event for each role and result, also in a loop, and at most 128 events while the mite holds its count. A restart of the mite, or thousands of events of other builds, can remove the count. The build can then give 128 more events. A read for a forge call names no job and no build. The feed holds no path and no value. The audit log of the engine is the complete record.
+The activity feed shows `secret.read` and `secret.refused` with the name of the role or the id of the credential, the job, and the build. One build gives one event for each role and result, also in a loop, and at most 128 events while the mite holds its count. A restart of the mite, or thousands of events of other builds, can remove the count. The build can then give 128 more events. A read for a forge call names no job and no build. A read for an agent task names the task. The feed holds no path and no value. The audit log of the engine is the complete record.

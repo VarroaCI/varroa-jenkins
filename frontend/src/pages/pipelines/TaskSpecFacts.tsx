@@ -1,6 +1,7 @@
 // TaskSpecFacts shows the spec of an agent task as read-only text. The Settings
 // tab and the review of an unattended grant share it, so an operator grants what
-// the Settings tab shows. A credential names its Secret key and never a value.
+// the Settings tab shows. A credential names its Secret key or its
+// declaration, and never a value.
 import type { ReactNode } from "react";
 import type { AgentTaskReach, AgentTaskSpec } from "../../types/agentTask";
 import { CAUSE_LABELS, triggerText } from "./agentTaskText";
@@ -73,9 +74,10 @@ function lines(values: string[]): ReactNode {
 function reachText(r: AgentTaskReach): string {
   const parts = [`${r.scheme ?? "https"}://${r.host}${r.port ? `:${r.port}` : ""}`];
   if (r.credential) {
-    const { secretRef, header, prefix } = r.credential;
+    const { secretRef, engineCredential, header, prefix } = r.credential;
+    const source = secretRef ? `${secretRef.name}/${secretRef.key}` : `${engineCredential} of the secrets engine`;
     const sent = [header && `in ${header}`, prefix && `with the prefix "${prefix.trim()}"`].filter(Boolean).join(" ");
-    parts.push(`credential ${secretRef.name}/${secretRef.key}${sent ? ` ${sent}` : ""}`);
+    parts.push(`credential ${source}${sent ? ` ${sent}` : ""}`);
   }
   if (r.env) parts.push(`variable ${r.env}`);
   if (r.passthrough) parts.push("passthrough");

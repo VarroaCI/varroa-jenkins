@@ -6049,9 +6049,16 @@ components:
               allowForks:
                 type: boolean
               credential:
-                description: The Secret key and the header that carries it. It never
+                description: The source of the value and the header that carries it.
+                  It needs exactly one of secretRef and engineCredential, and it never
                   holds the value.
                 properties:
+                  engineCredential:
+                    description: The id of a declaration in spec.pipelines.secrets
+                      of the Tenant, with the use agentTask and the kind secretText.
+                    maxLength: 128
+                    pattern: ^[A-Za-z0-9._-]{1,128}$
+                    type: string
                   header:
                     type: string
                   prefix:
@@ -6066,8 +6073,6 @@ components:
                     - name
                     - key
                     type: object
-                required:
-                - secretRef
                 type: object
               env:
                 type: string

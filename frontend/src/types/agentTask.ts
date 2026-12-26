@@ -31,7 +31,8 @@ export interface AgentTaskReach {
   passthrough?: boolean;
   env?: string;
   allowForks?: boolean;
-  credential?: { secretRef: { name: string; key: string }; header?: string; prefix?: string };
+  /** Exactly one of secretRef and engineCredential is present. */
+  credential?: { secretRef?: { name: string; key: string }; engineCredential?: string; header?: string; prefix?: string };
 }
 
 /** The spec of an AgentTask. */

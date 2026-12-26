@@ -263,9 +263,17 @@ spec:
                       type: boolean
                     credential:
                       description: |-
-                        Credential names the Secret value that the egress gateway puts in a
-                        request header. The sandbox never holds the value.
+                        Credential names the value that the egress gateway puts in a request
+                        header. The sandbox never holds the value.
                       properties:
+                        engineCredential:
+                          description: |-
+                            EngineCredential is the id of a declaration in spec.pipelines.secrets of the
+                            Tenant. The declaration needs the use agentTask, the kind secretText, and the
+                            host in its allowedHosts.
+                          maxLength: 128
+                          pattern: ^[A-Za-z0-9._-]{1,128}$
+                          type: string
                         header:
                           default: Authorization
                           description: Header is the request header that carries the
@@ -299,9 +307,11 @@ spec:
                           - key
                           - name
                           type: object
-                      required:
-                      - secretRef
                       type: object
+                      x-kubernetes-validations:
+                      - message: a reach credential needs exactly one of secretRef
+                          and engineCredential
+                        rule: has(self.secretRef) != has(self.engineCredential)
                     env:
                       description: |-
                         Env names a variable that gets a placeholder value, for a program that

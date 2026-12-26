@@ -56,7 +56,7 @@ func (f *fixture) GetSession(_ context.Context, id uuid.UUID) (agent.Session, er
 
 func newFixture() *fixture {
 	credential := func(name string) *v1alpha1.AgentTaskReachCredential {
-		return &v1alpha1.AgentTaskReachCredential{SecretRef: v1alpha1.AgentTaskSecretRef{Name: name, Key: "key"}}
+		return &v1alpha1.AgentTaskReachCredential{SecretRef: &v1alpha1.AgentTaskSecretRef{Name: name, Key: "key"}}
 	}
 	return &fixture{
 		sess: agent.Session{ID: runID, Kind: agent.KindAgentTask, State: agent.StateRunning, Principal: "agent:ns-a/tenant-a/tasks/review"},
@@ -141,6 +141,36 @@ func TestForkRunGetsOnlyAllowedCredentials(t *testing.T) {
 	if got := f.ask(t, request("reach/2")); !got.OK || got.Reach == nil || got.Reach.SecretName != "forks" {
 		t.Errorf("reach/2: reply = %v", got)
 	}
+}
+
+// TestReachNamesDeclaration proves that the reply has the id of the declaration and
+// the facts of the run, and that a reply for a Secret keeps its fields.
+func TestReachNamesDeclaration(t *testing.T) {
+	f := newFixture()
+	f.snap.Reach = append(f.snap.Reach,
+		v1alpha1.AgentTaskReach{Host: "engine.example.com", Credential: &v1alpha1.AgentTaskReachCredential{EngineCredential: "model"}},
+		v1alpha1.AgentTaskReach{Host: "engine.example.com", Credential: &v1alpha1.AgentTaskReachCredential{EngineCredential: "model"}, AllowForks: true},
+		v1alpha1.AgentTaskReach{Host: "none.example.com", Credential: &v1alpha1.AgentTaskReachCredential{}, AllowForks: true})
+	raw := func(audience string) string {
+		data, err := json.Marshal(f.ask(t, request(audience)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	want := func(audience, reply string) {
+		t.Helper()
+		if got := raw(audience); got != reply {
+			t.Errorf("%s, fork %v: reply = %s, want %s", audience, f.snap.Fork, got, reply)
+		}
+	}
+	const refused = `{"ok":false,"code":"unknown_audience"}`
+	want("reach/3", `{"ok":true,"tenant":"tenant-a","tenantUID":"tenant-uid","reach":{"host":"engine.example.com","declaration":"model","task":"review"}}`)
+	want("reach/1", `{"ok":true,"tenant":"tenant-a","tenantUID":"tenant-uid","agentNamespace":"agents-a","reach":{"secretName":"model","key":"key","host":"models.example.com"}}`)
+	want("reach/5", refused)
+	f.snap.Fork = true
+	want("reach/3", refused)
+	want("reach/4", `{"ok":true,"tenant":"tenant-a","tenantUID":"tenant-uid","reach":{"host":"engine.example.com","declaration":"model","task":"review","fork":true}}`)
 }
 
 // TestRefusals proves that each refusal holds for each audience and holds no

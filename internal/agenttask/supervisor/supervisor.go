@@ -447,7 +447,7 @@ func (s *Supervisor) finish(ctx context.Context, sess agent.Session, snap snapsh
 }
 
 // StartRequest builds the start request of a run from its snapshot. It holds the
-// name of each reach Secret and never a key or a value.
+// name of each reach Secret or declaration, and never a key or a value.
 func StartRequest(sess agent.Session, snap snapshot.Snapshot) sandboxapi.StartRequest {
 	req := sandboxapi.StartRequest{
 		Tenant: snap.Tenant, TenantUID: snap.TenantUID, RunID: sess.ID.String(),
@@ -476,7 +476,10 @@ func StartRequest(sess agent.Session, snap snapshot.Snapshot) sandboxapi.StartRe
 func reachOf(r v1alpha1.AgentTaskReach) sandboxapi.Reach {
 	out := sandboxapi.Reach{Host: r.Host, Port: int(r.Port), Scheme: r.Scheme, Passthrough: r.Passthrough, AllowForks: r.AllowForks}
 	if c := r.Credential; c != nil {
-		out.SecretName, out.Header = c.SecretRef.Name, c.Header
+		out.Declaration, out.Header = c.EngineCredential, c.Header
+		if c.SecretRef != nil {
+			out.SecretName = c.SecretRef.Name
+		}
 		if c.Prefix != nil {
 			out.Prefix = *c.Prefix
 		}
