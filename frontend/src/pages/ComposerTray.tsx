@@ -5,7 +5,7 @@ import { useComposer, itemRefKey } from "../context/ComposerContext";
 import { useControllers } from "../hooks/useControllers";
 import { clusterQuery } from "../routing";
 import { ApiError } from "../hooks/useApi";
-import { previewComposedBundle, createComposedBundle, getComposedBundle, updateController, updateComposedBundle, validateComposedBundle } from "../api/client";
+import { previewComposedBundle, createComposedBundle, getComposedBundle, updateController, updateComposedBundle, validateComposedBundle, type ValidateComposedBundleResult } from "../api/client";
 import { useToast } from "../components/Toast";
 import { Button } from "../components/Button";
 import { Tabs, tabPanelProps } from "../components/Tabs";
@@ -13,7 +13,7 @@ import { PreflightCheckList } from "../components/PreflightCheckList";
 import { refusalText } from "../lib/preflightRefusal";
 import { mergeBundleInputs, preservedInputs } from "../lib/bundleInputs";
 import { useRefusalChecks } from "../hooks/useRefusalChecks";
-import type { ComposedBundlePreview } from "../types";
+import type { ComposedBundlePreview, ComposedBundleSpec } from "../types";
 import type { EditTarget } from "./ComposedBundleEdit";
 import styles from "./ComposerTray.module.css";
 
@@ -78,7 +78,8 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
   const [description, setDescription] = useState(editTarget?.baseBundle.spec.description ?? "");
   const [mergeStrategy, setMergeStrategy] = useState(editTarget?.baseBundle.spec.jcascMergeStrategy ?? "errorOnConflict");
   const [targetController, setTargetController] = useState("");
-  const [preview, setPreview] = useState<ComposedBundlePreview | null>(null);
+  // Each shown result holds the key of its request. See composeKey below.
+  const [previewAnswer, setPreviewAnswer] = useState<{ key: string; result: ComposedBundlePreview } | null>(null);
   const [previewTab, setPreviewTab] = useState("bundle");
   const [previewing, setPreviewing] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -86,16 +87,14 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
 
   // Validate state
   const [validating, setValidating] = useState(false);
-  const [validationResult, setValidationResult] = useState<{
-    valid: boolean;
-    errors: string[];
-    warnings: string[];
-  } | null>(null);
+  const [validationAnswer, setValidationAnswer] = useState<{ key: string; result: ValidateComposedBundleResult } | null>(null);
 
-  // Bundle namespace: the target controller's namespace when one is selected,
-  // otherwise the default. This keeps preview/create/validate/attach consistent
-  // and ensures an attached bundle lives where the controller looks for it.
+  // Bundle namespace: the namespace of the edited bundle. For a new bundle, the
+  // target controller's namespace when one is selected, otherwise the default.
+  // Every bundle request of the tray uses it, so an attached bundle lives where the
+  // controller looks for it.
   const bundleNamespace =
+    editTarget?.namespace ??
     controllers?.find((c) => c.name === targetController)?.namespace ??
     DEFAULT_BUNDLE_NAMESPACE;
 
@@ -104,6 +103,23 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
   // addressed to it so config lands on the intended cluster, not always the core.
   const cluster = composer.cluster ?? "core";
   const refusal = useRefusalChecks(`${cluster}|${targetController}`);
+
+  // The one spec that create, save, preview, and validate send. A request with
+  // another spec would answer for a bundle that the save does not write.
+  function bundleSpec(): ComposedBundleSpec {
+    return {
+      ...composer.toSpec(displayName.trim()),
+      description: description.trim() || undefined,
+      jcascMergeStrategy: mergeStrategy,
+      inputs: mergeBundleInputs(editTarget?.baseBundle.spec.inputs, composer.items),
+    };
+  }
+
+  // Names the bundle that a preview or validate request is for. A result with
+  // another key is out of date, also when its answer arrives after the change.
+  function composeKey(spec: ComposedBundleSpec): string {
+    return JSON.stringify([cluster, bundleNamespace, spec]);
+  }
 
   // Group items by type (we infer type from the item name since we don't have the full catalog item here)
   const groupedItems: Record<string, typeof composer.items> = {};
@@ -127,11 +143,11 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
       return;
     }
     setPreviewing(true);
-    setPreview(null);
+    setPreviewAnswer(null);
     try {
-      const spec = composer.toSpec(displayName.trim());
+      const spec = bundleSpec();
       const result = await previewComposedBundle(cluster, bundleNamespace, spec);
-      setPreview(result);
+      setPreviewAnswer({ key: composeKey(spec), result });
     } catch (e: unknown) {
       toast(e instanceof Error ? e.message : "Preview failed");
     } finally {
@@ -148,9 +164,6 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
     refusal.clear();
     let created = false;
     try {
-      const spec = composer.toSpec(displayName.trim());
-      spec.description = description.trim() || undefined;
-      spec.jcascMergeStrategy = mergeStrategy;
       // The resource name is the slugified display name; the attach below must
       // reference this exact name, not the raw display name, or the backend
       // rejects the controller patch as "composedBundle not found".
@@ -159,7 +172,7 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
         apiVersion: "varroa.dev/v1alpha1",
         kind: "ComposedBundle",
         metadata: { name: bundleName },
-        spec,
+        spec: bundleSpec(),
       });
       created = true;
       queryClient.invalidateQueries({ queryKey: ["composed-bundles"] });
@@ -203,13 +216,9 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
     }
     setSaving(true);
     try {
-      const spec = composer.toSpec(displayName.trim());
-      spec.description = description.trim() || undefined;
-      spec.jcascMergeStrategy = mergeStrategy;
-      spec.inputs = mergeBundleInputs(editTarget.baseBundle.spec.inputs, composer.items);
-      await updateComposedBundle(cluster, editTarget.namespace, editTarget.name, {
+      await updateComposedBundle(cluster, bundleNamespace, editTarget.name, {
         ...editTarget.baseBundle,
-        spec,
+        spec: bundleSpec(),
       });
       queryClient.invalidateQueries({ queryKey: ["composed-bundles"] });
       toast("Bundle updated");
@@ -254,7 +263,7 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
     setCreating(true);
     try {
       try {
-        await getComposedBundle(cluster, editTarget.namespace, newName);
+        await getComposedBundle(cluster, bundleNamespace, newName);
         toast(`A bundle named "${newName}" already exists`);
         return;
       } catch (e: unknown) {
@@ -262,15 +271,11 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
         // and proceeding could overwrite an existing bundle.
         if (!(e instanceof ApiError && e.status === 404)) throw e;
       }
-      const spec = composer.toSpec(displayName.trim());
-      spec.description = description.trim() || undefined;
-      spec.jcascMergeStrategy = mergeStrategy;
-      spec.inputs = mergeBundleInputs(editTarget.baseBundle.spec.inputs, composer.items);
-      await createComposedBundle(cluster, editTarget.namespace, {
+      await createComposedBundle(cluster, bundleNamespace, {
         apiVersion: "varroa.dev/v1alpha1",
         kind: "ComposedBundle",
         metadata: { name: newName },
-        spec,
+        spec: bundleSpec(),
       });
       queryClient.invalidateQueries({ queryKey: ["composed-bundles"] });
       toast(`Saved as new bundle "${newName}"`);
@@ -291,11 +296,11 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
       return;
     }
     setValidating(true);
-    setValidationResult(null);
+    setValidationAnswer(null);
     try {
-      const spec = composer.toSpec(displayName.trim());
+      const spec = bundleSpec();
       const result = await validateComposedBundle(cluster, bundleNamespace, spec);
-      setValidationResult(result);
+      setValidationAnswer({ key: composeKey(spec), result });
     } catch (e: unknown) {
       toast(e instanceof Error ? e.message : "Validation failed");
     } finally {
@@ -311,13 +316,17 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
     } else {
       composer.clear();
     }
-    setPreview(null);
+    setPreviewAnswer(null);
     setDisplayName(editTarget ? editTarget.baseBundle.spec.displayName || editTarget.name : "");
     setDescription(editTarget?.baseBundle.spec.description ?? "");
     setMergeStrategy(editTarget?.baseBundle.spec.jcascMergeStrategy ?? "errorOnConflict");
     setTargetController("");
-    setValidationResult(null);
+    setValidationAnswer(null);
   }
+
+  const currentKey = composeKey(bundleSpec());
+  const preview = previewAnswer?.key === currentKey ? previewAnswer.result : null;
+  const validationResult = validationAnswer?.key === currentKey ? validationAnswer.result : null;
 
   function getPreviewYaml(): string {
     if (!preview) return "";
@@ -339,7 +348,8 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
 
   if (!open) return null;
 
-  const saveDisabled = saving || (composer.items.length === 0 && preservedInputs(editTarget?.baseBundle.spec.inputs).length === 0);
+  const noInputs = composer.items.length === 0 && preservedInputs(editTarget?.baseBundle.spec.inputs).length === 0;
+  const saveDisabled = saving || noInputs;
 
   return (
     <div className={styles.overlay} onClick={onClose}>
@@ -472,6 +482,14 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
                 <div className={styles.previewTitle}>Preview</div>
               </div>
 
+              {preview.errors.length > 0 && (
+                <div className={styles.validationIssues} role="alert">
+                  {preview.errors.map((text, i) => (
+                    <div key={i} className={styles.validationError}>⛔ {text}</div>
+                  ))}
+                </div>
+              )}
+
               {/* Missing/drifted */}
               {preview.missing.length > 0 && (
                 <div className={styles.warningBanner}>
@@ -541,14 +559,14 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
             <Button
               variant="ghost"
               onClick={handleValidate}
-              disabled={validating || composer.items.length === 0}
+              disabled={validating || noInputs}
             >
               {validating ? "Validating..." : "Validate"}
             </Button>
             <Button
               variant="ghost"
               onClick={handlePreview}
-              disabled={previewing || composer.items.length === 0}
+              disabled={previewing || noInputs}
             >
               {previewing ? "Previewing..." : "View bundle.yaml"}
             </Button>

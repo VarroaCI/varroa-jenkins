@@ -6,6 +6,8 @@ import { setupServer } from "msw/node";
 import { createHandlers } from "../test/handlers";
 import ComposerTray from "./ComposerTray";
 import { renderWithProviders } from "../test/render-utils";
+import type { ComposedInput } from "../types";
+import type { EditTarget } from "./ComposedBundleEdit";
 
 // ---- MSW server for integration tests ----
 const server = setupServer(...createHandlers());
@@ -19,6 +21,7 @@ afterAll(() => server.close());
 const mockComposer = vi.hoisted(() => ({
   items: [] as { name: string; namespace?: string; pinnedContentHash?: string; variables?: Record<string, string> }[],
   variables: {} as Record<string, string>,
+  cluster: undefined as string | undefined,
   addItem: vi.fn(),
   removeItem: vi.fn(),
   reorderItem: vi.fn(),
@@ -61,11 +64,128 @@ describe("ComposerTray", () => {
     // Reset composer state
     mockComposer.items = [];
     mockComposer.variables = {};
+    mockComposer.cluster = undefined;
     mockComposer.toSpec.mockImplementation((displayName: string) => ({
       displayName,
       inputs: mockComposer.items.map((ref: { name: string; pinnedContentHash?: string; variables?: Record<string, string> }) => ({ itemRef: ref })),
       variables: Object.keys(mockComposer.variables).length > 0 ? mockComposer.variables : undefined,
     }));
+  });
+
+  describe("One request for every action", () => {
+    type Sent = { url: string; body: { spec?: unknown } };
+
+    /** Records the preview, validate, create, and update requests, by the kind of request. */
+    function recordRequests() {
+      const sent: Record<string, Sent> = {};
+      const record = (kind: string, answer: object) =>
+        async ({ request }: { request: Request }) => {
+          const url = new URL(request.url);
+          sent[kind] = { url: url.pathname + url.search, body: (await request.json()) as Sent["body"] };
+          return HttpResponse.json(answer);
+        };
+      server.use(
+        http.post("*/composedbundles/validate", record("validate", { valid: true })),
+        http.post("*/composedbundles/:namespace/preview", record("preview", { bundleYaml: "bundle: test\n" })),
+        http.post("*/composedbundles/:namespace", record("create", {})),
+        http.put("*/composedbundles/:namespace/:name", record("update", {})),
+      );
+      return sent;
+    }
+
+    const item = { name: "item-a", pinnedContentHash: "abc123", variables: { color: "red" } };
+    const git = { gitSource: { repoURL: "https://github.com/example/repo.git", path: "bundles/a", secretRef: "git-creds" } };
+    const oci = { ociSource: { ref: "registry.example.com/bundles:v1", secretRef: "pull-creds" } };
+    const target = (inputs: ComposedInput[]): EditTarget => ({
+      namespace: "tenant-a",
+      name: "my-bundle",
+      baseBundle: {
+        apiVersion: "varroa.dev/v1alpha1",
+        kind: "ComposedBundle",
+        metadata: { name: "my-bundle", namespace: "tenant-a", resourceVersion: "7" },
+        spec: { displayName: "My bundle", description: "Text", inputs, variables: { zone: "UTC" }, jcascMergeStrategy: "override" },
+      },
+    });
+
+    beforeEach(() => {
+      mockComposer.items = [item];
+      mockComposer.variables = { zone: "UTC" };
+      mockComposer.cluster = "member-b";
+    });
+
+    it("validates and previews the bundle that the save writes", async () => {
+      const user = userEvent.setup();
+      const sent = recordRequests();
+      const editTarget = target([git, { itemRef: item }, oci]);
+      renderWithProviders(<ComposerTray open={true} onClose={onClose} editTarget={editTarget} />);
+
+      await user.click(screen.getByText("Validate"));
+      await screen.findByText(/✓ Valid/);
+      await user.click(screen.getByText("View bundle.yaml"));
+      await screen.findByText(/bundle: test/);
+      await user.click(screen.getByText("Save changes"));
+      await waitFor(() => expect(sent.update).toBeDefined());
+
+      expect(sent.validate.url).toMatch(/\/clusters\/member-b\/composedbundles\/validate\?namespace=tenant-a$/);
+      expect(sent.preview.url).toMatch(/\/clusters\/member-b\/composedbundles\/tenant-a\/preview$/);
+      expect(sent.update.url).toMatch(/\/clusters\/member-b\/composedbundles\/tenant-a\/my-bundle$/);
+      expect(sent.update.body.spec).toEqual(editTarget.baseBundle.spec);
+      expect(sent.validate.body).toEqual(sent.update.body.spec);
+      expect(sent.preview.body).toEqual(sent.update.body.spec);
+    });
+
+    it("validates and previews the bundle that the create writes", async () => {
+      const user = userEvent.setup();
+      const sent = recordRequests();
+      renderWithProviders(<ComposerTray open={true} onClose={onClose} />);
+      await user.type(screen.getByPlaceholderText("My composed bundle"), "My bundle");
+      await user.type(screen.getByPlaceholderText("Optional description"), "Text");
+      await user.selectOptions(screen.getAllByRole("combobox")[0], "ctrl-two");
+      await user.selectOptions(screen.getAllByRole("combobox")[1], "override");
+
+      await user.click(screen.getByText("Validate"));
+      await screen.findByText(/✓ Valid/);
+      await user.click(screen.getByText("View bundle.yaml"));
+      await screen.findByText(/bundle: test/);
+      await user.click(screen.getByText("Create bundle"));
+      await waitFor(() => expect(sent.create).toBeDefined());
+
+      expect(sent.validate.url).toMatch(/\/clusters\/member-b\/composedbundles\/validate\?namespace=other-ns$/);
+      expect(sent.preview.url).toMatch(/\/clusters\/member-b\/composedbundles\/other-ns\/preview$/);
+      expect(sent.create.url).toMatch(/\/clusters\/member-b\/composedbundles\/other-ns$/);
+      expect(sent.create.body.spec).toMatchObject({ description: "Text", jcascMergeStrategy: "override" });
+      expect(sent.validate.body).toEqual(sent.create.body.spec);
+      expect(sent.preview.body).toEqual(sent.create.body.spec);
+    });
+
+    it("validates and previews a bundle that has no catalog item", () => {
+      mockComposer.items = [];
+      renderWithProviders(<ComposerTray open={true} onClose={onClose} editTarget={target([git])} />);
+      expect(screen.getByText("Validate")).toBeEnabled();
+      expect(screen.getByText("View bundle.yaml")).toBeEnabled();
+      expect(screen.getByText("Clear")).toBeDisabled();
+    });
+
+    it.each([
+      { button: "Validate", path: "*/composedbundles/validate", answer: { valid: true }, shown: /✓ Valid/ },
+      { button: "View bundle.yaml", path: "*/composedbundles/:namespace/preview", answer: { bundleYaml: "bundle: test\n" }, shown: /bundle: test/ },
+    ])("$button shows no answer for a bundle that changed after the request", async ({ button, path, answer, shown }) => {
+      const user = userEvent.setup();
+      let release = () => {};
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      server.use(http.post(path, async () => { await held; return HttpResponse.json(answer); }));
+      renderWithProviders(<ComposerTray open={true} onClose={onClose} editTarget={target([{ itemRef: item }])} />);
+
+      await user.click(screen.getByText(button));
+      const strategy = screen.getByRole("combobox");
+      await user.selectOptions(strategy, "errorOnConflict");
+      release();
+      await waitFor(() => expect(screen.getByText(button)).toBeEnabled());
+      expect(screen.queryByText(shown)).not.toBeInTheDocument();
+
+      await user.selectOptions(strategy, "override");
+      expect(screen.getByText(shown)).toBeInTheDocument();
+    });
   });
 
   describe("Visibility", () => {
@@ -285,6 +405,22 @@ describe("ComposerTray", () => {
         expect(screen.getByText(/item-drifted/)).toBeInTheDocument();
         expect(screen.getByText(/Some plugin version mismatch/)).toBeInTheDocument();
       });
+    });
+
+    it("shows each error of a bundle that the compose refuses", async () => {
+      const user = userEvent.setup();
+      server.use(
+        http.post("*/composedbundles/:namespace/preview", () =>
+          HttpResponse.json({ bundleYaml: "", errors: ["input[1]: git source not read", "compose error: conflict"] }),
+        ),
+      );
+      renderWithProviders(<ComposerTray open={true} onClose={onClose} />);
+      await user.type(screen.getByPlaceholderText("My composed bundle"), "My Bundle");
+      await user.click(screen.getByText("View bundle.yaml"));
+
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent("input[1]: git source not read");
+      expect(alert).toHaveTextContent("compose error: conflict");
     });
 
     it("renders preview without crashing when the API returns null arrays", async () => {

@@ -356,6 +356,7 @@
   background: var(--bad-soft, #ffebee);
   border-radius: 6px;
   font-weight: 500;
+  overflow-wrap: anywhere;
 }
 
 .validationWarning {
