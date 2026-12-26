@@ -489,6 +489,43 @@ describe("ComposedBundleDetail", () => {
     expect(screen.getByText("2. jobs")).toBeInTheDocument();
   });
 
+  it("names each OCI input, and keeps the fallback for an unknown input kind", async () => {
+    mockGetComposedBundle.mockResolvedValue(bundleFixture({
+      spec: {
+        inputs: [
+          { ociSource: { ref: "registry.example.com/bundles:v1", path: "sub" } },
+          { ociSource: { ref: "registry.example.com/base:v2" } },
+          { gitSource: { repoURL: "https://example.com/config.git", path: "base" } },
+          {},
+        ],
+      },
+    }));
+    renderWithProviders(<ComposedBundleDetail />);
+    expect(await screen.findByText("registry.example.com/bundles:v1#sub")).toBeInTheDocument();
+    expect(screen.getByText("registry.example.com/base:v2")).toBeInTheDocument();
+    expect(screen.getByText("https://example.com/config.git#base")).toBeInTheDocument();
+    expect(screen.getAllByText("<unknown input>")).toHaveLength(1);
+  });
+
+  it("keys each Items row by its position, so that two inputs never share a key", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      mockGetComposedBundle.mockResolvedValue(bundleFixture({
+        spec: {
+          inputs: [
+            { itemRef: { name: "bundle", namespace: "localhost" } },
+            { ociSource: { ref: "localhost/bundle" } },
+          ],
+        },
+      }));
+      renderWithProviders(<ComposedBundleDetail />);
+      expect(await screen.findByText("localhost/bundle")).toBeInTheDocument();
+      expect(consoleError).not.toHaveBeenCalled();
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
   describe("Warnings and namespace badges (change F)", () => {
     it("renders a warnings banner when status.warnings is present", async () => {
       mockGetComposedBundle.mockResolvedValue(

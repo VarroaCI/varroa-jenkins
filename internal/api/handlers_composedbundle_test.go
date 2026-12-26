@@ -603,6 +603,30 @@ func TestGetComposedBundle_ProjectsSparseResolvedInputs(t *testing.T) {
 	}
 }
 
+func TestProjectResolvedInputs_OCISource(t *testing.T) {
+	const digest = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+	cb := &v1alpha1.ComposedBundle{
+		Spec: v1alpha1.ComposedBundleSpec{Inputs: []v1alpha1.ComposedInput{
+			{OCISource: &v1alpha1.OCIBundleSource{Ref: "registry.example.test/bundles:v1", Path: "base"}},
+			{OCISource: &v1alpha1.OCIBundleSource{Ref: "registry.example.test/other:v2"}},
+		}},
+		Status: v1alpha1.ComposedBundleStatus{ObservedRevisions: map[string]string{"0": digest}},
+	}
+	want := []resolvedBundleInput{
+		{Index: 0, Name: "registry.example.test/bundles:v1#base", Kind: "ociSource", Type: "oci", Revision: digest, Status: "Resolved"},
+		{Index: 1, Name: "registry.example.test/other:v2", Kind: "ociSource", Type: "oci", Status: "Unknown"},
+	}
+	got := projectResolvedInputs(cb)
+	if len(got) != len(want) {
+		t.Fatalf("got %d inputs, want %d: %#v", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("input %d: got %#v, want %#v", i, got[i], want[i])
+		}
+	}
+}
+
 // --- Task 7.3c: pipelineTemplates on preview and validate ---
 
 const previewTemplateA = `apiVersion: varroa.dev/v1
