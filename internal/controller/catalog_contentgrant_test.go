@@ -219,7 +219,7 @@ func itemRevisions(item *v1alpha1.CatalogItem) map[string]string {
 // takes the skip path for the wrong reason. Seeding both sides explicitly keeps
 // the fixture honest.
 func skippedBundle(tc *catalogTestClient) *v1alpha1.ComposedBundle {
-	tc.configMapData["cb1-content"] = map[string]string{"jenkins.yaml": "jenkins: {}\n"}
+	tc.configMapData["cb1-content"] = map[string]string{"jenkins.yaml": "jenkins: {}\n", bundle.ComposerRevisionConfigMapKey: bundle.ComposerRevision}
 	item := jcascItem("jcasc-1", "jenkins:\n  systemMessage: \"hello\"\n")
 	item.Status.ContentHash = skipPathItemHash
 	tc.seedItem(item)

@@ -363,7 +363,7 @@ func TestReconcileComposedBundle_HashKeyDoesNotCountAgainstTheLimit(t *testing.T
 	}
 	userBytes := func(data map[string]string) int {
 		total, _, _ := composedContentSize(data)
-		return total - len(data[bundle.ResolvedHashConfigMapKey])
+		return total - len(data[bundle.ResolvedHashConfigMapKey]) - len(data[bundle.ComposerRevisionConfigMapKey])
 	}
 
 	// The composer adds bytes around the message, so a small bundle gives
@@ -546,7 +546,7 @@ func TestReconcileComposedBundle_ItemRefUpgradeBootstrapsBaseline(t *testing.T) 
 			// reached Ready before itemRef hash tracking existed.
 		},
 	}
-	tc.configMapData["item-upgrade-cb-content"] = map[string]string{"jenkins.yaml": "stale-pre-upgrade-content"}
+	tc.configMapData["item-upgrade-cb-content"] = map[string]string{"jenkins.yaml": "stale-pre-upgrade-content", bundle.ComposerRevisionConfigMapKey: bundle.ComposerRevision}
 
 	rec := newComposedBundleReconciler(tc, t)
 	rec.ReconcileComposedBundle(context.Background(), cb)
@@ -593,7 +593,7 @@ func TestReconcileComposedBundle_ItemRefStableContentSkipsRecompose(t *testing.T
 			ObservedRevisions:  itemRevisions(item),
 		},
 	}
-	tc.configMapData["item-stable-cb-content"] = map[string]string{"jenkins.yaml": "existing"}
+	tc.configMapData["item-stable-cb-content"] = map[string]string{"jenkins.yaml": "existing", bundle.ComposerRevisionConfigMapKey: bundle.ComposerRevision}
 
 	rec := newComposedBundleReconciler(tc, t)
 	rec.ReconcileComposedBundle(context.Background(), cb)
@@ -700,7 +700,7 @@ func TestReconcileComposedBundle_GenerationBumpForcesRecompose(t *testing.T) {
 		},
 	}
 	// Pre-populate old content ConfigMap so the skip block would normally fire.
-	tc.configMapData["gen-cb-content"] = map[string]string{"jenkins.yaml": "old"}
+	tc.configMapData["gen-cb-content"] = map[string]string{"jenkins.yaml": "old", bundle.ComposerRevisionConfigMapKey: bundle.ComposerRevision}
 
 	rec := newComposedBundleReconciler(tc, t)
 	rec.ReconcileComposedBundle(context.Background(), cb)
@@ -744,7 +744,7 @@ func TestReconcileComposedBundle_NoChangeSkipsRecompose(t *testing.T) {
 		},
 	}
 	// Pre-populate content ConfigMap.
-	tc.configMapData["skip-cb-content"] = map[string]string{"jenkins.yaml": "existing"}
+	tc.configMapData["skip-cb-content"] = map[string]string{"jenkins.yaml": "existing", bundle.ComposerRevisionConfigMapKey: bundle.ComposerRevision}
 
 	rec := newComposedBundleReconciler(tc, t)
 	rec.ReconcileComposedBundle(context.Background(), cb)

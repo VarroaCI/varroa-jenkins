@@ -189,7 +189,7 @@ func TestReconcileComposedBundle_FailedStatusWriteHealsTheVersion(t *testing.T) 
 
 // TestReconcileComposedBundle_SteadyContentIsNotRewritten pins the two cases
 // that do not compose again: content of an operator that wrote no hash, and
-// the retained content of an Invalid bundle.
+// the retained content of an Invalid bundle, whatever its composer revision is.
 func TestReconcileComposedBundle_SteadyContentIsNotRewritten(t *testing.T) {
 	for name, tt := range map[string]struct {
 		phase v1alpha1.ComposedBundlePhase
@@ -201,6 +201,9 @@ func TestReconcileComposedBundle_SteadyContentIsNotRewritten(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			tc := newCatalogTestClient()
 			data := map[string]string{"jenkins.yaml": "kept"}
+			if tt.phase == v1alpha1.ComposedBundleReady {
+				data[bundle.ComposerRevisionConfigMapKey] = bundle.ComposerRevision
+			}
 			if tt.hash != "" {
 				data[bundle.ResolvedHashConfigMapKey] = tt.hash
 			}

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"sort"
 	"strings"
@@ -126,11 +127,10 @@ func (c *Composer) Compose(ctx context.Context, ns string, spec *v1alpha1.Compos
 	// same order. composeItems uses it to name a dropped top-level key.
 	var itemSources []string
 
-	// Raw variables from all sources. Precedence (lowest to highest):
-	// 1. Item defaults — fill unset keys only
-	// 2. Spec-wide variables — override defaults
-	// 3. Per-ref variables — override everything (highest user precedence)
-	rawVars := make(Variables)
+	// The variables of the inputs, one set for each kind of source. The kind
+	// decides which value wins, not the position of the input. Between inputs of
+	// one kind, the first item default wins, and the last file or itemRef wins.
+	itemDefaultVars, fileVars, refVars := make(Variables), make(Variables), make(Variables)
 
 	// pipelineTemplates collects the templates the bundle's pipeline-template
 	// inputs carry, in input order (design D5, D7). ptSeen de-duplicates by
@@ -141,11 +141,6 @@ func (c *Composer) Compose(ctx context.Context, ns string, spec *v1alpha1.Compos
 		refName string
 		content string
 	})
-
-	// Apply spec-wide variables first so per-ref can override them.
-	for k, v := range spec.Variables {
-		rawVars[k] = v
-	}
 
 	for i, input := range spec.Inputs {
 		switch {
@@ -270,17 +265,12 @@ func (c *Composer) Compose(ctx context.Context, ns string, spec *v1alpha1.Compos
 				}
 			}
 
-			// Collect item default variables (lowest precedence — only fill unset).
 			for name, value := range itemDefaults(item) {
-				if _, exists := rawVars[name]; !exists {
-					rawVars[name] = value
+				if _, exists := itemDefaultVars[name]; !exists {
+					itemDefaultVars[name] = value
 				}
 			}
-
-			// Per-ref variables.
-			for k, v := range ref.Variables {
-				rawVars[k] = v
-			}
+			maps.Copy(refVars, ref.Variables)
 
 		case input.GitSource != nil:
 			gs := input.GitSource
@@ -333,10 +323,7 @@ func (c *Composer) Compose(ctx context.Context, ns string, spec *v1alpha1.Compos
 				groups["rbac"] = append(groups["rbac"], mat.RbacYAML)
 			}
 
-			// Merge git-loaded variables.
-			for k, v := range mat.Variables {
-				rawVars[k] = v
-			}
+			maps.Copy(fileVars, mat.Variables)
 
 		case input.OCISource != nil:
 			ocs := input.OCISource
@@ -387,11 +374,14 @@ func (c *Composer) Compose(ctx context.Context, ns string, spec *v1alpha1.Compos
 				groups["rbac"] = append(groups["rbac"], mat.RbacYAML)
 			}
 
-			// Merge OCI-loaded variables.
-			for k, v := range mat.Variables {
-				rawVars[k] = v
-			}
+			maps.Copy(fileVars, mat.Variables)
 		}
+	}
+
+	// Each later set wins: a file of a source is a default of that source.
+	rawVars := make(Variables)
+	for _, vars := range []Variables{itemDefaultVars, fileVars, spec.Variables, refVars} {
+		maps.Copy(rawVars, vars)
 	}
 
 	// Step 2: Merge each section.
