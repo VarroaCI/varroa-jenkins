@@ -195,7 +195,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 	// Clear-before-act: if the clear PATCH fails, requeue instead of acting —
 	// the annotation survives and the rate-limited retry consumes it exactly
 	// once. The in-memory copy on cr still carries the request through this
-	// pass for the downstream readers, so do not delete it here. No tick write
+	// pass for the downstream readers, so do not delete it here. The same PATCH
+	// records the request for the mite, so no later failure of this pass loses
+	// the configuration write. No tick write
 	// stores cr.Annotations. Only the phases that honor the request
 	// (Provisioning's checksum-gate bypass, Connected's forced re-push and
 	// StatefulSet write) consume it; in any other phase it stays armed so the
@@ -203,8 +205,11 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 	honorsForceReprovision := cr.Status.Phase == v1alpha1.ControllerPhaseProvisioning ||
 		cr.Status.Phase == v1alpha1.ControllerPhaseConnected
 	if cr.Annotations[annotationForceReprovision] != "" && honorsForceReprovision {
-		if err := r.patchTickMeta(ctx, cr,
-			map[string]any{"annotations": map[string]any{annotationForceReprovision: nil}}); err != nil {
+		request := nextReprovisionRequest(cr.Annotations[annotationReprovisionRequest], time.Now())
+		if err := r.patchTickMeta(ctx, cr, map[string]any{"annotations": map[string]any{
+			annotationForceReprovision:   nil,
+			annotationReprovisionRequest: request,
+		}}); err != nil {
 			if res, fenced := r.tickFenced(ctx, cr); fenced {
 				return res, nil
 			}
@@ -212,6 +217,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 				"namespace", req.Namespace, "name", req.Name, "error", err)
 			return reconcile.Result{}, err
 		}
+		cr.Annotations[annotationReprovisionRequest] = request
 	}
 
 	// Run the phase state machine.

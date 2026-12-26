@@ -278,6 +278,38 @@ func (e *Engine) dropChangedHashes(items []ItemPath, managed map[string]string) 
 	return e.saveManaged(managed)
 }
 
+// DropHashes empties the hash of each managed item that yamlContent declares,
+// so the next walk of yamlContent writes each of them again. Any other path
+// keeps its hash, because that walk does not write it. A manifest that does not
+// parse names no path, so every hash goes.
+//
+// A failed read is an error: the walk can read the old hashes after it. A
+// missing or corrupt cache is none, because the walk then has no hash to use.
+func (e *Engine) DropHashes(yamlContent string) error {
+	managed, err := e.loadManaged()
+	if pathErr := (*fs.PathError)(nil); errors.As(err, &pathErr) {
+		return err
+	}
+	declared := map[string]bool{}
+	manifest, parseErr := Parse(yamlContent)
+	if parseErr == nil {
+		for _, ip := range manifest.Flatten() {
+			declared[ip.Path] = true
+		}
+	}
+	changed := false
+	for path, h := range managed {
+		if h != "" && (parseErr != nil || declared[path]) {
+			managed[path] = ""
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return e.saveManaged(managed)
+}
+
 // underFailedCreate reports whether path is a refused create or lies below one.
 func underFailedCreate(path string, failedCreates []string) bool {
 	for _, fc := range failedCreates {

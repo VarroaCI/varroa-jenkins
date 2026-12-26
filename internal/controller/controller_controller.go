@@ -72,6 +72,10 @@ const (
 	annotationAllowAdminLockout = "varroa.dev/allow-admin-lockout"
 	annotationWakeRequested     = "varroa.dev/wake-requested"    // RFC3339Nano stamp; never consumed
 	annotationForceReprovision  = "varroa.dev/force-reprovision" // RFC3339Nano stamp; consumed by the owner
+	// annotationReprovisionRequest is the RFC3339Nano time at which the owner
+	// consumed the newest annotationForceReprovision. It is never consumed: each
+	// desired-state command repeats it, and the mite acts on it one time.
+	annotationReprovisionRequest = "varroa.dev/reprovision-request"
 
 	// defaultMaxConcurrentReconciles limits how many controllers can be in Reconcile() at once.
 	defaultMaxConcurrentReconciles = 8
@@ -166,6 +170,9 @@ type Reconciler struct {
 	miteTokenMu     sync.Mutex
 	miteTokens      map[string]miteTokenEntry // key "ns/name"; cached signed JWT
 	lastMiteEpoch   map[string]int64          // key "ns/name"; for reconnect detect
+	// sentReprovision holds the reprovision request of the last delivered push,
+	// by "ns/name". miteTokenMu guards it.
+	sentReprovision map[string]string
 	// secretsState and engineEgress are nil with the secrets engine off.
 	secretsState        *SecretsStateSender
 	engineEgress        *EngineEgress
@@ -1298,6 +1305,7 @@ func NewReconciler(mp metric.MeterProvider, r *bundle.Resolver, client ResourceC
 		tokenSigner:             signer,
 		disconnectedTicks:       make(map[string]int),
 		lastMiteEpoch:           make(map[string]int64),
+		sentReprovision:         make(map[string]string),
 		miteTokens:              make(map[string]miteTokenEntry),
 		reconcileEvents:         make(chan event.GenericEvent, 128),
 		seenControllers:         make(map[string]bool),
@@ -2234,7 +2242,8 @@ func (r *Reconciler) WakeControllerAction(ctx context.Context, namespace, name s
 
 // Reprovision forces the next reconcile of the controller to re-push the full
 // desired state to the mite, bypassing the convergence short-circuit, and then
-// to run a provisioning pass, which writes the StatefulSet. It always
+// to run a provisioning pass, which writes the StatefulSet. The mite writes the
+// JCasC, the RBAC, and the items again, also when they did not change. It always
 // stamps the force-reprovision annotation (the annotation update IS the wake);
 // the owning replica's watch fires on it.
 func (r *Reconciler) Reprovision(cluster, namespace, name string) {
@@ -2426,6 +2435,7 @@ func (r *Reconciler) ApproveRestart(ctx context.Context, cluster, namespace, nam
 	if sendErr != nil {
 		return fmt.Errorf("send desired state: %w", sendErr)
 	}
+	r.markReprovisionSent(cr)
 	r.updatePushedSeed(ctx, cr, desired)
 
 	if action == "restart" {
@@ -2870,6 +2880,7 @@ func (r *Reconciler) reconcileController(ctx context.Context, cr *v1alpha1.Contr
 		r.miteTokenMu.Lock()
 		delete(r.miteTokens, cr.Namespace+"/"+cr.Name)
 		delete(r.lastMiteEpoch, cr.Namespace+"/"+cr.Name)
+		delete(r.sentReprovision, cr.Namespace+"/"+cr.Name)
 		r.miteTokenMu.Unlock()
 		r.resetPresenceMisses(cr.Namespace + "/" + cr.Name)
 		r.forgetMite(cr.Namespace, cr.Name)
@@ -4951,14 +4962,6 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 		holdsPush = false
 	}
 
-	// An explicit reprovision request forces a re-push regardless of the
-	// convergence window. Reconcile consumed the annotation one-shot before
-	// dispatching here; the in-memory copy carries the request for this pass.
-	if cr.Annotations[annotationForceReprovision] != "" {
-		forcePush = true
-		desired.Reload = true
-	}
-
 	configH := sha256Hex([]byte(desired.JcascYaml))
 	rbacH := sha256Hex([]byte(desired.RbacYaml))
 	itemsH := sha256Hex([]byte(desired.ItemsYaml))
@@ -4984,6 +4987,14 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 			failedSections(cr.Status.LastApplyResult))
 	}
 
+	// A reprovision request that no push carried yet sends the delivered state
+	// past the convergence window and past the gates below. Any waiting change
+	// keeps the request, and the push that ends the wait carries it. The
+	// delivered content waits too when its apply failed.
+	requestDue := r.reprovisionDue(cr) && cr.Status.PendingRestart == nil
+	forcePush = forcePush || requestDue
+	redeliver = redeliver || (requestDue && cr.Status.DesiredStateHash == desiredHash)
+
 	// Every Connected pass owes the next two steps, so they run before
 	// every gate below. A recorded plugin roll failure costs one pod read
 	// for each pass until the pod is ready. A pass with no recorded failure
@@ -4992,8 +5003,9 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 		r.checkPluginRollFailed(ctx, cr, resolvedBundle, logger)
 	}
 	// Reconcile removed the reprovision request before this pass, so a sleep
-	// on this pass loses the request.
-	held := cr.Annotations[annotationForceReprovision] != "" ||
+	// on this pass loses the request. A request that no push carried yet goes
+	// out before the sleep.
+	held := cr.Annotations[annotationForceReprovision] != "" || requestDue ||
 		changeHoldsSleep(&cr.Status, policy.Mode, contentHash, pluginsInstalled)
 	if err := r.hibernateWhenIdle(ctx, cr, held, now.Time); err != nil {
 		return err
@@ -5148,6 +5160,7 @@ func (r *Reconciler) handleConnected(ctx context.Context, cr *v1alpha1.Controlle
 		cr.Status.LastDesiredPushAt = &now
 		r.markRehydrationSent(cr, rehydrationPlan, desired, now.Time)
 		r.updatePushedSeed(ctx, cr, desired)
+		r.markReprovisionSent(cr)
 		endReprovisionRequest(cr)
 		if reconnected {
 			r.miteTokenMu.Lock()
@@ -6710,6 +6723,8 @@ func (r *Reconciler) buildDesiredStateCommand(cr *v1alpha1.Controller, resolved 
 		Cell:   isCellController(cr),
 		// The hashes leave this field out, as they leave out Cell.
 		SecretsEngine: r.secretsState != nil && isCellController(cr),
+		// The hashes leave this field out too: a request changes no content.
+		ReprovisionRequest: reprovisionRequest(cr),
 	}
 
 	// JCasC and items YAML from resolved bundle.

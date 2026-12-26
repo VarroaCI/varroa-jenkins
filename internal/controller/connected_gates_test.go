@@ -12,6 +12,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 	mitev1 "github.com/varroaci/varroa-jenkins/internal/mite/proto/mitev1"
+	"github.com/varroaci/varroa-jenkins/internal/transport"
 )
 
 // idleGaugeTransport reports an idle mite on top of the scripted transport.
@@ -142,6 +143,25 @@ func TestReconcileConnected_HeldChangeKeepsAnIdleControllerAwake(t *testing.T) {
 				t.Fatalf("sends = %d, want 1: the change must stay held", m.tr.sends)
 			}
 		})
+	}
+}
+
+// TestReconcileConnected_WaitingRequestKeepsAnIdleControllerAwake pins that a
+// reprovision request goes out before the sleep, also after a failed push.
+func TestReconcileConnected_WaitingRequestKeepsAnIdleControllerAwake(t *testing.T) {
+	m := newIdleChange(t)
+	m.cr.Annotations = map[string]string{annotationReprovisionRequest: "2026-12-25T10:00:00Z"}
+	m.tr.sendErr = transport.ErrMiteUnreachable
+	m.tick()
+	if m.cr.Status.Hibernated || m.tr.sends != 2 {
+		t.Fatalf("hibernated = %v, sends = %d; want an awake controller and a second push", m.cr.Status.Hibernated, m.tr.sends)
+	}
+	m.tr.sendErr = nil
+	m.tick()
+	m.answerDelivered(true)
+	m.tick()
+	if !m.cr.Status.Hibernated || m.tr.sends != 3 {
+		t.Fatalf("hibernated = %v, sends = %d; want a sleep after the delivered request", m.cr.Status.Hibernated, m.tr.sends)
 	}
 }
 
