@@ -32,6 +32,7 @@ func newGroovySource(t *testing.T) *groovySource {
 		ObjectMeta: metav1.ObjectMeta{Name: "src", Namespace: "ns", UID: "src-uid"},
 		Spec:       v1alpha1.CatalogSourceSpec{RepoURL: "file://" + bare, Revision: "main"},
 	}
+	crdstore.MustSeed(s.tc.store, s.src)
 	s.rec = newComposedBundleReconciler(s.tc, t)
 	gitCmd(t, fixture, "init", "--bare", bare)
 	gitCmd(t, fixture, "clone", bare, s.work)

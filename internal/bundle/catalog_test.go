@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 )
 
 func TestParseCatalogIndexRejectsPathTraversal(t *testing.T) {
@@ -114,4 +116,77 @@ func writeCatalogFile(t *testing.T, path, content string) {
 	t.Helper()
 	must(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	must(t, os.WriteFile(path, []byte(content), 0o644))
+}
+
+// TestHasIndexFile pins that only an absent catalog.yaml counts as absent, and
+// that the answer names the way that ParseCatalogIndex takes.
+func TestHasIndexFile(t *testing.T) {
+	link := func(target string) func(string) error {
+		return func(name string) error { return os.Symlink(target, name) }
+	}
+	for name, tt := range map[string]struct {
+		make func(name string) error
+		want bool
+	}{
+		"absent":      {func(string) error { return nil }, false},
+		"empty index": {func(name string) error { return os.WriteFile(name, []byte("items: []\n"), 0o644) }, true},
+		"broken link": {link("gone.yaml"), true},
+		"self loop":   {link("catalog.yaml"), true},
+		"directory":   {func(name string) error { return os.Mkdir(name, 0o755) }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			must(t, os.Mkdir(filepath.Join(root, "jcasc"), 0o755))
+			must(t, os.WriteFile(filepath.Join(root, "jcasc", "a.yaml"), nil, 0o644))
+			must(t, tt.make(filepath.Join(root, "catalog.yaml")))
+			if got := HasIndexFile(root); got != tt.want {
+				t.Errorf("HasIndexFile = %v, want %v", got, tt.want)
+			}
+			index, err := ParseCatalogIndex(root)
+			if scanned := err == nil && len(index.Items) == 1; scanned == tt.want {
+				t.Errorf("directory scan = %v, want %v", scanned, !tt.want)
+			}
+		})
+	}
+}
+
+// TestIsConventionItem pins that each item of a directory scan passes, and that
+// an item with a field or a path that the scan cannot give does not.
+func TestIsConventionItem(t *testing.T) {
+	root := t.TempDir()
+	for _, m := range conventionDirs {
+		must(t, os.Mkdir(filepath.Join(root, m.dirName), 0o755))
+		for _, name := range []string{"a.yaml", "b.c.yml"} {
+			must(t, os.WriteFile(filepath.Join(root, m.dirName, name), nil, 0o644))
+		}
+	}
+	index, err := ParseCatalogIndex(root)
+	must(t, err)
+	if len(index.Items) != 2*len(conventionDirs) {
+		t.Fatalf("items = %d, want %d", len(index.Items), 2*len(conventionDirs))
+	}
+	for _, item := range index.Items {
+		spec := &v1alpha1.CatalogItemSpec{SourceRef: "src", Type: v1alpha1.CatalogItemType(item.Type), Path: item.Path}
+		if !IsConventionItem(spec) {
+			t.Errorf("%s: false, want true", item.Path)
+		}
+	}
+	for name, spec := range map[string]v1alpha1.CatalogItemSpec{
+		"root file":    {Type: "jcasc", Path: "a.yaml"},
+		"other dir":    {Type: "jcasc", Path: "shared/a.yaml"},
+		"nested file":  {Type: "jcasc", Path: "jcasc/x/a.yaml"},
+		"dotted path":  {Type: "jcasc", Path: "./jcasc/a.yaml"},
+		"other type":   {Type: "item", Path: "jcasc/a.yaml"},
+		"extension":    {Type: "jcasc", Path: "jcasc/a.json"},
+		"display name": {Type: "jcasc", Path: "jcasc/a.yaml", DisplayName: "A"},
+		"description":  {Type: "jcasc", Path: "jcasc/a.yaml", Description: "A"},
+		"version":      {Type: "jcasc", Path: "jcasc/a.yaml", Version: "1"},
+		"tags":         {Type: "jcasc", Path: "jcasc/a.yaml", Tags: []string{"a"}},
+		"variables":    {Type: "jcasc", Path: "jcasc/a.yaml", Variables: []v1alpha1.CatalogVariable{{Name: "a"}}},
+		"requires":     {Type: "jcasc", Path: "jcasc/a.yaml", Requires: []string{"a"}},
+	} {
+		if IsConventionItem(&spec) {
+			t.Errorf("%s: true, want false", name)
+		}
+	}
 }

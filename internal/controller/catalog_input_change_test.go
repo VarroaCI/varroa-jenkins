@@ -48,6 +48,7 @@ func TestReconcileComposedBundle_CatalogIndexChangeComposes(t *testing.T) {
 			ObjectMeta: metav1.ObjectMeta{Name: "src", Namespace: "ns", UID: "src-uid"},
 			Spec:       v1alpha1.CatalogSourceSpec{RepoURL: "file://" + bare, Revision: "main"},
 		}
+		crdstore.MustSeed(p.tc.store, src)
 		p.rec.Reconcile(context.Background(), src)
 		if src.Status.Phase != v1alpha1.CatalogSyncReady {
 			t.Fatalf("source phase = %s: %s", src.Status.Phase, src.Status.Message)
