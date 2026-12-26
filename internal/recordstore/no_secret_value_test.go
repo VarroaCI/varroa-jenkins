@@ -187,10 +187,7 @@ func newGuardStore(t *testing.T) *guardStore {
 	if err := EnsurePartitions(context.Background(), pool, time.Unix(sec, nsec).UTC(), 0); err != nil {
 		t.Fatalf("make the partitions of the run: %v", err)
 	}
-	server := startDuplicateTestServer(t)
-	if err := server.EnableJetStream(nil); err != nil {
-		t.Fatalf("enable JetStream: %v", err)
-	}
+	server := startIngestTestServer(t)
 	conn, err := bus.Connect(server.ClientURL())
 	if err != nil {
 		t.Fatalf("connect: %v", err)
