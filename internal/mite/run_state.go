@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -99,8 +100,9 @@ type runStateEntry struct {
 	storedTotal int64
 	// newestEpoch is the newest pushing process this run has been seen
 	// from, in this replica alone. The epoch is that process's start
-	// time, so it only ever rises for one run, and a chunk below it
-	// comes from a Jenkins process that is already gone.
+	// time, so it only ever rises for one controller, and a chunk below it
+	// comes from a Jenkins process that is already gone. It does not
+	// order two cells: a resume can move the run to an older process.
 	//
 	// It fences this replica's buffers. It does not order the stored
 	// objects of two epochs: the object key carries the epoch.
@@ -151,25 +153,51 @@ type runStateOutcome struct {
 	stateGen int64
 }
 
-// getOrCreateStateEntry returns the run's state entry, creating it on
-// first touch. Caller must not hold h.stateMu.
-func (h *BusHandler) getOrCreateStateEntry(runID, ns, name, jobPath string) *runStateEntry {
-	h.stateMu.Lock()
-	defer h.stateMu.Unlock()
+// stateEntryForChunkLocked returns the entry that chunk of controller
+// ns/name buffers into, creating it on first touch. Caller must hold
+// h.stateMu from this call to the end of the buffering. An entry that is
+// dropped between the two would keep pending bytes that nothing refunds.
+//
+// The pods of one controller run one after the other, so they share one
+// entry and its epoch fence orders them. A resume moves a run to another
+// cell, whose Jenkins process can be older than the lost one. The entry of
+// the lost cell is then replaced, because its fence would answer each push
+// of that cell as stored and store nothing. The stored sizes stay: the
+// recorder keeps the lost cell's files until the new owner replaces them,
+// and its cap counts them.
+//
+// The owner check ran before this lock, so a move can overtake it. ok is
+// false when the owner cache no longer names the sender. The caller then
+// answers BUSY, so a late chunk of an earlier owner never replaces the
+// entry of the present owner. The test reads memory alone.
+func (h *BusHandler) stateEntryForChunkLocked(ns, name string, chunk *mitev1.RunStateChunk) (e *runStateEntry, ok bool) {
 	if h.stateRuns == nil {
 		h.stateRuns = make(map[string]*runStateEntry)
 	}
-	e, ok := h.stateRuns[runID]
-	if !ok {
-		e = &runStateEntry{
-			ns: ns, name: name, jobPath: jobPath,
-			storedSizes: make(map[string]int64),
-			buffers:     make(map[string]*runStateBuffer),
-			completed:   make(map[string]storedPush),
-		}
-		h.stateRuns[runID] = e
+	held := h.stateRuns[chunk.RunId]
+	if held != nil && held.ns == ns && held.name == name {
+		return held, true
 	}
-	return e
+	e = &runStateEntry{
+		ns: ns, name: name, jobPath: chunk.JobPath,
+		storedSizes: make(map[string]int64),
+		buffers:     make(map[string]*runStateBuffer),
+		completed:   make(map[string]storedPush),
+	}
+	if held != nil {
+		owner, cached := h.ownerCache.peek(chunk.RunId)
+		if !cached || decideOwner(owner, h.cluster, ns, name, chunk.CellInstance) != ownerMatched {
+			return nil, false
+		}
+		for relpath := range held.buffers {
+			h.dropRunStateBufferLocked(held, relpath)
+		}
+		// A copy, because a write in flight still changes the old maps.
+		e.storedSizes = maps.Clone(held.storedSizes)
+		e.storedTotal = held.storedTotal
+	}
+	h.stateRuns[chunk.RunId] = e
+	return e, true
 }
 
 // dropStateEntry removes one run's entry and refunds its pending bytes.
@@ -289,9 +317,7 @@ func (h *BusHandler) OnStreamRunStateChunk(name, ns, cellInstance string, chunk 
 		return
 	}
 
-	e := h.getOrCreateStateEntry(chunk.RunId, ns, name, chunk.JobPath)
-
-	outcome, complete := h.bufferRunStateChunk(e, chunk)
+	e, outcome, complete := h.bufferRunStateChunk(ns, name, chunk)
 	if complete != nil {
 		// The declared object size is proved here: a completed set whose
 		// chunk sizes do not sum to it answers malformed, so the
@@ -331,15 +357,25 @@ func validRunStateRelpath(relpath string) bool {
 	return true
 }
 
-// bufferRunStateChunk applies steps 3, 4, and 5a. It returns the
-// outcome, and the completed buffer once every sequence is present. The
+// bufferRunStateChunk selects the run's entry and applies steps 3, 4, and
+// 5a. It returns the entry, the outcome, and the completed buffer once every sequence is present. The
 // caller inflates that buffer outside h.stateMu: an inflate of a
 // multi-megabyte set under a gateway-wide lock would stall every other
 // cell's push.
-func (h *BusHandler) bufferRunStateChunk(e *runStateEntry, chunk *mitev1.RunStateChunk) (runStateOutcome, *runStateBuffer) {
+func (h *BusHandler) bufferRunStateChunk(ns, name string, chunk *mitev1.RunStateChunk) (*runStateEntry, runStateOutcome, *runStateBuffer) {
 	h.stateMu.Lock()
 	defer h.stateMu.Unlock()
+	e, ok := h.stateEntryForChunkLocked(ns, name, chunk)
+	if !ok {
+		return nil, runStateOutcome{status: stateAckStatusBusy, reason: stateReasonBudgetFull, pauseMS: stateBudgetPauseMinMS}, nil
+	}
+	outcome, complete := h.bufferIntoEntryLocked(e, chunk)
+	return e, outcome, complete
+}
 
+// bufferIntoEntryLocked applies steps 3, 4, and 5a to e. Caller must hold
+// h.stateMu.
+func (h *BusHandler) bufferIntoEntryLocked(e *runStateEntry, chunk *mitev1.RunStateChunk) (runStateOutcome, *runStateBuffer) {
 	// The epoch fence runs before the shape test and the cap test,
 	// because both drop this path's buffer. A malformed or over-cap
 	// chunk from a retired process would otherwise throw away the live
@@ -349,9 +385,9 @@ func (h *BusHandler) bufferRunStateChunk(e *runStateEntry, chunk *mitev1.RunStat
 	// This fence protects the buffers of one replica. The stored objects
 	// of two epochs are ordered by the object key, not here.
 	//
-	// The epoch is the pushing process's start time, so it only rises
-	// for one run. A lower epoch comes from a Jenkins process that is
-	// already gone.
+	// The entry holds the pushes of one controller. The epoch is the
+	// pushing process's start time, so it only rises for that controller. A
+	// lower epoch comes from a Jenkins process that is already gone.
 	if chunk.PusherEpoch < e.newestEpoch {
 		return runStateOutcome{status: stateAckStatusStored}, nil
 	}

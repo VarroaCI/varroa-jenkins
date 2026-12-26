@@ -21,16 +21,36 @@ const runStateCapReason = "state-cap"
 
 // runStateFile is one entry of mesh.files. Bytes is the whole stored
 // object's inflated size, not the last chunk's. Epoch names the Jenkins
-// process whose object this entry points at.
+// process whose object this entry points at. Instance names the cell
+// instance that pushed the object. An entry is a push of the run's
+// present owner when Instance equals run_intents.cell_instance.
 type runStateFile struct {
 	RelPath  string `json:"relpath"`
 	Bytes    int64  `json:"bytes"`
 	Seq      int64  `json:"seq"`
 	StateGen int64  `json:"state_gen"`
 	Epoch    int64  `json:"epoch"`
+	Instance string `json:"instance,omitempty"`
 }
 
-// newer reports whether f supersedes stored. A higher epoch always wins,
+// supersedes reports whether f, a push of the run's present owner,
+// replaces stored. ownerChecked says that the caller tested the sender
+// against the run's owner.
+//
+// After that test, an entry of another instance is a push of an earlier
+// owner, so f replaces it whatever its epoch is. A resume can move a run
+// to a cell whose Jenkins process started before the lost one, so the
+// epoch does not order two owners. Two pushes of one epoch come from one
+// process, so an entry that names no instance keeps the generation order.
+func (f runStateFile) supersedes(stored runStateFile, ownerChecked bool) bool {
+	if ownerChecked && f.Instance != stored.Instance && f.Epoch != stored.Epoch {
+		return true
+	}
+	return f.newer(stored)
+}
+
+// newer orders two pushes of one instance, and two pushes of the pods of
+// one controller, which run one after the other. The higher epoch wins,
 // because the lower epoch's process is gone. Inside one epoch the higher
 // generation wins.
 func (f runStateFile) newer(stored runStateFile) bool {
@@ -121,6 +141,13 @@ func recordRunStateCapWarning(ctx context.Context, tx pgx.Tx, intent *intentRow,
 // the lock both would read one entry and the later write would lose the
 // earlier decision. An UPDATE ... RETURNING cannot answer this: that
 // array is already the written one.
+//
+// On a cell run only the run's owner changes the record. A resume names
+// the entries that it read, so a late report of the lost cell must not
+// replace one of them or move the anchor. The test runs for the runs that
+// completionOwnerChecked names. A controller with no cell role keeps the
+// epoch order: a report moves no run, so a test there would drop the
+// first pushes of its replacement pod.
 func applyRunStateFile(ctx context.Context, tx pgx.Tx, intent *intentRow, env IngestEnvelope, payload RunStatePayload) (dispatchResult, error) {
 	incoming := runStateFile{
 		RelPath:  payload.RelPath,
@@ -128,6 +155,7 @@ func applyRunStateFile(ctx context.Context, tx pgx.Tx, intent *intentRow, env In
 		Seq:      payload.Seq,
 		StateGen: payload.StateGen,
 		Epoch:    payload.PusherEpoch,
+		Instance: env.CellInstance,
 	}
 
 	stored, found, dispatched, err := lockedRunStateEntry(ctx, tx, intent, payload.RelPath)
@@ -138,10 +166,27 @@ func applyRunStateFile(ctx context.Context, tx pgx.Tx, intent *intentRow, env In
 		return dispatchResult{}, err
 	}
 
+	ownerChecked := completionOwnerChecked(intent)
+	owns, err := senderOwnsCompletion(ctx, tx, intent, env)
+	if err != nil {
+		return dispatchResult{}, err
+	}
+	if !owns {
+		refused := dispatchResult{foreignSender: true}
+		// The gateway wrote the object before it reported it, and no entry
+		// names it. A redelivery of the recorded push names the recorded
+		// object, which the record keeps.
+		if !dispatched && (!found || !incoming.sameObject(stored)) {
+			refused.stateKeyCleanup = blob.RunStateKey(
+				intent.runID.String(), incoming.Epoch, incoming.StateGen, incoming.RelPath)
+		}
+		return refused, nil
+	}
+
 	winner := incoming
 	superseded := runStateFile{}
 	if found {
-		if incoming.newer(stored) {
+		if incoming.supersedes(stored, ownerChecked) {
 			superseded = stored
 		} else {
 			winner, superseded = stored, incoming
