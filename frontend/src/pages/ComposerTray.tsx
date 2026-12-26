@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { useComposer, itemRefKey } from "../context/ComposerContext";
-import { useControllers } from "../hooks/useControllers";
+import { useControllers, type ControllerListItem } from "../hooks/useControllers";
 import { clusterQuery } from "../routing";
 import { ApiError } from "../hooks/useApi";
 import { previewComposedBundle, createComposedBundle, getComposedBundle, updateController, updateComposedBundle, validateComposedBundle, type ValidateComposedBundleResult } from "../api/client";
@@ -62,6 +62,12 @@ function slugifyBundleName(displayName: string): string {
     .replace(/^-|-$/g, "");
 }
 
+/** Names one controller of the brood. A name alone can occur in more than one
+ *  namespace and on more than one cluster. */
+function controllerKey(c: ControllerListItem): string {
+  return `${c.cluster}/${c.namespace}/${c.name}`;
+}
+
 export default function ComposerTray({ open, onClose, editTarget }: ComposerTrayProps) {
   const composer = useComposer();
   const queryClient = useQueryClient();
@@ -77,7 +83,8 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
   );
   const [description, setDescription] = useState(editTarget?.baseBundle.spec.description ?? "");
   const [mergeStrategy, setMergeStrategy] = useState(editTarget?.baseBundle.spec.jcascMergeStrategy ?? "errorOnConflict");
-  const [targetController, setTargetController] = useState("");
+  // The controllerKey of the selected target. Read the controller from target below.
+  const [targetKey, setTargetKey] = useState("");
   // Each shown result holds the key of its request. See composeKey below.
   const [previewAnswer, setPreviewAnswer] = useState<{ key: string; result: ComposedBundlePreview } | null>(null);
   const [previewTab, setPreviewTab] = useState("bundle");
@@ -89,20 +96,27 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
   const [validating, setValidating] = useState(false);
   const [validationAnswer, setValidationAnswer] = useState<{ key: string; result: ValidateComposedBundleResult } | null>(null);
 
+  // The cluster this composer session authors against (seeded by the catalog
+  // browser / bundle editor). All preview/create/update/validate calls are
+  // addressed to it so config lands on the intended cluster, not always the core.
+  const cluster = composer.cluster ?? "core";
+
+  // A controller reads its bundle from its own cluster, so only the controllers
+  // of the composer cluster can be a target.
+  const targetControllers = controllers?.filter((c) => c.cluster === cluster) ?? [];
+  const target = targetControllers.find((c) => controllerKey(c) === targetKey);
+  // The selected controller can leave the list: a delete, or a poll without its cluster.
+  const targetMissing = targetKey !== "" && !target;
+  const refusal = useRefusalChecks(target ? targetKey : "");
+
   // Bundle namespace: the namespace of the edited bundle. For a new bundle, the
   // target controller's namespace when one is selected, otherwise the default.
   // Every bundle request of the tray uses it, so an attached bundle lives where the
   // controller looks for it.
   const bundleNamespace =
     editTarget?.namespace ??
-    controllers?.find((c) => c.name === targetController)?.namespace ??
+    target?.namespace ??
     DEFAULT_BUNDLE_NAMESPACE;
-
-  // The cluster this composer session authors against (seeded by the catalog
-  // browser / bundle editor). All preview/create/update/validate calls are
-  // addressed to it so config lands on the intended cluster, not always the core.
-  const cluster = composer.cluster ?? "core";
-  const refusal = useRefusalChecks(`${cluster}|${targetController}`);
 
   // The one spec that create, save, preview, and validate send. A request with
   // another spec would answer for a bundle that the save does not write.
@@ -178,17 +192,12 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
       queryClient.invalidateQueries({ queryKey: ["composed-bundles"] });
 
       // If attach mode, also patch the target controller
-      if (attach && targetController) {
-        const ctrl = controllers?.find((c) => c.name === targetController);
-        if (ctrl) {
-          await updateController(ctrl.cluster, ctrl.name, ctrl.namespace, {
-            spec: { composedBundleRef: { name: bundleName } },
-          });
-          queryClient.invalidateQueries({ queryKey: ["controllers"] });
-          toast("Composed bundle created and attached to controller");
-        } else {
-          toast("Bundle created but controller not found for attach");
-        }
+      if (attach && target) {
+        await updateController(target.cluster, target.name, target.namespace, {
+          spec: { composedBundleRef: { name: bundleName, namespace: target.namespace } },
+        });
+        queryClient.invalidateQueries({ queryKey: ["controllers"] });
+        toast("Composed bundle created and attached to controller");
       } else {
         toast("Composed bundle created");
       }
@@ -242,9 +251,8 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
 
   // "Save as new": create a fresh ComposedBundle (named from the edited display
   // name) in the edited bundle's namespace, leaving the original untouched.
-  // POST /composedbundles has apply (create-or-update) semantics, so guard
-  // against name collisions client-side — otherwise a "save as" would silently
-  // overwrite an existing bundle.
+  // The create answers 409 for a name that exists, so it never overwrites a
+  // bundle. The read before it lets the message name that bundle.
   async function handleSaveAs() {
     if (!editTarget) return;
     if (!displayName.trim()) {
@@ -267,8 +275,7 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
         toast(`A bundle named "${newName}" already exists`);
         return;
       } catch (e: unknown) {
-        // Only a 404 means the name is free; any other failure is inconclusive
-        // and proceeding could overwrite an existing bundle.
+        // Only a 404 means the name is free; any other failure is inconclusive.
         if (!(e instanceof ApiError && e.status === 404)) throw e;
       }
       await createComposedBundle(cluster, bundleNamespace, {
@@ -320,7 +327,7 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
     setDisplayName(editTarget ? editTarget.baseBundle.spec.displayName || editTarget.name : "");
     setDescription(editTarget?.baseBundle.spec.description ?? "");
     setMergeStrategy(editTarget?.baseBundle.spec.jcascMergeStrategy ?? "errorOnConflict");
-    setTargetController("");
+    setTargetKey("");
     setValidationAnswer(null);
   }
 
@@ -378,16 +385,26 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
                 <label className={styles.formLabel}>Target controller</label>
                 <select
                   className={styles.formSelect}
-                  value={targetController}
-                  onChange={(e) => setTargetController(e.target.value)}
+                  value={targetKey}
+                  onChange={(e) => setTargetKey(e.target.value)}
                 >
                   <option value="">-- None (create only) --</option>
-                  {controllers?.map((c) => (
-                    <option key={c.name} value={c.name}>
+                  {targetControllers.map((c) => (
+                    <option key={controllerKey(c)} value={controllerKey(c)}>
                       {c.name} ({c.namespace})
                     </option>
                   ))}
+                  {targetMissing && (
+                    <option value={targetKey} disabled>
+                      {targetKey.split("/")[2]} ({targetKey.split("/")[1]})
+                    </option>
+                  )}
                 </select>
+                {targetMissing && (
+                  <div className={styles.validationWarning} role="status">
+                    ⚠ The selected controller is not in the list. Select another controller or None.
+                  </div>
+                )}
               </div>
             )}
             <div className={styles.formGroup}>
@@ -559,14 +576,14 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
             <Button
               variant="ghost"
               onClick={handleValidate}
-              disabled={validating || noInputs}
+              disabled={validating || noInputs || targetMissing}
             >
               {validating ? "Validating..." : "Validate"}
             </Button>
             <Button
               variant="ghost"
               onClick={handlePreview}
-              disabled={previewing || noInputs}
+              disabled={previewing || noInputs || targetMissing}
             >
               {previewing ? "Previewing..." : "View bundle.yaml"}
             </Button>
@@ -592,11 +609,11 @@ export default function ComposerTray({ open, onClose, editTarget }: ComposerTray
                 <Button
                   variant="primary"
                   onClick={() => handleCreate(false)}
-                  disabled={creating || composer.items.length === 0}
+                  disabled={creating || composer.items.length === 0 || targetMissing}
                 >
                   {creating ? "Creating..." : "Create bundle"}
                 </Button>
-                {targetController && (
+                {target && (
                   <Button
                     variant="primary"
                     onClick={() => handleCreate(true)}

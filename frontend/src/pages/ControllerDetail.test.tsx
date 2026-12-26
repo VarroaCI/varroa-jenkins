@@ -71,7 +71,7 @@ const mockControllerData = {
   version: "2.462.1",
   jenkinsVersion: undefined as string | undefined,
   miteConnected: true,
-  composedBundleRef: null as { name: string } | null,
+  composedBundleRef: null as { name: string; namespace?: string } | null,
   powerState: undefined as string | undefined,
   reconciliationPolicy: undefined as Record<string, string> | undefined,
 };
@@ -218,7 +218,7 @@ describe("ControllerDetail — Bundle management", () => {
         "core",
         "my-ctrl",
         "my-ns",
-        { spec: { composedBundleRef: { name: "bundle-x" } } },
+        { spec: { composedBundleRef: { name: "bundle-x", namespace: "my-ns" } } },
       );
     });
   });
@@ -251,7 +251,32 @@ describe("ControllerDetail — Bundle management", () => {
         "core",
         "my-ctrl",
         "my-ns",
-        { spec: { composedBundleRef: { name: "bundle-invalid" } } },
+        { spec: { composedBundleRef: { name: "bundle-invalid", namespace: "my-ns" } } },
+      );
+    });
+  });
+
+  it.each([
+    { title: "the only bundle of that name", namespaces: ["shared"], want: "shared" },
+    { title: "the bundle of the controller namespace when two have the name", namespaces: ["shared", "my-ns"], want: "my-ns" },
+    { title: "the controller when two bundles of other namespaces have the name", namespaces: ["shared-a", "shared-b"], want: "my-ns" },
+  ])("names the namespace of $title in the attached reference", async ({ namespaces, want }) => {
+    mockUpdateController.mockResolvedValueOnce({});
+    setControllerData({ composedBundleRef: { name: "old", namespace: "third" } });
+    setBundles(namespaces.map((namespace) => ({ metadata: { name: "bundle-x", namespace }, spec: {} })));
+    const user = userEvent.setup();
+    renderWithProviders(<ControllerDetail />);
+
+    await user.click(screen.getByRole("button", { name: "Change" }));
+    await user.click(screen.getByTestId("select-bundle-x"));
+    await user.click(screen.getByRole("button", { name: "Change bundle" }));
+
+    await waitFor(() => {
+      expect(mockUpdateController).toHaveBeenCalledWith(
+        "core",
+        "my-ctrl",
+        "my-ns",
+        { spec: { composedBundleRef: { name: "bundle-x", namespace: want } } },
       );
     });
   });

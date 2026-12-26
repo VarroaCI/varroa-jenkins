@@ -913,7 +913,7 @@ function BundleCard({ ctrl, canUpdate }: { ctrl: NonNullable<ReturnType<typeof u
 
   // Two queries, deliberately. The attached bundle can live in another namespace
   // (an explicit cross-namespace ref, or the operator-namespace starter), while
-  // BundleSelector below only offers bundles from THIS controller's namespace.
+  // BundleSelector below reads the list for THIS controller's namespace.
   // Serving both from one query made the selector's validity check look up the
   // picked name in the wrong namespace and report every valid choice invalid.
   const { data: attachedBundlesData } = useComposedBundles(cluster, bundleNS);
@@ -953,9 +953,17 @@ function BundleCard({ ctrl, canUpdate }: { ctrl: NonNullable<ReturnType<typeof u
     },
   });
 
+  // The list can hold bundles of other namespaces, and the selection holds the
+  // name only. When more than one bundle has the name, send the controller
+  // namespace: the server then refuses a name that this namespace does not hold.
+  const namespaceOf = (bundleName: string) => {
+    const named = selectableBundlesData?.items?.filter((b) => b.metadata.name === bundleName) ?? [];
+    return (named.length === 1 ? named[0].metadata.namespace : undefined) ?? ns;
+  };
+
   const attachMutation = useMutation({
     mutationFn: (bundleName: string) =>
-      updateController(cluster, name, ns, { spec: { composedBundleRef: { name: bundleName } } }),
+      updateController(cluster, name, ns, { spec: { composedBundleRef: { name: bundleName, namespace: namespaceOf(bundleName) } } }),
     ...feedback<string>("Bundle attached"),
   });
 

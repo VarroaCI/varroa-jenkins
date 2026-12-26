@@ -106,7 +106,7 @@ export default function ComposedBundleDetail() {
       const ctrl = namespaceControllers.find((c) => c.name === selectedController);
       if (!ctrl) throw new Error("Controller not found");
       return updateController(ctrl.cluster, ctrl.name, ctrl.namespace, {
-        spec: { composedBundleRef: { name: bundle!.metadata.name } },
+        spec: { composedBundleRef: { name: bundle!.metadata.name, namespace: ctrl.namespace } },
       });
     },
     onSuccess: () => {
