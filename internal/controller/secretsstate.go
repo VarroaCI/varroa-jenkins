@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -8,10 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/nats-io/nats.go"
+	"k8s.io/apimachinery/pkg/api/equality"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
@@ -35,8 +40,8 @@ type SecretsStateTransport interface {
 	OfferSecretsState(ns, name string, state *mitev1.SecretsState, done func(error))
 }
 
-// SecretsStateSender sends the secrets engine to each cell. It exists only with
-// the feature on. It is safe for parallel use.
+// SecretsStateSender sends the secrets engine and the declarations of its tenants
+// to each cell. It exists only with the feature on. It is safe for parallel use.
 type SecretsStateSender struct {
 	Store     crdstore.Backend
 	Transport SecretsStateTransport
@@ -76,7 +81,13 @@ func (s *SecretsStateSender) Offer(ctx context.Context, cr *v1alpha1.Controller)
 	if err != nil {
 		return fmt.Errorf("list the secrets engine: %w", err)
 	}
-	state, err := buildSecretsState(v1alpha1.OldestSecretsEngine(engines), nil)
+	// A failed read sends nothing. A command without the declarations of one tenant
+	// would take them away from its builds.
+	tenants, err := placedTenants(ctx, s.Store, s.Logger, cr)
+	if err != nil {
+		return err
+	}
+	state, err := buildSecretsState(v1alpha1.OldestSecretsEngine(engines), tenants)
 	if err != nil {
 		return err
 	}
@@ -140,11 +151,11 @@ func (s *SecretsStateSender) finish(key string, command *sentSecretsState, err e
 	command.waiting, command.at = false, s.Now()
 }
 
-// buildSecretsState answers the command for one cell: the engine with its spec,
-// and the revision, which is the hash of the content. It holds no value. With a nil
-// engine, the command names none, and the mite drops the settings that it has. No
-// declaration exists yet, so the tenants add nothing.
-func buildSecretsState(engine *v1alpha1.SecretsEngine, _ []v1alpha1.Tenant) (*mitev1.SecretsState, error) {
+// buildSecretsState answers the command for one cell: the engine with its spec, the
+// declarations of tenants, and the revision, which is the hash of the content. It
+// holds no value. With a nil engine, the command names none, and the mite drops the
+// settings that it has.
+func buildSecretsState(engine *v1alpha1.SecretsEngine, tenants []*v1alpha1.Tenant) (*mitev1.SecretsState, error) {
 	state := &mitev1.SecretsState{}
 	if engine != nil {
 		// An error gives an empty spec: the object can hold a private key in its CA
@@ -160,8 +171,52 @@ func buildSecretsState(engine *v1alpha1.SecretsEngine, _ []v1alpha1.Tenant) (*mi
 	h := sha256.New()
 	writeFramedPart(h, "engine", state.EngineName)
 	writeFramedPart(h, "spec", state.EngineJson)
+	for _, tenant := range slices.SortedFunc(slices.Values(tenants), func(a, b *v1alpha1.Tenant) int { return cmp.Compare(a.Name, b.Name) }) {
+		declarations := cellDeclarations(tenant)
+		if len(declarations) == 0 {
+			continue
+		}
+		raw, err := json.Marshal(declarations)
+		if err != nil {
+			return nil, fmt.Errorf("encode the declarations of tenant %q: %w", tenant.Name, err)
+		}
+		state.Tenants = append(state.Tenants, &mitev1.TenantSecrets{Tenant: tenant.Name, CredentialsJson: string(raw)})
+		writeFramedPart(h, "tenant", tenant.Name)
+		writeFramedPart(h, "credentials", string(raw))
+	}
 	state.Revision = hex.EncodeToString(h.Sum(nil))
 	return state, nil
+}
+
+// cellDeclarations answers the declarations that a cell needs. A build never sees
+// one with the use agentTask, so no cell gets it.
+func cellDeclarations(tenant *v1alpha1.Tenant) []v1alpha1.EngineCredential {
+	if tenant.Spec.Pipelines == nil || tenant.Spec.Pipelines.Secrets == nil {
+		return nil
+	}
+	var out []v1alpha1.EngineCredential
+	for _, c := range tenant.Spec.Pipelines.Secrets.Credentials {
+		if c.Use != v1alpha1.EngineCredentialUseAgentTask {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// declarationsChanged passes only an update of a Tenant that changes the
+// declarations of a cell. The placement pass writes the status of each Tenant, and
+// no such write starts a pass of a cell.
+func declarationsChanged() predicate.Predicate {
+	return predicate.Funcs{
+		CreateFunc:  func(event.CreateEvent) bool { return false },
+		DeleteFunc:  func(event.DeleteEvent) bool { return false },
+		GenericFunc: func(event.GenericEvent) bool { return false },
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			before, okBefore := e.ObjectOld.(*v1alpha1.Tenant)
+			after, okAfter := e.ObjectNew.(*v1alpha1.Tenant)
+			return okBefore && okAfter && !equality.Semantic.DeepEqual(cellDeclarations(before), cellDeclarations(after))
+		},
+	}
 }
 
 // SetSecretsState turns the secrets engine on for the cells. sender sends the

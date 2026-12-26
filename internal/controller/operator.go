@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"math/rand/v2"
+	"slices"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -90,19 +91,35 @@ func (r *Reconciler) featureWatches() []featureWatch {
 	}
 	// The check of the engine writes its status each 30 seconds. Only a change
 	// of the spec starts a pass.
-	return []featureWatch{{&v1alpha1.SecretsEngine{}, r.enqueueCells, predicate.GenerationChangedPredicate{}}}
+	return []featureWatch{
+		{&v1alpha1.SecretsEngine{}, r.enqueueCells, predicate.GenerationChangedPredicate{}},
+		{&v1alpha1.Tenant{}, r.enqueueCellsOfTenant, declarationsChanged()},
+	}
 }
 
 // enqueueCells returns a request for each cell.
 func (r *Reconciler) enqueueCells(ctx context.Context, _ client.Object) []reconcile.Request {
+	return r.cellRequests(ctx, func(*v1alpha1.Controller) bool { return true })
+}
+
+// enqueueCellsOfTenant returns a request for each cell that lists the Tenant obj
+// in its status. SecretsStateSender takes the tenants from the same list.
+func (r *Reconciler) enqueueCellsOfTenant(ctx context.Context, obj client.Object) []reconcile.Request {
+	return r.cellRequests(ctx, func(cr *v1alpha1.Controller) bool {
+		return cr.Status.Cell != nil && slices.Contains(cr.Status.Cell.Tenants, obj.GetName())
+	})
+}
+
+// cellRequests returns a request for each cell that keep accepts.
+func (r *Reconciler) cellRequests(ctx context.Context, keep func(*v1alpha1.Controller) bool) []reconcile.Request {
 	controllers, err := crdstore.List[v1alpha1.Controller](ctx, r.store, "", "")
 	if err != nil {
-		r.Logger.Error("enqueueCells: list failed", "error", err)
+		r.Logger.Error("list the cells for a watch", "error", err)
 		return nil
 	}
 	var reqs []reconcile.Request
 	for _, cr := range controllers {
-		if v1alpha1.IsCell(cr) {
+		if v1alpha1.IsCell(cr) && keep(cr) {
 			reqs = append(reqs, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: cr.Namespace, Name: cr.Name}})
 		}
 	}

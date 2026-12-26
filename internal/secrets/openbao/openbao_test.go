@@ -13,6 +13,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -574,4 +576,35 @@ func TestNoValueInStubOutput(t *testing.T) {
 		fmt.Fprintf(&printed, "%v %+v %#v %s %q %x\n", v, v, v, v, v, v)
 	}
 	secretstest.FindHidden(t, printed.String(), []string{stubJWT, stubToken, stubValue})
+}
+
+// TestDeclaredPathSyntax compares the rule of the Tenant schema with validPath, for
+// each text of at most five of these characters. The schema does not know the
+// mounts, so a read can still refuse a path that a person can save.
+func TestDeclaredPathSyntax(t *testing.T) {
+	raw, err := os.ReadFile("../../../charts/varroa/crds/varroa.dev_tenants.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := regexp.MustCompile(`rule: self\.matches\(r'(.+)'\)\n`).FindAllSubmatch(raw, -1)
+	if len(found) != 1 {
+		t.Fatalf("%d rules with a pattern in the Tenant schema, want the one of the path", len(found))
+	}
+	// The schema and Go use the same syntax of a pattern.
+	rule := regexp.MustCompile(string(found[0][1]))
+	chars := []string{"a", ".", "/", "?", "#", "%", "\n", "\u0085", "é", " "}
+	texts := []string{""}
+	for range 5 {
+		next := make([]string, 0, len(chars)*len(texts))
+		for _, text := range texts {
+			for _, c := range chars {
+				path := text + c
+				if got, want := rule.MatchString(path), validPath(path); got != want {
+					t.Fatalf("the path %q: the schema says %v, and the provider says %v", path, got, want)
+				}
+				next = append(next, path)
+			}
+		}
+		texts = next
+	}
 }

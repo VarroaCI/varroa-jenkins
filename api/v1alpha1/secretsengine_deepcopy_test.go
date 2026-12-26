@@ -51,3 +51,28 @@ func TestSecretsEngineDeepCopyIsIndependent(t *testing.T) {
 		t.Fatalf("a change of a copy reached the original: %+v", in)
 	}
 }
+
+func TestTenantSecretsDeepCopyIsIndependent(t *testing.T) {
+	build := func() *TenantPipelinesSpec {
+		return &TenantPipelinesSpec{Secrets: &TenantSecretsSpec{Credentials: []EngineCredential{{
+			ID: "deploy-key", Kind: EngineCredentialSecretText, Use: EngineCredentialUsePipeline,
+			From:         EngineRef{Engine: "main", Role: "app", Path: "kv/app", Fields: map[string]string{"secret": "token"}},
+			AllowedHosts: []string{"git.example.org"},
+		}}}}
+	}
+	in := build()
+	out := in.DeepCopy()
+	if !reflect.DeepEqual(in, out) {
+		t.Fatalf("copy differs: %+v", out)
+	}
+	c := in.Secrets.Credentials[0]
+	for _, changed := range []*EngineCredential{&out.Secrets.Credentials[0], &in.Secrets.DeepCopy().Credentials[0], c.DeepCopy()} {
+		changed.ID = "changed"
+		changed.AllowedHosts[0] = "changed"
+		changed.From.Fields["secret"] = "changed"
+	}
+	c.From.DeepCopy().Fields["secret"] = "changed"
+	if !reflect.DeepEqual(in, build()) {
+		t.Fatalf("a change of a copy reached the original: %+v", in)
+	}
+}

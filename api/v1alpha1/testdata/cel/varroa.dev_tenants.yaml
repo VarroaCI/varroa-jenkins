@@ -259,3 +259,180 @@ cases:
     field: spec.pipelines.serviceAccounts[0]
     new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, serviceAccounts: [varroa-agent-search]}}}
     want: reject
+
+  # Secrets: a declaration names only the fields of its kind, each needed field,
+  # one source of the username, and the encoding base64 for a certificate.
+  - name: usernamePassword declaration with its fields accepted
+    rule: |-
+      self.from.fields.all(f, f in {'usernamePassword': ['username', 'password'], 'secretText': ['secret'], 'sshPrivateKey': ['username', 'privateKey', 'passphrase'], 'secretFile': ['file'], 'certificate': ['keystore', 'password'], 'githubApp': ['appID', 'privateKey', 'owner', 'apiUri']}[self.kind]) && (!has(self.filename) || self.kind == 'secretFile')
+    field: spec.pipelines.secrets.credentials[0]
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, secrets: {credentials: [{id: c, kind: usernamePassword, username: deploy, from: {role: r, path: kv/app, fields: {password: token}}}]}}}}
+    want: accept
+  - name: secretText declaration with its fields accepted
+    rule: |-
+      self.from.fields.all(f, f in {'usernamePassword': ['username', 'password'], 'secretText': ['secret'], 'sshPrivateKey': ['username', 'privateKey', 'passphrase'], 'secretFile': ['file'], 'certificate': ['keystore', 'password'], 'githubApp': ['appID', 'privateKey', 'owner', 'apiUri']}[self.kind]) && (!has(self.filename) || self.kind == 'secretFile')
+    field: spec.pipelines.secrets.credentials[0]
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, secrets: {credentials: [{id: c, kind: secretText, from: {role: r, path: kv/app, fields: {secret: token}}}]}}}}
+    want: accept
+  - name: sshPrivateKey declaration with its fields accepted
+    rule: |-
+      self.from.fields.all(f, f in {'usernamePassword': ['username', 'password'], 'secretText': ['secret'], 'sshPrivateKey': ['username', 'privateKey', 'passphrase'], 'secretFile': ['file'], 'certificate': ['keystore', 'password'], 'githubApp': ['appID', 'privateKey', 'owner', 'apiUri']}[self.kind]) && (!has(self.filename) || self.kind == 'secretFile')
+    field: spec.pipelines.secrets.credentials[0]
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, secrets: {credentials: [{id: c, kind: sshPrivateKey, from: {role: r, path: kv/app, fields: {username: user, privateKey: key, passphrase: phrase}}}]}}}}
+    want: accept
+  - name: secretFile declaration with its fields accepted
+    rule: |-
+      self.from.fields.all(f, f in {'usernamePassword': ['username', 'password'], 'secretText': ['secret'], 'sshPrivateKey': ['username', 'privateKey', 'passphrase'], 'secretFile': ['file'], 'certificate': ['keystore', 'password'], 'githubApp': ['appID', 'privateKey', 'owner', 'apiUri']}[self.kind]) && (!has(self.filename) || self.kind == 'secretFile')
+    field: spec.pipelines.secrets.credentials[0]
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, secrets: {credentials: [{id: c, kind: secretFile, filename: kubeconfig.yaml, from: {role: r, path: kv/app, fields: {file: config}}}]}}}}
+    want: accept
+  - name: certificate declaration with its fields accepted
+    rule: |-
+      self.from.fields.all(f, f in {'usernamePassword': ['username', 'password'], 'secretText': ['secret'], 'sshPrivateKey': ['username', 'privateKey', 'passphrase'], 'secretFile': ['file'], 'certificate': ['keystore', 'password'], 'githubApp': ['appID', 'privateKey', 'owner', 'apiUri']}[self.kind]) && (!has(self.filename) || self.kind == 'secretFile')
+    field: spec.pipelines.secrets.credentials[0]
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, secrets: {credentials: [{id: c, kind: certificate, encoding: base64, from: {role: r, path: kv/app, fields: {keystore: p12, password: pass}}}]}}}}
+    want: accept
+  - name: githubApp declaration with its fields accepted
+    rule: |-
+      self.from.fields.all(f, f in {'usernamePassword': ['username', 'password'], 'secretText': ['secret'], 'sshPrivateKey': ['username', 'privateKey', 'passphrase'], 'secretFile': ['file'], 'certificate': ['keystore', 'password'], 'githubApp': ['appID', 'privateKey', 'owner', 'apiUri']}[self.kind]) && (!has(self.filename) || self.kind == 'secretFile')
+    field: spec.pipelines.secrets.credentials[0]
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, secrets: {credentials: [{id: c, kind: githubApp, from: {role: r, path: kv/app, fields: {appID: id, privateKey: key, owner: owner, apiUri: uri}}}]}}}}
+    want: accept
+  - name: secretText declaration with the field password refused
+    rule: |-
+      self.from.fields.all(f, f in {'usernamePassword': ['username', 'password'], 'secretText': ['secret'], 'sshPrivateKey': ['username', 'privateKey', 'passphrase'], 'secretFile': ['file'], 'certificate': ['keystore', 'password'], 'githubApp': ['appID', 'privateKey', 'owner', 'apiUri']}[self.kind]) && (!has(self.filename) || self.kind == 'secretFile')
+    field: spec.pipelines.secrets.credentials[0]
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, secrets: {credentials: [{id: c, kind: secretText, from: {role: r, path: kv/app, fields: {secret: token, password: other}}}]}}}}
+    want: reject
+  - name: certificate declaration with the field passphrase refused
+    rule: |-
+      self.from.fields.all(f, f in {'usernamePassword': ['username', 'password'], 'secretText': ['secret'], 'sshPrivateKey': ['username', 'privateKey', 'passphrase'], 'secretFile': ['file'], 'certificate': ['keystore', 'password'], 'githubApp': ['appID', 'privateKey', 'owner', 'apiUri']}[self.kind]) && (!has(self.filename) || self.kind == 'secretFile')
+    field: spec.pipelines.secrets.credentials[0]
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, secrets: {credentials: [{id: c, kind: certificate, encoding: base64, from: {role: r, path: kv/app, fields: {keystore: p12, passphrase: pass}}}]}}}}
+    want: reject
+  - name: filename on a secretText declaration refused
+    rule: |-
+      self.from.fields.all(f, f in {'usernamePassword': ['username', 'password'], 'secretText': ['secret'], 'sshPrivateKey': ['username', 'privateKey', 'passphrase'], 'secretFile': ['file'], 'certificate': ['keystore', 'password'], 'githubApp': ['appID', 'privateKey', 'owner', 'apiUri']}[self.kind]) && (!has(self.filename) || self.kind == 'secretFile')
+    field: spec.pipelines.secrets.credentials[0]
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, secrets: {credentials: [{id: c, kind: secretText, filename: a.txt, from: {role: r, path: kv/app, fields: {secret: token}}}]}}}}
+    want: reject
+  - name: githubApp declaration with only the needed fields accepted
+    rule: |-
+      {'usernamePassword': ['password'], 'secretText': ['secret'], 'sshPrivateKey': ['privateKey'], 'secretFile': ['file'], 'certificate': ['keystore'], 'githubApp': ['appID', 'privateKey']}[self.kind].all(f, f in self.from.fields)
+    field: spec.pipelines.secrets.credentials[0]
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, secrets: {credentials: [{id: c, kind: githubApp, from: {role: r, path: kv/app, fields: {appID: id, privateKey: key}}}]}}}}
+    want: accept
+  - name: githubApp declaration with no appID refused
+    rule: |-
+      {'usernamePassword': ['password'], 'secretText': ['secret'], 'sshPrivateKey': ['privateKey'], 'secretFile': ['file'], 'certificate': ['keystore'], 'githubApp': ['appID', 'privateKey']}[self.kind].all(f, f in self.from.fields)
+    field: spec.pipelines.secrets.credentials[0]
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, secrets: {credentials: [{id: c, kind: githubApp, from: {role: r, path: kv/app, fields: {privateKey: key}}}]}}}}
+    want: reject
+  - name: usernamePassword declaration with no password refused
+    rule: |-
+      {'usernamePassword': ['password'], 'secretText': ['secret'], 'sshPrivateKey': ['privateKey'], 'secretFile': ['file'], 'certificate': ['keystore'], 'githubApp': ['appID', 'privateKey']}[self.kind].all(f, f in self.from.fields)
+    field: spec.pipelines.secrets.credentials[0]
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, secrets: {credentials: [{id: c, kind: usernamePassword, from: {role: r, path: kv/app, fields: {username: user}}}]}}}}
+    want: reject
+  - name: usernamePassword declaration with a username field accepted
+    rule: |-
+      self.kind in ['usernamePassword', 'sshPrivateKey'] ? has(self.username) != ('username' in self.from.fields) : !has(self.username)
+    field: spec.pipelines.secrets.credentials[0]
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, secrets: {credentials: [{id: c, kind: usernamePassword, from: {role: r, path: kv/app, fields: {username: user, password: token}}}]}}}}
+    want: accept
+  - name: usernamePassword declaration with two usernames refused
+    rule: |-
+      self.kind in ['usernamePassword', 'sshPrivateKey'] ? has(self.username) != ('username' in self.from.fields) : !has(self.username)
+    field: spec.pipelines.secrets.credentials[0]
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, secrets: {credentials: [{id: c, kind: usernamePassword, username: deploy, from: {role: r, path: kv/app, fields: {username: user, password: token}}}]}}}}
+    want: reject
+  - name: sshPrivateKey declaration with no username refused
+    rule: |-
+      self.kind in ['usernamePassword', 'sshPrivateKey'] ? has(self.username) != ('username' in self.from.fields) : !has(self.username)
+    field: spec.pipelines.secrets.credentials[0]
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, secrets: {credentials: [{id: c, kind: sshPrivateKey, from: {role: r, path: kv/app, fields: {privateKey: key}}}]}}}}
+    want: reject
+  - name: username on a secretText declaration refused
+    rule: |-
+      self.kind in ['usernamePassword', 'sshPrivateKey'] ? has(self.username) != ('username' in self.from.fields) : !has(self.username)
+    field: spec.pipelines.secrets.credentials[0]
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, secrets: {credentials: [{id: c, kind: secretText, username: deploy, from: {role: r, path: kv/app, fields: {secret: token}}}]}}}}
+    want: reject
+  - name: secretFile declaration with the encoding base64 accepted
+    rule: |-
+      self.kind != 'certificate' || (has(self.encoding) && self.encoding == 'base64')
+    field: spec.pipelines.secrets.credentials[0]
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, secrets: {credentials: [{id: c, kind: secretFile, encoding: base64, from: {role: r, path: kv/app, fields: {file: config}}}]}}}}
+    want: accept
+  - name: certificate declaration with the encoding text refused
+    rule: |-
+      self.kind != 'certificate' || (has(self.encoding) && self.encoding == 'base64')
+    field: spec.pipelines.secrets.credentials[0]
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, secrets: {credentials: [{id: c, kind: certificate, encoding: text, from: {role: r, path: kv/app, fields: {keystore: p12}}}]}}}}
+    want: reject
+  - name: certificate declaration with no encoding refused
+    rule: |-
+      self.kind != 'certificate' || (has(self.encoding) && self.encoding == 'base64')
+    field: spec.pipelines.secrets.credentials[0]
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, secrets: {credentials: [{id: c, kind: certificate, from: {role: r, path: kv/app, fields: {keystore: p12}}}]}}}}
+    want: reject
+  - name: declaration with a named field accepted
+    rule: |-
+      self.all(f, size(self[f]) >= 1 && size(self[f]) <= 255)
+    field: spec.pipelines.secrets.credentials[0].from.fields
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, secrets: {credentials: [{id: c, kind: secretText, from: {role: r, path: kv/app, fields: {secret: token}}}]}}}}
+    want: accept
+  - name: declaration with an empty field name refused
+    rule: |-
+      self.all(f, size(self[f]) >= 1 && size(self[f]) <= 255)
+    field: spec.pipelines.secrets.credentials[0].from.fields
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, secrets: {credentials: [{id: c, kind: secretText, from: {role: r, path: kv/app, fields: {secret: ""}}}]}}}}
+    want: reject
+  - name: path below a mount accepted
+    rule: |-
+      self.matches(r'^([^/.?#%\p{Cc}]|\.[^/.?#%\p{Cc}]|\.\.[^/?#%\p{Cc}])[^/?#%\p{Cc}]*(/([^/.?#%\p{Cc}]|\.[^/.?#%\p{Cc}]|\.\.[^/?#%\p{Cc}])[^/?#%\p{Cc}]*)*$')
+    field: spec.pipelines.secrets.credentials[0].from.path
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, secrets: {credentials: [{id: c, kind: secretText, from: {role: r, path: "kv/acme/app.v1", fields: {secret: token}}}]}}}}
+    want: accept
+  - name: path with names that start with dots accepted
+    rule: |-
+      self.matches(r'^([^/.?#%\p{Cc}]|\.[^/.?#%\p{Cc}]|\.\.[^/?#%\p{Cc}])[^/?#%\p{Cc}]*(/([^/.?#%\p{Cc}]|\.[^/.?#%\p{Cc}]|\.\.[^/?#%\p{Cc}])[^/?#%\p{Cc}]*)*$')
+    field: spec.pipelines.secrets.credentials[0].from.path
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, secrets: {credentials: [{id: c, kind: secretText, from: {role: r, path: "kv/.hidden/..a/...", fields: {secret: token}}}]}}}}
+    want: accept
+  - name: path with the segment .. refused
+    rule: |-
+      self.matches(r'^([^/.?#%\p{Cc}]|\.[^/.?#%\p{Cc}]|\.\.[^/?#%\p{Cc}])[^/?#%\p{Cc}]*(/([^/.?#%\p{Cc}]|\.[^/.?#%\p{Cc}]|\.\.[^/?#%\p{Cc}])[^/?#%\p{Cc}]*)*$')
+    field: spec.pipelines.secrets.credentials[0].from.path
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, secrets: {credentials: [{id: c, kind: secretText, from: {role: r, path: "kv/acme/../deploy", fields: {secret: token}}}]}}}}
+    want: reject
+  - name: path with the segment . refused
+    rule: |-
+      self.matches(r'^([^/.?#%\p{Cc}]|\.[^/.?#%\p{Cc}]|\.\.[^/?#%\p{Cc}])[^/?#%\p{Cc}]*(/([^/.?#%\p{Cc}]|\.[^/.?#%\p{Cc}]|\.\.[^/?#%\p{Cc}])[^/?#%\p{Cc}]*)*$')
+    field: spec.pipelines.secrets.credentials[0].from.path
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, secrets: {credentials: [{id: c, kind: secretText, from: {role: r, path: "kv/./deploy", fields: {secret: token}}}]}}}}
+    want: reject
+  - name: path with an empty segment refused
+    rule: |-
+      self.matches(r'^([^/.?#%\p{Cc}]|\.[^/.?#%\p{Cc}]|\.\.[^/?#%\p{Cc}])[^/?#%\p{Cc}]*(/([^/.?#%\p{Cc}]|\.[^/.?#%\p{Cc}]|\.\.[^/?#%\p{Cc}])[^/?#%\p{Cc}]*)*$')
+    field: spec.pipelines.secrets.credentials[0].from.path
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, secrets: {credentials: [{id: c, kind: secretText, from: {role: r, path: "kv//deploy", fields: {secret: token}}}]}}}}
+    want: reject
+  - name: path with a slash at the end refused
+    rule: |-
+      self.matches(r'^([^/.?#%\p{Cc}]|\.[^/.?#%\p{Cc}]|\.\.[^/?#%\p{Cc}])[^/?#%\p{Cc}]*(/([^/.?#%\p{Cc}]|\.[^/.?#%\p{Cc}]|\.\.[^/?#%\p{Cc}])[^/?#%\p{Cc}]*)*$')
+    field: spec.pipelines.secrets.credentials[0].from.path
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, secrets: {credentials: [{id: c, kind: secretText, from: {role: r, path: "kv/deploy/", fields: {secret: token}}}]}}}}
+    want: reject
+  - name: path with a question mark refused
+    rule: |-
+      self.matches(r'^([^/.?#%\p{Cc}]|\.[^/.?#%\p{Cc}]|\.\.[^/?#%\p{Cc}])[^/?#%\p{Cc}]*(/([^/.?#%\p{Cc}]|\.[^/.?#%\p{Cc}]|\.\.[^/?#%\p{Cc}])[^/?#%\p{Cc}]*)*$')
+    field: spec.pipelines.secrets.credentials[0].from.path
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, secrets: {credentials: [{id: c, kind: secretText, from: {role: r, path: "kv/deploy?version=1", fields: {secret: token}}}]}}}}
+    want: reject
+  - name: path with a control character refused
+    rule: |-
+      self.matches(r'^([^/.?#%\p{Cc}]|\.[^/.?#%\p{Cc}]|\.\.[^/?#%\p{Cc}])[^/?#%\p{Cc}]*(/([^/.?#%\p{Cc}]|\.[^/.?#%\p{Cc}]|\.\.[^/?#%\p{Cc}])[^/?#%\p{Cc}]*)*$')
+    field: spec.pipelines.secrets.credentials[0].from.path
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, secrets: {credentials: [{id: c, kind: secretText, from: {role: r, path: "kv/de\tploy", fields: {secret: token}}}]}}}}
+    want: reject

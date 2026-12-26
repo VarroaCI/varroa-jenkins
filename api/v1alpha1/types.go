@@ -1782,6 +1782,11 @@ type TenantPipelinesSpec struct {
 	// Triggers selects which forge events start a run of this tenant.
 	// +optional
 	Triggers *TenantTriggersSpec `json:"triggers,omitempty"`
+
+	// Secrets holds the declarations of this tenant for the secrets engine. A
+	// declaration holds a reference and no value.
+	// +optional
+	Secrets *TenantSecretsSpec `json:"secrets,omitempty"`
 }
 
 // TenantTriggersSpec selects which forge events start a run of this tenant.

@@ -101,15 +101,18 @@ func (l *secretEventLog) forget(who, key string) {
 // with a reason. A read that names no live run gives each event one time in an
 // hour. A run gives at most secretEventRunBudget events. The event holds no value and no path of the engine.
 //
+// name is the role of the step or the id of a declaration. An empty name sends no
+// event.
+//
 // The send runs on its own goroutine, because a stalled stream must not delay the
 // answer to the plugin. A failed send lets the next equal read send the event.
-func (a *Agent) noteSecretRead(body *secretsReadBody, answer *secretsReadAnswer) {
-	if body.Role == "" {
+func (a *Agent) noteSecretRead(name string, body *secretsReadBody, answer *secretsReadAnswer) {
+	if name == "" {
 		return
 	}
 	evt := &mitev1.SecretEvent{
 		Type: activity.SecretReadType, ItemPath: body.ItemPath, RunId: body.RunID,
-		BuildNumber: body.BuildNumber, SecretName: body.Role,
+		BuildNumber: body.BuildNumber, SecretName: name,
 	}
 	if answer.Reason != "" {
 		evt.Type, evt.Reason, evt.Claim = activity.SecretRefusedType, answer.Reason, answer.Claim

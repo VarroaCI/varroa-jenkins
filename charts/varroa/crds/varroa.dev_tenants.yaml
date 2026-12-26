@@ -360,6 +360,169 @@ spec:
                         pattern: ^([1-9][0-9]{0,2}|[1-2][0-9]{3}|3[0-5][0-9]{2}|36[0-4][0-9]|3650)d$
                         type: string
                     type: object
+                  secrets:
+                    description: |-
+                      Secrets holds the declarations of this tenant for the secrets engine. A
+                      declaration holds a reference and no value.
+                    properties:
+                      credentials:
+                        description: Credentials maps credential ids to references
+                          of the secrets engine.
+                        items:
+                          description: |-
+                            EngineCredential is one declaration: a credential id and its reference. It
+                            grants nothing, because the engine decides each read.
+                          properties:
+                            allowedHosts:
+                              description: |-
+                                AllowedHosts lists the hosts that can get the credential. A library, a scan,
+                                a Jenkinsfile, a commit status, and a poll need a host of the list.
+                              items:
+                                maxLength: 253
+                                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                type: string
+                              maxItems: 16
+                              type: array
+                              x-kubernetes-list-type: set
+                            description:
+                              description: Description is the text that Jenkins shows
+                                for the credential.
+                              maxLength: 255
+                              type: string
+                            encoding:
+                              default: text
+                              description: |-
+                                Encoding is the form of the main field in the engine: password, secret,
+                                privateKey, file, or keystore. The other fields are always text.
+                              enum:
+                              - text
+                              - base64
+                              type: string
+                            filename:
+                              description: Filename is the name of the file of a secretFile.
+                                The default is the id.
+                              maxLength: 255
+                              pattern: ^[A-Za-z0-9._-]*[A-Za-z0-9_-][A-Za-z0-9._-]*$
+                              type: string
+                            from:
+                              description: From is the reference to the secret.
+                              properties:
+                                engine:
+                                  default: main
+                                  description: Engine is the name of the SecretsEngine
+                                    object.
+                                  maxLength: 253
+                                  minLength: 1
+                                  type: string
+                                fields:
+                                  additionalProperties:
+                                    type: string
+                                  description: |-
+                                    Fields maps a field of the credential to the field of the secret that
+                                    holds it.
+                                  maxProperties: 4
+                                  minProperties: 1
+                                  type: object
+                                  x-kubernetes-validations:
+                                  - message: each field of the secret needs a name
+                                      of 1 to 255 characters
+                                    rule: self.all(f, size(self[f]) >= 1 && size(self[f])
+                                      <= 255)
+                                path:
+                                  description: |-
+                                    Path is the path of the secret, with its mount. The rule is the syntax of the
+                                    provider, which refuses each other path at the read.
+                                  maxLength: 512
+                                  minLength: 1
+                                  type: string
+                                  x-kubernetes-validations:
+                                  - message: 'a path has no empty segment, no segment
+                                      . or .., no control character, and none of ?
+                                      # %'
+                                    rule: self.matches(r'^([^/.?#%\p{Cc}]|\.[^/.?#%\p{Cc}]|\.\.[^/?#%\p{Cc}])[^/?#%\p{Cc}]*(/([^/.?#%\p{Cc}]|\.[^/.?#%\p{Cc}]|\.\.[^/?#%\p{Cc}])[^/?#%\p{Cc}]*)*$')
+                                role:
+                                  description: Role is the role of the engine that
+                                    the read signs in with.
+                                  maxLength: 255
+                                  minLength: 1
+                                  type: string
+                              required:
+                              - fields
+                              - path
+                              - role
+                              type: object
+                            id:
+                              description: ID is the id that a credentialsId names.
+                              maxLength: 128
+                              pattern: ^[A-Za-z0-9._-]{1,128}$
+                              type: string
+                            kind:
+                              description: Kind is the kind of the credential.
+                              enum:
+                              - usernamePassword
+                              - secretText
+                              - sshPrivateKey
+                              - secretFile
+                              - certificate
+                              - githubApp
+                              type: string
+                            use:
+                              default: pipeline
+                              description: |-
+                                Use says who reads the credential: the pipelines or the agent tasks of the
+                                tenant.
+                              enum:
+                              - pipeline
+                              - agentTask
+                              type: string
+                            username:
+                              description: Username is a literal username, in place
+                                of from.fields.username.
+                              maxLength: 255
+                              minLength: 1
+                              type: string
+                          required:
+                          - from
+                          - id
+                          - kind
+                          type: object
+                          x-kubernetes-validations:
+                          - message: 'a field does not fit the kind. usernamePassword:
+                              username, password. secretText: secret. sshPrivateKey:
+                              username, privateKey, passphrase. secretFile: file.
+                              certificate: keystore, password. githubApp: appID, privateKey,
+                              owner, apiUri. filename is for secretFile only'
+                            rule: 'self.from.fields.all(f, f in {''usernamePassword'':
+                              [''username'', ''password''], ''secretText'': [''secret''],
+                              ''sshPrivateKey'': [''username'', ''privateKey'', ''passphrase''],
+                              ''secretFile'': [''file''], ''certificate'': [''keystore'',
+                              ''password''], ''githubApp'': [''appID'', ''privateKey'',
+                              ''owner'', ''apiUri'']}[self.kind]) && (!has(self.filename)
+                              || self.kind == ''secretFile'')'
+                          - message: from.fields needs password for usernamePassword,
+                              secret for secretText, privateKey for sshPrivateKey,
+                              file for secretFile, keystore for certificate, and appID
+                              and privateKey for githubApp
+                            rule: '{''usernamePassword'': [''password''], ''secretText'':
+                              [''secret''], ''sshPrivateKey'': [''privateKey''], ''secretFile'':
+                              [''file''], ''certificate'': [''keystore''], ''githubApp'':
+                              [''appID'', ''privateKey'']}[self.kind].all(f, f in
+                              self.from.fields)'
+                          - message: usernamePassword and sshPrivateKey need exactly
+                              one of username and from.fields.username, and no other
+                              kind has a username
+                            rule: 'self.kind in [''usernamePassword'', ''sshPrivateKey'']
+                              ? has(self.username) != (''username'' in self.from.fields)
+                              : !has(self.username)'
+                          - message: certificate needs the encoding base64
+                            rule: self.kind != 'certificate' || (has(self.encoding)
+                              && self.encoding == 'base64')
+                        maxItems: 64
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - id
+                        x-kubernetes-list-type: map
+                    type: object
                   serviceAccounts:
                     description: |-
                       ServiceAccounts lists the ServiceAccounts of agentNamespace that the

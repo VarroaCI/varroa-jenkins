@@ -6,11 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/secrets"
 	"github.com/varroaci/varroa-jenkins/internal/secrets/identity"
 )
@@ -55,7 +58,16 @@ type secretsReadBody struct {
 	Repository string `json:"repository"`
 	Script     string `json:"script"`
 
-	// What the read wants.
+	// What the read wants: the id of a declaration, or the engine, the role, and
+	// the references of the step.
+	Credential string `json:"credential"`
+	// Host is the host that the lookup of a declaration names, or "".
+	Host string `json:"host"`
+	// NamesRun says that the consumer gave its run to the lookup of a declaration.
+	// It is false when the plugin found the run by a search. Such a read has the
+	// lookup run, and still the host rule of an item.
+	NamesRun bool `json:"names_run"`
+
 	Engine string           `json:"engine"`
 	Role   string           `json:"role"`
 	Refs   []secretsReadRef `json:"refs"`
@@ -75,17 +87,34 @@ type secretsReadAnswer struct {
 	Retry  bool               `json:"retry,omitempty"`
 }
 
-// secretsReadValue is one field. Value is Base64 text.
+// secretsReadValue is one field. Value is Base64 text. For a declaration, Field is
+// the field of the credential, and Path is empty.
 type secretsReadValue struct {
-	Path  string `json:"path"`
+	Path  string `json:"path,omitempty"`
 	Field string `json:"field"`
 	Value string `json:"value"`
 }
 
 // secretsDeclarations is the list of the declarations of the cell.
 type secretsDeclarations struct {
-	Revision string     `json:"revision"`
-	Tenants  []struct{} `json:"tenants"`
+	Revision string                      `json:"revision"`
+	Tenants  []secretsTenantDeclarations `json:"tenants"`
+}
+
+type secretsTenantDeclarations struct {
+	Tenant      string               `json:"tenant"`
+	Credentials []secretsDeclaration `json:"credentials"`
+}
+
+// secretsDeclaration is one declaration with no part of its reference and no
+// allowed host.
+type secretsDeclaration struct {
+	ID          string `json:"id"`
+	Kind        string `json:"kind"`
+	Use         string `json:"use"`
+	Description string `json:"description,omitempty"`
+	Filename    string `json:"filename,omitempty"`
+	Username    string `json:"username,omitempty"`
 }
 
 // slotNote limits the log lines about full slots.
@@ -119,12 +148,96 @@ func (b *secretsReadBody) subject() (by secrets.Subject, ok bool) {
 	return by, b.Lookup != lookupRun || b.RunID != ""
 }
 
+// valid says whether the body names one declaration, or the references of the step.
+func (b *secretsReadBody) valid() bool {
+	if b.Credential != "" {
+		return b.Engine == "" && b.Role == "" && len(b.Refs) == 0
+	}
+	return len(b.Refs) > 0
+}
+
+// hostLookup answers the lookup for the host rule. A run that the plugin found by a
+// search has the rule of an item. Otherwise the same library would need the list
+// only when the search fails.
+func (b *secretsReadBody) hostLookup() string {
+	if b.Lookup == lookupRun && !b.NamesRun {
+		return lookupItem
+	}
+	return b.Lookup
+}
+
 func (b *secretsReadBody) references() []secrets.Ref {
 	refs := make([]secrets.Ref, len(b.Refs))
 	for i, r := range b.Refs {
 		refs[i] = secrets.Ref{Engine: b.Engine, Role: b.Role, Path: r.Path, Fields: r.Fields}
 	}
 	return refs
+}
+
+// secretsWant is one field of an answer and its place in the read.
+type secretsWant struct {
+	secretsReadValue
+	ref    int
+	field  string
+	base64 bool
+}
+
+// wants answers the references to read and the fields of the answer. For a
+// declaration it also checks the host, so a refused host needs no identity.
+func (b *secretsReadBody) wants(state *secretsState, tenant string) ([]secrets.Ref, []secretsWant, *secrets.Error) {
+	var wants []secretsWant
+	if b.Credential == "" {
+		refs := b.references()
+		for i, ref := range refs {
+			for _, field := range ref.Fields {
+				wants = append(wants, secretsWant{secretsReadValue: secretsReadValue{Path: ref.Path, Field: field}, ref: i, field: field})
+			}
+		}
+		return refs, wants, nil
+	}
+	c, ok := state.byTenant[tenant][b.Credential]
+	if !ok {
+		return nil, nil, secrets.NewError(secrets.ReasonInvalidReference)
+	}
+	if err := checkHost(c, b.hostLookup(), b.Host, b.Finished); err != nil {
+		return nil, nil, err
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.From.Fields)) {
+		wants = append(wants, secretsWant{
+			secretsReadValue: secretsReadValue{Field: name}, field: c.From.Fields[name],
+			base64: c.Encoding == v1alpha1.EngineCredentialEncodingBase64 && name == mainField[c.Kind],
+		})
+	}
+	// Two fields of a credential can name one field of the secret. A reader refuses
+	// a field that comes two times.
+	fields := slices.Compact(slices.Sorted(maps.Values(c.From.Fields)))
+	return []secrets.Ref{{Engine: c.From.Engine, Role: c.From.Role, Path: c.From.Path, Fields: fields}}, wants, nil
+}
+
+// eventName answers the name for the activity event. An id that the tenant of the
+// item does not declare gives "", because the text can be anything. The build log
+// still has the refusal.
+func (b *secretsReadBody) eventName(state *secretsState) string {
+	if b.Credential == "" {
+		return b.Role
+	}
+	return state.byTenant[tenantOf(b.ItemPath)][b.Credential].ID
+}
+
+// tenantOf answers the first segment of the path of an item, the tenant folder.
+func tenantOf(itemPath string) string {
+	tenant, _, _ := strings.Cut(itemPath, "/")
+	return tenant
+}
+
+// mainField is the field of each kind that the encoding of a declaration describes.
+var mainField = map[string]string{
+	v1alpha1.EngineCredentialUsernamePassword: "password",
+	v1alpha1.EngineCredentialSecretText:       "secret",
+	v1alpha1.EngineCredentialSSHPrivateKey:    "privateKey",
+	v1alpha1.EngineCredentialSecretFile:       "file",
+	v1alpha1.EngineCredentialCertificate:      "keystore",
+	v1alpha1.EngineCredentialGitHubApp:        "privateKey",
 }
 
 // startSecretsRoute gives the route its own write deadline, and checks the method
@@ -180,20 +293,24 @@ func (a *Agent) handleSecretsRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	by, ok := body.subject()
-	if !ok || len(body.Refs) == 0 {
-		http.Error(w, "the body names no item, lookup, run, or reference", http.StatusBadRequest)
+	if !ok || !body.valid() {
+		http.Error(w, "the body names no item, lookup, run, or reference, or it names a credential and a reference", http.StatusBadRequest)
 		return
 	}
 	answer := a.readSecrets(ctx, state, by, &body)
-	a.noteSecretRead(&body, &answer)
+	a.noteSecretRead(body.eventName(&state), &body, &answer)
 	writeSecretsJSON(w, http.StatusOK, answer)
 }
 
-// readSecrets waits for a slot and reads.
+// readSecrets finds the references, waits for a slot, and reads.
 func (a *Agent) readSecrets(ctx context.Context, state secretsState, by secrets.Subject, body *secretsReadBody) secretsReadAnswer {
-	// The first segment is the tenant folder. It only divides the slots: the
-	// gateway decides the tenant of the identity.
-	tenant, _, _ := strings.Cut(by.ItemPath, "/")
+	// This tenant divides the slots and finds the declaration. The gateway decides
+	// the tenant of the identity.
+	tenant := tenantOf(by.ItemPath)
+	refs, wants, refused := body.wants(&state, tenant)
+	if refused != nil {
+		return refusal(refused)
+	}
 	slotCtx, cancel := context.WithTimeout(ctx, a.slotWait)
 	release, err := a.readSlots.acquire(slotCtx, tenant, body.Resumed)
 	cancel()
@@ -203,19 +320,38 @@ func (a *Agent) readSecrets(ctx context.Context, state secretsState, by secrets.
 	}
 	defer release()
 
-	refs := body.references()
-	found, err := state.reader.Read(ctx, by, refs)
+	// The operator can change the engine or the declaration during the wait.
+	if state = a.currentSecrets(); state.mode != secretsOn {
+		return refusal(secrets.NewError(secrets.ReasonIdentityUnavailable))
+	}
+	if body.Credential != "" {
+		if refs, wants, refused = body.wants(&state, tenant); refused != nil {
+			return refusal(refused)
+		}
+	}
+	reader := state.reader
+	if body.Lookup == lookupProject {
+		reader = state.cache
+	}
+	found, err := reader.Read(ctx, by, refs)
 	if err != nil {
 		return refusal(err)
 	}
 	var answer secretsReadAnswer
-	for i, ref := range refs {
-		for _, field := range ref.Fields {
-			answer.Values = append(answer.Values, secretsReadValue{
-				Path: ref.Path, Field: field,
-				Value: base64.StdEncoding.EncodeToString(found[i].Fields[field].Reveal()),
-			})
+	for _, want := range wants {
+		value := found[want.ref].Fields[want.field].Reveal()
+		if want.base64 {
+			// The error of the decoder holds a part of its input.
+			decoded, err := base64.StdEncoding.DecodeString(string(value))
+			if err != nil {
+				answer = refusal(secrets.NewError(secrets.ReasonInvalidReference))
+				answer.Text = "The credential " + body.Credential + " has the encoding base64, and its field " + want.Field + " is not Base64 text."
+				return answer
+			}
+			value = decoded
 		}
+		want.Value = base64.StdEncoding.EncodeToString(value)
+		answer.Values = append(answer.Values, want.secretsReadValue)
 	}
 	return answer
 }
@@ -267,7 +403,7 @@ func (a *Agent) handleSecretsDeclarations(w http.ResponseWriter, r *http.Request
 	case secretsUnknown:
 		http.Error(w, "the secrets engine is not known yet", http.StatusServiceUnavailable)
 	case secretsOn:
-		writeSecretsJSON(w, http.StatusOK, secretsDeclarations{Revision: state.revision, Tenants: []struct{}{}})
+		writeSecretsJSON(w, http.StatusOK, state.declarations())
 	}
 }
 

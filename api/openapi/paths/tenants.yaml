@@ -76,7 +76,7 @@
   put:
     operationId: updateTenant
     tags: [tenants]
-    summary: Updates a tenant (admin, or the tenant's pipelines admin for its exports and limits).
+    summary: Updates a tenant (admin, or the tenant's pipelines admin for exports, concurrency limits, badge, triggers, and secrets).
     description: >-
       Send the metadata.resourceVersion of your read. The write then changes only that
       version. A stale version, or a tenant deleted after the read, answers 409 and
@@ -84,7 +84,8 @@
       When the tenant exists, that body answers 409 and writes nothing. Only an
       administrator creates a tenant. A tenant pipelines administrator gets 404 for a
       missing tenant. The server checks the version before it checks the fields that a
-      tenant pipelines administrator can change. The write keeps the labels,
+      tenant pipelines administrator can change. A write that changes
+      pipelines.secrets while the secrets engine is off answers 400. The write keeps the labels,
       annotations, owner references, and finalizers of the stored tenant.
     parameters:
       - $ref: '../components/parameters.yaml#/name'

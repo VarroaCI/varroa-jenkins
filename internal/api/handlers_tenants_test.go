@@ -1307,7 +1307,7 @@ func TestTenantHandlers_ServiceAccountsTenantAdminRefused(t *testing.T) {
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("PUT status = %d, want 403; body=%s", w.Code, w.Body.String())
 	}
-	if !strings.Contains(w.Body.String(), "a tenant pipelines admin may change only exports, concurrency limits, badge, and triggers") {
+	if !strings.Contains(w.Body.String(), "a tenant pipelines admin may change only exports, concurrency limits, badge, triggers, and secrets") {
 		t.Errorf("refusal text = %s", w.Body.String())
 	}
 	stored, err := crdstore.Get[v1alpha1.Tenant](context.Background(), store, "payments", "")

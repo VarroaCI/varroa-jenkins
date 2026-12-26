@@ -4,7 +4,7 @@
 
 The step works on a cell, with the secrets engine turned on.
 
-`credentialsId` does not read the engine yet. `withCredentials`, `checkout`, and each other step that takes a `credentialsId` continue to use Kubernetes Secrets.
+`credentialsId` does not read the engine yet. `withCredentials`, `checkout`, and each other step that takes a `credentialsId` continue to use Kubernetes Secrets. A tenant can already [declare its credentials](#declare-a-credential) for the next part.
 
 ## Use the step
 
@@ -30,6 +30,101 @@ All entries are one read, so the block gets all its values or does not start. Th
 
 One step can name at most 32 different paths, 256 fields, and 64 KiB of names. A path counts one time for each of its fields. A larger step fails before it reads.
 
+## Declare a credential
+
+A declaration connects a credential id with a secret of the engine. It holds a reference and no value. It gives no right: the engine decides each read. Each role of the engine must thus have a [rule](../operations/secrets-engine.md#rules-of-the-engine) on `tenant`.
+
+A Varroa administrator or a pipelines administrator of the tenant writes the declarations, in `spec.pipelines.secrets` of the `Tenant`. The tenant form has no field for them, and it keeps them on save. Use `PUT /api/v1/tenants/{name}`. A tenant can have 64 declarations.
+
+### When a declaration takes effect
+
+- **Now:** a declaration has no effect on a build. Varroa checks it and sends it to the cell of the tenant.
+- **From the next part on:** each present declaration takes effect at once. A declaration with the id of a Kubernetes Secret then wins over that Secret. Declare only an id that the engine can already serve.
+- **Later parts:** the forge calls of Varroa, such as a pull request, and `use: agentTask` do not read declarations yet.
+
+A changed declaration needs no Jenkins restart, also when the cell holds other changes. A branch scan keeps a value for at most 60 seconds, so a changed value in the engine reaches it after this time.
+
+While the engine is off, a write that changes the declarations gets `400`. The present declarations stay in the `Tenant`, and nothing reads them.
+
+### One example for each kind
+
+```yaml
+spec:
+  pipelines:
+    secrets:
+      credentials:
+        - id: registry
+          kind: usernamePassword
+          username: deploy          # or from.fields.username
+          from:
+            role: acme-app-main
+            path: kv/acme/app/registry
+            fields: {password: token}
+        - id: chat-token
+          kind: secretText
+          from:
+            role: acme-app-main
+            path: kv/acme/app/chat
+            fields: {secret: token}
+        - id: git-ssh
+          kind: sshPrivateKey
+          username: git
+          allowedHosts: [git.example.org]
+          from:
+            role: acme-git
+            path: kv/acme/git
+            fields: {privateKey: key, passphrase: phrase}
+        - id: kubeconfig
+          kind: secretFile
+          filename: config.yaml
+          from:
+            role: acme-app-main
+            path: kv/acme/app/cluster
+            fields: {file: kubeconfig}
+        - id: signing
+          kind: certificate
+          encoding: base64
+          from:
+            role: acme-app-main
+            path: kv/acme/app/signing
+            fields: {keystore: p12, password: phrase}
+        - id: forge-app
+          kind: githubApp
+          allowedHosts: [github.com]
+          from:
+            role: acme-git
+            path: kv/acme/forge-app
+            fields: {appID: id, privateKey: key, owner: owner}
+```
+
+| Key | Value |
+|---|---|
+| `id` | The `credentialsId`. It has at most 128 letters, digits, `.`, `_`, and `-`. |
+| `kind` | The kind of the credential. It decides the keys of `from.fields`. |
+| `from.engine` | The name of the engine. The default is `main`. |
+| `from.role`, `from.path` | The role and the path, as in the step. A path has no empty segment, no `.` or `..` segment, and none of `?`, `#`, and `%`. Varroa does not compare the path with the mounts when you save it. A mount name alone, such as `kv`, or a mount that Varroa has no setting for gives `InvalidReference` at each read. |
+| `from.fields` | A field of the credential, then the field of the secret that holds it. |
+| `username` | A literal username. `usernamePassword` and `sshPrivateKey` need this key or `from.fields.username`, and not both. |
+| `encoding` | `text` or `base64`. With `base64`, the main field holds Base64 text: the password, the secret text, the private key, the file, or the keystore. A `certificate` needs `base64`. |
+| `filename` | The file name of a `secretFile`. The default is the id. |
+| `description` | The text that Jenkins shows. |
+| `use` | `pipeline`, the default, or `agentTask`. No build gets an `agentTask` declaration. |
+| `allowedHosts` | The hosts that can get the credential. |
+
+`passphrase`, the `password` of a certificate, and `owner` and `apiUri` of a `githubApp` are optional.
+
+### Allowed hosts
+
+`allowedHosts` stops a script that sends a credential to its own host. Write each host in lower case, with no port and no wildcard. A tenant can name 16 hosts for each declaration.
+
+| Use of the credential | Rule |
+|---|---|
+| `withCredentials` | No check, because it names no host. |
+| `checkout` in a running build | With a list, the host must be in it. |
+| A library, a branch scan, a Jenkinsfile, a commit status, or a poll | The list is necessary, and the host must be in it. |
+
+A remote such as `git@git.example.org:acme/lib.git` names no host for this check. Write `ssh://git@git.example.org/acme/lib.git`.
+
 ## When a read fails
 
 The build log gives one line, for example:
@@ -45,6 +140,7 @@ The role acme-app-main got no secret. The engine refuses the role for this build
 | `NotFound` | The engine holds no secret at this path. | Correct the path. |
 | `FieldMissing` | The secret has no field with this name. | Correct the field. |
 | `InvalidReference` | The engine or the path is not in the configuration. | Correct the path or the engine name. The text also says when the engine is off for this controller. |
+| `HostRefused` | The credential is not for this host. | Add the host to [`allowedHosts`](#allowed-hosts), or use an `ssh://` remote. |
 | `TooLarge` | The secret is larger than 64 KiB. | Divide the secret. |
 | `LeaseUnsupported` | The secret has a lease. | Use a stored value. |
 | `EngineLocked` | The secrets engine is locked. | Ask an administrator to unlock it. |

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
@@ -17,20 +18,25 @@ import (
 // keeps the present state of the cell.
 var errTenantRead = errors.New("tenant read failed")
 
-// listPlacedTenants reads each Tenant named in cr.Status.Cell.Tenants. A Tenant
+// listPlacedTenants runs placedTenants with the store of the reconciler.
+func (r *Reconciler) listPlacedTenants(ctx context.Context, cr *v1alpha1.Controller) ([]*v1alpha1.Tenant, error) {
+	return placedTenants(ctx, r.store, r.Logger, cr)
+}
+
+// placedTenants reads each Tenant named in cr.Status.Cell.Tenants. A Tenant
 // that does not exist is skipped and logged, and leaves every other tenant
 // unaffected. Each other error wraps errTenantRead and returns no list, because
 // the mite deletes the jobs of a tenant that the desired state leaves out.
-func (r *Reconciler) listPlacedTenants(ctx context.Context, cr *v1alpha1.Controller) ([]*v1alpha1.Tenant, error) {
+func placedTenants(ctx context.Context, store crdstore.Backend, logger *slog.Logger, cr *v1alpha1.Controller) ([]*v1alpha1.Tenant, error) {
 	if cr.Status.Cell == nil {
 		return nil, nil
 	}
 	tenants := make([]*v1alpha1.Tenant, 0, len(cr.Status.Cell.Tenants))
 	for _, name := range cr.Status.Cell.Tenants {
-		tenant, err := crdstore.Get[v1alpha1.Tenant](ctx, r.store, name, "")
+		tenant, err := crdstore.Get[v1alpha1.Tenant](ctx, store, name, "")
 		if apierrors.IsNotFound(err) {
-			if r.Logger != nil {
-				r.Logger.Warn("cell content: placed tenant does not exist", "tenant", name,
+			if logger != nil {
+				logger.Warn("cell content: placed tenant does not exist", "tenant", name,
 					"controller", cr.Namespace+"/"+cr.Name)
 			}
 			continue

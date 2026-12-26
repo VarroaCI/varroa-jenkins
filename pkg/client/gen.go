@@ -2741,6 +2741,72 @@ func (e ComponentsSchemasComposedBundleStatusPhase) Valid() bool {
 	}
 }
 
+// Defines values for ComponentsSchemasEngineCredentialEncoding.
+const (
+	ComponentsSchemasEngineCredentialEncodingBase64 ComponentsSchemasEngineCredentialEncoding = "base64"
+	ComponentsSchemasEngineCredentialEncodingText   ComponentsSchemasEngineCredentialEncoding = "text"
+)
+
+// Valid indicates whether the value is a known member of the ComponentsSchemasEngineCredentialEncoding enum.
+func (e ComponentsSchemasEngineCredentialEncoding) Valid() bool {
+	switch e {
+	case ComponentsSchemasEngineCredentialEncodingBase64:
+		return true
+	case ComponentsSchemasEngineCredentialEncodingText:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ComponentsSchemasEngineCredentialKind.
+const (
+	Certificate      ComponentsSchemasEngineCredentialKind = "certificate"
+	GithubApp        ComponentsSchemasEngineCredentialKind = "githubApp"
+	SecretFile       ComponentsSchemasEngineCredentialKind = "secretFile"
+	SecretText       ComponentsSchemasEngineCredentialKind = "secretText"
+	SshPrivateKey    ComponentsSchemasEngineCredentialKind = "sshPrivateKey"
+	UsernamePassword ComponentsSchemasEngineCredentialKind = "usernamePassword"
+)
+
+// Valid indicates whether the value is a known member of the ComponentsSchemasEngineCredentialKind enum.
+func (e ComponentsSchemasEngineCredentialKind) Valid() bool {
+	switch e {
+	case Certificate:
+		return true
+	case GithubApp:
+		return true
+	case SecretFile:
+		return true
+	case SecretText:
+		return true
+	case SshPrivateKey:
+		return true
+	case UsernamePassword:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ComponentsSchemasEngineCredentialUse.
+const (
+	ComponentsSchemasEngineCredentialUseAgentTask ComponentsSchemasEngineCredentialUse = "agentTask"
+	ComponentsSchemasEngineCredentialUsePipeline  ComponentsSchemasEngineCredentialUse = "pipeline"
+)
+
+// Valid indicates whether the value is a known member of the ComponentsSchemasEngineCredentialUse enum.
+func (e ComponentsSchemasEngineCredentialUse) Valid() bool {
+	switch e {
+	case ComponentsSchemasEngineCredentialUseAgentTask:
+		return true
+	case ComponentsSchemasEngineCredentialUsePipeline:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ComponentsSchemasFleetLockState.
 const (
 	Held      ComponentsSchemasFleetLockState = "held"
@@ -8366,6 +8432,60 @@ type ComponentsSchemasEffectiveBundle struct {
 	Namespace string `json:"namespace"`
 }
 
+// ComponentsSchemasEngineCredential One declaration: a credential id and its reference in the secrets engine. It grants nothing, because the engine decides each read.
+type ComponentsSchemasEngineCredential struct {
+	// AllowedHosts The hosts that can get the credential, in lower case, with no port and no wildcard. A library, a scan, a Jenkinsfile, a commit status, and a poll need a host of the list.
+	AllowedHosts *[]string `json:"allowedHosts,omitempty"`
+
+	// Description The text that Jenkins shows for the credential.
+	Description *string `json:"description,omitempty"`
+
+	// Encoding The form of the main field in the engine: password, secret, privateKey, file, or keystore. The other fields are always text. A certificate needs base64.
+	Encoding *ComponentsSchemasEngineCredentialEncoding `json:"encoding,omitempty"`
+
+	// Filename The name of the file of a secretFile. The default is the id.
+	Filename *string `json:"filename,omitempty"`
+
+	// From A reference to fields of one secret in the secrets engine. It holds no value.
+	From ComponentsSchemasEngineRef `json:"from"`
+
+	// Id The id that a credentialsId names.
+	Id string `json:"id"`
+
+	// Kind The kind of the credential. It decides the keys of from.fields.
+	Kind ComponentsSchemasEngineCredentialKind `json:"kind"`
+
+	// Use Who reads the credential.
+	Use *ComponentsSchemasEngineCredentialUse `json:"use,omitempty"`
+
+	// Username A literal username, in place of from.fields.username. usernamePassword and sshPrivateKey need exactly one of the two.
+	Username *string `json:"username,omitempty"`
+}
+
+// ComponentsSchemasEngineCredentialEncoding The form of the main field in the engine: password, secret, privateKey, file, or keystore. The other fields are always text. A certificate needs base64.
+type ComponentsSchemasEngineCredentialEncoding string
+
+// ComponentsSchemasEngineCredentialKind The kind of the credential. It decides the keys of from.fields.
+type ComponentsSchemasEngineCredentialKind string
+
+// ComponentsSchemasEngineCredentialUse Who reads the credential.
+type ComponentsSchemasEngineCredentialUse string
+
+// ComponentsSchemasEngineRef A reference to fields of one secret in the secrets engine. It holds no value.
+type ComponentsSchemasEngineRef struct {
+	// Engine The name of the SecretsEngine object.
+	Engine *string `json:"engine,omitempty"`
+
+	// Fields A map from a field of the credential to the field of the secret that holds it.
+	Fields map[string]string `json:"fields"`
+
+	// Path The path of the secret, with its mount.
+	Path string `json:"path"`
+
+	// Role The role of the engine that the read signs in with.
+	Role string `json:"role"`
+}
+
 // ComponentsSchemasExecuteGroovyPolicy Governs the executeGroovy verb. Every field absent means enabled — a policy object that only some clusters carry must not change behaviour by its absence.
 type ComponentsSchemasExecuteGroovyPolicy struct {
 	// AllowedNamespaces Namespaces that may host an executeGroovy BroodOperation, matched against the operation's own namespace rather than its targets'. Empty means all, when enabled is not false.
@@ -9968,6 +10088,9 @@ type ComponentsSchemasTenantPipelines struct {
 	// Retention Record-store windows for this tenant's runs. A job rule replaces the tenant window for the jobs it matches. The store-wide window caps both. Only an operator may set it.
 	Retention *ComponentsSchemasTenantPipelinesRetention `json:"retention,omitempty"`
 
+	// Secrets spec.pipelines.secrets. The declarations of the tenant for the secrets engine. A declaration holds a reference and no value. A tenant pipelines admin may write it. While the secrets engine is off, a write that changes it answers 400.
+	Secrets *ComponentsSchemasTenantSecrets `json:"secrets,omitempty"`
+
 	// ServiceAccounts The ServiceAccounts of agentNamespace that the agent pods of the tenant can use. A tenant pipelines administrator cannot change it. default needs no entry. Each entry is a DNS-1123 subdomain. A name that starts with varroa-agent- gets a 400 answer.
 	ServiceAccounts *[]string `json:"serviceAccounts,omitempty"`
 
@@ -10048,6 +10171,12 @@ type ComponentsSchemasTenantScope struct {
 
 	// Name A tenant is a Tenant name.
 	Name string `json:"name"`
+}
+
+// ComponentsSchemasTenantSecrets spec.pipelines.secrets. The declarations of the tenant for the secrets engine. A declaration holds a reference and no value. A tenant pipelines admin may write it. While the secrets engine is off, a write that changes it answers 400.
+type ComponentsSchemasTenantSecrets struct {
+	// Credentials The declarations. Each id is unique in the tenant.
+	Credentials *[]ComponentsSchemasEngineCredential `json:"credentials,omitempty"`
 }
 
 // ComponentsSchemasTenantTriggers Forge events that start a run of a pipelines tenant. A pull-request comment starts a run when it matches commentPattern. A GitHub check re-run request starts a run when checksRerun is on.
@@ -13927,18 +14056,18 @@ type ClientInterface interface {
 	// Corresponds with GET /api/v1/tenants/{name} (the `GetTenant` operationId).
 	GetTenant(ctx context.Context, name Name, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateTenantWithBody Updates a tenant (admin, or the tenant's pipelines admin for its exports and limits).
+	// UpdateTenantWithBody Updates a tenant (admin, or the tenant's pipelines admin for exports, concurrency limits, badge, triggers, and secrets).
 	//
-	// Send the metadata.resourceVersion of your read. The write then changes only that version. A stale version, or a tenant deleted after the read, answers 409 and writes nothing. A body without metadata.resourceVersion only creates the tenant. When the tenant exists, that body answers 409 and writes nothing. Only an administrator creates a tenant. A tenant pipelines administrator gets 404 for a missing tenant. The server checks the version before it checks the fields that a tenant pipelines administrator can change. The write keeps the labels, annotations, owner references, and finalizers of the stored tenant.
+	// Send the metadata.resourceVersion of your read. The write then changes only that version. A stale version, or a tenant deleted after the read, answers 409 and writes nothing. A body without metadata.resourceVersion only creates the tenant. When the tenant exists, that body answers 409 and writes nothing. Only an administrator creates a tenant. A tenant pipelines administrator gets 404 for a missing tenant. The server checks the version before it checks the fields that a tenant pipelines administrator can change. A write that changes pipelines.secrets while the secrets engine is off answers 400. The write keeps the labels, annotations, owner references, and finalizers of the stored tenant.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PUT /api/v1/tenants/{name} (the `UpdateTenant` operationId).
 	UpdateTenantWithBody(ctx context.Context, name Name, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateTenant Updates a tenant (admin, or the tenant's pipelines admin for its exports and limits).
+	// UpdateTenant Updates a tenant (admin, or the tenant's pipelines admin for exports, concurrency limits, badge, triggers, and secrets).
 	//
-	// Send the metadata.resourceVersion of your read. The write then changes only that version. A stale version, or a tenant deleted after the read, answers 409 and writes nothing. A body without metadata.resourceVersion only creates the tenant. When the tenant exists, that body answers 409 and writes nothing. Only an administrator creates a tenant. A tenant pipelines administrator gets 404 for a missing tenant. The server checks the version before it checks the fields that a tenant pipelines administrator can change. The write keeps the labels, annotations, owner references, and finalizers of the stored tenant.
+	// Send the metadata.resourceVersion of your read. The write then changes only that version. A stale version, or a tenant deleted after the read, answers 409 and writes nothing. A body without metadata.resourceVersion only creates the tenant. When the tenant exists, that body answers 409 and writes nothing. Only an administrator creates a tenant. A tenant pipelines administrator gets 404 for a missing tenant. The server checks the version before it checks the fields that a tenant pipelines administrator can change. A write that changes pipelines.secrets while the secrets engine is off answers 400. The write keeps the labels, annotations, owner references, and finalizers of the stored tenant.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -19169,9 +19298,9 @@ func (c *Client) GetTenant(ctx context.Context, name Name, reqEditors ...Request
 	return c.Client.Do(req)
 }
 
-// UpdateTenantWithBody Updates a tenant (admin, or the tenant's pipelines admin for its exports and limits).
+// UpdateTenantWithBody Updates a tenant (admin, or the tenant's pipelines admin for exports, concurrency limits, badge, triggers, and secrets).
 //
-// Send the metadata.resourceVersion of your read. The write then changes only that version. A stale version, or a tenant deleted after the read, answers 409 and writes nothing. A body without metadata.resourceVersion only creates the tenant. When the tenant exists, that body answers 409 and writes nothing. Only an administrator creates a tenant. A tenant pipelines administrator gets 404 for a missing tenant. The server checks the version before it checks the fields that a tenant pipelines administrator can change. The write keeps the labels, annotations, owner references, and finalizers of the stored tenant.
+// Send the metadata.resourceVersion of your read. The write then changes only that version. A stale version, or a tenant deleted after the read, answers 409 and writes nothing. A body without metadata.resourceVersion only creates the tenant. When the tenant exists, that body answers 409 and writes nothing. Only an administrator creates a tenant. A tenant pipelines administrator gets 404 for a missing tenant. The server checks the version before it checks the fields that a tenant pipelines administrator can change. A write that changes pipelines.secrets while the secrets engine is off answers 400. The write keeps the labels, annotations, owner references, and finalizers of the stored tenant.
 //
 // Takes any type of body and a specified content type.
 //
@@ -19188,9 +19317,9 @@ func (c *Client) UpdateTenantWithBody(ctx context.Context, name Name, contentTyp
 	return c.Client.Do(req)
 }
 
-// UpdateTenant Updates a tenant (admin, or the tenant's pipelines admin for its exports and limits).
+// UpdateTenant Updates a tenant (admin, or the tenant's pipelines admin for exports, concurrency limits, badge, triggers, and secrets).
 //
-// Send the metadata.resourceVersion of your read. The write then changes only that version. A stale version, or a tenant deleted after the read, answers 409 and writes nothing. A body without metadata.resourceVersion only creates the tenant. When the tenant exists, that body answers 409 and writes nothing. Only an administrator creates a tenant. A tenant pipelines administrator gets 404 for a missing tenant. The server checks the version before it checks the fields that a tenant pipelines administrator can change. The write keeps the labels, annotations, owner references, and finalizers of the stored tenant.
+// Send the metadata.resourceVersion of your read. The write then changes only that version. A stale version, or a tenant deleted after the read, answers 409 and writes nothing. A body without metadata.resourceVersion only creates the tenant. When the tenant exists, that body answers 409 and writes nothing. Only an administrator creates a tenant. A tenant pipelines administrator gets 404 for a missing tenant. The server checks the version before it checks the fields that a tenant pipelines administrator can change. A write that changes pipelines.secrets while the secrets engine is off answers 400. The write keeps the labels, annotations, owner references, and finalizers of the stored tenant.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -33471,18 +33600,18 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /api/v1/tenants/{name} (the `GetTenant` operationId).
 	GetTenantWithResponse(ctx context.Context, name Name, reqEditors ...RequestEditorFn) (*GetTenantResponse, error)
 
-	// UpdateTenantWithBodyWithResponse Updates a tenant (admin, or the tenant's pipelines admin for its exports and limits).
+	// UpdateTenantWithBodyWithResponse Updates a tenant (admin, or the tenant's pipelines admin for exports, concurrency limits, badge, triggers, and secrets).
 	//
-	// Send the metadata.resourceVersion of your read. The write then changes only that version. A stale version, or a tenant deleted after the read, answers 409 and writes nothing. A body without metadata.resourceVersion only creates the tenant. When the tenant exists, that body answers 409 and writes nothing. Only an administrator creates a tenant. A tenant pipelines administrator gets 404 for a missing tenant. The server checks the version before it checks the fields that a tenant pipelines administrator can change. The write keeps the labels, annotations, owner references, and finalizers of the stored tenant.
+	// Send the metadata.resourceVersion of your read. The write then changes only that version. A stale version, or a tenant deleted after the read, answers 409 and writes nothing. A body without metadata.resourceVersion only creates the tenant. When the tenant exists, that body answers 409 and writes nothing. Only an administrator creates a tenant. A tenant pipelines administrator gets 404 for a missing tenant. The server checks the version before it checks the fields that a tenant pipelines administrator can change. A write that changes pipelines.secrets while the secrets engine is off answers 400. The write keeps the labels, annotations, owner references, and finalizers of the stored tenant.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /api/v1/tenants/{name} (the `UpdateTenant` operationId).
 	UpdateTenantWithBodyWithResponse(ctx context.Context, name Name, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateTenantResponse, error)
 
-	// UpdateTenantWithResponse Updates a tenant (admin, or the tenant's pipelines admin for its exports and limits).
+	// UpdateTenantWithResponse Updates a tenant (admin, or the tenant's pipelines admin for exports, concurrency limits, badge, triggers, and secrets).
 	//
-	// Send the metadata.resourceVersion of your read. The write then changes only that version. A stale version, or a tenant deleted after the read, answers 409 and writes nothing. A body without metadata.resourceVersion only creates the tenant. When the tenant exists, that body answers 409 and writes nothing. Only an administrator creates a tenant. A tenant pipelines administrator gets 404 for a missing tenant. The server checks the version before it checks the fields that a tenant pipelines administrator can change. The write keeps the labels, annotations, owner references, and finalizers of the stored tenant.
+	// Send the metadata.resourceVersion of your read. The write then changes only that version. A stale version, or a tenant deleted after the read, answers 409 and writes nothing. A body without metadata.resourceVersion only creates the tenant. When the tenant exists, that body answers 409 and writes nothing. Only an administrator creates a tenant. A tenant pipelines administrator gets 404 for a missing tenant. The server checks the version before it checks the fields that a tenant pipelines administrator can change. A write that changes pipelines.secrets while the secrets engine is off answers 400. The write keeps the labels, annotations, owner references, and finalizers of the stored tenant.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -54790,9 +54919,9 @@ func (c *ClientWithResponses) GetTenantWithResponse(ctx context.Context, name Na
 	return ParseGetTenantResponse(rsp)
 }
 
-// UpdateTenantWithBodyWithResponse Updates a tenant (admin, or the tenant's pipelines admin for its exports and limits).
+// UpdateTenantWithBodyWithResponse Updates a tenant (admin, or the tenant's pipelines admin for exports, concurrency limits, badge, triggers, and secrets).
 //
-// Send the metadata.resourceVersion of your read. The write then changes only that version. A stale version, or a tenant deleted after the read, answers 409 and writes nothing. A body without metadata.resourceVersion only creates the tenant. When the tenant exists, that body answers 409 and writes nothing. Only an administrator creates a tenant. A tenant pipelines administrator gets 404 for a missing tenant. The server checks the version before it checks the fields that a tenant pipelines administrator can change. The write keeps the labels, annotations, owner references, and finalizers of the stored tenant.
+// Send the metadata.resourceVersion of your read. The write then changes only that version. A stale version, or a tenant deleted after the read, answers 409 and writes nothing. A body without metadata.resourceVersion only creates the tenant. When the tenant exists, that body answers 409 and writes nothing. Only an administrator creates a tenant. A tenant pipelines administrator gets 404 for a missing tenant. The server checks the version before it checks the fields that a tenant pipelines administrator can change. A write that changes pipelines.secrets while the secrets engine is off answers 400. The write keeps the labels, annotations, owner references, and finalizers of the stored tenant.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -54805,9 +54934,9 @@ func (c *ClientWithResponses) UpdateTenantWithBodyWithResponse(ctx context.Conte
 	return ParseUpdateTenantResponse(rsp)
 }
 
-// UpdateTenantWithResponse Updates a tenant (admin, or the tenant's pipelines admin for its exports and limits).
+// UpdateTenantWithResponse Updates a tenant (admin, or the tenant's pipelines admin for exports, concurrency limits, badge, triggers, and secrets).
 //
-// Send the metadata.resourceVersion of your read. The write then changes only that version. A stale version, or a tenant deleted after the read, answers 409 and writes nothing. A body without metadata.resourceVersion only creates the tenant. When the tenant exists, that body answers 409 and writes nothing. Only an administrator creates a tenant. A tenant pipelines administrator gets 404 for a missing tenant. The server checks the version before it checks the fields that a tenant pipelines administrator can change. The write keeps the labels, annotations, owner references, and finalizers of the stored tenant.
+// Send the metadata.resourceVersion of your read. The write then changes only that version. A stale version, or a tenant deleted after the read, answers 409 and writes nothing. A body without metadata.resourceVersion only creates the tenant. When the tenant exists, that body answers 409 and writes nothing. Only an administrator creates a tenant. A tenant pipelines administrator gets 404 for a missing tenant. The server checks the version before it checks the fields that a tenant pipelines administrator can change. A write that changes pipelines.secrets while the secrets engine is off answers 400. The write keeps the labels, annotations, owner references, and finalizers of the stored tenant.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

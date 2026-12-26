@@ -218,6 +218,12 @@ to use it. An edit to `exports` takes one reconcile tick to reach the record sto
 the grant. See [Cross-tenant pipelines](../config/cross-tenant-pipelines.md) for the caller-side
 `varroa` steps and the fleet lock.
 
+## Credentials of the secrets engine
+
+A pipelines administrator of the tenant writes `spec.pipelines.secrets`. Each entry connects a
+credential id with a secret of the [secrets engine](secrets-engine.md). It holds no value, and the
+engine decides each read. See [Declare a credential](../config/pipeline-secrets.md#declare-a-credential).
+
 ## Anonymous build badges
 
 A pipelines tenant can serve a status badge for each of its jobs without a session. The badge is

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -182,34 +183,37 @@ func TestOldestEngineCounts(t *testing.T) {
 	}
 }
 
-// TestSecretsStatePassesTenantReadFault pins that a failed read of a Tenant holds
-// the desired state and the NetworkPolicy of a cell, and not its SecretsState. The
-// policy of the next clean pass has the engine and each agent namespace.
-func TestSecretsStatePassesTenantReadFault(t *testing.T) {
+// TestSecretsStateHoldsOnTenantReadFault pins that a failed read of a Tenant sends
+// no command, because a command without its declarations would take them away. The
+// desired state and the NetworkPolicy wait too. The next clean pass sends each of
+// them, and the policy has the engine and each agent namespace.
+func TestSecretsStateHoldsOnTenantReadFault(t *testing.T) {
 	c := newTenantCell(t)
 	crdstore.MustSeed(c.client.store, testEngine(testEngineAddress))
 	offers := &offerTransport{epoch: func() int64 { return c.tr.epoch }}
 	network := networkWith(engineServiceObject(nil))
-	c.rec.SetSecretsState(&SecretsStateSender{Store: c.client.store, Transport: offers, Now: time.Now, Logger: testLogger()},
-		NewEngineEgress(network, time.Now))
+	sender := &SecretsStateSender{Transport: offers, Now: time.Now, Logger: testLogger()}
+	c.rec.SetSecretsState(sender, NewEngineEgress(network, time.Now))
 
 	fault := c.failRead(everyCall)
+	sender.Store = c.rec.store
 	c.tr.epoch++
 	c.tick()
-	if fault.calls == 0 || offers.count() != 1 {
-		t.Fatalf("%d failed reads and %d commands, want a command in the held pass", fault.calls, offers.count())
+	if fault.calls == 0 || offers.count() != 0 {
+		t.Fatalf("%d failed reads and %d commands, want no command in the held pass", fault.calls, offers.count())
 	}
 	if c.tr.lastDesired != nil || len(c.client.createdCellNetworkPolicies) != 0 || len(c.client.deletedCellNetworkPolicies) != 0 {
 		t.Fatalf("the held pass pushed %v and wrote %d policies", c.pushedTenants(), len(c.client.createdCellNetworkPolicies))
 	}
 
 	c.failRead(0)
+	sender.Store = c.rec.store
 	c.tick()
 	if got := c.pushedTenants(); !slices.Equal(got, []string{"payments", "search"}) {
 		t.Errorf("pushed folders = %v, want both tenants", got)
 	}
 	if offers.count() != 1 {
-		t.Errorf("%d commands, want no second one for the same state", offers.count())
+		t.Errorf("%d commands, want one in the clean pass", offers.count())
 	}
 	policies := c.client.createdCellNetworkPolicies
 	if len(policies) == 0 || len(policies[0].EngineRules) != 1 ||
@@ -326,14 +330,18 @@ func TestSecretsStatePassesGates(t *testing.T) {
 	}
 }
 
-// TestSecretsStateHoldsNoValue fills the status and the metadata of the engine,
-// and pins that the command holds the spec alone.
+// TestSecretsStateHoldsNoValue fills the status and the metadata of the engine and
+// of a Tenant, and pins that the command holds the spec and the declarations alone.
 func TestSecretsStateHoldsNoValue(t *testing.T) {
 	const marker = "do-not-send-4d1c"
 	engine := testEngine("https://engine.example.test")
 	engine.Annotations = map[string]string{"note": marker}
 	engine.Status.Conditions = []metav1.Condition{{Type: v1alpha1.SecretsEngineCondReady, Message: marker}}
-	state, err := buildSecretsState(engine, nil)
+	tenant := declaringTenant("payments", declaration("deploy-key", v1alpha1.EngineCredentialUsePipeline))
+	tenant.Annotations = map[string]string{"note": marker}
+	tenant.Spec.DisplayName = marker
+	tenant.Status.Pipelines = &v1alpha1.TenantPipelinesStatus{WebhookToken: marker, WebhookSecret: marker}
+	state, err := buildSecretsState(engine, []*v1alpha1.Tenant{tenant})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,7 +361,7 @@ func TestSecretsStateHoldsNoValue(t *testing.T) {
 	}
 	for name := range fields {
 		switch name {
-		case "revision", "engine_name", "engine_json":
+		case "revision", "engine_name", "engine_json", "tenants":
 		default:
 			t.Errorf("the command has the field %q", name)
 		}
@@ -413,6 +421,173 @@ func TestPrivateKeyStaysInOperator(t *testing.T) {
 	_, err = providers.Open(v1alpha1.SecretsEngineSpec{OpenBao: &v1alpha1.OpenBaoSpec{Address: "https://engine.example.test", CABundle: certificate + key}})
 	if err == nil || !strings.HasSuffix(err.Error(), "PEM block PRIVATE KEY, and only CERTIFICATE is allowed") {
 		t.Errorf("the text of the condition: %v", err)
+	}
+}
+
+func declaration(id, use string) v1alpha1.EngineCredential {
+	return v1alpha1.EngineCredential{ID: id, Kind: v1alpha1.EngineCredentialSecretText, Use: use, Encoding: "text",
+		From: v1alpha1.EngineRef{Engine: "main", Role: "app-main", Path: "kv/app", Fields: map[string]string{"secret": "token"}}}
+}
+
+func declaringTenant(name string, credentials ...v1alpha1.EngineCredential) *v1alpha1.Tenant {
+	tenant := pipelinesTenant(name)
+	tenant.Spec.Pipelines.Secrets = &v1alpha1.TenantSecretsSpec{Credentials: credentials}
+	return tenant
+}
+
+// TestSecretsStateTenants pins what a cell gets of its tenants: each declaration
+// for a pipeline, none for an agent task, and no entry for a tenant without one.
+// The order of the tenants changes nothing, and no declaration is the command of a
+// cell with no tenant.
+func TestSecretsStateTenants(t *testing.T) {
+	build := func(tenants ...*v1alpha1.Tenant) *mitev1.SecretsState {
+		t.Helper()
+		state, err := buildSecretsState(testEngine("https://engine.example.test"), tenants)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	task := declaration("task-key", v1alpha1.EngineCredentialUseAgentTask)
+	payments := declaringTenant("payments", declaration("deploy-key", v1alpha1.EngineCredentialUsePipeline), task)
+	search := declaringTenant("search", task)
+	plain := pipelinesTenant("web")
+	noPipelines := &v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: "rbac"}}
+
+	state := build(search, plain, payments, noPipelines)
+	if len(state.Tenants) != 1 || state.Tenants[0].Tenant != "payments" {
+		t.Fatalf("tenants %+v, want payments alone", state.Tenants)
+	}
+	var got []v1alpha1.EngineCredential
+	if err := json.Unmarshal([]byte(state.Tenants[0].CredentialsJson), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, payments.Spec.Pipelines.Secrets.Credentials[:1]) {
+		t.Errorf("declarations %+v", got)
+	}
+	if other := build(payments, noPipelines, search, plain); other.Revision != state.Revision {
+		t.Error("the order of the tenants changes the revision")
+	}
+	if empty := build(search, plain); empty.Revision != build().Revision || len(empty.Tenants) != 0 {
+		t.Errorf("a cell with no declaration gets %+v", empty)
+	}
+	renamed := declaringTenant("billing", payments.Spec.Pipelines.Secrets.Credentials...)
+	if build(renamed).Revision == state.Revision {
+		t.Error("the revision leaves out the name of the tenant")
+	}
+}
+
+// TestChangedDeclarationSendsState changes the declarations of a cell in manual
+// mode that holds a change. Each change sends one command at the next pass, and the
+// held change stays. The watch starts this pass for the cells of the tenant alone.
+func TestChangedDeclarationSendsState(t *testing.T) {
+	s := newCellStart(t, v1alpha1.ReconciliationModeManual)
+	store := s.client.store
+	crdstore.MustSeed(store, testEngine("https://engine.example.test"))
+	crdstore.MustSeed(store, declaringTenant("payments"))
+	s.update(func(cr *v1alpha1.Controller) {
+		if cr.Status.Cell == nil {
+			cr.Status.Cell = &v1alpha1.CellStatus{}
+		}
+		cr.Status.Cell.Tenants = []string{"payments"}
+	})
+	offers := &offerTransport{epoch: func() int64 { return s.tr.epoch }}
+	s.rec.SetSecretsState(&SecretsStateSender{Store: store, Transport: offers, Now: time.Now, Logger: testLogger()},
+		NewEngineEgress(networkWith(), time.Now))
+	s.publish("version-2", "waiting")
+	s.tick()
+	if offers.count() != 1 || len(offers.got[0].Tenants) != 0 {
+		t.Fatalf("%d commands at the first pass, want 1 with no declaration", offers.count())
+	}
+	change := func(credentials ...v1alpha1.EngineCredential) *mitev1.SecretsState {
+		t.Helper()
+		before := offers.count()
+		crdstore.MustSeed(store, declaringTenant("payments", credentials...))
+		s.tick()
+		s.tick()
+		if offers.count() != before+1 {
+			t.Fatalf("%d commands after a change, want 1", offers.count()-before)
+		}
+		return offers.got[before]
+	}
+	pipeline := declaration("deploy-key", v1alpha1.EngineCredentialUsePipeline)
+	added := change(pipeline)
+	if len(added.Tenants) != 1 || !strings.Contains(added.Tenants[0].CredentialsJson, "deploy-key") || added.Revision == offers.got[0].Revision {
+		t.Errorf("the command after a new declaration: %+v", added)
+	}
+	pipeline.From.Path = "kv/other"
+	if changed := change(pipeline); changed.Revision == added.Revision || !strings.Contains(changed.Tenants[0].CredentialsJson, "kv/other") {
+		t.Errorf("the command after a changed path: %+v", changed)
+	}
+	if removed := change(); len(removed.Tenants) != 0 || removed.Revision != offers.got[0].Revision {
+		t.Errorf("the command after a removed declaration: %+v", removed)
+	}
+	if s.tr.lastDesired != nil && strings.Contains(s.tr.lastDesired.JcascYaml, "waiting") {
+		t.Fatal("the held change left the operator")
+	}
+	if s.get().Status.PendingRestart == nil {
+		t.Error("the held change does not wait")
+	}
+
+	watch := s.rec.featureWatches()[1]
+	old, spec, status := declaringTenant("payments"), declaringTenant("payments", pipeline), declaringTenant("payments")
+	status.Status.ObservedGeneration++
+	task := declaringTenant("payments", declaration("task-key", v1alpha1.EngineCredentialUseAgentTask))
+	for name, tc := range map[string]struct {
+		after *v1alpha1.Tenant
+		want  bool
+	}{"a new declaration": {spec, true}, "a status write": {status, false}, "a declaration for tasks": {task, false}} {
+		if got := watch.filter.Update(event.UpdateEvent{ObjectOld: old, ObjectNew: tc.after}); got != tc.want {
+			t.Errorf("%s starts a pass: %v, want %v", name, got, tc.want)
+		}
+	}
+	other := testCell(v1alpha1.ControllerPhaseConnected)
+	other.Name = "other"
+	other.Status.Cell = &v1alpha1.CellStatus{Tenants: []string{"search"}}
+	crdstore.MustSeed(store, other)
+	if reqs := watch.enqueue(t.Context(), spec); len(reqs) != 1 || reqs[0].Name != s.get().Name {
+		t.Errorf("requests %v, want the cell of the tenant", reqs)
+	}
+}
+
+// TestDeclarationsWithFeatureOff pins that a Tenant with declarations gives the
+// bytes of the same Tenant without them, and that no command goes out.
+func TestDeclarationsWithFeatureOff(t *testing.T) {
+	push := func(credentials ...v1alpha1.EngineCredential) []byte {
+		t.Helper()
+		c := newTenantCell(t)
+		if len(credentials) > 0 {
+			tenant, err := crdstore.Get[v1alpha1.Tenant](t.Context(), c.client.store, "payments", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			tenant.Spec.Pipelines.Secrets = &v1alpha1.TenantSecretsSpec{Credentials: credentials}
+			crdstore.MustSeed(c.client.store, tenant)
+		}
+		crdstore.MustSeed(c.client.store, testEngine("https://engine.example.test"))
+		if n := len(c.rec.featureWatches()); n != 0 {
+			t.Errorf("%d watches with the feature off", n)
+		}
+		c.tr.epoch++
+		c.tick()
+		if c.tr.lastDesired == nil {
+			t.Fatal("no desired state")
+		}
+		// The id is the time of the build.
+		c.tr.lastDesired.CommandId = "1"
+		raw, err := json.Marshal(c.tr.lastDesired)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	plain := push()
+	declared := push(declaration("deploy-key", v1alpha1.EngineCredentialUsePipeline))
+	if !bytes.Equal(plain, declared) {
+		t.Errorf("a declaration changes the desired state:\n%s\nwant\n%s", declared, plain)
+	}
+	if bytes.Contains(declared, []byte("secrets_engine")) {
+		t.Error("the desired state has the field secrets_engine")
 	}
 }
 
@@ -537,8 +712,8 @@ type connectedBus struct{ *transport.BusTransport }
 
 func (connectedBus) ConnEpoch(string, string) (int64, bool) { return 1, true }
 
-// TestNoWatchWithFeatureOff pins that SecretsEngine has a watch only with the
-// feature on, that a status write starts no pass, and that the watch starts a
+// TestNoWatchWithFeatureOff pins that SecretsEngine and Tenant have a watch only
+// with the feature on, that a status write starts no pass, and that the watch starts a
 // pass for each cell only.
 func TestNoWatchWithFeatureOff(t *testing.T) {
 	client := newTestClient()
@@ -551,8 +726,11 @@ func TestNoWatchWithFeatureOff(t *testing.T) {
 	}
 	rec.SetSecretsState(&SecretsStateSender{}, nil)
 	watches := rec.featureWatches()
-	if len(watches) != 1 {
-		t.Fatalf("%d watches with the feature on, want 1", len(watches))
+	if len(watches) != 2 {
+		t.Fatalf("%d watches with the feature on, want 2", len(watches))
+	}
+	if _, ok := watches[1].object.(*v1alpha1.Tenant); !ok {
+		t.Fatalf("the second watch is for %T, want a Tenant", watches[1].object)
 	}
 	before, after := testEngine("https://engine.example.test"), testEngine("https://engine.example.test")
 	if watches[0].filter.Update(event.UpdateEvent{ObjectOld: before, ObjectNew: after}) {
