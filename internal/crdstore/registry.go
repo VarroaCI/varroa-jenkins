@@ -61,8 +61,7 @@ var registry = map[reflect.Type]kindInfo{
 // most kinds (User, Tenant, …) rely on partial patches leaving unrelated
 // fields (credentials, preferences) untouched.
 var clearStatusFields = map[schema.GroupVersionResource]map[string]any{
-	composedBundleGVR: {"errors": nil, "warnings": nil, "message": ""},
-	catalogSourceGVR:  {"message": "", "itemCount": 0},
+	catalogSourceGVR: {"message": "", "itemCount": 0},
 	// contentHash and message clear alongside content: a derived item that goes
 	// invalid must not keep advertising the old hash, and one that recovers must
 	// not keep showing the failure text next to status.valid=true.

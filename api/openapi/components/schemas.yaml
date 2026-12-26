@@ -4012,10 +4012,12 @@ ComposedBundleStatus:
       type: string
     missingItems:
       type: array
+      description: Each itemRef input whose catalog item does not exist, as name or namespace/name.
       items:
         type: string
     driftedItems:
       type: array
+      description: Each itemRef input whose catalog item differs from its pin, as name or namespace/name.
       items:
         type: string
     message:

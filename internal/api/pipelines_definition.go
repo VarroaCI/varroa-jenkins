@@ -589,16 +589,26 @@ func (s *Server) resolveDeclaredInput(ctx context.Context, holder string, cb *v1
 	return nil
 }
 
-// revisionForInput reads ComposedBundle.status.observedRevisions for
+// observedInputEntry reads ComposedBundle.status.observedRevisions for
 // input index i, falling back to the itemRefName key when itemRefName is
-// non-empty and the index key is empty — the same two-key read
-// projectResolvedInputs (handlers_clusters.go) performs. Returns "" for
-// the operator's ItemMissingRevision sentinel, which is not a revision.
-func revisionForInput(cb *v1alpha1.ComposedBundle, i int, itemRefName string) string {
+// non-empty and the index key is empty. The status of another generation
+// can hold the entry of an earlier input at that index, so it gives "".
+func observedInputEntry(cb *v1alpha1.ComposedBundle, i int, itemRefName string) string {
+	if cb.Status.ObservedGeneration != cb.Generation {
+		return ""
+	}
 	rev := cb.Status.ObservedRevisions[strconv.Itoa(i)]
 	if rev == "" && itemRefName != "" {
 		rev = cb.Status.ObservedRevisions[itemRefName]
 	}
+	return rev
+}
+
+// revisionForInput returns the resolved revision of input index i, or ""
+// when the entry is the operator's ItemMissingRevision sentinel, which is
+// not a revision.
+func revisionForInput(cb *v1alpha1.ComposedBundle, i int, itemRefName string) string {
+	rev := observedInputEntry(cb, i, itemRefName)
 	if rev == controller.ItemMissingRevision {
 		return ""
 	}

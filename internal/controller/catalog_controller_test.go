@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 
 	"go.opentelemetry.io/otel/metric/noop"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/bundle"
@@ -51,7 +53,8 @@ func (c *catalogTestClient) GetCatalogItemCRD(ctx context.Context, name, namespa
 }
 
 // lastStatus returns the most recent ComposedBundle status patch recorded by
-// the fake store, or nil when none was patched.
+// the fake store, or nil when none was patched. A key that the patch clears is
+// absent from the result.
 func (c *catalogTestClient) lastStatus() *v1alpha1.ComposedBundleStatus {
 	gvr, err := crdstore.GVRFor[v1alpha1.ComposedBundle]()
 	if err != nil {
@@ -61,7 +64,14 @@ func (c *catalogTestClient) lastStatus() *v1alpha1.ComposedBundleStatus {
 	if len(ps) == 0 {
 		return nil
 	}
-	st, _ := ps[len(ps)-1].Status.(*v1alpha1.ComposedBundleStatus)
+	patch, _ := ps[len(ps)-1].Status.(map[string]any)
+	if revisions, ok := patch["observedRevisions"].(map[string]any); ok {
+		maps.DeleteFunc(revisions, func(_ string, revision any) bool { return revision == nil })
+	}
+	st := &v1alpha1.ComposedBundleStatus{}
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(patch, st); err != nil {
+		panic(err)
+	}
 	return st
 }
 

@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -15,6 +17,7 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/bundle"
@@ -487,12 +490,13 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 		}
 	}
 
-	// Pre-compute observed revisions for git inputs to detect drift.
+	// Pre-compute observed revisions for git inputs to detect drift. The keys are
+	// input indexes, so a revision of another generation can belong to an input
+	// that the spec no longer holds. A new generation starts with none.
+	generationChanged := cb.Generation != cb.Status.ObservedGeneration
 	observedRevisions := make(map[string]string)
-	if cb.Status.ObservedRevisions != nil {
-		for k, v := range cb.Status.ObservedRevisions {
-			observedRevisions[k] = v
-		}
+	if !generationChanged {
+		maps.Copy(observedRevisions, cb.Status.ObservedRevisions)
 	}
 
 	// Check for git input drift via ls-remote and itemRef drift via the
@@ -689,7 +693,6 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 	// above always runs, so drift is detected on every reconcile regardless.
 	// Every credential passed its check above, so a credential error in the
 	// status is repaired. The repair of a Secret changes no recorded revision.
-	generationChanged := cb.Generation != cb.Status.ObservedGeneration
 	credentialRepaired := hasEntry(cb.Status.Errors, credentialErrorPrefix)
 	if !generationChanged &&
 		!credentialRepaired &&
@@ -722,9 +725,12 @@ func (r *CatalogReconciler) ReconcileComposedBundle(ctx context.Context, cb *v1a
 				carried = withoutEntry(carried, passFaultWarningPrefix)
 				delete(r.composeWaits, waitKey)
 			}
-			stale := len(carried) != len(cb.Status.Warnings)
-			// A write is needed only to add a new warning, or to clear one the
-			// last tick left behind. A healthy steady state writes nothing.
+			missing, drifted := inputFindings(cb.Spec.Inputs, observedRevisions)
+			stale := len(carried) != len(cb.Status.Warnings) ||
+				!slices.Equal(missing, cb.Status.MissingItems) || !slices.Equal(drifted, cb.Status.DriftedItems)
+			// A write is needed only to add a new warning, to clear one the last
+			// tick left behind, or to correct the lists of missing and drifted
+			// items. A healthy steady state writes nothing.
 			if grantErr == nil && !stale {
 				return
 			}
@@ -912,6 +918,7 @@ func (r *CatalogReconciler) isComposedBundleSyncDue(cb *v1alpha1.ComposedBundle)
 }
 
 // buildStatus constructs a ComposedBundleStatus with the given fields.
+// observedRevisions must hold revisions of the present inputs only.
 func (r *CatalogReconciler) buildStatus(cb *v1alpha1.ComposedBundle, phase v1alpha1.ComposedBundlePhase, itemCount int, resolvedHash, contentRef string, observedRevisions map[string]string, errors, warnings []string, inputSummary []v1alpha1.InputSummaryEntry) *v1alpha1.ComposedBundleStatus {
 	msg := strings.Join(warnings, "; ")
 	if len(errors) > 0 {
@@ -926,10 +933,13 @@ func (r *CatalogReconciler) buildStatus(cb *v1alpha1.ComposedBundle, phase v1alp
 		resolvedHash = cb.Status.ResolvedHash // keep previous if not recalculated
 	}
 
+	missing, drifted := inputFindings(cb.Spec.Inputs, observedRevisions)
 	return &v1alpha1.ComposedBundleStatus{
 		Phase:              phase,
 		ItemCount:          itemCount,
 		ResolvedHash:       resolvedHash,
+		MissingItems:       missing,
+		DriftedItems:       drifted,
 		ContentRef:         contentRef,
 		ObservedRevisions:  observedRevisions,
 		Errors:             errors,
@@ -954,14 +964,19 @@ func (r *CatalogReconciler) keepAfterFault(ctx context.Context, cb *v1alpha1.Com
 	r.logger.Warn("compose pass failed; a later pass tries again", "name", cb.Name, "namespace", cb.Namespace, "error", fault)
 	prev := cb.Status
 	if prev.ContentRef == "" {
+		observed := prev.ObservedRevisions
+		if cb.Generation != prev.ObservedGeneration {
+			observed = nil // they can belong to earlier inputs
+		}
 		r.applyStatusAndGrant(ctx, cb, r.buildStatus(cb, v1alpha1.ComposedBundleInvalid, len(cb.Spec.Inputs), "", "",
-			prev.ObservedRevisions, []string{fault}, nil, inputSummary))
+			observed, []string{fault}, nil, inputSummary))
 		return
 	}
 	warnings := append(withoutEntry(prev.Warnings, passFaultWarningPrefix), passFaultWarningPrefix+fault)
 	status := r.buildStatus(cb, prev.Phase, prev.ItemCount, "", prev.ContentRef,
 		prev.ObservedRevisions, prev.Errors, warnings, prev.InputSummary)
 	status.ObservedGeneration = prev.ObservedGeneration
+	status.MissingItems, status.DriftedItems = prev.MissingItems, prev.DriftedItems
 	r.applyStatusAndGrant(ctx, cb, status)
 }
 
@@ -973,7 +988,7 @@ const credentialErrorPrefix = "input credential: "
 // credentials before it compares revisions, so the marked error stays until
 // the check passes, and the compose then runs.
 func (r *CatalogReconciler) reportCredentialError(ctx context.Context, cb *v1alpha1.ComposedBundle, observedRevisions map[string]string, inputSummary []v1alpha1.InputSummaryEntry, msg string) {
-	r.applyStatusAndGrant(ctx, cb, r.buildStatus(cb, v1alpha1.ComposedBundleInvalid, 0, "", "",
+	r.applyStatusAndGrant(ctx, cb, r.buildStatus(cb, v1alpha1.ComposedBundleInvalid, len(cb.Spec.Inputs), "", "",
 		observedRevisions, []string{credentialErrorPrefix + msg}, nil, inputSummary))
 }
 
@@ -1066,9 +1081,42 @@ func (r *CatalogReconciler) applyStatusAndGrant(ctx context.Context, cb *v1alpha
 
 // patchStatus patches the ComposedBundle status.
 func (r *CatalogReconciler) patchStatus(ctx context.Context, cb *v1alpha1.ComposedBundle, status *v1alpha1.ComposedBundleStatus) {
-	if err := crdstore.PatchStatus[v1alpha1.ComposedBundle](ctx, r.store, cb.Name, cb.Namespace, status); err != nil {
+	patch, err := composedBundleStatusPatch(cb, status)
+	if err == nil {
+		err = crdstore.PatchStatus[v1alpha1.ComposedBundle](ctx, r.store, cb.Name, cb.Namespace, patch)
+	}
+	if err != nil {
 		r.logger.Warn("failed to patch composed bundle status", "name", cb.Name, "namespace", cb.Namespace, "error", err)
 	}
+}
+
+// composedBundleStatusPatch returns the merge patch that stores status over the
+// status of cb. A merge patch keeps each key that it omits, so the empty fields and
+// the revisions that status no longer holds need an explicit null. The controller
+// reconciler patches the conditions of the same status alone, so these nulls must
+// not be in the clear list of crdstore, which applies to each status patch.
+func composedBundleStatusPatch(cb *v1alpha1.ComposedBundle, status *v1alpha1.ComposedBundleStatus) (map[string]any, error) {
+	patch, err := runtime.DefaultUnstructuredConverter.ToUnstructured(status)
+	if err != nil {
+		return nil, fmt.Errorf("convert composed bundle status: %w", err)
+	}
+	for _, key := range []string{"itemCount", "inputSummary", "missingItems", "driftedItems", "errors", "warnings", "message"} {
+		if _, sent := patch[key]; !sent {
+			patch[key] = nil
+		}
+	}
+	revisions, _ := patch["observedRevisions"].(map[string]any)
+	for key := range cb.Status.ObservedRevisions {
+		if _, kept := status.ObservedRevisions[key]; kept {
+			continue
+		}
+		if revisions == nil {
+			revisions = map[string]any{}
+			patch["observedRevisions"] = revisions
+		}
+		revisions[key] = nil
+	}
+	return patch, nil
 }
 
 // syncCause returns the reason for a sync now, or "" when no sync is due. The
