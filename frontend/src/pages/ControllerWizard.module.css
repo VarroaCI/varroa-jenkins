@@ -1208,6 +1208,10 @@
   font-weight: 600;
 }
 
+.varRow input[aria-invalid="true"] {
+  color: var(--bad-text);
+}
+
 .varAdd {
   color: var(--text-2);
   font-size: 16px;

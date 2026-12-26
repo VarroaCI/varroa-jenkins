@@ -1526,6 +1526,123 @@ describe("ControllerWizard", () => {
     expect(mockCreateController.mock.calls[0][2].bundle.variables).toEqual({ lc_var: "hello" });
   });
 
+  // ---- The keys of the listed variable rows ----
+
+  async function addTwoVariables(user: ReturnType<typeof userEvent.setup>) {
+    mockListCatalogItems.mockResolvedValue({ items: [mkItem("plat-theme", "varroa-system", "Platform Theme")] });
+    await openComposePicker(user);
+    await user.click(await screen.findByText("Platform Theme"));
+    for (const [i, [key, value]] of [["region", "eu"], ["region2", "us"]].entries()) {
+      await user.type(screen.getAllByPlaceholderText("key")[i], key);
+      await user.type(screen.getAllByPlaceholderText("value")[i], `${value}{Enter}`);
+    }
+  }
+
+  function expectVariablesBlocked(blocked: boolean) {
+    for (const name of [/preview merged jcasc/i, /continue.*resources/i, /^3/]) {
+      const button = screen.getByRole("button", { name });
+      if (blocked) expect(button).toBeDisabled();
+      else expect(button).toBeEnabled();
+    }
+  }
+
+  it("keeps both rows while an edited key equals another key, and sends both variables", async () => {
+    const user = userEvent.setup();
+    await addTwoVariables(user);
+    const key = screen.getAllByPlaceholderText("key")[1];
+    await user.type(key, "{Backspace}");
+
+    expect(inputValues("key")).toEqual(["region", "region", ""]);
+    expect(inputValues("value")).toEqual(["eu", "us", ""]);
+    expect(screen.getByRole("alert")).toHaveTextContent('"region" is already set.');
+    expect(key).toBeInvalid();
+    expectVariablesBlocked(true);
+
+    // A space at the end makes no other key, because the server trims it.
+    await user.keyboard(" ");
+    expectVariablesBlocked(true);
+
+    // The same field keeps the focus, so the person types on.
+    await user.keyboard("{Backspace}_b");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(key).toBeValid();
+    expectVariablesBlocked(false);
+
+    await user.click(screen.getByRole("button", { name: /preview merged jcasc/i }));
+    await waitFor(() => expect(mockPreviewComposedBundle).toHaveBeenCalledTimes(1));
+    expect(mockPreviewComposedBundle.mock.calls[0][2].variables).toEqual({ region: "eu", region_b: "us" });
+
+    await user.click(screen.getByRole("button", { name: /continue.*resources/i }));
+    await deployFromResources(user);
+    expect(mockCreateController.mock.calls[0][2].bundle.variables).toEqual({ region: "eu", region_b: "us" });
+  });
+
+  it("asks for the key of a listed row with no key, and the remove button clears the message", async () => {
+    const user = userEvent.setup();
+    await addTwoVariables(user);
+    await user.clear(screen.getAllByPlaceholderText("key")[0]);
+
+    expect(inputValues("key")).toEqual(["", "region2", ""]);
+    expect(screen.getByRole("alert")).toHaveTextContent("A variable has no key.");
+    expectVariablesBlocked(true);
+
+    await user.click(screen.getAllByRole("button", { name: "\u2715" }).slice(-2)[0]);
+    expect(inputValues("key")).toEqual(["region2", ""]);
+    expect(inputValues("value")).toEqual(["us", ""]);
+    expectVariablesBlocked(false);
+  });
+
+  it("the blank row does not replace the value of a listed key", async () => {
+    const user = userEvent.setup();
+    await addTwoVariables(user);
+    await user.type(screen.getAllByPlaceholderText("key")[2], "region");
+
+    expect(screen.getByRole("alert")).toHaveTextContent('"region" is already set.');
+    expectVariablesBlocked(true);
+
+    await user.type(screen.getAllByPlaceholderText("value")[2], "ap{Enter}");
+    expect(inputValues("key")).toEqual(["region", "region2", "region", ""]);
+    expect(inputValues("value")).toEqual(["eu", "us", "ap", ""]);
+    expectVariablesBlocked(true);
+  });
+
+  it("Enter on a remove button removes one row and moves the focus to the blank key field", async () => {
+    const user = userEvent.setup();
+    await addTwoVariables(user);
+    screen.getAllByRole("button", { name: "\u2715" }).slice(-2)[0].focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getAllByPlaceholderText("key")[1]).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+    expect(inputValues("key")).toEqual(["region2", ""]);
+    expect(inputValues("value")).toEqual(["us", ""]);
+  });
+
+  it.each([
+    ["boolean", undefined, 'input[type="checkbox"]'],
+    ["credentials", undefined, 'input[placeholder="Jenkins credentials ID"]'],
+    ["string", ["old-id", "current-id"], "span > select"],
+    ["number", undefined, 'input[type="number"]'],
+  ])("the unresolved %s field takes no input while two rows hold its key", async (type, allowedValues, selector) => {
+    const user = userEvent.setup();
+    const item = mkItemWithVars("pt-1", "varroa-system", "My Template", [{ name: "target", type, allowedValues }]);
+    await stageItemAndPreviewUnresolved(user, item, ["target"]);
+    for (const [i, [key, value]] of [["target2", "old-id"], ["target", "current-id"]].entries()) {
+      await user.type(screen.getAllByPlaceholderText("key")[i], key);
+      await user.type(screen.getAllByPlaceholderText("value")[i], `${value}{Enter}`);
+    }
+    const field = document.querySelector(selector);
+    expect(field).toBeEnabled();
+
+    await user.type(screen.getAllByPlaceholderText("key")[0], "{Backspace}");
+    expect(field).toBeDisabled();
+    expect(field).toHaveAttribute("title", screen.getByRole("alert").textContent);
+
+    await user.type(screen.getAllByPlaceholderText("key")[0], "3");
+    expect(field).toBeEnabled();
+    expect(inputValues("value")).toEqual(["old-id", "current-id", ""]);
+  });
+
   it("number variable renders a number input and writes the typed value", async () => {
     const user = userEvent.setup();
     const item = mkItemWithVars("pt-1", "varroa-system", "My Template", [
