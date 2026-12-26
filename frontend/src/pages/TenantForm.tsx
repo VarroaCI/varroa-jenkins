@@ -361,9 +361,6 @@ export default function TenantForm() {
   const validate = (): string[] => {
     const errs: string[] = [];
     if (!isEdit && !form.name.trim()) errs.push("Name is required");
-    const hasMembers = form.members.some((m) => m.trim());
-    const hasSubjects = form.subjects.some((s) => s.name.trim());
-    if (!hasMembers && !hasSubjects) errs.push("At least one member or subject is required");
     const hasNs = form.namespaces.some((n) => n.trim());
     if (!hasNs) errs.push("At least one namespace is required");
     if (form.roleRef === "admin") errs.push("Role 'admin' is not permitted");

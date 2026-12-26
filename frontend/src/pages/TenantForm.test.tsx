@@ -95,6 +95,41 @@ describe("TenantForm", () => {
     expect(body.metadata).toEqual({ resourceVersion: "7" });
   });
 
+  it("saves a tenant that has no member and no subject", async () => {
+    const user = userEvent.setup();
+    mockParams = { name: "payments" };
+    mockGetTenant.mockResolvedValue({
+      name: "payments",
+      metadata: { resourceVersion: "7" },
+      namespaces: ["ns1"],
+    });
+
+    render(<TenantForm />);
+
+    await user.click(await screen.findByText("Update"));
+
+    await waitFor(() => {
+      expect(mockUpdateTenant).toHaveBeenCalled();
+    });
+    const body = mockUpdateTenant.mock.calls[0][1];
+    expect(body.members).toEqual([]);
+    expect(body.subjects).toEqual([]);
+  });
+
+  it("creates a tenant with no member and no subject", async () => {
+    const user = userEvent.setup();
+    render(<TenantForm />);
+
+    await user.type(screen.getByText("Name").nextElementSibling as HTMLInputElement, "payments");
+    await user.type(screen.getAllByPlaceholderText("Namespace")[0], "ns1");
+    await user.click(screen.getByText("Create"));
+
+    await waitFor(() => {
+      expect(mockCreateTenant).toHaveBeenCalled();
+    });
+    expect(mockCreateTenant.mock.calls[0][0]).toMatchObject({ members: [], subjects: [] });
+  });
+
   it("shows the conflict note when another writer changed the tenant", async () => {
     const user = userEvent.setup();
     mockParams = { name: "payments" };

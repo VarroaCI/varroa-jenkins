@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -511,12 +510,6 @@ func (s *Server) handleCreateTenant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validate: at least one of members or subjects.
-	if len(req.Members) == 0 && len(req.Subjects) == 0 {
-		s.writeJSONError(w, http.StatusBadRequest, "at least one of members or subjects must be set")
-		return
-	}
-
 	// Validate: at least one namespace.
 	if len(req.Namespaces) == 0 {
 		s.writeJSONError(w, http.StatusBadRequest, "at least one namespace is required")
@@ -646,12 +639,6 @@ func (s *Server) handleUpdateTenant(w http.ResponseWriter, r *http.Request, name
 	var req createTenantRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		s.writeJSONError(w, http.StatusBadRequest, "invalid request body")
-		return
-	}
-
-	// Validate: at least one of members or subjects.
-	if len(req.Members) == 0 && len(req.Subjects) == 0 {
-		s.writeJSONError(w, http.StatusBadRequest, "at least one of members or subjects must be set")
 		return
 	}
 
@@ -792,6 +779,7 @@ func tenantSecrets(spec v1alpha1.TenantSpec) *v1alpha1.TenantSecretsSpec {
 // the tenant-owned fields: spec.pipelines.exports, spec.pipelines.concurrencyLimits,
 // spec.pipelines.badge, spec.pipelines.triggers, and spec.pipelines.secrets. Both
 // specs are copied before those fields are cleared, so neither argument changes.
+// An empty list is equal to an absent list, because a read leaves an empty list out.
 func tenantSpecEqualExceptTenantOwned(a, b v1alpha1.TenantSpec) bool {
 	strip := func(in v1alpha1.TenantSpec) v1alpha1.TenantSpec {
 		var out v1alpha1.TenantSpec
@@ -802,15 +790,14 @@ func tenantSpecEqualExceptTenantOwned(a, b v1alpha1.TenantSpec) bool {
 			out.Pipelines.Badge = nil
 			out.Pipelines.Triggers = nil
 			out.Pipelines.Secrets = nil
-			// The write path maps an empty list to nil, so a stored empty
-			// list compares equal to the mapped request.
-			if len(out.Pipelines.ServiceAccounts) == 0 {
-				out.Pipelines.ServiceAccounts = nil
+			// A read leaves an empty notifications block out.
+			if n := out.Pipelines.Notifications; n != nil && n.Webhook == nil {
+				out.Pipelines.Notifications = nil
 			}
 		}
 		return out
 	}
-	return reflect.DeepEqual(strip(a), strip(b))
+	return equality.Semantic.DeepEqual(strip(a), strip(b))
 }
 
 // validateServiceAccounts checks spec.pipelines.serviceAccounts. It returns ""
