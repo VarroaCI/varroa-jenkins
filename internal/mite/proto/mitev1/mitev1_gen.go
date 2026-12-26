@@ -435,6 +435,7 @@ type DesiredStateCommand struct {
 	Cell                       bool               `json:"cell,omitempty"`
 	RehydrationGoneFolders     []string           `json:"rehydration_gone_folders,omitempty"`
 	SecretsEngine              bool               `json:"secrets_engine,omitempty"`
+	ReprovisionRequest         string             `json:"reprovision_request,omitempty"`
 }
 
 type DesiredStateResult struct {

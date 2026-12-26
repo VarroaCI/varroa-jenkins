@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	mitev1 "github.com/varroaci/varroa-jenkins/internal/mite/proto/mitev1"
 )
 
 // annotationPluginsChecksum is the pod-template annotation with the checksum
@@ -261,6 +263,44 @@ func pushOnRequest(cr *v1alpha1.Controller, mode v1alpha1.ReconciliationMode) bo
 	}
 	c := findCondition(cr.Status.Conditions, v1alpha1.ConditionProvisioning)
 	return c != nil && c.Reason == v1alpha1.ReasonReprovisionRequested
+}
+
+// reprovisionRequest answers the newest reprovision request of cr. It is empty
+// for an annotation that holds no canonical time.
+func reprovisionRequest(cr *v1alpha1.Controller) string {
+	text := cr.Annotations[annotationReprovisionRequest]
+	if _, ok := mitev1.ReprovisionStamp(text); !ok {
+		return ""
+	}
+	return text
+}
+
+// nextReprovisionRequest answers the stamp of a request that is consumed at
+// now. It is later than the stored stamp, also after the clock steps back,
+// because an equal stamp is no new request for the mite.
+func nextReprovisionRequest(stored string, now time.Time) string {
+	if last, ok := mitev1.ReprovisionStamp(stored); ok && !now.After(last) {
+		now = last.Add(time.Nanosecond)
+	}
+	return now.UTC().Format(time.RFC3339Nano)
+}
+
+// reprovisionDue reports whether no delivered push of this process carried the
+// newest reprovision request of cr. A new process has no record, and it also
+// pushes to each mite stream, so an old request causes no extra push.
+func (r *Reconciler) reprovisionDue(cr *v1alpha1.Controller) bool {
+	r.miteTokenMu.Lock()
+	defer r.miteTokenMu.Unlock()
+	request := reprovisionRequest(cr)
+	return request != "" && request != r.sentReprovision[cr.Namespace+"/"+cr.Name]
+}
+
+// markReprovisionSent records that a delivered push carried the newest
+// reprovision request of cr.
+func (r *Reconciler) markReprovisionSent(cr *v1alpha1.Controller) {
+	r.miteTokenMu.Lock()
+	defer r.miteTokenMu.Unlock()
+	r.sentReprovision[cr.Namespace+"/"+cr.Name] = reprovisionRequest(cr)
 }
 
 // endReprovisionRequest ends the request that markProvisioningOnRequest

@@ -751,3 +751,47 @@ func TestPutBackRemovesAnItemThatAnAbortedWalkCreated(t *testing.T) {
 		})
 	}
 }
+
+// TestDropHashesWritesEachItemAgain pins that the next walk writes a declared
+// item whose config did not change. The hash of every other path stays, because
+// that walk does not write it.
+func TestDropHashesWritesEachItemAgain(t *testing.T) {
+	const manifest = "items:\n  - kind: folder\n    name: a\nretain: [held]\n"
+	f := &fakeItemsJenkins{existing: map[string]bool{"a": true, "held/job": true}}
+	engine, mf := newFakeItemsEngine(t, f, `{"held/job":"h"}`)
+	for i, want := range []int{1, 0, 1, 0} {
+		if i == 2 {
+			if err := engine.DropHashes(manifest); err != nil {
+				t.Fatal(err)
+			}
+			if saved, _ := os.ReadFile(mf); string(saved) != `{"a":"","held/job":"h"}` {
+				t.Fatalf("managed cache = %s, want no hash for a and the old hash for held/job", saved)
+			}
+		}
+		res, err := engine.Apply(context.Background(), manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Written != want {
+			t.Fatalf("walk %d wrote %d items, want %d", i, res.Written, want)
+		}
+	}
+}
+
+// TestDropHashesOfAnUnusableCache pins that a corrupt cache is no error,
+// because the walk then has no hash and writes every item. A failed read is an
+// error, because the walk can read the old hashes after it.
+func TestDropHashesOfAnUnusableCache(t *testing.T) {
+	const manifest = "items:\n  - kind: folder\n    name: a\n"
+	engine, mf := newFakeItemsEngine(t, &fakeItemsJenkins{}, "not json")
+	if err := engine.DropHashes(manifest); err != nil {
+		t.Fatal(err)
+	}
+	if saved, _ := os.ReadFile(mf); string(saved) != "not json" {
+		t.Errorf("managed cache = %s, want no change", saved)
+	}
+	engine.managedFile = t.TempDir()
+	if err := engine.DropHashes(manifest); err == nil {
+		t.Error("a cache that cannot be read gave no error")
+	}
+}

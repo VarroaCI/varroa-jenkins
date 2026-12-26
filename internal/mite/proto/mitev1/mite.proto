@@ -242,6 +242,11 @@ message DesiredStateCommand {
   // absent field means "off". It stays out of the composite desired-state
   // hash. SecretsState carries the engine itself.
   bool secrets_engine = 21;
+  // reprovision_request names the newest reprovision request of a person. It
+  // holds a time stamp and no content. Each command repeats it. The mite writes
+  // config, rbac, and items again only for a request that it did not take up.
+  // It stays out of the composite desired-state hash.
+  string reprovision_request = 22;
 }
 
 // TenantHomes names one hosted tenant's slot on this cell and that

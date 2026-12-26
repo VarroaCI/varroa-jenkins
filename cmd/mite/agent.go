@@ -2721,7 +2721,12 @@ func (a *Agent) handleDesiredState(ctx context.Context, cmd *mitev1.DesiredState
 	// (X-Jenkins-Session, regenerated per JVM boot) still matches the one
 	// recorded at the last apply. On a session mismatch — or when the probe
 	// fails (Jenkins down, likely restarting) — fall through and re-apply.
-	if cmd.DesiredStateHash != "" && !cmd.Reload {
+	//
+	// A reprovision request of a person passes this gate and the section check,
+	// because a person can have changed Jenkins. The operator repeats the
+	// request on each push, and the mite acts on it one time.
+	requested, requestErr := a.newReprovisionRequest(cmd)
+	if cmd.DesiredStateHash != "" && !cmd.Reload && !requested && requestErr == nil {
 		marker := a.readMarker()
 		if marker.composite == cmd.DesiredStateHash && rehydrationConverged(marker, cmd) && itemsConverged(marker, cmd) {
 			live, err := a.getJenkinsClient().SessionID(ctx)
@@ -2769,8 +2774,15 @@ func (a *Agent) handleDesiredState(ctx context.Context, cmd *mitev1.DesiredState
 	// the same boot session. A session change or legacy marker (sections==nil)
 	// means nothing is converged — everything re-applies.
 	marker, markerErr := a.loadMarker()
+	if markerErr == nil {
+		markerErr = requestErr
+	}
 	desired := a.desiredSectionHashes(cmd)
 	converged := func(name string) bool {
+		// Build records are not configuration, so a request leaves them.
+		if requested && name != "rehydration" {
+			return false
+		}
 		return appliedSession != "" && marker.session == appliedSession && marker.sections != nil && marker.sections[name] == desired[name]
 	}
 
@@ -2804,10 +2816,22 @@ func (a *Agent) handleDesiredState(ctx context.Context, cmd *mitev1.DesiredState
 	if markerErr == nil {
 		marker, markerErr = a.dropMarkerClaims(marker, written)
 	}
+	// The record of the request comes after each claim is gone. A crash before
+	// it repeats the request. A failure after it writes the failed parts again,
+	// because no claim covers them, and never the whole content on each push.
+	if markerErr == nil && requested {
+		// The items engine skips an item whose hash is in its cache.
+		if itemsChanged {
+			markerErr = a.dropManagedItemHashes(cmd.ItemsYaml)
+		}
+		if markerErr == nil {
+			markerErr = a.recordReprovisionRequest(cmd)
+		}
+	}
 	if markerErr != nil {
 		// Only the items section carries the text. The operator reads an error
 		// text of the config or rbac section as a refusal of that document.
-		a.Logger.Error("desired state not applied: the convergence marker is not readable or not writable", "error", markerErr)
+		a.Logger.Error("desired state not applied: the record of applied content is not readable or not writable", "error", markerErr)
 		result.ItemsError = fmt.Sprintf("nothing was applied: %v", markerErr)
 		return result
 	}
@@ -3459,13 +3483,17 @@ func (a *Agent) setDeferState(deferred bool, reason string) {
 // shouldApplyNow returns true when an idle-mode apply should proceed:
 // no builds running, or max-defer deadline exceeded. A failed count defers
 // the apply, because builds can run.
-// When the hash or apply_when changes, it resets the defer deadline.
+// When the hash, apply_when, or the reprovision request changes, it resets the
+// defer deadline.
 func (a *Agent) shouldApplyNow(cmd *mitev1.DesiredStateCommand) bool {
 	a.deferMu.Lock()
 	defer a.deferMu.Unlock()
 
 	now := time.Now()
 	hashKey := cmd.DesiredStateHash + ":" + cmd.ApplyWhen
+	if _, ok := mitev1.ReprovisionStamp(cmd.ReprovisionRequest); ok {
+		hashKey += ":" + cmd.ReprovisionRequest
+	}
 
 	if a.deferHash != hashKey {
 		a.deferHash = hashKey
@@ -3800,6 +3828,51 @@ func (a *Agent) dropMarkerClaims(m appliedMarker, names []string) (appliedMarker
 	}
 	m.composite, m.sections = incompleteComposite, kept
 	return m, a.saveMarker(m)
+}
+
+// reprovisionRequestName is the file that holds the last reprovision request
+// that an apply took up. The convergence marker cannot hold it, because a home
+// with no full apply has no marker.
+const reprovisionRequestName = "last-reprovision-request"
+
+// newReprovisionRequest reports whether cmd names a reprovision request that
+// no apply took up yet. A text that is no canonical time is no request.
+func (a *Agent) newReprovisionRequest(cmd *mitev1.DesiredStateCommand) (bool, error) {
+	if cmd.ReprovisionRequest == "" {
+		return false, nil
+	}
+	if _, ok := mitev1.ReprovisionStamp(cmd.ReprovisionRequest); !ok {
+		a.Logger.Warn("ignored a reprovision request that is no time stamp")
+		return false, nil
+	}
+	data, err := os.ReadFile(filepath.Join(a.miteDir, reprovisionRequestName))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, fmt.Errorf("read the last reprovision request: %w", err)
+	}
+	return string(data) != cmd.ReprovisionRequest, nil
+}
+
+// recordReprovisionRequest records that an apply takes up the request of cmd.
+func (a *Agent) recordReprovisionRequest(cmd *mitev1.DesiredStateCommand) error {
+	if err := os.MkdirAll(a.miteDir, 0755); err != nil {
+		return fmt.Errorf("make the directory of the reprovision request: %w", err)
+	}
+	path := filepath.Join(a.miteDir, reprovisionRequestName)
+	if err := os.WriteFile(path+".tmp", []byte(cmd.ReprovisionRequest), 0600); err != nil {
+		return fmt.Errorf("write the reprovision request: %w", err)
+	}
+	if err := os.Rename(path+".tmp", path); err != nil {
+		return fmt.Errorf("replace the reprovision request: %w", err)
+	}
+	return nil
+}
+
+// dropManagedItemHashes makes the next walk of itemsYaml write each item that
+// it declares.
+func (a *Agent) dropManagedItemHashes(itemsYaml string) error {
+	a.managedItemsMu.Lock()
+	defer a.managedItemsMu.Unlock()
+	return items.NewEngine(a.getJenkinsClient(), a.managedItemsPath()).DropHashes(itemsYaml)
 }
 
 // readMarker answers the convergence marker, or an empty marker when the file

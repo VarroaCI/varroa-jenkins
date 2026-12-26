@@ -56,7 +56,16 @@ varroactl reprovision controller <namespace>/<name>
 |---|---|
 | Restart | Recreate the Jenkins pod from the current StatefulSet. A [waiting pod change](../config/pod-customization.md#apply-a-change-to-a-connected-controller) keeps waiting. |
 | Reconcile | Check desired state now. |
-| Reprovision | Write the operator-managed resources again from the spec. Jenkins restarts when its pod changes. On a connected controller, a change that waits for approval keeps waiting. |
+| Reprovision | Write the operator-managed resources again from the spec. Jenkins restarts when its pod changes. On a connected controller, a change that waits for approval keeps waiting. On a sleeping or stopped controller, the next start [applies it](reconciliation.md). |
+
+A reprovision also writes the JCasC, the Jenkins RBAC, and each declared item again, also when nothing in the bundle changed. Use it to undo a manual change in Jenkins. A reconcile does not do this.
+
+- **One write for each request.** Jenkins home keeps a record of the last request. A home with no record, or a restored home with an earlier one, gets the write again.
+- **Jobs.** A job that the bundle does not declare and that Varroa did not make stays as it is, unless its folder goes away. The write is also a normal items apply. A job that Varroa made and that the bundle no longer declares can thus go away, as the remove strategy of the bundle sets. A folder goes away with each job in it, also a job that a person made.
+- **Running builds.** In `idle` and `manual` mode, the write waits for running builds, up to `maxDeferSeconds`. On a cell it starts at once. An approval with the action `reload` or `force` also starts it at once.
+- **Approval.** While a JCasC, RBAC, or items change waits for approval, or a failed apply does, this write waits too. The approval starts it. Until then, `status.pendingRestart` shows the change, and the annotation `varroa.dev/reprovision-request` holds the time of the request. A [new pod of a cell](reconciliation.md#a-new-pod-of-a-cell) does not wait: it gets the current content and the write.
+- **Rollout.** In `automatic` and `idle` mode, a reprovision also applies a bundle version that a rollout pause or an earlier wave holds. In `idle` mode, a version that also changes plugins can still wait for the approval of its plugin roll.
+- **Result.** `status.lastApplyResult` shows the result of the last apply that the operator received. In `manual` mode, a part that failed waits for your approval. If the mite cannot read its files in Jenkins home, it applies nothing until you repair the volume.
 
 Reconcile and reprovision answer `202` when the operator of the cluster records the request. The work continues after the answer. The API answers `404` when the controller does not exist. It answers `500` with the error text when the operator cannot record the request. A refused request publishes no activity event. When no operator receives the request, the API answers `503` with the code `operator_unavailable`, and nothing changes. See [API reference](../api-reference.md#requests-that-an-operator-serves).
 
