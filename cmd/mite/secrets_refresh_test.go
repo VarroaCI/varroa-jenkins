@@ -86,8 +86,12 @@ func (j *refreshJenkins) waitCalls(t *testing.T, n int) []string {
 // revision gives one call at once.
 func TestRefreshBeforeItems(t *testing.T) {
 	a, j := newRefreshMite(t, nil)
-	// No token yet, so the call at the arrival does nothing.
-	a.storeSecretsState(&mitev1.SecretsState{Revision: "r1"})
+	// storeSecretsState makes its call in a goroutine that can start after the command
+	// stores the token. The state is set here, so only the command makes a call for r1.
+	a.setSecrets(secretsState{mode: secretsOn, revision: "r1"})
+	if a.refreshPluginSecrets(t.Context(), a.pluginWait) || len(j.got()) != 0 {
+		t.Fatalf("calls %q with no token, want none", j.got())
+	}
 	if res := a.handleDesiredState(t.Context(), itemsCommand("h1", "payments")); !res.ItemsSuccess {
 		t.Fatalf("items: %s", res.ItemsError)
 	}
