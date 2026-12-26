@@ -41,7 +41,7 @@ func TestUpdateTenant_TenantAdminRefusalNamesTenantOwnedFields(t *testing.T) {
 	if w.Result().StatusCode != http.StatusForbidden {
 		t.Fatalf("PUT status = %d, want 403; body=%s", w.Result().StatusCode, w.Body.String())
 	}
-	want := "exports, concurrency limits, badge, and triggers"
+	want := "exports, concurrency limits, badge, triggers, and secrets"
 	if !strings.Contains(w.Body.String(), want) {
 		t.Fatalf("refusal = %s, want it to name %q", w.Body.String(), want)
 	}

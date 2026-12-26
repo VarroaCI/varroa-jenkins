@@ -117,3 +117,100 @@ func TestTenantSchemaChecksServiceAccounts(t *testing.T) {
 		})
 	}
 }
+
+// largestDeclaration answers a githubApp declaration with each field at its limit.
+func largestDeclaration(i int) map[string]interface{} {
+	long := strings.Repeat("f", 255)
+	hosts := make([]interface{}, 16)
+	for h := range hosts {
+		hosts[h] = fmt.Sprintf("h%02d", h) + strings.Repeat("a", 250)
+	}
+	return map[string]interface{}{
+		"id": fmt.Sprintf("%03d", i) + strings.Repeat("i", 125), "kind": "githubApp",
+		"description": long, "allowedHosts": hosts,
+		"from": map[string]interface{}{
+			"engine": strings.Repeat("e", 253), "role": long, "path": strings.Repeat("p", 512),
+			"fields": map[string]interface{}{"appID": long, "privateKey": long, "owner": long, "apiUri": long},
+		},
+	}
+}
+
+// TestTenantSchemaChecksSecrets runs the generated Tenant schema over the bounds
+// of a declaration. The largest accepted list also passes each CEL rule inside the
+// cost budget of the apiserver.
+func TestTenantSchemaChecksSecrets(t *testing.T) {
+	h := newHarness(t, filepath.Join(crdDir, "varroa.dev_tenants.yaml"))
+	tenant := func(credentials ...interface{}) map[string]interface{} {
+		return map[string]interface{}{
+			"apiVersion": "varroa.dev/v1alpha1", "kind": "Tenant",
+			"metadata": map[string]interface{}{"name": "tenant-a"},
+			"spec": map[string]interface{}{
+				"namespaces": []interface{}{"tenant-a"},
+				"pipelines": map[string]interface{}{
+					"profile": "lts", "agentNamespace": "tenant-a",
+					"secrets": map[string]interface{}{"credentials": credentials},
+				},
+			},
+		}
+	}
+	full := func(n int) []interface{} {
+		out := make([]interface{}, n)
+		for i := range out {
+			out[i] = largestDeclaration(i)
+		}
+		return out
+	}
+	if errs := h.admit(t, tenant(full(64)...), nil); len(errs) > 0 {
+		t.Fatalf("64 of the largest declarations: %v", errs)
+	}
+
+	with := func(change func(c map[string]interface{})) map[string]interface{} {
+		c := largestDeclaration(0)
+		change(c)
+		return tenant(c)
+	}
+	set := func(key string, value interface{}) map[string]interface{} {
+		return with(func(c map[string]interface{}) { c[key] = value })
+	}
+	from := func(key string, value interface{}) map[string]interface{} {
+		return with(func(c map[string]interface{}) { c["from"].(map[string]interface{})[key] = value })
+	}
+	for name, tc := range map[string]struct {
+		obj  map[string]interface{}
+		want string
+	}{
+		"65 declarations":         {tenant(full(65)...), "Too many"},
+		"two with one id":         {tenant(largestDeclaration(1), largestDeclaration(1)), "Duplicate value"},
+		"an id with a slash":      {set("id", "a/b"), "should match"},
+		"an id of 129 characters": {set("id", strings.Repeat("i", 129)), "Too long"},
+		"an unknown kind":         {set("kind", "token"), "Unsupported value"},
+		"an unknown use":          {set("use", "forge"), "Unsupported value"},
+		"an unknown encoding":     {set("encoding", "hex"), "Unsupported value"},
+		"17 hosts": {set("allowedHosts", func() []interface{} {
+			out := make([]interface{}, 17)
+			for i := range out {
+				out[i] = fmt.Sprintf("h%d.example.org", i)
+			}
+			return out
+		}()), "Too many"},
+		"a host with a port":       {set("allowedHosts", []interface{}{"git.example.org:22"}), "should match"},
+		"a host with a wildcard":   {set("allowedHosts", []interface{}{"*.example.org"}), "should match"},
+		"an upper case host":       {set("allowedHosts", []interface{}{"Git.example.org"}), "should match"},
+		"a host two times":         {set("allowedHosts", []interface{}{"a.example.org", "a.example.org"}), "Duplicate value"},
+		"a filename with a slash":  {set("filename", "../key"), "should match"},
+		"a filename of dots":       {set("filename", ".."), "should match"},
+		"no reference":             {with(func(c map[string]interface{}) { delete(c, "from") }), "Required value"},
+		"an empty role":            {from("role", ""), "at least 1 chars"},
+		"an empty path":            {from("path", ""), "at least 1 chars"},
+		"a path of 513 characters": {from("path", strings.Repeat("p", 513)), "Too long"},
+		"no field":                 {from("fields", map[string]interface{}{}), "at least 1 propert"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			errs := apiservervalidation.ValidateCustomResource(nil, tc.obj, h.sv)
+			errs = append(errs, listtype.ValidateListSetsAndMaps(nil, h.s, tc.obj)...)
+			if !strings.Contains(fmt.Sprint(errs), tc.want) {
+				t.Errorf("errors %v, want %q", errs, tc.want)
+			}
+		})
+	}
+}

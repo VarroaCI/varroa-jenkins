@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -104,6 +105,11 @@ type tenantPipelinesEntry struct {
 	// Triggers carries spec.pipelines.triggers. A tenant pipelines admin may
 	// write it, the same as exports.
 	Triggers *v1alpha1.TenantTriggersSpec `json:"triggers,omitempty"`
+
+	// Secrets carries spec.pipelines.secrets: references of the secrets engine,
+	// and no value. A tenant pipelines admin may write it, the same as exports.
+	// A change needs the secrets engine to be on.
+	Secrets *v1alpha1.TenantSecretsSpec `json:"secrets,omitempty"`
 }
 
 // tenantNotificationsEntry is the JSON shape of spec.pipelines.notifications.
@@ -224,6 +230,7 @@ func tenantPipelinesEntryFromSpec(p *v1alpha1.TenantPipelinesSpec) *tenantPipeli
 	e.ConcurrencyLimits = p.ConcurrencyLimits
 	e.Badge = p.Badge
 	e.Triggers = p.Triggers
+	e.Secrets = p.Secrets
 	return e
 }
 
@@ -280,6 +287,7 @@ func tenantPipelinesSpecFromEntry(e *tenantPipelinesEntry) *v1alpha1.TenantPipel
 	spec.ConcurrencyLimits = e.ConcurrencyLimits
 	spec.Badge = e.Badge
 	spec.Triggers = e.Triggers
+	spec.Secrets = e.Secrets
 	return spec
 }
 
@@ -531,6 +539,10 @@ func (s *Server) handleCreateTenant(w http.ResponseWriter, r *http.Request) {
 		},
 		Spec: tenantSpecFromRequest(req),
 	}
+	if msg := s.tenantSecretsRefusal(v1alpha1.TenantSpec{}, tenant.Spec); msg != "" {
+		s.writeJSONError(w, http.StatusBadRequest, msg)
+		return
+	}
 
 	ctx := r.Context()
 	if err := crdstore.Create[v1alpha1.Tenant](ctx, s.deps.Store, tenant); err != nil {
@@ -593,9 +605,9 @@ func (s *Server) canReadTenant(claims *auth.Claims, name string) bool {
 
 // canWriteTenant reports whether claims may write the Tenant named name: full
 // administrative access, or the tenant's pipelines:admin capability, which
-// add-tenant-authorization defines as a tenant-owned write of
-// Tenant.spec.pipelines.exports (specs/tenant-model). Neither check is
-// controller-scoped, because a grant belongs to a tenant, not to a cell.
+// reaches only the fields that tenantSpecEqualExceptTenantOwned leaves out.
+// Neither check is controller-scoped, because a grant belongs to a tenant, not
+// to a cell.
 func (s *Server) canWriteTenant(claims *auth.Claims, name string) bool {
 	if s.deps.Authorizer.IsAdmin(claims) {
 		return true
@@ -697,10 +709,10 @@ func (s *Server) handleUpdateTenant(w http.ResponseWriter, r *http.Request, name
 	default:
 		if !isAdmin && !tenantSpecEqualExceptTenantOwned(stored.Spec, spec) {
 			// A tenant pipelines admin may change only spec.pipelines.exports,
-			// concurrency limits, badge, and triggers. Every other field stays
-			// as stored, or the write is refused, so the tenant right never
+			// concurrency limits, badge, triggers, and secrets. Every other field
+			// stays as stored, or the write is refused, so the tenant right never
 			// reaches members, roleRef, namespaces, or placement.
-			s.writeJSONError(w, http.StatusForbidden, "a tenant pipelines admin may change only exports, concurrency limits, badge, and triggers")
+			s.writeJSONError(w, http.StatusForbidden, "a tenant pipelines admin may change only exports, concurrency limits, badge, triggers, and secrets")
 			return
 		}
 		// The copy keeps the stored labels, annotations, owner references,
@@ -708,6 +720,15 @@ func (s *Server) handleUpdateTenant(w http.ResponseWriter, r *http.Request, name
 		// the stored spec whole. ApplyAt writes only the checked version.
 		tenant = stored.DeepCopy()
 		tenant.Spec = spec
+	}
+
+	var before v1alpha1.TenantSpec
+	if stored != nil {
+		before = stored.Spec
+	}
+	if msg := s.tenantSecretsRefusal(before, spec); msg != "" {
+		s.writeJSONError(w, http.StatusBadRequest, msg)
+		return
 	}
 
 	if err := crdstore.ApplyAt[v1alpha1.Tenant](ctx, s.deps.Store, tenant); err != nil {
@@ -748,10 +769,29 @@ func (s *Server) handleDeleteTenant(w http.ResponseWriter, r *http.Request, name
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// tenantSecretsRefusal answers the message that refuses a change of the
+// declarations while the secrets engine is off. It answers "" with the engine on,
+// and for a write that repeats the stored block. An empty block is not equal to no
+// block. The removal of spec.pipelines removes the block too.
+func (s *Server) tenantSecretsRefusal(stored, next v1alpha1.TenantSpec) string {
+	if s.deps.SecretsEngine || equality.Semantic.DeepEqual(tenantSecrets(stored), tenantSecrets(next)) {
+		return ""
+	}
+	return "pipelines.secrets cannot change while the secrets engine is off: secretsEngine.enabled of the chart is false"
+}
+
+// tenantSecrets answers spec.pipelines.secrets, or nil.
+func tenantSecrets(spec v1alpha1.TenantSpec) *v1alpha1.TenantSecretsSpec {
+	if spec.Pipelines == nil {
+		return nil
+	}
+	return spec.Pipelines.Secrets
+}
+
 // tenantSpecEqualExceptTenantOwned reports whether a and b differ only in
 // the tenant-owned fields: spec.pipelines.exports, spec.pipelines.concurrencyLimits,
-// spec.pipelines.badge, and spec.pipelines.triggers. Both specs are copied before those fields are
-// cleared, so neither argument changes.
+// spec.pipelines.badge, spec.pipelines.triggers, and spec.pipelines.secrets. Both
+// specs are copied before those fields are cleared, so neither argument changes.
 func tenantSpecEqualExceptTenantOwned(a, b v1alpha1.TenantSpec) bool {
 	strip := func(in v1alpha1.TenantSpec) v1alpha1.TenantSpec {
 		var out v1alpha1.TenantSpec
@@ -761,6 +801,7 @@ func tenantSpecEqualExceptTenantOwned(a, b v1alpha1.TenantSpec) bool {
 			out.Pipelines.ConcurrencyLimits = nil
 			out.Pipelines.Badge = nil
 			out.Pipelines.Triggers = nil
+			out.Pipelines.Secrets = nil
 			// The write path maps an empty list to nil, so a stored empty
 			// list compares equal to the mapped request.
 			if len(out.Pipelines.ServiceAccounts) == 0 {

@@ -751,6 +751,116 @@ TenantPipelines:
         Named caps on how many builds of a set of this tenant's jobs run at
         one time. A build over a limit waits in the queue. A tenant pipelines
         admin may write this field.
+    secrets:
+      $ref: '#/TenantSecrets'
+  additionalProperties: false
+
+TenantSecrets:
+  type: object
+  description: >-
+    spec.pipelines.secrets. The declarations of the tenant for the secrets
+    engine. A declaration holds a reference and no value. A tenant pipelines
+    admin may write it. While the secrets engine is off, a write that changes
+    it answers 400.
+  properties:
+    credentials:
+      type: array
+      maxItems: 64
+      description: The declarations. Each id is unique in the tenant.
+      items:
+        $ref: '#/EngineCredential'
+  additionalProperties: false
+
+EngineCredential:
+  type: object
+  description: >-
+    One declaration: a credential id and its reference in the secrets engine.
+    It grants nothing, because the engine decides each read.
+  required: [id, kind, from]
+  properties:
+    id:
+      type: string
+      pattern: '^[A-Za-z0-9._-]{1,128}$'
+      description: The id that a credentialsId names.
+    kind:
+      type: string
+      enum: [usernamePassword, secretText, sshPrivateKey, secretFile, certificate, githubApp]
+      description: The kind of the credential. It decides the keys of from.fields.
+    use:
+      type: string
+      enum: [pipeline, agentTask]
+      default: pipeline
+      description: Who reads the credential.
+    from:
+      $ref: '#/EngineRef'
+    username:
+      type: string
+      minLength: 1
+      maxLength: 255
+      description: >-
+        A literal username, in place of from.fields.username. usernamePassword
+        and sshPrivateKey need exactly one of the two.
+    encoding:
+      type: string
+      enum: [text, base64]
+      default: text
+      description: >-
+        The form of the main field in the engine: password, secret, privateKey,
+        file, or keystore. The other fields are always text. A certificate
+        needs base64.
+    description:
+      type: string
+      maxLength: 255
+      description: The text that Jenkins shows for the credential.
+    filename:
+      type: string
+      maxLength: 255
+      pattern: '^[A-Za-z0-9._-]*[A-Za-z0-9_-][A-Za-z0-9._-]*$'
+      description: The name of the file of a secretFile. The default is the id.
+    allowedHosts:
+      type: array
+      maxItems: 16
+      uniqueItems: true
+      items:
+        type: string
+        maxLength: 253
+        pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
+      description: >-
+        The hosts that can get the credential, in lower case, with no port and
+        no wildcard. A library, a scan, a Jenkinsfile, a commit status, and a
+        poll need a host of the list.
+  additionalProperties: false
+
+EngineRef:
+  type: object
+  description: A reference to fields of one secret in the secrets engine. It holds no value.
+  required: [role, path, fields]
+  properties:
+    engine:
+      type: string
+      minLength: 1
+      maxLength: 253
+      default: main
+      description: The name of the SecretsEngine object.
+    role:
+      type: string
+      minLength: 1
+      maxLength: 255
+      description: The role of the engine that the read signs in with.
+    path:
+      type: string
+      minLength: 1
+      maxLength: 512
+      description: The path of the secret, with its mount.
+    fields:
+      type: object
+      minProperties: 1
+      maxProperties: 4
+      additionalProperties:
+        type: string
+        minLength: 1
+        maxLength: 255
+      description: A map from a field of the credential to the field of the secret that holds it.
   additionalProperties: false
 
 TenantBadge:

@@ -10772,6 +10772,126 @@
         ],
         "type": "object"
       },
+      "components_schemas_EngineCredential": {
+        "additionalProperties": false,
+        "description": "One declaration: a credential id and its reference in the secrets engine. It grants nothing, because the engine decides each read.",
+        "properties": {
+          "allowedHosts": {
+            "description": "The hosts that can get the credential, in lower case, with no port and no wildcard. A library, a scan, a Jenkinsfile, a commit status, and a poll need a host of the list.",
+            "items": {
+              "maxLength": 253,
+              "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
+              "type": "string"
+            },
+            "maxItems": 16,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "description": {
+            "description": "The text that Jenkins shows for the credential.",
+            "maxLength": 255,
+            "type": "string"
+          },
+          "encoding": {
+            "default": "text",
+            "description": "The form of the main field in the engine: password, secret, privateKey, file, or keystore. The other fields are always text. A certificate needs base64.",
+            "enum": [
+              "text",
+              "base64"
+            ],
+            "type": "string"
+          },
+          "filename": {
+            "description": "The name of the file of a secretFile. The default is the id.",
+            "maxLength": 255,
+            "pattern": "^[A-Za-z0-9._-]*[A-Za-z0-9_-][A-Za-z0-9._-]*$",
+            "type": "string"
+          },
+          "from": {
+            "$ref": "#/components/schemas/components_schemas_EngineRef"
+          },
+          "id": {
+            "description": "The id that a credentialsId names.",
+            "pattern": "^[A-Za-z0-9._-]{1,128}$",
+            "type": "string"
+          },
+          "kind": {
+            "description": "The kind of the credential. It decides the keys of from.fields.",
+            "enum": [
+              "usernamePassword",
+              "secretText",
+              "sshPrivateKey",
+              "secretFile",
+              "certificate",
+              "githubApp"
+            ],
+            "type": "string"
+          },
+          "use": {
+            "default": "pipeline",
+            "description": "Who reads the credential.",
+            "enum": [
+              "pipeline",
+              "agentTask"
+            ],
+            "type": "string"
+          },
+          "username": {
+            "description": "A literal username, in place of from.fields.username. usernamePassword and sshPrivateKey need exactly one of the two.",
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "from"
+        ],
+        "type": "object"
+      },
+      "components_schemas_EngineRef": {
+        "additionalProperties": false,
+        "description": "A reference to fields of one secret in the secrets engine. It holds no value.",
+        "properties": {
+          "engine": {
+            "default": "main",
+            "description": "The name of the SecretsEngine object.",
+            "maxLength": 253,
+            "minLength": 1,
+            "type": "string"
+          },
+          "fields": {
+            "additionalProperties": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            },
+            "description": "A map from a field of the credential to the field of the secret that holds it.",
+            "maxProperties": 4,
+            "minProperties": 1,
+            "type": "object"
+          },
+          "path": {
+            "description": "The path of the secret, with its mount.",
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "role": {
+            "description": "The role of the engine that the read signs in with.",
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "path",
+          "fields"
+        ],
+        "type": "object"
+      },
       "components_schemas_ExecuteGroovyPolicy": {
         "additionalProperties": false,
         "description": "Governs the executeGroovy verb. Every field absent means enabled — a policy object that only some clusters carry must not change behaviour by its absence.",
@@ -14549,6 +14669,9 @@
           "retention": {
             "$ref": "#/components/schemas/components_schemas_TenantPipelinesRetention"
           },
+          "secrets": {
+            "$ref": "#/components/schemas/components_schemas_TenantSecrets"
+          },
           "serviceAccounts": {
             "description": "The ServiceAccounts of agentNamespace that the agent pods of the tenant can use. A tenant pipelines administrator cannot change it. default needs no entry. Each entry is a DNS-1123 subdomain. A name that starts with varroa-agent- gets a 400 answer.",
             "items": {
@@ -14697,6 +14820,21 @@
         "required": [
           "name"
         ],
+        "type": "object"
+      },
+      "components_schemas_TenantSecrets": {
+        "additionalProperties": false,
+        "description": "spec.pipelines.secrets. The declarations of the tenant for the secrets engine. A declaration holds a reference and no value. A tenant pipelines admin may write it. While the secrets engine is off, a write that changes it answers 400.",
+        "properties": {
+          "credentials": {
+            "description": "The declarations. Each id is unique in the tenant.",
+            "items": {
+              "$ref": "#/components/schemas/components_schemas_EngineCredential"
+            },
+            "maxItems": 64,
+            "type": "array"
+          }
+        },
         "type": "object"
       },
       "components_schemas_TenantTriggers": {
@@ -28328,7 +28466,7 @@
         ]
       },
       "put": {
-        "description": "Send the metadata.resourceVersion of your read. The write then changes only that version. A stale version, or a tenant deleted after the read, answers 409 and writes nothing. A body without metadata.resourceVersion only creates the tenant. When the tenant exists, that body answers 409 and writes nothing. Only an administrator creates a tenant. A tenant pipelines administrator gets 404 for a missing tenant. The server checks the version before it checks the fields that a tenant pipelines administrator can change. The write keeps the labels, annotations, owner references, and finalizers of the stored tenant.",
+        "description": "Send the metadata.resourceVersion of your read. The write then changes only that version. A stale version, or a tenant deleted after the read, answers 409 and writes nothing. A body without metadata.resourceVersion only creates the tenant. When the tenant exists, that body answers 409 and writes nothing. Only an administrator creates a tenant. A tenant pipelines administrator gets 404 for a missing tenant. The server checks the version before it checks the fields that a tenant pipelines administrator can change. A write that changes pipelines.secrets while the secrets engine is off answers 400. The write keeps the labels, annotations, owner references, and finalizers of the stored tenant.",
         "operationId": "updateTenant",
         "parameters": [
           {
@@ -28381,7 +28519,7 @@
             "$ref": "#/components/responses/Conflict"
           }
         },
-        "summary": "Updates a tenant (admin, or the tenant's pipelines admin for its exports and limits).",
+        "summary": "Updates a tenant (admin, or the tenant's pipelines admin for exports, concurrency limits, badge, triggers, and secrets).",
         "tags": [
           "tenants"
         ]

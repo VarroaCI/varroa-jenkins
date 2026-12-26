@@ -566,6 +566,26 @@ export interface TenantPipelines {
   retention?: TenantPipelinesRetention;
   /** Forge events that start a run. The form has no control for it. */
   triggers?: TenantTriggers;
+  /** References of the secrets engine. The form has no control for it. */
+  secrets?: TenantSecrets;
+}
+
+/** The declarations of a pipelines tenant for the secrets engine. No entry holds a value. */
+export interface TenantSecrets {
+  credentials?: EngineCredential[];
+}
+
+/** One declaration: a credential id and its reference in the secrets engine. */
+export interface EngineCredential {
+  id: string;
+  kind: "usernamePassword" | "secretText" | "sshPrivateKey" | "secretFile" | "certificate" | "githubApp";
+  use?: "pipeline" | "agentTask";
+  from: { engine?: string; role: string; path: string; fields: Record<string, string> };
+  username?: string;
+  encoding?: "text" | "base64";
+  description?: string;
+  filename?: string;
+  allowedHosts?: string[];
 }
 
 /** Forge events that start a run of a pipelines tenant. */

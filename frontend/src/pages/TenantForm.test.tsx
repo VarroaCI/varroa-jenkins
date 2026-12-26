@@ -481,6 +481,49 @@ describe("TenantForm", () => {
     expect(body.pipelines.triggers).toEqual({ commentPattern: "^/retest$", checksRerun: false });
   });
 
+  it("keeps the secrets block on save", async () => {
+    const user = userEvent.setup();
+    const secrets = {
+      credentials: [
+        {
+          id: "deploy-key",
+          kind: "usernamePassword",
+          use: "pipeline",
+          username: "deploy-user",
+          encoding: "text",
+          from: { engine: "main", role: "app-main", path: "kv/app", fields: { password: "token" } },
+          allowedHosts: ["git.example.org"],
+        },
+      ],
+    };
+    mockParams = { name: "payments" };
+    mockGetTenant.mockResolvedValue({
+      name: "payments",
+      members: ["alice"],
+      namespaces: ["ns1"],
+      roleRef: "developer",
+      pipelines: { profile: "lts", agentNamespace: "ns1", secrets },
+    });
+
+    render(<TenantForm />);
+    const member = await screen.findByDisplayValue("alice");
+    // The form shows nothing of a declaration.
+    for (const text of ["deploy-key", "deploy-user", "app-main", "kv/app", "git.example.org"]) {
+      expect(screen.queryByDisplayValue(text)).not.toBeInTheDocument();
+      expect(screen.queryByText(text)).not.toBeInTheDocument();
+    }
+    await user.clear(member);
+    await user.type(member, "bob");
+    await user.click(screen.getByText("Update"));
+
+    await waitFor(() => {
+      expect(mockUpdateTenant).toHaveBeenCalled();
+    });
+    const body = mockUpdateTenant.mock.calls[0][1];
+    expect(body.members).toEqual(["bob"]);
+    expect(body.pipelines.secrets).toEqual(secrets);
+  });
+
   it("loads existing exports of both kinds on the edit view", async () => {
     mockParams = { name: "payments" };
     mockGetTenant.mockResolvedValue({

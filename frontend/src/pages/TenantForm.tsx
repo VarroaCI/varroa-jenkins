@@ -470,6 +470,9 @@ export default function TenantForm() {
               // The form has no triggers control. The saved value passes
               // through, so an edit never drops the re-run settings.
               triggers: tenant?.pipelines?.triggers,
+              // The form has no control for the declarations of the secrets
+              // engine. The saved value passes through.
+              secrets: tenant?.pipelines?.secrets,
               retention: form.pipelinesRetention,
               concurrencyLimits: form.pipelinesConcurrencyLimits,
               badge: { enabled: form.pipelinesBadgeEnabled },

@@ -390,6 +390,8 @@ type Agent struct {
 	// openEngine makes the provider of its settings. A test replaces openEngine.
 	secrets    secretsHolder
 	openEngine func(v1alpha1.SecretsEngineSpec) (secrets.Provider, error)
+	// secretsNow is the clock of the kept values. A test replaces it.
+	secretsNow func() time.Time
 	// readSlots divides the reads of the engine between the tenants.
 	readSlots *readSlots
 	slotNote  slotNote
@@ -480,6 +482,7 @@ func NewAgent(mp metric.MeterProvider, cfg Config) (*Agent, error) {
 		runStateWaiters:        newRunStateWaiterMap(),
 		runStateAckWaiters:     newRunStateAckWaiterMap(),
 		openEngine:             providers.Open,
+		secretsNow:             time.Now,
 		slotWait:               miteSlotWait,
 		loopbackWrite:          loopbackWriteTimeout,
 		readSlots:              newReadSlots(miteReadSlots, miteTenantReadSlots, miteResumeSlots, miteTenantResumeSlots),

@@ -164,7 +164,7 @@ func TestSecretEventAfterAFailedSend(t *testing.T) {
 	for len(sink.all()) == 0 && time.Now().Before(deadline) {
 		// The failed send closes the session, as in a real stream end.
 		setTestStream(a, m.gateway)
-		a.noteSecretRead(body, &secretsReadAnswer{})
+		a.noteSecretRead(body.Role, body, &secretsReadAnswer{})
 		time.Sleep(time.Millisecond)
 	}
 	if len(sink.all()) != 1 || sink.failed != 1 {

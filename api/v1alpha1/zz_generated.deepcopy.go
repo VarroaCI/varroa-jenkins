@@ -943,6 +943,11 @@ func (in *TenantPipelinesSpec) DeepCopyInto(out *TenantPipelinesSpec) {
 		*out = new(TenantTriggersSpec)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.Secrets != nil {
+		in, out := &in.Secrets, &out.Secrets
+		*out = new(TenantSecretsSpec)
+		(*in).DeepCopyInto(*out)
+	}
 }
 
 // DeepCopy creates a deep copy of TenantPipelinesSpec.
@@ -951,6 +956,71 @@ func (in *TenantPipelinesSpec) DeepCopy() *TenantPipelinesSpec {
 		return nil
 	}
 	out := new(TenantPipelinesSpec)
+	in.DeepCopyInto(out)
+	return out
+}
+
+// DeepCopyInto for TenantSecretsSpec.
+func (in *TenantSecretsSpec) DeepCopyInto(out *TenantSecretsSpec) {
+	*out = *in
+	if in.Credentials != nil {
+		in, out := &in.Credentials, &out.Credentials
+		*out = make([]EngineCredential, len(*in))
+		for i := range *in {
+			(*in)[i].DeepCopyInto(&(*out)[i])
+		}
+	}
+}
+
+// DeepCopy creates a deep copy of TenantSecretsSpec.
+func (in *TenantSecretsSpec) DeepCopy() *TenantSecretsSpec {
+	if in == nil {
+		return nil
+	}
+	out := new(TenantSecretsSpec)
+	in.DeepCopyInto(out)
+	return out
+}
+
+// DeepCopyInto for EngineCredential.
+func (in *EngineCredential) DeepCopyInto(out *EngineCredential) {
+	*out = *in
+	in.From.DeepCopyInto(&out.From)
+	if in.AllowedHosts != nil {
+		in, out := &in.AllowedHosts, &out.AllowedHosts
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
+}
+
+// DeepCopy creates a deep copy of EngineCredential.
+func (in *EngineCredential) DeepCopy() *EngineCredential {
+	if in == nil {
+		return nil
+	}
+	out := new(EngineCredential)
+	in.DeepCopyInto(out)
+	return out
+}
+
+// DeepCopyInto for EngineRef.
+func (in *EngineRef) DeepCopyInto(out *EngineRef) {
+	*out = *in
+	if in.Fields != nil {
+		in, out := &in.Fields, &out.Fields
+		*out = make(map[string]string, len(*in))
+		for key, val := range *in {
+			(*out)[key] = val
+		}
+	}
+}
+
+// DeepCopy creates a deep copy of EngineRef.
+func (in *EngineRef) DeepCopy() *EngineRef {
+	if in == nil {
+		return nil
+	}
+	out := new(EngineRef)
 	in.DeepCopyInto(out)
 	return out
 }

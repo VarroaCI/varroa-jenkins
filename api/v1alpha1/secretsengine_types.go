@@ -183,3 +183,113 @@ type SecretsEngineList struct {
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []SecretsEngine `json:"items"`
 }
+
+// EngineRef names fields of one secret in the secrets engine. It holds no value.
+type EngineRef struct {
+	// Engine is the name of the SecretsEngine object.
+	// +optional
+	// +kubebuilder:default=main
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	Engine string `json:"engine,omitempty"`
+	// Role is the role of the engine that the read signs in with.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=255
+	Role string `json:"role"`
+	// Path is the path of the secret, with its mount. The rule is the syntax of the
+	// provider, which refuses each other path at the read.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=512
+	// +kubebuilder:validation:XValidation:rule=`self.matches(r'^([^/.?#%\p{Cc}]|\.[^/.?#%\p{Cc}]|\.\.[^/?#%\p{Cc}])[^/?#%\p{Cc}]*(/([^/.?#%\p{Cc}]|\.[^/.?#%\p{Cc}]|\.\.[^/?#%\p{Cc}])[^/?#%\p{Cc}]*)*$')`,message="a path has no empty segment, no segment . or .., no control character, and none of ? # %"
+	Path string `json:"path"`
+	// Fields maps a field of the credential to the field of the secret that
+	// holds it.
+	// +kubebuilder:validation:MinProperties=1
+	// +kubebuilder:validation:MaxProperties=4
+	// +kubebuilder:validation:XValidation:rule="self.all(f, size(self[f]) >= 1 && size(self[f]) <= 255)",message="each field of the secret needs a name of 1 to 255 characters"
+	Fields map[string]string `json:"fields"`
+}
+
+// The kinds of an EngineCredential.
+const (
+	EngineCredentialUsernamePassword = "usernamePassword"
+	EngineCredentialSecretText       = "secretText"
+	EngineCredentialSSHPrivateKey    = "sshPrivateKey"
+	EngineCredentialSecretFile       = "secretFile"
+	EngineCredentialCertificate      = "certificate"
+	EngineCredentialGitHubApp        = "githubApp"
+)
+
+// The uses of an EngineCredential.
+const (
+	// EngineCredentialUsePipeline makes a Jenkins credential of the declaration.
+	EngineCredentialUsePipeline = "pipeline"
+	// EngineCredentialUseAgentTask is for agent tasks alone. No build sees it.
+	EngineCredentialUseAgentTask = "agentTask"
+)
+
+// EngineCredentialEncodingBase64 is the encoding of a secret whose main field
+// holds Base64 text.
+const EngineCredentialEncodingBase64 = "base64"
+
+// TenantSecretsSpec holds what a pipelines tenant reads from the secrets engine.
+type TenantSecretsSpec struct {
+	// Credentials maps credential ids to references of the secrets engine.
+	// +optional
+	// +listType=map
+	// +listMapKey=id
+	// +kubebuilder:validation:MaxItems=64
+	Credentials []EngineCredential `json:"credentials,omitempty"`
+}
+
+// EngineCredential is one declaration: a credential id and its reference. It
+// grants nothing, because the engine decides each read.
+// +kubebuilder:validation:XValidation:rule="self.from.fields.all(f, f in {'usernamePassword': ['username', 'password'], 'secretText': ['secret'], 'sshPrivateKey': ['username', 'privateKey', 'passphrase'], 'secretFile': ['file'], 'certificate': ['keystore', 'password'], 'githubApp': ['appID', 'privateKey', 'owner', 'apiUri']}[self.kind]) && (!has(self.filename) || self.kind == 'secretFile')",message="a field does not fit the kind. usernamePassword: username, password. secretText: secret. sshPrivateKey: username, privateKey, passphrase. secretFile: file. certificate: keystore, password. githubApp: appID, privateKey, owner, apiUri. filename is for secretFile only"
+// +kubebuilder:validation:XValidation:rule="{'usernamePassword': ['password'], 'secretText': ['secret'], 'sshPrivateKey': ['privateKey'], 'secretFile': ['file'], 'certificate': ['keystore'], 'githubApp': ['appID', 'privateKey']}[self.kind].all(f, f in self.from.fields)",message="from.fields needs password for usernamePassword, secret for secretText, privateKey for sshPrivateKey, file for secretFile, keystore for certificate, and appID and privateKey for githubApp"
+// +kubebuilder:validation:XValidation:rule="self.kind in ['usernamePassword', 'sshPrivateKey'] ? has(self.username) != ('username' in self.from.fields) : !has(self.username)",message="usernamePassword and sshPrivateKey need exactly one of username and from.fields.username, and no other kind has a username"
+// +kubebuilder:validation:XValidation:rule="self.kind != 'certificate' || (has(self.encoding) && self.encoding == 'base64')",message="certificate needs the encoding base64"
+type EngineCredential struct {
+	// ID is the id that a credentialsId names.
+	// +kubebuilder:validation:MaxLength=128
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9._-]{1,128}$`
+	ID string `json:"id"`
+	// Kind is the kind of the credential.
+	// +kubebuilder:validation:Enum=usernamePassword;secretText;sshPrivateKey;secretFile;certificate;githubApp
+	Kind string `json:"kind"`
+	// Use says who reads the credential: the pipelines or the agent tasks of the
+	// tenant.
+	// +optional
+	// +kubebuilder:default=pipeline
+	// +kubebuilder:validation:Enum=pipeline;agentTask
+	Use string `json:"use,omitempty"`
+	// From is the reference to the secret.
+	From EngineRef `json:"from"`
+	// Username is a literal username, in place of from.fields.username.
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=255
+	Username string `json:"username,omitempty"`
+	// Encoding is the form of the main field in the engine: password, secret,
+	// privateKey, file, or keystore. The other fields are always text.
+	// +optional
+	// +kubebuilder:default=text
+	// +kubebuilder:validation:Enum=text;base64
+	Encoding string `json:"encoding,omitempty"`
+	// Description is the text that Jenkins shows for the credential.
+	// +optional
+	// +kubebuilder:validation:MaxLength=255
+	Description string `json:"description,omitempty"`
+	// Filename is the name of the file of a secretFile. The default is the id.
+	// +optional
+	// +kubebuilder:validation:MaxLength=255
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9._-]*[A-Za-z0-9_-][A-Za-z0-9._-]*$`
+	Filename string `json:"filename,omitempty"`
+	// AllowedHosts lists the hosts that can get the credential. A library, a scan,
+	// a Jenkinsfile, a commit status, and a poll need a host of the list.
+	// +optional
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:MaxLength=253
+	// +kubebuilder:validation:items:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	AllowedHosts []string `json:"allowedHosts,omitempty"`
+}
