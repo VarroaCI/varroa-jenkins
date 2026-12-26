@@ -25,7 +25,8 @@ items:
           }
         }
   # Reads one value with the pipeline step, and waits in the block. COPY puts the
-  # value into the state of the build, so Varroa must delete the stored state.
+  # value into the state of the build, so Varroa must delete the stored state. The script
+  # joins its texts with "+", because a bundle reads Groovy interpolation as a bundle variable.
   - kind: pipeline
     name: varroa-live-secret
     parameters:
@@ -47,9 +48,9 @@ items:
                     [path: 'kv/live/deploy', field: 'token', env: 'LIVE_TOKEN'],
                   ]) {
                     def copy = params.COPY ? 'x' + env.LIVE_TOKEN : ''
-                    echo "the value is ${env.LIVE_TOKEN}"
+                    echo 'the value is ' + env.LIVE_TOKEN
                     input 'Continue the live check'
-                    echo "after the input, the value is ${env.LIVE_TOKEN} and the copy has ${copy.length()} characters"
+                    echo 'after the input, the value is ' + env.LIVE_TOKEN + ' and the copy has ' + copy.length() + ' characters'
                   }
                 }
               }
