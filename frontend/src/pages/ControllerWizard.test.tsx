@@ -1427,6 +1427,105 @@ describe("ControllerWizard", () => {
     expect(mockCreateController.mock.calls[0][2].bundle.variables).toEqual({ plainVar: "", replicas: "" });
   });
 
+  // ---- The blank row of "Bundle variables" ----
+
+  async function typePair(user: ReturnType<typeof userEvent.setup>) {
+    mockListCatalogItems.mockResolvedValue({ items: [mkItem("plat-theme", "varroa-system", "Platform Theme")] });
+    await openComposePicker(user);
+    await user.click(await screen.findByText("Platform Theme"));
+    await user.type(screen.getByPlaceholderText("key"), "lc_var");
+    await user.type(screen.getByPlaceholderText("value"), "hello");
+  }
+
+  const inputValues = (placeholder: string) =>
+    screen.getAllByPlaceholderText(placeholder).map((el) => (el as HTMLInputElement).value);
+
+  function expectPairAdded() {
+    expect(inputValues("key")).toEqual(["lc_var", ""]);
+    expect(inputValues("value")).toEqual(["hello", ""]);
+  }
+
+  async function deployFromResources(user: ReturnType<typeof userEvent.setup>) {
+    await user.type(screen.getByPlaceholderText("2"), "2");
+    await user.type(screen.getByPlaceholderText("4Gi"), "4Gi");
+    await user.type(screen.getByPlaceholderText("20Gi"), "20Gi");
+    await user.click(screen.getByRole("button", { name: /continue.*advanced options/i }));
+    await user.click(await screen.findByRole("button", { name: /continue.*review/i }));
+    const deploy = await screen.findByRole("button", { name: /deploy controller/i });
+    await waitFor(() => expect(deploy).toBeEnabled());
+    await user.click(deploy);
+    await waitFor(() => expect(mockCreateController).toHaveBeenCalled());
+  }
+
+  it.each(["key", "value"])("Enter in the %s field of the blank row adds the pair", async (field) => {
+    const user = userEvent.setup();
+    await typePair(user);
+    await user.type(screen.getByPlaceholderText(field), "{Enter}");
+
+    expectPairAdded();
+    // The focus is in the blank key field, ready for the next pair.
+    expect(screen.getAllByPlaceholderText("key")[1]).toHaveFocus();
+  });
+
+  it.each(["key", "value"])("Enter of an input method editor in the %s field adds nothing", async (field) => {
+    const user = userEvent.setup();
+    await typePair(user);
+    fireEvent.keyDown(screen.getByPlaceholderText(field), { key: "Enter", isComposing: true });
+
+    expect(inputValues("key")).toEqual(["lc_var"]);
+    expect(inputValues("value")).toEqual(["hello"]);
+  });
+
+  it("the + button of the blank row adds the pair, and needs a key", async () => {
+    const user = userEvent.setup();
+    await typePair(user);
+    await user.click(screen.getByRole("button", { name: "Add variable" }));
+
+    expectPairAdded();
+    expect(screen.getByRole("button", { name: "Add variable" })).toBeDisabled();
+  });
+
+  it("Enter with no key adds no variable and keeps the value", async () => {
+    const user = userEvent.setup();
+    await openComposePicker(user);
+    await user.type(screen.getByPlaceholderText("value"), "hello{Enter}");
+
+    expect(inputValues("key")).toEqual([""]);
+    expect(inputValues("value")).toEqual(["hello"]);
+  });
+
+  it("sends a pair that was typed without Enter with the preview and the create", async () => {
+    const user = userEvent.setup();
+    await typePair(user);
+    await user.click(screen.getByRole("button", { name: /preview merged jcasc/i }));
+
+    await waitFor(() => expect(mockPreviewComposedBundle).toHaveBeenCalledTimes(1));
+    expect(mockPreviewComposedBundle.mock.calls[0][2].variables).toEqual({ lc_var: "hello" });
+    expectPairAdded();
+
+    await user.click(screen.getByRole("button", { name: /continue.*resources/i }));
+    await deployFromResources(user);
+    expect(mockCreateController.mock.calls[0][2].bundle.variables).toEqual({ lc_var: "hello" });
+  });
+
+  it.each([
+    ["Continue", /continue.*resources/i],
+    ["the step link", /^3/],
+  ])("%s takes a pair that was typed without Enter into the create", async (_name, button) => {
+    const user = userEvent.setup();
+    await typePair(user);
+    await user.click(screen.getByRole("button", { name: button }));
+    // Back adds no pair, so the list shows what the transition itself added.
+    await user.click(screen.getByRole("button", { name: /back$/i }));
+    expectPairAdded();
+
+    await user.click(screen.getByRole("button", { name: button }));
+    await deployFromResources(user);
+
+    expect(mockPreviewComposedBundle).not.toHaveBeenCalled();
+    expect(mockCreateController.mock.calls[0][2].bundle.variables).toEqual({ lc_var: "hello" });
+  });
+
   it("number variable renders a number input and writes the typed value", async () => {
     const user = userEvent.setup();
     const item = mkItemWithVars("pt-1", "varroa-system", "My Template", [

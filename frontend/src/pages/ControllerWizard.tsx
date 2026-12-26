@@ -1,4 +1,4 @@
-import { Fragment, useState, useCallback, useEffect, useMemo } from "react";
+import { Fragment, useState, useCallback, useEffect, useMemo, useRef, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { controllerRoute } from "../routing";
 import { parse as parseYAML } from "yaml";
@@ -500,6 +500,10 @@ export default function ControllerWizard() {
   const [overlayPreviewing, setOverlayPreviewing] = useState(false);
   const [annotationKeyDraft, setAnnotationKeyDraft] = useState("");
   const [annotationValueDraft, setAnnotationValueDraft] = useState("");
+  // The text of the blank variable row. It is not in the draft until a commit.
+  const [variableKeyDraft, setVariableKeyDraft] = useState("");
+  const [variableValueDraft, setVariableValueDraft] = useState("");
+  const variableKeyRef = useRef<HTMLInputElement>(null);
 
   const updateDraft = useCallback((patch: Partial<WizardDraft>) => {
     setDraft((prev) => ({ ...prev, ...patch }));
@@ -598,7 +602,30 @@ export default function ControllerWizard() {
     [draft, classMissing]
   );
 
+  // Moves the pair of the blank variable row into the draft. Returns the
+  // variables with that pair, because the draft of this render does not hold it.
+  const commitTypedVariable = (): Record<string, string> => {
+    const key = variableKeyDraft.trim();
+    if (!key) return draft.composeVariables;
+    const composeVariables = { ...draft.composeVariables, [key]: variableValueDraft };
+    updateDraft({ composeVariables });
+    setVariableKeyDraft("");
+    setVariableValueDraft("");
+    return composeVariables;
+  };
+
+  const addTypedVariable = () => {
+    commitTypedVariable();
+    variableKeyRef.current?.focus();
+  };
+
+  // An Enter of an input method editor confirms its text. It adds no variable.
+  const addOnEnter = (e: KeyboardEvent) => {
+    if (e.key === "Enter" && !e.nativeEvent.isComposing) addTypedVariable();
+  };
+
   const handleNext = () => {
+    commitTypedVariable();
     if (step < TOTAL_STEPS) setStep((s) => s + 1);
   };
 
@@ -620,6 +647,7 @@ export default function ControllerWizard() {
   const goStep = (n: number) => {
     if (n < 1 || n > TOTAL_STEPS) return;
     if (!canReachStep(n)) return;
+    commitTypedVariable();
     setStep(n);
   };
 
@@ -764,6 +792,7 @@ export default function ControllerWizard() {
   const handlePreviewBundle = async () => {
     if (!draft.composeSpec) return;
     const { composeSpec, cluster, namespace } = draft;
+    const allVariables = commitTypedVariable();
     setPreviewError(null);
     setPreviewOutput("");
     setUnresolvedVars([]);
@@ -774,7 +803,7 @@ export default function ControllerWizard() {
     try {
       // The compose counts a variable with an empty value as set. Leave it out,
       // so the preview still reports it. The create sends it.
-      const variables = Object.fromEntries(Object.entries(draft.composeVariables).filter(([, v]) => v !== ""));
+      const variables = Object.fromEntries(Object.entries(allVariables).filter(([, v]) => v !== ""));
       const result = await previewComposedBundle(cluster || "core", namespace || "default", { ...composeSpec, variables });
       const combined = [
         result.jenkinsYaml && `# --- jenkins.yaml ---\n${result.jenkinsYaml}`,
@@ -1635,21 +1664,29 @@ export default function ControllerWizard() {
                       ))}
                       <div className={styles.varRow}>
                         <input
+                          ref={variableKeyRef}
+                          value={variableKeyDraft}
+                          onChange={(e) => setVariableKeyDraft(e.target.value)}
                           placeholder="key"
                           spellCheck={false}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              const target = e.target as HTMLInputElement;
-                              const val = (target.parentElement?.nextElementSibling as HTMLInputElement)?.value ?? "";
-                              if (target.value.trim()) {
-                                updateDraft({ composeVariables: { ...draft.composeVariables, [target.value.trim()]: val } });
-                                target.value = "";
-                              }
-                            }
-                          }}
+                          onKeyDown={addOnEnter}
                         />
-                        <input placeholder="value" spellCheck={false} />
-                        <button className={styles.rm}>&#10005;</button>
+                        <input
+                          value={variableValueDraft}
+                          onChange={(e) => setVariableValueDraft(e.target.value)}
+                          placeholder="value"
+                          spellCheck={false}
+                          onKeyDown={addOnEnter}
+                        />
+                        <button
+                          className={styles.varAdd}
+                          title="Add variable"
+                          aria-label="Add variable"
+                          disabled={!variableKeyDraft.trim()}
+                          onClick={addTypedVariable}
+                        >
+                          +
+                        </button>
                       </div>
                     </div>
                   </div>
