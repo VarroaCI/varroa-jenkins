@@ -331,9 +331,32 @@ describe("ComposedBundleDetail", () => {
         expect(mockUpdateController).toHaveBeenCalledWith(
           "core", "ctrl-a", "default",
           expect.objectContaining({
-            spec: { composedBundleRef: { name: "test-bundle" } },
+            spec: { composedBundleRef: { name: "test-bundle", namespace: "default" } },
           }),
         );
+      });
+    });
+
+    it("names the namespace of the bundle in the attached reference", async () => {
+      mockUpdateController.mockResolvedValueOnce({});
+      mockGetComposedBundle.mockResolvedValue(bundleFixture());
+      mockUseControllers.mockReturnValue({
+        data: [
+          { name: "ctrl-a", cluster: "core", namespace: "default", phase: "Running", composedBundleRef: { name: "old", namespace: "shared" } },
+        ],
+        isLoading: false,
+        error: null,
+      });
+      const user = userEvent.setup();
+      renderWithProviders(<ComposedBundleDetail />);
+
+      await user.selectOptions(await screen.findByRole("combobox"), "ctrl-a");
+      await user.click(screen.getByRole("button", { name: "Attach" }));
+
+      await waitFor(() => {
+        expect(mockUpdateController).toHaveBeenCalledWith("core", "ctrl-a", "default", {
+          spec: { composedBundleRef: { name: "test-bundle", namespace: "default" } },
+        });
       });
     });
 

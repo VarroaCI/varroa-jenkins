@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll, afterAll } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
@@ -49,13 +49,15 @@ vi.mock("../hooks/useClusters", () => ({ useClusters: () => ({ data: [{name:"cor
 
 const onClose = vi.fn();
 
+const targetSelect = () => screen.getAllByRole("combobox")[0];
+
 describe("ComposerTray", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockUseControllers.mockReturnValue({
       data: [
-        { name: "ctrl-one", namespace: "default" },
-        { name: "ctrl-two", namespace: "other-ns" },
+        { cluster: "core", name: "ctrl-one", namespace: "default" },
+        { cluster: "member-b", name: "ctrl-two", namespace: "other-ns" },
       ],
       isLoading: false,
       error: null,
@@ -140,7 +142,7 @@ describe("ComposerTray", () => {
       renderWithProviders(<ComposerTray open={true} onClose={onClose} />);
       await user.type(screen.getByPlaceholderText("My composed bundle"), "My bundle");
       await user.type(screen.getByPlaceholderText("Optional description"), "Text");
-      await user.selectOptions(screen.getAllByRole("combobox")[0], "ctrl-two");
+      await user.selectOptions(targetSelect(), "ctrl-two (other-ns)");
       await user.selectOptions(screen.getAllByRole("combobox")[1], "override");
 
       await user.click(screen.getByText("Validate"));
@@ -185,6 +187,184 @@ describe("ComposerTray", () => {
 
       await user.selectOptions(strategy, "override");
       expect(screen.getByText(shown)).toBeInTheDocument();
+    });
+  });
+
+  describe("Target controller", () => {
+    const ciA = { cluster: "core", name: "ci", namespace: "a" };
+    const ciB = { cluster: "core", name: "ci", namespace: "b" };
+    const ciMember = { cluster: "member-b", name: "ci", namespace: "b" };
+    const listControllers = (...data: object[]) =>
+      mockUseControllers.mockReturnValue({ data, isLoading: false, error: null });
+    const optionNames = () => within(targetSelect()).getAllByRole("option").map((o) => o.textContent);
+
+    /** Records the method and the path, with the query, of each bundle and controller write. */
+    function recordWrites() {
+      const sent: string[] = [];
+      const record = (answer: object) => ({ request }: { request: Request }) => {
+        const url = new URL(request.url);
+        sent.push(`${request.method} ${url.pathname.replace(/^.*\/clusters\//, "")}${url.search}`);
+        return HttpResponse.json(answer);
+      };
+      server.use(
+        http.post("*/composedbundles/validate", record({ valid: true })),
+        http.post("*/composedbundles/:namespace/preview", record({ bundleYaml: "bundle: test\n" })),
+        http.post("*/composedbundles/:namespace", record({})),
+        http.patch("*/clusters/:cluster/controllers/:namespace/:name", record({})),
+      );
+      return sent;
+    }
+
+    beforeEach(() => {
+      mockComposer.items = [{ name: "item-a" }];
+      mockComposer.cluster = "core";
+    });
+
+    it("sends each request for the selected controller when two controllers have one name", async () => {
+      const user = userEvent.setup();
+      listControllers(ciA, ciB);
+      const sent = recordWrites();
+      renderWithProviders(<ComposerTray open={true} onClose={onClose} />);
+      await user.type(screen.getByPlaceholderText("My composed bundle"), "My bundle");
+      await user.selectOptions(targetSelect(), screen.getByRole("option", { name: "ci (b)" }));
+      expect(screen.getByRole<HTMLOptionElement>("option", { name: "ci (b)" }).selected).toBe(true);
+
+      await user.click(screen.getByText("Validate"));
+      await screen.findByText(/✓ Valid/);
+      await user.click(screen.getByText("View bundle.yaml"));
+      await screen.findByText(/bundle: test/);
+      await user.click(screen.getByText("Create and attach"));
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+
+      expect(sent).toEqual([
+        "POST core/composedbundles/validate?namespace=b",
+        "POST core/composedbundles/b/preview",
+        "POST core/composedbundles/b",
+        "PATCH core/controllers/b/ci",
+      ]);
+    });
+
+    it("offers only the controllers of the composer cluster", async () => {
+      const user = userEvent.setup();
+      listControllers(ciA, ciB, ciMember);
+      mockComposer.cluster = "member-b";
+      const sent = recordWrites();
+      renderWithProviders(<ComposerTray open={true} onClose={onClose} />);
+      expect(optionNames()).toEqual(["-- None (create only) --", "ci (b)"]);
+
+      await user.type(screen.getByPlaceholderText("My composed bundle"), "My bundle");
+      await user.selectOptions(targetSelect(), "ci (b)");
+      await user.click(screen.getByText("Create and attach"));
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(sent).toEqual(["POST member-b/composedbundles/b", "PATCH member-b/controllers/b/ci"]);
+    });
+
+    it("hides the checks of a refused attach when another controller of that name is selected", async () => {
+      const user = userEvent.setup();
+      listControllers(ciA, ciB);
+      recordWrites();
+      server.use(
+        http.patch("*/clusters/:cluster/controllers/:namespace/:name", () =>
+          HttpResponse.json(
+            { error: "preflight failed", checks: [{ id: "quota", status: "fail", message: "no cpu" }] },
+            { status: 400 },
+          ),
+        ),
+      );
+      renderWithProviders(<ComposerTray open={true} onClose={onClose} />);
+      await user.type(screen.getByPlaceholderText("My composed bundle"), "My bundle");
+      await user.selectOptions(targetSelect(), screen.getByRole("option", { name: "ci (a)" }));
+      await user.click(screen.getByText("Create and attach"));
+      expect(await screen.findByText("quota: no cpu")).toBeInTheDocument();
+
+      await user.selectOptions(targetSelect(), screen.getByRole("option", { name: "ci (b)" }));
+      expect(screen.queryByText("quota: no cpu")).not.toBeInTheDocument();
+    });
+
+    it("names the namespace of the controller in the attached reference", async () => {
+      const user = userEvent.setup();
+      listControllers({ ...ciB, composedBundleRef: { name: "old", namespace: "shared" } });
+      recordWrites();
+      let body: unknown;
+      server.use(
+        http.patch("*/clusters/:cluster/controllers/:namespace/:name", async ({ request }) => {
+          body = await request.json();
+          return HttpResponse.json({});
+        }),
+      );
+      renderWithProviders(<ComposerTray open={true} onClose={onClose} />);
+      await user.type(screen.getByPlaceholderText("My composed bundle"), "My bundle");
+      await user.selectOptions(targetSelect(), "ci (b)");
+      await user.click(screen.getByText("Create and attach"));
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(body).toEqual({ spec: { composedBundleRef: { name: "my-bundle", namespace: "b" } } });
+    });
+
+    describe("when the selected controller leaves the list", () => {
+      const notice = /The selected controller is not in the list\./;
+      const actions = ["Validate", "View bundle.yaml", "Create bundle"];
+
+      async function selectThenLose() {
+        const user = userEvent.setup();
+        listControllers(ciA, ciB);
+        const { rerender } = renderWithProviders(<ComposerTray open={true} onClose={onClose} />);
+        const poll = (...data: object[]) => {
+          listControllers(...data);
+          rerender(<ComposerTray open={true} onClose={onClose} />);
+        };
+        await user.selectOptions(targetSelect(), screen.getByRole("option", { name: "ci (b)" }));
+        expect(screen.queryByText(notice)).not.toBeInTheDocument();
+        poll(ciA);
+        return { user, poll };
+      }
+
+      it("keeps the selection, says so, and offers no action until another choice", async () => {
+        const { user } = await selectThenLose();
+        expect(targetSelect()).toHaveDisplayValue("ci (b)");
+        expect(screen.getByText(notice)).toBeInTheDocument();
+        for (const name of actions) expect(screen.getByText(name)).toBeDisabled();
+        expect(screen.queryByText("Create and attach")).not.toBeInTheDocument();
+
+        await user.selectOptions(targetSelect(), "-- None (create only) --");
+        expect(screen.queryByText(notice)).not.toBeInTheDocument();
+        for (const name of actions) expect(screen.getByText(name)).toBeEnabled();
+        expect(optionNames()).toEqual(["-- None (create only) --", "ci (a)"]);
+      });
+
+      it("restores the target when the controller comes back", async () => {
+        const { poll } = await selectThenLose();
+        expect(screen.getByText(notice)).toBeInTheDocument();
+        poll(ciA, ciB);
+        expect(screen.queryByText(notice)).not.toBeInTheDocument();
+        expect(targetSelect()).toHaveValue("core/b/ci");
+        expect(screen.getByText("Create and attach")).toBeEnabled();
+      });
+    });
+
+    it("hides the checks of a refused attach while the controller is not in the list", async () => {
+      const user = userEvent.setup();
+      listControllers(ciB);
+      recordWrites();
+      server.use(
+        http.patch("*/clusters/:cluster/controllers/:namespace/:name", () =>
+          HttpResponse.json(
+            { error: "preflight failed", checks: [{ id: "quota", status: "fail", message: "no cpu" }] },
+            { status: 400 },
+          ),
+        ),
+      );
+      const { rerender } = renderWithProviders(<ComposerTray open={true} onClose={onClose} />);
+      await user.type(screen.getByPlaceholderText("My composed bundle"), "My bundle");
+      await user.selectOptions(targetSelect(), "ci (b)");
+      await user.click(screen.getByText("Create and attach"));
+      expect(await screen.findByText("quota: no cpu")).toBeInTheDocument();
+
+      listControllers();
+      rerender(<ComposerTray open={true} onClose={onClose} />);
+      expect(screen.queryByText("quota: no cpu")).not.toBeInTheDocument();
+      listControllers(ciB);
+      rerender(<ComposerTray open={true} onClose={onClose} />);
+      expect(screen.getByText("quota: no cpu")).toBeInTheDocument();
     });
   });
 
@@ -278,8 +458,8 @@ describe("ComposerTray", () => {
 
       // Select a target controller
       await user.selectOptions(
-        screen.getAllByRole("combobox")[0],
-        "ctrl-one",
+        targetSelect(),
+        "ctrl-one (default)",
       );
 
       expect(screen.getByText("Create and attach")).toBeInTheDocument();
@@ -566,7 +746,7 @@ describe("ComposerTray", () => {
       renderWithProviders(<ComposerTray open={true} onClose={onClose} />);
 
       await user.type(screen.getByPlaceholderText("My composed bundle"), "My Bundle");
-      await user.selectOptions(screen.getAllByRole("combobox")[0], "ctrl-one");
+      await user.selectOptions(targetSelect(), "ctrl-one (default)");
       await user.click(screen.getByText("Create and attach"));
 
       expect(await screen.findByText("quota: requested cpu 2 exceeds remaining 1")).toBeInTheDocument();
@@ -579,8 +759,8 @@ describe("ComposerTray", () => {
 
       await user.type(screen.getByPlaceholderText("My composed bundle"), "My Bundle");
       await user.selectOptions(
-        screen.getAllByRole("combobox")[0],
-        "ctrl-one",
+        targetSelect(),
+        "ctrl-one (default)",
       );
       await user.click(screen.getByText("Create and attach"));
 
