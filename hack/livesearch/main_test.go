@@ -370,7 +370,9 @@ func TestScriptTurnsTraceOff(t *testing.T) {
 	}
 }
 
-// TestLiveJobs pins the job of the live check. The script looks for its name.
+// TestLiveJobs pins the jobs of the live check. The script looks for the name of the
+// first job. The composer and the cell must accept the bundle: each "${" of its items
+// is a bundle variable to them, also inside a pipeline script.
 func TestLiveJobs(t *testing.T) {
 	manifest, err := bundle.ParseManifest("../live-jobs")
 	if err != nil {
@@ -392,6 +394,12 @@ func TestLiveJobs(t *testing.T) {
 		}
 		if ok, message := bundle.ValidateCatalogItem("item", items, nil, ""); !ok {
 			t.Errorf("%s: %s", file, message)
+		}
+		if result := bundle.ValidateContent("", "", string(items), "", nil); !result.Valid {
+			t.Errorf("%s: the composer refuses it: %v", file, result.Errors)
+		}
+		if _, err := bundle.TenantItemsManifest("secrets-check", map[string]string{"items.yaml": string(items)}); err != nil {
+			t.Errorf("%s: the cell refuses it: %v", file, err)
 		}
 		if got := strings.Count(string(items), "'"+control+"'"); got != 2 || !strings.Contains(string(items), "name: "+control+"\n") {
 			t.Errorf("%s does not write the control text %q", file, control)
