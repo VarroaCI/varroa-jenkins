@@ -49,6 +49,13 @@ func projectResolvedInputs(cb *v1alpha1.ComposedBundle) []resolvedBundleInput {
 			resolved.Name = input.GitSource.RepoURL + "#" + input.GitSource.Path
 			resolved.Kind = "gitSource"
 			resolved.Type = "git"
+		} else if input.OCISource != nil {
+			resolved.Name = input.OCISource.Ref
+			if input.OCISource.Path != "" {
+				resolved.Name += "#" + input.OCISource.Path
+			}
+			resolved.Kind = "ociSource"
+			resolved.Type = "oci"
 		}
 		if i < len(cb.Status.InputSummary) {
 			summary := cb.Status.InputSummary[i]

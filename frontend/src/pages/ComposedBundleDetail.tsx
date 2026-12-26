@@ -31,6 +31,10 @@ function specItems(spec: ComposedBundle["spec"]): ComposedItemRef[] {
         pinnedContentHash: inp.gitSource.revision,
       };
     }
+    if (inp.ociSource) {
+      const { ref, path } = inp.ociSource;
+      return { name: path ? `${ref}#${path}` : ref };
+    }
     return { name: "<unknown input>" };
   });
 }
@@ -417,8 +421,8 @@ export default function ComposedBundleDetail() {
           <p className={styles.emptyText}>No items in this bundle.</p>
         ) : (
           <div className={styles.itemList}>
-            {specItems(spec).map((item) => (
-              <div key={item.namespace ? `${item.namespace}/${item.name}` : item.name} className={styles.itemRow}>
+            {specItems(spec).map((item, index) => (
+              <div key={index} className={styles.itemRow}>
                 <div>
                   <div className={styles.itemName}>
                     {item.name}
