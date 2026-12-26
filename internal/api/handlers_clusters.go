@@ -744,17 +744,14 @@ func (s *Server) dispatchComposedBundles(w http.ResponseWriter, r *http.Request,
 				return
 			}
 			valid := len(preview.Errors) == 0 && len(preview.Missing) == 0
-			pipelineTemplates := preview.PipelineTemplates
-			if pipelineTemplates == nil {
-				pipelineTemplates = []bus.PipelineTemplateSummary{}
-			}
+			normalizePreview(preview)
 			resp := map[string]interface{}{
 				"valid":               valid,
 				"errors":              preview.Errors,
 				"warnings":            preview.Warnings,
 				"unresolvedVariables": preview.UnresolvedVariables,
 				"pinPreflight":        preview.PinPreflight,
-				"pipelineTemplates":   pipelineTemplates,
+				"pipelineTemplates":   preview.PipelineTemplates,
 			}
 			s.writeJSON(w, http.StatusOK, resp)
 			return

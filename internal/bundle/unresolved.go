@@ -5,13 +5,17 @@ import (
 	"strings"
 )
 
-// FindUnresolvedVariables returns the distinct ${var} names present in content
-// that are neither keys of userVars nor members of InjectedVariableNames, sorted.
+// FindUnresolvedVariables returns the distinct ${var} names, sorted, that content
+// holds after the one pass of ResolveVars with definedVars. It leaves out the
+// members of InjectedVariableNames. definedVars is the merged set of a compose,
+// MaterializedBundle.Variables, after the round trip of FormatVariables and
+// ParseVariables. Pass one section for each call: an unclosed
+// token of one section would hide a reference of the next.
 // allowJcascSecretSources additionally skips JCasC secret-source refs
 // (${readFile:...} etc.) — pass true only for content applied through
 // configuration-as-code (jenkins.yaml, rbac.yaml), where Jenkins itself
 // resolves them.
-func FindUnresolvedVariables(content string, userVars map[string]string, allowJcascSecretSources bool) []string {
+func FindUnresolvedVariables(content string, definedVars map[string]string, allowJcascSecretSources bool) []string {
 	if content == "" {
 		return []string{}
 	}
@@ -22,7 +26,7 @@ func FindUnresolvedVariables(content string, userVars map[string]string, allowJc
 	}
 
 	found := make(map[string]bool)
-	remaining := content
+	remaining := ResolveVars(content, definedVars)
 	for {
 		start := strings.Index(remaining, "${")
 		if start < 0 {
@@ -37,7 +41,7 @@ func FindUnresolvedVariables(content string, userVars map[string]string, allowJc
 		escaped := start > 0 && remaining[start-1] == '^'
 		varName := remaining[start+2 : end]
 		if !escaped && (!allowJcascSecretSources || !IsJCascSecretSourceRef(varName)) {
-			if _, ok := userVars[varName]; !ok && !injected[varName] && !found[varName] {
+			if !injected[varName] {
 				found[varName] = true
 			}
 		}

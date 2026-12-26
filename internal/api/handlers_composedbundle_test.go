@@ -742,6 +742,35 @@ func TestValidateComposedBundle_PathSegmentRoute_NoTemplateIsEmptyArray(t *testi
 	}
 }
 
+// TestValidateComposedBundle_PathSegmentRoute_ComposeErrorKeepsEmptyArrays pins
+// that a compose error, whose preview holds no list, still answers with arrays.
+func TestValidateComposedBundle_PathSegmentRoute_ComposeErrorKeepsEmptyArrays(t *testing.T) {
+	srv := newBundleParityServer(newBundleTestClient(), "varroa-system")
+	srv.deps.ConfigBrood = composeErrorBrood{srv.deps.ConfigBrood}
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/clusters/core/composedbundles/tenant-a/validate", strings.NewReader(`{"inputs":[{}]}`))
+	srv.dispatchComposedBundles(w, req.WithContext(contextWithClaims(req.Context(), adminClaims)), "core", []string{"tenant-a", "validate"})
+	var resp map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode validate response %q: %v", w.Body.String(), err)
+	}
+	if w.Code != http.StatusOK || resp["valid"] != false {
+		t.Errorf("status = %d, valid = %v, want 200 and false", w.Code, resp["valid"])
+	}
+	for _, key := range []string{"unresolvedVariables", "warnings", "pipelineTemplates"} {
+		if list, ok := resp[key].([]any); !ok || len(list) != 0 {
+			t.Errorf("%s = %#v, want an empty array", key, resp[key])
+		}
+	}
+}
+
+// composeErrorBrood answers a compose as the operator does after a compose error.
+type composeErrorBrood struct{ ConfigBrood }
+
+func (composeErrorBrood) ComposeBundle(context.Context, string, string, json.RawMessage) (*bus.BundleComposePreview, error) {
+	return &bus.BundleComposePreview{Errors: []string{"compose error: input[0]"}}, nil
+}
+
 // baselinePluginVersion returns the embedded baseline pin of one plugin, so a
 // test that needs a clear preflight follows every lock refresh.
 func baselinePluginVersion(t *testing.T, artifactID string) string {

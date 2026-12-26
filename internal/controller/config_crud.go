@@ -1308,7 +1308,12 @@ func (c *ConfigCRUD) composeBundle(data []byte) []byte {
 		Warnings:   composed.Warnings,
 	}
 
+	// The merged set of every source. spec.Variables alone lacks the variable
+	// files, the item defaults, and the itemRef variables. The round trip gives
+	// each value as a controller reads it from variables.yaml, so trimmed.
+	var variables bundle.Variables
 	if composed.Materialized != nil {
+		variables = bundle.ParseVariables(bundle.FormatVariables(composed.Materialized.Variables))
 		preview.JenkinsYAML = composed.Materialized.JenkinsYAML
 		preview.PluginsYAML = composed.Materialized.PluginsYAML
 		preview.ItemsYAML = composed.Materialized.ItemsYAML
@@ -1335,28 +1340,21 @@ func (c *ConfigCRUD) composeBundle(data []byte) []byte {
 		}
 	}
 
-	// Scan casc-applied sections (jenkins/rbac — JCasC resolves its own
-	// secret-source refs there) separately from the rest, then merge.
-	// composed.Materialized.PipelineTemplatesYAML must not join either
-	// scan. A template body holds its own ${...} Groovy text. That text is
+	// Scan each section alone, as the resolve of a controller does. JCasC
+	// resolves its own secret-source refs in jenkins and rbac.
+	// preview.BundleYAML joins the four sections for display, so it must not
+	// join the scan: the second scan would report those refs.
+	// composed.Materialized.PipelineTemplatesYAML must not join the scan
+	// either. A template body holds its own ${...} Groovy text. That text is
 	// not a catalog variable (design D7, bundle-composition-surface).
-	var cascYAML, restYAML string
-	for _, s := range []string{preview.JenkinsYAML, preview.RbacYAML} {
-		if s != "" {
-			cascYAML += s + "\n"
-		}
-	}
-	for _, s := range []string{preview.BundleYAML, preview.PluginsYAML, preview.ItemsYAML} {
-		if s != "" {
-			restYAML += s + "\n"
-		}
-	}
 	unresolvedSet := make(map[string]bool)
-	for _, v := range bundle.FindUnresolvedVariables(cascYAML, spec.Variables, true) {
-		unresolvedSet[v] = true
-	}
-	for _, v := range bundle.FindUnresolvedVariables(restYAML, spec.Variables, false) {
-		unresolvedSet[v] = true
+	for _, section := range []struct {
+		yaml  string
+		jcasc bool
+	}{{preview.JenkinsYAML, true}, {preview.RbacYAML, true}, {preview.PluginsYAML, false}, {preview.ItemsYAML, false}} {
+		for _, v := range bundle.FindUnresolvedVariables(section.yaml, variables, section.jcasc) {
+			unresolvedSet[v] = true
+		}
 	}
 	names := make([]string, 0, len(unresolvedSet))
 	for v := range unresolvedSet {
