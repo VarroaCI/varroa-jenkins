@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/bundle"
 	"github.com/varroaci/varroa-jenkins/internal/bundle/pipelinetemplate"
 	"github.com/varroaci/varroa-jenkins/internal/bus"
+	"github.com/varroaci/varroa-jenkins/internal/controller"
 	"github.com/varroaci/varroa-jenkins/internal/controller/pluginlock"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 )
@@ -561,15 +563,13 @@ func TestGetComposedBundle_ProjectsSparseResolvedInputs(t *testing.T) {
 		Spec: v1alpha1.ComposedBundleSpec{Inputs: []v1alpha1.ComposedInput{
 			{ItemRef: &v1alpha1.ComposedItemRef{Name: "theme"}},
 			{GitSource: &v1alpha1.GitBundleSource{RepoURL: "https://example.test/config.git", Path: "base"}},
-			{ItemRef: &v1alpha1.ComposedItemRef{Name: "jobs", Namespace: "shared"}},
+			{ItemRef: &v1alpha1.ComposedItemRef{Name: "jobs", Namespace: "shared", PinnedContentHash: "sha-pinned"}},
 		}},
 		Status: v1alpha1.ComposedBundleStatus{
 			InputSummary: []v1alpha1.InputSummaryEntry{
 				{Kind: "itemRef", Type: "jcasc", Namespace: "varroa-system"},
 			},
 			ObservedRevisions: map[string]string{"theme": "sha-theme", "2": "sha-jobs"},
-			MissingItems:      []string{"1"},
-			DriftedItems:      []string{"2"},
 		},
 	})
 	srv := newBundleParityServer(client, "varroa-system")
@@ -592,7 +592,7 @@ func TestGetComposedBundle_ProjectsSparseResolvedInputs(t *testing.T) {
 	if got := response.ResolvedInputs[0]; got.Index != 0 || got.Name != "theme" || got.Type != "jcasc" || got.Revision != "sha-theme" || got.Status != "Resolved" {
 		t.Fatalf("unexpected first input: %#v", got)
 	}
-	if got := response.ResolvedInputs[1]; got.Index != 1 || got.Name != "https://example.test/config.git#base" || got.Status != "Missing" {
+	if got := response.ResolvedInputs[1]; got.Index != 1 || got.Name != "https://example.test/config.git#base" || got.Status != "Unknown" {
 		t.Fatalf("unexpected sparse input: %#v", got)
 	}
 	if got := response.ResolvedInputs[2]; got.Index != 2 || got.Name != "jobs" || got.Namespace != "shared" || got.Status != "Drifted" {
@@ -624,6 +624,96 @@ func TestProjectResolvedInputs_OCISource(t *testing.T) {
 		if got[i] != want[i] {
 			t.Errorf("input %d: got %#v, want %#v", i, got[i], want[i])
 		}
+	}
+}
+
+// TestProjectResolvedInputs_StateOfEachKind pins the state and the revision of
+// a row for each kind of input.
+func TestProjectResolvedInputs_StateOfEachKind(t *testing.T) {
+	item := func(pin string) v1alpha1.ComposedInput {
+		return v1alpha1.ComposedInput{ItemRef: &v1alpha1.ComposedItemRef{Name: "theme", PinnedContentHash: pin}}
+	}
+	git := v1alpha1.ComposedInput{GitSource: &v1alpha1.GitBundleSource{RepoURL: "https://example.test/config.git"}}
+	oci := v1alpha1.ComposedInput{OCISource: &v1alpha1.OCIBundleSource{Ref: "registry.example.test/bundles:v1"}}
+	for name, tt := range map[string]struct {
+		input                             v1alpha1.ComposedInput
+		observed, wantStatus, wantDisplay string
+	}{
+		"item":               {item(""), "hash-1", "Resolved", "hash-1"},
+		"item with its pin":  {item("hash-1"), "hash-1", "Resolved", "hash-1"},
+		"item off its pin":   {item("hash-0"), "hash-1", "Drifted", "hash-1"},
+		"absent item":        {item(""), controller.ItemMissingRevision, "Missing", ""},
+		"absent pinned item": {item("hash-0"), controller.ItemMissingRevision, "Missing", ""},
+		"unread item":        {item("hash-0"), "", "Unknown", ""},
+		"git":                {git, "commit-1", "Resolved", "commit-1"},
+		"unread git":         {git, "", "Unknown", ""},
+		"oci":                {oci, "sha256:1", "Resolved", "sha256:1"},
+		"unread oci":         {oci, "", "Unknown", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cb := &v1alpha1.ComposedBundle{Spec: v1alpha1.ComposedBundleSpec{Inputs: []v1alpha1.ComposedInput{tt.input}}}
+			if tt.observed != "" {
+				cb.Status.ObservedRevisions = map[string]string{"0": tt.observed}
+			}
+			got := projectResolvedInputs(cb)[0]
+			if got.Status != tt.wantStatus || got.Revision != tt.wantDisplay {
+				t.Errorf("status = %q, revision = %q, want %q and %q", got.Status, got.Revision, tt.wantStatus, tt.wantDisplay)
+			}
+		})
+	}
+}
+
+// TestProjectResolvedInputs_Namespace pins that a row shows the namespace of the
+// spec, and that the namespace of the summary fills only an absent one.
+func TestProjectResolvedInputs_Namespace(t *testing.T) {
+	for name, tt := range map[string]struct{ spec, summary, want string }{
+		"missing item with a namespace":     {"shared", "", "shared"},
+		"resolved item with a namespace":    {"shared", "shared", "shared"},
+		"resolved item with no namespace":   {"", "varroa-system", "varroa-system"},
+		"unresolved item with no namespace": {"", "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cb := &v1alpha1.ComposedBundle{
+				Spec:   v1alpha1.ComposedBundleSpec{Inputs: []v1alpha1.ComposedInput{{ItemRef: &v1alpha1.ComposedItemRef{Name: "theme", Namespace: tt.spec}}}},
+				Status: v1alpha1.ComposedBundleStatus{InputSummary: []v1alpha1.InputSummaryEntry{{Kind: "itemRef", Namespace: tt.summary}}},
+			}
+			if got := projectResolvedInputs(cb)[0].Namespace; got != tt.want {
+				t.Errorf("namespace = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestProjectResolvedInputs_StatusOfAnotherGeneration pins that a row shows
+// nothing of the status before a pass reconciles the present spec.
+func TestProjectResolvedInputs_StatusOfAnotherGeneration(t *testing.T) {
+	cb := &v1alpha1.ComposedBundle{
+		ObjectMeta: metav1.ObjectMeta{Generation: 2},
+		Spec: v1alpha1.ComposedBundleSpec{Inputs: []v1alpha1.ComposedInput{
+			{OCISource: &v1alpha1.OCIBundleSource{Ref: "registry.example.test/new:v1"}},
+			{ItemRef: &v1alpha1.ComposedItemRef{Name: "theme"}},
+		}},
+		Status: v1alpha1.ComposedBundleStatus{
+			ObservedGeneration: 1,
+			InputSummary: []v1alpha1.InputSummaryEntry{
+				{Kind: "gitSource", Type: "git"},
+				{Kind: "itemRef", Type: "jcasc", Namespace: "varroa-system"},
+			},
+			ObservedRevisions: map[string]string{"0": "commit-1", "1": controller.ItemMissingRevision},
+		},
+	}
+	want := []resolvedBundleInput{
+		{Index: 0, Name: "registry.example.test/new:v1", Kind: "ociSource", Type: "oci", Status: "Unknown"},
+		{Index: 1, Name: "theme", Kind: "itemRef", Status: "Unknown"},
+	}
+	if got := projectResolvedInputs(cb); !slices.Equal(got, want) {
+		t.Errorf("rows = %+v, want %+v", got, want)
+	}
+
+	cb.Status.ObservedGeneration = 2
+	cb.Status.InputSummary[0] = v1alpha1.InputSummaryEntry{Kind: "ociSource", Type: "oci"}
+	if got := projectResolvedInputs(cb); got[0].Revision != "commit-1" || got[1].Status != "Missing" {
+		t.Errorf("rows = %+v, want the status of the present generation", got)
 	}
 }
 

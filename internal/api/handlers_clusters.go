@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +15,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/api/sse"
 	"github.com/varroaci/varroa-jenkins/internal/auth"
 	"github.com/varroaci/varroa-jenkins/internal/bus"
+	"github.com/varroaci/varroa-jenkins/internal/controller"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 )
 
@@ -29,18 +29,13 @@ type resolvedBundleInput struct {
 	Status    string `json:"status"`
 }
 
+// projectResolvedInputs returns one row for each input of cb. The status holds
+// its input data by index, so it describes these inputs only when it is of the
+// present generation. Until then each row is Unknown and shows the spec alone.
 func projectResolvedInputs(cb *v1alpha1.ComposedBundle) []resolvedBundleInput {
 	inputs := make([]resolvedBundleInput, len(cb.Spec.Inputs))
-	missing := make(map[string]bool, len(cb.Status.MissingItems))
-	drifted := make(map[string]bool, len(cb.Status.DriftedItems))
-	for _, value := range cb.Status.MissingItems {
-		missing[value] = true
-	}
-	for _, value := range cb.Status.DriftedItems {
-		drifted[value] = true
-	}
 	for i, input := range cb.Spec.Inputs {
-		resolved := resolvedBundleInput{Index: i, Status: "Unknown"}
+		resolved := resolvedBundleInput{Index: i}
 		if input.ItemRef != nil {
 			resolved.Name = input.ItemRef.Name
 			resolved.Kind = "itemRef"
@@ -57,25 +52,21 @@ func projectResolvedInputs(cb *v1alpha1.ComposedBundle) []resolvedBundleInput {
 			resolved.Kind = "ociSource"
 			resolved.Type = "oci"
 		}
-		if i < len(cb.Status.InputSummary) {
+		if cb.Status.ObservedGeneration == cb.Generation && i < len(cb.Status.InputSummary) {
 			summary := cb.Status.InputSummary[i]
 			resolved.Kind = summary.Kind
 			resolved.Type = summary.Type
-			resolved.Namespace = summary.Namespace
+			// The summary of an unresolved item has no namespace.
+			if resolved.Namespace == "" {
+				resolved.Namespace = summary.Namespace
+			}
 		}
-		index := strconv.Itoa(i)
-		resolved.Revision = cb.Status.ObservedRevisions[index]
-		if resolved.Revision == "" && input.ItemRef != nil {
-			resolved.Revision = cb.Status.ObservedRevisions[input.ItemRef.Name]
+		itemRefName := ""
+		if input.ItemRef != nil {
+			itemRefName = input.ItemRef.Name
 		}
-		switch {
-		case missing[index]:
-			resolved.Status = "Missing"
-		case drifted[index]:
-			resolved.Status = "Drifted"
-		case resolved.Revision != "":
-			resolved.Status = "Resolved"
-		}
+		resolved.Status = controller.ComposedInputState(input, observedInputEntry(cb, i, itemRefName))
+		resolved.Revision = revisionForInput(cb, i, itemRefName)
 		inputs[i] = resolved
 	}
 	return inputs

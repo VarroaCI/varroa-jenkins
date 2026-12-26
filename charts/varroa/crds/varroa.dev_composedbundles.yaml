@@ -163,6 +163,9 @@ spec:
                   unresolved bundle content. Owned by this ComposedBundle.
                 type: string
               driftedItems:
+                description: |-
+                  DriftedItems names each itemRef input whose catalog item differs from
+                  pinnedContentHash, in the form of missingItems.
                 items:
                   type: string
                 type: array
@@ -202,6 +205,9 @@ spec:
               message:
                 type: string
               missingItems:
+                description: |-
+                  MissingItems names each itemRef input whose catalog item does not exist,
+                  as "name", or as "namespace/name" when the input sets a namespace.
                 items:
                   type: string
                 type: array

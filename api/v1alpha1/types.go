@@ -2893,10 +2893,16 @@ const (
 
 // ComposedBundleStatus defines the observed state of ComposedBundle.
 type ComposedBundleStatus struct {
-	Phase        ComposedBundlePhase        `json:"phase,omitempty"`
-	ItemCount    int                        `json:"itemCount,omitempty"`
-	ResolvedHash string                     `json:"resolvedHash,omitempty"` // sha256 over merged bundle (unresolved)
-	MissingItems []string                   `json:"missingItems,omitempty"`
+	Phase        ComposedBundlePhase `json:"phase,omitempty"`
+	ItemCount    int                 `json:"itemCount,omitempty"`
+	ResolvedHash string              `json:"resolvedHash,omitempty"` // sha256 over merged bundle (unresolved)
+	// MissingItems names each itemRef input whose catalog item does not exist,
+	// as "name", or as "namespace/name" when the input sets a namespace.
+	// +optional
+	MissingItems []string `json:"missingItems,omitempty"`
+	// DriftedItems names each itemRef input whose catalog item differs from
+	// pinnedContentHash, in the form of missingItems.
+	// +optional
 	DriftedItems []string                   `json:"driftedItems,omitempty"`
 	Message      string                     `json:"message,omitempty"`
 	Conditions   []TemplateCatalogCondition `json:"conditions,omitempty"`

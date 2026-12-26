@@ -8165,19 +8165,23 @@ type ComponentsSchemasComposedBundle struct {
 
 // ComponentsSchemasComposedBundleStatus Observed state of a ComposedBundle.
 type ComponentsSchemasComposedBundleStatus struct {
-	Conditions         *[]ComponentsSchemasTemplateCatalogCondition `json:"conditions,omitempty"`
-	ContentRef         *string                                      `json:"contentRef,omitempty"`
-	DriftedItems       *[]string                                    `json:"driftedItems,omitempty"`
-	Errors             *[]string                                    `json:"errors,omitempty"`
-	InputSummary       *[]ComponentsSchemasInputSummaryEntry        `json:"inputSummary,omitempty"`
-	ItemCount          *int                                         `json:"itemCount,omitempty"`
-	Message            *string                                      `json:"message,omitempty"`
-	MissingItems       *[]string                                    `json:"missingItems,omitempty"`
-	ObservedGeneration *int64                                       `json:"observedGeneration,omitempty"`
-	ObservedRevisions  *map[string]string                           `json:"observedRevisions,omitempty"`
-	Phase              *ComponentsSchemasComposedBundleStatusPhase  `json:"phase,omitempty"`
-	ResolvedHash       *string                                      `json:"resolvedHash,omitempty"`
-	Warnings           *[]string                                    `json:"warnings,omitempty"`
+	Conditions *[]ComponentsSchemasTemplateCatalogCondition `json:"conditions,omitempty"`
+	ContentRef *string                                      `json:"contentRef,omitempty"`
+
+	// DriftedItems Each itemRef input whose catalog item differs from its pin, as name or namespace/name.
+	DriftedItems *[]string                             `json:"driftedItems,omitempty"`
+	Errors       *[]string                             `json:"errors,omitempty"`
+	InputSummary *[]ComponentsSchemasInputSummaryEntry `json:"inputSummary,omitempty"`
+	ItemCount    *int                                  `json:"itemCount,omitempty"`
+	Message      *string                               `json:"message,omitempty"`
+
+	// MissingItems Each itemRef input whose catalog item does not exist, as name or namespace/name.
+	MissingItems       *[]string                                   `json:"missingItems,omitempty"`
+	ObservedGeneration *int64                                      `json:"observedGeneration,omitempty"`
+	ObservedRevisions  *map[string]string                          `json:"observedRevisions,omitempty"`
+	Phase              *ComponentsSchemasComposedBundleStatusPhase `json:"phase,omitempty"`
+	ResolvedHash       *string                                     `json:"resolvedHash,omitempty"`
+	Warnings           *[]string                                   `json:"warnings,omitempty"`
 }
 
 // ComponentsSchemasComposedBundleStatusPhase defines model for ComponentsSchemasComposedBundleStatus.Phase.

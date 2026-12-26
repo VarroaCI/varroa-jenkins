@@ -436,10 +436,10 @@ export default function ComposedBundleDetail() {
                     </div>
                   )}
                 </div>
-                {missing.includes(item.name) && (
+                {bundle.resolvedInputs?.[index]?.status === "Missing" && (
                   <span className={styles.itemMissingBadge}>Missing</span>
                 )}
-                {drifted.includes(item.name) && (
+                {bundle.resolvedInputs?.[index]?.status === "Drifted" && (
                   <span className={styles.itemDriftedBadge}>Drifted</span>
                 )}
               </div>

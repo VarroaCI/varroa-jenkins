@@ -43,9 +43,10 @@ func TestPatchComposedBundleStatus_ClearsStaleErrors(t *testing.T) {
 		"kind":       "ComposedBundle",
 		"metadata":   map[string]interface{}{"name": "b", "namespace": "ns"},
 		"status": map[string]interface{}{
-			"phase":   "Invalid",
-			"errors":  []interface{}{"compose error: stat /tmp/varroa-catalogs: no such file or directory"},
-			"message": "compose error: stat /tmp/varroa-catalogs: no such file or directory",
+			"phase":             "Invalid",
+			"errors":            []interface{}{"compose error: stat /tmp/varroa-catalogs: no such file or directory"},
+			"message":           "compose error: stat /tmp/varroa-catalogs: no such file or directory",
+			"observedRevisions": map[string]interface{}{"0": "earlier", "1": "gone"},
 		},
 	}}
 
@@ -56,11 +57,16 @@ func TestPatchComposedBundleStatus_ClearsStaleErrors(t *testing.T) {
 	c := &ClientsetClient{dynamic: dyn}
 
 	// A successful recompose: no errors, no message.
-	err := c.PatchObjectStatus(context.Background(), composedBundleGVR, "ns", "b", &v1alpha1.ComposedBundleStatus{
-		Phase:        v1alpha1.ComposedBundleReady,
-		ResolvedHash: "newhash",
+	stored := &v1alpha1.ComposedBundle{Status: v1alpha1.ComposedBundleStatus{ObservedRevisions: map[string]string{"0": "earlier", "1": "gone"}}}
+	patch, err := composedBundleStatusPatch(stored, &v1alpha1.ComposedBundleStatus{
+		Phase:             v1alpha1.ComposedBundleReady,
+		ResolvedHash:      "newhash",
+		ObservedRevisions: map[string]string{"0": "present"},
 	})
 	if err != nil {
+		t.Fatalf("build patch: %v", err)
+	}
+	if err := c.PatchObjectStatus(context.Background(), composedBundleGVR, "ns", "b", patch); err != nil {
 		t.Fatalf("patch failed: %v", err)
 	}
 
@@ -80,6 +86,10 @@ func TestPatchComposedBundleStatus_ClearsStaleErrors(t *testing.T) {
 	}
 	if rh, _, _ := unstructured.NestedString(status, "resolvedHash"); rh != "newhash" {
 		t.Errorf("expected resolvedHash=newhash, got: %q", rh)
+	}
+	revisions, _, _ := unstructured.NestedStringMap(status, "observedRevisions")
+	if want := map[string]string{"0": "present"}; !reflect.DeepEqual(revisions, want) {
+		t.Errorf("observedRevisions = %v, want %v", revisions, want)
 	}
 }
 

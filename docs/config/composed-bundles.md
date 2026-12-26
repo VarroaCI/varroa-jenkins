@@ -147,9 +147,22 @@ pin is updated. Unpinned items track current catalog content. A pin does not cov
 | `resolvedHash` | Digest of merged unresolved content |
 | `contentRef` | ConfigMap containing that content |
 | `observedRevisions` | Resolved item hashes, Git commits, and OCI digests. `<index>/fields` is a hash of the item type and variable defaults |
-| `missingItems`, `errors`, `warnings` | Resolution and validation findings |
+| `missingItems`, `driftedItems` | Catalog item inputs that do not exist, or that differ from their pin |
+| `errors`, `warnings` | Resolution and validation findings |
 
 A `warnings` entry also names each top-level item manifest key other than `items`, which the bundle drops. See [Top-level keys](items.md#top-level-keys).
+
+The **Composition** section of the bundle page shows one state for each input:
+
+| State | Meaning |
+|---|---|
+| `Resolved` | The row shows the revision of the last check that read the input |
+| `Missing` | The catalog item does not exist |
+| `Drifted` | The catalog item differs from its pin |
+| `Unknown` | No check has read this input since the last change of the bundle spec |
+
+After a change of the spec, each row is `Unknown` until the operator reconciles the bundle, in about 15 seconds.
+The row of a changed input stays `Unknown` while the input does not resolve. If the pass fails, all rows stay `Unknown` until a later pass succeeds.
 
 Pause dependent controller rollout during review:
 

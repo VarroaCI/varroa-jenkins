@@ -1,10 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { ApiError } from "../hooks/useApi";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import ComposedBundleDetail from "./ComposedBundleDetail";
+import styles from "./ComposedBundleDetail.module.css";
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },
@@ -505,6 +506,32 @@ describe("ComposedBundleDetail", () => {
     expect(screen.getByText("registry.example.com/base:v2")).toBeInTheDocument();
     expect(screen.getByText("https://example.com/config.git#base")).toBeInTheDocument();
     expect(screen.getAllByText("<unknown input>")).toHaveLength(1);
+  });
+
+  it("marks each Items row with the state of the input at its position", async () => {
+    mockGetComposedBundle.mockResolvedValue(bundleFixture({
+      spec: {
+        inputs: [
+          { itemRef: { name: "theme" } },
+          { itemRef: { name: "theme", namespace: "shared" } },
+          { itemRef: { name: "jobs", pinnedContentHash: "0xaaaaaaaaaaaa" } },
+          { itemRef: { name: "jobs", pinnedContentHash: "0xbbbbbbbbbbbb" } },
+        ],
+      },
+      status: { phase: "Invalid", missingItems: ["shared/theme"], driftedItems: ["jobs"] },
+      resolvedInputs: [
+        { index: 0, name: "theme", kind: "itemRef", status: "Resolved" },
+        { index: 1, name: "theme", kind: "itemRef", namespace: "shared", status: "Missing" },
+        { index: 2, name: "jobs", kind: "itemRef", status: "Resolved" },
+        { index: 3, name: "jobs", kind: "itemRef", status: "Drifted" },
+      ],
+    }));
+    renderWithProviders(<ComposedBundleDetail />);
+    const section = (await screen.findByRole("heading", { name: "Items (4)" })).parentElement!;
+    const marks = Array.from(section.querySelectorAll(`.${styles.itemRow}`)).map(
+      (row) => within(row as HTMLElement).queryByText(/^(Missing|Drifted)$/)?.textContent,
+    );
+    expect(marks).toEqual([undefined, "Missing", undefined, "Drifted"]);
   });
 
   it("keys each Items row by its position, so that two inputs never share a key", async () => {

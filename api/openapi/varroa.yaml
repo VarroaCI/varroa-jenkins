@@ -7854,6 +7854,8 @@ components:
         contentRef:
           type: string
         driftedItems:
+          description: Each itemRef input whose catalog item differs from its pin,
+            as name or namespace/name.
           items:
             type: string
           type: array
@@ -7870,6 +7872,8 @@ components:
         message:
           type: string
         missingItems:
+          description: Each itemRef input whose catalog item does not exist, as name
+            or namespace/name.
           items:
             type: string
           type: array

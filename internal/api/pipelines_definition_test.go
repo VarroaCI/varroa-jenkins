@@ -523,6 +523,22 @@ func TestRevisionForInput(t *testing.T) {
 	}
 }
 
+// TestRevisionForInput_StatusOfAnotherGeneration asserts that a status of an
+// earlier spec gives no revision, because the input at that index can differ.
+func TestRevisionForInput_StatusOfAnotherGeneration(t *testing.T) {
+	cb := &v1alpha1.ComposedBundle{
+		ObjectMeta: metav1.ObjectMeta{Generation: 2},
+		Status:     v1alpha1.ComposedBundleStatus{ObservedGeneration: 1, ObservedRevisions: map[string]string{"0": "sha-index"}},
+	}
+	if got := revisionForInput(cb, 0, ""); got != "" {
+		t.Errorf("revisionForInput = %q, want none", got)
+	}
+	cb.Status.ObservedGeneration = 2
+	if got := revisionForInput(cb, 0, ""); got != "sha-index" {
+		t.Errorf("revisionForInput = %q, want sha-index", got)
+	}
+}
+
 // TestLastRunDefinitionPath asserts the decode of a run's source column:
 // the stored envelope carries snake_case keys, so the camelCase key
 // decodes to nothing.
