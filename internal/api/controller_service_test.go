@@ -199,6 +199,7 @@ func TestControllerDetail_CarriesAttention(t *testing.T) {
 	s := &Server{deps: &Dependencies{
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Store:  crdstore.NewFake(),
+		Brood:  newStoreBrood(nil),
 	}}
 	cr := &v1alpha1.Controller{
 		ObjectMeta: metav1.ObjectMeta{Name: "ctrl-a", Namespace: "ns1"},
@@ -225,6 +226,7 @@ func TestControllerDetail_CellProjection(t *testing.T) {
 	s := &Server{deps: &Dependencies{
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Store:  crdstore.NewFake(),
+		Brood:  newStoreBrood(nil),
 	}}
 	unready := metav1.NewTime(time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC))
 	cr := &v1alpha1.Controller{
@@ -302,6 +304,7 @@ func TestControllerDetail_StatefulCarriesNoCell(t *testing.T) {
 	s := &Server{deps: &Dependencies{
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Store:  crdstore.NewFake(),
+		Brood:  newStoreBrood(nil),
 	}}
 	cr := &v1alpha1.Controller{ObjectMeta: metav1.ObjectMeta{Name: "plain", Namespace: "ns1"}}
 	resp := s.controllerDetail(context.Background(), cr, "core")

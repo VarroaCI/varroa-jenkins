@@ -83,19 +83,8 @@ func TestControllerDiff_ResolvesStarterBundleForNilRef(t *testing.T) {
 // behind the user's back. effectiveBundle exists so the UI can report what is
 // running without that side effect.
 func TestControllerDTO_EffectiveBundleIsSeparateFromSpecRef(t *testing.T) {
-	client := newBundleTestClient()
-	store := storeFromBundleClient(client)
-	srv := NewServer(&Dependencies{
-		Client:            client,
-		Store:             store,
-		Brood:             newStoreBrood(store),
-		Authorizer:        adminTestAuthorizer(),
-		OperatorNamespace: "varroa-system",
-		Logger:            slog.Default(),
-	})
-
 	bare := &v1alpha1.Controller{ObjectMeta: metav1.ObjectMeta{Name: "bare", Namespace: "team-a"}}
-	eff := srv.effectiveBundleFor(bare)
+	eff := effectiveBundleFor(bare, "varroa-system")
 	if eff == nil {
 		t.Fatal("a zero-config controller must report an effective bundle")
 	}
@@ -116,7 +105,7 @@ func TestControllerDTO_EffectiveBundleIsSeparateFromSpecRef(t *testing.T) {
 			ComposedBundleRef: &v1alpha1.ComposedBundleRef{Name: "platform-baseline"},
 		},
 	}
-	eff = srv.effectiveBundleFor(named)
+	eff = effectiveBundleFor(named, "varroa-system")
 	if eff == nil || eff.Name != "platform-baseline" || eff.Namespace != "team-a" {
 		t.Fatalf("named ref should resolve to team-a/platform-baseline, got %+v", eff)
 	}

@@ -953,9 +953,9 @@ function BundleCard({ ctrl, canUpdate }: { ctrl: NonNullable<ReturnType<typeof u
     },
   });
 
-  // The list can hold bundles of other namespaces, and the selection holds the
-  // name only. When more than one bundle has the name, send the controller
-  // namespace: the server then refuses a name that this namespace does not hold.
+  // The attach names the namespace of the bundle, and the selection holds the
+  // name only. The list holds the bundles of the controller namespace. Without
+  // one clear match, send that namespace: the server refuses an unknown name.
   const namespaceOf = (bundleName: string) => {
     const named = selectableBundlesData?.items?.filter((b) => b.metadata.name === bundleName) ?? [];
     return (named.length === 1 ? named[0].metadata.namespace : undefined) ?? ns;

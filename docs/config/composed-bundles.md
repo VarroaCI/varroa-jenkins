@@ -49,9 +49,13 @@ spec:
     name: platform-baseline
 ```
 
-An omitted namespace means the controller namespace. A controller with no
-reference uses the built-in `varroa-starter` bundle. An explicit reference
-replaces that bundle.
+An omitted namespace means the controller namespace. The **Bundle** card of the
+controller page offers only the bundles of that namespace. To use a bundle of
+another namespace, set `name` and `namespace` of `spec.composedBundleRef` with
+`kubectl` or the API. With the MCP tool `update_controller`, put both in
+`composedBundleRef` of the `spec` argument, because the short argument
+`composedBundleRef` takes only a name. A controller with no reference uses the
+built-in `varroa-starter` bundle. An explicit reference replaces that bundle.
 
 ## Edit a bundle in the dashboard
 

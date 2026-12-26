@@ -84,7 +84,7 @@ vi.mock("../hooks/useControllers", () => ({
 // Mock useComposedBundles
 const mockUseComposedBundles = vi.fn();
 vi.mock("../hooks/useCatalog", () => ({
-  useComposedBundles: () => mockUseComposedBundles(),
+  useComposedBundles: (...args: unknown[]) => mockUseComposedBundles(...args),
 }));
 
 // Mock useEventStream
@@ -176,6 +176,28 @@ function setBundles(items: unknown[]) {
     error: null,
   });
 }
+
+describe("ControllerDetail — Bundle of the controller namespace", () => {
+  it.each([
+    { title: "own namespace", ref: { name: "shared" } },
+    { title: "namespace of the reference", ref: { name: "shared", namespace: "other-ns" } },
+  ])("reads the attached bundle from the $title", ({ ref }) => {
+    const phases: Record<string, string> = { "my-ns": "Invalid", "other-ns": "Drifted" };
+    mockUseComposedBundles.mockImplementation((_cluster: string, namespace: string) => ({
+      data: { items: [{ metadata: { name: "shared", namespace }, spec: {}, status: { phase: phases[namespace] } }] },
+      isLoading: false,
+      error: null,
+    }));
+    setControllerData({ composedBundleRef: ref });
+    const want = `badge-${phases[ref.namespace ?? "my-ns"]}`;
+
+    renderWithProviders(<ControllerDetail />);
+    expect(screen.getByTestId(want)).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByText(/Configuration/)[0]);
+    expect(screen.getByTestId(want)).toBeInTheDocument();
+  });
+});
 
 describe("ControllerDetail — Bundle management", () => {
   beforeEach(() => {

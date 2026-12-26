@@ -202,9 +202,10 @@ func (s *Server) handleClusterDispatch(w http.ResponseWriter, r *http.Request) {
 }
 
 // ConfigOperatorNamespace returns the operator namespace of cluster for the
-// config read gate. The local cluster uses the BFF value. A healthy member
-// uses the value of its own heartbeat. An unhealthy, unknown, or silent
-// member returns "", and the gate then grants no operator-namespace exemption.
+// config read gate and for the starter bundle of a controller. The local
+// cluster uses the BFF value. A healthy member uses the value of its own
+// heartbeat. An unhealthy, unknown, or silent member returns "", and the gate
+// then grants no operator-namespace exemption.
 func (s *Server) ConfigOperatorNamespace(ctx context.Context, cluster string) string {
 	if cluster == s.deps.Brood.LocalCluster() {
 		return s.deps.OperatorNamespace
@@ -502,13 +503,19 @@ func (s *Server) dispatchComposedBundles(w http.ResponseWriter, r *http.Request,
 			s.writeJSONError(w, http.StatusForbidden, "forbidden")
 			return
 		}
-		items, err := s.deps.ConfigBrood.ListComposedBundles(r.Context(), cluster, "")
+		ns := r.URL.Query().Get("namespace")
+		keep := s.deps.Authorizer.ConfigReadFilter(claims, "composedbundles", s.ConfigOperatorNamespace(r.Context(), cluster))
+		// No list call for a refused namespace: its error can name an object there.
+		if ns != "" && !keep(ns) {
+			s.writeJSON(w, http.StatusOK, itemsEnvelope(nil))
+			return
+		}
+		items, err := s.deps.ConfigBrood.ListComposedBundles(r.Context(), cluster, ns)
 		if err != nil {
 			writeConfigBroodError(w, err, cluster)
 			return
 		}
-		items = filterConfigByNamespace(items, s.deps.Authorizer.ConfigReadFilter(claims, "composedbundles", s.ConfigOperatorNamespace(r.Context(), cluster)))
-		s.writeJSON(w, http.StatusOK, itemsEnvelope(items))
+		s.writeJSON(w, http.StatusOK, itemsEnvelope(filterConfigByNamespace(items, keep)))
 		return
 	}
 

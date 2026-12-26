@@ -1050,11 +1050,15 @@ func (s *Server) handleControllersFiltered(w http.ResponseWriter, r *http.Reques
 	out := make([]controllerResponse, len(allControllers))
 	caps := s.cellCaps(r.Context())
 	eps := s.endpoints(ctx)
+	operatorNS := map[string]string{} // by cluster
 	// localIdx lists the rows whose mite state is read from the local KV. The
 	// reads run after this serial pass, so the caps resolver stays serial.
 	var localIdx []int
 	for i, cr := range allControllers {
 		cluster := clusterLabels[i]
+		if _, ok := operatorNS[cluster]; !ok {
+			operatorNS[cluster] = s.ConfigOperatorNamespace(ctx, cluster)
+		}
 		crResp := controllerResponse{
 			Name:              cr.Name,
 			Namespace:         cr.Namespace,
@@ -1064,7 +1068,7 @@ func (s *Server) handleControllersFiltered(w http.ResponseWriter, r *http.Reques
 			Headless:          v1alpha1.IsHeadless(cr),
 			Version:           cr.Spec.Version,
 			ComposedBundleRef: cr.Spec.ComposedBundleRef,
-			EffectiveBundle:   s.effectiveBundleFor(cr),
+			EffectiveBundle:   effectiveBundleFor(cr, operatorNS[cluster]),
 			RoutingMode:       cr.Spec.IngressSpec.RoutingMode(),
 			AppliedBundleHash: cr.Status.AppliedBundleHash,
 			Attention:         buildAttentionJSON(cr),
@@ -4094,8 +4098,9 @@ type effectiveBundleJSON struct {
 }
 
 // effectiveBundleFor builds the read-only effective-bundle view for a controller.
-func (s *Server) effectiveBundleFor(cr *v1alpha1.Controller) *effectiveBundleJSON {
-	name, ns := v1alpha1.EffectiveBundleRef(cr, s.deps.OperatorNamespace)
+// operatorNamespace is the one of the cluster of cr, which holds its starter bundle.
+func effectiveBundleFor(cr *v1alpha1.Controller, operatorNamespace string) *effectiveBundleJSON {
+	name, ns := v1alpha1.EffectiveBundleRef(cr, operatorNamespace)
 	if name == "" {
 		return nil
 	}

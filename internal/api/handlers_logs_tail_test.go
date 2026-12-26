@@ -163,7 +163,7 @@ func TestLogCursorReadOptionsUsesTheFirstTail(t *testing.T) {
 }
 
 func TestControllerDetailCarriesConditions(t *testing.T) {
-	srv := NewServer(&Dependencies{Store: crdstore.NewFake(), Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	srv := NewServer(&Dependencies{Store: crdstore.NewFake(), Brood: newStoreBrood(nil), Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	at := time.Date(2026, 12, 4, 5, 36, 24, 0, time.FixedZone("CET", 3600))
 	cr := &v1alpha1.Controller{
 		ObjectMeta: metav1.ObjectMeta{Name: "ctrl1", Namespace: "team-a"},
