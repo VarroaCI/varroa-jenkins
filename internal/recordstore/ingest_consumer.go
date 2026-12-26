@@ -20,6 +20,10 @@ const RecorderConsumerName = "recorder"
 // disposition before JetStream redelivers it.
 const ackWait = 30 * time.Second
 
+// dropDeleteAttempts bounds the deliveries of a drop whose object delete fails.
+// With backoffDelay, the last one comes about 55 minutes after the first.
+const dropDeleteAttempts = 60
+
 // backoffFloor and backoffCeiling bound the NakWithDelay backoff a retryable
 // failure uses, doubling from the minimum toward the maximum.
 const (
@@ -236,6 +240,16 @@ func handleIngestMessage(ctx context.Context, ingester *Ingester, metrics *Inges
 		logger.Debug("build event of a pod that the operator has not announced waits for the announce",
 			"runID", env.RunID, "kind", env.Kind, "instance", env.CellInstance)
 		_ = msg.NakWithDelay(announceRetryDelay)
+	case errors.Is(err, errDropObjectsLeft):
+		if !dropRetryOpen(msg) {
+			logger.Error("the stored state of a dropped run is not deleted; no more tries",
+				"runID", env.RunID, "error", err)
+			_ = msg.Ack()
+			return
+		}
+		logger.Warn("the stored state of a dropped run is not deleted; the drop is retried",
+			"runID", env.RunID, "error", err)
+		_ = msg.NakWithDelay(backoffDelay(msg))
 	case errors.Is(err, ErrUnknownKind):
 		metrics.addUnknown(ctx, UnknownCauseKind)
 		logger.Warn("unknown ingest kind acknowledged", "runID", env.RunID, "kind", env.Kind, "error", err)
@@ -271,6 +285,14 @@ func announceWaitOpen(msg *nats.Msg) bool {
 		return false
 	}
 	return meta.NumDelivered <= uint64(announceWait/announceRetryDelay)
+}
+
+// dropRetryOpen reports whether a drop whose object delete failed comes again.
+// The bound keeps a store that refuses each delete from filling the pending
+// slots of the consumer. A message with no metadata does not come again.
+func dropRetryOpen(msg *nats.Msg) bool {
+	meta, err := msg.Metadata()
+	return err == nil && meta != nil && meta.NumDelivered < dropDeleteAttempts
 }
 
 // backoffDelay computes the NakWithDelay backoff for msg, doubling from

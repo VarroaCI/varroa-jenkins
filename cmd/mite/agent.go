@@ -393,6 +393,8 @@ type Agent struct {
 	// readSlots divides the reads of the engine between the tenants.
 	readSlots *readSlots
 	slotNote  slotNote
+	// secretEvents says which activity events of the reads went out.
+	secretEvents secretEventLog
 	// slotWait and loopbackWrite are miteSlotWait and loopbackWriteTimeout,
 	// overridable in tests.
 	slotWait      time.Duration

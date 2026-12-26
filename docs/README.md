@@ -52,6 +52,7 @@ Commands use `kubectl` and `helm`. Replace values in `<angle-brackets>` before r
 - [Jenkins bar and theme](config/jenkins-theme.md)
 - [Cross-tenant pipelines](config/cross-tenant-pipelines.md)
 - [Build cache for pipelines](config/build-cache.md)
+- [Secrets in a pipeline](config/pipeline-secrets.md)
 
 ## Security
 

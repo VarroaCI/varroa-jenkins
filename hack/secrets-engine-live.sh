@@ -12,7 +12,7 @@
 #   put <path> <field>                       Stores one value from stdin. The secret then has only this field.
 #   role <name> <claim>=<value>... -- <path>...
 #                                            Lets the identities with these claims read these paths.
-#   cell                                     Makes a pool with one cell, and a Tenant with one job.
+#   cell                                     Makes a pool with one cell, and a Tenant with two jobs.
 #   hold | release                           Holds one change of the cell in manual mode, or lets it through.
 #   lock | unlock                            Seals or unseals the engine.
 #   audit                                    Prints the time, operation, path, and result of each request.
@@ -47,7 +47,7 @@ address="http://bao.$ns.svc:8200"
 agents=secrets-check-agents
 pool=secrets-check
 tenant=secrets-check
-# The job of hack/live-jobs. Its name is also the control text of a search.
+# The first job of hack/live-jobs. Its name is also the control text of a search.
 control=varroa-live-control
 label_key=varroa.dev/live-check
 label_value=secrets-engine
@@ -426,7 +426,7 @@ spec:
     composedBundleRef: {name: secrets-check, namespace: $agents}
 YAML
   wait_for 1200 "the cell is not ready" cell_not_ready || die "look at the Tenant and the cell. down removes them."
-  say "the cell $release/$(own_cell) has the Tenant $tenant with the job of hack/live-jobs"
+  say "the cell $release/$(own_cell) has the Tenant $tenant with the jobs of hack/live-jobs"
 }
 
 # not_held and not_released print the state of the cell that the check waits for.
@@ -646,7 +646,7 @@ cmd_search() {
       echo "FAIL $place: there was nothing to read"
     elif [[ "$place" != mite && "$place" != logs ]] && ! grep -q '^hit control ' <<<"$out"; then
       failed=1
-      echo "FAIL $place: the search does not find its control text. Run the job of hack/live-jobs first."
+      echo "FAIL $place: the search does not find its control text. Run the job $control first."
     else
       echo "ok   $place: read $parts part(s)"
     fi

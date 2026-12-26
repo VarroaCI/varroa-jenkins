@@ -244,7 +244,8 @@ func armMeshCandidates(ctx context.Context, pool *pgxpool.Pool, metrics *Interru
 
 // armMeshRun writes the arm. The mesh.resume IS NULL guard is the
 // at-most-once marker: two rounds reading the same unarmed candidate
-// write one arm between them.
+// write one arm between them. The dropped_at guard refuses a run whose
+// state a drop deleted after the round read the candidate.
 func armMeshRun(ctx context.Context, pool *pgxpool.Pool, c meshCandidate, now time.Time) (bool, error) {
 	tag, err := pool.Exec(ctx, `
 		UPDATE varroa.runs
@@ -253,6 +254,7 @@ func armMeshRun(ctx context.Context, pool *pgxpool.Pool, c meshCandidate, now ti
 		           jsonb_build_object('armed_at', $3::timestamptz, 'arm_expires', $4::timestamptz)))
 		 WHERE run_id = $1 AND created_at = $2 AND status = 'RUNNING'
 		   AND payload->'mesh'->'resume' IS NULL
+		   AND COALESCE(payload->'mesh'->>'dropped_at', '') = ''
 	`, c.runID, c.createdAt, now, now.Add(resumeArmWindow))
 	if err != nil {
 		return false, fmt.Errorf("arm lost run: %w", err)

@@ -1,9 +1,11 @@
 package org.jenkinsci.plugins.varroamiteauth;
 
+import com.cloudbees.hudson.plugins.folder.computed.ComputedFolder;
 import hudson.Extension;
 import hudson.model.Action;
 import hudson.model.Actionable;
 import hudson.model.Cause;
+import hudson.model.Item;
 import hudson.model.Job;
 import hudson.model.Node;
 import hudson.model.ParameterValue;
@@ -46,6 +48,7 @@ import jenkins.scm.RunWithSCM;
 import jenkins.scm.api.SCMHead;
 import jenkins.scm.api.SCMRevision;
 import jenkins.scm.api.SCMRevisionAction;
+import jenkins.scm.api.SCMSource;
 import jenkins.scm.api.metadata.ObjectMetadataAction;
 import jenkins.scm.api.mixin.ChangeRequestSCMHead;
 import jenkins.scm.api.mixin.ChangeRequestSCMHead2;
@@ -76,6 +79,7 @@ import org.jenkinsci.plugins.workflow.pipelinegraphanalysis.GenericStatus;
 import org.jenkinsci.plugins.workflow.steps.FlowInterruptedException;
 import org.jenkinsci.plugins.workflow.steps.StepDescriptor;
 
+import org.jenkinsci.plugins.varroamiteauth.secrets.EngineValues;
 import org.jenkinsci.plugins.varroamiteauth.template.VarroaTemplateValuesAction;
 
 /**
@@ -905,6 +909,9 @@ public final class VarroaRunRecorder {
                 RestartSourcePusher.scheduleFor(run, resolveRunId(action));
             } catch (Exception e) {
                 LOGGER.log(Level.WARNING, "VarroaRunRecorder.Runs: failed to schedule a restart copy", e);
+            } finally {
+                // The restart copy took what its search needs, so no reader is left.
+                EngineValues.forget(run);
             }
         }
 
@@ -914,6 +921,8 @@ public final class VarroaRunRecorder {
                 journalRemove(run, "");
             } catch (Exception e) {
                 LOGGER.log(Level.FINE, "VarroaRunRecorder.Runs: failed to clear the journal entry of a deleted run", e);
+            } finally {
+                EngineValues.forget(run);
             }
         }
     }
@@ -1056,6 +1065,36 @@ public final class VarroaRunRecorder {
             ids.add(resolveRunId(action));
         }
         return ids;
+    }
+
+    /** The run id of {@code run} in the ledger, or the empty string for a run that has none. */
+    public static String runIdOf(Run<?, ?> run) {
+        VarroaIntentAction action = run.getAction(VarroaIntentAction.class);
+        String id = action != null ? resolveRunId(action) : null;
+        return id != null ? id : "";
+    }
+
+    /**
+     * The URL of the repository that defines {@code item}: the source of a branch job or of a
+     * multibranch project, else the SCM of the pipeline definition. It has no user part, no
+     * query, and no fragment. Answers the empty string when no safe URL exists.
+     */
+    public static String repositoryOf(Item item) {
+        try {
+            String remote = "";
+            if (item instanceof Job) {
+                remote = VarroaLibrarySources.remoteOf(SCMSource.SourceByItem.findSource(item));
+                if (remote.isEmpty()) {
+                    remote = VarroaLibrarySources.remoteOf(VarroaRunCheckouts.jobScm((Job<?, ?>) item));
+                }
+            } else if (item instanceof ComputedFolder) {
+                remote = ActivityEndpoint.sourceUrlOf((ComputedFolder<?>) item);
+            }
+            return VarroaLibrarySources.sanitize(VarroaLibrarySources.stripCredentials(remote));
+        } catch (RuntimeException | LinkageError e) {
+            LOGGER.log(Level.FINE, "VarroaRunRecorder: the repository read failed", e);
+            return "";
+        }
     }
 
     static String resolveRunId(VarroaIntentAction action) {

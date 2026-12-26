@@ -29,9 +29,12 @@ import jenkins.util.Timer;
 
 import net.sf.json.JSONObject;
 
+import org.jenkinsci.plugins.varroamiteauth.secrets.RunStateSearch;
+import org.jenkinsci.plugins.varroamiteauth.secrets.VarroaSecretsMark;
 import org.jenkinsci.plugins.workflow.actions.WorkspaceAction;
 import org.jenkinsci.plugins.workflow.flow.FlowDurabilityHint;
 import org.jenkinsci.plugins.workflow.flow.FlowExecution;
+import org.jenkinsci.plugins.workflow.flow.FlowExecutionOwner;
 import org.jenkinsci.plugins.workflow.graph.FlowNode;
 
 /**
@@ -93,6 +96,12 @@ public final class RunStatePusher {
      */
     static final long RETAINED_MAX_MILLIS = 15L * 60L * 1000L;
 
+    /** The line that a build log gets when Varroa stops to store the state of the build. */
+    static final String NOT_STORED = "Varroa does not store the state of this build. The build ends with its cell.";
+
+    /** The wait between two tests whether the window that runs is over, before a drop goes out. */
+    static final long DROP_WINDOW_WAIT_MILLIS = 100L;
+
     /** The gate. An unset or invalid value pushes nothing. */
     static final String URL_ENV = "VARROA_MITE_RUN_STATE_URL";
 
@@ -151,6 +160,7 @@ public final class RunStatePusher {
      */
     private final AtomicBoolean running = new AtomicBoolean();
     private final AtomicBoolean stopped = new AtomicBoolean();
+    private final AtomicBoolean dropping = new AtomicBoolean();
     private final AtomicBoolean loggedRefusal = new AtomicBoolean();
     private final AtomicLong stateGen = new AtomicLong();
     private final AtomicLong spoolSeq = new AtomicLong();
@@ -169,6 +179,9 @@ public final class RunStatePusher {
      * network.
      */
     private final Object spoolLock = new Object();
+
+    /** The build, for the search of its files, or null in a test with no build. */
+    private volatile Run<?, ?> run;
 
     /** Size and modification time of each workflow file at its last push. */
     private final Map<String, long[]> seenWorkflowFiles = new ConcurrentHashMap<>();
@@ -203,7 +216,7 @@ public final class RunStatePusher {
      */
     public static void scheduleFor(Run<?, ?> run, String runId, FlowNode node) {
         try {
-            RunStatePusher pusher = pusherFor(run, runId);
+            RunStatePusher pusher = VarroaSecretsMark.isStopped(run) ? null : pusherFor(run, runId);
             if (pusher != null) {
                 pusher.schedule(node);
             }
@@ -224,7 +237,7 @@ public final class RunStatePusher {
      */
     public static void scheduleForResumedRun(Run<?, ?> run, String runId, FlowExecution execution) {
         try {
-            RunStatePusher pusher = pusherFor(run, runId);
+            RunStatePusher pusher = VarroaSecretsMark.isStopped(run) ? null : pusherFor(run, runId);
             if (pusher != null) {
                 pusher.scheduleResumed(execution);
             }
@@ -242,9 +255,117 @@ public final class RunStatePusher {
         if (url == null) {
             return null;
         }
-        return PUSHERS.computeIfAbsent(runId, id -> new RunStatePusher(
+        RunStatePusher pusher = PUSHERS.computeIfAbsent(runId, id -> new RunStatePusher(
                 id, run.getParent().getFullName(), run.getNumber(), run.getRootDir().toPath(),
                 url, new HttpRunStateSender(), new RunSpool()));
+        pusher.run = run;
+        return pusher;
+    }
+
+    /**
+     * Ends the stored state of a run: it pushes nothing more, it deletes the
+     * records that wait on the cell, and it asks Varroa to delete all stored
+     * state of the run. It returns at once. The caller saves the mark of the
+     * run first.
+     *
+     * <p>A controller that stores no run state does nothing.
+     */
+    public static void drop(Run<?, ?> run, String runId) {
+        try {
+            RunStatePusher pusher = pusherFor(run, runId);
+            if (pusher != null) {
+                pusher.startDrop();
+            }
+        } catch (Exception e) {
+            LOGGER.log(Level.WARNING, "RunStatePusher: failed to drop the state of run " + runId, e);
+        }
+    }
+
+    /** Package-private for testing. */
+    void startDrop() {
+        if (!dropping.compareAndSet(false, true)) {
+            return;
+        }
+        synchronized (spoolLock) {
+            stopped.set(true);
+            spool.deleteRunStateRecords(runId);
+        }
+        retryDelayMillis.set(WINDOW_MILLIS);
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(RETAINED_MAX_MILLIS);
+        Timer.get().schedule(this::logNotStored, 0L, TimeUnit.MILLISECONDS);
+        Timer.get().schedule(() -> runDrop(deadline), 0L, TimeUnit.MILLISECONDS);
+    }
+
+    /** Runs on a timer thread, because the log of a build that Jenkins loads is not open yet. */
+    private void logNotStored() {
+        Run<?, ?> build = run;
+        if (!(build instanceof FlowExecutionOwner.Executable) || !build.isBuilding()) {
+            return;
+        }
+        try {
+            FlowExecutionOwner owner = ((FlowExecutionOwner.Executable) build).asFlowExecutionOwner();
+            if (owner != null) {
+                owner.getListener().getLogger().println(NOT_STORED);
+            }
+        } catch (IOException | RuntimeException e) {
+            LOGGER.log(Level.FINE, "RunStatePusher: could not write to the log of run " + runId, e);
+        }
+    }
+
+    /**
+     * Posts the drop after the last chunk of the run. A window that posts
+     * holds {@code running}, and a stopped window posts nothing after its
+     * present chunk. A failed post is repeated while the build runs, and
+     * until the resume window of the recorder is over.
+     */
+    private void runDrop(long deadline) {
+        long wait = DROP_WINDOW_WAIT_MILLIS;
+        if (running.compareAndSet(false, true)) {
+            RunStateSender.Answer answer;
+            try {
+                answer = sender.post(baseUrl + ROUTE, dropRecord());
+            } catch (RuntimeException e) {
+                LOGGER.log(Level.WARNING, "RunStatePusher: the drop of run " + runId + " failed", e);
+                answer = RunStateSender.Answer.refused("transport", 0);
+            } finally {
+                running.set(false);
+            }
+            Run<?, ?> build = run;
+            boolean live = build != null && build.isBuilding();
+            // Another cell that owns the run now drops its state itself.
+            if (answer.accepted || REASON_FOREIGN_RUN.equals(answer.reason)) {
+                forgetEnded(live);
+                return;
+            }
+            if (permanentStatus(answer.status) || (!live && System.nanoTime() - deadline > 0)) {
+                LOGGER.log(Level.WARNING, "RunStatePusher: Varroa did not drop the state of run {0}; the last answer is {1}.",
+                        new Object[] {runId, answer.status});
+                forgetEnded(live);
+                return;
+            }
+            long delay = retryDelayMillis.get();
+            retryDelayMillis.set(Math.min(delay * 2, RETRY_DELAY_MAX_MILLIS));
+            wait = Math.max(delay, answer.pauseMillis);
+        }
+        Timer.get().schedule(() -> runDrop(deadline), wait, TimeUnit.MILLISECONDS);
+    }
+
+    /** The restart copy can start a drop after {@link #remove}, so the drop of an ended run removes its pusher. */
+    private void forgetEnded(boolean live) {
+        if (!live) {
+            PUSHERS.remove(runId, this);
+        }
+    }
+
+    private JSONObject dropRecord() {
+        JSONObject body = new JSONObject();
+        body.put("run_id", runId);
+        body.put("job_path", jobPath);
+        body.put("build_number", buildNumber);
+        body.put("pusher_epoch", PUSHER_EPOCH);
+        body.put("drop", true);
+        body.put("gzip_base64", "");
+        return body;
     }
 
     /**
@@ -759,6 +880,14 @@ public final class RunStatePusher {
         // writes no marker, so a later non-empty write still pushes.
         if (content.length == 0) {
             return true;
+        }
+        // The search reads the whole file before the first chunk, so no
+        // chunk border can hide a value.
+        Run<?, ?> build = run;
+        if (build != null && RunStateSearch.stops(build, content)) {
+            VarroaSecretsMark.stop(build);
+            startDrop();
+            return false;
         }
 
         long total = Math.max(1L, (content.length + CHUNK_BYTES - 1L) / CHUNK_BYTES);

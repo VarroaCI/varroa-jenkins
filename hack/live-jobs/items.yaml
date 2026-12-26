@@ -1,5 +1,5 @@
-# The job of the Tenant secrets-check. hack/secrets-engine-live.sh search looks for
-# the name of the job as its control text, so the script and this file hold the same
+# The jobs of the Tenant secrets-check. hack/secrets-engine-live.sh search looks for
+# the name of the first job as its control text, so the script and this file hold the same
 # name. The build writes the text to its log and its archive, and then waits, so a
 # check has a live run.
 items:
@@ -20,6 +20,38 @@ items:
                 writeFile file: 'control.txt', text: 'varroa-live-control'
                 archiveArtifacts artifacts: 'control.txt'
                 sleep time: params.WAIT_SECONDS.toInteger(), unit: 'SECONDS'
+              }
+            }
+          }
+        }
+  # Reads one value with the pipeline step, and waits in the block. COPY puts the
+  # value into the state of the build, so Varroa must delete the stored state.
+  - kind: pipeline
+    name: varroa-live-secret
+    parameters:
+      - string:
+          name: ROLE
+          defaultValue: live-secret
+      - booleanParam:
+          name: COPY
+          defaultValue: false
+    definition:
+      script: |
+        pipeline {
+          agent none
+          stages {
+            stage('secret') {
+              steps {
+                script {
+                  varroa.withSecrets(role: params.ROLE, secrets: [
+                    [path: 'kv/live/deploy', field: 'token', env: 'LIVE_TOKEN'],
+                  ]) {
+                    def copy = params.COPY ? 'x' + env.LIVE_TOKEN : ''
+                    echo "the value is ${env.LIVE_TOKEN}"
+                    input 'Continue the live check'
+                    echo "after the input, the value is ${env.LIVE_TOKEN} and the copy has ${copy.length()} characters"
+                  }
+                }
               }
             }
           }

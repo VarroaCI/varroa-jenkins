@@ -71,7 +71,8 @@ func (f runStateFile) sameObject(other runStateFile) bool {
 // runs.payload->'mesh'. A stored file sets the freshness anchor and
 // upserts the file entry by its relative path. A gateway cap refusal
 // sets mesh.cap_warned_at alone, because the gateway's counter is
-// advisory and must not end a run's replication.
+// advisory and must not end a run's replication. A drop ends the
+// replication, and a dropped run stores no later file.
 //
 // It reports the run for a prefix delete once the recorded file sizes
 // pass the cap, unless a dispatched resume holds that delete. Every
@@ -97,6 +98,17 @@ func applyRunState(ctx context.Context, tx pgx.Tx, intent *intentRow, env Ingest
 		return dispatchResult{}, fmt.Errorf("ensure run row for run.state: %w", err)
 	}
 
+	if payload.Drop {
+		return applyRunStateDrop(ctx, tx, intent, env)
+	}
+	dropped, err := lockedRunStateDropped(ctx, tx, intent)
+	if err != nil {
+		return dispatchResult{}, err
+	}
+	if dropped {
+		return dispatchResult{stateKeyCleanup: reportedObjectKey(intent, payload)}, nil
+	}
+
 	// A restart copy keeps its own manifest. Its files are final, so the
 	// run's mesh anchor and its mesh files do not move.
 	if payload.RestartSource {
@@ -107,6 +119,72 @@ func applyRunState(ctx context.Context, tx pgx.Tx, intent *intentRow, env Ingest
 		return dispatchResult{}, applyRunStateRefusal(ctx, tx, intent, env, payload)
 	}
 	return applyRunStateFile(ctx, tx, intent, env, payload)
+}
+
+// applyRunStateDrop ends the replication of a run whose state can hold a
+// secret value, and deletes everything that Varroa stored of that state. The
+// sender takes the owner test of a stored file, so a cell that lost the run
+// changes nothing of the present owner.
+//
+// mesh.dropped_at is permanent. The gateway writes an object before it reports
+// it, and two replicas can report one run, so a file can arrive after the drop.
+// lockedRunStateDropped then finds the mark, and Apply deletes the late object.
+//
+// The write clears the resume as applyRunStateCap does. It also clears a
+// dispatched resume: its target sends the drop from the loaded build, so it
+// already read each file. The dispatch moved the owner of the run, and that
+// move stays.
+func applyRunStateDrop(ctx context.Context, tx pgx.Tx, intent *intentRow, env IngestEnvelope) (dispatchResult, error) {
+	owns, err := senderOwnsCompletion(ctx, tx, intent, env)
+	if err != nil {
+		return dispatchResult{}, err
+	}
+	if !owns {
+		return dispatchResult{foreignSender: true}, nil
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE varroa.runs
+		   SET payload = (COALESCE(payload, '{}'::jsonb) - 'restart_source') || jsonb_build_object('mesh',
+		         (COALESCE(payload->'mesh', '{}'::jsonb) - 'resume' - 'files')
+		         || jsonb_build_object('state_at', NULL,
+		              'dropped_at', COALESCE(payload->'mesh'->'dropped_at', to_jsonb($3::timestamptz))))
+		 WHERE run_id = $1 AND created_at = $2
+	`, intent.runID, intent.createdAt, env.OccurredAt); err != nil {
+		return dispatchResult{}, fmt.Errorf("drop the run state: %w", err)
+	}
+	// stateCleanupFiles stays nil, so the cleanup deletes the whole prefix.
+	return dispatchResult{stateCleanup: intent.runID.String(), restartCopyCleanup: intent.runID.String()}, nil
+}
+
+// lockedRunStateDropped reports whether a drop ended the replication of the
+// run. The row lock orders the test against a drop that another recorder
+// replica writes at the same moment.
+func lockedRunStateDropped(ctx context.Context, tx pgx.Tx, intent *intentRow) (bool, error) {
+	var dropped bool
+	err := tx.QueryRow(ctx, `
+		SELECT COALESCE(payload->'mesh'->>'dropped_at', '') <> ''
+		  FROM varroa.runs WHERE run_id = $1 AND created_at = $2 FOR UPDATE
+	`, intent.runID, intent.createdAt).Scan(&dropped)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read the run-state drop: %w", err)
+	}
+	return dropped, nil
+}
+
+// reportedObjectKey returns the key of the object that payload reports, or ""
+// when it reports none.
+func reportedObjectKey(intent *intentRow, payload RunStatePayload) string {
+	switch {
+	case payload.RelPath == "":
+		return ""
+	case payload.RestartSource:
+		return blob.RestartSourceKey(intent.runID.String(), payload.RelPath)
+	default:
+		return blob.RunStateKey(intent.runID.String(), payload.PusherEpoch, payload.StateGen, payload.RelPath)
+	}
 }
 
 // applyRunStateRefusal records a gateway refusal. It leaves state_at

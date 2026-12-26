@@ -862,6 +862,25 @@ message CrossTenantResponse {
   string payload_json = 3;
 }
 
+// SecretEvent reports one read of the secrets engine, or its refusal. It must
+// never carry a value, a path of the engine, or a text of the engine. It carries no
+// tenant: the gateway takes the tenant from the placement.
+message SecretEvent {
+  // type is secret.read or secret.refused.
+  // @required
+  string type = 1;
+  // @required
+  string item_path = 2;
+  string run_id = 3;
+  int64 build_number = 4;
+  // secret_name is the role of a step or the id of a declaration.
+  // @required
+  string secret_name = 5;
+  // reason and claim are empty for secret.read.
+  string reason = 6;
+  string claim = 7;
+}
+
 // IdentityRequest asks for the identity of one read of the secrets engine.
 // It carries no cluster, cell, instance, or tenant: the gateway sets them.
 message IdentityRequest {
@@ -926,6 +945,9 @@ message RunStateChunk {
   int64 copy_files = 14;
   // The byte count of the whole restart copy. Set only when restart_source is true.
   int64 copy_bytes = 15;
+  // drop asks Varroa to delete the stored state of the run. Such a message
+  // carries only run_id, job_path, build_number, cell_instance, and pusher_epoch.
+  bool drop = 16;
 }
 
 message RunStateRequest {
@@ -1023,6 +1045,7 @@ message MiteMessage {
     RunStateChunk run_state_chunk = 31;
     RunStateRequest run_state_request = 32;
     IdentityRequest identity_request = 33;
+    SecretEvent secret_event = 34;
   }
 }
 

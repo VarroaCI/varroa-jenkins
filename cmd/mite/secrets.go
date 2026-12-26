@@ -184,7 +184,9 @@ func (a *Agent) handleSecretsRead(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the body names no item, lookup, run, or reference", http.StatusBadRequest)
 		return
 	}
-	writeSecretsJSON(w, http.StatusOK, a.readSecrets(ctx, state, by, &body))
+	answer := a.readSecrets(ctx, state, by, &body)
+	a.noteSecretRead(&body, &answer)
+	writeSecretsJSON(w, http.StatusOK, answer)
 }
 
 // readSecrets waits for a slot and reads.

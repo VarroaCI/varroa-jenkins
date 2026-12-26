@@ -2,7 +2,7 @@
 
 Varroa can connect to a secrets engine: [OpenBao](https://openbao.org) or HashiCorp Vault. The engine keeps the secrets of the builds, and Varroa stores no value.
 
-In this version, the operator checks the engine, and Varroa publishes the [public keys](#trust-in-the-engine) of its identities. The recorder signs an [identity](#rules-of-the-engine), and the [mite of a cell](#reads-of-a-cell) can read a secret with it. No pipeline step uses this path yet. Builds continue to use Kubernetes Secrets.
+In this version, the operator checks the engine, and Varroa publishes the [public keys](#trust-in-the-engine) of its identities. The recorder signs an [identity](#rules-of-the-engine), and the [mite of a cell](#reads-of-a-cell) reads a secret with it. A pipeline reads through the step [`varroa.withSecrets`](../config/pipeline-secrets.md). A `credentialsId` does not read the engine yet, so it continues to use Kubernetes Secrets.
 
 ## Turn the feature on
 
@@ -228,6 +228,16 @@ A read gives all its values, or no value and one reason. The first reasons to kn
 A restart of one recorder replica fails no read: the replica finishes its requests before it stops, and the gateway repeats a request that no replica received.
 
 The counter `varroa.gateway.identity.requests` of the gateway has the label `result`: `signed`, `refused`, `unavailable`, or `full`.
+
+### Events and the audit log
+
+The [activity feed](observability.md#use-activity-history) gets `secret.read` and `secret.refused` events with the role, the job, and the build. It holds one event for each role and result of a run, and it can lose an event when the bus is down. **The audit log of the engine is the complete record.**
+
+### The state of a build
+
+The stored state of a build holds a reference in place of each value. When a script copies a value into that state, or when Jenkins restarts, Varroa [stores nothing more of the build](../config/pipeline-secrets.md#a-copy-that-stops-the-stored-state).
+
+The Varroa plugin needs the plugins `credentials-binding` and `plain-credentials`. Each default plugin set has both. A custom plugin set without one of them stops the start of Jenkins at the next plugin roll.
 
 ## CPU of the recorder
 

@@ -194,10 +194,10 @@ type RunCompletedPayload struct {
 }
 
 // RunStatePayload is the payload of a run.state envelope. It takes one
-// of two shapes. A stored file carries RelPath, Bytes, Seq, StateGen,
+// of three shapes. A stored file carries RelPath, Bytes, Seq, StateGen,
 // and PusherEpoch, where Bytes is the whole stored object's inflated
 // size. A refused push carries RejectedReason alone, because the gateway
-// wrote no object for it.
+// wrote no object for it. A drop carries Drop and PusherEpoch.
 type RunStatePayload struct {
 	RelPath  string `json:"relpath,omitempty"`
 	Bytes    int64  `json:"bytes,omitempty"`
@@ -213,6 +213,9 @@ type RunStatePayload struct {
 	RestartSource bool  `json:"restart_source,omitempty"`
 	CopyFiles     int64 `json:"copy_files,omitempty"`
 	CopyBytes     int64 `json:"copy_bytes,omitempty"`
+	// Drop asks the recorder to delete the stored state of the run and to
+	// store no later file of it.
+	Drop bool `json:"drop,omitempty"`
 }
 
 // RunTriggerFailedPayload is the payload of a run.trigger_failed

@@ -48,6 +48,10 @@ const (
 	hdrStateCopyFiles     = "X-Varroa-Copy-Files"
 	hdrStateCopyBytes     = "X-Varroa-Copy-Bytes"
 
+	// hdrStateDrop asks Varroa to delete the stored state of the run. Its
+	// one value is 1.
+	hdrStateDrop = "X-Varroa-Drop"
+
 	// restartSourceMaxFiles and restartSourceMaxBytes cap one restart
 	// copy. They match the plugin's own caps.
 	restartSourceMaxFiles = 512
@@ -243,6 +247,9 @@ const (
 // arrives, so the plugin sees the gateway's answer for that chunk. A
 // non-final mesh chunk answers 202 at once. A busy answer, gateway-budget-full
 // or tenant-unresolved, carries X-Varroa-Pause-Ms.
+//
+// A drop has no body. It answers after its own RunStateAck, and it always goes to
+// the gateway: a refusal of an earlier chunk says nothing about it.
 func (a *Agent) handleRunState(w http.ResponseWriter, r *http.Request) {
 	entry := time.Now()
 	if r.Method != http.MethodPost {
@@ -271,6 +278,14 @@ func (a *Agent) handleRunState(w http.ResponseWriter, r *http.Request) {
 	if len(body) > runStateChunkMaxBytes {
 		w.Header().Set(hdrLogMaxChunkBytes, strconv.Itoa(runStateChunkMaxBytes))
 		http.Error(w, "run-state chunk over the cap", http.StatusRequestEntityTooLarge)
+		return
+	}
+	if chunk.Drop {
+		if len(body) > 0 {
+			http.Error(w, "a run-state drop has no body", http.StatusBadRequest)
+			return
+		}
+		a.forwardAckedRunStateChunk(r.Context(), w, chunk, entry)
 		return
 	}
 	chunk.GzipContent = body
@@ -319,7 +334,7 @@ func runStateAckWaitFor(claimTimeout time.Duration) time.Duration {
 	return w
 }
 
-// forwardAckedRunStateChunk sends one restart-copy chunk, or the final
+// forwardAckedRunStateChunk sends one restart-copy chunk, a drop, or the final
 // chunk of a mesh file, and answers the plugin with the gateway's own
 // answer for that chunk. It waits for the RunStateAck of the chunk, up to
 // runStateAckWaitFor, counted from handler entry. A STORED ack answers 202. A BUSY or REJECTED ack
@@ -381,7 +396,9 @@ func (a *Agent) forwardAckedRunStateChunk(ctx context.Context, w http.ResponseWr
 
 // parseRunStateHeaders reads the nine X-Varroa-* headers the route
 // carries and builds a RunStateChunk. Every header is required, so a
-// missing or unparsable one reports ok=false.
+// missing or unparsable one reports ok=false. A drop needs only the run id, the
+// job path, the build number, and the pusher epoch, and the chunk holds nothing
+// else.
 func parseRunStateHeaders(h http.Header) (*mitev1.RunStateChunk, bool) {
 	runID := h.Get(hdrStateRunID)
 	if runID == "" {
@@ -391,12 +408,28 @@ func parseRunStateHeaders(h http.Header) (*mitev1.RunStateChunk, bool) {
 	if err != nil || jobPath == "" {
 		return nil, false
 	}
-	relpath, err := url.QueryUnescape(h.Get(hdrStateRelpath))
-	if err != nil || relpath == "" {
-		return nil, false
-	}
 	buildNumber, err := strconv.ParseInt(h.Get(hdrStateBuildNumber), 10, 64)
 	if err != nil {
+		return nil, false
+	}
+	// The push generation counts inside one Jenkins process. The epoch
+	// names that process, so the gateway can tell a retry of a push from
+	// the first push of a restarted one, which counts from 1 again.
+	pusherEpoch, err := strconv.ParseInt(h.Get(hdrStatePusherEpoch), 10, 64)
+	if err != nil || pusherEpoch <= 0 {
+		return nil, false
+	}
+	switch h.Get(hdrStateDrop) {
+	case "":
+	case "1":
+		return &mitev1.RunStateChunk{
+			RunId: runID, JobPath: jobPath, BuildNumber: buildNumber, PusherEpoch: pusherEpoch, Drop: true,
+		}, true
+	default:
+		return nil, false
+	}
+	relpath, err := url.QueryUnescape(h.Get(hdrStateRelpath))
+	if err != nil || relpath == "" {
 		return nil, false
 	}
 	stateGen, err := strconv.ParseInt(h.Get(hdrStateGen), 10, 64)
@@ -417,13 +450,6 @@ func parseRunStateHeaders(h http.Header) (*mitev1.RunStateChunk, bool) {
 	}
 	objectSize, err := strconv.ParseInt(h.Get(hdrStateObjectSize), 10, 64)
 	if err != nil || objectSize <= 0 {
-		return nil, false
-	}
-	// The push generation counts inside one Jenkins process. The epoch
-	// names that process, so the gateway can tell a retry of a push from
-	// the first push of a restarted one, which counts from 1 again.
-	pusherEpoch, err := strconv.ParseInt(h.Get(hdrStatePusherEpoch), 10, 64)
-	if err != nil || pusherEpoch <= 0 {
 		return nil, false
 	}
 	chunk := &mitev1.RunStateChunk{
