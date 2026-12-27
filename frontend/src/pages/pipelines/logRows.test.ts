@@ -130,6 +130,14 @@ describe("stageJumpIds", () => {
     expect([...stageJumpIds("20", stages)]).toEqual(["20"]);
     expect([...stageJumpIds("99", [])]).toEqual(["99"]);
   });
+
+  it("holds the id of the branch for the one stage of a merged branch", () => {
+    const branch = { ...stage("11"), name: "Branch: Unit", nodeType: "parallel" };
+    const inner = { ...stage("13", "11"), name: "Unit" };
+    expect([...stageJumpIds("13", [branch, inner])].sort()).toEqual(["11", "13"]);
+    expect([...stageJumpIds("13", [branch, { ...inner, name: "Lint" }])]).toEqual(["13"]);
+    expect([...stageJumpIds("13", [branch, inner, stage("14", "11")])]).toEqual(["13"]);
+  });
 });
 
 describe("stageJumpIndex", () => {

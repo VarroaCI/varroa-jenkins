@@ -12,11 +12,17 @@ export interface StageFrameEvent {
 export interface StageNode {
   id: string;
   name: string;
+  /** The status code of the record. status is its meaning. */
+  code: string;
   status: StageStatus;
+  /** True for a branch of a parallel block. */
+  parallel: boolean;
   startMs?: number;
   /** Undefined when the record holds no time for the stage. */
   durationMs?: number;
   /** The first line of the stage's stored error. */
+  error?: string;
+  /** The same line, on the deepest stage that holds it only. */
   reason?: string;
   children: StageNode[];
 }
@@ -31,7 +37,7 @@ export interface StageTree {
   nodes: StageNode[];
   /** Every node, each parent before its children. */
   flat: FlatStage[];
-  /** Maps every stage id of the record to the node that shows it. */
+  /** Maps every stage id of the record to the node that shows it. A merged branch has two ids. */
   owner: ReadonlyMap<string, StageNode>;
 }
 
@@ -80,10 +86,20 @@ export function flattenStages(nodes: readonly StageNode[], depth = 0): FlatStage
   return nodes.flatMap((node) => [{ node, depth }, ...flattenStages(node.children, depth + 1)]);
 }
 
+const stageName = (s: RunStage) => s.name.replace(BRANCH_PREFIX, "");
+
+/**
+ * Reports whether a row is a parallel branch that holds one stage of the same
+ * name. The two rows are one node, the node of the stage.
+ */
+export function isMergedBranch(row: RunStage, children: readonly RunStage[]): boolean {
+  return row.nodeType === "parallel" && children.length === 1 && stageName(children[0]) === stageName(row);
+}
+
 /**
  * Builds the stage tree. A stage whose parent the list does not hold shows at
- * the top level. A parallel branch that holds one stage of the same name
- * becomes one node, because a declarative pipeline writes both.
+ * the top level. A parallel branch that holds one stage of the same name is
+ * one node, the node of that stage, because a declarative pipeline writes both.
  */
 export function buildStageTree(stages: readonly RunStage[], now?: number): StageTree {
   const ids = new Set(stages.map((s) => s.stageId));
@@ -97,24 +113,32 @@ export function buildStageTree(stages: readonly RunStage[], now?: number): Stage
   const owner = new Map<string, StageNode>();
   const make = (s: RunStage): StageNode => {
     const status = describeStageStatus(s.status);
+    const error = s.error?.trim().split("\n")[0].trim() || undefined;
+    const rows = kids.get(s.stageId) ?? [];
+    const children = rows.sort(byStart).map(make);
+    // A parent repeats the error of its child, so the deepest stage states it.
+    const deepest = (list: StageNode[]) => !flattenStages(list).some((f) => f.node.reason);
+
+    if (isMergedBranch(s, rows)) {
+      // The node keeps the facts of the stage. Declarative also ends the branch
+      // of a skipped stage with the error of an earlier stage.
+      children[0].parallel = true;
+      owner.set(s.stageId, children[0]);
+      return children[0];
+    }
     const node: StageNode = {
       id: s.stageId,
-      name: s.name.replace(BRANCH_PREFIX, ""),
+      name: stageName(s),
+      code: s.status,
       status,
+      parallel: s.nodeType === "parallel",
       startMs: parseTime(s.startedAt),
       durationMs: durationOf(s, status, now),
-      reason: s.error?.trim().split("\n")[0].trim() || undefined,
-      children: (kids.get(s.stageId) ?? []).sort(byStart).map(make),
+      error,
+      reason: deepest(children) ? error : undefined,
+      children,
     };
     owner.set(node.id, node);
-    const only = node.children[0];
-    if (s.nodeType === "parallel" && node.children.length === 1 && only.name === node.name) {
-      node.reason = only.reason ?? node.reason;
-      node.children = only.children;
-      owner.set(only.id, node);
-    }
-    // A parent repeats the error of its child, so the deepest stage states it.
-    if (flattenStages(node.children).some((f) => f.node.reason)) node.reason = undefined;
     return node;
   };
   const nodes = (kids.get("") ?? []).sort(byStart).map(make);

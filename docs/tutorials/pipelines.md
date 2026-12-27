@@ -204,10 +204,10 @@ Another run of the same trigger or revision was live, so Varroa stopped it. See
 
 ## Read the stages
 
-The **Log** tab lists the stages beside the log, with their status, duration, and error. The bars
-share one time axis. Varroa marks the stage of the log in view. A build with more than 12 stages
-folds them into groups. On a phone, select the bar above the log to
-list the stages.
+The **Pipeline** card shows the stages as a graph, with status, duration, and error. It marks the
+stage in view. **Show list** uses one time axis. Above 12 top-level stages, it folds three or more
+adjacent stages when all, nested ones too, passed or have one not-run state. A narrow page shows the
+list.
 
 ## Read a log
 

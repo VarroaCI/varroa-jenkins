@@ -1,5 +1,6 @@
 import type { RunStage } from "../../types";
 import { describeStageStatus } from "./stageStatus";
+import { isMergedBranch } from "./stageTree";
 
 /** A log row that carries one console line. */
 export type LineRow = {
@@ -214,19 +215,26 @@ export function hiddenGroupOfLine(
   return out.stageId !== undefined || out.foldKey !== undefined ? out : null;
 }
 
-/** The stage ids a selection of stageId resolves to: the stage and all its descendants. */
+/**
+ * The stage ids a selection of stageId resolves to: the stage and all its
+ * descendants. The one stage of a merged branch also gives the id of the branch,
+ * because the lines of the branch belong to the same node.
+ */
 export function stageJumpIds(stageId: string, stages: readonly RunStage[]): Set<string> {
-  const children = new Map<string, string[]>();
+  const children = new Map<string, RunStage[]>();
   for (const s of stages) {
     if (!s.parentId) continue;
     const list = children.get(s.parentId) ?? [];
-    list.push(s.stageId);
+    list.push(s);
     children.set(s.parentId, list);
   }
-  const ids = new Set<string>([stageId]);
-  const queue = [stageId];
+  const parentId = stages.find((s) => s.stageId === stageId)?.parentId;
+  const parent = parentId ? stages.find((s) => s.stageId === parentId) : undefined;
+  const root = parent && isMergedBranch(parent, children.get(parent.stageId) ?? []) ? parent.stageId : stageId;
+  const ids = new Set<string>([root]);
+  const queue = [root];
   for (let i = 0; i < queue.length; i++) {
-    for (const child of children.get(queue[i]) ?? []) {
+    for (const { stageId: child } of children.get(queue[i]) ?? []) {
       if (ids.has(child)) continue;
       ids.add(child);
       queue.push(child);

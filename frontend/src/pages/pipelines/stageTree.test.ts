@@ -88,6 +88,17 @@ describe("buildStageTree", () => {
   });
 });
 
+describe("a merged branch", () => {
+  it("keeps the facts of its stage, and gives it no error of the branch", () => {
+    const { nodes } = buildStageTree([
+      { stageId: "11", name: "Branch: Unit", status: "FAILURE", nodeType: "parallel", error: "an earlier failure" },
+      { stageId: "13", name: "Unit", status: "NOT_EXECUTED", parentId: "11" },
+    ]);
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0]).toMatchObject({ id: "13", code: "NOT_EXECUTED", error: undefined, reason: undefined });
+  });
+});
+
 describe("fallbackStage", () => {
   it("names the last running stage, else the first stage", () => {
     const pick = (stages: RunStage[]) => fallbackStage(buildStageTree(stages).flat)?.id;

@@ -1,0 +1,156 @@
+/* The graph keeps its native size and scrolls here. Its width never widens the page. */
+.scroll {
+  overflow-x: auto;
+  contain: inline-size;
+  padding: 10px;
+}
+
+.graph {
+  display: block;
+}
+
+.node {
+  cursor: pointer;
+  outline: none;
+}
+
+.box {
+  fill: var(--surface);
+  stroke: var(--border-strong);
+}
+
+.notRun .box {
+  stroke-dasharray: 4 3;
+}
+
+.node:hover .box {
+  fill: var(--surface-2);
+}
+
+.node[aria-current] .box {
+  fill: var(--accent-soft);
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.node:focus-visible .box {
+  stroke: var(--text);
+  stroke-width: 2;
+}
+
+.ring {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+/* HTML text, because SVG text has no ellipsis for a name of wide letters. */
+.name {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.state {
+  fill: var(--text-2);
+  font-size: 12px;
+}
+
+.reason {
+  fill: var(--bad-text);
+  font-size: 11.5px;
+}
+
+/* The icon takes the text colour of its tone, and the disc takes the soft fill. */
+.tone_ok { color: var(--ok-text); fill: var(--ok-soft); }
+.tone_bad { color: var(--bad-text); fill: var(--bad-soft); }
+.tone_warn { color: var(--warn-text); fill: var(--warn-soft); }
+.tone_idle { color: var(--idle-text); fill: var(--idle-soft); }
+.tone_info { color: var(--info-text); fill: var(--info-soft); }
+
+.disc {
+  fill: inherit;
+}
+
+.node[aria-current] .disc {
+  fill: var(--surface);
+}
+
+.spin {
+  transform-origin: 0 0;
+  animation: spin 1.4s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin { animation: none; }
+}
+
+.edge {
+  fill: none;
+  stroke-width: 2;
+}
+
+.edgeDone {
+  stroke: var(--ok);
+}
+
+.edgeOpen {
+  stroke: var(--border-strong);
+}
+
+.heading {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.toggle:hover {
+  background: var(--surface-2);
+}
+
+.toggle[aria-current] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.toggle svg {
+  flex-shrink: 0;
+}
+
+.toggleText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.up {
+  transform: rotate(180deg);
+}

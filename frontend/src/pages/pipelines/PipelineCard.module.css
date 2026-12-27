@@ -1,0 +1,48 @@
+.title {
+  margin: 0;
+  font: inherit;
+}
+
+.side {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The stages fill the card body, so its padding goes. */
+.stages {
+  margin: -18px;
+  border-radius: 0 0 var(--radius) var(--radius);
+  overflow: clip;
+}
+
+.empty {
+  margin: 0;
+  padding: 16px 18px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+/* The link has no visible size until it has the focus. */
+.skip {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.skip:focus {
+  position: static;
+  display: inline-block;
+  width: auto;
+  height: auto;
+  clip-path: none;
+  margin-bottom: 26px;
+  color: var(--accent-strong);
+  font-size: 13px;
+}

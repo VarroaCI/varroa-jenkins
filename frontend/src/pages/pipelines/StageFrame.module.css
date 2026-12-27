@@ -1,11 +1,18 @@
-/* The box is the query container. Its width decides between the rail and the stage bar. */
-.box {
-  container-type: inline-size;
+/* The column holds the Pipeline card, the tabs, and the log. StageFrame.tsx measures it. */
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
 }
 
-.frame {
-  display: grid;
-  grid-template-columns: 272px minmax(0, 1fr);
+.column > * {
+  min-width: 0;
+}
+
+/* The log viewer has narrow-frame rules of its own, and this box is their query container. */
+.box {
+  container-type: inline-size;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -14,55 +21,30 @@
   overflow: clip;
 }
 
-.single {
-  grid-template-columns: minmax(0, 1fr);
-}
-
 .log {
-  min-width: 0;
-  border-left: 1px solid var(--border);
-}
-
-.single .log {
-  border-left: 0;
-}
-
-.nav {
-  position: sticky;
-  top: 62px;
-  align-self: start;
   min-width: 0;
 }
 
 /* With no box of its own, the bar sticks inside the whole frame. */
-.single .nav {
+.barGroup {
   display: contents;
 }
 
-.rail {
-  display: flex;
-  flex-direction: column;
-  /* The height of the log viewer: its toolbar plus its scroll box. */
-  max-height: calc(max(320px, 100dvh - 190px) + 48px);
-}
-
-.head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 48px;
-  flex-shrink: 0;
-  padding: 0 14px 0 16px;
-  font-size: 13.5px;
-  font-weight: 700;
-  border-bottom: 1px solid var(--border);
-}
-
 .list {
+  position: relative;
   list-style: none;
   margin: 0;
   padding: 0;
+  max-height: max(320px, 50vh);
   overflow-y: auto;
+}
+
+.barList {
+  border-bottom: 1px solid var(--border);
+}
+
+.barList .list {
+  max-height: 45vh;
 }
 
 .row {
@@ -93,7 +75,8 @@
 
 .row:focus-visible,
 .step:focus-visible,
-.barMain:focus-visible {
+.barMain:focus-visible,
+.header:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
@@ -203,19 +186,19 @@
 .fill_idle { background: var(--idle); }
 .fill_info { background: var(--info); }
 
-.bar,
-.barReason {
-  display: none;
+.bar {
+  display: flex;
+  /* Fixed, because the log toolbar sticks under the bar; see RunLogViewer.module.css. */
+  height: 66px;
+  position: sticky;
+  top: 62px;
+  z-index: 3;
+  background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
 
-.single .bar {
-  display: flex;
-  min-height: 53px;
-}
-
-.single .barReason {
-  display: block;
+.barGroup .barReason {
+  border-bottom: 1px solid var(--border);
 }
 
 .barReason {
@@ -225,15 +208,30 @@
   overflow-wrap: anywhere;
 }
 
-.barMain {
+.barMain,
+.header {
   flex: 1;
   min-width: 0;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 6px 14px;
+  padding: 6px 4px;
   font-size: 13.5px;
   text-align: left;
+}
+
+.header {
+  width: 100%;
+  min-height: 53px;
+  padding-inline: 14px;
+}
+
+.header[aria-current] {
+  background: var(--accent-soft);
+}
+
+.header[aria-current] .mark {
+  background: var(--surface);
 }
 
 .barText {
@@ -293,64 +291,8 @@
   cursor: not-allowed;
 }
 
-.empty {
-  margin: 0;
-  padding: 0 14px;
-  align-self: center;
-  font-size: 13px;
-  color: var(--text-2);
-}
-
-@container (max-width: 639.98px) {
-  .frame {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .nav {
-    display: contents;
-  }
-
-  .bar {
-    display: flex;
-    /* Fixed, because the log toolbar sticks under the bar; see RunLogViewer.module.css. */
-    height: 66px;
-    position: sticky;
-    top: 62px;
-    z-index: 3;
-    background: var(--surface);
-  }
-
-  .barMain {
-    padding-inline: 4px;
-  }
-
-  .single .barMain {
-    padding-inline: 14px;
-  }
-
-  .barReason {
-    display: block;
-  }
-
-  .rail {
-    display: none;
-  }
-
-  .rail.open {
-    display: flex;
-    max-height: 45vh;
-    border-bottom: 1px solid var(--border);
-  }
-
-  .head {
-    display: none;
-  }
-
+@media (max-width: 639.98px) {
   .row {
     padding-block: 11px 10px;
-  }
-
-  .log {
-    border-left: 0;
   }
 }

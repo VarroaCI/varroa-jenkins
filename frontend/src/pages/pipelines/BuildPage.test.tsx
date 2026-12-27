@@ -1,11 +1,14 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { MemoryRouter, useLocation, type NavigateOptions, type To } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { InitialEntry } from "react-router-dom";
 import BuildPage, { testsSummary } from "./BuildPage";
 import { ApiError } from "../../hooks/useApi";
 import { DUPLICATE_RUN_NOTE, runGlyph, runGlyphLabel, runTone } from "../../components/runs/runGlyph";
+import { stubFrameWidth } from "../../test/frameWidth";
 import { RUN_STATE_SAMPLES } from "../../test/runStates";
 import styles from "./BuildPage.module.css";
 import type { RunDetail, RunInput, RunScript, RunTestListResponse } from "../../types";
@@ -113,20 +116,26 @@ function grantTenantPipelinesWrite(jobs: string[] = []) {
 }
 
 const mockNavigate = vi.fn();
+/** The navigate function of the router, for a test that moves the address. */
+const realNavigate: { current: (to: To | number, options?: NavigateOptions) => void } = { current: () => {} };
 const mockUseParams = vi.fn(() => ({ tenant: "payments", job: "checkout-api/main", run: "run-1" }));
 vi.mock("react-router-dom", async () => {
   const actual = await vi.importActual<typeof import("react-router-dom")>("react-router-dom");
   return {
     ...actual,
     useParams: () => mockUseParams(),
-    useNavigate: () => mockNavigate,
+    useNavigate: () => {
+      const real = actual.useNavigate();
+      realNavigate.current = (to, options) => void real(to as To, options);
+      return mockNavigate;
+    },
   };
 });
 
-/** The control that names a stage: a rail row, or the bar of a run with one stage. */
-function railStage(name: string): HTMLElement | null {
+/** The node that names a stage in the graph. */
+function stageNode(name: string): HTMLElement | null {
   const nav = screen.queryByRole("navigation", { name: "Stages" });
-  return nav && within(nav).queryByRole("button", { name: new RegExp(`^${name}: `) });
+  return nav && within(nav).queryByRole("link", { name: new RegExp(`^${name}: `) });
 }
 
 function baseRun(overrides: Partial<RunDetail> = {}): RunDetail {
@@ -831,14 +840,14 @@ describe("BuildPage — stage rail identity across re-renders", () => {
         data: { stageId: "s1", name: "Build", status: "IN_PROGRESS", startOffset: 0, startLine: 0 },
       });
     });
-    expect(railStage("Build")).toBeInTheDocument();
+    expect(stageNode("Build")).toBeInTheDocument();
 
     // A later, unrelated re-render must not wipe the stage the live frame
     // already merged.
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /Shortcuts/ }));
     });
-    expect(railStage("Build")).toBeInTheDocument();
+    expect(stageNode("Build")).toBeInTheDocument();
   });
 
   it("merges a stage frame that line frames follow in one burst of the log stream", async () => {
@@ -854,7 +863,7 @@ describe("BuildPage — stage rail identity across re-renders", () => {
       logFrame({ type: "line", data: { n: 1, off: 0, ts: 1700000000000, text: "one" } });
       logFrame({ type: "line", data: { n: 2, off: 4, ts: 1700000000001, text: "two" } });
     });
-    expect(railStage("Build")).toBeInTheDocument();
+    expect(stageNode("Build")).toBeInTheDocument();
   });
 });
 
@@ -1119,6 +1128,7 @@ describe("BuildPage — orientation", () => {
   });
 
   it("falls back to the Log tab and drops an unknown tab value", async () => {
+    mockNavigate.mockImplementationOnce((to, options) => realNavigate.current(to, options));
     mockGetRun.mockResolvedValue(baseRun());
     renderWithProbe("/pipelines/payments/checkout-api%2Fmain/run-1?tab=bogus");
     await screen.findByText(/Build #42/);
@@ -1239,7 +1249,7 @@ describe("BuildPage — live run events", () => {
     mockGetRun.mockResolvedValueOnce(baseRun({ status: "RUNNING", result: undefined, stages: [] }));
     renderPage();
     await screen.findByText(/Build #42/);
-    expect(railStage("Deploy")).toBeNull();
+    expect(stageNode("Deploy")).toBeNull();
 
     mockGetRun.mockResolvedValue(
       baseRun({
@@ -1250,7 +1260,7 @@ describe("BuildPage — live run events", () => {
     );
     await runFrames({ type: "stage", data: notification({ kind: "stage" }) });
 
-    await waitFor(() => expect(railStage("Deploy")).toBeInTheDocument());
+    await waitFor(() => expect(stageNode("Deploy")).toBeInTheDocument());
   });
 
   it("refetches the record for a lock event of this run, which the notifier can send in place of a stage event", async () => {
@@ -2107,41 +2117,346 @@ describe("BuildPage — a duplicate run", () => {
   });
 });
 
-describe("BuildPage — the stage rail and the log", () => {
-  const stages = [
-    { stageId: "7", name: "Build", status: "SUCCESS", startedAt: "2026-01-01T00:00:00Z", durationMs: 4000 },
-    { stageId: "14", name: "Test", status: "FAILURE", startedAt: "2026-01-01T00:00:04Z", durationMs: 8000 },
-  ];
-  const line = (n: number, stageId: string) => ({
-    type: "line",
-    data: { n, off: n * 10, ts: 1700000000000, text: `row ${n}`, stageId },
+const STAGES = [
+  { stageId: "7", name: "Build", status: "SUCCESS", startedAt: "2026-01-01T00:00:00Z", durationMs: 4000 },
+  { stageId: "12", name: "Unit tests", status: "SUCCESS", startedAt: "2026-01-01T00:00:04Z", durationMs: 4000 },
+  { stageId: "14", name: "Test", status: "FAILURE", startedAt: "2026-01-01T00:00:08Z", durationMs: 8000 },
+];
+const logLine = (n: number, stageId: string) => ({
+  type: "line",
+  data: { n, off: n * 10, ts: 1700000000000, text: `row ${n}`, stageId },
+});
+const stageEvent = (s: { stageId: string; name: string; status: string }) => ({
+  type: "stage",
+  data: { stageId: s.stageId, name: s.name, status: s.status, startOffset: 0, startLine: 0 },
+});
+/** Sends one line for each stage: 7, 12, and 14. */
+function sendLog() {
+  act(() => {
+    for (const f of [...STAGES.map(stageEvent), logLine(1, "7"), logLine(2, "12"), logLine(3, "14")]) logFrame(f);
   });
-  const stage = (s: (typeof stages)[number]) => ({
-    type: "stage",
-    data: { stageId: s.stageId, name: s.name, status: s.status, startOffset: 0, startLine: 0 },
-  });
-  const marked = () =>
-    Array.from(document.querySelectorAll('nav[aria-label="Stages"] [aria-current]')).map((n) => n.getAttribute("href"));
+}
+const stagesNav = () => within(screen.getByRole("navigation", { name: "Stages" }));
+const graphSvg = () => document.querySelector('nav[aria-label="Stages"] svg[viewBox^="0 0"] a');
+const marked = () =>
+  Array.from(document.querySelectorAll('nav[aria-label="Stages"] [aria-current]')).map((n) => n.getAttribute("href"));
+const followed = () => screen.getByRole("button", { name: "Follow" }).getAttribute("aria-pressed");
 
-  it("marks the stage the viewer reports, and a click on a row marks that stage", async () => {
-    mockGetRun.mockResolvedValue(baseRun({ result: "FAILURE", stages }));
+describe("BuildPage — the marked stage and the log", () => {
+  it("marks the stage the viewer reports, and a click on a node marks that stage", async () => {
+    mockGetRun.mockResolvedValue(baseRun({ result: "FAILURE", stages: STAGES }));
     renderPage();
     await screen.findByText(/Build #42/);
-    act(() => {
-      for (const f of [...stages.map(stage), line(1, "7"), line(2, "14")]) logFrame(f);
-    });
+    sendLog();
     expect(marked()).toEqual(["#stage-7"]);
 
     fireEvent.click(screen.getByRole("link", { name: "Test: Failed, 8s" }));
     expect(marked()).toEqual(["#stage-14"]);
   });
+});
 
-  it("shows the rail in the Log tab only", async () => {
-    mockGetRun.mockResolvedValue(baseRun({ stages }));
+describe("pipeline card", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("A wide frame shows the graph above the tabs", async () => {
+    stubFrameWidth(640);
+    mockGetRun.mockResolvedValue(baseRun({ stages: STAGES }));
+    renderPage();
+    const heading = await screen.findByRole("heading", { name: "Pipeline" });
+    expect(document.querySelectorAll('nav[aria-label="Stages"] svg a')).toHaveLength(3);
+    const tabs = screen.getByRole("tablist", { name: "Run output" });
+    expect(heading.compareDocumentPosition(tabs)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    const panel = within(screen.getByRole("tabpanel"));
+    expect(panel.getByLabelText("Console log")).toBeInTheDocument();
+    expect(panel.queryByRole("list")).toBeNull();
+    expect(panel.queryByRole("group", { name: "Stage in view" })).toBeNull();
+  });
+
+  it("Another tab keeps the graph", async () => {
+    mockGetRun.mockResolvedValue(baseRun({ stages: STAGES }));
     renderPage();
     await screen.findByText(/Build #42/);
-    expect(screen.getByRole("navigation", { name: "Stages" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: /^Tests/ }));
-    expect(screen.queryByRole("navigation", { name: "Stages" })).toBeNull();
+    expect(screen.queryByLabelText("Console log")).toBeNull();
+    expect(stagesNav().getAllByRole("link")).toHaveLength(3);
+    expect(graphSvg()).not.toBeNull();
+  });
+
+  // The page reads no feature flag for the graph. A page with no
+  // FeaturesProvider has each opt-in feature off.
+  it("The graph shows with the feature off", async () => {
+    stubFrameWidth(900);
+    mockGetRun.mockResolvedValue(baseRun({ stages: STAGES }));
+    renderPage();
+    await screen.findByText(/Build #42/);
+    expect(document.querySelectorAll('nav[aria-label="Stages"] svg a')).toHaveLength(3);
+  });
+
+  it("shows a short line for a run with no stage, and the log keeps its place", async () => {
+    mockGetRun.mockResolvedValue(baseRun({ stages: [] }));
+    renderPage();
+    await screen.findByText(/Build #42/);
+    expect(stagesNav().getByText("This run has no stages.")).toBeInTheDocument();
+    expect(within(screen.getByRole("tabpanel")).getByLabelText("Console log")).toBeInTheDocument();
+  });
+
+  it("shows the stages of a record with no start time, and the short line for one with no stage", async () => {
+    mockGetRun.mockResolvedValue(baseRun({ startedAt: undefined, stages: STAGES }));
+    const { unmount } = renderPage();
+    await screen.findByText(/Build #42/);
+    expect(stagesNav().getAllByRole("link")).toHaveLength(3);
+    unmount();
+
+    mockGetRun.mockResolvedValue(baseRun({ status: "QUEUED", result: undefined, startedAt: undefined }));
+    renderPage();
+    await screen.findByText(/Build #42/);
+    expect(stagesNav().getByText("This run has no stages.")).toBeInTheDocument();
+  });
+
+  it("keeps the mark of one run out of the next run", async () => {
+    mockGetRun.mockResolvedValue(baseRun({ stages: STAGES }));
+    const { repaint } = renderPage();
+    await screen.findByText(/Build #42/);
+    sendLog();
+    fireEvent.click(stagesNav().getByRole("link", { name: /^Test/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /^Tests/ }));
+    expect(marked()).toEqual(["#stage-14"]);
+
+    mockGetRun.mockResolvedValue(baseRun({ runId: "run-2", buildNumber: 43, stages: STAGES }));
+    mockUseParams.mockReturnValue({ tenant: "payments", job: "checkout-api/main", run: "run-2" });
+    repaint();
+    await screen.findByText(/Build #43/);
+    expect(marked()).toEqual(["#stage-7"]);
+  });
+});
+
+describe("node and log", () => {
+  let scrollIntoView: ReturnType<typeof vi.fn>;
+  const original = HTMLElement.prototype.scrollIntoView;
+  const originalRect = HTMLElement.prototype.getBoundingClientRect;
+  const originalScrollTo = HTMLElement.prototype.scrollTo;
+  /** Each position that the viewer wrote to the log box. */
+  let scrolledTo: number[] = [];
+  /** The log holds one header and one line for each stage, and each row has 22 pixels. */
+  const HEADER = { "7": 0, "12": 44, "14": 88 };
+
+  // The viewer box lies below the window, so a jump that scrolls the page
+  // calls scrollIntoView.
+  beforeEach(() => {
+    scrollIntoView = vi.fn();
+    mockNavigate.mockImplementation((to, options) => realNavigate.current(to, options));
+    scrolledTo = [];
+    HTMLElement.prototype.scrollTo = function (this: HTMLElement, options?: ScrollToOptions | number) {
+      if (this.getAttribute("aria-label") === "Console log" && typeof options === "object") {
+        scrolledTo.push(options.top ?? 0);
+      }
+    } as typeof originalScrollTo;
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(5000);
+    HTMLElement.prototype.scrollIntoView = scrollIntoView as unknown as typeof original;
+    HTMLElement.prototype.getBoundingClientRect = () =>
+      ({ top: 900, bottom: 1300, left: 0, right: 0, width: 0, height: 400, x: 0, y: 900, toJSON() {} }) as DOMRect;
+  });
+  afterEach(() => {
+    HTMLElement.prototype.scrollIntoView = original;
+    HTMLElement.prototype.getBoundingClientRect = originalRect;
+    HTMLElement.prototype.scrollTo = originalScrollTo;
+    vi.restoreAllMocks();
+    mockNavigate.mockReset();
+    vi.unstubAllGlobals();
+  });
+
+  const PATH = "/pipelines/payments/checkout-api%2Fmain/run-1";
+  const openRun = async (over: Partial<RunDetail> = {}, address: { search?: string; hash?: string; state?: unknown } = {}) => {
+    mockGetRun.mockResolvedValue(baseRun({ status: "RUNNING", result: undefined, logFinalized: false, stages: STAGES, ...over }));
+    renderPage({ pathname: PATH, ...address });
+    await screen.findByText(/Build #42/);
+  };
+  const select = (name: RegExp) => fireEvent.click(stagesNav().getByRole("link", { name }));
+
+  it("A node selection moves the log", async () => {
+    stubFrameWidth(900);
+    await openRun();
+    sendLog();
+    expect(followed()).toBe("true");
+    scrolledTo = [];
+    select(/^Unit tests/);
+    expect(scrolledTo).toEqual([HEADER["12"]]);
+    expect(marked()).toEqual(["#stage-12"]);
+    expect(followed()).toBe("false");
+  });
+
+  it("A stage selection keeps the page in place", async () => {
+    stubFrameWidth(900);
+    await openRun();
+    sendLog();
+    scrolledTo = [];
+    select(/^Unit tests/);
+    fireEvent.click(screen.getByRole("button", { name: "Show list" }));
+    select(/^Test/);
+    expect(scrolledTo).toEqual([HEADER["12"], HEADER["14"]]);
+    expect(marked()).toEqual(["#stage-14"]);
+    expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  it("A node with no log line yet", async () => {
+    await openRun();
+    act(() => logFrame(logLine(1, "7")));
+    select(/^Test/);
+    expect(followed()).toBe("true");
+    scrolledTo = [];
+    act(() => {
+      logFrame(stageEvent(STAGES[2]));
+      logFrame(logLine(2, "14"));
+    });
+    // The header of stage 14 is the row below the one line that the log held.
+    expect(scrolledTo).toContain(22);
+    expect(followed()).toBe("false");
+    expect(marked()).toEqual(["#stage-14"]);
+  });
+
+  it("A node selection from another tab", async () => {
+    await openRun();
+    sendLog();
+    fireEvent.click(screen.getByRole("tab", { name: /^Tests/ }));
+    scrolledTo = [];
+    select(/^Unit tests/);
+    expect(scrolledTo).toContain(HEADER["12"]);
+    expect(screen.getByRole("tab", { name: "Log" })).toHaveAttribute("aria-selected", "true");
+    expect(marked()).toEqual(["#stage-12"]);
+    expect(followed()).toBe("false");
+    expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  it.each([900, 400])("A fragment works in both forms (%i pixels)", async (width) => {
+    stubFrameWidth(width);
+    await openRun({}, { hash: "#stage-14" });
+    expect(document.querySelectorAll('nav[aria-label="Stages"] svg a')).toHaveLength(width === 900 ? 3 : 0);
+    expect(stagesNav().queryAllByRole("listitem")).toHaveLength(width === 900 ? 0 : 3);
+    sendLog();
+    expect(scrolledTo).toContain(HEADER["14"]);
+    expect(marked()).toEqual(["#stage-14"]);
+    expect(followed()).toBe("false");
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+
+  describe("stage in the address", () => {
+    it("One stage by its address and by hand", async () => {
+      await openRun({}, { hash: "#stage-14" });
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      sendLog();
+      expect(scrolledTo).toContain(HEADER["14"]);
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      scrolledTo = [];
+      select(/^Test/);
+      expect(scrolledTo).toEqual([HEADER["14"]]);
+      expect(marked()).toEqual(["#stage-14"]);
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    });
+
+    it("A selection from another tab with a stage in the address", async () => {
+      await openRun({}, { hash: "#stage-14" });
+      sendLog();
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByRole("tab", { name: /^Tests/ }));
+      expect(screen.queryByLabelText("Console log")).toBeNull();
+      scrolledTo = [];
+      select(/^Unit tests/);
+      expect(scrolledTo).toContain(HEADER["12"]);
+      expect(marked()).toEqual(["#stage-12"]);
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    });
+
+    it("moves the log for a navigation while the viewer is mounted, and scrolls the page for the first one", async () => {
+      await openRun();
+      sendLog();
+      // A selection with no stage in the address uses up no address.
+      select(/^Unit tests/);
+      scrolledTo = [];
+      act(() => realNavigate.current("#stage-14"));
+      expect(scrolledTo).toEqual([HEADER["14"]]);
+      expect(marked()).toEqual(["#stage-14"]);
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+
+      act(() => realNavigate.current("#stage-12"));
+      expect(marked()).toEqual(["#stage-12"]);
+      act(() => realNavigate.current(-1));
+      expect(scrolledTo).toEqual([HEADER["14"], HEADER["12"], HEADER["14"]]);
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    });
+
+    it("mounts the viewer again for Back, and leaves the page in place", async () => {
+      await openRun({}, { hash: "#stage-14" });
+      sendLog();
+      fireEvent.click(screen.getByRole("tab", { name: /^Tests/ }));
+      scrolledTo = [];
+      act(() => realNavigate.current(-1));
+      expect(scrolledTo).toContain(HEADER["14"]);
+      expect(marked()).toEqual(["#stage-14"]);
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(["tests", "bogus"])("opens the Log tab for an address that also names another tab (%s)", async (tab) => {
+      const state = { requested: true };
+      await openRun({}, { search: `?tab=${tab}`, hash: "#stage-14", state });
+      expect(mockNavigate.mock.calls).toEqual([[{ search: "", hash: "#stage-14" }, { replace: true, state }]]);
+      sendLog();
+      expect(screen.getByRole("tab", { name: "Log" })).toHaveAttribute("aria-selected", "true");
+      expect(scrolledTo).toContain(HEADER["14"]);
+      expect(marked()).toEqual(["#stage-14"]);
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the position of a person who scrolls the page before the header arrives", async () => {
+      await openRun({}, { hash: "#stage-14" });
+      fireEvent.scroll(window);
+      sendLog();
+      expect(scrolledTo).toContain(HEADER["14"]);
+      expect(marked()).toEqual(["#stage-14"]);
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe("hidden nodes", () => {
+  it("A fragment opens each enclosing heading", async () => {
+    const nested = [
+      ...Array.from({ length: 298 }, (_, i) => ({ stageId: String(i + 1000), name: `S${i}`, status: "SUCCESS" })),
+      { stageId: "41", name: "Branch: Unit", status: "SUCCESS", parentId: "1007", nodeType: "parallel" },
+      { stageId: "42", name: "Compile", status: "SUCCESS", parentId: "41" },
+    ];
+    mockGetRun.mockResolvedValue(baseRun({ stages: nested }));
+    renderPage("/pipelines/payments/checkout-api%2Fmain/run-1#stage-42");
+    await screen.findByText(/Build #42/);
+    const open = Array.from(document.querySelectorAll('nav[aria-label="Stages"] button[data-key]')).map((b) => [
+      b.getAttribute("data-key"),
+      b.getAttribute("aria-expanded"),
+    ]);
+    expect(open).toEqual([
+      ["bundle:1007", "true"],
+      ["list:41", "true"],
+    ]);
+    expect(marked()).toEqual(["#stage-42"]);
+  });
+});
+
+describe("log and mark", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("The toolbar in a narrow frame", async () => {
+    const setWidth = stubFrameWidth(400);
+    mockGetRun.mockResolvedValue(baseRun({ stages: STAGES }));
+    renderPage();
+    await screen.findByText(/Build #42/);
+    // The style sheet pins the toolbar below the bar while this attribute is set.
+    const log = screen.getByLabelText("Console log");
+    expect(log.closest("[data-stage-bar]")).not.toBeNull();
+    expect(screen.getByRole("group", { name: "Stage in view" })).toBeInTheDocument();
+    const css = readFileSync(resolve(import.meta.dirname, "RunLogViewer.module.css"), "utf-8");
+    expect(css).toMatch(/\[data-stage-bar\]\) \.toolbar \{\s*top: 128px;/);
+
+    // A change of the form keeps the viewer mounted.
+    setWidth(900);
+    expect(log).toBeInTheDocument();
+    expect(log.closest("[data-stage-bar]")).toBeNull();
   });
 });

@@ -33,7 +33,8 @@ const STATUSES: Record<string, Omit<StageStatus, "running" | "notRun">> = {
   PAUSED: { label: "Paused", tone: "warn", icon: Pause },
 };
 
-const NOT_RUN = new Set(["SKIPPED", "NOT_EXECUTED"]);
+// An older record holds NOT_BUILT for a stage that did not run.
+const NOT_RUN = new Set(["SKIPPED", "NOT_EXECUTED", "NOT_BUILT"]);
 
 /**
  * Reads the record store's stage status as an open set. An empty status is a

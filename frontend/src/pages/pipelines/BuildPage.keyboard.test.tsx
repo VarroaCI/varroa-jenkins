@@ -1,9 +1,10 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, it, expect, vi, beforeEach } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import BuildPage from "./BuildPage";
-import type { RunDetail } from "../../types";
+import { stubFrameWidth } from "../../test/frameWidth";
+import type { RunDetail, RunStage } from "../../types";
 
 const mockGetRun = vi.fn();
 const mockListRunArtifacts = vi.fn();
@@ -229,5 +230,56 @@ describe("BuildPage keyboard shortcut list", () => {
     await screen.findByText(/Build #9/);
     expect(screen.getByRole("button", { name: /Older/ })).toBeDisabled();
     expect(screen.getByRole("button", { name: /Newer/ })).toBeDisabled();
+  });
+});
+
+describe("graph keyboard", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const openStages = async (count: number) => {
+    stubFrameWidth(900);
+    const stages: RunStage[] = Array.from({ length: count }, (_, i) => ({
+      stageId: String(i + 1),
+      name: `S${i + 1}`,
+      status: "SUCCESS",
+    }));
+    mockGetRun.mockResolvedValue({ ...run(), startedAt: "2026-01-01T00:00:00Z", stages });
+    renderPage();
+    await screen.findByText(/Build #42/);
+  };
+  const skip = () => {
+    const link = screen.getByText("Skip the stages");
+    link.focus();
+    fireEvent.click(link);
+  };
+
+  it("A single key keeps its action", async () => {
+    await openStages(3);
+    const node = within(screen.getByRole("navigation", { name: "Stages" })).getByRole("link", { name: /^S2/ });
+    node.focus();
+    // The graph handles no key, so each key reaches the page unchanged.
+    expect(fireEvent.keyDown(node, { key: "j" })).toBe(true);
+    expect(mockNavigate.mock.calls).toEqual([["/pipelines/payments/checkout-api%2Fmain/run-0"]]);
+    expect(node).toHaveFocus();
+    expect(node).not.toHaveAttribute("aria-current");
+  });
+
+  it("The skip link passes a long graph", async () => {
+    await openStages(500);
+    const link = screen.getByText("Skip the stages");
+    const nodes = document.querySelectorAll('nav[aria-label="Stages"] a');
+    expect(nodes).toHaveLength(500);
+    expect(link.compareDocumentPosition(nodes[0])).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    skip();
+    const target = document.getElementById("run-tab-log")!;
+    expect(target).toHaveFocus();
+    expect(nodes[499].compareDocumentPosition(target)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("The skip link keeps its target in the list form", async () => {
+    await openStages(3);
+    fireEvent.click(screen.getByRole("button", { name: "Show list" }));
+    skip();
+    expect(document.getElementById("run-tab-log")).toHaveFocus();
   });
 });

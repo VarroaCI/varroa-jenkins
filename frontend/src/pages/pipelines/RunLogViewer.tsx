@@ -77,6 +77,20 @@ export interface RunLogViewerProps {
    * value, so a click, a scroll, a jump, and Follow never disagree.
    */
   onStageInView?: (stageId: string | null) => void;
+  /**
+   * The stage jump of the mount. The viewer reads it one time. Null starts no
+   * stage jump. Without it, a #stage-<id> fragment gives a jump that also
+   * scrolls the page.
+   */
+  openingJump?: StageJump | null;
+  /** Tells the page that the stage jump of the address ended, so no later mount scrolls the page. */
+  onAddressDone?: () => void;
+}
+
+/** A jump to a stage. page is true for the address of the page alone, which also scrolls the page. */
+export interface StageJump {
+  stageId: string;
+  page: boolean;
 }
 
 /** The target of the last jump. Its stage stays marked until the reader scrolls. */
@@ -99,7 +113,8 @@ export interface RunLogViewerHandle {
   focusViewer(): void;
   toggleFollow(): void;
   toggleTimestamps(): void;
-  scrollToStage(stageId: string): void;
+  /** Moves the log to a stage. page also scrolls the page, for the address of a stage alone. */
+  scrollToStage(stageId: string, page?: boolean): void;
   scrollToLine(line: number): void;
 }
 
@@ -116,8 +131,9 @@ export function permalinkLine(hash: string): number | null {
   return m ? Number(m[1]) : null;
 }
 
-function stageFragment(): string | null {
-  const m = /^#stage-(.+)$/.exec(window.location.hash);
+/** Answers the stage a `#stage-<id>` fragment names, else null. */
+export function stageFragment(hash: string): string | null {
+  const m = /^#stage-(.+)$/.exec(hash);
   if (!m) return null;
   try {
     return decodeURIComponent(m[1]);
@@ -136,6 +152,8 @@ export function RunLogViewer({
   stages = NO_STAGES,
   runResult,
   onStageInView,
+  openingJump,
+  onAddressDone,
   ref,
 }: RunLogViewerProps & { ref?: Ref<RunLogViewerHandle> }) {
   const [body, setBody] = useState<BodyRow[]>([]);
@@ -168,18 +186,23 @@ export function RunLogViewer({
   const [showTimestamps, setShowTimestamps] = useState(false);
   const [search, setSearch] = useState("");
   const [highlightedLine, setHighlightedLine] = useState<number | null>(null);
+  // A stage jump waits until a header of that stage, or of one of its
+  // descendants, exists.
+  const [pendingStage, setPendingStage] = useState<StageJump | null>(() => {
+    if (openingJump !== undefined) return openingJump;
+    const stageId = stageFragment(window.location.hash);
+    return stageId === null ? null : { stageId, page: true };
+  });
+  // A selection of the user wins over a line that the address still names.
   const [pendingLine, setPendingLine] = useState<number | null>(() =>
-    permalinkLine(window.location.hash),
+    pendingStage === null ? permalinkLine(window.location.hash) : null,
   );
-  // A stage selection waits until a header of that stage, or of one of its
-  // descendants, exists. A cold #stage-<id> load starts the wait here.
-  const [pendingStage, setPendingStage] = useState<string | null>(() => stageFragment());
   // A jump target can sit below the first row of the view: a line jump
   // centers its line, and the last stage of a log cannot reach the top. The
   // target therefore names the stage until the reader scrolls.
   const [target, setTarget] = useState<JumpTarget | null>(() => {
     if (pendingLine !== null) return { line: pendingLine };
-    return pendingStage !== null ? { stageId: pendingStage } : null;
+    return pendingStage !== null ? { stageId: pendingStage.stageId } : null;
   });
 
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -207,9 +230,9 @@ export function RunLogViewer({
     },
   });
 
-  // Every resolved jump also scrolls the page, when the viewer box is not
-  // fully in the window. The box's scroll margin keeps its top under the
-  // sticky top bar.
+  // A jump to a line and the stage of the address also scroll the page, when
+  // the viewer box is not fully in the window. The box's scroll margin keeps
+  // its top under the sticky top bar.
   const bringViewerIntoView = useCallback(() => {
     const r = scrollRef.current?.getBoundingClientRect();
     if (!r || r.top < 0 || r.bottom > window.innerHeight) {
@@ -330,7 +353,7 @@ export function RunLogViewer({
   // batch of rows does not pull the view to the end.
   useEffect(() => {
     if (pendingStage == null) return;
-    const ids = stageJumpIds(pendingStage, stages);
+    const ids = stageJumpIds(pendingStage.stageId, stages);
     const idx = stageJumpIndex(rows, ids);
     if (idx === -1) return;
     setCollapsedStages((prev) => {
@@ -340,10 +363,25 @@ export function RunLogViewer({
     });
     setFollow(false);
     virtualizer.scrollToIndex(idx, { align: "start" });
-    bringViewerIntoView();
+    if (pendingStage.page) bringViewerIntoView();
     setPendingStage(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, pendingStage, stages]);
+
+  // The jump of the address ends when it resolves, when another action drops
+  // it, or when the viewer unmounts.
+  const addressPending = pendingStage?.page === true;
+  useEffect(() => {
+    if (!addressPending) return;
+    // A person who scrolls the page during the wait keeps the position. The
+    // jump inside the log stays.
+    const keepPage = () => setPendingStage((jump) => jump && { ...jump, page: false });
+    window.addEventListener("scroll", keepPage);
+    return () => {
+      window.removeEventListener("scroll", keepPage);
+      onAddressDone?.();
+    };
+  }, [addressPending, onAddressDone]);
 
   const dropJump = useCallback(() => {
     setTarget(null);
@@ -414,9 +452,9 @@ export function RunLogViewer({
         if (!logDone) toggleFollow();
       },
       toggleTimestamps: () => setShowTimestamps((t) => !t),
-      scrollToStage: (stageId: string) => {
+      scrollToStage: (stageId: string, page = false) => {
         setPendingLine(null);
-        setPendingStage(stageId);
+        setPendingStage({ stageId, page });
         setTarget({ stageId });
       },
       scrollToLine: jumpToLine,

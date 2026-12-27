@@ -26,7 +26,7 @@ import { useToast } from "../../components/Toast";
 import { Button } from "../../components/Button";
 import { Card } from "../../components/Card";
 import { plural } from "../../lib/plural";
-import { Tabs, tabPanelProps } from "../../components/Tabs";
+import { Tabs, tabDomId, tabPanelProps } from "../../components/Tabs";
 import { ForbiddenPage, GenericErrorPage, RecordStoreUnreachablePage, RecoveryState } from "../../components/RecoveryState";
 import { rerunRefusalText } from "../../components/runs/rerunRefusal";
 import type {
@@ -51,8 +51,16 @@ import { formatDuration } from "./JobTree";
 import { breakablePath } from "./breakablePath";
 import { waitCountText } from "./runMeta";
 import { groupTestCases } from "./testCaseGroups";
-import { StageFrame } from "./StageFrame";
-import { permalinkLine, RunLogViewer, showsFirstError, type RunLogViewerHandle } from "./RunLogViewer";
+import { StageBar, StageFrame } from "./StageFrame";
+import { PipelineCard } from "./PipelineCard";
+import {
+  permalinkLine,
+  RunLogViewer,
+  showsFirstError,
+  stageFragment,
+  type RunLogViewerHandle,
+  type StageJump,
+} from "./RunLogViewer";
 import { PendingInputCard } from "./PendingInputCard";
 import { ReplayDrawer } from "./ReplayDrawer";
 import { RestartDrawer } from "./RestartDrawer";
@@ -416,9 +424,16 @@ export default function BuildPage() {
   }, [streamOpen, refetch]);
 
   const logViewerRef = useRef<RunLogViewerHandle>(null);
-  // The stage the log shows. The viewer reports it, and the rail marks it.
-  const [stageInView, setStageInView] = useState<string | null>(null);
-  const selectStage = useCallback((stageId: string) => logViewerRef.current?.scrollToStage(stageId), []);
+  // The stage the log shows. The viewer reports it, and the graph, the list, and
+  // the stage bar mark it. The report names its run, because the page keeps the
+  // value while another tab hides the viewer.
+  const [stageInView, setStageInView] = useState<{ runId: string; stageId: string | null } | null>(null);
+  const reportStage = useCallback(
+    (stageId: string | null) => {
+      if (logRunId) setStageInView({ runId: logRunId, stageId });
+    },
+    [logRunId],
+  );
   // The query parameter is the single source of the active tab, so Back
   // changes the tab. A missing or unknown value shows the Log tab.
   const tabParam = searchParams.get("tab");
@@ -432,25 +447,63 @@ export default function BuildPage() {
       }),
     [setSearchParams],
   );
+  // An unknown tab leaves the address. The address of a stage is a stage
+  // selection, so it opens the Log tab. The rewrite keeps the fragment and the
+  // state, because the page reads the requested flag from the state.
   useEffect(() => {
-    if (tabParam !== null && !isTabId(tabParam)) {
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          next.delete("tab");
-          return next;
-        },
-        { replace: true },
-      );
-    }
-  }, [tabParam, setSearchParams]);
+    const unknown = tabParam !== null && !isTabId(tabParam);
+    if (!unknown && (activeTab === "log" || stageFragment(location.hash) === null)) return;
+    const next = new URLSearchParams(location.search);
+    next.delete("tab");
+    navigate({ search: next.toString(), hash: location.hash }, { replace: true, state: location.state });
+  }, [tabParam, activeTab, location.search, location.hash, location.state, navigate]);
+  // The run whose stage fragment is used up. The first navigation to a stage
+  // address scrolls the page one time. No later mount of the viewer does, and
+  // no selection on the page does.
+  const addressDoneRef = useRef<string | undefined>(undefined);
+  const addressDone = useCallback(() => {
+    addressDoneRef.current = logRunId;
+  }, [logRunId]);
+  // A selection from another tab waits here for the viewer that the Log tab mounts.
+  const keptStageRef = useRef<string | null>(null);
+  const addressStage = stageFragment(location.hash);
+  const selectStage = useCallback(
+    (stageId: string) => {
+      if (addressStage !== null) addressDone();
+      if (logViewerRef.current) {
+        logViewerRef.current.scrollToStage(stageId);
+      } else {
+        keptStageRef.current = stageId;
+        setActiveTab("log");
+      }
+    },
+    [addressStage, addressDone, setActiveTab],
+  );
+  useEffect(() => {
+    if (activeTab === "log") keptStageRef.current = null;
+  }, [activeTab]);
+  const openingJump: StageJump | null =
+    keptStageRef.current !== null
+      ? { stageId: keptStageRef.current, page: false }
+      : addressStage !== null
+        ? { stageId: addressStage, page: addressDoneRef.current !== logRunId }
+        : null;
   // The viewer reads the fragment only when it mounts. A navigation to a
-  // line fragment while the viewer is mounted reaches it through its handle.
+  // fragment while the viewer is mounted reaches it through its handle.
   // The key changes on every navigation, so a repeated link jumps again.
+  const viewerWasMountedRef = useRef(false);
   useEffect(() => {
     const line = permalinkLine(location.hash);
     if (line !== null) logViewerRef.current?.scrollToLine(line);
-  }, [location.key, location.hash]);
+    // A viewer that this navigation mounted has the stage as its openingJump.
+    const stageId = stageFragment(location.hash);
+    if (stageId !== null && viewerWasMountedRef.current) {
+      logViewerRef.current?.scrollToStage(stageId, addressDoneRef.current !== logRunId);
+    }
+  }, [location.key, location.hash, logRunId]);
+  useEffect(() => {
+    viewerWasMountedRef.current = logViewerRef.current !== null;
+  });
   const lineAddress = (line: number) => {
     const next = new URLSearchParams(searchParams);
     next.set("tab", "log");
@@ -974,6 +1027,17 @@ export default function BuildPage() {
 
       {tenant && job && <QualityCard quality={run.quality} tenant={tenant} jobPath={job} />}
 
+      <StageFrame
+        key={run.runId}
+        stages={run.stages ?? EMPTY_STAGES}
+        frames={logFramesRef.current}
+        version={logVersion}
+        terminal={isTerminal(run)}
+        current={stageInView?.runId === run.runId ? stageInView.stageId : null}
+        reveal={addressStage}
+      >
+      <PipelineCard onSelect={selectStage} skipTo={tabDomId("run", activeTab)} />
+
       <Tabs
         tabs={tabs}
         activeTab={activeTab}
@@ -984,15 +1048,7 @@ export default function BuildPage() {
 
       <div {...tabPanelProps("run", activeTab)}>
       {activeTab === "log" && (
-        <StageFrame
-          key={run.runId}
-          stages={run.stages ?? EMPTY_STAGES}
-          frames={logFramesRef.current}
-          version={logVersion}
-          terminal={isTerminal(run)}
-          current={stageInView}
-          onSelect={selectStage}
-        >
+        <StageBar onSelect={selectStage}>
           <RunLogViewer
             ref={logViewerRef}
             runId={run.runId}
@@ -1002,9 +1058,11 @@ export default function BuildPage() {
             logFinalized={run.logFinalized === true}
             stages={run.stages ?? EMPTY_STAGES}
             runResult={run.result}
-            onStageInView={setStageInView}
+            onStageInView={reportStage}
+            openingJump={openingJump}
+            onAddressDone={addressDone}
           />
-        </StageFrame>
+        </StageBar>
       )}
 
       {activeTab === "artifacts" && (
@@ -1149,6 +1207,7 @@ export default function BuildPage() {
         </ul>
       )}
       </div>
+      </StageFrame>
 
       {/* The replay response reports no outcome. The page opens the new
           run in the requested state, the path the re-run control takes. */}
