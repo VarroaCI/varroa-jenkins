@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -16,7 +17,9 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/agent/store"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/approval"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/followup"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/pipeapi"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/snapshot"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/starts"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/taskbundle"
 	"github.com/varroaci/varroa-jenkins/internal/forge/forgeapi"
 )
@@ -359,7 +362,7 @@ func TestBusyPushIsRepeated(t *testing.T) {
 	// A cancel ends the run, because this push did not start.
 	f = newFinishFixture(t, granted)
 	f.forge.onPull = func() (forgeapi.PullRequestReply, error) {
-		if _, err := f.st.CancelTaskRun(context.Background(), f.run, f.clock()); err != nil {
+		if _, err := f.st.CancelTaskRun(context.Background(), f.run, "ann", f.clock()); err != nil {
 			t.Error(err)
 		}
 		return busy()
@@ -372,7 +375,7 @@ func TestBusyPushIsRepeated(t *testing.T) {
 func TestCancelDuringThePush(t *testing.T) {
 	f := newFinishFixture(t, granted)
 	cancel := func() {
-		if out, err := f.st.CancelTaskRun(context.Background(), f.run, f.clock()); err != nil || out != store.TaskCancelDeferred {
+		if out, err := f.st.CancelTaskRun(context.Background(), f.run, "ann", f.clock()); err != nil || out != store.TaskCancelDeferred {
 			t.Errorf("cancel = %s, %v", out, err)
 		}
 	}
@@ -382,6 +385,9 @@ func TestCancelDuringThePush(t *testing.T) {
 	}
 	f.tick()
 	f.wantEnd(agent.StateCompleted, "", "")
+	if by := f.row().TaskReport().CancelledBy; by != "" {
+		t.Errorf("a push that completed names the canceller %q", by)
+	}
 
 	f = newFinishFixture(t, granted)
 	f.forge.onPull = func() (forgeapi.PullRequestReply, error) { cancel(); return failedPull() }
@@ -389,6 +395,44 @@ func TestCancelDuringThePush(t *testing.T) {
 	f.wantEnd(agent.StateCancelled, "", "")
 	if len(f.approvals()) != 0 {
 		t.Error("a cancelled run has an approval")
+	}
+}
+
+// TestBuildCancelDuringThePush sends the cancel of the build while the forge works on the
+// push. A push that completes wins, and the run keeps its pull request.
+func TestBuildCancelDuringThePush(t *testing.T) {
+	const build = "run:tenant-a/r1"
+	for name, tc := range map[string]struct {
+		reply func() (forgeapi.PullRequestReply, error)
+		state agent.SessionState
+		by    string
+		url   string
+	}{
+		"the push completes": {func() (forgeapi.PullRequestReply, error) {
+			return forgeapi.PullRequestReply{Status: forgeapi.Status{OK: true}, URL: pullURL, Number: 1}, nil
+		}, agent.StateCompleted, "", pullURL},
+		"the push fails": {failedPull, agent.StateCancelled, build, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFinishFixture(t, func(s *snapshot.Snapshot) {
+				granted(s)
+				s.Trigger.Type = v1alpha1.AgentTaskTriggerPipeline
+				s.Caller = &snapshot.Caller{Cluster: "core", Tenant: "tenant-a", RunID: "r1", StepID: "s1", Attempt: 1, Wait: pipeapi.WaitWaited}
+			})
+			responder := &starts.PipelineResponder{Runs: f.st, Now: f.clock, Logger: slog.New(slog.DiscardHandler)}
+			f.forge.onPull = func() (forgeapi.PullRequestReply, error) {
+				got := responder.Cancel(context.Background(), pipeapi.CancelAsk{SessionID: f.run.String(), Canceller: build})
+				if got != (pipeapi.CancelReply{Answer: pipeapi.AnswerDeferred}) {
+					t.Errorf("cancel = %+v, want deferred", got)
+				}
+				return tc.reply()
+			}
+			f.tick()
+			f.wantEnd(tc.state, "", "")
+			if report := f.row().TaskReport(); report.CancelledBy != tc.by || report.PullRequestURL != tc.url {
+				t.Errorf("report = %+v, want the canceller %q and the pull request %q", report, tc.by, tc.url)
+			}
+		})
 	}
 }
 
@@ -458,7 +502,7 @@ func TestPushRepeatsAfterACrash(t *testing.T) {
 			t.Fatalf("push = %t, %v", ok, err)
 		}
 		cancel := func() {
-			if out, err := f.st.CancelTaskRun(context.Background(), f.run, f.clock()); err != nil || out != store.TaskCancelDeferred {
+			if out, err := f.st.CancelTaskRun(context.Background(), f.run, "ann", f.clock()); err != nil || out != store.TaskCancelDeferred {
 				t.Errorf("%s: cancel = %s, %v", name, out, err)
 			}
 		}
@@ -471,6 +515,9 @@ func TestPushRepeatsAfterACrash(t *testing.T) {
 		f.Supervisor = f.finisher("pod-b")
 		f.tick()
 		f.wantEnd(agent.StateCancelled, "", "")
+		if by := f.row().TaskReport().CancelledBy; by != "ann" {
+			t.Errorf("%s: cancelled by %q, want ann", name, by)
+		}
 		if len(f.forge.pulls) != 0 {
 			t.Errorf("%s: a cancelled run pushed", name)
 		}

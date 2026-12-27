@@ -211,7 +211,7 @@ func TestUpdateConflictHonorsCancel(t *testing.T) {
 	t.Run("cancel during the call", func(t *testing.T) {
 		f := newUpdateFixture(t, nil)
 		f.forge.onUpdate = func() (forgeapi.PullUpdateReply, error) {
-			if out, err := f.st.CancelTaskRun(context.Background(), f.run, f.clock()); err != nil || out != store.TaskCancelDeferred {
+			if out, err := f.st.CancelTaskRun(context.Background(), f.run, "ann", f.clock()); err != nil || out != store.TaskCancelDeferred {
 				t.Errorf("cancel during the call = %s, %v; want deferred", out, err)
 			}
 			return updateReply("", forgeapi.MergeConflict, "")()
@@ -224,7 +224,7 @@ func TestUpdateConflictHonorsCancel(t *testing.T) {
 	t.Run("cancel after the conflict", func(t *testing.T) {
 		f := newUpdateFixture(t, updateReply("", forgeapi.MergeConflict, ""))
 		f.tick()
-		if out, err := f.st.CancelTaskRun(context.Background(), f.run, f.clock()); err != nil || out != store.TaskCancelled {
+		if out, err := f.st.CancelTaskRun(context.Background(), f.run, "ann", f.clock()); err != nil || out != store.TaskCancelled {
 			t.Fatalf("cancel = %s, %v; want cancelled at once", out, err)
 		}
 		if got := f.row(); got.State != agent.StateCancelled {
@@ -243,7 +243,7 @@ func TestUpdateCancelDuringACleanMerge(t *testing.T) {
 	t.Run("cancel during the call", func(t *testing.T) {
 		f := newUpdateFixture(t, nil)
 		f.forge.onUpdate = func() (forgeapi.PullUpdateReply, error) {
-			if out, err := f.st.CancelTaskRun(context.Background(), f.run, f.clock()); err != nil || out != store.TaskCancelDeferred {
+			if out, err := f.st.CancelTaskRun(context.Background(), f.run, "ann", f.clock()); err != nil || out != store.TaskCancelDeferred {
 				t.Errorf("cancel during the call = %s, %v; want deferred", out, err)
 			}
 			return updateReply("", forgeapi.MergePushed, "head-2")()
@@ -256,7 +256,7 @@ func TestUpdateCancelDuringACleanMerge(t *testing.T) {
 	})
 	t.Run("cancel before the first tick", func(t *testing.T) {
 		f := newUpdateFixture(t, nil)
-		if out, err := f.st.CancelTaskRun(context.Background(), f.run, f.clock()); err != nil || out != store.TaskCancelled {
+		if out, err := f.st.CancelTaskRun(context.Background(), f.run, "ann", f.clock()); err != nil || out != store.TaskCancelled {
 			t.Fatalf("cancel = %s, %v", out, err)
 		}
 		f.tick()

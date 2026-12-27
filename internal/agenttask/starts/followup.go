@@ -185,7 +185,12 @@ func (c *Creator) checkFollowUp(ctx context.Context, tx pgx.Tx, t *v1alpha1.Agen
 	if f.Automatic {
 		round = row.Record.Round + 1
 	}
-	rec := row.Record
-	rec.Head, rec.StartHead, rec.TargetHead, rec.Base, rec.Round = f.Head, f.Head, f.Target, f.Base, round
+	rec := startRecord(row.Record, f, round)
 	return &rec, "", nil
+}
+
+// startRecord returns the record of a new run that starts at the present heads.
+func startRecord(rec agent.PullRequest, f FollowUp, round int) agent.PullRequest {
+	rec.Head, rec.StartHead, rec.TargetHead, rec.Base, rec.Round = f.Head, f.Head, f.Target, f.Base, round
+	return rec
 }

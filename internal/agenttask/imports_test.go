@@ -34,3 +34,18 @@ func TestAgentTaskImportsNoMCPOrAPI(t *testing.T) {
 		t.Errorf("go list named %d packages, so this test checks the wrong path", seen)
 	}
 }
+
+// TestPipeAPIImportsNoStore proves that the recorder can import the messages of a build.
+// The session store reads tables that the recorder owns, so an import would tie the two.
+func TestPipeAPIImportsNoStore(t *testing.T) {
+	const module = "github.com/varroaci/varroa-jenkins"
+	out, err := exec.Command("go", "list", "-deps", module+"/internal/agenttask/pipeapi").CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list: %v\n%s", err, out)
+	}
+	for _, pkg := range strings.Fields(string(out)) {
+		if strings.HasPrefix(pkg, module+"/internal/agent/") || strings.HasPrefix(pkg, module+"/internal/recordstore") {
+			t.Errorf("pipeapi imports %s", pkg)
+		}
+	}
+}

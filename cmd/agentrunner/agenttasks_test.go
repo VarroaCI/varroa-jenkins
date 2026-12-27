@@ -39,13 +39,13 @@ func TestStartAgentTasksFollowsTheSignal(t *testing.T) {
 	dyn := fakeTaskClient()
 	t.Setenv("VARROA_AGENT_TASKS", "")
 	tasks, err := start(dyn)
-	if err != nil || len(tasks.elected) != 0 || tasks.platform != nil || tasks.creator != nil || tasks.tokens != nil || tasks.supervisor != nil || len(dyn.Actions()) != 0 {
+	if err != nil || len(tasks.elected) != 0 || tasks.platform != nil || tasks.creator != nil || tasks.tokens != nil || tasks.pipeline != nil || tasks.supervisor != nil || len(dyn.Actions()) != 0 {
 		t.Errorf("signal off: tasks = %+v, API calls = %d, error = %v", tasks, len(dyn.Actions()), err)
 	}
 
 	t.Setenv("VARROA_AGENT_TASKS", "1")
-	if tasks, err = start(dyn); err != nil || len(tasks.elected) != 2 || tasks.platform == nil || tasks.creator == nil || tasks.tokens == nil || tasks.supervisor == nil {
-		t.Errorf("signal on: tasks = %+v, error = %v; want the status loop, the cron loop, the token responder, and the supervisor", tasks, err)
+	if tasks, err = start(dyn); err != nil || len(tasks.elected) != 2 || tasks.platform == nil || tasks.creator == nil || tasks.tokens == nil || tasks.pipeline == nil || tasks.supervisor == nil {
+		t.Errorf("signal on: tasks = %+v, error = %v; want the status loop, the cron loop, the token responder, the responder of a build, and the supervisor", tasks, err)
 	} else if ready, reason := tasks.creator.SandboxReady(ctx, "tenant-a"); ready || reason != "SubstrateUnreachable" {
 		t.Errorf("the start check with no operator = %t %s, want SubstrateUnreachable", ready, reason)
 	}

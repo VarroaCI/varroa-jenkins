@@ -33,6 +33,10 @@ const (
 	// ReportCancelRequested is a cancel that arrived during that push.
 	ReportPushing         = "pushing"
 	ReportCancelRequested = "cancel_requested"
+	// ReportCancelRequestedBy is the actor of that cancel, and ReportCancelledBy is the
+	// actor whose cancel ended the run. A denied approval holds its own actor.
+	ReportCancelRequestedBy = "cancel_requested_by"
+	ReportCancelledBy       = "cancelled_by"
 	// ReportPullRequestURL is the address of the draft pull request of the run.
 	ReportPullRequestURL = "pull_request_url"
 	// ReportOutputs holds one counter for each limited output of a run.
@@ -74,6 +78,8 @@ type TaskReport struct {
 	Pushing bool `json:"pushing,omitempty"`
 	// CancelRequested is true after a cancel that arrived during that push.
 	CancelRequested bool `json:"cancel_requested,omitempty"`
+	// CancelledBy is the actor whose cancel ended the run.
+	CancelledBy string `json:"cancelled_by,omitempty"`
 	// PullRequestURL is the address of the draft pull request of the run.
 	PullRequestURL string `json:"pull_request_url,omitempty"`
 	// Waiting is true after a start found no free worker. It stays true after the

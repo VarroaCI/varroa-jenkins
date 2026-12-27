@@ -62,6 +62,7 @@ const (
 // baseResolver is the slice of *forgeops.Ops that a start calls.
 type baseResolver interface {
 	ResolveBase(ctx context.Context, tenant, repoURL, ref string) (string, error)
+	ResolveTrusted(ctx context.Context, tenant, repoURL, ref, commit string) (string, error)
 }
 
 // secretLister lists Secrets as records with the key _name.
@@ -322,7 +323,8 @@ func (s *sandboxServer) start(ctx context.Context, req sandboxapi.StartRequest) 
 }
 
 // baseCommit returns the commit that an earlier start of the run recorded. It
-// resolves the ref only when no record exists.
+// resolves the ref only when no record exists. With the commit of a build, the ref must
+// hold that commit, and no other commit takes its place.
 func (s *sandboxServer) baseCommit(ctx context.Context, req sandboxapi.StartRequest) (string, error) {
 	commit, found, err := s.runtime.BaseCommit(ctx, req.RunID)
 	if err != nil {
@@ -331,7 +333,11 @@ func (s *sandboxServer) baseCommit(ctx context.Context, req sandboxapi.StartRequ
 	if found {
 		return commit, nil
 	}
-	commit, err = s.forge.ResolveBase(ctx, req.Tenant, req.Workspace.Repository, req.Workspace.Ref)
+	if w := req.Workspace; w.Commit != "" {
+		commit, err = s.forge.ResolveTrusted(ctx, req.Tenant, w.Repository, w.Ref, w.Commit)
+	} else {
+		commit, err = s.forge.ResolveBase(ctx, req.Tenant, w.Repository, w.Ref)
+	}
 	switch {
 	case errors.Is(err, forgeops.ErrNoReadOnlyCredential):
 		host := ""

@@ -388,3 +388,23 @@ func TestTaskFileFetchRef(t *testing.T) {
 		t.Errorf("workspace = %+v, want the head ref of the pull request", got.Workspace)
 	}
 }
+
+// TestTaskFileFetchRefOfABuild checks the ref of a run that starts at the commit of a
+// build. The commit of a pull request is on no branch of a clone.
+func TestTaskFileFetchRefOfABuild(t *testing.T) {
+	f, _ := newAgentTaskFixture(t, nil)
+	values, err := snapshot.Snapshot{
+		Trigger:   snapshot.Trigger{Type: "pipeline"},
+		Workspace: &v1alpha1.AgentTaskWorkspace{Repository: forgeTestRepo},
+		Build:     &snapshot.BuildRevision{Ref: "refs/pull/7/head", Commit: "abc123"},
+	}.Context()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, time.Now(), func(s *agent.Session) { s.Context = values })
+	var got TaskFile
+	decodeBody(t, reportCall(f, auth.CredentialAgentTask, id, http.MethodGet, id+"/task", ""), &got)
+	if got.Workspace == nil || got.Workspace.FetchRef != "refs/pull/7/head" {
+		t.Errorf("workspace = %+v, want the ref of the build", got.Workspace)
+	}
+}

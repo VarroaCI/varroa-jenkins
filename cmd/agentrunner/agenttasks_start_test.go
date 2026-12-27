@@ -22,6 +22,59 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/tenantagent/testdb"
 )
 
+// TestPipelineSubscriptionsFollowTheSignal reads the subscriptions on the server. The two
+// subjects of a build are present only with the signal on.
+func TestPipelineSubscriptionsFollowTheSignal(t *testing.T) {
+	for signal, want := range map[string]int{"": 0, "1": 1} {
+		t.Run("signal "+signal, func(t *testing.T) {
+			t.Setenv("VARROA_AGENT_TASKS", signal)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			srv, err := server.NewServer(&server.Options{Port: -1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv.Start()
+			defer srv.Shutdown()
+			if !srv.ReadyForConnections(5 * time.Second) {
+				t.Fatal("the NATS server did not start")
+			}
+			conn, err := bus.Connect(srv.ClientURL())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			logger := slog.New(slog.DiscardHandler)
+			tasks, err := startAgentTasks(ctx, fakeTaskClient(), nil, conn, nil, &sandboxrelay.Ready{Relay: &sandboxrelay.Relay{}}, []byte("key"), "pod-a", "core", nil, logger)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The token responder subscribes in its own goroutine, so the test reads the decision.
+			if want == 0 && tasks.tokens != nil {
+				t.Error("the replica has a token responder with the signal off")
+			}
+			tasks.serve(ctx, conn, logger)
+			// A request on the same connection flushes the subscriptions to the server.
+			if _, err := conn.Request("test.flush", nil, 10*time.Second); err == nil {
+				t.Fatal("a request with no responder got an answer")
+			}
+			subs, err := srv.Subsz(&server.SubszOptions{Subscriptions: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			count := map[string]int{}
+			for _, sub := range subs.Subs {
+				if strings.HasPrefix(sub.Subject, "agenttasks.") {
+					count[sub.Subject]++
+				}
+			}
+			if count[bus.AgentTasksPipelineStartSubject] != want || count[bus.AgentTasksPipelineCancelSubject] != want || want == 0 && len(count) != 0 {
+				t.Errorf("subscriptions = %v, want %d on each subject of a build", count, want)
+			}
+		})
+	}
+}
+
 // TestManualStartFollowsTheSandbox runs the start check and the supervisor that
 // the runner wires, over a real bus and a real database.
 func TestManualStartFollowsTheSandbox(t *testing.T) {

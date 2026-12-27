@@ -247,8 +247,7 @@ it after an approval. See [ask for changes](agent-task-pull-requests.md#ask-for-
 ```
 
 To merge the present target branch into that pull request, send `"update": true` with
-`pullRequest`. A clean merge needs no approval, and it starts no sandbox. A conflict starts
-the agent. See [update from the target branch](agent-task-pull-requests.md#update-from-the-target-branch).
+`pullRequest`. See [update from the target branch](agent-task-pull-requests.md#update-from-the-target-branch).
 
 ```json
 {"pullRequest": 58, "update": true}
@@ -281,7 +280,7 @@ holds the JSON value or the text of the request.
 A `forge` trigger starts a run for an event of one repository on GitHub, Gitea, or
 Forgejo. Point the webhook of the repository to the
 [tenant door](../operations/webhooks.md#start-an-agent-task-from-a-forge-event). The delivery also
-starts the Jenkins jobs, as before.
+starts the Jenkins jobs.
 
 | Event | Start |
 |---|---|
@@ -301,13 +300,12 @@ head commit of the pull request.
   on an open pull request of the task starts a follow-up that adds commits to it.
   See [ask for changes](agent-task-pull-requests.md#ask-for-changes). The first line
   `/varroa <task> update` merges the present target branch instead. A task named
-  `update` still starts with `/varroa update`, because the word after the task name
-  asks for the update.
+  `update` still starts with `/varroa update`.
 - A pull request from a fork starts no run by itself. Read its changes, and then
   comment `/varroa <task name>`. The run gets only the `reach` credentials whose
   entry sets `allowForks`, and no [granted](#grant-unattended-writes) write tool.
 - A push to a `varroa/` branch starts no run. A pull request event of such a branch
-  starts no task that declares `outputs.pullRequest`. A task thus does not start itself.
+  starts no task that declares `outputs.pullRequest`.
 
 On Gitea and Forgejo, only a credential with administration of the repository can
 read the permission of another user. For a start by comment, the Tenant needs such
@@ -317,14 +315,13 @@ a credential. Without it, Varroa skips each start by comment with `not_permitted
 
 A `platform` trigger names one or more of these events: `run.failed`,
 `run.interrupted`, `cron.missed`, `signature.refused`, `scan.failed`, `lock.held`,
-and `placement.moved`. [Tenant agents](tenant-agents.md#triggers) use the same
-events, and that page gives the source of each one.
+and `placement.moved`. See [the source of each event](tenant-agents.md#triggers).
 
 A task and a Tenant agent that name one event both start. The debounce holds back a new run of the
 same trigger for the same job. The default is 10 minutes. The inputs are `event`,
 `message`, `cell`, and `item_key`, and for a job or a run also `job`, `build`, and `run`.
 
-A failed build of a `varroa/` branch starts no task that opens a pull request. A task with automatic follow-ups is the exception. It continues its own pull request. See [automatic follow-ups](agent-task-pull-requests.md#automatic-follow-ups).
+A failed build of a `varroa/` branch starts no task that opens a pull request. A task with [automatic follow-ups](agent-task-pull-requests.md#automatic-follow-ups) continues its own pull request.
 A task with only a note still starts. The rule reads the source branch of the
 run, then the branch of the run, then the branch of the job. Two limits apply:
 
@@ -334,6 +331,15 @@ run, then the branch of the run, then the branch of the job. Two limits apply:
   is not read.
 
 `debounce` and `spec.limits.runsPerDay` bound both cases.
+
+### From a pipeline build
+
+A `pipeline` trigger has no effect until the pipeline step exists. These limits apply:
+
+- One step of a build starts one run.
+- The task and the job are in the same Tenant.
+- The concurrency policy `Replace` acts as `Skip`.
+- A run gets the commit of the build only from the `workspace` repository.
 
 ### Limits and skipped runs
 

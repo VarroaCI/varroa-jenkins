@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/varroaci/varroa-jenkins/internal/controller/agenttasks"
 	"github.com/varroaci/varroa-jenkins/internal/forge"
 	"github.com/varroaci/varroa-jenkins/internal/forge/forgeapi"
 	"github.com/varroaci/varroa-jenkins/internal/forgeurl"
@@ -43,6 +44,44 @@ func (o *Ops) ResolveBase(ctx context.Context, tenant, repoURL, ref string) (com
 		return "", fmt.Errorf("%w: the repository has no revision %q", ErrInvalidBase, ref)
 	case err != nil:
 		return "", forgeFailure(err, w.CredentialID)
+	}
+	return commit, nil
+}
+
+// ResolveTrusted answers commit when the full ref of the repository holds it now, as its
+// head or as an ancestor. It never answers another commit. ErrInvalidBase means that the
+// ref does not hold the commit, or that git cannot read the repository inside its limits.
+// The other errors have the meaning of ResolveBase.
+func (o *Ops) ResolveTrusted(ctx context.Context, tenant, repoURL, ref, commit string) (string, error) {
+	if o.Bundles == nil {
+		return "", errors.New("the operator has no git runner")
+	}
+	// The error text reaches the run, so it repeats no value of the request.
+	if !forgeurl.IsFullRef(ref) || !forgeurl.IsCommitSHA(commit) {
+		return "", fmt.Errorf("%w: the revision of the build is not valid", ErrInvalidBase)
+	}
+	w, _, err := o.readOnly(ctx, tenant, repoURL)
+	if err != nil {
+		return "", err
+	}
+	u, err := forgeurl.NormalizeRepoURL(repoURL)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrInvalidBase, err)
+	}
+	held, err := o.Bundles.HoldsCommit(ctx, agenttasks.CommitSource{
+		Repo: u, Auth: gitAuth(w.credential), Ref: ref, Commit: commit,
+	})
+	var refusal *agenttasks.Refusal
+	switch {
+	case errors.As(err, &refusal):
+		return "", fmt.Errorf("%w: %s", ErrInvalidBase, refusal.Message)
+	// The output of git can name the ref of the request, so no text of it leaves here.
+	case errors.Is(err, agenttasks.ErrForge):
+		return "", fmt.Errorf("read the ref of the build: %w", agenttasks.ErrForge)
+	case err != nil:
+		return "", errors.New("read the ref of the build: git did not complete")
+	case !held:
+		return "", fmt.Errorf("%w: the ref of the build does not hold its commit", ErrInvalidBase)
 	}
 	return commit, nil
 }

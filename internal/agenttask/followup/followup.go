@@ -9,6 +9,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/agent"
 	"github.com/varroaci/varroa-jenkins/internal/agent/store"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/pipeapi"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/taskbundle"
 	"github.com/varroaci/varroa-jenkins/internal/forge/forgeapi"
 	"github.com/varroaci/varroa-jenkins/internal/forgeurl"
@@ -16,7 +17,7 @@ import (
 
 // CausePipeline is the step of a build that continues the pull request of the task. The
 // stream of the start requests refuses it, because a build asks for its start directly.
-const CausePipeline = "pipeline"
+const CausePipeline = pipeapi.CausePipeline
 
 // KnownCause reports whether this version can start and own a run with the cause.
 // A run that is no follow-up has an empty cause.

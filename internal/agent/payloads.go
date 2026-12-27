@@ -98,6 +98,10 @@ const PhaseWaiting = "waiting"
 // whose task declares a pull request.
 const PhaseForkNoPullRequest = "fork_no_pull_request"
 
+// PhaseTaskRef is the phase of the task_status event of a run of a build that starts at
+// the ref of the task and not at the commit of the build.
+const PhaseTaskRef = "task_ref"
+
 // TaskStatusPayload is the payload of a task_status event.
 type TaskStatusPayload struct {
 	Phase string `json:"phase"`

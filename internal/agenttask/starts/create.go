@@ -32,6 +32,10 @@ const (
 	Skipped Outcome = "skipped"
 	// Dropped means that no row was written.
 	Dropped Outcome = "dropped"
+	// Existing means that the row of an earlier ask of the same pipeline start exists.
+	Existing Outcome = "existing"
+	// Refused means that a pipeline start gets no row.
+	Refused Outcome = "refused"
 )
 
 const (
@@ -191,39 +195,49 @@ func (c *Creator) decide(ctx context.Context, tx pgx.Tx, r startreq.StartRequest
 	if skip != "" {
 		snap.PullRequest = nil
 	}
-	values, err := snap.Context()
+	stop := ""
+	if skip == f.Skip {
+		stop = f.Detail
+	}
+	s, events, err := newRow(snap, principal, f.PullRequest, skip, stop, now)
 	if err != nil {
 		return fail(err)
+	}
+	return s, events, true, replaced, nil
+}
+
+// newRow builds the row of a run and its first events. With a skip reason, the row is
+// skipped, and stop is the stop value of its done event.
+func newRow(snap snapshot.Snapshot, principal string, number int, skip agent.SkipReason, stop string, now time.Time) (agent.Session, []agent.EventInput, error) {
+	values, err := snap.Context()
+	if err != nil {
+		return agent.Session{}, nil, err
 	}
 	if snap.PullRequest != nil {
 		values[agent.CtxReport] = map[string]any{agent.ReportPullRequestURL: snap.PullRequest.URL}
 	}
 	id, err := uuid.NewV7()
 	if err != nil {
-		return fail(fmt.Errorf("new session id: %w", err))
+		return agent.Session{}, nil, fmt.Errorf("new session id: %w", err)
 	}
 	s := agent.Session{
-		ID: id, Kind: agent.KindAgentTask, Principal: principal, Tenant: r.Tenant, Cluster: c.Cluster,
-		Trigger: r.TriggerType, Model: snap.Model, KeySource: agent.KeySourceTenant,
+		ID: id, Kind: agent.KindAgentTask, Principal: principal, Tenant: snap.Tenant, Cluster: snap.Cluster,
+		Trigger: snap.Trigger.Type, Model: snap.Model, KeySource: agent.KeySourceTenant,
 		DataSharing: agent.DataSharing(snap.DataSharing), Context: values,
 		State: agent.StateRunning, StartedAt: now,
 	}
-	if f.PullRequest > 0 {
-		s.PullRequest = &f.PullRequest
+	if number > 0 {
+		s.PullRequest = &number
 	}
 	if skip == "" {
-		return s, nil, true, replaced, nil
+		return s, nil, nil
 	}
 	s.State, s.SkipReason = agent.StateSkipped, skip
-	stop := ""
-	if skip == f.Skip {
-		stop = f.Detail
-	}
 	done, err := agent.NewEvent(agent.EventDone, agent.DonePayload{State: agent.StateSkipped, Stop: stop})
 	if err != nil {
-		return fail(err)
+		return agent.Session{}, nil, err
 	}
-	return s, []agent.EventInput{done}, true, nil, nil
+	return s, []agent.EventInput{done}, nil
 }
 
 // limit returns the reason to skip the run, or the runs that it replaced. It writes the
@@ -242,27 +256,32 @@ func (c *Creator) limit(ctx context.Context, tx pgx.Tx, t *v1alpha1.AgentTask, p
 		}
 		snap.PullRequest = rec
 	}
+	return c.capacity(ctx, tx, principal, snap.Limits, snap.Tenant, f.sandboxReady || f.Cause == agent.CauseUpdate, now)
+}
+
+// capacity applies the runs of the day, the state of the sandbox, and the concurrency. A
+// clean update needs no sandbox, so its caller gives ready.
+func (c *Creator) capacity(ctx context.Context, tx pgx.Tx, principal string, limits v1alpha1.AgentTaskLimits, tenant string, ready bool, now time.Time) (agent.SkipReason, []ended, error) {
 	today, err := count(ctx, tx, `principal = $1 AND started_at >= $2 AND state <> 'skipped'`,
 		principal, now.Truncate(24*time.Hour))
 	if err != nil {
 		return "", nil, err
 	}
-	if today >= int(snap.Limits.RunsPerDay) {
+	if today >= int(limits.RunsPerDay) {
 		return agent.SkipRunsDay, nil, nil
 	}
-	// A clean update needs no sandbox.
-	if !f.sandboxReady && f.Cause != agent.CauseUpdate {
+	if !ready {
 		return agent.SkipSandboxUnavailable, nil, nil
 	}
 	running, err := runningIDs(ctx, tx, principal)
 	if err != nil {
 		return "", nil, err
 	}
-	over := len(running) - int(snap.Limits.Concurrency) + 1
+	over := len(running) - int(limits.Concurrency) + 1
 	if over <= 0 {
 		return "", nil, nil
 	}
-	if snap.Limits.ConcurrencyPolicy != v1alpha1.AgentTaskConcurrencyReplace {
+	if limits.ConcurrencyPolicy != v1alpha1.AgentTaskConcurrencyReplace {
 		return agent.SkipConcurrency, nil, nil
 	}
 	done, err := agent.NewEvent(agent.EventDone, agent.DonePayload{State: agent.StateCancelled})
@@ -284,7 +303,7 @@ func (c *Creator) limit(ctx context.Context, tx pgx.Tx, t *v1alpha1.AgentTask, p
 			seq = evs[len(evs)-1].Seq
 		}
 		out = append(out, ended{seq: seq, session: agent.Session{
-			ID: id, Kind: agent.KindAgentTask, State: agent.StateCancelled, Cluster: c.Cluster, Tenant: snap.Tenant,
+			ID: id, Kind: agent.KindAgentTask, State: agent.StateCancelled, Cluster: c.Cluster, Tenant: tenant,
 		}})
 	}
 	return "", out, nil

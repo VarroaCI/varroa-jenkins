@@ -216,3 +216,39 @@ func TestPullRequestHeadOfAFollowUp(t *testing.T) {
 		t.Errorf("record without cause = %q %q %v; want the head of the trigger", commit, ref, ok)
 	}
 }
+
+// TestPipelineSnapshot checks the two parts of a run that a build started.
+func TestPipelineSnapshot(t *testing.T) {
+	task, tenant, r := fixture()
+	plain, err := From(task, tenant, r, agent.Settings{}, options, "core", now).Context()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"caller", "build"} {
+		if _, ok := plain[key]; ok {
+			t.Errorf("a run with no build holds the key %s", key)
+		}
+	}
+	r.TriggerType, r.TriggerKey, r.RequestedBy = "pipeline", "pipeline:r1:s1:a1", "run:tenant-a/r1"
+	s := From(task, tenant, r, agent.Settings{}, options, "core", now)
+	s.Caller = &Caller{Cluster: "member-b", Tenant: "tenant-a", RunID: "r1", StepID: "s1", Attempt: 1, Wait: "started"}
+	s.Build = &BuildRevision{Ref: "refs/tags/v1", Commit: "c1"}
+	values, err := s.Context()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Known(agent.Session{Context: values}); err != nil {
+		t.Errorf("Known = %v", err)
+	}
+	got, err := Read(agent.Session{Context: values})
+	if err != nil || got.RequestedBy != "run:tenant-a/r1" || !reflect.DeepEqual(got.Caller, s.Caller) || !reflect.DeepEqual(got.Build, s.Build) {
+		t.Errorf("snapshot = %+v, %v; want the build and its revision", got, err)
+	}
+	if got.FetchRef() != "refs/tags/v1" {
+		t.Errorf("fetch ref = %q", got.FetchRef())
+	}
+	values["caller"].(map[string]any)["hop"] = "x"
+	if Known(agent.Session{Context: values}) == nil {
+		t.Error("an unknown part of the caller is accepted")
+	}
+}

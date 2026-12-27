@@ -200,7 +200,7 @@ func testUpdateConflict(t *testing.T, f factory) {
 	if err != nil || sess.Context[agent.CtxCause] != agent.CauseConflict || sess.TaskReport().Pushing {
 		t.Errorf("context = %v, %v", sess.Context, err)
 	}
-	if out, err := s.CancelTaskRun(ctx, run, clock.Now()); err != nil || out != TaskCancelled {
+	if out, err := s.CancelTaskRun(ctx, run, "ann", clock.Now()); err != nil || out != TaskCancelled {
 		t.Errorf("a cancel after the conflict = %s, %v; want cancelled", out, err)
 	}
 	if out, err := s.UpdateConflict(ctx, run, clock.Now()); err != nil || out != TaskNotRunning {
@@ -211,7 +211,7 @@ func testUpdateConflict(t *testing.T, f factory) {
 	if _, err := s.BeginPush(ctx, other); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := s.CancelTaskRun(ctx, other, clock.Now()); err != nil || out != TaskCancelDeferred {
+	if out, err := s.CancelTaskRun(ctx, other, "ann", clock.Now()); err != nil || out != TaskCancelDeferred {
 		t.Fatalf("a cancel during the push = %s, %v", out, err)
 	}
 	if out, err := s.UpdateConflict(ctx, other, clock.Now()); err != nil || out != TaskCancelled {

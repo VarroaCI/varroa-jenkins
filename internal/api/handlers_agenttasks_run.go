@@ -269,7 +269,7 @@ func (s *Server) cancelTaskRun(ctx context.Context, claims *auth.Claims, sess ag
 			return fail(serr)
 		}
 	} else {
-		outcome, err := st.CancelTaskRun(ctx, sess.ID, s.deps.Assistant.now())
+		outcome, err := st.CancelTaskRun(ctx, sess.ID, ActorFrom(claims), s.deps.Assistant.now())
 		if err != nil {
 			return fail(s.assistantStoreFault(err))
 		}

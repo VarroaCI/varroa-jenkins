@@ -64,6 +64,16 @@ type fakeBundles struct {
 	merges      []agenttasks.MergeSource
 	mergeResult string
 	mergeErr    error
+	// held maps a ref to the commits that it holds.
+	held    map[string][]string
+	holds   []agenttasks.CommitSource
+	heldErr error
+}
+
+// HoldsCommit answers from held.
+func (f *fakeBundles) HoldsCommit(_ context.Context, src agenttasks.CommitSource) (bool, error) {
+	f.holds = append(f.holds, src)
+	return slices.Contains(f.held[src.Ref], src.Commit), f.heldErr
 }
 
 // MergeCheck records one merge check. It pushes nothing.

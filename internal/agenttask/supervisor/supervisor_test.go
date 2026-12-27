@@ -967,3 +967,49 @@ func TestSupervisorLeavesUnknownRow(t *testing.T) {
 		t.Fatalf("unknown row error = %q, want %q", codes[unknown.ID], agent.CodeDeadline)
 	}
 }
+
+// buildRun is the snapshot of a run that a build started at its commit.
+func buildRun() snapshot.Snapshot {
+	snap := testSnapshot()
+	snap.Trigger = snapshot.Trigger{Type: "pipeline", Key: "pipeline:r1:s1:a1"}
+	snap.Caller = &snapshot.Caller{Cluster: "core", Tenant: "tenant-a", RunID: "r1", StepID: "s1", Attempt: 1, Wait: "waited"}
+	snap.Build = &snapshot.BuildRevision{Ref: "refs/heads/topic", Commit: "c1"}
+	return snap
+}
+
+// TestSupervisorTakesPipelineSession checks that a run of a build gets its lease and its
+// sandbox.
+func TestSupervisorTakesPipelineSession(t *testing.T) {
+	f := newFixture(t)
+	f.run = f.addRun(buildRun())
+	f.tick()
+	f.wantRunning()
+	if row := f.row(); row.LeaseOwner != "pod-a" || row.TaskReport().StartedAt == nil {
+		t.Errorf("lease = %q, started %v; want the lease and the start", row.LeaseOwner, row.TaskReport().StartedAt)
+	}
+}
+
+// TestSandboxUsesTheBuildRevision checks the workspace of the start request. The operator
+// has the other part of the rule.
+func TestSandboxUsesTheBuildRevision(t *testing.T) {
+	const repo = "https://git.example.com/a/b"
+	branch, tag, plain, input, round := buildRun(), buildRun(), buildRun(), buildRun(), buildRun()
+	tag.Build = &snapshot.BuildRevision{Ref: "refs/tags/v1", Commit: "c1"}
+	plain.Build = nil
+	input.Build, input.Inputs = nil, map[string]any{"ref": "refs/heads/evil", "commit": "c9", "build": map[string]any{"commit": "c9"}}
+	round.Cause, round.PullRequest = agent.CauseBuildFailed, &agent.PullRequest{Repository: repo, Number: 58, StartHead: "c2", Head: "c2"}
+	for name, tc := range map[string]struct {
+		snap snapshot.Snapshot
+		want sandboxapi.Workspace
+	}{
+		"the run uses the commit of the build":     {branch, sandboxapi.Workspace{Repository: repo, Ref: "refs/heads/topic", Commit: "c1"}},
+		"a tag head":                               {tag, sandboxapi.Workspace{Repository: repo, Ref: "refs/tags/v1", Commit: "c1"}},
+		"a build with no usable trusted revision":  {plain, sandboxapi.Workspace{Repository: repo, Ref: "main"}},
+		"an input that looks like a commit":        {input, sandboxapi.Workspace{Repository: repo, Ref: "main"}},
+		"a round starts at the head of its record": {round, sandboxapi.Workspace{Repository: repo, Ref: "c2"}},
+	} {
+		if got := StartRequest(agent.Session{ID: uuid.New()}, tc.snap).Workspace; got == nil || *got != tc.want {
+			t.Errorf("%s: workspace = %+v, want %+v", name, got, tc.want)
+		}
+	}
+}

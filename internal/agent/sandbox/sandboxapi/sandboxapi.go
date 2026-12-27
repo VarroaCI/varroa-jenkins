@@ -71,10 +71,11 @@ type StartRequest struct {
 }
 
 // Workspace names the repository of a run. An empty Ref means the default
-// branch.
+// branch. With a Commit, the run starts at that commit, and Ref must hold it.
 type Workspace struct {
 	Repository string `json:"repository"`
 	Ref        string `json:"ref,omitempty"`
+	Commit     string `json:"commit,omitempty"`
 }
 
 // Reach is one destination of a run. An entry with a credential names its Secret

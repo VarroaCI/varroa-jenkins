@@ -510,3 +510,88 @@ func testSweepSkipsTaskRuns(t *testing.T, f factory) {
 		t.Errorf("a young run with no lease = %s, want running", got)
 	}
 }
+
+// testTaskRunCanceller checks which actor the report of an ended run names.
+func testTaskRunCanceller(t *testing.T, f factory) {
+	const build = "run:payments/r1"
+	ctx, clock := context.Background(), newTestClock()
+	s := f(t, Options{Now: clock.Now})
+	cancel := func(t *testing.T, id uuid.UUID, by string, want TaskOutcome) {
+		t.Helper()
+		if out, err := s.CancelTaskRun(ctx, id, by, clock.Now()); err != nil || out != want {
+			t.Fatalf("cancel by %q = %s, %v; want %s", by, out, err, want)
+		}
+	}
+	pushing := func(t *testing.T) uuid.UUID {
+		t.Helper()
+		id := addRun(t, s, agent.StateRunning, clock.Now())
+		if ok, err := s.BeginPush(ctx, id); !ok || err != nil {
+			t.Fatalf("push = %t, %v", ok, err)
+		}
+		return id
+	}
+	end := func(t *testing.T, id uuid.UUID, state agent.SessionState, apply bool) {
+		t.Helper()
+		if _, err := s.EndSession(ctx, id, EndInput{From: []agent.SessionState{agent.StateRunning}, State: state,
+			Events: []agent.EventInput{doneEnd(state)}, ApplyCancel: apply}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := func(t *testing.T, id uuid.UUID, state agent.SessionState, by string) {
+		t.Helper()
+		if row := getRun(t, s, id); row.State != state || row.TaskReport().CancelledBy != by {
+			t.Errorf("run = %s, cancelled by %q; want %s, %q", row.State, row.TaskReport().CancelledBy, state, by)
+		}
+	}
+	t.Run("the build cancels first", func(t *testing.T) {
+		id := addRun(t, s, agent.StateRunning, clock.Now())
+		cancel(t, id, build, TaskCancelled)
+		cancel(t, id, "ann", TaskNotRunning)
+		want(t, id, agent.StateCancelled, build)
+	})
+	t.Run("a person cancels first", func(t *testing.T) {
+		id := addRun(t, s, agent.StateRunning, clock.Now())
+		cancel(t, id, "ann", TaskCancelled)
+		cancel(t, id, build, TaskNotRunning)
+		want(t, id, agent.StateCancelled, "ann")
+		if raw, _ := json.Marshal(getRun(t, s, id).Context); strings.Contains(string(raw), "payments") {
+			t.Errorf("the context names the build: %s", raw)
+		}
+	})
+	t.Run("no actor writes no name", func(t *testing.T) {
+		id := addRun(t, s, agent.StateRunning, clock.Now())
+		cancel(t, id, "", TaskCancelled)
+		want(t, id, agent.StateCancelled, "")
+		if _, ok := getRun(t, s, id).Context[agent.CtxReport]; ok {
+			t.Error("the cancel wrote an empty report")
+		}
+	})
+	t.Run("the end of the push applies the first request", func(t *testing.T) {
+		id := pushing(t)
+		cancel(t, id, build, TaskCancelDeferred)
+		cancel(t, id, "ann", TaskCancelDeferred)
+		want(t, id, agent.StateRunning, "")
+		end(t, id, agent.StateCancelled, true)
+		want(t, id, agent.StateCancelled, build)
+	})
+	t.Run("a push that completes names no canceller", func(t *testing.T) {
+		id := pushing(t)
+		cancel(t, id, build, TaskCancelDeferred)
+		end(t, id, agent.StateCompleted, false)
+		want(t, id, agent.StateCompleted, "")
+	})
+	t.Run("another end names no canceller", func(t *testing.T) {
+		id := pushing(t)
+		cancel(t, id, build, TaskCancelDeferred)
+		end(t, id, agent.StateCancelled, false)
+		want(t, id, agent.StateCancelled, "")
+	})
+	t.Run("the approval applies the request", func(t *testing.T) {
+		id := pushing(t)
+		cancel(t, id, build, TaskCancelDeferred)
+		if out, _ := createTaskApproval(t, s, id, clock); out != TaskCancelled {
+			t.Fatalf("approval = %s, want cancelled", out)
+		}
+		want(t, id, agent.StateCancelled, build)
+	})
+}

@@ -1,14 +1,13 @@
 package startreq
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"slices"
-	"strings"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/followup"
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/strict"
 )
 
 // ErrNoObject means that the bytes of a request hold no JSON object. No replica
@@ -16,11 +15,8 @@ import (
 var ErrNoObject = errors.New("the request holds no JSON object")
 
 // UnknownPartError names a part of a request or of a run that this version does
-// not know. A newer version wrote it, so a caller must not act without the part.
-// Part is a name and never a value.
-type UnknownPartError struct{ Part string }
-
-func (e *UnknownPartError) Error() string { return "the part " + e.Part + " is not known" }
+// not know. Part is a name and never a value.
+type UnknownPartError = strict.UnknownPartError
 
 var (
 	knownTriggers = []string{
@@ -72,19 +68,4 @@ func Decode(data []byte) (StartRequest, error) {
 }
 
 // DecodeStrict decodes raw into out and refuses each field that out does not have.
-func DecodeStrict(raw []byte, out any) error {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	err := dec.Decode(out)
-	if err == nil {
-		return nil
-	}
-	if name, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
-		return &UnknownPartError{Part: strings.Trim(name, `"`)}
-	}
-	var wrong *json.UnmarshalTypeError
-	if errors.As(err, &wrong) {
-		return &UnknownPartError{Part: wrong.Field}
-	}
-	return &UnknownPartError{Part: "a value"}
-}
+func DecodeStrict(raw []byte, out any) error { return strict.Decode(raw, out) }

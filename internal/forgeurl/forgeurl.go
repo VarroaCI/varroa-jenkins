@@ -152,6 +152,13 @@ func IsCommitSHA(s string) bool {
 	return true
 }
 
+// IsFullRef reports whether ref has the form refs/<kind>/<name>.
+func IsFullRef(ref string) bool {
+	rest, ok := strings.CutPrefix(ref, "refs/")
+	kind, name, _ := strings.Cut(rest, "/")
+	return ok && ValidateBranch(kind) == nil && ValidateBranch(name) == nil
+}
+
 // ValidateRevision accepts a commit SHA or a branch name.
 func ValidateRevision(rev string) error {
 	if IsCommitSHA(rev) || ValidateBranch(rev) == nil {
