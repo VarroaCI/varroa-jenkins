@@ -330,6 +330,14 @@ func (r *CatalogReconciler) Reconcile(ctx context.Context, src *v1alpha1.Catalog
 		r.setError(ctx, src, fmt.Sprintf("parse catalog index: %v", err))
 		return
 	}
+	// This check comes before the first record. A record that an empty index made
+	// would refuse the directory convention for a source that never left it.
+	if hasIndex && len(index.Items) == 0 {
+		if err := r.checkEmptyIndex(ctx, src); err != nil {
+			r.setError(ctx, src, fmt.Sprintf("parse catalog index: %v", err))
+			return
+		}
+	}
 	if hasIndex && !recorded {
 		// The first record is stored before the first item write: an item with
 		// no record can look like one of the directory convention.
@@ -388,8 +396,10 @@ func (r *CatalogReconciler) Reconcile(ctx context.Context, src *v1alpha1.Catalog
 	}
 
 	// GC stale CatalogItems that were present on the cluster but are no longer
-	// in the index.
-	_ = r.pruneCatalogItems(ctx, src, desired)
+	// in the index. checkEmptyIndex found no item for an index file with no entry.
+	if !hasIndex || len(index.Items) > 0 {
+		_ = r.pruneCatalogItems(ctx, src, desired)
+	}
 
 	r.setReady(ctx, src, rev, len(desired), warnings)
 }
@@ -412,6 +422,31 @@ func (r *CatalogReconciler) checkMissingIndexFile(ctx context.Context, src *v1al
 	return missing
 }
 
+// checkEmptyIndex returns an error when src has an item now. The caller found an
+// index file with no entry, so the prune would delete each item, and the file
+// does not tell a mistake from a wanted change.
+func (r *CatalogReconciler) checkEmptyIndex(ctx context.Context, src *v1alpha1.CatalogSource) error {
+	items, err := r.ownedItems(ctx, src)
+	if err != nil || len(items) == 0 {
+		return err
+	}
+	return fmt.Errorf("the file %q has no entry, and this source has items (%d). No item changed. "+
+		"Put the entries back. "+
+		"To use an index with no entry, delete this source and make it again",
+		path.Join(src.Spec.Path, "catalog.yaml"), len(items))
+}
+
+// ownedItems returns the items that a sync of src can delete.
+func (r *CatalogReconciler) ownedItems(ctx context.Context, src *v1alpha1.CatalogSource) ([]*v1alpha1.CatalogItem, error) {
+	items, err := crdstore.List[v1alpha1.CatalogItem](ctx, r.store, src.Namespace, fmt.Sprintf("%s=%s", catalogSourceLabel, src.Name))
+	if err != nil {
+		return nil, fmt.Errorf("list the items of the source: %w", err)
+	}
+	return slices.DeleteFunc(items, func(item *v1alpha1.CatalogItem) bool {
+		return !itemOwnedBy(item.Labels, item.OwnerReferences, src)
+	}), nil
+}
+
 // setIndexFileFound sets the condition IndexFile of src to found. The caller
 // stores it.
 func setIndexFileFound(src *v1alpha1.CatalogSource) {
@@ -428,12 +463,12 @@ func (r *CatalogReconciler) usedIndexFile(ctx context.Context, src *v1alpha1.Cat
 	if findTemplateCatalogCondition(src.Status.Conditions, indexFileCondition) != nil {
 		return true, nil
 	}
-	items, err := crdstore.List[v1alpha1.CatalogItem](ctx, r.store, src.Namespace, fmt.Sprintf("%s=%s", catalogSourceLabel, src.Name))
+	items, err := r.ownedItems(ctx, src)
 	if err != nil {
-		return false, fmt.Errorf("list the items of the source: %w", err)
+		return false, err
 	}
 	return slices.ContainsFunc(items, func(item *v1alpha1.CatalogItem) bool {
-		return itemOwnedBy(item.Labels, item.OwnerReferences, src) && !bundle.IsConventionItem(&item.Spec)
+		return !bundle.IsConventionItem(&item.Spec)
 	}), nil
 }
 

@@ -190,3 +190,110 @@ func TestIsConventionItem(t *testing.T) {
 		}
 	}
 }
+
+// TestParseCatalogIndexKnownKeys pins each key that an index can have, and that
+// a key at another level or with another name fails the index by its name.
+func TestParseCatalogIndexKnownKeys(t *testing.T) {
+	const all = `apiVersion: "1"
+name: platform-catalog
+description: Items for each controller.
+items:
+  - type: jcasc
+    name: theme
+    displayName: Theme
+    description: The theme.
+    path: theme.yaml
+    version: "1"
+    tags: [baseline]
+    requires: [base]
+    variables:
+      - name: color
+        type: string
+        default: red
+        description: The color.
+        required: true
+        allowedValues: [red, blue]
+`
+	parse := func(content string) (*CatalogIndex, error) {
+		root := t.TempDir()
+		writeCatalogFile(t, filepath.Join(root, "theme.yaml"), "jenkins: {}")
+		writeCatalogFile(t, filepath.Join(root, "catalog.yaml"), content)
+		return ParseCatalogIndex(root)
+	}
+	index, err := parse(all)
+	must(t, err)
+	if len(index.Items) != 1 || len(index.Items[0].Variables) != 1 || index.Items[0].Variables[0].AllowedValues[1] != "blue" {
+		t.Errorf("index = %+v, want one item with its variable", index)
+	}
+
+	const end = ". Correct or remove each unknown key"
+	for name, tt := range map[string]struct{ old, renamed, want string }{
+		"top level":   {"items:", "item:", `line 4: the key "item" is not known` + end},
+		"letter case": {"items:", "Items:", `line 4: the key "Items" is not known` + end},
+		"entry":       {"displayName:", "displayname:", `line 7: the key "displayname" is not known` + end},
+		"variable":    {"allowedValues:", "allowed values:", `line 19: the key "allowed values" is not known` + end},
+		"two keys":    {"name: platform-catalog\ndescription:", "nam: x\ndesc:", `line 2: the key "nam" is not known; line 3: the key "desc" is not known` + end},
+		"many keys": {"items:", "a: 1\nb: 1\nc: 1\nd: 1\ne: 1\nf: 1\ng: 1\nitems:",
+			`line 4: the key "a" is not known; line 5: the key "b" is not known; line 6: the key "c" is not known; ` +
+				`line 7: the key "d" is not known; line 8: the key "e" is not known (+2 more)` + end},
+		"credential":        {"items:", "https://bot:hunter2@host/x: 1\nitems:", `line 4: the key "https://***@host/x" is not known` + end},
+		"long key":          {"items:", "? " + strings.Repeat("é", 81) + "\n: 1\nitems:", `line 4: the key "` + strings.Repeat("é", 80) + `…" is not known` + end},
+		"long credential":   {"items:", "https://bot:" + strings.Repeat("x", 90) + "@host/x: 1\nitems:", `line 4: the key "https://***@host/x" is not known` + end},
+		"merged key":        {"  - type: jcasc", "  - <<: {type: jcasc, titel: x}", `line 5: the key "titel" is not known` + end},
+		"beside a bad type": {"tags: [baseline]", "tag: x\n    tags: {}", `line 11: the key "tag" is not known` + end},
+	} {
+		t.Run(name, func(t *testing.T) {
+			content := strings.Replace(all, tt.old, tt.renamed, 1)
+			if _, err := parse(content); err == nil || err.Error() != "parse catalog.yaml: "+tt.want {
+				t.Errorf("error = %v, want %s", err, tt.want)
+			}
+		})
+	}
+}
+
+// TestParseCatalogIndexDocuments pins that only the first YAML document of an
+// index can have content, and that an anchor in an entry stays valid.
+func TestParseCatalogIndexDocuments(t *testing.T) {
+	const (
+		entry = "items:\n  - {type: jcasc, name: theme, path: theme.yaml}\n"
+		two   = "parse catalog.yaml: line 4: the file has more than one YAML document. Keep only one document"
+	)
+	for name, tt := range map[string]struct {
+		content string
+		items   int
+		err     string
+	}{
+		"no byte":                   {"", 0, ""},
+		"only comments":             {"# a\n# b\n", 0, ""},
+		"only a start":              {"---\n", 0, ""},
+		"start before the entries":  {"---\n" + entry, 1, ""},
+		"last start":                {entry + "---\n", 1, ""},
+		"last start with a comment": {entry + "---\n# end\n", 1, ""},
+		"last end":                  {entry + "...\n", 1, ""},
+		"second document":           {entry + "---\n" + entry, 0, two},
+		"text in the second":        {entry + "---\nnull\n", 0, two},
+		"content in the third":      {entry + "---\n---\nname: x\n", 0, strings.Replace(two, "line 4", "line 5", 1)},
+		"anchor and merge": {"items:\n  - &base {type: jcasc, name: theme, path: theme.yaml}\n" +
+			"  - {<<: *base, name: other}\n", 2, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			writeCatalogFile(t, filepath.Join(root, "theme.yaml"), "jenkins: {}")
+			writeCatalogFile(t, filepath.Join(root, "catalog.yaml"), tt.content)
+			index, err := ParseCatalogIndex(root)
+			if tt.err != "" {
+				if err == nil || err.Error() != tt.err {
+					t.Errorf("error = %v, want %s", err, tt.err)
+				}
+				return
+			}
+			must(t, err)
+			if len(index.Items) != tt.items {
+				t.Fatalf("items = %d, want %d", len(index.Items), tt.items)
+			}
+			if tt.items == 2 && (index.Items[1].Name != "other" || index.Items[1].Type != "jcasc") {
+				t.Errorf("item = %+v, want other with the merged type", index.Items[1])
+			}
+		})
+	}
+}
