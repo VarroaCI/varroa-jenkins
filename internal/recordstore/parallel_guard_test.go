@@ -25,6 +25,7 @@ var serialDatabaseTests = map[string]string{
 	"TestEnsureGrantsClientAgentTables":        serialReasonRole,
 	"TestEnsureGrantsClientRunNotesSelectOnly": serialReasonRole,
 	"TestTenantAgentSpendClientCannotDelete":   serialReasonRole,
+	"TestClientCannotWriteLinkRow":             serialReasonRole,
 }
 
 // databaseEntryPoints are the helpers through which a test reaches the

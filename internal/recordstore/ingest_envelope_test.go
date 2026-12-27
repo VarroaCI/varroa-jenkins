@@ -48,7 +48,7 @@ func TestIngestEnvelopeFieldNames(t *testing.T) {
 }
 
 // TestIngestEnvelopeEveryKindDecodes decodes a minimal envelope for each
-// of the nineteen kinds and asserts IsKnownKind agrees. The list must hold
+// of the twenty kinds and asserts IsKnownKind agrees. The list must hold
 // every kind that ingestKinds lists, and no other kind.
 func TestIngestEnvelopeEveryKindDecodes(t *testing.T) {
 	kinds := []string{
@@ -56,14 +56,14 @@ func TestIngestEnvelopeEveryKindDecodes(t *testing.T) {
 		KindRunQuality, KindRunArtifacts, KindRunChanges, KindRunLog,
 		KindRunHeartbeat, KindRunSource, KindRunInput, KindRunTriggerFailed,
 		KindRunTriggerAccepted, KindRunResumeFailed, KindRunCommandRefused, KindRunCancelled,
-		KindRunState, KindJobSchedules, KindJobBranches,
+		KindRunState, KindRunProvenance, KindJobSchedules, KindJobBranches,
 	}
 	distinct := make(map[string]bool, len(kinds))
 	for _, kind := range kinds {
 		distinct[kind] = true
 	}
-	if len(kinds) != 19 || len(distinct) != 19 || len(ingestKinds) != 19 {
-		t.Fatalf("kinds = %d (%d distinct), ingestKinds = %d, want nineteen of each",
+	if len(kinds) != 20 || len(distinct) != 20 || len(ingestKinds) != 20 {
+		t.Fatalf("kinds = %d (%d distinct), ingestKinds = %d, want twenty of each",
 			len(kinds), len(distinct), len(ingestKinds))
 	}
 	for _, kind := range kinds {

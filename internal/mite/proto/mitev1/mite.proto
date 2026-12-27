@@ -751,6 +751,23 @@ message BuildEvent {
   // definition did. Only COMPLETED carries it. The default value of a password
   // parameter is always empty.
   repeated BuildInputParameter parameter_definitions = 66;
+  // The six fields below are the provenance record of the run. Only a
+  // run.provenance event carries them. The recorder keeps the first record.
+  // build_class is not_change_request, change_request, fork, or unknown.
+  string build_class = 67;
+  // source_branch is the name of the branch that the change comes from. Empty
+  // when the job names none.
+  string source_branch = 68;
+  // revision_decision is trusted or none. The three trusted fields are empty
+  // when it is none.
+  string revision_decision = 69;
+  // trusted_repository is the https address of the repository that the branch
+  // source of the job names.
+  string trusted_repository = 70;
+  // trusted_ref is the full name of the ref in that repository.
+  string trusted_ref = 71;
+  // trusted_commit is the full commit identifier.
+  string trusted_commit = 72;
 }
 
 message ClaimRequest {

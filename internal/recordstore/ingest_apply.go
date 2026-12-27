@@ -163,9 +163,9 @@ type ApplyResult struct {
 	// caller acknowledges the message and publishes nothing.
 	RefusedInput bool
 
-	// ForeignSender is true when a run.stage, run.changes, run.source, or
-	// run.input envelope came from a cell instance that does not own the
-	// run (senderOwnsRun). It is also true when a run.tests, run.quality,
+	// ForeignSender is true when a run.stage, run.changes, run.source,
+	// run.input, or run.provenance envelope came from a cell instance that
+	// does not own the run (senderOwnsRun). It is also true when a run.tests, run.quality,
 	// or run.artifacts envelope, or a run.log envelope with no gateway
 	// fact, came from such an instance on a cell run
 	// (senderOwnsCompletion). The recorder wrote nothing. The caller
@@ -716,7 +716,7 @@ func (g *Ingester) dispatchKind(ctx context.Context, tx pgx.Tx, intent *intentRo
 		if err != nil {
 			return dispatchResult{}, err
 		}
-		if !owns {
+		if !owns || (env.Kind == KindRunProvenance && !senderIsNamedOwner(intent, env)) {
 			return dispatchResult{foreignSender: true}, nil
 		}
 	}
@@ -811,6 +811,8 @@ func (g *Ingester) dispatchKind(ctx context.Context, tx pgx.Tx, intent *intentRo
 			return dispatchResult{}, err
 		}
 		return dispatchResult{refusedInput: refused}, nil
+	case KindRunProvenance:
+		return dispatchResult{}, applyRunProvenance(ctx, tx, intent, env)
 	case KindRunState:
 		return applyRunState(ctx, tx, intent, env)
 	default:

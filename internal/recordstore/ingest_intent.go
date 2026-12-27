@@ -41,6 +41,12 @@ type intentRow struct {
 	// incarnation is the tenant incarnation that owned the placement when
 	// the claim granted the run. A webhook delivery is stamped from it.
 	incarnation string
+	// scriptReplaced is true when the run did not read its script from the
+	// definition of its job.
+	scriptReplaced bool
+	// startMarkedAt is the time of the start mark. It is nil while the item
+	// of the run waits in the queue.
+	startMarkedAt *time.Time
 }
 
 // loadIntent reads the run_intents row for runID inside tx and locks
@@ -55,13 +61,13 @@ func loadIntent(ctx context.Context, tx pgx.Tx, runID uuid.UUID) (*intentRow, er
 	row := &intentRow{runID: runID}
 	err := tx.QueryRow(ctx, `
 		SELECT created_at, intent_key, cluster, namespace, tenant, job_path, cell, cell_instance, build_number,
-		       placement_generation, incarnation
+		       placement_generation, incarnation, script_replaced, start_marked_at
 		FROM varroa.run_intents
 		WHERE run_id = $1
 		FOR UPDATE
 	`, runID).Scan(&row.createdAt, &row.intentKey, &row.cluster, &row.namespace,
 		&row.tenant, &row.jobPath, &row.cell, &row.cellInstance, &row.buildNumber,
-		&row.placementGeneration, &row.incarnation)
+		&row.placementGeneration, &row.incarnation, &row.scriptReplaced, &row.startMarkedAt)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return nil, ErrIntentMissing

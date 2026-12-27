@@ -39,7 +39,7 @@ func runOwnerSQL(sender, owner string) string {
 // cannot tell them apart from a running build's own.
 func runningFactKind(kind string) bool {
 	switch kind {
-	case KindRunStage, KindRunChanges, KindRunSource, KindRunInput:
+	case KindRunStage, KindRunChanges, KindRunSource, KindRunInput, KindRunProvenance:
 		return true
 	}
 	return false

@@ -37,6 +37,10 @@ const (
 	// always holds an intent row, so the recorder routes it after the
 	// intent read, beside run.source.
 	KindRunInput = "run.input"
+	// KindRunProvenance records the class of a run and its trusted
+	// revision. The recorder keeps the first record of a run, and no later
+	// event changes it.
+	KindRunProvenance = "run.provenance"
 	// KindRunTriggerFailed records a build trigger Jenkins refused. Such a
 	// run holds no intent row, so the recorder routes it before the intent
 	// read.
@@ -85,6 +89,7 @@ var ingestKinds = map[string]bool{
 	KindRunHeartbeat:       true,
 	KindRunSource:          true,
 	KindRunInput:           true,
+	KindRunProvenance:      true,
 	KindRunTriggerFailed:   true,
 	KindRunTriggerAccepted: true,
 	KindRunResumeFailed:    true,
@@ -388,6 +393,18 @@ type RunArtifactsPayload struct {
 // runs.changes.
 type RunChangesPayload struct {
 	Changes json.RawMessage `json:"changes"`
+}
+
+// RunProvenancePayload is the payload of a run.provenance envelope.
+// BuildClass and RevisionDecision hold one of the values that
+// applyRunProvenance accepts. An absent text field stores no value.
+type RunProvenancePayload struct {
+	BuildClass        string `json:"build_class"`
+	SourceBranch      string `json:"source_branch,omitempty"`
+	RevisionDecision  string `json:"revision_decision"`
+	TrustedRepository string `json:"trusted_repository,omitempty"`
+	TrustedRef        string `json:"trusted_ref,omitempty"`
+	TrustedCommit     string `json:"trusted_commit,omitempty"`
 }
 
 // RunSourcePayload is the payload of a run.source envelope. A pointer

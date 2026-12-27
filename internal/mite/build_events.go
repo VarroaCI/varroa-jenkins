@@ -25,6 +25,9 @@ const (
 	phaseCompleted    = "COMPLETED"
 	phaseRunSource    = "run.source"
 	phaseRunInput     = "run.input"
+	// phaseRunProvenance carries the class and the trusted revision of a run.
+	// The plugin sends it before the first step of the build.
+	phaseRunProvenance = "run.provenance"
 )
 
 // Ingest kinds the recorder accepts on builds.<cluster>.<ns>.<cell>. The
@@ -44,6 +47,8 @@ const (
 	kindRunHeartbeat = "run.heartbeat"
 	kindRunSource    = "run.source"
 	kindRunInput     = "run.input"
+	// kindRunProvenance records the class and the trusted revision of a run.
+	kindRunProvenance = "run.provenance"
 	// kindRunTriggerFailed records a build trigger Jenkins refused. The
 	// gateway publishes it from a failed TRIGGER_BUILD result, not from a
 	// BuildEvent.
@@ -640,6 +645,27 @@ func sourcePayload(evt *mitev1.BuildEvent) map[string]interface{} {
 	return p
 }
 
+// provenancePayload maps a run.provenance event onto its payload. The keys
+// match RunProvenancePayload of internal/recordstore. No other phase writes one
+// of the six keys. An empty field writes no key, and the recorder decides
+// whether the record is valid.
+func provenancePayload(evt *mitev1.BuildEvent) map[string]interface{} {
+	p := map[string]interface{}{"seq": evt.Seq}
+	for key, value := range map[string]string{
+		"build_class":        evt.BuildClass,
+		"source_branch":      evt.SourceBranch,
+		"revision_decision":  evt.RevisionDecision,
+		"trusted_repository": evt.TrustedRepository,
+		"trusted_ref":        evt.TrustedRef,
+		"trusted_commit":     evt.TrustedCommit,
+	} {
+		if value != "" {
+			p[key] = value
+		}
+	}
+	return p
+}
+
 // libraryEntries maps the event's libraries onto payload entries. It skips
 // a nil element, and an absent list answers no entries.
 func libraryEntries(in []*mitev1.BuildLibrary) []libraryEntry {
@@ -1079,6 +1105,9 @@ func (h *BusHandler) buildPayloadGroup(evt *mitev1.BuildEvent) ([]kindPayload, e
 
 	case phaseRunInput:
 		return []kindPayload{{kindRunInput, inputsPayload(evt)}}, nil
+
+	case phaseRunProvenance:
+		return []kindPayload{{kindRunProvenance, provenancePayload(evt)}}, nil
 
 	case phaseCompleted:
 		out := make([]kindPayload, 0, len(evt.Stages)+len(evt.Artifacts)+5)
@@ -1592,6 +1621,13 @@ func (h *BusHandler) OnBuildEvent(name, ns string, connToken int64, evt *mitev1.
 	return h.OnStreamBuildEvent(name, ns, "", connToken, evt)
 }
 
+// provesProvenance reports whether the record store decides the class of a run
+// from evt. The entry of the per-controller map can name another pod, so it is
+// no proof of the sender of such an event.
+func provesProvenance(evt *mitev1.BuildEvent) bool {
+	return evt.Phase == phaseRunProvenance || evt.ReplayOf != "" || evt.RestartOf != ""
+}
+
 // OnStreamBuildEvent maps evt onto one or more ingest envelopes and
 // enqueues them on this connection's publish worker. It never publishes
 // to JetStream itself: a synchronous publish of a large COMPLETED event
@@ -1605,7 +1641,8 @@ func (h *BusHandler) OnBuildEvent(name, ns string, connToken int64, evt *mitev1.
 // can be connected to one replica at once, and each Register or stream
 // open overwrites the entry. The record store drops a running-build fact
 // whose instance does not own the run. An empty value takes the map
-// entry, which is what a certificate with no instance gives.
+// entry, which is what a certificate with no instance gives. An event that
+// provesProvenance matches keeps the empty value.
 func (h *BusHandler) OnStreamBuildEvent(name, ns, cellInstance string, connToken int64, evt *mitev1.BuildEvent) error {
 	w := h.getBuildWorker(ns, name, connToken)
 	if w == nil {
@@ -1613,7 +1650,7 @@ func (h *BusHandler) OnStreamBuildEvent(name, ns, cellInstance string, connToken
 		// gate should already have stopped this call from reaching here.
 		return nil
 	}
-	if cellInstance == "" {
+	if cellInstance == "" && !provesProvenance(evt) {
 		cellInstance = h.lookupCellInstance(ns, name)
 	}
 

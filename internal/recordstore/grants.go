@@ -19,9 +19,11 @@ import (
 // privileges, so a partition created after this grant needs no grant of
 // its own. The client role also writes the four agent tables with INSERT
 // and UPDATE only. It holds no DELETE on any table; the recorder's
-// maintenance round is the only deleter of agent rows. The UPDATE grant covers digest, bytes, and writer alone: the
-// log writer replaces a log part that a lost writer left above a hole,
-// and needs no other column. varroa_gateway gets no DELETE.
+// maintenance round is the only deleter of agent rows. The client role
+// holds only SELECT on varroa.run_agent_tasks, because the recorder is the
+// only writer of a link row. The UPDATE grant covers digest, bytes, and
+// writer alone: the log writer replaces a log part that a lost writer left
+// above a hole, and needs no other column. varroa_gateway gets no DELETE.
 const ensureGrantsSQL = `
 DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'varroa_client') THEN

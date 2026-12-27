@@ -466,6 +466,7 @@ func TestNotificationForMapsEveryKind(t *testing.T) {
 		// publishes nothing. The stored case follows the table.
 		{KindRunCancelled, RunCancelledPayload{Actor: "alice"}, "", "", "", 0, false},
 		{KindRunSource, RunSourcePayload{Seq: 0}, "run", "", "", 0, true},
+		{KindRunProvenance, RunProvenancePayload{BuildClass: "fork", RevisionDecision: "none"}, "", "", "", 0, false},
 		{KindRunInput, RunInputPayload{Seq: inputSeqPtr(3), Inputs: runInputSet("input-1")}, "input", "", "", 0, true},
 		// A zero ApplyResult is a skipped trigger write, which publishes
 		// nothing. TestNotificationForTriggerKinds holds the stored cases.

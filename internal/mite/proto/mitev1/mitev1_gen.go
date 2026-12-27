@@ -148,6 +148,12 @@ type BuildEvent struct {
 	SourceGone              bool                   `json:"source_gone,omitempty"`
 	CancelledBy             string                 `json:"cancelled_by,omitempty"`
 	ParameterDefinitions    []*BuildInputParameter `json:"parameter_definitions,omitempty"`
+	BuildClass              string                 `json:"build_class,omitempty"`
+	SourceBranch            string                 `json:"source_branch,omitempty"`
+	RevisionDecision        string                 `json:"revision_decision,omitempty"`
+	TrustedRepository       string                 `json:"trusted_repository,omitempty"`
+	TrustedRef              string                 `json:"trusted_ref,omitempty"`
+	TrustedCommit           string                 `json:"trusted_commit,omitempty"`
 }
 
 type BuildInput struct {

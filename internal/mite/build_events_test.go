@@ -237,6 +237,7 @@ func TestBuildPayloadGroup_PerPhase(t *testing.T) {
 			&mitev1.BuildEvent{Phase: phaseStage, RunId: "r", Stages: []*mitev1.BuildStage{{StageId: "s1", Status: "SUCCESS"}}},
 			kindRunStage,
 		},
+		{"run.provenance", &mitev1.BuildEvent{Phase: phaseRunProvenance, RunId: "r"}, kindRunProvenance},
 	}
 	h := newBuildEventTestHandler(nil)
 	for _, tc := range cases {
@@ -536,14 +537,15 @@ func TestReplayOf_OmittedFromEveryOtherPhase(t *testing.T) {
 		ReplayOf: "0199aa11-2222-7333-8444-555566667777",
 	}
 	payloads := map[string]map[string]interface{}{
-		"run.stage":     stagePayload(&mitev1.BuildStage{Name: "build"}),
-		"run.heartbeat": heartbeatPayload(evt),
-		"run.source":    sourcePayload(evt),
-		"run.changes":   changesPayload(evt),
-		"run.input":     inputsPayload(evt),
-		"run.tests":     testsPayload(evt),
-		"run.quality":   qualityPayload(evt),
-		"run.completed": completedPayload(evt),
+		"run.stage":      stagePayload(&mitev1.BuildStage{Name: "build"}),
+		"run.heartbeat":  heartbeatPayload(evt),
+		"run.source":     sourcePayload(evt),
+		"run.changes":    changesPayload(evt),
+		"run.input":      inputsPayload(evt),
+		"run.tests":      testsPayload(evt),
+		"run.quality":    qualityPayload(evt),
+		"run.completed":  completedPayload(evt),
+		"run.provenance": provenancePayload(evt),
 	}
 	for kind, p := range payloads {
 		if _, ok := p["replay_of"]; ok {
@@ -1822,5 +1824,122 @@ func TestQualityPayload_NegativeDroppedCountsReadZero(t *testing.T) {
 	})
 	if p["coverage_dropped"] != 0 || p["warnings_dropped"] != 0 {
 		t.Fatalf("payload dropped counts = %v / %v, want 0 / 0", p["coverage_dropped"], p["warnings_dropped"])
+	}
+}
+
+// provenanceEvent returns an event of phase that carries the six provenance
+// fields.
+func provenanceEvent(phase string, seq int64) *mitev1.BuildEvent {
+	return &mitev1.BuildEvent{
+		Phase:             phase,
+		RunId:             "run-1",
+		Seq:               seq,
+		BuildClass:        "not_change_request",
+		SourceBranch:      "main",
+		RevisionDecision:  "trusted",
+		TrustedRepository: "https://git.example.com/acme/app",
+		TrustedRef:        "refs/heads/main",
+		TrustedCommit:     "aaa111",
+	}
+}
+
+// TestProvenanceEnvelope proves the gateway publishes one run.provenance
+// envelope that the recorder decodes, and sends STORED after the publish.
+func TestProvenanceEnvelope(t *testing.T) {
+	pub := &fakePublisher{}
+	h := newBuildEventTestHandler(pub)
+	sender := &fakeSender{}
+	startTestWorker(t, h, sender.send)
+
+	if err := h.OnBuildEvent("ctrl1", "ns1", testConnToken, provenanceEvent(phaseRunProvenance, 2)); err != nil {
+		t.Fatalf("OnBuildEvent: %v", err)
+	}
+	waitFor(t, func() bool { return len(sender.acks()) == 1 }, time.Second, "condition not met")
+	if ack := sender.acks()[0]; ack.EventSeq != 2 || ack.Status != eventAckStored {
+		t.Fatalf("ack = %+v, want STORED for the event 2", ack)
+	}
+	if got := pub.publishedCount(); got != 1 {
+		t.Fatalf("published %d envelopes, want 1", got)
+	}
+	var env recordstore.IngestEnvelope
+	if err := json.Unmarshal(pub.published[0].data, &env); err != nil {
+		t.Fatalf("decode the envelope: %v", err)
+	}
+	if env.Kind != recordstore.KindRunProvenance || env.RunID != "run-1" {
+		t.Fatalf("envelope = %s for %s, want %s for run-1", env.Kind, env.RunID, recordstore.KindRunProvenance)
+	}
+	var got recordstore.RunProvenancePayload
+	if err := json.Unmarshal(env.Payload, &got); err != nil {
+		t.Fatalf("decode the payload: %v", err)
+	}
+	want := recordstore.RunProvenancePayload{
+		BuildClass:        "not_change_request",
+		SourceBranch:      "main",
+		RevisionDecision:  "trusted",
+		TrustedRepository: "https://git.example.com/acme/app",
+		TrustedRef:        "refs/heads/main",
+		TrustedCommit:     "aaa111",
+	}
+	if got != want {
+		t.Fatalf("payload = %+v, want %+v", got, want)
+	}
+
+	empty := provenancePayload(&mitev1.BuildEvent{Phase: phaseRunProvenance, Seq: 3})
+	if len(empty) != 1 || empty["seq"] != int64(3) {
+		t.Fatalf("payload of an event with no field = %+v, want seq alone", empty)
+	}
+}
+
+// TestProvenanceFields_OmittedFromEveryOtherPhase proves no other phase writes
+// one of the six keys, even when the event carries the fields.
+func TestProvenanceFields_OmittedFromEveryOtherPhase(t *testing.T) {
+	h := newBuildEventTestHandler(nil)
+	for _, phase := range []string{phaseStarted, phaseStageStarted, phaseStage, phaseCompleted, phaseRunSource, phaseRunInput} {
+		evt := provenanceEvent(phase, 1)
+		evt.Stages = []*mitev1.BuildStage{{StageId: "s1", Status: "SUCCESS"}}
+		kps, err := h.buildPayloadGroup(evt)
+		if err != nil {
+			t.Fatalf("%s: buildPayloadGroup: %v", phase, err)
+		}
+		kps = append(kps, kindPayload{kindRunHeartbeat, heartbeatPayload(evt)})
+		for _, kp := range kps {
+			for _, key := range []string{
+				"build_class", "source_branch", "revision_decision", "trusted_repository", "trusted_ref", "trusted_commit",
+			} {
+				if _, ok := kp.payload[key]; ok {
+					t.Errorf("%s: the %s payload carries %s, want the key on run.provenance alone", phase, kp.kind, key)
+				}
+			}
+		}
+	}
+}
+
+// TestUnknownPhaseStopsNoLaterEvent proves what a gateway does with a phase
+// that it does not know. It refuses that event alone, and the next event of
+// the same run still goes out.
+func TestUnknownPhaseStopsNoLaterEvent(t *testing.T) {
+	pub := &fakePublisher{}
+	h := newBuildEventTestHandler(pub)
+	sender := &fakeSender{}
+	startTestWorker(t, h, sender.send)
+
+	for _, evt := range []*mitev1.BuildEvent{
+		{Phase: "run.later", RunId: "run-1", Seq: 1},
+		{Phase: phaseStarted, RunId: "run-1", Seq: 2},
+	} {
+		if err := h.OnBuildEvent("ctrl1", "ns1", testConnToken, evt); err != nil {
+			t.Fatalf("OnBuildEvent %s: %v", evt.Phase, err)
+		}
+	}
+	waitFor(t, func() bool { return len(sender.acks()) == 2 }, time.Second, "condition not met")
+	statuses := map[int64]string{}
+	for _, ack := range sender.acks() {
+		statuses[ack.EventSeq] = ack.Status
+	}
+	if statuses[1] != eventAckRejected || statuses[2] != eventAckStored {
+		t.Fatalf("acks = %+v, want REJECTED for 1 and STORED for 2", statuses)
+	}
+	if got := pub.publishedCount(); got != 1 {
+		t.Fatalf("published %d envelopes, want 1", got)
 	}
 }
