@@ -92,7 +92,7 @@ const renamedCopy = createRoleBinding({
 describe("RoleBindings — operator-made bindings", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockFeatures.mockReturnValue({ agentTasks: false });
+    mockFeatures.mockReturnValue({ agentTasks: false, secretsEngine: false });
     mockListRoleBindings.mockResolvedValue({ items: [agentBinding, scheduleBinding, renamedCopy] });
   });
 
@@ -143,7 +143,7 @@ describe("RoleBindings — operator-made bindings", () => {
   });
 
   it("links the binding of an agent task to its page, and offers no edit", async () => {
-    mockFeatures.mockReturnValue({ agentTasks: true });
+    mockFeatures.mockReturnValue({ agentTasks: true, secretsEngine: false });
     mockListRoleBindings.mockResolvedValue({ items: [taskBinding] });
     renderWithProviders(<RoleBindings />);
     expect(await screen.findByRole("link", { name: "Agent task: ns-a/update" })).toHaveAttribute(

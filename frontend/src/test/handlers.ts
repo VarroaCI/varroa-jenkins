@@ -72,7 +72,7 @@ export function createHandlers(overrides?: {
     http.get(`${BASE}/me/permissions`, () =>
       HttpResponse.json(perms)),
     http.get(`${BASE}/features`, () =>
-      HttpResponse.json({ agentTasks: overrides?.agentTasks !== undefined })),
+      HttpResponse.json({ agentTasks: overrides?.agentTasks !== undefined, secretsEngine: false })),
     ...(overrides?.agentTasks ? agentTaskHandlers(overrides.agentTasks) : []),
     http.post(`${BASE}/logout`, () =>
       new HttpResponse(null, { status: 204 })),

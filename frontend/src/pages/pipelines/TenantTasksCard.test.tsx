@@ -18,7 +18,7 @@ beforeAll(() => {
 });
 beforeEach(() => {
   calls = [];
-  mockFeatures.mockReturnValue({ agentTasks: true });
+  mockFeatures.mockReturnValue({ agentTasks: true, secretsEngine: false });
 });
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
@@ -77,7 +77,7 @@ describe("TenantTasksCard", () => {
   });
 
   it("renders nothing and reads nothing with the feature off", async () => {
-    mockFeatures.mockReturnValue({ agentTasks: false });
+    mockFeatures.mockReturnValue({ agentTasks: false, secretsEngine: false });
     server.use(...createHandlers({ agentTasks: { tasks: [waiting] } }));
     renderWithProviders(<TenantTasksCard tenant="tenant-a" />);
     await waitFor(() => expect(calls.length).toBeGreaterThan(0));

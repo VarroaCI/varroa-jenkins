@@ -31,7 +31,7 @@ interface ProviderFormProps {
 
 export function ProviderForm({ spec, initial, busy, commit, onDone, onCancel }: ProviderFormProps) {
   const previousName = initial?.name;
-  const engineOn = useFeatures().secretsEngine === true;
+  const engineOn = useFeatures().secretsEngine;
   const engineKey = initial?.engineRef !== undefined;
   const [draft, setDraft] = useState<ProviderDraft>(() => (initial ? draftOf(initial) : EMPTY_DRAFT));
   const [attempted, setAttempted] = useState(false);

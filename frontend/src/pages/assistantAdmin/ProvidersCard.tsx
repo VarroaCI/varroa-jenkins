@@ -42,7 +42,7 @@ export function ProvidersCard({ spec, keySetOf, busy, commit, onKeyChanged }: Pr
   const others = (name: string) => spec.providers.filter((p) => p.name !== name);
   const removingIsDefault = removing !== null && spec.defaultProvider === removing;
   const needsNewDefault = removingIsDefault && others(removing).length > 0;
-  const engineOn = useFeatures().secretsEngine === true;
+  const engineOn = useFeatures().secretsEngine;
   const removingKeyed = spec.providers.some((p) => p.name === removing && hasStoredKey(p));
   const storedKeys = spec.providers.some(hasStoredKey);
   // With the engine off, the list does not name a provider with a reference.

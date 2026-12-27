@@ -81,7 +81,7 @@ describe("the agent task routes", () => {
     server.use(
       http.get("/api/v1/features", async () => {
         await delay("infinite");
-        return HttpResponse.json({ agentTasks: true });
+        return HttpResponse.json({ agentTasks: true, secretsEngine: false });
       }),
       ...createHandlers(),
     );

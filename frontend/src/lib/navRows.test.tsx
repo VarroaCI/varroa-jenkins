@@ -157,13 +157,13 @@ describe("visibleNavGroups", () => {
     const [plain] = ALL_ROWS;
     const task: NavRow = { ...plain, to: "/tasks", label: "Tasks", feature: "agentTasks" };
     const groups = [{ label: "Operate", rows: [plain, task] }, { label: "Tasks", rows: [task] }];
-    const seen = (on: boolean) => visibleNavGroups(groups, full, { agentTasks: on }).map((group) => [group.label, group.rows.map((row) => row.to)]);
+    const seen = (on: boolean) => visibleNavGroups(groups, full, { ...FEATURES_OFF, agentTasks: on }).map((group) => [group.label, group.rows.map((row) => row.to)]);
     expect(seen(false)).toEqual([["Operate", ["/"]]]);
     expect(seen(true)).toEqual([["Operate", ["/", "/tasks"]], ["Tasks", ["/tasks"]]]);
   });
 
   it("applies the permission gate to a row whose feature is on", () => {
     const row: NavRow = { ...ALL_ROWS[0], gate: "agents", feature: "agentTasks" };
-    expect(navRowVisible(row, { global: {}, scopes: [] }, { agentTasks: true })).toBe(false);
+    expect(navRowVisible(row, { global: {}, scopes: [] }, { ...FEATURES_OFF, agentTasks: true })).toBe(false);
   });
 });

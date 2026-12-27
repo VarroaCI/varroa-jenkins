@@ -43,7 +43,7 @@ beforeEach(() => {
   mockCanToggle.mockReset();
   mockListTasks.mockReset();
   mockListTasks.mockResolvedValue({ items: [] });
-  mockFeatures.mockReturnValue({ agentTasks: false });
+  mockFeatures.mockReturnValue({ agentTasks: false, secretsEngine: false });
   mockList.mockResolvedValue({ items: [item] });
   mockPut.mockResolvedValue({ namespace: "varroa-system", name: "ta-one", enabled: true, unattendedGranted: ["restart_run"] });
 });
@@ -88,7 +88,7 @@ describe("Agents tabs", () => {
   });
 
   it("opens the Tasks tab with the feature on", async () => {
-    mockFeatures.mockReturnValue({ agentTasks: true });
+    mockFeatures.mockReturnValue({ agentTasks: true, secretsEngine: false });
     renderAgents();
     expect(await screen.findByText("varroa-system/ta-one")).toBeInTheDocument();
     expect(mockListTasks).not.toHaveBeenCalled();
