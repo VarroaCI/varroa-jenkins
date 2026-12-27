@@ -191,6 +191,30 @@ cases:
     field: spec.triggers[0]
     new: {spec: {triggers: [{type: platform, events: [run.failed], debounce: 24h}]}}
     want: accept
+  - name: jobs on a cron trigger refused
+    rule: |-
+      !has(self.jobs) || self.type == 'pipeline'
+    field: spec.triggers[0]
+    new: {spec: {triggers: [{type: cron, schedule: "0 6 * * *", jobs: [app/main]}]}}
+    want: reject
+  - name: jobs on a pipeline trigger accepted
+    rule: |-
+      !has(self.jobs) || self.type == 'pipeline'
+    field: spec.triggers[0]
+    new: {spec: {triggers: [{type: pipeline, jobs: [app/main, "deploy/*"]}]}}
+    want: accept
+  - name: two pipeline triggers refused
+    rule: |-
+      self.filter(t, t.type == 'pipeline').size() <= 1
+    field: spec.triggers
+    new: {spec: {triggers: [{type: pipeline}, {type: pipeline, jobs: [app/main]}]}}
+    want: reject
+  - name: one pipeline trigger beside another type accepted
+    rule: |-
+      self.filter(t, t.type == 'pipeline').size() <= 1
+    field: spec.triggers
+    new: {spec: {triggers: [{type: pipeline}, {type: manual}]}}
+    want: accept
   - name: passthrough with a credential refused
     rule: |-
       !has(self.passthrough) || !self.passthrough || !has(self.credential)

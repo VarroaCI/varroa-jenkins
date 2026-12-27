@@ -27,6 +27,7 @@
 // Run dismiss subject:         varroa.recordstore.runs.dismiss (core NATS, request-reply)
 // Run note dismiss subject:    varroa.recordstore.notes.dismiss (core NATS, request-reply)
 // Agent task token subject:    agenttasks.token (core NATS, request-reply)
+// Agent task pipeline subjects: agenttasks.pipeline.{start,cancel} (core NATS, request-reply)
 // OAuth revocation subject:   bff.oauth.revoked (core NATS, BFF to each BFF replica)
 // KV keys:                    <cluster>/<ns>/<name>
 package bus
@@ -83,6 +84,15 @@ const (
 	// operator asks an agent runner what one audience of a task run may get.
 	// The reply can hold a session token, so no stream may capture the subject.
 	AgentTasksTokenSubject = "agenttasks.token"
+
+	// AgentTasksPipelineStartSubject is the core-NATS request-reply subject on which
+	// the recorder asks an agent runner to start a task run for a build. The recorder
+	// needs the run id in the reply, so no stream may capture the subject.
+	AgentTasksPipelineStartSubject = "agenttasks.pipeline.start"
+
+	// AgentTasksPipelineCancelSubject is the core-NATS request-reply subject on which
+	// the recorder asks an agent runner to cancel the task run of a build.
+	AgentTasksPipelineCancelSubject = "agenttasks.pipeline.cancel"
 
 	// LedgerClaimSubject is the core-NATS request-reply subject the
 	// varroa-recorder answers a build claim on. ClaimRequest carries the

@@ -73,6 +73,9 @@ spec:
 {{- if .Values.secretsEngine.enabled }}
             {{- include "varroa.secretsEngine.env" . | nindent 12 }}
 {{- end }}
+{{- if .Values.agentTasks.enabled }}
+            {{- include "varroa.agentTasks.env" . | nindent 12 }}
+{{- end }}
             - name: VARROA_TELEMETRY_DISABLED
               value: {{ .Values.telemetry.disabled | quote }}
             - name: OTEL_EXPORTER_OTLP_ENDPOINT

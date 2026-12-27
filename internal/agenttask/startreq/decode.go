@@ -32,7 +32,8 @@ var (
 	}
 )
 
-// KnownTrigger reports whether this version can start and own a run of the type.
+// KnownTrigger reports whether this version can start and own a run of the type. The
+// type pipeline is not here, because no door may put a start of a build on the stream.
 func KnownTrigger(triggerType string) bool { return slices.Contains(knownTriggers, triggerType) }
 
 // Decode reads one start request. A part that this version does not know answers
@@ -49,7 +50,8 @@ func Decode(data []byte) (StartRequest, error) {
 	if !KnownTrigger(out.TriggerType) {
 		return out, &UnknownPartError{Part: "triggerType"}
 	}
-	if !followup.KnownCause(out.Cause) {
+	// KnownCause also reads stored runs, so it accepts a cause that no request can hold.
+	if !followup.KnownCause(out.Cause) || out.Cause == followup.CausePipeline {
 		return out, &UnknownPartError{Part: "cause"}
 	}
 	if out.TriggerType != v1alpha1.AgentTaskTriggerForge {

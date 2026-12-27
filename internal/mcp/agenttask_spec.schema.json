@@ -161,12 +161,13 @@
               "description": "FollowUps lets events start more runs for the pull request of this task.",
               "properties": {
                 "causes": {
-                  "description": "Causes are the events.",
+                  "description": "Causes are the events. The cause pipeline has no effect until Varroa has the pipeline step that starts a task.",
                   "items": {
                     "enum": [
                       "build_failed",
                       "changes_requested",
-                      "conflict"
+                      "conflict",
+                      "pipeline"
                     ],
                     "type": "string"
                   },
@@ -294,10 +295,10 @@
       "type": "array"
     },
     "triggers": {
-      "description": "Triggers lists the events that start a run. A manual start needs no entry.",
+      "description": "Triggers lists the events that start a run. A manual start needs no entry. Rule: at most one trigger can have the type pipeline.",
       "items": {
         "additionalProperties": false,
-        "description": "Rules: a cron trigger needs schedule; a forge trigger needs events and repository; a platform trigger needs events from the platform event list; debounce is allowed only on a platform trigger; debounce must be between 1m and 24h.",
+        "description": "Rules: a cron trigger needs schedule; a forge trigger needs events and repository; a platform trigger needs events from the platform event list; debounce is allowed only on a platform trigger; jobs is allowed only on a pipeline trigger; debounce must be between 1m and 24h.",
         "properties": {
           "debounce": {
             "description": "Debounce is the minimum gap between two runs for one item of a platform trigger, such as 30m. An absent value means 10m.",
@@ -310,6 +311,14 @@
               "type": "string"
             },
             "maxItems": 16,
+            "type": "array"
+          },
+          "jobs": {
+            "description": "Jobs lists the job paths of the tenant that a pipeline trigger allows, such as app/main. An entry that ends with /* matches each job below that folder. An empty list matches each job of the tenant.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
             "type": "array"
           },
           "repository": {
@@ -330,13 +339,14 @@
             "type": "string"
           },
           "type": {
-            "description": "Type selects what starts a run: a person, a schedule, a request to the webhook path of the task, a forge event, or an event of Varroa.",
+            "description": "Type selects what starts a run: a person, a schedule, a request to the webhook path of the task, a forge event, an event of Varroa, or a build of the tenant. The type pipeline has no effect until Varroa has the pipeline step that starts a task.",
             "enum": [
               "manual",
               "cron",
               "webhook",
               "forge",
-              "platform"
+              "platform",
+              "pipeline"
             ],
             "type": "string"
           }

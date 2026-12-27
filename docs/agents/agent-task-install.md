@@ -199,7 +199,8 @@ Varroa on that address.
 
 When you turn on agent tasks, a BFF pod can restart, usually one time. The pod can
 start before NATS loads its new grants. The log then shows
-`failed to ensure the agent task start stream`.
+`failed to ensure the agent task start stream`. The gateway and the recorder also
+restart, because the chart changes their environment.
 
 ## Trust the token endpoint
 

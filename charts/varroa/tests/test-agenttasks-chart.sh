@@ -2,10 +2,10 @@
 # =============================================================================
 # Golden render test: the agentTasks feature
 # =============================================================================
-# Verifies the guard, the feature signal on the three Deployments, the
+# Verifies the guard, the feature signal on the five Deployments, the
 # agenttasks rules of the three ClusterRoles in both namespace modes, the
-# NATS grants of the start stream, of the sandbox verbs, and of the token
-# subject, the operator's path to Agent Substrate, its token endpoint, and the
+# NATS grants of the start stream, of the sandbox verbs, of the token subject,
+# and of the pipeline subjects, the operator's path to Agent Substrate, its token endpoint, and the
 # Calico policy of the Substrate egress gateway.
 # =============================================================================
 set -euo pipefail
@@ -83,7 +83,7 @@ refuses "agentTasks.enabled refuses a shim image with a tag" "agentTasks.shim.im
 
 echo ""
 echo "=== feature signal ==="
-for component in operator bff agentrunner; do
+for component in operator bff agentrunner gateway recorder; do
   out=$(helm template "$ROOT" "${COMMON[@]}" "${ENABLED[@]}" -s "templates/$component/deployment.yaml")
   equals "$component gets VARROA_AGENT_TASKS=1" \
     "$(grep -A1 'name: VARROA_AGENT_TASKS$' <<< "$out" | tail -1 | tr -d ' ')" 'value:"1"'
@@ -91,6 +91,9 @@ for component in operator bff agentrunner; do
   rc=0; grep -q 'AGENT_TASKS' <<< "$out" && rc=1 || true
   check "$component gets no signal with the feature off" "$rc"
 done
+out=$(helm template "$ROOT" "${COMMON[@]}" "${RUNNER[@]}")
+rc=0; grep -q 'VARROA_AGENT_TASKS' <<< "$out" && rc=1 || true
+check "no component gets the signal with the feature off" "$rc"
 
 echo ""
 echo "=== rule values ==="
@@ -101,14 +104,17 @@ VALUES=(
   --set-string agentTasks.limits.cpu=3 --set agentTasks.limits.memory=8Gi
   --set 'agentTasks.reach.allowedInternalHosts={models.svc,db.svc}'
 )
-for component in operator bff agentrunner; do
+for component in operator bff agentrunner gateway recorder; do
   out=$(helm template "$ROOT" "${COMMON[@]}" "${ENABLED[@]}" -s "templates/$component/deployment.yaml")
   equals "$component gets the default task limit" "$(env "$out" VARROA_AGENT_TASKS_MAX_PER_TENANT)" '"20"'
   equals "$component gets the default timeout" "$(env "$out" VARROA_AGENT_TASKS_MAX_TIMEOUT)" '"4h"'
   equals "$component gets the default CPU maximum" "$(env "$out" VARROA_AGENT_TASKS_MAX_CPU)" '"2"'
   equals "$component gets the default memory maximum" "$(env "$out" VARROA_AGENT_TASKS_MAX_MEMORY)" '"4Gi"'
   equals "$component gets no internal host by default" "$(env "$out" VARROA_AGENT_TASKS_ALLOWED_INTERNAL_HOSTS)" '""'
-  equals "$component gets one dashboard URL" "$(env "$out" VARROA_DASHBOARD_URL)" '"https://varroa.example.test"'
+  # The gateway checks no task spec, so it needs no dashboard host.
+  if [[ "$component" != gateway ]]; then
+    equals "$component gets one dashboard URL" "$(env "$out" VARROA_DASHBOARD_URL)" '"https://varroa.example.test"'
+  fi
   out=$(helm template "$ROOT" "${COMMON[@]}" "${ENABLED[@]}" "${VALUES[@]}" -s "templates/$component/deployment.yaml")
   equals "$component gets the set task limit" "$(env "$out" VARROA_AGENT_TASKS_MAX_PER_TENANT)" '"7"'
   equals "$component gets the set timeout" "$(env "$out" VARROA_AGENT_TASKS_MAX_TIMEOUT)" '"90m"'
@@ -184,9 +190,8 @@ $JS.API.STREAM.MSG.GET.OBJ_varroa_agent_bundles
 $JS.FC.OBJ_varroa_agent_bundles.>
 agenttasks.token'
 equals "operator only reads the bundle bucket" "$(grants operator "${ENABLED[@]}" | LC_ALL=C sort)" "$(LC_ALL=C sort <<< "$OPERATOR_GRANTS")"
-for user in gateway recorder; do
-  equals "$user holds no task or bundle grant" "$(grants "$user" "${ENABLED[@]}")" ""
-done
+equals "gateway holds no task or bundle grant" "$(grants gateway "${ENABLED[@]}")" ""
+equals "recorder publishes only the pipeline subjects" "$(grants recorder "${ENABLED[@]}")" "agenttasks.pipeline.>"
 for verb in bundlecheck pullrequest pullupdate reviewinfo mergecheck; do
   equals "agent runner publishes forge.$verb" "$(helm template "$ROOT" "${COMMON[@]}" "${ENABLED[@]}" -s templates/nats-auth-config.yaml |
     awk -F'"' -v want="operator.*.forge.$verb" '/^ *user: "/ { user=$2 } $2 == want { print user }' | grep -c agentrunner)" 1

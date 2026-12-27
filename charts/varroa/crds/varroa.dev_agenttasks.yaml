@@ -226,12 +226,15 @@ spec:
                           pull request of this task.
                         properties:
                           causes:
-                            description: Causes are the events.
+                            description: |-
+                              Causes are the events. The cause pipeline has no effect until Varroa has the
+                              pipeline step that starts a task.
                             items:
                               enum:
                               - build_failed
                               - changes_requested
                               - conflict
+                              - pipeline
                               type: string
                             minItems: 1
                             type: array
@@ -394,6 +397,15 @@ spec:
                       maxItems: 16
                       type: array
                       x-kubernetes-list-type: set
+                    jobs:
+                      description: |-
+                        Jobs lists the job paths of the tenant that a pipeline trigger allows, such
+                        as app/main. An entry that ends with /* matches each job below that folder.
+                        An empty list matches each job of the tenant.
+                      items:
+                        type: string
+                      maxItems: 32
+                      type: array
                     repository:
                       description: Repository is the https URL of the repository of
                         a forge trigger.
@@ -415,13 +427,16 @@ spec:
                     type:
                       description: |-
                         Type selects what starts a run: a person, a schedule, a request to the
-                        webhook path of the task, a forge event, or an event of Varroa.
+                        webhook path of the task, a forge event, an event of Varroa, or a build of
+                        the tenant. The type pipeline has no effect until Varroa has the pipeline
+                        step that starts a task.
                       enum:
                       - manual
                       - cron
                       - webhook
                       - forge
                       - platform
+                      - pipeline
                       type: string
                   required:
                   - type
@@ -440,11 +455,16 @@ spec:
                       'placement.moved']))
                   - message: debounce is allowed only on a platform trigger
                     rule: '!has(self.debounce) || self.type == ''platform'''
+                  - message: jobs is allowed only on a pipeline trigger
+                    rule: '!has(self.jobs) || self.type == ''pipeline'''
                   - message: debounce must be between 1m and 24h
                     rule: '!has(self.debounce) || (duration(self.debounce) >= duration(''1m'')
                       && duration(self.debounce) <= duration(''24h''))'
                 maxItems: 8
                 type: array
+                x-kubernetes-validations:
+                - message: at most one trigger can have the type pipeline
+                  rule: self.filter(t, t.type == 'pipeline').size() <= 1
               unattended:
                 description: |-
                   Unattended lists the writes that the task requests to make with no

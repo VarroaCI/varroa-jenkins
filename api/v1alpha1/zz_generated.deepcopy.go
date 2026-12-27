@@ -4780,6 +4780,10 @@ func (in *AgentTaskTrigger) DeepCopyInto(out *AgentTaskTrigger) {
 		out.Debounce = new(metav1.Duration)
 		*out.Debounce = *in.Debounce
 	}
+	if in.Jobs != nil {
+		out.Jobs = make([]string, len(in.Jobs))
+		copy(out.Jobs, in.Jobs)
+	}
 }
 
 // DeepCopy creates a new AgentTaskTrigger, copied from the receiver.

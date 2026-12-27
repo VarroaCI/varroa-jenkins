@@ -8,7 +8,7 @@
 # check must be in the render with the feature on, so a renamed text fails the
 # test. When BASE_CHART names another chart directory
 # (for example the chart of main), its masked render must equal this one byte
-# for byte. Per-render random values are masked first. The mask keeps each line, so
+# for byte, for the default values and with the record store and the runner on. Per-render random values are masked first. The mask keeps each line, so
 # an added or removed line fails the comparison.
 # =============================================================================
 set -euo pipefail
@@ -63,7 +63,7 @@ OFF_SET=$(helm template "$ROOT" $RUNNER $SET 2>/dev/null | mask) || { echo "FAIL
 ON=$(helm template "$ROOT" $RUNNER $SET --set agentTasks.enabled=true 2>/dev/null | mask) || { echo "FAIL: helm template (feature on) failed"; exit 1; }
 
 for text in agenttask AGENT_TASKS agent_tasks agent_bundles 'agent tasks:' taskwork tasks-token operator-tasks \
-  sandbox 'forge\.\(permission\|pullinfo\|bundlecheck\|pullrequest\|pullupdate\|reviewinfo\|mergecheck\)' agenttasks.conflict projectcalico atenet ate-api-server ate-idp-server podcert \
+  sandbox 'forge\.\(permission\|pullinfo\|bundlecheck\|pullrequest\|pullupdate\|reviewinfo\|mergecheck\)' agenttasks.conflict 'agenttasks\.pipeline\.' projectcalico atenet ate-api-server ate-idp-server podcert \
   clustertrustbundle private.example.test 1400Mi '203\.0\.113\.0/24'; do
   rc=0; grep -qi -- "$text" <<< "$ON" || rc=1
   check "$text is in the render with the feature on" "$rc"
@@ -74,6 +74,20 @@ for text in agenttask AGENT_TASKS agent_tasks agent_bundles 'agent tasks:' taskw
 done
 rc=0; diff <(printf '%s\n' "$OFF") <(printf '%s\n' "$OFF_SET") | head -40 || rc=1
 check "no agentTasks value has an effect while the feature is off" "$rc"
+
+# sharedGrants prints the user, the list, and the subject of each grant of the feature
+# that other parts of the chart name too.
+sharedGrants() {
+  awk -F'"' '/^ *user: "/ { user=$2 } /publish: \[/ { list="publish" } /subscribe: \[/ { list="subscribe" }
+    (user == "recorder" && $2 ~ /^agentsessions\./) || (user == "agentrunner" && $2 ~ /^_INBOX_recorder\./) { print user, list, $2 }' <<< "$1"
+}
+RECORDER=$(helm template "$ROOT" $COMMON --set recordStore.enabled=true 2>/dev/null) || { echo "FAIL: helm template (record store) failed"; exit 1; }
+rc=0; grep -qi 'agent_tasks\|agenttasks\.' <<< "$RECORDER" && rc=1 || true
+check "the default render with the record store holds no signal and no task subject" "$rc"
+rc=0; [[ -z "$(sharedGrants "$RECORDER")$(sharedGrants "$OFF_SET")" ]] || rc=1
+check "the recorder reads no session notice, and the runner answers no recorder, with the feature off" "$rc"
+rc=0; [[ "$(sharedGrants "$ON")" == $'agentrunner publish _INBOX_recorder.>\nrecorder subscribe agentsessions.>' ]] || { rc=1; sharedGrants "$ON"; }
+check "the feature gives those two grants" "$rc"
 
 # objects prints the kind and the name of each object of a render.
 objects() {
@@ -87,16 +101,20 @@ check "the feature adds only the objects that this test names" "$rc"
 if [[ -n "${BASE_CHART:-}" ]]; then
   echo ""
   echo "=== Masked render equals the base chart: $BASE_CHART ==="
-  BASE=$(helm template release-name "$BASE_CHART" $COMMON 2>/dev/null) || { echo "FAIL: helm template (base) failed"; exit 1; }
-  BASE_MASKED=$(mask <<< "$BASE")
-  rc=0
-  diff_out=$(mktemp)
-  if ! diff <(printf '%s\n' "$BASE_MASKED") <(printf '%s\n' "$MASKED") > "$diff_out" 2>&1; then
-    rc=1
-    head -40 "$diff_out"
-  fi
-  rm -f "$diff_out"
-  check "masked default render is byte-identical to the base render" "$rc"
+  # equalsBase compares one masked render with the render of the base chart.
+  equalsBase() {
+    local desc="$1" values="$2" render="$3" base diff_out rc=0
+    base=$(helm template release-name "$BASE_CHART" $values 2>/dev/null | mask) || { echo "FAIL: helm template (base) failed"; exit 1; }
+    diff_out=$(mktemp)
+    if ! diff <(printf '%s\n' "$base") <(printf '%s\n' "$render") > "$diff_out" 2>&1; then
+      rc=1
+      head -40 "$diff_out"
+    fi
+    rm -f "$diff_out"
+    check "$desc" "$rc"
+  }
+  equalsBase "masked default render is byte-identical to the base render" "$COMMON" "$MASKED"
+  equalsBase "masked render with the record store and the runner is byte-identical to the base render" "$RUNNER" "$OFF"
 fi
 
 echo ""

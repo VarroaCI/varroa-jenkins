@@ -1909,6 +1909,7 @@ const (
 	ComponentsSchemasAgentTaskFollowUpCauseBuildFailed      ComponentsSchemasAgentTaskFollowUpCause = "build_failed"
 	ComponentsSchemasAgentTaskFollowUpCauseChangesRequested ComponentsSchemasAgentTaskFollowUpCause = "changes_requested"
 	ComponentsSchemasAgentTaskFollowUpCauseConflict         ComponentsSchemasAgentTaskFollowUpCause = "conflict"
+	ComponentsSchemasAgentTaskFollowUpCausePipeline         ComponentsSchemasAgentTaskFollowUpCause = "pipeline"
 	ComponentsSchemasAgentTaskFollowUpCauseRequest          ComponentsSchemasAgentTaskFollowUpCause = "request"
 	ComponentsSchemasAgentTaskFollowUpCauseUpdate           ComponentsSchemasAgentTaskFollowUpCause = "update"
 )
@@ -1921,6 +1922,8 @@ func (e ComponentsSchemasAgentTaskFollowUpCause) Valid() bool {
 	case ComponentsSchemasAgentTaskFollowUpCauseChangesRequested:
 		return true
 	case ComponentsSchemasAgentTaskFollowUpCauseConflict:
+		return true
+	case ComponentsSchemasAgentTaskFollowUpCausePipeline:
 		return true
 	case ComponentsSchemasAgentTaskFollowUpCauseRequest:
 		return true
@@ -2074,6 +2077,7 @@ const (
 	ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCausesBuildFailed      ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCauses = "build_failed"
 	ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCausesChangesRequested ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCauses = "changes_requested"
 	ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCausesConflict         ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCauses = "conflict"
+	ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCausesPipeline         ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCauses = "pipeline"
 )
 
 // Valid indicates whether the value is a known member of the ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCauses enum.
@@ -2084,6 +2088,8 @@ func (e ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCauses) Valid()
 	case ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCausesChangesRequested:
 		return true
 	case ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCausesConflict:
+		return true
+	case ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCausesPipeline:
 		return true
 	default:
 		return false
@@ -2113,6 +2119,7 @@ const (
 	ComponentsSchemasAgentTaskSpecTriggersTypeCron     ComponentsSchemasAgentTaskSpecTriggersType = "cron"
 	ComponentsSchemasAgentTaskSpecTriggersTypeForge    ComponentsSchemasAgentTaskSpecTriggersType = "forge"
 	ComponentsSchemasAgentTaskSpecTriggersTypeManual   ComponentsSchemasAgentTaskSpecTriggersType = "manual"
+	ComponentsSchemasAgentTaskSpecTriggersTypePipeline ComponentsSchemasAgentTaskSpecTriggersType = "pipeline"
 	ComponentsSchemasAgentTaskSpecTriggersTypePlatform ComponentsSchemasAgentTaskSpecTriggersType = "platform"
 	ComponentsSchemasAgentTaskSpecTriggersTypeWebhook  ComponentsSchemasAgentTaskSpecTriggersType = "webhook"
 )
@@ -2125,6 +2132,8 @@ func (e ComponentsSchemasAgentTaskSpecTriggersType) Valid() bool {
 	case ComponentsSchemasAgentTaskSpecTriggersTypeForge:
 		return true
 	case ComponentsSchemasAgentTaskSpecTriggersTypeManual:
+		return true
+	case ComponentsSchemasAgentTaskSpecTriggersTypePipeline:
 		return true
 	case ComponentsSchemasAgentTaskSpecTriggersTypePlatform:
 		return true
@@ -2203,6 +2212,7 @@ const (
 	ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCausesBuildFailed      ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCauses = "build_failed"
 	ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCausesChangesRequested ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCauses = "changes_requested"
 	ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCausesConflict         ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCauses = "conflict"
+	ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCausesPipeline         ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCauses = "pipeline"
 )
 
 // Valid indicates whether the value is a known member of the ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCauses enum.
@@ -2213,6 +2223,8 @@ func (e ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCauses) Va
 	case ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCausesChangesRequested:
 		return true
 	case ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCausesConflict:
+		return true
+	case ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCausesPipeline:
 		return true
 	default:
 		return false
@@ -2242,6 +2254,7 @@ const (
 	ComponentsSchemasAgentTaskSpecInputTriggersTypeCron     ComponentsSchemasAgentTaskSpecInputTriggersType = "cron"
 	ComponentsSchemasAgentTaskSpecInputTriggersTypeForge    ComponentsSchemasAgentTaskSpecInputTriggersType = "forge"
 	ComponentsSchemasAgentTaskSpecInputTriggersTypeManual   ComponentsSchemasAgentTaskSpecInputTriggersType = "manual"
+	ComponentsSchemasAgentTaskSpecInputTriggersTypePipeline ComponentsSchemasAgentTaskSpecInputTriggersType = "pipeline"
 	ComponentsSchemasAgentTaskSpecInputTriggersTypePlatform ComponentsSchemasAgentTaskSpecInputTriggersType = "platform"
 	ComponentsSchemasAgentTaskSpecInputTriggersTypeWebhook  ComponentsSchemasAgentTaskSpecInputTriggersType = "webhook"
 )
@@ -2254,6 +2267,8 @@ func (e ComponentsSchemasAgentTaskSpecInputTriggersType) Valid() bool {
 	case ComponentsSchemasAgentTaskSpecInputTriggersTypeForge:
 		return true
 	case ComponentsSchemasAgentTaskSpecInputTriggersTypeManual:
+		return true
+	case ComponentsSchemasAgentTaskSpecInputTriggersTypePipeline:
 		return true
 	case ComponentsSchemasAgentTaskSpecInputTriggersTypePlatform:
 		return true
@@ -7169,7 +7184,7 @@ type ComponentsSchemasAgentTaskSpec struct {
 		PullRequest *struct {
 			Base *string `json:"base,omitempty"`
 
-			// FollowUps The events that start a run for an open pull request of the task with no person.
+			// FollowUps The events that start a run for an open pull request of the task with no person. The cause pipeline has no effect until Varroa has the pipeline step that starts a task.
 			FollowUps *struct {
 				Causes []ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCauses `json:"causes"`
 			} `json:"followUps,omitempty"`
@@ -7202,8 +7217,11 @@ type ComponentsSchemasAgentTaskSpec struct {
 	} `json:"tenantRef"`
 	Triggers *[]struct {
 		// Debounce A Go duration, such as 10m.
-		Debounce   *string                                    `json:"debounce,omitempty"`
-		Events     *[]string                                  `json:"events,omitempty"`
+		Debounce *string   `json:"debounce,omitempty"`
+		Events   *[]string `json:"events,omitempty"`
+
+		// Jobs The job paths of the Tenant that a pipeline trigger allows. An entry that ends with /* matches each job below that folder. An empty list matches each job of the Tenant. The trigger has no effect until Varroa has the pipeline step that starts a task.
+		Jobs       *[]string                                  `json:"jobs,omitempty"`
 		Repository *string                                    `json:"repository,omitempty"`
 		Schedule   *string                                    `json:"schedule,omitempty"`
 		TimeZone   *string                                    `json:"timeZone,omitempty"`
@@ -7270,7 +7288,7 @@ type ComponentsSchemasAgentTaskSpecInput struct {
 		PullRequest *struct {
 			Base *string `json:"base,omitempty"`
 
-			// FollowUps The events that start a run for an open pull request of the task with no person.
+			// FollowUps The events that start a run for an open pull request of the task with no person. The cause pipeline has no effect until Varroa has the pipeline step that starts a task.
 			FollowUps *struct {
 				Causes []ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCauses `json:"causes"`
 			} `json:"followUps,omitempty"`
@@ -7300,8 +7318,11 @@ type ComponentsSchemasAgentTaskSpecInput struct {
 	} `json:"reach,omitempty"`
 	Triggers *[]struct {
 		// Debounce A Go duration, such as 10m.
-		Debounce   *string                                         `json:"debounce,omitempty"`
-		Events     *[]string                                       `json:"events,omitempty"`
+		Debounce *string   `json:"debounce,omitempty"`
+		Events   *[]string `json:"events,omitempty"`
+
+		// Jobs The job paths of the Tenant that a pipeline trigger allows. An entry that ends with /* matches each job below that folder. An empty list matches each job of the Tenant. The trigger has no effect until Varroa has the pipeline step that starts a task.
+		Jobs       *[]string                                       `json:"jobs,omitempty"`
 		Repository *string                                         `json:"repository,omitempty"`
 		Schedule   *string                                         `json:"schedule,omitempty"`
 		TimeZone   *string                                         `json:"timeZone,omitempty"`

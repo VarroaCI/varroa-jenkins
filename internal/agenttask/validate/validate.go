@@ -44,6 +44,9 @@ const (
 	reservedEnvPrefix = "VARROA_"
 	// defaultPort is the port of a reach entry that names none.
 	defaultPort = 443
+	// maxPipelineJobs is the largest list of jobs of a pipeline trigger. The CRD
+	// holds the same number.
+	maxPipelineJobs = 32
 )
 
 // imagePattern is the image rule of the CRD.
@@ -174,8 +177,12 @@ func Spec(spec *v1alpha1.AgentTaskSpec, o Options) []Problem {
 			add(field+".value", "the value of the env entry %q looks like a credential", e.Name)
 		}
 	}
+	pipelines := 0
 	for i, t := range spec.Triggers {
 		field := fmt.Sprintf("triggers[%d]", i)
+		if t.Jobs != nil && t.Type != v1alpha1.AgentTaskTriggerPipeline {
+			add(field+".jobs", "jobs is allowed only on a pipeline trigger")
+		}
 		switch t.Type {
 		case v1alpha1.AgentTaskTriggerCron:
 			if _, _, err := Cron(t.Schedule, t.TimeZone); err != nil {
@@ -189,6 +196,13 @@ func Spec(spec *v1alpha1.AgentTaskSpec, o Options) []Problem {
 				if !slices.Contains(forgeEvents, e) {
 					add(field+".events", "the forge event %q is not one of %s", e, strings.Join(forgeEvents, ", "))
 				}
+			}
+		case v1alpha1.AgentTaskTriggerPipeline:
+			if pipelines++; pipelines > 1 {
+				add(field+".type", "at most one trigger can have the type pipeline")
+			}
+			if len(t.Jobs) > maxPipelineJobs {
+				add(field+".jobs", "the list holds %d jobs, above the maximum %d", len(t.Jobs), maxPipelineJobs)
 			}
 		}
 	}

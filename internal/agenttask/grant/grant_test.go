@@ -69,8 +69,6 @@ func TestHash(t *testing.T) {
 	}
 }
 
-// TestGrantStaysWithTheTenantObject proves that a grant has no effect under a
-// new Tenant of the same name, and none without a Tenant.
 // TestHashWithoutFollowUps holds the hash of a task with no block followUps. A stored
 // grant names this value, so a new optional field must not change it.
 func TestHashWithoutFollowUps(t *testing.T) {
@@ -87,6 +85,57 @@ func TestHashWithoutFollowUps(t *testing.T) {
 	}
 }
 
+// triggerTask returns a task with one trigger of each type that needs no build.
+func triggerTask() *v1alpha1.AgentTask {
+	task := baseTask()
+	task.Spec.Triggers = []v1alpha1.AgentTaskTrigger{
+		{Type: "manual"},
+		{Type: "cron", Schedule: "0 6 * * 1", TimeZone: "UTC"},
+		{Type: "webhook"},
+		{Type: "forge", Events: []string{"push"}, Repository: "https://git.example.com/a/b"},
+		{Type: "platform", Events: []string{"run.failed"}, Debounce: &metav1.Duration{Duration: 10 * time.Minute}},
+	}
+	return task
+}
+
+// TestHashWithoutPipelineTrigger holds the hash of a task with each other trigger type.
+// A stored grant names this value, so the field jobs must not change it.
+func TestHashWithoutPipelineTrigger(t *testing.T) {
+	const stored = "79cf405419211cfc470a00f6ef375db504f9dd339da8126c59a1e124bf77aac0"
+	if got := Hash(&triggerTask().Spec, tenantUID); got != stored {
+		t.Errorf("hash = %s, want %s", got, stored)
+	}
+}
+
+// TestPipelineTriggerChangesHash proves that a new pipeline trigger, and a change of its
+// jobs, stop a grant until an administrator grants it again.
+func TestPipelineTriggerChangesHash(t *testing.T) {
+	task := triggerTask()
+	grantNow := func() agent.Settings {
+		return agent.Settings{AgentTaskUnattended: map[string]agent.TaskGrant{
+			Key(task): {Tools: []string{"pull_request", "run_pipeline"}, UID: "uid-1", Hash: Hash(&task.Spec, tenantUID)},
+		}}
+	}
+	expect := func(step string, s agent.Settings, want string) {
+		t.Helper()
+		granted, reason := Effective(task, tenantUID, s)
+		if reason != want || (want == v1alpha1.AgentTaskReasonGranted) != slices.Contains(granted, "pull_request") {
+			t.Errorf("%s: Effective = %v, %s; want %s", step, granted, reason, want)
+		}
+	}
+
+	settings := grantNow()
+	expect("before the trigger", settings, v1alpha1.AgentTaskReasonGranted)
+	task.Spec.Triggers = append(task.Spec.Triggers, v1alpha1.AgentTaskTrigger{Type: v1alpha1.AgentTaskTriggerPipeline})
+	expect("a new trigger", settings, v1alpha1.AgentTaskReasonSpecChanged)
+	settings = grantNow()
+	expect("a new grant", settings, v1alpha1.AgentTaskReasonGranted)
+	task.Spec.Triggers[len(task.Spec.Triggers)-1].Jobs = []string{"app/main"}
+	expect("other jobs", settings, v1alpha1.AgentTaskReasonSpecChanged)
+}
+
+// TestGrantStaysWithTheTenantObject proves that a grant has no effect under a
+// new Tenant of the same name, and none without a Tenant.
 func TestGrantStaysWithTheTenantObject(t *testing.T) {
 	task := baseTask()
 	old := Hash(&task.Spec, tenantUID)

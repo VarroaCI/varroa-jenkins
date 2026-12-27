@@ -286,6 +286,36 @@ func TestSpec(t *testing.T) {
 	}
 }
 
+// TestSpecRefusesPipelineTrigger holds the cases of the CRD for a pipeline trigger, so
+// the write routes and the API server give one answer.
+func TestSpecRefusesPipelineTrigger(t *testing.T) {
+	pipeline := func(jobs ...string) v1alpha1.AgentTaskTrigger {
+		return v1alpha1.AgentTaskTrigger{Type: v1alpha1.AgentTaskTriggerPipeline, Jobs: jobs}
+	}
+	for _, tc := range []struct {
+		name     string
+		triggers []v1alpha1.AgentTaskTrigger
+		want     []Problem
+	}{
+		{"no jobs", []v1alpha1.AgentTaskTrigger{pipeline()}, nil},
+		{"32 jobs", []v1alpha1.AgentTaskTrigger{pipeline(slices.Repeat([]string{"app/main"}, 32)...)}, nil},
+		{"a folder, and a * in the middle", []v1alpha1.AgentTaskTrigger{pipeline("app/*", "deploy/*/prod")}, nil},
+		{"beside another type", []v1alpha1.AgentTaskTrigger{{Type: "manual"}, pipeline("app/main")}, nil},
+		{"two pipeline triggers", []v1alpha1.AgentTaskTrigger{pipeline(), pipeline("app/main")},
+			[]Problem{{Field: "triggers[1].type", Message: "at most one trigger can have the type pipeline"}}},
+		{"33 jobs", []v1alpha1.AgentTaskTrigger{pipeline(slices.Repeat([]string{"app/main"}, 33)...)},
+			[]Problem{{Field: "triggers[0].jobs", Message: "the list holds 33 jobs, above the maximum 32"}}},
+		{"jobs on a cron trigger", []v1alpha1.AgentTaskTrigger{{Type: "cron", Schedule: "0 6 * * *", Jobs: []string{"app/main"}}},
+			[]Problem{{Field: "triggers[0].jobs", Message: "jobs is allowed only on a pipeline trigger"}}},
+	} {
+		spec := validSpec()
+		spec.Triggers = tc.triggers
+		if got := Spec(spec, testOptions()); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: problems = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 // workspaceOn returns an edit that sets a workspace on a forge host.
 func workspaceOn(host string) func(*v1alpha1.AgentTaskSpec) {
 	return func(s *v1alpha1.AgentTaskSpec) {

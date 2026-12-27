@@ -14,11 +14,15 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/forgeurl"
 )
 
+// CausePipeline is the step of a build that continues the pull request of the task. The
+// stream of the start requests refuses it, because a build asks for its start directly.
+const CausePipeline = "pipeline"
+
 // KnownCause reports whether this version can start and own a run with the cause.
 // A run that is no follow-up has an empty cause.
 func KnownCause(cause string) bool {
 	switch cause {
-	case "", agent.CauseRequest, agent.CauseUpdate, agent.CauseConflict, agent.CauseBuildFailed, agent.CauseChangesRequested:
+	case "", agent.CauseRequest, agent.CauseUpdate, agent.CauseConflict, agent.CauseBuildFailed, agent.CauseChangesRequested, CausePipeline:
 		return true
 	}
 	return false

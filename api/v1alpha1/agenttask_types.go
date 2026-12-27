@@ -15,6 +15,7 @@ const (
 	AgentTaskTriggerWebhook  = "webhook"
 	AgentTaskTriggerForge    = "forge"
 	AgentTaskTriggerPlatform = "platform"
+	AgentTaskTriggerPipeline = "pipeline"
 )
 
 // Concurrency policies of an AgentTask. The enum on
@@ -125,6 +126,7 @@ type AgentTaskSpec struct {
 	// Triggers lists the events that start a run. A manual start needs no
 	// entry.
 	// +kubebuilder:validation:MaxItems=8
+	// +kubebuilder:validation:XValidation:rule="self.filter(t, t.type == 'pipeline').size() <= 1",message="at most one trigger can have the type pipeline"
 	// +optional
 	Triggers []AgentTaskTrigger `json:"triggers,omitempty"`
 	// Workspace names the repository that a run gets as its work directory.
@@ -176,11 +178,14 @@ type AgentTaskEnv struct {
 // +kubebuilder:validation:XValidation:rule="self.type != 'forge' || (has(self.events) && self.events.size() > 0 && has(self.repository))",message="a forge trigger needs events and repository"
 // +kubebuilder:validation:XValidation:rule="self.type != 'platform' || (has(self.events) && self.events.size() > 0 && self.events.all(e, e in ['run.failed', 'run.interrupted', 'cron.missed', 'signature.refused', 'scan.failed', 'lock.held', 'placement.moved']))",message="a platform trigger needs events from the platform event list"
 // +kubebuilder:validation:XValidation:rule="!has(self.debounce) || self.type == 'platform'",message="debounce is allowed only on a platform trigger"
+// +kubebuilder:validation:XValidation:rule="!has(self.jobs) || self.type == 'pipeline'",message="jobs is allowed only on a pipeline trigger"
 // +kubebuilder:validation:XValidation:rule="!has(self.debounce) || (duration(self.debounce) >= duration('1m') && duration(self.debounce) <= duration('24h'))",message="debounce must be between 1m and 24h"
 type AgentTaskTrigger struct {
 	// Type selects what starts a run: a person, a schedule, a request to the
-	// webhook path of the task, a forge event, or an event of Varroa.
-	// +kubebuilder:validation:Enum=manual;cron;webhook;forge;platform
+	// webhook path of the task, a forge event, an event of Varroa, or a build of
+	// the tenant. The type pipeline has no effect until Varroa has the pipeline
+	// step that starts a task.
+	// +kubebuilder:validation:Enum=manual;cron;webhook;forge;platform;pipeline
 	Type string `json:"type"`
 	// Schedule is the five-field cron schedule of a cron trigger, such as
 	// 0 6 * * 1.
@@ -211,6 +216,12 @@ type AgentTaskTrigger struct {
 	// trigger, such as 30m. An absent value means 10m.
 	// +optional
 	Debounce *metav1.Duration `json:"debounce,omitempty"`
+	// Jobs lists the job paths of the tenant that a pipeline trigger allows, such
+	// as app/main. An entry that ends with /* matches each job below that folder.
+	// An empty list matches each job of the tenant.
+	// +kubebuilder:validation:MaxItems=32
+	// +optional
+	Jobs []string `json:"jobs,omitempty"`
 }
 
 // AgentTaskWorkspace names the repository of a run.
@@ -356,9 +367,10 @@ type AgentTaskPullRequest struct {
 // AgentTaskFollowUps lists the events that start a run for an open pull request of the
 // task with no person.
 type AgentTaskFollowUps struct {
-	// Causes are the events.
+	// Causes are the events. The cause pipeline has no effect until Varroa has the
+	// pipeline step that starts a task.
 	// +kubebuilder:validation:MinItems=1
-	// +kubebuilder:validation:items:Enum=build_failed;changes_requested;conflict
+	// +kubebuilder:validation:items:Enum=build_failed;changes_requested;conflict;pipeline
 	// +listType=set
 	Causes []string `json:"causes"`
 }
