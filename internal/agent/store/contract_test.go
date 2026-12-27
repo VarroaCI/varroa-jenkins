@@ -81,6 +81,7 @@ func runContract(t *testing.T, f factory) {
 		{"TaskClaimIsForTasks", testTaskClaimIsForTasks},
 		{"TaskClaimAndExpiry", testTaskClaimAndExpiry},
 		{"TaskCancelAndPush", testTaskCancelAndPush},
+		{"TaskRunCanceller", testTaskRunCanceller},
 		{"SetPullRequest", testSetPullRequest},
 		{"ListSessionsPullRequest", testListSessionsPullRequest},
 		{"PullRequestRow", testPullRequestRow},

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -29,27 +30,40 @@ func FromPool(ctx context.Context, pool *pgxpool.Pool, o Options) (*Postgres, er
 // Pool returns the pool the store runs on.
 func (p *Postgres) Pool() *pgxpool.Pool { return p.pool }
 
+// insertSessionSQL inserts one session row. $23 is the deadline of the insert, or null. The
+// clock of the database decides, so a wrong clock of a replica has no effect.
+const insertSessionSQL = `
+	INSERT INTO varroa.agent_sessions (id, kind, principal, tenant, cluster, trigger, context,
+	  provider, model, key_source, data_sharing, instructions_sha, tenant_agent_generation,
+	  state, skip_reason, lease_owner, lease_expires_at, started_at, ended_at,
+	  reported_at, exit_code, pull_request)
+	SELECT $1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22
+	WHERE $23::timestamptz IS NULL OR clock_timestamp() <= $23::timestamptz`
+
+// errDeadline means that the database clock is after the deadline of an insert.
+var errDeadline = errors.New("the deadline of the insert passed")
+
 // createSessionTx inserts one session row and its events in tx. The caller
 // normalizes the events and sets now. It returns the session with its
-// defaults filled and the stored events.
-func createSessionTx(ctx context.Context, tx pgx.Tx, s agent.Session, evs []agent.EventInput, now time.Time) (agent.Session, []agent.Event, error) {
+// defaults filled and the stored events. With a deadline that passed, it writes
+// nothing and returns errDeadline.
+func createSessionTx(ctx context.Context, tx pgx.Tx, s agent.Session, evs []agent.EventInput, now time.Time, deadline *time.Time) (agent.Session, []agent.Event, error) {
 	ctxRaw, err := json.Marshal(s.Context)
 	if err != nil {
 		return agent.Session{}, nil, fmt.Errorf("%w: context: %v", ErrInvalid, err)
 	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO varroa.agent_sessions (id, kind, principal, tenant, cluster, trigger, context,
-		  provider, model, key_source, data_sharing, instructions_sha, tenant_agent_generation,
-		  state, skip_reason, lease_owner, lease_expires_at, started_at, ended_at,
-		  reported_at, exit_code, pull_request)
-		VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)`,
+	tag, err := tx.Exec(ctx, insertSessionSQL,
 		s.ID, string(s.Kind), s.Principal, s.Tenant, s.Cluster, s.Trigger, string(ctxRaw),
 		s.Provider, s.Model, string(s.KeySource), string(s.DataSharing), s.InstructionsSHA,
 		s.TenantAgentGeneration, string(s.State), nullable(string(s.SkipReason)),
 		nullable(s.LeaseOwner), s.LeaseExpiresAt, s.StartedAt, s.EndedAt,
-		s.ReportedAt, s.ExitCode, s.PullRequest,
-	); err != nil {
+		s.ReportedAt, s.ExitCode, s.PullRequest, deadline,
+	)
+	if err != nil {
 		return agent.Session{}, nil, fmt.Errorf("insert session: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return agent.Session{}, nil, errDeadline
 	}
 	out, err := appendEvents(ctx, tx, s.ID, evs, now)
 	if err != nil {
@@ -68,6 +82,25 @@ func createSessionTx(ctx context.Context, tx pgx.Tx, s agent.Session, evs []agen
 // The store's clock fills the session defaults. The database clock is never
 // read, so tests control the time.
 func (p *Postgres) CreateUnderLock(ctx context.Context, lockKey string,
+	fn func(ctx context.Context, tx pgx.Tx) (agent.Session, []agent.EventInput, bool, error),
+) (agent.Session, []agent.Event, bool, error) {
+	return p.createUnderLock(ctx, lockKey, nil, fn)
+}
+
+// CreateUnderLockBefore is CreateUnderLock with a deadline. The insert reads the clock of
+// the database, so the wait for the lock and the time of fn count. After the deadline it
+// answers expired, and the whole transaction is rolled back.
+func (p *Postgres) CreateUnderLockBefore(ctx context.Context, lockKey string, deadline time.Time,
+	fn func(ctx context.Context, tx pgx.Tx) (agent.Session, []agent.EventInput, bool, error),
+) (s agent.Session, events []agent.Event, created, expired bool, err error) {
+	s, events, created, err = p.createUnderLock(ctx, lockKey, &deadline, fn)
+	if errors.Is(err, errDeadline) {
+		return agent.Session{}, nil, false, true, nil
+	}
+	return s, events, created, false, err
+}
+
+func (p *Postgres) createUnderLock(ctx context.Context, lockKey string, deadline *time.Time,
 	fn func(ctx context.Context, tx pgx.Tx) (agent.Session, []agent.EventInput, bool, error),
 ) (agent.Session, []agent.Event, bool, error) {
 	if err := p.requireSchema(ctx); err != nil {
@@ -93,7 +126,7 @@ func (p *Postgres) CreateUnderLock(ctx context.Context, lockKey string,
 		if err != nil {
 			return err
 		}
-		out, evs, err = createSessionTx(ctx, tx, s, normalized, now)
+		out, evs, err = createSessionTx(ctx, tx, s, normalized, now, deadline)
 		if err != nil {
 			return err
 		}

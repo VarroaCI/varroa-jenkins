@@ -465,6 +465,8 @@ func StartRequest(sess agent.Session, snap snapshot.Snapshot) sandboxapi.StartRe
 		req.Workspace = &sandboxapi.Workspace{Repository: snap.Workspace.Repository, Ref: snap.Workspace.Ref}
 		if head, _, ok := snap.PullRequestHead(); ok {
 			req.Workspace.Ref = head
+		} else if snap.Build != nil {
+			req.Workspace.Ref, req.Workspace.Commit = snap.Build.Ref, snap.Build.Commit
 		}
 	}
 	for _, r := range snap.Reach {
@@ -511,6 +513,8 @@ func (s *Supervisor) endWith(ctx context.Context, sess agent.Session, state agen
 	}
 	if _, err := s.Store.EndSession(ctx, sess.ID, store.EndInput{
 		From: []agent.SessionState{agent.StateRunning}, LeaseOwner: s.Owner, State: state, Events: append(events, done),
+		// A cancel that waited for the push takes effect here.
+		ApplyCancel: state == agent.StateCancelled,
 	}); err != nil {
 		if !errors.Is(err, store.ErrConflict) {
 			s.warn(ctx, "end the run", sess.ID, err)

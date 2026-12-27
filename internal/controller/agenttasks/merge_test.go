@@ -14,6 +14,7 @@ import (
 
 	"github.com/varroaci/varroa-jenkins/internal/forge"
 	"github.com/varroaci/varroa-jenkins/internal/forge/forgeapi"
+	"github.com/varroaci/varroa-jenkins/internal/forgeurl"
 )
 
 // followRig has a branch "topic" with the pull request and a newer "main".
@@ -548,4 +549,54 @@ func TestMergeCheck(t *testing.T) {
 
 func (r *followRig) mergeCheck(ctx context.Context) (string, error) {
 	return r.b.MergeCheck(ctx, MergeSource{Repo: r.store(nil).Repo, Auth: Auth{Token: gitTestToken}, Start: r.start, Target: r.target})
+}
+
+func TestHoldsCommit(t *testing.T) {
+	r := newFollowRig(t, file("b.txt", "b\n"), file("c.txt", "c\n"))
+	other := r.gitIn(r.work, "commit-tree", r.base+"^{tree}", "-m", "other root")
+	r.gitIn(r.work, "tag", "light", r.start)
+	r.gitIn(r.work, "tag", "-a", "-m", "release", "v1", r.start)
+	r.gitIn(r.work, "push", "-q", "forge", "light", "v1", other+":refs/heads/lost", r.start+":refs/pull/7/head")
+	r.gitIn(r.work, "push", "-qf", "forge", r.target+":refs/heads/lost")
+	absent := strings.Repeat("0123", 10)
+	for name, tc := range map[string]struct {
+		ref, commit string
+		want        bool
+	}{
+		"the head":                        {"refs/heads/main", r.target, true},
+		"an earlier commit":               {"refs/heads/main", r.base, true},
+		"a commit of another branch":      {"refs/heads/main", r.start, false},
+		"a commit that a force push lost": {"refs/heads/lost", other, false},
+		"a commit that no repository has": {"refs/heads/main", absent, false},
+		"a tag":                           {"refs/tags/light", r.start, true},
+		"an annotated tag":                {"refs/tags/v1", r.start, true},
+		"a pull request":                  {"refs/pull/7/head", r.start, true},
+		"an unknown ref":                  {"refs/heads/gone", r.target, false},
+		"a short ref":                     {"main", r.target, false},
+		"a pattern":                       {"refs/heads/*", r.target, false},
+		"an option":                       {"--upload-pack=x", r.target, false},
+		"a short commit":                  {"refs/heads/main", r.target[:10], false},
+	} {
+		if got, err := r.holdsCommit(tc.ref, tc.commit); err != nil || got != tc.want {
+			t.Errorf("%s = %t, %v; want %t", name, got, err, tc.want)
+		}
+	}
+	if left, _ := os.ReadDir(r.workDir); len(left) != 0 {
+		t.Errorf("%d entries stay in the work directory", len(left))
+	}
+
+	r.b.git.maxMergeFile = 512
+	var refusal *Refusal
+	if _, err := r.holdsCommit("refs/heads/main", r.base); !errors.As(err, &refusal) || refusal.Code != forgeapi.CodeRepositoryTooLarge {
+		t.Errorf("a repository above the bound = %v, want the refusal %s", err, forgeapi.CodeRepositoryTooLarge)
+	}
+	r.b.git.maxMergeFile = 0
+	r.b.remoteURL = func(forgeurl.RepoURL) string { return "file://" + r.forge + "-gone" }
+	if _, err := r.holdsCommit("refs/heads/main", r.base); !errors.Is(err, ErrForge) || strings.Contains(err.Error(), gitTestToken) {
+		t.Errorf("a forge that does not answer = %v, want ErrForge and no token", err)
+	}
+}
+
+func (r *followRig) holdsCommit(ref, commit string) (bool, error) {
+	return r.b.HoldsCommit(context.Background(), CommitSource{Repo: r.store(nil).Repo, Auth: Auth{Token: gitTestToken}, Ref: ref, Commit: commit})
 }

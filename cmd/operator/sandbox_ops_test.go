@@ -116,6 +116,8 @@ type fakeBase struct {
 	commits []string
 	calls   int
 	err     error
+	// held maps a full ref to the commit that it holds.
+	held map[string]string
 }
 
 func (f *fakeBase) ResolveBase(context.Context, string, string, string) (string, error) {
@@ -126,6 +128,20 @@ func (f *fakeBase) ResolveBase(context.Context, string, string, string) (string,
 		return "", f.err
 	}
 	return f.commits[min(f.calls, len(f.commits))-1], nil
+}
+
+// ResolveTrusted answers the commit when held names it for the ref.
+func (f *fakeBase) ResolveTrusted(_ context.Context, _, _, ref, commit string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	if f.err != nil {
+		return "", f.err
+	}
+	if f.held[ref] != commit {
+		return "", fmt.Errorf("%w: the ref does not hold the commit", forgeops.ErrInvalidBase)
+	}
+	return commit, nil
 }
 
 func (f *fakeBase) count() int {
@@ -237,6 +253,39 @@ func TestSandboxStart(t *testing.T) {
 	req.Workspace, req.Reach = nil, nil
 	if got := plain.doStart(t, req); got != (sandboxapi.StartReply{OK: true}) || plain.forge.count() != 0 || plain.secrets.namespace != "" {
 		t.Fatalf("start with no workspace and no reach = %+v", got)
+	}
+}
+
+// TestSandboxUsesTheBuildRevision checks the base commit of a run with the commit of a
+// build. TestHoldsCommit of agenttasks reads the refs from a repository.
+func TestSandboxUsesTheBuildRevision(t *testing.T) {
+	t.Parallel()
+
+	start := func(ref string) sandboxapi.StartRequest {
+		req := sandboxStart()
+		req.Workspace.Ref, req.Workspace.Commit = ref, sandboxCommitB
+		return req
+	}
+	held := map[string]string{"refs/heads/main": sandboxCommitB, "refs/tags/v1": sandboxCommitB, "refs/heads/moved": sandboxCommitA}
+	for _, ref := range []string{"refs/heads/main", "refs/tags/v1"} {
+		fx := newSandboxFixture()
+		fx.forge.held = held
+		if got := fx.doStart(t, start(ref)); !got.OK || got.BaseCommit != sandboxCommitB {
+			t.Errorf("%s = %+v, want the commit of the build", ref, got)
+		}
+		// A force push loses the commit. The second start keeps it and reads no forge.
+		fx.forge.held = nil
+		if got := fx.doStart(t, start(ref)); !got.OK || got.BaseCommit != sandboxCommitB || fx.forge.count() != 1 {
+			t.Errorf("second start of %s = %+v after %d reads, want the same commit after 1", ref, got, fx.forge.count())
+		}
+	}
+	lost := newSandboxFixture()
+	lost.forge.held = held
+	if got := lost.doStart(t, start("refs/heads/moved")); got.Code != sandboxapi.CodeInvalid || got.BaseCommit != "" {
+		t.Errorf("a branch that lost the commit = %+v, want a refusal and no other commit", got)
+	}
+	if runs, _, _ := lost.runtime.count(); runs != 0 {
+		t.Errorf("%d sandboxes for a commit that the ref does not hold", runs)
 	}
 }
 

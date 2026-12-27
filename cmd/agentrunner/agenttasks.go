@@ -46,12 +46,14 @@ type agentTasks struct {
 	followUps starts.FollowUps
 	// tokens answers the token requests of the operator on each replica.
 	tokens *tokenreply.Responder
+	// pipeline answers the starts and the cancels of a build on each replica.
+	pipeline *starts.PipelineResponder
 	// supervisor owns the runs of the tasks. It runs on each replica.
 	supervisor *supervisor.Supervisor
 }
 
 // startAgentTasks starts the task cache and builds the start check, the token
-// responder, and the supervisor. key signs the session token of a run, and owner
+// responder, the responder of a build, and the supervisor. key signs the session token of a run, and owner
 // names this replica in a run lease. expiry answers the present lifetime of an
 // approval. The function starts nothing when the feature
 // signal is off.
@@ -126,6 +128,7 @@ func startAgentTasks(ctx context.Context, dyn dynamic.Interface, pg *agentstore.
 		creator:    creator,
 		followUps:  followUps,
 		tokens:     &tokenreply.Responder{Sessions: pg, Cache: tasks, Key: key, Now: time.Now, Logger: logger},
+		pipeline:   &starts.PipelineResponder{Creator: creator, FollowUps: followUps, Runs: runs, Now: time.Now, Logger: logger},
 		supervisor: supervise,
 	}, nil
 }
@@ -150,4 +153,21 @@ func (w taskWriter) WriteStatus(ctx context.Context, t *v1alpha1.AgentTask, st v
 	}
 	_, err = w.dyn.Resource(gvr).Namespace(t.Namespace).Patch(ctx, t.Name, types.MergePatchType, body, metav1.PatchOptions{}, "status")
 	return err
+}
+
+// serve starts the responders of this replica. With the signal off, the replica subscribes
+// to no subject of the tasks. The subscriptions of a build exist when serve returns.
+func (t agentTasks) serve(ctx context.Context, conn *bus.Conn, logger *slog.Logger) {
+	if t.tokens != nil {
+		go func() {
+			if err := t.tokens.Run(ctx, conn); err != nil {
+				logger.Error("agent task token responder stopped", "error", err.Error())
+			}
+		}()
+	}
+	if t.pipeline != nil {
+		if err := t.pipeline.Subscribe(ctx, conn); err != nil {
+			logger.Error("agent task pipeline responder did not start", "error", err.Error())
+		}
+	}
 }

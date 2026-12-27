@@ -206,6 +206,23 @@ func (p *Postgres) ReturnOutputSlot(ctx context.Context, id uuid.UUID, output st
 	})
 }
 
+// SessionByPipelineKeyTx reads the session of one key of a pipeline start, with no time
+// window. The LIKE condition selects the unique index of these keys. Another key answers
+// ErrNotFound.
+func (p *Postgres) SessionByPipelineKeyTx(ctx context.Context, tx pgx.Tx, key string) (agent.Session, error) {
+	s, err := scanSession(tx.QueryRow(ctx, pipelineKeySQL, key))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return agent.Session{}, ErrNotFound
+	}
+	if err != nil {
+		return agent.Session{}, fmt.Errorf("read the session of a trigger key: %w", err)
+	}
+	return s, nil
+}
+
+const pipelineKeySQL = `SELECT ` + sessionCols + ` FROM varroa.agent_sessions
+	WHERE context->'trigger'->>'key' = $1 AND context->'trigger'->>'key' LIKE 'pipeline:%'`
+
 // WaitingTaskRuns returns the runs that wait for an approval, oldest first.
 func (p *Postgres) WaitingTaskRuns(ctx context.Context, limit int) ([]agent.Session, error) {
 	return p.taskRuns(ctx, `state = 'waiting_approval'`, limit)
@@ -353,7 +370,7 @@ func (p *Postgres) CreateTaskApproval(ctx context.Context, id uuid.UUID, a agent
 		now := p.now()
 		if reportFlag(row.value, agent.ReportCancelRequested) {
 			outcome = TaskCancelled
-			return cancelTask(ctx, tx, id, now)
+			return cancelTask(ctx, tx, id, applyCancel(row.value), now)
 		}
 		at := a.RequestedAt
 		if at.IsZero() {
@@ -382,14 +399,20 @@ func (p *Postgres) CreateTaskApproval(ctx context.Context, id uuid.UUID, a agent
 	return outcome, nil
 }
 
-// cancelTask ends a locked running run as cancelled.
-func cancelTask(ctx context.Context, tx pgx.Tx, id uuid.UUID, now time.Time) error {
+// cancelTask ends a locked running run as cancelled and writes its report in the same
+// statement.
+func cancelTask(ctx context.Context, tx pgx.Tx, id uuid.UUID, report any, now time.Time) error {
+	raw, err := json.Marshal(report)
+	if err != nil {
+		return fmt.Errorf("%w: report: %w", ErrInvalid, err)
+	}
 	if err := update(ctx, tx, `
-		UPDATE varroa.agent_sessions SET state = 'cancelled', ended_at = $2, lease_owner = NULL, lease_expires_at = NULL
-		WHERE id = $1`, id, now); err != nil {
+		UPDATE varroa.agent_sessions SET state = 'cancelled', ended_at = $2, lease_owner = NULL, lease_expires_at = NULL,
+		  context = CASE WHEN $4::jsonb = 'null'::jsonb THEN context ELSE jsonb_set(context, ARRAY[$3::text], $4::jsonb, true) END
+		WHERE id = $1`, id, now, agent.CtxReport, string(raw)); err != nil {
 		return err
 	}
-	_, err := appendEvents(ctx, tx, id, []agent.EventInput{doneEnd(agent.StateCancelled)}, now)
+	_, err = appendEvents(ctx, tx, id, []agent.EventInput{doneEnd(agent.StateCancelled)}, now)
 	return err
 }
 
@@ -407,7 +430,7 @@ func (p *Postgres) BeginPush(ctx context.Context, id uuid.UUID) (bool, error) {
 }
 
 // CancelTaskRun ends a running run, or records the request during a push.
-func (p *Postgres) CancelTaskRun(ctx context.Context, id uuid.UUID, at time.Time) (TaskOutcome, error) {
+func (p *Postgres) CancelTaskRun(ctx context.Context, id uuid.UUID, by string, at time.Time) (TaskOutcome, error) {
 	outcome := TaskNotRunning
 	err := p.inTask(ctx, id, agent.CtxReport, func(tx pgx.Tx, row taskRow) error {
 		switch {
@@ -415,10 +438,10 @@ func (p *Postgres) CancelTaskRun(ctx context.Context, id uuid.UUID, at time.Time
 			return nil
 		case reportFlag(row.value, agent.ReportPushing):
 			outcome = TaskCancelDeferred
-			return putTaskKey(ctx, tx, id, agent.CtxReport, setPath(row.value, []string{agent.ReportCancelRequested}, true))
+			return putTaskKey(ctx, tx, id, agent.CtxReport, requestCancel(row.value, by))
 		}
 		outcome = TaskCancelled
-		return cancelTask(ctx, tx, id, at.UTC())
+		return cancelTask(ctx, tx, id, cancelledBy(row.value, by), at.UTC())
 	})
 	if err != nil {
 		return "", err
@@ -435,7 +458,7 @@ func (p *Postgres) UpdateConflict(ctx context.Context, id uuid.UUID, at time.Tim
 		}
 		if reportFlag(row.value, agent.ReportCancelRequested) {
 			outcome = TaskCancelled
-			return cancelTask(ctx, tx, id, at.UTC())
+			return cancelTask(ctx, tx, id, applyCancel(row.value), at.UTC())
 		}
 		outcome = TaskConflict
 		if err := putTaskKey(ctx, tx, id, agent.CtxCause, agent.CauseConflict); err != nil {
@@ -464,6 +487,11 @@ const (
 // runner calls it, so it is no method of Store.
 func (p *Postgres) PullRequestRowOfBranch(ctx context.Context, principal, branch string) (PullRequestRow, error) {
 	return scanPullRequestRow(p.pool.QueryRow(ctx, branchRowSQL, principal, branch))
+}
+
+// PullRequestRowOfBranchTx is PullRequestRowOfBranch under the row lock.
+func (p *Postgres) PullRequestRowOfBranchTx(ctx context.Context, tx pgx.Tx, principal, branch string) (PullRequestRow, error) {
+	return scanPullRequestRow(tx.QueryRow(ctx, branchRowSQL+" FOR UPDATE", principal, branch))
 }
 
 // pullRequestsOfBaseMax bounds the conflict checks of one push for one task.

@@ -236,7 +236,7 @@ func (p *Postgres) CreateSession(ctx context.Context, s agent.Session, events []
 	var out []agent.Event
 	err = pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
 		var err error
-		s, out, err = createSessionTx(ctx, tx, s, evs, now)
+		s, out, err = createSessionTx(ctx, tx, s, evs, now, nil)
 		return err
 	})
 	if err != nil {
@@ -396,9 +396,11 @@ func (p *Postgres) EndSessionTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, in
 	}
 	if err := update(ctx, tx, `
 		UPDATE varroa.agent_sessions
-		SET state = $2, ended_at = $3, lease_owner = NULL, lease_expires_at = NULL
+		SET state = $2, ended_at = $3, lease_owner = NULL, lease_expires_at = NULL,
+		  context = CASE WHEN $4 AND context->'report'->>'cancel_requested' = 'true' AND context->'report' ? 'cancel_requested_by'
+		    THEN jsonb_set(context, '{report,cancelled_by}', context->'report'->'cancel_requested_by') ELSE context END
 		WHERE id = $1 AND state NOT IN ('completed','failed','cancelled','skipped','expired')`,
-		id, string(in.State), now); err != nil {
+		id, string(in.State), now, in.ApplyCancel); err != nil {
 		return nil, err
 	}
 	ids, err := denyPendingApprovals(ctx, tx, id, in.By, endedApprovalReason(in.State), now)

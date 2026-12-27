@@ -3,9 +3,11 @@ package forgeops
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/varroaci/varroa-jenkins/internal/controller/agenttasks"
 	"github.com/varroaci/varroa-jenkins/internal/forge"
 	"github.com/varroaci/varroa-jenkins/internal/forge/forgeapi"
 )
@@ -124,5 +126,68 @@ func addClient(c forge.Client) func(*fixture) {
 	return func(fx *fixture) {
 		fx.secrets.addCred("sa", "a", "tok-a")
 		fx.clients[forge.NewToken([]byte("tok-a"))] = c
+	}
+}
+
+// TestResolveTrusted checks the answers and the errors. TestHoldsCommit of agenttasks
+// reads the same refs from a repository.
+func TestResolveTrusted(t *testing.T) {
+	old, tag := strings.Repeat("b", 40), strings.Repeat("c", 40)
+	secretURL := "https://bot:" + "tok-" + "z@git.example.com/a/b"
+	for name, tc := range map[string]struct {
+		ref, commit string
+		heldErr     error
+		noCred      bool
+		noRunner    bool
+		want        error
+		retry       bool
+	}{
+		"the tip":                       {ref: "refs/heads/main", commit: testSHA},
+		"an earlier commit":             {ref: "refs/heads/main", commit: old},
+		"a tag":                         {ref: "refs/tags/v1", commit: tag},
+		"a branch that lost the commit": {ref: "refs/heads/main", commit: tag, want: ErrInvalidBase},
+		"an unknown ref":                {ref: "refs/heads/gone", commit: testSHA, want: ErrInvalidBase},
+		"a ref that is a URL":           {ref: secretURL, commit: testSHA, want: ErrInvalidBase},
+		"a commit that is a URL":        {ref: "refs/heads/main", commit: secretURL, want: ErrInvalidBase},
+		"a short commit":                {ref: "refs/heads/main", commit: testSHA[:12], want: ErrInvalidBase},
+		"a repository above the bounds": {ref: "refs/heads/main", commit: testSHA, want: ErrInvalidBase,
+			heldErr: &agenttasks.Refusal{Code: forgeapi.CodeRepositoryTooLarge, Message: "too large"}},
+		"a forge that does not answer": {ref: "refs/heads/main", commit: testSHA, heldErr: agenttasks.ErrForge, retry: true},
+		"a ref that goes away before the fetch": {ref: "refs/heads/main", commit: testSHA, retry: true,
+			heldErr: fmt.Errorf("fetch the ref: %w: git: exit status 128: fatal: couldn't find remote ref refs/heads/main", agenttasks.ErrForge)},
+		"a git fault that names the ref": {ref: "refs/heads/main", commit: testSHA, retry: true,
+			heldErr: errors.New("git: exit status 1: cannot lock refs/heads/main at " + testSHA)},
+		"no credential": {ref: "refs/heads/main", commit: testSHA, noCred: true, want: ErrNoReadOnlyCredential},
+		"no git runner": {ref: "refs/heads/main", commit: testSHA, noRunner: true, retry: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx := newFixture(t, "agents-payments")
+			if !tc.noCred {
+				addClient(readOnlyClient())(fx)
+			}
+			git := &fakeBundles{heldErr: tc.heldErr, held: map[string][]string{"refs/heads/main": {testSHA, old}, "refs/tags/v1": {tag}}}
+			if !tc.noRunner {
+				fx.ops.Bundles = git
+			}
+			got, err := fx.ops.ResolveTrusted(context.Background(), "payments", testRepoURL, tc.ref, tc.commit)
+			switch {
+			case tc.want != nil:
+				if !errors.Is(err, tc.want) || got != "" || strings.Contains(err.Error(), tc.ref) || strings.Contains(err.Error(), tc.commit) {
+					t.Fatalf("ResolveTrusted = %q, %v; want %v", got, err, tc.want)
+				}
+			case tc.retry:
+				if err == nil || strings.Contains(err.Error(), tc.ref) || strings.Contains(err.Error(), tc.commit) || errors.Is(err, ErrInvalidBase) || errors.Is(err, ErrNoReadOnlyCredential) {
+					t.Fatalf("err = %v, want an error that a retry can change", err)
+				}
+			case err != nil || got != tc.commit:
+				t.Fatalf("ResolveTrusted = %q, %v; want the commit of the build", got, err)
+			}
+			if err != nil && strings.Contains(err.Error(), "tok-") {
+				t.Fatal("the error holds a token")
+			}
+			if len(git.holds) == 1 && git.holds[0].Auth.Token != "tok-a" {
+				t.Fatal("the read did not use the read-only credential")
+			}
+		})
 	}
 }

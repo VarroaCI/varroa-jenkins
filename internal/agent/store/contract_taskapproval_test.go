@@ -192,7 +192,7 @@ func testTaskClaimIsForTasks(t *testing.T, f factory) {
 	}
 	for name, err := range map[string]error{
 		"BeginPush":          second(s.BeginPush(ctx, sess.ID)),
-		"CancelTaskRun":      second(s.CancelTaskRun(ctx, sess.ID, clock.Now())),
+		"CancelTaskRun":      second(s.CancelTaskRun(ctx, sess.ID, "ann", clock.Now())),
 		"CreateTaskApproval": second(s.CreateTaskApproval(ctx, sess.ID, agent.Approval{ID: uuid.New(), TargetKind: agent.TargetNone, ExpiresAt: clock.Now()}, userEvent("x"))),
 	} {
 		if !errors.Is(err, ErrNotFound) {
@@ -242,7 +242,7 @@ func testTaskCancelAndPush(t *testing.T, f factory) {
 	ctx := context.Background()
 
 	run := addRun(t, s, agent.StateRunning, clock.Now())
-	if out, err := s.CancelTaskRun(ctx, run, clock.Now()); out != TaskCancelled || err != nil {
+	if out, err := s.CancelTaskRun(ctx, run, "ann", clock.Now()); out != TaskCancelled || err != nil {
 		t.Fatalf("cancel = %s, %v", out, err)
 	}
 	if got := eventTexts(t, s, run); !slices.Equal(got, []string{`done {"state":"cancelled","stop":"","usage_estimated":false}`}) {
@@ -251,7 +251,7 @@ func testTaskCancelAndPush(t *testing.T, f factory) {
 	if ok, err := s.BeginPush(ctx, run); ok || err != nil {
 		t.Errorf("push after a cancel = %t, %v; want false", ok, err)
 	}
-	if out, err := s.CancelTaskRun(ctx, run, clock.Now()); out != TaskNotRunning || err != nil {
+	if out, err := s.CancelTaskRun(ctx, run, "ann", clock.Now()); out != TaskNotRunning || err != nil {
 		t.Errorf("a second cancel = %s, %v", out, err)
 	}
 
@@ -259,7 +259,7 @@ func testTaskCancelAndPush(t *testing.T, f factory) {
 	if ok, err := s.BeginPush(ctx, run); !ok || err != nil {
 		t.Fatalf("push = %t, %v", ok, err)
 	}
-	if out, err := s.CancelTaskRun(ctx, run, clock.Now()); out != TaskCancelDeferred || err != nil {
+	if out, err := s.CancelTaskRun(ctx, run, "ann", clock.Now()); out != TaskCancelDeferred || err != nil {
 		t.Errorf("cancel during a push = %s, %v", out, err)
 	}
 	row := getRun(t, s, run)

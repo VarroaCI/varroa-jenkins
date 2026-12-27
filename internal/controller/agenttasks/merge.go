@@ -173,6 +173,70 @@ func (b *Bundles) MergeCheck(ctx context.Context, src MergeSource) (string, erro
 	return m.result, err
 }
 
+// CommitSource names a commit that a full ref of the repository must hold.
+type CommitSource struct {
+	Repo        forgeurl.RepoURL
+	Auth        Auth
+	Ref, Commit string
+}
+
+// heldRef is the name of the fetched ref in the repository historyDir.
+const heldRef = "refs/varroa/held"
+
+// HoldsCommit reports whether the commit is the head of the ref or an ancestor of it. An
+// unknown ref holds no commit. It uses the slot of the merge checks, and it pushes nothing.
+func (b *Bundles) HoldsCommit(ctx context.Context, src CommitSource) (bool, error) {
+	if !forgeurl.IsFullRef(src.Ref) || !forgeurl.IsCommitSHA(src.Commit) {
+		return false, nil
+	}
+	select {
+	case b.mergeSlot <- struct{}{}:
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+	defer func() { <-b.mergeSlot }()
+	r, release, err := b.open(ctx, src.Repo, src.Auth)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	if err := b.reach(ctx, r); err != nil {
+		return false, err
+	}
+	if err := r.makeRepo(ctx, historyDir); err != nil {
+		return false, err
+	}
+	return r.holds(ctx, src.Ref, src.Commit)
+}
+
+func (r *checkout) holds(ctx context.Context, ref, commit string) (bool, error) {
+	small := r.small()
+	// ls-remote answers 2 for a ref that the forge does not have. A fetch gives one exit
+	// code for that and for a forge that does not answer.
+	if _, err := small.remoteIn(ctx, historyDir, "ls-remote", "--quiet", "--exit-code", r.url, ref); err != nil {
+		if exitCode(err) == 2 {
+			return false, nil
+		}
+		return false, fmt.Errorf("find the ref: %w", err)
+	}
+	if _, err := r.localIn(ctx, historyDir, "remote", "add", "forge", r.url); err != nil {
+		return false, err
+	}
+	if _, err := small.remoteIn(ctx, historyDir, "fetch", "--quiet", "--filter=tree:0", "--no-tags", "--no-write-fetch-head",
+		"--no-recurse-submodules", "forge", "+"+ref+":"+heldRef); err != nil {
+		return false, fmt.Errorf("fetch the ref: %w", err)
+	}
+	// merge-base fails for a commit that is absent, so this command finds an absent one first.
+	if _, err := r.localIn(ctx, historyDir, "cat-file", "-e", commit); err != nil {
+		if exitCode(err) == 0 || errors.Is(err, errGitBound) {
+			return false, fmt.Errorf("find the commit: %w", tooLarge(err))
+		}
+		return false, nil
+	}
+	held, err := r.isAncestor(ctx, historyDir, commit, heldRef)
+	return held, tooLarge(err)
+}
+
 func (b *Bundles) mergeHeads(ctx context.Context, r *checkout, start, target string) (merged, error) {
 	if err := b.reach(ctx, r); err != nil {
 		return merged{}, err

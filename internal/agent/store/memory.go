@@ -384,6 +384,9 @@ func (m *Memory) EndSession(_ context.Context, id uuid.UUID, in EndInput) ([]age
 	now := m.now()
 	s.State = in.State
 	s.EndedAt = &now
+	if report := s.Context[agent.CtxReport]; in.ApplyCancel && reportFlag(report, agent.ReportCancelRequested) {
+		s.Context[agent.CtxReport] = applyCancel(report)
+	}
 	s.LeaseOwner = ""
 	s.LeaseExpiresAt = nil
 	pre, err := deniedEvents(m.denyPendingLocked(id, in.By, endedApprovalReason(in.State), now), in.By)

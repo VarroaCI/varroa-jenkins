@@ -19,8 +19,9 @@ import (
 )
 
 // MinSchemaVersion is the lowest record-store migration that this store
-// reads. Migration 00054 adds the last column that sessionCols names.
-const MinSchemaVersion = 54
+// reads. Migration 00058 adds the unique index that lets one key of a pipeline start make
+// one session.
+const MinSchemaVersion = 58
 
 // Lease timing. A lease holder renews its lease every LeaseRenewEvery. A lease
 // that is not renewed for LeaseTTL is expired. A waiting session with no
@@ -101,6 +102,9 @@ type EndInput struct {
 	By     string
 	State  agent.SessionState
 	Events []agent.EventInput
+	// ApplyCancel makes a cancel that arrived during a push the cause of this end. The
+	// report then names the actor of that cancel.
+	ApplyCancel bool
 }
 
 // PullRequestRow is the row that holds the present record of a pull request.
@@ -341,9 +345,11 @@ type Store interface {
 	// BeginPush records that the push of a running run starts. It answers false
 	// for a run that is not running. A cancel after it waits for the push.
 	BeginPush(ctx context.Context, id uuid.UUID) (bool, error)
-	// CancelTaskRun ends a running run as cancelled. During a push it only records
-	// the request. It answers TaskCancelled, TaskCancelDeferred, or TaskNotRunning.
-	CancelTaskRun(ctx context.Context, id uuid.UUID, at time.Time) (TaskOutcome, error)
+	// CancelTaskRun ends a running run as cancelled and writes by to
+	// context.report.cancelled_by in the same statement. During a push it only records
+	// the request with by, and the end of the push applies it. The first actor stays. It
+	// answers TaskCancelled, TaskCancelDeferred, or TaskNotRunning.
+	CancelTaskRun(ctx context.Context, id uuid.UUID, by string, at time.Time) (TaskOutcome, error)
 	// PullRequestRow returns the newest row of a pull request of one principal that is
 	// not skipped and that holds a record. It returns ErrNotFound when no row matches.
 	PullRequestRow(ctx context.Context, principal string, number int) (PullRequestRow, error)

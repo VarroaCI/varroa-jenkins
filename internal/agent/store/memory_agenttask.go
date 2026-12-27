@@ -289,7 +289,7 @@ func (m *Memory) CreateTaskApproval(_ context.Context, id uuid.UUID, a agent.App
 	}
 	now := m.now()
 	if reportFlag(s.Context[agent.CtxReport], agent.ReportCancelRequested) {
-		m.cancelTaskLocked(s, now)
+		m.cancelTaskLocked(s, applyCancel(s.Context[agent.CtxReport]), now)
 		return TaskCancelled, nil
 	}
 	a.State, a.SessionID, a.ClaimedAt = agent.ApprovalPending, id, nil
@@ -303,7 +303,10 @@ func (m *Memory) CreateTaskApproval(_ context.Context, id uuid.UUID, a agent.App
 	return TaskApprovalCreated, nil
 }
 
-func (m *Memory) cancelTaskLocked(s *agent.Session, now time.Time) {
+func (m *Memory) cancelTaskLocked(s *agent.Session, report any, now time.Time) {
+	if report != nil {
+		s.Context[agent.CtxReport] = report
+	}
 	s.State, s.EndedAt, s.LeaseOwner, s.LeaseExpiresAt = agent.StateCancelled, &now, "", nil
 	m.appendLocked(s.ID, []agent.EventInput{doneEnd(agent.StateCancelled)}, now)
 }
@@ -321,7 +324,7 @@ func (m *Memory) BeginPush(_ context.Context, id uuid.UUID) (bool, error) {
 }
 
 // CancelTaskRun ends a running run, or records the request during a push.
-func (m *Memory) CancelTaskRun(_ context.Context, id uuid.UUID, at time.Time) (TaskOutcome, error) {
+func (m *Memory) CancelTaskRun(_ context.Context, id uuid.UUID, by string, at time.Time) (TaskOutcome, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s, err := m.taskLocked(id)
@@ -333,10 +336,10 @@ func (m *Memory) CancelTaskRun(_ context.Context, id uuid.UUID, at time.Time) (T
 	case s.State != agent.StateRunning:
 		return TaskNotRunning, nil
 	case reportFlag(report, agent.ReportPushing):
-		s.Context[agent.CtxReport] = setPath(report, []string{agent.ReportCancelRequested}, true)
+		s.Context[agent.CtxReport] = requestCancel(report, by)
 		return TaskCancelDeferred, nil
 	}
-	m.cancelTaskLocked(s, at.UTC())
+	m.cancelTaskLocked(s, cancelledBy(report, by), at.UTC())
 	return TaskCancelled, nil
 }
 
@@ -353,7 +356,7 @@ func (m *Memory) UpdateConflict(_ context.Context, id uuid.UUID, at time.Time) (
 	case s.State != agent.StateRunning:
 		return TaskNotRunning, nil
 	case reportFlag(report, agent.ReportCancelRequested):
-		m.cancelTaskLocked(s, at.UTC())
+		m.cancelTaskLocked(s, applyCancel(report), at.UTC())
 		return TaskCancelled, nil
 	}
 	s.Context[agent.CtxCause] = agent.CauseConflict

@@ -61,7 +61,7 @@ import (
 // minSchemaVersion is the first record-store schema that holds every table and
 // column the runner reads. It is not below store.MinSchemaVersion of the
 // session store.
-const minSchemaVersion = 54
+const minSchemaVersion = 58
 
 // telemetryFlushTimeout bounds the last log export, so a collector that does not
 // answer does not hold the end of the process.
@@ -213,13 +213,7 @@ func run(logger *slog.Logger, busURL, caFile, passFile string, port int) error {
 	if tasks.supervisor != nil {
 		go tasks.supervisor.Run(ctx)
 	}
-	if tasks.tokens != nil {
-		go func() {
-			if err := tasks.tokens.Run(ctx, conn); err != nil {
-				logger.Error("agent task token responder stopped", "error", err.Error())
-			}
-		}()
-	}
+	tasks.serve(ctx, conn, logger)
 	objs.OnChange(wake)
 	// Every replica hears the kill switch. The settings are read per call, so
 	// the signal wakes the status ticker, which shows the new state at once.

@@ -93,6 +93,27 @@ type Snapshot struct {
 	Event *FollowUpEvent `json:"followUpEvent,omitempty"`
 	// PullRequest is the record of the pull request that the run opened or changes.
 	PullRequest *agent.PullRequest `json:"pull_request,omitempty"`
+	// Caller is the run of a build that asked for this run. The insert of the row writes it,
+	// and no later write changes it.
+	Caller *Caller `json:"caller,omitempty"`
+	// Build is the revision of the build, only when the run checks it out.
+	Build *BuildRevision `json:"build,omitempty"`
+}
+
+// Caller names one step of a run. Wait is the wait mode at the start.
+type Caller struct {
+	Cluster string `json:"cluster"`
+	Tenant  string `json:"tenant"`
+	RunID   string `json:"runID"`
+	StepID  string `json:"stepID"`
+	Attempt int    `json:"attempt"`
+	Wait    string `json:"wait"`
+}
+
+// BuildRevision is a commit and the ref of the workspace repository that must hold it.
+type BuildRevision struct {
+	Ref    string `json:"ref"`
+	Commit string `json:"commit"`
 }
 
 // Limits returns the effective limits of a task. The run route and the start
@@ -226,6 +247,18 @@ func (s Snapshot) PullRequestHead() (commit, fetchRef string, ok bool) {
 	return f.HeadSHA, pullRef(f.Number), true
 }
 
+// FetchRef returns the ref that the sandbox fetches beside the branches and the tags of its
+// clone, or an empty string. The commit of a pull request is on no branch.
+func (s Snapshot) FetchRef() string {
+	if _, ref, ok := s.PullRequestHead(); ok {
+		return ref
+	}
+	if s.Build != nil {
+		return s.Build.Ref
+	}
+	return ""
+}
+
 func pullRef(number int) string { return fmt.Sprintf("refs/pull/%d/head", number) }
 
 // Read decodes the snapshot of a task row. Each reader of a task row uses it.
@@ -256,13 +289,20 @@ func Known(s agent.Session) error {
 	if err := startreq.DecodeStrict(raw, &snap); err != nil {
 		return err
 	}
-	if !startreq.KnownTrigger(snap.Trigger.Type) {
+	if !knownStored(snap.Trigger.Type) {
 		return &startreq.UnknownPartError{Part: "trigger.type"}
 	}
 	if !followup.KnownCause(snap.Cause) {
 		return &startreq.UnknownPartError{Part: "cause"}
 	}
 	return nil
+}
+
+// knownStored reports whether this version can own a stored run of the trigger type. A
+// build starts a run with no message on the stream, so startreq.KnownTrigger does not know
+// the type pipeline.
+func knownStored(triggerType string) bool {
+	return startreq.KnownTrigger(triggerType) || triggerType == v1alpha1.AgentTaskTriggerPipeline
 }
 
 // SameTenant reports whether a run belongs to the present Tenant object. The

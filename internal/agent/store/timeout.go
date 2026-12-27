@@ -374,10 +374,10 @@ func (t *timeoutStore) BeginPush(ctx context.Context, id uuid.UUID) (bool, error
 }
 
 // CancelTaskRun bounds the inner call with the per-call deadline.
-func (t *timeoutStore) CancelTaskRun(ctx context.Context, id uuid.UUID, at time.Time) (TaskOutcome, error) {
+func (t *timeoutStore) CancelTaskRun(ctx context.Context, id uuid.UUID, by string, at time.Time) (TaskOutcome, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errCallDeadline)
 	defer cancel()
-	v0, err := t.inner.CancelTaskRun(ctx, id, at)
+	v0, err := t.inner.CancelTaskRun(ctx, id, by, at)
 	return v0, classify(ctx, err)
 }
 

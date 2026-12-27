@@ -25,7 +25,7 @@ func TestStartRequestFields(t *testing.T) {
 		want  []string
 	}{
 		{StartRequest{}, []string{"Tenant", "TenantUID", "RunID", "Image", "Command", "Env", "Workspace", "Reach", "CPUMillis", "MemoryBytes", "Deadline", "Fork"}},
-		{Workspace{}, []string{"Repository", "Ref"}},
+		{Workspace{}, []string{"Repository", "Ref", "Commit"}},
 		{Reach{}, []string{"Host", "Port", "Scheme", "Passthrough", "AllowForks", "SecretName", "Declaration", "Header", "Prefix"}},
 	} {
 		if got := fields(tc.value); !slices.Equal(got, tc.want) {
@@ -41,7 +41,7 @@ func TestStartRequestRoundTrip(t *testing.T) {
 	in := StartRequest{
 		Tenant: "payments", TenantUID: "uid-1", RunID: "run-1", Image: "registry.invalid/a", Command: []string{"a"},
 		Env:       map[string]string{"MODE": "fast"},
-		Workspace: &Workspace{Repository: "https://forge.test/a/b", Ref: "main"},
+		Workspace: &Workspace{Repository: "https://forge.test/a/b", Ref: "main", Commit: "c1"},
 		Reach: []Reach{{
 			Host: "api.test", Port: 8443, Scheme: "https", Passthrough: true, AllowForks: true,
 			SecretName: "model", Declaration: "engine-model", Header: "Authorization", Prefix: "Bearer ",

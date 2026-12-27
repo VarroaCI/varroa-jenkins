@@ -54,7 +54,7 @@ func TestKnownAcceptsEveryState(t *testing.T) {
 		t.Fatalf("update conflict outcome = %s, want %s", conflictOutcome, store.TaskConflict)
 	}
 	known("update conflict", conflict.ID)
-	stopOutcome, err := f.PG.CancelTaskRun(ctx, conflict.ID, f.now)
+	stopOutcome, err := f.PG.CancelTaskRun(ctx, conflict.ID, "ann", f.now)
 	must("conflict cancel", err)
 	if stopOutcome != store.TaskCancelled {
 		t.Fatalf("conflict cancel outcome = %s, want %s", stopOutcome, store.TaskCancelled)
@@ -116,7 +116,7 @@ func TestKnownAcceptsEveryState(t *testing.T) {
 	}
 	known("push mark", run)
 
-	outcome2, err := f.PG.CancelTaskRun(ctx, run, f.now)
+	outcome2, err := f.PG.CancelTaskRun(ctx, run, "ann", f.now)
 	must("cancel mark", err)
 	if outcome2 != store.TaskCancelDeferred {
 		t.Fatalf("cancel mark outcome = %s, want %s", outcome2, store.TaskCancelDeferred)

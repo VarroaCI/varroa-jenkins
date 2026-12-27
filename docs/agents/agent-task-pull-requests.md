@@ -199,6 +199,17 @@ to see the conflict. The approval then marks each file in conflict.
 The forge must send the push event to Varroa. See [the webhook page](../operations/webhooks.md).
 A push of Varroa to the branch of the pull request starts no check.
 
+### The cause pipeline
+
+This cause has no effect until the pipeline step exists. A build of the branch of the pull
+request can then start a round. The task also needs a trigger of the type `pipeline`.
+
+- The build must run at the last commit that Varroa pushed. The pull request must be open
+  at that commit.
+- When a check of the branch fails, the run is skipped with `not_own_pull_request`.
+- Without the cause in the list, the start is refused, and it leaves no run.
+- A task without `outputs.pullRequest` starts an ordinary run, also on such a branch.
+
 ### Rounds and the stop
 
 A round starts one run. Its trigger is `follow_up`, and the run page shows

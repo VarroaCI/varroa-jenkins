@@ -196,6 +196,9 @@ func TestCancelTaskRun(t *testing.T) {
 		if state := sessionState(t, f, running); state != agent.StateCancelled {
 			t.Errorf("state = %s, want cancelled", state)
 		}
+		if row, err := f.mem.GetSession(context.Background(), uuid.MustParse(running)); err != nil || row.TaskReport().CancelledBy != ActorFrom(f.writer) {
+			t.Errorf("cancelled by %q, %v; want the person", row.TaskReport().CancelledBy, err)
+		}
 		events, err := f.mem.Events(context.Background(), uuid.MustParse(running), 0, 10)
 		if err != nil || len(events) != 1 || events[0].Type != agent.EventDone {
 			t.Errorf("events = %+v, %v; want one done event", events, err)
@@ -209,6 +212,38 @@ func TestCancelTaskRun(t *testing.T) {
 	}
 	if state := sessionState(t, f, waiting); state != agent.StateWaitingApproval {
 		t.Errorf("the waiting run is %s", state)
+	}
+}
+
+// TestNoAgentCancelsARunOfABuild covers the session of a second run and the session of a
+// Tenant agent. Neither one cancels a run that a build started, and a query or a body that
+// names the build changes nothing.
+func TestNoAgentCancelsARunOfABuild(t *testing.T) {
+	f, _, _, _ := newTaskRunFixture(t)
+	const build = "run:team-a/r1"
+	id := addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, time.Now(), func(s *agent.Session) {
+		s.Trigger = "pipeline"
+		s.Context["requestedBy"] = build
+	})
+	addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, time.Now(), nil)
+	for name, claims := range map[string]*auth.Claims{
+		"a task session": {Subject: reviewPrincipal, IssuedAt: time.Now()},
+		"a Tenant agent": {Subject: tenantAgentPrincipal, IssuedAt: time.Now()},
+	} {
+		for _, path := range []string{"/pipelines/team-a/tasks/review/runs/" + id + "/cancel", "/assistant/sessions/" + id + "/cancel"} {
+			body := map[string]any{"canceller": build, "by": build}
+			if code := f.do(t, claims, http.MethodPost, path+"?canceller="+build, body).Code; code != http.StatusForbidden && code != http.StatusNotFound {
+				t.Errorf("%s on %s = %d, want a refusal", name, path, code)
+			}
+		}
+		// The MCP tool calls this function.
+		if _, serr := NewServer(f.deps).CancelAgentTaskRun(context.Background(), claims, "team-a", "review", "", id); serr == nil {
+			t.Errorf("the tool of %s cancelled the run", name)
+		}
+	}
+	row, err := f.mem.GetSession(context.Background(), uuid.MustParse(id))
+	if err != nil || row.State != agent.StateRunning || row.TaskReport().CancelledBy != "" || row.TaskReport().CancelRequested {
+		t.Errorf("run = %s, %+v, %v; want a running run with no canceller", row.State, row.TaskReport(), err)
 	}
 }
 

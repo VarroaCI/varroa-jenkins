@@ -195,8 +195,7 @@ func taskFileOf(snap snapshot.Snapshot, canaryHost string) TaskFile {
 		out.Inputs = map[string]any{}
 	}
 	if snap.Workspace != nil {
-		_, fetchRef, _ := snap.PullRequestHead()
-		out.Workspace = &TaskFileWorkspace{Repository: snap.Workspace.Repository, FetchRef: fetchRef}
+		out.Workspace = &TaskFileWorkspace{Repository: snap.Workspace.Repository, FetchRef: snap.FetchRef()}
 	}
 	if snap.IsFollowUp() && out.Workspace != nil {
 		p := snap.PullRequest

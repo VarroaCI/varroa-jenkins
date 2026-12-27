@@ -71,6 +71,32 @@ func reportFlag(report any, key string) bool {
 	return set
 }
 
+// requestCancel records a cancel that waits for the end of a push. The first request keeps
+// its actor.
+func requestCancel(report any, by string) any {
+	first := !reportFlag(report, agent.ReportCancelRequested)
+	report = setPath(report, []string{agent.ReportCancelRequested}, true)
+	if first && by != "" {
+		report = setPath(report, []string{agent.ReportCancelRequestedBy}, by)
+	}
+	return report
+}
+
+// applyCancel names the actor of the recorded cancel request as the one that ended the run.
+func applyCancel(report any) any {
+	obj, _ := report.(map[string]any)
+	by, _ := obj[agent.ReportCancelRequestedBy].(string)
+	return cancelledBy(report, by)
+}
+
+// cancelledBy names the actor that ended the run. It writes no empty actor.
+func cancelledBy(report any, by string) any {
+	if by == "" {
+		return report
+	}
+	return setPath(report, []string{agent.ReportCancelledBy}, by)
+}
+
 // jsonValue returns the plain JSON form of v, so both stores hold the same types.
 func jsonValue(v any) (any, error) {
 	raw, err := json.Marshal(v)

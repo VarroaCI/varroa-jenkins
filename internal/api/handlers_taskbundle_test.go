@@ -245,7 +245,7 @@ func TestSweepTaskBundles(t *testing.T) {
 		t.Fatalf("bundle = %d", code)
 	}
 	ended := uuid.MustParse(addTaskRun(t, f, agent.KindAgentTask, reviewPrincipal, time.Now(), nil))
-	if _, err := f.mem.CancelTaskRun(context.Background(), ended, time.Now()); err != nil {
+	if _, err := f.mem.CancelTaskRun(context.Background(), ended, "ann", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	unknown := uuid.New()
