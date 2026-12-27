@@ -104,6 +104,9 @@ spec:
             - name: VARROA_IDENTITY_AUDIENCE
               value: {{ .Values.secretsEngine.audience | quote }}
 {{- end }}
+{{- if .Values.agentTasks.enabled }}
+            {{- include "varroa.agentTasks.env" . | nindent 12 }}
+{{- end }}
             - name: VARROA_TELEMETRY_DISABLED
               value: {{ .Values.telemetry.disabled | quote }}
             - name: OTEL_EXPORTER_OTLP_ENDPOINT

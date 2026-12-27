@@ -4,23 +4,22 @@ import (
 	"bytes"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 )
 
 // streamSubjectFilters lists the subject filter of every JetStream stream that
-// the bus creates, and of each key-value bucket and object store. Keep it in
-// step with the Subjects fields of jetstream.go and with the agent task stream.
-var streamSubjectFilters = []string{
-	"mite.*.*.*.out",
-	BuildsWildcard,
-	ActivityWildcard,
-	WebhookWildcard,
-	"agenttasks.start.>",
-	"agenttasks.conflict.>",
-	"$KV.>",
-	"$O.>",
-}
+// the bus creates, and of each key-value bucket and object store. The agent task
+// stream has a copy here, because its package imports this one. The test of
+// internal/agenttask/startreq reads its real filters.
+var streamSubjectFilters = slices.Concat(
+	StreamConfig("s").Subjects,
+	BuildsStreamConfig("s").Subjects,
+	ActivityStreamConfig("s").Subjects,
+	WebhookStreamConfig("s", 1).Subjects,
+	[]string{"agenttasks.start.>", "agenttasks.conflict.>", "$KV.>", "$O.>"},
+)
 
 // natsSubjectMatches reports whether a NATS subject matches a filter. A "*"
 // token matches one token, and a trailing ">" matches one or more tokens.
@@ -44,7 +43,8 @@ func natsSubjectMatches(filter, subject string) bool {
 // TestNoStreamCapturesCredentialSubjects pins that no JetStream stream holds a
 // credential or log subject. The key subject, the desired-state subject, the
 // controller log subject, the controller preview subject, and the identity
-// subjects are core NATS requests that carry sensitive data.
+// subjects are core NATS requests that carry sensitive data. The two pipeline subjects
+// of an agent task carry the inputs of a build, and the recorder needs their reply.
 func TestNoStreamCapturesCredentialSubjects(t *testing.T) {
 	credential := map[string]string{
 		"assistant key set":   OperatorAssistantKeysSubject("core", "set"),
@@ -60,6 +60,8 @@ func TestNoStreamCapturesCredentialSubjects(t *testing.T) {
 		"cell identity":       LedgerIdentitySubject("core", IdentityKindCell),
 		"operator identity":   LedgerIdentitySubject("member-b", IdentityKindOperator),
 		"assistant identity":  LedgerIdentitySubject("core", IdentityKindAssistant),
+		"pipeline start":      AgentTasksPipelineStartSubject,
+		"pipeline cancel":     AgentTasksPipelineCancelSubject,
 	}
 	for name, subject := range credential {
 		for _, filter := range streamSubjectFilters {

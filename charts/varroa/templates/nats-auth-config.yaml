@@ -426,6 +426,8 @@ stringData:
               "$JS.ACK.varroa_agent_tasks.>"
               // The replies to the token requests of the operator.
               "_INBOX_operator.>"
+              // The replies to the pipeline requests of the recorder.
+              "_INBOX_recorder.>"
 {{- end }}
 {{- if .Values.secretsEngine.enabled }}
               // Secrets engine: ask the recorder for the identity of a model
@@ -440,6 +442,9 @@ stringData:
 {{- if .Values.agentTasks.enabled }}
               // Agent tasks: the token requests of the operator.
               "agenttasks.token"
+              // Agent tasks: the start and cancel requests of a build, from the
+              // recorder.
+              "agenttasks.pipeline.>"
 {{- end }}
             ]
           }
@@ -468,6 +473,11 @@ stringData:
 {{- if .Values.secretsEngine.enabled }}
               // The identity reply: the agent runner owns the request inbox.
               "_INBOX_agentrunner.>"
+{{- end }}
+{{- if .Values.agentTasks.enabled }}
+              // Agent tasks: ask the runner to start or cancel the task run of
+              // a build. Core NATS only: the recorder needs the reply.
+              "agenttasks.pipeline.>"
 {{- end }}
               // Live run notifications: tell the BFF that a run changed,
               // so a reader refetches the record without a reload.
@@ -528,6 +538,11 @@ stringData:
               "varroa.ledger.identity.*.cell"
               "varroa.ledger.identity.*.operator"
               "varroa.ledger.identity.*.assistant"
+{{- end }}
+{{- if .Values.agentTasks.enabled }}
+              // Agent tasks: the session notices of the runs that a build waits
+              // on.
+              "agentsessions.>"
 {{- end }}
               "_INBOX_recorder.>"
             ]

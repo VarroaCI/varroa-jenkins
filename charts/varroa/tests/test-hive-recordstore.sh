@@ -4,7 +4,8 @@
 # the core member endpoint for the record-store database.
 # =============================================================================
 #   1. Hive + s3 blobs: the gateway and operator get the blob env, and no
-#      recorder, database, retention, or record-store Secret renders.
+#      recorder, database, retention, or record-store Secret renders. No
+#      component of a member cluster gets the agent task signal.
 #   2. Hive + record store: postgres.mode must be external.
 #   3. Hive + postgres blobs: the gateway reads the DSN from existingSecret;
 #      an empty existingSecret fails; with NetworkPolicy the gateway egress
@@ -59,6 +60,7 @@ grep -q "kind: Cluster$" <<< "$R" && rc=1 || rc=0; check "no CNPG Cluster render
 grep -q "varroa-recordstore-" <<< "$R" && rc=1 || rc=0; check "no record-store role Secret or reference renders" $rc
 grep -q "VARROA_RETENTION_" <<< "$R" && rc=1 || rc=0; check "no retention env renders" $rc
 grep -q "name: varroa-recorder" <<< "$R" && rc=1 || rc=0; check "no recorder PDB or workload renders" $rc
+grep -q "VARROA_AGENT_TASKS" <<< "$OP$GW" && rc=1 || rc=0; check "the operator and the gateway get no agent task signal" $rc
 
 echo "=== 2. Hive + record store requires external Postgres ==="
 OUT=$(helm template t "$ROOT" "${HIVE[@]}" --set recordStore.enabled=true 2>&1 || true)

@@ -457,6 +457,18 @@ describe("the page of one run", () => {
   });
 });
 
+describe("the pipeline trigger of a task", () => {
+  it.each([
+    ["a list", ["app/main", "deploy/*"], "Pipeline: app/main, deploy/*"],
+    ["an empty list", [], "Pipeline: any job"],
+    ["no list", undefined, "Pipeline: any job"],
+  ])("shows the jobs of a pipeline trigger with %s", async (_name, jobs, text) => {
+    const base = createAgentTask().spec;
+    renderTask({ query: "&tab=settings", task: { spec: { ...base, triggers: [{ type: "pipeline", jobs }] } } });
+    expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+});
+
 describe("the automatic follow-ups of a task", () => {
   it("shows the block on the Settings tab with its three causes", async () => {
     const base = createAgentTask().spec;
@@ -469,6 +481,15 @@ describe("the automatic follow-ups of a task", () => {
     expect(
       await screen.findByText("Automatic follow-ups: A build failed, A review requested changes, Conflict with the target branch"),
     ).toBeInTheDocument();
+  });
+
+  it("names the cause pipeline on the Settings tab", async () => {
+    const base = createAgentTask().spec;
+    renderTask({
+      query: "&tab=settings",
+      task: { spec: { ...base, outputs: { pullRequest: { followUps: { causes: ["pipeline"] } } } } },
+    });
+    expect(await screen.findByText("Automatic follow-ups: A pipeline build asked for changes")).toBeInTheDocument();
   });
 
   it("names a run that no person asked for as an automatic follow-up", async () => {

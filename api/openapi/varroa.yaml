@@ -5602,6 +5602,7 @@ components:
           - conflict
           - build_failed
           - changes_requested
+          - pipeline
           type: string
         head:
           description: The head after the push. Absent when the run pushed nothing.
@@ -6022,7 +6023,8 @@ components:
                   type: string
                 followUps:
                   description: The events that start a run for an open pull request
-                    of the task with no person.
+                    of the task with no person. The cause pipeline has no effect until
+                    Varroa has the pipeline step that starts a task.
                   properties:
                     causes:
                       items:
@@ -6030,6 +6032,7 @@ components:
                         - build_failed
                         - changes_requested
                         - conflict
+                        - pipeline
                         type: string
                       minItems: 1
                       type: array
@@ -6102,6 +6105,15 @@ components:
                 items:
                   type: string
                 type: array
+              jobs:
+                description: The job paths of the Tenant that a pipeline trigger allows.
+                  An entry that ends with /* matches each job below that folder. An
+                  empty list matches each job of the Tenant. The trigger has no effect
+                  until Varroa has the pipeline step that starts a task.
+                items:
+                  type: string
+                maxItems: 32
+                type: array
               repository:
                 type: string
               schedule:
@@ -6115,6 +6127,7 @@ components:
                 - webhook
                 - forge
                 - platform
+                - pipeline
                 type: string
             required:
             - type

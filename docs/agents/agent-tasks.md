@@ -1,14 +1,14 @@
 # Agent tasks
 
-An agent task runs a command of your own container image for a pipelines Tenant.
-The command runs in a sandbox. Varroa gives the run a goal, a work directory,
+An agent task runs a command of your own container image in a sandbox for a
+pipelines Tenant. Varroa gives the run a goal, a work directory,
 and the tools of the Tenant. Varroa calls no model for a task. The program in the
 image calls the model with a key from a Secret of the Tenant. Varroa counts no
 model tokens of a task. [Build an image for an agent task](agent-task-images.md)
 describes the image and the probe run that checks it.
 
 A task is an `AgentTask` object in a namespace of the Tenant. The feature is off
-by default. The administrator turns it on with `agentTasks.enabled`. See
+until the administrator sets `agentTasks.enabled`. See
 [Install the agent task sandbox](agent-task-install.md).
 
 ## Example
@@ -49,10 +49,10 @@ The object name is a DNS label of at most 40 characters.
 | `spec.goal` | At most 16 KiB. |
 | `spec.model` | At most 256 characters. The run reads it. Varroa does not use it. |
 | `spec.dataSharing` | `none`, `metadata`, or `logs`. Default `metadata`. |
-| `spec.triggers` | At most 8. The type is `manual`, `cron`, `webhook`, `forge`, or `platform`. |
+| `spec.triggers` | At most 8. The type is `manual`, `cron`, `webhook`, `forge`, `platform`, or `pipeline`. |
 | `spec.workspace` | Optional. `repository` is an `https://` URL. The [Reach](#reach) rules for an IP address, one label, and a public suffix also apply to its host. `ref` is a branch, a tag, or a commit. The default is the default branch. |
 | `spec.reach` | At most 32 hosts that the run may connect to. See [Reach](#reach). |
-| `spec.outputs` | `notes`, `issues`, `webhook`, `review`, and `pullRequest`. Each is off by default. See [Outputs](#outputs). A pull request needs `workspace`. The block `pullRequest.followUps` lets a failed build, a review that requests changes, or a conflict with the target branch start a round. See [automatic follow-ups](agent-task-pull-requests.md#automatic-follow-ups). |
+| `spec.outputs` | `notes`, `issues`, `webhook`, `review`, and `pullRequest`. Each is off by default. See [Outputs](#outputs). A pull request needs `workspace`. `pullRequest.followUps` starts [follow-ups](agent-task-pull-requests.md#automatic-follow-ups) for `build_failed`, `changes_requested`, or `conflict`. The cause `pipeline` has no effect yet. |
 | `spec.limits.timeout` | Default 30 minutes. The maximum is `agentTasks.maxTimeout`, 4 hours by default. |
 | `spec.limits.cpu`, `spec.limits.memory` | Default 1 CPU and 1 GiB. The maximum is `agentTasks.limits`, 2 CPU and 4 GiB by default. |
 | `spec.limits.concurrency` | From 1 to 3. Default 1. |
@@ -69,6 +69,7 @@ A run of a task with a value above a maximum uses the maximum.
 | `cron` | `schedule` has five fields. `timeZone` is an IANA name. The default is `UTC`. |
 | `forge` | `repository` and `events`: `pull_request.opened`, `pull_request.synchronize`, `pull_request.reopened`, `issue_comment.created`, `push`. |
 | `platform` | `events` and `debounce`, from 1 minute to 24 hours. The default is 10 minutes. |
+| `pipeline` | `jobs`: at most 32 job paths of the Tenant. `app/*` matches each job below `app`. An empty list matches each job. At most one for each task. It has no effect until the pipeline step exists. |
 
 A person starts each accepted task by hand, also without a `manual` trigger. See [Start a run](#start-a-run).
 
@@ -221,11 +222,10 @@ Each tool needs read on the Tenant and applies the rules of the routes.
 
 ## Start a run
 
-Each trigger sends a start request. The start check then writes one run. The
+Each trigger except `pipeline` sends a start request. The start check then writes one run. The
 check starts at most one run for each request, also when a request comes twice.
 A request waits for at most one hour while the agent runner is down.
-A request that waits when you turn off the feature can still start a run if you turn on
-the feature again in that hour.
+After a turn-off and a turn-on of the feature in that hour, it can still start a run.
 
 ### By hand
 
@@ -255,8 +255,8 @@ the agent. See [update from the target branch](agent-task-pull-requests.md#updat
 ```
 
 The body is optional. `inputs` is an object with at most 16 keys and 4 KiB. The
-answer is 202 with a `requestId`. The run appears in the list of runs some
-seconds later. Find it by its `requestId`, which is null for each other trigger. An agent session needs an approval for the tool.
+answer is 202 with a `requestId`. Some seconds later, find the
+run in the list by its `requestId`, which is null for each other trigger. An agent session needs an approval for the tool.
 
 | Answer | Cause |
 |---|---|
@@ -475,7 +475,7 @@ The grant is for the task that you reviewed. It has no effect after one of these
 changes:
 
 - A change of the image, the command, the env values, the goal, the model, the
-  workspace, the triggers, the reach, the outputs, `dataSharing`, or `unattended`.
+  workspace, the triggers (also a new one), the reach, the outputs, `dataSharing`, or `unattended`.
 - A new task or a new Tenant with the same name.
 
 The grant state is then `SpecChanged`. Review the task and grant it again. A

@@ -27,12 +27,14 @@ const TRIGGER_LABELS: Record<AgentTaskTrigger["type"], string> = {
   webhook: "Webhook",
   forge: "Forge",
   platform: "Platform",
+  pipeline: "Pipeline",
 };
 
 /** triggerText names a trigger with the value that selects its starts. */
 export function triggerText(t: AgentTaskTrigger): string {
   const label = TRIGGER_LABELS[t.type] ?? t.type;
   if (t.type === "cron") return `${label}: ${t.schedule ?? ""}${t.timeZone ? ` (${t.timeZone})` : ""}`;
+  if (t.type === "pipeline") return `${label}: ${t.jobs?.length ? t.jobs.join(", ") : "any job"}`;
   const parts = [t.events?.join(", "), t.repository, t.debounce && `debounce ${t.debounce}`].filter(Boolean);
   return parts.length > 0 ? `${label}: ${parts.join(" · ")}` : label;
 }
@@ -77,6 +79,7 @@ export const CAUSE_LABELS: Record<string, string> = {
   conflict: "Conflict with the target branch",
   build_failed: "A build failed",
   changes_requested: "A review requested changes",
+  pipeline: "A pipeline build asked for changes",
 };
 
 /** runTriggerText names the trigger of a run. A follow-up that no person asked shows its own name. */

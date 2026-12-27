@@ -296,6 +296,8 @@ func startACLTestServer(t *testing.T) *server.Server {
 						// identity replies (with secretsEngine.enabled)
 						"_INBOX_operator.>",
 						"_INBOX_agentrunner.>",
+						// pipeline starts and cancels (with agentTasks.enabled)
+						"agenttasks.pipeline.>",
 						"$JS.API.STREAM.CREATE.varroa_builds",
 						"$JS.API.STREAM.UPDATE.varroa_builds",
 						"$JS.API.STREAM.INFO.varroa_builds",
@@ -315,6 +317,8 @@ func startACLTestServer(t *testing.T) *server.Server {
 						"varroa.ledger.identity.*.cell",
 						"varroa.ledger.identity.*.operator",
 						"varroa.ledger.identity.*.assistant",
+						// session notices (with agentTasks.enabled)
+						"agentsessions.>",
 						"_INBOX_recorder.>",
 					},
 				),

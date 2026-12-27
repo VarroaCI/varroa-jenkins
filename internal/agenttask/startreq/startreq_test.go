@@ -131,3 +131,16 @@ func TestPublish(t *testing.T) {
 		t.Errorf("error = %v, want ErrTooLarge", err)
 	}
 }
+
+// TestStreamCapturesNoRequestSubject checks the real filters of the stream against the
+// core NATS subjects of the agent tasks. A stream that holds one of them would store a
+// token reply, or answer the recorder in place of the runner.
+func TestStreamCapturesNoRequestSubject(t *testing.T) {
+	for _, filter := range StreamConfig(1).Subjects {
+		for _, subject := range []string{bus.AgentTasksTokenSubject, bus.AgentTasksPipelineStartSubject, bus.AgentTasksPipelineCancelSubject} {
+			if server.SubjectsCollide(filter, subject) {
+				t.Errorf("the filter %q captures %q", filter, subject)
+			}
+		}
+	}
+}

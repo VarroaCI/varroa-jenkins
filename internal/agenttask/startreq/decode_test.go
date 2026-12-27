@@ -43,6 +43,22 @@ func TestDecodeRefusesUnknownParts(t *testing.T) {
 	}
 }
 
+// TestStreamRefusesPipeline refuses the two forms of a start by a build. A user of the
+// stream could else start a run that no build asked for.
+func TestStreamRefusesPipeline(t *testing.T) {
+	const head = `{"namespace":"ns-a","name":"fix","tenant":"tenant-a","tenantUID":"tenant-uid","triggerKey":"pipeline:run-1:step-1:a1",`
+	for _, c := range []struct{ name, rest, part string }{
+		{"the trigger type pipeline", `"triggerType":"pipeline"}`, "triggerType"},
+		{"a follow-up of the cause pipeline", `"triggerType":"follow_up","pullRequest":58,"cause":"pipeline"}`, "cause"},
+	} {
+		_, err := Decode([]byte(head + c.rest))
+		var unknown *UnknownPartError
+		if !errors.As(err, &unknown) || unknown.Part != c.part {
+			t.Errorf("%s: Decode err = %v, want an UnknownPartError of the part %s", c.name, err, c.part)
+		}
+	}
+}
+
 // TestDecodeNoObject answers ErrNoObject for bytes that hold no JSON object.
 func TestDecodeNoObject(t *testing.T) {
 	for _, body := range []string{``, `[]`, `null`, `{`, `"text"`} {

@@ -31,6 +31,7 @@ func fullAgentTask() *AgentTask {
 				{Type: AgentTaskTriggerPlatform, Events: []string{"run.failed"}, Debounce: &metav1.Duration{Duration: 5 * time.Minute}},
 				{Type: AgentTaskTriggerCron, Schedule: "0 3 * * *", TimeZone: "UTC"},
 				{Type: AgentTaskTriggerForge, Events: []string{"push"}, Repository: "https://git.example.org/o/r"},
+				{Type: AgentTaskTriggerPipeline, Jobs: []string{"app/main"}},
 			},
 			Workspace: &AgentTaskWorkspace{Repository: "https://git.example.org/o/r", Ref: "main"},
 			Reach: []AgentTaskReach{{
@@ -159,6 +160,7 @@ func TestAgentTaskDeepCopy(t *testing.T) {
 	cp.Spec.Env[0].Value = "changed"
 	cp.Spec.Triggers[0].Events[0] = "changed"
 	cp.Spec.Triggers[0].Debounce.Duration = 0
+	cp.Spec.Triggers[3].Jobs[0] = "changed"
 	cp.Spec.Workspace.Ref = "changed"
 	*cp.Spec.Reach[0].Credential.Prefix = "changed"
 	cp.Spec.Reach[0].Credential.SecretRef.Name = "changed"
@@ -203,6 +205,7 @@ func TestAgentTaskCopyOfEachPart(t *testing.T) {
 		"tenantRef":  {&s.TenantRef, s.TenantRef.DeepCopy()},
 		"env":        {&s.Env[0], s.Env[0].DeepCopy()},
 		"trigger":    {&s.Triggers[0], s.Triggers[0].DeepCopy()},
+		"pipeline":   {&s.Triggers[3], s.Triggers[3].DeepCopy()},
 		"workspace":  {s.Workspace, s.Workspace.DeepCopy()},
 		"reach":      {&s.Reach[0], s.Reach[0].DeepCopy()},
 		"credential": {s.Reach[0].Credential, s.Reach[0].Credential.DeepCopy()},

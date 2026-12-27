@@ -135,3 +135,20 @@ func TestKnown(t *testing.T) {
 		}
 	}
 }
+
+// TestCausePipelineIsKnown accepts the cause of a build, and a task gives its consent
+// with the same value in the block followUps.
+func TestCausePipelineIsKnown(t *testing.T) {
+	if CausePipeline != "pipeline" || !KnownCause(CausePipeline) {
+		t.Errorf("KnownCause(%q) = false, want the cause pipeline to be known", CausePipeline)
+	}
+	task := &v1alpha1.AgentTask{}
+	task.Spec.Outputs.PullRequest = &v1alpha1.AgentTaskPullRequest{FollowUps: &v1alpha1.AgentTaskFollowUps{Causes: []string{agent.CauseBuildFailed}}}
+	if HasCause(task, CausePipeline) {
+		t.Error("a task with only build_failed gives consent to a build")
+	}
+	task.Spec.Outputs.PullRequest.FollowUps.Causes = []string{agent.CauseBuildFailed, CausePipeline}
+	if !HasCause(task, CausePipeline) {
+		t.Error("a task with the cause pipeline gives no consent to a build")
+	}
+}

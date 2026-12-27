@@ -1,6 +1,7 @@
 package bus
 
 import (
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -13,8 +14,8 @@ import (
 // startAgentRunnerACLServer starts an embedded nats-server with the agentrunner
 // and gateway grants that the chart renders with agentTasks.enabled and
 // secretsEngine.enabled, the agent task grants of the bff and the operator, the
-// assistant identity grants of the recorder, and an admin user that creates the
-// activity stream. The grants match charts/varroa/templates/nats-auth-config.yaml.
+// agent task and assistant identity grants of the recorder, and an admin user that
+// creates the activity stream. The grants match charts/varroa/templates/nats-auth-config.yaml.
 func startAgentRunnerACLServer(t *testing.T) *server.Server {
 	t.Helper()
 	perms := func(pub, sub []string) *server.Permissions {
@@ -68,9 +69,10 @@ func startAgentRunnerACLServer(t *testing.T) *server.Server {
 						"$JS.API.CONSUMER.MSG.NEXT.varroa_agent_tasks.>",
 						"$JS.ACK.varroa_agent_tasks.>",
 						"_INBOX_operator.>",
+						"_INBOX_recorder.>",
 						"varroa.ledger.identity.*.assistant",
 					},
-					[]string{"varroa.assistant.control", "_INBOX_agentrunner.>", "agenttasks.token"},
+					[]string{"varroa.assistant.control", "_INBOX_agentrunner.>", "agenttasks.token", "agenttasks.pipeline.>"},
 				),
 			},
 			{
@@ -85,8 +87,8 @@ func startAgentRunnerACLServer(t *testing.T) *server.Server {
 				Username: "recorder",
 				Password: "rec_pass",
 				Permissions: perms(
-					[]string{"$JS.API.INFO", "_INBOX_agentrunner.>"},
-					[]string{"varroa.ledger.identity.*.assistant"},
+					[]string{"$JS.API.INFO", "_INBOX_agentrunner.>", "agenttasks.pipeline.>"},
+					[]string{"varroa.ledger.identity.*.assistant", "agentsessions.>", "_INBOX_recorder.>"},
 				),
 			},
 			{
@@ -447,4 +449,90 @@ func TestACL_AgentTaskToken(t *testing.T) {
 			t.Errorf("%s published on %s", user, AgentTasksTokenSubject)
 		}
 	}
+}
+
+// aclDenied connects as user, runs op, and reports whether the server denied it. The
+// client stores a violation before it reads the answer to the flush, so no wait is needed.
+func aclDenied(t *testing.T, url, user, pass string, op func(*nats.Conn) error) bool {
+	t.Helper()
+	nc, _ := asyncDenial(t, url, user, pass)
+	if err := op(nc); err != nil {
+		t.Fatalf("%s: %v", user, err)
+	}
+	if err := nc.FlushTimeout(5 * time.Second); err != nil && !errors.Is(err, nats.ErrPermissionViolation) {
+		t.Fatalf("%s: flush: %v", user, err)
+	}
+	return errors.Is(nc.LastError(), nats.ErrPermissionViolation)
+}
+
+// TestPipelineSubjectsACL proves that the recorder alone asks for a start and a cancel,
+// that the agentrunner alone reads and answers them, and that the recorder reads the
+// session notices and sends none.
+func TestPipelineSubjectsACL(t *testing.T) {
+	url := startAgentRunnerACLServer(t).ClientURL()
+	subjects := []string{AgentTasksPipelineStartSubject, AgentTasksPipelineCancelSubject}
+	passwords := map[string]string{"recorder": "rec_pass", "agentrunner": "ar_pass", "gateway": "gw_pass", "bff": "bff_pass", "operator": "op_pass"}
+	publish := func(subject string) func(*nats.Conn) error {
+		return func(nc *nats.Conn) error { return nc.Publish(subject, []byte("{}")) }
+	}
+	subscribe := func(subject string) func(*nats.Conn) error {
+		return func(nc *nats.Conn) error { _, err := nc.SubscribeSync(subject); return err }
+	}
+	check := func(user, what string, op func(*nats.Conn) error, want bool) {
+		t.Helper()
+		if got := aclDenied(t, url, user, passwords[user], op); got != want {
+			t.Errorf("%s %s: denied = %v, want %v", user, what, got, want)
+		}
+	}
+
+	t.Run("the recorder asks and one runner answers", func(t *testing.T) {
+		replies := make(chan struct{}, 4)
+		for range 2 {
+			ar := connectAgentACL(t, url, "agentrunner", "ar_pass", "_INBOX_agentrunner")
+			for _, subject := range subjects {
+				if _, err := ar.ServeRequests(subject, "agentrunner", func([]byte) []byte {
+					replies <- struct{}{}
+					return []byte("reply of " + subject)
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		rec := connectAgentACL(t, url, "recorder", "rec_pass", "_INBOX_recorder")
+		for _, subject := range subjects {
+			msg, err := rec.Request(subject, []byte("{}"), 5*time.Second)
+			if err != nil || string(msg.Data) != "reply of "+subject {
+				t.Fatalf("the recorder asks on %s: %v", subject, err)
+			}
+		}
+		if got := len(replies); got != len(subjects) {
+			t.Errorf("the two replicas handled %d requests, want %d", got, len(subjects))
+		}
+	})
+
+	t.Run("no other user asks", func(t *testing.T) {
+		for _, user := range []string{"gateway", "bff", "operator", "agentrunner"} {
+			for _, subject := range subjects {
+				check(user, "publishes "+subject, publish(subject), true)
+			}
+		}
+	})
+
+	t.Run("only the runner reads the requests", func(t *testing.T) {
+		for user := range passwords {
+			check(user, "subscribes agenttasks.pipeline.>", subscribe("agenttasks.pipeline.>"), user != "agentrunner")
+		}
+	})
+
+	t.Run("the recorder reads the session notices and sends none", func(t *testing.T) {
+		const notice = "agentsessions.core.payments"
+		check("recorder", "subscribes agentsessions.>", subscribe("agentsessions.>"), false)
+		check("recorder", "publishes "+notice, publish(notice), true)
+		check("recorder", "publishes agenttasks.start.payments.fix", publish("agenttasks.start.payments.fix"), true)
+		check("recorder", "publishes "+AgentTasksTokenSubject, publish(AgentTasksTokenSubject), true)
+	})
+
+	t.Run("the runner answers in the inbox of the recorder", func(t *testing.T) {
+		check("agentrunner", "publishes _INBOX_recorder.x", publish("_INBOX_recorder.x"), false)
+	})
 }

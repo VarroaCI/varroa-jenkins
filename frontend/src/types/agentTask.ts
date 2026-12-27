@@ -15,12 +15,14 @@ export interface AgentTaskCondition {
 
 /** One trigger of an AgentTask. */
 export interface AgentTaskTrigger {
-  type: "manual" | "cron" | "webhook" | "forge" | "platform";
+  type: "manual" | "cron" | "webhook" | "forge" | "platform" | "pipeline";
   schedule?: string;
   timeZone?: string;
   events?: string[];
   repository?: string;
   debounce?: string;
+  /** The jobs that a pipeline trigger allows. An empty or absent list allows each job of the tenant. */
+  jobs?: string[];
 }
 
 /** One host that a run can reach. It names a Secret key and never holds a value. */
@@ -150,7 +152,7 @@ export interface AgentTaskPullRequestState {
 }
 
 /** The events that start a run for an open pull request with no person. */
-export type AgentTaskCause = "build_failed" | "changes_requested" | "conflict";
+export type AgentTaskCause = "build_failed" | "changes_requested" | "conflict" | "pipeline";
 
 /** One run with the state of its pull request. The page reads no other field of the detail. */
 export interface AgentTaskRunDetail extends AgentTaskRun {

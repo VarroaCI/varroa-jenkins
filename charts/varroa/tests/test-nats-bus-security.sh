@@ -16,6 +16,7 @@
 #   - Every bus client has a startup probe outlasting the bus startup wait
 #   - By default (auth.mcp.oauth.enabled is true), the bff holds exactly the
 #     OAuth fixture grants; with the value false, no identity holds one
+#   - The grants of a pipeline start of an agent task follow agentTasks.enabled
 # =============================================================================
 set -euo pipefail
 
@@ -709,6 +710,42 @@ if grep -q 'varroa\.ledger\.identity' <<<"$RENDER$AGENTRUNNER_RENDER"; then
   check "with the secrets engine off no identity holds an identity subject" 1
 else
   check "with the secrets engine off no identity holds an identity subject" 0
+fi
+
+# 23. Pipeline start of an agent task (control-bus-security): with
+# agentTasks.enabled, only the recorder publishes the two subjects and only the
+# agent runner reads them and answers. The recorder also reads the session notices.
+TASKS_RENDER=$(helm template "$ROOT" --set auth.oidc.clientSecret=test --set auth.dashboardUrl=https://varroa.test --set recordStore.enabled=true --set agentRunner.enabled=true --set assistant.enabled=true --set agentTasks.enabled=true --set "agentTasks.shim.image=registry.example.test/shim@sha256:$(printf '0%.0s' {1..64})" -s templates/nats-auth-config.yaml 2>/dev/null) || {
+  echo "FAIL: helm template with agentTasks failed"
+  exit 1
+}
+# task_grants prints user, direction, and subject of each grant of a pipeline start. It
+# matches each grant as NATS does, so a wide grant such as *.*.* is in the list too.
+task_grants() {
+  awk -F'"' 'function covers(filter, subject,   f, s, n, m, i) {
+      n = split(filter, f, "."); m = split(subject, s, ".")
+      for (i = 1; i <= n; i++) {
+        if (f[i] == ">") return i <= m
+        if (i > m || (f[i] != "*" && f[i] != s[i])) return 0
+      }
+      return n == m
+    }
+    /user: "/ { user = $2 } /publish:/ { way = "publish" } /subscribe:/ { way = "subscribe" }
+    covers($2, "agenttasks.pipeline.start") || covers($2, "agenttasks.pipeline.cancel") || (user == "recorder" && $2 ~ /^agentsessions/) || (user == "agentrunner" && $2 ~ /^_INBOX_recorder/) { print user, way, $2 }' <<<"$1" | LC_ALL=C sort
+}
+TASKS_WANT='agentrunner publish _INBOX_recorder.>
+agentrunner subscribe agenttasks.pipeline.>
+recorder publish agenttasks.pipeline.>
+recorder subscribe agentsessions.>'
+if diff <(task_grants "$TASKS_RENDER") <(printf '%s\n' "$TASKS_WANT"); then
+  check "only the recorder asks for a pipeline start, and only the agent runner answers" 0
+else
+  check "only the recorder asks for a pipeline start, and only the agent runner answers" 1
+fi
+if [[ -z "$(task_grants "$AGENTRUNNER_RENDER")" ]] && ! grep -q 'agenttasks\.' <<<"$AGENTRUNNER_RENDER"; then
+  check "with agent tasks off no identity holds a grant of a pipeline start" 0
+else
+  check "with agent tasks off no identity holds a grant of a pipeline start" 1
 fi
 
 echo ""

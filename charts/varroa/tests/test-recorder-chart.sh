@@ -102,6 +102,9 @@ periodSeconds=$(grep -B1 "failureThreshold: $failureThreshold" <<< "$DEPLOY" | g
 if [[ -n "$failureThreshold" && -n "$periodSeconds" && $((failureThreshold * periodSeconds)) -eq 240 ]]; then rc=0; else rc=1; fi
 check "recorder startup probe budget = 240s (failureThreshold x periodSeconds)" "$rc"
 
+[[ $(grep_c "VARROA_AGENT_TASKS" "$DEPLOY") -eq 0 ]] && rc=0 || rc=1
+check "recorder has no agent task signal by default" "$rc"
+
 SERVICE=$(extract_doc "Service" "varroa-recorder" "$RENDER_FULL")
 [[ -n "$SERVICE" ]] && rc=0 || rc=1
 check "recorder Service exists" "$rc"

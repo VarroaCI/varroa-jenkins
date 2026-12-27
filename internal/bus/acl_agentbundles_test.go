@@ -50,9 +50,9 @@ func startBundleACLServer(t *testing.T) *server.Server {
 			user("bff", bffBundleGrants...),
 			user("operator", operatorBundleGrants...),
 			user("gateway", "$JS.API.STREAM.*.KV_mite_snapshots", "builds.>", "events.brood.>"),
-			user("recorder", "$JS.API.STREAM.INFO.varroa_builds", "runs.>", "activity.>"),
+			user("recorder", "$JS.API.STREAM.INFO.varroa_builds", "runs.>", "activity.>", "agenttasks.pipeline.>"),
 			user("agentrunner", "agentsessions.>", "agenttasks.start.>", "$JS.API.STREAM.INFO.varroa_agent_tasks",
-				"$JS.API.CONSUMER.CREATE.varroa_agent_tasks.>"),
+				"$JS.API.CONSUMER.CREATE.varroa_agent_tasks.>", "_INBOX_recorder.>"),
 		},
 	})
 	if err != nil {

@@ -205,10 +205,11 @@ func TestAgentTaskSpecRoundTrip(t *testing.T) {
 		"workspace": {"repository": "https://git.example.com/a/b", "ref": "main"},
 		"reach": [{"host": "api.example.com", "scheme": "https", "port": 443, "env": "KEY", "allowForks": true,
 			"credential": {"secretRef": {"name": "s", "key": "k"}, "header": "X-Key", "prefix": ""}}],
-		"outputs": {"notes": true, "webhook": true, "review": true, "pullRequest": {},
+		"outputs": {"notes": true, "webhook": true, "review": true, "pullRequest": {"followUps": {"causes": ["pipeline"]}},
 			"issues": {"forge": "gitea", "repo": "https://git.example.com/a/b", "labels": ["x"]}},
 		"triggers": [{"type": "cron", "schedule": "0 6 * * 1", "timeZone": "UTC"},
-			{"type": "platform", "events": ["run.failed"], "debounce": "30m"}],
+			{"type": "platform", "events": ["run.failed"], "debounce": "30m"},
+			{"type": "pipeline", "jobs": ["app/main", "deploy/*"]}],
 		"limits": {"timeout": "1h", "cpu": "500m", "memory": "1Gi", "runsPerDay": 5, "concurrency": 2, "concurrencyPolicy": "Replace"},
 		"unattended": ["pull_request"]
 	}`), &full); err != nil {

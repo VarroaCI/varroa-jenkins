@@ -80,6 +80,8 @@ func TestAgentTaskFollowUpCauses(t *testing.T) {
 		{"build_failed", []interface{}{"build_failed"}, true},
 		{"changes_requested", []interface{}{"changes_requested"}, true},
 		{"conflict", []interface{}{"conflict"}, true},
+		{"pipeline", []interface{}{"pipeline"}, true},
+		{"all four causes", []interface{}{"build_failed", "changes_requested", "conflict", "pipeline"}, true},
 		{"both causes", []interface{}{"build_failed", "changes_requested"}, true},
 		{"all three causes", []interface{}{"build_failed", "changes_requested", "conflict"}, true},
 		{"an empty list", []interface{}{}, false},
@@ -94,6 +96,41 @@ func TestAgentTaskFollowUpCauses(t *testing.T) {
 		errs = append(errs, listtype.ValidateListSetsAndMaps(nil, h.s, obj)...)
 		if got := len(errs) == 0; got != c.want {
 			t.Errorf("%s: accepted = %v, want %v; errors %v", c.name, got, c.want, errs)
+		}
+	}
+}
+
+// TestAgentTaskPipelineJobs checks both ends of the list jobs against the schema. A CEL
+// fixture holds no schema refusal. An entry with a * in another place is valid.
+func TestAgentTaskPipelineJobs(t *testing.T) {
+	const file = "varroa.dev_agenttasks.yaml"
+	h, fx := newHarness(t, filepath.Join(crdDir, file)), loadFixture(t, filepath.Join("testdata", "cel", file))
+	jobs := func(items int) []interface{} {
+		out := make([]interface{}, items)
+		for i := range out {
+			out[i] = "app/main"
+		}
+		return out
+	}
+	for _, c := range []struct {
+		name string
+		jobs []interface{}
+		want bool
+	}{
+		{"an empty list", jobs(0), true},
+		{"32 jobs", jobs(32), true},
+		{"33 jobs", jobs(33), false},
+		{"a folder, and a * in the middle", []interface{}{"app/*", "deploy/*/prod"}, true},
+	} {
+		obj := materialize(t, fx.Base, map[string]interface{}{"spec": map[string]interface{}{
+			"triggers": []interface{}{map[string]interface{}{"type": "pipeline", "jobs": c.jobs}},
+		}})
+		errs := apiservervalidation.ValidateCustomResource(nil, obj, h.sv)
+		if got := len(errs) == 0; got != c.want {
+			t.Errorf("%s: accepted = %v, want %v; errors %v", c.name, got, c.want, errs)
+		}
+		if !c.want && (len(errs) != 1 || errs[0].Field != "spec.triggers[0].jobs") {
+			t.Errorf("%s: errors %v, want one error on spec.triggers[0].jobs", c.name, errs)
 		}
 	}
 }
