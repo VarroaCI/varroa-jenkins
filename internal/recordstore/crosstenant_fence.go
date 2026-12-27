@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 )
 
@@ -20,9 +18,9 @@ import (
 // deleted Tenant can come back as a new object of that name for other people.
 // The fence keeps a pipeline of the new object from the runs of the object
 // before it. The BFF run fence uses the same instant.
-func crossTenantRunFence(ctx context.Context, pool livenessQuerier, tenant string) (time.Time, error) {
+func crossTenantRunFence(ctx context.Context, db livenessQuerier, tenant string) (time.Time, error) {
 	var created *time.Time
-	if err := pool.QueryRow(ctx, `
+	if err := db.QueryRow(ctx, `
 		SELECT max(tenant_created_at)
 		FROM varroa.tenant_placements
 		WHERE tenant = $1 AND `+livePlacementSQL+`
@@ -38,8 +36,8 @@ func crossTenantRunFence(ctx context.Context, pool livenessQuerier, tenant strin
 // crossTenantRunFenced reports whether the run fence of rec's own tenant
 // refuses rec. A run created before the fence instant belongs to an earlier
 // tenant object of the same name.
-func crossTenantRunFenced(ctx context.Context, pool *pgxpool.Pool, rec crossTenantRunRecord) (bool, error) {
-	fence, err := crossTenantRunFence(ctx, pool, rec.tenant)
+func crossTenantRunFenced(ctx context.Context, db livenessQuerier, rec crossTenantRunRecord) (bool, error) {
+	fence, err := crossTenantRunFence(ctx, db, rec.tenant)
 	if err != nil {
 		return false, err
 	}

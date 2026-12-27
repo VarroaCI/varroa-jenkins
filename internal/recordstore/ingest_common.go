@@ -105,6 +105,10 @@ const startLostRunSQL = `(runs.result IS NOT DISTINCT FROM 'INTERRUPTED' AND run
 // removes the mark's reason.
 const heartbeatLostRunSQL = `(runs.result IS NOT DISTINCT FROM 'INTERRUPTED' AND runs.payload->>'interrupted_reason' IS NOT DISTINCT FROM '` + ReasonHeartbeatLost + `')`
 
+// provisionalEndRunSQL matches a stored row whose end is provisional. The
+// build of such a run can still live and wait on a task run.
+const provisionalEndRunSQL = `(` + startLostRunSQL + ` OR ` + heartbeatLostRunSQL + `)`
+
 // heartbeatLostLogSummarySQL removes the mark's incomplete_reason from the
 // stored log summary when the real run.log reports the log complete. The
 // mark writes incomplete true with a reason, and the real run.log, which

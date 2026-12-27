@@ -129,6 +129,7 @@ func main() {
 		SweepMaxPending:        sweepMaxPendingFromEnv(),
 		ConfirmedGoneGrace:     confirmedGoneGraceFromEnv(),
 		DashboardURL:           dashboardURLFromEnv(),
+		AgentTasks:             agentTasksFromEnv(),
 		Identity:               identityCfg,
 		Logger:                 logger,
 	}
@@ -150,6 +151,12 @@ func main() {
 // webhook payload uses to link a run. An empty value omits that link.
 func dashboardURLFromEnv() string {
 	return os.Getenv("VARROA_DASHBOARD_URL")
+}
+
+// agentTasksFromEnv reports the signal of the agent tasks feature. Only the
+// value 1 turns the feature on.
+func agentTasksFromEnv() bool {
+	return os.Getenv("VARROA_AGENT_TASKS") == "1"
 }
 
 // identityConfigFromEnv reads the settings of the identity signer. It answers nil

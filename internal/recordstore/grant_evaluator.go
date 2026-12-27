@@ -156,15 +156,7 @@ func (e *GrantEvaluator) CheckPlacement(ctx context.Context, in PlacementInput) 
 		return GrantResult{}, err
 	}
 
-	if _, isMember := memberForCell(row.members, in.Namespace, in.Cell); !isMember {
-		return GrantResult{Allow: false, ReasonCode: ReasonFenced,
-			Message: fmt.Sprintf("cell %s is not the placement of tenant %s", in.Cell, in.Tenant)}, nil
-	}
-	if in.PlacementGeneration != row.generation {
-		return GrantResult{Allow: false, ReasonCode: ReasonNotReady,
-			Message: fmt.Sprintf("placement generation %d is stale for tenant %s", in.PlacementGeneration, in.Tenant)}, nil
-	}
-	return GrantResult{Allow: true}, nil
+	return decideCurrentPlacement(row.members, row.generation, in), nil
 }
 
 // checkPlacementNoRow answers CheckPlacement's first order for a tenant

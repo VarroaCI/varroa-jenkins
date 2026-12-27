@@ -92,6 +92,19 @@ func waitNotification(req ClaimRequest, runID, state string) RunNotification {
 	}
 }
 
+// notifyTaskRow publishes that a link row of the run of intent changed. It
+// carries the identity of the calling run alone: no task, no state, and no
+// result. The caller sends it after its commit.
+func notifyTaskRow(notifier *RunNotifier, intent *intentRow) {
+	notifier.Notify(RunNotification{
+		Kind:    "task",
+		Cluster: intent.cluster,
+		Tenant:  intent.tenant,
+		JobPath: intent.jobPath,
+		RunID:   intent.runID.String(),
+	})
+}
+
 // notificationFor builds the notification one ingest envelope publishes.
 // It reads the envelope alone, so no route re-reads the row it wrote.
 // ok is false for a kind that publishes nothing, and for a running-build

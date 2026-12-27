@@ -229,6 +229,21 @@ func TestDashboardURLFromEnv(t *testing.T) {
 	}
 }
 
+// TestAgentTaskDepsFromTheEnvironment asserts that only the value 1 turns the
+// agent task kinds on, and that the responder gets the cluster of the recorder.
+func TestAgentTaskDepsFromTheEnvironment(t *testing.T) {
+	for value, want := range map[string]bool{"1": true, "": false, "0": false, "true": false} {
+		t.Setenv("VARROA_AGENT_TASKS", value)
+		if got := agentTasksFromEnv(); got != want {
+			t.Errorf("agentTasksFromEnv() with %q = %v, want %v", value, got, want)
+		}
+	}
+	deps := agentTaskDeps(Config{AgentTasks: true, ClusterName: "core", DashboardURL: "https://varroa.example.test"})
+	if !deps.AgentTasks || deps.Cluster != "core" || deps.DashboardURL != "https://varroa.example.test" {
+		t.Errorf("agentTaskDeps() = %+v", deps)
+	}
+}
+
 // TestWireActivityPublisherWiresIngestAndBackstop guards the recorder's
 // activity wiring. A missed call would leave the ingest path or the backstop
 // round with no publisher, and they would then publish no activity at all.
