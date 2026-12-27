@@ -6,6 +6,7 @@ import {
   roleBindingOwnerSummary,
   type RoleBindingOwner,
 } from "./roleBindingOwner";
+import { FEATURES_OFF } from "../context/FeaturesContext";
 import type { Features, ObjectMeta, VarroaRoleBindingSpec } from "../types";
 
 const TA_NAME = "tenantagent-0eb3bb0eec318ce4";
@@ -29,7 +30,7 @@ const bsAnnotations = {
   "varroa.dev/broodschedule-name": "nightly",
 };
 
-const on: Features = { agentTasks: true };
+const on: Features = { ...FEATURES_OFF, agentTasks: true };
 
 describe("roleBindingOwner", () => {
   it("returns the TenantAgent for its labels and derived name", () => {
@@ -47,7 +48,7 @@ describe("roleBindingOwner", () => {
       name: "nightly update",
     });
     // With the feature off, no operator writes the binding again.
-    expect(roleBindingOwner({ name: TASK_NAME, labels: taskLabels }, { agentTasks: false })).toBeNull();
+    expect(roleBindingOwner({ name: TASK_NAME, labels: taskLabels }, FEATURES_OFF)).toBeNull();
     expect(roleBindingOwner({ name: "copy-of-task", labels: taskLabels }, on)).toBeNull();
     expect(roleBindingOwner({ name: `${TASK_NAME}0`, labels: taskLabels }, on)).toBeNull();
     expect(roleBindingOwner({ name: TASK_NAME, labels: { ...taskLabels, "varroa.dev/agent-task": "false" } }, on)).toBeNull();

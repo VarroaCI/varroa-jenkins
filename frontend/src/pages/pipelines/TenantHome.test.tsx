@@ -31,7 +31,7 @@ vi.mock("./ProposePipelineCard", () => ({
   default: () => <div>propose-card</div>,
 }));
 const mockListAgentTasks = vi.fn();
-const mockFeatures = vi.fn(() => ({ agentTasks: false }));
+const mockFeatures = vi.fn(() => ({ agentTasks: false, secretsEngine: false }));
 vi.mock("../../context/FeaturesContext", () => ({ useFeatures: () => mockFeatures() }));
 
 vi.mock("../../api/client", () => ({
@@ -1434,10 +1434,10 @@ describe("the agent tasks of the tenant home", () => {
     mockListAgentTasks.mockResolvedValue({ items: [createAgentTask({ tenant: "payments" })] });
     mockListPipelines.mockResolvedValue(pipelineList("payments", []));
   });
-  afterEach(() => mockFeatures.mockReturnValue({ agentTasks: false }));
+  afterEach(() => mockFeatures.mockReturnValue({ agentTasks: false, secretsEngine: false }));
 
   it("shows the card while the cell disclosure is closed", async () => {
-    mockFeatures.mockReturnValue({ agentTasks: true });
+    mockFeatures.mockReturnValue({ agentTasks: true, secretsEngine: false });
     renderPage("/pipelines/payments");
     expect(await screen.findByText("Agent tasks")).toBeVisible();
     expect(document.getElementById("tenant-cell-disclosure")).toHaveAttribute("hidden");

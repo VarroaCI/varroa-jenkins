@@ -63,7 +63,7 @@ const operatorBinding = createRoleBinding({
 describe("RoleBindingForm — an operator-made binding", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockFeatures.mockReturnValue({ agentTasks: false });
+    mockFeatures.mockReturnValue({ agentTasks: false, secretsEngine: false });
     mockParams.name = operatorBinding.metadata.name;
     mockListRoles.mockResolvedValue({ items: [createRole({ metadata: { name: "operator" } })] });
     mockGetRoleBinding.mockResolvedValue(operatorBinding);
@@ -108,7 +108,7 @@ describe("RoleBindingForm — an operator-made binding", () => {
   });
 
   it("shows the owner and no Save for the binding of an agent task", async () => {
-    mockFeatures.mockReturnValue({ agentTasks: true });
+    mockFeatures.mockReturnValue({ agentTasks: true, secretsEngine: false });
     mockGetRoleBinding.mockResolvedValue(taskBinding);
     renderWithProviders(<RoleBindingForm />);
     expect((await screen.findByRole("note")).textContent).toContain(

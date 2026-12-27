@@ -17,7 +17,7 @@ describe("routeContext", () => {
     ["/", { route: "dashboard" }],
     ["/settings/users", { route: "settings" }],
   ])("maps %s", (path, want) => {
-    expect(routeContext(path, { agentTasks: true })).toEqual(want);
+    expect(routeContext(path, { ...FEATURES_OFF, agentTasks: true })).toEqual(want);
   });
 
   it("maps a task path to a job and a build with agent tasks off", () => {

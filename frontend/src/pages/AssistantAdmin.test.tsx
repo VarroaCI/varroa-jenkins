@@ -32,7 +32,7 @@ function renderAdmin() {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockFeatures.mockReturnValue({ agentTasks: false });
+  mockFeatures.mockReturnValue({ agentTasks: false, secretsEngine: false });
   vi.mocked(client.getAssistantSettings).mockResolvedValue(createAssistantSettings());
   vi.mocked(client.getAssistantConfig).mockResolvedValue(createAssistantConfig());
 });
@@ -53,7 +53,7 @@ describe("AssistantAdmin", () => {
     expect(screen.getByRole("alertdialog").textContent).toContain("Pausing stops every running conversation");
     expect(screen.getByRole("alertdialog").textContent).not.toMatch(/task/);
     unmount();
-    mockFeatures.mockReturnValue({ agentTasks: true });
+    mockFeatures.mockReturnValue({ agentTasks: true, secretsEngine: false });
     renderAdmin();
     fireEvent.click(await screen.findByRole("button", { name: "Pause" }));
     expect(screen.getByRole("alertdialog").textContent).toContain(
