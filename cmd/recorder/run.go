@@ -58,6 +58,9 @@ type Config struct {
 	// DashboardURL is VARROA_DASHBOARD_URL, the base URL a completion
 	// webhook payload uses to link a run. An empty value omits the link.
 	DashboardURL string
+	// AgentTasks is true when VARROA_AGENT_TASKS is 1. With false, the
+	// recorder answers FEATURE_OFF to each task kind.
+	AgentTasks bool
 	// Identity holds the settings of the identity signer. Nil is a recorder with
 	// the secrets engine off: it has no identity subscription.
 	Identity *IdentityConfig
@@ -96,6 +99,14 @@ func wireGrantHold(ledger *recordstore.Ledger, busConn *bus.Conn, cfg Config) {
 func wireActivityPublisher(ingester *recordstore.Ingester, backstop *recordstore.BackstopConfig, p *activity.Publisher) {
 	ingester.SetActivityPublisher(p)
 	backstop.ActivityPublisher = p
+}
+
+// agentTaskDeps gives the settings of the task kinds to the cross-tenant
+// responder.
+func agentTaskDeps(cfg Config) recordstore.AgentTaskDeps {
+	return recordstore.AgentTaskDeps{
+		AgentTasks: cfg.AgentTasks, Cluster: cfg.ClusterName, DashboardURL: cfg.DashboardURL,
+	}
 }
 
 // identityDrainTimeout bounds the end of the identity responders. The gateway
@@ -369,7 +380,8 @@ func run(ctx context.Context, cfg Config) error {
 		return sub.Unsubscribe()
 	}
 	crossTenantResponderFn := func(ctx context.Context) error {
-		sub, err := recordstore.RegisterCrossTenantResponder(mp, busConn, pool, store, fleetLockMetrics, runNotifier, logger)
+		sub, err := recordstore.RegisterCrossTenantResponder(mp, busConn, pool, store, fleetLockMetrics, runNotifier,
+			agentTaskDeps(cfg), logger)
 		if err != nil {
 			return err
 		}

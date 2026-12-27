@@ -50,6 +50,28 @@ type CrossTenantDeps struct {
 	// kinds owe after their own transaction commits. A nil LockNotifier
 	// publishes nothing, so a test with no bus keeps working.
 	LockNotifier *RunNotifier
+	// AgentTaskDeps holds what the three task kinds need. Their handlers get
+	// this value and the pool alone.
+	AgentTaskDeps
+}
+
+// AgentTaskDeps is what the handlers of the three task kinds may use besides
+// the pool. It holds no connection for a request, because these handlers do
+// only database work.
+type AgentTaskDeps struct {
+	// AgentTasks is true when VARROA_AGENT_TASKS is 1.
+	AgentTasks bool
+	// Cluster is the cluster of the recorder.
+	Cluster string
+	// DashboardURL starts the link of a task run. An empty value and a value
+	// that taskDashboard refuses give no link.
+	DashboardURL string
+	// Runs publishes the task notification after the commit. A nil value
+	// publishes nothing.
+	Runs *RunNotifier
+	// OnReservation runs after the commit of each new reservation. It can be
+	// nil. It must not block.
+	OnReservation func()
 }
 
 // RegisterCrossTenantResponder subscribes to bus.LedgerCrossTenantSubject
@@ -61,8 +83,9 @@ type CrossTenantDeps struct {
 // MaintenanceConfig: the three gauges and the expired counter are one
 // shared instrument set, registered once, never twice on the same
 // meter. notifier publishes the lock notifications of the three lock
-// kinds, and a nil notifier publishes nothing.
-func RegisterCrossTenantResponder(mp metric.MeterProvider, conn *bus.Conn, pool *pgxpool.Pool, store crossTenantBlobSigner, lockMetrics *FleetLockMetrics, notifier *RunNotifier, logger *slog.Logger) (*bus.Responder, error) {
+// kinds and of the three task kinds, and a nil notifier publishes nothing.
+// tasks holds the settings of the three task kinds.
+func RegisterCrossTenantResponder(mp metric.MeterProvider, conn *bus.Conn, pool *pgxpool.Pool, store crossTenantBlobSigner, lockMetrics *FleetLockMetrics, notifier *RunNotifier, tasks AgentTaskDeps, logger *slog.Logger) (*bus.Responder, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -70,15 +93,18 @@ func RegisterCrossTenantResponder(mp metric.MeterProvider, conn *bus.Conn, pool 
 	if err != nil {
 		logger.Warn("cross-tenant metrics registration failed; the cross-tenant responder starts anyway", "error", err)
 	}
+	tasks.Runs = notifier
+	logTaskDashboard(logger, tasks)
 	deps := CrossTenantDeps{
-		Pool:         pool,
-		Evaluator:    NewGrantEvaluator(pool),
-		Reader:       NewReader(pool),
-		Blob:         store,
-		Conn:         conn,
-		Metrics:      metrics,
-		LockMetrics:  lockMetrics,
-		LockNotifier: notifier,
+		Pool:          pool,
+		Evaluator:     NewGrantEvaluator(pool),
+		Reader:        NewReader(pool),
+		Blob:          store,
+		Conn:          conn,
+		Metrics:       metrics,
+		LockMetrics:   lockMetrics,
+		LockNotifier:  notifier,
+		AgentTaskDeps: tasks,
 	}
 	handler := func(data []byte) []byte {
 		return handleCrossTenantBytes(logger, deps, data)
@@ -116,7 +142,7 @@ func handleCrossTenantBytes(logger *slog.Logger, deps CrossTenantDeps, data []by
 // An error a handler returns is a system fault, never a policy veto:
 // dispatchCrossTenant maps it through classifyDBError, the same mapping
 // the claim path uses, so a Postgres outage answers UNAVAILABLE and
-// every other fault answers INTERNAL. A kind outside the eight allocated
+// every other fault answers INTERNAL. A kind outside the eleven allocated
 // values answers INTERNAL on its own, with no database read: the
 // gateway relay already rejects it, but this subject accepts requests
 // from no other guard.
@@ -142,6 +168,12 @@ func dispatchCrossTenant(ctx context.Context, deps CrossTenantDeps, req CrossTen
 		resp, err = handleCrossTenantLockRenew(ctx, deps, req)
 	case CrossTenantKindLockRelease:
 		resp, err = handleCrossTenantLockRelease(ctx, deps, req)
+	case CrossTenantKindTaskStart:
+		resp, err = taskStart(ctx, deps.Pool, deps.AgentTaskDeps, req)
+	case CrossTenantKindTaskStatus:
+		resp, err = taskStatus(ctx, deps.Pool, deps.AgentTaskDeps, req)
+	case CrossTenantKindTaskCancel:
+		resp, err = taskCancel(ctx, deps.Pool, deps.AgentTaskDeps, req)
 	default:
 		resp = CrossTenantResponse{Kind: req.Kind, Code: CodeInternal,
 			Error: fmt.Sprintf("unknown cross-tenant request kind %q", req.Kind)}

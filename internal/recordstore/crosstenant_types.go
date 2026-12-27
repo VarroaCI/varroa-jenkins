@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// The eight allocated CrossTenantRequest.Kind values (design.md D4). The
+// The eleven allocated CrossTenantRequest.Kind values. The
 // gateway relay already rejects any other value before a request ever
 // reaches this responder; the dispatch here still rejects one on its
 // own, because this subject has no other guard.
@@ -18,6 +18,9 @@ const (
 	CrossTenantKindLockAcquire    = "lock_acquire"
 	CrossTenantKindLockRenew      = "lock_renew"
 	CrossTenantKindLockRelease    = "lock_release"
+	CrossTenantKindTaskStart      = "task_start"
+	CrossTenantKindTaskStatus     = "task_status"
+	CrossTenantKindTaskCancel     = "task_cancel"
 )
 
 // The six allocated cross-tenant run states (design.md D1, D8). A
@@ -91,6 +94,30 @@ type CrossTenantRequest struct {
 	Name         string     `json:"name,omitempty"`
 	LeaseSeconds int64      `json:"lease_seconds,omitempty"`
 	WaitingSince *time.Time `json:"waiting_since,omitempty"`
+
+	// task_start, task_status, task_cancel. The gateway writes
+	// CallerInstance from the certificate of the stream. The run of the
+	// step is CallerRunID, and its job is CallerJobPath.
+	CallerInstance string `json:"caller_instance,omitempty"`
+	StepID         string `json:"step_id,omitempty"`
+	Attempt        int    `json:"attempt,omitempty"`
+
+	// task_start, and task_status with Join. The two values are the
+	// checkpoint of the step, and zero means that the request has none.
+	StateEpoch      int64 `json:"state_epoch,omitempty"`
+	StateGeneration int64 `json:"state_generation,omitempty"`
+
+	// task_start. Inputs is an object of texts. An absent Wait is true.
+	// StageID is display data, and no decision reads it.
+	Task    string          `json:"task,omitempty"`
+	Inputs  json.RawMessage `json:"inputs,omitempty"`
+	Wait    *bool           `json:"wait,omitempty"`
+	StageID string          `json:"stage_id,omitempty"`
+
+	// task_status of a join has Join and JoinID. task_cancel of a join has
+	// JoinID.
+	Join   bool   `json:"join,omitempty"`
+	JoinID string `json:"join_id,omitempty"`
 }
 
 // CrossTenantResponse is the reply body of a varroa.ledger.crosstenant
@@ -101,7 +128,8 @@ type CrossTenantRequest struct {
 // recorder does not hold. ReasonCode and Message carry a veto, which is
 // never a server fault: a GrantEvaluator veto, INVALID_NAME for a lock
 // name that is empty or holds a "/", or RUN_ENDED for a lock acquire of
-// a run that already ended.
+// a run that already ended. agenttask_types.go lists the reasons of the
+// three task kinds.
 type CrossTenantResponse struct {
 	Kind       string `json:"kind,omitempty"`
 	ReasonCode string `json:"reason_code,omitempty"`
@@ -140,6 +168,9 @@ type CrossTenantResponse struct {
 	Holder     string `json:"holder,omitempty"`
 	Position   int    `json:"position,omitempty"`
 	FenceToken int64  `json:"fence_token,omitempty"`
+
+	// task_start, task_status, task_cancel
+	Task *TaskAnswer `json:"task,omitempty"`
 }
 
 // CrossTenantArtifact is one entry of an artifact_list reply. It never

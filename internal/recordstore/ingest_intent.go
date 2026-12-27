@@ -58,14 +58,28 @@ type intentRow struct {
 // the placement row, so the two orders cannot form a cycle. It returns
 // ErrIntentMissing when the row is absent.
 func loadIntent(ctx context.Context, tx pgx.Tx, runID uuid.UUID) (*intentRow, error) {
+	return scanIntent(tx.QueryRow(ctx, intentRowQuery+" FOR UPDATE", runID), runID)
+}
+
+// readIntent answers the same row as loadIntent and takes no lock. A caller
+// that writes uses loadIntent.
+func readIntent(ctx context.Context, tx pgx.Tx, runID uuid.UUID) (*intentRow, error) {
+	return scanIntent(tx.QueryRow(ctx, intentRowQuery, runID), runID)
+}
+
+// intentRowQuery is the column list of loadIntent and readIntent, in the order
+// that scanIntent expects.
+const intentRowQuery = `
+	SELECT created_at, intent_key, cluster, namespace, tenant, job_path, cell, cell_instance, build_number,
+	       placement_generation, incarnation, script_replaced, start_marked_at
+	FROM varroa.run_intents
+	WHERE run_id = $1`
+
+// scanIntent scans one intentRowQuery row. It answers ErrIntentMissing for no
+// row.
+func scanIntent(found pgx.Row, runID uuid.UUID) (*intentRow, error) {
 	row := &intentRow{runID: runID}
-	err := tx.QueryRow(ctx, `
-		SELECT created_at, intent_key, cluster, namespace, tenant, job_path, cell, cell_instance, build_number,
-		       placement_generation, incarnation, script_replaced, start_marked_at
-		FROM varroa.run_intents
-		WHERE run_id = $1
-		FOR UPDATE
-	`, runID).Scan(&row.createdAt, &row.intentKey, &row.cluster, &row.namespace,
+	err := found.Scan(&row.createdAt, &row.intentKey, &row.cluster, &row.namespace,
 		&row.tenant, &row.jobPath, &row.cell, &row.cellInstance, &row.buildNumber,
 		&row.placementGeneration, &row.incarnation, &row.scriptReplaced, &row.startMarkedAt)
 	switch {

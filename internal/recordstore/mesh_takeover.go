@@ -48,6 +48,14 @@ const ResumeAdoptBound = resumeArmWindow + resumeDeadline
 // is still missing.
 const buildRecordRelPath = "build.xml"
 
+// buildRecordSuffix and flowProgramSuffix end the relpaths of the two files
+// that a resumed step needs. The build record holds its wait entry, and the
+// flow program holds its execution. The files of a stage end differently.
+const (
+	buildRecordSuffix = "/" + buildRecordRelPath
+	flowProgramSuffix = "/program.dat"
+)
+
 // Outcome and reason labels recorder_run_resume_total carries.
 const (
 	resumeOutcomeArmed     = "armed"

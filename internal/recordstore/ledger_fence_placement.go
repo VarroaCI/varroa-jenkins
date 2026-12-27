@@ -88,7 +88,7 @@ func (f *PlacementFence) Check(ctx context.Context, req ClaimRequest) (FenceResu
 // GRANTED against a generation the placement row had already left
 // behind by the time the insert's commit is visible.
 func (f *PlacementFence) CheckTx(ctx context.Context, tx pgx.Tx, req ClaimRequest) (FenceResult, error) {
-	row, exists, err := scanTenantPlacementFenceRow(tx.QueryRow(ctx, tenantPlacementFenceQuery+" FOR SHARE", req.Cluster, req.Tenant))
+	row, exists, err := readTenantPlacementForShare(ctx, tx, req.Cluster, req.Tenant)
 	if err != nil {
 		return FenceResult{}, err
 	}
@@ -182,6 +182,27 @@ func scanTenantPlacementFenceRow(row pgx.Row) (tenantPlacementFenceRow, bool, er
 		return tenantPlacementFenceRow{}, false, err
 	}
 	return out, true, nil
+}
+
+// readTenantPlacementForShare reads the placement row of tenant inside tx and
+// locks it FOR SHARE. A caller that also locks an intent takes this lock first.
+func readTenantPlacementForShare(ctx context.Context, tx pgx.Tx, cluster, tenant string) (tenantPlacementFenceRow, bool, error) {
+	return scanTenantPlacementFenceRow(tx.QueryRow(ctx, tenantPlacementFenceQuery+" FOR SHARE", cluster, tenant))
+}
+
+// decideCurrentPlacement tests that the caller of in is on the present
+// placement of its tenant: a cell that is no member answers FENCED, and
+// another generation answers the retryable NOT_READY.
+func decideCurrentPlacement(members placementMembers, generation int64, in PlacementInput) GrantResult {
+	if _, isMember := memberForCell(members, in.Namespace, in.Cell); !isMember {
+		return GrantResult{Allow: false, ReasonCode: ReasonFenced,
+			Message: fmt.Sprintf("cell %s is not the placement of tenant %s", in.Cell, in.Tenant)}
+	}
+	if in.PlacementGeneration != generation {
+		return GrantResult{Allow: false, ReasonCode: ReasonNotReady,
+			Message: fmt.Sprintf("placement generation %d is stale for tenant %s", in.PlacementGeneration, in.Tenant)}
+	}
+	return GrantResult{Allow: true}
 }
 
 // decidePlacement applies the placement-fencing capability's

@@ -1,0 +1,130 @@
+package recordstore
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"strings"
+
+	"github.com/google/uuid"
+)
+
+// The reasons that only the three task kinds answer in reason_code. Each one
+// is permanent except ReasonNotWaited. The kinds also answer RUN_ENDED,
+// NOT_READY, FENCED, and CAPPED. CAPPED is permanent for these kinds, because
+// the rows of a run never go while the run lives.
+const (
+	ReasonFeatureOff         = "FEATURE_OFF"
+	ReasonNotCore            = "NOT_CORE"
+	ReasonNotOwner           = "NOT_OWNER"
+	ReasonNotFound           = "NOT_FOUND"
+	ReasonFork               = "FORK"
+	ReasonBuildClassUnknown  = "BUILD_CLASS_UNKNOWN"
+	ReasonConflict           = "CONFLICT"
+	ReasonTaskNotAvailable   = "TASK_NOT_AVAILABLE"
+	ReasonFollowUpNotAllowed = "FOLLOW_UP_NOT_ALLOWED"
+	ReasonExpired            = "EXPIRED"
+	// ReasonInvalidRequest refuses an argument that is outside its limits. The
+	// message names the argument.
+	ReasonInvalidRequest = "INVALID_REQUEST"
+	// ReasonNotWaited answers a cancel of a start that the step does not wait
+	// for. It is an answer and no failure.
+	ReasonNotWaited = "NOT_WAITED"
+)
+
+// The limits of the arguments of a task_start.
+const (
+	taskMaxInputs = 16
+	// taskMaxInputBytes bounds the UTF-8 bytes of all keys and all values. The
+	// sum does not depend on the JSON encoder of a sender.
+	taskMaxInputBytes = 4 << 10
+	taskMaxNameBytes  = 253
+	taskMaxStageBytes = 256
+)
+
+// taskRequest is what a step asked for. The link row stores it, and a repeated
+// start must carry the same one.
+type taskRequest struct {
+	Task   string            `json:"task"`
+	Inputs map[string]string `json:"inputs"`
+	Wait   bool              `json:"wait"`
+}
+
+// taskRefusal builds the refusal of one task call.
+func taskRefusal(reason, format string, args ...any) *CrossTenantResponse {
+	return &CrossTenantResponse{ReasonCode: reason, Message: fmt.Sprintf(format, args...)}
+}
+
+// taskRequestRefusal answers the refusal that needs no read: the feature is off,
+// the cluster is another one, or an argument is outside its limits. It answers
+// nil for a request that taskCaller can check. The cluster comes before the
+// arguments, so a member cluster learns nothing about its request.
+func taskRequestRefusal(deps AgentTaskDeps, req CrossTenantRequest) *CrossTenantResponse {
+	if !deps.AgentTasks {
+		return taskRefusal(ReasonFeatureOff, "agent tasks are off on this cluster (agentTasks.enabled)")
+	}
+	if deps.Cluster == "" || req.Cluster != deps.Cluster {
+		return taskRefusal(ReasonNotCore, "only a build on the core cluster can use an agent task")
+	}
+	if !isStepID(req.StepID) {
+		return taskRefusal(ReasonInvalidRequest, "step_id must be a UUID")
+	}
+	if req.Attempt < 1 || req.Attempt > math.MaxInt32 {
+		return taskRefusal(ReasonInvalidRequest, "attempt must be a number from 1")
+	}
+	if req.Join || req.JoinID != "" {
+		return taskRefusal(ReasonInvalidRequest, "join is not available")
+	}
+	if req.Kind != CrossTenantKindTaskStart {
+		return nil
+	}
+	switch {
+	case req.Task == "":
+		return taskRefusal(ReasonInvalidRequest, "task must name a task")
+	case strings.Contains(req.Task, "/"):
+		return taskRefusal(ReasonInvalidRequest, "task must name a task of the own tenant, with no /")
+	case len(req.Task) > taskMaxNameBytes || strings.ContainsRune(req.Task, 0):
+		return taskRefusal(ReasonInvalidRequest, "task is no valid name of a task")
+	case req.Wait != nil && !*req.Wait:
+		return taskRefusal(ReasonInvalidRequest, "wait: false is not available")
+	case len(req.StageID) > taskMaxStageBytes || strings.ContainsRune(req.StageID, 0):
+		return taskRefusal(ReasonInvalidRequest, "stage_id is no valid id of a stage")
+	}
+	_, refusal := taskInputs(req.Inputs)
+	return refusal
+}
+
+// isStepID tests for the canonical form of a UUID. The step id becomes a part of
+// the trigger key, so it can hold no separator of that key.
+func isStepID(id string) bool {
+	parsed, err := uuid.Parse(id)
+	return err == nil && parsed.String() == id
+}
+
+// taskInputs decodes the inputs of a start and tests their limits. A refusal
+// names the argument and never holds a value.
+func taskInputs(raw json.RawMessage) (map[string]string, *CrossTenantResponse) {
+	inputs := map[string]string{}
+	if len(raw) == 0 {
+		return inputs, nil
+	}
+	var values map[string]*string
+	if err := json.Unmarshal(raw, &values); err != nil {
+		return nil, taskRefusal(ReasonInvalidRequest, "inputs must be a map of texts")
+	}
+	size := 0
+	for key, value := range values {
+		if value == nil {
+			return nil, taskRefusal(ReasonInvalidRequest, "inputs must be a map of texts")
+		}
+		if strings.ContainsRune(key, 0) || strings.ContainsRune(*value, 0) {
+			return nil, taskRefusal(ReasonInvalidRequest, "inputs can hold no NUL character")
+		}
+		size += len(key) + len(*value)
+		inputs[key] = *value
+	}
+	if len(inputs) > taskMaxInputs || size > taskMaxInputBytes {
+		return nil, taskRefusal(ReasonInvalidRequest, "inputs can hold at most %d keys and %d bytes", taskMaxInputs, taskMaxInputBytes)
+	}
+	return inputs, nil
+}
