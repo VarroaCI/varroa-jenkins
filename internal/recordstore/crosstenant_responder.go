@@ -11,6 +11,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/varroaci/varroa-jenkins/internal/bus"
+	"github.com/varroaci/varroa-jenkins/internal/strictjson"
 )
 
 // crossTenantQueueGroup is the NATS queue group the recorder's
@@ -88,10 +89,12 @@ func RegisterCrossTenantResponder(mp metric.MeterProvider, conn *bus.Conn, pool 
 // handleCrossTenantBytes decodes a CrossTenantRequest, dispatches it by
 // Kind, and encodes the CrossTenantResponse. A body the decoder rejects
 // answers code=INTERNAL, because a request the recorder cannot read
-// carries no valid kind either.
+// carries no valid kind either. The decode also refuses a key that is not
+// the exact name of its field and a repeated key, because such a key could
+// replace a value that the gateway verified.
 func handleCrossTenantBytes(logger *slog.Logger, deps CrossTenantDeps, data []byte) []byte {
 	var req CrossTenantRequest
-	if err := json.Unmarshal(data, &req); err != nil {
+	if err := strictjson.Decode(data, &req); err != nil {
 		logger.Warn("cross-tenant request decode failed", "error", err)
 		out, _ := json.Marshal(CrossTenantResponse{Code: CodeInternal, Error: "malformed cross-tenant request"})
 		return out

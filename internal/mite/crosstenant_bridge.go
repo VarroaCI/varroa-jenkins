@@ -8,6 +8,7 @@ import (
 	mitev1 "github.com/varroaci/varroa-jenkins/internal/mite/proto/mitev1"
 
 	"github.com/varroaci/varroa-jenkins/internal/bus"
+	"github.com/varroaci/varroa-jenkins/internal/strictjson"
 )
 
 // crossTenantMaxInFlight bounds concurrent cross-tenant requests per
@@ -39,6 +40,19 @@ var crossTenantKinds = map[string]bool{
 	"lock_renew":      true,
 	"lock_release":    true,
 }
+
+// crossTenantGatewayKeys names each payload field that the gateway sets, and
+// caller_job_path, which it reads to find the caller tenant. The recorder decodes
+// the payload into a struct, and encoding/json gives a key of another letter case
+// to the same field. Such a key can replace the value of the gateway.
+var crossTenantGatewayKeys = []string{
+	"cluster", "namespace", "cell", "caller_tenant", "placement_generation",
+	"kind", "requested_at", "caller_job_path",
+}
+
+// crossTenantKeysMessage is the error text of a payload that
+// crossTenantGatewayKeys refuses. It holds no text of the cell.
+const crossTenantKeysMessage = "the cross-tenant payload has an inexact or a repeated key"
 
 // crossTenantErrorPayload is the payload_json body of a CrossTenantResponse
 // the gateway builds itself, without a record-store round trip.
@@ -144,16 +158,25 @@ func (h *BusHandler) OnCrossTenantRequest(name, ns string, connToken int64, req 
 	}()
 }
 
-// handleCrossTenantRequest decodes the payload, resolves and overwrites
-// the identity fields, makes the request-reply call, and forwards the
-// reply (or a failure) to the mite. The reply is copied through verbatim:
+// handleCrossTenantRequest decodes the payload, refuses a second spelling
+// of a gateway field, resolves and overwrites the identity fields, makes
+// the request-reply call, and forwards the reply (or a failure) to the
+// mite. The reply is copied through verbatim:
 // design.md D3 makes the gateway a relay for a contract the record store
 // owns, so this package parses only the fields it needs to route and
 // authorize the request, never the reply.
 func (h *BusHandler) handleCrossTenantRequest(name, ns string, req *mitev1.CrossTenantRequest, send Sender) {
 	var payload map[string]any
 	if err := json.Unmarshal([]byte(req.PayloadJson), &payload); err != nil {
-		h.respondCrossTenantError(send, req, codeInternal, "malformed cross-tenant payload: "+err.Error())
+		// The decoder error can hold a value of the payload.
+		h.log().Warn("cross-tenant payload refused", "controller", ns+"/"+name, "kind", req.Kind, "error", strictjson.ErrMalformed)
+		h.respondCrossTenantError(send, req, codeInternal, "malformed cross-tenant payload")
+		return
+	}
+
+	if err := strictjson.CheckKeys([]byte(req.PayloadJson), crossTenantGatewayKeys...); err != nil {
+		h.log().Warn("cross-tenant payload refused", "controller", ns+"/"+name, "kind", req.Kind, "error", err)
+		h.respondCrossTenantError(send, req, codeInternal, crossTenantKeysMessage)
 		return
 	}
 
