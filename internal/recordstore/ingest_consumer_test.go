@@ -6,7 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
 
 	"github.com/varroaci/varroa-jenkins/internal/bus"
 )
@@ -149,7 +151,9 @@ func TestIngestConsumerDispositionTable(t *testing.T) {
 		OccurredAt:    time.Now().UTC().Add(-2 * retention),
 		Payload:       json.RawMessage(`{}`),
 	}
+	acks := watchAcks(t, conn)
 	publishBuildEvent(t, conn, expired)
+	wantAck(t, acks)
 
 	waitForRow(t, func() bool {
 		info, err := conn.JetStream().ConsumerInfo(bus.BuildsStreamName, RecorderConsumerName)
@@ -361,4 +365,91 @@ func TestIngestConsumerTerminatesAnEventTheDatabaseRefuses(t *testing.T) {
 		err := db.QueryRow(`SELECT status FROM varroa.runs WHERE run_id = $1`, youngRunID).Scan(&status)
 		return err == nil && status == StatusRunning
 	})
+}
+
+// startTestIngestConsumer runs the ingest consumer over pool on its own NATS
+// server, and answers the connection that a test publishes on.
+func startTestIngestConsumer(t *testing.T, pool *pgxpool.Pool) *bus.Conn {
+	t.Helper()
+	s := startIngestTestServer(t)
+	conn, err := bus.Connect(s.ClientURL())
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(conn.Close)
+	if err := EnsureBuildsStream(conn, 1); err != nil {
+		t.Fatalf("ensure stream: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go func() {
+		_ = RunIngestConsumer(ctx, conn, NewIngester(pool, conn, nil), nil, 24*time.Hour, nil)
+	}()
+	return conn
+}
+
+// waitForAllAcked waits until the consumer has settled each published message
+// and none waits for a redelivery. An Ack and a Term both settle a message, so
+// a test that needs an Ack also calls wantAck.
+func waitForAllAcked(t *testing.T, conn *bus.Conn) {
+	t.Helper()
+	waitForRow(t, func() bool {
+		stream, err := conn.JetStream().StreamInfo(bus.BuildsStreamName)
+		if err != nil {
+			return false
+		}
+		info, err := conn.JetStream().ConsumerInfo(bus.BuildsStreamName, RecorderConsumerName)
+		return err == nil && info.AckFloor.Stream == stream.State.LastSeq && info.AckFloor.Stream > 0 &&
+			info.NumAckPending == 0 && info.NumRedelivered == 0
+	})
+}
+
+// watchAcks subscribes to the answers of the consumer. Call it before the
+// publish.
+func watchAcks(t *testing.T, conn *bus.Conn) *nats.Subscription {
+	t.Helper()
+	sub, err := conn.NATSConn().SubscribeSync("$JS.ACK.>")
+	if err != nil {
+		t.Fatalf("subscribe to the acknowledgments: %v", err)
+	}
+	return sub
+}
+
+// wantAck asserts that the first answer that acks holds is an Ack, not a Term
+// and not a Nak.
+func wantAck(t *testing.T, acks *nats.Subscription) {
+	t.Helper()
+	msg, err := acks.NextMsg(waitForRowTimeout)
+	if err != nil {
+		t.Fatalf("read the answer of the consumer: %v", err)
+	}
+	if got := string(msg.Data); got != "+ACK" {
+		t.Fatalf("the consumer answered %q, want +ACK", got)
+	}
+}
+
+// TestUnknownKindLeavesNoRecord asserts what a recorder does with a kind that
+// it does not know. It acknowledges the message and stores nothing, so the
+// next event of the run is stored and the six provenance columns stay empty.
+func TestUnknownKindLeavesNoRecord(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+	const key = "manual:unknown-kind"
+	runID := seedGrantedIntent(t, pool, key)
+
+	conn := startTestIngestConsumer(t, pool)
+	publishBuildEvent(t, conn, newTestEnvelope(t, runID, key, "run.provenance.next", trustedPayload()))
+	buildNumber := int64(1)
+	publishBuildEvent(t, conn, newTestEnvelope(t, runID, key, KindRunStarted, RunStartedPayload{BuildNumber: &buildNumber}))
+
+	waitForRow(t, func() bool {
+		var status string
+		err := db.QueryRow(`SELECT status FROM varroa.runs WHERE run_id = $1`, runID).Scan(&status)
+		return err == nil && status == StatusRunning
+	})
+	waitForAllAcked(t, conn)
+	if got := readProvenance(t, db, runID); got != (storedProvenance{}) {
+		t.Fatalf("columns = %+v, want six empty columns", got)
+	}
 }

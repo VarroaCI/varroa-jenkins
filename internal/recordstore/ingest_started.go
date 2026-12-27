@@ -54,6 +54,12 @@ func applyRunStarted(ctx context.Context, tx pgx.Tx, intent *intentRow, env Inge
 		return res, nil
 	}
 
+	// effectiveProvenance follows the two source links, so a sender that
+	// the intent does not name writes neither. A link that the row holds stays.
+	if !senderIsNamedOwner(intent, env) {
+		payload.ReplayOf, payload.RestartOf = nil, nil
+	}
+
 	res := dispatchResult{}
 	if payload.BuildNumber != nil && payload.GrantedBuildNumber != nil && *payload.GrantedBuildNumber != *payload.BuildNumber {
 		res.numberMismatch = true

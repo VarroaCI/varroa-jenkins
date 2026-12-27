@@ -18,7 +18,7 @@ type columnSpec struct {
 	nullable bool
 }
 
-// expectedColumns mirrors the twenty-one record-store tables and the four
+// expectedColumns mirrors the twenty-two record-store tables and the four
 // agent tables, column for column: migration 00001's seven, plus migration 00002's "activity",
 // migration 00003's "job_schedules" and "job_schedule_cells", migration
 // 00005's "tenant_placements", migration 00006's "fleet_locks", and
@@ -35,7 +35,8 @@ type columnSpec struct {
 // table. Migration 00017 also adds one column to "runs". Migration 00018 adds
 // one column to "runs" and creates no table. Migration 00019 adds one column
 // to "fleet_locks" and creates no table. Migration 00020 drops two columns
-// from "run_stages" and creates no table.
+// from "run_stages" and creates no table. Migration 00058 adds six columns
+// to "runs" and the table "run_agent_tasks".
 var expectedColumns = map[string][]columnSpec{
 	"job_numbers": {
 		{"cluster", "text", false},
@@ -111,6 +112,12 @@ var expectedColumns = map[string][]columnSpec{
 		{"dismissed_by", "text", true},
 		{"dismissed_at", "timestamp with time zone", true},
 		{"cancelled_by", "text", true},
+		{"build_class", "text", true},
+		{"source_branch", "text", true},
+		{"revision_decision", "text", true},
+		{"trusted_repository", "text", true},
+		{"trusted_ref", "text", true},
+		{"trusted_commit", "text", true},
 	},
 	"run_stages": {
 		{"run_id", "uuid", false},
@@ -404,6 +411,49 @@ var expectedColumns = map[string][]columnSpec{
 		{"namespace", "text", false},
 		{"cell", "text", false},
 	},
+	"run_agent_tasks": {
+		{"run_id", "uuid", false},
+		{"run_created_at", "timestamp with time zone", false},
+		{"step_id", "text", false},
+		{"attempt", "integer", false},
+		{"cluster", "text", false},
+		{"tenant", "text", false},
+		{"job_path", "text", false},
+		{"stage_id", "text", false},
+		{"request", "jsonb", true},
+		{"evidence", "jsonb", true},
+		{"task_tenant", "text", false},
+		{"task_name", "text", false},
+		{"task_tenant_uid", "text", false},
+		{"admission", "text", false},
+		{"admission_reason", "text", false},
+		{"ask_deadline", "timestamp with time zone", true},
+		{"ask_token", "uuid", true},
+		{"ask_leased_until", "timestamp with time zone", true},
+		{"task_namespace", "text", false},
+		{"task_uid", "text", false},
+		{"session_id", "uuid", true},
+		{"session_started_at", "timestamp with time zone", true},
+		{"start_mode", "text", true},
+		{"waited", "boolean", false},
+		{"joins", "jsonb", false},
+		{"state", "text", true},
+		{"skip_reason", "text", true},
+		{"exit_code", "integer", true},
+		{"error_code", "text", true},
+		{"pull_request_url", "text", true},
+		{"started_at", "timestamp with time zone", true},
+		{"ended_at", "timestamp with time zone", true},
+		{"result", "jsonb", true},
+		{"next_check_at", "timestamp with time zone", true},
+		{"key_scanned_at", "timestamp with time zone", true},
+		{"cancel_requested_at", "timestamp with time zone", true},
+		{"cancel_reason", "text", true},
+		{"cancelled_by", "text", true},
+		{"cancel_audited_at", "timestamp with time zone", true},
+		{"created_at", "timestamp with time zone", false},
+		{"updated_at", "timestamp with time zone", false},
+	},
 	"webhook_deliveries": {
 		{"delivery_id", "uuid", false},
 		{"run_id", "uuid", false},
@@ -439,7 +489,7 @@ var expectedColumns = map[string][]columnSpec{
 }
 
 // TestSchemaMatchesDesign runs every migration and compares the resulting
-// schema against the twenty-one record-store tables and the four agent
+// schema against the twenty-two record-store tables and the four agent
 // tables, column for column.
 func TestSchemaMatchesDesign(t *testing.T) {
 	t.Parallel()
@@ -613,7 +663,7 @@ func TestNonPartitionedTables(t *testing.T) {
 		"fleet_locks", "run_test_cases", "run_coverage", "run_warnings",
 		"webhook_deliveries", "run_waits", "upstream_origins",
 		"run_notes", "agent_sessions", "agent_session_events", "agent_approvals", "agent_settings",
-		"tenant_agent_spend",
+		"tenant_agent_spend", "run_agent_tasks",
 	} {
 		var relkind string
 		if err := db.QueryRowContext(ctx,
@@ -649,9 +699,10 @@ func TestIndexesExist(t *testing.T) {
 		"run_test_cases":      {"run_test_cases_history_idx", "run_test_cases_created_at_idx"},
 		"run_coverage":        {"run_coverage_job_idx", "run_coverage_created_at_idx"},
 		"run_warnings":        {"run_warnings_job_idx", "run_warnings_created_at_idx"},
-		"agent_sessions":      {"agent_sessions_principal_started_idx", "agent_sessions_tenant_started_idx", "agent_sessions_lease_idx", "agent_sessions_pull_request_idx"},
+		"agent_sessions":      {"agent_sessions_principal_started_idx", "agent_sessions_tenant_started_idx", "agent_sessions_lease_idx", "agent_sessions_pull_request_idx", "agent_sessions_pipeline_key_idx"},
 		"agent_approvals":     {"agent_approvals_session_idx", "agent_approvals_pending_idx", "agent_approvals_target_idx"},
 		"run_notes":           {"run_notes_run_idx", "run_notes_job_idx", "run_notes_run_created_idx", "run_notes_session_idx"},
+		"run_agent_tasks":     {"run_agent_tasks_ask_idx", "run_agent_tasks_cancel_idx", "run_agent_tasks_session_idx", "run_agent_tasks_run_created_idx"},
 	}
 
 	for table, indexes := range want {

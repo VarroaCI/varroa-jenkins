@@ -68,6 +68,7 @@ func TestMigrationsFSListsEveryFile(t *testing.T) {
 		"00055_run_intents_tenant_key.sql":                 false,
 		"00056_upstream_origins_trigger.sql":               false,
 		"00057_run_intents_script_replaced.sql":            false,
+		"00058_run_agent_tasks.sql":                        false,
 	}
 	for _, entry := range entries {
 		if _, ok := want[entry.Name()]; !ok {

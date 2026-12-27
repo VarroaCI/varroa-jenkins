@@ -168,3 +168,38 @@ func TestClaimRefreshBlocksConcurrentLoadIntent(t *testing.T) {
 		t.Fatalf("intent build_number = %d, want the fresh %d", stored, fresh)
 	}
 }
+
+// TestLoadIntentReadsTheMarks asserts the locked read answers the script mark
+// and the start mark of the intent.
+func TestLoadIntentReadsTheMarks(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+	ctx := context.Background()
+	runID := seedGrantedIntent(t, pool, "manual:load-marks")
+	load := func() *intentRow {
+		t.Helper()
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatalf("begin: %v", err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		intent, err := loadIntent(ctx, tx, runID)
+		if err != nil {
+			t.Fatalf("loadIntent: %v", err)
+		}
+		return intent
+	}
+
+	if got := load(); got.scriptReplaced || got.startMarkedAt != nil {
+		t.Fatalf("marks = %v, %v, want none", got.scriptReplaced, got.startMarkedAt)
+	}
+	marked := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	if _, err := db.ExecContext(ctx,
+		`UPDATE varroa.run_intents SET script_replaced = true, start_marked_at = $2 WHERE run_id = $1`, runID, marked); err != nil {
+		t.Fatalf("set the marks: %v", err)
+	}
+	if got := load(); !got.scriptReplaced || got.startMarkedAt == nil || !got.startMarkedAt.Equal(marked) {
+		t.Fatalf("marks = %v, %v, want true and %v", got.scriptReplaced, got.startMarkedAt, marked)
+	}
+}

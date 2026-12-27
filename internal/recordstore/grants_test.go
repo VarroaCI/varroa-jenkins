@@ -3,10 +3,13 @@ package recordstore
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -200,5 +203,48 @@ func TestEnsureGrantsGatewayRole(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("row count = %d, want 1 (the gateway role's insert)", count)
+	}
+}
+
+// TestClientCannotWriteLinkRow asserts that varroa_client can read a link row
+// of varroa.run_agent_tasks and can write none.
+func TestClientCannotWriteLinkRow(t *testing.T) {
+	db := setupTestDB(t)
+	ctx := context.Background()
+	ensureTestRole(ctx, t, db, "varroa_client")
+	if err := EnsureGrants(ctx, db); err != nil {
+		t.Fatalf("EnsureGrants once the role exists: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, insertMarkerRow, uuid.New()); err != nil {
+		t.Fatalf("insert a link row as the recorder: %v", err)
+	}
+
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatalf("acquire connection: %v", err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "SET ROLE varroa_client"); err != nil {
+		t.Fatalf("SET ROLE varroa_client: %v", err)
+	}
+	var count int
+	if err := conn.QueryRowContext(ctx, "SELECT count(*) FROM varroa.run_agent_tasks").Scan(&count); err != nil || count != 1 {
+		t.Fatalf("read as varroa_client: count = %d, error = %v, want one row", count, err)
+	}
+	for name, stmt := range map[string]string{
+		"The BFF cannot write a link row": "UPDATE varroa.run_agent_tasks SET admission = 'accepted'",
+		"INSERT":                          "INSERT INTO varroa.run_agent_tasks SELECT * FROM varroa.run_agent_tasks",
+		"DELETE":                          "DELETE FROM varroa.run_agent_tasks",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := conn.ExecContext(ctx, stmt)
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+				t.Fatalf("error = %v, want insufficient_privilege", err)
+			}
+		})
+	}
+	if _, err := conn.ExecContext(ctx, "RESET ROLE"); err != nil {
+		t.Fatalf("RESET ROLE: %v", err)
 	}
 }

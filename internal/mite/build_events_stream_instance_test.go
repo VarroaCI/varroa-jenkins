@@ -199,3 +199,27 @@ func TestOnStreamBuildEventWithNoStreamInstanceKeepsTheRegisteredOne(t *testing.
 		t.Fatalf("envelopes = %+v, want one that carries inst2", envs)
 	}
 }
+
+// TestOnStreamBuildEventTakesNoRegisteredInstanceForProvenance proves that an
+// event that decides the class of a run never carries the instance of the map.
+func TestOnStreamBuildEventTakesNoRegisteredInstanceForProvenance(t *testing.T) {
+	for name, evt := range map[string]*mitev1.BuildEvent{
+		"provenance": {Phase: phaseRunProvenance, BuildClass: "fork", RevisionDecision: "none"},
+		"replay":     {Phase: phaseStarted, ReplayOf: newTestRunID()},
+		"restart":    {Phase: phaseStarted, RestartOf: newTestRunID()},
+	} {
+		evt.RunId, evt.Seq, evt.JobPath = newTestRunID(), 1, "tenant-a/build"
+		for _, instance := range []string{"", "inst-stream"} {
+			t.Run(name+"/"+instance, func(t *testing.T) {
+				h, _ := newCompletedOwnerTestHandler(t, newFakeOwnerRequester(), &recordingSender{})
+				if err := h.OnStreamBuildEvent("cell2", "ns1", instance, 0, evt); err != nil {
+					t.Fatalf("OnStreamBuildEvent: %v", err)
+				}
+				envs := queuedEnvelopes(t, h)
+				if len(envs) != 1 || envs[0].CellInstance != instance {
+					t.Fatalf("envelopes = %+v, want one that carries %q", envs, instance)
+				}
+			})
+		}
+	}
+}

@@ -159,6 +159,9 @@ func notificationFor(env IngestEnvelope, res ApplyResult) (RunNotification, bool
 			return RunNotification{}, false
 		}
 		n.Kind = "input"
+	case KindRunProvenance:
+		// No reader displays the record, so its write publishes nothing.
+		return RunNotification{}, false
 	case KindRunCommandRefused:
 		// A skipped write changed no stored value, so it reports
 		// nothing. A stored notice changes the run detail, so an open
