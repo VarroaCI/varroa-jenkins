@@ -1,6 +1,7 @@
 package bundle
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 
@@ -28,14 +30,28 @@ const (
 	// It is one eighth of the default memory limit of the operator (512Mi), and
 	// the operator syncs one source at a time.
 	maxCatalogBytes = 64 * 1024 * 1024
+
+	// maxNamedIndexKeys is the most unknown keys that one error names. The error
+	// goes into the status of the source.
+	maxNamedIndexKeys = 5
+
+	// maxIndexKeyRunes is the most characters of one key that an error shows.
+	maxIndexKeyRunes = 80
 )
 
+// unknownIndexKey matches the text of the YAML library for a key that no field
+// of the index declares.
+var unknownIndexKey = regexp.MustCompile(`(?s)^line (\d+): field (.*) not found in type bundle\.\w+$`)
+
 // CatalogIndex represents a parsed catalog index from catalog.yaml or
-// directory convention scanning.
+// directory convention scanning. The parse refuses a key that no field of this
+// type, CatalogIndexItem, or CatalogVarDecl declares.
 type CatalogIndex struct {
-	APIVersion string             `yaml:"apiVersion"`
-	Name       string             `yaml:"name"`
-	Items      []CatalogIndexItem `yaml:"items"`
+	APIVersion string `yaml:"apiVersion"`
+	Name       string `yaml:"name"`
+	// Description is text for the reader of the file. No code reads it.
+	Description string             `yaml:"description,omitempty"`
+	Items       []CatalogIndexItem `yaml:"items"`
 }
 
 // CatalogIndexItem describes a single item in a template catalog.
@@ -208,7 +224,13 @@ func parseCatalogEntries(root string) (*CatalogIndex, error) {
 		return nil, fmt.Errorf("catalog.yaml has %d bytes; the limit is %d", index.size, maxCatalogFileBytes)
 	}
 	var idx CatalogIndex
-	if err := yaml.Unmarshal(index.content, &idx); err != nil {
+	dec := yaml.NewDecoder(bytes.NewReader(index.content))
+	dec.KnownFields(true)
+	// A file with no YAML document gives io.EOF. It is an index with no entry.
+	if err := dec.Decode(&idx); err != nil && !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("parse catalog.yaml: %w", indexKeyError(err))
+	}
+	if err := checkOneDocument(dec); err != nil {
 		return nil, fmt.Errorf("parse catalog.yaml: %w", err)
 	}
 	// Reject unknown item types and non-local paths in explicit catalog.yaml.
@@ -222,6 +244,52 @@ func parseCatalogEntries(root string) (*CatalogIndex, error) {
 		}
 	}
 	return &idx, nil
+}
+
+// checkOneDocument returns an error when dec has one more document with content.
+// The index is the first document, so the content of another one would have no
+// effect. A last "---" with nothing or only comments after it has no content.
+func checkOneDocument(dec *yaml.Decoder) error {
+	for {
+		var doc yaml.Node
+		if err := dec.Decode(&doc); errors.Is(err, io.EOF) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		if root := doc.Content[0]; root.Tag != "!!null" || root.Value != "" {
+			return fmt.Errorf("line %d: the file has more than one YAML document. Keep only one document", root.Line)
+		}
+	}
+}
+
+// indexKeyError returns an error that names the unknown keys of err. It returns
+// err itself when err has no unknown key. A key is text of the author, so it can
+// hold a URL with a credential.
+func indexKeyError(err error) error {
+	var typeErr *yaml.TypeError
+	if !errors.As(err, &typeErr) {
+		return err
+	}
+	var keys []string
+	for _, text := range typeErr.Errors {
+		if m := unknownIndexKey.FindStringSubmatch(text); m != nil {
+			// The cut comes after the redaction, which needs the whole URL.
+			key := []rune(secretredact.URLs(m[2]))
+			if len(key) > maxIndexKeyRunes {
+				key = append(key[:maxIndexKeyRunes], '…')
+			}
+			keys = append(keys, fmt.Sprintf("line %s: the key %q is not known", m[1], string(key)))
+		}
+	}
+	if len(keys) == 0 {
+		return err
+	}
+	more := ""
+	if n := len(keys) - maxNamedIndexKeys; n > 0 {
+		keys, more = keys[:maxNamedIndexKeys], fmt.Sprintf(" (+%d more)", n)
+	}
+	return errors.New(strings.Join(keys, "; ") + more + ". Correct or remove each unknown key")
 }
 
 // conventionDirs maps each directory of the directory convention to the type of

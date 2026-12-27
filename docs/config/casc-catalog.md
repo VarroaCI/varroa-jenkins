@@ -64,6 +64,12 @@ items:
         default: "#336699"
 ```
 
+These are all the keys of `catalog.yaml`:
+
+- The file: `apiVersion`, `name`, `description`, and `items`.
+- An entry: `type`, `name`, `displayName`, `description`, `path`, `version`, `tags`, `variables`, and `requires`.
+- A variable: `name`, `type`, `default`, `description`, `required`, and `allowedValues`.
+
 Variable types are `string`, `number`, `boolean`, and `credentials`.
 `allowedValues` is valid for string and number variables.
 
@@ -81,6 +87,13 @@ bundle composes within 15 seconds after the source sync. A new description or ve
   stays. A new `spec.path` with no `catalog.yaml` has the same result.
   Put the file back, or correct `spec.path`. To use the directory names instead, delete the source and make it again with the same name.
   The delete removes its items. A bundle becomes `Invalid` when one of its item references no longer resolves.
+- **An unknown key in `catalog.yaml` stops the sync of the whole source.** One example is `item` in place of `items`. The
+  source shows `Error`, and `status.message` names the key and its line. Each item stays. Correct or remove the key.
+  An extra top-level key that you add to define a YAML anchor is unknown too. An anchor on a known key is valid.
+- **A second YAML document with content in `catalog.yaml` stops the sync of the whole source.** The source shows `Error`,
+  and each item stays. Keep only one document in the file. A last `---` with nothing or only comments after it is valid.
+- **A `catalog.yaml` with no entry stops the sync of a source that has items.** The source shows `Error`, and each item
+  stays. Put the entries back. To remove all the items, delete the source. A new source can start with no entry.
 
 These layouts also set the source to `Error`:
 
