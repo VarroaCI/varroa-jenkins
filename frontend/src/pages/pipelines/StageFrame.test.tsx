@@ -1,7 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import { stubFrameWidth } from "../../test/frameWidth";
 import type { RunStage } from "../../types";
-import { StageFrame } from "./StageFrame";
+import { PipelineCard } from "./PipelineCard";
+import { StageBar, StageFrame } from "./StageFrame";
 
 const T0 = Date.parse("2026-01-01T00:00:00Z");
 
@@ -19,16 +21,24 @@ function sequence(...defs: [name: string, status: string, over?: Partial<RunStag
   }));
 }
 
-function renderFrame(stages: RunStage[], current: string | null = null) {
+/** Renders the card and the log in a frame of 400 pixels, which shows the list form and the stage bar. */
+function renderFrame(stages: RunStage[], current: string | null = null, reveal: string | null = null) {
+  stubFrameWidth(400);
   const onSelect = vi.fn();
   const frame = (c: string | null) => (
-    <StageFrame stages={stages} frames={NO_FRAMES} version={0} terminal current={c} onSelect={onSelect}>
-      <p>log</p>
+    <StageFrame stages={stages} frames={NO_FRAMES} version={0} terminal current={c} reveal={reveal}>
+      <PipelineCard onSelect={onSelect} skipTo="after" />
+      <StageBar onSelect={onSelect}>
+        <p>log</p>
+      </StageBar>
     </StageFrame>
   );
   const view = render(frame(current));
   return { onSelect, setCurrent: (c: string | null) => view.rerender(frame(c)) };
 }
+afterEach(() => vi.unstubAllGlobals());
+
+const bar = () => within(screen.getByRole("group", { name: "Stage in view" }));
 const nav = () => within(screen.getByRole("navigation", { name: "Stages" }));
 const marked = () =>
   Array.from(document.querySelectorAll("nav [aria-current]")).map((n) => n.getAttribute("aria-label"));
@@ -120,8 +130,11 @@ describe("StageFrame", () => {
     expect(nav().getAllByRole("button")).toHaveLength(1);
     const header = nav().getByRole("button", { name: "Build: Passed, 10s" });
     expect(header).not.toHaveAttribute("aria-expanded");
+    expect(header).toHaveAttribute("aria-current", "true");
     fireEvent.click(header);
     expect(onSelect).toHaveBeenCalledWith("1");
+    // The one row is in the card, so no bar repeats it.
+    expect(screen.queryByRole("group", { name: "Stage in view" })).toBeNull();
   });
 
   it("states that a run has no stages, and still shows the log", () => {
@@ -131,30 +144,43 @@ describe("StageFrame", () => {
     expect(screen.getByText("log")).toBeInTheDocument();
   });
 
+  it("opens the closed group of the stage that the address names, one time", () => {
+    const stages = sequence(...Array.from({ length: 13 }, (_, i): [string, string] => [`Step ${i + 1}`, "SUCCESS"]));
+    const { setCurrent } = renderFrame(stages, "4", "4");
+    const group = nav().getByRole("button", { name: /^13 stages passed/ });
+    expect(group).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(group);
+    setCurrent("5");
+    expect(group).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("opens the list from the stage bar, and a selection closes it and returns the focus", () => {
     const { onSelect } = renderFrame(FAILED, "2");
-    const bar = nav().getByRole("button", { name: "Reports: Unstable, 10s. 4 stages" });
-    expect(bar).toHaveAttribute("aria-expanded", "false");
-    fireEvent.click(bar);
-    expect(bar).toHaveAttribute("aria-expanded", "true");
-    fireEvent.click(nav().getByRole("link", { name: /^Test/ }));
-    expect(bar).toHaveAttribute("aria-expanded", "false");
-    expect(bar).toHaveFocus();
+    const main = bar().getByRole("button", { name: "Reports: Unstable, 10s. 4 stages" });
+    expect(main).toHaveAttribute("aria-expanded", "false");
+    expect(bar().queryByRole("list")).toBeNull();
+    fireEvent.click(main);
+    expect(main).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(bar().getByRole("link", { name: /^Test/ }));
+    expect(main).toHaveAttribute("aria-expanded", "false");
+    expect(main).toHaveFocus();
     expect(onSelect).toHaveBeenCalledWith("3");
+    // The list of the card stays open.
+    expect(nav().getAllByRole("link")).toHaveLength(4);
 
-    fireEvent.click(bar);
-    fireEvent.keyDown(bar, { key: "Escape" });
-    expect(bar).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(main);
+    fireEvent.keyDown(main, { key: "Escape" });
+    expect(main).toHaveAttribute("aria-expanded", "false");
   });
 
   it("steps to the stage before and after the marked one", () => {
     const { onSelect, setCurrent } = renderFrame(FAILED, "1");
-    expect(nav().getByRole("button", { name: "Previous stage" })).toBeDisabled();
-    fireEvent.click(nav().getByRole("button", { name: "Next stage" }));
+    expect(bar().getByRole("button", { name: "Previous stage" })).toBeDisabled();
+    fireEvent.click(bar().getByRole("button", { name: "Next stage" }));
     expect(onSelect).toHaveBeenLastCalledWith("2");
     setCurrent("4");
-    expect(nav().getByRole("button", { name: "Next stage" })).toBeDisabled();
-    fireEvent.click(nav().getByRole("button", { name: "Previous stage" }));
+    expect(bar().getByRole("button", { name: "Next stage" })).toBeDisabled();
+    fireEvent.click(bar().getByRole("button", { name: "Previous stage" }));
     expect(onSelect).toHaveBeenLastCalledWith("3");
   });
 });

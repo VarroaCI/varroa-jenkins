@@ -153,16 +153,20 @@
 }
 
 /*
- * The width at which the stage bar replaces the rail; see StageFrame.module.css.
+ * StageFrame.tsx sets data-stage-bar while the stage bar shows above the log.
  * 128px is the 62px top bar plus the 66px stage bar.
  */
-@container (max-width: 639.98px) {
-  .wrap {
-    scroll-margin-top: 128px;
-  }
+:global([data-stage-bar]) .wrap {
+  scroll-margin-top: 128px;
+}
 
+:global([data-stage-bar]) .toolbar {
+  top: 128px;
+}
+
+/* The width of a narrow frame: NARROW_FRAME_PX in pipelineLayout.ts. */
+@container (max-width: 639.98px) {
   .toolbar {
-    top: 128px;
     flex-wrap: nowrap;
     overflow-x: auto;
   }

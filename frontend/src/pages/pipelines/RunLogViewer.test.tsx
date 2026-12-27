@@ -1,12 +1,15 @@
-import { createRef } from "react";
+import { createRef, useState, type Ref } from "react";
 import type { RunStage } from "../../types";
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import {
   RunLogViewer,
   type RunLogViewerEvent,
   type RunLogViewerHandle,
+  type RunLogViewerProps,
 } from "./RunLogViewer";
+import { PipelineCard } from "./PipelineCard";
+import { StageFrame } from "./StageFrame";
 
 // JSDOM has no real layout, so the virtualizer is mocked to render every row
 // and to expose a spy for scrollToIndex — the same convention
@@ -1061,5 +1064,105 @@ describe("RunLogViewer — the stage in view", () => {
     readerScroll(2);
     // The first report comes before the first line and clears an older value.
     expect(onStageInView.mock.calls).toEqual([[null], ["12"]]);
+  });
+});
+
+describe("RunLogViewer — the page scroll of a stage jump", () => {
+  const stages: RunStage[] = [{ stageId: "14", name: "Test", status: "SUCCESS" }];
+  const original = HTMLElement.prototype.scrollIntoView;
+  let restoreRect = () => {};
+  const scrollIntoView = vi.fn();
+  beforeEach(() => {
+    scrollIntoView.mockClear();
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    restoreRect = stubViewerBelowFold();
+  });
+  afterEach(() => {
+    HTMLElement.prototype.scrollIntoView = original;
+    restoreRect();
+  });
+  const viewer = (props: Partial<RunLogViewerProps> & { ref?: Ref<RunLogViewerHandle> } = {}) => (
+    <RunLogViewer
+      runId="r1"
+      runTerminal={false}
+      logFinalized={false}
+      stages={stages}
+      frames={[lineEvent(1, "before"), stageFrame("14", "Test"), lineEvent(2, "one", "14")]}
+      version={1}
+      {...props}
+    />
+  );
+
+  it("scrolls the log and never the page for a selection", () => {
+    const ref = createRef<RunLogViewerHandle>();
+    render(viewer({ ref }));
+    act(() => ref.current!.scrollToStage("14"));
+    expect(mockScrollToIndex).toHaveBeenLastCalledWith(1, { align: "start" });
+    expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  it("takes the jump of the mount from the page, before a line that the address names", () => {
+    window.location.hash = "#L1";
+    render(viewer({ openingJump: { stageId: "14", page: false } }));
+    expect(mockScrollToIndex).toHaveBeenLastCalledWith(1, { align: "start" });
+    expect(document.getElementById("L1")!.className).not.toMatch(/highlighted/);
+    expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  it("starts no jump for null, also with a stage in the address", () => {
+    window.location.hash = "#stage-14";
+    render(viewer({ openingJump: null }));
+    expect(mockScrollToIndex).not.toHaveBeenCalledWith(1, { align: "start" });
+  });
+
+  it("reports the end of the address jump when it resolves, and when the reader drops it", () => {
+    const onAddressDone = vi.fn();
+    const props = { openingJump: { stageId: "14", page: true }, onAddressDone };
+    const first = render(viewer(props));
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(onAddressDone).toHaveBeenCalledTimes(1);
+    first.unmount();
+    expect(onAddressDone).toHaveBeenCalledTimes(1);
+
+    onAddressDone.mockClear();
+    render(viewer({ ...props, frames: [] }));
+    expect(onAddressDone).not.toHaveBeenCalled();
+    fireEvent.scroll(screen.getByLabelText("Console log"), { target: { scrollTop: 200 } });
+    expect(onAddressDone).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("log and mark", () => {
+  it("A scroll of the log moves the mark", () => {
+    const stages: RunStage[] = [
+      { stageId: "12", name: "Build", status: "SUCCESS", startedAt: "2026-01-01T00:00:00Z" },
+      { stageId: "14", name: "Test", status: "SUCCESS", startedAt: "2026-01-01T00:00:01Z" },
+    ];
+    const frames = [
+      stageFrame("12", "Build"),
+      stageFrame("14", "Test"),
+      lineEvent(1, "one", "12"),
+      lineEvent(2, "two", "14"),
+    ];
+    const ref = createRef<RunLogViewerHandle>();
+    function Page() {
+      const [current, setCurrent] = useState<string | null>(null);
+      return (
+        <StageFrame stages={stages} frames={frames} version={1} terminal current={current}>
+          <PipelineCard onSelect={() => {}} skipTo="after" />
+          <RunLogViewer ref={ref} runId="r1" runTerminal logFinalized stages={stages} frames={frames} version={1} onStageInView={setCurrent} />
+        </StageFrame>
+      );
+    }
+    render(<Page />);
+    const marked = () =>
+      Array.from(document.querySelectorAll('nav[aria-label="Stages"] [aria-current]')).map((n) => n.getAttribute("href"));
+    // A selected stage keeps the mark until the reader scrolls the log.
+    act(() => ref.current!.scrollToStage("12"));
+    firstRow = 3;
+    act(() => ref.current!.toggleTimestamps());
+    expect(marked()).toEqual(["#stage-12"]);
+    fireEvent.scroll(screen.getByLabelText("Console log"), { target: { scrollTop: 60 } });
+    expect(marked()).toEqual(["#stage-14"]);
   });
 });
