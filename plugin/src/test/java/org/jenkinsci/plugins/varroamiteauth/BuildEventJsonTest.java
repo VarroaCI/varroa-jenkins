@@ -256,4 +256,19 @@ public class BuildEventJsonTest {
                 BuildEvent.builder().cancelledBy("alice@example.com").build().toBuilder().build().getCancelledBy());
     }
 
+    @Test
+    public void theProvenanceWritesItsProtoKeysOnlyWhenSet() {
+        List<String> keys = List.of("build_class", "source_branch", "revision_decision", "trusted_repository",
+                "trusted_ref", "trusted_commit");
+        JSONObject empty = BuildEvent.builder().build().toJson();
+        keys.forEach(key -> assertFalse(key, empty.has(key)));
+
+        JSONObject o = BuildEvent.builder().phase(BuildEvent.PHASE_RUN_PROVENANCE)
+                .buildClass("not_change_request").sourceBranch("main").revisionDecision("trusted")
+                .trustedRepository("https://git.example.com/acme/app").trustedRef("refs/heads/main")
+                .trustedCommit("aaa111").build().toBuilder().build().toJson();
+        assertEquals("run.provenance", o.getString("phase"));
+        assertEquals(List.of("not_change_request", "main", "trusted", "https://git.example.com/acme/app",
+                "refs/heads/main", "aaa111"), keys.stream().map(o::getString).toList());
+    }
 }

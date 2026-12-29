@@ -338,6 +338,17 @@
             <scope>test</scope>
         </dependency>
 
+        <!-- gitea, test scope only: the tests of the build class read the real
+             sources and heads of the plugin. Production code names each class of
+             it as text. The version equals the pin in
+             internal/controller/pluginlock/lock.yaml. -->
+        <dependency>
+            <groupId>org.jenkins-ci.plugins</groupId>
+            <artifactId>gitea</artifactId>
+            <version>293.vf54f803cf161</version>
+            <scope>test</scope>
+        </dependency>
+
         <!-- The quality export tests record coverage and warnings reports. The
              versions equal the pins in internal/controller/pluginlock/lock.yaml.
              Production code reads both plugins by class name, and no main-scope

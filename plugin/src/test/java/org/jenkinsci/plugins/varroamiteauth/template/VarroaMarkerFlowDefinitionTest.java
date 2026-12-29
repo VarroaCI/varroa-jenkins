@@ -32,10 +32,12 @@ import java.util.Arrays;
 import java.util.List;
 
 import jenkins.branch.BranchSource;
+import jenkins.scm.api.SCMRevisionAction;
 
 import org.jenkinsci.plugins.varroamiteauth.ActivityEvent;
 import org.jenkinsci.plugins.varroamiteauth.ActivitySink;
 import org.jenkinsci.plugins.varroamiteauth.VarroaRunTriggerAction;
+import org.jenkinsci.plugins.varroamiteauth.VarroaSourceTipAction;
 import org.jenkinsci.plugins.workflow.multibranch.WorkflowMultiBranchProject;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
 import org.jenkinsci.plugins.workflow.job.WorkflowRun;
@@ -154,6 +156,19 @@ public class VarroaMarkerFlowDefinitionTest {
         assertEquals("r1", action.getMarkerRevision());
         assertEquals("1.24", action.getValues().get("goVersion"));
         j.assertLogContains("template ran goVersion=1.24", run);
+    }
+
+    @Test
+    @ConfiguredWithCode("pipeline-marker-flow-templates.yml")
+    public void theFetchedHeadIsKeptWithNoRevisionAction() throws Exception {
+        TestScmSource source = new TestScmSource("src");
+        source.commit("ddd444", VarroaMarkerFlowDefinition.MARKER_PATH, VALID_MARKER);
+        source.setTip("ddd444");
+
+        WorkflowRun run = j.buildAndAssertSuccess(indexBranch(source));
+
+        assertEquals("ddd444", run.getAction(VarroaSourceTipAction.class).getCommit());
+        assertEquals("the pin counts the revision actions", List.of(), run.getActions(SCMRevisionAction.class));
     }
 
     // ---- 5.12a: rejection tests ----

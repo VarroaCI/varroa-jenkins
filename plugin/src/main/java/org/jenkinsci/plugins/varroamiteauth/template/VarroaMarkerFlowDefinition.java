@@ -34,6 +34,7 @@ import jenkins.scm.api.SCMSource;
 import org.jenkinsci.plugins.varroamiteauth.ActivityEvent;
 import org.jenkinsci.plugins.varroamiteauth.ActivitySink;
 import org.jenkinsci.plugins.varroamiteauth.VarroaPinnedRevisionAction;
+import org.jenkinsci.plugins.varroamiteauth.VarroaSourceTipAction;
 import org.jenkinsci.plugins.varroamiteauth.VarroaUserCause;
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
 import org.jenkinsci.plugins.workflow.cps.CpsScmFlowDefinition;
@@ -80,6 +81,7 @@ public class VarroaMarkerFlowDefinition extends FlowDefinition {
         try {
             SourceInfo info = resolveSourceInfo(run);
             SCMRevision head = fetchTip(info);
+            run.addAction(VarroaSourceTipAction.of(head));
             SCMRevision tip = VarroaPinnedRevisionAction.select(run, info.source, head, listener);
             SCMRevision trusted = resolveTrustedRevision(info, tip, listener);
             markerRevision = trusted.toString();

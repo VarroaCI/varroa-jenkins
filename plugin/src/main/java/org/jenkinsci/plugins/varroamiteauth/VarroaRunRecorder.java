@@ -91,8 +91,9 @@ import org.jenkinsci.plugins.varroamiteauth.template.VarroaTemplateValuesAction;
  * <ul>
  *   <li>{@link Runs} ({@code RunListener}) emits {@code STARTED} and
  *       {@code COMPLETED}.
- *   <li>{@link Flows} ({@code FlowExecutionListener}) attaches and detaches
- *       the graph listener for a pipeline run.
+ *   <li>{@link Flows} ({@code FlowExecutionListener}) emits {@code
+ *       run.provenance}, and attaches and detaches the graph listener for
+ *       a pipeline run.
  *   <li>{@link Graph} ({@code GraphListener}) emits {@code STAGE_STARTED}
  *       and {@code STAGE}.
  * </ul>
@@ -214,6 +215,8 @@ public final class VarroaRunRecorder {
          * held.
          */
         private volatile Run<?, ?> heldStartedRun;
+        /** The configuration of the job from before Jenkins loads the script. */
+        private volatile VarroaBuildClass.Configuration configurationAtStart;
         /**
          * The run's latest {@code varroa.summary} text. Empty until the
          * pipeline calls that step. The heartbeat timer holds no
@@ -448,6 +451,57 @@ public final class VarroaRunRecorder {
                 .inputs(inputs);
         applyTemplateFields(b, run);
         emitCapped(b.build());
+    }
+
+    /**
+     * Emits the one {@code run.provenance} event of a run, and keeps the
+     * cause of an unknown class in the build record. A read that fails
+     * gives {@code unknown} and {@code none}, so the event always leaves.
+     *
+     * <p>The event goes to the spool before the sink. The script starts
+     * when this method returns, and the ledger cannot get the class of the
+     * run again after the loss of the sink. The dispatcher writes the same
+     * file for the same sequence number, so it also repairs a failed write.
+     * It removes the file at the acknowledgement. A new {@link RunSpool}
+     * finds the home of the present Jenkins, as the one of the dispatcher
+     * does.
+     */
+    private static void emitProvenance(Run<?, ?> run, RunState state) {
+        VarroaBuildClass.Result read = VarroaBuildClass.of(run, state.configurationAtStart);
+        VarroaTrustedRevision.Decision revision = VarroaTrustedRevision.of(run, read);
+        VarroaBuildClass.Result build = revision.readFailed ? VarroaBuildClass.Result.readFailed() : read;
+        BuildEvent.Builder b = BuildEvent.builder()
+                .phase(BuildEvent.PHASE_RUN_PROVENANCE)
+                .seq(state.nextSeq())
+                .emittedAtMillis(System.currentTimeMillis())
+                .runId(state.runId)
+                .intentKey(state.intentKey)
+                .jobPath(state.jobPath)
+                .buildNumber(state.buildNumber)
+                .buildClass(build.buildClass)
+                .sourceBranch(build.sourceBranch)
+                .revisionDecision(revision.decision)
+                .trustedRepository(revision.repository)
+                .trustedRef(revision.ref)
+                .trustedCommit(revision.commit);
+        applyTemplateFields(b, run);
+        BuildEvent event = b.build();
+        if (!new RunSpool().append(state.runId, event)) {
+            LOGGER.severe("VarroaRunRecorder: the script of run " + state.runId
+                    + " starts before its provenance event is in the spool");
+        }
+        emitCapped(event);
+        keepProvenanceCode(run, build.code);
+    }
+
+    /** Saves the code, because Jenkins saved the build record before the flow execution existed. */
+    private static void keepProvenanceCode(Run<?, ?> run, VarroaProvenanceAction.Code code) {
+        run.addAction(new VarroaProvenanceAction(code));
+        try {
+            run.save();
+        } catch (IOException e) {
+            LOGGER.log(Level.WARNING, "VarroaRunRecorder: the provenance code was not saved", e);
+        }
     }
 
     private static void removeState(String jobPath, long buildNumber) {
@@ -735,6 +789,7 @@ public final class VarroaRunRecorder {
                 long buildNumber = run.getNumber();
                 String runId = resolveRunId(action);
                 RunState state = registerRun(jobPath, buildNumber, runId, action.getIntentKey());
+                state.configurationAtStart = VarroaBuildClass.Configuration.of(run);
                 ensureHeartbeatStarted();
                 journalStart(run, action, runId, jobPath, buildNumber);
 
@@ -2276,12 +2331,37 @@ public final class VarroaRunRecorder {
 
     // --- Flows: attaches and detaches the graph listener (D1, D2) ---
 
-    /** Attaches a {@link Graph} listener to a running pipeline, and detaches it at completion. */
+    /**
+     * Emits the provenance of a new pipeline, attaches a {@link Graph}
+     * listener to a running one, and detaches it at completion.
+     */
     @Extension
     public static class Flows extends FlowExecutionListener {
 
         private static final Map<FlowExecution, Graph> ATTACHED =
                 Collections.synchronizedMap(new WeakHashMap<>());
+
+        /**
+         * Emits the provenance before the script starts. Jenkins calls
+         * this once for a new execution, and never for one that it loads
+         * from disk, so a resumed build emits none. A graph listener that
+         * {@link #onRunning} adds is too late: a step can run before it.
+         */
+        @Override
+        public void onCreated(FlowExecution execution) {
+            try {
+                if (!gateEnabled()) {
+                    return;
+                }
+                Run<?, ?> run = runFor(execution);
+                RunState state = run == null ? null : stateFor(safeJobPath(run), run.getNumber());
+                if (state != null) {
+                    emitProvenance(run, state);
+                }
+            } catch (Exception | LinkageError e) {
+                LOGGER.log(Level.WARNING, "VarroaRunRecorder.Flows: failed to emit the provenance", e);
+            }
+        }
 
         @Override
         public void onRunning(FlowExecution execution) {

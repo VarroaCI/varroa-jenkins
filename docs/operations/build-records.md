@@ -174,7 +174,7 @@ run cancels the older run when it claims its build number, and the newer run kee
 This rule never marks a run that a person or a pipeline requests through Varroa. Such a run also
 never makes another run a duplicate. Such runs come from the **Run** button, the MCP `run_pipeline`
 tool, a forge re-run, a retry, a replay, or a restart. A `varroa.build` call and a `varroaUpstream`
-trigger also request a run. Two requested runs of one revision both build. A requested run still
+trigger also request a run. A requested run still
 becomes `DUPLICATE` when another run already holds its intent key. See
 [Build claims](build-claims.md).
 
@@ -212,8 +212,8 @@ With a closed stream, the build page reads a live run's record every 3 seconds.
 ## Activity history
 
 Every activity event publishes onto the JetStream stream `varroa_activity`. That stream holds
-at most 72 hours, so the recorder can catch up after a brief outage; it is no retention tier.
-The recorder writes each event once into the `activity` table. The activity readers never read the stream.
+at most 72 hours, so the recorder can catch up after a brief outage.
+The recorder writes each event once into the `activity` table.
 
 The recorder stores each NUL character of an activity or build event as U+FFFD. After an SQLSTATE class 22 or 54 error, such as an oversized index value, no retry can store the event. The recorder ends the message and logs `activity event refused by the database` or `build event refused by the database` at Error level. In a job inventory, it leaves out only the refused row and logs `job inventory row refused by the database`. Other database errors delay and retry the event.
 
@@ -249,7 +249,7 @@ A build reports its definition in four kinds of event.
 
 The repository URL is the job's own. A library checkout never sets it. The URL carries no credentials, query, or fragment.
 
-A branch job of a `multibranch` or `organizationFolder` item reports the `scriptPath` of the item's project factory. A template-defined run reports no script path. The plugin reads each pod template at agent attach, so an early leaver stays recorded. Each entry names a pod template, at most 50. A non-Kubernetes agent,
+A branch job of a `multibranch` or `organizationFolder` item reports the `scriptPath` of the item's project factory. A template-defined run reports no script path. Varroa records at most 50 pod templates, at agent attach or, after a resume, from the flow graph. A non-Kubernetes agent,
 or an agent gone before the read, reports its node name and no image.
 
 Each `libraries` entry also carries `repositoryUrl` and `repositoryForge`. The URL reads the current configuration.
@@ -257,6 +257,8 @@ The forge is `github`, `gitlab`, or `gitea`, or absent when unknown. The revisio
 
 `GET /runs/{run}` answers them in one `source` object: `definitionPath`, `libraries[]`,
 `podTemplates[]`.
+
+A claimed Pipeline that creates a flow reports its class before its script starts: `not_change_request`, `change_request`, `fork`, or `unknown`. The class is `unknown` when the configuration does not prove the origin.
 
 ## Test suites
 
