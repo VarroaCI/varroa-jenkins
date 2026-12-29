@@ -86,6 +86,12 @@ import java.util.Map;
  * the job holds when the run completes. Only the {@code COMPLETED} event
  * carries it. {@link #toJson()} writes no key for an empty list.
  *
+ * <p>Fields 67 to 72, {@code build_class}, {@code source_branch}, {@code
+ * revision_decision}, {@code trusted_repository}, {@code trusted_ref}, and
+ * {@code trusted_commit}, hold the provenance of the run. Only the {@code
+ * run.provenance} event carries them. {@link #toJson()} writes no key for
+ * an empty value.
+ *
  * <p>Field 56, {@code change_request}, names the change request a
  * multibranch pull-request run builds. Only the {@code STARTED} event
  * carries it. {@link #toJson()} writes no key for a null value or an
@@ -103,6 +109,8 @@ public final class BuildEvent implements PostableEvent {
     public static final String PHASE_RUN_SOURCE = "run.source";
     /** Phase value of a pending-input report. The registry allocates the lower-case literal. */
     public static final String PHASE_RUN_INPUT = "run.input";
+    /** Phase value of the one provenance report of a run. The registry allocates the lower-case literal. */
+    public static final String PHASE_RUN_PROVENANCE = "run.provenance";
 
     private final String phase;
     private final long seq;
@@ -170,6 +178,12 @@ public final class BuildEvent implements PostableEvent {
     private final boolean sourceGone;
     private final String cancelledBy;
     private final List<BuildInputParameter> parameterDefinitions;
+    private final String buildClass;
+    private final String sourceBranch;
+    private final String revisionDecision;
+    private final String trustedRepository;
+    private final String trustedRef;
+    private final String trustedCommit;
 
     private BuildEvent(Builder b) {
         this.phase = orEmpty(b.phase);
@@ -238,6 +252,12 @@ public final class BuildEvent implements PostableEvent {
         this.sourceGone = b.sourceGone;
         this.cancelledBy = orEmpty(b.cancelledBy);
         this.parameterDefinitions = List.copyOf(b.parameterDefinitions);
+        this.buildClass = orEmpty(b.buildClass);
+        this.sourceBranch = orEmpty(b.sourceBranch);
+        this.revisionDecision = orEmpty(b.revisionDecision);
+        this.trustedRepository = orEmpty(b.trustedRepository);
+        this.trustedRef = orEmpty(b.trustedRef);
+        this.trustedCommit = orEmpty(b.trustedCommit);
     }
 
     private static String orEmpty(String s) {
@@ -523,6 +543,36 @@ public final class BuildEvent implements PostableEvent {
         return parameterDefinitions;
     }
 
+    /** Field 67: the class of the build. */
+    public String getBuildClass() {
+        return buildClass;
+    }
+
+    /** Field 68: the branch the build comes from. Empty for a plain job. */
+    public String getSourceBranch() {
+        return sourceBranch;
+    }
+
+    /** Field 69: the decision for the trusted revision. */
+    public String getRevisionDecision() {
+        return revisionDecision;
+    }
+
+    /** Field 70: the repository of the trusted revision. Empty with no trusted revision. */
+    public String getTrustedRepository() {
+        return trustedRepository;
+    }
+
+    /** Field 71: the ref of the trusted revision. Empty with no trusted revision. */
+    public String getTrustedRef() {
+        return trustedRef;
+    }
+
+    /** Field 72: the commit of the trusted revision. Empty with no trusted revision. */
+    public String getTrustedCommit() {
+        return trustedCommit;
+    }
+
     /** Field 51: the grant the run applied. Zero for a run with no grant. */
     public long getGrantedBuildNumber() {
         return grantedBuildNumber;
@@ -709,6 +759,12 @@ public final class BuildEvent implements PostableEvent {
         if (!cancelledBy.isEmpty()) {
             o.put("cancelled_by", cancelledBy);
         }
+        putNonEmpty(o, "build_class", buildClass);
+        putNonEmpty(o, "source_branch", sourceBranch);
+        putNonEmpty(o, "revision_decision", revisionDecision);
+        putNonEmpty(o, "trusted_repository", trustedRepository);
+        putNonEmpty(o, "trusted_ref", trustedRef);
+        putNonEmpty(o, "trusted_commit", trustedCommit);
         if (!parameterDefinitions.isEmpty()) {
             JSONArray arr = new JSONArray();
             for (BuildInputParameter d : parameterDefinitions) {
@@ -799,7 +855,19 @@ public final class BuildEvent implements PostableEvent {
                 .warningsReportsDropped(warningsReportsDropped)
                 .sourceGone(sourceGone)
                 .cancelledBy(cancelledBy)
-                .parameterDefinitions(parameterDefinitions);
+                .parameterDefinitions(parameterDefinitions)
+                .buildClass(buildClass)
+                .sourceBranch(sourceBranch)
+                .revisionDecision(revisionDecision)
+                .trustedRepository(trustedRepository)
+                .trustedRef(trustedRef)
+                .trustedCommit(trustedCommit);
+    }
+
+    private static void putNonEmpty(JSONObject o, String key, String value) {
+        if (!value.isEmpty()) {
+            o.put(key, value);
+        }
     }
 
     /**
@@ -928,6 +996,12 @@ public final class BuildEvent implements PostableEvent {
         private boolean sourceGone;
         private String cancelledBy;
         private List<BuildInputParameter> parameterDefinitions = new ArrayList<>();
+        private String buildClass;
+        private String sourceBranch;
+        private String revisionDecision;
+        private String trustedRepository;
+        private String trustedRef;
+        private String trustedCommit;
 
         private Builder() {
         }
@@ -1261,6 +1335,42 @@ public final class BuildEvent implements PostableEvent {
         /** Field 66: the parameter definitions the job holds at the completion. */
         public Builder parameterDefinitions(List<BuildInputParameter> v) {
             this.parameterDefinitions = v != null ? new ArrayList<>(v) : new ArrayList<>();
+            return this;
+        }
+
+        /** Field 67: the class of the build. */
+        public Builder buildClass(String v) {
+            this.buildClass = v;
+            return this;
+        }
+
+        /** Field 68: the branch the build comes from. Empty for a plain job. */
+        public Builder sourceBranch(String v) {
+            this.sourceBranch = v;
+            return this;
+        }
+
+        /** Field 69: the decision for the trusted revision. */
+        public Builder revisionDecision(String v) {
+            this.revisionDecision = v;
+            return this;
+        }
+
+        /** Field 70: the repository of the trusted revision. Empty with no trusted revision. */
+        public Builder trustedRepository(String v) {
+            this.trustedRepository = v;
+            return this;
+        }
+
+        /** Field 71: the ref of the trusted revision. Empty with no trusted revision. */
+        public Builder trustedRef(String v) {
+            this.trustedRef = v;
+            return this;
+        }
+
+        /** Field 72: the commit of the trusted revision. Empty with no trusted revision. */
+        public Builder trustedCommit(String v) {
+            this.trustedCommit = v;
             return this;
         }
 

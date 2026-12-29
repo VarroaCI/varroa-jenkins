@@ -109,6 +109,12 @@ public final class StubLoopback {
     private volatile Reply declarationsReply;
     /** The answer of every read in place of the values, or null. */
     private volatile Reply secretsReply;
+    /** The answer of every post of events in place of the acknowledgements, or null. */
+    private volatile Reply eventsReply;
+    /** The phase that the gateway does not know, or null. */
+    private volatile String refusedPhase;
+    /** The phase of each event that the gateway answered with {@code REJECTED}. */
+    final List<String> refusals = new CopyOnWriteArrayList<>();
 
     private HttpServer server;
     private ExecutorService pool;
@@ -332,16 +338,36 @@ public final class StubLoopback {
         return "{\"values\":[" + values + "]}";
     }
 
-    /** Stores every event at once. */
+    /** Every next post of events answers this reply. A null reply stores the events again. */
+    void setEventsReply(Reply reply) {
+        eventsReply = reply;
+    }
+
+    /** Refuses each event of {@code phase}, as a gateway does that does not know the phase. */
+    void refusePhase(String phase) {
+        refusedPhase = phase;
+    }
+
+    /** Stores every event at once, except an event of the refused phase. */
     private void answerEvents(HttpExchange exchange) throws IOException {
         byte[] bytes = exchange.getRequestBody().readAllBytes();
         requests.add(new Recorded(exchange, bytes));
+        Reply reply = eventsReply;
+        if (reply != null) {
+            send(exchange, reply);
+            return;
+        }
         JSONArray acks = new JSONArray();
         for (Object item : JSONArray.fromObject(new String(bytes, StandardCharsets.UTF_8))) {
             JSONObject ack = new JSONObject();
             ack.put("run_id", ((JSONObject) item).getString("run_id"));
             ack.put("event_seq", ((JSONObject) item).getLong("seq"));
-            ack.put("status", "STORED");
+            boolean refused = ((JSONObject) item).getString("phase").equals(refusedPhase);
+            ack.put("status", refused ? "REJECTED" : "STORED");
+            if (refused) {
+                refusals.add(refusedPhase);
+                ack.put("reason", "unknown phase");
+            }
             acks.add(ack);
         }
         send(exchange, new Reply(202, acks.toString()));
