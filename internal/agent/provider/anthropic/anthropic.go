@@ -93,10 +93,10 @@ func (a *Adapter) Stream(ctx context.Context, key provider.Key, req provider.Req
 	httpReq.Header.Set(versionHeader, APIVersion)
 	key.SetHeader(httpReq.Header, keyHeader, "")
 
-	resp, err := a.client.Do(httpReq) //nolint:bodyclose // the body closes on the status path or in the stream goroutine
+	resp, err := provider.Do(a.client, httpReq, key) //nolint:bodyclose // the body closes on the status path or in the stream goroutine
 	if err != nil {
 		cancel()
-		return nil, fmt.Errorf("anthropic: send: %s", key.Redact(err.Error()))
+		return nil, fmt.Errorf("anthropic: send: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))

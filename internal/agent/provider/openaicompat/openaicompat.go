@@ -78,10 +78,10 @@ func (a *Adapter) Stream(ctx context.Context, key provider.Key, req provider.Req
 	httpReq.Header.Set("content-type", "application/json")
 	key.SetHeader(httpReq.Header, "Authorization", "Bearer ")
 
-	resp, err := a.client.Do(httpReq) //nolint:bodyclose // the body closes on the status path or in the stream goroutine
+	resp, err := provider.Do(a.client, httpReq, key) //nolint:bodyclose // the body closes on the status path or in the stream goroutine
 	if err != nil {
 		cancel()
-		return nil, fmt.Errorf("openaicompat: send: %s", key.Redact(err.Error()))
+		return nil, fmt.Errorf("openaicompat: send: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -33,6 +34,11 @@ func TestNewHTTPClient_RefusesLoopbackServer(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "refused") {
 		t.Fatalf("loopback dial: err %v, want refused", err)
 	}
+	// An operator needs the cause of a detect call that got no answer.
+	_, err = Detect(t.Context(), NewHTTPClient(), srv.Listener.Addr().String())
+	if err == nil || !strings.Contains(err.Error(), "forge dial to 127.0.0.1 refused") {
+		t.Fatalf("detect: err %v, want the dial error", err)
+	}
 }
 
 func TestNewHTTPClient_RefusesRedirect(t *testing.T) {
@@ -48,6 +54,90 @@ func TestNewHTTPClient_RefusesRedirect(t *testing.T) {
 	_, err := c.Do(req)
 	if !errors.Is(err, ErrRedirect) {
 		t.Fatalf("err %v, want ErrRedirect", err)
+	}
+}
+
+// TestClientErrorHoldsNoForgeText runs a call against a forge that copies the
+// credential into an answer that the HTTP client refuses.
+func TestClientErrorHoldsNoForgeText(t *testing.T) {
+	const canary = "canary-tok"
+	location := func(address string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Location", address)
+			w.WriteHeader(http.StatusTemporaryRedirect)
+		}
+	}
+	for name, tc := range map[string]struct {
+		answer http.HandlerFunc
+		want   string
+		// redirect reports that the error matches ErrRedirect. The outcome of a write
+		// is then known.
+		redirect bool
+	}{
+		"redirect": {
+			location("https://" + canary + ":" + canary + "@other.example.org:8443/" + canary + "?t=" + canary + "#" + canary),
+			`forge: request failed: forge: redirect refused: the new address is on host "other.example.org:8443"`, true,
+		},
+		"redirect address that does not parse": {
+			location("https://[bad/" + canary),
+			"forge: request failed: the forge sent no usable answer", false,
+		},
+		"answer that is not HTTP": {
+			func(w http.ResponseWriter, _ *http.Request) {
+				conn, _, err := http.NewResponseController(w).Hijack()
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				_, _ = conn.Write([]byte(canary + "\r\n\r\n"))
+				_ = conn.Close()
+			},
+			"forge: request failed: the forge sent no usable answer", false,
+		},
+	} {
+		srv := httptest.NewTLSServer(tc.answer)
+		t.Cleanup(srv.Close)
+		h := NewHTTPClient()
+		h.Transport = srv.Client().Transport
+		_, err := newClient(KindGitea, srv.URL, NewToken([]byte(canary)), h).Repository(t.Context(), testRepo)
+		if err == nil || err.Error() != tc.want {
+			t.Errorf("%s: err = %v, want %s", name, err, tc.want)
+		}
+		if errors.Is(err, ErrRedirect) != tc.redirect || OutcomeUnknown(err) == tc.redirect || errors.Is(err, ErrNotSent) {
+			t.Errorf("%s: err = %v has the wrong class", name, err)
+		}
+		// The chain also holds no such text, so a caller cannot print it.
+		var raw *url.Error
+		if errors.As(err, &raw) {
+			t.Errorf("%s: the error wraps the error of the HTTP client: %v", name, raw)
+		}
+		want := strings.Replace(tc.want, "request failed", "detect", 1)
+		_, err = Detect(t.Context(), h, srv.Listener.Addr().String())
+		if err == nil || err.Error() != want || errors.Is(err, ErrRedirect) != tc.redirect || errors.As(err, &raw) {
+			t.Errorf("%s: detect err = %v, want %s", name, err, want)
+		}
+	}
+}
+
+// TestClientErrorKeepsTheDeadline stops the forge in the headers of its answer.
+func TestClientErrorKeepsTheDeadline(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		_, _ = conn.Write([]byte("HTTP/1.1 200 OK\r\n"))
+		time.Sleep(50 * time.Millisecond)
+		cancel()
+		_, _ = conn.Read(make([]byte, 1))
+		_ = conn.Close()
+	}))
+	t.Cleanup(srv.Close)
+	_, err := newClient(KindGitea, srv.URL, Token{}, srv.Client()).Repository(ctx, testRepo)
+	if !errors.Is(err, context.Canceled) || !OutcomeUnknown(err) {
+		t.Fatalf("err = %v, want context.Canceled with an unknown outcome", err)
 	}
 }
 
