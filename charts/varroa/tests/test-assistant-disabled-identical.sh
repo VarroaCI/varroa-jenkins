@@ -3,8 +3,8 @@
 # Golden render test: the default render is unchanged by the assistant
 # =============================================================================
 # The chart draws some values at render time: certificates, bcrypt salts, and
-# generated passwords. Those lines differ on every render, so the comparison
-# strips them first. After the strip, the default render must hold no
+# generated passwords. The mask replaces each such value and keeps its line, so
+# the test sees an added or removed line. The masked default render must hold no
 # assistant surface. When BASE_CHART names another chart directory (for
 # example the chart of main), its masked render must equal this one byte for
 # byte.
@@ -27,9 +27,15 @@ check() {
   fi
 }
 
-# mask removes the lines that hold a per-render random value.
+# mask replaces each per-render random value and keeps its line.
 mask() {
-  grep -v -E '\$2a\$|ca\.(crt|key):|tls\.(crt|key):|password:|secret: "|-password:|key: "?[A-Za-z0-9+/=]{40,}"?$|: "?[A-Za-z0-9+/=]{60,}"?$|varroa\.dev/nats-(tls|ca)-not-after:' || true
+  sed -E \
+    -e 's|(dsn: "postgres://[^:]*:)[^@]*@|\1<masked>@|' \
+    -e 's/\$2a\$[^"]*/<masked>/' \
+    -e 's/((ca|tls)\.(crt|key): |password: |varroa\.dev\/nats-(tls|ca)-not-after: ).+/\1<masked>/' \
+    -e 's/(secret: ").+/\1<masked>/' \
+    -e 's/(key: )"?[A-Za-z0-9+\/=]{40,}"?$/\1<masked>/' \
+    -e 's/(: )"?[A-Za-z0-9+\/=]{60,}"?$/\1<masked>/'
 }
 
 echo "=== Default render: assistant is absent ==="

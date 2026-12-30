@@ -444,6 +444,26 @@ for good in "ingress app.kubernetes.io/name Traefik_1.x" "$L63 $L63 $L63" "0 a 1
 done
 
 echo ""
+echo "=== names of the Substrate namespaces ==="
+NAMESPACE=agentTasks.substrate.namespace
+TELEMETRY=agentTasks.substrate.telemetryNamespace
+for bad in "x' || all() || y == 'x" "a b" $'ate-system\n' $'x\n  y: z' "Ate" "a.b" "ate-" "" "${L63}a"; do
+  shown=${bad//$'\n'/\\n}
+  refuses "the Substrate namespace \"$shown\" is refused" "$NAMESPACE is not a namespace name" "${ENABLED[@]}" --set-string "$NAMESPACE=$bad"
+  refuses "the telemetry namespace \"$shown\" is refused" "$TELEMETRY is not a namespace name" "${CALICO[@]}" --set-string "$TELEMETRY=$bad"
+done
+for good in "$L63 a" "a $L63" "0-a 1a"; do
+  read -r system telemetry <<< "$good"
+  equals "the names $system and $telemetry render" \
+    "$(rules --set-string "$NAMESPACE=$system" --set-string "$TELEMETRY=$telemetry" | sed -n 3,4p)" \
+    "Allow $META '$system'"$'\n'"Allow $META '$telemetry'"
+done
+rc=0; helm template "$ROOT" "${COMMON[@]}" "${ENABLED[@]}" --set-string "$TELEMETRY=a b" >/dev/null 2>&1 || rc=1
+check "the telemetry namespace is not checked without the Calico policy" "$rc"
+rc=0; helm template "$ROOT" "${COMMON[@]}" "${RUNNER[@]}" --set-string "$NAMESPACE=a b" --set-string "$TELEMETRY=a b" >/dev/null 2>&1 || rc=1
+check "no name is checked with the feature off" "$rc"
+
+echo ""
 if [[ "$failures" -gt 0 ]]; then
   echo "FAILED: $failures assertion(s)"
   exit 1
