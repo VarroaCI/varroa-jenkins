@@ -197,6 +197,7 @@ func run(logger *slog.Logger, busURL, caFile, passFile string, port int) error {
 		relay:   forgerelay.Relay{Conn: conn},
 	}
 	deps.spent = deps.tenants.TenantDaySpend
+	deps.waitSynced = objs.WaitSynced
 	go serveHTTP(ctx, port, pool, conn, objs, &ready, &consumerReady, logger)
 
 	sandboxes := &sandboxrelay.Ready{Relay: &sandboxrelay.Relay{Conn: conn}, Cluster: cfg.Cluster}
@@ -280,8 +281,11 @@ type runnerDeps struct {
 	tenants *tenantstore.Store
 	// spent reads the token total of a tenant for the day of at.
 	spent func(ctx context.Context, tenant string, at time.Time) (int64, error)
-	relay forgerelay.Relay
-	pool  *sessions.Pool
+	// waitSynced blocks until the object cache has synced. It reports false when
+	// ctx ended first.
+	waitSynced func(ctx context.Context) bool
+	relay      forgerelay.Relay
+	pool       *sessions.Pool
 }
 
 // startConsumer wires the trigger path and runs it until ctx ends. tasks is nil
@@ -364,6 +368,16 @@ func (d *runnerDeps) startConsumer(ctx context.Context, consumerReady *atomic.Bo
 		},
 	}
 	go func() {
+		// A new durable consumer reads only the rows after its creation, so it must
+		// exist before the wait. Run tries again after an error.
+		if err := triggers.Ensure(d.conn); err != nil {
+			d.logger.Warn("trigger consumer: ensure before the cache sync", "error", err.Error())
+		}
+		// An empty cache matches no TenantAgent, and the handoff acks such a row. The
+		// rows stay in the stream until the cache can decide.
+		if !d.waitSynced(ctx) {
+			return
+		}
 		// The readiness flag is set only once the consumer is bound.
 		err := triggers.Run(ctx, d.conn, d.logger, func(bound bool) { consumerReady.Store(bound) },
 			func(c context.Context, m *nats.Msg) {

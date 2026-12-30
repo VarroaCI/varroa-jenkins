@@ -250,3 +250,38 @@ func TestJobBranchReadsTheInventoryOfItsParent(t *testing.T) {
 		t.Fatalf("JobBranch on member-b = %q, %v; want no branch", got, err)
 	}
 }
+
+func TestLivePlacement(t *testing.T) {
+	// row is one placement row of the tenant "edge".
+	type row struct {
+		cluster, cell string
+		generation    int64
+	}
+	for _, tc := range []struct {
+		name string
+		rows []row
+		want string
+	}{
+		{"a live row", []row{{"member-a", "cell-a", 3}}, "member-a"},
+		{"a row that a teardown left", []row{{"member-a", "cell-a", 0}}, ""},
+		{"a row with no cell", []row{{"member-a", "", 2}}, ""},
+		{"a torn-down row beside a live row", []row{{"member-a", "cell-a", 0}, {"member-b", "cell-b", 1}}, "member-b"},
+		{"the highest generation wins", []row{{"member-a", "cell-a", 2}, {"member-b", "cell-b", 5}}, "member-b"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := freshPool(t)
+			ctx := context.Background()
+			for _, r := range tc.rows {
+				if _, err := pool.Exec(ctx, `
+					INSERT INTO varroa.tenant_placements (cluster, tenant, namespace, cell, generation)
+					VALUES ($1, 'edge', 'ns-a', $2, $3)`, r.cluster, r.cell, r.generation); err != nil {
+					t.Fatalf("insert placement: %v", err)
+				}
+			}
+			cluster, ok, err := New(pool, nil).LivePlacement(ctx, "edge")
+			if err != nil || cluster != tc.want || ok != (tc.want != "") {
+				t.Fatalf("LivePlacement = %q, %v, %v; want %q", cluster, ok, err, tc.want)
+			}
+		})
+	}
+}

@@ -79,6 +79,12 @@ func (c *Cache) Synced() bool {
 	return c.taInformer.HasSynced() && c.tenantInf.HasSynced() && c.csInformer.HasSynced()
 }
 
+// WaitSynced blocks until Synced reports true or ctx ends. It reports false when
+// ctx ended first.
+func (c *Cache) WaitSynced(ctx context.Context) bool {
+	return cache.WaitForCacheSync(ctx.Done(), c.Synced)
+}
+
 // OnChange registers fn to run after any cached object changes. fn runs on
 // the informer goroutine, so it must not block.
 func (c *Cache) OnChange(fn func()) {

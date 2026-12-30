@@ -85,6 +85,19 @@ func TestCache_ListByUIDAndAcceptInput(t *testing.T) {
 	}
 }
 
+func TestCache_WaitSyncedEndsWithTheContext(t *testing.T) {
+	c := New(newFakeDynamic(), "varroa-system", nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if c.WaitSynced(ctx) {
+		t.Fatal("WaitSynced = true for a cache that does not run")
+	}
+	startCache(t, c)
+	if !c.WaitSynced(context.Background()) {
+		t.Fatal("WaitSynced = false for a synced cache")
+	}
+}
+
 func TestCache_OnChangeFiresOnWrite(t *testing.T) {
 	dyn := newFakeDynamic(tenantAgentObj("tenant-a", "alpha", "uid-1"))
 	c := New(dyn, "varroa-system", nil)
