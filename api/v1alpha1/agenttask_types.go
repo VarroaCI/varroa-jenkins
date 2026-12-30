@@ -92,15 +92,19 @@ type AgentTaskSpec struct {
 	Enabled *bool `json:"enabled,omitempty"`
 	// Image is the container image of a run, as name@sha256:digest with 64 hex
 	// digits.
-	// +kubebuilder:validation:MaxLength=1024
+	// ---
+	// The sandbox runtime accepts 512 characters.
+	// +kubebuilder:validation:MaxLength=512
 	// +kubebuilder:validation:XValidation:rule="self.matches('^[^@ ]+@sha256:[a-f0-9]{64}$')",message="image must hold a digest (@sha256:)"
 	Image string `json:"image"`
 	// Command is the command that a run starts in the image. Each item is one
 	// argument.
 	// ---
-	// The sandbox runtime accepts 64 items, and the shim adds two.
+	// The sandbox runtime accepts 64 items, and the shim adds two. It accepts 4096
+	// characters for each item.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=62
+	// +kubebuilder:validation:items:MaxLength=4096
 	Command []string `json:"command"`
 	// Env lists literal variables of a run. It holds no credential.
 	// +listType=map
@@ -169,6 +173,9 @@ type AgentTaskEnv struct {
 	// +kubebuilder:validation:XValidation:rule="!self.startsWith('VARROA_')",message="an env name must not start with VARROA_"
 	Name string `json:"name"`
 	// Value is the literal value. A value that looks like a credential is refused.
+	// ---
+	// The sandbox runtime accepts 32768 characters.
+	// +kubebuilder:validation:MaxLength=32768
 	// +optional
 	Value string `json:"value,omitempty"`
 }
@@ -220,6 +227,7 @@ type AgentTaskTrigger struct {
 	// as app/main. An entry that ends with /* matches each job below that folder.
 	// An empty list matches each job of the tenant.
 	// +kubebuilder:validation:MaxItems=32
+	// +kubebuilder:validation:items:MinLength=1
 	// +optional
 	Jobs []string `json:"jobs,omitempty"`
 }

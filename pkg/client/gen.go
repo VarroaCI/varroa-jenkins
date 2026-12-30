@@ -7278,7 +7278,7 @@ type ComponentsSchemasAgentTaskSpecInput struct {
 		Timeout *string `json:"timeout,omitempty"`
 	} `json:"limits,omitempty"`
 	Model   *string `json:"model,omitempty"`
-	Outputs struct {
+	Outputs *struct {
 		Issues *struct {
 			Forge  string    `json:"forge"`
 			Labels *[]string `json:"labels,omitempty"`
@@ -7295,7 +7295,7 @@ type ComponentsSchemasAgentTaskSpecInput struct {
 		} `json:"pullRequest,omitempty"`
 		Review  *bool `json:"review,omitempty"`
 		Webhook *bool `json:"webhook,omitempty"`
-	} `json:"outputs"`
+	} `json:"outputs,omitempty"`
 	Reach *[]struct {
 		AllowForks *bool `json:"allowForks,omitempty"`
 

@@ -23,6 +23,10 @@ reports.
 | `spec.env` | Your literal variables. |
 | `HOME` | The value of the image. When that directory is not writable, it is `/tmp/home`. |
 
+Three texts of the spec have a maximum length: 512 characters for `spec.image`,
+4096 for each item of `spec.command`, and 32768 for each value of `spec.env`.
+Varroa refuses a task with a longer text.
+
 ### What Varroa reads
 
 | Item | Rule |

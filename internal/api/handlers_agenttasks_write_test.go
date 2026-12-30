@@ -421,3 +421,59 @@ func TestAgentTaskWriteAnswersMatchTheContract(t *testing.T) {
 		t.Fatal("a write changed the cached Tenant")
 	}
 }
+
+// TestAgentTaskSpecBoundsMatchTheContract compares the answer of the route with the
+// contract for each bound of a spec that both hold.
+func TestAgentTaskSpecBoundsMatchTheContract(t *testing.T) {
+	doc, err := (&openapi3.Loader{IsExternalRefsAllowed: false}).LoadFromData(openapi.SpecJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := doc.Components.Schemas["components_schemas_AgentTaskCreateRequest"]
+	if ref == nil {
+		t.Fatal("no schema AgentTaskCreateRequest")
+	}
+	digest := "@sha256:" + strings.Repeat("a", 64)
+	jobs := func(entries ...any) func(map[string]any) {
+		return func(s map[string]any) {
+			s["triggers"] = []map[string]any{{"type": "pipeline", "jobs": entries}}
+		}
+	}
+	for _, c := range []struct {
+		name string
+		edit func(map[string]any)
+		want bool
+	}{
+		{"no outputs", func(s map[string]any) { delete(s, "outputs") }, true},
+		{"one job", jobs("app/main"), true},
+		{"an empty job", jobs("app/main", ""), false},
+		{"a null job", jobs("app/main", nil), false},
+		{"a long image", func(s map[string]any) { s["image"] = strings.Repeat("a", 513-len(digest)) + digest }, false},
+		{"a long command item", func(s map[string]any) { s["command"] = []string{strings.Repeat("a", 4097)} }, false},
+		{"a long env value", func(s map[string]any) {
+			s["env"] = []map[string]any{{"name": "TEXT", "value": strings.Repeat("a", 32769)}}
+		}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, _, _ := newTaskWriteFixture(t)
+			raw, err := json.Marshal(createBody("fresh", "", c.edit))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var body any
+			if err := json.Unmarshal(raw, &body); err != nil {
+				t.Fatal(err)
+			}
+			if got := ref.Value.VisitJSON(body) == nil; got != c.want {
+				t.Errorf("the contract accepts = %t, want %t", got, c.want)
+			}
+			want := http.StatusUnprocessableEntity
+			if c.want {
+				want = http.StatusCreated
+			}
+			if rec := doRaw(f, f.writer, http.MethodPost, "/pipelines/team-a/tasks", raw, nil); rec.Code != want {
+				t.Errorf("status = %d, want %d", rec.Code, want)
+			}
+		})
+	}
+}

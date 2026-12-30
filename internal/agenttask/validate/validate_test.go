@@ -153,6 +153,12 @@ func validSpec() *v1alpha1.AgentTaskSpec {
 	}
 }
 
+// imageOf returns an image name of the given number of characters.
+func imageOf(length int) string {
+	digest := "@sha256:" + strings.Repeat("a", 64)
+	return strings.Repeat("é", length-len(digest)) + digest
+}
+
 func TestSpec(t *testing.T) {
 	// The parts keep a token shape out of this file.
 	token := "gh" + "p_" + strings.Repeat("x", 36)
@@ -170,6 +176,18 @@ func TestSpec(t *testing.T) {
 		{"valid", func(*v1alpha1.AgentTaskSpec) {}, nil},
 		{"image with a tag", func(s *v1alpha1.AgentTaskSpec) { s.Image = "ghcr.io/acme/agent:latest" }, []string{"image"}},
 		{"image with a short digest", func(s *v1alpha1.AgentTaskSpec) { s.Image = "ghcr.io/acme/agent@sha256:abc" }, []string{"image"}},
+		{"image at the maximum length", func(s *v1alpha1.AgentTaskSpec) { s.Image = imageOf(512) }, nil},
+		{"image above the maximum length", func(s *v1alpha1.AgentTaskSpec) { s.Image = imageOf(513) }, []string{"image"}},
+		{"command item at the maximum length", func(s *v1alpha1.AgentTaskSpec) { s.Command = []string{strings.Repeat("é", 4096)} }, nil},
+		{"command item above the maximum length", func(s *v1alpha1.AgentTaskSpec) {
+			s.Command = []string{"run", strings.Repeat("é", 4097)}
+		}, []string{"command[1]"}},
+		{"env value at the maximum length", func(s *v1alpha1.AgentTaskSpec) {
+			s.Env = []v1alpha1.AgentTaskEnv{{Name: "TEXT", Value: strings.Repeat("é", 32768)}}
+		}, nil},
+		{"env value above the maximum length", func(s *v1alpha1.AgentTaskSpec) {
+			s.Env = []v1alpha1.AgentTaskEnv{{Name: "TEXT", Value: strings.Repeat("é", 32769)}}
+		}, []string{"env[0].value"}},
 		{"plain env", func(s *v1alpha1.AgentTaskSpec) { s.Env = []v1alpha1.AgentTaskEnv{{Name: "LEVEL", Value: "debug"}} }, nil},
 		{"credential env", func(s *v1alpha1.AgentTaskSpec) {
 			s.Env = []v1alpha1.AgentTaskEnv{{Name: "LEVEL"}, {Name: "KEY", Value: token}}
@@ -305,6 +323,8 @@ func TestSpecRefusesPipelineTrigger(t *testing.T) {
 			[]Problem{{Field: "triggers[1].type", Message: "at most one trigger can have the type pipeline"}}},
 		{"33 jobs", []v1alpha1.AgentTaskTrigger{pipeline(slices.Repeat([]string{"app/main"}, 33)...)},
 			[]Problem{{Field: "triggers[0].jobs", Message: "the list holds 33 jobs, above the maximum 32"}}},
+		{"empty entries", []v1alpha1.AgentTaskTrigger{pipeline("app/main", "", "")},
+			[]Problem{{Field: "triggers[0].jobs[1]", Message: "the job path is empty"}}},
 		{"jobs on a cron trigger", []v1alpha1.AgentTaskTrigger{{Type: "cron", Schedule: "0 6 * * *", Jobs: []string{"app/main"}}},
 			[]Problem{{Field: "triggers[0].jobs", Message: "jobs is allowed only on a pipeline trigger"}}},
 	} {

@@ -7832,7 +7832,8 @@
               }
             },
             "required": [
-              "tenantRef"
+              "tenantRef",
+              "outputs"
             ],
             "type": "object"
           }
@@ -7844,6 +7845,7 @@
         "properties": {
           "command": {
             "items": {
+              "maxLength": 4096,
               "type": "string"
             },
             "type": "array"
@@ -7867,6 +7869,7 @@
                   "type": "string"
                 },
                 "value": {
+                  "maxLength": 32768,
                   "type": "string"
                 }
               },
@@ -7882,6 +7885,7 @@
           },
           "image": {
             "description": "The container image of a run. It names a digest.",
+            "maxLength": 512,
             "type": "string"
           },
           "limits": {
@@ -8066,6 +8070,7 @@
                 "jobs": {
                   "description": "The job paths of the Tenant that a pipeline trigger allows. An entry that ends with /* matches each job below that folder. An empty list matches each job of the Tenant. The trigger has no effect until Varroa has the pipeline step that starts a task.",
                   "items": {
+                    "minLength": 1,
                     "type": "string"
                   },
                   "maxItems": 32,
@@ -8128,8 +8133,7 @@
         },
         "required": [
           "image",
-          "command",
-          "outputs"
+          "command"
         ],
         "type": "object"
       },

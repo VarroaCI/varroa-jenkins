@@ -59,6 +59,7 @@ spec:
                   Command is the command that a run starts in the image. Each item is one
                   argument.
                 items:
+                  maxLength: 4096
                   type: string
                 maxItems: 62
                 minItems: 1
@@ -93,6 +94,7 @@ spec:
                     value:
                       description: Value is the literal value. A value that looks
                         like a credential is refused.
+                      maxLength: 32768
                       type: string
                   required:
                   - name
@@ -114,7 +116,7 @@ spec:
                 description: |-
                   Image is the container image of a run, as name@sha256:digest with 64 hex
                   digits.
-                maxLength: 1024
+                maxLength: 512
                 type: string
                 x-kubernetes-validations:
                 - message: image must hold a digest (@sha256:)
@@ -403,6 +405,7 @@ spec:
                         as app/main. An entry that ends with /* matches each job below that folder.
                         An empty list matches each job of the tenant.
                       items:
+                        minLength: 1
                         type: string
                       maxItems: 32
                       type: array

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -47,6 +48,12 @@ const (
 	// maxPipelineJobs is the largest list of jobs of a pipeline trigger. The CRD
 	// holds the same number.
 	maxPipelineJobs = 32
+
+	// The largest sizes that Agent Substrate accepts, in characters. The CRD holds
+	// the same numbers.
+	maxImageLength       = 512
+	maxCommandItemLength = 4096
+	maxEnvValueLength    = 32768
 )
 
 // imagePattern is the image rule of the CRD.
@@ -159,7 +166,7 @@ func Clamp(l v1alpha1.AgentTaskLimits, o Options) v1alpha1.AgentTaskLimits {
 }
 
 // Spec returns each problem of a task spec. The result is empty for a valid
-// spec. It is in the order image, env, triggers, limits, workspace, reach.
+// spec. It is in the order image, command, env, triggers, limits, workspace, reach.
 func Spec(spec *v1alpha1.AgentTaskSpec, o Options) []Problem {
 	var out []Problem
 	add := func(field, format string, args ...any) {
@@ -167,6 +174,10 @@ func Spec(spec *v1alpha1.AgentTaskSpec, o Options) []Problem {
 	}
 	if !imagePattern.MatchString(spec.Image) {
 		add("image", "the image must hold a digest (@sha256:)")
+	}
+	checkLength(add, "image", spec.Image, maxImageLength)
+	for i, item := range spec.Command {
+		checkLength(add, fmt.Sprintf("command[%d]", i), item, maxCommandItemLength)
 	}
 	for i, e := range spec.Env {
 		field := fmt.Sprintf("env[%d]", i)
@@ -176,6 +187,7 @@ func Spec(spec *v1alpha1.AgentTaskSpec, o Options) []Problem {
 		if v2.LooksLikeCredential(e.Value) {
 			add(field+".value", "the value of the env entry %q looks like a credential", e.Name)
 		}
+		checkLength(add, field+".value", e.Value, maxEnvValueLength)
 	}
 	pipelines := 0
 	for i, t := range spec.Triggers {
@@ -204,6 +216,10 @@ func Spec(spec *v1alpha1.AgentTaskSpec, o Options) []Problem {
 			if len(t.Jobs) > maxPipelineJobs {
 				add(field+".jobs", "the list holds %d jobs, above the maximum %d", len(t.Jobs), maxPipelineJobs)
 			}
+			// One problem is enough, because a request can hold many empty entries.
+			if j := slices.Index(t.Jobs, ""); j >= 0 {
+				add(fmt.Sprintf("%s.jobs[%d]", field, j), "the job path is empty")
+			}
 		}
 	}
 	if l := spec.Limits; l != nil {
@@ -227,6 +243,14 @@ func Spec(spec *v1alpha1.AgentTaskSpec, o Options) []Problem {
 	}
 	checkReach(add, spec.Reach, workspaceHost, o)
 	return out
+}
+
+// checkLength counts characters, as the CRD and Agent Substrate do. The message
+// never holds the value.
+func checkLength(add func(field, format string, args ...any), field, value string, maximum int) {
+	if n := utf8.RuneCountInString(value); n > maximum {
+		add(field, "the value has %d characters, above the maximum %d", n, maximum)
+	}
 }
 
 func checkQuantity(add func(field, format string, args ...any), field string, got, maximum resource.Quantity) {

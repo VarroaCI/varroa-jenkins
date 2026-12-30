@@ -8709,7 +8709,7 @@ AgentTaskSpec:
   allOf:
     - $ref: '#/AgentTaskSpecInput'
     - type: object
-      required: [tenantRef]
+      required: [tenantRef, outputs]
       properties:
         tenantRef:
           type: object
@@ -8720,13 +8720,13 @@ AgentTaskSpec:
 AgentTaskSpecInput:
   type: object
   description: The spec that a write route takes. It holds no tenantRef, because the path names the Tenant.
-  required: [image, command, outputs]
+  required: [image, command]
   properties:
     enabled: {type: boolean, description: Absent means enabled.}
-    image: {type: string, description: The container image of a run. It names a digest.}
+    image: {type: string, maxLength: 512, description: The container image of a run. It names a digest.}
     command:
       type: array
-      items: {type: string}
+      items: {type: string, maxLength: 4096}
     env:
       type: array
       items:
@@ -8734,7 +8734,7 @@ AgentTaskSpecInput:
         required: [name]
         properties:
           name: {type: string}
-          value: {type: string}
+          value: {type: string, maxLength: 32768}
     goal: {type: string}
     model: {type: string}
     dataSharing:
@@ -8761,7 +8761,7 @@ AgentTaskSpecInput:
               The job paths of the Tenant that a pipeline trigger allows. An entry that ends with /*
               matches each job below that folder. An empty list matches each job of the Tenant.
               The trigger has no effect until Varroa has the pipeline step that starts a task.
-            items: {type: string}
+            items: {type: string, minLength: 1}
     workspace:
       type: object
       required: [repository]
