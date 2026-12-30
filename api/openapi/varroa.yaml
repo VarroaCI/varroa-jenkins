@@ -5941,6 +5941,7 @@ components:
             type: object
         required:
         - tenantRef
+        - outputs
         type: object
       description: The desired state of one AgentTask.
     components_schemas_AgentTaskSpecInput:
@@ -5949,6 +5950,7 @@ components:
       properties:
         command:
           items:
+            maxLength: 4096
             type: string
           type: array
         dataSharing:
@@ -5966,6 +5968,7 @@ components:
               name:
                 type: string
               value:
+                maxLength: 32768
                 type: string
             required:
             - name
@@ -5975,6 +5978,7 @@ components:
           type: string
         image:
           description: The container image of a run. It names a digest.
+          maxLength: 512
           type: string
         limits:
           properties:
@@ -6111,6 +6115,7 @@ components:
                   empty list matches each job of the Tenant. The trigger has no effect
                   until Varroa has the pipeline step that starts a task.
                 items:
+                  minLength: 1
                   type: string
                 maxItems: 32
                 type: array
@@ -6154,7 +6159,6 @@ components:
       required:
       - image
       - command
-      - outputs
       type: object
     components_schemas_AgentTaskStatus:
       description: The status that the agent runner writes.

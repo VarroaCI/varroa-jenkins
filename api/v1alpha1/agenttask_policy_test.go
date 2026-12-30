@@ -121,6 +121,8 @@ func TestAgentTaskPipelineJobs(t *testing.T) {
 		{"32 jobs", jobs(32), true},
 		{"33 jobs", jobs(33), false},
 		{"a folder, and a * in the middle", []interface{}{"app/*", "deploy/*/prod"}, true},
+		{"an empty entry", []interface{}{"app/main", ""}, false},
+		{"a null entry", []interface{}{"app/main", nil}, false},
 	} {
 		obj := materialize(t, fx.Base, map[string]interface{}{"spec": map[string]interface{}{
 			"triggers": []interface{}{map[string]interface{}{"type": "pipeline", "jobs": c.jobs}},
@@ -129,7 +131,7 @@ func TestAgentTaskPipelineJobs(t *testing.T) {
 		if got := len(errs) == 0; got != c.want {
 			t.Errorf("%s: accepted = %v, want %v; errors %v", c.name, got, c.want, errs)
 		}
-		if !c.want && (len(errs) != 1 || errs[0].Field != "spec.triggers[0].jobs") {
+		if !c.want && (len(errs) != 1 || !strings.HasPrefix(errs[0].Field, "spec.triggers[0].jobs")) {
 			t.Errorf("%s: errors %v, want one error on spec.triggers[0].jobs", c.name, errs)
 		}
 	}
@@ -156,6 +158,41 @@ func TestAgentTaskCommandLength(t *testing.T) {
 		}
 		if !c.want && (len(errs) != 1 || errs[0].Field != "spec.command") {
 			t.Errorf("command of %d items: errors %v, want one error on spec.command", c.items, errs)
+		}
+	}
+}
+
+// TestAgentTaskTextLengths checks both ends of each length that the sandbox runtime
+// bounds. A length counts characters, so the filler has two bytes.
+func TestAgentTaskTextLengths(t *testing.T) {
+	const file = "varroa.dev_agenttasks.yaml"
+	h, fx := newHarness(t, filepath.Join(crdDir, file)), loadFixture(t, filepath.Join("testdata", "cel", file))
+	digest := "@sha256:" + strings.Repeat("a", 64)
+	for _, c := range []struct {
+		field   string
+		maximum int
+		spec    func(length int) map[string]interface{}
+	}{
+		{"spec.image", 512, func(n int) map[string]interface{} {
+			return map[string]interface{}{"image": strings.Repeat("é", n-len(digest)) + digest}
+		}},
+		{"spec.command[0]", 4096, func(n int) map[string]interface{} {
+			return map[string]interface{}{"command": []interface{}{strings.Repeat("é", n)}}
+		}},
+		{"spec.env[0].value", 32768, func(n int) map[string]interface{} {
+			return map[string]interface{}{"env": []interface{}{map[string]interface{}{"name": "LEVEL", "value": strings.Repeat("é", n)}}}
+		}},
+	} {
+		for _, length := range []int{c.maximum, c.maximum + 1} {
+			obj := materialize(t, fx.Base, map[string]interface{}{"spec": c.spec(length)})
+			errs := apiservervalidation.ValidateCustomResource(nil, obj, h.sv)
+			if length == c.maximum {
+				if len(errs) != 0 {
+					t.Errorf("%s of %d characters: errors %v, want none", c.field, length, errs)
+				}
+			} else if len(errs) != 1 || errs[0].Field != c.field {
+				t.Errorf("%s of %d characters: %d errors, want one error on the field", c.field, length, len(errs))
+			}
 		}
 	}
 }
