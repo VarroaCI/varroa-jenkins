@@ -8,4 +8,16 @@
 {{- if not (contains "@sha256:" (.Values.agentTasks.shim.image | default "")) }}
 {{- fail "agentTasks.enabled needs agentTasks.shim.image with a digest (@sha256:). The sandbox runtime refuses a tag." }}
 {{- end }}
+{{- /* A quote or a line end in a name would change the rules and the objects that hold it.
+Only the Calico policy reads telemetryNamespace. */}}
+{{- $substrate := .Values.agentTasks.substrate }}
+{{- $names := list "namespace" }}
+{{- if $substrate.gatewayEgressPolicy.calico }}
+{{- $names = append $names "telemetryNamespace" }}
+{{- end }}
+{{- range $names }}
+{{- if not (regexMatch `^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$` (toString (index $substrate .))) }}
+{{- fail (printf "agentTasks.substrate.%s is not a namespace name." .) }}
+{{- end }}
+{{- end }}
 {{- end }}

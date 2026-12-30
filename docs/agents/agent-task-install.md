@@ -316,6 +316,9 @@ agentTasks:
 | Each range of `deny` | Denied |
 | Each other address | Allowed |
 
+The render fails when `substrate.namespace` or `substrate.telemetryNamespace` is not a
+namespace name.
+
 The first row that matches decides. This policy decides all egress of the gateway
 pods. A Kubernetes `NetworkPolicy`, or a Calico policy with a higher `order`, no longer
 restricts them. Put each extra restriction in `deny`, or in a Calico policy with an
