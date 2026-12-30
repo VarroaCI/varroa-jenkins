@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 )
 
 // giteaClient implements Client for a Gitea-API forge.
@@ -24,13 +26,15 @@ type giteaClient struct {
 func detectGitea(ctx context.Context, h *http.Client, host string) (Kind, error) {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
+	var answered atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotFirstResponseByte: func() { answered.Store(true) }})
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+hostURL(host)+"/api/v1/version", nil)
 	if err != nil {
 		return "", fmt.Errorf("forge: build detect request: %w", err)
 	}
 	resp, err := h.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("forge: detect: %w", err)
+		return "", fmt.Errorf("forge: detect: %w", clientError(err, answered.Load()))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {

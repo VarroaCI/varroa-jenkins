@@ -72,7 +72,7 @@ Each provider has these fields:
 
 - `name` is a lowercase DNS label. It must be unique.
 - `kind` is the wire protocol: `anthropic` or `openai-compatible`.
-- `baseURL` is required for `openai-compatible`. It starts with `http://` or `https://`. A port in the URL is from 1 to 65535.
+- `baseURL` is required for `openai-compatible`. It starts with `http://` or `https://`. A port in the URL is from 1 to 65535. Give the final address: Varroa follows no redirect of a provider, and the call fails.
 - `models` lists the model ids that a user may choose. It needs at least one.
 - `trust` is `internal` when the endpoint runs inside your network, and `external` otherwise.
 - `auth` is `apiKey` (the default) when the provider needs a key, and `none` when it does not.

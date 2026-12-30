@@ -85,8 +85,9 @@ func TestCanaryKeyInProviderErrorStaysOut(t *testing.T) {
 	}
 	chat := func(url string) provider.Provider { return openaicompat.New(url, nil) }
 	messages := func(url string) provider.Provider { return anthropic.New(url, nil) }
+	// A redirect address that does not parse stays in the error of the HTTP client.
 	redirect := func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Location", "http://127.0.0.1:0/?bad="+canaryKey)
+		w.Header().Set("Location", "http://[bad/"+canaryKey)
 		w.WriteHeader(http.StatusTemporaryRedirect)
 	}
 	// An adapter reads 512 bytes, so the answer stops inside the key.

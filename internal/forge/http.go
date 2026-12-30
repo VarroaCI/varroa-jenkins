@@ -22,7 +22,7 @@ import (
 const rateLimitScan = 4 << 10
 
 // httpClient holds the request code that both forge kinds share. It never
-// writes a response body or a credential into an error.
+// writes a response body, a redirect address, or a credential into an error.
 type httpClient struct {
 	base  string // API base URL without a trailing slash
 	auth  string // header scheme prefix, "Bearer " or "token "
@@ -51,8 +51,11 @@ func (c *httpClient) do(ctx context.Context, method, p string, q url.Values, bod
 		}
 		rdr = bytes.NewReader(b)
 	}
-	var connected atomic.Bool
-	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }})
+	var connected, answered atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn:              func(httptrace.GotConnInfo) { connected.Store(true) },
+		GotFirstResponseByte: func() { answered.Store(true) },
+	})
 	req, err := http.NewRequestWithContext(ctx, method, u, rdr)
 	if err != nil {
 		cancel()
@@ -73,6 +76,7 @@ func (c *httpClient) do(ctx context.Context, method, p string, q url.Values, bod
 	resp, err := c.h.Do(req)
 	if err != nil {
 		cancel()
+		err = clientError(err, answered.Load())
 		if !connected.Load() {
 			return nil, fmt.Errorf("forge: request failed: %w: %w", ErrNotSent, err)
 		}

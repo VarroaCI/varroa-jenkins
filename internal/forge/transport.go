@@ -2,6 +2,7 @@ package forge
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -16,6 +17,10 @@ const callTimeout = 15 * time.Second
 
 // maxMetaBody caps the JSON that a metadata call decodes.
 const maxMetaBody = 1 << 20
+
+// errAnswer reports an answer that the HTTP client cannot read to the end of its
+// headers. The text is fixed.
+var errAnswer = errors.New("the forge sent no usable answer")
 
 // refuseIP reports whether the operator must not dial ip. Only global
 // unicast addresses pass, so loopback, link-local, group, and
@@ -80,10 +85,39 @@ func NewHTTPClient() *http.Client {
 			}).DialContext,
 			TLSHandshakeTimeout: 10 * time.Second,
 		},
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return ErrRedirect
+		CheckRedirect: func(next *http.Request, _ []*http.Request) error {
+			return &redirectError{host: next.URL.Host}
 		},
 	}
+}
+
+// redirectError is an ErrRedirect that names the host of the new address. The rest of
+// the address stays out, because a forge can copy the credential into it.
+type redirectError struct{ host string }
+
+func (e *redirectError) Error() string {
+	return fmt.Sprintf("%v: the new address is on host %q", ErrRedirect, e.host)
+}
+
+func (e *redirectError) Unwrap() error { return ErrRedirect }
+
+// clientError returns the error of an HTTP client without the text that the forge sent.
+// The client puts the whole redirect address into its error, and it quotes an answer
+// that it cannot read. answered reports that the forge sent at least one byte.
+func clientError(err error, answered bool) error {
+	var redirect *redirectError
+	if errors.As(err, &redirect) {
+		return redirect
+	}
+	if !answered {
+		return err
+	}
+	for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(err, cause) {
+			return fmt.Errorf("%w: %w", errAnswer, cause)
+		}
+	}
+	return errAnswer
 }
 
 // cancelBody ties the call's context cancel function to the response body,
