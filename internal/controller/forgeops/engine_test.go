@@ -41,7 +41,8 @@ func newEngineFixture(t *testing.T, credentials ...v1alpha1.EngineCredential) *e
 	t.Helper()
 	fx := &engineFixture{fixture: newFixture(t, "agents"), engine: secretstest.NewMemory(time.Now)}
 	fx.engine.Write(enginePath, map[string]any{"token": engineToken, "user": "deploy", "empty": "",
-		"coded": base64.StdEncoding.EncodeToString([]byte(engineToken)), "app": " 4711\n"})
+		"coded": base64.StdEncoding.EncodeToString([]byte(engineToken)), "app": " 4711\n",
+		"file": engineToken + "\r\n", "coded file": base64.StdEncoding.EncodeToString([]byte(engineToken + "\n"))})
 	fx.engine.Allow(secretstest.Rule{Role: engineRole, Claims: map[string]string{"purpose": "forge", "tenant": "payments"}, Paths: []string{enginePath}})
 	tokens := secretstest.TokenFunc(func(_ context.Context, by secrets.Subject, _ string) (secrets.Token, error) {
 		fx.subjects = append(fx.subjects, by)
@@ -280,6 +281,10 @@ func TestDeclarationValues(t *testing.T) {
 		{"one field two times", login(func(c *v1alpha1.EngineCredential) { c.From.Fields["username"] = "token" }), engineToken, ""},
 		{"a coded value", declaration("forge", func(c *v1alpha1.EngineCredential) {
 			c.Encoding, c.From.Fields = v1alpha1.EngineCredentialEncodingBase64, map[string]string{"secret": "coded"}
+		}), "", ""},
+		{"a line end", declaration("forge", func(c *v1alpha1.EngineCredential) { c.From.Fields = map[string]string{"secret": "file"} }), "", ""},
+		{"a line end in a coded value", declaration("forge", func(c *v1alpha1.EngineCredential) {
+			c.Encoding, c.From.Fields = v1alpha1.EngineCredentialEncodingBase64, map[string]string{"secret": "coded file"}
 		}), "", ""},
 		{"no Base64 text", declaration("forge", func(c *v1alpha1.EngineCredential) { c.Encoding = v1alpha1.EngineCredentialEncodingBase64 }),
 			"", `credential "forge": the encoding is base64, and the field secret is not Base64 text`},

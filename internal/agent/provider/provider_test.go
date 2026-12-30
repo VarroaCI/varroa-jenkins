@@ -195,3 +195,26 @@ func TestCollectJoinsToolCallsAndReportsErrors(t *testing.T) {
 		t.Fatalf("stream without a stop = %v, want ErrBrokenStream", err)
 	}
 }
+
+func TestKeyRedact(t *testing.T) {
+	t.Parallel()
+	k := NewKey([]byte(canary))
+	for _, tc := range []struct {
+		name     string
+		key      Key
+		in, want string
+	}{
+		{"each copy", k, "bad " + canary + " and " + canary + ".", "bad *** and ***."},
+		{"a key cut at the end", k, "bad " + canary[:minRedactBytes], "bad ***"},
+		{"a key cut below the limit", k, "bad " + canary[:minRedactBytes-1], "bad " + canary[:minRedactBytes-1]},
+		{"a start that is not at the end", k, canary[:minRedactBytes] + " is bad", canary[:minRedactBytes] + " is bad"},
+		{"no key in the text", k, "slow down", "slow down"},
+		{"a key below four bytes", NewKey([]byte("key")), "bad key", "bad key"},
+		{"a key of four bytes", NewKey([]byte("k3y9")), "bad k3y9", "bad ***"},
+		{"no key", Key{}, "slow down", "slow down"},
+	} {
+		if got := tc.key.Redact(tc.in); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

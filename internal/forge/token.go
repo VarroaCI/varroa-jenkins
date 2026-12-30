@@ -14,9 +14,12 @@ type Token struct {
 	v string
 }
 
-// NewToken wraps the credential bytes. The caller keeps no other copy.
+// NewToken wraps the credential bytes without the line ends after them. A Secret
+// from a file often ends with a line end, which no request header can hold. The
+// result can be empty, and a client with an empty token is anonymous, so a caller
+// tests Empty. The caller keeps no other copy.
 func NewToken(b []byte) Token {
-	return Token{v: string(b)}
+	return Token{v: strings.TrimRight(string(b), "\r\n")}
 }
 
 // Empty reports whether the token holds no value.
