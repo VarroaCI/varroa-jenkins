@@ -108,12 +108,13 @@ func (s *Store) RunTenant(ctx context.Context, runID string) (string, error) {
 
 // LivePlacement returns the cluster that holds a tenant's live cell. The
 // placement with the highest generation wins. ok is false when the tenant has
-// no cell.
+// no cell. A teardown sets the generation of the row to 0 and keeps its cell,
+// so a row at generation 0 is not live.
 func (s *Store) LivePlacement(ctx context.Context, tenant string) (string, bool, error) {
 	var cluster string
 	err := s.pool.QueryRow(ctx, `
 		SELECT cluster FROM varroa.tenant_placements
-		WHERE tenant = $1 AND cell <> ''
+		WHERE tenant = $1 AND cell <> '' AND generation > 0
 		ORDER BY generation DESC
 		LIMIT 1`, tenant).Scan(&cluster)
 	if errors.Is(err, pgx.ErrNoRows) {
