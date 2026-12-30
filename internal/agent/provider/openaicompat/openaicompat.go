@@ -81,13 +81,13 @@ func (a *Adapter) Stream(ctx context.Context, key provider.Key, req provider.Req
 	resp, err := a.client.Do(httpReq) //nolint:bodyclose // the body closes on the status path or in the stream goroutine
 	if err != nil {
 		cancel()
-		return nil, fmt.Errorf("openaicompat: send: %w", err)
+		return nil, fmt.Errorf("openaicompat: send: %s", key.Redact(err.Error()))
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		_ = resp.Body.Close()
 		cancel()
-		return nil, fmt.Errorf("openaicompat: status %d: %s", resp.StatusCode, strings.TrimSpace(string(msg)))
+		return nil, fmt.Errorf("openaicompat: status %d: %s", resp.StatusCode, key.Redact(strings.TrimSpace(string(msg))))
 	}
 
 	ch := make(chan provider.Delta, 16)
@@ -115,7 +115,7 @@ func (a *Adapter) Stream(ctx context.Context, key provider.Key, req provider.Req
 		case callCtx.Err() == context.DeadlineExceeded:
 			cause = provider.ErrDeadline
 		case err != nil:
-			cause = fmt.Errorf("%w: %v", provider.ErrBrokenStream, err) //nolint:errorlint // the sentinel is the caller-visible error
+			cause = fmt.Errorf("%w: %s", provider.ErrBrokenStream, key.Redact(err.Error()))
 		default:
 			cause = provider.ErrBrokenStream
 		}

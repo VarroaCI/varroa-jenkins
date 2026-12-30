@@ -83,12 +83,12 @@ func credentialFrom(name string, ann map[string]string, data map[string][]byte, 
 	default:
 		return Credential{}, false
 	}
-	tok := data[key]
-	if len(tok) == 0 {
+	tok := forge.NewToken(data[key])
+	if tok.Empty() {
 		return Credential{}, false
 	}
 	if err := bundle.CheckHostAllowed(ann, host); err != nil {
 		return Credential{}, false
 	}
-	return Credential{ID: id, SecretName: name, User: string(data["username"]), Token: forge.NewToken(tok)}, true
+	return Credential{ID: id, SecretName: name, User: string(data["username"]), Token: tok}, true
 }

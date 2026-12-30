@@ -2,9 +2,12 @@ package forgeops
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
+	"github.com/varroaci/varroa-jenkins/internal/forge"
 	"github.com/varroaci/varroa-jenkins/internal/forge/forgeapi"
 )
 
@@ -96,5 +99,27 @@ func TestChooseCredential_NoPipelines(t *testing.T) {
 	_, err := fx.ops.chooseCredential(context.Background(), "payments", testHost)
 	if got := codeOf(t, err); got != forgeapi.CodeNoMatchingCredential {
 		t.Fatalf("code %q", got)
+	}
+}
+
+// TestChooseCredential_LineEnd uses real requests, because net/http refuses a header
+// that holds a line end.
+func TestChooseCredential_LineEnd(t *testing.T) {
+	var got string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("Authorization")
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	fx := newFixture(t, "agents-payments")
+	fx.secrets.addCred("file", "a", "tok-a\r\n")
+	fx.secrets.addCred("blank", "b", "\n")
+	creds, err := fx.ops.chooseCredential(t.Context(), "payments", testHost)
+	if err != nil || len(creds) != 1 || creds[0].ID != "a" {
+		t.Fatalf("credentials %+v and error %v, want only the credential a", creds, err)
+	}
+	c := forge.New(forge.KindGitea, srv.Listener.Addr().String(), creds[0].Token, srv.Client())
+	if _, err := c.Repository(t.Context(), forge.Repo{Owner: "o", Name: "r"}); err != nil || got != "token tok-a" {
+		t.Errorf("Authorization %q and error %v, want the token with no line end", got, err)
 	}
 }
