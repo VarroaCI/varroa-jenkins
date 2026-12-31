@@ -30,6 +30,8 @@ final class VarroaTaskOps {
     /** The first part of the reason for a status with which the mite itself refuses a request. */
     private static final String REASON_STATUS = "HTTP ";
     private static final String REASON_FEATURE_OFF = "FEATURE_OFF";
+    private static final String REASON_NOT_AVAILABLE = "TASK_NOT_AVAILABLE";
+    private static final String REASON_INVALID = "INVALID_REQUEST";
     private static final String REASON_CLASS_UNKNOWN = "BUILD_CLASS_UNKNOWN";
 
     static final String FEATURE_OFF_TEXT = "agent tasks are off for this cell. "
@@ -43,9 +45,12 @@ final class VarroaTaskOps {
     private static final Set<String> ENDS_CANCEL =
             Set.of("NOT_WAITED", REASON_RUN_ENDED, "NOT_OWNER", "NOT_FOUND", "NOT_CORE");
 
+    /** The causes of a skipped start that can end with no change of the task. */
+    private static final Set<String> BUSY = Set.of("concurrency", "sandbox_unavailable");
+
     /** The next act of the author, by the reason of the recorder. */
     private static final Map<String, String> REMEDIES = Map.ofEntries(
-            Map.entry("TASK_NOT_AVAILABLE", "Check the name of the task, its state, and the jobs that its trigger"
+            Map.entry(REASON_NOT_AVAILABLE, "Check the name of the task, its state, and the jobs that its trigger"
                     + " of the type pipeline lists."),
             Map.entry("FOLLOW_UP_NOT_ALLOWED", "Add the cause pipeline to the follow-ups of the task, or start the"
                     + " build from another branch."),
@@ -53,7 +58,7 @@ final class VarroaTaskOps {
             Map.entry("NOT_CORE", "Move the tenant to a cell of the core cluster."),
             Map.entry("CAPPED", "One build starts at most 200 task runs. Use a new build."),
             Map.entry("FENCED", "The tenant moved to another cell. Start a new build."),
-            Map.entry("INVALID_REQUEST", "Correct the arguments of the step."),
+            Map.entry(REASON_INVALID, "Correct the arguments of the step."),
             Map.entry("EXPIRED", "The start got no answer in time. Start the step again."),
             Map.entry("start_lost", "The start got no answer in time. Start the step again."));
 
@@ -61,22 +66,40 @@ final class VarroaTaskOps {
     private static final Map<String, String> JOIN_REMEDIES = Map.of(
             "CAPPED", "One task run takes at most 16 joins. Join a handle one time and keep the handle that"
                     + " `join()` returns.",
-            "INVALID_REQUEST", earlierRecorder("join()"));
+            REASON_INVALID, earlierRecorder("join()"));
 
     /** The next act of the author for the refusal of a start with {@code wait: false}. */
     private static final Map<String, String> NO_WAIT_REMEDIES = Map.of(
-            "INVALID_REQUEST", "Correct the arguments of the step. " + earlierRecorder("wait: false"));
+            REASON_INVALID, "Correct the arguments of the step. " + earlierRecorder("wait: false"));
+
+    /**
+     * The one text for a task of {@code <tenant>/<task>} that this build cannot start. The recorder and the agent
+     * runner can refuse it. The text is the same for a task with no export and for a task that does not exist, so
+     * it tells nothing about the other tenant.
+     */
+    private static final String QUALIFIED_NOT_AVAILABLE = "TASK_NOT_AVAILABLE: the task is not available to this build."
+            + " Check the name of the task. The owner of the task must add the tenant of this build to the export of the"
+            + " task in spec.pipelines.exports. The task must be enabled and must have a trigger of the type pipeline.";
+
+    /** The text with which a recorder of an earlier version refuses each qualified name. */
+    private static final String EARLIER_REFUSAL = "task must name a task of the own tenant, with no /";
 
     /** What an execution asks the recorder for. */
     enum Purpose {
         START(Map.of()),
         START_NO_WAIT(NO_WAIT_REMEDIES),
+        /** A start of {@code <tenant>/<task>}, with or without a wait. */
+        START_QUALIFIED(Map.of()),
         JOIN(JOIN_REMEDIES);
 
         private final Map<String, String> remedies;
 
         Purpose(Map<String, String> remedies) {
             this.remedies = remedies;
+        }
+
+        private String remedy(String reason) {
+            return remedies.getOrDefault(reason, REMEDIES.getOrDefault(reason, ""));
         }
     }
 
@@ -97,6 +120,11 @@ final class VarroaTaskOps {
             this.runId = runId;
             this.stepId = stepId;
             this.attempt = attempt;
+        }
+
+        /** The key of the next attempt of the same step. */
+        TaskKey next() {
+            return new TaskKey(jobPath, runId, stepId, attempt + 1);
         }
     }
 
@@ -220,6 +248,11 @@ final class VarroaTaskOps {
         return ENDED.contains(state);
     }
 
+    /** Whether the start was skipped for a cause that can end with no change of the task. */
+    static boolean isBusy(TaskReply reply) {
+        return STATE_SKIPPED.equals(reply.get("state")) && BUSY.contains(reply.get("skip_reason"));
+    }
+
     /** The id of the stage that runs {@code node}, which is a {@code run_stages} id, or the empty string. */
     static String stageId(FlowNode node) {
         return node == null ? "" : VarroaRunRecorder.walkToRecordedParent(node);
@@ -234,16 +267,29 @@ final class VarroaTaskOps {
         if (reply.kind == Kind.FEATURE_OFF) {
             return FEATURE_OFF_TEXT;
         }
+        if (purpose == Purpose.START_QUALIFIED && REASON_NOT_AVAILABLE.equals(reply.reason)) {
+            return QUALIFIED_NOT_AVAILABLE;
+        }
         String next = REASON_CLASS_UNKNOWN.equals(reply.reason) ? unknownClassText(run)
-                : purpose.remedies.getOrDefault(reply.reason, REMEDIES.getOrDefault(reply.reason, ""));
+                : purpose.remedy(reply.reason);
+        if (purpose == Purpose.START_QUALIFIED && REASON_INVALID.equals(reply.reason)
+                && EARLIER_REFUSAL.equals(reply.text)) {
+            next += " " + earlierRecorder("<tenant>/<task>");
+        }
         return next.isEmpty() ? reply.describe() : sentence(reply.describe()) + " " + next;
     }
 
     /** The text of an admission that failed. */
-    static String admissionText(TaskReply reply) {
+    static String admissionText(TaskReply reply, Purpose purpose) {
         String admission = reply.get("admission");
         String reason = reply.get("admission_reason");
-        String next = REMEDIES.getOrDefault(reason, REMEDIES.getOrDefault(admission, ""));
+        if (purpose == Purpose.START_QUALIFIED && REASON_NOT_AVAILABLE.equals(reason)) {
+            return QUALIFIED_NOT_AVAILABLE;
+        }
+        String next = purpose.remedy(reason);
+        if (next.isEmpty()) {
+            next = purpose.remedy(admission);
+        }
         String text = "the start is " + admission + (reason.isEmpty() ? "" : " (" + reason + ")") + ".";
         return next.isEmpty() ? text : text + " " + next;
     }

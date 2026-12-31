@@ -18,9 +18,10 @@ import org.kohsuke.stapler.DataBoundConstructor;
 import org.kohsuke.stapler.DataBoundSetter;
 
 /**
- * {@code varroaAgentTask}: starts one agent task of the tenant of the build, waits for its end, and
- * answers the fields of {@code varroa.VarroaTaskHandle}. With {@code wait: false}, it answers after the
- * start. With {@code join}, it starts nothing and waits for the task run of a handle.
+ * {@code varroaAgentTask}: starts one agent task of the tenant of the build, or one that another tenant
+ * exports to it, waits for its end, and answers the fields of {@code varroa.VarroaTaskHandle}. With
+ * {@code wait: false}, it answers after the start. With {@code join}, it starts nothing and waits for the
+ * task run of a handle.
  * {@link VarroaAgentTaskExecution} does the work.
  *
  * <p>The step binds each argument, because a declarative {@code steps} block refuses a direct call

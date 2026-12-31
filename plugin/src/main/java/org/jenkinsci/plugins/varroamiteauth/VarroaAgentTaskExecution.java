@@ -27,6 +27,7 @@ import org.jenkinsci.plugins.varroamiteauth.VarroaTaskOps.Kind;
 import org.jenkinsci.plugins.varroamiteauth.VarroaTaskOps.Purpose;
 import org.jenkinsci.plugins.varroamiteauth.VarroaTaskOps.TaskKey;
 import org.jenkinsci.plugins.varroamiteauth.VarroaTaskOps.TaskReply;
+import org.jenkinsci.plugins.workflow.cps.CpsFlowExecution;
 import org.jenkinsci.plugins.workflow.flow.FlowDurabilityHint;
 import org.jenkinsci.plugins.workflow.flow.FlowExecution;
 import org.jenkinsci.plugins.workflow.graph.FlowNode;
@@ -46,6 +47,9 @@ import org.jenkinsci.plugins.workflow.steps.StepExecution;
  * <p>The step blocks no thread while it waits. The Timer pool holds 10 threads for all of Jenkins, so it
  * only starts work. Each HTTP call runs on {@link Computer#threadPoolForRemoting}.
  *
+ * <p>A waited start whose task cannot run now makes a new attempt after some time. Each attempt has the
+ * step id of the call and a key, a checkpoint, and a limit of its own, and it uses the code of the first one.
+ *
  * <p>Each callback names the phase and the attempt for which it was made, and it does nothing after
  * either changed. The monitor of the execution orders the callbacks. No thread holds it during a call of
  * the recorder or a save of the program.
@@ -56,6 +60,7 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
 
     private static final Logger LOGGER = Logger.getLogger(VarroaAgentTaskExecution.class.getName());
 
+    private static final String RECORD = "the save of the build record";
     private static final String SAVE = "the save of the program";
     private static final String CHECKPOINT = "the checkpoint of the stored state";
     private static final String REQUEST = "the admission of the start";
@@ -67,7 +72,10 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
         STARTING,
         /** The recorder holds the reservation. The step polls until it has a task run. */
         ADMITTED,
-        /** The reservation has a task run. The step polls until that run ends. */
+        /**
+         * The reservation has a task run. The step polls until that run ends. After a skipped run, it waits
+         * here for the time of the next attempt.
+         */
         LINKED,
         /** The step was stopped. It sends the cancel until the recorder answers it. */
         CANCELLING
@@ -93,11 +101,14 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
     /** The id of a join, or null for a start. A program of an earlier version holds a start. */
     private final String joinId;
 
-    private TaskKey key;
+    /** The key of the present attempt. It changes only in {@link #nextAttempt}. */
+    private volatile TaskKey key;
     private String stageId = "";
     private volatile Phase phase = Phase.STARTING;
     private volatile RunStatePusher.Checkpoint checkpoint;
     private volatile long deadlineMillis;
+    /** The time of the next attempt, or 0 while no attempt is due. A program of an earlier version has 0. */
+    private volatile long nextAttemptMillis;
     /** The name of the result of the interruption, for a resume. The program holds no exception and no cause. */
     private String stopResult;
     /** The id of the user who made the interruption, for a resume. */
@@ -107,10 +118,15 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
     private transient boolean firstProcess;
     /** The step id and the attempt of the handle of a join, for {@link #start}. */
     private transient TaskKey handle;
+    /** {@code true} after a request for the present key. */
     private transient boolean requestSent;
     /** {@code true} after a resume that did not find its build. */
     private transient boolean resumeFailed;
     private transient boolean finished;
+    /** {@code true} while {@link #nextAttempt} saves the build record. */
+    private transient boolean savesEntry;
+    /** {@code true} when the step ended during that save, and the entry must go after it. */
+    private transient boolean removeAfterSave;
     private transient boolean cancelling;
     private transient Throwable stopCause;
     private transient String operation;
@@ -151,7 +167,9 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
     }
 
     private Purpose purpose() {
-        return joinId != null ? Purpose.JOIN : noWait ? Purpose.START_NO_WAIT : Purpose.START;
+        return joinId != null ? Purpose.JOIN
+                : VarroaTaskArguments.isQualified(task) ? Purpose.START_QUALIFIED
+                : noWait ? Purpose.START_NO_WAIT : Purpose.START;
     }
 
     private String verb() {
@@ -181,9 +199,15 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
         synchronized (this) {
             firstProcess = true;
         }
-        beginStart(SAVE);
-        afterSave(key.attempt, () -> takeCheckpoint(key.attempt));
+        beginAttempt();
         return false;
+    }
+
+    /** The order of the first attempt after its wait entry: the save of the program, the checkpoint, and the request. */
+    private void beginAttempt() {
+        int attempt = key.attempt;
+        beginStart(SAVE);
+        afterSave(attempt, () -> takeCheckpoint(attempt));
     }
 
     /**
@@ -253,6 +277,7 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
     private void sendStart(int attempt) {
         call(() -> {
             RunStatePusher.Checkpoint sent;
+            TaskKey asked;
             synchronized (this) {
                 if (!current(Phase.STARTING, attempt)) {
                     return;
@@ -260,10 +285,11 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
                 requestSent = true;
                 operation = joinId == null ? REQUEST : JOIN_REQUEST;
                 sent = checkpoint;
+                asked = key;
             }
             onStartReply(attempt, joinId == null
-                    ? VarroaTaskOps.start(key, sent, task, inputs, !noWait, stageId)
-                    : VarroaTaskOps.join(key, joinId, sent));
+                    ? VarroaTaskOps.start(asked, sent, task, inputs, !noWait, stageId)
+                    : VarroaTaskOps.join(asked, joinId, sent));
         });
     }
 
@@ -343,7 +369,7 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
         }
         if (!"accepted".equals(admission)) {
             fail(from, attempt, EntryFact.REFUSED,
-                    VarroaTaskArguments.refused(trimmed(VarroaTaskOps.admissionText(reply))));
+                    VarroaTaskArguments.refused(trimmed(VarroaTaskOps.admissionText(reply, purpose()))));
             return;
         }
         String state = reply.get("state");
@@ -358,6 +384,9 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
             }
             return;
         }
+        if (joinId == null && !noWait && VarroaTaskOps.isBusy(reply) && awaitNextAttempt(from, attempt, reply)) {
+            return;
+        }
         if (!propagate || VarroaTaskOps.STATE_COMPLETED.equals(state)) {
             finish(from, attempt, reply);
             return;
@@ -365,6 +394,133 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
         String text = VarroaTaskOps.endText(taskName(reply), reply);
         fail(from, attempt, EntryFact.RUN_ENDED, VarroaTaskOps.STATE_CANCELLED.equals(state)
                 ? aborted(text) : VarroaTaskArguments.refused(trimmed(text)));
+    }
+
+    /**
+     * Waits for the time of the next attempt after a skipped start, and answers {@code false} after the last
+     * one. The saved time decides, so a resume in this wait continues it.
+     */
+    private boolean awaitNextAttempt(Phase from, int attempt, TaskReply reply) {
+        String skipped = "attempt " + attempt + " of " + VarroaPollPolicy.TASK_ATTEMPTS + " of the task " + task
+                + " did not start (skip reason " + reply.get("skip_reason") + "). ";
+        if (attempt >= VarroaPollPolicy.TASK_ATTEMPTS) {
+            print(skipped + "The step makes no new attempt");
+            return false;
+        }
+        long delay;
+        synchronized (this) {
+            if (!current(from, attempt)) {
+                return true;
+            }
+            // The limit of a start ends only the phase STARTING.
+            phase = Phase.LINKED;
+            long now = System.currentTimeMillis();
+            if (nextAttemptMillis == 0L) {
+                nextAttemptMillis = now + VarroaPollPolicy.taskAttemptMillis();
+            }
+            // The clock of another cell, or a clock that steps, gives a delay of at most one interval.
+            delay = Math.max(0L, Math.min(nextAttemptMillis - now, VarroaPollPolicy.taskAttemptMillis()));
+        }
+        getContext().saveState();
+        print(skipped + "The next attempt is in " + TimeUnit.MILLISECONDS.toSeconds(delay + 999L) + " seconds");
+        later(() -> call(() -> nextAttempt(attempt)), delay);
+        return true;
+    }
+
+    /**
+     * Makes the attempt after {@code attempt}. The limit of the start begins before the save of the build
+     * record, and no thread holds the monitor for that save. So a stop and the limit end the step while the
+     * save stalls. The build record names the attempt before the checkpoint does.
+     */
+    private void nextAttempt(int attempt) {
+        if (stoppedWithBuild(Phase.LINKED, attempt)) {
+            return;
+        }
+        TaskKey next;
+        synchronized (this) {
+            if (!current(Phase.LINKED, attempt)) {
+                return;
+            }
+            next = key.next();
+            checkpoint = null;
+            nextAttemptMillis = 0L;
+            requestSent = false;
+            lastAnswer = null;
+            savesEntry = true;
+            // Another branch can save the program here. The phase changes first, so that program repeats
+            // the start of the earlier attempt and never polls for a start that nobody sent.
+            phase = Phase.STARTING;
+            key = next;
+        }
+        beginStart(RECORD);
+        IOException failure = null;
+        try {
+            VarroaTaskWaitAction.makeEqual(run, entryOf(next));
+        } catch (IOException e) {
+            failure = e;
+        } finally {
+            entrySaved();
+        }
+        if (failure != null) {
+            failStart(next.attempt, recordNotSaved(failure));
+            return;
+        }
+        synchronized (this) {
+            if (!current(Phase.STARTING, next.attempt)) {
+                return;
+            }
+            operation = SAVE;
+        }
+        afterSave(next.attempt, () -> takeCheckpoint(next.attempt));
+    }
+
+    /**
+     * Stops the step when Jenkins interrupted the build and the saved program does not know it. The build record
+     * can be newer than the program after a crash or a move. Jenkins then ends each step by force some seconds
+     * after the load, and a new attempt would start a task run for those seconds.
+     *
+     * <p>The build record holds two results. The one of the flow execution changes only at an interruption or at
+     * the end of the program. The script changes only the one of the build, so that one says nothing here.
+     */
+    private boolean stoppedWithBuild(Phase in, int attempt) {
+        FlowExecution flow;
+        try {
+            flow = getContext().get(FlowExecution.class);
+        } catch (IOException | InterruptedException e) {
+            LOGGER.log(Level.FINE, "varroaAgentTask: the program of the build is gone", e);
+            return false;
+        }
+        Result result = flow instanceof CpsFlowExecution ? ((CpsFlowExecution) flow).getResult() : null;
+        if (result == null || !result.isWorseThan(Result.SUCCESS)) {
+            return false;
+        }
+        synchronized (this) {
+            if (!current(in, attempt)) {
+                return true;
+            }
+        }
+        try {
+            stop(new FlowInterruptedException(result, true));
+        } catch (Exception e) {
+            LOGGER.log(Level.WARNING, "varroaAgentTask: could not stop a step in " + run, e);
+        }
+        return true;
+    }
+
+    /** Ends the save of the entry of a new attempt, and removes the entry when the step ended during that save. */
+    private void entrySaved() {
+        boolean remove;
+        synchronized (this) {
+            savesEntry = false;
+            remove = removeAfterSave;
+        }
+        if (remove) {
+            removeEntry();
+        }
+    }
+
+    private static AbortException recordNotSaved(IOException e) {
+        return VarroaTaskArguments.refused("the save of the build record failed: " + e.getMessage());
     }
 
     /** Returns the handle of {@code reply}. */
@@ -598,6 +754,10 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
 
     @Override
     public void onResume() {
+        // The first attempt keeps its rule: a resume sends it again.
+        if (joinId == null && phase == Phase.STARTING && key.attempt > 1 && stoppedWithBuild(Phase.STARTING, key.attempt)) {
+            return;
+        }
         Phase saved;
         synchronized (this) {
             try {
@@ -620,8 +780,7 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
                 LOGGER.log(Level.WARNING, "varroaAgentTask: could not save the build record of " + run, e);
                 if (saved == Phase.STARTING) {
                     // The checkpoint of a start names a push that holds the entry.
-                    later(() -> failStart(key.attempt, VarroaTaskArguments.refused(
-                            "the save of the build record failed: " + e.getMessage())), 0L);
+                    later(() -> failStart(key.attempt, recordNotSaved(e)), 0L);
                     return;
                 }
             }
@@ -676,25 +835,42 @@ final class VarroaAgentTaskExecution extends StepExecution implements TaskExecut
     }
 
     /**
-     * Completes the context after a claim, and is the one method that removes the wait entry. The entry
+     * Completes the context after a claim, and is the one method that decides on the wait entry. The entry
      * goes before the context completes, so {@link VarroaTaskWaitWork} never sees an entry of a step that
-     * ended in order. A null {@code fact} keeps the entry, and that work then cancels the key.
+     * ended in order. A null {@code fact} keeps the entry, and that work then cancels the key. A stalled save
+     * of a new attempt holds the build record, so the step then ends first and {@link #entrySaved} removes the entry.
      */
     private void end(EntryFact fact, Runnable outcome) {
         try {
-            if (fact != null) {
-                VarroaTaskWaitAction.remove(run, entry().executionId);
+            if (fact != null && !removesAfterSave()) {
+                removeEntry();
             }
-        } catch (IOException | RuntimeException e) {
-            LOGGER.log(Level.WARNING, "varroaAgentTask: could not save the build record of " + run, e);
         } finally {
             // No other callback can end a claimed step, so the outcome comes also when an Error passes here.
             outcome.run();
         }
     }
 
+    /** Leaves the removal of the entry to {@link #entrySaved} while the save of that entry runs. */
+    private synchronized boolean removesAfterSave() {
+        removeAfterSave = savesEntry;
+        return savesEntry;
+    }
+
+    private void removeEntry() {
+        try {
+            VarroaTaskWaitAction.remove(run, entry().executionId);
+        } catch (IOException | RuntimeException e) {
+            LOGGER.log(Level.WARNING, "varroaAgentTask: could not save the build record of " + run, e);
+        }
+    }
+
     private VarroaTaskWaitAction.Entry entry() {
-        return new VarroaTaskWaitAction.Entry(key.stepId, key.attempt, joinId == null ? key.stepId : joinId);
+        return entryOf(key);
+    }
+
+    private VarroaTaskWaitAction.Entry entryOf(TaskKey of) {
+        return new VarroaTaskWaitAction.Entry(of.stepId, of.attempt, joinId == null ? of.stepId : joinId);
     }
 
     private Run<?, ?> build() throws IOException, InterruptedException {

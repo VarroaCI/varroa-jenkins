@@ -7,10 +7,12 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
  * The argument rules of the agent task step. The step takes no repository, ref, commit, credential,
- * tenant, or caller, so a script cannot choose any of them.
+ * or caller, so a script cannot choose any of them. A task name can have the tenant of the task before
+ * a {@code /}, and the export of that tenant decides if this build can start the task.
  *
  * <p>{@link #checkNames} runs at the two doors, before Jenkins can discard an unknown argument. A
  * door can see a {@code GString}, so it compares only names. The step checks the values.
@@ -20,6 +22,9 @@ final class VarroaTaskArguments {
     static final int MAX_INPUT_KEYS = 16;
     static final int MAX_INPUT_BYTES = 4096;
     private static final int MAX_TASK_BYTES = 253;
+    /** The name of a Kubernetes object, which the recorder also requires on each side of a qualified name. */
+    private static final Pattern OBJECT_NAME =
+            Pattern.compile("[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*");
 
     private static final String JOIN = "join";
     private static final Set<String> ALLOWED = Set.of("task", "inputs", "wait", "propagate");
@@ -74,18 +79,32 @@ final class VarroaTaskArguments {
         }
     }
 
-    /** Checks the name of the task. */
+    /** Checks the name of the task: {@code <task>} of this tenant, or {@code <tenant>/<task>}. */
     static void checkTask(String task) throws AbortException {
         if (task == null || task.isBlank()) {
-            throw refused("the argument `task` is required. Give the name of an agent task of this tenant");
-        }
-        if (task.indexOf('/') >= 0) {
-            throw refused("the argument `task` holds a `/`. Give the name of an agent task of this tenant");
+            throw refused("the argument `task` is required. Give the name of an agent task");
         }
         checkText("the argument `task`", task);
+        if (isQualified(task)) {
+            int slash = task.indexOf('/');
+            if (!isObjectName(task.substring(0, slash)) || !isObjectName(task.substring(slash + 1))) {
+                throw refused("the argument `task` is not a valid name. Give `<task>` for a task of this tenant,"
+                        + " or `<tenant>/<task>` for a task that another tenant exports");
+            }
+            return;
+        }
         if (utf8Length(task) > MAX_TASK_BYTES) {
             throw refused("the argument `task` has more than " + MAX_TASK_BYTES + " bytes");
         }
+    }
+
+    /** Whether {@code task} names the tenant of the task. */
+    static boolean isQualified(String task) {
+        return task.indexOf('/') >= 0;
+    }
+
+    private static boolean isObjectName(String name) {
+        return name.length() <= MAX_TASK_BYTES && OBJECT_NAME.matcher(name).matches();
     }
 
     /**

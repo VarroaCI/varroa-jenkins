@@ -42,6 +42,14 @@ final class VarroaPollPolicy {
      */
     static volatile long TASK_LIMIT_MILLIS = DEFAULT_TASK_LIMIT_MILLIS;
 
+    /** The most starts that one waited agent task step makes while the task cannot run. */
+    static final int TASK_ATTEMPTS = 10;
+
+    private static final long DEFAULT_TASK_ATTEMPT_MILLIS = 60L * 1000;
+
+    /** The time between two attempts of an agent task step. Mutable so a test can shrink it. */
+    private static volatile long taskAttemptMillis = DEFAULT_TASK_ATTEMPT_MILLIS;
+
     /** A fixed delay between two calls of an agent task step in a test, or 0 for the cadence. */
     private static volatile long taskDelayForTesting;
 
@@ -66,6 +74,15 @@ final class VarroaPollPolicy {
         taskDelayForTesting = delayMillis;
     }
 
+    /** Test seam: sets the time between two attempts of an agent task step. */
+    static void setTaskAttemptMillisForTesting(long millis) {
+        taskAttemptMillis = millis;
+    }
+
+    static long taskAttemptMillis() {
+        return taskAttemptMillis;
+    }
+
     /** Test seam: restores every bound to its production default. */
     static void resetBoundsForTesting() {
         PENDING_WARN_MILLIS = DEFAULT_PENDING_WARN_MILLIS;
@@ -73,6 +90,7 @@ final class VarroaPollPolicy {
         LOCK_RENEW_MILLIS = DEFAULT_LOCK_RENEW_MILLIS;
         LOCK_RESUME_GATE_MILLIS = DEFAULT_LOCK_RESUME_GATE_MILLIS;
         setTaskBoundsForTesting(DEFAULT_TASK_LIMIT_MILLIS, 0L);
+        taskAttemptMillis = DEFAULT_TASK_ATTEMPT_MILLIS;
     }
 
     /** The jittered delay before the next call of an agent task step that has waited {@code elapsedMillis}. */

@@ -369,12 +369,18 @@ func (fx *taskFixture) oneRow(t *testing.T, run taskTestRun) linkRow {
 // agent runner does. report is the report of its context.
 func (fx *taskFixture) buildSession(t *testing.T, run taskTestRun, step, state string, report map[string]any) uuid.UUID {
 	t.Helper()
+	return fx.buildAttempt(t, run, step, 1, state, report)
+}
+
+// buildAttempt stores the session of one attempt of step.
+func (fx *taskFixture) buildAttempt(t *testing.T, run taskTestRun, step string, attempt int, state string, report map[string]any) uuid.UUID {
+	t.Helper()
 	s := taskSession{state: state, context: map[string]any{
 		"tenant": testTenant, "tenantUID": "uid-1",
 		"task":    map[string]any{"namespace": "ns-acme", "name": "review", "uid": "task-uid"},
-		"trigger": map[string]any{"type": "pipeline", "key": pipeapi.Key(run.id.String(), step, 1)},
+		"trigger": map[string]any{"type": "pipeline", "key": pipeapi.Key(run.id.String(), step, attempt)},
 		"caller": map[string]any{"cluster": testCluster, "tenant": testTenant, "runID": run.id.String(),
-			"stepID": step, "attempt": 1, "wait": "waited"},
+			"stepID": step, "attempt": attempt, "wait": "waited"},
 		"report": report,
 	}}
 	if state == "skipped" {

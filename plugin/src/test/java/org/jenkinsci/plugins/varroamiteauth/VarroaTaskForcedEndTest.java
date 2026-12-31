@@ -9,6 +9,8 @@ import static org.junit.Assert.assertTrue;
 
 import hudson.model.Result;
 
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -195,6 +197,71 @@ public class VarroaTaskForcedEndTest {
         assertEquals(0, harness.starts().size());
     }
 
+    /**
+     * The record and the program of a copy name two attempts, and Jenkins forces the end of the step before the resume
+     * repairs the entry. The periodic work sends the cancel for the attempt of the entry, and the step can only name
+     * the attempt of the program. An answer for the entry removes it, and a build that Jenkins kills first keeps it.
+     * No start goes out, so no task run is without an owner.
+     */
+    @Test
+    public void forcedEndBeforeTheRepairOfAnAttempt() throws Throwable {
+        List<String> jobs = List.of("older-answered", "newer-answered", "older-killed", "newer-killed");
+        Map<String, Copy> first = new ConcurrentHashMap<>();
+        Map<String, Copy> second = new ConcurrentHashMap<>();
+        harness.twoAttempts(sessions, tmp.getRoot().toPath(), jobs, "holdResume { varroa.agentTask(task: 'review') }",
+                first, second);
+        for (String job : jobs) {
+            boolean older = job.startsWith("older");
+            Copy.restore(sessions, job, (older ? first : second).get(job), (older ? second : first).get(job));
+        }
+        harness.stub.requests.clear();
+        RunStatePusher.setEpochForTesting(100L);
+        HoldResumeStep.hold();
+        Set<String> answered = ConcurrentHashMap.newKeySet();
+        harness.onCancel = body -> {
+            String job = body.getString("caller_job_path");
+            if (!answered.contains(job) || body.getInt("attempt") != (job.startsWith("older") ? 1 : 2)) {
+                return null;
+            }
+            return job.startsWith("older") ? TaskStepHarness.skipped("concurrency") : TaskStepHarness.row("cancelled", "");
+        };
+        then(j -> {
+            TaskStepHarness.await("hold of each build", () -> HoldResumeStep.heldCount() == jobs.size());
+            for (String job : jobs) {
+                WorkflowRun run = TaskStepHarness.loaded(j, job);
+                // An interruption of an executor with no execution yet is lost.
+                TaskStepHarness.await("executor of " + job, () -> run.getExecutor() != null
+                        && run.getExecutor().getAsynchronousExecution() != null);
+                run.getExecutor().interrupt();
+            }
+            for (String job : jobs) {
+                WorkflowRun run = TaskStepHarness.loaded(j, job);
+                j.waitForMessage("Terminating varroaAgentTask", run);
+                assertEquals(job + ": a forced end leaves the entry", List.of(job.startsWith("older") ? 1 : 2),
+                        VarroaTaskWaitAction.entries(run).stream().map(e -> e.attempt).toList());
+                if (job.endsWith("answered")) {
+                    answered.add(job);
+                }
+            }
+            for (String job : answered) {
+                WorkflowRun run = TaskStepHarness.loaded(j, job);
+                TaskStepHarness.await("removal of " + job, () -> VarroaTaskWaitAction.entries(run).isEmpty());
+                assertTrue("Jenkins did not kill the build yet", run.isBuilding());
+            }
+            for (String job : jobs) {
+                WorkflowRun run = TaskStepHarness.loaded(j, job);
+                j.waitForCompletion(run);
+                String record = TaskStepHarness.buildRecord(run);
+                int entry = job.startsWith("older") ? 1 : 2;
+                assertThat(job, record, job.endsWith("answered") ? not(containsString("<stepId>"))
+                        : containsString("<attempt>" + entry + "</attempt>"));
+                assertTrue(job + ": the work cancels the attempt of the entry", harness.cancels().stream()
+                        .anyMatch(c -> c.getString("caller_job_path").equals(job) && c.getInt("attempt") == entry));
+            }
+        });
+        assertEquals("the new attempt has no start", 0, harness.starts().size());
+    }
+
     // ---- The hold before a resume ----
 
     /**
@@ -224,6 +291,10 @@ public class VarroaTaskForcedEndTest {
             return !HELD.isEmpty();
         }
 
+        static int heldCount() {
+            return HELD.size();
+        }
+
         @Override
         public StepExecution start(StepContext context) {
             return new Execution(context);
@@ -246,7 +317,7 @@ public class VarroaTaskForcedEndTest {
 
             @Override
             public void onResume() {
-                HELD.add("held");
+                HELD.add(Integer.toString(System.identityHashCode(this)));
                 try {
                     hold.await(2, TimeUnit.MINUTES);
                 } catch (InterruptedException e) {

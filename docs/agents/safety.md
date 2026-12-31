@@ -100,6 +100,13 @@ process has a bound for its memory and for its files.
 A person approves the pull request. With the grant `pull_request`, a run opens it
 alone. A run for a fork opens none, because CI trusts the branches of a repository.
 
+### A build of another tenant
+
+An [export of a task](../config/cross-tenant-pipelines.md#export-an-agent-task) is the consent of its
+Tenant. Each job of the named tenant can then start the task and read its result. The run keeps the
+credentials, the grants, and the limits of the Tenant that owns the task. The build gets
+the handle of the run, not its log. Do not export a task whose result can hold secret data.
+
 ### A prompt in a pull request
 
 The text of a pull request, a comment, and a file is input from its author. It can

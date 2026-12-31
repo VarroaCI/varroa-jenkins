@@ -241,7 +241,8 @@ With [agent tasks](../agents/agent-tasks.md) on, a tenant can export a task to o
 - The exporting tenant must be on the core cluster.
 
 A build that names a task with no export to its tenant gets `TASK_NOT_AVAILABLE`. That build gets the
-same answer for a task that does not exist. The step `varroa.agentTask` does not take a task of another tenant yet.
+same answer for a task that does not exist. The step takes the task as
+[`varroa.agentTask(task: 'platform/review')`](agent-task-step.md).
 
 With agent tasks off, the dashboard and the API do not show the task exports of a `Tenant`, and they
 refuse a change of them. A save of another field keeps them. The API also refuses the removal of
