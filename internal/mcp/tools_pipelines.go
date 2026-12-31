@@ -17,10 +17,11 @@ import (
 )
 
 // =============================================================================
-// Pipeline tools (17): run_pipeline, list_runs, get_run, get_run_log,
+// Pipeline tools (18): run_pipeline, list_runs, get_run, get_run_log,
 // list_job_branches, get_job_health, list_fleet_locks, release_fleet_lock,
 // proceed_run_input, abort_run_input, cancel_run, replay_run, restart_run,
-// scan_multibranch, get_tenant_cell, lint_jenkinsfile, get_pipelines_overview
+// scan_multibranch, get_tenant_cell, lint_jenkinsfile, get_pipelines_overview,
+// and, only with the secrets engine on, list_tenant_secrets
 //
 // Design D1a: these tools call the same internal services the
 // pipelines HTTP handlers call (internal/api's RunPipeline, ListRuns,
@@ -62,6 +63,9 @@ func registerPipelinesTools(mcpServer *server.MCPServer, deps *api.Dependencies)
 	registerScanMultibranchTool(mcpServer, deps)
 	registerRestartRunTool(mcpServer, deps)
 	registerGetTenantCellTool(mcpServer, deps)
+	if deps.SecretsEngine {
+		registerListTenantSecretsTool(mcpServer, deps)
+	}
 	registerLintJenkinsfileTool(mcpServer, deps)
 }
 
@@ -117,6 +121,34 @@ func registerGetTenantCellTool(mcpServer *server.MCPServer, deps *api.Dependenci
 			return mcp.NewToolResultError("tenant is required"), nil
 		}
 		body, serr := api.NewServer(deps).TenantCell(ctx, claims, tenant)
+		if serr != nil {
+			return mcp.NewToolResultError(serr.Error()), nil
+		}
+		return resultJSON(body)
+	})
+}
+
+// registerListTenantSecretsTool registers list_tenant_secrets: the credentials that a
+// tenant declares for the secrets engine. It calls the same service as the HTTP
+// read, so both surfaces share one authorization check and one answer.
+func registerListTenantSecretsTool(mcpServer *server.MCPServer, deps *api.Dependencies) {
+	listTool := mcp.NewTool("list_tenant_secrets",
+		mcp.WithDescription("List the credentials that a tenant declares for the secrets engine, with the engine state, whether each reference is valid, the last use, and the last refusal with its cause. Use it to find why a build got no secret. The answer holds no value and no reference."),
+		mcp.WithString("tenant", mcp.Required(), mcp.Description("The tenant name")),
+		mcp.WithString("job", mcp.Description("Limits the last use and the last refusal to one job and the jobs below it. "+jobArgDescription)),
+		withListOutput(tenantSecretsOutputSchema),
+	)
+	addTool(mcpServer, kindRead, listTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		claims, err := requireClaims(ctx)
+		if err != nil {
+			return mcp.NewToolResultError("authentication required"), nil
+		}
+		args := getArgs(req)
+		tenant := strArg(args, "tenant")
+		if tenant == "" {
+			return mcp.NewToolResultError("tenant is required"), nil
+		}
+		body, serr := api.NewServer(deps).TenantSecrets(ctx, claims, tenant, strArg(args, "job"))
 		if serr != nil {
 			return mcp.NewToolResultError(serr.Error()), nil
 		}
@@ -729,6 +761,29 @@ func registerGetRunLogTool(mcpServer *server.MCPServer, deps *api.Dependencies) 
 		return resultJSON(win)
 	})
 }
+
+// tenantSecretsOutputSchema describes the result of list_tenant_secrets. The
+// contract schema TenantSecretsView holds the same fields.
+var tenantSecretsOutputSchema = json.RawMessage(`{
+	"type": "object",
+	"properties": {
+		"engine": {"type": "string", "description": "ready, locked, not_ready, off, or no_answer. The last two are for a member cluster."},
+		"cluster": {"type": "string"},
+		"credentials": {"type": "array", "items": {
+			"type": "object",
+			"properties": {
+				"id": {"type": "string"},
+				"kind": {"type": "string"},
+				"use": {"type": "string", "description": "pipeline or agentTask."},
+				"referenceValid": {"type": "boolean", "description": "True when the engine provider accepts the reference."},
+				"lastUse": {"type": "object", "description": "The newest read: at, jobPath, and buildNumber."},
+				"lastRefusal": {"type": "object", "description": "The newest refusal: at, jobPath, buildNumber, reason, and text."}
+			},
+			"required": ["id", "kind", "use", "referenceValid"]
+		}}
+	},
+	"required": ["engine", "cluster", "credentials"]
+}`)
 
 // jobBranchesOutputSchema describes list_job_branches' result: the branch
 // inventory of one job. Each head array holds api head objects.

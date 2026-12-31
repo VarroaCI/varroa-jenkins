@@ -265,6 +265,7 @@ var routeManifest = []route{
 	// fleet-wide read.
 	{Method: "GET", Path: "/api/v1/pipelines/{tenant}/locks"},
 	{Method: "GET", Path: "/api/v1/locks"},
+	{Method: "GET", Path: "/api/v1/pipelines/{tenant}/secrets"},
 	{Method: "POST", Path: "/api/v1/pipelines/{tenant}/markers/validate"},
 	{Method: "POST", Path: "/api/v1/pipelines/{tenant}/lint"},
 	{Method: "GET", Path: "/api/v1/pipelines/{tenant}/cell"},

@@ -2776,28 +2776,28 @@ func (e ComponentsSchemasEngineCredentialEncoding) Valid() bool {
 
 // Defines values for ComponentsSchemasEngineCredentialKind.
 const (
-	Certificate      ComponentsSchemasEngineCredentialKind = "certificate"
-	GithubApp        ComponentsSchemasEngineCredentialKind = "githubApp"
-	SecretFile       ComponentsSchemasEngineCredentialKind = "secretFile"
-	SecretText       ComponentsSchemasEngineCredentialKind = "secretText"
-	SshPrivateKey    ComponentsSchemasEngineCredentialKind = "sshPrivateKey"
-	UsernamePassword ComponentsSchemasEngineCredentialKind = "usernamePassword"
+	ComponentsSchemasEngineCredentialKindCertificate      ComponentsSchemasEngineCredentialKind = "certificate"
+	ComponentsSchemasEngineCredentialKindGithubApp        ComponentsSchemasEngineCredentialKind = "githubApp"
+	ComponentsSchemasEngineCredentialKindSecretFile       ComponentsSchemasEngineCredentialKind = "secretFile"
+	ComponentsSchemasEngineCredentialKindSecretText       ComponentsSchemasEngineCredentialKind = "secretText"
+	ComponentsSchemasEngineCredentialKindSshPrivateKey    ComponentsSchemasEngineCredentialKind = "sshPrivateKey"
+	ComponentsSchemasEngineCredentialKindUsernamePassword ComponentsSchemasEngineCredentialKind = "usernamePassword"
 )
 
 // Valid indicates whether the value is a known member of the ComponentsSchemasEngineCredentialKind enum.
 func (e ComponentsSchemasEngineCredentialKind) Valid() bool {
 	switch e {
-	case Certificate:
+	case ComponentsSchemasEngineCredentialKindCertificate:
 		return true
-	case GithubApp:
+	case ComponentsSchemasEngineCredentialKindGithubApp:
 		return true
-	case SecretFile:
+	case ComponentsSchemasEngineCredentialKindSecretFile:
 		return true
-	case SecretText:
+	case ComponentsSchemasEngineCredentialKindSecretText:
 		return true
-	case SshPrivateKey:
+	case ComponentsSchemasEngineCredentialKindSshPrivateKey:
 		return true
-	case UsernamePassword:
+	case ComponentsSchemasEngineCredentialKindUsernamePassword:
 		return true
 	default:
 		return false
@@ -3569,6 +3569,81 @@ func (e ComponentsSchemasTenantPipelinesInterruptedRetry) Valid() bool {
 	case ComponentsSchemasTenantPipelinesInterruptedRetryAutomatic:
 		return true
 	case ComponentsSchemasTenantPipelinesInterruptedRetryManual:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ComponentsSchemasTenantSecretStatusKind.
+const (
+	ComponentsSchemasTenantSecretStatusKindCertificate      ComponentsSchemasTenantSecretStatusKind = "certificate"
+	ComponentsSchemasTenantSecretStatusKindGithubApp        ComponentsSchemasTenantSecretStatusKind = "githubApp"
+	ComponentsSchemasTenantSecretStatusKindSecretFile       ComponentsSchemasTenantSecretStatusKind = "secretFile"
+	ComponentsSchemasTenantSecretStatusKindSecretText       ComponentsSchemasTenantSecretStatusKind = "secretText"
+	ComponentsSchemasTenantSecretStatusKindSshPrivateKey    ComponentsSchemasTenantSecretStatusKind = "sshPrivateKey"
+	ComponentsSchemasTenantSecretStatusKindUsernamePassword ComponentsSchemasTenantSecretStatusKind = "usernamePassword"
+)
+
+// Valid indicates whether the value is a known member of the ComponentsSchemasTenantSecretStatusKind enum.
+func (e ComponentsSchemasTenantSecretStatusKind) Valid() bool {
+	switch e {
+	case ComponentsSchemasTenantSecretStatusKindCertificate:
+		return true
+	case ComponentsSchemasTenantSecretStatusKindGithubApp:
+		return true
+	case ComponentsSchemasTenantSecretStatusKindSecretFile:
+		return true
+	case ComponentsSchemasTenantSecretStatusKindSecretText:
+		return true
+	case ComponentsSchemasTenantSecretStatusKindSshPrivateKey:
+		return true
+	case ComponentsSchemasTenantSecretStatusKindUsernamePassword:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ComponentsSchemasTenantSecretStatusUse.
+const (
+	ComponentsSchemasTenantSecretStatusUseAgentTask ComponentsSchemasTenantSecretStatusUse = "agentTask"
+	ComponentsSchemasTenantSecretStatusUsePipeline  ComponentsSchemasTenantSecretStatusUse = "pipeline"
+)
+
+// Valid indicates whether the value is a known member of the ComponentsSchemasTenantSecretStatusUse enum.
+func (e ComponentsSchemasTenantSecretStatusUse) Valid() bool {
+	switch e {
+	case ComponentsSchemasTenantSecretStatusUseAgentTask:
+		return true
+	case ComponentsSchemasTenantSecretStatusUsePipeline:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ComponentsSchemasTenantSecretsViewEngine.
+const (
+	ComponentsSchemasTenantSecretsViewEngineLocked   ComponentsSchemasTenantSecretsViewEngine = "locked"
+	ComponentsSchemasTenantSecretsViewEngineNoAnswer ComponentsSchemasTenantSecretsViewEngine = "no_answer"
+	ComponentsSchemasTenantSecretsViewEngineNotReady ComponentsSchemasTenantSecretsViewEngine = "not_ready"
+	ComponentsSchemasTenantSecretsViewEngineOff      ComponentsSchemasTenantSecretsViewEngine = "off"
+	ComponentsSchemasTenantSecretsViewEngineReady    ComponentsSchemasTenantSecretsViewEngine = "ready"
+)
+
+// Valid indicates whether the value is a known member of the ComponentsSchemasTenantSecretsViewEngine enum.
+func (e ComponentsSchemasTenantSecretsViewEngine) Valid() bool {
+	switch e {
+	case ComponentsSchemasTenantSecretsViewEngineLocked:
+		return true
+	case ComponentsSchemasTenantSecretsViewEngineNoAnswer:
+		return true
+	case ComponentsSchemasTenantSecretsViewEngineNotReady:
+		return true
+	case ComponentsSchemasTenantSecretsViewEngineOff:
+		return true
+	case ComponentsSchemasTenantSecretsViewEngineReady:
 		return true
 	default:
 		return false
@@ -10216,11 +10291,66 @@ type ComponentsSchemasTenantScope struct {
 	Name string `json:"name"`
 }
 
+// ComponentsSchemasTenantSecretRefusal The newest refusal, with its cause. The job and the build follow the rule of TenantSecretUse.
+type ComponentsSchemasTenantSecretRefusal struct {
+	At          time.Time `json:"at"`
+	BuildNumber *int64    `json:"buildNumber,omitempty"`
+	JobPath     *string   `json:"jobPath,omitempty"`
+
+	// Reason The reason, such as LoginRefused.
+	Reason string `json:"reason"`
+
+	// Text The text of the reason for a person.
+	Text string `json:"text"`
+}
+
+// ComponentsSchemasTenantSecretStatus One declaration, with the newest events that the caller may read.
+type ComponentsSchemasTenantSecretStatus struct {
+	Id   string                                  `json:"id"`
+	Kind ComponentsSchemasTenantSecretStatusKind `json:"kind"`
+
+	// LastRefusal The newest refusal, with its cause. The job and the build follow the rule of TenantSecretUse.
+	LastRefusal *ComponentsSchemasTenantSecretRefusal `json:"lastRefusal,omitempty"`
+
+	// LastUse The newest read. A read for a scan names a job and no build. A read of the operator, such as a forge call, names no job and no build.
+	LastUse *ComponentsSchemasTenantSecretUse `json:"lastUse,omitempty"`
+
+	// ReferenceValid True when the engine provider accepts the reference. It says nothing about the rights of the role.
+	ReferenceValid bool                                   `json:"referenceValid"`
+	Use            ComponentsSchemasTenantSecretStatusUse `json:"use"`
+}
+
+// ComponentsSchemasTenantSecretStatusKind defines model for ComponentsSchemasTenantSecretStatus.Kind.
+type ComponentsSchemasTenantSecretStatusKind string
+
+// ComponentsSchemasTenantSecretStatusUse defines model for ComponentsSchemasTenantSecretStatus.Use.
+type ComponentsSchemasTenantSecretStatusUse string
+
+// ComponentsSchemasTenantSecretUse The newest read. A read for a scan names a job and no build. A read of the operator, such as a forge call, names no job and no build.
+type ComponentsSchemasTenantSecretUse struct {
+	At          time.Time `json:"at"`
+	BuildNumber *int64    `json:"buildNumber,omitempty"`
+	JobPath     *string   `json:"jobPath,omitempty"`
+}
+
 // ComponentsSchemasTenantSecrets spec.pipelines.secrets. The declarations of the tenant for the secrets engine. A declaration holds a reference and no value. A tenant pipelines admin may write it. While the secrets engine is off, a write that changes it answers 400.
 type ComponentsSchemasTenantSecrets struct {
 	// Credentials The declarations. Each id is unique in the tenant.
 	Credentials *[]ComponentsSchemasEngineCredential `json:"credentials,omitempty"`
 }
+
+// ComponentsSchemasTenantSecretsView The credentials that a tenant declares for the secrets engine. It holds no value, no role, no path, and no address of the engine.
+type ComponentsSchemasTenantSecretsView struct {
+	// Cluster The cluster of the tenant.
+	Cluster     string                                `json:"cluster"`
+	Credentials []ComponentsSchemasTenantSecretStatus `json:"credentials"`
+
+	// Engine The state of the secrets engine of the tenant's cluster. The value off means that a member cluster has no secrets engine: the feature is off there, or no engine object exists. For the core cluster, a missing object gives not_ready. The value no_answer means that a member cluster does not answer, and credentials is then empty.
+	Engine ComponentsSchemasTenantSecretsViewEngine `json:"engine"`
+}
+
+// ComponentsSchemasTenantSecretsViewEngine The state of the secrets engine of the tenant's cluster. The value off means that a member cluster has no secrets engine: the feature is off there, or no engine object exists. For the core cluster, a missing object gives not_ready. The value no_answer means that a member cluster does not answer, and credentials is then empty.
+type ComponentsSchemasTenantSecretsViewEngine string
 
 // ComponentsSchemasTenantTriggers Forge events that start a run of a pipelines tenant. A pull-request comment starts a run when it matches commentPattern. A GitHub check re-run request starts a run when checksRerun is on.
 type ComponentsSchemasTenantTriggers struct {
@@ -10946,6 +11076,12 @@ type ListRunsParams struct {
 // ListJobTestCaseHistoryParams defines parameters for ListJobTestCaseHistory.
 type ListJobTestCaseHistoryParams struct {
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// GetTenantSecretsParams defines parameters for GetTenantSecrets.
+type GetTenantSecretsParams struct {
+	// Job Limits lastUse and lastRefusal to this job path and the paths below it. The path can omit the tenant folder.
+	Job *string `form:"job,omitempty" json:"job,omitempty"`
 }
 
 // ListAgentTasksParams defines parameters for ListAgentTasks.
@@ -13526,6 +13662,13 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /api/v1/pipelines/{tenant}/propose (the `ProposePipeline` operationId).
 	ProposePipeline(ctx context.Context, tenant ComponentsParametersTenant, body ProposePipelineJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetTenantSecrets Returns the engine credentials of a tenant and their last uses.
+	//
+	// Applies the tenant read check, then answers the declarations of the Tenant and the state of the secrets engine of its cluster. Each credential carries its newest read and its newest refusal that the caller may read in the activity feed. Both end with the activity retention. The answer holds no value, no role, no path, and no address of the engine. For a Tenant of a member cluster, the BFF asks the operator of that cluster for at most 2 seconds. It answers 404 for a tenant or a job that the caller may not read, and when the feature is off.
+	//
+	// Corresponds with GET /api/v1/pipelines/{tenant}/secrets (the `GetTenantSecrets` operationId).
+	GetTenantSecrets(ctx context.Context, tenant ComponentsParametersTenant, params *GetTenantSecretsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// StreamTenantRuns Streams live run notifications for one tenant via Server-Sent Events.
 	//
@@ -17979,6 +18122,23 @@ func (c *Client) ProposePipelineWithBody(ctx context.Context, tenant ComponentsP
 // Corresponds with POST /api/v1/pipelines/{tenant}/propose (the `ProposePipeline` operationId).
 func (c *Client) ProposePipeline(ctx context.Context, tenant ComponentsParametersTenant, body ProposePipelineJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewProposePipelineRequest(c.Server, tenant, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetTenantSecrets Returns the engine credentials of a tenant and their last uses.
+//
+// Applies the tenant read check, then answers the declarations of the Tenant and the state of the secrets engine of its cluster. Each credential carries its newest read and its newest refusal that the caller may read in the activity feed. Both end with the activity retention. The answer holds no value, no role, no path, and no address of the engine. For a Tenant of a member cluster, the BFF asks the operator of that cluster for at most 2 seconds. It answers 404 for a tenant or a job that the caller may not read, and when the feature is off.
+//
+// Corresponds with GET /api/v1/pipelines/{tenant}/secrets (the `GetTenantSecrets` operationId).
+func (c *Client) GetTenantSecrets(ctx context.Context, tenant ComponentsParametersTenant, params *GetTenantSecretsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetTenantSecretsRequest(c.Server, tenant, params)
 	if err != nil {
 		return nil, err
 	}
@@ -27801,6 +27961,67 @@ func NewProposePipelineRequestWithBody(server string, tenant ComponentsParameter
 	return req, nil
 }
 
+// NewGetTenantSecretsRequest constructs an http.Request for the GetTenantSecrets method
+func NewGetTenantSecretsRequest(server string, tenant ComponentsParametersTenant, params *GetTenantSecretsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "tenant", tenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/v1/pipelines/" + pathParam0 + "/secrets"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Job != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "job", *params.Job, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewStreamTenantRunsRequest constructs an http.Request for the StreamTenantRuns method
 func NewStreamTenantRunsRequest(server string, tenant ComponentsParametersTenant) (*http.Request, error) {
 	var err error
@@ -32992,6 +33213,15 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /api/v1/pipelines/{tenant}/propose (the `ProposePipeline` operationId).
 	ProposePipelineWithResponse(ctx context.Context, tenant ComponentsParametersTenant, body ProposePipelineJSONRequestBody, reqEditors ...RequestEditorFn) (*ProposePipelineResponse, error)
+
+	// GetTenantSecretsWithResponse Returns the engine credentials of a tenant and their last uses.
+	//
+	// Applies the tenant read check, then answers the declarations of the Tenant and the state of the secrets engine of its cluster. Each credential carries its newest read and its newest refusal that the caller may read in the activity feed. Both end with the activity retention. The answer holds no value, no role, no path, and no address of the engine. For a Tenant of a member cluster, the BFF asks the operator of that cluster for at most 2 seconds. It answers 404 for a tenant or a job that the caller may not read, and when the feature is off.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /api/v1/pipelines/{tenant}/secrets (the `GetTenantSecrets` operationId).
+	GetTenantSecretsWithResponse(ctx context.Context, tenant ComponentsParametersTenant, params *GetTenantSecretsParams, reqEditors ...RequestEditorFn) (*GetTenantSecretsResponse, error)
 
 	// StreamTenantRunsWithResponse Streams live run notifications for one tenant via Server-Sent Events.
 	//
@@ -45164,6 +45394,68 @@ func (r ProposePipelineResponse) ContentType() string {
 	return ""
 }
 
+type GetTenantSecretsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ComponentsSchemasTenantSecretsView
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ComponentsResponsesServiceUnavailable
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetTenantSecretsResponse) GetJSON200() *ComponentsSchemasTenantSecretsView {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetTenantSecretsResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetTenantSecretsResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetTenantSecretsResponse) GetJSON503() *ComponentsResponsesServiceUnavailable {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r GetTenantSecretsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetTenantSecretsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetTenantSecretsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetTenantSecretsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type StreamTenantRunsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -53842,6 +54134,21 @@ func (c *ClientWithResponses) ProposePipelineWithResponse(ctx context.Context, t
 		return nil, err
 	}
 	return ParseProposePipelineResponse(rsp)
+}
+
+// GetTenantSecretsWithResponse Returns the engine credentials of a tenant and their last uses.
+//
+// Applies the tenant read check, then answers the declarations of the Tenant and the state of the secrets engine of its cluster. Each credential carries its newest read and its newest refusal that the caller may read in the activity feed. Both end with the activity retention. The answer holds no value, no role, no path, and no address of the engine. For a Tenant of a member cluster, the BFF asks the operator of that cluster for at most 2 seconds. It answers 404 for a tenant or a job that the caller may not read, and when the feature is off.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /api/v1/pipelines/{tenant}/secrets (the `GetTenantSecrets` operationId).
+func (c *ClientWithResponses) GetTenantSecretsWithResponse(ctx context.Context, tenant ComponentsParametersTenant, params *GetTenantSecretsParams, reqEditors ...RequestEditorFn) (*GetTenantSecretsResponse, error) {
+	rsp, err := c.GetTenantSecrets(ctx, tenant, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetTenantSecretsResponse(rsp)
 }
 
 // StreamTenantRunsWithResponse Streams live run notifications for one tenant via Server-Sent Events.
@@ -64116,6 +64423,53 @@ func ParseProposePipelineResponse(rsp *http.Response) (*ProposePipelineResponse,
 			return nil, err
 		}
 		response.JSON504 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetTenantSecretsResponse parses an HTTP response from a GetTenantSecretsWithResponse call
+func ParseGetTenantSecretsResponse(rsp *http.Response) (*GetTenantSecretsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetTenantSecretsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ComponentsSchemasTenantSecretsView
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ComponentsResponsesServiceUnavailable
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 

@@ -19,6 +19,7 @@ var expectedToolKinds = map[string]toolKind{
 	"list_controllers":     kindRead,
 	"get_controller":       kindRead,
 	"get_tenant_cell":      kindRead,
+	"list_tenant_secrets":  kindRead,
 	"lint_jenkinsfile":     kindRead,
 	"read_repo_file":       kindRead,
 	"post_note":            kindCreate,
@@ -180,6 +181,7 @@ func liveTools(t *testing.T) []listedTool {
 	t.Helper()
 	deps := newTestDeps()
 	deps.AgentTasks = true
+	deps.SecretsEngine = true
 	handler := NewHandler(deps)
 	resp := mcpRequest(t, handler, "tools/list", map[string]interface{}{}, nil)
 	b, err := json.Marshal(resp.Result)

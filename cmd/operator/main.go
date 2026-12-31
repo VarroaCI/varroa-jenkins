@@ -895,6 +895,7 @@ func main() {
 		beatNow:        func() { hbRunner.BeatNow() },
 		forge:          forgeAnswerer,
 		assistant:      *assistantConfig,
+		secretsEngine:  secretsEngineOn,
 		logger:         logger,
 	}); err != nil {
 		logger.Error("failed to add operator command runner", "error", err)
@@ -1638,6 +1639,8 @@ type operatorCommandRunner struct {
 	// assistant serves the AssistantConfig write route and the key subjects. Set by -assistant.
 	assistant     bool
 	assistantKeys *controller.AssistantKeys
+	// secretsEngine serves tenants.secrets. Set by VARROA_SECRETS_ENGINE.
+	secretsEngine bool
 	logger        *slog.Logger
 }
 
@@ -2032,6 +2035,10 @@ const cellLintConcurrency = 4
 // forge can send many deliveries at once, and each one waits for an API read.
 const tenantDoorConcurrency = 4
 
+// tenantSecretsConcurrency limits the tenants.secrets requests that run at a
+// time. Each open tenant page sends one, and the BFF waits at most 2 seconds.
+const tenantSecretsConcurrency = 4
+
 // catalogDoorConcurrency limits the catalog.sourcedoor requests that run at a
 // time. A stranger can send requests, and each one waits for two API reads.
 const catalogDoorConcurrency = 4
@@ -2278,6 +2285,10 @@ func (r *operatorCommandRunner) commandResponders(ctx context.Context) []command
 			commandResponder{"assistantkeys.set", bus.OperatorAssistantKeysSubject(r.cluster, "set"), r.assistantKeys.HandleSet, serialResponder},
 			commandResponder{"assistantkeys.clear", bus.OperatorAssistantKeysSubject(r.cluster, "clear"), r.assistantKeys.HandleClear, serialResponder},
 		)
+	}
+	// The BFF reads a missing responder as an operator without the feature.
+	if r.secretsEngine {
+		responders = append(responders, commandResponder{"tenants.secrets", bus.OperatorTenantsSubject(r.cluster, "secrets"), r.configCrud.HandleTenantSecrets, tenantSecretsConcurrency})
 	}
 	return responders
 }

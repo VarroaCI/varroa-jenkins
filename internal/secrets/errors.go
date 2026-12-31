@@ -79,7 +79,7 @@ type Error struct {
 	// Claim is the claim that the engine refuses, or "".
 	Claim string
 	// Field is the missing field of FieldMissing, or the id of the credential
-	// of HostRefused.
+	// of HostRefused. An activity event names no missing field, so it is then "".
 	Field string
 	// Host is the host that the lookup of HostRefused named, or "".
 	Host string
@@ -108,6 +108,9 @@ func (e *Error) Text() string {
 			return text + " The rule on " + claim + " does not match."
 		}
 	case ReasonFieldMissing:
+		if e.Field == "" {
+			return "The secret lacks a field of the reference."
+		}
 		return text + e.Field + "."
 	case ReasonHostRefused:
 		text += e.Field + " is not for this host."

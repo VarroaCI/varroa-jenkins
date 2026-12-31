@@ -73,10 +73,11 @@ func adminDeps() *api.Dependencies {
 	})
 
 	return &api.Dependencies{
-		Client:     &stubClient{},
-		Authorizer: adminTestAuthorizer(),
-		Store:      store,
-		AgentTasks: true,
+		Client:        &stubClient{},
+		Authorizer:    adminTestAuthorizer(),
+		Store:         store,
+		AgentTasks:    true,
+		SecretsEngine: true,
 	}
 }
 

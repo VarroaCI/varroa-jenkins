@@ -107,3 +107,19 @@ func (f *fakeConfigBroodForTest) TenantDoor(context.Context, string, string, str
 func (f *scopeTestConfigBrood) TenantDoor(context.Context, string, string, string) (bus.TenantDoorResponse, error) {
 	return bus.TenantDoorResponse{}, errNoCellPools
 }
+
+func (f *stubConfigBrood) TenantSecrets(context.Context, string, string) (bus.TenantSecretsResponse, error) {
+	return bus.TenantSecretsResponse{}, errNoCellPools
+}
+
+func (f *fakeConfigBrood) TenantSecrets(context.Context, string, string) (bus.TenantSecretsResponse, error) {
+	return bus.TenantSecretsResponse{}, errNoCellPools
+}
+
+func (f *fakeConfigBroodForTest) TenantSecrets(context.Context, string, string) (bus.TenantSecretsResponse, error) {
+	return bus.TenantSecretsResponse{}, errNoCellPools
+}
+
+func (f *scopeTestConfigBrood) TenantSecrets(context.Context, string, string) (bus.TenantSecretsResponse, error) {
+	return bus.TenantSecretsResponse{}, errNoCellPools
+}

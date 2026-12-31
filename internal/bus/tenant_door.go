@@ -6,8 +6,9 @@ import (
 )
 
 // OperatorTenantsSubject returns operator.<cluster>.tenants.<verb>. The verb
-// is door. The subject is core NATS only: no stream and no KV bucket may
-// capture it, because the request and the reply carry door credentials.
+// is door or secrets. The subject is core NATS only: no stream and no KV bucket
+// may capture it, because the request and the reply of door carry door
+// credentials.
 func OperatorTenantsSubject(cluster, verb string) string {
 	return "operator." + cluster + ".tenants." + verb
 }

@@ -641,7 +641,30 @@ func (a *Authorizer) tenantEventGranted(claims *auth.Claims, e activity.Event) b
 // tenant are sorted and hold each value once. The cursor key is derived from
 // the scope, and the resolver returns grants in no fixed order.
 func (a *Authorizer) ActivityScope(claims *auth.Claims) activity.Scope {
+	return a.activityScope(claims, a.EffectivePermissions(claims))
+}
+
+// SecretUseScope returns the SQL read scope of a read that keeps only the newest
+// event of each secret name. ActivityScope admits each row for a binding with a
+// controller selector, and a newer row that the event check then refuses would
+// hide an older row that the caller may read. So this scope leaves out the
+// controllers part of such a binding. A caller who reads a cell only through a
+// selector therefore sees fewer uses here than events in the feed.
+func (a *Authorizer) SecretUseScope(claims *auth.Claims) activity.Scope {
 	perms := a.EffectivePermissions(claims)
+	perms.Scopes = slices.Clone(perms.Scopes)
+	for i := range perms.Scopes {
+		if perms.Scopes[i].HasControllerSelector {
+			perms.Scopes[i].HasControllerSelector = false
+			perms.Scopes[i].Namespaces = nil
+		}
+	}
+	return a.activityScope(claims, perms)
+}
+
+// activityScope builds the scope of ActivityScope from perms, the permissions of
+// claims or a part of them.
+func (a *Authorizer) activityScope(claims *auth.Claims, perms rbac.PermissionScopes) activity.Scope {
 	scope := activity.ScopeFromPermissions(perms, a.CanReadGlobalActivity(claims))
 	if scope.All {
 		return scope

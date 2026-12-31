@@ -189,6 +189,7 @@ func NewRouter(deps *Dependencies) http.Handler {
 		// The issuer of the identities. An engine reads both with no sign-in.
 		mux.HandleFunc("GET "+identityKeysPath+identity.DiscoveryPath, srv.handleIdentityDiscovery)
 		mux.HandleFunc("GET "+identityKeysPath+identity.JWKSPath, srv.handleIdentityJWKS)
+		mux.HandleFunc("GET /pipelines/{tenant}/secrets", srv.handleGetTenantSecrets)
 	}
 	// Runs: detail, log stream, artifacts, tests, changes, downstream, script, restart,
 	// cancel, rerun, replay, and the two input routes.

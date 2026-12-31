@@ -150,6 +150,16 @@ func decodeActivityCursor(raw, filters string) (activityCursor, error) {
 	return c, nil
 }
 
+// activityEdge returns the instant that no activity read goes behind. Zero
+// retention days set no edge.
+func (r *pgReader) activityEdge() *time.Time {
+	if r.activityRetentionDays <= 0 {
+		return nil
+	}
+	edge := time.Now().Add(-time.Duration(r.activityRetentionDays) * 24 * time.Hour)
+	return &edge
+}
+
 // ListActivity pages varroa.activity by keyset on (ts, event_key), newest
 // first, with (ts, event_key) < cursor. Start and End bound the range.
 // With a retention window, no read returns a row older than the window
@@ -172,12 +182,7 @@ func (r *pgReader) ListActivity(ctx context.Context, q ActivityQuery) (ActivityP
 
 	filters := activityFilterKey(q)
 
-	// Zero retention days set no edge.
-	var edge *time.Time
-	if r.activityRetentionDays > 0 {
-		e := time.Now().Add(-time.Duration(r.activityRetentionDays) * 24 * time.Hour)
-		edge = &e
-	}
+	edge := r.activityEdge()
 
 	var args []any
 	var clauses []string

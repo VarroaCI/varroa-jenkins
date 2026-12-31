@@ -131,6 +131,9 @@ type Reader interface {
 
 	// ListActivity pages varroa.activity by keyset on (ts, event_key), newest first.
 	ListActivity(ctx context.Context, q ActivityQuery) (ActivityPage, error)
+	// ListSecretUses finds the newest read and the newest refusal of each
+	// secret name of q in varroa.activity.
+	ListSecretUses(ctx context.Context, q SecretUseQuery) (SecretUses, error)
 	// ActivityRetentionDays reports the BFF's configured activity retention
 	// window in days, from VARROA_ACTIVITY_RETENTION_DAYS.
 	ActivityRetentionDays(ctx context.Context) (int, error)
