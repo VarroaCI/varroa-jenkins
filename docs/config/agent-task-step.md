@@ -1,16 +1,17 @@
 # Agent Tasks in a Pipeline
 
 `varroa.agentTask` runs one [agent task](../agents/agent-tasks.md) from a build and waits for its
-end. The build then reads the result. The wait uses no executor and no agent pod.
+result. The wait uses no executor or agent pod.
 
 ## Before you start
 
 - The administrator enables agent tasks (`agentTasks.enabled`) and the record store.
 - The job runs on a cell of the core cluster.
-- The task and the job are in the same Tenant.
+- The task is in the Tenant of the job, or its Tenant
+  [exports it](cross-tenant-pipelines.md#export-an-agent-task) to the Tenant of the job.
 - The task has a trigger of the type `pipeline`. Its `jobs` list holds the path of the job
-  below the folder of the Tenant. An empty list permits each job of the Tenant.
-- The durability level of the job is `MAX_SURVIVABILITY`. This is the default of Jenkins.
+  below the folder of its own Tenant. An empty list permits each job of that Tenant.
+- The durability level of the job is `MAX_SURVIVABILITY`, the default of Jenkins.
 
 ```yaml
 spec:
@@ -23,10 +24,10 @@ spec:
 
 ```groovy
 def review = varroa.agentTask(task: 'review', inputs: [pr: env.CHANGE_ID])
-echo "The verdict is ${review.result?.verdict}"
+echo "Verdict: ${review.result?.verdict}"
 ```
 
-A declarative pipeline calls `varroa.agentTask` in a `script` block:
+A declarative pipeline needs a `script` block:
 
 ```groovy
 script { echo varroa.agentTask(task: 'review').state }
@@ -34,18 +35,29 @@ script { echo varroa.agentTask(task: 'review').state }
 
 | Argument | Default | Rule |
 |---|---|---|
-| `task` | none | The required name of a task of the Tenant. |
-| `inputs` | empty | At most 16 keys and 4096 bytes of names and values. A value is text, a number, or a boolean. The task gets text. A name or a value with a NUL character fails the step. |
+| `task` | none | Required. The name of a task of the Tenant, or `<tenant>/<task>` for an exported task. |
+| `inputs` | empty | At most 16 keys and 4096 bytes, with no NUL character. A value is text, a number, or a boolean. The task gets text. |
 | `wait` | `true` | The step waits for the end. With `false`, it [continues after the start](#continue-while-the-task-runs). |
 | `propagate` | `true` | A task run that does not complete [fails the step](#know-the-end-states). |
 
-The step refuses each other argument. It takes no repository, no revision, and no credential.
-Varroa takes the revision from the build, and the task names its own credentials. Do not put a
-secret value into `inputs`. Each reader of the task run can see them.
+The step refuses each other argument. Varroa takes the revision from the build, and the task names
+its credentials. Put no secret value into `inputs`: each reader of the task run sees it.
 
-Two calls in `parallel` start two task runs. A task runs one time at once by default, and Varroa
-skips the other start. Set `spec.limits.concurrency` of the task to permit more. A `retry` block
-starts a new task run for each try.
+Each call in `parallel` and each try of `retry` starts its own task run.
+
+## Wait for a busy task
+
+`spec.limits.concurrency` limits the runs of a task at one time, by default one. When the task
+is busy, the step waits:
+
+- 60 seconds after a skip for `concurrency` or `sandbox_unavailable`, it makes a new attempt. The build
+  log shows each one.
+- After 10 attempts in about nine minutes, the start is `skipped`. Each new call of the step can make
+  up to 10 attempts.
+- A build has at most 200 attempts. The next one fails the step with `CAPPED`.
+- Builds that wait have no order.
+- An abort ends the wait.
+- `wait: false` and each other skip reason give no new attempt.
 
 ## Continue while the task runs
 
@@ -55,7 +67,7 @@ and returns a new handle.
 ```groovy
 def review = varroa.agentTask(task: 'review', wait: false)
 // other work
-echo "The verdict is ${review.join().result?.verdict}"
+echo "Verdict: ${review.join().result?.verdict}"
 ```
 
 - A started task run outlives its build, also after an abort, unless a join takes effect.
@@ -74,13 +86,12 @@ echo "The verdict is ${review.join().result?.verdict}"
 | `exitCode` | The exit code of the command, or null. |
 | `skipReason`, `errorCode` | The cause of a skip or a failure, or null. |
 | `result` | The content of `result.json`, or null. |
-| `resultOmitted` | `too_large` or `too_deep` when Varroa left the result out, or null. |
+| `resultOmitted` | `too_large` or `too_deep` when `result` is absent, or null. |
 | `pullRequestUrl` | The pull request of the task run, or null. |
-| `url` | The page of the task run. |
-| `startedAt`, `endedAt` | The times of the task run, as text. |
+| `url` | The page of the task run, or empty. |
+| `startedAt`, `endedAt` | The times of the task run, as text, or null. |
 
-`refresh()` reads the task run again and returns a new handle. A handle stays valid after a
-restart of Jenkins.
+`refresh()` returns a new handle with the present values. A handle survives a restart of Jenkins.
 
 ## Know the end states
 
@@ -96,33 +107,34 @@ and for `join()`:
 With `wait: false`, the step also returns the handle of an ended task run. Only `skipped` follows
 `propagate`.
 
-A refused start fails the step for both values of `propagate`. An approval can take hours. A
-`timeout` block sets a limit.
+A refused start fails the step for both values of `propagate`. An approval can take hours, so set
+a `timeout`.
 
-An abort of the build, or a `timeout`, cancels a task run that the build waits for. After a restart
-of Jenkins, the step continues its wait, also on another cell.
+An abort or a `timeout` cancels a task run that the build waits for. After a restart of Jenkins, the
+wait continues, also on another cell.
 
 ## Watch the task run
 
 On the [build page](../agents/agent-task-runs.md#the-task-runs-of-a-build-on-its-page), the stage of
-the step shows the state of its task runs. The state changes with no reload. Select the stage to see
-the exit code, the result, and the link **Open the task run**. When a task run waits for approval, a
-bar shows **Approve** and **Deny** to a person with write permission on the Tenant. While a task run
-is live, **Cancel** first tells you that it cancels the task runs that the build waits for.
+the step shows the live state of its task runs. With read access to a task run, select
+the stage for the exit code, the result, and **Open the task run**. For an approval, a bar shows
+**Approve** and **Deny** to a person with write permission on the Tenant of the task. When the page
+shows a live task run, **Cancel** asks first and requests the cancel of the waited task runs.
 
 ## Write a result
 
-The command of the task writes `/varroa/out/result.json`. Varroa gives the content to the build as
-data and does not check its form. Agree on the fields with the author of the task, for example:
+The command of the task writes `/varroa/out/result.json`. Varroa does not check its form. Agree on it
+with the task author:
 
 ```json
 {"verdict": "changes", "summary": "One defect", "findings": [{"file": "cart.go", "line": 12}]}
 ```
 
-- **Do not write secret data to `result.json`.** Varroa does not search the result for secrets.
-- When a task has access to secret data, list only the jobs that can get its result in `jobs`.
-- The result stays with the build record of the build that started the task.
-- Treat the result as text from an unknown author. Do not give it to `evaluate` or to a shell command.
+- **Do not write secret data to `result.json`.** Varroa does not search it.
+- When a task has access to secret data, list only the jobs that can get its result in `jobs`. The
+  list does not limit an export.
+- The result stays with the build record.
+- Treat the result as text from an unknown author. Never give it to `evaluate` or a shell command.
 
 ## Examples
 
@@ -132,14 +144,12 @@ data and does not check its form. Agree on the fields with the author of the tas
 stage('Review') {
     def review = varroa.agentTask(task: 'review', inputs: [pr: env.CHANGE_ID])
     if (review.result?.verdict != 'pass') {
-        error "The review asks for changes: ${review.result?.summary}"
+        error "Changes: ${review.result?.summary}"
     }
 }
 ```
 
-### A fix loop
-
-A task proposes a fix after failed tests.
+### A fix loop after failed tests
 
 ```groovy
 def failed = true
@@ -160,57 +170,59 @@ if (failed) {
 }
 ```
 
-The loop stops when the task opens a pull request, because the fix is then on another branch. A build
-of that branch can start the same task again only as a
-[follow-up](../agents/agent-task-pull-requests.md).
+The loop stops when the task opens a pull request, because the fix is on another branch. A build
+of that branch starts the task only as a [follow-up](../agents/agent-task-pull-requests.md).
 
 ### A release phase
 
-A task writes the release notes, and a person approves them before the build publishes.
+A person approves the release notes.
 
 ```groovy
 def notes = varroa.agentTask(task: 'release-notes', inputs: [version: params.VERSION])
 input message: "Publish ${params.VERSION}?\n${notes.result?.summary}"
 ```
 
+### A fan-out across repositories
+
+Each service is a Tenant that exports `update`.
+
+```groovy
+def updates = ['cart', 'search'].collectEntries { service ->
+    [service, { varroa.agentTask(task: "${service}/update", inputs: [version: params.VERSION]) }]
+}
+parallel updates
+```
+
 ## Correct a refused start
 
-The message in the build log names the cause.
-
-| Cause | What to do |
+| Cause in the build log | What to do |
 |---|---|
 | Agent tasks are off | Ask the administrator to set `agentTasks.enabled`. |
 | No run id | Start the job through Varroa on a cell. |
-| Durability | Set the durability level of the job to `MAX_SURVIVABILITY`. |
-| `state-dropped` | The build read a value of the secrets engine. Start the task before that read, or in another build. |
-| `state-cap` | Make the state of the build smaller. |
-| `foreign-run` | Another cell owns the build. Read the build there. |
-| `TASK_NOT_AVAILABLE` | Check the name of the task, its state, and its `jobs` list. |
-| `FORK` | Start the task from a branch of the repository. A pull request from a fork starts no task. |
-| `BUILD_CLASS_UNKNOWN` | Varroa cannot prove the source of the build. See the next section. |
+| Durability | Set it to `MAX_SURVIVABILITY`. |
+| `state-dropped` | The build read a value of the secrets engine. Start the task earlier, or in another build. |
+| `state-cap` | Make the build state smaller. |
+| `foreign-run` | Another cell owns the build. Read it there. |
+| `TASK_NOT_AVAILABLE` | Check the name, the state, and the `jobs` list of the task. Ask the owner of a task in another Tenant for an export. |
+| `FORK` | Start the task from a branch of the repository, not of a fork. |
+| `BUILD_CLASS_UNKNOWN` | Varroa cannot prove the [source of the build](#the-source-of-the-build). |
 | `FOLLOW_UP_NOT_ALLOWED` | Add the cause `pipeline` to the follow-ups of the task, or use another branch. |
 | `NOT_CORE` | Move the Tenant to a cell of the core cluster. |
-| `CAPPED` | The build has 200 task runs, or the task run has 16 joins. Use a new build. |
-| `NOT_READY` for two minutes | The record store did not get the state of the build. Start the build again. |
+| `CAPPED` | The build has 200 attempts, or the task run has 16 joins. Use a new build. |
+| `NOT_READY` for two minutes | The record store did not get the build state that a start needs. A slow save or checkpoint on the cell uses the same time. Start the build again. |
 
 ### The source of the build
 
-A branch job needs no change. A plain job with its Jenkinsfile in Git starts a task only with this
-configuration:
+A branch job needs no change. A plain job with its Jenkinsfile in Git needs:
 
 - one remote, with no refspec
 - one literal branch, such as `*/main`
 - no extension that changes the revision
 
 Otherwise, use a multibranch job. A replay from the Jenkins page starts no task. Use **Replay** on
-the Varroa build page.
-
-### The first seconds
-
-Varroa stores the state of the build before it starts the task, so a lost cell loses no task run.
-The step fails when this takes two minutes.
+the build page.
 
 ## Related pages
 
-- [Build an image for an agent task](../agents/agent-task-images.md)
+- [Agent task images](../agents/agent-task-images.md)
 - [Secrets in a pipeline](pipeline-secrets.md)

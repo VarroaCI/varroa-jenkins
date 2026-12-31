@@ -2,6 +2,7 @@ package starts
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,6 +58,53 @@ func TestPipelineKeyForEver(t *testing.T) {
 		if rows, _ := f.counts(t); rows != 1 {
 			t.Errorf("%d rows, want 1", rows)
 		}
+	})
+}
+
+func TestSecondAttempt(t *testing.T) {
+	attempt := func(n int) pipeapi.StartAsk {
+		ask := pipeAsk("r1")
+		ask.Caller.Attempt = n
+		return ask
+	}
+	t.Run("a second attempt after a busy task", func(t *testing.T) {
+		f := newPipeFixture(t)
+		busy := f.want(t, pipeAsk("r0"), Created, "")
+		first := f.want(t, attempt(1), Skipped, string(agent.SkipConcurrency))
+		f.end(t, busy)
+		second := f.want(t, attempt(2), Created, "")
+		snap, err := snapshot.Read(second)
+		if err != nil || !strings.HasSuffix(snap.Trigger.Key, ":s1:a2") || snap.Caller == nil || snap.Caller.Attempt != 2 {
+			t.Fatalf("snapshot = %+v, %v; want the key and the caller of the attempt 2", snap, err)
+		}
+		// Each attempt keeps its one row.
+		for n, want := range map[int]agent.Session{1: first, 2: second} {
+			if got := f.want(t, attempt(n), Existing, ""); got.ID != want.ID || got.State != want.State {
+				t.Errorf("a repeat of the attempt %d = %s %s, want %s %s", n, got.ID, got.State, want.ID, want.State)
+			}
+		}
+	})
+	t.Run("a new attempt after the task was disabled", func(t *testing.T) {
+		f := newPipeFixture(t)
+		f.ready = false
+		first := f.want(t, attempt(1), Skipped, string(agent.SkipSandboxUnavailable))
+		f.ready = true
+		f.task(func(t *v1alpha1.AgentTask) { t.Spec.Enabled = new(bool) })
+		f.want(t, attempt(2), Refused, pipeapi.ReasonTaskNotAvailable)
+		if got := f.want(t, attempt(1), Existing, ""); got.ID != first.ID || got.State != agent.StateSkipped {
+			t.Errorf("the attempt 1 = %s %s, want its skipped row", got.ID, got.State)
+		}
+	})
+	t.Run("the skipped attempts do not count for the runs per day", func(t *testing.T) {
+		f := newPipeFixture(t)
+		f.task(func(t *v1alpha1.AgentTask) { t.Spec.Limits = &v1alpha1.AgentTaskLimits{Concurrency: 1, RunsPerDay: 2} })
+		busy := f.want(t, pipeAsk("r0"), Created, "")
+		for n := 1; n < 10; n++ {
+			f.want(t, attempt(n), Skipped, string(agent.SkipConcurrency))
+		}
+		f.end(t, busy)
+		f.end(t, f.want(t, attempt(10), Created, ""))
+		f.want(t, pipeAsk("r2"), Skipped, string(agent.SkipRunsDay))
 	})
 }
 

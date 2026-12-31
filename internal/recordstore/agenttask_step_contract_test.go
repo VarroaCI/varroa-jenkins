@@ -86,6 +86,25 @@ func TestStepContract(t *testing.T) {
 			t.Fatalf("inputs = %s, want %s", req.Inputs, want)
 		}
 	})
+	t.Run("qualified_name", func(t *testing.T) {
+		fx.exportsOf(t, "uid-beta", "[]")
+		run := fx.newRunWithNoState(t)
+		start := stepRequest(t, "start_qualified.json", run)
+		if start.Task != "beta/review" {
+			t.Fatalf("start = %+v, want the task beta/review", start)
+		}
+		fx.push(t, run, runningOwnerInstance, start.StateEpoch, start.StateGeneration)
+		fx.wantRefusal(t, start, ReasonTaskNotAvailable)
+		fx.wantRows(t, run, 0)
+		fx.exportsOf(t, "uid-beta", `[{"tasks":["review"],"callers":["`+testTenant+`"]}]`)
+		if got := fx.wantAdmission(t, start, taskAdmissionPending); got.Tenant != "beta" || got.Task != "review" {
+			t.Fatalf("answer = %+v, want the task beta/review", got)
+		}
+		var uid string
+		if err := fx.db.QueryRow(`SELECT task_tenant_uid FROM varroa.run_agent_tasks WHERE run_id = $1`, run.id).Scan(&uid); err != nil || uid != "uid-beta" {
+			t.Fatalf("stored tenant UID = %q, error %v, want uid-beta", uid, err)
+		}
+	})
 	t.Run("late_push", func(t *testing.T) {
 		run := fx.newRunWithNoState(t)
 		start := stepRequest(t, "start.json", run)

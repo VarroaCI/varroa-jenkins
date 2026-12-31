@@ -336,8 +336,9 @@ run, then the branch of the run, then the branch of the job. Two limits apply:
 
 Call the step [`varroa.agentTask`](../config/agent-task-step.md). These limits apply:
 
-- One step of a build starts one run.
-- The task and the job are in the same Tenant.
+- One step of a build starts one run. For a busy task, the step makes at most 10 attempts.
+- The task is in the Tenant of the job, or its Tenant
+  [exports it](../config/cross-tenant-pipelines.md#export-an-agent-task).
 - The concurrency policy `Replace` acts as `Skip`.
 - A run gets the commit of the build only from the `workspace` repository.
 

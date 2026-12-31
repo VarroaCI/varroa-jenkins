@@ -16,6 +16,8 @@ import hudson.model.TaskListener;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -26,11 +28,15 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.zip.GZIPInputStream;
+
+import jenkins.util.Timer;
 
 import org.jenkinsci.plugins.varroamiteauth.StubLoopback.Recorded;
 import org.jenkinsci.plugins.varroamiteauth.StubLoopback.Reply;
@@ -77,6 +83,9 @@ public final class TaskStepHarness {
     volatile Function<JSONObject, Reply> onStatus = body -> running();
     volatile Function<JSONObject, Reply> onCancel = body -> running();
 
+    /** The time between two attempts of a step in the next session. A test that does not set it has the production value. */
+    volatile long attemptMillis = VarroaPollPolicy.taskAttemptMillis();
+
     /** The step ids whose step returned its handle. A cancel of such a step is always the stop of a join. */
     private final Set<String> returned = ConcurrentHashMap.newKeySet();
     private final List<String> joinsWithNoId = new CopyOnWriteArrayList<>();
@@ -105,6 +114,7 @@ public final class TaskStepHarness {
         VarroaCrossTenantOps.setClientForTesting(stub.client(tokenDir.resolve("token")));
         RunStatePusher.setActivationUrlForTesting(stub.baseUrl());
         limit(TWO_MINUTES);
+        VarroaPollPolicy.setTaskAttemptMillisForTesting(attemptMillis);
     }
 
     /** Sets the limit of a start and of the {@code NOT_READY} answers in a row. */
@@ -189,6 +199,10 @@ public final class TaskStepHarness {
 
     static Reply running() {
         return state("running", "");
+    }
+
+    static Reply skipped(String reason) {
+        return state("skipped", "\"skip_reason\":\"" + reason + "\"");
     }
 
     static Reply completed(String result) {
@@ -339,6 +353,30 @@ public final class TaskStepHarness {
         return copy[0];
     }
 
+    /**
+     * Runs one build of each job and fills two copies of it: one from the wait after the skipped attempt 1, and one
+     * from the attempt 2 whose start gets no answer.
+     */
+    void twoAttempts(JenkinsSessionRule sessions, Path tokenDir, List<String> jobs, String script,
+            Map<String, Copy> first, Map<String, Copy> second) throws Throwable {
+        onStart = body -> body.getInt("attempt") == 1 ? skipped("concurrency") : null;
+        onStatus = body -> skipped("concurrency");
+        attemptMillis = TimeUnit.HOURS.toMillis(1);
+        session(sessions, tokenDir, j -> {
+            for (String job : jobs) {
+                first.put(job, copyIn(build(job(j, job, script), "run-of-" + job), VarroaAgentTaskExecution.Phase.LINKED));
+            }
+        });
+        attemptMillis = 200L;
+        session(sessions, tokenDir, j -> {
+            for (String job : jobs) {
+                await("second attempt of " + job, () -> starts().stream()
+                        .anyMatch(s -> s.getString("caller_job_path").equals(job) && s.getInt("attempt") == 2));
+                second.put(job, copyIn(loaded(j, job), VarroaAgentTaskExecution.Phase.STARTING));
+            }
+        });
+    }
+
     /** Marks the build record as one that read an engine value, so Jenkins drops the state at the load. */
     static void dropAtLoad(JenkinsSessionRule sessions, String job) throws IOException {
         Path record = sessions.getHome().toPath().resolve("jobs/" + job + "/builds/1/build.xml");
@@ -404,10 +442,89 @@ public final class TaskStepHarness {
                     .anyMatch(e -> e.executionId.equals(execution.taskStepId()));
         }
 
+        /** Stops the execution as Jenkins does. */
+        void stop() {
+            try {
+                execution.stop(new InterruptedException("stopped"));
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
         /** Starts the execution, which must not end the step. */
         Direct started() throws Exception {
             assertEquals(false, execution.start());
             return this;
+        }
+    }
+
+    /**
+     * Replaces the timer of Jenkins and holds each task with a delay in a range, until the test runs it. Each other
+     * task goes to the real timer. An instance from before a session stays for the start of Jenkins in it.
+     */
+    static final class HeldTimer implements AutoCloseable {
+        final List<Runnable> held = new CopyOnWriteArrayList<>();
+        final List<Long> delays = new CopyOnWriteArrayList<>();
+        private final ScheduledExecutorService real = Timer.get();
+        private final ScheduledExecutorService proxy;
+
+        HeldTimer(long fromMillis, long toMillis) throws ReflectiveOperationException {
+            this(VarroaAgentTaskExecution.class, fromMillis, toMillis);
+        }
+
+        private HeldTimer(Class<?> owner, long fromMillis, long toMillis) throws ReflectiveOperationException {
+            proxy = (ScheduledExecutorService) Proxy.newProxyInstance(getClass().getClassLoader(),
+                    new Class<?>[] {ScheduledExecutorService.class}, (self, method, args) -> {
+                        if (method.getName().equals("schedule") && args[0] instanceof Runnable
+                                && args[0].getClass().getName().startsWith(owner.getName())) {
+                            long delay = ((TimeUnit) args[2]).toMillis((Long) args[1]);
+                            if (delay >= fromMillis && delay <= toMillis) {
+                                delays.add(delay);
+                                held.add((Runnable) args[0]);
+                                return mock(ScheduledFuture.class);
+                            }
+                        }
+                        try {
+                            return method.invoke(real, args);
+                        } catch (InvocationTargetException e) {
+                            throw e.getCause();
+                        }
+                    });
+            timer().set(null, proxy);
+        }
+
+        /** Holds the limits of the starts. */
+        static HeldTimer limits() throws ReflectiveOperationException {
+            return new HeldTimer(TWO_MINUTES - 10_000L, TWO_MINUTES);
+        }
+
+        /** Holds the waits between two attempts of an hour. */
+        static HeldTimer attempts() throws ReflectiveOperationException {
+            return new HeldTimer(TimeUnit.MINUTES.toMillis(30), TimeUnit.HOURS.toMillis(1));
+        }
+
+        /** Holds the task with which Jenkins ends the steps of an interrupted build by force. */
+        static HeldTimer forcedEnd() throws ReflectiveOperationException {
+            long grace = WorkflowRun.termGracePeriod().toMillis();
+            return new HeldTimer(WorkflowRun.class, grace, grace);
+        }
+
+        private static Field timer() throws ReflectiveOperationException {
+            Field field = Timer.class.getDeclaredField("executorService");
+            field.setAccessible(true);
+            return field;
+        }
+
+        void run(int index) {
+            held.get(index).run();
+        }
+
+        @Override
+        public void close() throws ReflectiveOperationException {
+            // The stop of Jenkins removes the timer, and the next session makes its own one.
+            if (timer().get(null) == proxy) {
+                timer().set(null, real);
+            }
         }
     }
 
@@ -431,7 +548,7 @@ public final class TaskStepHarness {
         return directJoin(run, () -> Futures.immediateFuture(null));
     }
 
-    private static Direct direct(WorkflowRun run, Supplier<ListenableFuture<Void>> saves,
+    static Direct direct(WorkflowRun run, Supplier<ListenableFuture<Void>> saves,
             Function<StepContext, VarroaAgentTaskExecution> make) throws Exception {
         // Jenkins does not know such an execution, so the periodic work would cancel it as a lost one.
         new VarroaTaskWaitWork.Stopping().onBeforeShutdown();

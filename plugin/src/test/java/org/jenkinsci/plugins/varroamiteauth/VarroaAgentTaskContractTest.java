@@ -55,6 +55,18 @@ public class VarroaAgentTaskContractTest {
         TaskStepHarness.assertContract("cancel.json", newest(MiteLoopbackClient.TASK_CANCEL_PATH));
     }
 
+    /** The start of a task that another tenant exports. */
+    @Test
+    public void theQualifiedStartHasTheBytesOfItsFile() throws Throwable {
+        RunStatePusher.setEpochForTesting(200L);
+        harness.session(sessions, tmp.getRoot().toPath(), j -> {
+            harness.onStart = body -> TaskStepHarness.completed(null);
+            j.assertBuildStatusSuccess(j.waitForCompletion(
+                    TaskStepHarness.build(j, "alpha", "varroa.agentTask(task: 'beta/review')")));
+        });
+        TaskStepHarness.assertContract("start_qualified.json", newest(MiteLoopbackClient.TASK_START_PATH));
+    }
+
     /** The start with no wait, the join of its handle, and the stop of that join. */
     @Test
     public void eachRequestOfAJoinHasTheBytesOfItsFile() throws Throwable {

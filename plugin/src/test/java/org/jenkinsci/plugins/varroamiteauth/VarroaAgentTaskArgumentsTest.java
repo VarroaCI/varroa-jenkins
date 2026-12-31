@@ -129,7 +129,12 @@ public class VarroaAgentTaskArgumentsTest {
     public void argumentsOfBothDoorsHaveLimits() throws Exception {
         for (String door : DOORS) {
             refused(door + "()", "the argument `task` is required");
-            refused(door + "(task: 'security/scan')", "the argument `task` holds a `/`");
+            for (String name : List.of("/", "/scan", "security/", "security/scan/x", "Security/scan", "security/Scan",
+                    "security/scan ", "security/-scan", "security/a..b", "s" + "x".repeat(253) + "/scan")) {
+                refused(door + "(task: '" + name + "')", "the argument `task` is not a valid name",
+                        "`<tenant>/<task>` for a task that another tenant exports");
+            }
+            refused(door + "(task: 'security/a\\u0000b')", "the argument `task` holds a NUL character");
             refused(door + "(task: 'review', inputs: 'x')", "`inputs` is not a map");
             refused(door + "(task: 'review', inputs: [a: null])", "the input `a` is null");
             refused(door + "(task: 'review', inputs: [a: [1]])", "the input `a` is of the type ArrayList");
