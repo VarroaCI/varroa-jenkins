@@ -254,6 +254,11 @@ func taskWriterCases() map[string]func(t *testing.T, fx *taskFixture) (taskTestR
 			fx.endSession(t, session, "completed")
 			return run, func() { round(fx) }
 		},
+		"the copy of the session retention": func(t *testing.T, fx *taskFixture) (taskTestRun, func()) {
+			run, _, session := fx.linked(t)
+			fx.endSession(t, session, "completed")
+			return run, func() { _, _ = fx.deleteSessions(fx.deps.Runs) }
+		},
 		"the cancel request of the round": func(t *testing.T, fx *taskFixture) (taskTestRun, func()) {
 			run, _, _ := fx.linked(t)
 			fx.completeWith(t, run, "FAILURE")
@@ -309,6 +314,12 @@ func TestLinkRowWriters(t *testing.T) {
 		"agenttask_round.go taskLinkPass.scanKeys":            {bookkeeping, bookkeeping},
 		"agenttask_cancel_worker.go TaskCancelWorker.takeDue": {bookkeeping},
 		"agenttask_audit.go writeTaskCancelAudit":             {bookkeeping},
+
+		"retention_agent.go copyTaskEndsSQL": {"the copy of the session retention"},
+		// The run of the row goes in the same transaction, so no reader has a row to
+		// refresh.
+		"retention_tenant.go purgeRunBatch":               {bookkeeping},
+		"retention_partitions.go dropUnheldRunsPartition": {bookkeeping},
 	}
 	cases := taskWriterCases()
 	for name, statements := range want {

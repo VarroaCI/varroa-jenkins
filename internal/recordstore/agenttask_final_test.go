@@ -113,6 +113,119 @@ func TestConfirmedGoneSQL(t *testing.T) {
 	}
 }
 
+// final answers taskRowFinalSQL for the only link row of run. A null value fails
+// the test, because each user of the condition negates it.
+func (fx *taskFixture) final(t *testing.T, run taskTestRun) bool {
+	t.Helper()
+	fx.wantRows(t, run, 1)
+	var final sql.NullBool
+	if err := fx.db.QueryRow(`SELECT `+taskRowFinalSQL(DefaultConfirmedGoneGrace)+`
+		FROM varroa.run_agent_tasks t WHERE t.run_id = $1`, run.id).Scan(&final); err != nil {
+		t.Fatalf("read the finality: %v", err)
+	}
+	if !final.Valid {
+		t.Fatal("the finality is null")
+	}
+	return final.Bool
+}
+
+func (fx *taskFixture) wantFinal(t *testing.T, run taskTestRun, want bool) {
+	t.Helper()
+	if got := fx.final(t, run); got != want {
+		t.Fatalf("final = %v, want %v: %+v", got, want, fx.oneRow(t, run))
+	}
+}
+
+// failedStart gives a run that ended, with a row that failed at its deadline. The
+// deadline is age ago, and no scan read the row.
+func (fx *taskFixture) failedStart(t *testing.T, age time.Duration) (taskTestRun, string) {
+	t.Helper()
+	run := fx.newRun(t)
+	step := fx.reserve(t, run)
+	fx.exec(t, `UPDATE varroa.run_agent_tasks SET admission = 'start_lost',
+		ask_deadline = now() - $2::bigint * interval '1 millisecond' WHERE run_id = $1`, run.id, age.Milliseconds())
+	fx.completeWith(t, run, "FAILURE")
+	return run, step
+}
+
+func TestTaskRowFinal(t *testing.T) {
+	t.Parallel()
+
+	fx := newTaskFixture(t)
+	t.Run("A live task run of an ended build", func(t *testing.T) {
+		run, _, _ := fx.linked(t)
+		fx.completeWith(t, run, "SUCCESS")
+		fx.wantFinal(t, run, false)
+	})
+	t.Run("An ended task run of a live build", func(t *testing.T) {
+		run, _, session := fx.linked(t)
+		fx.endSession(t, session, "completed")
+		fx.round(t, nil)
+		fx.wantFinal(t, run, false)
+		fx.completeWith(t, run, "SUCCESS")
+		fx.wantFinal(t, run, true)
+	})
+	t.Run("An end that the row does not hold yet", func(t *testing.T) {
+		run, _, session := fx.linked(t)
+		fx.completeWith(t, run, "SUCCESS")
+		fx.endSession(t, session, "completed")
+		fx.wantFinal(t, run, false)
+	})
+	t.Run("A task run ended before the poll", func(t *testing.T) {
+		run, step, session := fx.linked(t)
+		fx.markEnd(t, run, ReasonHeartbeatLost)
+		fx.event(t, session, "result", `{"result":[1]}`)
+		fx.endSession(t, session, "completed")
+		fx.round(t, nil)
+		fx.wantFinal(t, run, false)
+		got := fx.wantAdmission(t, taskRequestOf(CrossTenantKindTaskStatus, run, step), taskAdmissionAccepted)
+		if got.State != "completed" || string(got.Result) != "[1]" {
+			t.Fatalf("answer = %+v", got)
+		}
+		fx.ownerGone(t, ago(time.Minute))
+		fx.wantFinal(t, run, true)
+		fx.exec(t, `UPDATE varroa.tenant_placements SET dead_instances = '[]'`)
+	})
+	t.Run("A failed row waits for its scan", func(t *testing.T) {
+		run, _ := fx.failedStart(t, 24*time.Hour)
+		fx.wantFinal(t, run, false)
+		// A scan in the hour after the deadline is no proof: a late session can follow.
+		fx.exec(t, `UPDATE varroa.run_agent_tasks SET key_scanned_at = ask_deadline + interval '59 minutes' WHERE run_id = $1`, run.id)
+		fx.wantFinal(t, run, false)
+	})
+	t.Run("A failed row after its scan", func(t *testing.T) {
+		run, _ := fx.failedStart(t, 24*time.Hour)
+		fx.maintain(t, MaintenanceConfig{})
+		fx.wantFinal(t, run, true)
+	})
+	t.Run("A marker row counts from its creation", func(t *testing.T) {
+		run := fx.newRun(t)
+		fx.wantAdmission(t, taskRequestOf(CrossTenantKindTaskCancel, run, uuid.NewString()), taskAdmissionCancelled)
+		fx.completeWith(t, run, "ABORTED")
+		fx.maintain(t, MaintenanceConfig{})
+		fx.wantFinal(t, run, false)
+		fx.exec(t, `UPDATE varroa.run_agent_tasks SET created_at = now() - interval '2 hours' WHERE run_id = $1`, run.id)
+		fx.maintain(t, MaintenanceConfig{})
+		fx.wantFinal(t, run, true)
+	})
+	t.Run("An owed event holds the row", func(t *testing.T) {
+		run, _ := fx.cancelledRun(t)
+		fx.completeWith(t, run, "ABORTED")
+		fx.wantFinal(t, run, false)
+		fx.cancelWorker(&taskRunner{}).writeOwedAudits(context.Background())
+		fx.wantFinal(t, run, true)
+	})
+	t.Run("A cancel of another person owes no event", func(t *testing.T) {
+		for _, by := range []string{"alice", ""} {
+			run, _, session := fx.linked(t)
+			fx.cancelledBy(t, session, by)
+			fx.round(t, nil)
+			fx.completeWith(t, run, "ABORTED")
+			fx.wantFinal(t, run, true)
+		}
+	})
+}
+
 func TestRoundCancel(t *testing.T) {
 	t.Parallel()
 

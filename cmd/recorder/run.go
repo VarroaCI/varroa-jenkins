@@ -110,6 +110,15 @@ func agentTaskDeps(cfg Config, onReservation func()) recordstore.AgentTaskDeps {
 	}
 }
 
+// taskNotifier gives the notifier of the link work in the maintenance round. The
+// work also runs with the feature off, and it then publishes no task notification.
+func taskNotifier(cfg Config, notifier *recordstore.RunNotifier) *recordstore.RunNotifier {
+	if !cfg.AgentTasks {
+		return nil
+	}
+	return notifier
+}
+
 // agentTaskWorkers returns the workers of the agent tasks, and the function that
 // asks for a look at a new reservation. With the feature off, both are nil: the
 // recorder then has no subscription, no round, no request, and no gauge of it.
@@ -374,6 +383,9 @@ func run(ctx context.Context, cfg Config) error {
 		FinalizeWait:           cfg.FinalizeWait,
 		FleetLockMetrics:       fleetLockMetrics,
 		LockNotifier:           runNotifier,
+		ConfirmedGoneGrace:     confirmedGoneGrace,
+		TaskNotifier:           taskNotifier(cfg, runNotifier),
+		ActivityPublisher:      activityPub,
 	}
 
 	goroutineCtx, cancelGoroutines := context.WithCancel(ctx)

@@ -314,6 +314,9 @@ type linkRow struct {
 	CancelReason      string     `json:"cancel_reason"`
 	CancelledBy       string     `json:"cancelled_by"`
 	CancelAuditedAt   *time.Time `json:"cancel_audited_at"`
+	// Result is nil for SQL null and for JSON null. A test that needs the
+	// difference reads the column.
+	Result json.RawMessage `json:"result"`
 }
 
 // oneRow reads the only link row of run.

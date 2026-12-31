@@ -156,7 +156,7 @@ func TestDeleteTenantExpiredRunsPurgesRunAndChildren(t *testing.T) {
 	seedRunChildren(t, pool, runID, old, artifactKey)
 
 	store := newTenantRetentionStore(t)
-	deleted, err := deleteTenantExpiredRuns(ctx, pool, store, now, storeWindow, tenantRetentionRoundBudget)
+	deleted, err := deleteTenantExpiredRuns(ctx, pool, store, now, storeWindow, testGrace, tenantRetentionRoundBudget)
 	if err != nil {
 		t.Fatalf("deleteTenantExpiredRuns: %v", err)
 	}
@@ -223,7 +223,7 @@ func TestDeleteTenantExpiredRunsKeepsYoungRunningAndOtherTenants(t *testing.T) {
 	other := seedTenantRun(t, pool, "other-team", "other-team/build", old, "COMPLETED")
 
 	store := newTenantRetentionStore(t)
-	deleted, err := deleteTenantExpiredRuns(ctx, pool, store, now, storeWindow, tenantRetentionRoundBudget)
+	deleted, err := deleteTenantExpiredRuns(ctx, pool, store, now, storeWindow, testGrace, tenantRetentionRoundBudget)
 	if err != nil {
 		t.Fatalf("deleteTenantExpiredRuns: %v", err)
 	}
@@ -249,7 +249,7 @@ func TestDeleteTenantExpiredRunsJobRules(t *testing.T) {
 	deployRun := seedTenantRun(t, pool, testTenant, testTenant+"/deploy", now.Add(-40*24*time.Hour), "COMPLETED")
 
 	store := newTenantRetentionStore(t)
-	deleted, err := deleteTenantExpiredRuns(ctx, pool, store, now, storeWindow, tenantRetentionRoundBudget)
+	deleted, err := deleteTenantExpiredRuns(ctx, pool, store, now, storeWindow, testGrace, tenantRetentionRoundBudget)
 	if err != nil {
 		t.Fatalf("deleteTenantExpiredRuns: %v", err)
 	}
@@ -278,14 +278,14 @@ func TestDeleteTenantExpiredRunsHonoursBudget(t *testing.T) {
 	}
 
 	store := newTenantRetentionStore(t)
-	first, err := deleteTenantExpiredRuns(ctx, pool, store, now, storeWindow, 2)
+	first, err := deleteTenantExpiredRuns(ctx, pool, store, now, storeWindow, testGrace, 2)
 	if err != nil {
 		t.Fatalf("first round: %v", err)
 	}
 	if first != 2 {
 		t.Fatalf("first round deleted %d, want 2", first)
 	}
-	second, err := deleteTenantExpiredRuns(ctx, pool, store, now, storeWindow, 2)
+	second, err := deleteTenantExpiredRuns(ctx, pool, store, now, storeWindow, testGrace, 2)
 	if err != nil {
 		t.Fatalf("second round: %v", err)
 	}
@@ -306,7 +306,7 @@ func TestDeleteTenantExpiredRunsKeepsRowsWhenObjectDeleteFails(t *testing.T) {
 
 	store := newTenantRetentionStore(t)
 	store.failKeyPrefix = "logs/"
-	deleted, err := deleteTenantExpiredRuns(ctx, pool, store, now, storeWindow, tenantRetentionRoundBudget)
+	deleted, err := deleteTenantExpiredRuns(ctx, pool, store, now, storeWindow, testGrace, tenantRetentionRoundBudget)
 	if err == nil {
 		t.Fatalf("deleteTenantExpiredRuns() error = nil, want the injected object failure")
 	}
@@ -321,7 +321,7 @@ func TestDeleteTenantExpiredRunsKeepsRowsWhenObjectDeleteFails(t *testing.T) {
 	}
 
 	store.failKeyPrefix = ""
-	if _, err := deleteTenantExpiredRuns(ctx, pool, store, now, storeWindow, tenantRetentionRoundBudget); err != nil {
+	if _, err := deleteTenantExpiredRuns(ctx, pool, store, now, storeWindow, testGrace, tenantRetentionRoundBudget); err != nil {
 		t.Fatalf("retry after the fault cleared: %v", err)
 	}
 	if runExists(t, pool, runID) {
@@ -338,7 +338,7 @@ func TestDeleteTenantExpiredRunsSkipsWindowsAtOrAboveStore(t *testing.T) {
 	runID := seedTenantRun(t, pool, testTenant, testJobPath, now.Add(-400*24*time.Hour), "COMPLETED")
 
 	store := newTenantRetentionStore(t)
-	deleted, err := deleteTenantExpiredRuns(ctx, pool, store, now, storeWindow, tenantRetentionRoundBudget)
+	deleted, err := deleteTenantExpiredRuns(ctx, pool, store, now, storeWindow, testGrace, tenantRetentionRoundBudget)
 	if err != nil {
 		t.Fatalf("deleteTenantExpiredRuns: %v", err)
 	}

@@ -3,6 +3,7 @@ package recordstore
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -10,6 +11,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/varroaci/varroa-jenkins/internal/api/activity"
 )
 
 // maintenanceLockKey is the pg_advisory_lock key one maintenance round
@@ -66,6 +69,19 @@ type MaintenanceConfig struct {
 	// this round's sweep moves or deletes. A nil LockNotifier publishes
 	// nothing, which a test with no bus relies on.
 	LockNotifier *RunNotifier
+	// ConfirmedGoneGrace is the age at which the confirmation of a gone pod
+	// counts, in the test that keeps a run with open agent task work. Zero is
+	// DefaultConfirmedGoneGrace.
+	ConfirmedGoneGrace time.Duration
+	// TaskNotifier publishes one task notification for each link row that the
+	// round changes. It is nil while the agent tasks feature is off: the round
+	// then does the same work and publishes no such notification.
+	TaskNotifier *RunNotifier
+	// ActivityPublisher publishes the audit event of a cancelled task run after
+	// its commit, with the feature on and off. A nil value publishes nothing.
+	ActivityPublisher *activity.Publisher
+	// Logger is slog.Default when it is nil.
+	Logger *slog.Logger
 	// Now returns the round's reference time. A nil Now defaults to
 	// time.Now, so a test can pin the round to a fixed instant.
 	Now func() time.Time
@@ -89,6 +105,20 @@ func (cfg MaintenanceConfig) restartSourceRetention() time.Duration {
 		d = cfg.RunRetention
 	}
 	return d
+}
+
+func (cfg MaintenanceConfig) grace() time.Duration {
+	if cfg.ConfirmedGoneGrace > 0 {
+		return cfg.ConfirmedGoneGrace
+	}
+	return DefaultConfirmedGoneGrace
+}
+
+func (cfg MaintenanceConfig) logger() *slog.Logger {
+	if cfg.Logger != nil {
+		return cfg.Logger
+	}
+	return slog.Default()
 }
 
 // now returns cfg.Now(), or time.Now in UTC when cfg.Now is nil.
@@ -139,13 +169,23 @@ func RunMaintenanceRound(ctx context.Context, pool *pgxpool.Pool, cfg Maintenanc
 // benefits from running it as soon as the client role appears. The
 // agent-session step runs after the upstream-origin sweep and before the
 // log finalization; it deletes final agent sessions only.
+//
+// The link work of the agent tasks comes before each step that deletes a row. A
+// fault in it does not stop the deletes, because each of them tests the link rows
+// itself. The round reports the fault at its end.
 func runMaintenanceSteps(ctx context.Context, db maintTxDB, cfg MaintenanceConfig) error {
 	now := cfg.now()
 
 	if err := EnsurePartitions(ctx, db, now, cfg.ActivityRetention); err != nil {
 		return fmt.Errorf("ensure partitions: %w", err)
 	}
+	taskErr := runTaskMaintenance(ctx, db, cfg)
+	return errors.Join(taskErr, runMaintenanceDeletes(ctx, db, cfg, now))
+}
 
+// runMaintenanceDeletes runs each step of the round after the partitions and the
+// link work.
+func runMaintenanceDeletes(ctx context.Context, db maintTxDB, cfg MaintenanceConfig, now time.Time) error {
 	logsCutoff := now.Add(-cfg.LogRetention)
 	if _, err := deleteExpiredLogObjects(ctx, db, cfg.LogStore, logsCutoff); err != nil {
 		return fmt.Errorf("delete expired log objects: %w", err)
@@ -178,14 +218,14 @@ func runMaintenanceSteps(ctx context.Context, db maintTxDB, cfg MaintenanceConfi
 		return fmt.Errorf("delete expired activity rows: %w", err)
 	}
 	// Step 5b: drop a fully expired activity partition.
-	if _, err := dropExpiredPartitions(ctx, db, "activity", activityCutoff); err != nil {
+	if _, err := dropExpiredPartitions(ctx, db, "activity", activityCutoff, cfg); err != nil {
 		return fmt.Errorf("drop expired activity partitions: %w", err)
 	}
 
 	// Step 5c: delete terminal runs that a tenant or job window expired.
 	// It runs before the runs partition drop, so a window shorter than
 	// the store-wide one still removes each run's blobs and rows.
-	if _, err := deleteTenantExpiredRuns(ctx, db, cfg.LogStore, now, cfg.RunRetention, tenantRetentionRoundBudget); err != nil {
+	if _, err := deleteTenantExpiredRuns(ctx, db, cfg.LogStore, now, cfg.RunRetention, cfg.grace(), tenantRetentionRoundBudget); err != nil {
 		return fmt.Errorf("delete tenant expired runs: %w", err)
 	}
 
@@ -195,7 +235,7 @@ func runMaintenanceSteps(ctx context.Context, db maintTxDB, cfg MaintenanceConfi
 		return fmt.Errorf("delete retained run scripts: %w", err)
 	}
 
-	if _, err := dropExpiredPartitions(ctx, db, "runs", runsCutoff); err != nil {
+	if _, err := dropExpiredPartitions(ctx, db, "runs", runsCutoff, cfg); err != nil {
 		return fmt.Errorf("drop expired runs partitions: %w", err)
 	}
 
@@ -203,7 +243,7 @@ func runMaintenanceSteps(ctx context.Context, db maintTxDB, cfg MaintenanceConfi
 	if artifactsCutoff.Before(logChunksCutoff) {
 		logChunksCutoff = artifactsCutoff
 	}
-	if _, err := dropExpiredPartitions(ctx, db, "log_chunks", logChunksCutoff); err != nil {
+	if _, err := dropExpiredPartitions(ctx, db, "log_chunks", logChunksCutoff, cfg); err != nil {
 		return fmt.Errorf("drop expired log_chunks partitions: %w", err)
 	}
 
@@ -211,7 +251,7 @@ func runMaintenanceSteps(ctx context.Context, db maintTxDB, cfg MaintenanceConfi
 		return fmt.Errorf("delete finished webhook deliveries: %w", err)
 	}
 
-	if _, _, err := sweepIntents(ctx, db, now); err != nil {
+	if _, _, err := sweepIntents(ctx, db, now, cfg.grace()); err != nil {
 		return fmt.Errorf("sweep intents: %w", err)
 	}
 
@@ -225,7 +265,7 @@ func runMaintenanceSteps(ctx context.Context, db maintTxDB, cfg MaintenanceConfi
 
 	// The agent step runs after the upstream sweep and before the log
 	// finalization. It deletes only final agent sessions, bounded per round.
-	if _, err := deleteExpiredAgentSessions(ctx, db, now, cfg.RunRetention, agentRetentionRoundBudget); err != nil {
+	if _, err := deleteExpiredAgentSessions(ctx, db, now, cfg.RunRetention, agentRetentionRoundBudget, cfg.TaskNotifier); err != nil {
 		return fmt.Errorf("delete expired agent sessions: %w", err)
 	}
 
@@ -271,6 +311,9 @@ func runMaintenanceSteps(ctx context.Context, db maintTxDB, cfg MaintenanceConfi
 func RunMaintenance(ctx context.Context, pool *pgxpool.Pool, sqlDB *sql.DB, cfg MaintenanceConfig, logger *slog.Logger) {
 	if logger == nil {
 		logger = slog.Default()
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = logger
 	}
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()

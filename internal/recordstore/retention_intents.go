@@ -22,13 +22,17 @@ const orphanGrantedAge = 7 * 24 * time.Hour
 // surviving runs partition, so an intent always outlives its run. Step 8
 // deletes GRANTED intents older than seven days with no matching runs
 // row. Neither step reads or writes job_numbers.
-func sweepIntents(ctx context.Context, db maintDB, now time.Time) (expiredByPartition, orphanGranted int, err error) { //nolint:unparam // expiredByPartition documents step 7's count for a future caller and a test that asserts on it
+//
+// Both steps keep the intent of a run with a link row that is not final. A task
+// call and the proof that the owner is gone read that intent.
+func sweepIntents(ctx context.Context, db maintDB, now time.Time, grace time.Duration) (expiredByPartition, orphanGranted int, err error) { //nolint:unparam // expiredByPartition documents step 7's count for a future caller and a test that asserts on it
 	lowerBound, err := oldestRunsPartitionLowerBound(ctx, db)
 	if err != nil {
 		return 0, 0, fmt.Errorf("resolve oldest runs partition: %w", err)
 	}
 
-	tag, err := db.Exec(ctx, `DELETE FROM varroa.run_intents WHERE created_at < $1`, lowerBound)
+	tag, err := db.Exec(ctx, `DELETE FROM varroa.run_intents ri WHERE ri.created_at < $1 AND NOT `+
+		taskRunHeldSQL("ri.run_id", grace), lowerBound)
 	if err != nil {
 		return 0, 0, fmt.Errorf("delete intents older than the oldest runs partition: %w", err)
 	}
@@ -42,7 +46,7 @@ func sweepIntents(ctx context.Context, db maintDB, now time.Time) (expiredByPart
 			SELECT 1 FROM varroa.runs r
 			WHERE r.run_id = ri.run_id AND `+recordsBuildRunSQL+`
 		  )
-	`, now.Add(-orphanGrantedAge))
+		  AND NOT `+taskRunHeldSQL("ri.run_id", grace), now.Add(-orphanGrantedAge))
 	if err != nil {
 		return expiredByPartition, 0, fmt.Errorf("delete orphan granted intents: %w", err)
 	}

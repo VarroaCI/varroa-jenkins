@@ -3,10 +3,14 @@ package recordstore
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/varroaci/varroa-jenkins/internal/bus"
 )
 
 // TestDeadInstancesTrimKeepsARunningRunAcceptedInstance asserts the trim
@@ -427,4 +431,109 @@ func TestAnnounceMarksARunOnADeletedCellWithNoOperatorEntry(t *testing.T) {
 
 	sweepAfterMovedWindow(t, pool)
 	assertRunInterrupted(t, db, runID)
+}
+
+// roll announces a new pod of the cell of the fixture. dead are the entries of the
+// announcement.
+func (fx *taskFixture) roll(t *testing.T, conn *bus.Conn, instance string, dead ...TenantSyncDeadInstance) map[string]TenantSyncDeadInstance {
+	t.Helper()
+	resp := sendTenantSync(t, fx.pool, conn, TenantSyncRequest{
+		Kind: TenantSyncKindAnnounce, Cluster: testCluster, Tenant: testTenant, Namespace: testNamespace, Cell: taskTestCell,
+		Generation: cellRunGeneration, CellInstance: instance, RehydratedInstance: instance, DeadInstances: dead,
+	})
+	if resp.Error != "" {
+		t.Fatalf("announce: %s", resp.Error)
+	}
+	stored := map[string]TenantSyncDeadInstance{}
+	for _, d := range readTenantPlacement(t, fx.db, testTenant).deadInstances {
+		stored[d.Instance] = d
+	}
+	return stored
+}
+
+func TestLivenessOfHeldRun(t *testing.T) {
+	t.Parallel()
+
+	// silent gives a run with the mark heartbeat-lost, a live task run, and an owner
+	// that the operator confirmed gone.
+	silent := func(t *testing.T) (*taskFixture, *bus.Conn, taskTestRun, uuid.UUID) {
+		fx := newTaskFixture(t)
+		run, _, session := fx.linked(t)
+		fx.markEnd(t, run, ReasonHeartbeatLost)
+		fx.ownerGone(t, ago(time.Hour))
+		return fx, newTestSyncConn(t), run, session
+	}
+	gone := func(i int) TenantSyncDeadInstance {
+		at := time.Now().Add(time.Duration(i-60) * time.Second)
+		return TenantSyncDeadInstance{Instance: fmt.Sprintf("pod-%02d", i), LastSeenAt: at, ConfirmedGoneAt: &at}
+	}
+	t.Run("Many rolls after a silent build", func(t *testing.T) {
+		fx, conn, _, _ := silent(t)
+		for i := range 40 {
+			var dead []TenantSyncDeadInstance
+			if i > 0 {
+				dead = append(dead, gone(i-1))
+			}
+			stored := fx.roll(t, conn, fmt.Sprintf("pod-%02d", i), dead...)
+			if owner, ok := stored[runningOwnerInstance]; !ok || owner.ConfirmedGoneAt == nil {
+				t.Fatalf("roll %d: the entry of the owner = %+v, %v", i, owner, ok)
+			}
+			if len(stored) > maxDeadInstances+1 {
+				t.Fatalf("roll %d: the list holds %d entries", i, len(stored))
+			}
+		}
+	})
+	// newer gives as many newer entries as the trim keeps.
+	newer := func() []TenantSyncDeadInstance {
+		dead := make([]TenantSyncDeadInstance, 0, maxDeadInstances)
+		for i := range maxDeadInstances {
+			dead = append(dead, gone(i))
+		}
+		return dead
+	}
+	wantOwner := func(t *testing.T, stored map[string]TenantSyncDeadInstance, want bool) {
+		t.Helper()
+		if _, ok := stored[runningOwnerInstance]; ok != want {
+			t.Fatalf("the list holds the owner = %v, want %v: %v", ok, want, stored)
+		}
+	}
+	t.Run("The entry goes after the hold", func(t *testing.T) {
+		fx, conn, run, session := silent(t)
+		wantOwner(t, fx.roll(t, conn, "pod-now", newer()...), true)
+		fx.endSession(t, session, "completed")
+		fx.maintenanceRound(t, 100*testDay)
+		fx.wantRun(t, run, false)
+		wantOwner(t, fx.roll(t, conn, "pod-now", newer()...), false)
+	})
+	t.Run("The proof of a marked run stays until the run goes", func(t *testing.T) {
+		fx, conn, run, session := silent(t)
+		fx.endSession(t, session, "completed")
+		fx.maintain(t, MaintenanceConfig{})
+		fx.wantFinal(t, run, true)
+		wantOwner(t, fx.roll(t, conn, "pod-now", newer()...), true)
+		fx.wantFinal(t, run, true)
+		fx.maintenanceRound(t, 100*testDay)
+		fx.wantRun(t, run, false)
+		fx.wantRows(t, run, 0)
+		wantOwner(t, fx.roll(t, conn, "pod-now", newer()...), false)
+	})
+	t.Run("A final row of another end keeps no entry", func(t *testing.T) {
+		fx, conn, run, session := silent(t)
+		fx.setEnd(t, run, StatusCompleted, "SUCCESS", "")
+		wantOwner(t, fx.roll(t, conn, "pod-now", newer()...), true)
+		fx.endSession(t, session, "completed")
+		fx.maintain(t, MaintenanceConfig{})
+		fx.wantFinal(t, run, true)
+		wantOwner(t, fx.roll(t, conn, "pod-now", newer()...), false)
+	})
+	t.Run("A held run keeps its evidence", func(t *testing.T) {
+		fx, conn, _, _ := silent(t)
+		dead := make([]TenantSyncDeadInstance, 0, 12)
+		for i := range 12 {
+			dead = append(dead, gone(i))
+		}
+		if _, ok := fx.roll(t, conn, "pod-now", dead...)[runningOwnerInstance]; !ok {
+			t.Fatal("the entry of the owner of a held run is gone")
+		}
+	})
 }

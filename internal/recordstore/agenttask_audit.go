@@ -91,24 +91,30 @@ func writeTaskCancelAudit(ctx context.Context, tx pgx.Tx, row taskAuditRow) (act
 
 // writeOwedAudits writes the audit event of each row that owes one.
 func (w *TaskCancelWorker) writeOwedAudits(ctx context.Context) {
-	for ctx.Err() == nil {
-		more, err := w.writeOwedAudit(ctx)
-		if err != nil && ctx.Err() == nil {
-			w.logger().Warn("agent task cancel: write an audit event failed", "error", err)
-		}
-		if err != nil || !more {
-			return
-		}
+	if err := writeOwedTaskAudits(ctx, w.Pool, w.Activity); err != nil && ctx.Err() == nil {
+		w.logger().Warn("agent task cancel: write an audit event failed", "error", err)
 	}
 }
 
-// writeOwedAudit writes one owed event and publishes it after the commit. It
+// writeOwedTaskAudits writes each owed event in a transaction of its own. The
+// cancel worker and the maintenance round use it, so an owed event also gets its
+// row while the feature is off.
+func writeOwedTaskAudits(ctx context.Context, db maintTxDB, publisher *activity.Publisher) error {
+	for ctx.Err() == nil {
+		if more, err := writeOwedTaskAudit(ctx, db, publisher); err != nil || !more {
+			return err
+		}
+	}
+	return ctx.Err()
+}
+
+// writeOwedTaskAudit writes one owed event and publishes it after the commit. It
 // answers false when no row owes one.
-func (w *TaskCancelWorker) writeOwedAudit(ctx context.Context) (bool, error) {
+func writeOwedTaskAudit(ctx context.Context, db maintTxDB, publisher *activity.Publisher) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, taskStoreTimeout)
 	defer cancel()
 	write := func() (out activityOutbox, err error) {
-		err = inTaskTx(ctx, w.Pool, pgx.TxOptions{}, func(tx pgx.Tx) (bool, error) {
+		err = inTaskTx(ctx, db, pgx.TxOptions{}, func(tx pgx.Tx) (bool, error) {
 			row, err := nextTaskAudit(ctx, tx)
 			if err != nil || row == nil {
 				return false, err
@@ -123,7 +129,7 @@ func (w *TaskCancelWorker) writeOwedAudit(ctx context.Context) (bool, error) {
 	}
 	out, err := write()
 	if isNoActivityPartition(err) {
-		if err := ensureActivityPartitionForTime(ctx, w.Pool, time.Now()); err != nil {
+		if err := ensureActivityPartitionForTime(ctx, db, time.Now()); err != nil {
 			return false, fmt.Errorf("create an activity partition: %w", err)
 		}
 		out, err = write()
@@ -132,6 +138,6 @@ func (w *TaskCancelWorker) writeOwedAudit(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	wrote := len(out.events) > 0
-	publishActivityAfterCommit(w.Activity, &out)
+	publishActivityAfterCommit(publisher, &out)
 	return wrote, nil
 }

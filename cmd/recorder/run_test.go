@@ -249,6 +249,18 @@ func TestAgentTaskDepsFromTheEnvironment(t *testing.T) {
 	}
 }
 
+// TestTaskNotifierFollowsTheSignal asserts that the maintenance round gets a
+// notifier for its link work only with the feature on.
+func TestTaskNotifierFollowsTheSignal(t *testing.T) {
+	notifier := recordstore.NewRunNotifier(nil, slog.New(slog.DiscardHandler))
+	if got := taskNotifier(Config{AgentTasks: true}, notifier); got != notifier {
+		t.Error("with the feature on, the round has no notifier")
+	}
+	if got := taskNotifier(Config{}, notifier); got != nil {
+		t.Error("with the feature off, the round has a notifier")
+	}
+}
+
 // recordingMeters records each request for a meter and the name of each gauge.
 type recordingMeters struct {
 	noop.MeterProvider
