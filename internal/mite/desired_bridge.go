@@ -94,9 +94,9 @@ func (i natsDesiredInbox) Unsubscribe() error {
 // subject carries. The first two carry credentials, so neither may ride a
 // stream. A content-held notice is about the present connection alone, so a
 // stored copy would be wrong on a later one. A secrets state holds no value, and
-// the operator sends it again on each new connection. Any other message returns "": an
-// imperative on this path would skip the in-flight limit and the result
-// bookkeeping of the imperative pump.
+// the operator sends it again on each new connection. The same applies to an agent
+// tasks state. Any other message returns "": an imperative on this path would skip
+// the in-flight limit and the result bookkeeping of the imperative pump.
 func directMessageKind(op *mitev1.OperatorMessage) string {
 	switch {
 	case op.GetDesiredState() != nil:
@@ -107,6 +107,8 @@ func directMessageKind(op *mitev1.OperatorMessage) string {
 		return "content-held"
 	case op.GetSecretsState() != nil:
 		return "secrets-state"
+	case op.GetAgentTasksState() != nil:
+		return "agent-tasks-state"
 	default:
 		return ""
 	}

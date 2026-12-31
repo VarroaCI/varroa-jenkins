@@ -176,6 +176,7 @@ type Reconciler struct {
 	// secretsState and engineEgress are nil with the secrets engine off.
 	secretsState        *SecretsStateSender
 	engineEgress        *EngineEgress
+	agentTasksState     *AgentTasksStateSender
 	varroaEndpoint      string
 	varroaRedirectURL   string
 	clusterName         string
@@ -1519,6 +1520,9 @@ func (r *Reconciler) forgetMite(ns, name string) {
 	if r.secretsState != nil {
 		r.secretsState.Forget(ns, name)
 	}
+	if r.agentTasksState != nil {
+		r.agentTasksState.Forget(ns, name)
+	}
 	r.cellResultMu.Lock()
 	delete(r.parkedCellResults, ns+"/"+name)
 	r.cellResultMu.Unlock()
@@ -1565,6 +1569,13 @@ func (r *Reconciler) ForgetUnowned() {
 	r.pluginWaitMu.Lock()
 	maps.DeleteFunc(r.pluginWaitsByCell, func(key string, _ *pluginWait) bool { return unowned(key) })
 	r.pluginWaitMu.Unlock()
+	// An entry that stays would hold back the first message after the shard returns.
+	if r.secretsState != nil {
+		r.secretsState.sent.forgetMatching(unowned)
+	}
+	if r.agentTasksState != nil {
+		r.agentTasksState.sent.forgetMatching(unowned)
+	}
 }
 
 // ownsController returns true if this replica owns the controller identified

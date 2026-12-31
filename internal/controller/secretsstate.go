@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -48,14 +49,19 @@ type SecretsStateSender struct {
 	Now       func() time.Time
 	Logger    *slog.Logger
 
-	mu sync.Mutex
-	// sent holds the last command of each cell, in memory only. A new owner of
-	// a cell has no entry, so it sends the command again.
-	sent map[string]*sentSecretsState
+	sent sentStates
 }
 
-// sentSecretsState is one command. at is zero until the gateway confirms it.
-type sentSecretsState struct {
+// sentStates holds the last state command of each cell, in memory only. A new
+// owner of a cell has no entry, so it sends the command again. It is safe for
+// parallel use.
+type sentStates struct {
+	mu   sync.Mutex
+	last map[string]*sentState
+}
+
+// sentState is one command. at is zero until the gateway confirms it.
+type sentState struct {
 	epoch    int64
 	revision string
 	waiting  bool
@@ -93,14 +99,16 @@ func (s *SecretsStateSender) Offer(ctx context.Context, cr *v1alpha1.Controller)
 	}
 
 	key := cr.Namespace + "/" + cr.Name
-	command := &sentSecretsState{epoch: epoch, revision: state.Revision, waiting: true}
-	if !s.start(key, command) {
+	command := &sentState{epoch: epoch, revision: state.Revision, waiting: true}
+	if !s.sent.start(key, command, s.Now(), secretsStateRepeat) {
 		return nil
 	}
 	// refused has the error only when done runs before OfferSecretsState returns.
 	refused := make(chan error, 1)
 	s.Transport.OfferSecretsState(cr.Namespace, cr.Name, state, func(err error) {
-		s.finish(key, command, err)
+		if s.sent.finish(key, command, s.Now(), err) && err != nil {
+			s.Logger.Info("secrets state not delivered; the next pass sends it again", "controller", key, "error", err)
+		}
 		refused <- err
 	})
 	select {
@@ -114,41 +122,51 @@ func (s *SecretsStateSender) Offer(ctx context.Context, cr *v1alpha1.Controller)
 }
 
 // Forget drops the entry of one controller.
-func (s *SecretsStateSender) Forget(ns, name string) {
+func (s *SecretsStateSender) Forget(ns, name string) { s.sent.forget(ns + "/" + name) }
+
+func (s *sentStates) forget(key string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.sent, ns+"/"+name)
+	delete(s.last, key)
 }
 
-// start records command and answers true when the cell needs it.
-func (s *SecretsStateSender) start(key string, command *sentSecretsState) bool {
+// forgetMatching drops each entry whose key matches.
+func (s *sentStates) forgetMatching(match func(key string) bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if last := s.sent[key]; last != nil && last.epoch == command.epoch && last.revision == command.revision &&
-		(last.waiting || s.Now().Sub(last.at) < secretsStateRepeat) {
+	maps.DeleteFunc(s.last, func(key string, _ *sentState) bool { return match(key) })
+}
+
+// start records command and answers true when the cell needs it: the connection or
+// the revision is new, or repeat has passed since the last confirmed command.
+func (s *sentStates) start(key string, command *sentState, now time.Time, repeat time.Duration) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if last := s.last[key]; last != nil && last.epoch == command.epoch && last.revision == command.revision &&
+		(last.waiting || now.Sub(last.at) < repeat) {
 		return false
 	}
-	if s.sent == nil {
-		s.sent = map[string]*sentSecretsState{}
+	if s.last == nil {
+		s.last = map[string]*sentState{}
 	}
-	s.sent[key] = command
+	s.last[key] = command
 	return true
 }
 
 // finish records the answer of the gateway. The answer of a command that a newer
-// one replaced changes nothing.
-func (s *SecretsStateSender) finish(key string, command *sentSecretsState, err error) {
+// one replaced changes nothing, and finish then answers false.
+func (s *sentStates) finish(key string, command *sentState, now time.Time, err error) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.sent[key] != command {
-		return
+	if s.last[key] != command {
+		return false
 	}
 	if err != nil {
-		delete(s.sent, key)
-		s.Logger.Info("secrets state not delivered; the next pass sends it again", "controller", key, "error", err)
-		return
+		delete(s.last, key)
+		return true
 	}
-	command.waiting, command.at = false, s.Now()
+	command.waiting, command.at = false, now
+	return true
 }
 
 // buildSecretsState answers the command for one cell: the engine with its spec, the

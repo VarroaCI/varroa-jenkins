@@ -27,8 +27,9 @@ const codeInternal = "INTERNAL"
 // tenant the cell hosts.
 const unhostedCrossTenantCallerMessage = "caller job path names a tenant this cell does not host"
 
-// crossTenantKinds is the closed set of cross-tenant request kinds
-// (design.md D4). The gateway rejects any other kind before it ever
+// crossTenantKinds is the closed set of cross-tenant request kinds that the
+// gateway always forwards (design.md D4). crossTenantTaskKinds holds the kinds
+// of an optional feature. The gateway rejects any other kind before it ever
 // reaches the record store.
 var crossTenantKinds = map[string]bool{
 	"build":           true,
@@ -41,13 +42,28 @@ var crossTenantKinds = map[string]bool{
 	"lock_release":    true,
 }
 
+// crossTenantTaskKinds holds the kinds of an agent task step. The gateway
+// forwards them only while BusHandler.AgentTasks is true.
+var crossTenantTaskKinds = map[string]bool{
+	"task_start":  true,
+	"task_status": true,
+	"task_cancel": true,
+}
+
+// reasonFeatureOff and featureOffMessage are the answer to a task kind while the
+// feature is off. The recorder gives the same answer, so a build reads one text.
+const (
+	reasonFeatureOff  = "FEATURE_OFF"
+	featureOffMessage = "agent tasks are off on this cluster (agentTasks.enabled)"
+)
+
 // crossTenantGatewayKeys names each payload field that the gateway sets, and
 // caller_job_path, which it reads to find the caller tenant. The recorder decodes
 // the payload into a struct, and encoding/json gives a key of another letter case
 // to the same field. Such a key can replace the value of the gateway.
 var crossTenantGatewayKeys = []string{
 	"cluster", "namespace", "cell", "caller_tenant", "placement_generation",
-	"kind", "requested_at", "caller_job_path",
+	"kind", "requested_at", "caller_job_path", "caller_instance",
 }
 
 // crossTenantKeysMessage is the error text of a payload that
@@ -60,6 +76,9 @@ type crossTenantErrorPayload struct {
 	Kind  string `json:"kind,omitempty"`
 	Error string `json:"error,omitempty"`
 	Code  string `json:"code,omitempty"`
+	// ReasonCode and Message carry a permanent refusal, which is no fault.
+	ReasonCode string `json:"reason_code,omitempty"`
+	Message    string `json:"message,omitempty"`
 }
 
 // crossTenantKey identifies one connection's in-flight cross-tenant
@@ -118,9 +137,16 @@ func (h *BusHandler) clearCrossTenantSlots(ns, name string, connToken int64) {
 // gateway-built payload the record store never saw, echoing request_id
 // and kind.
 func (h *BusHandler) respondCrossTenantError(send Sender, req *mitev1.CrossTenantRequest, code, message string) {
-	body, err := json.Marshal(crossTenantErrorPayload{Kind: req.Kind, Error: message, Code: code})
+	h.respondCrossTenant(send, req, crossTenantErrorPayload{Error: message, Code: code})
+}
+
+// respondCrossTenant sends one answer that the gateway builds itself. It sets
+// the kind of payload.
+func (h *BusHandler) respondCrossTenant(send Sender, req *mitev1.CrossTenantRequest, payload crossTenantErrorPayload) {
+	payload.Kind = req.Kind
+	body, err := json.Marshal(payload)
 	if err != nil {
-		// A fixed-shape struct of three strings cannot fail to encode;
+		// A fixed-shape struct of strings cannot fail to encode;
 		// fall back to a literal body rather than send nothing.
 		body = []byte(`{"error":"encode cross-tenant error response","code":"` + codeInternal + `"}`)
 	}
@@ -137,15 +163,27 @@ func (h *BusHandler) respondCrossTenantError(send Sender, req *mitev1.CrossTenan
 	}
 }
 
-// OnCrossTenantRequest bridges one CrossTenantRequest to the record
-// store's cross-tenant subject (design.md D3, D4). It rejects an unknown
-// kind and reserves an in-flight slot synchronously, so neither case ever
+// OnCrossTenantRequest has no certificate of a stream, so the forwarded request
+// names no instance. The server calls OnStreamCrossTenantRequest instead.
+func (h *BusHandler) OnCrossTenantRequest(name, ns string, connToken int64, req *mitev1.CrossTenantRequest, send Sender) {
+	h.OnStreamCrossTenantRequest(name, ns, "", connToken, req, send)
+}
+
+// OnStreamCrossTenantRequest bridges one CrossTenantRequest to the record
+// store's cross-tenant subject (design.md D3, D4). instance is the cell
+// instance of the stream's certificate. It rejects an unknown kind, refuses a
+// task kind while the feature is off, and reserves an in-flight slot synchronously, so no such case ever
 // starts a goroutine or calls NATS, then runs the round trip in its own
 // goroutine so a slow record store cannot block this connection's
 // CommandStream read loop.
-func (h *BusHandler) OnCrossTenantRequest(name, ns string, connToken int64, req *mitev1.CrossTenantRequest, send Sender) {
-	if !crossTenantKinds[req.Kind] {
+func (h *BusHandler) OnStreamCrossTenantRequest(name, ns, instance string, connToken int64, req *mitev1.CrossTenantRequest, send Sender) {
+	switch {
+	case crossTenantKinds[req.Kind]:
+	case !crossTenantTaskKinds[req.Kind]:
 		h.respondCrossTenantError(send, req, codeInternal, "unknown cross-tenant request kind")
+		return
+	case !h.AgentTasks:
+		h.respondCrossTenant(send, req, crossTenantErrorPayload{ReasonCode: reasonFeatureOff, Message: featureOffMessage})
 		return
 	}
 	if !h.tryReserveCrossTenantSlot(ns, name, connToken) {
@@ -154,7 +192,7 @@ func (h *BusHandler) OnCrossTenantRequest(name, ns string, connToken int64, req 
 	}
 	go func() {
 		defer h.releaseCrossTenantSlot(ns, name, connToken)
-		h.handleCrossTenantRequest(name, ns, req, send)
+		h.handleCrossTenantRequest(name, ns, instance, req, send)
 	}()
 }
 
@@ -165,7 +203,7 @@ func (h *BusHandler) OnCrossTenantRequest(name, ns string, connToken int64, req 
 // design.md D3 makes the gateway a relay for a contract the record store
 // owns, so this package parses only the fields it needs to route and
 // authorize the request, never the reply.
-func (h *BusHandler) handleCrossTenantRequest(name, ns string, req *mitev1.CrossTenantRequest, send Sender) {
+func (h *BusHandler) handleCrossTenantRequest(name, ns, instance string, req *mitev1.CrossTenantRequest, send Sender) {
 	var payload map[string]any
 	if err := json.Unmarshal([]byte(req.PayloadJson), &payload); err != nil {
 		// The decoder error can hold a value of the payload.
@@ -201,6 +239,8 @@ func (h *BusHandler) handleCrossTenantRequest(name, ns string, req *mitev1.Cross
 	payload["caller_tenant"] = tenant
 	payload["placement_generation"] = placementGeneration
 	payload["kind"] = req.Kind
+	// Always written, also when it is empty, so a value of the cell never passes.
+	payload["caller_instance"] = instance
 	payload["requested_at"] = time.Now().UTC().Format(time.RFC3339Nano)
 
 	data, err := json.Marshal(payload)

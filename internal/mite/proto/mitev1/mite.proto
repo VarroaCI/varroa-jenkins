@@ -1097,7 +1097,15 @@ message OperatorMessage {
     IdentityReply       identity_reply  = 21;
     SecretsState        secrets_state   = 22;
     ContentHeld         content_held    = 23;
+    AgentTasksState     agent_tasks_state = 24;
   }
+}
+
+// AgentTasksState tells a cell if the agent tasks feature is on.
+// The operator sends it for on and for off. The mite serves the task routes of
+// its loopback listener only while enabled is true.
+message AgentTasksState {
+  bool enabled = 1;
 }
 
 // ContentHeld tells a new mite stream that the operator sends no desired

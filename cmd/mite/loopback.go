@@ -98,10 +98,9 @@ const (
 )
 
 // crossTenantRouteKinds names the kinds each cross-tenant route accepts
-// (design.md D2). Together the four sets are the whole closed set of eight
-// kinds. A body whose kind is not in its own route's set is refused with
-// 400, whether that kind belongs to one of the other three routes or to
-// none of them.
+// (design.md D2). A body whose kind is not in its own route's set is
+// refused with 400, whether that kind belongs to another route or to none.
+// taskHandler opens the routes below "task/" by the agent task state.
 var crossTenantRouteKinds = map[string]map[string]bool{
 	"build": {
 		"build": true,
@@ -119,6 +118,9 @@ var crossTenantRouteKinds = map[string]map[string]bool{
 		"lock_renew":   true,
 		"lock_release": true,
 	},
+	"task/start":  {"task_start": true},
+	"task/status": {"task_status": true},
+	"task/cancel": {"task_cancel": true},
 }
 
 // logRetainBytesFromEnv resolves VARROA_MITE_LOG_RETAIN_BYTES, defaulting
@@ -309,6 +311,9 @@ func (a *Agent) startLoopback(ctx context.Context) error {
 	mux.HandleFunc("/v1/cross-tenant/status", a.crossTenantHandler("status"))
 	mux.HandleFunc("/v1/cross-tenant/artifact", a.crossTenantHandler("artifact"))
 	mux.HandleFunc("/v1/cross-tenant/lock", a.crossTenantHandler("lock"))
+	mux.HandleFunc("/v1/cross-tenant/task/start", a.taskHandler("task/start"))
+	mux.HandleFunc("/v1/cross-tenant/task/status", a.taskHandler("task/status"))
+	mux.HandleFunc("/v1/cross-tenant/task/cancel", a.taskHandler("task/cancel"))
 
 	srv := &http.Server{
 		Handler:           mux,
@@ -683,13 +688,34 @@ type crossTenantKindField struct {
 	Kind string `json:"kind"`
 }
 
-// crossTenantHandler builds the handler for one of the four
+// crossTenantHandler builds the handler for one of the
 // POST /v1/cross-tenant/* routes (design.md D2). route names the
 // allowed-kind set in crossTenantRouteKinds.
 func (a *Agent) crossTenantHandler(route string) http.HandlerFunc {
 	allowed := crossTenantRouteKinds[route]
 	return func(w http.ResponseWriter, r *http.Request) {
 		a.handleCrossTenant(w, r, allowed)
+	}
+}
+
+// taskHandler builds the handler for one agent task route. The state at the
+// arrival of the request decides. Off gives the answer of the mux for an unknown
+// path, with a token and without one. The plugin reads this 404 as a feature that is
+// off and ends its step, so a state that is not known must never give it. A call with
+// the token then gets the 503 of a stream that is not connected, which the plugin
+// tries again. A call with no valid token gets the 401 of serve: after a restart of
+// the mite, only a 401 makes the plugin read the new token.
+func (a *Agent) taskHandler(route string) http.HandlerFunc {
+	serve := a.crossTenantHandler(route)
+	return func(w http.ResponseWriter, r *http.Request) {
+		switch state := a.agentTasksState(); {
+		case state == agentTasksOff:
+			http.NotFound(w, r)
+		case state == agentTasksUnknown && r.Method == http.MethodPost && a.authenticated(r):
+			writeCrossTenantFailure(w, http.StatusServiceUnavailable, nil, "")
+		default:
+			serve(w, r)
+		}
 	}
 }
 

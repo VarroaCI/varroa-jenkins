@@ -796,3 +796,45 @@ func TestBusTransport_OfferSecretsStateTooLarge(t *testing.T) {
 		t.Fatalf("err = %v, want nats.ErrMaxPayload with the size", got)
 	}
 }
+
+// TestBusTransport_OfferAgentTasksState proves that both values arrive as a message,
+// because false is an answer and not an absent field, and that a mite with no
+// gateway gives an error.
+func TestBusTransport_OfferAgentTasksState(t *testing.T) {
+	s := startNATS(t)
+	tr := newBusTransport(t, s)
+	got := fakeGatewayDesired(t, s, "ns", "c1")
+	offer := func(name string, enabled bool) error {
+		t.Helper()
+		result := make(chan error, 1)
+		tr.OfferAgentTasksState("ns", name, enabled, func(err error) { result <- err })
+		select {
+		case err := <-result:
+			return err
+		case <-time.After(15 * time.Second):
+			t.Fatal("OfferAgentTasksState gave no result")
+			return nil
+		}
+	}
+	for _, enabled := range []bool{true, false} {
+		if err := offer("c1", enabled); err != nil {
+			t.Fatal(err)
+		}
+		var data []byte
+		select {
+		case data = <-got:
+		default:
+			t.Fatalf("the value %v has a result, and the gateway got no message", enabled)
+		}
+		var msg mitev1.OperatorMessage
+		if err := json.Unmarshal(data, &msg); err != nil {
+			t.Fatal(err)
+		}
+		if state := msg.GetAgentTasksState(); state == nil || state.Enabled != enabled {
+			t.Fatalf("the gateway got %+v, want the value %v", state, enabled)
+		}
+	}
+	if err := offer("nobody", true); !errors.Is(err, ErrMiteUnreachable) {
+		t.Fatalf("no gateway: err = %v, want ErrMiteUnreachable", err)
+	}
+}

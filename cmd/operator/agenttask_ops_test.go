@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,8 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/taskapi"
@@ -375,5 +378,53 @@ func TestAgentTaskRunnersOnlyOwnerReplies(t *testing.T) {
 	}
 	if err != nil || reply.Code != taskapi.CodeNotFound {
 		t.Fatalf("delete = %+v, %v", reply, err)
+	}
+}
+
+// sentTaskStates records each AgentTasksState that an operator sends to its cells.
+type sentTaskStates struct{ got []bool }
+
+func (*sentTaskStates) ConnEpoch(string, string) (int64, bool) { return 1, true }
+
+func (s *sentTaskStates) OfferAgentTasksState(_, _ string, enabled bool, done func(error)) {
+	s.got = append(s.got, enabled)
+	done(nil)
+}
+
+// TestAgentTasksStateOfTheOperator registers the sender as main does, and then reconciles
+// a connected cell. The chart gives VARROA_AGENT_TASKS only to an operator with the feature
+// on, so the operator of a member cluster has none. The first write of the pass fails, so
+// the pass needs no cluster after the offer.
+func TestAgentTasksStateOfTheOperator(t *testing.T) {
+	for name, tc := range map[string]struct {
+		signal string
+		want   bool
+	}{
+		"A member cluster turns the feature off for its cells": {"", false},
+		"the operator of the core cluster":                     {"1", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("VARROA_AGENT_TASKS", tc.signal)
+			if tc.signal == "" {
+				_ = os.Unsetenv("VARROA_AGENT_TASKS")
+			}
+			cell := &v1alpha1.Controller{ObjectMeta: metav1.ObjectMeta{Namespace: "cells", Name: "ci",
+				Annotations: map[string]string{"varroa.dev/force-reprovision": "now"}}}
+			cell.Spec.Cell = &v1alpha1.CellSpec{Enabled: true}
+			cell.Status.Phase = v1alpha1.ControllerPhaseConnected
+			store := crdstore.NewFake()
+			crdstore.MustSeed(store, cell)
+			_, rec, gvr := reconcileTestRunner(t, store)
+			store.FailNext("patchmeta", gvr, errors.New("apiserver down"))
+			tr := &sentTaskStates{}
+			agentTasksCells(envBool("VARROA_AGENT_TASKS", false), rec, tr, slog.New(slog.DiscardHandler))
+
+			if _, err := rec.Reconcile(t.Context(), reconcile.Request{NamespacedName: types.NamespacedName{Namespace: "cells", Name: "ci"}}); err == nil {
+				t.Fatal("the pass does not fail at its first write")
+			}
+			if len(tr.got) != 1 || tr.got[0] != tc.want {
+				t.Errorf("the cell got %v, want one %t", tr.got, tc.want)
+			}
+		})
 	}
 }

@@ -25,6 +25,11 @@ type ActingUser struct {
 	Groups []string `json:"groups,omitempty"`
 }
 
+// AgentTasksState tells a cell if the agent tasks feature is on.
+type AgentTasksState struct {
+	Enabled bool `json:"enabled,omitempty"`
+}
+
 // BranchScanHead is one head a branch scan adds, changes, or orphans.
 type BranchScanHead struct {
 	Name    string `json:"name,omitempty"`
@@ -1136,6 +1141,12 @@ type OperatorMessage_ContentHeld struct {
 
 func (*OperatorMessage_ContentHeld) isOperatorMessage_message() {}
 
+type OperatorMessage_AgentTasksState struct {
+	AgentTasksState *AgentTasksState `json:"agent_tasks_state,omitempty"`
+}
+
+func (*OperatorMessage_AgentTasksState) isOperatorMessage_message() {}
+
 func (m *OperatorMessage) MarshalJSON() ([]byte, error) {
 	type alias struct {
 		DesiredState        *DesiredStateCommand `json:"desired_state,omitempty"`
@@ -1152,6 +1163,7 @@ func (m *OperatorMessage) MarshalJSON() ([]byte, error) {
 		IdentityReply       *IdentityReply       `json:"identity_reply,omitempty"`
 		SecretsState        *SecretsState        `json:"secrets_state,omitempty"`
 		ContentHeld         *ContentHeld         `json:"content_held,omitempty"`
+		AgentTasksState     *AgentTasksState     `json:"agent_tasks_state,omitempty"`
 	}
 	var a alias
 	switch v := m.Message.(type) {
@@ -1183,6 +1195,8 @@ func (m *OperatorMessage) MarshalJSON() ([]byte, error) {
 		a.SecretsState = v.SecretsState
 	case *OperatorMessage_ContentHeld:
 		a.ContentHeld = v.ContentHeld
+	case *OperatorMessage_AgentTasksState:
+		a.AgentTasksState = v.AgentTasksState
 	}
 	return json.Marshal(a)
 }
@@ -1203,6 +1217,7 @@ func (m *OperatorMessage) UnmarshalJSON(data []byte) error {
 		IdentityReply       *IdentityReply       `json:"identity_reply,omitempty"`
 		SecretsState        *SecretsState        `json:"secrets_state,omitempty"`
 		ContentHeld         *ContentHeld         `json:"content_held,omitempty"`
+		AgentTasksState     *AgentTasksState     `json:"agent_tasks_state,omitempty"`
 	}
 	if err := json.Unmarshal(data, &a); err != nil {
 		return err
@@ -1236,6 +1251,8 @@ func (m *OperatorMessage) UnmarshalJSON(data []byte) error {
 		m.Message = &OperatorMessage_SecretsState{SecretsState: a.SecretsState}
 	case a.ContentHeld != nil:
 		m.Message = &OperatorMessage_ContentHeld{ContentHeld: a.ContentHeld}
+	case a.AgentTasksState != nil:
+		m.Message = &OperatorMessage_AgentTasksState{AgentTasksState: a.AgentTasksState}
 	}
 	return nil
 }
@@ -1334,6 +1351,13 @@ func (m *OperatorMessage) GetSecretsState() *SecretsState {
 func (m *OperatorMessage) GetContentHeld() *ContentHeld {
 	if x, ok := m.Message.(*OperatorMessage_ContentHeld); ok {
 		return x.ContentHeld
+	}
+	return nil
+}
+
+func (m *OperatorMessage) GetAgentTasksState() *AgentTasksState {
+	if x, ok := m.Message.(*OperatorMessage_AgentTasksState); ok {
+		return x.AgentTasksState
 	}
 	return nil
 }

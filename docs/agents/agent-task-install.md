@@ -202,6 +202,11 @@ start before NATS loads its new grants. The log then shows
 `failed to ensure the agent task start stream`. The gateway and the recorder also
 restart, because the chart changes their environment.
 
+The operator tells each connected cell that the feature is on or off. After a change, a
+cell gets the new value in its first reconcile, also when the cell has a held change. The
+time to that reconcile depends on the reconcile interval and on the load of the operator.
+No cell restarts for it.
+
 ## Trust the token endpoint
 
 The egress gateway of Agent Substrate asks the operator for each credential of a
@@ -436,6 +441,8 @@ deadline. Stop the runs first:
 4. Set `agentTasks.enabled: false` and upgrade the release. This also removes the
    Calico policy of the gateway.
 5. When the rollout is complete, turn off the kill switch.
+
+A turn-off cancels no task run, so do not omit the kill switch.
 
 A run that waits for an approval stays open, and nobody can approve it while the
 feature is off. It expires after the approval time.

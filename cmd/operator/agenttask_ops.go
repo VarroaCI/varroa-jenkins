@@ -17,6 +17,7 @@ import (
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/taskapi"
 	"github.com/varroaci/varroa-jenkins/internal/agenttask/validate"
 	"github.com/varroaci/varroa-jenkins/internal/bus"
+	"github.com/varroaci/varroa-jenkins/internal/controller"
 	"github.com/varroaci/varroa-jenkins/internal/controller/forgeops"
 	"github.com/varroaci/varroa-jenkins/internal/crdstore"
 )
@@ -32,6 +33,13 @@ const (
 	// between the read and the delete. The status ticker writes the object too.
 	agentTaskDeleteAttempts = 3
 )
+
+// agentTasksCells gives the reconciler the sender of the feature state for the cells.
+// enabled is the signal of this operator. The operator of a member cluster has none, and
+// it sets the sender too, because a cell must also get the value off.
+func agentTasksCells(enabled bool, reconciler *controller.Reconciler, tr controller.AgentTasksStateTransport, logger *slog.Logger) {
+	reconciler.SetAgentTasksState(&controller.AgentTasksStateSender{Enabled: enabled, Transport: tr, Now: time.Now, Logger: logger})
+}
 
 // agentTaskCluster is the slice of the cluster client that the checks read.
 type agentTaskCluster interface {

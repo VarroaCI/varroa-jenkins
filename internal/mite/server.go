@@ -278,6 +278,7 @@ func (s *Server) CommandStream(stream mitev1.Mite_CommandStreamServer) error {
 	streamEvents, _ := handler.(streamBuildEventHandler)
 	streamInstance, _ := handler.(streamInstanceHandler)
 	streamIdentity, _ := handler.(streamIdentityHandler)
+	streamCrossTenant, _ := handler.(streamCrossTenantHandler)
 
 	// Every send of this stream, the read loop's own acks included, goes
 	// through one writer goroutine and has a bound (streamSender).
@@ -464,7 +465,11 @@ func (s *Server) CommandStream(stream mitev1.Mite_CommandStreamServer) error {
 
 		case *mitev1.MiteMessage_CrossTenantRequest:
 			if ctr := m.CrossTenantRequest; ctr != nil {
-				handler.OnCrossTenantRequest(controllerName, namespace, connToken, ctr, send)
+				if streamCrossTenant != nil {
+					streamCrossTenant.OnStreamCrossTenantRequest(controllerName, namespace, cellInstance, connToken, ctr, send)
+				} else {
+					handler.OnCrossTenantRequest(controllerName, namespace, connToken, ctr, send)
+				}
 			}
 
 		case *mitev1.MiteMessage_IdentityRequest:

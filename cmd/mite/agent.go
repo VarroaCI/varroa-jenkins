@@ -392,6 +392,9 @@ type Agent struct {
 	openEngine func(v1alpha1.SecretsEngineSpec) (secrets.Provider, error)
 	// secretsNow is the clock of the kept values. A test replaces it.
 	secretsNow func() time.Time
+	// agentTasks holds an agentTasksState. The receive loop writes it, and the
+	// task routes read it.
+	agentTasks atomic.Int32
 	// plugin holds what the plugin of the pod told this process, and
 	// pluginWait is pluginRefreshWait. A test replaces the second.
 	plugin     pluginNote
@@ -1642,6 +1645,8 @@ func (a *Agent) processCommands(ctx context.Context) {
 			}
 		case *mitev1.OperatorMessage_SecretsState:
 			a.storeSecretsState(m.SecretsState)
+		case *mitev1.OperatorMessage_AgentTasksState:
+			a.storeAgentTasksState(m.AgentTasksState)
 		case *mitev1.OperatorMessage_IdentityReply:
 			a.identityWaiters.resolve(m.IdentityReply)
 		case *mitev1.OperatorMessage_ClaimResponse:

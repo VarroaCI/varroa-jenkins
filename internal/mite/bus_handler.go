@@ -64,6 +64,10 @@ type pendingImperative struct {
 // NATS stores no copy, so a reconnecting mite receives nothing until the
 // operator pushes again on the new connection epoch.
 type BusHandler struct {
+	// AgentTasks is true when VARROA_AGENT_TASKS is 1. The gateway forwards the
+	// three agent task kinds only with it. Set it before the server serves.
+	AgentTasks bool
+
 	cluster    string
 	conn       *bus.Conn
 	metrics    gatewayMetrics

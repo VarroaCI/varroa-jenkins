@@ -172,8 +172,21 @@ func TestForgetUnowned_ForgetsOnlyMitesOfUnheldShards(t *testing.T) {
 	tr := &captureTransport{known: []string{"ns/" + owned, "ns/" + moved}}
 	rec.miteTransport = tr
 	rec.unstoredResults = map[string][]*unstoredResult{"ns/" + owned: {{}}, "ns/" + moved: {{}}}
+	secretsSender, tasksSender := &SecretsStateSender{}, &AgentTasksStateSender{}
+	rec.SetSecretsState(secretsSender, nil)
+	rec.SetAgentTasksState(tasksSender)
+	senders := map[string]*sentStates{"SecretsState": &secretsSender.sent, "AgentTasksState": &tasksSender.sent}
+	for _, sent := range senders {
+		sent.last = map[string]*sentState{"ns/" + owned: {}, "ns/" + moved: {}}
+	}
 
 	rec.ForgetUnowned()
+
+	for name, sent := range senders {
+		if len(sent.last) != 1 || sent.last["ns/"+owned] == nil {
+			t.Errorf("%s: %d entries stay, want only the one of ns/%s", name, len(sent.last), owned)
+		}
+	}
 
 	if len(tr.forgotten) != 1 || tr.forgotten[0] != "ns/"+moved {
 		t.Fatalf("forgotten = %v, want [ns/%s]", tr.forgotten, moved)

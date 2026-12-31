@@ -323,7 +323,20 @@ func (b *BusTransport) Send(ctx context.Context, ns, name string, msg *mitev1.Op
 // published, done runs before the return. Else it runs in another goroutine,
 // after at most desiredRequestTimeout.
 func (b *BusTransport) OfferSecretsState(ns, name string, state *mitev1.SecretsState, done func(error)) {
-	data, err := json.Marshal(&mitev1.OperatorMessage{Message: &mitev1.OperatorMessage_SecretsState{SecretsState: state}})
+	b.offer(ns, name, "secrets state", &mitev1.OperatorMessage{Message: &mitev1.OperatorMessage_SecretsState{SecretsState: state}}, done)
+}
+
+// OfferAgentTasksState sends the feature state of the agent tasks to a cell. It has
+// the path, the order, and the result of OfferSecretsState.
+func (b *BusTransport) OfferAgentTasksState(ns, name string, enabled bool, done func(error)) {
+	b.offer(ns, name, "agent tasks state", &mitev1.OperatorMessage{Message: &mitev1.OperatorMessage_AgentTasksState{
+		AgentTasksState: &mitev1.AgentTasksState{Enabled: enabled}}}, done)
+}
+
+// offer is the send of OfferSecretsState and OfferAgentTasksState. what names the
+// message in an error.
+func (b *BusTransport) offer(ns, name, what string, msg *mitev1.OperatorMessage, done func(error)) {
+	data, err := json.Marshal(msg)
 	if err != nil {
 		done(err)
 		return
@@ -336,9 +349,9 @@ func (b *BusTransport) OfferSecretsState(ns, name string, state *mitev1.SecretsS
 	})
 	switch {
 	case errors.Is(err, nats.ErrMaxPayload):
-		done(fmt.Errorf("secrets state is %d bytes, above the NATS max payload: %w", len(data), err))
+		done(fmt.Errorf("%s is %d bytes, above the NATS max payload: %w", what, len(data), err))
 	case err != nil:
-		done(fmt.Errorf("secrets state request: %w", err))
+		done(fmt.Errorf("%s request: %w", what, err))
 	}
 }
 
