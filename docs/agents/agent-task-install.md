@@ -207,6 +207,11 @@ cell gets the new value in its first reconcile, also when the cell has a held ch
 time to that reconcile depends on the reconcile interval and on the load of the operator.
 No cell restarts for it.
 
+Complete the rollout of the BFF before a build calls the
+[pipeline step](../config/agent-task-step.md). A BFF replica of a release before the step
+gives the run id of the calling build to each reader of the session, also to a person who
+cannot read that build.
+
 ## Trust the token endpoint
 
 The egress gateway of Agent Substrate asks the operator for each credential of a

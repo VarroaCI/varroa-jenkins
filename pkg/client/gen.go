@@ -7408,7 +7408,7 @@ type ComponentsSchemasAgentTaskSpec struct {
 		PullRequest *struct {
 			Base *string `json:"base,omitempty"`
 
-			// FollowUps The events that start a run for an open pull request of the task with no person. The cause pipeline has no effect until Varroa has the pipeline step that starts a task.
+			// FollowUps The events that start a run for an open pull request of the task with no person.
 			FollowUps *struct {
 				Causes []ComponentsSchemasAgentTaskSpecOutputsPullRequestFollowUpsCauses `json:"causes"`
 			} `json:"followUps,omitempty"`
@@ -7444,7 +7444,7 @@ type ComponentsSchemasAgentTaskSpec struct {
 		Debounce *string   `json:"debounce,omitempty"`
 		Events   *[]string `json:"events,omitempty"`
 
-		// Jobs The job paths of the Tenant that a pipeline trigger allows. An entry that ends with /* matches each job below that folder. An empty list matches each job of the Tenant. The trigger has no effect until Varroa has the pipeline step that starts a task.
+		// Jobs The job paths of the Tenant that a pipeline trigger allows. An entry that ends with /* matches each job below that folder. An empty list matches each job of the Tenant.
 		Jobs       *[]string                                  `json:"jobs,omitempty"`
 		Repository *string                                    `json:"repository,omitempty"`
 		Schedule   *string                                    `json:"schedule,omitempty"`
@@ -7512,7 +7512,7 @@ type ComponentsSchemasAgentTaskSpecInput struct {
 		PullRequest *struct {
 			Base *string `json:"base,omitempty"`
 
-			// FollowUps The events that start a run for an open pull request of the task with no person. The cause pipeline has no effect until Varroa has the pipeline step that starts a task.
+			// FollowUps The events that start a run for an open pull request of the task with no person.
 			FollowUps *struct {
 				Causes []ComponentsSchemasAgentTaskSpecInputOutputsPullRequestFollowUpsCauses `json:"causes"`
 			} `json:"followUps,omitempty"`
@@ -7545,7 +7545,7 @@ type ComponentsSchemasAgentTaskSpecInput struct {
 		Debounce *string   `json:"debounce,omitempty"`
 		Events   *[]string `json:"events,omitempty"`
 
-		// Jobs The job paths of the Tenant that a pipeline trigger allows. An entry that ends with /* matches each job below that folder. An empty list matches each job of the Tenant. The trigger has no effect until Varroa has the pipeline step that starts a task.
+		// Jobs The job paths of the Tenant that a pipeline trigger allows. An entry that ends with /* matches each job below that folder. An empty list matches each job of the Tenant.
 		Jobs       *[]string                                       `json:"jobs,omitempty"`
 		Repository *string                                         `json:"repository,omitempty"`
 		Schedule   *string                                         `json:"schedule,omitempty"`

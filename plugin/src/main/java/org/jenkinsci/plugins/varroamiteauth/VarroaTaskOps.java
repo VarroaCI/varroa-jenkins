@@ -1,0 +1,325 @@
+package org.jenkinsci.plugins.varroamiteauth;
+
+import hudson.model.Run;
+
+import java.io.Serializable;
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.jenkinsci.plugins.workflow.graph.FlowNode;
+
+/**
+ * The three calls of the agent task step, the meaning of each answer, and the fields of the handle.
+ * The step, its handle, and {@link VarroaTaskWaitWork} share this class.
+ */
+final class VarroaTaskOps {
+
+    static final String STATE_COMPLETED = "completed";
+    static final String STATE_CANCELLED = "cancelled";
+
+    /** The reason that says that the ledger ended the run of the build. */
+    static final String REASON_RUN_ENDED = "RUN_ENDED";
+    static final String REASON_NOT_READY = "NOT_READY";
+    private static final String REASON_INTERNAL = "INTERNAL";
+    /** The first part of the reason for a status with which the mite itself refuses a request. */
+    private static final String REASON_STATUS = "HTTP ";
+    private static final String REASON_FEATURE_OFF = "FEATURE_OFF";
+    private static final String REASON_CLASS_UNKNOWN = "BUILD_CLASS_UNKNOWN";
+
+    static final String FEATURE_OFF_TEXT = "agent tasks are off for this cell. "
+            + "An administrator turns them on with the chart value agentTasks.enabled.";
+
+    /** The states of a task run that has ended. */
+    private static final Set<String> ENDED =
+            Set.of(STATE_COMPLETED, "failed", STATE_CANCELLED, "skipped", "expired");
+
+    /** The permanent reasons that end a cancel: the step has no wait and no right that a repeat can use. */
+    private static final Set<String> ENDS_CANCEL =
+            Set.of("NOT_WAITED", REASON_RUN_ENDED, "NOT_OWNER", "NOT_FOUND", "NOT_CORE");
+
+    /** The next act of the author, by the reason of the recorder. */
+    private static final Map<String, String> REMEDIES = Map.ofEntries(
+            Map.entry("TASK_NOT_AVAILABLE", "Check the name of the task, its state, and the jobs that its trigger"
+                    + " of the type pipeline lists."),
+            Map.entry("FOLLOW_UP_NOT_ALLOWED", "Add the cause pipeline to the follow-ups of the task, or start the"
+                    + " build from another branch."),
+            Map.entry("FORK", "Start the task from a build of a branch of the repository."),
+            Map.entry("NOT_CORE", "Move the tenant to a cell of the core cluster."),
+            Map.entry("CAPPED", "One build starts at most 200 task runs. Use a new build."),
+            Map.entry("FENCED", "The tenant moved to another cell. Start a new build."),
+            Map.entry("INVALID_REQUEST", "Correct the arguments of the step."),
+            Map.entry("EXPIRED", "The start got no answer in time. Start the step again."),
+            Map.entry("start_lost", "The start got no answer in time. Start the step again."));
+
+    private VarroaTaskOps() {
+    }
+
+    /** The key of one task run for a cell, with the job path that the caller check reads. */
+    static final class TaskKey implements Serializable {
+        private static final long serialVersionUID = 1L;
+
+        final String jobPath;
+        final String runId;
+        final String stepId;
+        final int attempt;
+
+        TaskKey(String jobPath, String runId, String stepId, int attempt) {
+            this.jobPath = jobPath;
+            this.runId = runId;
+            this.stepId = stepId;
+            this.attempt = attempt;
+        }
+    }
+
+    /** The class of an answer. */
+    enum Kind {
+        /** The recorder read or wrote the row of the key. */
+        ANSWER,
+        /** The recorder or the path to it asks for a repeat. */
+        RETRY,
+        /** No repeat changes the answer. */
+        PERMANENT,
+        /** The gateway or the recorder has the feature off, or the mite serves no task route. */
+        FEATURE_OFF,
+        /** No answer arrived. The recorder can still have the request. */
+        NO_ANSWER
+    }
+
+    /** One answer of a task route. */
+    static final class TaskReply {
+        final Kind kind;
+        /** The reason of a refusal or the code of a fault. Empty for an answer with a row. */
+        final String reason;
+        private final String text;
+        /** The answer of the recorder, empty for each other kind. */
+        final Map<String, Object> task;
+
+        private TaskReply(Kind kind, String reason, String text, Map<String, Object> task) {
+            this.kind = kind;
+            this.reason = reason;
+            this.text = text;
+            this.task = task;
+        }
+
+        @SuppressWarnings("unchecked")
+        static TaskReply of(MiteLoopbackClient.Response resp) {
+            if (resp.statusCode == 404) {
+                return new TaskReply(Kind.FEATURE_OFF, REASON_FEATURE_OFF, "", Map.of());
+            }
+            if (resp.statusCode == 400 || resp.statusCode == 413) {
+                // The mite gives each of its faults the code UNAVAILABLE, so only the status tells them apart.
+                return new TaskReply(Kind.PERMANENT, REASON_STATUS + resp.statusCode,
+                        resp.statusCode == 413 ? "the request is too large for the mite"
+                                : "the mite cannot read the request", Map.of());
+            }
+            VarroaCrossTenantReply reply = VarroaCrossTenantReply.parse(resp);
+            if (resp.isTransportFailure()) {
+                return new TaskReply(Kind.NO_ANSWER, "no answer", reply.message, Map.of());
+            }
+            if (reply.isFailure()) {
+                Kind kind = VarroaCrossTenantReply.CODE_UNAVAILABLE.equals(reply.code) ? Kind.RETRY : Kind.PERMANENT;
+                return new TaskReply(kind, reply.code, reply.message, Map.of());
+            }
+            String reason = reply.reasonCode();
+            if (!reason.isEmpty()) {
+                Kind kind = REASON_FEATURE_OFF.equals(reason) ? Kind.FEATURE_OFF
+                        : reply.isPermanentVeto() ? Kind.PERMANENT : Kind.RETRY;
+                return new TaskReply(kind, reason, reply.getString("message", ""), Map.of());
+            }
+            Object task = reply.fields.get("task");
+            if (task instanceof Map && ((Map<?, ?>) task).get("admission") != null) {
+                return new TaskReply(Kind.ANSWER, "", "", (Map<String, Object>) task);
+            }
+            return new TaskReply(Kind.RETRY, VarroaCrossTenantReply.CODE_UNAVAILABLE,
+                    "the answer holds no admission", Map.of());
+        }
+
+        /** {@code true} for a refusal of the recorder. A fault, {@code INTERNAL} or a status, says nothing about the row. */
+        boolean isRefusal() {
+            return kind == Kind.FEATURE_OFF || (kind == Kind.PERMANENT
+                    && !REASON_INTERNAL.equals(reason) && !reason.startsWith(REASON_STATUS));
+        }
+
+        String get(String name) {
+            Object value = task.get(name);
+            return value == null ? "" : String.valueOf(value);
+        }
+
+        /** The reason and its text, for a log line. It holds no input and no result. */
+        String describe() {
+            return text == null || text.isEmpty() ? reason : reason + ": " + text;
+        }
+    }
+
+    static TaskReply start(TaskKey key, RunStatePusher.Checkpoint checkpoint, String task,
+            Map<String, String> inputs, boolean wait, String stageId) {
+        return TaskReply.of(VarroaCrossTenantOps.client().taskStart(key.jobPath, key.runId, key.stepId, key.attempt,
+                checkpoint.epoch, checkpoint.generation, task, inputs, wait, stageId));
+    }
+
+    static TaskReply status(TaskKey key) {
+        return TaskReply.of(VarroaCrossTenantOps.client().taskStatus(
+                key.jobPath, key.runId, key.stepId, key.attempt));
+    }
+
+    static TaskReply cancel(TaskKey key) {
+        return TaskReply.of(VarroaCrossTenantOps.client().taskCancel(
+                key.jobPath, key.runId, key.stepId, key.attempt));
+    }
+
+    /**
+     * {@code true} for an answer after which no cancel of the key is owed. Each answer with a row is
+     * one: the recorder stored the request, or the row had ended or failed, or the recorder wrote a
+     * marker for a start that did not arrive.
+     */
+    static boolean endsCancel(TaskReply reply) {
+        return reply.kind == Kind.ANSWER || reply.kind == Kind.FEATURE_OFF
+                || (reply.kind == Kind.PERMANENT && ENDS_CANCEL.contains(reply.reason));
+    }
+
+    static boolean hasEnded(String state) {
+        return ENDED.contains(state);
+    }
+
+    /** The id of the stage that runs {@code node}, which is a {@code run_stages} id, or the empty string. */
+    static String stageId(FlowNode node) {
+        return node == null ? "" : VarroaRunRecorder.walkToRecordedParent(node);
+    }
+
+    /** The text of a refusal: the reason, the text of the recorder, and the next act of the author. */
+    static String refusalText(Run<?, ?> run, TaskReply reply) {
+        if (reply.kind == Kind.FEATURE_OFF) {
+            return FEATURE_OFF_TEXT;
+        }
+        String next = REASON_CLASS_UNKNOWN.equals(reply.reason) ? unknownClassText(run)
+                : REMEDIES.getOrDefault(reply.reason, "");
+        return next.isEmpty() ? reply.describe() : sentence(reply.describe()) + " " + next;
+    }
+
+    /** The text of an admission that failed. */
+    static String admissionText(TaskReply reply) {
+        String admission = reply.get("admission");
+        String reason = reply.get("admission_reason");
+        String next = REMEDIES.getOrDefault(reason, REMEDIES.getOrDefault(admission, ""));
+        String text = "the start is " + admission + (reason.isEmpty() ? "" : " (" + reason + ")") + ".";
+        return next.isEmpty() ? text : text + " " + next;
+    }
+
+    /**
+     * The sentence about the configuration of the job. A replay, a restart, or a changed script has its
+     * cause in the ledger, and no SCM setting changes it, so such a run gets no sentence.
+     */
+    private static String unknownClassText(Run<?, ?> run) {
+        if (!VarroaRunRecorder.replaySourceOf(run).isEmpty() || !VarroaRunRecorder.restartSourceOf(run).isEmpty()
+                || VarroaClaimQueue.scriptReplacedInJenkinsPage(run.getCauses())) {
+            return "";
+        }
+        VarroaProvenanceAction action = run.getAction(VarroaProvenanceAction.class);
+        if (action == null || action.getCode() == VarroaProvenanceAction.Code.NONE) {
+            return "";
+        }
+        return VarroaProvenanceAction.text(action.getCode());
+    }
+
+    private static String sentence(String text) {
+        return text.endsWith(".") ? text : text + ".";
+    }
+
+    /** The text of a task run that ended and that fails the step. */
+    static String endText(String task, TaskReply reply) {
+        String state = reply.get("state");
+        StringBuilder text = new StringBuilder("the task run ").append(reply.get("task_run")).append(" of the task ")
+                .append(task).append(" is ").append(state);
+        List<String> causes = new ArrayList<>();
+        if (!reply.get("skip_reason").isEmpty()) {
+            causes.add("skip reason " + reply.get("skip_reason"));
+        }
+        if (!reply.get("error_code").isEmpty()) {
+            causes.add("error " + reply.get("error_code"));
+        }
+        if (!reply.get("exit_code").isEmpty()) {
+            causes.add("exit code " + reply.get("exit_code"));
+        }
+        if (!causes.isEmpty()) {
+            text.append(" (").append(String.join(", ", causes)).append(')');
+        }
+        text.append(". ").append("skipped".equals(state)
+                ? "Change the limit of the task, or start the step later."
+                : "expired".equals(state) ? "Approve the task run in time, or start the step again."
+                : "Read its transcript.");
+        String url = reply.get("url");
+        return url.isEmpty() ? text.toString() : text + " " + url;
+    }
+
+    /** The fields of {@code varroa.VarroaTaskHandle}. Each value is one that a CPS save can serialize. */
+    static Map<String, Object> handleMap(TaskKey key, TaskReply reply) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("runId", reply.get("task_run"));
+        m.put("task", reply.get("task"));
+        m.put("tenant", reply.get("tenant"));
+        m.put("state", reply.get("state"));
+        Object exitCode = reply.task.get("exit_code");
+        m.put("exitCode", exitCode instanceof Number ? ((Number) exitCode).intValue() : null);
+        m.put("skipReason", orNull(reply.get("skip_reason")));
+        m.put("errorCode", orNull(reply.get("error_code")));
+        m.put("result", resultValue(reply.task.get("result")));
+        m.put("resultOmitted", orNull(reply.get("result_omitted")));
+        m.put("pullRequestUrl", orNull(reply.get("pull_request_url")));
+        m.put("url", reply.get("url"));
+        m.put("startedAt", orNull(reply.get("started_at")));
+        m.put("endedAt", orNull(reply.get("ended_at")));
+        m.put("stepId", key.stepId);
+        m.put("attempt", key.attempt);
+        return m;
+    }
+
+    private static String orNull(String text) {
+        return text.isEmpty() ? null : text;
+    }
+
+    /**
+     * Copies a decoded JSON value into plain types: {@link LinkedHashMap} and {@link ArrayList} at each
+     * depth, and text, {@link Long}, {@link BigDecimal}, {@link Boolean}, or null. The types of the JSON
+     * parser do not serialize, and the handle is in the saved program.
+     */
+    static Object resultValue(Object value) {
+        if (value instanceof Map) {
+            Map<String, Object> copy = new LinkedHashMap<>();
+            ((Map<?, ?>) value).forEach((name, item) -> copy.put(String.valueOf(name), resultValue(item)));
+            return copy;
+        }
+        if (value instanceof List) {
+            List<Object> copy = new ArrayList<>();
+            ((List<?>) value).forEach(item -> copy.add(resultValue(item)));
+            return copy;
+        }
+        if (value instanceof Integer || value instanceof Long) {
+            return ((Number) value).longValue();
+        }
+        if (value instanceof BigInteger) {
+            return new BigDecimal((BigInteger) value);
+        }
+        if (value instanceof Number && !(value instanceof BigDecimal)) {
+            return new BigDecimal(value.toString());
+        }
+        return value instanceof CharSequence ? value.toString() : value;
+    }
+
+    /**
+     * Backs {@code VarroaTaskHandle.refresh()}: reads the status of the key as {@code run}. The key names
+     * no other run, so a handle that a script made reads nothing of another build.
+     */
+    static Map<String, Object> refresh(Run<?, ?> run, String stepId, int attempt) {
+        TaskKey key = new TaskKey(run.getParent().getFullName(), VarroaRunRecorder.runIdOf(run), stepId, attempt);
+        TaskReply reply = status(key);
+        if (reply.kind != Kind.ANSWER) {
+            throw new IllegalStateException("VarroaTaskHandle.refresh: " + refusalText(run, reply));
+        }
+        return handleMap(key, reply);
+    }
+}

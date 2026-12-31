@@ -1,10 +1,12 @@
 package org.jenkinsci.plugins.varroamiteauth;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import java.net.URL;
+import java.util.List;
 
 import org.junit.Test;
 
@@ -14,7 +16,9 @@ public class VarroaGroovySourceAllowlistTest {
     private final VarroaGroovySourceAllowlist allowlist = new VarroaGroovySourceAllowlist();
 
     @Test
-    public void allowsBothPluginResources() {
+    public void allowsEachPluginResource() {
+        assertEquals(List.of("varroa/Varroa.groovy", "varroa/VarroaRunHandle.groovy", "varroa/VarroaTaskHandle.groovy"),
+                VarroaGroovySourceAllowlist.RESOURCES);
         for (String resource : VarroaGroovySourceAllowlist.RESOURCES) {
             URL url = VarroaGroovySourceAllowlist.class.getClassLoader().getResource(resource);
             assertNotNull(resource, url);

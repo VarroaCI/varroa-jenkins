@@ -163,7 +163,7 @@
               "description": "FollowUps lets events start more runs for the pull request of this task.",
               "properties": {
                 "causes": {
-                  "description": "Causes are the events. The cause pipeline has no effect until Varroa has the pipeline step that starts a task.",
+                  "description": "Causes are the events.",
                   "items": {
                     "enum": [
                       "build_failed",
@@ -342,7 +342,7 @@
             "type": "string"
           },
           "type": {
-            "description": "Type selects what starts a run: a person, a schedule, a request to the webhook path of the task, a forge event, an event of Varroa, or a build of the tenant. The type pipeline has no effect until Varroa has the pipeline step that starts a task.",
+            "description": "Type selects what starts a run: a person, a schedule, a request to the webhook path of the task, a forge event, an event of Varroa, or a build of the tenant.",
             "enum": [
               "manual",
               "cron",

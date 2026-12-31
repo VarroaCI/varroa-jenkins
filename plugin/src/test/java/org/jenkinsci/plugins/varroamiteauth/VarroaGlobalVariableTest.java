@@ -156,6 +156,18 @@ public class VarroaGlobalVariableTest {
         j.assertLogContains("lastSuccessful=null", run);
     }
 
+    /** The agent task entry point calls its step. {@code VarroaAgentTaskArgumentsTest} covers the step itself. */
+    @Test
+    public void agentTaskCallsTheStep() throws Exception {
+        WorkflowJob p = j.jenkins.createProject(WorkflowJob.class, "p-" + System.nanoTime());
+        p.setDefinition(new CpsFlowDefinition("varroa.agentTask(task: 'review')", true));
+
+        WorkflowRun run = j.buildAndAssertStatus(Result.FAILURE, p);
+
+        j.assertLogContains("[Pipeline] varroaAgentTask", run);
+        j.assertLogContains("this build has no run id", run);
+    }
+
     /** {@code VarroaWithSecretsStepTest} covers the step itself. */
     @Test
     public void globalVariableCallsTheStep() throws Exception {

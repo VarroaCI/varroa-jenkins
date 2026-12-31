@@ -24,6 +24,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 import java.util.function.IntFunction;
 import java.util.regex.Pattern;
 
@@ -90,6 +91,9 @@ public final class StubLoopback {
     public static final String SECRETS_READ_PATH = "/v1/secrets/read";
     public static final String DECLARATIONS_PATH = "/v1/secrets/declarations";
 
+    private static final List<String> TASK_PATHS = List.of(MiteLoopbackClient.TASK_START_PATH,
+            MiteLoopbackClient.TASK_STATUS_PATH, MiteLoopbackClient.TASK_CANCEL_PATH);
+
     public final List<Recorded> requests = new CopyOnWriteArrayList<>();
 
     private final AtomicInteger claimCalls = new AtomicInteger();
@@ -116,6 +120,12 @@ public final class StubLoopback {
     /** The phase of each event that the gateway answered with {@code REJECTED}. */
     final List<String> refusals = new CopyOnWriteArrayList<>();
 
+    /** The reason that the gateway refuses each run-state push with, or null. */
+    private volatile String refusedRunState;
+
+    /** The answer of the three task routes. A mite with the feature off serves none of them. */
+    private volatile Function<JSONObject, Reply> taskResponder = body -> new Reply(404, "404 page not found\n");
+
     private HttpServer server;
     private ExecutorService pool;
     private BuildEventDispatcher dispatcher;
@@ -125,9 +135,18 @@ public final class StubLoopback {
         server.createContext(HOMES_PATH, exchange -> answer(exchange, new Reply(200, homesBody)));
         server.createContext(CLAIM_PATH, this::answerClaim);
         server.createContext(FORWARD_PATH, exchange -> answer(exchange, forwardResponder.apply(forwardCalls.incrementAndGet())));
-        server.createContext(RUN_STATE_PATH, exchange -> answer(exchange, new Reply(202, "")));
+        server.createContext(RUN_STATE_PATH, exchange -> {
+            String refused = refusedRunState;
+            if (refused != null) {
+                exchange.getResponseHeaders().set("X-Varroa-State-Reason", refused);
+            }
+            answer(exchange, new Reply(refused != null ? 503 : 202, ""));
+        });
         server.createContext(LOG_PATH, exchange -> answer(exchange, new Reply(202, "")));
         server.createContext(EVENTS_PATH, this::answerEvents);
+        for (String route : TASK_PATHS) {
+            server.createContext(route, this::answerTask);
+        }
         server.createContext(SECRETS_READ_PATH, this::answerSecretsRead);
         server.createContext(DECLARATIONS_PATH, exchange -> {
             Reply reply = declarationsReply;
@@ -164,6 +183,27 @@ public final class StubLoopback {
 
     void setForwardResponder(IntFunction<Reply> responder) {
         forwardResponder = responder;
+    }
+
+    /** Refuses each next run-state push with {@code reason}. */
+    void refuseRunState(String reason) {
+        refusedRunState = reason;
+    }
+
+    /** Answers each task request by its body. A null reply closes the connection with no answer. */
+    void setTaskResponder(Function<JSONObject, Reply> responder) {
+        taskResponder = responder;
+    }
+
+    private void answerTask(HttpExchange exchange) throws IOException {
+        byte[] bytes = exchange.getRequestBody().readAllBytes();
+        requests.add(new Recorded(exchange, bytes));
+        Reply reply = taskResponder.apply(JSONObject.fromObject(new String(bytes, StandardCharsets.UTF_8)));
+        if (reply == null) {
+            exchange.close();
+            return;
+        }
+        send(exchange, reply);
     }
 
     /** The count of claims. A start mark on the same route counts in {@link #markCallCount()}. */

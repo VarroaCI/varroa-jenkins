@@ -6,7 +6,7 @@ import java.util.Random;
  * D8's shared poll cadence: 2 s for the first 30 s, then 5 s to 5 minutes,
  * then 15 s, each with plus or minus 20 percent jitter. Both {@link
  * VarroaBuildStep}'s wait and {@link VarroaLockStep}'s waiting poller use
- * this cadence (D11).
+ * this cadence (D11), and so does the wait of {@link VarroaAgentTaskStep}.
  */
 final class VarroaPollPolicy {
 
@@ -34,6 +34,17 @@ final class VarroaPollPolicy {
      */
     static long LOCK_RESUME_GATE_MILLIS = DEFAULT_LOCK_RESUME_GATE_MILLIS;
 
+    private static final long DEFAULT_TASK_LIMIT_MILLIS = 2L * 60 * 1000;
+
+    /**
+     * The limit of the phase {@code STARTING} of an agent task step, and of its {@code NOT_READY}
+     * answers in a row while it waits. Mutable so a test can shrink it.
+     */
+    static volatile long TASK_LIMIT_MILLIS = DEFAULT_TASK_LIMIT_MILLIS;
+
+    /** A fixed delay between two calls of an agent task step in a test, or 0 for the cadence. */
+    private static volatile long taskDelayForTesting;
+
     private VarroaPollPolicy() {
     }
 
@@ -49,12 +60,25 @@ final class VarroaPollPolicy {
         LOCK_RESUME_GATE_MILLIS = resumeGateMillis;
     }
 
+    /** Test seam: shrinks the limit of an agent task step and fixes the delay between its calls. */
+    static void setTaskBoundsForTesting(long limitMillis, long delayMillis) {
+        TASK_LIMIT_MILLIS = limitMillis;
+        taskDelayForTesting = delayMillis;
+    }
+
     /** Test seam: restores every bound to its production default. */
     static void resetBoundsForTesting() {
         PENDING_WARN_MILLIS = DEFAULT_PENDING_WARN_MILLIS;
         PENDING_CEILING_MILLIS = DEFAULT_PENDING_CEILING_MILLIS;
         LOCK_RENEW_MILLIS = DEFAULT_LOCK_RENEW_MILLIS;
         LOCK_RESUME_GATE_MILLIS = DEFAULT_LOCK_RESUME_GATE_MILLIS;
+        setTaskBoundsForTesting(DEFAULT_TASK_LIMIT_MILLIS, 0L);
+    }
+
+    /** The jittered delay before the next call of an agent task step that has waited {@code elapsedMillis}. */
+    static long nextTaskDelayMillis(long elapsedMillis, Random random) {
+        long fixed = taskDelayForTesting;
+        return fixed > 0 ? fixed : nextDelayMillis(elapsedMillis, random);
     }
 
     /** The base interval for a poll that has been running {@code elapsedMillis}. */

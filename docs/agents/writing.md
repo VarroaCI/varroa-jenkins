@@ -79,6 +79,11 @@ The approval restarts the pod. On a cell, the new pod also gets a waiting config
 roll, the approval stays, and the roll starts later. The result names that hold. To approve a configuration
 change, use `restart_controller`.
 
+## Start an agent task
+
+`run_agent_task` starts a task at once. To start it from a build, give the task a trigger of the type
+`pipeline`, and call the [pipeline step](../config/agent-task-step.md) in the Jenkinsfile.
+
 ## Manage field ownership
 
 Controller spec writes use Kubernetes server-side apply with field manager

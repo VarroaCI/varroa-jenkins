@@ -52,7 +52,7 @@ The object name is a DNS label of at most 40 characters.
 | `spec.triggers` | At most 8. The type is `manual`, `cron`, `webhook`, `forge`, `platform`, or `pipeline`. |
 | `spec.workspace` | Optional. `repository` is an `https://` URL. The [Reach](#reach) rules for an IP address, one label, and a public suffix also apply to its host. `ref` is a branch, a tag, or a commit. The default is the default branch. |
 | `spec.reach` | At most 32 hosts that the run may connect to. See [Reach](#reach). |
-| `spec.outputs` | `notes`, `issues`, `webhook`, `review`, and `pullRequest`. Each is off by default. See [Outputs](#outputs). A pull request needs `workspace`. `pullRequest.followUps` starts [follow-ups](agent-task-pull-requests.md#automatic-follow-ups) for `build_failed`, `changes_requested`, or `conflict`. The cause `pipeline` has no effect yet. |
+| `spec.outputs` | `notes`, `issues`, `webhook`, `review`, and `pullRequest`. Each is off by default. See [Outputs](#outputs). A pull request needs `workspace`. `pullRequest.followUps` starts [follow-ups](agent-task-pull-requests.md#automatic-follow-ups) for `build_failed`, `changes_requested`, `conflict`, or `pipeline`. |
 | `spec.limits.timeout` | Default 30 minutes. The maximum is `agentTasks.maxTimeout`, 4 hours by default. |
 | `spec.limits.cpu`, `spec.limits.memory` | Default 1 CPU and 1 GiB. The maximum is `agentTasks.limits`, 2 CPU and 4 GiB by default. |
 | `spec.limits.concurrency` | From 1 to 3. Default 1. |
@@ -69,7 +69,7 @@ A run of a task with a value above a maximum uses the maximum.
 | `cron` | `schedule` has five fields. `timeZone` is an IANA name. The default is `UTC`. |
 | `forge` | `repository` and `events`: `pull_request.opened`, `pull_request.synchronize`, `pull_request.reopened`, `issue_comment.created`, `push`. |
 | `platform` | `events` and `debounce`, from 1 minute to 24 hours. The default is 10 minutes. |
-| `pipeline` | `jobs`: at most 32 job paths of the Tenant. `app/*` matches each job below `app`. An empty list matches each job. At most one for each task. It has no effect until the pipeline step exists. |
+| `pipeline` | `jobs`: at most 32 job paths of the Tenant. `app/*` matches each job below `app`. An empty list matches each job. At most one for each task. |
 
 A person starts each accepted task by hand, also without a `manual` trigger. See [Start a run](#start-a-run).
 
@@ -334,7 +334,7 @@ run, then the branch of the run, then the branch of the job. Two limits apply:
 
 ### From a pipeline build
 
-A `pipeline` trigger has no effect until the pipeline step exists. These limits apply:
+Call the step [`varroa.agentTask`](../config/agent-task-step.md). These limits apply:
 
 - One step of a build starts one run.
 - The task and the job are in the same Tenant.
