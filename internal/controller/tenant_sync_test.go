@@ -72,7 +72,10 @@ func TestNewNATSSyncAnnouncer_RequestShape(t *testing.T) {
 		Policy: cells.SyncPolicy{
 			RehydrateBuilds: 5, RehydrateDeadline: 30 * time.Minute, InterruptedRetry: "automatic",
 			Concurrency: "cancelInProgress", CronBackstop: true, CronCatchUp: "one", CronGrace: 5 * time.Minute,
-			Exports: []v1alpha1.TenantExport{{Job: "release/*", Callers: []string{"payments", "search"}}},
+			Exports: []v1alpha1.TenantExport{
+				{Job: "release/*", Callers: []string{"payments", "search"}},
+				{Tasks: []string{"review", "scan"}, Callers: []string{"search"}},
+			},
 		},
 		RehydratedInstance: "uid-2", PendingJobs: []string{"payments/api/main"},
 		CellAlive: true, CellAliveAt: &aliveAt, CellLastSeenAt: &lastSeen,
@@ -120,9 +123,13 @@ func TestNewNATSSyncAnnouncer_RequestShape(t *testing.T) {
 		!policy.CronBackstop || policy.CronCatchUp != "one" || policy.RehydrateDeadline != "30m0s" || policy.CronGrace != "5m0s" {
 		t.Errorf("policy wire shape wrong: %+v", policy)
 	}
-	if len(policy.Exports) != 1 || policy.Exports[0].Job != "release/*" ||
+	if len(policy.Exports) != 2 || policy.Exports[0].Job != "release/*" ||
 		len(policy.Exports[0].Callers) != 2 || policy.Exports[0].Callers[0] != "payments" || policy.Exports[0].Callers[1] != "search" {
-		t.Errorf("policy.Exports = %+v, want one release/* export for payments and search", policy.Exports)
+		t.Errorf("policy.Exports = %+v, want two exports, and release/* first for payments and search", policy.Exports)
+	}
+	// The recorder reads the key "tasks".
+	if !bytes.Contains(got.Policy, []byte(`{"tasks":["review","scan"],"callers":["search"]}`)) {
+		t.Errorf("policy = %s, want the export of two tasks for search", got.Policy)
 	}
 }
 

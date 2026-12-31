@@ -1,6 +1,9 @@
 package recordstore
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 // TestMatchGlob covers the tenant-export-grant capability's three
 // metacharacters and both anchors.
@@ -95,5 +98,25 @@ func TestMatchExportEntryKindMismatch(t *testing.T) {
 	lockOnly := []exportEntry{{Locks: []string{"deploy-*"}, Callers: []string{"alpha"}}}
 	if _, ok := matchExportEntries(lockOnly, GrantResourceJob, "api", "beta"); ok {
 		t.Fatal("want no match: a lock entry does not grant a job")
+	}
+}
+
+// TestMatchExportEntriesTask asserts an exact match of a task name, and that a
+// recorder which reads no tasks ignores the whole entry.
+func TestMatchExportEntriesTask(t *testing.T) {
+	policy := json.RawMessage(`{"exports":[{"tasks":["review","re*"],"callers":["alpha"]}]}`)
+	exports := decodeExports(policy)
+	for name, want := range map[string]bool{"review": true, "re*": true, "report": false, "Review": false, "beta/review": false, "": false} {
+		if _, ok := matchExportEntries(exports, GrantResourceTask, name, "beta"); ok != want {
+			t.Errorf("match of %q = %t, want %t", name, ok, want)
+		}
+	}
+	// The second list is the entry as a recorder with no field for tasks decodes it.
+	for _, entries := range [][]exportEntry{exports, {{Callers: []string{"alpha"}}}} {
+		for kind, resource := range map[GrantResourceKind]string{GrantResourceJob: "beta/review", GrantResourceLock: "review"} {
+			if _, ok := matchExportEntries(entries, kind, resource, "beta"); ok {
+				t.Errorf("a task entry %+v grants a %s", entries, kind)
+			}
+		}
 	}
 }

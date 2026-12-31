@@ -2,14 +2,18 @@ package starts
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
@@ -53,6 +57,30 @@ type pipeFixture struct {
 	*fixture
 	objects *lockedCache
 	forge   *fakeForge
+	// api is the read of the API server. Its default answers the Tenant of objects.
+	api func(name string) (*v1alpha1.Tenant, error)
+	// apiReads counts these reads.
+	apiReads atomic.Int32
+}
+
+// tenant returns a copy of the first Tenant after change.
+func (f *pipeFixture) tenant(change func(t *v1alpha1.Tenant)) *v1alpha1.Tenant {
+	out := f.objects.Snapshot().Tenants[0].DeepCopy()
+	change(out)
+	return out
+}
+
+func (f *pipeFixture) readTenant(_ context.Context, name string) (*v1alpha1.Tenant, error) {
+	f.apiReads.Add(1)
+	if f.api != nil {
+		return f.api(name)
+	}
+	for _, t := range f.objects.Snapshot().Tenants {
+		if t.Name == name {
+			return t.DeepCopy(), nil
+		}
+	}
+	return nil, apierrors.NewNotFound(schema.GroupResource{Resource: "tenants"}, name)
 }
 
 // pipeline gives the fixture a pipeline trigger with the jobs and a cache with a lock.
@@ -60,7 +88,7 @@ func (f *fixture) pipeline(forge *fakeForge, jobs ...string) *pipeFixture {
 	in := f.cache.in
 	in.Tasks[0].Spec.Triggers = []v1alpha1.AgentTaskTrigger{{Type: "manual"}, {Type: v1alpha1.AgentTaskTriggerPipeline, Jobs: jobs}}
 	out := &pipeFixture{fixture: f, objects: &lockedCache{in: in}, forge: forge}
-	f.Cache = out.objects
+	f.Cache, f.ReadTenant = out.objects, out.readTenant
 	return out
 }
 
@@ -481,6 +509,225 @@ func TestForeignCallerIsRefused(t *testing.T) {
 	f.want(t, ask, Refused, pipeapi.ReasonTaskNotAvailable)
 	ask.Caller.Tenant = "beta"
 	f.want(t, ask, Created, "")
+}
+
+// export makes the Tenant object of the task export it to the tenant alpha.
+func (f *pipeFixture) export() {
+	f.objects.edit(func(in *accept.Input) {
+		in.Tenants[0].Spec.Pipelines.Exports = []v1alpha1.TenantExport{{Tasks: []string{"review"}, Callers: []string{"alpha"}}}
+	})
+}
+
+// foreignAsk is the start of the step from the job alpha/deploy.
+func foreignAsk() pipeapi.StartAsk {
+	ask := pipeAsk("r1")
+	ask.Caller.Tenant, ask.Caller.JobPath = "alpha", "alpha/deploy"
+	return ask
+}
+
+func TestExportUnderTheLock(t *testing.T) {
+	const gone = pipeapi.ReasonTaskNotAvailable
+	t.Run("An export that ended before the lock", func(t *testing.T) {
+		f := newPipeFixture(t)
+		f.export()
+		before, _ := f.counts(t)
+		wantRefused(t, f.during(t, foreignAsk(), func() {
+			f.objects.edit(func(in *accept.Input) { in.Tenants[0].Spec.Pipelines.Exports = nil })
+		}), gone)
+		if after, _ := f.counts(t); after != before {
+			t.Error("the refused start wrote a row")
+		}
+	})
+	t.Run("The export decides for a job that `jobs` does not hold", func(t *testing.T) {
+		f := newPipeFixture(t, "release")
+		f.export()
+		f.want(t, foreignAsk(), Created, "")
+		// The export gives no right to a job of the own tenant.
+		f.want(t, pipeAsk("r2"), Refused, gone)
+	})
+	t.Run("An export does not replace the trigger", func(t *testing.T) {
+		f := newPipeFixture(t)
+		f.export()
+		f.task(func(t *v1alpha1.AgentTask) {
+			t.Spec.Triggers = []v1alpha1.AgentTaskTrigger{{Type: "cron", Schedule: "0 3 * * *"}}
+		})
+		f.want(t, foreignAsk(), Refused, gone)
+	})
+	t.Run("The run belongs to the tenant of the task", func(t *testing.T) {
+		f := newPipeFixture(t)
+		f.export()
+		s := f.want(t, foreignAsk(), Created, "")
+		snap, err := snapshot.Read(s)
+		if err != nil || s.Tenant != "tenant-a" || s.Principal != principal || snap.Caller == nil || snap.Caller.Tenant != "alpha" {
+			t.Errorf("row of %s for %s, caller %+v, %v; want %s for tenant-a from alpha", s.Principal, s.Tenant, snap.Caller, err, principal)
+		}
+		// It holds the only place of the task for each caller.
+		f.want(t, pipeAsk("r2"), Skipped, string(agent.SkipConcurrency))
+	})
+	for name, exports := range map[string][]v1alpha1.TenantExport{
+		"no export":                      nil,
+		"an export of another task":      {{Tasks: []string{"scan"}, Callers: []string{"alpha"}}},
+		"an export to another tenant":    {{Tasks: []string{"review"}, Callers: []string{"payments"}}},
+		"two entries with one half each": {{Tasks: []string{"review"}, Callers: []string{"payments"}}, {Tasks: []string{"scan"}, Callers: []string{"alpha"}}},
+		"a pattern":                      {{Tasks: []string{"re*", "**"}, Callers: []string{"alpha"}}},
+		"an export of a job":             {{Job: "review", Callers: []string{"alpha"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newPipeFixture(t)
+			f.objects.edit(func(in *accept.Input) { in.Tenants[0].Spec.Pipelines.Exports = exports })
+			f.want(t, foreignAsk(), Refused, gone)
+		})
+	}
+	t.Run("a Tenant that was created again", func(t *testing.T) {
+		f := newPipeFixture(t)
+		f.export()
+		f.objects.edit(func(in *accept.Input) { in.Tenants[0].UID = "tenant-uid-2" })
+		f.want(t, foreignAsk(), Refused, gone)
+	})
+}
+
+// TestExportIsReadFromTheAPI gives the start a cache that still holds an export that ended.
+func TestExportIsReadFromTheAPI(t *testing.T) {
+	const gone = pipeapi.ReasonTaskNotAvailable
+	ended := func(t *v1alpha1.Tenant) { t.Spec.Pipelines.Exports = nil }
+	for name, api := range map[string]func(f *pipeFixture) (*v1alpha1.Tenant, error){
+		"the export ended": func(f *pipeFixture) (*v1alpha1.Tenant, error) { return f.tenant(ended), nil },
+		"the Tenant was made anew": func(f *pipeFixture) (*v1alpha1.Tenant, error) {
+			return f.tenant(func(t *v1alpha1.Tenant) { t.UID = "tenant-uid-2" }), nil
+		},
+		"the namespace left": func(f *pipeFixture) (*v1alpha1.Tenant, error) {
+			return f.tenant(func(t *v1alpha1.Tenant) { t.Spec.Namespaces = nil }), nil
+		},
+		"the Tenant is gone": func(*pipeFixture) (*v1alpha1.Tenant, error) {
+			return nil, apierrors.NewNotFound(schema.GroupResource{Resource: "tenants"}, "tenant-a")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newPipeFixture(t)
+			f.export()
+			f.api = func(string) (*v1alpha1.Tenant, error) { return api(f) }
+			f.want(t, foreignAsk(), Refused, gone)
+			if rows, _ := f.counts(t); rows != 0 {
+				t.Errorf("%d rows after the refusal", rows)
+			}
+			// The own tenant uses the cache.
+			reads := f.apiReads.Load()
+			f.want(t, pipeAsk("r2"), Created, "")
+			if f.apiReads.Load() != reads {
+				t.Error("a start of the own tenant read the API server")
+			}
+		})
+	}
+	for name, cached := range map[string]func(in *accept.Input){
+		"the cache holds the old Tenant object": func(in *accept.Input) {
+			in.Tenants[0].UID, in.Tenants[0].Spec.Pipelines.Exports = "tenant-uid-old", nil
+		},
+		"the cache holds no Tenant": func(in *accept.Input) { in.Tenants = nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newPipeFixture(t)
+			f.export()
+			fresh := f.tenant(func(*v1alpha1.Tenant) {})
+			f.api = func(string) (*v1alpha1.Tenant, error) { return fresh, nil }
+			f.objects.edit(cached)
+			first := f.want(t, foreignAsk(), Created, "")
+			f.end(t, first)
+			// The recorder can know the Tenant object of the own tenant first too.
+			f.want(t, pipeAsk("r2"), Created, "")
+		})
+	}
+	t.Run("a repeat gets its session after the Tenant is gone", func(t *testing.T) {
+		f := newPipeFixture(t)
+		f.export()
+		foreign := f.want(t, foreignAsk(), Created, "")
+		f.end(t, foreign)
+		own := f.want(t, pipeAsk("r2"), Created, "")
+		f.objects.edit(func(in *accept.Input) { in.Tenants, in.Tasks = nil, nil })
+		reads := f.apiReads.Load()
+		if got := f.want(t, foreignAsk(), Existing, ""); got.ID != foreign.ID {
+			t.Errorf("session = %s, want %s", got.ID, foreign.ID)
+		}
+		if got := f.want(t, pipeAsk("r2"), Existing, ""); got.ID != own.ID {
+			t.Errorf("session = %s, want %s", got.ID, own.ID)
+		}
+		if f.apiReads.Load() != reads {
+			t.Error("a repeat read the API server")
+		}
+		// Another caller of the key learns nothing.
+		other := foreignAsk()
+		other.Caller.Tenant = "payments"
+		f.want(t, other, Refused, gone)
+	})
+	t.Run("the export is newer than the cache", func(t *testing.T) {
+		f := newPipeFixture(t)
+		fresh := f.tenant(func(t *v1alpha1.Tenant) {
+			t.Spec.Pipelines.Exports = []v1alpha1.TenantExport{{Tasks: []string{"review"}, Callers: []string{"alpha"}}}
+		})
+		f.api = func(string) (*v1alpha1.Tenant, error) { return fresh, nil }
+		f.want(t, foreignAsk(), Created, "")
+	})
+	t.Run("a repeat gets its session after the end of the export", func(t *testing.T) {
+		f := newPipeFixture(t)
+		f.export()
+		first := f.want(t, foreignAsk(), Created, "")
+		f.api = func(string) (*v1alpha1.Tenant, error) { return f.tenant(ended), nil }
+		if got := f.want(t, foreignAsk(), Existing, ""); got.ID != first.ID {
+			t.Errorf("session = %s, want %s", got.ID, first.ID)
+		}
+	})
+	t.Run("a follow-up with no export reads no forge", func(t *testing.T) {
+		f, ask := roundFixture(t)
+		f.export()
+		ask.Caller = foreignAsk().Caller
+		f.api = func(string) (*v1alpha1.Tenant, error) { return f.tenant(ended), nil }
+		f.want(t, ask, Refused, gone)
+		if len(f.forge.pulls) != 0 {
+			t.Errorf("%d forge reads before the refusal", len(f.forge.pulls))
+		}
+		f.api = nil
+		f.want(t, ask, Created, "")
+		if len(f.forge.pulls) == 0 {
+			t.Error("the permitted follow-up read no forge")
+		}
+		// The end of the export takes no session from a repeat.
+		f.api = func(string) (*v1alpha1.Tenant, error) { return f.tenant(ended), nil }
+		f.want(t, ask, Existing, "")
+	})
+}
+
+// TestTenantReadWithNoAnswer has an API server that fails. The start gets no reply and
+// makes no row, so the recorder can ask again.
+func TestTenantReadWithNoAnswer(t *testing.T) {
+	for name, fault := range map[string]error{"an error": errors.New("the API server is down"), "the time limit": context.DeadlineExceeded} {
+		for good, place := range map[int32]string{0: "before the lock", 1: "under the lock"} {
+			t.Run(name+" "+place, func(t *testing.T) {
+				f, ask := roundFixture(t)
+				f.export()
+				ask.Caller = foreignAsk().Caller
+				before, _ := f.counts(t)
+				f.api = func(string) (*v1alpha1.Tenant, error) {
+					if f.apiReads.Load() > good {
+						return nil, fault
+					}
+					return f.tenant(func(*v1alpha1.Tenant) {}), nil
+				}
+				responder := PipelineResponder{Creator: f.Creator, FollowUps: f.pulls(), Now: f.Now, Logger: quiet}
+				if reply, ok := responder.Start(context.Background(), ask); ok {
+					t.Fatalf("reply = %+v, want none", reply)
+				}
+				if after, _ := f.counts(t); after != before || f.apiReads.Load() != good+1 || len(f.forge.pulls) != int(good) {
+					t.Errorf("%d new rows, %d API reads, and %d forge reads; want 0, %d, and %d", after-before, f.apiReads.Load(), len(f.forge.pulls), good+1, good)
+				}
+				// The lock is free, and the next ask makes the one session.
+				f.api = nil
+				first := f.want(t, ask, Created, "")
+				f.api = func(string) (*v1alpha1.Tenant, error) { return nil, fault }
+				if got := f.want(t, ask, Existing, ""); got.ID != first.ID {
+					t.Errorf("session = %s, want %s", got.ID, first.ID)
+				}
+			})
+		}
+	}
 }
 
 // TestPipelineUsesOneConnection checks that a start on a task branch completes on a pool

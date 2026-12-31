@@ -7,13 +7,16 @@ import (
 
 // evalTenantExportExactlyOne mirrors:
 //
-//	(has(self.job)?1:0)+(has(self.locks)?1:0)==1
-func evalTenantExportExactlyOne(jobSet, locksSet bool) bool {
+//	(has(self.job)?1:0)+(has(self.locks)?1:0)+(has(self.tasks)?1:0)==1
+func evalTenantExportExactlyOne(jobSet, locksSet, tasksSet bool) bool {
 	count := 0
 	if jobSet {
 		count++
 	}
 	if locksSet {
+		count++
+	}
+	if tasksSet {
 		count++
 	}
 	return count == 1
@@ -67,6 +70,7 @@ func TestTenantExportCEL(t *testing.T) {
 		job          string
 		locksSet     bool
 		locks        []string
+		tasksSet     bool
 		callers      []string
 		wantAccepted bool
 	}{
@@ -85,7 +89,7 @@ func TestTenantExportCEL(t *testing.T) {
 			wantAccepted: true,
 		},
 		{
-			name:         "neither job nor locks is refused",
+			name:         "no job, no locks, and no tasks is refused",
 			callers:      []string{"payments"},
 			wantAccepted: false,
 		},
@@ -96,6 +100,28 @@ func TestTenantExportCEL(t *testing.T) {
 			locksSet:     true,
 			locks:        []string{"deploy-prod"},
 			callers:      []string{"payments"},
+			wantAccepted: false,
+		},
+		{
+			name:         "a tasks entry with one caller is accepted",
+			tasksSet:     true,
+			callers:      []string{"alpha"},
+			wantAccepted: true,
+		},
+		{
+			name:         "both job and tasks is refused",
+			jobSet:       true,
+			job:          "review",
+			tasksSet:     true,
+			callers:      []string{"alpha"},
+			wantAccepted: false,
+		},
+		{
+			name:         "both locks and tasks is refused",
+			locksSet:     true,
+			locks:        []string{"deploy-prod"},
+			tasksSet:     true,
+			callers:      []string{"alpha"},
 			wantAccepted: false,
 		},
 		{
@@ -129,7 +155,7 @@ func TestTenantExportCEL(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			accepted := evalTenantExportExactlyOne(tt.jobSet, tt.locksSet) &&
+			accepted := evalTenantExportExactlyOne(tt.jobSet, tt.locksSet, tt.tasksSet) &&
 				evalTenantExportJobNonEmpty(tt.jobSet, tt.job) &&
 				evalTenantExportJobNoLeadingSlash(tt.jobSet, tt.job) &&
 				evalTenantExportLocksNonEmpty(tt.locksSet, tt.locks) &&
@@ -142,7 +168,7 @@ func TestTenantExportCEL(t *testing.T) {
 }
 
 // TestTenantExportDeepCopy asserts the hand-added DeepCopy round trips every
-// field, including the two slices, and that the copy shares no backing
+// field, including the three slices, and that the copy shares no backing
 // array with the original.
 func TestTenantExportDeepCopy(t *testing.T) {
 	original := &TenantPipelinesSpec{
@@ -150,6 +176,7 @@ func TestTenantExportDeepCopy(t *testing.T) {
 		Exports: []TenantExport{
 			{Job: "release/*", Callers: []string{"payments", "search"}},
 			{Locks: []string{"deploy-prod", "staging/*"}, Callers: []string{"payments"}},
+			{Tasks: []string{"review", "fix"}, Callers: []string{"payments"}},
 		},
 	}
 
@@ -161,11 +188,16 @@ func TestTenantExportDeepCopy(t *testing.T) {
 	// Mutating the copy's slices must not affect the original.
 	got.Exports[0].Callers[0] = "mutated"
 	got.Exports[1].Locks[0] = "mutated"
+	got.Exports[2].Tasks[0] = "mutated"
 	if original.Exports[0].Callers[0] == "mutated" {
 		t.Error("DeepCopy shares Callers backing array with the original")
 	}
 	if original.Exports[1].Locks[0] == "mutated" {
 		t.Error("DeepCopy shares Locks backing array with the original")
+	}
+
+	if original.Exports[2].Tasks[0] == "mutated" {
+		t.Error("DeepCopy shares Tasks backing array with the original")
 	}
 
 	// A nil Exports list round trips as nil, not an empty slice.

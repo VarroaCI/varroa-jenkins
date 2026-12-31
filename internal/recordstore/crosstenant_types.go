@@ -171,6 +171,10 @@ type CrossTenantResponse struct {
 
 	// task_start, task_status, task_cancel
 	Task *TaskAnswer `json:"task,omitempty"`
+
+	// maskedVeto is the message of a grant veto that the caller must not see. The
+	// dispatch counts its reason. It has no JSON form, so no answer holds it.
+	maskedVeto string
 }
 
 // CrossTenantArtifact is one entry of an artifact_list reply. It never

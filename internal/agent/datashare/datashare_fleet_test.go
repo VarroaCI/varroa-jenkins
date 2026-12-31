@@ -14,6 +14,8 @@ type noTenantResolver struct{}
 func (noTenantResolver) RunTenant(context.Context, string) (string, error)    { return "", nil }
 func (noTenantResolver) TenantTenant(context.Context, string) (string, error) { return "", nil }
 
+func (noTenantResolver) TenantExists(string) bool { return true }
+
 func TestCheckFleetCallUsesLowestTenantLevel(t *testing.T) {
 	levels := map[string]agent.DataSharing{"a": agent.DataMetadata, "b": agent.DataNone}
 
@@ -67,3 +69,5 @@ func (r tenantStubResolver) RunTenant(context.Context, string) (string, error) {
 func (r tenantStubResolver) TenantTenant(context.Context, string) (string, error) {
 	return r.tenant, nil
 }
+
+func (tenantStubResolver) TenantExists(string) bool { return true }

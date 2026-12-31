@@ -22,7 +22,7 @@ const tenantSyncRequestTimeout = 10 * time.Second
 // (task 9.6's backstop round) parses them the same way
 // api/v1alpha1.TenantPipelinesSpec's own metav1.Duration fields marshal,
 // plus the tenant's export grants under the key "exports". Exports reuses
-// v1alpha1.TenantExport's own json tags ("job", "locks", "callers") from
+// v1alpha1.TenantExport's own json tags ("job", "locks", "tasks", "callers") from
 // design D10's example, so the recorder decodes the same shape the CRD
 // stores. An absent or nil Exports omits the key, matching "an absent
 // list exports nothing".

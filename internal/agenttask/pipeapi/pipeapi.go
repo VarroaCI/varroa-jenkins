@@ -139,15 +139,15 @@ func Key(runID, stepID string, attempt int) string {
 }
 
 // Actor returns the name of a run that starts or cancels a task run.
-func Actor(tenant, runID string) string { return actorPrefix + tenant + "/" + runID }
+func Actor(tenant, runID string) string { return ActorPrefix + tenant + "/" + runID }
 
-// actorPrefix starts each name of a run.
-const actorPrefix = "run:"
+// ActorPrefix starts each name of a run.
+const ActorPrefix = "run:"
 
 // ParseActor returns the tenant and the run id of a name that Actor made. It answers
 // false for each other name.
 func ParseActor(actor string) (tenant, runID string, ok bool) {
-	rest, ok := strings.CutPrefix(actor, actorPrefix)
+	rest, ok := strings.CutPrefix(actor, ActorPrefix)
 	if !ok {
 		return "", "", false
 	}

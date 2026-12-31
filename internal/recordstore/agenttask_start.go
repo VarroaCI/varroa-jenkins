@@ -48,14 +48,15 @@ func taskStart(ctx context.Context, pool *pgxpool.Pool, deps AgentTaskDeps, req 
 			resp, err = repeatedTaskStart(ctx, tx, deps, req, facts.row)
 			return false, err
 		}
-		if refusal, err = reserveTaskRow(ctx, tx, req, facts); err != nil {
+		target, refusal, err := reserveTaskRow(ctx, tx, req, facts)
+		if err != nil {
 			return false, err
 		}
 		if refusal != nil {
 			resp = *refusal
 			return false, nil
 		}
-		resp.Task = &TaskAnswer{Admission: taskAdmissionPending, Task: req.Task, Tenant: req.CallerTenant}
+		resp.Task = &TaskAnswer{Admission: taskAdmissionPending, Task: target.name, Tenant: target.tenant}
 		reserved = true
 		return true, nil
 	})
@@ -91,41 +92,85 @@ func repeatedTaskStart(ctx context.Context, tx pgx.Tx, deps AgentTaskDeps, req C
 	return CrossTenantResponse{Task: answer}, nil
 }
 
+// taskTarget names the task of a new start.
+type taskTarget struct {
+	tenant string
+	name   string
+	// tenantUID names the Tenant object that permitted the start: the one of the
+	// run for the own tenant, and the one of the export for another tenant.
+	tenantUID string
+}
+
+// startTarget finds the task that req names. For a task of another tenant, the
+// export of that tenant decides. The answers about the caller come before this
+// call, so each veto here is one of the target, and the caller gets no cause.
+func startTarget(ctx context.Context, tx pgx.Tx, req CrossTenantRequest, facts callerFacts) (taskTarget, *CrossTenantResponse, error) {
+	in := facts.intent
+	// taskRequestRefusal tested the name.
+	tenant, name, _ := splitTaskName(in.tenant, req.Task)
+	if tenant == in.tenant {
+		return taskTarget{tenant, name, in.incarnation}, nil, nil
+	}
+	// CheckTx reads through tx alone, so the evaluator needs no pool.
+	grant, target, err := NewGrantEvaluator(nil).CheckTx(ctx, tx, GrantTxInput{
+		GrantInput: GrantInput{
+			PlacementInput: PlacementInput{
+				Path: GrantPathRequest, Cluster: req.Cluster, Namespace: req.Namespace, Cell: req.Cell,
+				Tenant: in.tenant, PlacementGeneration: req.PlacementGeneration,
+			},
+			CallerTenant: in.tenant, TargetTenant: tenant, ResourceKind: GrantResourceTask, Resource: name,
+		},
+		placement: facts.placement, placed: facts.placed,
+	})
+	if err != nil {
+		return taskTarget{}, nil, err
+	}
+	if !grant.Allow {
+		return taskTarget{}, taskNotAvailable(grant.Message), nil
+	}
+	return taskTarget{tenant, name, target.TenantUID}, nil, nil
+}
+
 // reserveTaskRow runs the checks of a new start and inserts its row. The lock of
 // the intent orders the starts of one run, so the count of rows is exact.
-func reserveTaskRow(ctx context.Context, tx pgx.Tx, req CrossTenantRequest, facts callerFacts) (*CrossTenantResponse, error) {
+func reserveTaskRow(ctx context.Context, tx pgx.Tx, req CrossTenantRequest, facts callerFacts) (taskTarget, *CrossTenantResponse, error) {
 	in := facts.intent
 	if !facts.placed {
-		return taskRefusal(ReasonNotReady, "no placement row for tenant %s", in.tenant), nil
+		return taskTarget{}, taskRefusal(ReasonNotReady, "no placement row for tenant %s", in.tenant), nil
 	}
 	placement := decideCurrentPlacement(facts.placement.members, facts.placement.generation, PlacementInput{
 		Cluster: req.Cluster, Namespace: req.Namespace, Cell: req.Cell, Tenant: in.tenant,
 		PlacementGeneration: req.PlacementGeneration,
 	})
 	if !placement.Allow {
-		return taskRefusal(placement.ReasonCode, "%s", placement.Message), nil
+		return taskTarget{}, taskRefusal(placement.ReasonCode, "%s", placement.Message), nil
 	}
 	prov, refusal, err := taskStartClass(ctx, tx, in)
 	if err != nil || refusal != nil {
-		return refusal, err
+		return taskTarget{}, refusal, err
 	}
 	if !runHoldsCheckpoint(facts, req) {
-		return taskRefusal(ReasonNotReady, "the stored state of run %s does not hold this step yet", in.runID), nil
+		return taskTarget{}, taskRefusal(ReasonNotReady, "the stored state of run %s does not hold this step yet", in.runID), nil
 	}
 	below, err := belowTaskRowLimit(ctx, tx, in)
 	if err != nil {
-		return nil, err
+		return taskTarget{}, nil, err
 	}
 	if !below {
-		return taskRefusal(ReasonCapped, "run %s has %d task steps, which is the limit", in.runID, taskRowLimit), nil
+		return taskTarget{}, taskRefusal(ReasonCapped, "run %s has %d task steps, which is the limit", in.runID, taskRowLimit), nil
 	}
 	request, refusal, err := taskRequestJSON(req)
 	if err != nil || refusal != nil {
-		return refusal, err
+		return taskTarget{}, refusal, err
 	}
 	evidence, err := taskEvidenceJSON(prov, facts.run.branch)
 	if err != nil {
-		return nil, err
+		return taskTarget{}, nil, err
+	}
+
+	target, refusal, err := startTarget(ctx, tx, req, facts)
+	if err != nil || refusal != nil {
+		return target, refusal, err
 	}
 
 	if _, err := tx.Exec(ctx, `
@@ -133,14 +178,14 @@ func reserveTaskRow(ctx context.Context, tx pgx.Tx, req CrossTenantRequest, fact
 			run_id, run_created_at, step_id, attempt, cluster, tenant, job_path, stage_id,
 			request, evidence, task_tenant, task_name, task_tenant_uid,
 			admission, ask_deadline, start_mode, waited, created_at, updated_at)
-		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $6, $11, $12,
+		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $15, $11, $12,
 		       '`+taskAdmissionPending+`', at + $13::bigint * interval '1 millisecond', $14, $14 = '`+taskStartModeWaited+`', at, at
 		  FROM (SELECT clock_timestamp() AS at) AS clock
 	`, in.runID, in.createdAt, req.StepID, req.Attempt, in.cluster, in.tenant, in.jobPath, req.StageID,
-		string(request), string(evidence), req.Task, in.incarnation, taskAskWindow.Milliseconds(), taskStartMode(req)); err != nil {
-		return nil, fmt.Errorf("reserve the row of a task run: %w", err)
+		string(request), string(evidence), target.name, target.tenantUID, taskAskWindow.Milliseconds(), taskStartMode(req), target.tenant); err != nil {
+		return taskTarget{}, nil, fmt.Errorf("reserve the row of a task run: %w", err)
 	}
-	return nil, nil
+	return target, nil, nil
 }
 
 // belowTaskRowLimit reports whether the run of intent can get one more row. The

@@ -99,6 +99,8 @@ type loopTenants struct{}
 func (loopTenants) RunTenant(context.Context, string) (string, error)    { return "", nil }
 func (loopTenants) TenantTenant(context.Context, string) (string, error) { return "", nil }
 
+func (loopTenants) TenantExists(string) bool { return true }
+
 // runLoopOn runs one session through host and returns its event types.
 func runLoopOn(t *testing.T, host loop.ToolHost) []agent.EventType {
 	t.Helper()

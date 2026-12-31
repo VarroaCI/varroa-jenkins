@@ -6,11 +6,13 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
 	"github.com/varroaci/varroa-jenkins/internal/agent"
 	"github.com/varroaci/varroa-jenkins/internal/agent/datashare"
 	"github.com/varroaci/varroa-jenkins/internal/agent/loop"
@@ -202,6 +204,19 @@ func (l assistantTenantLookup) TenantTenant(ctx context.Context, tenant string) 
 		return "", nil //nolint:nilerr // an unresolved tenant has no tenant to share data with
 	}
 	return refs[0].Tenant, nil
+}
+
+// TenantExists reads the Tenant objects of the core cluster. The tenant of a linked
+// task run is always one of them.
+func (l assistantTenantLookup) TenantExists(tenant string) bool {
+	return TaskTenantExists(l.s.deps, tenant)
+}
+
+// TaskTenantExists reports whether the cache of the agent tasks holds a Tenant with the
+// name. It answers false while the cache is absent or not complete.
+func TaskTenantExists(deps *Dependencies, tenant string) bool {
+	src := deps.AgentTaskSource
+	return src != nil && src.Synced() && slices.ContainsFunc(src.Snapshot().Tenants, func(t v1alpha1.Tenant) bool { return t.Name == tenant })
 }
 
 // assistantOrDisabled returns the runtime, or writes the disabled answer.

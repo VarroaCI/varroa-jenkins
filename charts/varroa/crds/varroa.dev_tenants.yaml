@@ -186,15 +186,15 @@ spec:
                     type: string
                   exports:
                     description: |-
-                      Exports declares which of this tenant's jobs and locks it grants to
-                      other tenants, and who may use each grant. An absent list exports
-                      nothing.
+                      Exports declares which of this tenant's jobs, locks, and agent tasks it
+                      grants to other tenants, and who may use each grant. An absent list
+                      exports nothing.
                     items:
                       description: |-
                         TenantExport is one grant a pipelines tenant makes to other tenants: a
-                        folder-relative job glob, or a list of prefix-relative lock-name globs,
-                        plus the Tenant names allowed to use it. Exactly one of Job or Locks must
-                        be set.
+                        folder-relative job glob, a list of prefix-relative lock-name globs, or a
+                        list of agent task names, plus the Tenant names allowed to use it. Exactly
+                        one of Job, Locks, or Tasks must be set.
                       properties:
                         callers:
                           description: |-
@@ -209,24 +209,35 @@ spec:
                         job:
                           description: |-
                             Job is a folder-relative job glob this tenant exports. Exactly one of
-                            Job or Locks must be set.
+                            Job, Locks, or Tasks must be set.
                           maxLength: 512
                           type: string
                         locks:
                           description: |-
                             Locks lists globs over the bare names of this tenant's own locks.
-                            Exactly one of Job or Locks must be set.
+                            Exactly one of Job, Locks, or Tasks must be set.
                           items:
                             maxLength: 512
                             type: string
                           maxItems: 64
                           type: array
+                        tasks:
+                          description: |-
+                            Tasks lists exact names of this tenant's own AgentTask objects, for
+                            example review. A name is never a glob. A build of a caller can start
+                            the task and gets the state and the result of the task run. Exactly
+                            one of Job, Locks, or Tasks must be set.
+                          items:
+                            minLength: 1
+                            type: string
+                          minItems: 1
+                          type: array
                       required:
                       - callers
                       type: object
                       x-kubernetes-validations:
-                      - message: exactly one of job or locks must be set
-                        rule: (has(self.job)?1:0)+(has(self.locks)?1:0)==1
+                      - message: exactly one of job, locks, or tasks must be set
+                        rule: (has(self.job)?1:0)+(has(self.locks)?1:0)+(has(self.tasks)?1:0)==1
                       - message: job must be non-empty when set
                         rule: '!has(self.job) || size(self.job) > 0'
                       - message: job must not start with /

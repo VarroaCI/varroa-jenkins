@@ -198,9 +198,9 @@ resolve a system-store credential. This keeps a shared cell's per-tenant isolati
 template can reach another tenant's build, and no tenant's template can reach a credential the
 tenant does not own.
 
-## Export a job or a lock to another tenant
+## Export a job, a lock, or an agent task to another tenant
 
-A pipelines tenant grants another tenant access to one of its jobs or its fleet locks on its own
+A pipelines tenant grants another tenant access to its jobs, its fleet locks, or its agent tasks on its own
 `Tenant`, under `spec.pipelines.exports`:
 
 ```yaml
@@ -215,8 +215,8 @@ spec:
         callers: ["payments"]
 ```
 
-Each entry sets exactly one of `job` or `locks`, plus `callers`, the list of Tenant names allowed
-to use it. An edit to `exports` takes one reconcile tick to reach the record store that enforces
+Each entry sets exactly one of `job`, `locks`, or [`tasks`](../config/cross-tenant-pipelines.md#export-an-agent-task),
+plus `callers`, the list of Tenant names allowed to use it. An edit to `exports` takes one reconcile tick to reach the record store that enforces
 the grant. See [Cross-tenant pipelines](../config/cross-tenant-pipelines.md) for the caller-side
 `varroa` steps and the fleet lock.
 

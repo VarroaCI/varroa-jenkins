@@ -18,6 +18,7 @@ func TestCrossTenantGrantDenialReason(t *testing.T) {
 		{crossTenantMessage + " Tenant beta exists in clusters core, other. Name one cluster.", denialReasonAmbiguousTarget},
 		{crossTenantMessage + " Tenant beta exports no job matching alpha/x.", denialReasonNoJobExport},
 		{crossTenantMessage + " Tenant beta exports no lock matching deploy-prod.", denialReasonNoLockExport},
+		{crossTenantMessage + " Tenant beta exports no task matching review.", denialReasonNoTaskExport},
 		{crossTenantMessage + " Tenant beta does not grant job alpha/x to gamma.", denialReasonCallerNotListed},
 		{"an unrecognized message", denialReasonOther},
 	}

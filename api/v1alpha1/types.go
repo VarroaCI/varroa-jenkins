@@ -1736,9 +1736,9 @@ type TenantPipelinesSpec struct {
 	// +optional
 	CronGrace *metav1.Duration `json:"cronGrace,omitempty"`
 
-	// Exports declares which of this tenant's jobs and locks it grants to
-	// other tenants, and who may use each grant. An absent list exports
-	// nothing.
+	// Exports declares which of this tenant's jobs, locks, and agent tasks it
+	// grants to other tenants, and who may use each grant. An absent list
+	// exports nothing.
 	// +kubebuilder:validation:MaxItems=64
 	// +optional
 	Exports []TenantExport `json:"exports,omitempty"`
@@ -1818,27 +1818,39 @@ type TenantBadgeSpec struct {
 }
 
 // TenantExport is one grant a pipelines tenant makes to other tenants: a
-// folder-relative job glob, or a list of prefix-relative lock-name globs,
-// plus the Tenant names allowed to use it. Exactly one of Job or Locks must
-// be set.
-// +kubebuilder:validation:XValidation:rule="(has(self.job)?1:0)+(has(self.locks)?1:0)==1",message="exactly one of job or locks must be set"
+// folder-relative job glob, a list of prefix-relative lock-name globs, or a
+// list of agent task names, plus the Tenant names allowed to use it. Exactly
+// one of Job, Locks, or Tasks must be set.
+// +kubebuilder:validation:XValidation:rule="(has(self.job)?1:0)+(has(self.locks)?1:0)+(has(self.tasks)?1:0)==1",message="exactly one of job, locks, or tasks must be set"
 // +kubebuilder:validation:XValidation:rule="!has(self.job) || size(self.job) > 0",message="job must be non-empty when set"
 // +kubebuilder:validation:XValidation:rule="!has(self.job) || !self.job.startsWith('/')",message="job must not start with /"
 // +kubebuilder:validation:XValidation:rule="!has(self.locks) || self.locks.all(l, size(l) > 0)",message="a locks entry must be non-empty"
 // +kubebuilder:validation:XValidation:rule="self.callers.all(c, size(c) > 0)",message="a callers entry must be non-empty"
 type TenantExport struct {
 	// Job is a folder-relative job glob this tenant exports. Exactly one of
-	// Job or Locks must be set.
+	// Job, Locks, or Tasks must be set.
 	// +kubebuilder:validation:MaxLength=512
 	// +optional
 	Job string `json:"job,omitempty"`
 
 	// Locks lists globs over the bare names of this tenant's own locks.
-	// Exactly one of Job or Locks must be set.
+	// Exactly one of Job, Locks, or Tasks must be set.
 	// +kubebuilder:validation:MaxItems=64
 	// +kubebuilder:validation:items:MaxLength=512
 	// +optional
 	Locks []string `json:"locks,omitempty"`
+
+	// Tasks lists exact names of this tenant's own AgentTask objects, for
+	// example review. A name is never a glob. A build of a caller can start
+	// the task and gets the state and the result of the task run. Exactly
+	// one of Job, Locks, or Tasks must be set.
+	// ---
+	// The list has no maximum, so a CEL rule over its entries exceeds the cost
+	// budget of the API server. The schema refuses an empty entry and an empty list.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:items:MinLength=1
+	// +optional
+	Tasks []string `json:"tasks,omitempty"`
 
 	// Callers lists the Tenant names allowed to use this export. At least
 	// one entry is required.

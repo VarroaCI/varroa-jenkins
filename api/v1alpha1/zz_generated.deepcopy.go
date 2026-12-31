@@ -1119,6 +1119,11 @@ func (in *TenantExport) DeepCopyInto(out *TenantExport) {
 		*out = make([]string, len(*in))
 		copy(*out, *in)
 	}
+	if in.Tasks != nil {
+		in, out := &in.Tasks, &out.Tasks
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
 	if in.Callers != nil {
 		in, out := &in.Callers, &out.Callers
 		*out = make([]string, len(*in))

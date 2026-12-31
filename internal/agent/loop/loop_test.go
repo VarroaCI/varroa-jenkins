@@ -3,6 +3,7 @@ package loop
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -62,6 +63,8 @@ type noTenants struct{}
 
 func (noTenants) RunTenant(context.Context, string) (string, error)    { return "", nil }
 func (noTenants) TenantTenant(context.Context, string) (string, error) { return "", nil }
+
+func (noTenants) TenantExists(string) bool { return true }
 
 func toolTurn(id, name, args string) []provider.Delta {
 	return []provider.Delta{
@@ -593,43 +596,150 @@ func TestRun_SystemBaseReachesProvider(t *testing.T) {
 }
 
 // linkedHost answers get_run with one linked task run.
-type linkedHost struct{ stubHost }
+// linkedHost answers each tool with content.
+type linkedHost struct{ content map[string]string }
 
-func (*linkedHost) Call(context.Context, string, json.RawMessage) (agent.ToolResult, error) {
-	return agent.ToolResult{Content: `{"agentTasks":[{"result":{"summary":"SECRET"},"state":"completed","task":"review"}]}`}, nil
+func (h *linkedHost) List(context.Context) ([]agent.ToolDef, error) {
+	out := make([]agent.ToolDef, 0, len(h.content))
+	for name := range h.content {
+		out = append(out, agent.ToolDef{Name: name, Class: agent.ClassRead})
+	}
+	return out, nil
 }
+
+func (h *linkedHost) Call(_ context.Context, name string, _ json.RawMessage) (agent.ToolResult, error) {
+	if h.content[name] == "" {
+		return agent.ToolResult{Content: "run not found", IsError: true}, nil
+	}
+	return agent.ToolResult{Content: h.content[name]}, nil
+}
+
+// linkedResults runs one read turn for each call and returns the text of each tool
+// result. The message to the provider and the stored event must hold the same text.
+func linkedResults(t *testing.T, host *linkedHost, levels func(read int) map[string]agent.DataSharing, calls ...[2]string) []string {
+	t.Helper()
+	turns := make([][]provider.Delta, 0, len(calls)+1)
+	for i, call := range calls {
+		turns = append(turns, toolTurn(fmt.Sprintf("c%d", i), call[0], call[1]))
+	}
+	f := newFixture(t)
+	kp := &keepProvider{scriptProvider: scriptProvider{turns: append(turns, textTurn("done"))}}
+	f.cfg.Provider, f.cfg.Host, f.cfg.Tenants = kp, host, runTenants{tenant: "payments"}
+	reads := 0
+	f.cfg.TenantLevels = func(context.Context) (map[string]agent.DataSharing, error) {
+		reads++
+		return levels(reads), nil
+	}
+	if err := Run(t.Context(), f.cfg, TriggerStart); err != nil {
+		t.Fatal(err)
+	}
+	var sent, stored []string
+	for _, m := range kp.last.Messages {
+		if m.Role == provider.RoleTool {
+			sent = append(sent, m.Text)
+		}
+	}
+	evs, err := f.st.Events(t.Context(), f.id, 0, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range evs {
+		if e.Type != agent.EventToolResult {
+			continue
+		}
+		var res agent.ToolResultPayload
+		if err := json.Unmarshal(e.Payload, &res); err != nil {
+			t.Fatal(err)
+		}
+		stored = append(stored, res.Content)
+	}
+	if len(sent) != len(calls) || !slices.Equal(sent, stored) {
+		t.Fatalf("results of the model = %q, stored results = %q; want the same %d", sent, stored, len(calls))
+	}
+	return sent
+}
+
+const linkedRun = `{"agentTasks":[{"result":{"summary":"SECRET"},"state":"completed","task":"review","taskTenant":"security"}]}`
 
 // TestRun_FiltersTheLinkedResult proves that a session below the level logs neither
 // stores the result of a linked task run nor sends it to the model.
 func TestRun_FiltersTheLinkedResult(t *testing.T) {
 	for level, want := range map[agent.DataSharing]string{
-		agent.DataMetadata: `{"agentTasks":[{"state":"completed","task":"review"}]}`,
-		agent.DataLogs:     `{"agentTasks":[{"result":{"summary":"SECRET"},"state":"completed","task":"review"}]}`,
+		agent.DataMetadata: `{"agentTasks":[{"state":"completed","task":"review","taskTenant":"security"}]}`,
+		agent.DataLogs:     linkedRun,
 	} {
-		f := newFixture(t)
-		kp := &keepProvider{scriptProvider: scriptProvider{turns: [][]provider.Delta{toolTurn("c1", "get_run", `{"run":"r1"}`), textTurn("done")}}}
-		f.cfg.Provider, f.cfg.Host, f.cfg.Tenants = kp, &linkedHost{}, runTenants{tenant: "payments"}
-		f.cfg.TenantLevels = func(context.Context) (map[string]agent.DataSharing, error) {
-			return map[string]agent.DataSharing{"payments": level}, nil
+		got := linkedResults(t, &linkedHost{content: map[string]string{"get_run": linkedRun}},
+			func(int) map[string]agent.DataSharing { return map[string]agent.DataSharing{"payments": level} },
+			[2]string{"get_run", `{"run":"r1"}`})
+		if got[0] != want {
+			t.Errorf("%s: result = %s, want %s", level, got[0], want)
 		}
-		if err := Run(t.Context(), f.cfg, TriggerStart); err != nil {
-			t.Fatal(err)
+	}
+}
+
+// TestLoopStoresFilteredResult has the tenant of the call at logs and the linked tenant
+// at none.
+func TestLoopStoresFilteredResult(t *testing.T) {
+	const build = `{"commit":"c0ffee","job":"alpha/deploy","runId":"run-1","tenant":"alpha"}`
+	host := &linkedHost{content: map[string]string{
+		"get_run":              linkedRun,
+		"list_agent_task_runs": `{"items":[{"id":"t1","startedBy":` + build + `}]}`,
+		"get_agent_task_run":   `{"cancelledBy":` + build + `,"id":"t1","startedBy":` + build + `}`,
+		"get_job_health":       "",
+	}}
+	none := func(int) map[string]agent.DataSharing {
+		return map[string]agent.DataSharing{"alpha": agent.DataNone, "security": agent.DataNone}
+	}
+	got := linkedResults(t, host, none,
+		[2]string{"get_run", `{"run":"r1"}`},
+		[2]string{"list_agent_task_runs", `{"tenant":"payments","task":"fix"}`},
+		[2]string{"get_agent_task_run", `{"tenant":"payments","task":"fix","run":"t1"}`},
+		[2]string{"get_job_health", `{"tenant":"payments","job":"x"}`},
+	)
+	for i, tc := range []struct{ name, want string }{
+		{"The task tenant is at none", `{"agentTasks":[{"state":"completed","task":"review"}]}`},
+		{"The build tenant is at none", `{"items":[{"id":"t1","startedBy":{"tenant":"alpha"}}]}`},
+		{"The canceller of a build tenant at none", `{"cancelledBy":"run:alpha","id":"t1","startedBy":{"tenant":"alpha"}}`},
+		{"an error keeps its text", "run not found"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got[i] != tc.want {
+				t.Errorf("result = %s, want %s", got[i], tc.want)
+			}
+		})
+	}
+	t.Run("an error of a linked tool keeps its text", func(t *testing.T) {
+		got := linkedResults(t, &linkedHost{content: map[string]string{"get_agent_task_run": ""}}, none,
+			[2]string{"get_agent_task_run", `{"tenant":"payments","task":"fix","run":"t1"}`})
+		if got[0] != "run not found" {
+			t.Errorf("result = %s", got[0])
 		}
-		if n := len(kp.last.Messages); n == 0 || kp.last.Messages[n-1].Text != want {
-			t.Errorf("%s: messages of the model = %+v, want %s in the last one", level, kp.last.Messages, want)
-		}
-		evs, err := f.st.Events(t.Context(), f.id, 0, 1000)
-		if err != nil {
-			t.Fatal(err)
-		}
-		i := slices.IndexFunc(evs, func(e agent.Event) bool { return e.Type == agent.EventToolResult })
-		if i < 0 {
-			t.Fatalf("%s: no stored tool result", level)
-		}
-		var stored agent.ToolResultPayload
-		if err := json.Unmarshal(evs[i].Payload, &stored); err != nil || stored.Content != want {
-			t.Errorf("%s: stored result = %s, %v; want %s", level, stored.Content, err, want)
-		}
+	})
+}
+
+// TestRun_CutsALinkedTenantWithNoObject proves that a linked tenant with no Tenant object
+// does not get the default level.
+func TestRun_CutsALinkedTenantWithNoObject(t *testing.T) {
+	got := linkedResults(t, &linkedHost{content: map[string]string{"get_run": strings.Replace(linkedRun, "security", "gone", 1)}},
+		func(int) map[string]agent.DataSharing { return nil }, [2]string{"get_run", `{"run":"r1"}`})
+	if want := `{"agentTasks":[{"state":"completed","task":"review"}]}`; got[0] != want {
+		t.Errorf("result = %s, want %s", got[0], want)
+	}
+}
+
+// TestLoweredLevelAppliesAtTheNextCall lowers the linked tenant between two calls. The
+// first result stays in the session.
+func TestLoweredLevelAppliesAtTheNextCall(t *testing.T) {
+	call := [2]string{"get_run", `{"run":"r1"}`}
+	got := linkedResults(t, &linkedHost{content: map[string]string{"get_run": linkedRun}},
+		func(read int) map[string]agent.DataSharing {
+			if read == 1 {
+				return nil
+			}
+			return map[string]agent.DataSharing{"security": agent.DataNone}
+		}, call, call)
+	if got[0] != linkedRun || got[1] != `{"agentTasks":[{"state":"completed","task":"review"}]}` {
+		t.Errorf("results = %q, want the whole entry and then the task and the state alone", got)
 	}
 }
 
@@ -651,12 +761,14 @@ func equalTypes(a, b []agent.EventType) bool {
 	return true
 }
 
-// runTenants resolves every run to one tenant.
+// runTenants resolves every run to one tenant. No Tenant object has the name "gone".
 type runTenants struct{ tenant string }
 
 func (r runTenants) RunTenant(context.Context, string) (string, error) { return r.tenant, nil }
 
 func (runTenants) TenantTenant(_ context.Context, name string) (string, error) { return name, nil }
+
+func (runTenants) TenantExists(name string) bool { return name != "gone" }
 
 // TestRun_ReadsTenantLevelsOnEachReadCall pins that the loop reads the tenant
 // levels for each read call. A level write publishes no bus message, so a

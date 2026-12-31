@@ -108,3 +108,23 @@ func TestNoSecretValueFromModelKey(t *testing.T) {
 		t.Errorf("the runner published %d activity events, want none", n)
 	}
 }
+
+// TestTenantExistsForTheRunner reads the lookup that each Tenant agent session gets.
+func TestTenantExistsForTheRunner(t *testing.T) {
+	f := enginekeytest.New(t, map[schema.GroupVersionResource]string{
+		v1alpha1.SchemeGroupVersion.WithResource("tenants"):        "TenantList",
+		v1alpha1.SchemeGroupVersion.WithResource("tenantagents"):   "TenantAgentList",
+		v1alpha1.SchemeGroupVersion.WithResource("catalogsources"): "CatalogSourceList",
+	}, &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "varroa.dev/v1alpha1", "kind": "Tenant", "metadata": map[string]any{"name": "payments"}, "spec": map[string]any{}}})
+	objs := cache.New(f.Dyn, "varroa-system", f.Logger)
+	lookup := tenantLookup{objs: objs}
+	if lookup.TenantExists("payments") {
+		t.Error("a tenant exists before the first list")
+	}
+	go objs.Run(t.Context())
+	bustest.Eventually(t, "the object cache did not sync", objs.Synced)
+	if !lookup.TenantExists("payments") || lookup.TenantExists("gone") || lookup.TenantExists("") {
+		t.Error("the lookup does not agree with the Tenant objects")
+	}
+}

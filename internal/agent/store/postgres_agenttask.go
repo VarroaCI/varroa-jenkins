@@ -210,7 +210,16 @@ func (p *Postgres) ReturnOutputSlot(ctx context.Context, id uuid.UUID, output st
 // window. The LIKE condition selects the unique index of these keys. Another key answers
 // ErrNotFound.
 func (p *Postgres) SessionByPipelineKeyTx(ctx context.Context, tx pgx.Tx, key string) (agent.Session, error) {
-	s, err := scanSession(tx.QueryRow(ctx, pipelineKeySQL, key))
+	return pipelineKeySession(tx.QueryRow(ctx, pipelineKeySQL, key))
+}
+
+// SessionByPipelineKey is SessionByPipelineKeyTx with no transaction.
+func (p *Postgres) SessionByPipelineKey(ctx context.Context, key string) (agent.Session, error) {
+	return pipelineKeySession(p.pool.QueryRow(ctx, pipelineKeySQL, key))
+}
+
+func pipelineKeySession(row pgx.Row) (agent.Session, error) {
+	s, err := scanSession(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return agent.Session{}, ErrNotFound
 	}

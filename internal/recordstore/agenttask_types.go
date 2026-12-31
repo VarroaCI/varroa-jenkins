@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 // The reasons that only the three task kinds answer in reason_code. Each one
@@ -45,6 +46,7 @@ const (
 // taskRequest is what a step asked for. The link row stores it, and a repeated
 // start must carry the same one.
 type taskRequest struct {
+	// Task is the name as the step wrote it, also a qualified one.
 	Task   string            `json:"task"`
 	Inputs map[string]string `json:"inputs"`
 	Wait   bool              `json:"wait"`
@@ -53,6 +55,28 @@ type taskRequest struct {
 // taskRefusal builds the refusal of one task call.
 func taskRefusal(reason, format string, args ...any) *CrossTenantResponse {
 	return &CrossTenantResponse{ReasonCode: reason, Message: fmt.Sprintf(format, args...)}
+}
+
+// taskNotAvailable is the one answer for a task of another tenant that the caller
+// cannot start. veto is the message of the grant orders, and only the metric gets it.
+// The text of the answer is the same for a task with no export, a task that does not
+// exist, and a tenant that does not exist.
+func taskNotAvailable(veto string) *CrossTenantResponse {
+	return &CrossTenantResponse{
+		ReasonCode: ReasonTaskNotAvailable, Message: "the task is not available to this build", maskedVeto: veto,
+	}
+}
+
+// splitTaskName gives the tenant and the name of the task that a build of tenant
+// names. A plain name is a task of tenant, and <tenant>/<task> is a task of the named
+// tenant. ok is false for a name that no task can have.
+func splitTaskName(tenant, task string) (taskTenant, name string, ok bool) {
+	taskTenant, name, qualified := strings.Cut(task, "/")
+	if !qualified {
+		return tenant, task, task != "" && len(task) <= taskMaxNameBytes && !strings.ContainsRune(task, 0)
+	}
+	// The check of an object name also refuses a second separator.
+	return taskTenant, name, len(validation.IsDNS1123Subdomain(taskTenant)) == 0 && len(validation.IsDNS1123Subdomain(name)) == 0
 }
 
 // taskRequestRefusal answers the refusal that needs no read: the feature is off,
@@ -78,12 +102,11 @@ func taskRequestRefusal(deps AgentTaskDeps, req CrossTenantRequest) *CrossTenant
 	if req.Kind != CrossTenantKindTaskStart {
 		return nil
 	}
+	_, _, valid := splitTaskName(req.CallerTenant, req.Task)
 	switch {
 	case req.Task == "":
 		return taskRefusal(ReasonInvalidRequest, "task must name a task")
-	case strings.Contains(req.Task, "/"):
-		return taskRefusal(ReasonInvalidRequest, "task must name a task of the own tenant, with no /")
-	case len(req.Task) > taskMaxNameBytes || strings.ContainsRune(req.Task, 0):
+	case !valid:
 		return taskRefusal(ReasonInvalidRequest, "task is no valid name of a task")
 	case len(req.StageID) > taskMaxStageBytes || strings.ContainsRune(req.StageID, 0):
 		return taskRefusal(ReasonInvalidRequest, "stage_id is no valid id of a stage")

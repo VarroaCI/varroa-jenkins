@@ -134,19 +134,43 @@ cases:
     new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, cronGrace: 10m}}}
     want: accept
 
-  # Exports: exactly one of job or locks, with non-empty callers.
-  - name: export with neither job nor locks refused
+  # Exports: exactly one of job, locks, or tasks, with non-empty callers.
+  - name: export with no job, no locks, and no tasks refused
     rule: |-
-      (has(self.job)?1:0)+(has(self.locks)?1:0)==1
+      (has(self.job)?1:0)+(has(self.locks)?1:0)+(has(self.tasks)?1:0)==1
     field: spec.pipelines.exports[0]
     new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, exports: [{callers: [tenant-b]}]}}}
     want: reject
   - name: export with one job accepted
     rule: |-
-      (has(self.job)?1:0)+(has(self.locks)?1:0)==1
+      (has(self.job)?1:0)+(has(self.locks)?1:0)+(has(self.tasks)?1:0)==1
     field: spec.pipelines.exports[0]
     new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, exports: [{job: builds/*, callers: [tenant-b]}]}}}
     want: accept
+  - name: A task grant is declared on the owning tenant
+    rule: |-
+      (has(self.job)?1:0)+(has(self.locks)?1:0)+(has(self.tasks)?1:0)==1
+    field: spec.pipelines.exports[0]
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, exports: [{tasks: [review], callers: [tenant-b]}]}}}
+    want: accept
+  - name: An entry that sets a job and a task is rejected
+    rule: |-
+      (has(self.job)?1:0)+(has(self.locks)?1:0)+(has(self.tasks)?1:0)==1
+    field: spec.pipelines.exports[0]
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, exports: [{job: review, tasks: [review], callers: [tenant-b]}]}}}
+    want: reject
+  - name: A task name with a glob character stays valid
+    rule: |-
+      (has(self.job)?1:0)+(has(self.locks)?1:0)+(has(self.tasks)?1:0)==1
+    field: spec.pipelines.exports[0]
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, exports: [{tasks: ["re*"], callers: [tenant-b]}]}}}
+    want: accept
+  - name: An entry that sets locks and a task is rejected
+    rule: |-
+      (has(self.job)?1:0)+(has(self.locks)?1:0)+(has(self.tasks)?1:0)==1
+    field: spec.pipelines.exports[0]
+    new: {spec: {pipelines: {profile: lts, agentNamespace: tenant-a, exports: [{locks: [deploy-*], tasks: [review], callers: [tenant-b]}]}}}
+    want: reject
 
   - name: export with an empty job refused
     rule: |-

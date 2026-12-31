@@ -86,3 +86,26 @@ func TestTaskWriterClearsNextFire(t *testing.T) {
 		t.Errorf("the write used the subresource %q, want status", last.GetSubresource())
 	}
 }
+
+// TestTenantReaderReadsTheAPI proves that the reader of a foreign start asks the API
+// server at each call, and that a fault is an error.
+func TestTenantReaderReadsTheAPI(t *testing.T) {
+	object := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "varroa.dev/v1alpha1", "kind": "Tenant", "metadata": map[string]any{"name": "beta", "uid": "beta-uid"},
+		"spec": map[string]any{"namespaces": []any{"ns-b"}, "pipelines": map[string]any{
+			"exports": []any{map[string]any{"tasks": []any{"review"}, "callers": []any{"alpha"}}}}},
+	}}
+	dyn := fakeTaskClient(object)
+	read := tenantReader(dyn)
+	got, err := read(t.Context(), "beta")
+	if err != nil || got.UID != "beta-uid" || len(got.Spec.Pipelines.Exports) != 1 || got.Spec.Pipelines.Exports[0].Tasks[0] != "review" {
+		t.Fatalf("Tenant = %+v, %v", got, err)
+	}
+	gvr := v1alpha1.SchemeGroupVersion.WithResource("tenants")
+	if err := dyn.Resource(gvr).Delete(t.Context(), "beta", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := read(t.Context(), "beta"); err == nil || got != nil {
+		t.Errorf("after the delete: %+v, %v", got, err)
+	}
+}

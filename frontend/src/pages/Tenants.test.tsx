@@ -101,6 +101,7 @@ describe("Tenants", () => {
           exports: [
             { job: "release/*", callers: ["payments", "search"] },
             { locks: ["deploy-prod"], callers: ["alpha"] },
+            { tasks: ["review", "fix"], callers: ["alpha"] },
           ],
         },
       },
@@ -113,6 +114,8 @@ describe("Tenants", () => {
     expect(screen.getByText(/release\/\* → payments, search/)).toBeInTheDocument();
     expect(screen.getByText(/locks:/)).toBeInTheDocument();
     expect(screen.getByText(/deploy-prod → alpha/)).toBeInTheDocument();
+    expect(screen.getByText(/tasks:/)).toBeInTheDocument();
+    expect(screen.getByText(/review, fix → alpha/)).toBeInTheDocument();
   });
 
   it("can delete a tenant", async () => {

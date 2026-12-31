@@ -186,7 +186,10 @@ func dispatchCrossTenant(ctx context.Context, deps CrossTenantDeps, req CrossTen
 		return resp
 	}
 	resp.Kind = req.Kind
-	if resp.ReasonCode == ReasonCrossTenant {
+	switch {
+	case resp.maskedVeto != "":
+		deps.Metrics.addGrantDenied(ctx, crossTenantGrantDenialReason(resp.maskedVeto))
+	case resp.ReasonCode == ReasonCrossTenant:
 		deps.Metrics.addGrantDenied(ctx, crossTenantGrantDenialReason(resp.Message))
 	}
 	deps.Metrics.addRequest(ctx, req.Kind, crossTenantRequestOutcome(resp))

@@ -541,7 +541,7 @@ func (d *runnerDeps) runSession(ctx context.Context, writer agentstore.Store, se
 		SystemBase:     sessions.SystemBase(ta),
 		StepBudget:     snap.Config.Budgets.Steps,
 		ApprovalExpiry: snap.Config.ApprovalExpiry,
-		Tenants:        tenantLookup{d.tenants},
+		Tenants:        tenantLookup{s: d.tenants, objs: d.objs},
 		// Read per call, so a tenant restriction applies to the next read.
 		TenantLevels: func(c context.Context) (map[string]agent.DataSharing, error) {
 			st, err := writer.GetSettings(c, agent.ScopeGlobal)
@@ -631,7 +631,10 @@ func tenantUIDOf(sess agent.Session) string {
 }
 
 // tenantLookup maps runs and Tenants to their tenants for the data-sharing check.
-type tenantLookup struct{ s *tenantstore.Store }
+type tenantLookup struct {
+	s    *tenantstore.Store
+	objs *cache.Cache
+}
 
 var _ datashare.TenantResolver = tenantLookup{}
 
@@ -642,6 +645,12 @@ func (l tenantLookup) RunTenant(ctx context.Context, runID string) (string, erro
 // TenantTenant returns the tenant of a Tenant: the Tenant's own name.
 func (l tenantLookup) TenantTenant(_ context.Context, tenant string) (string, error) {
 	return tenant, nil
+}
+
+// TenantExists reads the Tenant objects of the core cluster. The tenant of a linked
+// task run is always one of them.
+func (l tenantLookup) TenantExists(tenant string) bool {
+	return l.objs.AcceptInput().Tenants[tenant] != nil
 }
 
 // serveHTTP serves the probes and the metrics.

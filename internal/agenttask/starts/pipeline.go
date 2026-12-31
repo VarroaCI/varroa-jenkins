@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/varroaci/varroa-jenkins/api/v1alpha1"
@@ -28,6 +31,9 @@ const taskBranchPrefix = "varroa/"
 // taskRefMessage is the text of the task_status event of a run that does not start at the
 // commit of its build.
 const taskRefMessage = "The run used the ref of the task and not the commit of the build."
+
+// tenantReadTimeout ends a read of the API server under the lock of a task.
+const tenantReadTimeout = 5 * time.Second
 
 // PipelineStart is the answer to one ask of a build. Outcome is Created, Skipped,
 // Existing, or Refused. Session is empty for Refused, and Reason is a refusal reason of
@@ -59,15 +65,31 @@ func (c *Creator) StartPipeline(ctx context.Context, ask pipeapi.StartAsk, pulls
 		if !c.Cache.Synced() {
 			return PipelineStart{}, ErrNotSynced
 		}
-		t, tenant := askedTask(c.Cache.Snapshot(), ask)
+		// A repeat gets its session, also when its Tenant or its task is gone.
+		first, err := firstStart(ask, func(key string) (agent.Session, error) { return c.PG.SessionByPipelineKey(ctx, key) })
+		if err != nil {
+			return PipelineStart{}, err
+		}
+		if first != nil {
+			return *first, nil
+		}
+		in, err := c.present(ctx, ask)
+		if err != nil {
+			return PipelineStart{}, err
+		}
+		t, tenant := askedTask(in, ask)
 		if t == nil {
 			return refusedStart(pipeapi.ReasonTaskNotAvailable), nil
 		}
 		// A read of the operator under the lock would hold a connection of the pool.
 		ready, _ := c.SandboxReady(ctx, ask.Tenant)
-		facts, err := pulls.branch(ctx, t, tenant.UID, ask)
-		if err != nil {
-			return PipelineStart{}, err
+		var facts branchFacts
+		// A build of another tenant with no permission reads no forge. The check under the
+		// lock answers it.
+		if permitted, _, _ := permittedTask(in, ask); permitted != nil || !foreignCaller(ask) {
+			if facts, err = pulls.branch(ctx, t, tenant.UID, ask); err != nil {
+				return PipelineStart{}, err
+			}
 		}
 		out, err := c.startLocked(ctx, ask, t.Namespace, ready, facts)
 		if !errors.Is(err, errStale) {
@@ -126,29 +148,21 @@ func (c *Creator) decidePipeline(ctx context.Context, tx pgx.Tx, ask pipeapi.Sta
 	answer := func(p PipelineStart) (agent.Session, []agent.EventInput, *PipelineStart, error) {
 		return agent.Session{}, nil, &p, nil
 	}
-	key := pipeapi.Key(ask.Caller.RunID, ask.Caller.StepID, ask.Caller.Attempt)
-	old, err := c.PG.SessionByPipelineKeyTx(ctx, tx, key)
-	switch {
-	case err == nil:
-		snap, err := snapshot.Read(old)
-		if err != nil {
-			return fail(err)
-		}
-		if !sameCaller(snap.Caller, ask.Caller) {
-			return answer(refusedStart(pipeapi.ReasonTaskNotAvailable))
-		}
-		return answer(PipelineStart{Session: old, Outcome: Existing})
-	case !errors.Is(err, store.ErrNotFound):
+	first, err := firstStart(ask, func(key string) (agent.Session, error) { return c.PG.SessionByPipelineKeyTx(ctx, tx, key) })
+	if err != nil {
 		return fail(err)
+	}
+	if first != nil {
+		return answer(*first)
 	}
 
 	now := c.Now().UTC()
-	t, tenant := askedTask(c.Cache.Snapshot(), ask)
-	if t == nil || t.Namespace != namespace || !accept.Enabled(t) || ask.Caller.Tenant != ask.Tenant {
-		return answer(refusedStart(pipeapi.ReasonTaskNotAvailable))
+	in, err := c.present(ctx, ask)
+	if err != nil {
+		return fail(err)
 	}
-	index := pipelineTrigger(t, ask.Caller)
-	if index < 0 {
+	t, tenant, index := permittedTask(in, ask)
+	if t == nil || t.Namespace != namespace {
 		return answer(refusedStart(pipeapi.ReasonTaskNotAvailable))
 	}
 	settings, err := c.Settings(ctx, tx)
@@ -157,7 +171,7 @@ func (c *Creator) decidePipeline(ctx context.Context, tx pgx.Tx, ask pipeapi.Sta
 	}
 
 	snap := snapshot.From(t, tenant, startreq.StartRequest{
-		TriggerType: v1alpha1.AgentTaskTriggerPipeline, TriggerIndex: index, TriggerKey: key,
+		TriggerType: v1alpha1.AgentTaskTriggerPipeline, TriggerIndex: index, TriggerKey: askKey(ask),
 		Inputs: ask.Inputs, RequestedBy: pipeapi.Actor(ask.Caller.Tenant, ask.Caller.RunID),
 	}, settings, c.Validate, c.Cluster, now)
 	snap.Caller = &snapshot.Caller{
@@ -222,6 +236,71 @@ func usableRevision(t *v1alpha1.AgentTask, r *pipeapi.Revision) bool {
 	return r != nil && followup.SameRepository(t, r.Repository) && forgeurl.IsFullRef(r.Ref) && forgeurl.IsCommitSHA(r.Commit)
 }
 
+func askKey(ask pipeapi.StartAsk) string {
+	return pipeapi.Key(ask.Caller.RunID, ask.Caller.StepID, ask.Caller.Attempt)
+}
+
+// firstStart returns the answer for a key that has a session already, or nil. Another
+// caller gets no fact of that session.
+func firstStart(ask pipeapi.StartAsk, read func(key string) (agent.Session, error)) (*PipelineStart, error) {
+	old, err := read(askKey(ask))
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	snap, err := snapshot.Read(old)
+	if err != nil {
+		return nil, err
+	}
+	out := PipelineStart{Session: old, Outcome: Existing}
+	if !sameCaller(snap.Caller, ask.Caller) {
+		out = refusedStart(pipeapi.ReasonTaskNotAvailable)
+	}
+	return &out, nil
+}
+
+// foreignCaller reports whether the build is of another tenant than the task.
+func foreignCaller(ask pipeapi.StartAsk) bool { return ask.Caller.Tenant != ask.Tenant }
+
+// present returns the objects that decide about the ask. For a build of another tenant,
+// the Tenant of the task comes from the API server, because the cache can still hold an
+// export that ended. For a build of the own tenant, it comes from there only when the
+// cache does not hold the Tenant object of the ask: the recorder can know that object
+// first. A read with no answer is an error, so the start gets no reply and no session.
+func (c *Creator) present(ctx context.Context, ask pipeapi.StartAsk) (accept.Input, error) {
+	in := c.Cache.Snapshot()
+	if !foreignCaller(ask) && slices.ContainsFunc(in.Tenants, func(t v1alpha1.Tenant) bool { return t.Name == ask.Tenant && t.UID == ask.TenantUID }) {
+		return in, nil
+	}
+	readCtx, cancel := context.WithTimeout(ctx, tenantReadTimeout)
+	defer cancel()
+	tenant, err := c.ReadTenant(readCtx, ask.Tenant)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return accept.Input{}, fmt.Errorf("read the Tenant of the task: %w", err)
+	}
+	in.Tenants = slices.DeleteFunc(slices.Clone(in.Tenants), func(t v1alpha1.Tenant) bool { return t.Name == ask.Tenant })
+	if err == nil {
+		in.Tenants = append(in.Tenants, *tenant)
+	}
+	return in, nil
+}
+
+// permittedTask returns the enabled task of the ask, its Tenant object, and the index of
+// the trigger that permits the caller. It returns nil when one condition is false.
+func permittedTask(in accept.Input, ask pipeapi.StartAsk) (*v1alpha1.AgentTask, *v1alpha1.Tenant, int) {
+	t, tenant := askedTask(in, ask)
+	if t == nil || !accept.Enabled(t) {
+		return nil, nil, -1
+	}
+	index := pipelineTrigger(t, tenant, ask.Caller)
+	if index < 0 {
+		return nil, nil, -1
+	}
+	return t, tenant, index
+}
+
 // askedTask returns the accepted task of the ask and its Tenant object, or nil. The UID
 // tells the Tenant object of the admission from a later one with the same name.
 func askedTask(in accept.Input, ask pipeapi.StartAsk) (*v1alpha1.AgentTask, *v1alpha1.Tenant) {
@@ -243,15 +322,26 @@ func sameCaller(stored *snapshot.Caller, c pipeapi.Caller) bool {
 		stored.RunID == c.RunID && stored.StepID == c.StepID && stored.Attempt == c.Attempt
 }
 
-// pipelineTrigger returns the index of the first pipeline trigger that permits the job of
-// the caller, or -1.
-func pipelineTrigger(t *v1alpha1.AgentTask, c pipeapi.Caller) int {
-	for i, trigger := range t.Spec.Triggers {
-		if trigger.Type == v1alpha1.AgentTaskTriggerPipeline && jobMatches(trigger.Jobs, c.Tenant, c.JobPath) {
-			return i
-		}
+// pipelineTrigger returns the index of the first pipeline trigger that permits the
+// caller, or -1. tenant is the Tenant object of the task. For a job of that tenant, the
+// jobs of the trigger decide. For a job of another tenant, the exports of that object
+// decide, and an entry of the jobs gives and takes no right.
+func pipelineTrigger(t *v1alpha1.AgentTask, tenant *v1alpha1.Tenant, c pipeapi.Caller) int {
+	foreign := c.Tenant != tenant.Name
+	if foreign && !exportsTask(tenant, t.Name, c.Tenant) {
+		return -1
 	}
-	return -1
+	return slices.IndexFunc(t.Spec.Triggers, func(trigger v1alpha1.AgentTaskTrigger) bool {
+		return trigger.Type == v1alpha1.AgentTaskTriggerPipeline && (foreign || jobMatches(trigger.Jobs, c.Tenant, c.JobPath))
+	})
+}
+
+// exportsTask reports whether tenant exports the task to the caller tenant. The name must
+// be equal, as in the grant check of the recorder.
+func exportsTask(tenant *v1alpha1.Tenant, task, caller string) bool {
+	return tenant.Spec.Pipelines != nil && slices.ContainsFunc(tenant.Spec.Pipelines.Exports, func(e v1alpha1.TenantExport) bool {
+		return slices.Contains(e.Tasks, task) && slices.Contains(e.Callers, caller)
+	})
 }
 
 // jobMatches reports whether jobs permits the job path. The path starts with the folder

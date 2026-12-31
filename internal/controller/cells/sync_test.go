@@ -2,6 +2,7 @@ package cells
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -356,7 +357,8 @@ func TestPlace_Reannounce_ExportsEdit(t *testing.T) {
 		return AnnounceResult{OK: true}, nil
 	}
 
-	if _, err := Place(context.Background(), in, tenant, status); err != nil {
+	out2, err := Place(context.Background(), in, tenant, status)
+	if err != nil {
 		t.Fatalf("tick 2: %v", err)
 	}
 	if calls != 1 {
@@ -371,6 +373,19 @@ func TestPlace_Reannounce_ExportsEdit(t *testing.T) {
 	if len(got.Policy.Exports) != 1 || got.Policy.Exports[0].Job != "release/*" ||
 		len(got.Policy.Exports[0].Callers) != 2 {
 		t.Errorf("Policy.Exports = %+v, want one release/* export for payments and search", got.Policy.Exports)
+	}
+
+	// An edit of an agent task export takes the same path.
+	tenant = tenant.DeepCopy()
+	tenant.Spec.Pipelines.Exports = append(tenant.Spec.Pipelines.Exports, v1alpha1.TenantExport{Tasks: []string{"review"}, Callers: []string{"search"}})
+	in.LastSync = out2.SyncCacheUpdate
+	in.Now = fixedClock(fixedNow.Add(2 * time.Minute))
+	if _, err := Place(context.Background(), in, tenant, status); err != nil {
+		t.Fatalf("tick 3: %v", err)
+	}
+	if calls != 2 || got.Generation != generationBefore || len(got.Policy.Exports) != 2 || !slices.Equal(got.Policy.Exports[1].Tasks, []string{"review"}) {
+		t.Errorf("after a task export: %d announces, generation %d, exports %+v; want 2, %d, and the task review",
+			calls, got.Generation, got.Policy.Exports, generationBefore)
 	}
 }
 

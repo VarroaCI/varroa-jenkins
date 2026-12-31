@@ -639,3 +639,23 @@ func TestAgentTaskReads_NeedAPipelinesTenant(t *testing.T) {
 		}
 	})
 }
+
+// TestTenantExistsForTheAssistant reads the lookup that each assistant session gets.
+func TestTenantExistsForTheAssistant(t *testing.T) {
+	deps := &Dependencies{}
+	lookup := assistantTenantLookup{s: &Server{deps: deps}}
+	if lookup.TenantExists("team-a") {
+		t.Error("a tenant exists with no cache")
+	}
+	source := &fakeAgentTaskSource{in: taskaccept.Input{Tenants: []v1alpha1.Tenant{{ObjectMeta: metav1.ObjectMeta{Name: "team-a"}}}}}
+	deps.AgentTaskSource = source
+	for name, want := range map[string]bool{"team-a": true, "gone": false, "": false} {
+		if got := lookup.TenantExists(name); got != want {
+			t.Errorf("%q exists = %v, want %v", name, got, want)
+		}
+	}
+	source.unsynced = true
+	if lookup.TenantExists("team-a") {
+		t.Error("a tenant exists while the cache is not complete")
+	}
+}
