@@ -15,6 +15,17 @@ error, so alert on any increase. The recorder also exports `recorder_fence_veto_
 `recorder_job_home_changed_total`, and logs each refused
 claim; see [Build claims](build-claims.md).
 
+With `agentTasks.enabled`, the recorder also exports two ages in seconds. Each is 0 when nothing waits:
+
+- `recorder_agent_task_oldest_ask_seconds`: the oldest start of a pipeline step with no answer.
+- `recorder_agent_task_oldest_cancel_seconds`: the oldest cancel of a build whose task run has not
+  ended.
+
+Alert when the first stays above 60 or the second above 300. Then check that `varroa-agent` runs,
+that its version is the version of the recorder, and that `varroa.bus.permission_violations` does not
+increase. The recorder logs a warning for each request with no answer. A start with no answer ends
+after its deadline, and its step fails.
+
 The operator exports `varroa.imperative_command.results`, tagged with `kind` (for example
 `cancel_build`) and `outcome` (`success`, `failure`, or `deferred`; a deferred restart waits for
 running builds). The mite logs each result with the kind, the job path, the run, and the reason:

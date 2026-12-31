@@ -63,7 +63,7 @@ func taskStart(ctx context.Context, pool *pgxpool.Pool, deps AgentTaskDeps, req 
 		return CrossTenantResponse{}, err
 	}
 	if reserved {
-		notifyTaskRow(deps.Runs, intent)
+		notifyTaskRow(deps.Runs, taskOwnerOf(intent))
 		if deps.OnReservation != nil {
 			deps.OnReservation()
 		}

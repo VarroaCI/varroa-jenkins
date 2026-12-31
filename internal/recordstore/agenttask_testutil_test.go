@@ -4,11 +4,18 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"log/slog"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/varroaci/varroa-jenkins/internal/agenttask/pipeapi"
+	"github.com/varroaci/varroa-jenkins/internal/bus"
 )
 
 const (
@@ -162,6 +169,8 @@ func (fx *taskFixture) reserve(t *testing.T, run taskTestRun) string {
 	t.Helper()
 	step := uuid.NewString()
 	fx.wantAdmission(t, taskRequestOf(CrossTenantKindTaskStart, run, step), taskAdmissionPending)
+	// The placement of the fixture names no Tenant object, and an ask needs its UID.
+	fx.exec(t, `UPDATE varroa.run_agent_tasks SET task_tenant_uid = 'uid-1' WHERE run_id = $1 AND step_id = $2`, run.id, step)
 	return step
 }
 
@@ -281,4 +290,213 @@ func (fx *taskFixture) event(t *testing.T, session uuid.UUID, kind, payload stri
 func (fx *taskFixture) endSession(t *testing.T, session uuid.UUID, state string) {
 	t.Helper()
 	fx.exec(t, `UPDATE varroa.agent_sessions SET state = $2, ended_at = now() WHERE id = $1`, session, state)
+}
+
+// linkRow is the part of a link row that the tests of the workers and of the round
+// read.
+type linkRow struct {
+	Admission         string     `json:"admission"`
+	AdmissionReason   string     `json:"admission_reason"`
+	StartMode         string     `json:"start_mode"`
+	Waited            bool       `json:"waited"`
+	SessionID         string     `json:"session_id"`
+	TaskNamespace     string     `json:"task_namespace"`
+	TaskUID           string     `json:"task_uid"`
+	TaskName          string     `json:"task_name"`
+	State             string     `json:"state"`
+	SkipReason        string     `json:"skip_reason"`
+	ExitCode          *int       `json:"exit_code"`
+	ErrorCode         string     `json:"error_code"`
+	PullRequestURL    string     `json:"pull_request_url"`
+	EndedAt           *time.Time `json:"ended_at"`
+	KeyScannedAt      *time.Time `json:"key_scanned_at"`
+	CancelRequestedAt *time.Time `json:"cancel_requested_at"`
+	CancelReason      string     `json:"cancel_reason"`
+	CancelledBy       string     `json:"cancelled_by"`
+	CancelAuditedAt   *time.Time `json:"cancel_audited_at"`
+}
+
+// oneRow reads the only link row of run.
+func (fx *taskFixture) oneRow(t *testing.T, run taskTestRun) linkRow {
+	t.Helper()
+	var row linkRow
+	if err := json.Unmarshal([]byte(fx.wantRows(t, run, 1)[0]), &row); err != nil {
+		t.Fatalf("decode a link row: %v", err)
+	}
+	return row
+}
+
+// buildSession stores the session of a task run that step of run started, as the
+// agent runner does. report is the report of its context.
+func (fx *taskFixture) buildSession(t *testing.T, run taskTestRun, step, state string, report map[string]any) uuid.UUID {
+	t.Helper()
+	s := taskSession{state: state, context: map[string]any{
+		"tenant": testTenant, "tenantUID": "uid-1",
+		"task":    map[string]any{"namespace": "ns-acme", "name": "review", "uid": "task-uid"},
+		"trigger": map[string]any{"type": "pipeline", "key": pipeapi.Key(run.id.String(), step, 1)},
+		"caller": map[string]any{"cluster": testCluster, "tenant": testTenant, "runID": run.id.String(),
+			"stepID": step, "attempt": 1, "wait": "waited"},
+		"report": report,
+	}}
+	if state == "skipped" {
+		s.skipReason = "concurrency"
+	}
+	return fx.seedSession(t, s)
+}
+
+// linked gives one run with an accepted row and a live session.
+func (fx *taskFixture) linked(t *testing.T) (taskTestRun, string, uuid.UUID) {
+	t.Helper()
+	run := fx.newRun(t)
+	step := fx.reserve(t, run)
+	session := fx.buildSession(t, run, step, "running", nil)
+	if !fx.linkSession(t, run, step, session) {
+		t.Fatal("the session was not linked")
+	}
+	return run, step, session
+}
+
+func (fx *taskFixture) linkSession(t *testing.T, run taskTestRun, step string, session uuid.UUID) bool {
+	t.Helper()
+	changed := false
+	err := inTaskTx(context.Background(), fx.pool, pgx.TxOptions{}, func(tx pgx.Tx) (_ bool, err error) {
+		changed, err = linkTaskSession(context.Background(), tx, taskRowKey{run.id, step, 1}, session)
+		return changed, err
+	})
+	if err != nil {
+		t.Fatalf("link: %v", err)
+	}
+	return changed
+}
+
+// cancelledBy ends a session as cancelled, with the canceller in its report.
+func (fx *taskFixture) cancelledBy(t *testing.T, session uuid.UUID, by string) {
+	t.Helper()
+	fx.exec(t, `UPDATE varroa.agent_sessions SET state = 'cancelled', ended_at = now(),
+		context = context || jsonb_build_object('report', jsonb_build_object('cancelled_by', $2::text)) WHERE id = $1`, session, by)
+}
+
+// setEnd writes the end of run as the ledger stores it. An empty reason is none.
+func (fx *taskFixture) setEnd(t *testing.T, run taskTestRun, status, result, reason string) {
+	t.Helper()
+	fx.exec(t, `UPDATE varroa.runs SET status = $2, result = NULLIF($3, ''),
+		payload = CASE WHEN $4 = '' THEN COALESCE(payload, '{}') - 'interrupted_reason'
+		               ELSE COALESCE(payload, '{}') || jsonb_build_object('interrupted_reason', $4::text) END
+		WHERE run_id = $1`, run.id, status, result, reason)
+}
+
+// ownerGone lists the owner of the runs of the fixture as a gone pod. A nil
+// confirmed is an entry with no proof.
+func (fx *taskFixture) ownerGone(t *testing.T, confirmed *time.Time) {
+	t.Helper()
+	raw, err := json.Marshal([]TenantSyncDeadInstance{{
+		Instance: runningOwnerInstance, LastSeenAt: time.Now().Add(-24 * time.Hour), ConfirmedGoneAt: confirmed,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.exec(t, `UPDATE varroa.tenant_placements SET dead_instances = $1::jsonb`, string(raw))
+}
+
+func (fx *taskFixture) workerDeps() TaskWorkerDeps {
+	return TaskWorkerDeps{Pool: fx.pool, Cluster: testCluster, Runs: fx.deps.Runs, Logger: slog.New(slog.DiscardHandler)}
+}
+
+// round runs one pass of the task link round.
+func (fx *taskFixture) round(t *testing.T, cancels *TaskCancelWorker) {
+	t.Helper()
+	if err := RunTaskLinkRound(context.Background(), fx.pool, TaskLinkConfig{Runs: fx.deps.Runs, Cancels: cancels}); err != nil {
+		t.Fatalf("task link round: %v", err)
+	}
+}
+
+// passDeadline moves the deadline of each reservation to the past.
+func (fx *taskFixture) passDeadline(t *testing.T) {
+	t.Helper()
+	fx.exec(t, `UPDATE varroa.run_agent_tasks SET ask_deadline = now() - interval '1 minute' WHERE admission = 'pending'`)
+}
+
+// endLeases ends the lease of each ask.
+func (fx *taskFixture) endLeases(t *testing.T) {
+	t.Helper()
+	fx.exec(t, `UPDATE varroa.run_agent_tasks SET ask_leased_until = now() - interval '1 second'`)
+}
+
+// taskRunner is the agent runner of a test. It answers with answer and records
+// each request.
+type taskRunner struct {
+	mu       sync.Mutex
+	subjects []string
+	starts   []pipeapi.StartAsk
+	cancels  []pipeapi.CancelAsk
+	// limits holds the time limit of each request.
+	limits   []time.Duration
+	onStart  func(pipeapi.StartAsk) (pipeapi.StartReply, error)
+	onCancel func(pipeapi.CancelAsk) (pipeapi.CancelReply, error)
+}
+
+var errNoTaskAnswer = errors.New("no answer")
+
+func (r *taskRunner) request(_ context.Context, subject string, data []byte, limit time.Duration) ([]byte, error) {
+	r.mu.Lock()
+	r.limits = append(r.limits, limit)
+	r.mu.Unlock()
+	switch subject {
+	case bus.AgentTasksPipelineStartSubject:
+		ask, err := pipeapi.DecodeStartAsk(data)
+		if err != nil {
+			return nil, err
+		}
+		r.mu.Lock()
+		r.subjects, r.starts = append(r.subjects, subject), append(r.starts, ask)
+		r.mu.Unlock()
+		if r.onStart == nil {
+			return nil, errNoTaskAnswer
+		}
+		reply, err := r.onStart(ask)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(reply)
+	case bus.AgentTasksPipelineCancelSubject:
+		ask, err := pipeapi.DecodeCancelAsk(data)
+		if err != nil {
+			return nil, err
+		}
+		r.mu.Lock()
+		r.subjects, r.cancels = append(r.subjects, subject), append(r.cancels, ask)
+		r.mu.Unlock()
+		if r.onCancel == nil {
+			return nil, errNoTaskAnswer
+		}
+		reply, err := r.onCancel(ask)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(reply)
+	}
+	return nil, errors.New("unknown subject")
+}
+
+func (fx *taskFixture) startWorker(r *taskRunner) *TaskStartWorker {
+	w := NewTaskStartWorker(fx.workerDeps())
+	w.request = r.request
+	return w
+}
+
+func (fx *taskFixture) cancelWorker(r *taskRunner) *TaskCancelWorker {
+	w := NewTaskCancelWorker(fx.workerDeps())
+	w.request = r.request
+	return w
+}
+
+// doJobs does each due job of a worker and answers their count.
+func doJobs(next func(context.Context) taskJob) int {
+	for n := 0; ; n++ {
+		job := next(context.Background())
+		if job == nil {
+			return n
+		}
+		job(context.Background())
+	}
 }

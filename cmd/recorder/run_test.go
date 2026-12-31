@@ -11,11 +11,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
 
 	"github.com/varroaci/varroa-jenkins/internal/api/activity"
@@ -238,9 +241,107 @@ func TestAgentTaskDepsFromTheEnvironment(t *testing.T) {
 			t.Errorf("agentTasksFromEnv() with %q = %v, want %v", value, got, want)
 		}
 	}
-	deps := agentTaskDeps(Config{AgentTasks: true, ClusterName: "core", DashboardURL: "https://varroa.example.test"})
-	if !deps.AgentTasks || deps.Cluster != "core" || deps.DashboardURL != "https://varroa.example.test" {
+	nudged := false
+	deps := agentTaskDeps(Config{AgentTasks: true, ClusterName: "core", DashboardURL: "https://varroa.example.test"}, func() { nudged = true })
+	deps.OnReservation()
+	if !nudged || !deps.AgentTasks || deps.Cluster != "core" || deps.DashboardURL != "https://varroa.example.test" {
 		t.Errorf("agentTaskDeps() = %+v", deps)
+	}
+}
+
+// recordingMeters records each request for a meter and the name of each gauge.
+type recordingMeters struct {
+	noop.MeterProvider
+	meters int
+	gauges []string
+}
+
+func (r *recordingMeters) Meter(string, ...metric.MeterOption) metric.Meter {
+	r.meters++
+	return recordingMeter{provider: r}
+}
+
+type recordingMeter struct {
+	noop.Meter
+	provider *recordingMeters
+}
+
+func (m recordingMeter) Float64ObservableGauge(name string, _ ...metric.Float64ObservableGaugeOption) (metric.Float64ObservableGauge, error) {
+	m.provider.gauges = append(m.provider.gauges, name)
+	return noop.Float64ObservableGauge{}, nil
+}
+
+// TestAgentTaskWorkers starts the workers of the agent tasks for each value of the
+// signal. The database gives no answer, and no worker may stop for that reason.
+func TestAgentTaskWorkers(t *testing.T) {
+	pool, err := pgxpool.New(context.Background(), "postgres://127.0.0.1:1/none?sslmode=disable&connect_timeout=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	for signal, on := range map[string]bool{"": false, "0": false, "true": false, "1": true} {
+		t.Run("signal "+signal, func(t *testing.T) {
+			t.Setenv("VARROA_AGENT_TASKS", signal)
+			srv := bustest.StartDenyServer(t)
+			connect := func(user, pass, inbox string) *bus.Conn {
+				conn, err := bus.Connect(srv.URL(), bus.Config{Username: user, Password: pass, InboxPrefix: inbox})
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(conn.Close)
+				return conn
+			}
+			client := connect(bustest.ClientUser, bustest.ClientPassword, "_INBOX_agentrunner")
+			// A server with a subscriber that gives no answer lets the request time out.
+			subscribed := func(cluster string) bool {
+				_, err := client.Request(bus.AgentSessionSubject(cluster, "acme"), []byte(`{"kind":"assistant"}`), 100*time.Millisecond)
+				return !bus.IsNoResponder(err)
+			}
+			meters := &recordingMeters{}
+			cfg := Config{AgentTasks: agentTasksFromEnv(), ClusterName: "core"}
+			workers, nudge, err := agentTaskWorkers(cfg, recordstore.TaskWorkerDeps{
+				Pool: pool, Conn: connect(bustest.RestrictedUser, bustest.RestrictedPassword, "_INBOX_recorder"),
+				Cluster: cfg.ClusterName, Logger: slog.New(slog.DiscardHandler),
+			}, meters)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !on {
+				// Each instrument needs a meter, so no meter means no instrument of any kind.
+				if meters.meters != 0 || len(meters.gauges) != 0 {
+					t.Errorf("with the feature off: %d meters, gauges %v", meters.meters, meters.gauges)
+				}
+				if workers != nil || nudge != nil || subscribed("core") {
+					t.Errorf("the feature off has %d workers", len(workers))
+				}
+				return
+			}
+			wantGauges := []string{"recorder_agent_task_oldest_ask_seconds", "recorder_agent_task_oldest_cancel_seconds"}
+			if !slices.Equal(meters.gauges, wantGauges) {
+				t.Errorf("gauges = %v, want %v", meters.gauges, wantGauges)
+			}
+			if len(workers) != 4 || nudge == nil {
+				t.Fatalf("workers = %d, want 4 and a nudge", len(workers))
+			}
+			nudge()
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan error, 1)
+			go func() { done <- runWorkers(ctx, workers...) }()
+			bustest.Eventually(t, "the recorder does not subscribe to the notices", func() bool { return subscribed("core") })
+			if subscribed("member-b") {
+				t.Error("the recorder reads the notices of another cluster")
+			}
+			cancel()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Errorf("a worker stopped early: %v", err)
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatal("the workers do not stop")
+			}
+			bustest.Eventually(t, "the subscription stays", func() bool { return !subscribed("core") })
+		})
 	}
 }
 

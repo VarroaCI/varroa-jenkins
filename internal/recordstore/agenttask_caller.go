@@ -9,7 +9,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // callerFacts is what taskCaller read about the caller of a task call. A handler
@@ -215,11 +214,16 @@ func readTaskLinkRow(ctx context.Context, tx pgx.Tx, runID uuid.UUID, stepID str
 // the same owner of the run.
 var oneSnapshot = pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
 
+// taskTxBeginner is a pool or a pooled connection.
+type taskTxBeginner interface {
+	BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error)
+}
+
 // inTaskTx runs fn in one transaction and commits it when fn answers commit. A
 // call that locks rows needs the zero options, because it must read what another
 // transaction committed while it waited.
-func inTaskTx(ctx context.Context, pool *pgxpool.Pool, opts pgx.TxOptions, fn func(tx pgx.Tx) (commit bool, err error)) error {
-	tx, err := pool.BeginTx(ctx, opts)
+func inTaskTx(ctx context.Context, db taskTxBeginner, opts pgx.TxOptions, fn func(tx pgx.Tx) (commit bool, err error)) error {
+	tx, err := db.BeginTx(ctx, opts)
 	if err != nil {
 		return fmt.Errorf("begin the transaction of a task call: %w", err)
 	}

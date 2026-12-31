@@ -102,11 +102,50 @@ func wireActivityPublisher(ingester *recordstore.Ingester, backstop *recordstore
 }
 
 // agentTaskDeps gives the settings of the task kinds to the cross-tenant
-// responder.
-func agentTaskDeps(cfg Config) recordstore.AgentTaskDeps {
+// responder. onReservation can be nil.
+func agentTaskDeps(cfg Config, onReservation func()) recordstore.AgentTaskDeps {
 	return recordstore.AgentTaskDeps{
 		AgentTasks: cfg.AgentTasks, Cluster: cfg.ClusterName, DashboardURL: cfg.DashboardURL,
+		OnReservation: onReservation,
 	}
+}
+
+// agentTaskWorkers returns the workers of the agent tasks, and the function that
+// asks for a look at a new reservation. With the feature off, both are nil: the
+// recorder then has no subscription, no round, no request, and no gauge of it.
+func agentTaskWorkers(cfg Config, deps recordstore.TaskWorkerDeps, mp metric.MeterProvider) ([]namedWorker, func(), error) {
+	if !cfg.AgentTasks {
+		return nil, nil, nil
+	}
+	if err := recordstore.RegisterTaskMetrics(mp, deps.Pool); err != nil {
+		return nil, nil, fmt.Errorf("register agent task metrics: %w", err)
+	}
+	starts := recordstore.NewTaskStartWorker(deps)
+	cancels := recordstore.NewTaskCancelWorker(deps)
+	round := recordstore.TaskLinkConfig{
+		ConfirmedGoneGrace: cfg.confirmedGoneGrace(), Runs: deps.Runs, Cancels: cancels, Logger: deps.Logger,
+	}
+	untilDone := func(run func(context.Context)) func(context.Context) error {
+		return func(ctx context.Context) error {
+			run(ctx)
+			return nil
+		}
+	}
+	return []namedWorker{
+		{"agent task starts", untilDone(starts.Run)},
+		{"agent task cancels", untilDone(cancels.Run)},
+		{"agent task link round", untilDone(func(ctx context.Context) {
+			recordstore.RunTaskLinkScheduler(ctx, deps.Pool, round)
+		})},
+		{"agent task notices", func(ctx context.Context) error {
+			sub, err := recordstore.RegisterTaskSessionNotices(deps, cancels.Nudge)
+			if err != nil {
+				return err
+			}
+			<-ctx.Done()
+			return sub.Unsubscribe()
+		}},
+	}, starts.Nudge, nil
 }
 
 // identityDrainTimeout bounds the end of the identity responders. The gateway
@@ -379,9 +418,15 @@ func run(ctx context.Context, cfg Config) error {
 		<-ctx.Done()
 		return sub.Unsubscribe()
 	}
+	taskFns, onReservation, err := agentTaskWorkers(cfg, recordstore.TaskWorkerDeps{
+		Pool: pool, Conn: busConn, Cluster: cfg.ClusterName, Runs: runNotifier, Activity: activityPub, Logger: logger,
+	}, mp)
+	if err != nil {
+		return err
+	}
 	crossTenantResponderFn := func(ctx context.Context) error {
 		sub, err := recordstore.RegisterCrossTenantResponder(mp, busConn, pool, store, fleetLockMetrics, runNotifier,
-			agentTaskDeps(cfg), logger)
+			agentTaskDeps(cfg, onReservation), logger)
 		if err != nil {
 			return err
 		}
@@ -452,7 +497,7 @@ func run(ctx context.Context, cfg Config) error {
 
 	workerDone := make(chan error, 1)
 	go func() {
-		workerDone <- runWorkers(goroutineCtx, append(identityFns,
+		workerDone <- runWorkers(goroutineCtx, append(append(identityFns, taskFns...),
 			namedWorker{"ingest", ingestFn},
 			namedWorker{"claim responder", responderFn},
 			namedWorker{"owner responder", ownerResponderFn},
@@ -524,8 +569,9 @@ type namedWorker struct {
 // workers is open-ended; run passes ingest, the claim responder, the
 // owner responder, the tenant purge responder, the tenant sync
 // responder, maintenance, the activity ingest consumer, the run
-// notifier, the backstop scheduler, and the two workers of the identity
-// signer when the secrets engine is on.
+// notifier, the backstop scheduler, the two workers of the identity
+// signer when the secrets engine is on, and the four workers of the agent
+// tasks when that feature is on.
 func runWorkers(ctx context.Context, workers ...namedWorker) error {
 	workerCtx, stopWorkers := context.WithCancel(ctx)
 	defer stopWorkers()
