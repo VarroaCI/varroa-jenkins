@@ -1,8 +1,19 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
+	"testing"
+
+	"github.com/getkin/kin-openapi/openapi3"
+
+	"github.com/varroaci/varroa-jenkins/api/openapi"
+	"github.com/varroaci/varroa-jenkins/internal/agent"
+	"github.com/varroaci/varroa-jenkins/internal/agent/store"
+	"github.com/varroaci/varroa-jenkins/internal/auth"
+	"github.com/varroaci/varroa-jenkins/internal/recordstore"
 )
 
 // The contract server turns agent tasks on and has no record store, so each
@@ -71,4 +82,101 @@ func init() {
 				WantStatus: http.StatusUnauthorized},
 		)
 	}
+}
+
+// servedSchema returns one component schema of the served document. A schema that only a
+// path names has the prefix of its file.
+func servedSchema(t *testing.T, name string) *openapi3.Schema {
+	t.Helper()
+	doc, err := (&openapi3.Loader{IsExternalRefsAllowed: false}).LoadFromData(openapi.SpecJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{name, "components_schemas_" + name} {
+		if ref := doc.Components.Schemas[key]; ref != nil {
+			return ref.Value
+		}
+	}
+	t.Fatalf("no schema %s", name)
+	return nil
+}
+
+func matchesSchema(t *testing.T, name string, body any) {
+	t.Helper()
+	if err := servedSchema(t, name).VisitJSON(body, openapi3.MultiErrors()); err != nil {
+		t.Errorf("%v does not match %s: %v", body, name, err)
+	}
+}
+
+func TestContractRunAgentTasks(t *testing.T) {
+	t.Run("Each form of an entry", func(t *testing.T) {
+		f := newLinkedFixture(t,
+			linkedRow("team-a", func(r *recordstore.RunAgentTask) {
+				r.State, r.SkipReason, r.ErrorCode, r.CancelledBy = "cancelled", "budget_day", "exit_nonzero", "run:team-a/"+linkedBuild
+			}),
+			linkedRow("payments", nil),
+			linkedRow("team-a", func(r *recordstore.RunAgentTask) { r.Result, r.CancelledBy = json.RawMessage("null"), "bob" }),
+			linkedRow("team-a", func(r *recordstore.RunAgentTask) { r.Admission, r.StageID = "start_lost", "" }))
+		body := f.readRun(t, f.reader)
+		if list, _ := body["agentTasks"].([]any); len(list) != 4 {
+			t.Fatalf("agentTasks = %v, want four entries", body["agentTasks"])
+		}
+		matchesSchema(t, "RunDetail", body)
+		required := []string{"attempt", "stageId", "state", "stepId", "task"}
+		if got := slices.Sorted(slices.Values(servedSchema(t, "RunAgentTask").Required)); !slices.Equal(got, required) {
+			t.Errorf("required fields = %q, want the short entry %q", got, required)
+		}
+	})
+
+	t.Run("An HTTP reader gets the result", func(t *testing.T) {
+		for _, result := range []string{`{"a":[1,null]}`, `[1,2]`, `"text"`, `7`, `true`, `null`} {
+			f := newLinkedFixture(t, linkedRow("team-a", func(r *recordstore.RunAgentTask) { r.Result = json.RawMessage(result) }))
+			body := f.readRun(t, f.reader)
+			got, err := json.Marshal(body["agentTasks"].([]any)[0].(map[string]any)["result"])
+			if err != nil || string(got) != result {
+				t.Errorf("result = %s, %v, want %s", got, err, result)
+			}
+			matchesSchema(t, "RunDetail", body)
+		}
+	})
+
+	t.Run("An HTTP reader is not limited", func(t *testing.T) {
+		f := newLinkedFixture(t, linkedRow("team-a", nil))
+		level := agent.TenantLevel{Tenant: "team-a", Level: agent.DataMetadata}
+		if _, err := f.mem.PutSettings(t.Context(), agent.ScopeGlobal, store.SettingsPatch{TenantSet: &level}, "ops"); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.only(t, f.reader); got["result"] == nil {
+			t.Errorf("entry = %v, want the result", got)
+		}
+	})
+
+	t.Run("The entry holds no content of the transcript", func(t *testing.T) {
+		row := linkedRow("team-a", nil)
+		f := newLinkedFixture(t, row)
+		addTaskRunEvents(t, f.tenantAgentFixture, func(s *agent.Session) {
+			s.ID, s.StartedAt = *row.SessionID, *row.SessionStartedAt
+			s.Context["inputs"] = map[string]any{"path": "input-text"}
+		}, taskEvent(t, agent.EventOutput, agent.OutputPayload{Stream: "stdout", Text: "output-text"}),
+			taskEvent(t, agent.EventError, agent.ErrorPayload{Code: agent.CodeExitNonzero, Message: "error-text"}))
+		raw, err := json.Marshal(f.only(t, f.reader))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, text := range []string{"output-text", "error-text", "input-text", "transcript", "errorMessage"} {
+			if strings.Contains(string(raw), text) {
+				t.Errorf("entry = %s, want no %s", raw, text)
+			}
+		}
+	})
+
+	t.Run("The build of a task run", func(t *testing.T) {
+		f, run, _ := newTaskResponseRun(t, false)
+		for _, claims := range []*auth.Claims{f.reader, f.auditor} {
+			matchesSchema(t, "AssistantSessionDetail", decodeMap(t, f.do(t, claims, http.MethodGet, "/assistant/sessions/"+run.String(), nil)))
+			matchesSchema(t, "AssistantApprovalList", decodeMap(t, f.do(t, claims, http.MethodGet, "/assistant/approvals?session="+run.String(), nil)))
+			matchesSchema(t, "AgentTaskRunList", decodeMap(t, f.do(t, claims, http.MethodGet, strings.TrimSuffix(reviewRuns, "/"), nil)))
+			matchesSchema(t, "AgentTaskRunDetail", decodeMap(t, f.do(t, claims, http.MethodGet, reviewRuns+run.String(), nil)))
+		}
+	})
 }

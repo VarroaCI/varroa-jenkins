@@ -38,6 +38,8 @@ describe("applyEvent", () => {
     m = applyEvent(m, frame(3, "approval_resolved", { approval_id: "a1", state: "approved", resolved_by: "alice" }));
     expect(m.calls.c1.approval?.state).toBe("approved");
     expect(m.calls.c1.approval?.resolvedBy).toBe("alice");
+    const build = applyEvent(m, frame(4, "approval_resolved", { approval_id: "a1", state: "denied", resolved_by: { tenant: "payments", job: "payments/deploy", runId: "r1", buildNumber: 41 } }));
+    expect(build.calls.c1.approval?.resolvedBy).toBe("the build payments/deploy #41");
     m = applyEvent(m, frame(4, "tool_result", { call_id: "c1", name: "restart_run", content: "ok", is_error: false, data_level: "logs" }));
     expect(callLabel(m.calls.c1)).toBe("Returned");
     expect(m.calls.c1.result?.dataLevel).toBe("logs");

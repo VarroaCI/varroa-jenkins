@@ -125,6 +125,9 @@ func taskMiddleware(s *server.MCPServer, deps *api.Dependencies) server.ToolHand
 			}
 			res, err := next(agent.WithSessionContext(ctx, agent.SessionContext{SessionID: sess.ID, Values: values}), req)
 			filterResult(name, agent.DataSharing(snap.DataSharing), res)
+			if name == "get_run" {
+				cutLinkedTasks(res)
+			}
 			return res, err
 		}
 	}
@@ -133,12 +136,45 @@ func taskMiddleware(s *server.MCPServer, deps *api.Dependencies) server.ToolHand
 // filterResult removes the fields above the level from both forms of a result:
 // the text and the structured content hold the same object.
 func filterResult(tool string, level agent.DataSharing, res *mcp.CallToolResult) {
+	rewriteResult(res, func(content string) string { return datashare.Filter(tool, level, content) })
+}
+
+// cutLinkedTasks cuts each task run of a get_run answer to its task and its state, in
+// both forms. A task run can hold data of another task, and a task session has no right
+// on it.
+func cutLinkedTasks(res *mcp.CallToolResult) {
+	rewriteResult(res, func(content string) string {
+		var obj map[string]json.RawMessage
+		if json.Unmarshal([]byte(content), &obj) != nil {
+			return content
+		}
+		raw, ok := obj["agentTasks"]
+		if !ok {
+			return content
+		}
+		// A list that does not decode goes away, because the cut cannot read it.
+		delete(obj, "agentTasks")
+		var entries []struct {
+			Task  string `json:"task"`
+			State string `json:"state"`
+		}
+		if json.Unmarshal(raw, &entries) == nil {
+			obj["agentTasks"], _ = json.Marshal(entries)
+		}
+		// Each value of obj comes from valid JSON, so the marshal cannot fail.
+		out, _ := json.Marshal(obj)
+		return string(out)
+	})
+}
+
+// rewriteResult applies edit to both forms of a result.
+func rewriteResult(res *mcp.CallToolResult, edit func(string) string) {
 	if res == nil {
 		return
 	}
 	for i, c := range res.Content {
 		if text, ok := c.(mcp.TextContent); ok {
-			text.Text = datashare.Filter(tool, level, text.Text)
+			text.Text = edit(text.Text)
 			res.Content[i] = text
 		}
 	}
@@ -150,5 +186,5 @@ func filterResult(tool string, level agent.DataSharing, res *mcp.CallToolResult)
 		res.StructuredContent = nil
 		return
 	}
-	res.StructuredContent = json.RawMessage(datashare.Filter(tool, level, string(raw)))
+	res.StructuredContent = json.RawMessage(edit(string(raw)))
 }

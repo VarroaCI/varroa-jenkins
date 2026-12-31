@@ -71,8 +71,9 @@ func (s *Server) handleListAssistantApprovals(w http.ResponseWriter, r *http.Req
 		return
 	}
 	items := make([]assistantApprovalJSON, 0, len(page.Items))
+	view := s.newTaskProjection(claims)
 	for _, a := range page.Items {
-		items = append(items, toAssistantApprovalJSON(a, nil))
+		items = append(items, view.approvalJSON(r.Context(), a, nil))
 	}
 	s.writeJSON(w, http.StatusOK, map[string]any{"items": items, "nextCursor": page.NextCursor})
 }
@@ -142,7 +143,7 @@ func (s *Server) resolveAssistantApproval(w http.ResponseWriter, r *http.Request
 			return
 		}
 		s.writeJSON(w, http.StatusOK, map[string]any{
-			"approval": toAssistantApprovalJSON(denied, nil),
+			"approval": s.newTaskProjection(claims).approvalJSON(ctx, denied, nil),
 			"result":   map[string]any{"content": "denied by " + ActorFrom(claims), "isError": true},
 		})
 		return

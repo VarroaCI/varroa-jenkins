@@ -31,6 +31,7 @@ var historyRuleIdents = map[string]bool{
 var runsReadsKeepingDuplicates = map[string]string{
 	"reader.go:GetRun":                        "one run by id; a DUPLICATE run stays visible to its own read",
 	"reader.go:getRunWithoutIntent":           "one run by id; a DUPLICATE run stays visible to its own read",
+	"reader.go:readRunRow":                    "one run by id; a DUPLICATE run stays visible to its own read",
 	"reader.go:ListRuns":                      "a run list keeps every row, including DUPLICATE runs",
 	"reader_runs_across.go:ListRunsAcross":    "a run list keeps every row, including DUPLICATE runs",
 	"reader_search.go:searchRuns":             "a search keeps every row, including DUPLICATE runs",

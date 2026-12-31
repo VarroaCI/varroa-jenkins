@@ -66,6 +66,7 @@ func runContract(t *testing.T, f factory) {
 		{"AgentTaskSkipReasons", testAgentTaskSkipReasons},
 		{"PutAgentTaskUnattended", testPutAgentTaskUnattended},
 		{"ErrorCodes", testErrorCodes},
+		{"DeniedBy", testDeniedBy},
 		{"TaskReport", testTaskReport},
 		{"TaskOutput", testTaskOutput},
 		{"TaskOutputChunks", testTaskOutputChunks},

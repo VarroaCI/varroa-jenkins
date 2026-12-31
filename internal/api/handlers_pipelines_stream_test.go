@@ -538,3 +538,51 @@ func TestHandleTenantRunStream_FrameCarriesTheNotification(t *testing.T) {
 		t.Errorf("frame data = %+v, want a stage notification for team-a", decoded)
 	}
 }
+
+func TestTaskEventStream(t *testing.T) {
+	own := []TenantRef{{Cluster: "core", Tenant: "team-a", Folder: "team-a"}}
+
+	t.Run("A reader gets a task event", func(t *testing.T) {
+		stub := &runFanoutStub{}
+		rec, stop := startTenantRunStream(t, streamTestServer(fixedTenantResolver{refs: own}, pipelineGrantAuthorizer([]string{"read"}, "team-a"), stub), "team-a")
+		defer stop()
+		stub.waitForSubscription(t)
+		if !stub.deliver(notification("task", "team-a", "team-a/deploy")) {
+			t.Fatal("the filter refused the task event of a readable job")
+		}
+		rec.waitForFrame(t, "event: task\n")
+		rec.waitForFrame(t, `"run_id":"run-1"`)
+	})
+
+	t.Run("A job that the reader cannot read gives no task event", func(t *testing.T) {
+		stub := &runFanoutStub{}
+		rec, stop := startTenantRunStream(t, streamTestServer(fixedTenantResolver{refs: own}, pipelineGlobAuthorizer([]string{"release/*"}), stub), "team-a")
+		defer stop()
+		stub.waitForSubscription(t)
+		for _, job := range []string{"team-a/secret", ""} {
+			if stub.deliver(notification("task", "team-a", job)) {
+				t.Errorf("a task event of the job %q passed the filter", job)
+			}
+		}
+		if !stub.deliver(notification("task", "team-a", "team-a/release/app")) {
+			t.Error("the filter refused the task event of a readable job")
+		}
+		rec.waitForFrame(t, "team-a/release/app")
+		rec.expectNoFrame(t, "team-a/secret")
+	})
+
+	// The notification names the tenant of the calling run, and the task is of team-a.
+	t.Run("A reader of the task tenant gets no task event", func(t *testing.T) {
+		stub := &runFanoutStub{}
+		rec, stop := startTenantRunStream(t, streamTestServer(fixedTenantResolver{refs: own}, pipelineGrantAuthorizer([]string{"read"}, "team-a"), stub), "team-a")
+		defer stop()
+		stub.waitForSubscription(t)
+		if keys := stub.keysOf(); len(keys) != 1 || keys[0] != "core/team-a" {
+			t.Errorf("subscription keys = %v, want the task tenant alone", keys)
+		}
+		if stub.deliver(notification("task", "team-b", "team-b/deploy")) {
+			t.Error("a task event of a build of another tenant passed the filter")
+		}
+		rec.expectNoFrame(t, "team-b")
+	})
+}

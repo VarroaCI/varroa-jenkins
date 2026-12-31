@@ -6,6 +6,7 @@ package datashare
 
 import (
 	"encoding/json"
+	"strings"
 
 	"github.com/varroaci/varroa-jenkins/internal/agent"
 	"github.com/varroaci/varroa-jenkins/internal/agent/policy"
@@ -133,9 +134,12 @@ func Filter(tool string, level agent.DataSharing, content string) string {
 	return string(out)
 }
 
-// dropField removes the field at path from obj. It reports false when obj has no
-// such field.
+// dropField removes the field at path from obj, and from each object of a list on the
+// path. It reports false when obj has no such field.
 func dropField(obj map[string]json.RawMessage, path []string) bool {
+	if key, ok := strings.CutSuffix(path[0], "[]"); ok {
+		return dropListField(obj, key, path[1:])
+	}
 	raw, ok := obj[path[0]]
 	if !ok {
 		return false
@@ -151,4 +155,38 @@ func dropField(obj map[string]json.RawMessage, path []string) bool {
 	// Each value of inner comes from valid JSON, so the marshal cannot fail.
 	obj[path[0]], _ = json.Marshal(inner)
 	return true
+}
+
+// dropListField removes the field at path from each object of the list at key. A value
+// that is no list, and an element that is no object, go away, because the filter cannot
+// read them.
+func dropListField(obj map[string]json.RawMessage, key string, path []string) bool {
+	raw, ok := obj[key]
+	if !ok {
+		return false
+	}
+	var list []json.RawMessage
+	if err := json.Unmarshal(raw, &list); err != nil {
+		delete(obj, key)
+		return true
+	}
+	changed := false
+	kept := make([]json.RawMessage, 0, len(list))
+	for _, element := range list {
+		var inner map[string]json.RawMessage
+		if err := json.Unmarshal(element, &inner); err != nil || inner == nil {
+			changed = true
+			continue
+		}
+		if dropField(inner, path) {
+			changed = true
+			// Each value of inner comes from valid JSON, so the marshal cannot fail.
+			element, _ = json.Marshal(inner)
+		}
+		kept = append(kept, element)
+	}
+	if changed {
+		obj[key], _ = json.Marshal(kept)
+	}
+	return changed
 }

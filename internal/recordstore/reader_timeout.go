@@ -151,6 +151,14 @@ func (t *timeoutReader) GetRun(ctx context.Context, runID string) (Run, []Stage,
 	return v0, v1, t.classify(ctx, err)
 }
 
+// GetRunRow bounds the inner call with the per-read deadline.
+func (t *timeoutReader) GetRunRow(ctx context.Context, runID string) (Run, error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errReadDeadline)
+	defer cancel()
+	v0, err := t.r.GetRunRow(ctx, runID)
+	return v0, t.classify(ctx, err)
+}
+
 // GetRunWait bounds the inner call with the per-read deadline.
 func (t *timeoutReader) GetRunWait(ctx context.Context, runID string) (RunWait, bool, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errReadDeadline)
@@ -404,6 +412,14 @@ func (t *timeoutReader) ListRunNotes(ctx context.Context, runID uuid.UUID, runCr
 	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errReadDeadline)
 	defer cancel()
 	v0, err := t.r.ListRunNotes(ctx, runID, runCreatedAt)
+	return v0, t.classify(ctx, err)
+}
+
+// ListRunAgentTasks bounds the inner call with the per-read deadline.
+func (t *timeoutReader) ListRunAgentTasks(ctx context.Context, runID string, runCreatedAt time.Time) ([]RunAgentTask, error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, t.d, errReadDeadline)
+	defer cancel()
+	v0, err := t.r.ListRunAgentTasks(ctx, runID, runCreatedAt)
 	return v0, t.classify(ctx, err)
 }
 

@@ -266,8 +266,13 @@ type assistantSessionJSON struct {
 	Steps            int            `json:"steps"`
 	StartedAt        time.Time      `json:"startedAt"`
 	EndedAt          *time.Time     `json:"endedAt"`
+	// StartedBy and CancelledBy are set only for a task run (taskProjection).
+	StartedBy   *startedByJSON `json:"startedBy,omitempty"`
+	CancelledBy *taskActor     `json:"cancelledBy,omitempty"`
 }
 
+// toAssistantSessionJSON gives the context as it is stored. A response that can hold a
+// task run goes through taskProjection.sessionJSON.
 func toAssistantSessionJSON(s agent.Session) assistantSessionJSON {
 	out := assistantSessionJSON{
 		ID: s.ID.String(), Kind: string(s.Kind), Principal: s.Principal, Tenant: s.Tenant,
@@ -298,7 +303,7 @@ type assistantApprovalJSON struct {
 	State       string          `json:"state"`
 	RequestedAt time.Time       `json:"requestedAt"`
 	ExpiresAt   time.Time       `json:"expiresAt"`
-	ResolvedBy  string          `json:"resolvedBy"`
+	ResolvedBy  taskActor       `json:"resolvedBy"`
 	ResolvedAt  *time.Time      `json:"resolvedAt"`
 	Reason      string          `json:"reason"`
 	Result      *string         `json:"result"`
@@ -307,6 +312,8 @@ type assistantApprovalJSON struct {
 	ResultWithheld bool `json:"resultWithheld"`
 }
 
+// toAssistantApprovalJSON gives the decider as it is stored. A response that can hold an
+// approval of a task run goes through taskProjection.approvalJSON.
 func toAssistantApprovalJSON(a agent.Approval, result *string) assistantApprovalJSON {
 	args := a.Arguments
 	if len(args) == 0 {
@@ -316,7 +323,7 @@ func toAssistantApprovalJSON(a agent.Approval, result *string) assistantApproval
 		ID: a.ID.String(), SessionID: a.SessionID.String(), CallID: a.CallID, Tool: a.Tool,
 		Arguments: args, TargetKind: string(a.TargetKind), TargetRef: a.TargetRef,
 		State: string(a.State), RequestedAt: a.RequestedAt, ExpiresAt: a.ExpiresAt,
-		ResolvedBy: a.ResolvedBy, ResolvedAt: a.ResolvedAt, Reason: a.Reason, Result: result,
+		ResolvedBy: taskActor{text: a.ResolvedBy}, ResolvedAt: a.ResolvedAt, Reason: a.Reason, Result: result,
 	}
 }
 

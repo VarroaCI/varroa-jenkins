@@ -62,7 +62,7 @@ var agentTaskListOutputSchema = listOutputSchema("Agent task summary.", []schema
 var agentTaskRunListOutputSchema = listOutputSchema("Run of an agent task.", []schemaField{
 	{Name: "id", Type: "string", Desc: "Run id. get_agent_task_run and cancel_agent_task_run take it as run."},
 	{Name: "requestId", Type: "string", Desc: "The requestId that run_agent_task answered. Null for each other trigger."},
-	{Name: "trigger", Type: "string", Desc: "Trigger type: manual, cron, webhook, forge, platform, or follow_up."},
+	{Name: "trigger", Type: "string", Desc: "Trigger type: manual, cron, webhook, forge, platform, follow_up, or pipeline."},
 	{Name: "state", Type: "string", Desc: "running, waiting_approval, completed, failed, cancelled, or skipped."},
 	{Name: "skipReason", Type: "string", Desc: "Why the run was skipped. Null for each other state."},
 	{Name: "waitReason", Type: "string", Desc: "no_worker while a running run waits for a free sandbox worker. Else null."},
@@ -72,6 +72,8 @@ var agentTaskRunListOutputSchema = listOutputSchema("Run of an agent task.", []s
 	{Name: "reportedAt", Type: "string", Desc: "Time of the first report of the sandbox. Null before it."},
 	{Name: "endedAt", Type: "string", Desc: "End time, RFC3339. Null while the run is open."},
 	{Name: "pullRequestUrl", Type: "string", Desc: "Address of the draft pull request of the run. Absent without one."},
+	{Name: "startedBy", Type: "object", Desc: "The build that started the run: tenant, job, runId, buildNumber, url, ref, commit. It is tenant alone for a build that you may not read. Absent for each other run."},
+	{Name: "cancelledBy", Type: "string", Desc: "Who cancelled the run: a name, or an object as startedBy for a build that you may read. Absent without a cancel."},
 })
 
 // registerAgentTaskTools registers the tools of agent tasks. Each tool calls the
@@ -226,7 +228,7 @@ func registerAgentTaskRunTools(mcpServer *server.MCPServer, deps *api.Dependenci
 
 	read := mcp.NewTool("get_agent_task_run",
 		mcp.WithDescription("Get one run of an agent task: trigger, state, waitReason, skipReason, errorCode, errorMessage, exitCode, times, inputs, "+
-			"result (the result file), usage, pullRequestUrl, and, while the run waits for a person, approval with the url of the page of the decision. "+
+			"result (the result file), usage, pullRequestUrl, startedBy (the build that started the run), cancelledBy, and, while the run waits for a person, approval with the url of the page of the decision. "+
 			"transcript holds lines of the output of the command as plain text. Without fromLine, it holds the last lines, and startLine minus 1 lines come before them. "+
 			"With fromLine, it holds the lines from that line on. lines defaults to 100 and clamps between 1 and 500. "+
 			"The answer stops at 28 KiB: truncated is then true, and omitted names each field with no room. "+

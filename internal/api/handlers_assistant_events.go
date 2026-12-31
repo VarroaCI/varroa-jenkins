@@ -60,7 +60,10 @@ func (s *Server) handleStreamAssistantEvents(w http.ResponseWriter, r *http.Requ
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 
-	last, done, err := writeAssistantEvents(ctx, rt, w, sess.ID, after, full)
+	// A new projection for each event reads the build again, so a stream that stays
+	// open follows a change of the right on it.
+	view := func(e agent.Event) agent.Event { return s.newTaskProjection(claims).projectTaskEvent(ctx, sess, e) }
+	last, done, err := writeAssistantEvents(ctx, rt, w, sess.ID, after, full, view)
 	if err != nil {
 		return
 	}
@@ -80,7 +83,7 @@ func (s *Server) handleStreamAssistantEvents(w http.ResponseWriter, r *http.Requ
 				return
 			}
 		}
-		last, done, err = writeAssistantEvents(ctx, rt, w, sess.ID, last, full)
+		last, done, err = writeAssistantEvents(ctx, rt, w, sess.ID, last, full, view)
 		if err != nil {
 			return
 		}
@@ -171,8 +174,8 @@ func streamCursor(r *http.Request) (int, error) {
 // new cursor, and whether the last event written is a done event. An earlier
 // done event does not end the write, so a replay of a session with several
 // runs arrives in one burst. full selects whether tool result content is
-// written; see assistantEventFrame.
-func writeAssistantEvents(ctx context.Context, rt *AssistantRuntime, w io.Writer, id uuid.UUID, after int, full bool) (int, bool, error) {
+// written; see assistantEventFrame. view gives each event as the reader can see it.
+func writeAssistantEvents(ctx context.Context, rt *AssistantRuntime, w io.Writer, id uuid.UUID, after int, full bool, view func(agent.Event) agent.Event) (int, bool, error) {
 	last := after
 	ended := false
 	for {
@@ -184,7 +187,7 @@ func writeAssistantEvents(ctx context.Context, rt *AssistantRuntime, w io.Writer
 			return last, ended, nil
 		}
 		for _, e := range page {
-			frame, err := assistantEventFrame(e, full)
+			frame, err := assistantEventFrame(view(e), full)
 			if err != nil {
 				return last, false, err
 			}

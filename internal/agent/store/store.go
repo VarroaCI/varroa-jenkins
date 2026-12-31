@@ -266,6 +266,9 @@ type Store interface {
 	// ErrorCodes returns the code of the last error event of each session. A
 	// session with no error event has no entry.
 	ErrorCodes(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]agent.ErrorCode, error)
+	// DeniedBy returns who denied the newest denied approval of each session. A
+	// session with no denied approval has no entry.
+	DeniedBy(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error)
 	CreateApprovals(ctx context.Context, sessionID uuid.UUID, owner string, approvals []agent.Approval, events []agent.EventInput) ([]agent.Approval, []agent.Event, error)
 	ResolveApproval(ctx context.Context, id uuid.UUID, r Resolution) (ResolveResult, error)
 	ListApprovals(ctx context.Context, q ApprovalQuery) (ApprovalPage, error)

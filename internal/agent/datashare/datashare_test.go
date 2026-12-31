@@ -239,3 +239,50 @@ func TestFilterKeepsQuality(t *testing.T) {
 		t.Fatalf("filtered run lost quality: %s", out)
 	}
 }
+
+func TestFilterWalksAList(t *testing.T) {
+	t.Parallel()
+	const build = `{"runId":"r1","digest":{"kind":"build","logTail":"SECRET"},"agentTasks":[` +
+		`{"task":"review","state":"completed","result":{"summary":"SECRET"}},{"task":"triage","state":"failed","result":null},{"task":"last","state":"pending"}]}`
+
+	t.Run("A session at metadata gets no linked result", func(t *testing.T) {
+		t.Parallel()
+		for _, level := range []agent.DataSharing{agent.DataMetadata, agent.DataNone, "unknown"} {
+			got := Filter("get_run", level, build)
+			want := `{"agentTasks":[{"state":"completed","task":"review"},{"state":"failed","task":"triage"},{"task":"last","state":"pending"}],` +
+				`"digest":{"kind":"build"},"runId":"r1"}`
+			if got != want {
+				t.Errorf("%s: Filter = %s, want %s", level, got, want)
+			}
+		}
+	})
+
+	t.Run("A session at logs gets the linked result", func(t *testing.T) {
+		t.Parallel()
+		if got := Filter("get_run", agent.DataLogs, build); got != build {
+			t.Errorf("Filter = %s, want the bytes of the input", got)
+		}
+	})
+
+	t.Run("An assistant session below the level of logs", func(t *testing.T) {
+		t.Parallel()
+		level := Effective(Inputs{User: agent.DataLogs, Trust: agent.TrustExternal, ExternalCeiling: agent.DataMetadata})
+		if got := Filter("get_run", level, build); strings.Contains(got, "SECRET") || !strings.Contains(got, `"state":"completed"`) {
+			t.Errorf("Filter = %s, want the state and no result", got)
+		}
+	})
+
+	t.Run("A shape that the filter does not know", func(t *testing.T) {
+		t.Parallel()
+		for in, want := range map[string]string{
+			`{"agentTasks":{"result":"SECRET"},"runId":"r1"}`:   `{"runId":"r1"}`,
+			`{"agentTasks":["SECRET",{"task":"a","result":1}]}`: `{"agentTasks":[{"task":"a"}]}`,
+			`{"agentTasks":[],"runId":"r1"}`:                    `{"agentTasks":[],"runId":"r1"}`,
+			`{"runId":"r1"}`:                                    `{"runId":"r1"}`,
+		} {
+			if got := Filter("get_run", agent.DataMetadata, in); got != want {
+				t.Errorf("Filter(%s) = %s, want %s", in, got, want)
+			}
+		}
+	})
+}

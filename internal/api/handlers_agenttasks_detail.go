@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -133,7 +132,7 @@ func (s *Server) GetAgentTaskRun(ctx context.Context, claims *auth.Claims, tenan
 			break
 		}
 	}
-	view, snap, err := agentTaskRunView(sess, texts.failure.Code)
+	view, snap, err := s.newTaskProjection(claims).runView(ctx, sess, texts.failure.Code)
 	if err != nil {
 		return broken(err)
 	}
@@ -256,10 +255,7 @@ func (s *Server) agentTaskRunApproval(ctx context.Context, t *v1alpha1.AgentTask
 	for _, f := range args.Conflicts {
 		out.Conflicts = append(out.Conflicts, cleanTaskLine(f))
 	}
-	if s.deps.DashboardURL != "" {
-		out.URL = strings.TrimRight(s.deps.DashboardURL, "/") + "/pipelines/" + url.PathEscape(t.Spec.TenantRef.Name) + "/tasks/" + url.PathEscape(t.Name) +
-			"?" + url.Values{"namespace": {t.Namespace}, "tab": {"approvals"}}.Encode()
-	}
+	out.URL = s.taskPageURL(t.Spec.TenantRef.Name, t.Name, t.Namespace, "tab", "approvals")
 	return out, nil
 }
 

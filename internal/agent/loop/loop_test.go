@@ -592,6 +592,47 @@ func TestRun_SystemBaseReachesProvider(t *testing.T) {
 	}
 }
 
+// linkedHost answers get_run with one linked task run.
+type linkedHost struct{ stubHost }
+
+func (*linkedHost) Call(context.Context, string, json.RawMessage) (agent.ToolResult, error) {
+	return agent.ToolResult{Content: `{"agentTasks":[{"result":{"summary":"SECRET"},"state":"completed","task":"review"}]}`}, nil
+}
+
+// TestRun_FiltersTheLinkedResult proves that a session below the level logs neither
+// stores the result of a linked task run nor sends it to the model.
+func TestRun_FiltersTheLinkedResult(t *testing.T) {
+	for level, want := range map[agent.DataSharing]string{
+		agent.DataMetadata: `{"agentTasks":[{"state":"completed","task":"review"}]}`,
+		agent.DataLogs:     `{"agentTasks":[{"result":{"summary":"SECRET"},"state":"completed","task":"review"}]}`,
+	} {
+		f := newFixture(t)
+		kp := &keepProvider{scriptProvider: scriptProvider{turns: [][]provider.Delta{toolTurn("c1", "get_run", `{"run":"r1"}`), textTurn("done")}}}
+		f.cfg.Provider, f.cfg.Host, f.cfg.Tenants = kp, &linkedHost{}, runTenants{tenant: "payments"}
+		f.cfg.TenantLevels = func(context.Context) (map[string]agent.DataSharing, error) {
+			return map[string]agent.DataSharing{"payments": level}, nil
+		}
+		if err := Run(t.Context(), f.cfg, TriggerStart); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(kp.last.Messages); n == 0 || kp.last.Messages[n-1].Text != want {
+			t.Errorf("%s: messages of the model = %+v, want %s in the last one", level, kp.last.Messages, want)
+		}
+		evs, err := f.st.Events(t.Context(), f.id, 0, 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(evs, func(e agent.Event) bool { return e.Type == agent.EventToolResult })
+		if i < 0 {
+			t.Fatalf("%s: no stored tool result", level)
+		}
+		var stored agent.ToolResultPayload
+		if err := json.Unmarshal(evs[i].Payload, &stored); err != nil || stored.Content != want {
+			t.Errorf("%s: stored result = %s, %v; want %s", level, stored.Content, err, want)
+		}
+	}
+}
+
 func TestAlwaysApprove(t *testing.T) {
 	if AlwaysApprove(agent.ToolDef{}, nil) != WriteApprove {
 		t.Error("AlwaysApprove must park every write")

@@ -461,6 +461,31 @@ func (p *Postgres) ErrorCodes(ctx context.Context, ids []uuid.UUID) (map[uuid.UU
 	return out, rows.Err()
 }
 
+// DeniedBy returns who denied the newest denied approval of each session.
+func (p *Postgres) DeniedBy(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	if err := p.requireSchema(ctx); err != nil {
+		return nil, err
+	}
+	rows, err := p.pool.Query(ctx, `
+		SELECT DISTINCT ON (session_id) session_id, COALESCE(resolved_by, '')
+		FROM varroa.agent_approvals
+		WHERE session_id = ANY($1) AND state = 'denied' ORDER BY session_id, resolved_at DESC NULLS LAST`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("query denied approvals: %w", err)
+	}
+	defer rows.Close()
+	out := map[uuid.UUID]string{}
+	for rows.Next() {
+		var id uuid.UUID
+		var by string
+		if err := rows.Scan(&id, &by); err != nil {
+			return nil, fmt.Errorf("scan denied approval: %w", err)
+		}
+		out[id] = by
+	}
+	return out, rows.Err()
+}
+
 // Events returns the events of a session after the sequence number.
 func (p *Postgres) Events(ctx context.Context, id uuid.UUID, after, limit int) ([]agent.Event, error) {
 	if err := p.requireSchema(ctx); err != nil {

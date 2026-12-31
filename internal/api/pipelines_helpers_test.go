@@ -137,6 +137,12 @@ type fakeRecordReader struct {
 	// order.
 	historyQueries []recordstore.TestCaseHistoryQuery
 
+	// agentTasks is keyed by run id, for ListRunAgentTasks. It answers the seeded
+	// order, and agentTaskReads counts the calls.
+	agentTasks     map[string][]recordstore.RunAgentTask
+	agentTasksErr  error
+	agentTaskReads int
+
 	// downstream is keyed by the upstream run id, for ListDownstreamRuns.
 	// Each slice is seeded newest first, the reader's own order. The cursor
 	// is the index of the next item.
@@ -399,6 +405,22 @@ func (f *fakeRecordReader) GetRun(_ context.Context, runID string) (recordstore.
 		return recordstore.Run{}, nil, recordstore.ErrRunNotFound
 	}
 	return run, f.stages[runID], nil
+}
+
+func (f *fakeRecordReader) GetRunRow(ctx context.Context, runID string) (recordstore.Run, error) {
+	run, _, err := f.GetRun(ctx, runID)
+	return run, err
+}
+
+func (f *fakeRecordReader) ListRunAgentTasks(_ context.Context, runID string, createdAt time.Time) ([]recordstore.RunAgentTask, error) {
+	f.agentTaskReads++
+	if f.agentTasksErr != nil {
+		return nil, f.agentTasksErr
+	}
+	if !createdAt.Equal(f.runs[runID].CreatedAt) {
+		return nil, fmt.Errorf("the creation time of the run is %v, want %v", createdAt, f.runs[runID].CreatedAt)
+	}
+	return f.agentTasks[runID], nil
 }
 
 func (f *fakeRecordReader) ListArtifacts(_ context.Context, runID string) ([]recordstore.Artifact, error) {

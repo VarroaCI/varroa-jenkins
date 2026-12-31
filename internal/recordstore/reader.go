@@ -76,6 +76,9 @@ type Reader interface {
 	// q.UpstreamRunID, newest first.
 	ListDownstreamRuns(ctx context.Context, q DownstreamRunQuery) (RunPage, error)
 	GetRun(ctx context.Context, runID string) (Run, []Stage, error)
+	// GetRunRow answers the row of one run with one statement, and with no
+	// stage. A run that the store does not hold answers ErrRunNotFound.
+	GetRunRow(ctx context.Context, runID string) (Run, error)
 	// GetRunWait answers the live concurrency wait of one run, if a claim
 	// refreshed one within the live window.
 	GetRunWait(ctx context.Context, runID string) (RunWait, bool, error)
@@ -224,6 +227,11 @@ type Reader interface {
 	// ListRunNotes answers the notes of one run, oldest first. A run is
 	// identified by run id and created_at together, as the runs key is.
 	ListRunNotes(ctx context.Context, runID uuid.UUID, runCreatedAt time.Time) ([]RunNote, error)
+
+	// ListRunAgentTasks answers the task runs that the steps of one run
+	// started, with the state of the live session or the copy of the link
+	// row. It leaves out a refused start and a marker row.
+	ListRunAgentTasks(ctx context.Context, runID string, runCreatedAt time.Time) ([]RunAgentTask, error)
 
 	// ListJobNotes answers the newest notes of one job, newest first,
 	// limited to limit rows (1 to 10; other values fall back to 10). A
@@ -458,6 +466,24 @@ func (r *pgReader) getRunWithoutIntent(ctx context.Context, runID string) (Run, 
 		}
 	}
 
+	run, err := r.readRunRow(ctx, runID)
+	if err != nil {
+		return Run{}, nil, err
+	}
+	return r.runWithStages(ctx, runID, run)
+}
+
+// GetRunRow answers the row of one run. It names no partition, so the statement
+// looks in the run_id index of each one.
+func (r *pgReader) GetRunRow(ctx context.Context, runID string) (Run, error) {
+	if err := r.checkSchema(ctx); err != nil {
+		return Run{}, err
+	}
+	return r.readRunRow(ctx, runID)
+}
+
+// readRunRow reads the newest row of runID in each partition.
+func (r *pgReader) readRunRow(ctx context.Context, runID string) (Run, error) {
 	run, err := scanRun(r.pool.QueryRow(ctx, `
 		SELECT `+runColumns+`
 		FROM varroa.runs
@@ -467,11 +493,11 @@ func (r *pgReader) getRunWithoutIntent(ctx context.Context, runID string) (Run, 
 	`, runID))
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		return Run{}, nil, ErrRunNotFound
+		return Run{}, ErrRunNotFound
 	case err != nil:
-		return Run{}, nil, fmt.Errorf("read run: %w", err)
+		return Run{}, fmt.Errorf("read run: %w", err)
 	}
-	return r.runWithStages(ctx, runID, run)
+	return run, nil
 }
 
 // runWithStages returns run beside its stage list.

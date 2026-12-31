@@ -538,6 +538,12 @@ components:
       $ref: './components/schemas.yaml#/AssistantSessionCreateRequest'
     AssistantSession:
       $ref: './components/schemas.yaml#/AssistantSession'
+    RunAgentTask:
+      $ref: './components/schemas.yaml#/RunAgentTask'
+    StartedBy:
+      $ref: './components/schemas.yaml#/StartedBy'
+    TaskActor:
+      $ref: './components/schemas.yaml#/TaskActor'
     AssistantSessionList:
       $ref: './components/schemas.yaml#/AssistantSessionList'
     AssistantApproval:

@@ -1580,6 +1580,63 @@ func (e RunActionResponseState) Valid() bool {
 	}
 }
 
+// Defines values for RunAgentTaskStartMode.
+const (
+	RunAgentTaskStartModeStarted RunAgentTaskStartMode = "started"
+	RunAgentTaskStartModeWaited  RunAgentTaskStartMode = "waited"
+)
+
+// Valid indicates whether the value is a known member of the RunAgentTaskStartMode enum.
+func (e RunAgentTaskStartMode) Valid() bool {
+	switch e {
+	case RunAgentTaskStartModeStarted:
+		return true
+	case RunAgentTaskStartModeWaited:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RunAgentTaskState.
+const (
+	RunAgentTaskStateCancelled       RunAgentTaskState = "cancelled"
+	RunAgentTaskStateCompleted       RunAgentTaskState = "completed"
+	RunAgentTaskStateExpired         RunAgentTaskState = "expired"
+	RunAgentTaskStateFailed          RunAgentTaskState = "failed"
+	RunAgentTaskStatePending         RunAgentTaskState = "pending"
+	RunAgentTaskStateRunning         RunAgentTaskState = "running"
+	RunAgentTaskStateSkipped         RunAgentTaskState = "skipped"
+	RunAgentTaskStateStartLost       RunAgentTaskState = "start_lost"
+	RunAgentTaskStateWaitingApproval RunAgentTaskState = "waiting_approval"
+)
+
+// Valid indicates whether the value is a known member of the RunAgentTaskState enum.
+func (e RunAgentTaskState) Valid() bool {
+	switch e {
+	case RunAgentTaskStateCancelled:
+		return true
+	case RunAgentTaskStateCompleted:
+		return true
+	case RunAgentTaskStateExpired:
+		return true
+	case RunAgentTaskStateFailed:
+		return true
+	case RunAgentTaskStatePending:
+		return true
+	case RunAgentTaskStateRunning:
+		return true
+	case RunAgentTaskStateSkipped:
+		return true
+	case RunAgentTaskStateStartLost:
+		return true
+	case RunAgentTaskStateWaitingApproval:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RunCommandRefusalCommand.
 const (
 	AbortInput   RunCommandRefusalCommand = "abort_input"
@@ -4202,8 +4259,10 @@ type AssistantApproval struct {
 	Reason      *string        `json:"reason,omitempty"`
 	RequestedAt time.Time      `json:"requestedAt"`
 	ResolvedAt  *time.Time     `json:"resolvedAt"`
-	ResolvedBy  *string        `json:"resolvedBy,omitempty"`
-	Result      *string        `json:"result"`
+
+	// ResolvedBy Who asked for, decided, or cancelled a task run. A text names a person, or it is run:<tenant> for a build that the caller may not read. An object is the build.
+	ResolvedBy *TaskActor `json:"resolvedBy,omitempty"`
+	Result     *string    `json:"result"`
 
 	// ResultWithheld True when the caller may view the session but not its tool results. result is then null.
 	ResultWithheld bool                   `json:"resultWithheld"`
@@ -4277,11 +4336,15 @@ type AssistantProviderList struct {
 
 // AssistantSession defines model for AssistantSession.
 type AssistantSession struct {
-	Cluster          string                      `json:"cluster"`
-	CompletionTokens int64                       `json:"completionTokens"`
-	Context          map[string]any              `json:"context"`
-	DataSharing      AssistantSessionDataSharing `json:"dataSharing"`
-	EndedAt          *time.Time                  `json:"endedAt"`
+	// CancelledBy Who asked for, decided, or cancelled a task run. A text names a person, or it is run:<tenant> for a build that the caller may not read. An object is the build.
+	CancelledBy      *TaskActor `json:"cancelledBy,omitempty"`
+	Cluster          string     `json:"cluster"`
+	CompletionTokens int64      `json:"completionTokens"`
+
+	// Context The context of the session. For a run of an agent task, it holds only the keys that Varroa owns and knows. It never holds caller, build, and trigger.key, which name the pipeline build that called the task. The objects inputs and report.usage are payloads of the task, and they pass as they are. The object followUpEvent.build names the failed build that started a follow-up. It holds run, job, and number only for a caller who can read that build. Each other caller gets the tenant alone. With agent tasks off, each caller gets the tenant alone.
+	Context     map[string]any              `json:"context"`
+	DataSharing AssistantSessionDataSharing `json:"dataSharing"`
+	EndedAt     *time.Time                  `json:"endedAt"`
 
 	// FirstMessage The first user message as one line of plain text. Runs of white space become one space. A longer message is cut to 120 characters and ends with an ellipsis. It is empty when the session has no user message.
 	FirstMessage string `json:"firstMessage"`
@@ -4298,10 +4361,13 @@ type AssistantSession struct {
 	// SkipReason The values from sandbox_unavailable on are only on a run of an agent task.
 	SkipReason *AssistantSessionSkipReason `json:"skipReason"`
 	StartedAt  time.Time                   `json:"startedAt"`
-	State      AssistantSessionState       `json:"state"`
-	Steps      int                         `json:"steps"`
-	Tenant     *string                     `json:"tenant,omitempty"`
-	Trigger    *string                     `json:"trigger,omitempty"`
+
+	// StartedBy The build that started a task run. A caller who may not read the build gets the tenant alone. A build that the record store no longer holds gives the tenant alone too.
+	StartedBy *StartedBy            `json:"startedBy,omitempty"`
+	State     AssistantSessionState `json:"state"`
+	Steps     int                   `json:"steps"`
+	Tenant    *string               `json:"tenant,omitempty"`
+	Trigger   *string               `json:"trigger,omitempty"`
 }
 
 // AssistantSessionDataSharing defines model for AssistantSession.DataSharing.
@@ -6167,6 +6233,50 @@ type RunActionResponse struct {
 // RunActionResponseState defines model for RunActionResponse.State.
 type RunActionResponseState string
 
+// RunAgentTask One agent task run that a run started. A caller who may not read the tenant of the task gets the required fields alone. A start with no task run has the required fields alone too, and its state is pending or start_lost.
+type RunAgentTask struct {
+	// ApprovalPending True while the task run waits for a person.
+	ApprovalPending *bool `json:"approvalPending,omitempty"`
+	Attempt         int   `json:"attempt"`
+
+	// CancelledBy Who asked for, decided, or cancelled a task run. A text names a person, or it is run:<tenant> for a build that the caller may not read. An object is the build.
+	CancelledBy    *TaskActor `json:"cancelledBy,omitempty"`
+	EndedAt        *time.Time `json:"endedAt,omitempty"`
+	ErrorCode      *string    `json:"errorCode,omitempty"`
+	ExitCode       *int       `json:"exitCode,omitempty"`
+	PullRequestUrl *string    `json:"pullRequestUrl,omitempty"`
+
+	// Result The JSON value of the result file, as the program in the sandbox wrote it. Null is a value of the file. Absent before the end of the task run and without a file.
+	Result any `json:"result"`
+
+	// RunId The id of the task run.
+	RunId      *string `json:"runId,omitempty"`
+	SkipReason *string `json:"skipReason,omitempty"`
+
+	// StageId The stage that ran the step. Empty for a step outside each stage.
+	StageId string `json:"stageId"`
+
+	// StartMode The wait mode of the start.
+	StartMode  *RunAgentTaskStartMode `json:"startMode,omitempty"`
+	StartedAt  *time.Time             `json:"startedAt,omitempty"`
+	State      RunAgentTaskState      `json:"state"`
+	StepId     string                 `json:"stepId"`
+	Task       string                 `json:"task"`
+	TaskTenant *string                `json:"taskTenant,omitempty"`
+
+	// Url The dashboard page of the task run. Absent when the server has no dashboard address.
+	Url *string `json:"url,omitempty"`
+
+	// Waited True when the build waits or waited for the task run.
+	Waited *bool `json:"waited,omitempty"`
+}
+
+// RunAgentTaskStartMode The wait mode of the start.
+type RunAgentTaskStartMode string
+
+// RunAgentTaskState defines model for RunAgentTask.State.
+type RunAgentTaskState string
+
 // RunArtifact defines model for RunArtifact.
 type RunArtifact struct {
 	ContentType *string `json:"contentType,omitempty"`
@@ -6214,9 +6324,12 @@ type RunCommandRefusalCommand string
 
 // RunDetail GET /runs/{run}.
 type RunDetail struct {
-	Actor       *string `json:"actor,omitempty"`
-	Branch      *string `json:"branch,omitempty"`
-	BuildNumber *int64  `json:"buildNumber,omitempty"`
+	Actor *string `json:"actor,omitempty"`
+
+	// AgentTasks The agent task runs that the run started. A task run that the caller may not see is not in the list, and the answer does not say so. Absent when the list is empty and when the feature agentTasks is off.
+	AgentTasks  *[]RunAgentTask `json:"agentTasks,omitempty"`
+	Branch      *string         `json:"branch,omitempty"`
+	BuildNumber *int64          `json:"buildNumber,omitempty"`
 
 	// CancelledBy The actor of the Varroa cancel that stopped the run: a person, an API key owner, a Tenant agent, or varroa-recorder for a cancel that the record store decided. Set only when result is ABORTED. Absent when no Varroa cancel named an actor.
 	CancelledBy *string `json:"cancelledBy,omitempty"`
@@ -6669,6 +6782,23 @@ type SourceJSON struct {
 	Status   string             `json:"status"`
 }
 
+// StartedBy The build that started a task run. A caller who may not read the build gets the tenant alone. A build that the record store no longer holds gives the tenant alone too.
+type StartedBy struct {
+	BuildNumber *int64 `json:"buildNumber,omitempty"`
+
+	// Commit The commit of the build. Absent as ref is.
+	Commit *string `json:"commit,omitempty"`
+	Job    *string `json:"job,omitempty"`
+
+	// Ref The ref of the build. Absent when the task run does not check out the revision of the build.
+	Ref    *string `json:"ref,omitempty"`
+	RunId  *string `json:"runId,omitempty"`
+	Tenant string  `json:"tenant"`
+
+	// Url The build page. Absent when the server has no dashboard address.
+	Url *string `json:"url,omitempty"`
+}
+
 // StreamTicketResponse Response from POST /stream/ticket.
 type StreamTicketResponse struct {
 	ExpiresInSeconds int    `json:"expiresInSeconds"`
@@ -6698,6 +6828,14 @@ type SummaryJSON struct {
 type SuspendBroodRequest struct {
 	Suspend bool `json:"suspend"`
 }
+
+// TaskActor Who asked for, decided, or cancelled a task run. A text names a person, or it is run:<tenant> for a build that the caller may not read. An object is the build.
+type TaskActor struct {
+	union json.RawMessage
+}
+
+// TaskActor0 defines model for TaskActor.0.
+type TaskActor0 = string
 
 // TenantCondition Status condition for a Tenant.
 type TenantCondition struct {
@@ -7067,7 +7205,9 @@ type ComponentsSchemasAgentTaskPullRequestState struct {
 
 // ComponentsSchemasAgentTaskRun One run of an agent task. A skipped start is a run in the state skipped.
 type ComponentsSchemasAgentTaskRun struct {
-	EndedAt *time.Time `json:"endedAt"`
+	// CancelledBy Who asked for, decided, or cancelled a task run. A text names a person, or it is run:<tenant> for a build that the caller may not read. An object is the build.
+	CancelledBy *TaskActor `json:"cancelledBy,omitempty"`
+	EndedAt     *time.Time `json:"endedAt"`
 
 	// ErrorCode The code of the last error event of the run.
 	ErrorCode *string `json:"errorCode"`
@@ -7089,11 +7229,14 @@ type ComponentsSchemasAgentTaskRun struct {
 	ReportedAt *time.Time `json:"reportedAt"`
 
 	// RequestId The requestId that a manual start answered. Null for each other trigger.
-	RequestId  *string                            `json:"requestId"`
-	SkipReason *string                            `json:"skipReason"`
-	StartedAt  time.Time                          `json:"startedAt"`
-	State      ComponentsSchemasAgentTaskRunState `json:"state"`
-	Trigger    string                             `json:"trigger"`
+	RequestId  *string   `json:"requestId"`
+	SkipReason *string   `json:"skipReason"`
+	StartedAt  time.Time `json:"startedAt"`
+
+	// StartedBy The build that started a task run. A caller who may not read the build gets the tenant alone. A build that the record store no longer holds gives the tenant alone too.
+	StartedBy *StartedBy                         `json:"startedBy,omitempty"`
+	State     ComponentsSchemasAgentTaskRunState `json:"state"`
+	Trigger   string                             `json:"trigger"`
 
 	// Usage The usage report of the task image, as the image wrote it. Varroa does not check it. Absent without a report.
 	Usage any `json:"usage,omitempty"`
@@ -7143,7 +7286,10 @@ type ComponentsSchemasAgentTaskRunApprovalTool string
 type ComponentsSchemasAgentTaskRunDetail struct {
 	// Approval The draft pull request that a person approves or denies. Present while the run waits for an approval.
 	Approval *ComponentsSchemasAgentTaskRunApproval `json:"approval,omitempty"`
-	EndedAt  *time.Time                             `json:"endedAt"`
+
+	// CancelledBy Who asked for, decided, or cancelled a task run. A text names a person, or it is run:<tenant> for a build that the caller may not read. An object is the build.
+	CancelledBy *TaskActor `json:"cancelledBy,omitempty"`
+	EndedAt     *time.Time `json:"endedAt"`
 
 	// ErrorCode The code of the last error event of the run.
 	ErrorCode *string `json:"errorCode"`
@@ -7177,10 +7323,13 @@ type ComponentsSchemasAgentTaskRunDetail struct {
 	RequestId *string `json:"requestId"`
 
 	// Result The result file of the run, as the program wrote it. Absent without one.
-	Result     any                                      `json:"result,omitempty"`
-	SkipReason *string                                  `json:"skipReason"`
-	StartedAt  time.Time                                `json:"startedAt"`
-	State      ComponentsSchemasAgentTaskRunDetailState `json:"state"`
+	Result     any       `json:"result,omitempty"`
+	SkipReason *string   `json:"skipReason"`
+	StartedAt  time.Time `json:"startedAt"`
+
+	// StartedBy The build that started a task run. A caller who may not read the build gets the tenant alone. A build that the record store no longer holds gives the tenant alone too.
+	StartedBy *StartedBy                               `json:"startedBy,omitempty"`
+	State     ComponentsSchemasAgentTaskRunDetailState `json:"state"`
 
 	// Transcript Some lines of the output of the command. startLine minus 1 is the number of lines before the text.
 	Transcript ComponentsSchemasAgentTaskTranscript `json:"transcript"`
@@ -9900,11 +10049,15 @@ type ComponentsSchemasTenantAgentRunRequest struct {
 
 // ComponentsSchemasTenantAgentSession One Tenant agent session. It carries the AssistantSession fields and its pending approvals.
 type ComponentsSchemasTenantAgentSession struct {
-	Cluster          string                                         `json:"cluster"`
-	CompletionTokens int64                                          `json:"completionTokens"`
-	Context          map[string]any                                 `json:"context"`
-	DataSharing      ComponentsSchemasTenantAgentSessionDataSharing `json:"dataSharing"`
-	EndedAt          *time.Time                                     `json:"endedAt"`
+	// CancelledBy Who asked for, decided, or cancelled a task run. A text names a person, or it is run:<tenant> for a build that the caller may not read. An object is the build.
+	CancelledBy      *TaskActor `json:"cancelledBy,omitempty"`
+	Cluster          string     `json:"cluster"`
+	CompletionTokens int64      `json:"completionTokens"`
+
+	// Context The context of the session. For a run of an agent task, it holds only the keys that Varroa owns and knows. It never holds caller, build, and trigger.key, which name the pipeline build that called the task. The objects inputs and report.usage are payloads of the task, and they pass as they are. The object followUpEvent.build names the failed build that started a follow-up. It holds run, job, and number only for a caller who can read that build. Each other caller gets the tenant alone. With agent tasks off, each caller gets the tenant alone.
+	Context     map[string]any                                 `json:"context"`
+	DataSharing ComponentsSchemasTenantAgentSessionDataSharing `json:"dataSharing"`
+	EndedAt     *time.Time                                     `json:"endedAt"`
 
 	// FirstMessage The first user message as one line of plain text. Runs of white space become one space. A longer message is cut to 120 characters and ends with an ellipsis. It is empty when the session has no user message.
 	FirstMessage string `json:"firstMessage"`
@@ -9922,10 +10075,13 @@ type ComponentsSchemasTenantAgentSession struct {
 	// SkipReason The values from sandbox_unavailable on are only on a run of an agent task.
 	SkipReason *ComponentsSchemasTenantAgentSessionSkipReason `json:"skipReason"`
 	StartedAt  time.Time                                      `json:"startedAt"`
-	State      ComponentsSchemasTenantAgentSessionState       `json:"state"`
-	Steps      int                                            `json:"steps"`
-	Tenant     *string                                        `json:"tenant,omitempty"`
-	Trigger    *string                                        `json:"trigger,omitempty"`
+
+	// StartedBy The build that started a task run. A caller who may not read the build gets the tenant alone. A build that the record store no longer holds gives the tenant alone too.
+	StartedBy *StartedBy                               `json:"startedBy,omitempty"`
+	State     ComponentsSchemasTenantAgentSessionState `json:"state"`
+	Steps     int                                      `json:"steps"`
+	Tenant    *string                                  `json:"tenant,omitempty"`
+	Trigger   *string                                  `json:"trigger,omitempty"`
 }
 
 // ComponentsSchemasTenantAgentSessionDataSharing defines model for ComponentsSchemasTenantAgentSession.DataSharing.
@@ -11908,6 +12064,68 @@ func (a ComponentsSchemasProfileCandidate) MarshalJSON() ([]byte, error) {
 	return runtime.JSONMarshal(object)
 }
 
+// AsTaskActor0 returns the union data inside the TaskActor as a TaskActor0
+func (t TaskActor) AsTaskActor0() (TaskActor0, error) {
+	var body TaskActor0
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromTaskActor0 overwrites any union data inside the TaskActor as the provided TaskActor0
+func (t *TaskActor) FromTaskActor0(v TaskActor0) error {
+	b, err := runtime.JSONMarshal(v)
+	t.union = b
+	return err
+}
+
+// MergeTaskActor0 performs a merge with any union data inside the TaskActor, using the provided TaskActor0
+func (t *TaskActor) MergeTaskActor0(v TaskActor0) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsStartedBy returns the union data inside the TaskActor as a StartedBy
+func (t TaskActor) AsStartedBy() (StartedBy, error) {
+	var body StartedBy
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromStartedBy overwrites any union data inside the TaskActor as the provided StartedBy
+func (t *TaskActor) FromStartedBy(v StartedBy) error {
+	b, err := runtime.JSONMarshal(v)
+	t.union = b
+	return err
+}
+
+// MergeStartedBy performs a merge with any union data inside the TaskActor, using the provided StartedBy
+func (t *TaskActor) MergeStartedBy(v StartedBy) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t TaskActor) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	return b, err
+}
+
+func (t *TaskActor) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	return err
+}
+
 // AsError returns the union data inside the ComponentsSchemasBroodBadRequest as a Error
 func (t ComponentsSchemasBroodBadRequest) AsError() (Error, error) {
 	var body Error
@@ -12257,6 +12475,8 @@ type ClientInterface interface {
 
 	// GetAssistantSession Returns one session with its approvals and their results.
 	//
+	// A run of an agent task that a build started has startedBy. A caller who may not read the build gets the tenant of the build alone.
+	//
 	// Corresponds with GET /api/v1/assistant/sessions/{id} (the `GetAssistantSession` operationId).
 	GetAssistantSession(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -12269,7 +12489,7 @@ type ClientInterface interface {
 
 	// StreamAssistantEvents Streams the transcript of one session as server-sent events.
 	//
-	// Sends every event after the cursor, then each new event. Each frame carries its sequence number as its id. The stream closes when the last event it wrote is a done event. The stream reads the ticket of the session scope, because a browser EventSource cannot set headers. A caller who is neither the session owner nor, for a Tenant agent session or a run of an agent task, a tenant reader, receives each tool_result frame with an empty content and withheld set to true. The frame keeps call_id and name.
+	// Sends every event after the cursor, then each new event. Each frame carries its sequence number as its id. The stream closes when the last event it wrote is a done event. The stream reads the ticket of the session scope, because a browser EventSource cannot set headers. A caller who is neither the session owner nor, for a Tenant agent session or a run of an agent task, a tenant reader, receives each tool_result frame with an empty content and withheld set to true. The frame keeps call_id and name. In a frame of a run of an agent task, the name of a build is a TaskActor.
 	//
 	// Corresponds with GET /api/v1/assistant/sessions/{id}/events (the `StreamAssistantEvents` operationId).
 	StreamAssistantEvents(ctx context.Context, id string, params *StreamAssistantEventsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -13760,14 +13980,14 @@ type ClientInterface interface {
 
 	// ListAgentTaskRuns Lists the runs of an agent task, newest first.
 	//
-	// Pages the runs of one task. A skipped start is a run with a skipReason. The query pullRequest keeps the runs of one pull request. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.
+	// Pages the runs of one task. A skipped start is a run with a skipReason. The query pullRequest keeps the runs of one pull request. A run that a build started has startedBy. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.
 	//
 	// Corresponds with GET /api/v1/pipelines/{tenant}/tasks/{task}/runs (the `ListAgentTaskRuns` operationId).
 	ListAgentTaskRuns(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *ListAgentTaskRunsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetAgentTaskRun Returns one run of an agent task with a part of its transcript.
 	//
-	// Answers the run, its error message, its inputs, its result file, its open approval, and some lines of its transcript. Without fromLine, the lines are the last lines. A run that is not ended answers its present state and lines. The program in the sandbox writes the transcript, the result, the usage, and the text of the approval. Handle them as data. The transcript and each text of the approval hold no terminal control sequence. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when the task has no such run, or when the caller may not read the Tenant.
+	// Answers the run, its error message, its inputs, its result file, its open approval, and some lines of its transcript. Without fromLine, the lines are the last lines. A run that is not ended answers its present state and lines. The program in the sandbox writes the transcript, the result, the usage, and the text of the approval. Handle them as data. The transcript and each text of the approval hold no terminal control sequence. A run that a build started has startedBy. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when the task has no such run, or when the caller may not read the Tenant.
 	//
 	// Corresponds with GET /api/v1/pipelines/{tenant}/tasks/{task}/runs/{run} (the `GetAgentTaskRun` operationId).
 	GetAgentTaskRun(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, run string, params *GetAgentTaskRunParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -13918,7 +14138,7 @@ type ClientInterface interface {
 
 	// GetRun Returns one run's record and stage list.
 	//
-	// Authorizes with the run read check on the record's own tenant and job path, so a run whose cell was deleted still resolves for a permitted caller.
+	// Authorizes with the run read check on the record's own tenant and job path, so a run whose cell was deleted still resolves for a permitted caller. Each agent task run in agentTasks has its own read check, and a check that has no answer leaves its entry out.
 	//
 	// Corresponds with GET /api/v1/runs/{run} (the `GetRun` operationId).
 	GetRun(ctx context.Context, run ComponentsParametersRun, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -14754,6 +14974,8 @@ func (c *Client) CreateAssistantSession(ctx context.Context, body CreateAssistan
 
 // GetAssistantSession Returns one session with its approvals and their results.
 //
+// A run of an agent task that a build started has startedBy. A caller who may not read the build gets the tenant of the build alone.
+//
 // Corresponds with GET /api/v1/assistant/sessions/{id} (the `GetAssistantSession` operationId).
 func (c *Client) GetAssistantSession(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetAssistantSessionRequest(c.Server, id)
@@ -14786,7 +15008,7 @@ func (c *Client) CancelAssistantSession(ctx context.Context, id string, reqEdito
 
 // StreamAssistantEvents Streams the transcript of one session as server-sent events.
 //
-// Sends every event after the cursor, then each new event. Each frame carries its sequence number as its id. The stream closes when the last event it wrote is a done event. The stream reads the ticket of the session scope, because a browser EventSource cannot set headers. A caller who is neither the session owner nor, for a Tenant agent session or a run of an agent task, a tenant reader, receives each tool_result frame with an empty content and withheld set to true. The frame keeps call_id and name.
+// Sends every event after the cursor, then each new event. Each frame carries its sequence number as its id. The stream closes when the last event it wrote is a done event. The stream reads the ticket of the session scope, because a browser EventSource cannot set headers. A caller who is neither the session owner nor, for a Tenant agent session or a run of an agent task, a tenant reader, receives each tool_result frame with an empty content and withheld set to true. The frame keeps call_id and name. In a frame of a run of an agent task, the name of a build is a TaskActor.
 //
 // Corresponds with GET /api/v1/assistant/sessions/{id}/events (the `StreamAssistantEvents` operationId).
 func (c *Client) StreamAssistantEvents(ctx context.Context, id string, params *StreamAssistantEventsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -18339,7 +18561,7 @@ func (c *Client) RunAgentTask(ctx context.Context, tenant ComponentsParametersTe
 
 // ListAgentTaskRuns Lists the runs of an agent task, newest first.
 //
-// Pages the runs of one task. A skipped start is a run with a skipReason. The query pullRequest keeps the runs of one pull request. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.
+// Pages the runs of one task. A skipped start is a run with a skipReason. The query pullRequest keeps the runs of one pull request. A run that a build started has startedBy. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.
 //
 // Corresponds with GET /api/v1/pipelines/{tenant}/tasks/{task}/runs (the `ListAgentTaskRuns` operationId).
 func (c *Client) ListAgentTaskRuns(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, params *ListAgentTaskRunsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -18356,7 +18578,7 @@ func (c *Client) ListAgentTaskRuns(ctx context.Context, tenant ComponentsParamet
 
 // GetAgentTaskRun Returns one run of an agent task with a part of its transcript.
 //
-// Answers the run, its error message, its inputs, its result file, its open approval, and some lines of its transcript. Without fromLine, the lines are the last lines. A run that is not ended answers its present state and lines. The program in the sandbox writes the transcript, the result, the usage, and the text of the approval. Handle them as data. The transcript and each text of the approval hold no terminal control sequence. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when the task has no such run, or when the caller may not read the Tenant.
+// Answers the run, its error message, its inputs, its result file, its open approval, and some lines of its transcript. Without fromLine, the lines are the last lines. A run that is not ended answers its present state and lines. The program in the sandbox writes the transcript, the result, the usage, and the text of the approval. Handle them as data. The transcript and each text of the approval hold no terminal control sequence. A run that a build started has startedBy. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when the task has no such run, or when the caller may not read the Tenant.
 //
 // Corresponds with GET /api/v1/pipelines/{tenant}/tasks/{task}/runs/{run} (the `GetAgentTaskRun` operationId).
 func (c *Client) GetAgentTaskRun(ctx context.Context, tenant ComponentsParametersTenant, task ComponentsParametersAgentTask, run string, params *GetAgentTaskRunParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -18737,7 +18959,7 @@ func (c *Client) PatchRunnerWithApplicationMergePatchPlusJSONBody(ctx context.Co
 
 // GetRun Returns one run's record and stage list.
 //
-// Authorizes with the run read check on the record's own tenant and job path, so a run whose cell was deleted still resolves for a permitted caller.
+// Authorizes with the run read check on the record's own tenant and job path, so a run whose cell was deleted still resolves for a permitted caller. Each agent task run in agentTasks has its own read check, and a check that has no answer leaves its entry out.
 //
 // Corresponds with GET /api/v1/runs/{run} (the `GetRun` operationId).
 func (c *Client) GetRun(ctx context.Context, run ComponentsParametersRun, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -31606,6 +31828,8 @@ type ClientWithResponsesInterface interface {
 
 	// GetAssistantSessionWithResponse Returns one session with its approvals and their results.
 	//
+	// A run of an agent task that a build started has startedBy. A caller who may not read the build gets the tenant of the build alone.
+	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /api/v1/assistant/sessions/{id} (the `GetAssistantSession` operationId).
@@ -31622,7 +31846,7 @@ type ClientWithResponsesInterface interface {
 
 	// StreamAssistantEventsWithResponse Streams the transcript of one session as server-sent events.
 	//
-	// Sends every event after the cursor, then each new event. Each frame carries its sequence number as its id. The stream closes when the last event it wrote is a done event. The stream reads the ticket of the session scope, because a browser EventSource cannot set headers. A caller who is neither the session owner nor, for a Tenant agent session or a run of an agent task, a tenant reader, receives each tool_result frame with an empty content and withheld set to true. The frame keeps call_id and name.
+	// Sends every event after the cursor, then each new event. Each frame carries its sequence number as its id. The stream closes when the last event it wrote is a done event. The stream reads the ticket of the session scope, because a browser EventSource cannot set headers. A caller who is neither the session owner nor, for a Tenant agent session or a run of an agent task, a tenant reader, receives each tool_result frame with an empty content and withheld set to true. The frame keeps call_id and name. In a frame of a run of an agent task, the name of a build is a TaskActor.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -33321,7 +33545,7 @@ type ClientWithResponsesInterface interface {
 
 	// ListAgentTaskRunsWithResponse Lists the runs of an agent task, newest first.
 	//
-	// Pages the runs of one task. A skipped start is a run with a skipReason. The query pullRequest keeps the runs of one pull request. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.
+	// Pages the runs of one task. A skipped start is a run with a skipReason. The query pullRequest keeps the runs of one pull request. A run that a build started has startedBy. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -33330,7 +33554,7 @@ type ClientWithResponsesInterface interface {
 
 	// GetAgentTaskRunWithResponse Returns one run of an agent task with a part of its transcript.
 	//
-	// Answers the run, its error message, its inputs, its result file, its open approval, and some lines of its transcript. Without fromLine, the lines are the last lines. A run that is not ended answers its present state and lines. The program in the sandbox writes the transcript, the result, the usage, and the text of the approval. Handle them as data. The transcript and each text of the approval hold no terminal control sequence. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when the task has no such run, or when the caller may not read the Tenant.
+	// Answers the run, its error message, its inputs, its result file, its open approval, and some lines of its transcript. Without fromLine, the lines are the last lines. A run that is not ended answers its present state and lines. The program in the sandbox writes the transcript, the result, the usage, and the text of the approval. Handle them as data. The transcript and each text of the approval hold no terminal control sequence. A run that a build started has startedBy. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when the task has no such run, or when the caller may not read the Tenant.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -33503,7 +33727,7 @@ type ClientWithResponsesInterface interface {
 
 	// GetRunWithResponse Returns one run's record and stage list.
 	//
-	// Authorizes with the run read check on the record's own tenant and job path, so a run whose cell was deleted still resolves for a permitted caller.
+	// Authorizes with the run read check on the record's own tenant and job path, so a run whose cell was deleted still resolves for a permitted caller. Each agent task run in agentTasks has its own read check, and a check that has no answer leaves its entry out.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -51344,6 +51568,8 @@ func (c *ClientWithResponses) CreateAssistantSessionWithResponse(ctx context.Con
 
 // GetAssistantSessionWithResponse Returns one session with its approvals and their results.
 //
+// A run of an agent task that a build started has startedBy. A caller who may not read the build gets the tenant of the build alone.
+//
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with GET /api/v1/assistant/sessions/{id} (the `GetAssistantSession` operationId).
@@ -51372,7 +51598,7 @@ func (c *ClientWithResponses) CancelAssistantSessionWithResponse(ctx context.Con
 
 // StreamAssistantEventsWithResponse Streams the transcript of one session as server-sent events.
 //
-// Sends every event after the cursor, then each new event. Each frame carries its sequence number as its id. The stream closes when the last event it wrote is a done event. The stream reads the ticket of the session scope, because a browser EventSource cannot set headers. A caller who is neither the session owner nor, for a Tenant agent session or a run of an agent task, a tenant reader, receives each tool_result frame with an empty content and withheld set to true. The frame keeps call_id and name.
+// Sends every event after the cursor, then each new event. Each frame carries its sequence number as its id. The stream closes when the last event it wrote is a done event. The stream reads the ticket of the session scope, because a browser EventSource cannot set headers. A caller who is neither the session owner nor, for a Tenant agent session or a run of an agent task, a tenant reader, receives each tool_result frame with an empty content and withheld set to true. The frame keeps call_id and name. In a frame of a run of an agent task, the name of a build is a TaskActor.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -54309,7 +54535,7 @@ func (c *ClientWithResponses) RunAgentTaskWithResponse(ctx context.Context, tena
 
 // ListAgentTaskRunsWithResponse Lists the runs of an agent task, newest first.
 //
-// Pages the runs of one task. A skipped start is a run with a skipReason. The query pullRequest keeps the runs of one pull request. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.
+// Pages the runs of one task. A skipped start is a run with a skipReason. The query pullRequest keeps the runs of one pull request. A run that a build started has startedBy. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when no task matches, or when the caller may not read the Tenant.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -54324,7 +54550,7 @@ func (c *ClientWithResponses) ListAgentTaskRunsWithResponse(ctx context.Context,
 
 // GetAgentTaskRunWithResponse Returns one run of an agent task with a part of its transcript.
 //
-// Answers the run, its error message, its inputs, its result file, its open approval, and some lines of its transcript. Without fromLine, the lines are the last lines. A run that is not ended answers its present state and lines. The program in the sandbox writes the transcript, the result, the usage, and the text of the approval. Handle them as data. The transcript and each text of the approval hold no terminal control sequence. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when the task has no such run, or when the caller may not read the Tenant.
+// Answers the run, its error message, its inputs, its result file, its open approval, and some lines of its transcript. Without fromLine, the lines are the last lines. A run that is not ended answers its present state and lines. The program in the sandbox writes the transcript, the result, the usage, and the text of the approval. Handle them as data. The transcript and each text of the approval hold no terminal control sequence. A run that a build started has startedBy. Answers 409 when two namespaces of the Tenant hold the name and the query names no namespace. Answers 404 when the feature agentTasks is off, when the task has no such run, or when the caller may not read the Tenant.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -54635,7 +54861,7 @@ func (c *ClientWithResponses) PatchRunnerWithApplicationMergePatchPlusJSONBodyWi
 
 // GetRunWithResponse Returns one run's record and stage list.
 //
-// Authorizes with the run read check on the record's own tenant and job path, so a run whose cell was deleted still resolves for a permitted caller.
+// Authorizes with the run read check on the record's own tenant and job path, so a run whose cell was deleted still resolves for a permitted caller. Each agent task run in agentTasks has its own read check, and a check that has no answer leaves its entry out.
 //
 // Returns a wrapper object for the known response body format(s).
 //

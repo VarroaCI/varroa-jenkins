@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"sync"
 	"testing"
@@ -279,5 +280,56 @@ func testTaskCancelAndPush(t *testing.T, f factory) {
 	}
 	if got := eventTexts(t, s, run); !slices.Equal(got, []string{`done {"state":"cancelled","stop":"","usage_estimated":false}`}) {
 		t.Errorf("events = %v", got)
+	}
+}
+
+// testDeniedBy reads who denied the approval of each session of a list.
+func testDeniedBy(t *testing.T, f factory) {
+	ctx, clock := context.Background(), newTestClock()
+	s := f(t, Options{Now: clock.Now})
+	resolve := func(id uuid.UUID, state agent.ApprovalState, end agent.SessionState, by string) {
+		t.Helper()
+		if _, err := s.ResolveApproval(ctx, id, Resolution{
+			State: state, By: by, Owner: taskPrincipal, End: end, Events: []agent.EventInput{resolvedEvent(t, state), doneEnd(end)},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	denied, first := parkRun(t, s, clock)
+	resolve(first, agent.ApprovalDenied, agent.StateCancelled, "ann")
+	approved, second := parkRun(t, s, clock)
+	resolve(second, agent.ApprovalApproved, agent.StateCompleted, "ben")
+	waiting, _ := parkRun(t, s, clock)
+	_, other := parkRun(t, s, clock)
+	resolve(other, agent.ApprovalDenied, agent.StateCancelled, "cat")
+
+	// A session of the assistant can hold more than one denied approval.
+	sess, _, err := s.CreateSession(ctx, newSession(agent.StateRunning, testOwner), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := []uuid.UUID{uuid.New(), uuid.New()}
+	two := make([]agent.Approval, 0, len(ids))
+	for _, id := range ids {
+		two = append(two, agent.Approval{ID: id, CallID: id.String(), Tool: "x", TargetKind: agent.TargetNone, ExpiresAt: clock.Now().Add(time.Hour)})
+	}
+	if _, _, err := s.CreateApprovals(ctx, sess.ID, testOwner, two, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClearLease(ctx, sess.ID, testOwner, nil); err != nil {
+		t.Fatal(err)
+	}
+	for i, by := range []string{"dan", "eve"} {
+		clock.Advance(time.Minute)
+		if _, err := s.ResolveApproval(ctx, ids[i], Resolution{State: agent.ApprovalDenied, By: by, Owner: sess.Principal}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.DeniedBy(ctx, []uuid.UUID{denied, approved, waiting, sess.ID})
+	if want := (map[uuid.UUID]string{denied: "ann", sess.ID: "eve"}); err != nil || !maps.Equal(got, want) {
+		t.Errorf("denied by = %v, %v; want %v", got, err, want)
+	}
+	if got, err = s.DeniedBy(ctx, nil); err != nil || len(got) != 0 {
+		t.Errorf("no ids: denied by = %v, %v", got, err)
 	}
 }

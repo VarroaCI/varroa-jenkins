@@ -69,9 +69,11 @@ var classes = map[string]DataClass{
 }
 
 // withheld names the fields that a ClassMetadataFiltered result loses below the
-// logs level. A path is a key, or a parent key and a key of its object.
+// logs level. A path names a key at each depth. A key with [] at its end holds a list,
+// and the rest of the path applies to each of its objects.
 var withheld = map[string][][]string{
-	"get_run": {{"digest", "logTail"}},
+	// The program in the sandbox writes the result of a linked task run.
+	"get_run": {{"digest", "logTail"}, {"agentTasks[]", "result"}},
 	// The program in the sandbox writes each of these texts.
 	"get_agent_task_run": {{"transcript"}, {"result"}, {"usage"}, {"approval", "body"}},
 }

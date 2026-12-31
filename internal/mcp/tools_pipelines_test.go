@@ -64,6 +64,12 @@ type fakePipelineReader struct {
 	summaries map[string]recordstore.JobSummary
 	// quality is keyed by run id, for RunQuality and JobQualityTrend.
 	quality map[string]recordstore.RunQuality
+	// agentTasks is keyed by run id, for ListRunAgentTasks.
+	agentTasks map[string][]recordstore.RunAgentTask
+}
+
+func (f *fakePipelineReader) ListRunAgentTasks(_ context.Context, runID string, _ time.Time) ([]recordstore.RunAgentTask, error) {
+	return f.agentTasks[runID], nil
 }
 
 // GetJobSummary answers the seeded summary of one job path. A job with no
