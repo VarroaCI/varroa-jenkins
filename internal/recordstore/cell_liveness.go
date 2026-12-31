@@ -156,6 +156,17 @@ func confirmedGone(entry TenantSyncDeadInstance, now time.Time, grace time.Durat
 	return entry.ConfirmedGoneAt != nil && entry.ConfirmedGoneAt.Before(now.Add(-grace))
 }
 
+// confirmedGoneSQL is confirmedGone for a statement: dead, a jsonb list of
+// TenantSyncDeadInstance, holds instance with a confirmation older than grace.
+// It reads the clock of the database. An empty instance and a NULL one never
+// match. TestConfirmedGoneSQL proves that the two forms agree.
+func confirmedGoneSQL(dead, instance, grace string) string {
+	return `(` + instance + ` <> '' AND EXISTS (
+		SELECT 1 FROM jsonb_array_elements(CASE jsonb_typeof(` + dead + `) WHEN 'array' THEN ` + dead + ` ELSE '[]'::jsonb END) AS gone
+		 WHERE gone->>'instance' = ` + instance + `
+		   AND (gone->>'confirmed_gone_at')::timestamptz < statement_timestamp() - ` + grace + `))`
+}
+
 // currentInstanceGone reports whether row's own cell-liveness signal
 // confirms its current instance is gone: cell_alive false, with
 // cell_last_seen_at older than window. cell_alive_at older than twice

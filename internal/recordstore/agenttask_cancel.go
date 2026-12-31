@@ -62,7 +62,7 @@ func taskCancel(ctx context.Context, pool *pgxpool.Pool, deps AgentTaskDeps, req
 		return CrossTenantResponse{}, err
 	}
 	if requested {
-		notifyTaskRow(deps.Runs, intent)
+		notifyTaskRow(deps.Runs, taskOwnerOf(intent))
 	}
 	return resp, nil
 }

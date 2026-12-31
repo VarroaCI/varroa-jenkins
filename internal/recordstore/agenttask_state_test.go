@@ -22,7 +22,13 @@ func (fx *taskFixture) markEnd(t *testing.T, run taskTestRun, reason string) {
 
 func (fx *taskFixture) complete(t *testing.T, run taskTestRun) {
 	t.Helper()
-	env := newTestEnvelope(t, run.id, run.key, KindRunCompleted, RunCompletedPayload{Result: strPtr("SUCCESS")})
+	fx.completeWith(t, run, "SUCCESS")
+}
+
+// completeWith ends run by its owner.
+func (fx *taskFixture) completeWith(t *testing.T, run taskTestRun, result string) {
+	t.Helper()
+	env := newTestEnvelope(t, run.id, run.key, KindRunCompleted, RunCompletedPayload{Result: strPtr(result)})
 	env.CellInstance = runningOwnerInstance
 	mustApply(t, fx.g, env)
 }

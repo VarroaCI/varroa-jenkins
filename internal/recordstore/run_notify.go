@@ -92,17 +92,24 @@ func waitNotification(req ClaimRequest, runID, state string) RunNotification {
 	}
 }
 
-// notifyTaskRow publishes that a link row of the run of intent changed. It
+// notifyTaskRow publishes that a link row of the run of owner changed. It
 // carries the identity of the calling run alone: no task, no state, and no
 // result. The caller sends it after its commit.
-func notifyTaskRow(notifier *RunNotifier, intent *intentRow) {
+func notifyTaskRow(notifier *RunNotifier, owner taskRowOwner) {
 	notifier.Notify(RunNotification{
 		Kind:    "task",
-		Cluster: intent.cluster,
-		Tenant:  intent.tenant,
-		JobPath: intent.jobPath,
-		RunID:   intent.runID.String(),
+		Cluster: owner.cluster,
+		Tenant:  owner.tenant,
+		JobPath: owner.jobPath,
+		RunID:   owner.runID.String(),
 	})
+}
+
+// notifyTaskRows sends one notification for each changed row.
+func notifyTaskRows(notifier *RunNotifier, owners []taskRowOwner) {
+	for _, owner := range owners {
+		notifyTaskRow(notifier, owner)
+	}
 }
 
 // notificationFor builds the notification one ingest envelope publishes.
