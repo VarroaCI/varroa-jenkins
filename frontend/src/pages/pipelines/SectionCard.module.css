@@ -1,0 +1,21 @@
+.section {
+  min-width: 0;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.1rem 0.6rem;
+}
+
+.title {
+  font-size: 14.5px;
+  font-weight: 700;
+}
+
+.note {
+  color: var(--text-2);
+  font-size: 0.8125rem;
+  font-weight: 400;
+}

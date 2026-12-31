@@ -1,9 +1,11 @@
-import { useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import styles from "./Tabs.module.css";
 
-interface Tab {
+export interface Tab {
   id: string;
   label: ReactNode;
+  // Accessible name, for a label that holds more than its text. It starts with the visible text.
+  ariaLabel?: string;
 }
 
 interface TabsProps {
@@ -36,9 +38,24 @@ export function tabPanelProps(idBase: string, activeTab: string) {
 
 export function Tabs({ tabs, activeTab, onSelect, idBase, ariaLabel }: TabsProps) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const rowRef = useRef<HTMLDivElement>(null);
   const activeIndex = tabs.findIndex((t) => t.id === activeTab);
   const focusIndex = activeIndex >= 0 ? activeIndex : 0;
   const n = tabs.length;
+
+  // On a narrow screen the row scrolls in its own box. A link can open a tab that
+  // is out of view, so the row moves to it. A label that changes its width can push
+  // the tab out of view again. The page itself does not scroll.
+  const names = tabs.map((t) => t.ariaLabel ?? t.id).join("\n");
+  useEffect(() => {
+    const row = rowRef.current;
+    const tab = refs.current[activeIndex];
+    if (!row || !tab) return;
+    const start = tab.offsetLeft;
+    const end = start + tab.offsetWidth;
+    if (start < row.scrollLeft) row.scrollLeft = start;
+    else if (end > row.scrollLeft + row.clientWidth) row.scrollLeft = end - row.clientWidth;
+  }, [activeIndex, names]);
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
@@ -68,6 +85,7 @@ export function Tabs({ tabs, activeTab, onSelect, idBase, ariaLabel }: TabsProps
 
   return (
     <div
+      ref={rowRef}
       className={styles.tabs}
       role="tablist"
       aria-label={ariaLabel}
@@ -84,6 +102,7 @@ export function Tabs({ tabs, activeTab, onSelect, idBase, ariaLabel }: TabsProps
             type="button"
             role="tab"
             id={tabDomId(idBase, tab.id)}
+            aria-label={tab.ariaLabel}
             aria-selected={selected}
             aria-controls={selected ? panelDomId(idBase, tab.id) : undefined}
             tabIndex={i === focusIndex ? 0 : -1}

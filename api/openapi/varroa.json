@@ -14899,6 +14899,10 @@
             "description": "The reason, such as LoginRefused.",
             "type": "string"
           },
+          "runId": {
+            "description": "The run of the build. It is absent when the record store no longer holds the run, and when the caller may not read it.",
+            "type": "string"
+          },
           "text": {
             "description": "The text of the reason for a person.",
             "type": "string"
@@ -14968,6 +14972,10 @@
             "type": "integer"
           },
           "jobPath": {
+            "type": "string"
+          },
+          "runId": {
+            "description": "The run of the build. It is absent when the record store no longer holds the run, and when the caller may not read it.",
             "type": "string"
           }
         },

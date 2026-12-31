@@ -11,6 +11,7 @@ import { ApiError } from "../../hooks/useApi";
 import { createFleetLock, createPipelineSummary, createRunningRun } from "../../test/factories";
 import type { RunNotification } from "../../types";
 import TenantHome from "./TenantHome";
+import styles from "./TenantHome.module.css";
 
 const mockListPipelines = vi.fn();
 const mockListRunners = vi.fn();
@@ -30,6 +31,7 @@ vi.mock("../../components/assistant/AssistantProvider", async (importOriginal) =
 vi.mock("./ProposePipelineCard", () => ({
   default: () => <div>propose-card</div>,
 }));
+const mockGetTenantAgent = vi.fn();
 const mockListAgentTasks = vi.fn();
 const mockFeatures = vi.fn(() => ({ agentTasks: false, secretsEngine: false }));
 vi.mock("../../context/FeaturesContext", () => ({ useFeatures: () => mockFeatures() }));
@@ -41,6 +43,7 @@ vi.mock("../../api/client", () => ({
   listRunners: (...args: unknown[]) => mockListRunners(...args),
   getTenantCell: (...args: unknown[]) => mockGetTenantCell(...args),
   listFleetLocks: (...args: unknown[]) => mockListFleetLocks(...args),
+  getTenantAgent: (...args: unknown[]) => mockGetTenantAgent(...args),
   listAgentTasks: (...args: unknown[]) => mockListAgentTasks(...args),
   listClusters: () => mockListClusters(),
   tenantRunStreamUrl: (tenant: string) => `/api/v1/pipelines/${encodeURIComponent(tenant)}/stream`,
@@ -78,8 +81,10 @@ beforeEach(() => {
   mockUseEventStream.mockClear();
   mockUseEventStream.mockReturnValue({ lastEvent: null, readyState: "closed", error: null });
   mockGetTenant.mockReset();
+  mockGetTenantAgent.mockReset();
+  mockGetTenantAgent.mockRejectedValue(new ApiError(404, "no accepted Tenant agent"));
   mockGetMyPermissions.mockReset();
-  mockGetMyPermissions.mockResolvedValue({ global: {}, scopes: [], tenants: [] });
+  mockGetMyPermissions.mockResolvedValue({ global: { runners: { read: true } }, scopes: [], tenants: [] });
   mockAssistant.available = false;
   mockAssistant.switchOn = false;
 });
@@ -254,7 +259,12 @@ describe("TenantHome", () => {
     });
   });
 
-  it("names the stage in progress on a running tile, and Starting or Queued without one", async () => {
+  it("wraps a long stage name of a running row", () => {
+    const css = fs.readFileSync(path.join(__dirname, "TenantHome.module.css"), "utf-8");
+    expect(css.match(/\.runStage \{[^}]*\}/)?.[0]).toContain("overflow-wrap: anywhere");
+  });
+
+  it("names the stage in progress on a running row, and Starting or Queued without one", async () => {
     mockListPipelines.mockResolvedValue({
       items: [],
       runningNow: [
@@ -272,7 +282,7 @@ describe("TenantHome", () => {
     });
     renderPage();
     await waitFor(() => {
-      expect(screen.getByText("Build")).toBeInTheDocument();
+      expect(screen.getByText("Build")).toHaveClass(styles.runStage);
     });
     expect(screen.getByText("Starting")).toBeInTheDocument();
     expect(screen.getByText("Queued")).toBeInTheDocument();
@@ -435,6 +445,33 @@ describe("TenantHome — the fold state", () => {
     expect(screen.queryByRole("link", { name: "job" })).not.toBeInTheDocument();
   });
 
+  it("keeps every folder closed on a first load of a tenant with many jobs", async () => {
+    const jobs = Array.from({ length: 31 }, (_, i) => `payments/release/job-${i}`);
+    mockListPipelines.mockResolvedValue(pipelineList("payments", jobs));
+    renderPage("/pipelines/payments");
+    expect(await screen.findByText("release")).toBeInTheDocument();
+    expect(screen.queryByText("job-0")).not.toBeInTheDocument();
+    expect(screen.getByTestId("search")).toHaveTextContent("");
+  });
+
+  it("keeps the folders open when a later read adds a job", async () => {
+    const jobs = Array.from({ length: 31 }, (_, i) => `payments/release/job-${i}`);
+    mockListPipelines.mockResolvedValueOnce(pipelineList("payments", jobs.slice(0, 30)));
+    mockListPipelines.mockResolvedValue(pipelineList("payments", jobs));
+    const { repaint } = renderPage("/pipelines/payments");
+    expect(await screen.findByText("job-0")).toBeInTheDocument();
+    mockUseEventStream.mockReturnValue({ lastEvent: { type: "run", data: notification() }, readyState: "open", error: null });
+    repaint();
+    expect(await screen.findByText("job-30")).toBeInTheDocument();
+  });
+
+  it("opens the folder that the address names in a tenant with many jobs", async () => {
+    const jobs = Array.from({ length: 31 }, (_, i) => `payments/release/job-${i}`);
+    mockListPipelines.mockResolvedValue(pipelineList("payments", jobs));
+    renderPage("/pipelines/payments?open=release");
+    expect(await screen.findByText("job-0")).toBeInTheDocument();
+  });
+
   it("folds everything when the open parameter is present and empty", async () => {
     mockListPipelines.mockResolvedValue(pipelineList("payments", ["payments/release/eu"]));
     renderPage("/pipelines/payments?open=");
@@ -526,9 +563,22 @@ describe("TenantHome — Runners section", () => {
     mockGetTenantCell.mockResolvedValue({ state: "notCellHosted", canOpenCell: false });
   });
 
+  it("shows no Runners tab to a reader without the right", async () => {
+    mockGetMyPermissions.mockResolvedValue({ global: {}, scopes: [], tenants: [] });
+    mockListRunners.mockResolvedValue([]);
+    renderPage("/pipelines/acme?tab=runners");
+    await screen.findByRole("tab", { name: /^Locks/ });
+    await waitFor(() => expect(mockGetMyPermissions).toHaveBeenCalled());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.queryByRole("tab", { name: /^Runners/ })).toBeNull();
+    expect(screen.getByRole("tab", { selected: true })).toHaveTextContent("Pipelines");
+    expect(screen.queryByText(/No runners/)).toBeNull();
+    expect(mockListRunners).not.toHaveBeenCalled();
+  });
+
   it("shows the recovery state for a tenant with no registered runners", async () => {
     mockListRunners.mockResolvedValue([]);
-    renderPage();
+    renderPage("/pipelines/acme?tab=runners");
     await waitFor(() => {
       expect(
         screen.getByText("No runners. An operator registers a Runner for this tenant."),
@@ -544,7 +594,7 @@ describe("TenantHome — Runners section", () => {
         status: { nodeName: "acme-win-1", cell: "acme-cell-1", connected: true, lastSeen: new Date().toISOString() },
       },
     ]);
-    renderPage();
+    renderPage("/pipelines/acme?tab=runners");
     await waitFor(() => {
       expect(screen.getByText("win-1")).toBeInTheDocument();
     });
@@ -554,7 +604,7 @@ describe("TenantHome — Runners section", () => {
     expect(screen.getByText("Connected", { selector: "span" })).toBeInTheDocument();
   });
 
-  it("puts the pipelines, locks, and runners tables in a horizontal scroll container", async () => {
+  it.each(["pipelines", "locks", "runners"])("puts the %s table in a horizontal scroll container", async (tab) => {
     mockListPipelines.mockResolvedValue(pipelineList("acme", ["acme/release/eu"]));
     mockListFleetLocks.mockResolvedValue({ items: [createFleetLock({ name: "acme/smoke-lock" })] });
     mockListRunners.mockResolvedValue([
@@ -564,13 +614,11 @@ describe("TenantHome — Runners section", () => {
         status: { nodeName: "acme-win-1", cell: "acme-cell-1", connected: true, lastSeen: new Date().toISOString() },
       },
     ]);
-    renderPage();
+    renderPage(`/pipelines/acme?tab=${tab}`);
     await waitFor(() => {
-      expect(document.querySelectorAll("table")).toHaveLength(3);
+      expect(document.querySelectorAll("table")).toHaveLength(1);
     });
-    for (const table of Array.from(document.querySelectorAll("table"))) {
-      expect(table.parentElement?.className).toMatch(/tableScroll/);
-    }
+    expect(document.querySelector("table")?.parentElement?.className).toMatch(/tableScroll/);
   });
 
   it("renders an unconnected runner with dashes for its unset fields", async () => {
@@ -581,12 +629,12 @@ describe("TenantHome — Runners section", () => {
         status: { connected: false },
       },
     ]);
-    renderPage();
+    renderPage("/pipelines/acme?tab=runners");
     await waitFor(() => {
-      expect(screen.getByText("agent-1")).toBeInTheDocument();
+      expect(screen.getByRole("cell", { name: "agent-1" })).toBeInTheDocument();
     });
     expect(screen.getByText("inbound")).toBeInTheDocument();
-    expect(screen.getByText("Not connected")).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "Not connected" })).toBeInTheDocument();
   });
 
   it("never renders status.token, even when the API response carries one", async () => {
@@ -597,16 +645,16 @@ describe("TenantHome — Runners section", () => {
         status: { connected: true, token: "do-not-render-me" },
       },
     ]);
-    const { container } = renderPage();
+    const { container } = renderPage("/pipelines/acme?tab=runners");
     await waitFor(() => {
-      expect(screen.getByText("agent-1")).toBeInTheDocument();
+      expect(screen.getByRole("cell", { name: "agent-1" })).toBeInTheDocument();
     });
     expect(container.textContent).not.toContain("do-not-render-me");
   });
 
   it("shows a no-runners-loaded message when the runners request fails", async () => {
     mockListRunners.mockRejectedValue(new Error("boom"));
-    renderPage();
+    renderPage("/pipelines/acme?tab=runners");
     await waitFor(() => {
       expect(screen.getByText("Unable to load runners.")).toBeInTheDocument();
     });
@@ -723,10 +771,13 @@ describe("TenantHome — the cell card", () => {
 
   it("renders empty Running now, Locks, and Runners as one-line notes", async () => {
     mockGetTenantCell.mockResolvedValue({ state: "notCellHosted", canOpenCell: false });
+    const user = userEvent.setup();
     renderPage("/pipelines/payments");
 
     expect(await screen.findByText("Nothing is running.")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: /^Locks/ }));
     expect(await screen.findByText("The tenant holds no lock and waits on none.")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: /^Runners/ }));
     expect(
       await screen.findByText("No runners. An operator registers a Runner for this tenant."),
     ).toBeInTheDocument();
@@ -747,14 +798,38 @@ describe("TenantHome — the cell card", () => {
     expect(within(meta).getByText("The cell is at its tenant cap.")).toBeInTheDocument();
   });
 
-  it("heads the page with an h1 and the card with an h2", async () => {
+  it("heads the page with an h1 and each card with an h2", async () => {
     const user = userEvent.setup();
     mockGetTenantCell.mockResolvedValue({ state: "placed", cell: "cell-a", canOpenCell: false });
     renderPage("/pipelines/payments");
 
     await user.click(await screen.findByRole("button", { name: "Placed · cell-a" }));
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("payments");
-    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("Your cell");
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "Your cell", "Running now", "Pipelines",
+    ]);
+  });
+
+  it("links the Tenant agent page in the page head", async () => {
+    mockGetTenantCell.mockResolvedValue({ state: "placed", cell: "cell-a", canOpenCell: false });
+    mockGetTenantAgent.mockResolvedValue({
+      namespace: "varroa-system", name: "ta-one", tenant: "payments", cluster: "core",
+      spec: { tenantRef: { name: "payments" }, enabled: false }, status: {},
+      accepted: true, pendingApprovals: 0, spendToday: 0, dayLimit: 100,
+    });
+    renderPage("/pipelines/payments");
+
+    expect(await screen.findByRole("link", { name: "Tenant agent" })).toHaveAttribute("href", "/pipelines/payments/agent");
+    // The card of the closed disclosure and the link share one request.
+    expect(mockGetTenantAgent).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows no Tenant agent link with no accepted agent", async () => {
+    renderPage("/pipelines/payments");
+
+    expect(await screen.findByText("checkout-api")).toBeInTheDocument();
+    await waitFor(() => expect(mockGetTenantAgent).toHaveBeenCalled());
+    expect(screen.queryByRole("link", { name: "Tenant agent" })).toBeNull();
   });
 
   it("keeps the pipelines table when the cell read fails", async () => {
@@ -1436,14 +1511,14 @@ describe("the agent tasks of the tenant home", () => {
   });
   afterEach(() => mockFeatures.mockReturnValue({ agentTasks: false, secretsEngine: false }));
 
-  it("shows the card while the cell disclosure is closed", async () => {
+  it("shows the tab while the cell disclosure is closed", async () => {
     mockFeatures.mockReturnValue({ agentTasks: true, secretsEngine: false });
     renderPage("/pipelines/payments");
-    expect(await screen.findByText("Agent tasks")).toBeVisible();
+    expect(await screen.findByRole("tab", { name: "Agent tasks, 1 task, no problems" })).toBeVisible();
     expect(document.getElementById("tenant-cell-disclosure")).toHaveAttribute("hidden");
   });
 
-  it("shows no card and reads no task with the feature off", async () => {
+  it("shows no tab and reads no task with the feature off", async () => {
     renderPage("/pipelines/payments");
     expect(await screen.findByText("Running now")).toBeInTheDocument();
     expect(screen.queryByText("Agent tasks")).not.toBeInTheDocument();

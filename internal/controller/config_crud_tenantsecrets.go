@@ -56,14 +56,17 @@ func (c *ConfigCRUD) HandleTenantSecrets(data []byte) []byte {
 func TenantSecretsView(engines []*v1alpha1.SecretsEngine, tenant *v1alpha1.Tenant) bus.TenantSecretsResponse {
 	engine := v1alpha1.OldestSecretsEngine(engines)
 	out := bus.TenantSecretsResponse{Engine: tenantEngineState(engine)}
-	if tenant.Spec.Pipelines == nil || tenant.Spec.Pipelines.Secrets == nil {
-		return out
-	}
 	var provider secrets.Provider
 	if engine != nil {
 		if p, err := providers.Open(engine.Spec); err == nil {
 			provider = p
+		} else if out.Engine == bus.TenantEngineReady {
+			// The conditions are older than the spec, so no reference has a validation.
+			out.Engine = bus.TenantEngineNotReady
 		}
+	}
+	if tenant.Spec.Pipelines == nil || tenant.Spec.Pipelines.Secrets == nil {
+		return out
 	}
 	for _, d := range tenant.Spec.Pipelines.Secrets.Credentials {
 		out.Declarations = append(out.Declarations, bus.TenantDeclaration{

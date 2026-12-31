@@ -78,19 +78,17 @@ cap, which stops a new tenant from landing even while the cell reports a free sl
 
 ## Read the pipelines tree
 
-Four cards follow the page head: **Running now**, **Pipelines**, **Locks**, and **Runners**. An empty card reads one line of text.
+The tenant page has the tabs **Pipelines**, **Agent tasks**, **Secrets**, **Locks**, and **Runners**. **Agent tasks** and **Secrets** need their feature, **Runners** the right `runners:read`. A red mark counts the problems of a tab. The card **Needs attention** lists them and links each tab. The address holds the tab, for example `?tab=locks`.
 
-**Running now** holds one tile per build in progress: the job name, the build number, the
-current stage, the branch, and a progress bar against the job's usual duration. The stage line
-names the run's top-level stage in progress. A running build with no stage in progress reads
-`Starting`, and a build that has not started reads `Queued`.
+On **Pipelines**, the card **Running now** holds one row per build in progress: the job name, the build number, the
+current stage, the branch, and a progress bar against the job's usual duration. A running
+build with no stage reads `Starting`. A build that has not started reads `Queued`.
 
-**Pipelines** holds the tenant's folder tree. A job row carries its health, its last build, its
+Below it is the folder tree. A job row carries its health, its last build, its
 branch, its last eight build durations, and when it last ran. The last build shows a status glyph,
 the actor, and the commit subject, cut to two lines. **Queue wait** shows the job's
-median wait from queue entry to start over the last 30 days. Health is a weather glyph. A job
-that never finished a counted build shows no glyph and an empty last build. See
-[Read a job's health](#read-a-jobs-health).
+median wait from queue entry to start over the last 30 days. Health is a
+[weather glyph](#read-a-jobs-health).
 
 A folder that its cell holds shows no declared job; run history shows. See [Cells and Pipelines Tenants](../operations/cells.md).
 
@@ -99,12 +97,11 @@ A job or multibranch row can show a **Pending** badge: the bundle declares the j
 A folder row carries a fold control, its name, and two counts: the jobs below it, and how
 many build now. A folder reports no health value.
 
-A multibranch item is a folder row that counts branches. It offers no **Run** control, because
-it does not build.
+A multibranch item is a folder row that counts branches. It offers no **Run** control.
 
 Each level lists folders, then jobs, alphabetically.
 
-A first load unfolds the top two levels and folds deeper levels.
+A first load unfolds the top two levels and folds deeper levels. With more than 30 jobs, it folds every folder.
 
 The fold state lives in the page URL, as one `open` value per unfolded folder:
 
@@ -112,11 +109,10 @@ The fold state lives in the page URL, as one `open` value per unfolded folder:
 /pipelines/payments?open=release&open=release/eu
 ```
 
-Copy that URL to share the view. A reload keeps the folds. `?open=` with no value folds
-everything.
+Copy that URL to share the view. `?open=` with no value folds everything.
 
-**Runners** lists the [external runners](../operations/runners.md) bound to the tenant. Each row
-shows the launcher, the labels, the cell, the connection state, and the last contact time.
+The tab **Runners** lists the [external runners](../operations/runners.md) of the tenant and
+their connection state.
 
 A caller whose grant carries `jobs` globs reads only the matching jobs and running builds. A
 folder holding no readable job does not appear at all. See
@@ -124,6 +120,8 @@ folder holding no readable job does not appear at all. See
 administrator writes those globs.
 
 ## Read a job's health
+
+With the secrets engine on, a job page has the tabs **Overview** and [**Secrets**](../config/pipeline-secrets.md#see-the-state-on-the-dashboard).
 
 A job page opens with a **Health** card. Health counts the job's last ten finished build runs.
 A run that succeeded passes. A run that failed, was unstable, or was aborted fails. A run that

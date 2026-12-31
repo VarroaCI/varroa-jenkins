@@ -28,6 +28,8 @@ import type {
   PipelineSummary,
   RunningRun,
   FleetLock,
+  TenantSecretStatus,
+  TenantSecretsView,
 } from "../types";
 import type { Permissions, MeResponse, AuthConfig } from "../types/auth";
 import type { ControllerListItem, ControllerDetail } from "../hooks/useControllers";
@@ -518,4 +520,16 @@ export function createFleetLock(overrides?: Partial<FleetLock>): FleetLock {
     ...since,
     ...overrides,
   };
+}
+
+// ---- Engine credentials ----
+
+/** createTenantSecret sets the required fields of a declared credential with no use on record. */
+export function createTenantSecret(overrides?: Partial<TenantSecretStatus>): TenantSecretStatus {
+  return { id: "deploy-key", kind: "secretText", use: "pipeline", referenceValid: true, ...overrides };
+}
+
+/** createTenantSecrets answers a ready engine with one healthy credential. */
+export function createTenantSecrets(overrides?: Partial<TenantSecretsView>): TenantSecretsView {
+  return { engine: "ready", cluster: "core", credentials: [createTenantSecret()], ...overrides };
 }

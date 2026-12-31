@@ -210,7 +210,7 @@ reason `budget_day`. The step limit is the `AssistantConfig` value `budgets.step
 - `/pipelines/<tenant>/agent` shows the Tenant agent of the Tenant. Its tabs are
   Sessions, Approvals, Capabilities, and Settings. A session opens the full
   transcript. The transcript shows a status line, as the assistant drawer does. The Sessions tab and the transcript show each session state as a plain label, for example **Waiting for approval**. The state filter lists all seven states.
-- The Tenant home shows a Tenant agent card. The card shows the state label and the start time of the last session. The card is hidden when the Tenant has no
+- The Tenant home has a **Tenant agent** button that opens this page. The cell status on the Tenant home opens a Tenant agent card. The card shows the state label and the start time of the last session. Both are hidden when the Tenant has no
   accepted agent.
 - `/agents` lists every Tenant agent of the brood. The page and its **Tenant agents**
   row need a cluster-wide `agentsessions:read` grant. The row is in the sidebar and,

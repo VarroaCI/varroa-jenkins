@@ -95,6 +95,7 @@ import type {
   CellUsage,
   CellUsageListResponse,
   TenantCell,
+  TenantSecretsView,
   CellPool,
   CellPoolListResponse,
   CellPoolScaleRequest,
@@ -1376,6 +1377,16 @@ export function scanMultibranch(tenant: string, jobPath: string, cluster?: strin
  */
 export function getTenantCell(tenant: string): Promise<TenantCell> {
   return bffFetch<TenantCell>(`${pipelinesBase(tenant)}/cell`);
+}
+
+/**
+ * Reads the credentials that a tenant declares for the secrets engine. A job
+ * limits the last use and the last refusal to that job and the jobs below it.
+ * The route exists only with the secrets engine on.
+ */
+export function getTenantSecrets(tenant: string, job?: string): Promise<TenantSecretsView> {
+  const query = job ? `?job=${enc(job)}` : "";
+  return bffFetch<TenantSecretsView>(`${pipelinesBase(tenant)}/secrets${query}`);
 }
 
 /**

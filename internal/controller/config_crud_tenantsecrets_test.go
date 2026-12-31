@@ -119,6 +119,26 @@ func TestTenantSecretsWithNoEngineObject(t *testing.T) {
 	}
 }
 
+// TestTenantSecretsWithAProviderThatCannotOpen pins that a spec with a bad CA bundle
+// answers not_ready while the conditions still say ready. A locked engine stays locked.
+func TestTenantSecretsWithAProviderThatCannotOpen(t *testing.T) {
+	tenant := &v1alpha1.Tenant{Spec: v1alpha1.TenantSpec{Pipelines: &v1alpha1.TenantPipelinesSpec{Secrets: &v1alpha1.TenantSecretsSpec{
+		Credentials: []v1alpha1.EngineCredential{secretsDeclaration("good", "", "", "kv/hidden-path")},
+	}}}}
+	identity := engineCondition(v1alpha1.SecretsEngineCondIdentityReady, true, "KeysReady")
+	for want, ready := range map[string]metav1.Condition{
+		bus.TenantEngineNotReady: engineCondition(v1alpha1.SecretsEngineCondReady, true, "EngineReady"),
+		bus.TenantEngineLocked:   engineCondition(v1alpha1.SecretsEngineCondReady, false, v1alpha1.SecretsEngineReasonEngineLocked),
+	} {
+		engine := tenantSecretsEngine(ready, identity)
+		engine.Spec.OpenBao.CABundle = "no certificate"
+		got := TenantSecretsView([]*v1alpha1.SecretsEngine{engine}, tenant)
+		if got.Engine != want || len(got.Declarations) != 1 || got.Declarations[0].ReferenceValid {
+			t.Errorf("view = %+v, want %s and one declaration that is not valid", got, want)
+		}
+	}
+}
+
 // TestTenantEngineState pins the first-match order of the two conditions.
 func TestTenantEngineState(t *testing.T) {
 	ready, identity := v1alpha1.SecretsEngineCondReady, v1alpha1.SecretsEngineCondIdentityReady

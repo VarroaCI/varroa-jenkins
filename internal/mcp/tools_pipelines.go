@@ -776,8 +776,8 @@ var tenantSecretsOutputSchema = json.RawMessage(`{
 				"kind": {"type": "string"},
 				"use": {"type": "string", "description": "pipeline or agentTask."},
 				"referenceValid": {"type": "boolean", "description": "True when the engine provider accepts the reference."},
-				"lastUse": {"type": "object", "description": "The newest read: at, jobPath, and buildNumber."},
-				"lastRefusal": {"type": "object", "description": "The newest refusal: at, jobPath, buildNumber, reason, and text."}
+				"lastUse": {"type": "object", "description": "The newest read: at, jobPath, buildNumber, and runId."},
+				"lastRefusal": {"type": "object", "description": "The newest refusal: at, jobPath, buildNumber, runId, reason, and text."}
 			},
 			"required": ["id", "kind", "use", "referenceValid"]
 		}}

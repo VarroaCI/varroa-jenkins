@@ -18,6 +18,7 @@ import {
 } from "./factories";
 import type { AgentTask, AgentTaskPullRequestState, AgentTaskRun } from "../types/agentTask";
 import type { AssistantApproval } from "../types/assistant";
+import type { TenantSecretsView } from "../types";
 import { createTaskSession } from "./agentTaskFactories";
 
 const BASE = "/api/v1";
@@ -48,6 +49,8 @@ export function createHandlers(overrides?: {
   fleetPluginsStatus?: number;
   /** agentTasks turns the feature on. Absent, GET /features answers off and no task route answers. */
   agentTasks?: { tasks: AgentTask[]; runs?: AgentTaskRun[]; approvals?: AssistantApproval[]; pullRequests?: AgentTaskPullRequestState[] };
+  /** secrets turns the secrets engine on. Absent, GET /features answers off and the route has no handler. */
+  secrets?: TenantSecretsView;
 }) {
   const ctrls = overrides?.controllers ?? [createControllerListItem()];
   const bundles = overrides?.composedBundles ?? [createComposedBundle()];
@@ -72,7 +75,10 @@ export function createHandlers(overrides?: {
     http.get(`${BASE}/me/permissions`, () =>
       HttpResponse.json(perms)),
     http.get(`${BASE}/features`, () =>
-      HttpResponse.json({ agentTasks: overrides?.agentTasks !== undefined, secretsEngine: false })),
+      HttpResponse.json({ agentTasks: overrides?.agentTasks !== undefined, secretsEngine: overrides?.secrets !== undefined })),
+    ...(overrides?.secrets
+      ? [http.get(`${BASE}/pipelines/:tenant/secrets`, () => HttpResponse.json(overrides.secrets))]
+      : []),
     ...(overrides?.agentTasks ? agentTaskHandlers(overrides.agentTasks) : []),
     http.post(`${BASE}/logout`, () =>
       new HttpResponse(null, { status: 204 })),

@@ -153,4 +153,18 @@ describe("Tabs", () => {
     );
     expect(screen.getByRole("tabpanel", { name: "Tab Two" })).toBeInTheDocument();
   });
+
+  it("moves the row to the active tab, also after a label grows", () => {
+    const row = (label: string) => (
+      <Tabs tabs={[tabs[0], { ...tabs[1], ariaLabel: label }]} activeTab="tab2" onSelect={vi.fn()} idBase="t" />
+    );
+    const { rerender } = render(row("Tab Two"));
+    const list = screen.getByRole("tablist");
+    const active = screen.getByRole("tab", { name: "Tab Two" });
+    Object.defineProperty(list, "clientWidth", { value: 100 });
+    Object.defineProperty(active, "offsetLeft", { value: 90 });
+    Object.defineProperty(active, "offsetWidth", { value: 50 });
+    rerender(row("Tab Two, 3 items"));
+    expect(list.scrollLeft).toBe(40);
+  });
 });

@@ -38,6 +38,7 @@ var runsReadsKeepingDuplicates = map[string]string{
 	"reader_testcases.go:ListTestCaseHistory": "an outcome list with one row per run; the spec sets no rate",
 	"reader_notes.go:ListJobNotes":            "a primary-key join that reads the build number of a noted run",
 	"reader_run_groups.go:RunGroups":          "reads by id the runs that the window CTE chose",
+	"reader_secretuses.go:secretUsesSQL":      "a primary-key join that names the run of one event; it counts no run",
 }
 
 // runsReadVerdict reports whether node reads varroa.runs in a SQL string

@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, type InitialEntry } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import TestCaseHistory, { caseKeyFromPath } from "./TestCaseHistory";
+import TestCaseHistory from "./TestCaseHistory";
+import { lastPathSegment } from "./jobPath";
 import { ApiError } from "../../hooks/useApi";
 import type { TestCaseOutcome } from "../../types";
 
@@ -172,16 +173,16 @@ describe("TestCaseHistory", () => {
   });
 });
 
-describe("caseKeyFromPath", () => {
+describe("lastPathSegment", () => {
   it("decodes the last segment once", () => {
-    expect(caseKeyFromPath("/pipelines/t/j/tests/a%252Fb%2Fc")).toBe("a%2Fb/c");
+    expect(lastPathSegment("/pipelines/t/j/tests/a%252Fb%2Fc")).toBe("a%2Fb/c");
   });
 
   it("answers undefined for a malformed segment", () => {
-    expect(caseKeyFromPath("/pipelines/t/j/tests/%E0%A4%A")).toBeUndefined();
+    expect(lastPathSegment("/pipelines/t/j/tests/%E0%A4%A")).toBeUndefined();
   });
 
   it("answers undefined for an empty path", () => {
-    expect(caseKeyFromPath("/")).toBeUndefined();
+    expect(lastPathSegment("/")).toBeUndefined();
   });
 });

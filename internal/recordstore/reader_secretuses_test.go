@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -132,6 +133,64 @@ func TestSecretUsesScope(t *testing.T) {
 		if got, shared := buildOf(uses["deploy-key"].Read), buildOf(uses["shared"].Read); got != c.deployKey || shared != c.shared {
 			t.Errorf("%s: deploy-key build %d, shared build %d; want %d, %d", name, got, shared, c.deployKey, c.shared)
 		}
+	}
+}
+
+// TestSecretUsesRun asserts that a use names the stored run of its build. A build
+// whose run is gone, and a build of another job, give no run.
+func TestSecretUsesRun(t *testing.T) {
+	t.Parallel()
+	pool, _ := setupLedgerPool(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	created := now.Add(-time.Minute)
+	seed := func(job string, build int64, withRun bool) string {
+		id := uuid.New()
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO varroa.run_intents (intent_key, run_id, created_at, cluster, namespace, tenant, job_path, build_number, state)
+			VALUES ($1, $2, $3, $4, 'cells', $5, $6, $7, 'CONSUMED')
+		`, "manual:"+id.String(), id, created, testCluster, testTenant, testTenant+"/"+job, build); err != nil {
+			t.Fatal(err)
+		}
+		if withRun {
+			if _, err := pool.Exec(ctx, `
+				INSERT INTO varroa.runs (run_id, created_at, intent_key, cluster, namespace, cell, tenant, job_path, build_number, status)
+				VALUES ($1, $2, $3, $4, 'cells', 'cell-a', $5, $6, $7, 'RUNNING')
+			`, id, created, "manual:"+id.String(), testCluster, testTenant, testTenant+"/"+job, build); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return id.String()
+	}
+	read, refused := seed("deploy", 7, true), seed("deploy", 8, true)
+	seed("deploy", 9, false)
+	seed("release", 10, true)
+	insertSecretRows(t, pool,
+		secretRow{job: "deploy", name: "deploy-key", kind: activity.SecretReadType, build: 7, at: now},
+		secretRow{job: "deploy", name: "deploy-key", kind: activity.SecretRefusedType, build: 8, at: now},
+		secretRow{job: "deploy", name: "gone", kind: activity.SecretReadType, build: 9, at: now},
+		secretRow{job: "deploy", name: "gone", kind: activity.SecretRefusedType, build: 10, at: now},
+		secretRow{job: "deploy", name: "no-build", kind: activity.SecretReadType, at: now},
+	)
+	uses, err := NewReader(pool).ListSecretUses(ctx, SecretUseQuery{
+		Cluster: testCluster, Tenant: testTenant, Names: []string{"deploy-key", "gone", "no-build"}, Scope: activity.Scope{All: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := uses["deploy-key"]
+	if key.ReadRun == nil || key.ReadRun.RunID != read || !key.ReadRun.CreatedAt.Equal(created) {
+		t.Errorf("run of the read = %+v, want %s", key.ReadRun, read)
+	}
+	if key.RefusedRun == nil || key.RefusedRun.RunID != refused {
+		t.Errorf("run of the refusal = %+v, want %s", key.RefusedRun, refused)
+	}
+	gone, none := uses["gone"], uses["no-build"]
+	if gone.Read == nil || gone.Refused == nil || none.Read == nil {
+		t.Fatalf("uses = %+v, want an event of each name", uses)
+	}
+	if gone.ReadRun != nil || gone.RefusedRun != nil || none.ReadRun != nil {
+		t.Errorf("runs = %+v, %+v, %+v; want none", gone.ReadRun, gone.RefusedRun, none.ReadRun)
 	}
 }
 
