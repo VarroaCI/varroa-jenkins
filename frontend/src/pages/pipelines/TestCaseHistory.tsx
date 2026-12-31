@@ -9,7 +9,7 @@ import { ForbiddenPage, GenericErrorPage, NotFoundPage, RecordStoreDisabledPage,
 import { formatDuration } from "./JobTree";
 import JobBreadcrumbs from "./JobBreadcrumbs";
 import { relativeJob, testCaseTitle } from "./pageTitles";
-import { lastPathSegment, type TestCaseLinkState } from "./jobPath";
+import { JOB_SEGMENT, lastPathSegment, pathSegment, type TestCaseLinkState } from "./jobPath";
 import styles from "./TestCaseHistory.module.css";
 
 /**
@@ -31,8 +31,9 @@ function caseTitle(state: unknown, caseKey: string): { className?: string; name:
  * no trend, and no chart.
  */
 export default function TestCaseHistory() {
-  const { tenant, job, case: caseParam } = useParams<{ tenant: string; job: string; case: string }>();
+  const { tenant, job: jobParam, case: caseParam } = useParams<{ tenant: string; job: string; case: string }>();
   const location = useLocation();
+  const job = jobParam ? (pathSegment(location.pathname, JOB_SEGMENT) ?? jobParam) : undefined;
   const caseKey = caseParam ? (lastPathSegment(location.pathname) ?? caseParam) : undefined;
 
   const history = useQuery({

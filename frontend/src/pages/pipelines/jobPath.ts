@@ -22,19 +22,28 @@ export function testCaseHref(tenant: string, jobPath: string, caseKey: string): 
   return `/pipelines/${encodeURIComponent(tenant)}/${encodeURIComponent(jobPath)}/tests/${encodeURIComponent(caseKey)}`;
 }
 
+/** JOB_SEGMENT is the position of the job in /pipelines/{tenant}/{job}/... */
+export const JOB_SEGMENT = 2;
+
 /**
- * lastPathSegment reads the last segment of the raw URL path, decoded once. The
- * param of the router is not safe for a job path or a case key: it turns every
- * "%2F" of a segment into "/", and a name can hold the text "%2F".
+ * pathSegment reads one segment of the raw URL path, decoded once. A negative
+ * index counts from the end. The param of the router is not safe for a job path
+ * or a case key: it turns every "%2F" of a segment into "/", and a name can hold
+ * the text "%2F".
  */
-export function lastPathSegment(pathname: string): string | undefined {
-  const last = pathname.split("/").filter((s) => s !== "").pop();
-  if (!last) return undefined;
+export function pathSegment(pathname: string, index: number): string | undefined {
+  const segment = pathname.split("/").filter((s) => s !== "").slice(index)[0];
+  if (!segment) return undefined;
   try {
-    return decodeURIComponent(last);
+    return decodeURIComponent(segment);
   } catch {
     return undefined;
   }
+}
+
+/** lastPathSegment reads the last segment of the raw URL path, decoded once. */
+export function lastPathSegment(pathname: string): string | undefined {
+  return pathSegment(pathname, -1);
 }
 
 /** The route state a case link passes. The history page names the class
