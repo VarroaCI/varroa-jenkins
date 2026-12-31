@@ -206,6 +206,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 		return reconcile.Result{}, err
 	}
 
+	// Before each step that can fail or wait, so a turn-off reaches the cell.
+	r.offerAgentTasksState(cr)
+
 	// One-shot force-reprovision: consume the annotation up front so no
 	// early-return path in the phase machine can leave it armed (an armed
 	// annotation re-forces pushes and checksum-gate bypasses every tick).

@@ -26,6 +26,9 @@ func (l *rawCrossTenantLedger) RequestWithContext(_ context.Context, _ string, d
 	return &nats.Msg{Data: []byte(`{}`)}, nil
 }
 
+// relayInstance is the instance of the stream in relayCrossTenant.
+const relayInstance = "pod-of-the-stream"
+
 // relayCrossTenant runs one request of the cell ci in the namespace
 // cells and answers the forwarded bytes, the reply payload, and the log text.
 func relayCrossTenant(t *testing.T, kind, payload string) (sent [][]byte, reply, logs string) {
@@ -38,7 +41,7 @@ func relayCrossTenant(t *testing.T, kind, payload string) (sent [][]byte, reply,
 		"tenant-a/build": {tenant: "tenant-a", generation: 7},
 	}}
 	sender := &fakeSender{}
-	h.handleCrossTenantRequest("ci", "cells", &mitev1.CrossTenantRequest{
+	h.handleCrossTenantRequest("ci", "cells", relayInstance, &mitev1.CrossTenantRequest{
 		RequestId: crossTenantRequestID(1), Kind: kind, PayloadJson: payload,
 	}, sender.send)
 	if sender.count() != 1 {
@@ -65,7 +68,7 @@ func TestCrossTenantRelay_NoSpellingOfAFieldReplacesAGatewayValue(t *testing.T) 
 	const evil = "2001-01-01T00:00:00Z"
 	for _, field := range []string{
 		"cluster", "namespace", "cell", "caller_tenant", "placement_generation",
-		"kind", "requested_at", "caller_job_path",
+		"kind", "requested_at", "caller_job_path", "caller_instance",
 	} {
 		for _, key := range foldedSpellings(field) {
 			t.Run(field+"/"+key, func(t *testing.T) {
@@ -85,7 +88,7 @@ func TestCrossTenantRelay_NoSpellingOfAFieldReplacesAGatewayValue(t *testing.T) 
 					}
 					if got.Cluster != "cluster1" || got.Namespace != "cells" || got.Cell != "ci" ||
 						got.CallerTenant != "tenant-a" || got.PlacementGeneration != 7 || got.Kind != "status" ||
-						got.CallerJobPath != "tenant-a/build" || time.Since(got.RequestedAt) > time.Hour {
+						got.CallerJobPath != "tenant-a/build" || got.CallerInstance != relayInstance || time.Since(got.RequestedAt) > time.Hour {
 						t.Errorf("the recorder reads a value of the cell: %+v", got)
 					}
 				}
@@ -182,8 +185,17 @@ func TestCrossTenantRelay_EachKindOfThePluginDecodesInTheRecorder(t *testing.T) 
 			`"waiting_since":"2026-01-01T00:00:00Z"`,
 		"lock_renew":   `"target_tenant":"tenant-b","name":"db","run_id":"r1","lease_seconds":60`,
 		"lock_release": `"target_tenant":"tenant-b","name":"db","run_id":"r1"`,
+		"task_start": `"caller_run_id":"r1","step_id":"s1","attempt":1,"state_epoch":1737000000001,` +
+			`"state_generation":8,"task":"review","inputs":{"CLUSTER":"x"},"wait":true,"stage_id":"12"`,
+		"task_status": `"caller_run_id":"r1","step_id":"s1","attempt":1`,
+		"task_cancel": `"caller_run_id":"r1","step_id":"s1","attempt":1`,
 	}
-	for kind := range crossTenantKinds {
+	product := slices.Concat(slices.Collect(maps.Keys(crossTenantKinds)), slices.Collect(maps.Keys(crossTenantTaskKinds)))
+	slices.Sort(product)
+	if want := slices.Sorted(slices.Values(allCrossTenantKinds())); !slices.Equal(product, want) {
+		t.Errorf("the gateway knows the kinds %v, want %v", product, want)
+	}
+	for _, kind := range allCrossTenantKinds() {
 		body, ok := bodies[kind]
 		if !ok {
 			t.Errorf("no body for the kind %s", kind)
@@ -197,6 +209,10 @@ func TestCrossTenantRelay_EachKindOfThePluginDecodesInTheRecorder(t *testing.T) 
 		var got recordstore.CrossTenantRequest
 		if err := strictjson.Decode(sent[0], &got); err != nil || got.Kind != kind || got.CallerTenant != "tenant-a" {
 			t.Errorf("%s: decode = %+v, %v", kind, got, err)
+		}
+		// The relay decodes a number to a float. The checkpoint must stay exact.
+		if kind == "task_start" && (got.StateEpoch != 1737000000001 || got.StateGeneration != 8 || got.CallerInstance != relayInstance) {
+			t.Errorf("the checkpoint is %d and %d, and the instance is %q", got.StateEpoch, got.StateGeneration, got.CallerInstance)
 		}
 	}
 }

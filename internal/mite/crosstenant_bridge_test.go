@@ -13,6 +13,7 @@ import (
 	"github.com/nats-io/nats.go"
 
 	mitev1 "github.com/varroaci/varroa-jenkins/internal/mite/proto/mitev1"
+	"github.com/varroaci/varroa-jenkins/internal/recordstore"
 )
 
 // fakeCrossTenantLedger implements ledgerRequester for the cross-tenant
@@ -354,4 +355,197 @@ func TestCrossTenantGatewayTimeout_NoWarningWhenShorterThanMiteHop(t *testing.T)
 	if out := buf.String(); strings.Contains(out, "level=WARN") {
 		t.Fatalf("log output = %q, want no WARNING for a budget shorter than the mite hop", out)
 	}
+}
+
+// --- the instance of the stream and the agent task kinds ---
+
+// lyingPayload names another cluster, cell, tenant, and instance in each field that
+// the gateway sets.
+func lyingPayload(t *testing.T, jobPath string) string {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{
+		"cluster": "evil", "namespace": "evil", "cell": "evil", "caller_tenant": "evil", "placement_generation": 999,
+		"kind": "evil", "requested_at": "2020-01-01T00:00:00Z", "caller_instance": "uid-2",
+		"caller_job_path": jobPath, "tenant": "evil", "step_id": "s1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// taskKindNames names the kinds of the contract. The list is not from the map of the
+// product, so a kind that the map loses fails a test.
+func taskKindNames() []string { return []string{"task_cancel", "task_start", "task_status"} }
+
+// allCrossTenantKinds names each kind that the gateway can forward.
+func allCrossTenantKinds() []string {
+	return append([]string{
+		"build", "status", "last_successful", "artifact_list", "artifact_url",
+		"lock_acquire", "lock_renew", "lock_release",
+	}, taskKindNames()...)
+}
+
+// placedTaskHandler answers a handler with the feature on and the resolver of the
+// product. Its cell "cell" hosts the tenant payments and not the tenant billing.
+func placedTaskHandler(t *testing.T, ledger ledgerRequester) *BusHandler {
+	t.Helper()
+	h := newIdentityHandler(t, ledger)
+	h.AgentTasks = true
+	return h
+}
+
+// crossTenantReply waits for the reply that sender.arrived signals. The timeout is only
+// a watchdog.
+func crossTenantReply(t *testing.T, sender *fakeSender) string {
+	t.Helper()
+	select {
+	case <-sender.arrived:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no cross-tenant response sent")
+	}
+	return sender.first().GetCrossTenantResponse().PayloadJson
+}
+
+// TestCrossTenantInstance sends each kind over a real stream. The entry of the
+// controller names another pod during each call, so only the certificate of the stream
+// can give the right value.
+func TestCrossTenantInstance(t *testing.T) {
+	for _, tc := range []struct{ name, certificate string }{
+		{"A cell cannot name another pod", "uid-1"},
+		{"A certificate with no instance gives an empty value", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ledger := &rawCrossTenantLedger{}
+			var h *BusHandler
+			_, lis, certAuth := startGatewayWithCA(t, startNATS(t).ClientURL(), func(bh *BusHandler) {
+				h = bh
+				bh.AgentTasks = true
+				bh.ledger = ledger
+				bh.tenantResolver = stubJobTenantResolver{byJobPath: map[string]stubTenantEntry{"payments/deploy": {tenant: "payments", generation: 7}}}
+			})
+			addr := lis.Addr().String()
+			own := dialWithMiteCertCellInstance(t, addr, certAuth, "ci", "cells", tc.certificate)
+			other := dialWithMiteCertCellInstance(t, addr, certAuth, "ci", "cells", "uid-3")
+			stream, msgs := openStreamUnderOtherEntry(t, h, own, other, "ci", "cells", "uid-3")
+			for i, kind := range allCrossTenantKinds() {
+				if err := stream.Send(&mitev1.MiteMessage{Message: &mitev1.MiteMessage_CrossTenantRequest{CrossTenantRequest: &mitev1.CrossTenantRequest{
+					RequestId: crossTenantRequestID(uint64(i)), Kind: kind, PayloadJson: lyingPayload(t, "payments/deploy")}}}); err != nil {
+					t.Fatal(err)
+				}
+				answer := awaitOperatorMessage(t, msgs, "the answer to "+kind, func(m *mitev1.OperatorMessage) bool {
+					return m.GetCrossTenantResponse() != nil
+				}).GetCrossTenantResponse()
+				if answer.Kind != kind || answer.PayloadJson != "{}" {
+					t.Errorf("%s: the answer is %+v, want the payload of the recorder", kind, answer)
+				}
+				// The answer arrives after the request, so no other goroutine writes now.
+				if len(ledger.sent) != i+1 {
+					t.Fatalf("%s: the gateway sent %d requests, want %d", kind, len(ledger.sent), i+1)
+				}
+				var sent map[string]any
+				if err := json.Unmarshal(ledger.sent[i], &sent); err != nil {
+					t.Fatal(err)
+				}
+				if got, present := sent["caller_instance"]; !present || got != tc.certificate {
+					t.Errorf("%s: caller_instance = %v (present %v), want %q", kind, got, present, tc.certificate)
+				}
+			}
+		})
+	}
+}
+
+// TestGatewayOverwritesIdentity sends each task kind with a false value in each
+// identity field, and with a second spelling and a repeat of one.
+func TestGatewayOverwritesIdentity(t *testing.T) {
+	for _, kind := range taskKindNames() {
+		ledger := &rawCrossTenantLedger{}
+		h := placedTaskHandler(t, ledger)
+		sender := &fakeSender{arrived: make(chan struct{}, 1)}
+		h.OnStreamCrossTenantRequest("cell", testCellNamespace, "uid-1", 1,
+			&mitev1.CrossTenantRequest{Kind: kind, PayloadJson: lyingPayload(t, "payments/deploy")}, sender.send)
+		if reply := crossTenantReply(t, sender); reply != "{}" || len(ledger.sent) != 1 {
+			t.Fatalf("%s: reply %s and %d requests", kind, reply, len(ledger.sent))
+		}
+		var got recordstore.CrossTenantRequest
+		if err := json.Unmarshal(ledger.sent[0], &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Cluster != testCellCluster || got.Namespace != testCellNamespace || got.Cell != "cell" || got.CallerTenant != "payments" ||
+			got.PlacementGeneration != 1 || got.CallerInstance != "uid-1" || got.Kind != kind || time.Since(got.RequestedAt) > time.Hour {
+			t.Errorf("%s: the recorder reads a value of the cell: %+v", kind, got)
+		}
+
+		for _, extra := range []string{`"Caller_Instance":"uid-2"`, `"caller_instance":"uid-1","caller_instance":"uid-2"`, `"CLUSTER":"evil"`} {
+			sender := &fakeSender{arrived: make(chan struct{}, 1)}
+			h.OnStreamCrossTenantRequest("cell", testCellNamespace, "uid-1", 1,
+				&mitev1.CrossTenantRequest{Kind: kind, PayloadJson: `{"caller_job_path":"payments/deploy",` + extra + `}`}, sender.send)
+			if reply := crossTenantReply(t, sender); !strings.Contains(reply, crossTenantKeysMessage) || len(ledger.sent) != 1 {
+				t.Errorf("%s with %s: reply %s and %d requests, want a refusal", kind, extra, reply, len(ledger.sent)-1)
+			}
+		}
+	}
+}
+
+func TestTaskKindsAtTheGateway(t *testing.T) {
+	call := func(t *testing.T, h *BusHandler, kind, jobPath string) string {
+		t.Helper()
+		sender := &fakeSender{arrived: make(chan struct{}, 1)}
+		h.OnStreamCrossTenantRequest("cell", testCellNamespace, "uid-1", 1,
+			&mitev1.CrossTenantRequest{Kind: kind, PayloadJson: lyingPayload(t, jobPath)}, sender.send)
+		return crossTenantReply(t, sender)
+	}
+
+	t.Run("A start carries the identity of the stream", func(t *testing.T) {
+		ledger := &fakeCrossTenantLedger{replyRaw: []byte(`{"kind":"task_start","reason_code":"NOT_READY"}`)}
+		if reply := call(t, placedTaskHandler(t, ledger), "task_start", "payments/deploy"); reply != string(ledger.replyRaw) {
+			t.Errorf("reply = %s, want the answer of the recorder with no change", reply)
+		}
+		for field, want := range map[string]string{
+			"cluster": testCellCluster, "cell": "cell", "namespace": testCellNamespace, "caller_tenant": "payments", "caller_instance": "uid-1",
+		} {
+			if got := ledger.lastRequest()[field]; got != want {
+				t.Errorf("%s = %v, want %s", field, got, want)
+			}
+		}
+	})
+
+	t.Run("A gateway with the feature off forwards nothing", func(t *testing.T) {
+		ledger := &fakeCrossTenantLedger{replyRaw: []byte(`{"kind":"build"}`)}
+		h := placedTaskHandler(t, ledger)
+		h.AgentTasks = false
+		for _, kind := range taskKindNames() {
+			var got recordstore.CrossTenantResponse
+			if err := json.Unmarshal([]byte(call(t, h, kind, "payments/deploy")), &got); err != nil {
+				t.Fatal(err)
+			}
+			// A code is a fault that a caller tries again, and this answer is permanent.
+			if got.Kind != kind || got.ReasonCode != recordstore.ReasonFeatureOff || got.Code != "" || got.Error != "" || got.Message == "" {
+				t.Errorf("%s: the answer is %+v, want the reason FEATURE_OFF alone", kind, got)
+			}
+		}
+		if len(ledger.requests) != 0 {
+			t.Fatalf("the gateway sent %d requests for the task kinds, want none", len(ledger.requests))
+		}
+		if reply := call(t, h, "build", "payments/deploy"); reply != string(ledger.replyRaw) || len(ledger.requests) != 1 {
+			t.Errorf("a build gives %s and %d requests, want one", reply, len(ledger.requests))
+		}
+	})
+
+	t.Run("A job path of another tenant is refused", func(t *testing.T) {
+		ledger := &fakeCrossTenantLedger{}
+		h := placedTaskHandler(t, ledger)
+		for _, kind := range taskKindNames() {
+			var got crossTenantErrorPayload
+			if err := json.Unmarshal([]byte(call(t, h, kind, "billing/deploy")), &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Code != codeUnavailable || got.Error != unhostedCrossTenantCallerMessage {
+				t.Errorf("%s: the answer is %+v, want %s", kind, got, codeUnavailable)
+			}
+		}
+		if len(ledger.requests) != 0 {
+			t.Errorf("the gateway sent %d requests, want none", len(ledger.requests))
+		}
+	})
 }

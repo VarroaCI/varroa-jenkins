@@ -105,12 +105,17 @@ func (f *fakePublisher) envelopeAt(i int) ingestEnvelope {
 type fakeSender struct {
 	mu   sync.Mutex
 	sent []*mitev1.OperatorMessage
+	// arrived gets one value after each message, when it is set.
+	arrived chan struct{}
 }
 
 func (f *fakeSender) send(msg *mitev1.OperatorMessage) error {
 	f.mu.Lock()
 	f.sent = append(f.sent, msg)
 	f.mu.Unlock()
+	if f.arrived != nil {
+		f.arrived <- struct{}{}
+	}
 	return nil
 }
 

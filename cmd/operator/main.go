@@ -632,6 +632,7 @@ func main() {
 	// SetupWithManager reads the setting for the watch of the engine.
 	secretsEngineOn := envBool("VARROA_SECRETS_ENGINE", false)
 	engineEgress := secretsEngineCells(secretsEngineOn, reconciler, clientsetClient, clientsetClient, miteTransport, logger)
+	agentTasksCells(*agentTasks, reconciler, miteTransport, logger)
 
 	// --- Pipelines placement pass wiring (design D4): the Tenant reconciler
 	// needs its own cluster identity, gate values, and cells tunables before

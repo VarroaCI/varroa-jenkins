@@ -150,6 +150,14 @@ type streamIdentityHandler interface {
 	OnStreamIdentityRequest(name, ns, cellInstance string, connToken int64, req *mitev1.IdentityRequest, send Sender)
 }
 
+// streamCrossTenantHandler is an optional capability of a StreamHandler. The
+// server calls OnStreamCrossTenantRequest in place of OnCrossTenantRequest, with
+// the cell instance of the stream's own verified certificate. The instance is
+// empty when the certificate names none. BusHandler implements it.
+type streamCrossTenantHandler interface {
+	OnStreamCrossTenantRequest(name, ns, instance string, connToken int64, req *mitev1.CrossTenantRequest, send Sender)
+}
+
 // presenceKeeper is an optional capability of a StreamHandler. The server
 // runs KeepPresence for each open stream on the stream context, and waits
 // for it to return before it calls OnDisconnect. loop reports what the read

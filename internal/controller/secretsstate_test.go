@@ -256,28 +256,42 @@ func newCellStart(t *testing.T, mode v1alpha1.ReconciliationMode) *approvedStart
 	return s
 }
 
+// heldCellGates holds each gate that keeps a change of a cell waiting.
+var heldCellGates = map[string]struct {
+	mode v1alpha1.ReconciliationMode
+	shut func(*approvedStart)
+}{
+	"manual mode": {v1alpha1.ReconciliationModeManual, func(s *approvedStart) { s.publish("version-2", "waiting") }},
+	"a paused rollout": {v1alpha1.ReconciliationModeAutomatic, func(s *approvedStart) {
+		rolloutGates["pause"].shut(s)
+		s.publish("version-2", "waiting")
+	}},
+	"a wave": {v1alpha1.ReconciliationModeAutomatic, func(s *approvedStart) {
+		rolloutGates["wave"].shut(s)
+		s.publish("version-2", "waiting")
+	}},
+	"a bundle that cannot be read": {v1alpha1.ReconciliationModeAutomatic, func(s *approvedStart) {
+		s.publish("version-2", "waiting")
+		s.updateBundle(func(cb *v1alpha1.ComposedBundle) { cb.Status.ContentRef = "absent" })
+	}},
+}
+
+// checkUnreadBundle fails when the gate name is the bundle that cannot be read, and
+// the status of the cell does not name that cause.
+func checkUnreadBundle(t *testing.T, s *approvedStart, name string) {
+	t.Helper()
+	c := findCondition(s.get().Status.Conditions, v1alpha1.ConditionBundleFailed)
+	unread := c != nil && c.Status == metav1.ConditionTrue && c.Reason == "BundleResolutionFailed" && strings.Contains(c.Message, "absent")
+	if unread != (name == "a bundle that cannot be read") {
+		t.Fatalf("BundleFailed = %+v at the gate %q", c, name)
+	}
+}
+
 // TestSecretsStatePassesGates holds a change of a cell at each gate, and then
 // opens a new connection and changes the engine. The cell gets SecretsState two
 // times, and the held change gets no push.
 func TestSecretsStatePassesGates(t *testing.T) {
-	gates := map[string]struct {
-		mode v1alpha1.ReconciliationMode
-		shut func(*approvedStart)
-	}{
-		"manual mode": {v1alpha1.ReconciliationModeManual, func(s *approvedStart) { s.publish("version-2", "waiting") }},
-		"a paused rollout": {v1alpha1.ReconciliationModeAutomatic, func(s *approvedStart) {
-			rolloutGates["pause"].shut(s)
-			s.publish("version-2", "waiting")
-		}},
-		"a wave": {v1alpha1.ReconciliationModeAutomatic, func(s *approvedStart) {
-			rolloutGates["wave"].shut(s)
-			s.publish("version-2", "waiting")
-		}},
-		"a bundle that cannot be read": {v1alpha1.ReconciliationModeAutomatic, func(s *approvedStart) {
-			s.updateBundle(func(cb *v1alpha1.ComposedBundle) { cb.Status.ContentRef = "absent" })
-		}},
-	}
-	for name, gate := range gates {
+	for name, gate := range heldCellGates {
 		t.Run(name, func(t *testing.T) {
 			s := newCellStart(t, gate.mode)
 			crdstore.MustSeed(s.client.store, testEngine("https://engine.example.test"))
@@ -304,6 +318,7 @@ func TestSecretsStatePassesGates(t *testing.T) {
 			if strings.Contains(s.tr.lastDesired.JcascYaml, "waiting") {
 				t.Fatal("the held change left the operator")
 			}
+			checkUnreadBundle(t, s, name)
 			if got := s.get().Status.Phase; got != v1alpha1.ControllerPhaseConnected {
 				t.Fatalf("phase = %s, want Connected with a held change", got)
 			}
