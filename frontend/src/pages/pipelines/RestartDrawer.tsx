@@ -2,12 +2,15 @@ import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { restartRun } from "../../api/client";
 import { ApiError } from "../../hooks/useApi";
+import { NEW_TASK_RUNS } from "./runTasks";
 import styles from "./RestartDrawer.module.css";
 
 export interface RestartDrawerProps {
   runId: string;
   /** The stages the run can restart from, in run order. */
   stages: string[];
+  /** True for a build that started task runs. The drawer then says that the new build starts new ones. */
+  startsTasks?: boolean;
   onClose: () => void;
   /** Called with the new run's id once the restart request is accepted. */
   onSubmitted: (runId: string) => void;
@@ -25,7 +28,7 @@ function errorText(err: unknown): string {
  * restart object of the run, so the drawer never offers a stage the server
  * would refuse.
  */
-export function RestartDrawer({ runId, stages, onClose, onSubmitted }: RestartDrawerProps) {
+export function RestartDrawer({ runId, stages, startsTasks = false, onClose, onSubmitted }: RestartDrawerProps) {
   const [stage, setStage] = useState(stages[0] ?? "");
 
   const mutation = useMutation({
@@ -68,6 +71,8 @@ export function RestartDrawer({ runId, stages, onClose, onSubmitted }: RestartDr
             </label>
           ))}
         </fieldset>
+
+        {startsTasks && <p className={styles.note}>{NEW_TASK_RUNS}</p>}
 
         <div className={styles.actions}>
           <button

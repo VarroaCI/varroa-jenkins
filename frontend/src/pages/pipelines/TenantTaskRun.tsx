@@ -20,6 +20,7 @@ import type { AgentTask, AgentTaskRun, AgentTaskRunDetail, AgentTaskRunList } fr
 import type { AssistantSession } from "../../types/assistant";
 import { isLiveRun, refusalText, runStateText, runTriggerText, taskHref } from "./agentTaskText";
 import { RUN_REFRESH_MS, findRun, pullRequestPollMs, taskRunKeys, type StartedRequest } from "./agentTaskRuns";
+import { BuildActor } from "./BuildActor";
 import { PullRequestRunsCard } from "./PullRequestRunsCard";
 import { safeWebUrl } from "./runMeta";
 import styles from "./TenantTaskPage.module.css";
@@ -119,10 +120,22 @@ export function TenantTaskRun({ task, runId }: { task: AgentTask; runId: string 
           <dd>{stateText(session, run, model)}</dd>
           <dt>Trigger</dt>
           <dd>{runTriggerText(session.trigger)}</dd>
+          {session.startedBy && (
+            <>
+              <dt>Started by</dt>
+              <dd><BuildActor actor={session.startedBy} /></dd>
+            </>
+          )}
           <dt>Started</dt>
           <dd>{new Date(session.startedAt).toLocaleString()}</dd>
           <dt>Ended</dt>
           <dd>{session.endedAt ? new Date(session.endedAt).toLocaleString() : "Not yet"}</dd>
+          {session.cancelledBy && (
+            <>
+              <dt>Cancelled by</dt>
+              <dd><BuildActor actor={session.cancelledBy} /></dd>
+            </>
+          )}
           {run && (
             <>
               <dt>Exit code</dt>

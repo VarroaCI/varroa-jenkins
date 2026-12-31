@@ -5,12 +5,15 @@ import { EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { defaultKeymap } from "@codemirror/commands";
 import { replayRun } from "../../api/client";
 import { ApiError } from "../../hooks/useApi";
+import { NEW_TASK_RUNS } from "./runTasks";
 import styles from "./ReplayDrawer.module.css";
 
 export interface ReplayDrawerProps {
   runId: string;
   script: string;
   loadedScripts: Record<string, string>;
+  /** True for a build that started task runs. The drawer then says that the new build starts new ones. */
+  startsTasks?: boolean;
   onClose: () => void;
   /** Called with the new run's id once the replay request is accepted. */
   onSubmitted: (runId: string) => void;
@@ -22,7 +25,7 @@ function errorText(err: unknown): string {
   return "Varroa could not start this build.";
 }
 
-export function ReplayDrawer({ runId, script, loadedScripts, onClose, onSubmitted }: ReplayDrawerProps) {
+export function ReplayDrawer({ runId, script, loadedScripts, startsTasks = false, onClose, onSubmitted }: ReplayDrawerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
 
@@ -96,6 +99,8 @@ export function ReplayDrawer({ runId, script, loadedScripts, onClose, onSubmitte
             ))}
           </div>
         )}
+
+        {startsTasks && <p className={styles.note}>{NEW_TASK_RUNS}</p>}
 
         <div className={styles.actions}>
           <button type="button" className={styles.runBtn} disabled={mutation.isPending} onClick={() => mutation.mutate()}>

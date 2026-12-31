@@ -32,7 +32,7 @@ vi.mock("@codemirror/commands", () => ({ defaultKeymap: [] }));
 
 const SCRIPT = "pipeline {\n  agent any\n}\n";
 
-function renderDrawer(loadedScripts: Record<string, string> = {}) {
+function renderDrawer(loadedScripts: Record<string, string> = {}, startsTasks?: boolean) {
   const onClose = vi.fn();
   const onSubmitted = vi.fn();
   const result = render(
@@ -41,6 +41,7 @@ function renderDrawer(loadedScripts: Record<string, string> = {}) {
         runId="run-1"
         script={SCRIPT}
         loadedScripts={loadedScripts}
+        startsTasks={startsTasks}
         onClose={onClose}
         onSubmitted={onSubmitted}
       />
@@ -54,6 +55,14 @@ describe("ReplayDrawer", () => {
     vi.clearAllMocks();
     editorText = SCRIPT;
     mockReplayRun.mockResolvedValue({ runId: "run-2", intentKey: "replay:run-1:run-2", state: "requested" });
+  });
+
+  it("says that the new build starts new task runs, for a build with a task run only", () => {
+    const { unmount } = renderDrawer({}, true);
+    expect(screen.getByText("The new build starts new task runs.")).toBeInTheDocument();
+    unmount();
+    renderDrawer();
+    expect(screen.queryByText(/task run/)).toBeNull();
   });
 
   it("opens the editor with the run's own script", () => {

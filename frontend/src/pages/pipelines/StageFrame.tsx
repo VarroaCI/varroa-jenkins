@@ -1,13 +1,15 @@
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { Bot, ChevronDown, ChevronLeft, ChevronRight, Hand } from "lucide-react";
 import { plural } from "../../lib/plural";
-import type { RunStage } from "../../types";
+import type { RunAgentTask, RunStage } from "../../types";
 import { formatDuration } from "./JobTree";
 import { NARROW_FRAME_PX } from "./pipelineLayout";
+import { groupTasks, hiddenTasks, stateList, taskMarks, taskState, type HiddenTasks, type TaskGroups } from "./runTasks";
 import type { StageStatus, StageTone } from "./stageStatus";
 import { describeStage, timeText } from "./stageText";
 import {
   fallbackStage,
+  flattenStages,
   railItems,
   timeSpan,
   useStageTree,
@@ -18,6 +20,7 @@ import {
 import styles from "./StageFrame.module.css";
 
 const INDENT = 16;
+const NO_TASKS: readonly RunAgentTask[] = [];
 
 export interface StageFrameProps {
   /** The stage list of the run record. */
@@ -32,6 +35,8 @@ export interface StageFrameProps {
   current: string | null;
   /** The stage that the address names. The list opens the closed group that holds it. */
   reveal?: string | null;
+  /** The task runs of the run record. */
+  agentTasks?: readonly RunAgentTask[];
   children: ReactNode;
 }
 
@@ -42,6 +47,8 @@ interface Stages {
   /** True for a frame below NARROW_FRAME_PX. */
   narrow: boolean;
   reveal: string | null;
+  /** The task runs of each stage. */
+  tasks: TaskGroups;
 }
 
 const StagesContext = createContext<Stages | null>(null);
@@ -57,7 +64,7 @@ export function useStages(): Stages {
  * It gives them one stage tree and one marked stage, and its width selects the
  * form of the stages.
  */
-export function StageFrame({ stages, frames, version, terminal, current, reveal = null, children }: StageFrameProps) {
+export function StageFrame({ stages, frames, version, terminal, current, reveal = null, agentTasks = NO_TASKS, children }: StageFrameProps) {
   const tree = useStageTree(stages, frames, version, terminal);
   const marked = (current === null ? undefined : tree.owner.get(current)) ?? fallbackStage(tree.flat);
   const columnRef = useRef<HTMLDivElement>(null);
@@ -76,7 +83,8 @@ export function StageFrame({ stages, frames, version, terminal, current, reveal 
     return () => observer.disconnect();
   }, []);
 
-  const value = useMemo(() => ({ tree, marked, narrow, reveal }), [tree, marked, narrow, reveal]);
+  const tasks = useMemo(() => groupTasks(agentTasks, tree.owner), [agentTasks, tree]);
+  const value = useMemo(() => ({ tree, marked, narrow, reveal, tasks }), [tree, marked, narrow, reveal, tasks]);
   return (
     <StagesContext value={value}>
       <div ref={columnRef} className={styles.column}>{children}</div>
@@ -93,6 +101,36 @@ function StageMark({ status }: { status: StageStatus }) {
   return (
     <span className={`${styles.mark} ${styles[`tone_${status.tone}`]}`} aria-hidden="true">
       <Icon size={12} strokeWidth={2.75} className={status.running ? styles.spin : undefined} />
+    </span>
+  );
+}
+
+/** The task mark and the state lines of one stage. The name of the control holds them as text. */
+function TaskStates({ states, more }: { states: string; more: number }) {
+  const shown = stateList(states);
+  if (shown.length === 0) return null;
+  return (
+    <span className={styles.tasks} aria-hidden="true">
+      <Bot size={14} />
+      <span className={styles.taskStates}>
+        {shown.map((state, i) => {
+          const { label, tone } = taskState(state);
+          return <span key={i} className={styles[`tone_${tone}`]}>{label}</span>;
+        })}
+        {more > 0 && <span>+{more} more</span>}
+      </span>
+    </span>
+  );
+}
+
+/** The task runs that a closed control hides, as a count and an approval mark. */
+export function HiddenTasksMark({ hidden }: { hidden: Pick<HiddenTasks, "count" | "waits"> }) {
+  if (hidden.count === 0) return null;
+  return (
+    <span className={`${styles.hiddenTasks} ${hidden.waits ? styles.tone_warn : ""}`} aria-hidden="true">
+      <Bot size={13} />
+      {hidden.count}
+      {hidden.waits && <Hand size={13} />}
     </span>
   );
 }
@@ -146,11 +184,17 @@ function Track({ axis, span, tone, depth = 0 }: {
  * StageList shows one row for each stage. A run with one stage shows one header
  * row and no list.
  */
-export const StageList = memo(function StageList({ tree, current, reveal = null, onSelect }: {
+export const StageList = memo(function StageList({ tree, tasks, current, reveal = null, panelOf, panel, onPanelHidden, onSelect }: {
   tree: StageTree;
+  tasks: TaskGroups;
   current: StageNode | undefined;
   /** A stage whose closed group opens one time. */
   reveal?: string | null;
+  /** The node whose detail panel is open. Its row shows the panel below it. */
+  panelOf?: StageNode;
+  panel?: ReactNode;
+  /** Called when the user closes the group that holds the open panel. */
+  onPanelHidden?: () => void;
   onSelect: (stageId: string) => void;
 }) {
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
@@ -168,6 +212,12 @@ export const StageList = memo(function StageList({ tree, current, reveal = null,
     if (group?.kind === "fold") setOpened(new Set(opened).add(group.key));
   }
 
+  // A group never hides the open panel. A later record can put its stage in a closed group.
+  const panelGroup = panelOf && railItems(tree.nodes, opened).find(
+    (i) => i.kind === "fold" && i.stages.some((s) => holds(s, panelOf)),
+  );
+  if (panelGroup?.kind === "fold" && !panelGroup.open) setOpened(new Set(opened).add(panelGroup.key));
+
   // The marked row stays in the view of a long list. Only the list scrolls,
   // never the page.
   useEffect(() => {
@@ -180,33 +230,51 @@ export const StageList = memo(function StageList({ tree, current, reveal = null,
     else if (r.bottom > box.bottom) list.scrollTop += r.bottom - box.bottom;
   }, [currentId]);
 
-  const toggleGroup = (key: string) =>
+  // An opened panel shows from the row of its stage. Only the list scrolls.
+  const panelId = panelOf?.id;
+  useEffect(() => {
+    const list = listRef.current;
+    const item = list?.querySelector("[data-panel]")?.closest("li");
+    if (!list || !item) return;
+    const box = list.getBoundingClientRect();
+    const r = item.getBoundingClientRect();
+    if (r.bottom > box.bottom) list.scrollTop += Math.min(r.top - box.top, r.bottom - box.bottom);
+  }, [panelId]);
+
+  const toggleGroup = (key: string, open: boolean) => {
+    if (open && panelGroup?.kind === "fold" && panelGroup.key === key) onPanelHidden?.();
     setOpened((prev) => {
       const next = new Set(prev);
       if (!next.delete(key)) next.add(key);
       return next;
     });
+  };
+  const nameOf = (node: StageNode, text: string) => [describeStage(node), text].filter(Boolean).join(". ");
 
   const single = tree.flat.length === 1 ? tree.flat[0].node : undefined;
   if (single) {
+    const marks = taskMarks(tasks.byStage.get(single.id));
     return (
       <>
         <button
           type="button"
           className={styles.header}
+          data-key={single.id}
           aria-current={single === current ? "true" : undefined}
-          aria-label={describeStage(single)}
+          aria-expanded={marks.states && onPanelHidden ? panelOf === single : undefined}
+          aria-label={nameOf(single, marks.text)}
           onClick={() => onSelect(single.id)}
         >
-          <StageSummary node={single} />
+          <StageSummary node={single} count={<TaskStates states={marks.states} more={marks.more} />} />
         </button>
         <Reason node={single} />
+        {panelOf === single && <div className={`${styles.list} ${styles.withPanel}`}>{panel}</div>}
       </>
     );
   }
 
   return (
-    <ol className={styles.list} ref={listRef}>
+    <ol className={panelOf ? `${styles.list} ${styles.withPanel}` : styles.list} ref={listRef}>
       {railItems(tree.nodes, opened).map((item) => {
         if (item.kind === "fold") {
           const { status } = item.stages[0];
@@ -215,6 +283,11 @@ export const StageList = memo(function StageList({ tree, current, reveal = null,
           const text = `${plural(item.stages.length, "stage", "stages")} ${status.label.toLowerCase()}`;
           // A closed group that holds the marked stage takes the mark and names the stage.
           const shown = !item.open && item.stages.some((s) => holds(s, current)) ? current : undefined;
+          const hidden = hiddenTasks(
+            item.open || tasks.byStage.size === 0
+              ? []
+              : flattenStages(item.stages).flatMap(({ node }) => tasks.byStage.get(node.id) ?? []),
+          );
           return (
             <li key={`fold-${item.key}`}>
               <button
@@ -222,14 +295,15 @@ export const StageList = memo(function StageList({ tree, current, reveal = null,
                 className={`${styles.row} ${styles.foldRow}`}
                 aria-expanded={item.open}
                 aria-current={shown ? "true" : undefined}
-                aria-label={[text, time, shown?.name].filter(Boolean).join(", ")}
+                aria-label={[text, time, shown?.name, hidden.text].filter(Boolean).join(", ")}
                 title={item.stages.map((s) => s.name).join(", ")}
-                onClick={() => toggleGroup(item.key)}
+                onClick={() => toggleGroup(item.key, item.open)}
               >
                 <StageMark status={status} />
                 <span className={styles.name}>
                   {text}{" "}
                   <ChevronDown size={13} aria-hidden="true" className={item.open ? styles.up : undefined} />
+                  <HiddenTasksMark hidden={hidden} />
                 </span>
                 <span className={styles.time}>{time}</span>
                 {shown && <span className={styles.shown}>{shown.name}</span>}
@@ -239,14 +313,17 @@ export const StageList = memo(function StageList({ tree, current, reveal = null,
           );
         }
         const { node, depth } = item.flat;
+        const marks = taskMarks(tasks.byStage.get(node.id));
         return (
           <li key={node.id}>
             <a
               href={`#stage-${node.id}`}
               className={styles.row}
+              data-key={node.id}
               style={{ paddingLeft: 12 + depth * INDENT }}
               aria-current={node.id === currentId ? "true" : undefined}
-              aria-label={describeStage(node)}
+              aria-expanded={marks.states && onPanelHidden ? node === panelOf : undefined}
+              aria-label={nameOf(node, marks.text)}
               title={node.reason ? `${node.name}: ${node.reason}` : node.name}
               onClick={(e) => {
                 e.preventDefault();
@@ -262,8 +339,10 @@ export const StageList = memo(function StageList({ tree, current, reveal = null,
                   {node.reason && `: ${node.reason}`}
                 </span>
               )}
+              <TaskStates states={marks.states} more={marks.more} />
               {axis && <Track axis={axis} span={timeSpan([node])} tone={node.status.tone} depth={depth} />}
             </a>
+            {node === panelOf && panel}
           </li>
         );
       })}
@@ -281,7 +360,7 @@ export function StageBar({ onSelect, children }: {
   /** The log viewer. It keeps its place when the bar comes or goes. */
   children: ReactNode;
 }) {
-  const { tree, marked, narrow } = useStages();
+  const { tree, marked, narrow, tasks } = useStages();
   const [open, setOpen] = useState(false);
   const barRef = useRef<HTMLButtonElement>(null);
   const { flat } = tree;
@@ -355,7 +434,7 @@ export function StageBar({ onSelect, children }: {
           <Reason node={node} />
           {open && (
             <div className={styles.barList}>
-              <StageList tree={tree} current={node} onSelect={pick} />
+              <StageList tree={tree} tasks={tasks} current={node} onSelect={pick} />
             </div>
           )}
         </div>

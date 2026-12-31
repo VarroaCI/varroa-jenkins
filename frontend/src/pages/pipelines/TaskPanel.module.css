@@ -1,0 +1,178 @@
+.panel {
+  position: relative;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+}
+
+.close:hover {
+  background: var(--surface-2);
+}
+
+.close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* The width of the block, not of the window, selects its columns. */
+.block {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+  font-size: 13.5px;
+}
+
+.block + .block {
+  border-top: 1px solid var(--border);
+}
+
+.block:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 0;
+  padding-right: 36px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.title svg {
+  flex-shrink: 0;
+}
+
+.name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pill {
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.tone_ok { background: var(--ok-soft); color: var(--ok-text); }
+.tone_bad { background: var(--bad-soft); color: var(--bad-text); }
+.tone_warn { background: var(--warn-soft); color: var(--warn-text); }
+.tone_idle { background: var(--idle-soft); color: var(--idle-text); }
+.tone_info { background: var(--info-soft); color: var(--info-text); }
+
+.facts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+}
+
+.facts > div {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 12px;
+}
+
+.facts dt {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.facts a,
+.change a {
+  color: var(--accent-strong);
+  text-decoration: underline;
+}
+
+.result h4 {
+  margin: 0 0 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.result p {
+  margin: 0;
+}
+
+/* A value keeps its line breaks, and a long line wraps inside the panel. */
+.value {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.items {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.result .more {
+  margin-top: 4px;
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+
+.change {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.change p {
+  margin: 0;
+}
+
+/* The facts of the change are on the left. The commits and the files are on the right. */
+@container (min-width: 720px) {
+  .change {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 32px;
+    align-items: start;
+  }
+
+  .change > p {
+    grid-column: 1 / -1;
+  }
+
+  .change > div {
+    grid-column: 2;
+  }
+
+  .change > dl {
+    grid-row: span 2;
+  }
+}
+
+.open {
+  align-self: flex-start;
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+
+.open:hover {
+  text-decoration: underline;
+}

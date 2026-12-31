@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { stubFrameWidth } from "../../test/frameWidth";
-import type { RunStage } from "../../types";
+import { createRunTask, createShortRunTask } from "../../test/agentTaskFactories";
+import { renderTaskCard } from "../../test/taskCard";
+import type { RunAgentTask, RunStage } from "../../types";
 import { PipelineCard } from "./PipelineCard";
 import { StageFrame } from "./StageFrame";
 
@@ -193,5 +195,276 @@ describe("hidden nodes", () => {
     update({ stages: [stage("1", "Build"), stage("2", "Compile", { parentId: "1" })] });
     expect(control(/^Stages in Build/)).toHaveAttribute("aria-expanded", "true");
     expect(marks()).toEqual(["2"]);
+  });
+});
+
+describe("task nodes", () => {
+  const STAGES = [stage("1", "Build"), stage("2", "Review", { status: "IN_PROGRESS" }), stage("3", "Ship")];
+  const link = (name: string) => nav().getByRole("link", { name: new RegExp(`^${name}: `) });
+  const lines = (name: string) => Array.from(link(name).querySelectorAll("[data-task-line]")).map((l) => l.textContent);
+  const taskMark = (name: string) => link(name).querySelector('[data-mark="task"]');
+  const run = (stepId: string, over: Partial<RunAgentTask> = {}) => createRunTask({ stepId, task: stepId, ...over });
+
+  it("A task node shows two states", () => {
+    stubFrameWidth(900);
+    renderTaskCard(STAGES, [run("review", { state: "waiting_approval" })]);
+    expect(lines("Review")).toEqual(["Waiting for approval"]);
+    expect(taskMark("Review")).not.toBeNull();
+    expect(link("Review")).toHaveTextContent("Running");
+    expect(link("Review").querySelector(".lucide-loader-circle")).not.toBeNull();
+    expect(link("Review")).toHaveAccessibleName(/^Review: Running, .*\. 1 agent task: review Waiting for approval$/);
+    expect(taskMark("Build")).toBeNull();
+    expect(link("Build")).not.toHaveAttribute("aria-expanded");
+  });
+
+  it("A failed task run with no propagation", () => {
+    stubFrameWidth(900);
+    renderTaskCard([stage("2", "Review"), stage("3", "Ship")], [run("a", { state: "failed", errorCode: "exit_nonzero" })]);
+    expect(link("Review").querySelector(".lucide-check")).not.toBeNull();
+    expect(lines("Review")).toEqual(["Failed"]);
+    expect(link("Review")).toHaveAccessibleName("Review: Passed, 1s. 1 agent task: a Failed: The command failed");
+  });
+
+  it("Five task runs in one stage", () => {
+    stubFrameWidth(900);
+    renderTaskCard(STAGES, ["a", "b", "c", "d", "e"].map((id) => run(id)));
+    expect(lines("Review")).toHaveLength(3);
+    expect(link("Review")).toHaveTextContent("+2 more");
+  });
+
+  it("A waiting task run has a line", () => {
+    stubFrameWidth(900);
+    renderTaskCard(STAGES, [
+      run("a", { state: "completed" }), run("b", { state: "failed" }), run("c"), run("d"), run("e", { state: "waiting_approval" }),
+    ]);
+    expect(lines("Review")).toEqual(["Waiting for approval", "Completed", "Failed"]);
+  });
+
+  it("A declarative parallel stage holds the task run", () => {
+    stubFrameWidth(900);
+    renderTaskCard(
+      [
+        stage("1", "Checks"),
+        stage("11", "Branch: Unit", { parentId: "1", nodeType: "parallel" }),
+        stage("13", "Unit", { parentId: "11" }),
+        stage("12", "Branch: Lint", { parentId: "1", nodeType: "parallel" }),
+      ],
+      [run("a", { stageId: "13" })],
+    );
+    expect(nav().getAllByRole("link", { name: /Unit/ })).toHaveLength(1);
+    expect(lines("Unit")).toEqual(["Running"]);
+  });
+
+  it("A short entry makes a task node", () => {
+    stubFrameWidth(900);
+    renderTaskCard(STAGES, [createShortRunTask({ state: "waiting_approval" })]);
+    expect(taskMark("Review")).not.toBeNull();
+    expect(lines("Review")).toEqual(["Waiting for approval"]);
+  });
+
+  it.each([900, 400])("An unknown state shows its text in a frame of %i pixels", (width) => {
+    stubFrameWidth(width);
+    renderTaskCard(STAGES, [run("a", { state: "on hold for now" as never }), run("b", { state: "constructor" as never })]);
+    expect(link("Review")).toHaveTextContent(/on hold for now\s*constructor/);
+    expect(link("Review")).toHaveAccessibleName(/2 agent tasks: a on hold for now, b constructor$/);
+  });
+
+  it("shows the reason of the stage beside the task lines", () => {
+    stubFrameWidth(900);
+    renderTaskCard([stage("2", "Review", { status: "FAILURE", error: "The task failed" }), stage("3", "Ship")], [run("a", { state: "failed" })]);
+    expect(link("Review")).toHaveTextContent("Failed · 1s · The task failed");
+  });
+
+  it("A narrow frame shows the task state in the list", () => {
+    stubFrameWidth(400);
+    renderTaskCard(STAGES, [run("a", { state: "waiting_approval" }), run("b"), run("c"), run("d")]);
+    expect(link("Review").querySelector(".lucide-bot")).not.toBeNull();
+    expect(link("Review")).toHaveTextContent(/Waiting for approval.*Running.*Running.*\+1 more/);
+    expect(link("Review")).toHaveAccessibleName(/4 agent tasks: a Waiting for approval, b Running, c Running, d Running$/);
+    expect(link("Build").querySelector(".lucide-bot")).toBeNull();
+  });
+
+  it("positionsDoNotMove", () => {
+    stubFrameWidth(900);
+    const nested = [
+      ...STAGES,
+      stage("4", "Unit", { parentId: "2", nodeType: "parallel" }),
+      stage("5", "Lint", { parentId: "2", nodeType: "parallel" }),
+    ];
+    const { update } = renderTaskCard(nested, undefined);
+    const drawing = () => ({
+      size: document.querySelector("nav svg")!.getAttribute("viewBox"),
+      nodes: nodes().map((n) => [n.dataset.key, n.parentElement!.getAttribute("transform")]),
+      boxes: nodes().map((n) => n.querySelector("rect[class*=box]")!.getAttribute("height")),
+      edges: Array.from(document.querySelectorAll("nav svg path[class*=edge]")).map((e) => e.getAttribute("d")),
+    });
+    const before = drawing();
+    update({ agentTasks: ["1", "2", "3", "4", "5"].flatMap((stageId) => ["a", "b", "c", "d"].map((id) => run(`${id}${stageId}`, { stageId }))) });
+    expect(document.querySelectorAll("[data-task-line]")).toHaveLength(15);
+    expect(drawing()).toEqual(before);
+    // Each line stays in the box of its node.
+    for (const line of document.querySelectorAll("[data-task-line]")) expect(Number(line.getAttribute("y"))).toBeLessThan(64);
+  });
+});
+
+/** 300 trunk stages. Stage 7 holds the branches 401 and 402, and stage 9 holds the branch 403. */
+const LARGE = [
+  ...Array.from({ length: 300 }, (_, i) => stage(String(i + 1), `S${i + 1}`)),
+  stage("401", "Unit", { parentId: "7", nodeType: "parallel" }),
+  stage("402", "Lint", { parentId: "7", nodeType: "parallel" }),
+  stage("403", "Scan", { parentId: "9", nodeType: "parallel" }),
+];
+/** A trunk stage with a nested list, whose heading starts closed. */
+const SMALL = [...THREE, stage("21", "Inner", { parentId: "2" })];
+const at = (stageId: string, over: Partial<RunAgentTask> = {}) => createRunTask({ stepId: `s${stageId}${over.state ?? ""}`, stageId, ...over });
+
+describe("hidden task runs", () => {
+  const trunk = (id: string) => nodes().find((n) => n.dataset.key === id)!;
+  const badge = (id: string) => trunk(id).querySelector('[data-mark="hidden-tasks"]');
+
+  it("A closed bundle hides a task run that waits", () => {
+    stubFrameWidth(900);
+    renderTaskCard(LARGE, [at("401"), at("401", { state: "completed" }), at("402", { state: "waiting_approval" })]);
+    expect(badge("7")).toHaveTextContent("3");
+    expect(badge("7")!.querySelector('[data-mark="approval"]')).not.toBeNull();
+    expect(trunk("7")).toHaveAccessibleName("S7: Passed, 1s. 3 agent tasks inside, waiting for approval");
+    expect(trunk("7").querySelector(".lucide-check")).not.toBeNull();
+    expect(badge("9")).toBeNull();
+
+    // An open bundle shows its own nodes, so its trunk node has no count.
+    fireEvent.click(control(/^Branches in S7/));
+    expect(badge("7")).toBeNull();
+    expect(document.querySelectorAll("[data-task-line]")).toHaveLength(3);
+  });
+
+  it("A hidden entry is not counted", () => {
+    stubFrameWidth(900);
+    renderTaskCard(LARGE, [at("401")]);
+    expect(badge("7")).toHaveTextContent("1");
+  });
+
+  it("A hidden entry gives no approval mark on a bundle", () => {
+    stubFrameWidth(900);
+    renderTaskCard(LARGE, [at("401")]);
+    expect(badge("7")!.querySelector('[data-mark="approval"]')).toBeNull();
+    expect(trunk("7")).toHaveAccessibleName("S7: Passed, 1s. 1 agent task inside");
+  });
+
+  it("A closed heading hides a task run that waits", () => {
+    stubFrameWidth(900);
+    renderTaskCard(SMALL, [at("21", { state: "waiting_approval" })], { current: "1" });
+    const heading = control(/^Stages in Test/);
+    expect(heading).toHaveAccessibleName("Stages in Test, 1 stage, 1 agent task inside, waiting for approval");
+    expect(heading.querySelector(".lucide-hand")).not.toBeNull();
+    fireEvent.click(heading);
+    expect(control(/^Stages in Test/)).toHaveAccessibleName("Stages in Test, 1 stage");
+  });
+
+  it("A hidden entry gives no approval mark on a heading", () => {
+    stubFrameWidth(900);
+    renderTaskCard(SMALL, [at("3")], { current: "1" });
+    const heading = control(/^Stages in Test/);
+    expect(heading).toHaveAccessibleName("Stages in Test, 1 stage");
+    expect(heading.querySelector(".lucide-bot, .lucide-hand")).toBeNull();
+  });
+
+  it("a closed group of the list names the task runs that it hides", () => {
+    stubFrameWidth(400);
+    renderTaskCard(Array.from({ length: 14 }, (_, i) => stage(String(i + 1), `S${i + 1}`)), [at("5", { state: "waiting_approval" })]);
+    const group = nav().getByRole("button", { name: /^14 stages passed/ });
+    expect(group).toHaveAccessibleName(/1 agent task inside, waiting for approval$/);
+  });
+});
+
+describe("close around a panel", () => {
+  const panel = () => screen.queryByRole("region", { name: /^Agent tasks in/ });
+
+  it.each([900, 400])("a selected stage that goes away closes its panel for good (%i pixels)", (width) => {
+    stubFrameWidth(width);
+    const tasks = [at("2")];
+    const { update } = renderTaskCard(THREE, tasks, { current: "3" });
+    fireEvent.click(nav().getByRole("link", { name: /^Test: / }));
+    within(panel()!).getByRole("link", { name: "Open the task run" }).focus();
+    update({ stages: [THREE[0], THREE[2]] });
+    expect(panel()).toBeNull();
+    expect(nav().getByRole("link", { name: /^Ship: / })).toHaveFocus();
+    update({ stages: THREE });
+    expect(nav().getByRole("link", { name: /^Test: / })).toBeInTheDocument();
+    expect(panel()).toBeNull();
+  });
+
+  it("the end of the last entry of a stage moves the focus from the panel to the node", () => {
+    stubFrameWidth(900);
+    const { update } = renderTaskCard(THREE, [at("2")], { current: "3" });
+    fireEvent.click(nav().getByRole("link", { name: /^Test: / }));
+    within(panel()!).getByRole("link", { name: "Open the task run" }).focus();
+    update({ agentTasks: undefined });
+    expect(panel()).toBeNull();
+    expect(nav().getByRole("link", { name: /^Test: / })).toHaveFocus();
+  });
+
+  it("the focus goes to the element after the card when no stage stays", () => {
+    stubFrameWidth(900);
+    const { update } = renderTaskCard(THREE, [at("2")]);
+    nav().getByRole("link", { name: /^Test: / }).focus();
+    update({ stages: [] });
+    expect(screen.getByText("after the card")).toHaveFocus();
+  });
+
+  it("a record takes no focus from a person who left the card", () => {
+    stubFrameWidth(900);
+    const { update } = renderTaskCard(THREE, [at("2")]);
+    const link = nav().getByRole("link", { name: /^Test: / });
+    link.focus();
+    link.blur();
+    update({ stages: THREE.map((s) => ({ ...s, durationMs: 2000 })) });
+    expect(document.body).toHaveFocus();
+  });
+
+  it("A user closes the bundle of the selected node", () => {
+    stubFrameWidth(900);
+    renderTaskCard(LARGE, [at("401")], { current: "401" });
+    fireEvent.click(nav().getByRole("link", { name: /^Unit/ }));
+    within(panel()!).getByRole("link", { name: "Open the task run" }).focus();
+    fireEvent.click(control(/^Branches in S7/));
+    expect(panel()).toBeNull();
+    expect(control(/^Branches in S7/)).toHaveFocus();
+    expect(marks()).toEqual(["7"]);
+  });
+
+  it("A user closes the nested heading of the selected node", () => {
+    stubFrameWidth(900);
+    const tasks = [at("21")];
+    const { update } = renderTaskCard(SMALL, tasks, { current: "21" });
+    fireEvent.click(nav().getByRole("link", { name: /^Inner/ }));
+    nav().getByRole("link", { name: /^Inner/ }).focus();
+    fireEvent.click(control(/^Stages in Test/));
+    expect(panel()).toBeNull();
+    expect(control(/^Stages in Test/)).toHaveFocus();
+    expect(control(/^Stages in Test/)).toHaveAccessibleName(/Inner/);
+    expect(marks()).toEqual(["list:2"]);
+    update({ stages: SMALL.map((s) => ({ ...s })), agentTasks: [...tasks] });
+    expect(control(/^Stages in Test/)).toHaveAttribute("aria-expanded", "false");
+    expect(panel()).toBeNull();
+  });
+
+  it("the close of a group of the list closes the panel in it", () => {
+    stubFrameWidth(400);
+    const { card } = renderTaskCard(Array.from({ length: 14 }, (_, i) => stage(String(i + 1), `S${i + 1}`)), [at("5")]);
+    act(() => card.current!.showTask(at("5")));
+    expect(panel()!.closest("li")).toBe(nav().getByRole("link", { name: /^S5:/ }).closest("li"));
+    fireEvent.click(nav().getByRole("button", { name: /^14 stages passed/ }));
+    expect(panel()).toBeNull();
+    expect(nav().queryByRole("link", { name: /^S5:/ })).toBeNull();
+  });
+
+  it("a move of the mark to another bundle closes the panel of a large run", () => {
+    stubFrameWidth(900);
+    const { update } = renderTaskCard(LARGE, [at("401")], { current: "401" });
+    fireEvent.click(nav().getByRole("link", { name: /^Unit/ }));
+    nav().getByRole("link", { name: /^Unit/ }).focus();
+    update({ current: "403" });
+    expect(panel()).toBeNull();
+    expect(control(/^Branches in S7/)).toHaveFocus();
   });
 });

@@ -12,12 +12,12 @@ vi.mock("../../api/client", () => ({
 
 const STAGES = ["build", "deploy"];
 
-function renderDrawer() {
+function renderDrawer(startsTasks?: boolean) {
   const onClose = vi.fn();
   const onSubmitted = vi.fn();
   const result = render(
     <QueryClientProvider client={createTestQueryClient()}>
-      <RestartDrawer runId="run-1" stages={STAGES} onClose={onClose} onSubmitted={onSubmitted} />
+      <RestartDrawer runId="run-1" stages={STAGES} startsTasks={startsTasks} onClose={onClose} onSubmitted={onSubmitted} />
     </QueryClientProvider>,
   );
   return { ...result, onClose, onSubmitted };
@@ -27,6 +27,14 @@ describe("RestartDrawer", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockRestartRun.mockResolvedValue({ runId: "run-2", intentKey: "restart:run-1:run-2", state: "requested" });
+  });
+
+  it("says that the new build starts new task runs, for a build with a task run only", () => {
+    const { unmount } = renderDrawer(true);
+    expect(screen.getByText("The new build starts new task runs.")).toBeInTheDocument();
+    unmount();
+    renderDrawer();
+    expect(screen.queryByText(/task run/)).toBeNull();
   });
 
   it("lists every restartable stage and selects the first", () => {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Keyboard, Repeat, RotateCcw, StepForward, XCircle } from "lucide-react";
 import {
   abortRunInput,
@@ -30,6 +30,7 @@ import { Tabs, tabDomId, tabPanelProps } from "../../components/Tabs";
 import { ForbiddenPage, GenericErrorPage, RecordStoreUnreachablePage, RecoveryState } from "../../components/RecoveryState";
 import { rerunRefusalText } from "../../components/runs/rerunRefusal";
 import type {
+  RunAgentTask,
   RunCommandRefusal,
   RunDetail,
   RunLogEndEvent,
@@ -52,7 +53,12 @@ import { breakablePath } from "./breakablePath";
 import { waitCountText } from "./runMeta";
 import { groupTestCases } from "./testCaseGroups";
 import { StageBar, StageFrame } from "./StageFrame";
-import { PipelineCard } from "./PipelineCard";
+import { PipelineCard, type PipelineCardHandle } from "./PipelineCard";
+import { ApprovalBar } from "./ApprovalBar";
+import { TaskControlConfirm } from "./TaskControlConfirm";
+import { decideTaskApproval, isTaskRunKey } from "./agentTaskRuns";
+import { isLiveTask, taskName, waitsForPerson } from "./runTasks";
+import { showsApproval, useReadTaskApprovals, useTaskApprovals, type TaskApproval } from "./useTaskApprovals";
 import {
   permalinkLine,
   RunLogViewer,
@@ -100,10 +106,11 @@ type RunPageStatus =
   | "requested"
   | "notStarted"
   | "notFoundPolling"
-  | "notFoundSettled";
+  | "notFoundSettled"
+  | "gone";
 
 // The tenant run stream frames that change the run record.
-const RUN_STREAM_EVENTS = ["run", "stage", "lock", "input", "wait"];
+const RUN_STREAM_EVENTS = ["run", "stage", "lock", "input", "wait", "task"];
 const POLL_MS = 3000;
 const REQUESTED_TIMEOUT_MS = 60_000;
 const COLD_LOAD_TIMEOUT_MS = 30_000;
@@ -113,6 +120,14 @@ const COLD_LOAD_TIMEOUT_MS = 30_000;
 // every render would re-run that effect on every render and wipe the
 // stages it merged from live "stage" events.
 const EMPTY_STAGES: RunStage[] = [];
+const NO_TASKS: RunAgentTask[] = [];
+
+/** The reads of one run record. A new run gets a new value, so a late answer of another run finds no owner. */
+interface RunReads {
+  active: Promise<void> | null;
+  again: boolean;
+}
+const noReads = (): RunReads => ({ active: null, again: false });
 
 // interruptedText is the first sentence of the interrupted banner. A
 // cell-lost or cell-rolled run can carry the cause word of the pod delete,
@@ -161,8 +176,12 @@ function describeCommandRefusal(r: RunCommandRefusal): string {
  * windows: a run this browser session just requested polls for 60 seconds
  * before it reports "not started", and a cold load of an unknown run polls
  * for 30 seconds and then settles on "not found". A record that exists
- * polls every 3 seconds only while the stream is not open and the run is
- * not terminal.
+ * polls every 3 seconds only while the stream is not open and the record is
+ * not final. A record that the page had and that is gone stops the poll.
+ *
+ * At most one read is in flight. A trigger that arrives during a read starts one
+ * more read after it. The shown state thus comes from a read that started after
+ * the last trigger.
  */
 function useRunRecord(runId: string | undefined, requested: boolean, streamOpen: boolean) {
   const [run, setRun] = useState<RunDetail | null>(null);
@@ -172,82 +191,95 @@ function useRunRecord(runId: string | undefined, requested: boolean, streamOpen:
   // The interval outlives the render that created it, so it reads the
   // record and the stream state through refs.
   const runRef = useRef<RunDetail | null>(null);
+  const hadRecordRef = useRef(false);
   const streamOpenRef = useRef(streamOpen);
   streamOpenRef.current = streamOpen;
+  const readsRef = useRef(noReads());
 
-  const fetchOnce = useCallback(async (): Promise<boolean> => {
-    if (!runId) return true;
-    try {
-      const r = await getRun(runId);
+  const refetch = useCallback((): Promise<void> => {
+    if (!runId) return Promise.resolve();
+    const reads = readsRef.current;
+    if (reads.active) {
+      reads.again = true;
+      return reads.active;
+    }
+
+    // Both show functions answer true when the pre-record poll is over.
+    const showRecord = (r: RunDetail): boolean => {
       runRef.current = r;
+      hadRecordRef.current = true;
       setRun(r);
       setStatus("found");
       return true;
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 403) {
-        setStatus("forbidden");
-        return true;
+    };
+    const showError = (e: unknown): boolean => {
+      if (e instanceof ApiError && e.status === 404) {
+        if (hadRecordRef.current) {
+          runRef.current = null;
+          setStatus("gone");
+          return true;
+        }
+        const elapsed = Date.now() - startRef.current;
+        if (requested) {
+          setStatus(elapsed >= REQUESTED_TIMEOUT_MS ? "notStarted" : "requested");
+          return false;
+        }
+        const settled = elapsed >= COLD_LOAD_TIMEOUT_MS;
+        setStatus(settled ? "notFoundSettled" : "notFoundPolling");
+        return settled;
       }
-      if (isRecordStoreUnreachable(e)) {
-        setStatus("recordStoreUnreachable");
-        return true;
-      }
-      if (e instanceof ApiError && e.status === 503) {
-        setStatus("recordStoreOff");
-        return true;
-      }
-      if (e instanceof ApiError && e.status === 404) return false;
-      setStatus("error");
+      if (e instanceof ApiError && e.status === 403) setStatus("forbidden");
+      else if (isRecordStoreUnreachable(e)) setStatus("recordStoreUnreachable");
+      else if (e instanceof ApiError && e.status === 503) setStatus("recordStoreOff");
+      else setStatus("error");
       return true;
-    }
-  }, [runId]);
+    };
+
+    const readAll = async () => {
+      do {
+        reads.again = false;
+        try {
+          const r = await getRun(runId);
+          if (readsRef.current !== reads) return;
+          settledRef.current = showRecord(r);
+        } catch (e) {
+          if (readsRef.current !== reads) return;
+          settledRef.current = showError(e);
+        }
+      } while (reads.again);
+      reads.active = null;
+    };
+    reads.active = readAll();
+    return reads.active;
+  }, [runId, requested]);
 
   useEffect(() => {
     if (!runId) return;
     settledRef.current = false;
     runRef.current = null;
+    hadRecordRef.current = false;
     startRef.current = Date.now();
     setRun(null);
     setStatus(requested ? "requested" : "loading");
-    let cancelled = false;
 
-    async function tick() {
-      const done = await fetchOnce();
-      if (cancelled) return;
-      if (done) {
-        settledRef.current = true;
-        return;
-      }
-      const elapsed = Date.now() - startRef.current;
-      if (requested) {
-        setStatus(elapsed >= REQUESTED_TIMEOUT_MS ? "notStarted" : "requested");
-      } else if (elapsed >= COLD_LOAD_TIMEOUT_MS) {
-        setStatus("notFoundSettled");
-        settledRef.current = true;
-      } else {
-        setStatus("notFoundPolling");
-      }
-    }
-
-    void tick();
+    void refetch();
     const interval = setInterval(() => {
       // A record that does not exist yet keeps the pre-record poll, whatever
       // the stream state. A record that exists polls only while the stream
-      // is not open and the run is not terminal.
+      // is not open and the record is not final.
       const current = runRef.current;
       // A queued run keeps polling while the stream is open, because a cap
       // wait writes no run notification.
       const streamCovers = streamOpenRef.current && current?.status !== "QUEUED";
-      if (settledRef.current && (!current || streamCovers || isTerminal(current))) return;
-      void tick();
+      if (settledRef.current && (!current || streamCovers || isFinal(current))) return;
+      void refetch();
     }, POLL_MS);
     return () => {
-      cancelled = true;
+      readsRef.current = noReads();
       clearInterval(interval);
     };
-  }, [runId, requested, fetchOnce]);
+  }, [runId, requested, refetch]);
 
-  const refetch = useCallback(() => void fetchOnce(), [fetchOnce]);
   return { run, status, refetch };
 }
 
@@ -257,6 +289,9 @@ function useRunRecord(runId: string | undefined, requested: boolean, streamOpen:
  * reads Duplicate. A state with no mark shows its raw result or status.
  */
 function describeRunState(run: RunDetail): { label: string; tone: RunTone } {
+  if (run.status === "RUNNING" && waitsForPerson(run.agentTasks ?? NO_TASKS)) {
+    return { label: "Waiting for approval", tone: "warn" };
+  }
   const glyph = runGlyph({
     status: run.status,
     result: run.result,
@@ -289,6 +324,11 @@ function isTerminal(run: RunDetail): boolean {
   return isTerminalRunStatus(run.status);
 }
 
+/** isFinal is true for a record that no longer changes. A task run can outlive its build. */
+function isFinal(run: RunDetail): boolean {
+  return isTerminal(run) && !run.agentTasks?.some(isLiveTask);
+}
+
 function isPaletteOpen(): boolean {
   return !!document.querySelector('[role="dialog"][aria-label="Global search"]');
 }
@@ -312,6 +352,7 @@ export default function BuildPage() {
   const location = useLocation();
   const job = jobParam ? (pathSegment(location.pathname, JOB_SEGMENT) ?? jobParam) : undefined;
   const navigate = useNavigate();
+  const navigationType = useNavigationType();
   const [searchParams, setSearchParams] = useSearchParams();
   const { toast } = useToast();
   const requested = !!(location.state as { requested?: boolean } | null)?.requested;
@@ -331,6 +372,11 @@ export default function BuildPage() {
   );
   const streamOpen = runStreamReady === "open";
   const { run, status, refetch } = useRunRecord(runId, requested, streamOpen);
+
+  const agentTasks = run?.agentTasks ?? NO_TASKS;
+  const approvals = useTaskApprovals(agentTasks);
+  const readApprovals = useReadTaskApprovals();
+  const queryClient = useQueryClient();
 
   const { data: permissions } = usePermissions();
   const folderRelativeJobPath = run ? stripTenantFolder(run.tenantFolder, run.jobPath) : undefined;
@@ -408,7 +454,7 @@ export default function BuildPage() {
     setFirstErrorLine(undefined);
   }, [logRunId]);
 
-  // A stage, run, lock, input, or wait frame changes the record, so the page
+  // A stage, run, lock, input, wait, or task frame changes the record, so the page
   // refetches the record on any of them. The page renders the record, never a
   // payload field.
   useEffect(() => {
@@ -416,6 +462,8 @@ export default function BuildPage() {
     if (frames.length === 0) return;
     const own = frames.some((ev) => RUN_STREAM_EVENTS.includes(ev.type) && ev.data?.run_id === runId);
     if (own) void refetch();
+    if (frames.some((ev) => ev.type === "task" && ev.data?.run_id === runId)) void readApprovals();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runTick, runId, refetch]);
 
   // The stream sends no first frame and replays nothing, so an open stream
@@ -425,6 +473,7 @@ export default function BuildPage() {
   }, [streamOpen, refetch]);
 
   const logViewerRef = useRef<RunLogViewerHandle>(null);
+  const pipelineRef = useRef<PipelineCardHandle>(null);
   // The stage the log shows. The viewer reports it, and the graph, the list, and
   // the stage bar mark it. The report names its run, because the page keeps the
   // value while another tab hides the viewer.
@@ -498,10 +547,14 @@ export default function BuildPage() {
     if (line !== null) logViewerRef.current?.scrollToLine(line);
     // A viewer that this navigation mounted has the stage as its openingJump.
     const stageId = stageFragment(location.hash);
+    if (stageId !== null) pipelineRef.current?.openStage(stageId);
+    // Back leaves the stage of the address. A change of the tab also drops the fragment, and it keeps an open panel.
+    else if (navigationType === "POP") pipelineRef.current?.leaveStage();
+    else pipelineRef.current?.dropAwaitedStage();
     if (stageId !== null && viewerWasMountedRef.current) {
       logViewerRef.current?.scrollToStage(stageId, addressDoneRef.current !== logRunId);
     }
-  }, [location.key, location.hash, logRunId]);
+  }, [location.key, location.hash, logRunId, navigationType]);
   useEffect(() => {
     viewerWasMountedRef.current = logViewerRef.current !== null;
   });
@@ -599,6 +652,27 @@ export default function BuildPage() {
     },
     onError: () => toast("Re-run failed"),
   });
+
+  const [confirming, setConfirming] = useState<"cancel" | "rerun" | null>(null);
+  const act = (control: "cancel" | "rerun") => (control === "cancel" ? cancelMutation : rerunMutation).mutate();
+  // A control asks first when it changes a task run of the build.
+  const ask = (control: "cancel" | "rerun") => {
+    if (control === "cancel" ? agentTasks.some(isLiveTask) : agentTasks.length > 0) setConfirming(control);
+    else act(control);
+  };
+
+  // A refusal can mean that another person answered, so each outcome reads the approval and the record again.
+  const decide = async ({ entry, approval }: TaskApproval, reason: string | null) => {
+    const { text, failed } = await decideTaskApproval(approval, reason);
+    const tenant = entry.taskTenant ?? "";
+    const name = taskName(entry);
+    void queryClient.invalidateQueries({ predicate: (q) => isTaskRunKey(q.queryKey, tenant, name) });
+    void queryClient.invalidateQueries({ queryKey: ["agent-task", tenant, name] });
+    await Promise.all([readApprovals(), refetch()]);
+    // The text of a refusal shows in its row. An outcome with no row left shows as a toast.
+    if (!failed || !showsApproval(queryClient, approval)) toast(text);
+    return failed ? text : null;
+  };
 
   const downloadArtifact = useCallback(
     async (path: string) => {
@@ -727,12 +801,12 @@ export default function BuildPage() {
     );
   }
   if (status === "error") return <GenericErrorPage onRetry={refetch} />;
-  if (status === "notFoundPolling" || status === "notFoundSettled") {
+  if (status === "notFoundPolling" || status === "notFoundSettled" || status === "gone") {
     return (
       <div className={styles.page}>
         <div className={styles.notFound}>
           <h1>Run not found</h1>
-          <p>This run may still be starting.</p>
+          <p>{status === "gone" ? "This run no longer exists." : "This run may still be starting."}</p>
         </div>
       </div>
     );
@@ -882,14 +956,14 @@ export default function BuildPage() {
         {canWrite && (
           <div className={styles.actions}>
             {cancelable && (
-              <Button variant="ghost" size="sm" onClick={() => cancelMutation.mutate()} disabled={cancelMutation.isPending}>
+              <Button variant="ghost" size="sm" onClick={() => ask("cancel")} disabled={cancelMutation.isPending}>
                 <XCircle size={14} aria-hidden="true" /> Cancel
               </Button>
             )}
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => rerunMutation.mutate()}
+              onClick={() => ask("rerun")}
               disabled={rerunDisabled || rerunMutation.isPending}
               aria-describedby={rerunRefusal ? "rerun-refusal" : undefined}
             >
@@ -914,6 +988,13 @@ export default function BuildPage() {
           </p>
         )}
       </div>
+
+      <ApprovalBar
+        approvals={approvals}
+        buildWaits={run.status === "RUNNING" && waitsForPerson(agentTasks)}
+        onShow={(entry) => pipelineRef.current?.showTask(entry)}
+        onDecide={decide}
+      />
 
       {run.status === "DUPLICATE" && <div className={styles.duplicateNotice}>{DUPLICATE_RUN_NOTE}</div>}
 
@@ -1036,8 +1117,14 @@ export default function BuildPage() {
         terminal={isTerminal(run)}
         current={stageInView?.runId === run.runId ? stageInView.stageId : null}
         reveal={addressStage}
+        agentTasks={agentTasks}
       >
-      <PipelineCard onSelect={selectStage} skipTo={tabDomId("run", activeTab)} />
+      <PipelineCard
+        ref={pipelineRef}
+        onSelect={selectStage}
+        skipTo={tabDomId("run", activeTab)}
+        approvals={approvals}
+      />
 
       <Tabs
         tabs={tabs}
@@ -1210,12 +1297,25 @@ export default function BuildPage() {
       </div>
       </StageFrame>
 
+      {confirming && (confirming === "rerun" || cancelable) && (
+        <TaskControlConfirm
+          control={confirming}
+          entries={agentTasks}
+          onClose={() => setConfirming(null)}
+          onConfirm={() => {
+            setConfirming(null);
+            act(confirming);
+          }}
+        />
+      )}
+
       {/* The replay response reports no outcome. The page opens the new
           run in the requested state, the path the re-run control takes. */}
       {restartOpen && restartable && restartQuery.data && (
         <RestartDrawer
           runId={run.runId}
           stages={restartQuery.data.stages}
+          startsTasks={agentTasks.length > 0}
           onClose={() => setRestartOpen(false)}
           onSubmitted={(newRunId) => {
             setRestartOpen(false);
@@ -1233,6 +1333,7 @@ export default function BuildPage() {
           runId={run.runId}
           script={scriptQuery.data.script}
           loadedScripts={scriptQuery.data.loadedScripts ?? {}}
+          startsTasks={agentTasks.length > 0}
           onClose={() => setReplayOpen(false)}
           onSubmitted={(newRunId) => {
             setReplayOpen(false);

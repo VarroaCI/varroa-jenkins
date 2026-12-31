@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import BuildPage from "./BuildPage";
 import { stubFrameWidth } from "../../test/frameWidth";
+import { createRunTask } from "../../test/agentTaskFactories";
 import type { RunDetail, RunStage } from "../../types";
 
 const mockGetRun = vi.fn();
@@ -281,5 +282,65 @@ describe("graph keyboard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show list" }));
     skip();
     expect(document.getElementById("run-tab-log")).toHaveFocus();
+  });
+});
+
+describe("panel keyboard", () => {
+  const stages: RunStage[] = [
+    { stageId: "1", name: "Build", status: "SUCCESS" },
+    { stageId: "2", name: "Review", status: "SUCCESS" },
+  ];
+  const node = () => screen.getByRole("link", { name: /^Review: / });
+  const panel = () => screen.queryByRole("region", { name: "Agent tasks in Review" });
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function open(width: number) {
+    stubFrameWidth(width);
+    mockGetRun.mockResolvedValue({ ...run(), stages, agentTasks: [createRunTask({ state: "completed" })] });
+    renderPage();
+    await screen.findByRole("link", { name: /^Review: / });
+    node().focus();
+    // Enter on a link is a click in the browser.
+    fireEvent.click(node());
+  }
+
+  it.each([900, 400])("Enter selects a task node and keeps the focus in a frame of %i pixels", async (width) => {
+    await open(width);
+    expect(panel()).toBeInTheDocument();
+    expect(node()).toHaveFocus();
+    expect(node().tagName.toLowerCase()).toBe("a");
+    expect(node()).toHaveAttribute("href", "#stage-2");
+  });
+
+  it.each([900, 400])("Escape closes the panel in a frame of %i pixels", async (width) => {
+    await open(width);
+    const link = within(panel()!).getByRole("link", { name: "Open the task run" });
+    link.focus();
+    fireEvent.keyDown(link, { key: "Escape" });
+    expect(panel()).toBeNull();
+    expect(node()).toHaveFocus();
+  });
+
+  it("The close of a panel keeps the log", async () => {
+    await open(900);
+    const follow = () => screen.getByRole("button", { name: "Follow" }).getAttribute("aria-pressed");
+    const before = [follow(), document.querySelector("nav [aria-current]")?.getAttribute("data-key")];
+    const close = within(panel()!).getByRole("button", { name: "Close the task details" });
+    close.focus();
+    fireEvent.click(close);
+    expect(panel()).toBeNull();
+    expect(node()).toHaveFocus();
+    expect([follow(), document.querySelector("nav [aria-current]")?.getAttribute("data-key")]).toEqual(before);
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it("a single key acts on no build behind the confirm dialog", async () => {
+    mockGetRun.mockResolvedValue({ ...run(), stages, agentTasks: [createRunTask()] });
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Re-run" }));
+    fireEvent.keyDown(document.activeElement!, { key: "j" });
+    expect(mockNavigate).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 });

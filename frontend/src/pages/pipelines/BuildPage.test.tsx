@@ -10,8 +10,10 @@ import { ApiError } from "../../hooks/useApi";
 import { DUPLICATE_RUN_NOTE, runGlyph, runGlyphLabel, runTone } from "../../components/runs/runGlyph";
 import { stubFrameWidth } from "../../test/frameWidth";
 import { RUN_STATE_SAMPLES } from "../../test/runStates";
+import { createFollowUpApproval, createRunTask, createShortRunTask, createTaskApproval, TASK_RUN_ID } from "../../test/agentTaskFactories";
 import styles from "./BuildPage.module.css";
-import type { RunDetail, RunInput, RunScript, RunTestListResponse } from "../../types";
+import type { RunAgentTask, RunDetail, RunInput, RunScript, RunTestListResponse } from "../../types";
+import type { AssistantApproval } from "../../types/assistant";
 
 const mockGetRun = vi.fn();
 const mockListRunArtifacts = vi.fn();
@@ -27,6 +29,9 @@ const mockGetRunScript = vi.fn();
 const mockGetRunRestart = vi.fn();
 const mockReplayRun = vi.fn();
 const mockRestartRun = vi.fn();
+const mockListApprovals = vi.fn();
+const mockApprove = vi.fn();
+const mockDeny = vi.fn();
 
 // jsdom cannot run a real EditorView. The mock view answers the text the
 // test sets in editorText.
@@ -79,6 +84,9 @@ vi.mock("../../api/client", async () => {
     getRunRestart: (...args: unknown[]) => mockGetRunRestart(...args),
     replayRun: (...args: unknown[]) => mockReplayRun(...args),
     restartRun: (...args: unknown[]) => mockRestartRun(...args),
+    listAssistantApprovals: (...args: unknown[]) => mockListApprovals(...args),
+    approveAssistantApproval: (...args: unknown[]) => mockApprove(...args),
+    denyAssistantApproval: (...args: unknown[]) => mockDeny(...args),
   };
 });
 
@@ -172,7 +180,7 @@ function renderPage(entry: InitialEntry = "/pipelines/payments/checkout-api%2Fma
     </QueryClientProvider>
   );
   const view = render(tree());
-  return { ...view, repaint: () => view.rerender(tree()) };
+  return { ...view, qc, repaint: () => view.rerender(tree()) };
 }
 
 beforeEach(() => {
@@ -192,6 +200,7 @@ beforeEach(() => {
     reason: "not a cell run",
   });
   mockGetRunRestart.mockResolvedValue({ restartable: false, stages: [], reason: "not-declarative" });
+  mockListApprovals.mockResolvedValue({ items: [] });
 });
 
 /** logStreamCall returns the arguments of the last useEventStream call for
@@ -2458,5 +2467,750 @@ describe("log and mark", () => {
     setWidth(900);
     expect(log).toBeInTheDocument();
     expect(log.closest("[data-stage-bar]")).toBeNull();
+  });
+});
+
+/** taskStages are two stages. The task runs of the tests are in the second one. */
+const taskStages = [
+  { stageId: "1", name: "Build", status: "SUCCESS", startedAt: "2026-01-01T00:00:00Z", durationMs: 1000 },
+  { stageId: "2", name: "Review", status: "SUCCESS", startedAt: "2026-01-01T00:00:01Z", durationMs: 1000 },
+];
+const RUNNING: Partial<RunDetail> = { status: "RUNNING", result: undefined, durationMs: undefined, logFinalized: false };
+const taskRun = (agentTasks: RunAgentTask[] | undefined, over: Partial<RunDetail> = {}) =>
+  baseRun({ stages: taskStages, ...over, ...(agentTasks && { agentTasks }) });
+const waitingTask = (over: Partial<RunAgentTask> = {}) => createRunTask({ state: "waiting_approval", ...over });
+
+/** grant gives a right on each named tenant. The build is in payments, and the tasks are in tenant-a. */
+function grant(rights: Record<string, "read" | "write">) {
+  vi.mocked(usePermissions).mockReturnValue({
+    data: {
+      global: {},
+      scopes: [],
+      tenants: Object.entries(rights).map(([tenant, right]) => ({
+        tenant, jobs: [], capabilities: { pipelines: { read: true, write: right === "write" } },
+      })),
+    },
+  } as unknown as ReturnType<typeof usePermissions>);
+}
+const TASK_WRITER = { payments: "read", "tenant-a": "write" } as const;
+const BUILD_WRITER = { payments: "write", "tenant-a": "read" } as const;
+
+/** approvalsBy answers the approvals read of each task run. */
+function approvalsBy(byRun: Record<string, AssistantApproval[]>) {
+  mockListApprovals.mockImplementation(async ({ session }: { session: string }) => ({ items: byRun[session] ?? [] }));
+}
+const taskBar = () => screen.queryByRole("region", { name: /waits? for approval$/ });
+const taskPanel = () => screen.queryByRole("region", { name: /^Agent tasks in/ });
+const pill = () => document.querySelector(`.${styles.statusPill}`)?.textContent;
+const taskEvent = (run_id: string) => ({
+  type: "task",
+  data: { kind: "task", tenant: "payments", job_path: "checkout-api/main", run_id, status: "RUNNING" },
+});
+
+describe("task events", () => {
+  it("A task event refetches the record", async () => {
+    tenantStreamReady("open");
+    mockGetRun.mockResolvedValue(taskRun([createRunTask()], RUNNING));
+    renderPage();
+    await waitFor(() => expect(stageNode("Review")).toHaveTextContent("Running"));
+    mockGetRun.mockResolvedValue(taskRun([createRunTask({ state: "completed" })], RUNNING));
+    await runFrames(taskEvent("run-1"));
+    await waitFor(() => expect(stageNode("Review")).toHaveTextContent("Completed"));
+    expect(tenantStreamCall()[2]).toContain("task");
+  });
+
+  it("A task event of another run", async () => {
+    tenantStreamReady("open");
+    mockGetRun.mockResolvedValue(taskRun([createRunTask()], RUNNING));
+    renderPage();
+    await screen.findByText(/Build #42/);
+    const reads = mockGetRun.mock.calls.length;
+    await runFrames(taskEvent("run-2"));
+    expect(mockGetRun).toHaveBeenCalledTimes(reads);
+  });
+
+  it("A task event after the build ended", async () => {
+    tenantStreamReady("open");
+    mockGetRun.mockResolvedValue(taskRun([createRunTask({ waited: false })]));
+    renderPage();
+    await waitFor(() => expect(stageNode("Review")).toHaveTextContent("Running"));
+    mockGetRun.mockResolvedValue(taskRun([createRunTask({ waited: false, state: "failed" })]));
+    await runFrames(taskEvent("run-1"));
+    await waitFor(() => expect(stageNode("Review")).toHaveTextContent("Failed"));
+  });
+
+  /** heldRead makes the next read of the record wait for its answer. */
+  const heldRead = () => {
+    let answer!: (run: RunDetail) => void;
+    let refuse!: (e: unknown) => void;
+    mockGetRun.mockReturnValueOnce(new Promise<RunDetail>((res, rej) => { answer = res; refuse = rej; }));
+    return { answer: (run: RunDetail) => act(async () => answer(run)), refuse: (e: unknown) => act(async () => refuse(e)) };
+  };
+
+  it("two triggers during a slow read start one more read, and the page shows its state", async () => {
+    tenantStreamReady("open");
+    mockGetRun.mockResolvedValue(taskRun([createRunTask()], RUNNING));
+    renderPage();
+    await waitFor(() => expect(stageNode("Review")).toHaveTextContent("Running"));
+    const reads = mockGetRun.mock.calls.length;
+    const slow = heldRead();
+    await runFrames(taskEvent("run-1"));
+    mockGetRun.mockResolvedValue(taskRun([createRunTask({ state: "completed" })], RUNNING));
+    await runFrames(taskEvent("run-1"));
+    await runFrames(taskEvent("run-1"));
+    expect(mockGetRun).toHaveBeenCalledTimes(reads + 1);
+    await slow.answer(taskRun([waitingTask()], RUNNING));
+    await waitFor(() => expect(stageNode("Review")).toHaveTextContent("Completed"));
+    expect(mockGetRun).toHaveBeenCalledTimes(reads + 2);
+  });
+
+  it("a failed read does not hide the success of the read after it", async () => {
+    tenantStreamReady("open");
+    mockGetRun.mockResolvedValue(taskRun([createRunTask()], RUNNING));
+    renderPage();
+    await waitFor(() => expect(stageNode("Review")).toHaveTextContent("Running"));
+    const slow = heldRead();
+    await runFrames(taskEvent("run-1"));
+    mockGetRun.mockResolvedValue(taskRun([createRunTask({ state: "completed" })], RUNNING));
+    await runFrames(taskEvent("run-1"));
+    await slow.refuse(new ApiError(500, "broken", null));
+    await waitFor(() => expect(stageNode("Review")).toHaveTextContent("Completed"));
+  });
+
+  it("a late answer of another run does not show", async () => {
+    const slow = heldRead();
+    mockGetRun.mockResolvedValue(taskRun([createRunTask({ state: "completed" })], { runId: "run-2" }));
+    const { repaint } = renderPage();
+    mockUseParams.mockReturnValue({ tenant: "payments", job: "checkout-api/main", run: "run-2" });
+    repaint();
+    await waitFor(() => expect(stageNode("Review")).toHaveTextContent("Completed"));
+    await slow.answer(taskRun([waitingTask()], RUNNING));
+    expect(stageNode("Review")).toHaveTextContent("Completed");
+  });
+
+  it("The stage record arrives after the entry", async () => {
+    tenantStreamReady("open");
+    const entry = createRunTask({ stageId: "19" });
+    mockGetRun.mockResolvedValue(taskRun([entry], RUNNING));
+    renderPage();
+    expect(await screen.findByRole("region", { name: "Tasks outside a stage" })).toBeInTheDocument();
+    mockGetRun.mockResolvedValue(taskRun([entry], { ...RUNNING, stages: [...taskStages, { stageId: "19", name: "Late", status: "IN_PROGRESS" }] }));
+    await runFrames(taskEvent("run-1"));
+    await waitFor(() => expect(stageNode("Late")).toHaveAccessibleName(/1 agent task: dependency-update Running$/));
+    expect(screen.queryByRole("region", { name: "Tasks outside a stage" })).toBeNull();
+  });
+
+  describe("the poll", () => {
+    beforeEach(() => void vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+    const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+    it("lostNotification", async () => {
+      tenantStreamReady("open");
+      mockGetRun.mockResolvedValue(taskRun([createRunTask({ waited: false })]));
+      const { repaint } = renderPage();
+      await pass(0);
+      // The open stream covers the record, so no poll runs.
+      const reads = mockGetRun.mock.calls.length;
+      await pass(9000);
+      expect(mockGetRun).toHaveBeenCalledTimes(reads);
+
+      tenantStreamReady("connecting");
+      repaint();
+      mockGetRun.mockResolvedValue(taskRun([createRunTask({ waited: false, state: "completed" })]));
+      tenantStreamReady("open");
+      repaint();
+      await pass(0);
+      expect(mockGetRun).toHaveBeenCalledTimes(reads + 1);
+      expect(stageNode("Review")).toHaveTextContent("Completed");
+    });
+
+    it("lastEntryStopsThePoll", async () => {
+      mockGetRun.mockResolvedValue(taskRun([createRunTask({ waited: false })]));
+      renderPage();
+      await pass(0);
+      expect(mockGetRun).toHaveBeenCalledTimes(1);
+      await pass(6000);
+      expect(mockGetRun).toHaveBeenCalledTimes(3);
+      mockGetRun.mockResolvedValue(taskRun([createRunTask({ waited: false, state: "completed" })]));
+      await pass(3000);
+      expect(mockGetRun).toHaveBeenCalledTimes(4);
+      await pass(30_000);
+      expect(mockGetRun).toHaveBeenCalledTimes(4);
+    });
+
+    it("a 404 of a stream read before the first poll answer leaves Loading, and the poll goes on", async () => {
+      const first = heldRead();
+      const { repaint } = renderPage();
+      mockGetRun.mockRejectedValue(new ApiError(404, "not found", null));
+      tenantStreamReady("open");
+      repaint();
+      await pass(0);
+      expect(screen.getByText("Loading build...")).toBeInTheDocument();
+      await first.refuse(new ApiError(404, "not found", null));
+      expect(screen.getByText("This run may still be starting.")).toBeInTheDocument();
+      mockGetRun.mockResolvedValue(taskRun([createRunTask()], RUNNING));
+      await pass(3000);
+      expect(stageNode("Review")).toHaveTextContent("Running");
+    });
+
+    it("a record that is gone after its first read stops the poll, and a frame reads it again", async () => {
+      mockGetRun.mockResolvedValue(taskRun([createRunTask({ waited: false })]));
+      renderPage();
+      await pass(0);
+      mockGetRun.mockRejectedValue(new ApiError(404, "not found", null));
+      await pass(3000);
+      expect(screen.getByRole("heading", { name: "Run not found" })).toBeInTheDocument();
+      expect(screen.getByText("This run no longer exists.")).toBeInTheDocument();
+      expect(mockGetRun).toHaveBeenCalledTimes(2);
+      await pass(60_000);
+      expect(mockGetRun).toHaveBeenCalledTimes(2);
+
+      await runFrames(taskEvent("run-1"));
+      expect(mockGetRun).toHaveBeenCalledTimes(3);
+      expect(screen.getByText("This run no longer exists.")).toBeInTheDocument();
+      mockGetRun.mockResolvedValue(taskRun([createRunTask({ waited: false })]));
+      await runFrames(taskEvent("run-1"));
+      expect(stageNode("Review")).toHaveTextContent("Running");
+    });
+
+    it("reads an ended build with no entry one time", async () => {
+      mockGetRun.mockResolvedValue(taskRun(undefined));
+      renderPage();
+      await pass(30_000);
+      expect(mockGetRun).toHaveBeenCalledTimes(1);
+    });
+  });
+});
+
+describe("approval facts", () => {
+  const open = async () => {
+    await waitFor(() => expect(stageNode("Review")).not.toBeNull());
+    fireEvent.click(stageNode("Review")!);
+  };
+  const approval = createTaskApproval();
+
+  it("The panel shows the change before an answer", async () => {
+    grant(TASK_WRITER);
+    mockGetRun.mockResolvedValue(taskRun([waitingTask()], RUNNING));
+    approvalsBy({ [TASK_RUN_ID]: [approval] });
+    renderPage();
+    await open();
+    const p = within(taskPanel()!);
+    expect(await p.findByText("Update the dependencies")).toBeInTheDocument();
+    for (const text of ["https://git.example/acme/api.git", "The default branch", "varroa/dependency-update/1", "2 files, +12 −3 lines"]) {
+      expect(p.getByText(text)).toBeInTheDocument();
+    }
+    expect(within(p.getByRole("list", { name: "Commits" })).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(p.getByRole("list", { name: "Changed files" })).getAllByRole("listitem")).toHaveLength(2);
+    expect(p.queryByText(/diff/i)).toBeNull();
+    expect(mockListApprovals).toHaveBeenCalledWith({ session: TASK_RUN_ID, state: "pending" });
+  });
+
+  it("A short entry that waits for an approval", async () => {
+    tenantStreamReady("open");
+    grant(TASK_WRITER);
+    mockGetRun.mockResolvedValue(taskRun([waitingTask()], RUNNING));
+    approvalsBy({ [TASK_RUN_ID]: [approval] });
+    renderPage();
+    await open();
+    expect(await within(taskPanel()!).findByText("Update the dependencies")).toBeInTheDocument();
+    expect(taskBar()).toBeInTheDocument();
+
+    // The reader loses the read right on the tenant of the task, so the entry becomes short.
+    mockListApprovals.mockClear();
+    mockGetRun.mockResolvedValue(taskRun([createShortRunTask({ state: "waiting_approval" })], RUNNING));
+    await runFrames({ ...taskEvent("run-1"), type: "stage" });
+    await waitFor(() => expect(within(taskPanel()!).getByRole("article").textContent).toBe("dependency-updateWaiting for approval"));
+    expect(screen.queryByText("Update the dependencies")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Approve|Deny/ })).toBeNull();
+    expect(mockListApprovals).not.toHaveBeenCalled();
+  });
+
+  it("The approvals read is refused after the selection", async () => {
+    tenantStreamReady("open");
+    grant(TASK_WRITER);
+    mockGetRun.mockResolvedValue(taskRun([waitingTask()], RUNNING));
+    approvalsBy({ [TASK_RUN_ID]: [approval] });
+    renderPage();
+    await open();
+    expect(await within(taskPanel()!).findByText("Update the dependencies")).toBeInTheDocument();
+    mockListApprovals.mockRejectedValue(new ApiError(404, "not found", null));
+    await runFrames(taskEvent("run-1"));
+    await waitFor(() => expect(screen.queryByText("Update the dependencies")).toBeNull());
+    expect(taskPanel()).toBeInTheDocument();
+    expect(taskBar()).toBeNull();
+    expect(screen.queryByRole("button", { name: /Approve|Deny/ })).toBeNull();
+  });
+
+  it("an entry that waits again shows nothing of its earlier approval", async () => {
+    tenantStreamReady("open");
+    grant(TASK_WRITER);
+    mockGetRun.mockResolvedValue(taskRun([waitingTask()], RUNNING));
+    approvalsBy({ [TASK_RUN_ID]: [approval] });
+    renderPage();
+    await waitFor(() => expect(taskBar()).toBeInTheDocument());
+    mockGetRun.mockResolvedValue(taskRun([createRunTask()], RUNNING));
+    await runFrames(taskEvent("run-1"));
+    await waitFor(() => expect(taskBar()).toBeNull());
+    mockListApprovals.mockReturnValue(new Promise(() => {}));
+    mockGetRun.mockResolvedValue(taskRun([waitingTask()], RUNNING));
+    await runFrames(taskEvent("run-1"));
+    await waitFor(() => expect(stageNode("Review")).toHaveTextContent("Waiting for approval"));
+    expect(taskBar()).toBeNull();
+  });
+});
+
+describe.each([
+  ["with the write right on the task tenant", TASK_WRITER, true],
+  ["with the write right on the build tenant alone", BUILD_WRITER, false],
+] as const)("approval bar %s", (_, rights, answers) => {
+  const expectAnswers = (rows: number) => {
+    expect(screen.queryAllByRole("button", { name: "Approve" })).toHaveLength(answers ? rows : 0);
+    expect(screen.queryAllByRole("button", { name: "Deny" })).toHaveLength(answers ? rows : 0);
+    expect(screen.queryAllByText("A person with write permission on the tenant tenant-a can answer.")).toHaveLength(answers ? 0 : 1);
+  };
+  const show = async (entries: RunAgentTask[], approvals: Record<string, AssistantApproval[]>, over: Partial<RunDetail> = {}, entry?: InitialEntry) => {
+    grant(rights);
+    mockGetRun.mockResolvedValue(taskRun(entries, { ...RUNNING, ...over }));
+    approvalsBy(approvals);
+    renderPage(entry);
+    await waitFor(() => expect(taskBar()).toBeInTheDocument());
+  };
+  const link = () => screen.getByRole("link", { name: "Show the change of dependency-update" });
+
+  it("The place of the bar", async () => {
+    await show([waitingTask()], { [TASK_RUN_ID]: [createTaskApproval()] });
+    expect(screen.getByRole("heading", { level: 1 }).compareDocumentPosition(taskBar()!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(taskBar()!.compareDocumentPosition(screen.getByRole("heading", { name: "Pipeline" }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(taskBar()).toHaveTextContent(/dependency-update.*Update the dependencies.*varroa\/dependency-update\/1/);
+    expectAnswers(1);
+  });
+
+  it("Two approvals at one time", async () => {
+    const early = createTaskApproval({ id: "z", sessionId: "r-docs", requestedAt: "2026-12-20T10:00:00Z" });
+    const late = createTaskApproval({ id: "b", sessionId: "r-review", requestedAt: "2026-12-20T10:00:05Z" });
+    const same = createTaskApproval({ id: "a", sessionId: "r-lint", requestedAt: "2026-12-20T10:00:05Z" });
+    await show(
+      [
+        waitingTask({ stepId: "1", task: "review", runId: "r-review" }),
+        waitingTask({ stepId: "2", task: "lint", runId: "r-lint" }),
+        waitingTask({ stepId: "3", task: "docs", runId: "r-docs" }),
+      ],
+      { "r-docs": [early], "r-review": [late], "r-lint": [same] },
+    );
+    await waitFor(() => expect(within(taskBar()!).getAllByRole("listitem")).toHaveLength(3));
+    expect(within(taskBar()!).getAllByRole("listitem").map((li) => li.querySelector("strong")?.textContent)).toEqual(["docs", "lint", "review"]);
+    expectAnswers(3);
+  });
+
+  it("The row of a follow-up push", async () => {
+    await show([waitingTask()], { [TASK_RUN_ID]: [createFollowUpApproval()] });
+    const row = within(taskBar()!).getByRole("listitem");
+    expect(row).toHaveTextContent("2 commits to pull request #41");
+    expect(row).toHaveTextContent("varroa/dependency-update/1");
+    expect(within(row).getByRole("link", { name: "#41" })).toHaveAttribute("href", "https://git.example/acme/api/pulls/41");
+    expect(Array.from(row.querySelectorAll("bdi")).map((b) => b.textContent)).toEqual(["varroa/dependency-update/1"]);
+    expectAnswers(1);
+  });
+
+  it("The link works from another tab", async () => {
+    stubFrameWidth(900);
+    await show([waitingTask()], { [TASK_RUN_ID]: [createTaskApproval()] }, {}, "/pipelines/payments/checkout-api%2Fmain/run-1?tab=tests");
+    expect(taskPanel()).toBeNull();
+    fireEvent.click(link());
+    expect(taskPanel()).toHaveAccessibleName("Agent tasks in Review");
+    await waitFor(() => expect(stageNode("Review")).toHaveAttribute("aria-current", "true"));
+    expect(document.querySelector("nav svg")!.compareDocumentPosition(taskPanel()!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    vi.unstubAllGlobals();
+  });
+
+  it("The link of a task run with no stage", async () => {
+    await show([waitingTask({ stageId: "" })], { [TASK_RUN_ID]: [createTaskApproval()] });
+    fireEvent.click(link());
+    const block = screen.getByRole("region", { name: "Tasks outside a stage" });
+    expect(document.activeElement).toBe(within(block).getAllByRole("listitem")[0]);
+    expect(within(block).getByText("Update the dependencies")).toBeInTheDocument();
+  });
+
+  it("An approval link with no stage keeps the log", async () => {
+    await show([waitingTask({ stageId: "" })], { [TASK_RUN_ID]: [createTaskApproval()] });
+    act(() => {
+      logFrame({ type: "meta", data: { status: "RUNNING" } });
+      for (const s of taskStages) logFrame({ type: "stage", data: { stageId: s.stageId, name: s.name, status: s.status } });
+      logFrame({ type: "line", data: { n: 1, stage: "1", text: "one", ts: "2026-01-01T00:00:00Z", off: 0 } });
+      logFrame({ type: "line", data: { n: 2, stage: "2", text: "two", ts: "2026-01-01T00:00:01Z", off: 10 } });
+    });
+    const state = () => [
+      screen.getByRole("button", { name: "Follow" }).getAttribute("aria-pressed"),
+      Array.from(document.querySelectorAll("nav [aria-current]")).map((n) => (n as HTMLElement).dataset.key),
+      screen.getByRole("tab", { selected: true }).textContent,
+    ];
+    const before = state();
+    fireEvent.click(link());
+    expect(state()).toEqual(before);
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it("A nested node of a small run", async () => {
+    stubFrameWidth(900);
+    const stages = [...taskStages, { stageId: "3", name: "Inner", status: "IN_PROGRESS", parentId: "1", startedAt: "2026-01-01T00:00:02Z" }];
+    await show([waitingTask({ stageId: "3" })], { [TASK_RUN_ID]: [createTaskApproval()] }, { stages });
+    const heading = () => screen.getByRole("button", { name: /^Stages in Build/ });
+    // The mark can hold the heading open, so the user closes it first.
+    if (heading().getAttribute("aria-expanded") === "true") fireEvent.click(heading());
+    expect(heading()).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(link());
+    expect(heading()).toHaveAttribute("aria-expanded", "true");
+    expect(taskPanel()).toHaveAccessibleName("Agent tasks in Inner");
+    vi.unstubAllGlobals();
+  });
+
+  it("An approval link opens a bundle", async () => {
+    stubFrameWidth(900);
+    const branch = (stageId: string, parentId: string, name: string) =>
+      ({ stageId, parentId, name, nodeType: "parallel", status: "SUCCESS", startedAt: "2026-01-02T00:00:00Z", durationMs: 1 });
+    const stages = [
+      ...Array.from({ length: 300 }, (_, i) => ({
+        stageId: String(i + 1), name: `S${i + 1}`, status: "SUCCESS",
+        startedAt: new Date(Date.parse("2026-01-01T00:00:00Z") + i * 1000).toISOString(), durationMs: 1000,
+      })),
+      branch("401", "7", "Unit"),
+      branch("402", "9", "Agent review"),
+    ];
+    await show([waitingTask({ stageId: "402" })], { [TASK_RUN_ID]: [createTaskApproval()] }, { stages });
+    const bundle = (name: string) => screen.getByRole("button", { name: new RegExp(`^Branches in ${name},`) });
+    fireEvent.click(bundle("S7"));
+    expect(bundle("S7")).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(link());
+    expect(bundle("S9")).toHaveAttribute("aria-expanded", "true");
+    expect(bundle("S7")).toHaveAttribute("aria-expanded", "false");
+    expect(taskPanel()).toHaveAccessibleName("Agent tasks in Agent review");
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("approval bar", () => {
+  it("A reader cannot answer", async () => {
+    grant({ payments: "read", "tenant-a": "read" });
+    mockGetRun.mockResolvedValue(taskRun([waitingTask()], RUNNING));
+    approvalsBy({ [TASK_RUN_ID]: [createTaskApproval()] });
+    renderPage();
+    await waitFor(() => expect(taskBar()).toHaveTextContent("Update the dependencies"));
+    expect(within(taskBar()!).queryByRole("button")).toBeNull();
+    expect(within(taskBar()!).queryByRole("textbox")).toBeNull();
+    expect(within(taskBar()!).getByText("A person with write permission on the tenant tenant-a can answer.")).toBeInTheDocument();
+  });
+
+  it("A reader with a short entry gets no row", async () => {
+    grant(TASK_WRITER);
+    mockGetRun.mockResolvedValue(taskRun([createShortRunTask({ state: "waiting_approval" })], RUNNING));
+    renderPage();
+    await waitFor(() => expect(stageNode("Review")).toHaveTextContent("Waiting for approval"));
+    expect(mockListApprovals).not.toHaveBeenCalled();
+    expect(taskBar()).toBeNull();
+  });
+
+  it("a stage fragment in the address opens the panel", async () => {
+    mockGetRun.mockResolvedValue(taskRun([createRunTask()]));
+    renderPage("/pipelines/payments/checkout-api%2Fmain/run-1#stage-2");
+    await waitFor(() => expect(taskPanel()).toHaveAccessibleName("Agent tasks in Review"));
+  });
+});
+
+describe("the panel of a stage in the address", () => {
+  const PATH = "/pipelines/payments/checkout-api%2Fmain/run-1";
+  beforeEach(() => void mockNavigate.mockImplementation((to, options) => realNavigate.current(to, options)));
+  afterEach(() => void mockNavigate.mockReset());
+  const show = async (entry: string, run = taskRun([createRunTask()], RUNNING)) => {
+    tenantStreamReady("open");
+    mockGetRun.mockResolvedValue(run);
+    renderPage(entry);
+    await screen.findByText(/Build #42/);
+  };
+  const next = async (run: RunDetail) => {
+    mockGetRun.mockResolvedValue(run);
+    await runFrames(taskEvent("run-1"));
+  };
+  const late = { ...RUNNING, stages: [...taskStages, { stageId: "19", name: "Late", status: "IN_PROGRESS" }] };
+
+  it("opens one time when the stage and the task run arrive after the address", async () => {
+    await show(`${PATH}#stage-19`);
+    expect(taskPanel()).toBeNull();
+    await next(taskRun([createRunTask()], late));
+    await waitFor(() => expect(stageNode("Late")).toBeInTheDocument());
+    expect(taskPanel()).toBeNull();
+    await next(taskRun([createRunTask({ stageId: "19" })], late));
+    await waitFor(() => expect(taskPanel()).toHaveAccessibleName("Agent tasks in Late"));
+    fireEvent.click(screen.getByRole("button", { name: "Close the task details" }));
+    await next(taskRun([createRunTask({ stageId: "19", state: "completed" })], late));
+    await waitFor(() => expect(stageNode("Late")).toHaveTextContent("Completed"));
+    expect(taskPanel()).toBeNull();
+  });
+
+  it("a selection of the person replaces a stage that did not arrive", async () => {
+    await show(`${PATH}#stage-19`);
+    fireEvent.click(stageNode("Review")!);
+    await next(taskRun([createRunTask(), createRunTask({ stepId: "b", stageId: "19" })], late));
+    await waitFor(() => expect(stageNode("Late")).toBeInTheDocument());
+    expect(taskPanel()).toHaveAccessibleName("Agent tasks in Review");
+  });
+
+  it("a change of the tab drops a stage that did not arrive", async () => {
+    await show(`${PATH}#stage-19`);
+    fireEvent.click(screen.getByRole("tab", { name: /^Tests/ }));
+    await next(taskRun([createRunTask({ stageId: "19" })], late));
+    await waitFor(() => expect(stageNode("Late")).toHaveTextContent("Running"));
+    expect(taskPanel()).toBeNull();
+  });
+
+  it("closes for Back, and stays for a change of the tab", async () => {
+    await show(PATH);
+    act(() => realNavigate.current("#stage-2"));
+    expect(taskPanel()).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: /^Tests/ }));
+    expect(taskPanel()).toBeInTheDocument();
+    act(() => realNavigate.current(-1));
+    expect(taskPanel()).toBeInTheDocument();
+    act(() => realNavigate.current(-1));
+    expect(taskPanel()).toBeNull();
+  });
+
+  it("Back keeps a panel that the person opened", async () => {
+    await show(PATH);
+    act(() => realNavigate.current("#stage-1"));
+    fireEvent.click(stageNode("Review")!);
+    act(() => realNavigate.current(-1));
+    expect(taskPanel()).toHaveAccessibleName("Agent tasks in Review");
+  });
+});
+
+describe("header pill", () => {
+  const show = async (agentTasks: RunAgentTask[], over: Partial<RunDetail>) => {
+    mockGetRun.mockResolvedValue(taskRun(agentTasks, over));
+    approvalsBy({ [TASK_RUN_ID]: [createTaskApproval()] });
+    renderPage();
+    await waitFor(() => expect(taskBar()).toBeInTheDocument());
+  };
+
+  it("A waited task run waits for a person", async () => {
+    await show([waitingTask()], RUNNING);
+    expect(pill()).toBe("Waiting for approval");
+    expect(taskBar()).toHaveAccessibleName("The build waits for approval");
+  });
+
+  it("A started task run waits for a person", async () => {
+    await show([waitingTask({ startMode: "started", waited: false })], RUNNING);
+    expect(pill()).toBe("Running");
+    expect(taskBar()).toHaveAccessibleName("An agent task waits for approval");
+  });
+
+  it("An ended build keeps its result", async () => {
+    await show([waitingTask({ startMode: "started", waited: false })], {});
+    expect(pill()).toBe("Passed");
+  });
+});
+
+describe("answer", () => {
+  const approval = createTaskApproval();
+  const show = async () => {
+    grant(TASK_WRITER);
+    mockGetRun.mockResolvedValue(taskRun([waitingTask({ task: "tenant-a/dependency-update" })], RUNNING));
+    approvalsBy({ [TASK_RUN_ID]: [approval] });
+    const { qc } = renderPage();
+    await screen.findByRole("button", { name: "Approve" });
+    mockGetRun.mockClear();
+    mockListApprovals.mockClear();
+    // The queries of the task pages that the answer makes stale, and one of another task.
+    const runs = ["agent-task-runs", "tenant-a", "agents-a", "dependency-update", "list"];
+    const detail = ["agent-task", "tenant-a", "dependency-update"];
+    const other = ["agent-task-runs", "tenant-a", "agents-a", "review", "list"];
+    for (const key of [runs, detail, other]) qc.setQueryData(key, {});
+    return () => [runs, detail, other].map((key) => qc.getQueryState(key)?.isInvalidated);
+  };
+  const reads = async () => {
+    await waitFor(() => expect(mockGetRun).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mockListApprovals).toHaveBeenCalledTimes(1));
+  };
+
+  it("A person approves on the build page", async () => {
+    const stale = await show();
+    mockApprove.mockImplementation(async () => {
+      approvalsBy({});
+      return { result: { isError: false, content: "" } };
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(taskBar()).toBeNull());
+    expect(mockApprove).toHaveBeenCalledWith(approval.id);
+    await reads();
+    expect(stale()).toEqual([true, true, false]);
+    await waitFor(() => expect(mockToast).toHaveBeenCalledWith("The pull request is open."));
+  });
+
+  it("The approve route refuses the answer", async () => {
+    const stale = await show();
+    mockApprove.mockRejectedValue(new ApiError(409, "busy", { error: "busy", code: "assistant_busy" }));
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    const row = within(taskBar()!).getByRole("listitem");
+    expect(await within(row).findByRole("alert")).toHaveTextContent("Another person is approving this run.");
+    await reads();
+    expect(stale()).toEqual([true, true, false]);
+    expect(mockToast).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+  });
+
+  it("a refusal of an approval that is gone shows as a toast", async () => {
+    await show();
+    mockApprove.mockImplementation(async () => {
+      approvalsBy({});
+      throw new ApiError(404, "gone", null);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(mockToast).toHaveBeenCalledWith("This approval is not available."));
+    expect(taskBar()).toBeNull();
+  });
+
+  it("A denied task run", async () => {
+    await show();
+    mockDeny.mockImplementation(async () => {
+      approvalsBy({});
+      mockGetRun.mockResolvedValue(taskRun([createRunTask({ state: "cancelled" })], RUNNING));
+      return {};
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: "Reason for the denial of tenant-a/dependency-update" }), { target: { value: "no" } });
+    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+    await waitFor(() => expect(stageNode("Review")).toHaveTextContent("Cancelled"));
+    expect(mockDeny).toHaveBeenCalledWith(approval.id, { reason: "no" });
+    expect(taskBar()).toBeNull();
+    await reads();
+  });
+});
+
+describe("controls", () => {
+  const show = async (agentTasks: RunAgentTask[] | undefined, over: Partial<RunDetail>, control: string) => {
+    mockGetRun.mockResolvedValue(taskRun(agentTasks, over));
+    mockCancelRun.mockResolvedValue(undefined);
+    mockRerunRun.mockResolvedValue({ runId: "run-9" });
+    renderPage();
+    const button = await screen.findByRole("button", { name: control });
+    button.focus();
+    fireEvent.click(button);
+    return button;
+  };
+  const dialog = () => screen.queryByRole("alertdialog");
+
+  it("The cancel names both counts", async () => {
+    const button = await show(
+      [createRunTask({ stepId: "a" }), waitingTask({ stepId: "b" }), createRunTask({ stepId: "c", startMode: "started", waited: false })],
+      RUNNING, "Cancel",
+    );
+    expect(dialog()).toHaveAccessibleDescription("2 waited task runs are cancelled. 1 started task run continues.");
+    expect(mockCancelRun).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog()!).getByRole("button", { name: "Back" }));
+    expect(dialog()).toBeNull();
+    expect(button).toHaveFocus();
+    fireEvent.click(button);
+    fireEvent.click(within(dialog()!).getByRole("button", { name: "Cancel build" }));
+    await waitFor(() => expect(mockCancelRun).toHaveBeenCalledTimes(1));
+  });
+
+  it("an open confirmation shows the text of the present record", async () => {
+    tenantStreamReady("open");
+    await show([createRunTask()], RUNNING, "Cancel");
+    expect(dialog()).toHaveAccessibleDescription("1 waited task run is cancelled.");
+    mockGetRun.mockResolvedValue(taskRun([createRunTask({ state: "completed" })], RUNNING));
+    await runFrames(taskEvent("run-1"));
+    await waitFor(() => expect(dialog()).toHaveAccessibleDescription("The cancel stops the build."));
+  });
+
+  it("A joined task run counts as waited", async () => {
+    await show([createRunTask({ startMode: "started", waited: true })], RUNNING, "Cancel");
+    expect(dialog()).toHaveAccessibleDescription("1 waited task run is cancelled.");
+  });
+
+  it("A cancel with short entries only", async () => {
+    await show([createShortRunTask()], RUNNING, "Cancel");
+    expect(dialog()).toHaveAccessibleDescription("The cancel is also requested for each other task run that the build waits for.");
+    expect(dialog()!.textContent).not.toMatch(/\d/);
+    expect(mockCancelRun).not.toHaveBeenCalled();
+  });
+
+  it("A cancel with ended task runs asks nothing", async () => {
+    await show([createRunTask({ state: "completed" })], RUNNING, "Cancel");
+    expect(dialog()).toBeNull();
+    await waitFor(() => expect(mockCancelRun).toHaveBeenCalledTimes(1));
+  });
+
+  it("A re-run asks first", async () => {
+    await show([createRunTask({ state: "completed" })], {}, "Re-run");
+    expect(dialog()).toHaveAccessibleDescription("The new build starts new task runs.");
+    expect(mockRerunRun).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog()!).getByRole("button", { name: "Re-run" }));
+    await waitFor(() => expect(mockRerunRun).toHaveBeenCalledTimes(1));
+  });
+
+  it("A restart says that it starts new task runs", async () => {
+    mockGetRunRestart.mockResolvedValue({ restartable: true, stages: ["Build"] });
+    mockGetRunScript.mockResolvedValue({ script: "x", loadedScripts: {}, definitionKind: "script", replayable: true });
+    await show([createRunTask({ state: "completed" })], {}, "Restart from stage");
+    const restart = screen.getByRole("dialog", { name: "Restart this build from a stage" });
+    expect(within(restart).getByText("The new build starts new task runs.")).toBeInTheDocument();
+    expect(dialog()).toBeNull();
+    fireEvent.click(within(restart).getByRole("button", { name: "Close" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Replay" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("The new build starts new task runs.");
+    expect(dialog()).toBeNull();
+  });
+
+  it("A build with no task run", async () => {
+    await show(undefined, RUNNING, "Cancel");
+    await waitFor(() => expect(mockCancelRun).toHaveBeenCalledTimes(1));
+    expect(dialog()).toBeNull();
+  });
+
+  it("a re-run of a build with no task run acts at once", async () => {
+    await show(undefined, {}, "Re-run");
+    await waitFor(() => expect(mockRerunRun).toHaveBeenCalledTimes(1));
+    expect(dialog()).toBeNull();
+  });
+});
+
+describe("no task element", () => {
+  const expectPlain = () => {
+    expect(document.querySelector('[data-mark], [data-task-line], [data-panel], .lucide-bot')).toBeNull();
+    expect(taskBar()).toBeNull();
+    expect(screen.queryByRole("region", { name: "Tasks outside a stage" })).toBeNull();
+    expect(document.body.textContent).not.toMatch(/task/i);
+    expect(mockListApprovals).not.toHaveBeenCalled();
+  };
+
+  it.each([900, 400])("The feature is off in a frame of %i pixels", async (width) => {
+    stubFrameWidth(width);
+    mockGetRun.mockResolvedValue(taskRun(undefined));
+    renderPage();
+    await waitFor(() => expect(stageNode("Review")).not.toBeNull());
+    act(() => {
+      logFrame({ type: "meta", data: { status: "COMPLETED" } });
+      for (const s of taskStages) logFrame({ type: "stage", data: { stageId: s.stageId, name: s.name, status: s.status } });
+      logFrame({ type: "line", data: { n: 1, stage: "1", text: "one", ts: "2026-01-01T00:00:00Z", off: 0 } });
+      logFrame({ type: "line", data: { n: 2, stage: "2", text: "two", ts: "2026-01-01T00:00:01Z", off: 10 } });
+    });
+    fireEvent.click(stageNode("Review")!);
+    await waitFor(() => expect(stageNode("Review")).toHaveAttribute("aria-current", "true"));
+    expect(stageNode("Review")).not.toHaveAttribute("aria-expanded");
+    expectPlain();
+    vi.unstubAllGlobals();
+  });
+
+  it("A turn-off hides the task runs of a build", async () => {
+    tenantStreamReady("open");
+    mockGetRun.mockResolvedValue(taskRun([createRunTask({ waited: false })]));
+    renderPage();
+    await waitFor(() => expect(stageNode("Review")).toHaveTextContent("Running"));
+    fireEvent.click(stageNode("Review")!);
+    mockGetRun.mockResolvedValue(taskRun(undefined));
+    await runFrames(taskEvent("run-1"));
+    await waitFor(() => expect(stageNode("Review")).not.toHaveTextContent("Running"));
+    expectPlain();
   });
 });

@@ -39,6 +39,42 @@
   overflow-y: auto;
 }
 
+/* The panel of a task run needs more height than the rows. */
+.withPanel {
+  max-height: max(480px, 75vh);
+}
+
+.tasks {
+  grid-column: 2 / -1;
+  display: flex;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.tasks svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.taskStates {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  font-weight: 600;
+}
+
+.hiddenTasks {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  vertical-align: -1px;
+}
+
 .barList {
   border-bottom: 1px solid var(--border);
 }

@@ -46,3 +46,32 @@
   color: var(--accent-strong);
   font-size: 13px;
 }
+
+/* The block follows the stages, which reach the edges of the card. */
+.outside {
+  margin: 18px -18px -18px;
+  border-top: 1px solid var(--border);
+}
+
+.outsideTitle {
+  margin: 0;
+  padding: 14px 18px 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.outsideList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.outsideList > li + li {
+  border-top: 1px solid var(--border);
+}
+
+.outsideList > li:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
