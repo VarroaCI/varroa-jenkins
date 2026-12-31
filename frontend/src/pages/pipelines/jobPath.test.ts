@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { stripTenantFolder, testCaseHref } from "./jobPath";
+import { JOB_SEGMENT, pathSegment, stripTenantFolder, testCaseHref } from "./jobPath";
 
 describe("testCaseHref", () => {
   it("encodes the job path and the case key as one segment each", () => {
@@ -10,6 +10,18 @@ describe("testCaseHref", () => {
 
   it("encodes a percent sign the case key already holds once more", () => {
     expect(testCaseHref("payments", "main", "a%2Fb/c")).toBe("/pipelines/payments/main/tests/a%252Fb%2Fc");
+  });
+});
+
+describe("pathSegment", () => {
+  it("decodes the job segment of a build address and of a test case address once", () => {
+    expect(pathSegment("/pipelines/acme/acme%2Ffix%252Fcache/run-1", JOB_SEGMENT)).toBe("acme/fix%2Fcache");
+    expect(pathSegment("/pipelines/acme/acme%2Ffix%252Fcache/tests/a%2Fb", JOB_SEGMENT)).toBe("acme/fix%2Fcache");
+  });
+
+  it("returns undefined for a missing segment and for a malformed escape", () => {
+    expect(pathSegment("/pipelines/acme", JOB_SEGMENT)).toBeUndefined();
+    expect(pathSegment("/pipelines/acme/bad%ZZ/run-1", JOB_SEGMENT)).toBeUndefined();
   });
 });
 

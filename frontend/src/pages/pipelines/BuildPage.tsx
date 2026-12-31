@@ -42,7 +42,7 @@ import type {
   RunStage,
 } from "../../types";
 import { RunMetadata } from "./RunMetadata";
-import { stripTenantFolder, testCaseHref, type TestCaseLinkState } from "./jobPath";
+import { JOB_SEGMENT, pathSegment, stripTenantFolder, testCaseHref, type TestCaseLinkState } from "./jobPath";
 import { buildTitle, notStartedTitle, relativeJob } from "./pageTitles";
 import JobBreadcrumbs from "./JobBreadcrumbs";
 import { ShortcutLegend } from "./ShortcutLegend";
@@ -308,8 +308,9 @@ export function testsSummary(t?: { total: number; failed: number; skipped: numbe
 }
 
 export default function BuildPage() {
-  const { tenant, job, run: runId } = useParams<{ tenant: string; job: string; run: string }>();
+  const { tenant, job: jobParam, run: runId } = useParams<{ tenant: string; job: string; run: string }>();
   const location = useLocation();
+  const job = jobParam ? (pathSegment(location.pathname, JOB_SEGMENT) ?? jobParam) : undefined;
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { toast } = useToast();
