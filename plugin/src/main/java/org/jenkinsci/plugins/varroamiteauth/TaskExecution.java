@@ -6,6 +6,6 @@ package org.jenkinsci.plugins.varroamiteauth;
  */
 interface TaskExecution {
 
-    /** The step id of this execution, which its wait entry holds. */
+    /** The execution id of the wait entry: the step id of a start, or the join id of a join. */
     String taskStepId();
 }

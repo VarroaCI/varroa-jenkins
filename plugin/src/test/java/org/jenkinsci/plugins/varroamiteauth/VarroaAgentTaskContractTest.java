@@ -1,5 +1,7 @@
 package org.jenkinsci.plugins.varroamiteauth;
 
+import static org.junit.Assert.assertEquals;
+
 import org.jenkinsci.plugins.varroamiteauth.VarroaAgentTaskExecution.Phase;
 import org.jenkinsci.plugins.workflow.job.WorkflowRun;
 import org.junit.Rule;
@@ -51,5 +53,24 @@ public class VarroaAgentTaskContractTest {
         TaskStepHarness.assertContract("start_after_move.json", newest(MiteLoopbackClient.TASK_START_PATH));
         TaskStepHarness.assertContract("status.json", newest(MiteLoopbackClient.TASK_STATUS_PATH));
         TaskStepHarness.assertContract("cancel.json", newest(MiteLoopbackClient.TASK_CANCEL_PATH));
+    }
+
+    /** The start with no wait, the join of its handle, and the stop of that join. */
+    @Test
+    public void eachRequestOfAJoinHasTheBytesOfItsFile() throws Throwable {
+        RunStatePusher.setEpochForTesting(200L);
+        harness.session(sessions, tmp.getRoot().toPath(), j -> {
+            WorkflowRun run = TaskStepHarness.build(j, "alpha",
+                    "varroa.agentTask(task: 'review', wait: false).join()");
+            TaskStepHarness.await("join", () -> !harness.joins().isEmpty());
+            TaskStepHarness.await("executor", () -> run.getExecutor() != null);
+            run.getExecutor().interrupt();
+            j.waitForCompletion(run);
+        });
+        TaskStepHarness.assertContract("start_no_wait.json", newest(MiteLoopbackClient.TASK_START_PATH));
+        TaskStepHarness.assertContract("join.json", newest(MiteLoopbackClient.TASK_STATUS_PATH));
+        TaskStepHarness.assertContract("cancel_join.json", newest(MiteLoopbackClient.TASK_CANCEL_PATH));
+        assertEquals("the join has the key of the start",
+                harness.starts().get(0).getString("step_id"), harness.joins().get(0).getString("step_id"));
     }
 }

@@ -224,6 +224,84 @@ func TestStepContract(t *testing.T) {
 		}
 	})
 
+	// The files of a join name the step of the start file alone.
+	startOf := func(t *testing.T) (taskTestRun, string, uuid.UUID) {
+		t.Helper()
+		run := fx.newRunWithNoState(t)
+		start := stepRequest(t, "start_no_wait.json", run)
+		if start.Wait == nil || *start.Wait || start.Join || start.JoinID != "" {
+			t.Fatalf("start = %+v, want wait: false", start)
+		}
+		fx.push(t, run, runningOwnerInstance, start.StateEpoch, start.StateGeneration)
+		fx.wantAdmission(t, start, taskAdmissionPending)
+		fx.exec(t, `UPDATE varroa.run_agent_tasks SET task_tenant_uid = 'uid-1' WHERE run_id = $1`, run.id)
+		session := fx.buildSession(t, run, start.StepID, "running", nil)
+		if !fx.linkSession(t, run, start.StepID, session) {
+			t.Fatal("the session was not linked")
+		}
+		if row := fx.oneRow(t, run); row.StartMode != taskStartModeStarted || row.Waited {
+			t.Fatalf("row = %+v, want the start mode started", row)
+		}
+		return run, start.StepID, session
+	}
+	t.Run("join_fields", func(t *testing.T) {
+		run, step, _ := startOf(t)
+		join, cancel := stepRequest(t, "join.json", run), stepRequest(t, "cancel_join.json", run)
+		if join.Kind != CrossTenantKindTaskStatus || !join.Join || join.StateEpoch == 0 || join.StateGeneration == 0 ||
+			join.StepID != step || join.JoinID == step {
+			t.Fatalf("join = %+v", join)
+		}
+		if cancel.Kind != CrossTenantKindTaskCancel || cancel.Join || cancel.JoinID != join.JoinID || cancel.StepID != step {
+			t.Fatalf("cancel = %+v, want the id of the join %s", cancel, join.JoinID)
+		}
+	})
+	t.Run("stopped_join", func(t *testing.T) {
+		run, _, _ := startOf(t)
+		join, cancel := stepRequest(t, "join.json", run), stepRequest(t, "cancel_join.json", run)
+		// The stop before the first status, and its repeat after a lost reply.
+		for range 2 {
+			fx.wantRefusal(t, cancel, ReasonNotWaited)
+		}
+		fx.wantAdmission(t, join, taskAdmissionCancelled)
+		if row := fx.oneRow(t, run); row.Waited || row.CancelRequestedAt != nil {
+			t.Fatalf("row = %+v, want a free task run", row)
+		}
+	})
+	t.Run("stopped_effective_join", func(t *testing.T) {
+		run, step, session := startOf(t)
+		join, cancel := stepRequest(t, "join.json", run), stepRequest(t, "cancel_join.json", run)
+		if got := fx.wantAdmission(t, join, taskAdmissionAccepted); got.State != "running" {
+			t.Fatalf("answer = %+v", got)
+		}
+		// The stop of the start is no stop of the join.
+		plain := cancel
+		plain.JoinID = ""
+		fx.wantRefusal(t, plain, ReasonNotWaited)
+		if row := fx.oneRow(t, run); row.CancelRequestedAt != nil {
+			t.Fatalf("row = %+v, want no cancel request", row)
+		}
+		fx.wantAdmission(t, cancel, taskAdmissionAccepted)
+		wantCancel(t, fx, run, step)
+		rows := fx.rows(t, run)
+		fx.wantAdmission(t, cancel, taskAdmissionAccepted)
+		fx.wantSameRows(t, run, rows)
+		fx.endSession(t, session, "cancelled")
+		if got := fx.wantAdmission(t, cancel, taskAdmissionAccepted); got.State != "cancelled" {
+			t.Fatalf("answer = %+v, want the end state", got)
+		}
+	})
+	t.Run("stopped_join_of_a_failed_start", func(t *testing.T) {
+		run := fx.newRunWithNoState(t)
+		start := stepRequest(t, "start_no_wait.json", run)
+		fx.push(t, run, runningOwnerInstance, start.StateEpoch, start.StateGeneration)
+		fx.wantAdmission(t, start, taskAdmissionPending)
+		fx.exec(t, `UPDATE varroa.run_agent_tasks SET admission = 'refused', admission_reason = 'EXPIRED' WHERE run_id = $1`, run.id)
+		rows := fx.rows(t, run)
+		fx.wantAdmission(t, stepRequest(t, "cancel_join.json", run), taskAdmissionRefused)
+		fx.wantAdmission(t, stepRequest(t, "join.json", run), taskAdmissionRefused)
+		fx.wantSameRows(t, run, rows)
+	})
+
 	for _, name := range []string{"kill_before_repair", "abort_before_repair"} {
 		t.Run(name, func(t *testing.T) {
 			run := fx.newRunWithNoState(t)
@@ -257,4 +335,67 @@ func TestStepContract(t *testing.T) {
 			fx.wantNoSession(t, run)
 		})
 	}
+}
+
+// TestOldPluginRequests sends the requests of a plugin with no join. Each answer
+// is the one that a recorder with no join gives, and the row has a waited start.
+func TestOldPluginRequests(t *testing.T) {
+	t.Parallel()
+
+	fx := newTaskFixture(t)
+	body := func(req CrossTenantRequest) string {
+		resp := fx.call(t, req)
+		raw, err := json.Marshal(resp)
+		if err != nil {
+			t.Fatalf("encode the answer: %v", err)
+		}
+		return string(raw)
+	}
+	pending := func(kind string) string {
+		return `{"kind":"` + kind + `","task":{"admission":"pending","task":"review","tenant":"acme"}}`
+	}
+	cancelled := func(kind string) string { return `{"kind":"` + kind + `","task":{"admission":"cancelled"}}` }
+	want := func(t *testing.T, run taskTestRun, file, answer string) {
+		t.Helper()
+		req := stepRequest(t, file, run)
+		if req.Join || req.JoinID != "" {
+			t.Fatalf("%s is no request of an old plugin: %+v", file, req)
+		}
+		if got := body(req); got != answer {
+			t.Fatalf("%s: answer = %s, want %s", file, got, answer)
+		}
+	}
+	ready := func(t *testing.T, start string) taskTestRun {
+		t.Helper()
+		run := fx.newRunWithNoState(t)
+		req := stepRequest(t, start, run)
+		fx.push(t, run, runningOwnerInstance, req.StateEpoch, req.StateGeneration)
+		return run
+	}
+
+	for _, start := range []string{"start.json", "start_after_move.json"} {
+		t.Run(start, func(t *testing.T) {
+			run := ready(t, start)
+			want(t, run, start, pending("task_start"))
+			want(t, run, start, pending("task_start"))
+			want(t, run, "status.json", pending("task_status"))
+			if row := fx.oneRow(t, run); row.StartMode != taskStartModeWaited || !row.Waited || len(row.Joins) != 0 {
+				t.Fatalf("row = %+v, want a waited start with no join", row)
+			}
+			want(t, run, "cancel.json", pending("task_cancel"))
+			if row := fx.oneRow(t, run); row.CancelReason != taskCancelStepStopped {
+				t.Fatalf("row = %+v, want the cancel of the step", row)
+			}
+		})
+	}
+	t.Run("cancel_before_resume.json", func(t *testing.T) {
+		run := ready(t, "start.json")
+		want(t, run, "cancel_before_resume.json", cancelled("task_cancel"))
+		want(t, run, "start.json", cancelled("task_start"))
+		want(t, run, "status.json", cancelled("task_status"))
+	})
+	t.Run("status.json", func(t *testing.T) {
+		want(t, fx.newRun(t), "status.json",
+			`{"kind":"task_status","reason_code":"NOT_FOUND","message":"this run started no task run with this step"}`)
+	})
 }

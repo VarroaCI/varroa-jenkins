@@ -32,7 +32,7 @@ public class VarroaTaskEntryTest {
         harness.session(sessions, tmp.getRoot().toPath(), session);
     }
 
-    private static void stopPusher(WorkflowRun run, String cause) throws Exception {
+    static void stopPusher(WorkflowRun run, String cause) throws Exception {
         RunStatePusher.checkpoint(run, TaskStepHarness.RUN_ID, run.getExecution());
         if (RunStatePusher.CAUSE_STATE_DROPPED.equals(cause)) {
             RunStatePusher.drop(run, TaskStepHarness.RUN_ID);

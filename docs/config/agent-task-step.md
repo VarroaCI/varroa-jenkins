@@ -1,8 +1,7 @@
 # Agent Tasks in a Pipeline
 
 `varroa.agentTask` runs one [agent task](../agents/agent-tasks.md) from a build and waits for its
-end. The build then reads the result of the task and decides what comes next. The wait uses no
-executor and no agent pod.
+end. The build then reads the result. The wait uses no executor and no agent pod.
 
 ## Before you start
 
@@ -30,20 +29,15 @@ echo "The verdict is ${review.result?.verdict}"
 A declarative pipeline calls `varroa.agentTask` in a `script` block:
 
 ```groovy
-steps {
-    script {
-        def review = varroa.agentTask(task: 'review')
-        echo review.state
-    }
-}
+script { echo varroa.agentTask(task: 'review').state }
 ```
 
 | Argument | Default | Rule |
 |---|---|---|
-| `task` | none | The name of a task of the Tenant. It is required. |
-| `inputs` | empty | At most 16 keys, and at most 4096 bytes of names and values. A value is text, a number, or a boolean. The task gets text. A name or a value with a NUL character fails the step. |
-| `wait` | `true` | The step waits for the end of the task run. `false` is not available. |
-| `propagate` | `true` | A task run that does not complete fails the step. With `false`, the step returns the handle. |
+| `task` | none | The required name of a task of the Tenant. |
+| `inputs` | empty | At most 16 keys and 4096 bytes of names and values. A value is text, a number, or a boolean. The task gets text. A name or a value with a NUL character fails the step. |
+| `wait` | `true` | The step waits for the end. With `false`, it [continues after the start](#continue-while-the-task-runs). |
+| `propagate` | `true` | A task run that does not complete [fails the step](#know-the-end-states). |
 
 The step refuses each other argument. It takes no repository, no revision, and no credential.
 Varroa takes the revision from the build, and the task names its own credentials. Do not put a
@@ -52,6 +46,23 @@ secret value into `inputs`. Each reader of the task run can see them.
 Two calls in `parallel` start two task runs. A task runs one time at once by default, and Varroa
 skips the other start. Set `spec.limits.concurrency` of the task to permit more. A `retry` block
 starts a new task run for each try.
+
+## Continue while the task runs
+
+With `wait: false`, the step returns the handle when the task run starts. `join()` waits for the end
+and returns a new handle.
+
+```groovy
+def review = varroa.agentTask(task: 'review', wait: false)
+// other work
+echo "The verdict is ${review.join().result?.verdict}"
+```
+
+- A started task run outlives its build, also after an abort, unless a join takes effect.
+- An abort or a `timeout` in `join()` cancels the task run only after the join took effect.
+- `join()` has no `propagate` argument. It fails when the task run does not complete. A script can wrap
+  it in `catchError`.
+- One task run takes at most 16 joins.
 
 ## Read the handle
 
@@ -73,19 +84,23 @@ restart of Jenkins.
 
 ## Know the end states
 
-| `state` | With `propagate: true` | With `propagate: false` |
-|---|---|---|
-| `completed` | The step returns the handle. | The step returns the handle. |
-| `failed` | The step fails. The message has the exit code and the error code. | The step returns the handle. |
-| `skipped` | The step fails. The message has the skip reason. | The step returns the handle. |
-| `expired` | The step fails. No person approved the task run in time. | The step returns the handle. |
-| `cancelled` | The step is aborted. The build gets the result `ABORTED`. | The step returns the handle. |
+With `propagate: false`, a step that waits returns the handle in each state. With `propagate: true`,
+and for `join()`:
 
-A refused start fails the step for both values of `propagate`. An approval of a person can take
-hours. Put the step in a `timeout` block to set a limit.
+- `completed`: the step returns the handle.
+- `failed`: the step fails with its exit code and error code.
+- `skipped`: the step fails with the skip reason.
+- `expired`: the step fails, because no person approved in time.
+- `cancelled`: the step is aborted, and the build gets `ABORTED`.
 
-An abort of the build, or a `timeout`, also cancels the task run. A restart of Jenkins does not
-cancel it. The step continues its wait, also when the build resumes on another cell.
+With `wait: false`, the step also returns the handle of an ended task run. Only `skipped` follows
+`propagate`.
+
+A refused start fails the step for both values of `propagate`. An approval can take hours. A
+`timeout` block sets a limit.
+
+An abort of the build, or a `timeout`, cancels a task run that the build waits for. After a restart
+of Jenkins, the step continues its wait, also on another cell.
 
 ## Watch the task run
 
@@ -98,8 +113,7 @@ is live, **Cancel** first tells you that it cancels the task runs that the build
 ## Write a result
 
 The command of the task writes `/varroa/out/result.json`. Varroa gives the content to the build as
-data and does not check its form. Agree on the fields with the author of the task. This form is a
-good start:
+data and does not check its form. Agree on the fields with the author of the task, for example:
 
 ```json
 {"verdict": "changes", "summary": "One defect", "findings": [{"file": "cart.go", "line": 12}]}
@@ -114,8 +128,6 @@ good start:
 
 ### A review gate
 
-The job of a pull request stops when the reviewer asks for changes.
-
 ```groovy
 stage('Review') {
     def review = varroa.agentTask(task: 'review', inputs: [pr: env.CHANGE_ID])
@@ -127,7 +139,7 @@ stage('Review') {
 
 ### A fix loop
 
-The build runs the tests, and a task proposes a fix after a failure. The loop has a limit.
+A task proposes a fix after failed tests.
 
 ```groovy
 def failed = true
@@ -138,7 +150,6 @@ for (int round = 1; failed && round <= 3; round++) {
     }
     if (failed) {
         def fix = varroa.agentTask(task: 'fix', inputs: [round: round], propagate: false)
-        echo "Round ${round}: ${fix.state} ${fix.pullRequestUrl ?: ''}"
         if (fix.state != 'completed' || fix.pullRequestUrl) {
             break
         }
@@ -158,12 +169,8 @@ of that branch can start the same task again only as a
 A task writes the release notes, and a person approves them before the build publishes.
 
 ```groovy
-stage('Notes') {
-    notes = varroa.agentTask(task: 'release-notes', inputs: [version: params.VERSION]).result?.summary
-}
-stage('Approve') {
-    input message: "Publish ${params.VERSION}?\n${notes}"
-}
+def notes = varroa.agentTask(task: 'release-notes', inputs: [version: params.VERSION])
+input message: "Publish ${params.VERSION}?\n${notes.result?.summary}"
 ```
 
 ## Correct a refused start
@@ -183,7 +190,7 @@ The message in the build log names the cause.
 | `BUILD_CLASS_UNKNOWN` | Varroa cannot prove the source of the build. See the next section. |
 | `FOLLOW_UP_NOT_ALLOWED` | Add the cause `pipeline` to the follow-ups of the task, or use another branch. |
 | `NOT_CORE` | Move the Tenant to a cell of the core cluster. |
-| `CAPPED` | One build starts at most 200 task runs. Use a new build. |
+| `CAPPED` | The build has 200 task runs, or the task run has 16 joins. Use a new build. |
 | `NOT_READY` for two minutes | The record store did not get the state of the build. Start the build again. |
 
 ### The source of the build
@@ -195,16 +202,15 @@ configuration:
 - one literal branch, such as `*/main`
 - no extension that changes the revision
 
-When the job cannot use this configuration, use a multibranch job. A replay from the Jenkins page
-starts no task. Use **Replay** on the Varroa build page.
+Otherwise, use a multibranch job. A replay from the Jenkins page starts no task. Use **Replay** on
+the Varroa build page.
 
 ### The first seconds
 
 Varroa stores the state of the build before it starts the task, so a lost cell loses no task run.
-This takes some seconds. The step fails when the start does not end in two minutes.
+The step fails when this takes two minutes.
 
 ## Related pages
 
-- [Agent tasks](../agents/agent-tasks.md)
 - [Build an image for an agent task](../agents/agent-task-images.md)
 - [Secrets in a pipeline](pipeline-secrets.md)

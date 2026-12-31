@@ -122,6 +122,8 @@ func TestTaskNotification(t *testing.T) {
 		run, _, session := fx.linked(t)
 		fx.exec(t, `UPDATE varroa.run_agent_tasks SET start_mode = 'started', waited = false WHERE run_id = $1`, run.id)
 		fx.completeWith(t, run, "SUCCESS")
+		// The end of the build stores no cancel on the live task run.
+		fx.wantSent(t, run, 0, func() { fx.round(t, nil) })
 		fx.endSession(t, session, "completed")
 		fx.wantSent(t, run, 1, func() { fx.round(t, nil) })
 	})
@@ -194,6 +196,14 @@ func taskWriterCases() map[string]func(t *testing.T, fx *taskFixture) (taskTestR
 		"the cancel request of a step": func(t *testing.T, fx *taskFixture) (taskTestRun, func()) {
 			run, step, _ := fx.linked(t)
 			return run, func() { dispatch(fx, taskRequestOf(CrossTenantKindTaskCancel, run, step)) }
+		},
+		"a join": func(t *testing.T, fx *taskFixture) (taskTestRun, func()) {
+			run, step, _ := fx.started(t)
+			return run, func() { dispatch(fx, joinRequest(run, step, joinA)) }
+		},
+		"the stop of a join": func(t *testing.T, fx *taskFixture) (taskTestRun, func()) {
+			run, step, _ := fx.started(t)
+			return run, func() { dispatch(fx, stopRequest(run, step, joinA)) }
 		},
 		"the link of an answer": func(t *testing.T, fx *taskFixture) (taskTestRun, func()) {
 			run, step := reserved(t, fx)
@@ -300,8 +310,10 @@ func TestLinkRowWriters(t *testing.T) {
 	// A bookkeeping statement changes no fact that a reader sees.
 	const bookkeeping = ""
 	want := map[string][]string{
-		"agenttask_start.go reserveTaskRow":                {"a reservation"},
-		"agenttask_cancel.go storeTaskCancel":              {"the cancel request of a step"},
+		"agenttask_start.go reserveTaskRow":   {"a reservation"},
+		"agenttask_cancel.go storeTaskCancel": {"the cancel request of a step"},
+		// The stop of a join runs the same statement.
+		"agenttask_join.go addTaskJoin":                    {"a join"},
 		"agenttask_link.go linkTaskSession":                {"the link of an answer"},
 		"agenttask_link.go followTaskSessionsSQL":          {"the follow of the round"},
 		"agenttask_link.go repairTaskOrphan":               {"the row of an orphan"},

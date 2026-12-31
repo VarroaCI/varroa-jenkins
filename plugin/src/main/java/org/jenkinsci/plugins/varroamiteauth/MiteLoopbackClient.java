@@ -493,10 +493,30 @@ public class MiteLoopbackClient {
                 taskBody("task_status", callerJobPath, callerRunId, stepId, attempt)));
     }
 
-    /** Kind {@code task_cancel}, route {@code /v1/cross-tenant/task/cancel}. */
-    public Response taskCancel(String callerJobPath, String callerRunId, String stepId, int attempt) {
-        return post(TASK_CANCEL_PATH, JsonOutput.toJson(
-                taskBody("task_cancel", callerJobPath, callerRunId, stepId, attempt)));
+    /**
+     * Kind {@code task_status} of a join, route {@code /v1/cross-tenant/task/status}. The two state numbers
+     * are the checkpoint of the join.
+     */
+    public Response taskJoin(String callerJobPath, String callerRunId, String stepId, int attempt, String joinId,
+            long stateEpoch, long stateGeneration) {
+        Map<String, Object> body = taskBody("task_status", callerJobPath, callerRunId, stepId, attempt);
+        body.put("join", true);
+        body.put("join_id", joinId);
+        body.put("state_epoch", stateEpoch);
+        body.put("state_generation", stateGeneration);
+        return post(TASK_STATUS_PATH, JsonOutput.toJson(body));
+    }
+
+    /**
+     * Kind {@code task_cancel}, route {@code /v1/cross-tenant/task/cancel}. A null {@code joinId} is the stop
+     * of the start, and each other one is the stop of that join.
+     */
+    public Response taskCancel(String callerJobPath, String callerRunId, String stepId, int attempt, String joinId) {
+        Map<String, Object> body = taskBody("task_cancel", callerJobPath, callerRunId, stepId, attempt);
+        if (joinId != null) {
+            body.put("join_id", joinId);
+        }
+        return post(TASK_CANCEL_PATH, JsonOutput.toJson(body));
     }
 
     /** {@link JSONObject} reads a text such as "[1]" or "null" as JSON, so these bodies use {@link JsonOutput}. */

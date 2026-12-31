@@ -36,6 +36,7 @@ type taskLinkRow struct {
 	taskName          string
 	startMode         string
 	cancelRequestedAt *time.Time
+	joins             []taskJoin
 	sessionID         *uuid.UUID
 	// own holds the end that the row itself stores.
 	own taskEnd
@@ -85,8 +86,8 @@ func (r *taskLinkRow) admissionFailed() bool {
 // The lock order is the one of the claim and of the ingest: the placement row
 // FOR SHARE for a task_start, then the intent FOR UPDATE, then the run FOR
 // SHARE. A task_start cannot know before the intent lock if its row exists, so
-// it always locks the placement. A task_status takes no lock, so its caller gives
-// a transaction with one snapshot.
+// it always locks the placement. A task_status with no join takes no lock, so its
+// caller gives a transaction with one snapshot.
 //
 // Every read goes through tx.
 func taskCaller(ctx context.Context, tx pgx.Tx, req CrossTenantRequest) (callerFacts, *CrossTenantResponse, error) {
@@ -106,7 +107,7 @@ func taskCaller(ctx context.Context, tx pgx.Tx, req CrossTenantRequest) (callerF
 		return facts, notFound, nil
 	}
 
-	writes := req.Kind != CrossTenantKindTaskStatus
+	writes := req.Kind != CrossTenantKindTaskStatus || req.Join
 	if writes {
 		facts.intent, err = loadIntent(ctx, tx, runID)
 	} else {
@@ -164,11 +165,21 @@ func parseCallerRunID(raw string) (uuid.UUID, bool) {
 
 // readTaskLinkRow reads the link row of one step attempt and the present state
 // of its session. It answers nil for no row. lock holds the row against the
-// workers that change it with no intent lock.
+// workers that change it with no intent lock, and it comes in a statement of its
+// own: a statement that waited for the lock reads the changed row and still the
+// session of its first snapshot, which the retention can have deleted.
 func readTaskLinkRow(ctx context.Context, tx pgx.Tx, runID uuid.UUID, stepID string, attempt int, lock bool) (*taskLinkRow, error) {
-	query := `
+	if lock {
+		if _, err := tx.Exec(ctx, `
+			SELECT 1 FROM varroa.run_agent_tasks
+			 WHERE run_id = $1 AND step_id = $2 AND attempt = $3 FOR UPDATE
+		`, runID, stepID, attempt); err != nil {
+			return nil, fmt.Errorf("lock the link row of a task run: %w", err)
+		}
+	}
+	const query = `
 		SELECT t.request, t.admission, t.admission_reason, t.task_namespace, t.task_tenant, t.task_name,
-		       COALESCE(t.start_mode, ''), t.cancel_requested_at, t.session_id,
+		       COALESCE(t.start_mode, ''), t.cancel_requested_at, t.joins, t.session_id,
 		       COALESCE(t.state, ''), COALESCE(t.skip_reason, ''), t.exit_code, COALESCE(t.error_code, ''),
 		       COALESCE(t.pull_request_url, ''), t.started_at, t.ended_at,
 		       s.id IS NOT NULL, COALESCE(s.state, ''), COALESCE(s.skip_reason, ''), s.exit_code,
@@ -176,18 +187,16 @@ func readTaskLinkRow(ctx context.Context, tx pgx.Tx, runID uuid.UUID, stepID str
 		  FROM varroa.run_agent_tasks t
 		  LEFT JOIN varroa.agent_sessions s ON s.id = t.session_id
 		 WHERE t.run_id = $1 AND t.step_id = $2 AND t.attempt = $3`
-	if lock {
-		query += " FOR UPDATE OF t"
-	}
 	var (
 		row     taskLinkRow
 		request []byte
+		joins   []byte
 		live    bool
 		sess    taskEnd
 	)
 	err := tx.QueryRow(ctx, query, runID, stepID, attempt).Scan(
 		&request, &row.admission, &row.admissionReason, &row.taskNamespace, &row.taskTenant, &row.taskName,
-		&row.startMode, &row.cancelRequestedAt, &row.sessionID,
+		&row.startMode, &row.cancelRequestedAt, &joins, &row.sessionID,
 		&row.own.state, &row.own.skipReason, &row.own.exitCode, &row.own.errorCode,
 		&row.own.pullRequestURL, &row.own.startedAt, &row.own.endedAt,
 		&live, &sess.state, &sess.skipReason, &sess.exitCode,
@@ -203,6 +212,9 @@ func readTaskLinkRow(ctx context.Context, tx pgx.Tx, runID uuid.UUID, stepID str
 		if json.Unmarshal(request, row.request) != nil {
 			return nil, errors.New("decode the stored request of a task run")
 		}
+	}
+	if json.Unmarshal(joins, &row.joins) != nil {
+		return nil, errors.New("decode the stored joins of a task run")
 	}
 	if live {
 		row.session = &sess

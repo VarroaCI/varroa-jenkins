@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * The argument rules of the agent task step. The step takes no repository, ref, commit, credential,
@@ -20,6 +21,7 @@ final class VarroaTaskArguments {
     static final int MAX_INPUT_BYTES = 4096;
     private static final int MAX_TASK_BYTES = 253;
 
+    private static final String JOIN = "join";
     private static final Set<String> ALLOWED = Set.of("task", "inputs", "wait", "propagate");
 
     private VarroaTaskArguments() {
@@ -32,6 +34,43 @@ final class VarroaTaskArguments {
                 throw refused("the argument `" + name + "` is not allowed. "
                         + "The step takes `task`, `inputs`, `wait`, and `propagate`");
             }
+        }
+    }
+
+    /**
+     * Checks the names at the door of the registered step, which also takes {@code join}. That argument takes
+     * no other one with it: the handle names the task run, and a join always fails on a failed task run.
+     */
+    static void checkStepNames(Map<?, ?> arguments) throws AbortException {
+        if (!arguments.containsKey(JOIN)) {
+            checkNames(arguments);
+        } else if (arguments.size() > 1) {
+            throw refused("the argument `join` takes no other argument. Call `join()` of the handle");
+        }
+    }
+
+    /**
+     * The step id and the attempt of the handle in {@code raw}. A script can construct a handle, so the
+     * recorder decides if this build started that task run.
+     */
+    static Map.Entry<String, Integer> join(Object raw) throws AbortException {
+        if (raw instanceof Map && ((Map<?, ?>) raw).size() == 2) {
+            Object stepId = ((Map<?, ?>) raw).get("stepId");
+            Object attempt = ((Map<?, ?>) raw).get("attempt");
+            if (stepId instanceof CharSequence && isUuid(stepId.toString())
+                    && attempt instanceof Integer && (Integer) attempt > 0) {
+                return Map.entry(stepId.toString(), (Integer) attempt);
+            }
+        }
+        throw refused("the argument `join` does not name a started task run."
+                + " Call `join()` of a handle that this build got");
+    }
+
+    private static boolean isUuid(String text) {
+        try {
+            return UUID.fromString(text).toString().equals(text);
+        } catch (IllegalArgumentException e) {
+            return false;
         }
     }
 

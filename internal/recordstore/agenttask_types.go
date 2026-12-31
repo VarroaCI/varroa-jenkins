@@ -72,8 +72,8 @@ func taskRequestRefusal(deps AgentTaskDeps, req CrossTenantRequest) *CrossTenant
 	if req.Attempt < 1 || req.Attempt > math.MaxInt32 {
 		return taskRefusal(ReasonInvalidRequest, "attempt must be a number from 1")
 	}
-	if req.Join || req.JoinID != "" {
-		return taskRefusal(ReasonInvalidRequest, "join is not available")
+	if refusal := taskJoinRefusal(req); refusal != nil {
+		return refusal
 	}
 	if req.Kind != CrossTenantKindTaskStart {
 		return nil
@@ -85,13 +85,28 @@ func taskRequestRefusal(deps AgentTaskDeps, req CrossTenantRequest) *CrossTenant
 		return taskRefusal(ReasonInvalidRequest, "task must name a task of the own tenant, with no /")
 	case len(req.Task) > taskMaxNameBytes || strings.ContainsRune(req.Task, 0):
 		return taskRefusal(ReasonInvalidRequest, "task is no valid name of a task")
-	case req.Wait != nil && !*req.Wait:
-		return taskRefusal(ReasonInvalidRequest, "wait: false is not available")
 	case len(req.StageID) > taskMaxStageBytes || strings.ContainsRune(req.StageID, 0):
 		return taskRefusal(ReasonInvalidRequest, "stage_id is no valid id of a stage")
 	}
 	_, refusal := taskInputs(req.Inputs)
 	return refusal
+}
+
+// taskJoinRefusal tests the two join fields. A task_status of a join has both, and
+// a task_cancel of a join has the join_id alone. The recorder refuses each other
+// use, because a join that it reads as a plain call loses its waiter.
+func taskJoinRefusal(req CrossTenantRequest) *CrossTenantResponse {
+	switch {
+	case req.Join && req.Kind != CrossTenantKindTaskStatus:
+		return taskRefusal(ReasonInvalidRequest, "join is a field of task_status alone")
+	case req.JoinID != "" && req.Kind == CrossTenantKindTaskStart:
+		return taskRefusal(ReasonInvalidRequest, "join_id is no field of task_start")
+	case req.Kind == CrossTenantKindTaskStatus && req.Join != (req.JoinID != ""):
+		return taskRefusal(ReasonInvalidRequest, "join and join_id must come together")
+	case req.JoinID != "" && !isStepID(req.JoinID):
+		return taskRefusal(ReasonInvalidRequest, "join_id must be a UUID")
+	}
+	return nil
 }
 
 // isStepID tests for the canonical form of a UUID. The step id becomes a part of

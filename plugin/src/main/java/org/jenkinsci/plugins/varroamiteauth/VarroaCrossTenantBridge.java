@@ -7,6 +7,7 @@ import hudson.model.Run;
 import java.io.IOException;
 import java.util.Map;
 
+import org.jenkinsci.plugins.workflow.cps.CpsScript;
 import org.jenkinsci.plugins.workflow.cps.CpsThread;
 
 /**
@@ -72,6 +73,21 @@ public final class VarroaCrossTenantBridge {
             throw new IllegalStateException("VarroaTaskHandle.refresh: no running pipeline on this thread");
         }
         return VarroaTaskOps.refresh(run, stepId, attempt);
+    }
+
+    /**
+     * Backs {@code VarroaTaskHandle.join()}: refuses a handle whose {@code script}
+     * is not one of the running pipeline. Jenkins runs a step as the build of its
+     * script, so such a join would name the other build as the caller, and it
+     * would resume a thread of that build and never the one that waits.
+     */
+    public static void checkTaskJoin(Object script) throws AbortException {
+        Run<?, ?> run = currentRun();
+        Run<?, ?> owner = script instanceof CpsScript ? ((CpsScript) script).$buildNoException() : null;
+        if (run == null || owner == null || !run.getExternalizableId().equals(owner.getExternalizableId())) {
+            throw VarroaTaskArguments.refused("this build did not get this handle from `varroa.agentTask`."
+                    + " Call `join()` in the build that started the task run");
+        }
     }
 
     /** The run of the current CPS thread's flow execution, or {@code null} off a CPS thread. */

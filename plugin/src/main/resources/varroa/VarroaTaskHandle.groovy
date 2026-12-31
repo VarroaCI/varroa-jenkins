@@ -1,9 +1,9 @@
 package varroa
 
 /**
- * CPS class returned by {@code varroa.agentTask}. It holds only plain values,
- * so a CPS program save can serialize it. {@code result} is the data of the
- * agent, and nothing runs it. The handle gives no right: the recorder answers
+ * CPS class returned by {@code varroa.agentTask} and by {@code join()}. It
+ * holds only plain values, so a CPS program save can serialize it.
+ * {@code result} is the data of the agent, and nothing runs it. The handle gives no right: the recorder answers
  * only for a task run that the running build started.
  */
 class VarroaTaskHandle implements Serializable {
@@ -50,5 +50,17 @@ class VarroaTaskHandle implements Serializable {
     def refresh() {
         def raw = org.jenkinsci.plugins.varroamiteauth.VarroaCrossTenantBridge.refreshTask(stepId, attempt)
         return new VarroaTaskHandle(raw, script)
+    }
+
+    /**
+     * Waits for the end of the task run and returns a new handle. The call
+     * fails on a task run that did not complete. The step suspends the script,
+     * so no thread waits. Each Java object has a final method {@code wait()},
+     * so this one has another name. The saved script decides the build that
+     * runs the step, so the bridge refuses a handle of another build.
+     */
+    def join() {
+        org.jenkinsci.plugins.varroamiteauth.VarroaCrossTenantBridge.checkTaskJoin(script)
+        return new VarroaTaskHandle(script.varroaAgentTask(join: [stepId: stepId, attempt: attempt]), script)
     }
 }

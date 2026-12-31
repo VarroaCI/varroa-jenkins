@@ -14,6 +14,10 @@ const taskCancelStepStopped = "step_stopped"
 // taskCancel answers the cancel of a stopped step. It needs no current placement
 // and no checkpoint, because the owner of a run can always stop its own step.
 //
+// A request with a join_id is the stop of that join, and the entry of the join
+// decides it. Each other one is the stop of the start, and the start mode decides
+// it. The column waited decides neither, because a join sets it.
+//
 // The answer always has a task when the recorder accepted the cancel. A pending
 // or live task run in it means that the request is stored.
 func taskCancel(ctx context.Context, pool *pgxpool.Pool, deps AgentTaskDeps, req CrossTenantRequest) (CrossTenantResponse, error) {
@@ -24,7 +28,7 @@ func taskCancel(ctx context.Context, pool *pgxpool.Pool, deps AgentTaskDeps, req
 		resp   CrossTenantResponse
 		intent *intentRow
 	)
-	requested := false
+	changed := false
 	err := inTaskTx(ctx, pool, pgx.TxOptions{}, func(tx pgx.Tx) (bool, error) {
 		facts, refusal, err := taskCaller(ctx, tx, req)
 		if err != nil {
@@ -35,6 +39,10 @@ func taskCancel(ctx context.Context, pool *pgxpool.Pool, deps AgentTaskDeps, req
 			return false, nil
 		}
 		intent = facts.intent
+		if facts.row == nil && req.JoinID != "" {
+			resp = *taskRowMissing()
+			return false, nil
+		}
 		if facts.row == nil {
 			resp.Task = &TaskAnswer{Admission: taskAdmissionCancelled}
 			return markCancelBeforeStart(ctx, tx, req, facts.intent)
@@ -42,9 +50,15 @@ func taskCancel(ctx context.Context, pool *pgxpool.Pool, deps AgentTaskDeps, req
 
 		row := facts.row
 		live := !row.admissionFailed() && !row.present().ended()
-		if live && row.startMode != taskStartModeWaited {
+		waits := row.startMode == taskStartModeWaited
+		if live && req.JoinID != "" {
+			if waits, changed, err = stopJoin(ctx, tx, req, facts); err != nil {
+				return false, err
+			}
+		}
+		if live && !waits {
 			resp = *taskRefusal(ReasonNotWaited, "the step does not wait for this task run")
-			return false, nil
+			return changed, nil
 		}
 		if resp.Task, err = taskAnswer(ctx, tx, deps, row); err != nil {
 			return false, err
@@ -55,13 +69,13 @@ func taskCancel(ctx context.Context, pool *pgxpool.Pool, deps AgentTaskDeps, req
 		if err := storeTaskCancel(ctx, tx, req, facts.intent); err != nil {
 			return false, err
 		}
-		requested = true
+		changed = true
 		return true, nil
 	})
 	if err != nil {
 		return CrossTenantResponse{}, err
 	}
-	if requested {
+	if changed {
 		notifyTaskRow(deps.Runs, taskOwnerOf(intent))
 	}
 	return resp, nil
@@ -86,8 +100,8 @@ func markCancelBeforeStart(ctx context.Context, tx pgx.Tx, req CrossTenantReques
 	return true, nil
 }
 
-// storeTaskCancel writes the first cancel request of a waited row. The caller
-// holds the lock of the row.
+// storeTaskCancel writes the first cancel request of a row. The caller holds the
+// lock of the row.
 func storeTaskCancel(ctx context.Context, tx pgx.Tx, req CrossTenantRequest, intent *intentRow) error {
 	if _, err := tx.Exec(ctx, `
 		UPDATE varroa.run_agent_tasks

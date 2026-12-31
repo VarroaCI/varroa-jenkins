@@ -24,6 +24,8 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 import org.jvnet.hudson.test.JenkinsSessionRule;
 
+import net.sf.json.JSONObject;
+
 /** The periodic work that cancels an agent task step with no live execution. */
 public class VarroaTaskWaitWorkTest {
 
@@ -127,6 +129,28 @@ public class VarroaTaskWaitWorkTest {
             assertEquals(TaskStepHarness.RUN_ID, harness.cancels().get(0).getString("caller_run_id"));
             harness.onStatus = body -> TaskStepHarness.completed(null);
             j.assertBuildStatusSuccess(j.waitForCompletion(run));
+        });
+    }
+
+    /** The cancel of a lost join names the join, and the cancel of a lost start names none. */
+    @Test
+    public void lostJoinIsCancelledByItsId() throws Throwable {
+        then(j -> {
+            WorkflowRun run = TaskStepHarness.idleBuild(j, "alpha");
+            VarroaTaskWaitWork work = unscheduledWork();
+            Program loaded = new Program(run, Futures.immediateFuture(null), Futures.immediateFuture(List.of()));
+            Entry join = new Entry(TaskStepHarness.STARTED_STEP, 1, "lost-join");
+            VarroaTaskWaitAction.add(run, LOST);
+            VarroaTaskWaitAction.add(run, join);
+
+            work.compare(run, loaded, List.of(LOST, join), List.of(live(TaskStepHarness.STARTED_STEP)));
+            TaskStepHarness.await("removal", () -> VarroaTaskWaitAction.entries(run).isEmpty());
+            assertEquals(2, harness.cancels().size());
+            for (JSONObject cancel : harness.cancels()) {
+                boolean start = "lost-step".equals(cancel.getString("step_id"));
+                assertEquals(start ? "" : "lost-join", cancel.optString("join_id"));
+                assertEquals(start ? "lost-step" : TaskStepHarness.STARTED_STEP, cancel.getString("step_id"));
+            }
         });
     }
 

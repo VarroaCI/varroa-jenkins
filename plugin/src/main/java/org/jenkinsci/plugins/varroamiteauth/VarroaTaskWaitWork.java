@@ -190,7 +190,7 @@ public class VarroaTaskWaitWork extends PeriodicWork {
         try {
             TaskKey key = new TaskKey(run.getParent().getFullName(), VarroaRunRecorder.runIdOf(run),
                     entry.stepId, entry.attempt);
-            if (VarroaTaskOps.endsCancel(VarroaTaskOps.cancel(key))) {
+            if (VarroaTaskOps.endsCancel(VarroaTaskOps.cancel(key, entry.joinId()))) {
                 VarroaTaskWaitAction.remove(run, entry.executionId);
             }
         } catch (IOException e) {
