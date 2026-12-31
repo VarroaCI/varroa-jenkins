@@ -88,6 +88,9 @@ type Facts struct {
 type Creator struct {
 	PG    *store.Postgres
 	Cache Cache
+	// ReadTenant reads one Tenant object from the API server, and never from Cache.
+	// Creator.present says which start of a build decides on this read.
+	ReadTenant func(ctx context.Context, name string) (*v1alpha1.Tenant, error)
 	// Settings reads the global settings: the kill switch, the tenant levels,
 	// and the grants. It runs under the lock and must use tx: a second connection
 	// of the pool there can deadlock the pool.
@@ -314,12 +317,15 @@ func (c *Creator) notify(s agent.Session, seq int) {
 		return
 	}
 	if err := store.PublishNotice(c.Publish, s, seq); err != nil {
-		logger := c.Logger
-		if logger == nil {
-			logger = slog.Default()
-		}
-		logger.Warn("agent task notice", "error", err.Error())
+		c.logger().Warn("agent task notice", "error", err.Error())
 	}
+}
+
+func (c *Creator) logger() *slog.Logger {
+	if c.Logger == nil {
+		return slog.Default()
+	}
+	return c.Logger
 }
 
 // present returns the accepted, enabled task of r and its Tenant, or nil.

@@ -173,6 +173,8 @@ func (s stubResolver) TenantTenant(_ context.Context, tenant string) (string, er
 	return s.tenants[tenant], nil
 }
 
+func (stubResolver) TenantExists(string) bool { return true }
+
 func TestCheckLoweredTenantLevelAppliesNextCall(t *testing.T) {
 	t.Parallel()
 

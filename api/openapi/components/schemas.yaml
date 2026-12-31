@@ -732,8 +732,8 @@ TenantPipelines:
       items:
         $ref: '#/TenantExport'
       description: >-
-        Grants of this tenant's jobs and locks to other tenants. An absent
-        list exports nothing.
+        Grants of this tenant's jobs, locks, and agent tasks to other tenants.
+        An absent list exports nothing.
     notifications:
       $ref: '#/TenantNotifications'
     badge:
@@ -1010,23 +1010,36 @@ TenantConcurrencyLimit:
 TenantExport:
   type: object
   description: >-
-    One grant a pipelines tenant makes to other tenants: a job pattern or
-    a list of lock patterns, plus the callers allowed to use it. Exactly
-    one of job or locks is set.
+    One grant a pipelines tenant makes to other tenants: a job pattern, a
+    list of lock patterns, or a list of agent task names, plus the callers
+    allowed to use it. Exactly one of job, locks, or tasks is set.
   required: [callers]
   properties:
     job:
       type: string
       description: >-
-        Folder-relative job glob this tenant exports. Exactly one of job
-        or locks is set.
+        Folder-relative job glob this tenant exports. Exactly one of job,
+        locks, or tasks is set.
     locks:
       type: array
       items:
         type: string
       description: >-
         Globs over the bare names of this tenant's own locks. Exactly one
-        of job or locks is set.
+        of job, locks, or tasks is set.
+    tasks:
+      type: array
+      minItems: 1
+      items:
+        type: string
+        minLength: 1
+      description: >-
+        Exact names of this tenant's own agent tasks. A name is never a glob.
+        A build of a caller can start the task and gets its state and its
+        result. Exactly one of job, locks, or tasks is set. While agent tasks
+        are off, a read leaves such an entry out, a write that adds or changes
+        one answers 400, and each other write keeps the stored entries. A
+        write that removes pipelines then answers 400 while there are any.
     callers:
       type: array
       items:

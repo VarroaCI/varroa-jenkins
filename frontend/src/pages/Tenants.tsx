@@ -12,7 +12,7 @@ import { deleteRefusalText, isMissingOnDelete } from "../lib/deleteRefusal";
 
 /**
  * exportSummaryRows renders one line per spec.pipelines.exports entry, its
- * kind (job or locks), and its callers, so the list shows every grant a
+ * kind (job, locks, or tasks), and its callers, so the list shows every grant a
  * tenant makes without hiding which kind each entry is.
  */
 function exportSummaryRows(tenant: TenantEntry) {
@@ -22,8 +22,8 @@ function exportSummaryRows(tenant: TenantEntry) {
     <ul className={styles.exportsList}>
       {exports.map((exp, i) => (
         <li key={i}>
-          <span className={styles.exportKind}>{exp.job ? "job" : "locks"}:</span>{" "}
-          {exp.job || (exp.locks ?? []).join(", ")} → {exp.callers.join(", ")}
+          <span className={styles.exportKind}>{exp.job ? "job" : exp.tasks ? "tasks" : "locks"}:</span>{" "}
+          {exp.job || (exp.tasks ?? exp.locks ?? []).join(", ")} → {exp.callers.join(", ")}
         </li>
       ))}
     </ul>

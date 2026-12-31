@@ -532,6 +532,10 @@ func (r *run) runRead(ctx context.Context, sess agent.Session, def agent.ToolDef
 		return r.result(ctx, call, "tool call failed", true, cl.Level)
 	}
 	content := datashare.Filter(call.Name, cl.Level, res.Content)
+	if !res.IsError {
+		// The message to the model and the stored event get this one text.
+		content = datashare.FilterLinked(call.Name, cl.Level, datashare.PresentLevels(levels, r.cfg.Tenants.TenantExists), content)
+	}
 	return r.result(ctx, call, content, res.IsError, cl.Level)
 }
 

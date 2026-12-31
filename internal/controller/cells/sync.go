@@ -27,7 +27,7 @@ type SyncPolicy struct {
 	CronGrace         time.Duration
 
 	// Exports carries the tenant's outward pipelines grants (design D10):
-	// the jobs and locks this tenant exports, and the callers each entry
+	// the jobs, locks, and agent tasks this tenant exports, and the callers each entry
 	// admits. Nil for a controller with no cell role, or for a tenant
 	// that exports nothing.
 	Exports []v1alpha1.TenantExport

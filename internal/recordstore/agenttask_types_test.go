@@ -136,6 +136,8 @@ func TestTaskRequestLimits(t *testing.T) {
 	deps := AgentTaskDeps{AgentTasks: true, Cluster: testCluster}
 	run := taskTestRun{id: uuid.New()}
 	step := uuid.NewString()
+	// longName is an object name of 253 bytes.
+	longName := strings.Repeat("a", taskMaxNameBytes)
 
 	tests := []struct {
 		name string
@@ -155,7 +157,15 @@ func TestTaskRequestLimits(t *testing.T) {
 		{"a null in inputs", CrossTenantKindTaskStart, func(r *CrossTenantRequest) { r.Inputs = json.RawMessage(`{"a":null}`) }, "inputs"},
 		{"a list as inputs", CrossTenantKindTaskStart, func(r *CrossTenantRequest) { r.Inputs = json.RawMessage(`["a"]`) }, "inputs"},
 		{"a NUL in inputs", CrossTenantKindTaskStart, func(r *CrossTenantRequest) { r.Inputs = json.RawMessage(`{"a":"\u0000"}`) }, "inputs"},
-		{"a task of another tenant", CrossTenantKindTaskStart, func(r *CrossTenantRequest) { r.Task = "beta/review" }, "task"},
+		{"a task of another tenant", CrossTenantKindTaskStart, func(r *CrossTenantRequest) { r.Task = "beta/review" }, ""},
+		{"a qualified name with long parts", CrossTenantKindTaskStart, func(r *CrossTenantRequest) { r.Task = longName + "/" + longName }, ""},
+		{"a qualified name with a long tenant", CrossTenantKindTaskStart, func(r *CrossTenantRequest) { r.Task = longName + "a/review" }, "task"},
+		{"a qualified name with a long task", CrossTenantKindTaskStart, func(r *CrossTenantRequest) { r.Task = "beta/" + longName + "a" }, "task"},
+		{"two separators", CrossTenantKindTaskStart, func(r *CrossTenantRequest) { r.Task = "beta/fix/review" }, "task"},
+		{"no tenant before the separator", CrossTenantKindTaskStart, func(r *CrossTenantRequest) { r.Task = "/review" }, "task"},
+		{"no task after the separator", CrossTenantKindTaskStart, func(r *CrossTenantRequest) { r.Task = "beta/" }, "task"},
+		{"a tenant that is no object name", CrossTenantKindTaskStart, func(r *CrossTenantRequest) { r.Task = "Name one cluster./review" }, "task"},
+		{"a task that is no object name", CrossTenantKindTaskStart, func(r *CrossTenantRequest) { r.Task = "beta/re*" }, "task"},
 		{"no task", CrossTenantKindTaskStart, func(r *CrossTenantRequest) { r.Task = "" }, "task"},
 		{"a long task", CrossTenantKindTaskStart, func(r *CrossTenantRequest) { r.Task = strings.Repeat("a", 254) }, "task"},
 		{"wait false", CrossTenantKindTaskStart, func(r *CrossTenantRequest) { r.Wait = &no }, ""},

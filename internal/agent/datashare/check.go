@@ -14,6 +14,9 @@ import (
 type TenantResolver interface {
 	RunTenant(ctx context.Context, runID string) (string, error)
 	TenantTenant(ctx context.Context, tenant string) (string, error)
+	// TenantExists reports whether a Tenant object with the name exists now. It answers
+	// false when it cannot tell.
+	TenantExists(tenant string) bool
 }
 
 // CallLevel is the level that applies to one tool call, and the tenant it

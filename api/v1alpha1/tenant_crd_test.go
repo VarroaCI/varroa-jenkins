@@ -118,6 +118,46 @@ func TestTenantSchemaChecksServiceAccounts(t *testing.T) {
 	}
 }
 
+// TestTenantSchemaChecksTaskExports checks the entries of tasks. The schema holds
+// the rule for an empty entry, and the list has no maximum.
+func TestTenantSchemaChecksTaskExports(t *testing.T) {
+	sv, _, err := apiservervalidation.NewSchemaValidator(internalSchema(t, loadCRD(t, filepath.Join(crdDir, "varroa.dev_tenants.yaml"))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	many := make([]interface{}, 1000)
+	for i := range many {
+		many[i] = fmt.Sprintf("task-%d", i)
+	}
+	for _, tc := range []struct {
+		name  string
+		tasks []interface{}
+		want  string // substring of the refusal; "" = accepted
+	}{
+		{name: "A task grant is declared on the owning tenant", tasks: []interface{}{"review"}},
+		{name: "a value with a glob character stays valid", tasks: []interface{}{"re*"}},
+		{name: "a thousand names are accepted", tasks: many},
+		{name: "An empty list of tasks is rejected", tasks: []interface{}{}, want: "tasks in body should have at least 1 items"},
+		{name: "An empty task name is rejected", tasks: []interface{}{"review", ""}, want: "tasks[1] in body should be at least 1 chars long"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			errs := apiservervalidation.ValidateCustomResource(nil, map[string]interface{}{
+				"apiVersion": "varroa.dev/v1alpha1", "kind": "Tenant", "metadata": map[string]interface{}{"name": "beta"},
+				"spec": map[string]interface{}{
+					"namespaces": []interface{}{"beta"},
+					"pipelines": map[string]interface{}{
+						"profile": "lts", "agentNamespace": "beta",
+						"exports": []interface{}{map[string]interface{}{"tasks": tc.tasks, "callers": []interface{}{"alpha"}}},
+					},
+				},
+			}, sv)
+			if tc.want == "" && len(errs) > 0 || tc.want != "" && (len(errs) != 1 || !strings.Contains(errs[0].Error(), tc.want)) {
+				t.Errorf("errors = %v, want %q", errs, tc.want)
+			}
+		})
+	}
+}
+
 // largestDeclaration answers a githubApp declaration with each field at its limit.
 func largestDeclaration(i int) map[string]interface{} {
 	long := strings.Repeat("f", 255)

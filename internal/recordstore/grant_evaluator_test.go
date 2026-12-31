@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // seedGrantPlacement inserts one varroa.tenant_placements row with an
@@ -434,5 +436,174 @@ func TestCheckAmbiguousTargetTenant(t *testing.T) {
 	}
 	if got.ReasonCode != ReasonCrossTenant {
 		t.Fatalf("ReasonCode = %q, want %q", got.ReasonCode, ReasonCrossTenant)
+	}
+}
+
+// taskGrantInput is the question of a build of alpha about a task of beta.
+func taskGrantInput(target, task string) GrantInput {
+	return GrantInput{
+		PlacementInput: PlacementInput{
+			Path: GrantPathRequest, Cluster: "core", Namespace: "ns-alpha", Cell: "cell-alpha", Tenant: "alpha", PlacementGeneration: 3,
+		},
+		CallerTenant: "alpha", TargetTenant: target, ResourceKind: GrantResourceTask, Resource: task,
+	}
+}
+
+// alphaPlacement is the placement that taskGrantInput names.
+func alphaPlacement(t *testing.T) tenantPlacementFenceRow {
+	t.Helper()
+	row := tenantPlacementFenceRow{namespace: "ns-alpha", cell: "cell-alpha", generation: 3}
+	var err error
+	if row.members, err = decodePlacementMembers(nil, nil, placementScalars{cell: "cell-alpha", namespace: "ns-alpha"}); err != nil {
+		t.Fatal(err)
+	}
+	return row
+}
+
+// TestGrantEvaluatorTask asks Check and CheckTx the same questions about tasks.
+func TestGrantEvaluatorTask(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+	evaluator := NewGrantEvaluator(pool)
+	ctx := context.Background()
+	seedGrantPlacement(t, db, "core", "alpha", "ns-alpha", "cell-alpha", 3, "{}")
+	seedGrantPlacement(t, db, "core", "beta", "ns-beta", "cell-beta", 1, `{"exports":[
+		{"tasks":["review","scan"],"callers":["alpha"]}, {"tasks":["re*","**"],"callers":["alpha"]},
+		{"job":"fix","callers":["alpha"]}, {"locks":["lock-only"],"callers":["alpha"]},
+		{"tasks":["private"],"callers":["payments"]}]}`)
+	seedGrantPlacement(t, db, "member-b", "edge", "ns-edge", "cell-edge", 1, `{"exports":[{"tasks":["review"],"callers":["alpha"]}]}`)
+	for _, tenant := range []string{"beta", "edge"} {
+		if _, err := db.Exec(`UPDATE varroa.tenant_placements SET incarnation = $1 WHERE tenant = $2`, "uid-"+tenant, tenant); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		in   GrantInput
+		// deny is the reason of the metric. An empty text is a grant.
+		deny string
+	}{
+		{"A granted task passes", taskGrantInput("beta", "review"), ""},
+		{"the second name of an entry passes", taskGrantInput("beta", "scan"), ""},
+		{"a lone export of a member cluster passes", taskGrantInput("edge", "review"), ""},
+		{"A pattern grants no task", taskGrantInput("beta", "report"), denialReasonNoTaskExport},
+		{"A task outside every export is refused", taskGrantInput("beta", "other"), denialReasonNoTaskExport},
+		{"A job export gives no task", taskGrantInput("beta", "fix"), denialReasonNoTaskExport},
+		{"a lock export gives no task", taskGrantInput("beta", "lock-only"), denialReasonNoTaskExport},
+		{"A caller that is not named is refused", taskGrantInput("beta", "private"), denialReasonCallerNotListed},
+		{"a tenant that does not exist", taskGrantInput("ghost", "review"), denialReasonNoTarget},
+		{"a task export gives no job", func() GrantInput {
+			in := taskGrantInput("beta", "beta/review")
+			in.ResourceKind, in.IntentKeyScheme = GrantResourceJob, IntentSchemeUpstream
+			return in
+		}(), denialReasonNoJobExport},
+		{"a task export gives no lock", func() GrantInput {
+			in := taskGrantInput("beta", "review")
+			in.ResourceKind = GrantResourceLock
+			return in
+		}(), denialReasonNoLockExport},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := evaluator.Check(ctx, tc.in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tx, err := pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback(ctx) }()
+			placement, placed, err := readTenantPlacementForShare(ctx, tx, "core", "alpha")
+			if err != nil {
+				t.Fatal(err)
+			}
+			inTx, facts, err := evaluator.CheckTx(ctx, tx, GrantTxInput{GrantInput: tc.in, placement: placement, placed: placed})
+			if err != nil || inTx != got {
+				t.Fatalf("CheckTx = %+v, %v; Check = %+v", inTx, err, got)
+			}
+			if got.Allow != (tc.deny == "") || !got.Allow && (got.ReasonCode != ReasonCrossTenant || crossTenantGrantDenialReason(got.Message) != tc.deny) {
+				t.Errorf("result = %+v, want the denial %q", got, tc.deny)
+			}
+			if want := "uid-" + tc.in.TargetTenant; got.Allow && facts.TenantUID != want {
+				t.Errorf("Tenant UID = %q, want %q", facts.TenantUID, want)
+			}
+		})
+	}
+	t.Run("CheckTx keeps the orders of the placement", func(t *testing.T) {
+		in := taskGrantInput("beta", "review")
+		in.PlacementGeneration = 2
+		row := alphaPlacement(t)
+		// Each veto comes before the first read, so a nil transaction is enough.
+		if got, _, err := evaluator.CheckTx(ctx, nil, GrantTxInput{GrantInput: in, placement: row, placed: true}); err != nil || got.ReasonCode != ReasonNotReady {
+			t.Errorf("a stale placement = %+v, %v; want NOT_READY", got, err)
+		}
+		if got, _, err := evaluator.CheckTx(ctx, nil, GrantTxInput{GrantInput: in}); err != nil || got.ReasonCode != ReasonCrossTenant {
+			t.Errorf("no placement = %+v, %v; want CROSS_TENANT", got, err)
+		}
+	})
+}
+
+// changingTx runs after when a statement of the transaction has its snapshot.
+type changingTx struct {
+	pgx.Tx
+	reads int
+	after func(n int)
+}
+
+func (c *changingTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	rows, err := c.Tx.Query(ctx, sql, args...)
+	c.reads++
+	c.after(c.reads)
+	return rows, err
+}
+
+func (c *changingTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	row := c.Tx.QueryRow(ctx, sql, args...)
+	c.reads++
+	c.after(c.reads)
+	return row
+}
+
+// TestCheckTxReadsOnce changes the export and the Tenant object after each read of
+// the transaction. The answer never has the policy of one object and the UID of the
+// other one.
+func TestCheckTxReadsOnce(t *testing.T) {
+	t.Parallel()
+
+	pool, db := setupLedgerPool(t)
+	ctx := context.Background()
+	seedGrantPlacement(t, db, "core", "beta", "ns-beta", "cell-beta", 1, "{}")
+	const granted = `{"exports":[{"tasks":["review"],"callers":["alpha"]}]}`
+	set := func(uid, policy string) {
+		if _, err := db.Exec(`UPDATE varroa.tenant_placements SET incarnation = $1, policy = $2::jsonb WHERE tenant = 'beta'`, uid, policy); err != nil {
+			t.Error(err)
+		}
+	}
+	in := taskGrantInput("beta", "review")
+	row := alphaPlacement(t)
+	for _, tc := range []struct {
+		name          string
+		before, after string
+		allow         bool
+	}{
+		{"the export ends", granted, "{}", true},
+		{"the export starts", "{}", granted, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			set("uid-before", tc.before)
+			tx, err := pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback(ctx) }()
+			changing := &changingTx{Tx: tx, after: func(int) { set("uid-after", tc.after) }}
+			got, facts, err := NewGrantEvaluator(nil).CheckTx(ctx, changing, GrantTxInput{GrantInput: in, placement: row, placed: true})
+			if err != nil || got.Allow != tc.allow || facts.TenantUID != "uid-before" || changing.reads != 1 {
+				t.Errorf("result = %+v of %q, %v after %d reads; want allow %t of uid-before after 1 read",
+					got, facts.TenantUID, err, changing.reads, tc.allow)
+			}
+		})
 	}
 }

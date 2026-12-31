@@ -7,6 +7,7 @@ import type { ComposedBundle, TenantPipelines } from "../types";
 import { tenantMemberLabel } from "../types";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
+import { useFeatures } from "../context/FeaturesContext";
 import { useClusters } from "../hooks/useClusters";
 import styles from "./TenantForm.module.css";
 
@@ -20,19 +21,36 @@ interface SubjectRef {
 
 /**
  * ExportFormEntry is the form's own shape for one spec.pipelines.exports
- * entry. kind picks which of job/locks the entry submits; the other is
- * dropped on save. locks and callers always keep at least one editable
- * row, matching the members/namespaces array editors above.
+ * entry. kind picks which of job/locks/tasks the entry submits; the others
+ * are dropped on save. locks, tasks, and callers always keep at least one
+ * editable row, matching the members/namespaces array editors above.
  */
-interface ExportFormEntry {
-  kind: "job" | "locks";
+interface ExportFormEntry extends ExportFormValues {
+  kind: "job" | "locks" | "tasks";
+  /** The value of each field and row when the form read it. A new row has none. */
+  stored: ExportFormValues;
+}
+
+interface ExportFormValues {
   job: string;
   locks: string[];
+  tasks: string[];
   callers: string[];
 }
 
 function emptyExport(): ExportFormEntry {
-  return { kind: "job", job: "", locks: [""], callers: [""] };
+  return { kind: "job", job: "", locks: [""], tasks: [""], callers: [""], stored: { job: "", locks: [], tasks: [], callers: [] } };
+}
+
+/** The values of a list that have outer white space and differ from the stored value of the same row. */
+function badSpace(values: string[], stored: string[]): string[] {
+  return values.filter((v, i) => v !== v.trim() && v !== stored[i]);
+}
+
+/** The values that an entry sends. An empty row is no value. */
+function exportValues(exp: ExportFormEntry): { names: string[]; callers: string[] } {
+  const names = exp.kind === "job" ? [exp.job] : exp[exp.kind];
+  return { names: names.filter((n) => n !== ""), callers: exp.callers.filter((c) => c !== "") };
 }
 
 interface FormData {
@@ -129,10 +147,12 @@ function formFromTenant(tenant: TenantEntry): FormData {
     pipelinesCronCatchUp: tenant.pipelines?.cronCatchUp || "one",
     pipelinesCronGrace: tenant.pipelines?.cronGrace || "",
     pipelinesExports: (tenant.pipelines?.exports ?? []).map((exp) => ({
-      kind: exp.locks && exp.locks.length > 0 ? ("locks" as const) : ("job" as const),
+      kind: exp.tasks?.length ? ("tasks" as const) : exp.locks?.length ? ("locks" as const) : ("job" as const),
       job: exp.job || "",
       locks: exp.locks && exp.locks.length > 0 ? exp.locks : [""],
+      tasks: exp.tasks?.length ? exp.tasks : [""],
       callers: exp.callers && exp.callers.length > 0 ? exp.callers : [""],
+      stored: { job: exp.job ?? "", locks: exp.locks ?? [], tasks: exp.tasks ?? [], callers: exp.callers ?? [] },
     })),
     pipelinesRetention: tenant.pipelines?.retention,
     pipelinesConcurrencyLimits: tenant.pipelines?.concurrencyLimits,
@@ -145,7 +165,40 @@ function condition(tenant: TenantEntry | null, type: string) {
   return tenant?.conditions?.find((c) => c.type === type);
 }
 
+/** The names of a lock export or of a task export, one row for each. */
+function ExportNames(props: {
+  names: string[];
+  placeholder: string;
+  addLabel: string;
+  onChange: (index: number, value: string) => void;
+  onRemove: (index: number) => void;
+  onAdd: () => void;
+}) {
+  return (
+    <div className={styles.arrayEditor}>
+      {props.names.map((name, i) => (
+        <div key={i} className={styles.arrayRow}>
+          <input
+            type="text"
+            value={name}
+            onChange={(e) => props.onChange(i, e.target.value)}
+            placeholder={props.placeholder}
+          />
+          <button className={styles.removeBtn} onClick={() => props.onRemove(i)}>
+            ×
+          </button>
+        </div>
+      ))}
+      <button className={styles.addBtn} onClick={props.onAdd}>
+        {props.addLabel}
+      </button>
+    </div>
+  );
+}
+
 export default function TenantForm() {
+  // A task export stays in the form state while the feature is off, so a save keeps it.
+  const { agentTasks } = useFeatures();
   const navigate = useNavigate();
   const { name } = useParams<{ name: string }>();
   const isEdit = !!name;
@@ -273,7 +326,7 @@ export default function TenantForm() {
     }));
   };
 
-  const updateExportKind = (index: number, kind: "job" | "locks") => {
+  const updateExportKind = (index: number, kind: ExportFormEntry["kind"]) => {
     setForm((prev) => {
       const exports = [...prev.pipelinesExports];
       exports[index] = { ...exports[index], kind };
@@ -289,29 +342,30 @@ export default function TenantForm() {
     });
   };
 
-  const updateExportLock = (index: number, lockIndex: number, value: string) => {
+  const updateExportName = (index: number, kind: "locks" | "tasks", nameIndex: number, value: string) => {
     setForm((prev) => {
       const exports = [...prev.pipelinesExports];
-      const locks = [...exports[index].locks];
-      locks[lockIndex] = value;
-      exports[index] = { ...exports[index], locks };
+      const names = [...exports[index][kind]];
+      names[nameIndex] = value;
+      exports[index] = { ...exports[index], [kind]: names };
       return { ...prev, pipelinesExports: exports };
     });
   };
 
-  const addExportLock = (index: number) => {
+  const addExportName = (index: number, kind: "locks" | "tasks") => {
     setForm((prev) => {
       const exports = [...prev.pipelinesExports];
-      exports[index] = { ...exports[index], locks: [...exports[index].locks, ""] };
+      exports[index] = { ...exports[index], [kind]: [...exports[index][kind], ""] };
       return { ...prev, pipelinesExports: exports };
     });
   };
 
-  const removeExportLock = (index: number, lockIndex: number) => {
+  const removeExportName = (index: number, kind: "locks" | "tasks", nameIndex: number) => {
     setForm((prev) => {
       const exports = [...prev.pipelinesExports];
-      const locks = exports[index].locks.filter((_, i) => i !== lockIndex);
-      exports[index] = { ...exports[index], locks: locks.length === 0 ? [""] : locks };
+      const names = exports[index][kind].filter((_, i) => i !== nameIndex);
+      const stored = { ...exports[index].stored, [kind]: exports[index].stored[kind].filter((_, i) => i !== nameIndex) };
+      exports[index] = { ...exports[index], [kind]: names.length === 0 ? [""] : names, stored };
       return { ...prev, pipelinesExports: exports };
     });
   };
@@ -338,7 +392,8 @@ export default function TenantForm() {
     setForm((prev) => {
       const exports = [...prev.pipelinesExports];
       const callers = exports[index].callers.filter((_, i) => i !== callerIndex);
-      exports[index] = { ...exports[index], callers: callers.length === 0 ? [""] : callers };
+      const stored = { ...exports[index].stored, callers: exports[index].stored.callers.filter((_, i) => i !== callerIndex) };
+      exports[index] = { ...exports[index], callers: callers.length === 0 ? [""] : callers, stored };
       return { ...prev, pipelinesExports: exports };
     });
   };
@@ -392,14 +447,20 @@ export default function TenantForm() {
     }
     if (form.pipelinesEnabled) {
       form.pipelinesExports.forEach((exp, i) => {
-        if (!exp.callers.some((c) => c.trim())) {
+        const { names, callers } = exportValues(exp);
+        if (callers.length === 0) {
           errs.push(`Export ${i + 1}: at least one caller is required`);
         }
-        if (exp.kind === "job") {
-          if (!exp.job.trim()) errs.push(`Export ${i + 1}: a job pattern is required`);
-          else if (exp.job.trim().startsWith("/")) errs.push(`Export ${i + 1}: job pattern must not start with /`);
-        } else if (!exp.locks.some((l) => l.trim())) {
-          errs.push(`Export ${i + 1}: at least one lock pattern is required`);
+        if (names.length === 0) {
+          const missing = { job: "a job pattern", locks: "at least one lock pattern", tasks: "at least one task name" };
+          errs.push(`Export ${i + 1}: ${missing[exp.kind]} is required`);
+        } else if (exp.kind === "job" && exp.job.startsWith("/")) {
+          errs.push(`Export ${i + 1}: job pattern must not start with /`);
+        }
+        // A stored value goes back as it is, because a trim would give the grant to another name.
+        const bad = exp.kind === "job" ? badSpace([exp.job], [exp.stored.job]) : badSpace(exp[exp.kind], exp.stored[exp.kind]);
+        for (const value of [...bad, ...badSpace(exp.callers, exp.stored.callers)]) {
+          errs.push(`Export ${i + 1}: remove the white space at the start or the end of "${value}"`);
         }
       });
     }
@@ -452,14 +513,10 @@ export default function TenantForm() {
                 : tenant?.pipelines?.standby,
               exports:
                 form.pipelinesExports.length > 0
-                  ? form.pipelinesExports.map((exp) =>
-                      exp.kind === "job"
-                        ? { job: exp.job.trim(), callers: exp.callers.map((c) => c.trim()).filter(Boolean) }
-                        : {
-                            locks: exp.locks.map((l) => l.trim()).filter(Boolean),
-                            callers: exp.callers.map((c) => c.trim()).filter(Boolean),
-                          },
-                    )
+                  ? form.pipelinesExports.map((exp) => {
+                      const { names, callers } = exportValues(exp);
+                      return { [exp.kind]: exp.kind === "job" ? exp.job : names, callers };
+                    })
                   : undefined,
               // The form has no notifications control. The saved value
               // passes through, so an edit never drops the webhook.
@@ -888,75 +945,75 @@ export default function TenantForm() {
             <div className={styles.field}>
               <label>Exports (grants to other tenants)</label>
               <div className={styles.arrayEditor}>
-                {form.pipelinesExports.map((exp, i) => (
-                  <div key={i} className={styles.exportEntry}>
-                    <div className={styles.exportEntryHead}>
-                      <select
-                        value={exp.kind}
-                        onChange={(e) => updateExportKind(i, e.target.value as "job" | "locks")}
-                      >
-                        <option value="job">Job pattern</option>
-                        <option value="locks">Lock patterns</option>
-                      </select>
-                      <button className={styles.removeBtn} onClick={() => removeExport(i)}>
-                        ×
-                      </button>
-                    </div>
+                {form.pipelinesExports.map((exp, i) => {
+                  const kind = exp.kind;
+                  if (kind === "tasks" && !agentTasks) return null;
+                  return (
+                    <div key={i} className={styles.exportEntry}>
+                      <div className={styles.exportEntryHead}>
+                        <select
+                          aria-label="Export kind"
+                          value={exp.kind}
+                          onChange={(e) => updateExportKind(i, e.target.value as ExportFormEntry["kind"])}
+                        >
+                          <option value="job">Job pattern</option>
+                          <option value="locks">Lock patterns</option>
+                          {agentTasks && <option value="tasks">Agent tasks</option>}
+                        </select>
+                        <button className={styles.removeBtn} onClick={() => removeExport(i)}>
+                          ×
+                        </button>
+                      </div>
 
-                    {exp.kind === "job" ? (
-                      <input
-                        type="text"
-                        value={exp.job}
-                        onChange={(e) => updateExportJob(i, e.target.value)}
-                        placeholder="release/*"
-                      />
-                    ) : (
+                      {kind === "job" ? (
+                        <input
+                          type="text"
+                          value={exp.job}
+                          onChange={(e) => updateExportJob(i, e.target.value)}
+                          placeholder="release/*"
+                        />
+                      ) : (
+                        <ExportNames
+                          names={exp[kind]}
+                          placeholder={kind === "locks" ? "deploy-prod" : "Task name, for example review"}
+                          addLabel={kind === "locks" ? "+ Add lock pattern" : "+ Add task"}
+                          onChange={(ni, value) => updateExportName(i, kind, ni, value)}
+                          onRemove={(ni) => removeExportName(i, kind, ni)}
+                          onAdd={() => addExportName(i, kind)}
+                        />
+                      )}
+
                       <div className={styles.arrayEditor}>
-                        {exp.locks.map((lock, li) => (
-                          <div key={li} className={styles.arrayRow}>
+                        <span className={styles.exportSubLabel}>Callers</span>
+                        {exp.callers.map((caller, ci) => (
+                          <div key={ci} className={styles.arrayRow}>
                             <input
                               type="text"
-                              value={lock}
-                              onChange={(e) => updateExportLock(i, li, e.target.value)}
-                              placeholder="deploy-prod"
+                              value={caller}
+                              onChange={(e) => updateExportCaller(i, ci, e.target.value)}
+                              placeholder="Tenant name"
                             />
-                            <button className={styles.removeBtn} onClick={() => removeExportLock(i, li)}>
+                            <button className={styles.removeBtn} onClick={() => removeExportCaller(i, ci)}>
                               ×
                             </button>
                           </div>
                         ))}
-                        <button className={styles.addBtn} onClick={() => addExportLock(i)}>
-                          + Add lock pattern
+                        <button className={styles.addBtn} onClick={() => addExportCaller(i)}>
+                          + Add caller
                         </button>
                       </div>
-                    )}
-
-                    <div className={styles.arrayEditor}>
-                      <span className={styles.exportSubLabel}>Callers</span>
-                      {exp.callers.map((caller, ci) => (
-                        <div key={ci} className={styles.arrayRow}>
-                          <input
-                            type="text"
-                            value={caller}
-                            onChange={(e) => updateExportCaller(i, ci, e.target.value)}
-                            placeholder="Tenant name"
-                          />
-                          <button className={styles.removeBtn} onClick={() => removeExportCaller(i, ci)}>
-                            ×
-                          </button>
-                        </div>
-                      ))}
-                      <button className={styles.addBtn} onClick={() => addExportCaller(i)}>
-                        + Add caller
-                      </button>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
                 <button className={styles.addBtn} onClick={addExport}>
                   + Add export
                 </button>
               </div>
-              <div className={styles.hint}>An absent list exports nothing.</div>
+              <div className={styles.hint}>
+                An absent list exports nothing.
+                {agentTasks &&
+                  " A task export gives the state and the result of the task run to each job of each caller."}
+              </div>
             </div>
           </div>
         )}

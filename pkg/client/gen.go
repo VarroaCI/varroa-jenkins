@@ -10249,16 +10249,19 @@ type ComponentsSchemasTenantConcurrencyLimit struct {
 	Name string `json:"name"`
 }
 
-// ComponentsSchemasTenantExport One grant a pipelines tenant makes to other tenants: a job pattern or a list of lock patterns, plus the callers allowed to use it. Exactly one of job or locks is set.
+// ComponentsSchemasTenantExport One grant a pipelines tenant makes to other tenants: a job pattern, a list of lock patterns, or a list of agent task names, plus the callers allowed to use it. Exactly one of job, locks, or tasks is set.
 type ComponentsSchemasTenantExport struct {
 	// Callers Tenant names allowed to use this export.
 	Callers []string `json:"callers"`
 
-	// Job Folder-relative job glob this tenant exports. Exactly one of job or locks is set.
+	// Job Folder-relative job glob this tenant exports. Exactly one of job, locks, or tasks is set.
 	Job *string `json:"job,omitempty"`
 
-	// Locks Globs over the bare names of this tenant's own locks. Exactly one of job or locks is set.
+	// Locks Globs over the bare names of this tenant's own locks. Exactly one of job, locks, or tasks is set.
 	Locks *[]string `json:"locks,omitempty"`
+
+	// Tasks Exact names of this tenant's own agent tasks. A name is never a glob. A build of a caller can start the task and gets its state and its result. Exactly one of job, locks, or tasks is set. While agent tasks are off, a read leaves such an entry out, a write that adds or changes one answers 400, and each other write keeps the stored entries. A write that removes pipelines then answers 400 while there are any.
+	Tasks *[]string `json:"tasks,omitempty"`
 }
 
 // ComponentsSchemasTenantJobRetention A run window for the jobs that match a folder-relative glob.
@@ -10338,7 +10341,7 @@ type ComponentsSchemasTenantPipelines struct {
 	// CronGrace How long the backstop waits past a missed cron occurrence before it fires. Default 5m, range 1m to 60m.
 	CronGrace *string `json:"cronGrace,omitempty"`
 
-	// Exports Grants of this tenant's jobs and locks to other tenants. An absent list exports nothing.
+	// Exports Grants of this tenant's jobs, locks, and agent tasks to other tenants. An absent list exports nothing.
 	Exports *[]ComponentsSchemasTenantExport `json:"exports,omitempty"`
 
 	// InterruptedRetry Whether an interrupted run retries on its own. "manual" (default) leaves the retry to a user. "automatic" retries once.

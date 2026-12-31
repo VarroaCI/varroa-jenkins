@@ -224,6 +224,38 @@ func TestPipelineFollowUp(t *testing.T) {
 	})
 }
 
+// TestForeignFollowUp sends the start of a build of another tenant on the branch of the
+// pull request.
+func TestForeignFollowUp(t *testing.T) {
+	foreign := func(ask pipeapi.StartAsk) pipeapi.StartAsk {
+		ask.Caller.Tenant, ask.Caller.JobPath = "alpha", "alpha/deploy"
+		return ask
+	}
+	release := func(t *v1alpha1.AgentTask) { t.Spec.Triggers[1].Jobs = []string{"release"} }
+	t.Run("A build of another tenant continues the pull request", func(t *testing.T) {
+		f, ask := roundFixture(t)
+		f.task(release)
+		f.export()
+		f.setRound(t, 0)
+		s := f.want(t, foreign(ask), Created, "")
+		snap, err := snapshot.Read(s)
+		if err != nil || s.Trigger != "follow_up" || snap.Cause != pipeapi.CausePipeline || snap.PullRequest == nil || snap.PullRequest.Round != 1 ||
+			s.Tenant != "tenant-a" || snap.Caller == nil || snap.Caller.Tenant != "alpha" {
+			t.Errorf("row = %s of %s, snapshot = %+v, %v; want the round 1 of tenant-a from alpha", s.Trigger, s.Tenant, snap, err)
+		}
+	})
+	t.Run("the task has no export", func(t *testing.T) {
+		f, ask := roundFixture(t)
+		f.want(t, foreign(ask), Refused, pipeapi.ReasonTaskNotAvailable)
+	})
+	t.Run("the task gave no consent", func(t *testing.T) {
+		f, ask := roundFixture(t)
+		f.export()
+		f.consent(agent.CauseBuildFailed)
+		f.want(t, foreign(ask), Refused, pipeapi.ReasonFollowUpNotAllowed)
+	})
+}
+
 // TestFollowUpOrder has two lines of the rule that are true at one time in each case. The
 // one with the lower number decides.
 func TestFollowUpOrder(t *testing.T) {

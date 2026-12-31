@@ -558,8 +558,8 @@ export interface TenantPipelines {
   /** Warm standby members. Default 0, range 0 to 8. */
   standby?: number;
   /**
-   * Grants of this tenant's jobs and locks to other tenants. An absent
-   * list exports nothing.
+   * Grants of this tenant's jobs, locks, and agent tasks to other tenants. An
+   * absent list exports nothing.
    */
   exports?: TenantExport[];
   /** Outward notifications. The completion webhook is set through the API, not the form. */
@@ -652,15 +652,17 @@ export interface TenantJobRetention {
 }
 
 /**
- * One grant a pipelines tenant makes to other tenants: a job pattern or a
- * list of lock patterns, plus the callers allowed to use it. Exactly one
- * of job or locks is set.
+ * One grant a pipelines tenant makes to other tenants: a job pattern, a list
+ * of lock patterns, or a list of agent task names, plus the callers allowed to
+ * use it. Exactly one of job, locks, or tasks is set.
  */
 export interface TenantExport {
-  /** Folder-relative job glob this tenant exports. Exactly one of job or locks is set. */
+  /** Folder-relative job glob this tenant exports. Exactly one of job, locks, or tasks is set. */
   job?: string;
-  /** Prefix-relative lock-name globs this tenant exports. Exactly one of job or locks is set. */
+  /** Prefix-relative lock-name globs this tenant exports. Exactly one of job, locks, or tasks is set. */
   locks?: string[];
+  /** Exact names of this tenant's own agent tasks. The server sends none while agent tasks are off. */
+  tasks?: string[];
   /** Tenant names allowed to use this export. */
   callers: string[];
 }

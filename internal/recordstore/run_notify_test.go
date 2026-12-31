@@ -981,3 +981,37 @@ func marshalNotification(t *testing.T, n RunNotification) map[string]any {
 	}
 	return body
 }
+
+// TestForeignTaskNotification covers the scenario "A task of another tenant tells
+// nothing to its tenant": the subject names the tenant of the build alone.
+func TestForeignTaskNotification(t *testing.T) {
+	t.Parallel()
+
+	fx := newTaskFixture(t)
+	fx.exportsOf(t, "uid-beta", `[{"tasks":["review"],"callers":["acme"]}]`)
+	run := fx.newRun(t)
+	// wantSent tests the tenant of each payload too.
+	step := func(name string, fn func()) {
+		t.Helper()
+		before := fx.sent.count()
+		fx.wantSent(t, run, 1, fn)
+		if got, want := fx.sent.subject(before), "runs."+testCluster+"."+testTenant; got != want {
+			t.Errorf("%s: the notification is on %s, want %s", name, got, want)
+		}
+	}
+	req := startOf(run, "beta/review")
+	step("the reservation", func() { fx.wantAdmission(t, req, taskAdmissionPending) })
+	session := fx.foreignSession(t, run, req)
+	notices := &taskNotices{deps: fx.workerDeps()}
+	notice := []byte(`{"session_id":"` + session.String() + `","kind":"agent_task","tenant":"beta"}`)
+	step("the link", func() { notices.handle(t.Context(), notice) })
+	fx.endSession(t, session, "completed")
+	step("the end", func() { notices.handle(t.Context(), notice) })
+
+	// The round is the other path to a link.
+	run = fx.newRun(t)
+	req = startOf(run, "beta/review")
+	step("the second reservation", func() { fx.wantAdmission(t, req, taskAdmissionPending) })
+	fx.foreignSession(t, run, req)
+	step("the link of the round", func() { fx.round(t, nil) })
+}

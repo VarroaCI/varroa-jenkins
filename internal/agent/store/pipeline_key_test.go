@@ -36,6 +36,12 @@ func TestSessionByPipelineKey(t *testing.T) {
 	want := add(key)
 	add("pipeline:r1:s1:a2")
 	add("cron:1")
+	if got, err := p.SessionByPipelineKey(ctx, key); err != nil || got.ID != want.ID {
+		t.Errorf("session = %s, %v; want %s", got.ID, err, want.ID)
+	}
+	if _, err := p.SessionByPipelineKey(ctx, "pipeline:r1:s1:a3"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("an absent key = %v, want ErrNotFound", err)
+	}
 	err = pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
 		if got, err := p.SessionByPipelineKeyTx(ctx, tx, key); err != nil || got.ID != want.ID {
 			t.Errorf("session = %s, %v; want %s", got.ID, err, want.ID)

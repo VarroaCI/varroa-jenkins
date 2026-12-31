@@ -77,7 +77,7 @@ type tenantPipelinesEntry struct {
 	Standby *int32 `json:"standby,omitempty"`
 
 	// Exports carries spec.pipelines.exports: the grants this tenant makes
-	// of its own jobs and locks to other tenants. Reading it needs
+	// of its own jobs, locks, and agent tasks to other tenants. Reading it needs
 	// CanReadPipeline on the owning tenant; writing it needs the tenant's
 	// pipelines:admin capability. Neither check is controller-scoped,
 	// because a grant belongs to a tenant, not to a cell.
@@ -130,10 +130,12 @@ type tenantWebhookSecretEntry struct {
 }
 
 // tenantExportEntry is the JSON shape of one spec.pipelines.exports entry.
-// Exactly one of Job or Locks is set; the CRD's CEL rules enforce it.
+// Exactly one of Job, Locks, or Tasks is set; the CRD's CEL rules enforce it.
+// Tasks exists only with agent tasks on.
 type tenantExportEntry struct {
 	Job     string   `json:"job,omitempty"`
 	Locks   []string `json:"locks,omitempty"`
+	Tasks   []string `json:"tasks,omitempty"`
 	Callers []string `json:"callers,omitempty"`
 }
 
@@ -213,6 +215,7 @@ func tenantPipelinesEntryFromSpec(p *v1alpha1.TenantPipelinesSpec) *tenantPipeli
 		e.Exports = append(e.Exports, tenantExportEntry{
 			Job:     exp.Job,
 			Locks:   exp.Locks,
+			Tasks:   exp.Tasks,
 			Callers: exp.Callers,
 		})
 	}
@@ -265,6 +268,7 @@ func tenantPipelinesSpecFromEntry(e *tenantPipelinesEntry) *v1alpha1.TenantPipel
 		spec.Exports = append(spec.Exports, v1alpha1.TenantExport{
 			Job:     exp.Job,
 			Locks:   exp.Locks,
+			Tasks:   exp.Tasks,
 			Callers: exp.Callers,
 		})
 	}
@@ -326,6 +330,9 @@ func validateTenantPipelines(p *tenantPipelinesEntry, namespaces []string) strin
 		return "pipelines.standby must be between 0 and 8"
 	}
 	for i, exp := range p.Exports {
+		if exp.Tasks != nil && len(exp.Tasks) == 0 {
+			return fmt.Sprintf("pipelines.exports[%d].tasks must name at least one task", i)
+		}
 		if len(exp.Callers) == 0 {
 			return fmt.Sprintf("pipelines.exports[%d].callers is required", i)
 		}
@@ -428,6 +435,22 @@ func tenantFromCRD(t *v1alpha1.Tenant) tenantEntry {
 	}
 }
 
+// tenantView is the read of a Tenant for a client. With agent tasks off, it leaves
+// out each task export whole, so a client sees no entry without a job and a lock. An
+// entry with an empty list of tasks grants nothing, and no read shows it.
+func (s *Server) tenantView(t *v1alpha1.Tenant) tenantEntry {
+	e := tenantFromCRD(t)
+	if e.Pipelines != nil {
+		e.Pipelines.Exports = slices.DeleteFunc(e.Pipelines.Exports, func(x tenantExportEntry) bool {
+			if len(x.Tasks) > 0 {
+				return !s.deps.AgentTasks
+			}
+			return x.Job == "" && len(x.Locks) == 0
+		})
+	}
+	return e
+}
+
 // HandleTenants dispatches /tenants requests:
 //
 //	GET    /tenants          — list tenants (admin)
@@ -459,7 +482,7 @@ func (s *Server) handleListTenants(w http.ResponseWriter, r *http.Request) {
 
 	result := make([]tenantEntry, 0, len(tenants))
 	for _, t := range tenants {
-		result = append(result, tenantFromCRD(t))
+		result = append(result, s.tenantView(t))
 	}
 	s.writeJSON(w, http.StatusOK, itemsEnvelope(result))
 }
@@ -533,6 +556,10 @@ func (s *Server) handleCreateTenant(w http.ResponseWriter, r *http.Request) {
 		Spec: tenantSpecFromRequest(req),
 	}
 	if msg := s.tenantSecretsRefusal(v1alpha1.TenantSpec{}, tenant.Spec); msg != "" {
+		s.writeJSONError(w, http.StatusBadRequest, msg)
+		return
+	}
+	if msg := s.keepTaskExports(v1alpha1.TenantSpec{}, &tenant.Spec); msg != "" {
 		s.writeJSONError(w, http.StatusBadRequest, msg)
 		return
 	}
@@ -626,7 +653,7 @@ func (s *Server) handleGetTenant(w http.ResponseWriter, r *http.Request, name st
 		return
 	}
 
-	s.writeJSON(w, http.StatusOK, tenantFromCRD(tenant))
+	s.writeJSON(w, http.StatusOK, s.tenantView(tenant))
 }
 
 func (s *Server) handleUpdateTenant(w http.ResponseWriter, r *http.Request, name string) {
@@ -717,6 +744,10 @@ func (s *Server) handleUpdateTenant(w http.ResponseWriter, r *http.Request, name
 		s.writeJSONError(w, http.StatusBadRequest, msg)
 		return
 	}
+	if msg := s.keepTaskExports(before, &tenant.Spec); msg != "" {
+		s.writeJSONError(w, http.StatusBadRequest, msg)
+		return
+	}
 
 	if err := crdstore.ApplyAt[v1alpha1.Tenant](ctx, s.deps.Store, tenant); err != nil {
 		if apierrors.IsConflict(err) {
@@ -773,6 +804,54 @@ func tenantSecrets(spec v1alpha1.TenantSpec) *v1alpha1.TenantSecretsSpec {
 		return nil
 	}
 	return spec.Pipelines.Secrets
+}
+
+// keepTaskExports puts the stored task exports into next while agent tasks are off,
+// because a read of the client did not show them. Each one goes to its stored
+// place, so a write of another field changes no export. It answers the message that
+// refuses a write with other task exports than the stored ones. With agent tasks
+// on, the body decides alone. The removal of spec.pipelines would remove the exports
+// too, so it is refused while there are any.
+func (s *Server) keepTaskExports(stored v1alpha1.TenantSpec, next *v1alpha1.TenantSpec) string {
+	if s.deps.AgentTasks {
+		return ""
+	}
+	sent, kept := taskExports(next), taskExports(&stored)
+	if next.Pipelines == nil {
+		if len(kept) > 0 {
+			return "pipelines cannot be removed while agent tasks are off: it holds exports of agent tasks, and agentTasks.enabled of the chart is false"
+		}
+		return ""
+	}
+	if len(sent) > 0 {
+		if equality.Semantic.DeepEqual(sent, kept) {
+			return ""
+		}
+		return "pipelines.exports[].tasks cannot change while agent tasks are off: agentTasks.enabled of the chart is false"
+	}
+	if len(kept) == 0 {
+		return ""
+	}
+	for i, exp := range stored.Pipelines.Exports {
+		if len(exp.Tasks) > 0 {
+			next.Pipelines.Exports = slices.Insert(next.Pipelines.Exports, min(i, len(next.Pipelines.Exports)), exp)
+		}
+	}
+	return ""
+}
+
+// taskExports answers the entries of spec.pipelines.exports that name agent tasks.
+func taskExports(spec *v1alpha1.TenantSpec) []v1alpha1.TenantExport {
+	if spec.Pipelines == nil {
+		return nil
+	}
+	var out []v1alpha1.TenantExport
+	for _, exp := range spec.Pipelines.Exports {
+		if len(exp.Tasks) > 0 {
+			out = append(out, exp)
+		}
+	}
+	return out
 }
 
 // tenantSpecEqualExceptTenantOwned reports whether a and b differ only in

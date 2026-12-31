@@ -1430,3 +1430,166 @@ func TestTenantHandlers_ReleaseNamespaceRefused(t *testing.T) {
 		}
 	})
 }
+
+// TestTenantTaskExports covers spec.pipelines.exports[].tasks. With agent tasks off,
+// no read shows a task export, and no write changes one.
+func TestTenantTaskExports(t *testing.T) {
+	jobs := v1alpha1.TenantExport{Job: "release/*", Callers: []string{"search"}}
+	review := v1alpha1.TenantExport{Tasks: []string{"review"}, Callers: []string{"search"}}
+	locks := v1alpha1.TenantExport{Locks: []string{"deploy-*"}, Callers: []string{"search"}}
+	setup := func(t *testing.T, on bool, exports ...v1alpha1.TenantExport) (*Server, *crdstore.Fake, context.Context) {
+		t.Helper()
+		srv, store, ctx := adminTenantTestServer(t)
+		srv.deps.AgentTasks = on
+		crdstore.MustSeed(store, &v1alpha1.Tenant{
+			ObjectMeta: metav1.ObjectMeta{Name: "payments"},
+			Spec: v1alpha1.TenantSpec{Namespaces: []string{"ns1"}, Pipelines: &v1alpha1.TenantPipelinesSpec{
+				Profile: "lts", AgentNamespace: "ns1", Exports: exports}},
+		})
+		return srv, store, ctx
+	}
+	put := func(t *testing.T, srv *Server, store *crdstore.Fake, ctx context.Context, exports string) *httptest.ResponseRecorder {
+		t.Helper()
+		return putTenant(ctx, t, srv, tenantBodyAt(t, `{"name":"payments","displayName":"Payments","namespaces":["ns1"],
+			"pipelines":{"profile":"lts","agentNamespace":"ns1","exports":`+exports+`}}`, storedPaymentsVersion(t, store)))
+	}
+	wantStored := func(t *testing.T, store *crdstore.Fake, want ...v1alpha1.TenantExport) {
+		t.Helper()
+		got, err := crdstore.Get[v1alpha1.Tenant](context.Background(), store, "payments", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Spec.Pipelines.Exports) != len(want) || len(want) > 0 && !reflect.DeepEqual(got.Spec.Pipelines.Exports, want) {
+			t.Errorf("stored exports = %+v, want %+v", got.Spec.Pipelines.Exports, want)
+		}
+	}
+	// read answers the raw text of the detail and of the list.
+	read := func(t *testing.T, srv *Server, ctx context.Context) (detail, list string) {
+		t.Helper()
+		d, l := httptest.NewRecorder(), httptest.NewRecorder()
+		srv.HandleTenantDispatch(d, httptest.NewRequest(http.MethodGet, "/tenants/payments", nil).WithContext(ctx))
+		srv.HandleTenants(l, httptest.NewRequest(http.MethodGet, "/tenants", nil).WithContext(ctx))
+		if d.Code != http.StatusOK || l.Code != http.StatusOK {
+			t.Fatalf("reads = %d and %d, want 200", d.Code, l.Code)
+		}
+		return d.Body.String(), l.Body.String()
+	}
+
+	t.Run("on: read, add, change, and remove", func(t *testing.T) {
+		srv, store, ctx := setup(t, true, jobs)
+		for _, step := range []struct {
+			body string
+			want []v1alpha1.TenantExport
+		}{
+			{`[{"job":"release/*","callers":["search"]},{"tasks":["review"],"callers":["search"]}]`, []v1alpha1.TenantExport{jobs, review}},
+			{`[{"job":"release/*","callers":["search"]},{"tasks":["review","fix"],"callers":["search"]}]`,
+				[]v1alpha1.TenantExport{jobs, {Tasks: []string{"review", "fix"}, Callers: []string{"search"}}}},
+			{`[{"job":"release/*","callers":["search"]}]`, []v1alpha1.TenantExport{jobs}},
+		} {
+			if w := put(t, srv, store, ctx, step.body); w.Code != http.StatusOK {
+				t.Fatalf("PUT %s = %d %s, want 200", step.body, w.Code, w.Body)
+			}
+			wantStored(t, store, step.want...)
+			detail, list := read(t, srv, ctx)
+			if shown := strings.Contains(detail, `"tasks":["review"`) && strings.Contains(list, `"tasks":["review"`); shown != (len(step.want) == 2) {
+				t.Errorf("the reads after %s are %s and %s", step.body, detail, list)
+			}
+		}
+	})
+	t.Run("off: a read has no field and no empty entry", func(t *testing.T) {
+		srv, _, ctx := setup(t, false, jobs, review, locks)
+		detail, list := read(t, srv, ctx)
+		for _, text := range []string{detail, list} {
+			if strings.Contains(text, "tasks") || strings.Contains(text, "review") || strings.Count(text, `"callers"`) != 2 {
+				t.Errorf("read = %s, want the job export and the lock export alone", text)
+			}
+		}
+	})
+	t.Run("off: an unrelated save keeps the stored entry", func(t *testing.T) {
+		srv, store, ctx := setup(t, false, jobs, review, locks)
+		w := put(t, srv, store, ctx, `[{"job":"release/*","callers":["search"]},{"locks":["deploy-*"],"callers":["search"]}]`)
+		if w.Code != http.StatusOK {
+			t.Fatalf("PUT = %d %s, want 200", w.Code, w.Body)
+		}
+		wantStored(t, store, jobs, review, locks)
+		if w := put(t, srv, store, ctx, `[]`); w.Code != http.StatusOK {
+			t.Fatalf("PUT = %d %s, want 200", w.Code, w.Body)
+		}
+		wantStored(t, store, review)
+	})
+	t.Run("off: a body that repeats the stored entry passes", func(t *testing.T) {
+		srv, store, ctx := setup(t, false, jobs, review)
+		if w := put(t, srv, store, ctx, `[{"job":"release/*","callers":["search"]},{"tasks":["review"],"callers":["search"]}]`); w.Code != http.StatusOK {
+			t.Fatalf("PUT = %d %s, want 200", w.Code, w.Body)
+		}
+		wantStored(t, store, jobs, review)
+	})
+	t.Run("off: an added or changed entry is refused", func(t *testing.T) {
+		srv, store, ctx := setup(t, false, jobs, review)
+		for _, body := range []string{
+			`[{"job":"release/*","callers":["search"]},{"tasks":["review","fix"],"callers":["search"]}]`,
+			`[{"tasks":["review"],"callers":["search","alpha"]}]`,
+		} {
+			if w := put(t, srv, store, ctx, body); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "agent tasks are off") {
+				t.Errorf("PUT %s = %d %s, want 400 that names the feature", body, w.Code, w.Body)
+			}
+		}
+		wantStored(t, store, jobs, review)
+		w := httptest.NewRecorder()
+		srv.HandleTenants(w, httptest.NewRequest(http.MethodPost, "/tenants", strings.NewReader(`{"name":"beta","namespaces":["ns2"],
+			"pipelines":{"profile":"lts","agentNamespace":"ns2","exports":[{"tasks":["review"],"callers":["search"]}]}}`)).WithContext(ctx))
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("POST = %d %s, want 400", w.Code, w.Body)
+		}
+	})
+	t.Run("off: a tenant pipelines admin keeps the entry too", func(t *testing.T) {
+		srv, store, ctx := tenantPipelinesTenantTestServer(t, "bob", "pipelines-admin")
+		crdstore.MustSeed(store, &v1alpha1.Tenant{
+			ObjectMeta: metav1.ObjectMeta{Name: "payments"},
+			Spec: v1alpha1.TenantSpec{DisplayName: "Payments", Namespaces: []string{"ns1"}, Pipelines: &v1alpha1.TenantPipelinesSpec{
+				Profile: "lts", AgentNamespace: "ns1", Exports: []v1alpha1.TenantExport{review}}},
+		})
+		if w := put(t, srv, store, ctx, `[{"job":"release/*","callers":["search"]}]`); w.Code != http.StatusOK {
+			t.Fatalf("PUT = %d %s, want 200", w.Code, w.Body)
+		}
+		wantStored(t, store, review, jobs)
+	})
+	t.Run("a removal of the pipelines section", func(t *testing.T) {
+		remove := func(srv *Server, store *crdstore.Fake, ctx context.Context) *httptest.ResponseRecorder {
+			return putTenant(ctx, t, srv, tenantBodyAt(t, `{"name":"payments","displayName":"Payments","namespaces":["ns1"]}`, storedPaymentsVersion(t, store)))
+		}
+		srv, store, ctx := setup(t, false, jobs, review)
+		if w := remove(srv, store, ctx); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "exports of agent tasks") || !strings.Contains(w.Body.String(), "agentTasks.enabled") {
+			t.Errorf("off: PUT = %d %s, want 400 that names the reason", w.Code, w.Body)
+		}
+		wantStored(t, store, jobs, review)
+
+		for on, exports := range map[bool][]v1alpha1.TenantExport{true: {jobs, review}, false: {jobs}} {
+			srv, store, ctx = setup(t, on, exports...)
+			if w := remove(srv, store, ctx); w.Code != http.StatusOK {
+				t.Fatalf("tasks on = %v: PUT = %d %s, want 200", on, w.Code, w.Body)
+			}
+			got, err := crdstore.Get[v1alpha1.Tenant](ctx, store, "payments", "")
+			if err != nil || got.Spec.Pipelines != nil {
+				t.Errorf("tasks on = %v: pipelines = %+v, %v; want none", on, got.Spec.Pipelines, err)
+			}
+		}
+	})
+	t.Run("an empty list of tasks", func(t *testing.T) {
+		for _, on := range []bool{true, false} {
+			srv, store, ctx := setup(t, on, jobs, v1alpha1.TenantExport{Tasks: []string{}, Callers: []string{"search"}})
+			detail, list := read(t, srv, ctx)
+			if strings.Count(detail, `"callers"`) != 1 || strings.Count(list, `"callers"`) != 1 {
+				t.Errorf("tasks on = %v: reads = %s and %s, want the job export alone", on, detail, list)
+			}
+			// The save of what the read shows passes, and it removes the empty entry.
+			if w := put(t, srv, store, ctx, `[{"job":"release/*","callers":["search"]}]`); w.Code != http.StatusOK {
+				t.Fatalf("tasks on = %v: PUT = %d %s, want 200", on, w.Code, w.Body)
+			}
+			wantStored(t, store, jobs)
+			if w := put(t, srv, store, ctx, `[{"tasks":[],"callers":["search"]}]`); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "exports[0].tasks") {
+				t.Errorf("tasks on = %v: PUT of an empty list = %d %s, want 400", on, w.Code, w.Body)
+			}
+		}
+	})
+}

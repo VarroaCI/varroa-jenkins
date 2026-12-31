@@ -62,7 +62,7 @@ func (m *CrossTenantMetrics) addGrantDenied(ctx context.Context, reason string) 
 	m.grantDenied.Add(ctx, 1, metric.WithAttributes(attribute.String("reason", reason)))
 }
 
-// The seven recorder_crosstenant_grant_denied_total reason values,
+// The recorder_crosstenant_grant_denied_total reason values,
 // design.md D5's grant-message cause table.
 const (
 	denialReasonNotPlaced       = "not_placed"
@@ -71,12 +71,13 @@ const (
 	denialReasonAmbiguousTarget = "ambiguous_target"
 	denialReasonNoJobExport     = "no_job_export"
 	denialReasonNoLockExport    = "no_lock_export"
+	denialReasonNoTaskExport    = "no_task_export"
 	denialReasonCallerNotListed = "caller_not_listed"
 	denialReasonOther           = "other"
 )
 
 // crossTenantGrantDenialReason maps a CROSS_TENANT veto's message to one
-// of the grant-message cause table's seven rows. GrantResult carries no
+// of the grant-message cause table's rows. GrantResult carries no
 // machine-readable cause of its own: its shape stays fixed to Allow,
 // ReasonCode, and Message, because ledger_fence_placement.go converts a
 // GrantResult straight to a FenceResult with an identical field list. The
@@ -96,6 +97,8 @@ func crossTenantGrantDenialReason(message string) string {
 		return denialReasonNoJobExport
 	case strings.Contains(message, "exports no lock matching"):
 		return denialReasonNoLockExport
+	case strings.Contains(message, "exports no task matching"):
+		return denialReasonNoTaskExport
 	case strings.Contains(message, "does not grant"):
 		return denialReasonCallerNotListed
 	default:

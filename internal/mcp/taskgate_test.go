@@ -347,6 +347,136 @@ func TestTaskGateLinkedTasks(t *testing.T) {
 	})
 }
 
+// buildReader holds the row of one build.
+type buildReader struct {
+	*fakePipelineReader
+	build recordstore.Run
+}
+
+func (r buildReader) GetRunRow(context.Context, string) (recordstore.Run, error) { return r.build, nil }
+
+// startedRunDeps gives one run of the task triage that a build started and cancelled. A
+// caller of pipelinesTestClaims can read the build.
+func startedRunDeps(t *testing.T) (*api.Dependencies, string) {
+	t.Helper()
+	deps := agentTaskDeps("read")
+	build := uuid.NewString()
+	deps.RecordStore = buildReader{newFakePipelineReader(), recordstore.Run{
+		RunID: build, Tenant: "team-a", JobPath: "team-a/deploy", Status: "RUNNING", CreatedAt: time.Now(),
+	}}
+	id := uuid.MustParse(addToolRun(t, deps, agent.StateCancelled, time.Now()))
+	for path, value := range map[string]any{
+		"caller":        map[string]any{"cluster": "core", "tenant": "team-a", "runID": build, "stepID": "s1", "attempt": 1, "wait": "waited"},
+		agent.CtxReport: map[string]any{"cancelled_by": "run:team-a/" + build},
+	} {
+		if err := deps.Assistant.Store.SetTaskContext(t.Context(), id, []string{path}, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return deps, build
+}
+
+// runForms calls list_agent_task_runs and returns its only run of the text form and of
+// the structured form.
+func runForms(t *testing.T, h http.Handler) (text, structured map[string]any) {
+	t.Helper()
+	raw, failed := taskCall(t, h, "list_agent_task_runs", map[string]any{"tenant": "team-a", "task": "triage"})
+	type page struct{ Items []map[string]any }
+	var res struct {
+		Content           []struct{ Text string }
+		StructuredContent page
+	}
+	if err := json.Unmarshal([]byte(raw), &res); err != nil || failed || len(res.Content) != 1 || len(res.StructuredContent.Items) != 1 {
+		t.Fatalf("list_agent_task_runs = %s, %v, want one run in both forms", raw, err)
+	}
+	var content page
+	if err := json.Unmarshal([]byte(res.Content[0].Text), &content); err != nil || len(content.Items) != 1 {
+		t.Fatalf("text = %s, %v, want one run", res.Content[0].Text, err)
+	}
+	return content.Items[0], res.StructuredContent.Items[0]
+}
+
+// setTenantLevel stores the level of team-a.
+func setTenantLevel(t *testing.T, deps *api.Dependencies, level agent.DataSharing) {
+	t.Helper()
+	patch := store.SettingsPatch{TenantSet: &agent.TenantLevel{Tenant: "team-a", Level: level}}
+	if _, err := deps.Assistant.Store.PutSettings(t.Context(), agent.ScopeGlobal, patch, "admin"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// noSettings is a store that cannot read the settings.
+type noSettings struct{ store.Store }
+
+func (noSettings) GetSettings(context.Context, string) (agent.Settings, error) {
+	return agent.Settings{}, errors.New("no answer")
+}
+
+// TestTaskGateFiltersBothForms reads a task run whose build has a tenant at none.
+func TestTaskGateFiltersBothForms(t *testing.T) {
+	snap := snapshot.Snapshot{DataSharing: "logs"}
+	cut := func(t *testing.T, h http.Handler) {
+		t.Helper()
+		text, structured := runForms(t, h)
+		for form, run := range map[string]map[string]any{"text": text, "structured": structured} {
+			if !reflect.DeepEqual(run["startedBy"], map[string]any{"tenant": "team-a"}) || run["cancelledBy"] != "run:team-a" {
+				t.Errorf("%s: startedBy = %v, cancelledBy = %v; want the tenant alone", form, run["startedBy"], run["cancelledBy"])
+			}
+		}
+	}
+	t.Run("the tenant at none", func(t *testing.T) {
+		deps, _ := startedRunDeps(t)
+		setTenantLevel(t, deps, agent.DataNone)
+		cut(t, taskHandler(deps, pipelinesTestClaims, snap))
+	})
+	t.Run("the settings cannot be read", func(t *testing.T) {
+		deps, _ := startedRunDeps(t)
+		deps.Assistant.Store = noSettings{deps.Assistant.Store}
+		cut(t, taskHandler(deps, pipelinesTestClaims, snap))
+	})
+	t.Run("an error keeps its text", func(t *testing.T) {
+		deps, _ := startedRunDeps(t)
+		text, failed := taskCall(t, taskHandler(deps, pipelinesTestClaims, snap), "list_agent_task_runs", map[string]any{"tenant": "team-a", "task": "absent"})
+		if !failed || !strings.Contains(text, "not found") {
+			t.Errorf("list_agent_task_runs of an absent task = %s, want the error of the tool", text)
+		}
+	})
+}
+
+// TestPresentLevelsOfTheGate reads the callback of the gate.
+func TestPresentLevelsOfTheGate(t *testing.T) {
+	deps, _ := startedRunDeps(t)
+	want := func(name string, levels map[string]agent.DataSharing) {
+		t.Helper()
+		level := presentLevels(t.Context(), deps)
+		for tenant, want := range levels {
+			if got := level(tenant); got != want {
+				t.Errorf("%s: %q = %s, want %s", name, tenant, got, want)
+			}
+		}
+	}
+	want("no stored level", map[string]agent.DataSharing{"team-a": agent.DataLogs, "gone": agent.DataNone, "": agent.DataNone})
+	setTenantLevel(t, deps, agent.DataMetadata)
+	want("a stored level", map[string]agent.DataSharing{"team-a": agent.DataMetadata, "gone": agent.DataNone})
+	deps.AgentTaskSource = nil
+	want("no cache", map[string]agent.DataSharing{"team-a": agent.DataNone})
+}
+
+// TestLoweredLevelAppliesAtTheNextCall lowers the tenant of the build between two calls.
+func TestLoweredLevelAppliesAtTheNextCall(t *testing.T) {
+	deps, build := startedRunDeps(t)
+	h := taskHandler(deps, pipelinesTestClaims, snapshot.Snapshot{DataSharing: "logs"})
+	for _, want := range []any{build, nil} {
+		text, structured := runForms(t, h)
+		for form, run := range map[string]map[string]any{"text": text, "structured": structured} {
+			if got := run["startedBy"].(map[string]any)["runId"]; got != want {
+				t.Errorf("%s: run id of the build = %v, want %v", form, got, want)
+			}
+		}
+		setTenantLevel(t, deps, agent.DataNone)
+	}
+}
+
 // TestTaskGateRepoRead proves that read_repo_file reads the workspace of the run
 // at its base commit, and no other repository.
 func TestTaskGateRepoRead(t *testing.T) {

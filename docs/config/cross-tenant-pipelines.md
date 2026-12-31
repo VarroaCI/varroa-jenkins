@@ -212,14 +212,43 @@ spec:
         callers: ["payments"]
 ```
 
-Each entry names exactly one of two kinds, a `job` glob or a `locks` glob, plus `callers`, the Tenant
-names allowed to use it. `callers` is required and holds at least one Tenant name. A `job` glob matches the tenant's own job paths. A `locks` glob matches
+Each entry names exactly one of three kinds, a `job` glob, a `locks` glob, or a list of `tasks`, plus
+`callers`, the Tenant names allowed to use it. `callers` is required and holds at least one Tenant name. A `job` glob matches the tenant's own job paths. A `locks` glob matches
 the bare names of the tenant's own locks. Three metacharacters apply: `*` matches any characters
 except `/`, `**` crosses `/`, and `?` matches one character.
 
 An `exports` edit reaches the enforcing record store within one reconcile tick.
 
 An ungranted call fails with a message that starts "cross-tenant triggers go through Varroa."
+
+### Export an agent task
+
+With [agent tasks](../agents/agent-tasks.md) on, a tenant can export a task to other tenants:
+
+```yaml
+    exports:
+      - tasks: ["review"]
+        callers: ["payments"]
+```
+
+- Each name in `tasks` is the exact name of a task. A pattern grants nothing.
+- The export gives the state and the result of the task run to each job of each named tenant. The
+  `jobs` list of the task does not limit the jobs of another tenant.
+- The task still needs a trigger of the type `pipeline`.
+- When a task has access to secret data, export it only to the tenants that can get its result.
+- The end of an export stops new starts. A task run that already started continues, and its build gets
+  the result.
+- The exporting tenant must be on the core cluster.
+
+A build that names a task with no export to its tenant gets `TASK_NOT_AVAILABLE`. That build gets the
+same answer for a task that does not exist. The step `varroa.agentTask` does not take a task of another tenant yet.
+
+With agent tasks off, the dashboard and the API do not show the task exports of a `Tenant`, and they
+refuse a change of them. A save of another field keeps them. The API also refuses the removal of
+`pipelines` while they exist.
+
+During an upgrade, store no task export before each BFF replica runs the new version. An older replica
+shows the entry with no task, and a save without that entry removes the export.
 
 ## The dependency edge
 

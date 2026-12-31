@@ -56,6 +56,8 @@ func (fixedTenants) RunTenant(context.Context, string) (string, error) { return 
 
 func (fixedTenants) TenantTenant(context.Context, string) (string, error) { return "obj", nil }
 
+func (fixedTenants) TenantExists(string) bool { return true }
+
 // TestKillSwitch_EndsCancelledKillSwitch proves that a kill switch set during a
 // run stops the next provider call. The session ends cancelled with the
 // kill_switch code, and the provider sees one call.

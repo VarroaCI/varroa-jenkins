@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"sync"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -124,7 +125,7 @@ func taskMiddleware(s *server.MCPServer, deps *api.Dependencies) server.ToolHand
 				values["repo"], values["revision"] = snap.Workspace.Repository, snap.BaseCommit
 			}
 			res, err := next(agent.WithSessionContext(ctx, agent.SessionContext{SessionID: sess.ID, Values: values}), req)
-			filterResult(name, agent.DataSharing(snap.DataSharing), res)
+			filterResult(name, agent.DataSharing(snap.DataSharing), presentLevels(ctx, deps), res)
 			if name == "get_run" {
 				cutLinkedTasks(res)
 			}
@@ -134,9 +135,34 @@ func taskMiddleware(s *server.MCPServer, deps *api.Dependencies) server.ToolHand
 }
 
 // filterResult removes the fields above the level from both forms of a result:
-// the text and the structured content hold the same object.
-func filterResult(tool string, level agent.DataSharing, res *mcp.CallToolResult) {
-	rewriteResult(res, func(content string) string { return datashare.Filter(tool, level, content) })
+// the text and the structured content hold the same object. levelOf gives the level of
+// each tenant that the result links to. An error text holds no linked content.
+func filterResult(tool string, level agent.DataSharing, levelOf func(string) agent.DataSharing, res *mcp.CallToolResult) {
+	rewriteResult(res, func(content string) string {
+		content = datashare.Filter(tool, level, content)
+		if res.IsError {
+			return content
+		}
+		return datashare.FilterLinked(tool, level, levelOf, content)
+	})
+}
+
+// presentLevels gives the present level of each tenant for one result. The first use
+// reads the settings, so a result with no linked tenant costs no read. After a failed
+// read, each tenant is at none. A tenant with no Tenant object is at none too.
+func presentLevels(ctx context.Context, deps *api.Dependencies) func(string) agent.DataSharing {
+	read := sync.OnceValue(func() func(string) agent.DataSharing {
+		none := func(string) agent.DataSharing { return agent.DataNone }
+		if deps.Assistant == nil || deps.Assistant.Store == nil {
+			return none
+		}
+		settings, err := deps.Assistant.Store.GetSettings(ctx, agent.ScopeGlobal)
+		if err != nil {
+			return none
+		}
+		return datashare.PresentLevels(settings.TenantDataSharing, func(tenant string) bool { return api.TaskTenantExists(deps, tenant) })
+	})
+	return func(tenant string) agent.DataSharing { return read()(tenant) }
 }
 
 // cutLinkedTasks cuts each task run of a get_run answer to its task and its state, in

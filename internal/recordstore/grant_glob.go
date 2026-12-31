@@ -2,15 +2,17 @@ package recordstore
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
-// matchExportEntries finds every entry of exports whose glob matches
-// resource for kind, so the grant orders can take the union of every
+// matchExportEntries finds every entry of exports that matches resource
+// for kind, so the grant orders can take the union of every
 // matching entry's callers rather than only the first one. A job
 // resource is made relative to target's own folder before it is
 // matched; a lock resource arrives already relative to target's own
-// prefix. It answers ok=false when no entry matches, or when a job
+// prefix. A task matches its exact name alone, so a value with a glob
+// character names no task. It answers ok=false when no entry matches, or when a job
 // resource does not carry target's folder prefix at all.
 func matchExportEntries(exports []exportEntry, kind GrantResourceKind, resource, target string) ([]exportEntry, bool) {
 	var matches []exportEntry
@@ -32,6 +34,12 @@ func matchExportEntries(exports []exportEntry, kind GrantResourceKind, resource,
 					matches = append(matches, e)
 					break
 				}
+			}
+		}
+	case GrantResourceTask:
+		for _, e := range exports {
+			if slices.Contains(e.Tasks, resource) {
+				matches = append(matches, e)
 			}
 		}
 	}

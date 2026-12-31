@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { ApiError } from "../hooks/useApi";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import TenantForm from "./TenantForm";
 
@@ -35,6 +35,9 @@ vi.mock("../hooks/useClusters", () => ({
   useClusters: () => mockUseClustersData,
 }));
 
+const mockFeatures = vi.fn();
+vi.mock("../context/FeaturesContext", () => ({ useFeatures: () => mockFeatures() }));
+
 const bundleList = {
   items: [
     {
@@ -50,6 +53,7 @@ describe("TenantForm", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockParams = {};
+    mockFeatures.mockReturnValue({ agentTasks: false, secretsEngine: false });
     mockListRoles.mockResolvedValue({ items: [{ metadata: { name: "developer" } }] });
     mockListComposedBundles.mockResolvedValue(bundleList);
     mockCreateTenant.mockResolvedValue({ name: "alpha-team" });
@@ -584,6 +588,158 @@ describe("TenantForm", () => {
     expect(screen.getByDisplayValue("deploy-prod")).toBeInTheDocument();
     expect(screen.getByDisplayValue("payments")).toBeInTheDocument();
     expect(screen.getByDisplayValue("alpha")).toBeInTheDocument();
+  });
+
+  const taskExportTenant = {
+    name: "payments",
+    metadata: { resourceVersion: "7" },
+    namespaces: ["ns1"],
+    pipelines: {
+      profile: "lts",
+      agentNamespace: "ns1",
+      exports: [
+        { job: "release/*", callers: ["search"] },
+        { tasks: ["review", "fix"], callers: ["alpha"] },
+      ],
+    },
+  };
+
+  it("keeps a task export on save", async () => {
+    const user = userEvent.setup();
+    mockFeatures.mockReturnValue({ agentTasks: true, secretsEngine: false });
+    mockParams = { name: "payments" };
+    mockGetTenant.mockResolvedValue(taskExportTenant);
+    render(<TenantForm />);
+
+    expect(await screen.findByDisplayValue("review")).toBeInTheDocument();
+    expect(screen.getAllByLabelText("Export kind")[1]).toHaveValue("tasks");
+    await user.click(screen.getByText("Update"));
+    await waitFor(() => expect(mockUpdateTenant).toHaveBeenCalled());
+    expect(mockUpdateTenant.mock.calls[0][1].pipelines.exports).toEqual(taskExportTenant.pipelines.exports);
+  });
+
+  it("adds a task export with its names and its callers", async () => {
+    const user = userEvent.setup();
+    mockFeatures.mockReturnValue({ agentTasks: true, secretsEngine: false });
+    mockParams = { name: "payments" };
+    mockGetTenant.mockResolvedValue({ ...taskExportTenant, pipelines: { profile: "lts", agentNamespace: "ns1" } });
+    render(<TenantForm />);
+
+    await user.click(await screen.findByText("+ Add export"));
+    await user.selectOptions(screen.getByLabelText("Export kind"), "tasks");
+    await user.type(screen.getByPlaceholderText("Tenant name"), "alpha");
+    await user.click(screen.getByText("Update"));
+    expect(await screen.findByText("Export 1: at least one task name is required")).toBeInTheDocument();
+    expect(mockUpdateTenant).not.toHaveBeenCalled();
+
+    await user.type(screen.getByPlaceholderText(/^Task name/), "review");
+    await user.click(screen.getByText("+ Add task"));
+    await user.type(screen.getAllByPlaceholderText(/^Task name/)[1], "fix");
+    await user.click(screen.getByText("Update"));
+    await waitFor(() => expect(mockUpdateTenant).toHaveBeenCalled());
+    expect(mockUpdateTenant.mock.calls[0][1].pipelines.exports).toEqual([{ tasks: ["review", "fix"], callers: ["alpha"] }]);
+  });
+
+  it("sends each stored export value as it is", async () => {
+    const user = userEvent.setup();
+    mockFeatures.mockReturnValue({ agentTasks: true, secretsEngine: false });
+    mockParams = { name: "payments" };
+    const exports = [
+      { job: "release/* ", callers: [" search"] },
+      { locks: [" deploy-*", "db"], callers: ["alpha "] },
+      { tasks: ["review ", "fix"], callers: ["alpha", " beta"] },
+    ];
+    mockGetTenant.mockResolvedValue({ ...taskExportTenant, pipelines: { ...taskExportTenant.pipelines, exports } });
+    render(<TenantForm />);
+
+    // A change of one value leaves each other value as it is.
+    const fix = await screen.findByDisplayValue("fix");
+    await user.type(fix, "es");
+    await user.click(screen.getByText("Update"));
+    await waitFor(() => expect(mockUpdateTenant).toHaveBeenCalled());
+    expect(mockUpdateTenant.mock.calls[0][1].pipelines.exports).toEqual([
+      exports[0],
+      exports[1],
+      { tasks: ["review ", "fixes"], callers: ["alpha", " beta"] },
+    ]);
+  });
+
+  it.each([
+    ["a job", { job: "release/*", callers: ["search"] }, "release/*"],
+    ["a lock", { locks: ["deploy-prod"], callers: ["search"] }, "deploy-prod"],
+    ["a task", { tasks: ["review"], callers: ["search"] }, "review"],
+    ["a caller", { tasks: ["review"], callers: ["search"] }, "search"],
+  ])("refuses white space at the end of %s", async (_name, entry, value) => {
+    const user = userEvent.setup();
+    mockFeatures.mockReturnValue({ agentTasks: true, secretsEngine: false });
+    mockParams = { name: "payments" };
+    mockGetTenant.mockResolvedValue({ ...taskExportTenant, pipelines: { ...taskExportTenant.pipelines, exports: [entry] } });
+    render(<TenantForm />);
+
+    await user.type(await screen.findByDisplayValue(value), " ");
+    await user.click(screen.getByText("Update"));
+    expect(await screen.findByText(`Export 1: remove the white space at the start or the end of "${value} "`)).toBeInTheDocument();
+    expect(mockUpdateTenant).not.toHaveBeenCalled();
+  });
+
+  it("refuses a white space value that only another field or row stores", async () => {
+    const user = userEvent.setup();
+    mockFeatures.mockReturnValue({ agentTasks: true, secretsEngine: false });
+    mockParams = { name: "payments" };
+    const exports = [{ tasks: [" review", "fix"], callers: ["alpha"] }];
+    mockGetTenant.mockResolvedValue({ ...taskExportTenant, pipelines: { ...taskExportTenant.pipelines, exports } });
+    render(<TenantForm />);
+    const refused = 'Export 1: remove the white space at the start or the end of " review"';
+
+    const caller = await screen.findByDisplayValue("alpha");
+    await user.clear(caller);
+    await user.type(caller, " review");
+    await user.click(screen.getByText("Update"));
+    expect(await screen.findAllByText(refused)).toHaveLength(1);
+
+    await user.clear(caller);
+    await user.type(caller, "alpha");
+    const fix = screen.getByDisplayValue("fix");
+    await user.clear(fix);
+    await user.type(fix, " review");
+    await user.click(screen.getByText("Update"));
+    expect(await screen.findAllByText(refused)).toHaveLength(1);
+    expect(mockUpdateTenant).not.toHaveBeenCalled();
+  });
+
+  it("keeps the stored value of a row after the removal of the row before it", async () => {
+    const user = userEvent.setup();
+    mockFeatures.mockReturnValue({ agentTasks: true, secretsEngine: false });
+    mockParams = { name: "payments" };
+    const exports = [{ tasks: ["fix", " review"], callers: ["alpha", " beta"] }];
+    mockGetTenant.mockResolvedValue({ ...taskExportTenant, pipelines: { ...taskExportTenant.pipelines, exports } });
+    render(<TenantForm />);
+
+    for (const value of ["fix", "alpha"]) {
+      const row = (await screen.findByDisplayValue(value)).parentElement!;
+      await user.click(within(row).getByText("×"));
+    }
+    await user.click(screen.getByText("Update"));
+    await waitFor(() => expect(mockUpdateTenant).toHaveBeenCalled());
+    expect(mockUpdateTenant.mock.calls[0][1].pipelines.exports).toEqual([{ tasks: [" review"], callers: [" beta"] }]);
+  });
+
+  it("shows no task export while the feature is off", async () => {
+    const user = userEvent.setup();
+    mockParams = { name: "payments" };
+    // The first read of the features can end after the read of the tenant, so the
+    // form can hold a task export and no feature.
+    mockGetTenant.mockResolvedValue(taskExportTenant);
+    render(<TenantForm />);
+
+    expect(await screen.findByDisplayValue("release/*")).toBeInTheDocument();
+    expect(screen.getAllByLabelText("Export kind")).toHaveLength(1);
+    expect(screen.queryByDisplayValue("review")).not.toBeInTheDocument();
+    expect(screen.queryByText("Agent tasks")).not.toBeInTheDocument();
+    expect(screen.queryByText(/task run/)).not.toBeInTheDocument();
+    await user.click(screen.getByText("Update"));
+    await waitFor(() => expect(mockUpdateTenant).toHaveBeenCalled());
+    expect(mockUpdateTenant.mock.calls[0][1].pipelines.exports).toEqual(taskExportTenant.pipelines.exports);
   });
 
   it("keeps pipelines.retention on save", async () => {

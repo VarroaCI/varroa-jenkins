@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 
@@ -89,8 +90,9 @@ func startAgentTasks(ctx context.Context, dyn dynamic.Interface, pg *agentstore.
 	}
 	publish := func(subject string, data []byte) error { return conn.Publish(subject, data) }
 	creator := &starts.Creator{
-		PG:    pg,
-		Cache: tasks,
+		PG:         pg,
+		Cache:      tasks,
+		ReadTenant: tenantReader(dyn),
 		Settings: func(ctx context.Context, tx pgx.Tx) (agent.Settings, error) {
 			return pg.GetSettingsTx(ctx, tx, agent.ScopeGlobal)
 		},
@@ -131,6 +133,25 @@ func startAgentTasks(ctx context.Context, dyn dynamic.Interface, pg *agentstore.
 		pipeline:   &starts.PipelineResponder{Creator: creator, FollowUps: followUps, Runs: runs, Now: time.Now, Logger: logger},
 		supervisor: supervise,
 	}, nil
+}
+
+// tenantReader reads a Tenant object from the API server.
+func tenantReader(dyn dynamic.Interface) func(context.Context, string) (*v1alpha1.Tenant, error) {
+	return func(ctx context.Context, name string) (*v1alpha1.Tenant, error) {
+		gvr, err := crdstore.GVRFor[v1alpha1.Tenant]()
+		if err != nil {
+			return nil, err
+		}
+		u, err := dyn.Resource(gvr).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return nil, err
+		}
+		var tenant v1alpha1.Tenant
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.UnstructuredContent(), &tenant); err != nil {
+			return nil, fmt.Errorf("decode the Tenant %s: %w", name, err)
+		}
+		return &tenant, nil
+	}
 }
 
 // taskWriter writes the status of an AgentTask through the status subresource.
